@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # CI's binary cache, tests.yml's queue-bin-save job's: its key hashes every file outside its crates that the
 # build reads, so a change to one cannot restore a stale binary (ar-8588); and the guard of the job that
-# builds on the pool. queue-bin builds notes cold every run, so notes has no key.
+# builds on the pool. The notes CLI's copy has a key of its own (FLEET_BIN_SET=notes).
 
 bats_require_minimum_version 1.5.0
 
@@ -47,6 +47,18 @@ PY
   assert_output "$(printf '.config/agent-panel/%s\n' edit-tools.conf harness-prefixes.conf time-use.conf typed-prefixes.conf)"
   run embed_misses "$WF" queue-bin-save .local/src/fleet "$BATS_TEST_TMPDIR/build.sh"
   assert_output '.local/lib/board-keys.sh'
+}
+
+@test "the notes key hashes every file its crates read at build time (ar-13176)" {
+  local c
+  for c in .local/src/notes-cli .local/src/fleet; do
+    FLEET_BIN_SET=notes run embed_misses "$WF" queue-bin-save "$c"
+    assert_success
+    assert_output ''
+  done
+  # Negative control: the fronts' key misses what notes alone reads.
+  run embed_misses "$WF" queue-bin-save .local/src/notes-cli
+  refute_output ''
 }
 
 # bin_guard_faults <wf>: what lets a pool pod's start and stop cut the binary job whose steps are all green

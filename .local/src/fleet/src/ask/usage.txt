@@ -23,7 +23,9 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                       one only from under the outbound ledger dir
     --check '<cmd>'   a command that exits 0 once what the ask waits on is done; post refuses
                       the ask while it passes, and assume-due answers it with --recommend once
-                      it does (README "An ask with a check"). A check that reads `settings get KEY` of a
+                      it does (README "An ask with a check"). An ask that only waits
+                      on a merge, a CI run, a row or a hold is refused, exit 2, naming the queue
+                      gate for it. A check that reads `settings get KEY` of a
                       who: human key needs --set naming KEY
     --set 'k=v|'      a setting per option, in --options order (empty: none): the human's own
                       answer applies the picked one's (`settings set k v --ask <id>`, by

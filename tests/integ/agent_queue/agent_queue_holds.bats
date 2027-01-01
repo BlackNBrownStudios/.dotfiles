@@ -841,7 +841,7 @@ EOF
   assert_output --partial "hold:critical (since"
 }
 
-@test "gate names the fix for a dead after/: a date or time is an at/ gate, a queue item's slug is its row (ar-4471)" {
+@test "gate names the fix for a dead after/: a date or time is an at/ gate; a queue item's slug reads its row (ar-4471, ar-12084)" {
   jq -n '{rows: [{id: "ar-1", state: "open", tags: []}], done: []}' > "$NOTES_FIXTURE/board.json"
   mkdir -p "$AGENT_QUEUE_DIR/queued"
   printf 'slug: build-it\nproject: game\nrow: game:ar-1\nqueued: 2026-11-07T01:00:00Z\n---\nbuild it\n' > "$AGENT_QUEUE_DIR/queued/20261107-010000-build-it.md"
@@ -850,7 +850,7 @@ EOF
   st() { jq -r --arg t "$1" 'select(.tag == $t) | "\(.state)|\(.why)"' <<<"$output"; }
   [ "$(st after/2026-11-23)" = "dead|after 2026-11-23: no board row has that id; a date is an at gate: #at/2026-11-23/HHMM" ]
   [ "$(st after/0900)" = "dead|after 0900: no board row has that id; a time is an at gate: #at/0900" ]
-  [ "$(st after/build-it)" = "dead|after build-it: no board row has that id; build-it is a queue item, its row is #after/ar-1" ]
+  [ "$(st after/build-it)" = "pending|after build-it (its row ar-1) (open)" ]
   [ "$(st after/nothing-here)" = "dead|after nothing-here: no board row has that id" ]
 }
 
@@ -976,7 +976,7 @@ EOF
 
 # 2026-12-08: one `pr view` per held PR every AQ_PR_TTL was 723 calls/h on the App, which ran out and
 # spilled onto the human's token; the repo's open list answers every open PR in one call.
-@test "five held open PRs in one repo cost one open-PR list, and a PR missing from it gets its own view (negative control: a failed list reads each PR)" {
+@test "five held open PRs in one repo cost one open-PR list, a PR missing from it gets its own view, and two repos' lists are read at once (negative control: a failed list reads each PR)" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; if [ \"\$2\" = list ]; then cat \"$SANDBOX/open\"; else cat \"$SANDBOX/pr-\$3\"; fi"
   printf '%s\n' 1 2 3 4 5 > "$SANDBOX/open"
@@ -1003,6 +1003,23 @@ p6 "
   run bash -c "'$AQ' list --json | jq -r 'select(.hold // \"\" | test(\"not merged\")) | .slug' | sort | tr '\n' ' '"
   assert_output "p1 p2 p3 p4 p5 "
   assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "1|6"
+  # Two repos: each list waits for the other to start, so lists read in turn both time out and every PR falls to its
+  # own view (79% of a 3.3 s cold listing was lists read in turn, ar-13221).
+  rm -rf "$AGENT_QUEUE_PR_CACHE" "$SANDBOX/gh.log"
+  mkfifo "$SANDBOX/a" "$SANDBOX/b"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"
+case \"\$2 \$4\" in
+  'list Org/a') timeout 20 sh -c 'echo x > \"\$1/a\"; read -r _ < \"\$1/b\"' sh \"$SANDBOX\" && echo 1 ;;
+  'list Org/b') timeout 20 sh -c 'read -r _ < \"\$1/a\"; echo x > \"\$1/b\"' sh \"$SANDBOX\" && echo 2 ;;
+  'list Org/game') printf '%s\\n' 1 2 3 4 5 6 ;;
+  *) exit 1 ;;
+esac"
+  legacy q1 "tags: pr:Org/a#1" --project game "q1"
+  legacy q2 "tags: pr:Org/b#2" --project game "q2"
+  run bash -c "'$AQ' list --json | jq -r '\"\(.slug) \(.hold // \"\")\"' | grep '^q' | sort"
+  assert_output "q1 pr:Org/a#1 not merged
+q2 pr:Org/b#2 not merged"
+  assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "3|0"
 }
 
 # 2026-12-16: a cold open-PR list was 7.9 s of a project page read (ar-9980). `list --cached` answers from the list it has and refreshes behind the read.

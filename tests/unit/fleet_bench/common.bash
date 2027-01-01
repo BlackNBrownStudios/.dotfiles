@@ -30,7 +30,7 @@ setup() {
   export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   # nor the real boards, epics or doctor: the chain KPIs read ? unless a test serves them
   export BENCH_VERDICTS_CMD=false   # nor the real dispatch judge
-  export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_STOCK_LAST="$SANDBOX/stock.last" BENCH_INGEST="$SANDBOX/ingest.jsonl"
+  export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_PROJECT_DIRS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_STOCK_LAST="$SANDBOX/stock.last" BENCH_INGEST="$SANDBOX/ingest.jsonl"
   export BENCH_STEPS_CMD=false BENCH_MIX_CMD=false   # nor the real chain event log or class mix
   export BENCH_CHURN_MERGES_CMD=false   # nor the real merge log: the churn KPIs read no merges unless a test serves them
   export BENCH_STOPPED_CMD=false PIPELINE_SNAPSHOT="$SANDBOX/pipeline/pipeline.json" FLEET_LEASE=false   # nor the real dispatch, snapshot or lease (no tick pushes to a peer)
@@ -60,7 +60,7 @@ setup() {
   export BENCH_JUDGE_CMD=judge-stub JUDGEKPI="$SANDBOX/judgekpi"
   printf '#!/usr/bin/env bash\n[ "$*" = "kpi --json" ] && cat "%s" 2>/dev/null\n' "$JUDGEKPI" > "$SANDBOX/bin/judge-stub"
   chmod +x "$SANDBOX/bin/judge-stub"
-  # fact-owners count --json, canned: serves $OWNERSKPI when it exists, else fails like a checkout with no Owners table
+  # fact-owners count --json, canned: serves $OWNERSKPI when it exists, else fails like a checkout with no owners.json
   export BENCH_OWNERS_CMD=owners-stub OWNERSKPI="$SANDBOX/ownerskpi"
   printf '#!/usr/bin/env bash\n[ "$*" = "count --json" ] && cat "%s" 2>/dev/null\n' "$OWNERSKPI" > "$SANDBOX/bin/owners-stub"
   chmod +x "$SANDBOX/bin/owners-stub"

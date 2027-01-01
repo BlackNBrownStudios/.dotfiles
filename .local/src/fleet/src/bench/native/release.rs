@@ -1,6 +1,6 @@
 //! The release link of `fleet-bench chain` over `notes projects --stats --json`
 //! (`.local/src/docs/stages.md`, "Versions"): release_overdue and version_tag_drift for
-//! `store chain-counts`, and the projects behind them for `store chain-notes`.
+//! the chain count, and the projects behind them for the lines under the chain table.
 //!
 //! Overdue is a project a day past the date its version was due, so a pass had all day to cut it:
 //!
@@ -23,7 +23,6 @@ use super::reads;
 use crate::bench::chain::release_lines;
 use crate::release_state::version::{self, Owner};
 use crate::release_state::{scope, tags};
-use fleet_base::call::Call;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -43,10 +42,10 @@ pub(super) fn count_lines(now: i64, cache: &Cache) -> String {
     release_lines(read(now, cache).as_ref()).join("\n") + "\n"
 }
 
-/// What `store chain-notes` names of the release link, over the cache `--read-cache` names. A read
-/// that fails names nothing: the counts above it read `?`.
-pub fn release_notes(c: &Call) -> Option<Value> {
-    read(io::now(), &super::ops::cache(c).ok()?)
+/// What the chain notes name of the release link. A read that fails names nothing: the counts above it
+/// read `?`.
+pub(super) fn release_notes(cache: &Cache) -> Option<Value> {
+    read(io::now(), cache)
 }
 
 fn kpis(today: &str, rows: &[&Value], reg: &Registry, cuts: &Value) -> Value {

@@ -191,18 +191,17 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_PROJECT_MAP="$DISPATCH_PROJECT_MAP" AGENT_QUEUE_START=0
   # Fixtures seed the queue as dispatch's pull would; a test of the board-only rule unsets it.
   export AGENT_CALLER_FAKE='{"kind":"dispatch"}'
-  # The launch env as stow deploys it, off the LAN (getent fails), so a start reads its defaults
+  # The launch env off the LAN (getent fails), so a start reads its defaults
   # (dropped_tools) and adds no telemetry unless a test stubs getent to answer the home address (stub_on_lan).
-  mkdir -p "$HOME/.config/shared-hooks" "$HOME/.config/command-center"
+  mkdir -p "$HOME/.config/command-center"
   echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
-  ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
   # The map a start reads when no test points DISPATCH_HARNESSES elsewhere: claude's ready, as the real map states it.
   mkdir -p "$HOME/.config/agentctl"
   jq -n "{harnesses: {claude: {ready: $READY_TUI}}}" > "$HOME/.config/agentctl/harnesses.json"
   stub getent 'exit 2'
   stubs_close
   unset CLAUDE_AUTO_DROP_TOOLS
-  # The prefix every launch line starts with (agent-core telemetry launch-env, tested in claude_telemetry.bats).
+  # The prefix every launch line starts with (agent-core telemetry launch-env).
   LAUNCH_ENV=$("$REPO_ROOT/.local/bin/agent-core" telemetry launch-env "$PWD" 2>/dev/null)
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
@@ -653,10 +652,6 @@ board_workers() {
   echo '{"board": {"max_tier": 2}}' > "$DISPATCH_WORKERS"
 }
 
-# c_area <key> <feed rank>: a candidate on project game
-# bounded: a test fixture value
-c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", owner: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
-
 # task_item <slug> <session> <state> <project> <task text> -- a queue item whose task text names paths.
 # worktree_changing <name> <file>... -- a git worktree under $HOME/.worktrees that differs from its origin in those files, as its PR will list them.
 task_item() { started_item "$1" "${2:-}" '' '' '' "${3:-queued}" "${4:-agent-runtime}"; sed -i "\$s|.*|$5|" "$AGENT_QUEUE_DIR/${3:-queued}"/*-"$1".md; }
@@ -755,9 +750,6 @@ held_game_app_row() {
   cluster_red game
 }
 
-# state_counts <jq filter> -- that filter over the fleet state document's counts, as live_total reads them.
-state_counts() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$FLEET_STATE_FILE" | jq -c "$1"; }
-
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,
 # holding that many live sessions, written that long ago. On top sit a parked, a finished, the
 # shepherd's session and a codex and an opencode run, which the live count never holds.
@@ -774,15 +766,6 @@ fleet_state() {
 dispatch_sessions() {
   fleet_state "$@"
   jq -c '.sessions |= map(. + {by: "dispatch"})' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-}
-
-# line_state <working> <waiting> <project>: fleet_state's <working> sessions plus <waiting> of <project> whose
-# background shell is a gate waiting its landing turn (open_job queue, fleet-sessions live_wait).
-line_state() {
-  fleet_state "$1"
-  # bounded: a test fixture value
-  jq -c --argjson q "$2" --arg p "$3" '.sessions += [range($q) | {target: "lab/q:\(.)", bucket: "WORKING", project: $p, open_job: "queue"}]' \
-    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }
 
 # outcome: what the pass told fleet-liveness, through the real agent-proof.sh the sandbox links.
@@ -1327,32 +1310,6 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 
 # --- fleet workers -----------------------------------------------------------------------
 
-# both_listed <state's fleet_harnesses> <razer-laptop's> <harness-ready line> [state's host vars] -- after worker(): list
-# both machines in fleet_workers, so this one's row (FLEET_HOST) has a harness column, read by its own probe here: kit
-# claude, codex and srt, and harness-ready answering <line>. The other's probe is worker()'s ssh answer.
-both_listed() {
-  cat > "$FLEET_INVENTORY" <<EOF
-all:
-  children:
-    desktops:
-      hosts:
-        state: {${4:-}}
-    laptops:
-      hosts:
-        razer-laptop: {ansible_host: 192.0.2.26, ansible_user: kb}
-    fleet_workers:
-      vars:
-        fleet_place: true
-        fleet_repos:
-          - dest: "$SANDBOX/repos/game"
-            repo: game
-      hosts:
-        state: {fleet_harnesses: $1}
-        razer-laptop: {fleet_harnesses: $2}
-EOF
-  stub fleet-dispatch "case \$1 in kit) echo claude codex srt ;; harness-ready) echo '$3' ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
-}
-
 # worker <load cores ready mem% [conflict [notes]]> [place] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
@@ -1475,6 +1432,3 @@ provider_hold_why() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fle
 # trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests,
 # and with a harness, a ladder slot open on it (`store trainee-why`, trainee_gate.rs).
 trainee_why() { trainee_load; route_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
-
-# gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
-gateway_up() { echo '{"status":"healthy","db":"connected"}' > "$NOTES_FIXTURE/gateway"; }

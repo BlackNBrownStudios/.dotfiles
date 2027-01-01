@@ -58,6 +58,8 @@ export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN L
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
 # started under a write hook's sync must still start the hook it tests.
 export STORE_SYNC_FG=1
+# A background sync waits out its host's pace (store_sync_pace.bats tests it); no other suite waits.
+export STORE_SYNC_PACE_S=0
 unset AGENT_STORE_HOOK
 
 # The settings registry is private (~/.config/agentctl/settings.json, absent in CI), and claude-acct
@@ -294,7 +296,7 @@ sandbox_detach_env() {
   # unit's EnvironmentFile conf, in no launcher, and turned fleet_dispatch's model-lane stub. A test that wants one sets it after sandbox_init.
   unset LANE MODEL HARNESS ROUTE DATA_CLASS AGENTCTL_ACCOUNT AGENTCTL_INBOX AGENTCTL_EXPLAIN CLAUDE_TELEMETRY_SERVICE \
     FLEET_SHEPHERD_DIR FLEET_STATE_FILE FLEET_SHEPHERD_HOLDER FLEET_SHEPHERD_LEASE_MIN CLAUDE_CONFIG_DIR BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR \
-    AGENTCTL_AGENT AGENT_PROMPT AGENT_PROMPT_SHA AGENT_PROMPT_RENDERED AGENT_SCHEMA AGENT_MAX_TOKENS AGENT_TEMPERATURE AGENT_CALL_CONTEXT ROUTE_FROM ROUTE_NAME \
+    AGENTCTL_AGENT AGENT_PROMPT AGENT_PROMPT_SHA AGENT_PROMPT_RENDERED AGENT_SCHEMA AGENT_MAX_TOKENS AGENT_TEMPERATURE AGENT_CALL_CONTEXT \
     AGENTCTL_ROUTE AGENTCTL_DATA_CLASS AGENTCTL_ROUTES AGENTCTL_SCRUB_LIST ROUTE_ACCOUNT SSH_AUTH_SOCK
 
   # A suite run by a systemd unit (CI, a timer) inherits its INVOCATION_ID, and ask-resume reads

@@ -84,7 +84,7 @@ fn rule() -> Rule {
 /// A local idle session in a clean checkout, its one plan phase done; a cell it does not name is "-".
 const BASE: &str = "host=- idle=60 sid=sid-1 transcript=- started=- now=0 phases=1/1 pdone=1 ptotal=1
     pq=- status=idle plan=1 asks=0 hv=0 bidle=60 g=1 dirty=0 ahead=0 pr=- state=- ci=- inpr=0 red=-
-    conflicts=0 ojob= names= landed=- bitem=- wait_on= carried=- dlive= landers=- parkn=0 wend= askids= askfor=
+    conflicts=0 ojob= names= landed=- bitem=- wait_on= carried=- dlive= landers=- parkn=0 outn=0 wend= askids= askfor=
     prs=[] cwd=/w/dot-wt edited= xr=- branch=main fork=- oid=- irow=- gd=/w/dot-wt islugs=-
     target=main/dot:1 pane=%1 dsp=-";
 
@@ -607,15 +607,22 @@ fn the_record_has_every_field_in_its_place() {
         projects: vec![("/dot-wt", "dotfiles")],
         ..Fake::default()
     };
-    let w = words(&[("islugs", "own-1,own-2"), ("iat", "t")]);
+    let w = words(&[
+        ("islugs", "own-1,own-2"),
+        ("iat", "t"),
+        ("dialog", "plan"),
+        ("outn", "2"),
+    ]);
     let line = row_tail(&Cells::parse(&w).unwrap(), "", &tail(&r), &f);
     let cols: Vec<&str> = line.split('\t').collect();
-    // 70 cells and the literal - of field 14.
-    assert_eq!(cols.len(), 71, "{line}");
+    // 72 cells and the literal - of field 14.
+    assert_eq!(cols.len(), 73, "{line}");
     assert_eq!(cols[0], "DONE");
     assert_eq!((cols[1], cols[2], cols[13]), ("main/dot:1", "sid-1", "-"));
     assert_eq!(cols[18], "1", "fin");
     assert_eq!(cols[50], "dotfiles", "project");
-    // wait_project, then the item's start
+    // wait_project, the item's start, its dialog, then the asks filed outside the item
     assert_eq!((cols[69], cols[70]), ("-", "t"));
+    assert_eq!(cols[71], "plan", "dialog");
+    assert_eq!(cols[72], "2", "outside asks");
 }

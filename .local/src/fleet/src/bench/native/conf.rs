@@ -196,6 +196,8 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
 
 /// The settings the entry has no line for, as nothing in bash reads them.
 pub const OWN_DEFAULTS: &[(&str, &str)] = &[
+    // + a project: each project's name, profile and dir, all the epics page needs of it
+    ("BENCH_PROJECT_DIRS_CMD", "notes projects --dirs --json"),
     // the sample verb (sample_run.rs). Given <state file> <now>: the live session rows, or status 1
     // and why the document is stale or missing; not a --write pass of its own (ar-6797)
     ("BENCH_SESSIONS_CMD", "agent-core state rows"),
@@ -273,7 +275,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_GATES_CMD", "gate-guard"),
     // the judge lanes scored against their ground truth: `kpi --json`
     ("BENCH_JUDGE_CMD", "judge-eval"),
-    // the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out
+    // the Owners rows' counts: `count --json` is {owner_debt, unowned}, the one place they are worked out
     ("BENCH_OWNERS_CMD", "fact-owners"),
     // a kept read older than FRESH_S, up to this, is still the answer while one refresh runs behind;
     // past it the read runs now; 0 keeps nothing (tests)
@@ -501,7 +503,7 @@ pub fn calls() -> String {
     })
 }
 
-/// `BENCH_LANE_LOG`: model-lane's run log, one row per dispatched run.
+/// `BENCH_LANE_LOG`: model-lane's run log by its one-file path (read it with `lane_runs::read`).
 pub fn lane_log() -> String {
     in_store("BENCH_LANE_LOG", "model-lane", "runs.jsonl")
 }

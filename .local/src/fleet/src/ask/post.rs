@@ -48,6 +48,7 @@ struct Post {
     session: String,
     agent: String,
     task: String,
+    about_pr: String,
     kind: String,
     options: String,
     option_notes: String,
@@ -482,7 +483,7 @@ fn check_recommend(options: &str, recommend: &str, why: &str) -> Res<()> {
     Ok(())
 }
 
-/// A gate that only waits on a machine is refused, with a check or without one (`heldwait`).
+/// An ask that only waits on a machine is refused, with a check or without one (`heldwait`).
 fn machine_wait(p: &Post) -> Res<()> {
     let wait = heldwait::Wait {
         kind: &p.kind,
@@ -492,11 +493,8 @@ fn machine_wait(p: &Post) -> Res<()> {
         blocker: &p.blocker,
         check: &p.check,
     };
-    match wait.belongs() {
-        Some(home) => no(
-            &format!("agent-ask post: this asks the human nothing, it waits on a machine. That wait is {home}. If only the human can end it, ask them for that act."),
-            EX_BAD_CALL,
-        ),
+    match wait.refusal("post") {
+        Some(why) => no(&why, EX_BAD_CALL),
         None => Ok(()),
     }
 }
@@ -886,6 +884,7 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
         ("audit_of", oneline(&p.audit_of)),
         ("previews", oneline(&p.previews)),
         ("blocker", p.blocker.clone()),
+        ("about_pr", p.about_pr.clone()),
     ] {
         if !v.is_empty() {
             rows.push((k, v));
@@ -1122,7 +1121,85 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     if scope_question(&p) {
         scope::requeue(env, &p.blocker)?;
     }
+    p.about_pr = about_pr(&p).unwrap_or_default();
     Ok(p)
+}
+
+/// The PR a session's question is about, whoever asks: the session on that PR then reads as waiting on the
+/// answer (facts::item_asks, ar-13235). Its own field, not `task:`, which names the item that
+/// asked: dispatch would park the PR's item on the ask, and a resume would be filed on its row.
+fn about_pr(p: &Post) -> Option<String> {
+    if p.owner.is_empty() || p.file_answer || !p.question.contains('#') {
+        return None;
+    }
+    let here = agent_core::forge::remote::origin_repo(".");
+    question_pr(&p.question, &here, registered)
+}
+
+/// Whether `word` names a project or a registered checkout (`platform`, `dotfiles`).
+fn registered(word: &str) -> bool {
+    project_map::cached().is_some_and(|r| {
+        r.known(word)
+            || r.checkout_paths()
+                .iter()
+                .any(|p| repo_word(p).eq_ignore_ascii_case(word))
+    })
+}
+
+/// A repo or checkout path's last name with no leading dot, as a question spells it.
+fn repo_word(path: &str) -> &str {
+    path.rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .trim_start_matches('.')
+}
+
+/// The one PR a question names, as `<owner>/<repo>#<N>`. A bare `#<N>` is in `here`, the asker's repo,
+/// unless it is another repo's (`elsewhere`). None for no PR, or more than one: the ask is then about no
+/// single item.
+fn question_pr(question: &str, here: &str, registered: impl Fn(&str) -> bool) -> Option<String> {
+    let words: Vec<&str> = question
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !"#._".contains(c)))
+        .collect();
+    let other = |w: &str| !w.eq_ignore_ascii_case(repo_word(here)) && registered(w);
+    let mut prs: Vec<String> = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        let w = w.trim_end_matches(|c: char| !c.is_ascii_digit());
+        let bare = w.starts_with('#') && w.len() > 1;
+        if bare && elsewhere(&words, i, other) {
+            return None;
+        }
+        let full = if bare {
+            format!("{here}{w}")
+        } else {
+            w.to_string()
+        };
+        if agent_core::md::is_pr_ref(&full) && !prs.contains(&full) {
+            prs.push(full);
+        }
+    }
+    (prs.len() == 1).then(|| prs.remove(0))
+}
+
+/// Whether the bare number at `words[i]` is another repo's: its name stands right before it ("home-config
+/// #2350", "home-config PR #2350", "the home-config repo's #2350") or right after an "in", "of" or "on" ("#2350 in home-config"). A name
+/// elsewhere in the question is a plain word ("or send it to the lab first").
+fn elsewhere(words: &[&str], i: usize, other: impl Fn(&str) -> bool) -> bool {
+    let is = |w: &&str, any: &[&str]| any.iter().any(|a| w.eq_ignore_ascii_case(a));
+    let before = words[..i]
+        .iter()
+        .rev()
+        .find(|w| !is(w, &["pr", "repo", "repo's"]));
+    let mut after = words[i + 1..].iter();
+    let after = after
+        .next()
+        .filter(|w| is(w, &["in", "of", "on"]))
+        .and_then(|_| after.find(|w| !is(w, &["the"])));
+    [before, after]
+        .into_iter()
+        .flatten()
+        .any(|w| other(w.trim_end_matches("'s").trim_matches('.')))
 }
 
 /// A post carrying a `--set` that a join onto an ask with this `set` and `options` would drop: a set is
@@ -1216,6 +1293,32 @@ pub fn post(env: &Env, words: &[String]) -> Out {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_question_naming_one_pr_gives_its_full_ref_and_any_other_none() {
+        let of = |q: &str| question_pr(q, "o/.dots", |w| ["dots", "infra"].contains(&w));
+        let dots = Some("o/.dots#8053".to_string());
+        assert_eq!(of("Rework phase 3, or merge PR #8053 as built?"), dots);
+        assert_eq!(of("Merge #8053?"), dots);
+        assert_eq!(of("Merge o/.dots#8053 (#8053) now?"), dots);
+        assert_eq!(of("Merge x/y#7 now?"), Some("x/y#7".into()));
+        // NEGATIVE CONTROLS: two PRs, a repo with no owner, a heading mark, no PR, no repo here
+        assert_eq!(of("Merge #1 or #2?"), None);
+        assert_eq!(of("Merge dots#8053?"), None);
+        assert_eq!(of("Keep the # mark?"), None);
+        assert_eq!(of("Which one?"), None);
+        assert_eq!(question_pr("Merge #1?", "", |_| false), None);
+        // a bare number beside another repo's name is that repo's, not the asker's
+        assert_eq!(of("Merge dots PR #8053 now?"), dots);
+        assert_eq!(of("Merge infra #8053 now?"), None);
+        assert_eq!(of("Merge infra PR #8053 now?"), None);
+        assert_eq!(of("Merge #8053 in the infra?"), None);
+        assert_eq!(of("Should infra's #8053 wait?"), None);
+        assert_eq!(of("Should the infra repo's #8053 wait?"), None);
+        // a repo's name elsewhere in the question is a plain word
+        assert_eq!(of("Merge #8053 now, or tell infra first?"), dots);
+        assert_eq!(of("Merge x/y#7 in infra?"), Some("x/y#7".into()));
+    }
+
     #[test]
     fn the_one_option_whose_note_names_an_open_row_waits_on_it() {
         use fleet_base::test_util::{write, Scratch};

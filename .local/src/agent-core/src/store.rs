@@ -17,7 +17,7 @@ use serde_json::Value;
 const REGISTRY: &str = include_str!("../../../../.config/agent-stores/stores.json");
 
 /// The built-in registry, parsed once a process.
-fn registry() -> &'static Value {
+pub(crate) fn registry() -> &'static Value {
     static V: OnceLock<Value> = OnceLock::new();
     V.get_or_init(|| {
         serde_json::from_str(REGISTRY).expect("stores.json is JSON (agent-store-check)")

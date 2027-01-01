@@ -233,8 +233,9 @@ const QUERY_READY = {
   "/api/settings": ["settings"],
   "/api/settings/projects": ["settings-projects"],
   "/api/projects": ["projects"],
-  "/api/board": ["queue", "board", "board-stats"],
-  "/api/tasks": TASK_CACHES,
+  // Both list Home's Needs you on their `human` chip.
+  "/api/board": ["queue", "board", "board-stats", "home", "infra"],
+  "/api/tasks": [...TASK_CACHES, "home", "infra"],
   "/api/tasks/review": PR_STAGE_CACHES,
   "/api/tasks/active": PR_STAGE_CACHES,
   "/api/alerts": ["alerts", "infra"],
@@ -290,7 +291,7 @@ const QUERY_READY = {
   "/api/task/page": ["task-page"],
 };
 // A stage's list (`/api/tasks/<stage>`, Flow's tables) is the task list narrowed, made from its caches.
-const queryMadeOf = (k) => QUERY_READY[k] || (k.startsWith("/api/tasks/") ? QUERY_READY["/api/tasks"] : []);
+const queryMadeOf = (k) => QUERY_READY[k] || (k.startsWith("/api/tasks/") ? TASK_CACHES : []);
 const queryReady = (name) => queryStale((k) => queryMadeOf(k).includes(name));
 
 // queryTab(tab, o): a tab's reads, for TABS[tab]. o.reads() lists the paths the tab shows now (a

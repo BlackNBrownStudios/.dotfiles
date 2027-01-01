@@ -41,15 +41,61 @@ ci_has() {
   return 1
 }
 
+# ci_gh_held -> the epoch second the rate limit gh named ends and the reason, while that time is ahead; else fails.
+ci_gh_held() {
+  local until='' why=''
+  read -r until why 2>/dev/null <"$BUILD_DIR/ci-gh-held"
+  [[ "$until" =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$until" ] && echo "$until $why"
+}
+
+# ci_gh <command>... -> the command's status, with its output in CI_GH_OUT, and on a failure CI_GH_WHY: its exit and the
+# line gh gave as the reason. Every GitHub read here goes through it. When gh names the time its rate limit ends, no pass
+# asks again before then: $BUILD_DIR/ci-gh-held keeps that time and the reason, and ci_gh fails with them, exit 75. Why: a
+# limit read only as "exit 75", and each pass asked again inside the back-off (1009 log lines in a day, ar-13249).
+CI_GH_OUT=''
+CI_GH_WHY=''
+ci_gh() {
+  local held="$BUILD_DIR/ci-gh-held" until='' why='' err now rc=0 clock='(spent|backing off) until ([0-9]{2}:[0-9]{2}(:[0-9]{2})?)'
+  CI_GH_OUT='' CI_GH_WHY=''
+  if why=$(ci_gh_held); then
+    CI_GH_WHY=${why#* }
+    return 75
+  fi
+  now=$(date +%s)
+  mkdir -p "$BUILD_DIR" && err=$(mktemp "$BUILD_DIR/ci-gh-err.XXXXXX") || { CI_GH_WHY="$BUILD_DIR cannot be written"; return 1; }
+  CI_GH_OUT=$("$@" 2>"$err") || rc=$?
+  if [ "$rc" != 0 ]; then
+    # the line that names the time, else one that names a limit, else the first
+    why=$(grep -m1 -E "$clock" "$err" || grep -m1 -iE 'rate limit|HTTP 429' "$err" || grep -m1 . "$err")
+    why=${why#gh: } why=${why%%;*}
+    CI_GH_WHY="exit $rc${why:+: $why}"
+    if [[ "$why" =~ $clock ]] && until=$(ci_clock "${BASH_REMATCH[2]}" "$now") && [ "$until" -gt "$now" ]; then
+      printf '%s %s\n' "$until" "$CI_GH_WHY" >"$err" && mv -f "$err" "$held"
+    fi
+  fi
+  rm -f "$err"
+  return "$rc"
+}
+
+# ci_clock <HH:MM[:SS]> <now> -> the epoch second of that local time nearest <now>, since gh names no day. A time with no
+# seconds is the end of its minute: gh cut them off. Fails where date has no -d (macOS), so nothing is held there.
+ci_clock() {
+  local t
+  t=$(date -d "$(date -d "@$2" +%F 2>/dev/null) $1" +%s 2>/dev/null) || return 1
+  [[ "$1" == *:*:* ]] || t=$((t + 60))
+  if [ $((t - $2)) -gt 43200 ]; then t=$((t - 86400)); elif [ $(($2 - t)) -gt 43200 ]; then t=$((t + 86400)); fi
+  echo "$t"
+}
+
 # ci_fetch <key> <rev> -> 0 with CI's build of <key> in CI_BINS_DIR. The run's commit must be <rev> or behind it: a queue
 # run of a pull request that was thrown out ran that request's own workflow.
 ci_fetch() {
-  local slug id sha runs run=''
+  local slug id sha run=''
   slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || { CI_BINS_WHY='the checkout has no GitHub origin'; return 1; }
-  runs=$(deploy_runs "$slug" "$1" 2>/dev/null) || { CI_BINS_WHY="gh could not list CI's builds, exit $?"; return 1; }
+  ci_gh deploy_runs "$slug" "$1" || { CI_BINS_WHY="gh could not list CI's builds, $CI_GH_WHY"; return 1; }
   while read -r id sha; do
     [ -z "$run" ] && git -C "${REPOS[0]}" merge-base --is-ancestor "$sha" "$2" 2>/dev/null && run=$id
-  done <<<"$runs"
+  done <<<"$CI_GH_OUT"
   [ -n "$run" ] || { CI_BINS_WHY='CI has no build of it yet'; return 1; }
   mkdir -p "$BUILD_DIR/ci"
   # The pass and the after round hold locks of their own, so both can be here. No flock (macOS): CI builds nothing for it.
@@ -69,9 +115,9 @@ ci_download() {
   local new="$CI_BINS_DIR.new" old
   rm -rf "$BUILD_DIR/ci"/*.new
   # A stalled download holds the pass lock. measured: 80 s for 157 MB on the workstation, 2026-12-30.
-  if ! timeout 300 gh run download "$2" -R "$1" -n "$3" -D "$new" >/dev/null 2>&1; then
+  if ! ci_gh timeout 300 gh run download "$2" -R "$1" -n "$3" -D "$new"; then
     rm -rf "$new"
-    CI_BINS_WHY="run $2's build did not download"
+    CI_BINS_WHY="run $2's build did not download, $CI_GH_WHY"
     return 1
   fi
   chmod +x "$new"/* && mv -T "$new" "$CI_BINS_DIR" || { rm -rf "$new"; CI_BINS_WHY="run $2's build could not be kept"; return 1; }
@@ -134,17 +180,17 @@ ci_or_kept() {
 CI_RUN_REV='' # the <rev> ci_running last asked about
 CI_RUN=''     # its open run, or empty
 ci_running() {
-  local slug runs id sha
+  local slug id sha
   [ ! -d "$CI_BINS_DIR" ] || return 1
   if [ "$1" != "$CI_RUN_REV" ]; then
     CI_RUN_REV=$1 CI_RUN=''
     ci_serves && slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] &&
-      runs=$(timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?per_page=30" --jq '.workflow_runs[]
+      ci_gh timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?per_page=30" --jq '.workflow_runs[]
         | select(.status != "completed") | select(.head_repository.id == .repository.id)
-        | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"' 2>/dev/null) || return 1
+        | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"' || return 1
     while read -r id sha; do
       [[ "$id" =~ ^[0-9]+$ ]] && [ "$sha" = "$1" ] && CI_RUN=$id
-    done <<<"$runs"
+    done <<<"$CI_GH_OUT"
   fi
   [ -n "$CI_RUN" ] || return 1
   CI_BINS_WHY="CI's run $CI_RUN is still building it"
@@ -163,10 +209,11 @@ ci_broke() {
   broke=$(awk -F'\t' -v r="$4" 'NR == FNR { if ($3 != "") m[$2] = 1; next } { s = $0; sub(/^[^ ]+ [^ ]+ /, "", s) } $0 ~ "^" r " " && s in m { print s }' \
     <(rust_crates "$4" staged) "$BUILD_TREE/failed" 2>/dev/null | paste -sd ' ' -)
   [ -n "$broke" ] && ci_serves && slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || return 1
-  run=$(timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?head_sha=$4&per_page=30" --jq "[.workflow_runs[]
+  ci_gh timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?head_sha=$4&per_page=30" --jq "[.workflow_runs[]
     | select(.head_sha == \"$4\") | select(.head_repository.id == .repository.id)
     | select(.head_branch == \"main\" or (.head_branch | startswith(\"gh-readonly-queue/main/\")))]
-    | if any(.status != \"completed\" or .conclusion == \"success\") then empty else (map(select(.conclusion == \"failure\"))[0].id // empty) end" 2>/dev/null) || return 1
+    | if any(.status != \"completed\" or .conclusion == \"success\") then empty else (map(select(.conclusion == \"failure\"))[0].id // empty) end" || return 1
+  run=$CI_GH_OUT
   [[ "$run" =~ ^[0-9]+$ ]] || return 1
   announce "$1: ${4:0:8} does not build ($broke), here or on CI (CI's run $run failed to build it), so $2 stays at ${3:0:8} until a head that builds"
 }
@@ -201,17 +248,17 @@ ci_waits() {
 # starts the next open run's. The waiter holds bg.lock shared, as a --bg request does, so a caller can await it.
 CI_WAKE_RUN=''
 ci_wake() {
-  local slug runs id sha run='' own=''
+  local slug id sha run='' own=''
   can_detach && command -v flock >/dev/null 2>&1 || return 1
   slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || return 1
   # newest first, so the last match is the oldest; <rev>'s own run wins, so an older stuck run does not hold it
-  runs=$(timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?per_page=30" --jq '.workflow_runs[]
+  ci_gh timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?per_page=30" --jq '.workflow_runs[]
     | select(.status != "completed") | select(.head_repository.id == .repository.id)
-    | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"' 2>/dev/null) || return 1
+    | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"' || return 1
   while read -r id sha; do
     [[ "$id" =~ ^[0-9]+$ ]] && git -C "${REPOS[0]}" merge-base --is-ancestor "$sha" "$1" 2>/dev/null && run=$id
     [ "$sha" != "$1" ] || [ -n "$own" ] || own=$id
-  done <<<"$runs"
+  done <<<"$CI_GH_OUT"
   run=${own:-$run}
   [ -n "$run" ] && mkdir -p "$CACHE_DIR" || return 1
   # The waiter keeps only these two locks: fd 4, its run's, and fd 9, bg.lock. An open stdout would be the pass's

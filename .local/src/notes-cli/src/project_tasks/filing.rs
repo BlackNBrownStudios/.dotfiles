@@ -16,7 +16,7 @@ pub const EXIT_INBOXED: i32 = 4;
 
 /// What `ptask file` and the `inbox` verbs exit with when no Inbox line matches the query: the line left the Inbox
 /// (filed, dropped or edited) after the caller read it, so a planner whose model call outlived
-/// it skips the line instead of failing (ar-12303).
+/// it skips the line instead of failing.
 pub const EXIT_NO_LINE: i32 = 5; // mechanism: an exit code callers branch on, no operator choice
 
 /// The `--origin` of a plan's phases: a row its plan already approved (`agent-queue add --plan`).
@@ -82,9 +82,9 @@ pub(super) const TRIAGE: &str = "inbox-triage";
 const INBOX_PLAN: &str = "inbox-plan";
 
 /// Who is writing a row, and so whether it goes on the sheet or to the outbox (`inbox-triage`
-/// checks it against the board and files it, joins it to a twin or drops it). The human's rule
-/// (2026-11-30): nothing automated goes straight onto a board. The class is the derived caller's
-/// (agent-core `caller`: cgroup and claude ancestor), never a flag's or the environment's:
+/// checks it against the board and files it, joins it to a twin or drops it). The human's rule:
+/// nothing automated goes straight onto a board. The class is the derived caller's (agent-core
+/// `caller`: cgroup and claude ancestor), never a flag's or the environment's:
 ///
 /// - a person (a human caller with no claude ancestor) writes the row now;
 /// - the two intake runners, inbox-triage and inbox-plan, write the row now: they are the intake,
@@ -94,8 +94,8 @@ const INBOX_PLAN: &str = "inbox-plan";
 ///   inbox-triage off (`agentctl enabled inbox-triage` exits 1, [`crate::stages::triage_off`])
 ///   nothing would file that line, so the writer files its row itself ([`Writer::self_files`])
 ///   under the checks triage gives a follow-up: the twin refusal, the evidence gate and the daily
-///   cap (the human's ask, 2026-12-02, ar-7321). That switch is the one branch: no writer skips
-///   intake (ar-7422), bar the admission rows [`Writer::inboxes_row`] reads (a walk's story row,
+///   cap. That switch is the one branch: no writer skips
+///   intake, bar the admission rows [`Writer::inboxes_row`] reads (a walk's story row,
 ///   the `epic: new` of a plan the human approved in their own session).
 ///
 /// A name is the process's, never the caller's word: `--origin <name>` counts only when it is
@@ -115,7 +115,7 @@ pub struct Writer {
     /// under another key is no twin ([`refuse_twin`]), and an outbox line under it is not written
     /// twice ([`proposed_earlier`]).
     pub key: Option<String>,
-    /// `--board-only`: a row the intake gate refuses writes nothing, not even an outbox line (ar-12242).
+    /// `--board-only`: a row the intake gate refuses writes nothing, not even an outbox line.
     pub(crate) board_only: bool,
     /// The row's cause and writer (`--cause`, [`Writer::caused`]), stamped in its marker.
     pub(crate) cause: Option<Cause>,
@@ -548,7 +548,7 @@ pub(super) fn followup_refusal(
 /// The row texts a filing writes: a standing link's rows, the line itself when it is filed as
 /// written, else the model's `--as` texts; `#agent` and any `<!-- -->` comment dropped (the row's
 /// marker is the filing's to write: a model that echoed the line's `cause:` marker left a second
-/// one mid-title, ar-9882) and, when the line carried it, `#owner/agent` on a text that names no
+/// one mid-title) and, when the line carried it, `#owner/agent` on a text that names no
 /// owner of its own, each one typed or nothing is filed.
 pub(super) fn filing_texts(
     linked: Option<&[String]>,
@@ -591,17 +591,20 @@ pub(super) fn filing_texts(
 /// waiting there joins that line (`outbox::append`). A human-lane row and an epic
 /// (which lives on the human sheet) carry no `#agent`, and a `--want` channel rides as
 /// `#want/<channel>`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn inbox_followup(
     p: &Profile,
     log: &Logger,
-    writer: &Writer,
-    name: &str,
-    lane: Lane,
-    text: &str,
+    row: &intake::Intake,
     want: Option<&str>,
-    details: &[String],
 ) -> Result<i32> {
+    let &intake::Intake {
+        name,
+        text,
+        details,
+        lane,
+        writer,
+        ..
+    } = row;
     overlap(p, name, text, writer);
     let text = &crate::reasons::priced(&without_carried_tags(text))?;
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
@@ -654,8 +657,8 @@ pub(super) fn carry_tags(old: &str, new: &str) -> String {
 /// The board gate kinds: the tags `agent-queue gate` reads on a row (the fleet crate's `queue_tag` arms,
 /// plus `after/` and `outbox/`, which the gate verb reads itself (src/queue/gate.rs)), and `desk/`, the class `requeue --hold` puts
 /// beside a hold. Each is dispatch state, not words. A kind added there is added here.
-pub(super) const GATE_KINDS: [&str; 9] = [
-    "at/", "after/", "ask/", "hold/", "rbw/", "pr/", "nightly/", "outbox/", "desk/",
+pub(super) const GATE_KINDS: [&str; 10] = [
+    "at/", "after/", "ask/", "hold/", "rbw/", "pr/", "nightly/", "ci/", "outbox/", "desk/",
 ];
 
 /// The [`GATE_KINDS`] prefix of a lowercased tag, if it is a gate.
@@ -669,13 +672,12 @@ pub(super) fn gate_kind(tag: &str) -> Option<&'static str> {
 /// Every other tag is exactly what `--text` types, so leaving `#plan` out clears it. A `new` that
 /// types a sizing tag sets the sizing, and one that types a gate of a kind sets that kind's gates;
 /// a gate comes off with `ptask tag --remove`. Why: fleet-bench's reopen of a red retexts its row,
-/// which dropped `#ask/<id>` and restarted a row still waiting on the human (ar-3624, 2026-11-25).
-/// The row's `#why/<reason>` rides over too when `new` types no reason and no priority other than
-/// `old`'s own: the edit keeps that priority ([`md::retext_task`]) and the reason is that
-/// priority's, so dropping it made the row a prio_default again on every refresh of a red, or a
-/// retext that typed the row's own `#high` (ar-6525). Another typed priority may need another
-/// reason, so it takes none from `old`. The row's owner rides over too
-/// ([`crate::agent_sheet::carry_owner`]).
+/// and a dropped `#ask/<id>` restarts a row still waiting on the human. The row's `#why/<reason>`
+/// rides over too when `new` types no reason and no priority other than `old`'s own: the edit
+/// keeps that priority ([`md::retext_task`]) and the reason is that priority's, so dropping it
+/// would make the row a prio_default on every refresh of a red, or a retext that types the row's
+/// own `#high`. Another typed priority may need another reason, so it takes none from `old`. The
+/// row's owner rides over too ([`crate::agent_sheet::carry_owner`]).
 pub(super) fn carry_sizing(old: &str, new: &str) -> String {
     let sizing = |t: &String| t.starts_with("size/");
     let typed = md::find_hashtags(new);
@@ -702,77 +704,6 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
     crate::reasons::tags_of(old)
         .into_iter()
         .fold(out, |out, t| md::add_tag(&out, &format!("#{t}")))
-}
-
-/// The stamped rows for `texts` on `name`'s board, each followed by `details`: created tag,
-/// default priority, the `to` tag, `marker` tokens and an id per row when the registry gives
-/// the project a `code`. The ids run consecutively from [`next_id`], so rows written in one
-/// call never share one. A row naming a closed parent, in this project or another, goes under
-/// the open row above it, or off it ([`crate::epics::Parents`]), saying so on stderr.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn new_rows(
-    p: &Profile,
-    name: &str,
-    proj_dir: &Path,
-    texts: &[String],
-    to: Option<V>,
-    cur: Option<V>,
-    marker: &[String],
-    details: &[String],
-) -> Result<Vec<String>> {
-    let today = chrono::Local::now().date_naive();
-    let code = project_map::Registry::load().and_then(|r| r.code(name));
-    if code.is_none() {
-        eprintln!(
-            "(no id: '{name}' has no `code` in project-map.json trackers; the row is unaddressable by id)"
-        );
-    }
-    if code.is_none() && texts.iter().any(|t| crate::epics::is_epic(t)) {
-        bail!(
-            "'{name}' has no `code` in project-map.json trackers, so an epic would get no id \
-             for its stories' #of/<id> to name"
-        );
-    }
-    let first = code.as_ref().map(|c| next_id_n(proj_dir, c));
-    // One read of the tree for every parent the rows name, not one per row.
-    let parents: Vec<String> = texts
-        .iter()
-        .filter_map(|t| crate::epics::parent_of(t))
-        .collect();
-    let ix = (!parents.is_empty()).then(|| crate::epics::Parents::of(p, proj_dir, &parents));
-    let mut block = Vec::new();
-    for (k, text) in texts.iter().enumerate() {
-        let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
-        let typed = crate::reasons::priced(&typed)?;
-        crate::reasons::refuse_bad("", &typed)?;
-        crate::split_phase::refuse_row_text(&typed)?;
-        projects::refuse_retired_tag("", &typed)?;
-        let typed = relinked_row(&ix, typed);
-        let mut line = md::stamp_line(&typed, today, today);
-        if let Some(v) = to {
-            line = project_sweep::retag(&line, v, Some(v) == cur).0;
-        }
-        if let (Some(code), Some(n)) = (&code, first) {
-            line = md::add_marker(&line, &format!("id:{code}-{}", n + k as u64));
-        }
-        for m in marker {
-            line = md::add_marker(&line, m);
-        }
-        block.push(line);
-        block.extend(md::brief_lines("", details));
-    }
-    Ok(block)
-}
-
-/// `row` off a closed `#of/` parent by [`crate::epics::Parents::relink`], saying so on stderr.
-fn relinked_row(ix: &Option<crate::epics::Parents>, row: String) -> String {
-    let moved = ix
-        .as_ref()
-        .zip(crate::epics::parent_of(&row))
-        .and_then(|(ix, q)| ix.relink(&q));
-    let Some(moved) = moved else { return row };
-    eprintln!("  {}", moved.why());
-    moved.apply(&row)
 }
 
 /// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The tiers line's
@@ -840,12 +771,15 @@ pub(crate) struct Filing {
     /// How the sweep decided it (`--why`), on the ingest event.
     pub why: Option<String>,
     pub how: How,
+    /// An automated writer files it, so a row for the human lane passes the human sheet's door
+    /// ([`refused_on_human_sheet`]).
+    pub gated: bool,
 }
 
 impl Filing {
     /// This filing with the want `text` carries when it names none (`gate::carried_want`): an
     /// automated writer's `--want human` rode on its outbox line, and filing it without the want
-    /// gated the person's ask into improvements.md (ar-12979).
+    /// gated the person's ask into improvements.md.
     fn with_line_want(&self, text: &str) -> Filing {
         let want = self.want.or_else(|| crate::gate::carried_want(text));
         Filing {
@@ -1148,6 +1082,9 @@ fn build_rows(
             "not ready for the agent board: {row} ({why}), so it stays in the Inbox"
         )));
     }
+    if let Some(why) = refused_on_human_sheet(how.gated, dest.lane, &line.raw, &block)? {
+        return Ok(Step::Unready(format!("{why}; it stays in the Inbox")));
+    }
     if let FilePass::Fresh(bin) = pass {
         if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {
             return Ok(Step::Relink(rows));
@@ -1186,11 +1123,13 @@ fn rows_block(
         p,
         &dest.name,
         &dest.proj,
-        texts,
-        to,
-        cur,
-        &[filed_token(today)],
-        details,
+        &NewRows {
+            texts,
+            to,
+            cur,
+            marker: &[filed_token(today)],
+            details,
+        },
     )?;
     let block = stamp_wants(block, want, dest.lane);
     let block = crate::agent_sheet::stamp_owner(block, dest.lane);
@@ -1370,7 +1309,7 @@ pub(super) fn link_standing(
             None => {
                 let cur = version_in(proj_dir, &content);
                 let title = [crate::standing::title(system)];
-                let block = new_rows(p, name, proj_dir, &title, None, cur, &[], &[])?;
+                let block = new_rows(p, name, proj_dir, &NewRows::of(&title, cur))?;
                 let id = md::row_id(&block[0]).context("a new standing epic got no id")?;
                 write_sheet(
                     &sheet,

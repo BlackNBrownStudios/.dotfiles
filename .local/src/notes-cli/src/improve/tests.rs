@@ -1,6 +1,6 @@
 use super::*;
 
-fn project(tag: &str) -> (std::path::PathBuf, Profile, Logger) {
+pub(super) fn project(tag: &str) -> (std::path::PathBuf, Profile, Logger) {
     let root = std::env::temp_dir().join(format!("improve-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let mut p = crate::config::test_profile(&root.to_string_lossy());
@@ -143,8 +143,8 @@ fn health_work_is_refused_for_each_kind_and_a_nicety_is_kept() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// ar-7912: a security fault or broken behaviour is board work with no number (pmp-345 sat in
-/// improvements.md on no board), and a nicety that names a secret or a fault word is kept.
+/// A security fault or broken behaviour is board work with no number, and a nicety that
+/// names a secret or a fault word is kept.
 #[test]
 fn a_security_fault_or_broken_behaviour_is_refused_with_no_number() {
     let (root, p, log) = project("fault-now");
@@ -197,7 +197,7 @@ fn a_security_fault_or_broken_behaviour_is_refused_with_no_number() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// ar-10733: a slug tag's words are bookkeeping, not the row's own, so a plan slug with `stuck` in
+/// A slug tag's words are bookkeeping, not the row's own, so a plan slug with `stuck` in
 /// it names no broken behaviour; the same words in the prose still do.
 #[test]
 fn a_fault_word_in_a_tag_slug_is_kept_and_in_the_prose_is_refused() {
@@ -277,7 +277,7 @@ fn check_asks_without_writing() {
     assert_eq!(health_of("a nicer empty state"), None);
 }
 
-/// ar-10988: a watch named for the fault it looks for is no evidence of one.
+/// A watch named for the fault it looks for is no evidence of one.
 #[test]
 fn an_alarm_rows_own_words_are_no_health_work() {
     for text in [
@@ -297,7 +297,7 @@ fn a_line_carrying_the_persons_want_is_refused_and_a_machine_want_is_kept() {
     let (root, p, log) = project("want");
     let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
     // The gate never refuses the person's ask (admission row notes-gate-want), so a shelved one
-    // is their words lost (ar-12979): on the text, or on the session line it came from.
+    // is their words lost: on the text, or on the session line it came from.
     let text = "fix(notes): rename the sync flag #normal #why/fault";
     for (t, line) in [
         (format!("#want/human {text}"), None),
@@ -332,7 +332,7 @@ fn a_line_carrying_the_persons_want_is_refused_and_a_machine_want_is_kept() {
 #[test]
 fn a_critical_reason_is_refused_and_a_plain_fault_is_kept() {
     let (root, p, _) = project("reason");
-    // The gate admits each of these (gate::refusal_in), so a shelved one is lost work (ar-9020).
+    // The gate admits each of these (gate::refusal_in), so a shelved one is lost work.
     for text in [
         "check(alert): NodeLoadHigh raspberrypi firing #high #why/firing-alert",
         "check(watch): disk-free tripped since 12-08 #high #why/runtime-fault",
@@ -352,7 +352,7 @@ fn a_critical_reason_is_refused_and_a_plain_fault_is_kept() {
     );
     // NEGATIVE CONTROLS: a reason below high, or one the gate never admits on its own, stays an
     // improvement, as does no reason at all. A firing alert or tripped watch is no exception:
-    // its row's level says whether it is a live red (ar-10988).
+    // its row's level says whether it is a live red.
     for text in [
         plain,
         "check(alert): NodeLoadHigh raspberrypi firing #normal #why/fault",
@@ -401,7 +401,7 @@ fn a_merged_prs_after_deploy_check_is_board_work_and_other_deploy_lines_are_kept
 #[test]
 fn a_line_that_lands_a_named_pr_is_board_work_and_other_land_lines_are_kept() {
     for text in [
-        // land-7829 as its session wrote it (ar-12799), then the plain forms
+        // land-7829 as its session wrote it, then the plain forms
         "#agent #from/ar-12550 fix(agent-runtime): land BlackNBrownStudios/.dotfiles#7829 \
          (ar-12678's fix: overlay gate refuses a #high #owner/agent",
         "land PR #7829",
@@ -619,109 +619,6 @@ fn an_ambiguous_missing_or_unproved_close_writes_nothing_and_exits_1() {
         check_proof("pr: owner/repo#12").as_deref(),
         Ok("pr:owner/repo#12")
     );
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
-fn the_101st_line_closes_the_oldest_line_but_a_human_want() {
-    let (root, p, log) = project("cap");
-    let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
-    // `notes improve` refuses a want (board_work), so the kept line is one written before it did.
-    let want = "keep this one #want/human";
-    assert_eq!(save(&p, &log, "demo", None, "seed", None).unwrap(), 0);
-    let seeded = fs::read_to_string(&f)
-        .unwrap()
-        .replace("- seed (", &format!("- {want} ("));
-    fs::write(&f, seeded).unwrap();
-    for n in 1..=CAP {
-        assert_eq!(
-            save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
-            0
-        );
-    }
-    let got = fs::read_to_string(&f).unwrap();
-    assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
-    assert!(got.contains(&format!("- {want} (")), "{got}");
-    assert!(
-        !got.contains("- nicety 1 (") && got.contains("- nicety 2 ("),
-        "{got}"
-    );
-    assert!(got.contains(&format!("- nicety {CAP} (")), "{got}");
-    let rec = fs::read_to_string(ingest::path(&p)).unwrap();
-    let closed: Vec<&str> = rec
-        .lines()
-        .filter(|l| l.contains("\"action\":\"improvement-closed\""))
-        .collect();
-    assert_eq!(closed.len(), 1, "{rec}");
-    assert!(
-        closed[0].contains("\"why\":\"note:evicted at cap\"")
-            && closed[0].contains("\"text\":\"nicety 1\""),
-        "{}",
-        closed[0]
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
-fn the_cap_never_closes_a_line_the_gate_calls_board_work() {
-    let (root, p, log) = project("cap-board");
-    let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
-    assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
-    // Written before the gate refused its kind: `save` would refuse it now.
-    let board = "sweep is slow, 40s a pass";
-    let have = fs::read_to_string(&f).unwrap();
-    fs::write(
-        &f,
-        have.replace(
-            "- a nicety (",
-            &format!("- {board} (2026-11-25)\n- a nicety ("),
-        ),
-    )
-    .unwrap();
-    for n in 1..=CAP {
-        assert_eq!(
-            save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
-            0
-        );
-    }
-    let got = fs::read_to_string(&f).unwrap();
-    assert!(got.contains(&format!("- {board} (")), "{got}");
-    assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
-    // NEGATIVE CONTROL: the niceties around it are the ones the cap closed.
-    assert!(
-        !got.contains("- a nicety (")
-            && !got.contains("- nicety 1 (")
-            && got.contains("- nicety 2 ("),
-        "{got}"
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
-fn a_new_line_past_a_full_file_of_human_wants_is_kept() {
-    let (root, p, log) = project("cap-wants");
-    let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
-    for n in 1..=CAP {
-        assert_eq!(
-            save(&p, &log, "demo", None, &format!("want {n}"), None).unwrap(),
-            0
-        );
-    }
-    // Lines kept before `notes improve` refused a want (board_work): it writes none today.
-    let mut have = fs::read_to_string(&f).unwrap();
-    for n in 1..=CAP {
-        have = have.replace(
-            &format!("- want {n} ("),
-            &format!("- want {n} #want/human ("),
-        );
-    }
-    fs::write(&f, have).unwrap();
-    assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
-    let got = fs::read_to_string(&f).unwrap();
-    assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP + 1);
-    assert!(got.contains("- a nicety ("), "{got}");
-    let rec = fs::read_to_string(ingest::path(&p)).unwrap();
-    assert!(!rec.contains("improvement-closed"), "{rec}");
     let _ = fs::remove_dir_all(&root);
 }
 

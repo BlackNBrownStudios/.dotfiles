@@ -255,7 +255,7 @@ EOF
   run item_brief "$it"
   assert_output --partial 'it is on Forgejo (git.example.test/o/game), not GitHub'
   assert_output --partial '| curl -s -K - https://git.example.test/api/v1/repos/o/game/pulls/12'
-  assert_output --partial 'git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>'
+  assert_output --partial 'git worktree add ~/.worktrees/<repo>-<dir> <head> &&'
   assert_output --partial 'POST https://git.example.test/api/v1/repos/o/game/issues/12/comments'
   # ar-10037: the close waits on the comment's 201, and a non-201 POST or PATCH fails the item naming the status (ar-11251: Forgejo answers a PATCH close 201)
   assert_output --partial "issues/12/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://git.example.test/api/v1/repos/o/game/pulls/12 with {\"state\": \"closed\"}, reading its status the same way."

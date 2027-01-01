@@ -942,6 +942,9 @@ mod tests {
         fn run(&self, _: &str, _: &[&str], _: bool) -> (i32, String) {
             (1, String::new())
         }
+        fn failed_units(&self) -> Option<String> {
+            None
+        }
     }
 
     #[test]

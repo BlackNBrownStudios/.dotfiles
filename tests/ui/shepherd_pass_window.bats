@@ -23,7 +23,8 @@ setup() {
   agent_conf_seed
   agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 0   # these drive passes back to back; the hold has its own test in integ
   export AGENTCTL_NAME=shepherd-test AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
-  mkdir -p "$FLEET_SHEPHERD_DIR" "$HOME/.dotfiles"
+  export SHLOG="$FLEET_SHEPHERD_DIR/log.d/live-${FLEET_HOST:-$(uname -n | cut -d. -f1)}.md" # this machine's segment of log.md
+  mkdir -p "$FLEET_SHEPHERD_DIR/log.d" "$HOME/.dotfiles"
   jq -n '{schema:1, main:[], sessions:[{target:"a", bucket:"STALLED", nudged:false, escalated:false, labels:[], fact:"f", close:{verdict:"after"}}]}' > "$FLEET_STATE_FILE"
   # fleet-state.service's start (agent-core state refresh): the document, generated now
   stub_bin state-refresh 'jq ".generated_epoch = (now | floor)" "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.r" && mv "$FLEET_STATE_FILE.r" "$FLEET_STATE_FILE"'
@@ -91,7 +92,7 @@ said() {
   [ ! -e "$HOME/tmx.calls" ]
   # The pass ended having logged a move: the next run scores it WORKED and starts another in the
   # finished pass's pane.
-  echo "- moved a" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- moved a" >> "$SHLOG"
   run "$SH" run
   assert_success
   ended
@@ -118,7 +119,7 @@ said() {
   assert_equal "$(pass_id)" "$id"
   assert_equal "$(windows hub)" 'base shepherd'
   # Negative control: the same pass idle past the limit is replaced, in the same pane and window.
-  echo "- answered the human" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- answered the human" >> "$SHLOG"
   live "$id" idle
   run "$SH" run
   assert_success
@@ -152,7 +153,7 @@ said() {
   assert_equal "$(jq -r .attach <<< "$output")" "tmux -L $SRV attach -t hub:shepherd"
   # idle, it is replaced: its pane outside the pass session closes, and the next pass gets the pass window
   live "$id" idle "dotfiles:$where"
-  echo "- moved a" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- moved a" >> "$SHLOG"
   run "$SH" run
   assert_success
   ran
@@ -186,7 +187,7 @@ said() {
   local reused; reused="$(t new-window -d -P -F '#{pane_id}' -t '=dotfiles:' -n mine "'$REAL_TMUX' -L $SRV wait-for hold")"
   t set-option -p -t "$reused" @shepherd_pass 1
   local other; other="$(t new-window -d -P -F '#{pane_id}' -t '=hub:' -n shepherd "'$REAL_TMUX' -L $SRV wait-for hold")"
-  echo "- moved a" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- moved a" >> "$SHLOG"
   run "$SH" run
   assert_success
   ran
@@ -206,7 +207,7 @@ said() {
   ended
   assert_equal "$(tail -n 1 "$HOME/pass.config")" "$HOME/.claude-acct2"
   [ ! -e "$HOME/pages" ]
-  echo "- moved a" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- moved a" >> "$SHLOG"
   STUB_NO_ROOM=1 run "$SH" run
   assert_success
   ended
@@ -261,7 +262,7 @@ said() {
   assert_equal "$(window_of "$pane")" shepherd
   assert_equal "$(windows hub)" 'base shepherd'
   assert_equal "$(windows dotfiles)" 'claude'
-  echo "- moved a" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- moved a" >> "$SHLOG"
   live "$id" idle
   run "$SH" run
   assert_success

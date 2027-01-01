@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
 """fact-owners - one home per derived fact, enforced.
 
-  fact-owners check [--doc DOC] [--cells|--pins|--copies|--generated|--debt|--rows] [FILE...]
-  fact-owners scan  [--doc DOC]          what the generated rules and the copy regexes find that no Debt entry covers
+  fact-owners check [--owners FILE] [--cells|--pins|--copies|--generated|--debt|--rows] [FILE...]
+  fact-owners scan  [--owners FILE]         what the generated rules and the copy regexes find that no Debt entry covers
   fact-owners count [--unowned|--debt|--json]   rows=N owner_debt=N unowned=N: unowned counts copies of the N rowed facts only
   fact-owners files                      the tracked files the copies are looked for in
-  fact-owners names [--doc DOC]          the names a plan's `Owners:` line may use: each row's key, each writer's file, each store
+  fact-owners names [--owners FILE]         the names a plan's `Owners:` line may use: each row's key, each writer's file, each store
 
-The Owners table in .local/src/docs/fleet-states.md names each fact's writer, its home, a forbidden
-copy (a `grep -E` regex), its lock, its pinning tests and its Debt: known copies still to remove,
-each with the open board row that removes it. `check` fails on a copy outside the writer that is
-not Debt, on a Debt entry that no longer matches (delete it), on a Debt count above the table's
-`Debt pinned: N` line, and on the generated rules of .config/fact-owners/rules.json: vocabulary
-literals, raw-input reads, config-key readers and schema tags. Rules and rows are data; this file
-is the mechanism. Why: the table alone covered only facts that had already drifted.
+The Owners rows live in .config/fact-owners/owners.json: each fact the fleet's scripts share has one
+writer, and every other script reads its home or calls that writer. A row names the fact (a fact that
+opens with `` `key`: `` has a key the generated rules and a plan's Owners: line use), its writer
+(`path:fn`, `private:path:fn` in the private repo), its home, a forbidden copy (a `grep -E` regex),
+its lock, its pinning tests (a bats @test, a Rust test fn, or `private:<name>`) and its Debt.
+
+`check` fails when a row's copy matches a line outside its writer's file (Rust test modules and tests/
+skipped); a generated rule of .config/fact-owners/rules.json finds a vocabulary list, a raw two-field
+read, a config key no reader reads or an untagged schema field outside a row's home; a writer function
+is missing; a lock takes no flock or its writer never calls it; a pin does not exist.
+
+Debt is a known copy still to be removed: `` `path` (ar-N) `` entries naming the open board row that
+removes it. A copy not listed fails, an entry that no longer holds a copy fails (delete it), and the
+count must equal `debt_pinned`, so debt only shrinks. The pin rises only in the PR that adds a row,
+widens its regex or widens the trees scanned. An entry ending in `/` covers a split tool's folder.
 
 It measures the facts that have a row, never the project: where an agent store lives and who
 writes it is the store registry's (.config/agent-stores/stores.json, checked by agent-store-check).
+Rows and rules are data; this file is the mechanism.
 """
 import functools
 import json
@@ -30,7 +39,7 @@ from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 from dotfiles_tree import HOME, TREES, code_lines, private_root  # noqa: E402
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
-DOC_REL = ".local/src/docs/fleet-states.md"
+OWNERS_REL = ".config/fact-owners/owners.json"
 RULES_REL = ".config/fact-owners/rules.json"
 STORES_REL = ".config/agent-stores/stores.json"
 BOARDS = [os.path.join(HOME, ".notes/lab/projects/current/agent-runtime/README.md")]
@@ -38,7 +47,6 @@ BOARDS = [os.path.join(HOME, ".notes/lab/projects/current/agent-runtime/README.m
 # public CI cannot look. Why: VOIDABLE got in there, 36 minutes after UNRATED_ENDS (private #707).
 PRIVATE_TREES = [".local/bin/", ".local/lib/", ".claude/"]
 COLS = ["fact", "writer", "home", "copy", "lock", "pinned", "debt"]
-SEP = "\x1e"
 KNOWN_FLAGS = {"cells", "pins", "copies", "generated", "debt", "rows", "unowned", "json"}
 
 
@@ -50,38 +58,51 @@ def read(path):
         return f.read()
 
 
-def is_binary(path):
-    with open(path, "rb") as f:
-        return b"\0" in f.read(8000)
+def load_owners(path):
+    """The Owners file as {debt_pinned, rows}, each row a dict of COLS plus its `key` (a fact that opens
+    with `` `key`: ``, else None). A file that is missing or malformed exits 1 naming it, never reads as no
+    rows: the plan check and the gate would pass on nothing (ar-12487)."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        if not isinstance(data, dict) or not isinstance(data.get("rows"), list) or not data["rows"]:
+            raise ValueError("no rows list")
+        if not isinstance(data.get("debt_pinned"), int) or isinstance(data["debt_pinned"], bool):
+            raise ValueError("debt_pinned is not an integer")
+        rows = []
+        for i, r in enumerate(data["rows"]):
+            if not isinstance(r, dict) or set(r) != set(COLS) or not all(isinstance(v, str) for v in r.values()):
+                raise ValueError(f"row {i} is not an object of the string fields {', '.join(COLS)}")
+            m = re.match(r"`([a-z0-9-]+)`:? ", r["fact"])
+            rows.append(dict(r, key=m.group(1) if m else None))
+        return {"debt_pinned": data["debt_pinned"], "rows": rows}
+    except (OSError, ValueError) as e:
+        sys.exit(f"fact-owners: cannot read the Owners file {path}: {e}")
 
 
-def rows_of(doc):
-    """Owners rows as dicts: the table that starts at the `| Fact | Writer |` header."""
-    out, on = [], False
-    for ln in read(doc).splitlines():
-        if re.match(r"\| Fact \| Writer \| Home \| Forbidden copy \|", ln):
-            on = True
-            continue
-        if not on or re.match(r"\|[ -]+\|", ln) and set(ln) <= set("| -"):
-            continue
-        if on and not ln.startswith("|"):
-            break
-        cells = [c.strip().replace(SEP, "|") for c in ln.replace("\\|", SEP).strip().strip("|").split("|")]
-        cells += [""] * (len(COLS) - len(cells))
-        r = dict(zip(COLS, cells))
-        m = re.match(r"`([a-z0-9-]+)`:? ", r["fact"])
-        r["key"] = m.group(1) if m else None
-        out.append(r)
-    return out
+_OWNERS = {}
+
+
+def rows_of(path):
+    if path not in _OWNERS:
+        _OWNERS[path] = load_owners(path)
+    return _OWNERS[path]["rows"]
+
+
+def pinned_count(path):
+    rows_of(path)
+    return _OWNERS[path]["debt_pinned"]
 
 
 def spans(cell):
     return cell.split("`")[1::2]
 
 
-def pinned_count(doc):
-    m = re.search(r"^Debt pinned: (\d+)", read(doc), re.M)
-    return int(m.group(1)) if m else None
+def is_binary(path):
+    with open(path, "rb") as f:
+        return b"\0" in f.read(8000)
+
+
 
 
 def debt_entries(r):
@@ -188,10 +209,10 @@ def writer_files(r):
     return out
 
 
-def row_names(doc):
+def row_names(owners):
     """What a plan's `Owners:` line (planning.md) may name: a row's key, or the file of a writer it lists."""
     out = set()
-    for r in rows_of(doc):
+    for r in rows_of(owners):
         if r["key"]:
             out.add(r["key"])
         for s in spans(r["writer"]):
@@ -220,10 +241,10 @@ def store_names():
 
 # ---- the table's own checks (moved from tests/unit/fleet_states_doc.bats) ----------------------
 
-def check_cells(doc):
-    bad, rows = [], rows_of(doc)
+def check_cells(owners):
+    bad, rows = [], rows_of(owners)
     if not rows:
-        return ["no Owners table in " + doc]
+        return ["no rows in " + owners]
     for r in rows:
         for c in ("writer", "home", "copy", "lock", "pinned"):
             if not r[c]:
@@ -262,13 +283,13 @@ def check_cells(doc):
     return bad
 
 
-def check_pins(doc):
+def check_pins(owners):
     bad = []
     tests = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(ROOT, "tests")) for f in fs]
     bats = "\n".join(read(f) for f in tests if f.endswith(".bats"))
     rs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(ROOT, ".local/src")) for f in fs if f.endswith(".rs")]
     rs_fns = None
-    for r in rows_of(doc):
+    for r in rows_of(owners):
         for name in spans(r["pinned"]):
             if name.startswith("private:"):
                 if not PRIVATE:
@@ -331,9 +352,9 @@ def in_test_module(path, num):
     return int(num) >= _TEST_START[path]
 
 
-def check_copies(doc, files, debt_ok=True):
+def check_copies(owners, files, debt_ok=True):
     bad = []
-    for r in rows_of(doc):
+    for r in rows_of(owners):
         hits, err = copy_hits(r, files)
         if err:
             bad.append(err)
@@ -367,38 +388,38 @@ def entry_files(path):
     return [os.path.join(ROOT, path)]
 
 
-def check_debt(doc, files):
+def check_debt(owners, files):
     """A Debt entry names an existing file and still matches; the count stays under the pin."""
     bad, n = [], 0
-    for r in rows_of(doc):
+    for r in rows_of(owners):
         entries = debt_entries(r)
         n += len(entries)
         hits = {os.path.realpath(p) for p, _ in copy_hits(r, files)[0]}
         if r["key"]:
-            hits |= {os.path.realpath(p) for _, p, _ in generated_hits(doc, files, r["key"])}
+            hits |= {os.path.realpath(p) for _, p, _ in generated_hits(owners, files, r["key"])}
         for path, row in entries:
             if path.startswith("private:") and not PRIVATE:
                 continue
             if not any(os.path.exists(f) for f in entry_files(path)):
                 bad.append(f"{r['fact']}: debt {path} does not exist")
             elif not any(entry_covers(f, h) for f in entry_files(path) for h in hits):
-                bad.append(f"{r['fact']}: debt {path} ({row}) is no longer a copy: delete the entry and lower Debt pinned")
-    pin = pinned_count(doc)
+                bad.append(f"{r['fact']}: debt {path} ({row}) is no longer a copy: delete the entry and lower debt_pinned")
+    pin = pinned_count(owners)
     if pin is None:
-        bad.append("no `Debt pinned: N` line in " + doc)
+        bad.append("no debt_pinned in " + owners)
     elif n > pin:
-        bad.append(f"debt entries {n} are above Debt pinned {pin}: a copy is listed, not removed")
+        bad.append(f"debt entries {n} are above debt_pinned {pin}: a copy is listed, not removed")
     elif n < pin:
-        bad.append(f"debt entries {n} are below Debt pinned {pin}: lower the pin so debt only shrinks")
+        bad.append(f"debt entries {n} are below debt_pinned {pin}: lower the pin so debt only shrinks")
     return bad
 
 
-def check_rows(doc):
+def check_rows(owners):
     ids = board_open()
     if ids is None:
         return []
     bad = []
-    for r in rows_of(doc):
+    for r in rows_of(owners):
         for path, row in debt_entries(r):
             if row not in ids:
                 bad.append(f"{r['fact']}: debt {path} names {row}, which is not on the board")
@@ -546,7 +567,7 @@ def raw_hits(rule, files):
 _HITS = {}
 
 
-def generated_hits(doc, files, key=None):
+def generated_hits(owners, files, key=None):
     memo = (key, tuple(files))
     if memo not in _HITS:
         _HITS[memo] = _generated_hits(files, key)
@@ -565,8 +586,8 @@ def _generated_hits(files, key):
     return out
 
 
-def check_generated(doc, files, debt_ok=True):
-    keys = {r["key"]: r for r in rows_of(doc) if r["key"]}
+def check_generated(owners, files, debt_ok=True):
+    keys = {r["key"]: r for r in rows_of(owners) if r["key"]}
     bad, rules = [], load_rules()
     for kind in ("vocab", "raw"):
         for rule in rules.get(kind, []):
@@ -580,7 +601,7 @@ def check_generated(doc, files, debt_ok=True):
             continue
         if empty:
             bad.append(f"rule {rule['name']}: its source {json.dumps(rule['source'])} yields no words, so it can find no copy")
-    for row, path, msg in generated_hits(doc, files):
+    for row, path, msg in generated_hits(owners, files):
         r = keys.get(row)
         if r and debt_ok and covered(r, path):
             continue
@@ -608,23 +629,23 @@ def check_generated(doc, files, debt_ok=True):
 
 # ---- commands ----------------------------------------------------------------------------------
 
-def unowned(doc, files):
+def unowned(owners, files):
     n = 0
-    for r in rows_of(doc):
+    for r in rows_of(owners):
         hits, _ = copy_hits(r, files)
         n += sum(1 for p, _ in hits if not covered(r, p))
-    keys = {r["key"]: r for r in rows_of(doc) if r["key"]}
-    n += sum(1 for row, p, _ in generated_hits(doc, files) if not (row in keys and covered(keys[row], p)))
+    keys = {r["key"]: r for r in rows_of(owners) if r["key"]}
+    n += sum(1 for row, p, _ in generated_hits(owners, files) if not (row in keys and covered(keys[row], p)))
     return n
 
 
-def count_line(doc, files, flags):
+def count_line(owners, files, flags):
     """What `count` prints: rows=N leads, since unowned counts copies of the rowed facts only."""
-    rows = rows_of(doc)
+    rows = rows_of(owners)
     d = sum(len(debt_entries(r)) for r in rows)
     if "debt" in flags:  # first, so the debt count never pays for the scan (`--debt` beats `--unowned`)
         return str(d)
-    u = unowned(doc, files)
+    u = unowned(owners, files)
     if "unowned" in flags:
         return str(u)
     if "json" in flags:
@@ -637,12 +658,12 @@ def main(argv):
         print(__doc__.strip().split("\n\n")[0], file=sys.stderr)
         return 2
     cmd, args = argv[0], argv[1:]
-    doc, only, files, flags = os.path.join(ROOT, DOC_REL), None, [], set()
+    owners, only, files, flags = os.path.join(ROOT, OWNERS_REL), None, [], set()
     i = 0
     while i < len(args):
         a = args[i]
-        if a == "--doc" and i + 1 < len(args):
-            doc = args[i + 1]
+        if a == "--owners" and i + 1 < len(args):
+            owners = args[i + 1]
             i += 1
         elif a.startswith("--") and a[2:] in KNOWN_FLAGS:
             flags.add(a[2:])
@@ -653,34 +674,34 @@ def main(argv):
             files.append(a)
         i += 1
     if cmd == "names":
-        print("\n".join(sorted(row_names(doc) | store_names())))
+        print("\n".join(sorted(row_names(owners) | store_names())))
         return 0
     files = files or owned_files()
     if cmd == "files":
         print("\n".join(files))
         return 0
     if cmd == "count":
-        print(count_line(doc, files, flags))
+        print(count_line(owners, files, flags))
         return 0
     if cmd == "scan":
-        bad = check_generated(doc, files) + check_copies(doc, files)
+        bad = check_generated(owners, files) + check_copies(owners, files)
         print("\n".join(bad) if bad else "no unowned copy")
         return 1 if bad else 0
     bad = []
     parts = flags & {"cells", "pins", "copies", "generated", "debt", "rows"}
     run = parts or {"cells", "pins", "copies", "generated", "debt", "rows"}
     if "cells" in run:
-        bad += check_cells(doc)
+        bad += check_cells(owners)
     if "pins" in run:
-        bad += check_pins(doc)
+        bad += check_pins(owners)
     if "copies" in run:
-        bad += check_copies(doc, files)
+        bad += check_copies(owners, files)
     if "generated" in run:
-        bad += check_generated(doc, files)
+        bad += check_generated(owners, files)
     if "debt" in run:
-        bad += check_debt(doc, files)
+        bad += check_debt(owners, files)
     if "rows" in run:
-        bad += check_rows(doc)
+        bad += check_rows(owners)
     print("\n".join(bad))
     return 1 if bad else 0
 
