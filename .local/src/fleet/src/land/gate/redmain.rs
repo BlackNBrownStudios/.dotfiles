@@ -19,6 +19,9 @@ use crate::land::plumb::lastline;
 /// The base is still red with time left: the landing waits and asks again.
 pub const WAIT: i32 = 4; // mechanism: read by the landing's red-main wait alone
 
+/// The base is red and the PR sits in its merge queue already: the landing goes on, and leaves it where it is.
+pub const KEEP: i32 = 5; // mechanism: read by the landing's red-main wait alone
+
 /// One read. AGAIN once an earlier read said the base is red, LEFT the seconds the wait has, POLL the seconds between
 /// reads, and FILES the scratch file that keeps the PR's changed files between them, so a wait asks the forge once.
 // gate: al-red-main
@@ -111,7 +114,7 @@ fn red(c: &Ctx, again: bool, left: u64, poll: u64, tests: &str) -> Gate {
     let queued = || c.queued_id(base).is_ok_and(|id| !id.is_empty());
     if !again && queued() {
         println!("red-main: {base} reads red, but #{pr} is already in its merge queue, so nothing is held");
-        return Ok(());
+        return Err(Stop::Exit(KEEP));
     }
     if left == 0 {
         eprintln!("{tests}");

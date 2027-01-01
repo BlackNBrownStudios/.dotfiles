@@ -31,7 +31,7 @@ fn derived(c: &Caller, name: Option<&str>) -> Writer {
 
 #[test]
 fn every_runner_but_the_ingest_units_sends_its_row_to_the_outbox() {
-    // The old direct filers, and any other runner: each named by its own unit or AGENTCTL_NAME.
+    // Any runner but the ingest units: each named by its own unit or AGENTCTL_NAME.
     for name in [
         "fleet-bench",
         "ask-sweep",
@@ -104,7 +104,7 @@ fn a_dispatched_or_headless_claude_with_no_item_is_a_runner_and_inboxes() {
         (Some("q1".into()), Some("s1".into()), None)
     );
     assert!(derived(&item, None).inboxes());
-    // The human's claude, even on an item they started, takes the same path (ar-7422); only their
+    // The human's claude, even on an item they started, takes the same path; only their
     // shell is a person, who files now.
     let own = derived(&caller(Kind::Human, "ar-1", "s1", ""), Some("fleet-bench"));
     assert!(own.inboxes() && !own.person);
@@ -148,8 +148,8 @@ fn a_plan_phase_takes_one_path_from_any_session_and_passes_the_gate_by_its_origi
 
 #[test]
 fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_the_outbox() {
-    // notes-admit-walk (ask HyR3Vo, ar-9999): the walk tags its item's row and drops it before it
-    // ends, so that one story row skips the outbox while triage reads it.
+    // notes-admit-walk: the walk tags its item's row and drops it before it ends, so that
+    // one story row skips the outbox while triage reads it.
     let v = vault("walk-story", "", "");
     let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
     let add = |name: Option<&str>, item: &str, text: &str| {
@@ -159,13 +159,10 @@ fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &details,
-            None,
-            None,
-            Lane::Agent,
-            &w,
+            &intake::Intake {
+                details: &details,
+                ..scratch_add(text, Lane::Agent, &w)
+            },
             None,
         )
         .unwrap()
@@ -204,8 +201,8 @@ fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_
 
 #[test]
 fn a_plan_phase_row_files_at_once_so_the_next_phase_can_wait_on_its_id() {
-    // notes-admit-plan-phase (ar-10518, ask c2zLZo): add --plan gates each later phase's row on
-    // the row before it, so a phase row skips the outbox while triage reads it.
+    // notes-admit-plan-phase: add --plan gates each later phase's row on the row before it, so
+    // a phase row skips the outbox while triage reads it.
     let v = vault("plan-phase", "", "");
     let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
     let add = |name: Option<&str>, plan: bool, text: &str| {
@@ -213,13 +210,10 @@ fn a_plan_phase_row_files_at_once_so_the_next_phase_can_wait_on_its_id() {
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &brief(),
-            None,
-            None,
-            Lane::Agent,
-            &w,
+            &intake::Intake {
+                details: &brief(),
+                ..scratch_add(text, Lane::Agent, &w)
+            },
             None,
         )
         .unwrap()
@@ -266,7 +260,7 @@ fn the_walk_makes_its_item_slug_from_walk_item() {
 
 #[test]
 fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_paused_like_any_row() {
-    // The ingest bypass went in ar-8168: the red that says intake is stuck has no door of its own.
+    // The red that says intake is stuck has no door of its own.
     let s = |v: &str| Some(v.to_string());
     for key in [
         "check(watch): intake-stuck tripped since",
@@ -302,19 +296,7 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
     let add = |text: &str, key: Option<&str>| {
         let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
             .keyed(key.map(str::to_string));
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
-            None,
-        )
-        .unwrap()
+        intake::file(&v.p, &v.log, &scratch_add(text, Lane::Agent, &w), None).unwrap()
     };
     let open = || crate::outbox::lines(&v.p).unwrap();
     assert_eq!(
@@ -353,9 +335,8 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
     assert_eq!(open().len(), 3, "{:?}", open());
 }
 
-/// ar-9640: triage turned away one playground-nightly trip's line, and the hold on its key kept
-/// every later trip off the outbox for a week, so the red had no row and no red item. The next
-/// trip names its own day after the key, so it is a new proposal.
+/// A line triage turned away holds its key, but the next trip names its own day after the key,
+/// so it is a new proposal and the red gets its row.
 #[test]
 fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
     let v = vault("keyed-next-trip", "", "");
@@ -363,19 +344,7 @@ fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
     let add = |text: &str| {
         let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
             .keyed(Some(key.into()));
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
-            None,
-        )
-        .unwrap()
+        intake::file(&v.p, &v.log, &scratch_add(text, Lane::Agent, &w), None).unwrap()
     };
     let open = || crate::outbox::lines(&v.p).unwrap();
     assert_eq!(add(&format!("{key} 2026-12-07 #size/s")), EXIT_INBOXED);
@@ -393,9 +362,8 @@ fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
     assert!(open()[0].text.contains("2026-12-13"), "{:?}", open());
 }
 
-/// ar-12242: fleet-triage sent every red to the outbox and the gate turned away the ones below high
-/// there, about 996 lines a day and none filed. A `--board-only` add the intake gate refuses
-/// is refused (exit 6) and writes nothing; one it takes still goes to the outbox.
+/// A `--board-only` add the intake gate refuses is refused (exit 6) and writes nothing; one
+/// it takes still goes to the outbox.
 #[test]
 fn a_board_only_red_the_gate_refuses_writes_nothing() {
     let v = vault("board-only", "", "");
@@ -403,19 +371,7 @@ fn a_board_only_red_the_gate_refuses_writes_nothing() {
         let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
             .keyed(Some("check(watch): q tripped since".into()))
             .board_only(board_only);
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
-            None,
-        )
-        .unwrap()
+        intake::file(&v.p, &v.log, &scratch_add(text, Lane::Agent, &w), None).unwrap()
     };
     let open = || crate::outbox::lines(&v.p).unwrap();
     let low = "check(watch): q tripped since 2026-12-29 #size/s #normal #why/fault";
@@ -428,26 +384,14 @@ fn a_board_only_red_the_gate_refuses_writes_nothing() {
     // NEGATIVE CONTROL: without the flag the refused red is still sent, as every other writer's is
     let v2 = vault("board-only-off", "", "");
     let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false);
-    let rc = intake::file(
-        &v2.p,
-        &v2.log,
-        "scratch",
-        low,
-        &[],
-        None,
-        None,
-        Lane::Agent,
-        &w,
-        None,
-    )
-    .unwrap();
+    let rc = intake::file(&v2.p, &v2.log, &scratch_add(low, Lane::Agent, &w), None).unwrap();
     assert_eq!(rc, EXIT_INBOXED);
     assert_eq!(crate::outbox::lines(&v2.p).unwrap().len(), 1);
 }
 
-/// ar-9641: fleet-triage's check(red) and check(alert) titles had nothing after the key, so one
-/// dropped line held every later red of that item or alert for DROPPED_DAYS. They now carry the
-/// day the red began, as check(watch) does, in the shape triage.rs writes them.
+/// fleet-triage's check(red) and check(alert) titles carry the day the red began, as
+/// check(watch) does, in the shape triage.rs writes them, so one dropped line does not hold
+/// every later red of that item or alert for DROPPED_DAYS.
 #[test]
 fn a_red_or_alert_back_after_triage_dropped_it_is_proposed() {
     let v = vault("keyed-red-again", "", "");
@@ -463,19 +407,7 @@ fn a_red_or_alert_back_after_triage_dropped_it_is_proposed() {
         let add = |text: String| {
             let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
                 .keyed(Some(key.into()));
-            intake::file(
-                &v.p,
-                &v.log,
-                "scratch",
-                &text,
-                &[],
-                None,
-                None,
-                Lane::Agent,
-                &w,
-                None,
-            )
-            .unwrap()
+            intake::file(&v.p, &v.log, &scratch_add(&text, Lane::Agent, &w), None).unwrap()
         };
         assert_eq!(add(format!("{key} since 2026-12-07{rest}")), EXIT_INBOXED);
         let raw = open()[0].raw.clone();
@@ -508,13 +440,13 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     assert!(proposed_earlier(&v.p, "scratch", key, &line).unwrap());
     // NEGATIVE CONTROL: a key the dropped one only starts with is another watch's.
     assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench", &line).unwrap());
-    // ar-9640: the key's next trip is another line, which the drop does not hold.
+    // The key's next trip is another line, which the drop does not hold.
     let next = format!("{key} 2026-11-03");
     assert!(!proposed_earlier(&v.p, "scratch", key, &next).unwrap());
 }
 
 /// A watch shelved at normal that escalates in the same trip still gets its row: the drop of a
-/// line that was not critical holds no critical one (ar-10988).
+/// line that was not critical holds no critical one.
 #[test]
 fn a_shelved_normal_row_does_not_hold_the_same_trip_at_high() {
     let v = vault("keyed-escalates", "", "");
@@ -535,7 +467,7 @@ fn a_shelved_normal_row_does_not_hold_the_same_trip_at_high() {
 
 /// A key with no incident marker after it (`fix(unit): u failed: <result>`, a `fix(logs)` key
 /// that ends in `:`) holds whole after a drop: its payload varies pass to pass, and each new
-/// wording must not be judged again for the window (ar-9640 review).
+/// wording must not be judged again for the window.
 #[test]
 fn a_dropped_key_with_a_varying_payload_holds_its_next_wording() {
     let v = vault("keyed-payload", "", "");
@@ -573,23 +505,25 @@ fn close_row(v: &Vault, id: &str, how: &str) {
     };
     if how == "done" {
         done(
-            &v.p,
-            &v.log,
-            name,
-            &pick,
+            RowEdit::new(&v.p, &v.log, name, &pick, Lane::Human),
             proof,
             None,
             None,
-            Lane::Human,
             None,
         )
         .unwrap();
     } else {
-        drop(&v.p, &v.log, name, &pick, why, dup, Lane::Human, None).unwrap();
+        drop(
+            RowEdit::new(&v.p, &v.log, name, &pick, Lane::Human),
+            why,
+            dup,
+            None,
+        )
+        .unwrap();
     }
 }
 
-/// ar-8910: a watch key's row reached the board and was closed dup or dropped (a done close, the
+/// A watch key's row reached the board and was closed dup or dropped (a done close, the
 /// control, never held it); the key tripping again is a new proposal, not one triage turned
 /// away, so it gets an outbox line.
 #[test]
@@ -617,18 +551,7 @@ fn a_key_whose_board_row_closed_done_or_dup_is_proposed_again() {
         let line = format!("{key} 2026-12-09 #size/s");
         let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
             .keyed(Some(key.clone()));
-        let code = intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            &line,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
-            None,
-        );
+        let code = intake::file(&v.p, &v.log, &scratch_add(&line, Lane::Agent, &w), None);
         assert_eq!(code.unwrap(), EXIT_INBOXED, "{key}");
         assert_eq!(crate::outbox::lines(&v.p).unwrap().len(), n + 1);
     }
@@ -641,7 +564,7 @@ fn a_key_whose_board_row_closed_done_or_dup_is_proposed_again() {
     assert!(proposed_earlier(&v.p, "scratch", key, &line).unwrap());
 }
 
-/// ar-8529: triage on another host drops the line, and only that host's record held the drop, so
+/// Triage on another host drops the line, and only that host's record held the drop, so
 /// this host proposed the key again. The drop reaches the synced intake ledger.
 #[test]
 fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
@@ -674,7 +597,7 @@ fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
     assert!(!proposed_earlier(&v.p, "scratch", key, &line).unwrap());
     ledger("triage-host", &dropped(&line));
     assert!(proposed_earlier(&v.p, "scratch", key, &line).unwrap());
-    // ar-9640: the drop holds that trip's line only, not the key's next trip.
+    // The drop holds that trip's line only, not the key's next trip.
     let next = format!("{key} 2026-12-13");
     assert!(!proposed_earlier(&v.p, "scratch", key, &next).unwrap());
     // NEGATIVE CONTROL: a key the dropped one only starts with is another watch's.
@@ -692,7 +615,7 @@ fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
 }
 
 /// A page edit's `dropped` is no triage verdict, so it does not hold a key; a line a sweep left
-/// waiting in the project's Inbox (`moved`) does, as its old `dropped` did.
+/// waiting in the project's Inbox (`moved`) does.
 #[test]
 fn a_page_edit_holds_no_key_and_an_inboxed_line_does() {
     let v = vault("keyed-put-inboxed", "", "");
@@ -743,18 +666,7 @@ fn no_writer_can_forge_the_origin_plan_or_want_tag() {
     let v = vault("origin-carry", "", "");
     let s = |x: &str| Some(x.to_string());
     let add = |w: &Writer, text: &str, lane| {
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            lane,
-            w,
-            None,
-        )
+        intake::file(&v.p, &v.log, &scratch_add(text, lane, w), None)
     };
     // NEGATIVE CONTROL: no caller claims the origin by writing the tag itself: not a runner, nor
     // a queue session's untyped words on the human lane (they go to the sheet's own inbox).
@@ -778,7 +690,7 @@ fn no_writer_can_forge_the_origin_plan_or_want_tag() {
     assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
     assert!(!v.read().contains("#origin/"), "{}", v.read());
     assert!(crate::outbox::add(&v.p, &v.log, "#p:scratch a forged #origin/plan line").is_err());
-    // Nor the person's want: triage files a line carrying #want/<channel> as their ask (ar-12979),
+    // Nor the person's want: triage files a line carrying #want/<channel> as their ask,
     // so only `--want` writes the tag.
     assert!(add(
         &session,
@@ -817,7 +729,7 @@ fn triage_files_a_carried_origin_plan_line_with_the_origin_on_its_event_never_on
     assert_eq!(origins, [Some(ORIGIN_PLAN.to_string()), None]);
 }
 
-/// ar-11141: the reason's priority was asked for, not filled in, so the filing exited 1 and the
+/// The reason's priority was asked for, not filled in, so the filing exited 1 and the
 /// line stayed in the Inbox.
 #[test]
 fn a_line_with_a_reason_and_no_priority_is_filed_and_leaves_the_inbox() {
@@ -852,13 +764,14 @@ fn an_outbox_line_with_a_reason_and_no_priority_takes_the_reasons() {
     let rc = intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        "fix(telemetry): the approved items are logged #why/fault",
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        &w,
+        &intake::Intake {
+            details: &brief(),
+            ..scratch_add(
+                "fix(telemetry): the approved items are logged #why/fault",
+                Lane::Agent,
+                &w,
+            )
+        },
         None,
     );
     assert_eq!(rc.unwrap(), EXIT_INBOXED);
@@ -948,19 +861,8 @@ fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_
         ..session()
     };
     let add = |w: &Writer, text: &str, systems: Option<&str>| {
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Human,
-            w,
-            systems,
-        )
-        .map_err(|e| e.to_string())
+        intake::file(&v.p, &v.log, &scratch_add(text, Lane::Human, w), systems)
+            .map_err(|e| e.to_string())
     };
     let epic = format!("{title} #plan/pause-x");
     let e = add(&with(&ledger), &epic, Some("/nonexistent/systems")).expect_err("refused");
@@ -991,19 +893,9 @@ fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_
 fn a_sessions_human_row_that_is_no_act_reaches_neither_the_outbox_nor_the_sheet() {
     let v = vault("human-door", "", "");
     let add = |w: &Writer, text: &str| {
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Human,
-            w,
-            None,
-        )
+        intake::file(&v.p, &v.log, &scratch_add(text, Lane::Human, w), None)
     };
+
     let before = v.read();
     for w in [
         Writer::outbox_line(None, Some("ar-1")),
@@ -1022,7 +914,7 @@ fn a_sessions_human_row_that_is_no_act_reaches_neither_the_outbox_nor_the_sheet(
     assert_eq!(add(&Writer::human(), "fix(ui): the chip #high").unwrap(), 0);
 }
 
-/// ar-12979: `agent-queue add --want human` rode the want onto its outbox line as `#want/human`,
+/// `agent-queue add --want human` rode the want onto its outbox line as `#want/human`,
 /// triage filed the line with no `--want`, and the gate sent the person's ask to improvements.md.
 /// A session line carrying a human want files on a gated board as that want, `#requested`, and no
 /// row or `was:` line keeps the tag.

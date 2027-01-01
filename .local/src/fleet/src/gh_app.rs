@@ -126,6 +126,7 @@ impl App {
     /// A failure, marked in the cache so reads skip the App for FAIL_BACKOFF_S.
     fn fail(&self, msg: String) -> No {
         if self.cache.is_dir() {
+            // lossy: a back-off mark; the caller gets the failure itself.
             let _ = std::fs::write(self.cache.join("failed"), "");
         }
         No::Fail(msg)
@@ -228,6 +229,7 @@ impl App {
                     )
                 })
                 .collect();
+            // lossy: a cache; the next call asks GitHub again.
             let _ = agent_core::files::replace_private(&f, text.as_bytes());
             text
         };
@@ -285,6 +287,7 @@ impl App {
         if tok.is_empty() || tok == "null" {
             return Err(self.fail(format!("GitHub returned no token for {owner}")));
         }
+        // lossy: a cache; the next call asks for a token again.
         let _ = agent_core::files::replace_private(&f, format!("{sel} {tok}\n").as_bytes());
         // A selected-repos install would 404 every other repo of the owner: reads stay on the user.
         if sel != "all" {
