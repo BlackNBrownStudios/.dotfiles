@@ -199,7 +199,7 @@ fn budget_mark(ctx: &Ctx, slug: &str, n: i64, state: &str, line: &str) {
 }
 
 fn budget_page(ctx: &Ctx, title: &str, msg: &str) {
-    let r = format!("file:{}", ctx.ledger.join("log.md").display());
+    let r = format!("file:{}", super::ledger::live_log(&ctx.ledger).display());
     sys::page(&["-p", "high", "-t", title, "-r", &r, msg]);
 }
 

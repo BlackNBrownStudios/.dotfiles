@@ -14,8 +14,7 @@
 //! - `triage-spent-write --spent <lines>`: records the pass's spent causes and its held asks.
 //! - `triage-spent-ask --cause <c> --key <k> [--slugs --capability --final --found --closes
 //!   --route]`: given the items on stdin, the spent cause's ask, or none.
-//! - `triage-red-family -- <key> <cause>`, `triage-human-key -- <keys>` (exit 1 for none),
-//!   `triage-kind -- <key>`.
+//! - `triage-red-family -- <key> <cause>`, `triage-human-key -- <keys>` (exit 1 for none).
 //!
 //! A pass's causes, rows and red fixes run in process (pass.rs calls promote_run.rs), over the one
 //! log read the pass made.
@@ -141,7 +140,7 @@ fn add(text: &str, detail: &str, reason: &str, cause: &str) -> Result<String, i3
         WRITER
     };
     match run(&notes(&args), Some(name), false) {
-        (0, out) => improve::added_id(&out).ok_or_else(|| {
+        (0, out) => agent_core::sheet_rows::printed_id(&out).ok_or_else(|| {
             fleet_base::call::say(
                 WRITER,
                 "improve: the row was added but notes printed no id, so nothing claims it",

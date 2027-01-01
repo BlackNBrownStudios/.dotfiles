@@ -2,6 +2,7 @@
 //! inherits from it, the why and hold of one phase, and what a phase waits on.
 
 use super::addops::die;
+use super::board;
 use super::owners::Item;
 use super::planrun::By;
 use super::story::{self, Notes};
@@ -76,11 +77,7 @@ fn inherit(rows: &[Value], slug: &str, ids: Vec<String>, plan_prio: &str) -> Ran
             continue;
         };
         found.push(format!("{}:{rid}", row.at("project").text()));
-        let tags = match row.at("tags_cased") {
-            Value::Null => row.at("tags"),
-            t => t,
-        };
-        for t in tags.items().iter().filter_map(Value::as_str) {
+        for t in board::row_tags(row) {
             if let Some(x) = t.strip_prefix("needs/") {
                 needs.push_str(&format!(" needs:{x}"));
             }

@@ -161,7 +161,6 @@ details.csec > summary { cursor: pointer; }
 .cchip.warn, .cchip.prio.high { --c: var(--b-stalled); }
 .cchip.state::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: var(--sp-1); vertical-align: 1px; background: var(--c); }
 .cline.warn { color: var(--b-stalled); } .cline.bad { color: var(--b-needs); }
-.cline.vital b { display: inline-block; min-width: 5em; }
 .cline { font-size: var(--fs-sm); color: var(--muted); margin-bottom: var(--sp-2); }
 .cline.cbody { color: var(--ink); }
 .cline a { color: var(--accent); }
@@ -184,6 +183,7 @@ details.csec > summary { cursor: pointer; }
    the server's order (red first) and a row stretches to its tallest, which Card::drawn's row cap
    (hub_core::cards::ROWS_SHOWN) keeps close to the rest. */
 .kgrid { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin: 0 0 var(--sp-3); }
+.kb-tiles + .kgrid { margin-top: var(--sp-3); }
 .kcard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--sp-2) var(--sp-4); min-width: 0; display: flex; flex-direction: column; gap: 0; }
 .kt { display: flex; justify-content: space-between; font-size: var(--fs-xs); font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); text-decoration: none; }
 .kt:hover { color: var(--ink); }

@@ -252,7 +252,7 @@ const projectLists = {
 
 // Board: hub_core::tasks.
 const board = {
-  table: table(8, TASK_COLS, ["mine", "open", "next", "planned", "scheduled", "human", "stuck", "started", "epics", "tree", "done", "off"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
+  table: table(8, TASK_COLS, ["mine", "open", "next", "planned", "scheduled", "stuck", "started", "human", "epics", "tree", "done", "off"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
   rows: rows(8, (i) => ({ sheet: `~/.notes/lab/projects/current/${pick(PROJECTS, i)}/tasks.md`, raw: `- [ ] ${TEXT[i]}`, label: pick(["Now", "Next", "Later"], i), when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), state: pick(["todo", "doing"], i), version: "0.2", game: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: ["requested"], worker: i % 3 ? "" : `agent-${i}`, ask: "" })),
   projects: PROJECTS.slice(0, 5).map((project) => ({ profile: "personal", project, inbox: 2 })),
   focus: [{ profile: "personal", open: 12 }],
@@ -1167,8 +1167,8 @@ export const openingStrip = [
 const LEAD_CARD = { work: "needs" };
 const opening = (site) => ({strip: openingStrip, sections: overview.filter((s) => site === "kblab" || s.site === site)
   .map((s) => (LEAD_CARD[site] ? { ...s, cards: s.cards.filter((c) => c.tab !== LEAD_CARD[site]) } : s))});
-const vital = (question, tone, part) => ({ question: shown("title", question), tone, parts: [shown("note", part)] });
-const vitals = { grafana: "", vitals: { head: shown("sub", "1 of 2 off target"), line: shown("note", "1 of 2 off target: Outcome"), all_ok: false, rows: [vital("Cost", "ok", "$12.54 per merged item"), vital("Outcome", "warn", "Oldest request 340h, limit 72h")] } };
+const vital = (label, value, tone, note) => ({ label: shown("title", label), value: shown("note", value), hue: "c-other", ...(tone ? { tone } : {}), sub: [{ text: shown("note", note), tone: "dim" }] });
+const vitals = { grafana: "", vitals: { head: shown("sub", "1 of 2 off target"), all_ok: false, tiles: [vital("Cost", "$12.54", "ok", "per merged item"), vital("Outcome", "340h", "warn", "oldest request, limit 72h")] } };
 const systems = ["Photos", "Grafana"].map((name) => ({ name: shown("title", name), section: shown("title", "Ops"), host: `${name.toLowerCase()}.example`, url: `https://${name.toLowerCase()}.example` }));
 const directory = { rows: systems, skipped: [], unlisted: [], table: { ...table(systems.length, ["system", "section", "host"], ["all"], { section: ["Ops"] }), links: systems.map((s) => ({ system: s.url })) } };
 // Scorecard: /api/scorecard as scorecard.rs serves it, the page hub_core::scorecard::page describes. Its Bottlenecks, Queue and

@@ -2,6 +2,8 @@
 # fleet-bootstrap [<checkout>]: the rescue for a host with no working Rust tools (a fresh install, or a bad
 # merge that broke the build). Pull, build the one binary the rest starts from, hand over to dotfiles-autopull,
 # which builds and links everything else. It rebuilds whatever is on disk, so a broken binary is replaced too.
+# A tree with no .git (the fleet-agent image's snapshot) has no autopull: there it stops once agent-core is built,
+# and the installer builds the rest through it (build_local_rust_tools).
 # It cannot source lib/dotfiles-repos.sh: the rescue works with nothing but itself.
 set -euo pipefail
 repo=${1:-$HOME/.dotfiles}
@@ -11,5 +13,6 @@ repo=${1:-$HOME/.dotfiles}
 command -v cargo >/dev/null || { echo "fleet-bootstrap: cargo not found; install rustup first" >&2; exit 1; }
 { [ ! -e "$repo/.git" ] || git -C "$repo" pull --ff-only; } || echo "fleet-bootstrap: pull failed, building the checkout as it is" >&2
 (cd "$repo/.local/src" && cargo build --release -p fleet --features front --bin agent-core)
+[ -e "$repo/.git" ] || exit 0
 exec "$repo/.local/bin/dotfiles-autopull" --now "$repo"
 # Rust or bash: Bash: bootstrap, it runs when no Rust binary works on the host | carried by: stays | system: none

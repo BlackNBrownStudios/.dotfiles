@@ -36,14 +36,6 @@
 #                   from. fleet-dispatch's fill leaves a red row there to triage (suggest.rs triage_queued),
 #                   so it reads the name from here; exported for jq's $ENV.
 #
-#   board_key_rows <board> [--sheet]   the board's open agent rows (with --sheet, its human sheet's open
-#                   rows, the same columns) on every version and in `## Waiting` (path, line, text, raw,
-#                   cause, origin; the version column cut, the text's leading #tags, as a writer's
-#                   `#from/<writer>`, cut, and the cause and origin read off the row's marker, both empty on a
-#                   row without both), so a keyed row aimed at a later release or held by a gate is still its
-#                   key's row. A row this read misses is refused as a twin when board_upsert adds its key,
-#                   and every triage pass reads FAILED (ar-5747, ar-11433). Fails as the read does;
-#                   ${BENCH_NOTES_CMD:-notes} is the notes command.
 #   key_cause <key> / cause_key <cause>   a key's row identity: the cause fleet-bench files its row
 #                   with (`notes ptask add --cause`), and back. The row is found by that marker, never by
 #                   its title, so a row a person or the inbox triager retitled is still its key's row
@@ -84,19 +76,6 @@ watch_row_ok() {
 key_watch() {
   [[ "$1" =~ $WATCH_KEY_ERE ]] || return 1
   printf '%s\n' "${BASH_REMATCH[2]:-${BASH_REMATCH[3]}}"
-}
-
-board_key_rows() {
-  local rows lane=(--owner agent)
-  [ "${2:-}" != --sheet ] || lane=()
-  rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" "${lane[@]}" list --all) || return
-  # A writer's keyed row is filed as written, so its text opens with `#from/fleet-bench` (ar-8344):
-  # the leading #tags are cut from the text column, so a reader of its title sees its words (ar-8618: 11 twins).
-  cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' -v tags="$BOARD_TAGS_ERE" '
-    function token(m, k) { return match(m, "(<!--| )" k ":[^ ]+") ? substr(m, RSTART + length(k) + 2, RLENGTH - length(k) - 2) : "" }
-    { sub(tags, "", $3); m = match($4, /<!--.*-->/) ? substr($4, RSTART, RLENGTH) : ""; c = token(m, "cause"); o = token(m, "origin")
-      if (c == "" || o == "") c = o = ""   # a cause is the pair (notes Cause::of), and a lone origin would shift a tab read
-      print $1, $2, $3, $4, c, o }'
 }
 
 # The longest cause notes takes (notes-cli project_tasks/cause.rs MAX_LEN).

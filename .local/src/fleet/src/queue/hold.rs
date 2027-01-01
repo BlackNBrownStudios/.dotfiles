@@ -309,21 +309,22 @@ pub fn item_grant_names(f: &str) -> String {
     grant_names(&id, &text, &head(f, "plan"))
 }
 
-/// The machine filers whose item a return may file a row for while an ask holds it. adopt and validate
-/// file one item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the
-/// row is the item's only home while the human decides (ar-12008). An epic's verify check is refiled
-/// by epic_verify_slug while tries remain, but an open story row refuses that add, so the row holds it
-/// too (verify-ucp-2079-35-t2 sat queued on ask J6myoM and tripped queue-held, ar-12626). The epic
-/// filer's other items (a plan chain, an answer follow-up) carry their own rows, so only a rowless one
-/// reaches this rule.
-const ASK_ROW_FILERS: [&str; 3] = ["auto:adopt", "auto:validate", "auto:epics"];
+/// The machine filer whose item a return files a row for behind any gate: adopt-prs files one item per PR, never
+/// again (adopt.rs), so with no row it sat queued behind an `after:` and every return was refused (ar-13416).
+const ROW_FILER: &str = "auto:adopt";
+
+/// The machine filers whose item a return files a row for only while an ask holds it. validate never files a
+/// head's item twice (validate.rs), so the row is its only home while the human decides (ar-12008). An epic's
+/// verify check is refiled while tries remain, but an open story row refuses that add, so the row holds it too
+/// (ar-12626). The epic filer's other items carry their own rows, so only a rowless one reaches this rule.
+const ASK_ROW_FILERS: [&str; 2] = ["auto:validate", "auto:epics"];
 
 /// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
 /// adds the board check): not a machine filer's (`from: auto:*`), which files it again when due,
-/// unless it is one of ASK_ROW_FILERS returned behind an ask (`asked`: the return names an ask gate,
+/// unless it is ROW_FILER's, or one of ASK_ROW_FILERS returned behind an ask (`asked`: the return names an ask gate,
 /// not a stale `ask:` tag). The one home of that rule, which dispatch's row_home reads too.
 pub(crate) fn files_row_kind(from: &str, asked: bool) -> bool {
-    !from.starts_with("auto:") || (asked && ASK_ROW_FILERS.contains(&from))
+    !from.starts_with("auto:") || from == ROW_FILER || (asked && ASK_ROW_FILERS.contains(&from))
 }
 
 /// Whether a return's gates, in board form and each pending (returnverbs named_gates), hold an ask.
@@ -383,7 +384,7 @@ pub fn rbw_pending(spec: &str, listing: &str) -> String {
 /// `at/`): it never releases, so it holds as dead.
 fn board_form(tag: &str) -> bool {
     [
-        "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "ci/", "after/", "rbw:",
+        "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "ci/", "after/", "rbw:", "at:",
     ]
     .iter()
     .any(|p| tag.starts_with(p))
@@ -1213,6 +1214,10 @@ mod tests {
             "at/2026-12-08/1300"
         );
         assert_eq!(e.hold("", "at/2026-12-08/1200", "", "", false).why, "");
+        // A time no clock or calendar has never opens: dead in either spelling, never open.
+        for t in "at:25:99 at:2026-02-31T09:00 at/2599 at/2026-02-31/0900".split(' ') {
+            assert!(e.hold("", t, "", "", false).dead, "{t}");
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! What this machine lacks, one line per need: the sign-in lines, the lease needs and the tools lease's.
 //! Each check is local to this machine or asks one peer, store remote or the cluster, bounded.
 
-use super::{digits, first_line, go, md_hm, ok, pq, uid, Ctx};
+use super::{digits, first_line, go, md_hm, ok, pq, Ctx};
 use crate::deploy::is_repo_root;
 use fleet_base::json::{self, Value};
 use std::path::Path;
@@ -242,7 +242,7 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
 }
 
 /// One line per agent store remote this peer cannot reach the way store-sync and fleet-lease do
-/// (store-remote.sh): a holder renews the lease and syncs through both.
+/// (store_remote.rs): a holder renews the lease and syncs through both.
 fn store_unreachable(c: &Ctx) -> Vec<String> {
     let conf = crate::store_remote::conf_path(&c.home);
     let urls = crate::store_remote::urls(&conf);
@@ -547,7 +547,7 @@ pub(crate) fn oom_kills() -> Result<Option<(u64, i64)>, ()> {
             r.out
         }
     };
-    let cg = format!("oom_memcg=/user.slice/user-{}.slice,", uid());
+    let cg = format!("oom_memcg=/user.slice/user-{}.slice,", crate::uid());
     let (mut n, mut t) = (0u64, 0i64);
     for l in log
         .lines()
@@ -581,7 +581,7 @@ fn slice_needs() -> Vec<String> {
         Ok(None) => {}
     }
     let cgroup = set("FLEET_NODE_CGROUP", "/sys/fs/cgroup");
-    let slice = format!("{cgroup}/user.slice/user-{}.slice", uid());
+    let slice = format!("{cgroup}/user.slice/user-{}.slice", crate::uid());
     let Some(max) = std::fs::read_to_string(format!("{slice}/memory.max"))
         .ok()
         .and_then(|t| digits(t.lines().next().unwrap_or("")))

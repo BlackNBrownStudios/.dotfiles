@@ -121,11 +121,15 @@ EOF
   assert_success
   assert_output --partial 'NEEDS:ask'
   assert_output --partial '3 sessions, 2 started, 2 ended (1 with no PR seen)'
-  mkdir -p "$HOME/.agent/shepherd" && cp "$LOG" "$HOME/.agent/shepherd/watch.log"
+  # the log as it is kept: an adopted segment and two machines' live ones, whose lines interleave
+  local seg="$HOME/.agent/shepherd/watch.d"
+  mkdir -p "$seg"
+  head -n 4 "$LOG" > "$seg/0000000000-adopted.log"
+  tail -n +5 "$LOG" | awk -v d="$seg" '$2 != t { n++; t = $2 } { print > (d "/live-" (n % 2 ? "one" : "two") ".log") }'
   export FLEET_STATE_FILE="$STATE"
   run "$REPO_ROOT/.local/bin/fleet-sessions" stages --from "$FROM" --to "$TO" --json
   assert_success
-  assert_equal "$(v '.ended')" '2'
+  assert_equal "$(jq -cS . <<<"$output")" "$(python3 "$SUBJECT" --log "$LOG" --state "$STATE" --from "$FROM" --to "$TO" --json | jq -cS .)"
 }
 
 @test "every NEEDS and STALLED reason fleet-sessions writes falls in a named class, never other" {

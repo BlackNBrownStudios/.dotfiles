@@ -6,16 +6,14 @@
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
 use super::{
-    addops, asks, briefops, close, closerows, gateops, hold, items, lock, miss, outcome, owners,
-    phaseresolve, planfile, planlinkops, redclose, rowparent, setrows, store, story,
+    asks, briefops, close, closerows, gateops, hold, items, lock, miss, outcome, phaseresolve,
+    planfile, planlinkops, redclose, rowparent, setrows, store, story,
 };
 use agent_core::admission::Table;
 use agent_core::files::Mode;
 use fleet_base::call::Call;
 use fleet_base::clock;
 use std::fs::File;
-use std::io::{BufRead, Write};
-use std::os::fd::FromRawFd;
 use std::path::{Path, PathBuf};
 
 pub const EX_NO: i32 = 1; // mechanism: the exit contract the bash wrappers read
@@ -24,8 +22,7 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub use fleet_base::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-pub(crate) const SWITCHES: [&str; 9] = [
-    "--shared",
+pub(crate) const SWITCHES: [&str; 8] = [
     "--dry-run",
     "--held",
     "--board-gate",
@@ -120,44 +117,6 @@ impl QueueCall for Call {
     }
 }
 
-/// Print each path on its own line; exit 0, or 1 when there is none.
-fn paths(found: impl IntoIterator<Item = PathBuf>) -> i32 {
-    let mut out = std::io::stdout().lock();
-    let mut n = 0;
-    for p in found {
-        let _ = writeln!(out, "{}", p.display());
-        n += 1;
-    }
-    if n == 0 {
-        EX_NO
-    } else {
-        0
-    }
-}
-
-/// `lock --fd N [--shared]`: take the lock on the bash's inherited descriptor N.
-fn op_lock(c: &Call) -> Result<i32, String> {
-    let t = c.taker()?;
-    let fd: i32 = c
-        .need("--fd")?
-        .parse()
-        .map_err(|_| "--fd is a descriptor number")?;
-    // SAFETY: the bash wrapper opened fd N on <dir>/.lock for this call; closing this process's
-    // copy on exit leaves the bash's, which keeps the lock.
-    let f = unsafe { File::from_raw_fd(fd) };
-    let mode = if c.flag("--shared").is_some() {
-        Mode::Shared
-    } else {
-        Mode::Exclusive
-    };
-    match lock::take(&t, f, mode)
-        .map_err(|e| format!("cannot take the queue lock in {}: {e}", t.dir.display()))?
-    {
-        lock::Took::Held(_) => Ok(0),
-        lock::Took::Busy => Ok(busy_named(&t)),
-    }
-}
-
 /// lock(): the queue's exclusive lock, taken in this process on its own `.lock` open (close-on-exec,
 /// so no child keeps it), the dir made first. `Err(rc)` when the lock stayed busy, its miss written.
 pub(super) fn take_exclusive(c: &Call, dir: &Path) -> Result<Result<File, i32>, String> {
@@ -242,25 +201,6 @@ pub(super) fn twins(slug: &str, copies: &[PathBuf]) -> String {
     )
 }
 
-/// `find <slug> [any [--sid <id>]] [--held]`: the active item, or with `any` the latest done one.
-/// With `--sid`, an active copy that does not name `<id>` on `sessions:` gives way to the latest done
-/// copy that does: the session's run landed and the item was promoted again (ar-10353). Two active
-/// copies seen with no lock held may be one move caught mid-rename, so it looks again under the
-/// shared lock before it calls them twins.
-fn op_find(c: &Call) -> Result<i32, String> {
-    let dir: PathBuf = c.need("--dir")?.into();
-    let slug = c.word(0, "a slug")?;
-    let any = c.words.get(1).map(String::as_str) == Some("any");
-    let sid = c.flag("--sid");
-    if sid.is_some() && !any {
-        return Err("find: --sid is for find <slug> any".into());
-    }
-    Ok(match find_item(c, &dir, slug, any, sid)? {
-        Ok(f) => paths(f),
-        Err(rc) => rc,
-    })
-}
-
 /// The item file `find` names: the active copy of `slug`, or with `any` the latest done one; with `sid`
 /// an active copy that does not name it gives way to the latest done one that does. `Err(rc)` is the
 /// exit of a lock that stayed busy or of twins (said on stderr); an `Ok(None)` is no file.
@@ -326,30 +266,9 @@ fn op_lock_miss(c: &Call) -> Result<i32, String> {
     Ok(i32::from(r.count as u64 > m))
 }
 
-fn op_move(c: &Call) -> Result<i32, String> {
-    let dir: PathBuf = c.need("--dir")?.into();
-    let (file, state) = (c.word(0, "a file")?, c.word(1, "a state")?);
-    let day = clock::local_day(clock::now());
-    match store::move_to(&dir, Path::new(file), state, &day) {
-        Ok(p) => Ok(paths([p])),
-        Err(e) => {
-            eprintln!("agent-queue: cannot move {file} to {state}: {e}");
-            Ok(EX_IOERR)
-        }
-    }
-}
-
 /// The asks root a gate op reads: `--asks`.
 fn asks_root(c: &Call) -> Result<PathBuf, String> {
     Ok(c.need("--asks")?.into())
-}
-
-/// Print the lines of `v`, one each.
-fn lines(v: &[String]) {
-    let mut out = std::io::stdout().lock();
-    for l in v {
-        let _ = writeln!(out, "{l}");
-    }
 }
 
 /// An ask's options for the tag ops: none for an id with no ask.
@@ -364,32 +283,6 @@ pub(crate) fn options_of(root: &Path, id: &str) -> Vec<String> {
 fn op_admission_exempt(c: &Call) -> Result<i32, String> {
     let id = c.word(0, "a row id")?;
     Ok(i32::from(!Table::load_or_none().on(id)))
-}
-
-/// `owners --kind <k> --value <v> [--self <slug>] [--own-plan <file>]`: live_owner, one
-/// `<slug>\t<state>\t<session>` per active item that owns the value; none is exit 0 with no line.
-/// It reads under the shared lock unless `--held`.
-fn op_owners(c: &Call) -> Result<i32, String> {
-    let dir = Path::new(c.need("--dir")?);
-    let items = match read_shared(c, dir, || owners::active_items(dir))? {
-        Ok(items) => items,
-        Err(busy) => return Ok(busy),
-    };
-    let q = owners::Ask {
-        kind: c.need("--kind")?,
-        value: c.need("--value")?,
-        me: c.flag("--self").unwrap_or(""),
-        own_plan: c.flag("--own-plan").unwrap_or(""),
-        ..owners::Ask::default()
-    };
-    let found = owners::owners(&items, &q)?;
-    lines(
-        &found
-            .iter()
-            .map(|it| format!("{}\t{}\t{}", it.slug, it.state, it.session))
-            .collect::<Vec<_>>(),
-    );
-    Ok(0)
 }
 
 /// The world a hold op reads (hold::World), every flag of it passed by front.rs `held_op`.
@@ -435,53 +328,6 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
     })
 }
 
-/// `grant-names <item file>`: the names an agent-hold grant can give that item. With no file, one
-/// board row a line on stdin, `<id>\x1f<its text>`, each answered `<id>\x1f<names>` (gate_grants).
-fn op_grant_names(c: &Call) -> Result<i32, String> {
-    if let Some(f) = c.words.first() {
-        println!("{}", hold::item_grant_names(f));
-        return Ok(0);
-    }
-    let mut out = std::io::stdout().lock();
-    for line in std::io::stdin().lock().lines() {
-        let line = line.map_err(|e| format!("grant-names: stdin: {e}"))?;
-        let (id, text) = line.split_once('\x1f').unwrap_or((&line, ""));
-        let _ = writeln!(out, "{id}\x1f{}", hold::grant_names(id, text, ""));
-    }
-    Ok(0)
-}
-
-/// The flags beyond the common ones that an op reads.
-fn own_flags(op: &str) -> &'static [&'static str] {
-    match op {
-        "lock" => &["--fd", "--shared"],
-        "find" => &["--held", "--sid"],
-        "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
-        _ => &[],
-    }
-}
-
-/// The ops that read the queue's own files.
-fn queue_op(c: &Call) -> Result<i32, String> {
-    match c.op.as_str() {
-        "lock" => op_lock(c),
-        "find" => op_find(c),
-        "move" => op_move(c),
-        "lock-miss" => op_lock_miss(c),
-        "owners" => op_owners(c),
-        op => Err(format!("store: no op {op}")),
-    }
-}
-
-/// The ops that decide a gate: ask state, hold tags, intake admission.
-fn gate_op(c: &Call) -> Option<Result<i32, String>> {
-    Some(match c.op.as_str() {
-        "grant-names" => op_grant_names(c),
-        "admission-exempt" => op_admission_exempt(c),
-        _ => return None,
-    })
-}
-
 /// An op module that runs on the board notes: None when `ops` does not list the call's op, else its
 /// flags checked and `run` on the real notes.
 fn noted(
@@ -503,7 +349,6 @@ pub fn run(args: &[String]) -> i32 {
     let res = Call::parse(args, &SWITCHES).and_then(|c| {
         // An op module checks its own flags.
         if let Some(r) = gateops::op(&c)
-            .or_else(|| addops::op(&c))
             .or_else(|| items::op(&c))
             .or_else(|| noted(&c, &setrows::OPS, setrows::run))
             .or_else(|| briefops::op(&c))
@@ -518,11 +363,12 @@ pub fn run(args: &[String]) -> i32 {
         {
             return r;
         }
-        // lock-miss is a user's verb: it says its own usage.
-        if c.op != "lock-miss" {
-            c.only(own_flags(&c.op))?;
+        match c.op.as_str() {
+            // lock-miss is a user's verb: it says its own usage.
+            "lock-miss" => op_lock_miss(&c),
+            "admission-exempt" => c.only(&[]).and_then(|()| op_admission_exempt(&c)),
+            op => Err(format!("store: no op {op}")),
         }
-        gate_op(&c).unwrap_or_else(|| queue_op(&c))
     });
     res.unwrap_or_else(|e| {
         eprintln!("agent-queue: {e}");
@@ -540,37 +386,6 @@ mod tests {
             &SWITCHES,
         )
         .unwrap()
-    }
-
-    /// The exit of `agent-queue store <args>` over the queue in `dir`, as a wrapper calls it.
-    fn exit(dir: &Path, args: &[&str]) -> i32 {
-        let mut v: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        v.extend(["--dir".into(), dir.display().to_string()]);
-        run(&v)
-    }
-
-    #[test]
-    fn the_owner_ops_keep_the_exit_contract_store_rc_reads() {
-        let s = fleet_base::test_util::Scratch::new("cli-owners");
-        let d = &s.0;
-        crate::queue::fixture::item_file(&d.join("queued/1-a.md"), "a", "row: ar:ar-1\n", "t\n");
-        let empty = ["--self", "", "--own-plan", "", "--held"];
-        let owners = |kind: &str, value: &str| {
-            let mut a = vec!["owners", "--kind", kind, "--value", value];
-            a.extend(empty);
-            exit(d, &a)
-        };
-        assert_eq!(
-            owners("row", "ar:ar-1"),
-            0,
-            "empty --self and --own-plan are values"
-        );
-        assert_eq!(owners("row", "--odd"), 0, "a value is never read as a flag");
-        assert_eq!(
-            owners("nope", "x"),
-            EX_USAGE,
-            "an unknown kind is fatal, never a quiet no"
-        );
     }
 
     #[test]
@@ -632,7 +447,7 @@ mod tests {
         ] {
             assert_eq!(run(&argv(bad)), EX_NO, "{bad}");
         }
-        assert_eq!(run(&argv("find --dir")), EX_USAGE);
+        assert_eq!(run(&argv("admission-exempt --dir")), EX_USAGE);
         assert_eq!(run(&argv("nope")), EX_USAGE);
     }
 }

@@ -71,7 +71,7 @@ impl Red {
     }
 
     /// The red of an active queue item, filed when it was queued.
-    pub(super) fn of_item(f: &Path) -> Option<Red> {
+    pub(crate) fn of_item(f: &Path) -> Option<Red> {
         if !store::field(f, "plan").is_empty() {
             return None;
         }

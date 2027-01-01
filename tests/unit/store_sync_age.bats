@@ -204,7 +204,7 @@ commits_at() {
   commits_at "$store" 500 '2026-11-17 11:30:00'
   run "$BIN" --peers "$store/.sync/sync.log"
   assert_failure 1
-  assert_line --index 0 "store sync red on home: store sync commits: 10501 in 24 h (limit 10000) and 500 in the last hour; what makes them: QUEUE.md, Troubleshooting"
+  assert_line --index 0 "store sync red on home: store sync commits: 10501 in 24 h (limit 10000) and 500 in the last hour; what makes them: agent-queue docs/troubleshooting.md"
   assert_line --index 1 --partial "store sync current"
   # Dispatch's own read of the store asks about origin alone.
   run "$BIN" --origin "$store/.sync/sync.log"
