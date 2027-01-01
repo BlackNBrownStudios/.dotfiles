@@ -354,9 +354,9 @@ fn feed_rows(board: &str) -> Option<Vec<Value>> {
 /// release carries its plan too (P1 of ar-12389 found 10 plans carried only there).
 pub const CARRY_FLAGS: [&str; 2] = ["--later", "--waiting"];
 
-/// plan_board_rows: one line per row that is not an epic and not done, its raw line and detail lines
-/// joined, for [`carried`]: the feed's `rows`, and its `later` and `waiting` ([`CARRY_FLAGS`]).
-pub fn board_rows(board: &str) -> Option<Vec<String>> {
+/// Each row that is not an epic and not done: the feed's `rows`, and its `later` and `waiting`
+/// ([`CARRY_FLAGS`]).
+fn carrying(board: &str) -> Option<Vec<Value>> {
     let feed = json::parse(board.trim())?;
     let extra = |key: &str| match feed.at(key) {
         Value::Arr(rows) => rows.clone(),
@@ -365,17 +365,22 @@ pub fn board_rows(board: &str) -> Option<Vec<String>> {
     let mut rows = feed_rows(board)?;
     rows.extend(extra("later"));
     rows.extend(extra("waiting"));
-    Some(
-        rows.iter()
-            .filter(|r| !agent_core::rows::is_epic(r.at("type").as_str()))
-            .filter(|r| r.at("state").as_str() != Some("done"))
-            .map(|r| {
-                let mut line = vec![text_at(r, "raw")];
-                line.extend(details(r));
-                line.join(" ")
-            })
-            .collect(),
-    )
+    rows.retain(|r| {
+        !agent_core::rows::is_epic(r.at("type").as_str()) && r.at("state").as_str() != Some("done")
+    });
+    Some(rows)
+}
+
+/// A row's raw line and detail lines, joined.
+fn row_line(row: &Value) -> String {
+    let mut line = vec![text_at(row, "raw")];
+    line.extend(details(row));
+    line.join(" ")
+}
+
+/// plan_board_rows: a line ([`row_line`]) for each [`carrying`] row, for [`carried`].
+pub fn board_rows(board: &str) -> Option<Vec<String>> {
+    Some(carrying(board)?.iter().map(row_line).collect())
 }
 
 /// A line names the plan `<slug>.md` as a path (`/<slug>.md`) or as the older `<slug> P<n>` title.
@@ -432,6 +437,14 @@ fn row_names(plan: &str, rows: &[String]) -> bool {
     rows.iter()
         .flat_map(|r| r.lines())
         .any(|l| line_names(l, slug))
+}
+
+/// Every open phase of `plan` carries the id of a row in `ids`. A phase that closes out a row filed
+/// before the plan is held by that row, whose text names no plan; reap ticks the phase when it closes.
+fn phases_rowed(plan: &str, ids: &HashSet<String>) -> bool {
+    let phases = plans::phases(plan, true);
+    let mut open = phases.iter().filter(|p| p.state == "open").peekable();
+    open.peek().is_some() && open.all(|p| p.row.as_ref().is_some_and(|r| ids.contains(r)))
 }
 
 /// A filing record in `filed` covers every phase of `plan` open now.
@@ -509,7 +522,8 @@ fn work(plan: &str) -> Option<Work> {
 }
 
 /// plans_unqueued's plans, oldest approval first: each approved plan with work ([`work`]) that no live
-/// task, open row (later and waiting ones too) or live session owns, named with why. A filing record
+/// task, open row (later and waiting ones too: one that names the plan, or one its open phases carry
+/// the ids of, [`phases_rowed`]) or live session owns, named with why. A filing record
 /// owns nothing here, as [`carried`] lets it for reconcile_plans: its task may be long gone
 /// ([`FILED_ONCE`]). A session holds a plan unless it has two or more open phases and none carries a
 /// row id ([`window_why`]), and a plan with no checklist counts once its session ended ([`BARE`]). The
@@ -547,10 +561,15 @@ pub fn unfiled(
     if lost.is_empty() {
         return Some(Vec::new());
     }
-    let rows = board_rows(&f.board(&CARRY_FLAGS.map(String::from))?)?;
+    let rows = carrying(&f.board(&CARRY_FLAGS.map(String::from))?)?;
+    let ids: HashSet<String> = rows.iter().map(|r| text_at(r, "id")).collect();
+    let rows: Vec<String> = rows.iter().map(row_line).collect();
     let mut out: Vec<Unfiled> = lost
         .into_iter()
-        .filter(|(e, _)| !row_names(&text_at(e, "plan"), &rows))
+        .filter(|(e, _)| {
+            let plan = text_at(e, "plan");
+            !row_names(&plan, &rows) && !phases_rowed(&plan, &ids)
+        })
         .map(|(e, why)| {
             let plan = text_at(&e, "plan");
             let why = why.unwrap_or_else(|| {
@@ -1230,6 +1249,26 @@ mod tests {
         // a pointer stub holds no work of its own, even when the plan it names is gone
         let stub = "# S\n\nPhase 2 of ~/.agent/plans/_live/gone-for-good.md: the rest\n";
         assert!(count(&s, &[("b.md", stub, "gone")], &fake(NO_ROWS), "").is_empty());
+    }
+
+    /// Six plans sat in the count with each open phase on a dated or gated row (2026-12-31).
+    #[test]
+    fn a_plan_whose_open_phases_each_carry_an_open_row_is_not_counted() {
+        let s = Scratch::new("planlinks-phase-row");
+        let plan = "# T\n\n## Phases\n\n- [x] P1 one\n\
+                    - [ ] P2 close out ar-93 (takes ar-93) <!-- row:ar-93 -->\n";
+        let counted =
+            |text: &str, board: &str| count(&s, &[("t.md", text, "gone")], &fake(board), "").len();
+        let on = |key: &str, r: &str| format!(r#"{{"rows":[],"{key}":[{r}]}}"#);
+        let open = row("ar-93", "");
+        assert_eq!(counted(plan, &format!(r#"{{"rows":[{open}]}}"#)), 0);
+        assert_eq!(counted(plan, &on("waiting", &open)), 0);
+        assert_eq!(counted(plan, &on("later", &open)), 0);
+        // NEGATIVE CONTROL: no such row, another row, and a second open phase with no row
+        assert_eq!(counted(plan, NO_ROWS), 1);
+        assert_eq!(counted(plan, &on("waiting", &row("ar-9", ""))), 1);
+        let more = format!("{plan}- [ ] P3 three\n");
+        assert_eq!(counted(&more, &on("waiting", &open)), 1);
     }
 
     #[test]
