@@ -542,9 +542,9 @@ rule_old_names() {
 }
 
 # RULE 18: a fleet tool's Rust module imports no tool in a higher layer of .config/shape-grow/coupling.conf, runs no
-# tool built from the crate as a program and sources no bash lib, and no file of fleet or fleet-base runs sleep, date, uname,
+# tool built from the crate, itself included, as a program and sources no bash lib, and no file of fleet or fleet-base runs sleep, date, uname,
 # hostname or a fixed jq filter, which std and the fleet and fleet-base modules do. The first three hold past the `upward`,
-# `spawn` and `sourced` debt lines there; the max on such a line is read at rule 5's base too, so a PR cannot raise
+# `spawn`, `self` and `sourced` debt lines there; the max on such a line is read at rule 5's base too, so a PR cannot raise
 # its own. Once each tool is its own
 # crate an upward import is a cycle Cargo cannot build, and a spawn or sourced lib is that coupling by another road
 # (epic ar-10964). tests/lint-layers.py holds the rule; its --self-test is the negative control.
@@ -558,7 +558,7 @@ rule_layers() {
     echo "  Import down a layer or move the shared piece down; call the tool's code, not its binary; port the lib's function or run it as a program; call the function a program's line names. See tests/lint.sh rule 18." >&2
     rc=1
   else
-    echo "house-rules: no fleet tool's Rust imports up a layer, spawns a crate tool or a program std replaces, or sources a bash lib"
+    echo "house-rules: no fleet tool's Rust imports up a layer, spawns a crate tool, itself or a program std replaces, or sources a bash lib"
   fi
 }
 
@@ -664,7 +664,7 @@ rule_built_copy() {
 # RULE 22: a tool's Rust builds no git command of its own. agent_core::forge::remote::git_cmd (and git, git_via,
 # git_result over it) is the one git client, and agent_core::git_fixture the one a test's throwaway repo uses; about 80
 # hand-built `Command::new("git")` calls with their own private helpers grew in fleet, hub-core and notes-cli before
-# (P9 and P11 of epic ar-12361). project-map keeps its one test helper, since agent-core depends on it. An argv a
+# (P9 and P11 of epic ar-12361). An argv a
 # fleet runner runs (`["git", "-C", dir, ...]` under timeout or creds) is the runner's words, not a built command. The
 # planted lines are the controls.
 rule_raw_git() {
@@ -679,7 +679,7 @@ rule_raw_git() {
   fi
   [ "$rc" -eq 0 ] || return
   rg_hits=$(git grep -nE "$rg_re" -- '*.rs' ':!.local/src/agent-core/src/forge/remote.rs' \
-    ':!.local/src/agent-core/src/git_fixture.rs' ':!.local/src/project-map/src/lib.rs') || rg_rc=$?
+    ':!.local/src/agent-core/src/git_fixture.rs') || rg_rc=$?
   # git grep exits 1 for no match; above that the scan itself failed, which is no pass.
   if [ "$rg_rc" -gt 1 ]; then
     echo "house-rules: FAILED - the raw-git scan did not run cleanly (git grep status $rg_rc)" >&2
@@ -781,13 +781,31 @@ rule_exec_stub() {
   fi
 }
 
+# RULE 25: no shipped Rust drops a file write's failure, or writes back what a swallowed read left empty, without a
+# `// lossy: <why>` comment (epic ar-12361). tests/lint-lost-io.py holds the match and says what it cannot see; its
+# --self-test plants each fault and each good form and is the negative control.
+rule_lost_io() {
+  local li_hits
+  if ! tests/lint-lost-io.py --self-test; then
+    echo "house-rules: FAILED - the lost-write lint's controls (tests/lint-lost-io.py is broken)" >&2
+    rc=1
+  elif ! li_hits=$(tests/lint-lost-io.py); then
+    echo "house-rules: FAILED - a file's content can be lost and nothing says so:" >&2
+    printf '%s\n' "$li_hits" | sed 's/^/  /' >&2
+    echo "  Report the write (agent_core::files::report_write), stop on the failed read, or say why on // lossy:. See tests/lint.sh rule 25." >&2
+    rc=1
+  else
+    echo "house-rules: every file write's failure and every read written back is handled or says why not (// lossy:)"
+  fi
+}
+
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules untraced-source
 py_rules mktemp-owner
 rules redirect-order fork-loop built-copy linux-ffi scratch-copy raw-git exec-stub
-py_rules dead-code port-ratchet old-names layers doc-paths helpers
+py_rules dead-code port-ratchet old-names layers doc-paths helpers lost-io
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }

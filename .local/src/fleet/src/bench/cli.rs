@@ -188,6 +188,9 @@ pub(super) fn routes_ctx<'a>(
 }
 
 pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
+    if crate::put(text.as_ref()) {
+        return Ok(());
+    }
     let mut out = std::io::stdout().lock();
     out.write_all(text.as_ref())
         .and_then(|()| out.flush())
@@ -196,6 +199,9 @@ pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
 
 /// stdin's bytes, as awk and sed read a log that need not be UTF-8.
 pub(super) fn stdin_bytes() -> Result<Vec<u8>, Fail> {
+    if let Some(input) = crate::held_input() {
+        return Ok(input);
+    }
     let (mut b, mut stdin) = (Vec::new(), std::io::stdin());
     let read = stdin.read_to_end(&mut b);
     read.map(|_| b)
@@ -211,11 +217,8 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
                 None => None,
             };
             let rows = newest_rows(c, only.as_ref())?;
-            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-            for text in rows.values() {
-                let _ = out.write_all(text.as_bytes());
-                let _ = out.write_all(b"\n");
-            }
+            let out: String = rows.values().map(|t| format!("{t}\n")).collect();
+            print(&out)?;
         }
         _ if findings_cmd::op(c)? => {}
         _ if sample_op(c)? || bash_fns::op(c)? => {}
@@ -524,24 +527,37 @@ const SWITCHES: [&str; 16] = [
     "--firing",
 ];
 
-pub fn run(args: &[String]) -> i32 {
+/// The op `args` names: its status and the line to say on stderr when it refused.
+fn exec(args: &[String]) -> (i32, Option<String>) {
     match Call::parse(args, &SWITCHES).map_err(Fail::Usage).and_then(
         |c| match super::native::answer(&c) {
             Some(code) => Ok(code),
             None => dispatch(&c),
         },
     ) {
-        Ok(code) => code,
-        Err(Fail::Usage(e)) => {
-            eprintln!("fleet-bench: store: {e}");
-            EX_USAGE
-        }
-        Err(Fail::Read(e)) => {
-            eprintln!("fleet-bench: store: {e}");
-            1
-        }
-        Err(Fail::No) => 1,
+        Ok(code) => (code, None),
+        Err(Fail::Usage(e)) => (EX_USAGE, Some(e)),
+        Err(Fail::Read(e)) => (1, Some(e)),
+        Err(Fail::No) => (1, None),
     }
+}
+
+pub fn run(args: &[String]) -> i32 {
+    let (code, said) = exec(args);
+    if let Some(e) = said {
+        eprintln!("fleet-bench: store: {e}");
+    }
+    code
+}
+
+/// The op `args` names answered in this process, `input` as its stdin: its status and what it
+/// printed, through `cli::print` or `crate::out` alike. A refusal is said on stderr unless `quiet`.
+pub fn answer(args: &[String], input: &[u8], quiet: bool) -> (i32, String) {
+    let ((code, said), out) = crate::captured(input, || exec(args));
+    if let Some(e) = said.filter(|_| !quiet) {
+        eprintln!("fleet-bench: store: {e}");
+    }
+    (code, String::from_utf8_lossy(&out).into_owned())
 }
 
 #[cfg(test)]
@@ -551,6 +567,30 @@ mod tests {
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn answer_reads_its_input_and_returns_what_the_op_printed_without_a_process() {
+        let args = ["queue-stats".to_string()];
+        let stats = br#"{"done":{"n":1},"by_project":{"a":1}}"#;
+        let (rc, out) = answer(&args, stats, true);
+        assert_eq!(rc, 0);
+        assert_eq!(out, "{\"done\":{\"n\":1},\"by_project\":{\"a\":1}}\n");
+        let (rc, out) = answer(&args, b"{}", true);
+        assert_eq!(
+            (rc, out.as_str()),
+            (1, ""),
+            "no stats: a refusal prints nothing"
+        );
+        let (rc, _) = answer(&args, stats, true);
+        assert_eq!(rc, 0, "a refusal leaves no input or output held");
+        assert_eq!(crate::held_input(), None, "nothing is held outside a call");
+    }
+
+    #[test]
+    fn what_a_native_op_prints_through_out_is_held_too() {
+        let ((), held) = crate::captured(b"", || crate::out("native\n"));
+        assert_eq!(held, b"native\n");
     }
 
     #[test]

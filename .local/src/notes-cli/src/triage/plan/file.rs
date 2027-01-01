@@ -15,6 +15,11 @@ use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::process::{Command, Stdio};
 
+/// The open row `ptask file` says the line joined (`  twin of open row <id>`), empty when none.
+fn twin_of(out: &str) -> String {
+    first_group(out, "^  twin of open row ([a-z][a-z0-9]*-[0-9][0-9]*)$").unwrap_or_default()
+}
+
 /// The planned row's `ptask file` arguments, its split rows and its size.
 pub(super) struct Filing {
     args: Vec<String>,
@@ -44,9 +49,9 @@ impl Plan {
     }
 
     /// Record a waiting line's refusal, which no pass asks about again, and drop a session's line
-    /// (no #from/ is a person's, which stays), since nothing else would ever take it off the Inbox
-    /// (ar-10738). A line too big for one row stays for its shaping session, and one the plan sized
-    /// l is tagged #size/l first (ar-10947); one an open row waits on stays too: dropped, its gated
+    /// (no #from/ is a person's, which stays), since nothing else would ever take it off the Inbox.
+    /// A line too big for one row stays for its shaping session, and one the plan sized
+    /// l is tagged #size/l first; one an open row waits on stays too: dropped, its gated
     /// row would start again with the blocker unowned. 3, or 1 when the drop failed.
     pub(super) fn line_refused(&mut self, row: &Value, why: &str, size: &str) -> i32 {
         let (from, raw) = (field(row, "from"), field(row, "raw"));
@@ -79,7 +84,7 @@ impl Plan {
                 ],
                 true,
             );
-            // Gone while planned (filed, dropped, edited) is not a refusal to record (ar-12303).
+            // Gone while planned (filed, dropped, edited) is not a refusal to record.
             if rc == EXIT_NO_LINE {
                 self.say(&format!(
                     "{from}: left the Inbox while it was planned, not refused: {text}"
@@ -183,7 +188,7 @@ impl Plan {
             0 => {}
             DOOR_RC => return self.door_refused(row, err, &f.size),
             GATE_RC => return self.gate_kept(row, err, &f.size),
-            // Gone while planned is not a broken plan: nothing to record or refuse (ar-12303).
+            // Gone while planned is not a broken plan: nothing to record or refuse.
             EXIT_NO_LINE => {
                 self.say(&format!(
                     "{from}: left the Inbox while it was planned, not filed: {text}"
@@ -198,7 +203,7 @@ impl Plan {
         // A written row's marker, or the open row a twin joined: then the work is already on the board.
         let id = row_id(&o.out);
         if id.is_empty() {
-            return self.twin_joined(&o.out, from, text);
+            return self.twin_joined(&twin_of(&o.out), from, text);
         }
         self.n.planned += 1;
         let split_why = self.add_splits(p, &id, field(row, "owner"), text, &f.rows);
@@ -212,19 +217,67 @@ impl Plan {
         self.hold_row(p, &id, &f.title, dets)
     }
 
-    /// A filing notes joined to the open row it twins: recorded planned under that row, so no pass
-    /// plans the line again. 0.
-    fn twin_joined(&mut self, out: &str, from: &str, text: &str) -> i32 {
-        let twin = first_group(out, "^  twin of open row ([a-z][a-z0-9]*-[0-9][0-9]*)$")
-            .unwrap_or_default();
-        let shown = if twin.is_empty() { "?" } else { &twin };
+    /// The Inbox line joined to open row `twin`, the one the model named as this very task
+    /// (`ptask file --dup`): its words go under that row and it leaves the Inbox, where a "needs
+    /// info: already an open row" refusal kept a line with no #from/ for good (ar-12951). 0 joined
+    /// or gone, 1 when `file` failed.
+    pub(super) fn join_twin(&mut self, row: &Value, twin: &str) -> i32 {
+        let (p, from, text, raw) = (
+            field(row, "project"),
+            field(row, "from"),
+            field(row, "text"),
+            field(row, "raw"),
+        );
+        if self.dry {
+            println!("would join [{from}] {raw} to open row {twin}");
+            return 0;
+        }
+        let why = format!("inbox-plan: twin of open row {twin}");
+        let mut argv = vec![
+            "ptask",
+            from,
+            "--exact",
+            "file",
+            "--dup",
+            twin,
+            "--why",
+            why.as_str(),
+        ];
+        if field(row, "owner") == "agent" {
+            argv.extend(["--owner", "agent"]);
+        }
+        if p != from {
+            argv.extend(["--project", p]);
+        }
+        argv.extend(["--", raw]);
+        let o = self.notes_out(&argv);
+        match o.code {
+            0 => self.twin_joined(twin, from, text),
+            EXIT_NO_LINE => {
+                self.say(&format!(
+                    "{from}: left the Inbox while it was planned, not joined: {text}"
+                ));
+                0
+            }
+            _ => {
+                let err = o.err.trim_end_matches('\n');
+                self.refused(from, &clean(tail(err, "not joined"), 160), text, "");
+                1
+            }
+        }
+    }
+
+    /// A filing notes joined to open row `twin` (empty when its output named none): recorded
+    /// planned under that row, so no pass plans the line again. 0.
+    fn twin_joined(&mut self, twin: &str, from: &str, text: &str) -> i32 {
+        let shown = if twin.is_empty() { "?" } else { twin };
         self.say(&format!(
             "{from}: joined open row {shown}, not planned again: {text}"
         ));
         if !self.record(
             "planned",
             from,
-            &twin,
+            twin,
             &format!("twin of open row {shown}"),
             text,
         ) {
@@ -325,7 +378,7 @@ impl Plan {
     }
 
     /// Add each split row (add_split) under `id`; then the plan's `split:` line, counting only rows
-    /// added, and a `held split:` line for each the board did not take (ar-6670). The record's words for it.
+    /// added, and a `held split:` line for each the board did not take. The record's words for it.
     fn add_splits(&mut self, p: &str, id: &str, lane: &str, line: &str, rows: &[String]) -> String {
         let (mut n, mut waiting, mut after) = (0, 0, Vec::<String>::new());
         for r in rows {
@@ -365,7 +418,7 @@ impl Plan {
 
     /// One split row `row<US>goal<US>check` under `id` of project `p` (`at` is p, id, lane and the
     /// line), its brief the goal and check the door asks for, with the line's reason and gates
-    /// (line_words; the gate refuses a critical row that names no reason, ar-8462). One the board
+    /// (line_words; the gate refuses a critical row that names no reason). One the board
     /// did not take is a `held split:` line in `after`. (added, held by the board's intake).
     fn add_split(&mut self, at: [&str; 4], r: &str, after: &mut Vec<String>) -> (bool, bool) {
         let [p, id, lane, line] = at;
@@ -742,6 +795,80 @@ mod tests {
         let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
         let rec = "ingest record --action left --from scratch --why paused: scratch: scratch is paused for intake -- a brand kit for the studio";
         assert!(calls.lines().any(|l| l == rec), "{calls}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn twin_board(p: &mut Plan) {
+        let r = |id: &str, state: &str, text: &str| json!({"id": id, "project": "scratch", "owner": "agent", "state": state, "text": text});
+        p.board = json!({"rows": [
+            r("sc-7", "open", "fix(deploy): a compiling host waits for CI #owner/agent"),
+            r("sc-8", "open", "the rollout page shows the wrong version"),
+            r("sc-2", "done", "fix the deploy flake #owner/agent"),
+        ]});
+    }
+
+    #[test]
+    fn a_twin_the_board_confirms_is_joined_and_planned_never_refused() {
+        let (mut p, dir) = stubbed(0, "");
+        twin_board(&mut p);
+        let line = row("fix(deploy): a compiling host waits for CI build #owner/agent #agent");
+        assert_eq!(
+            p.twin_named(&line, &json!({"twin": "sc-7"})).as_deref(),
+            Some("sc-7")
+        );
+        assert_eq!(p.join_twin(&line, "sc-7"), 0);
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        let file = "ptask scratch --exact file --dup sc-7 --why inbox-plan: twin of open row sc-7 --owner agent -- - [ ] red";
+        let rec = "ingest record --action planned --from scratch --id sc-7 --why twin of open row sc-7 -- fix(deploy): a compiling host waits for CI build #owner/agent #agent";
+        assert!(calls.lines().any(|l| l == file), "{calls}");
+        assert!(calls.lines().any(|l| l == rec), "{calls}");
+        assert!(!calls.contains("--action refused"), "{calls}");
+        assert_eq!(twin_of("filed\n  twin of open row sc-7\n"), "sc-7");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_twin_the_board_does_not_confirm_or_a_held_line_is_never_joined() {
+        let (mut p, dir) = stubbed(0, "");
+        twin_board(&mut p);
+        let line = row("fix the deploy flake #owner/agent");
+        assert_eq!(
+            p.twin_named(&line, &json!({"twin": "sc-8"})),
+            None,
+            "other words"
+        );
+        assert_eq!(
+            p.twin_named(&line, &json!({"twin": "sc-2"})),
+            None,
+            "a done row"
+        );
+        assert_eq!(
+            p.twin_named(&line, &json!({"twin": "sc-404"})),
+            None,
+            "no such row"
+        );
+        let mut held = row("fix(deploy): a compiling host waits for CI build #owner/agent");
+        held["hold"] = json!(true);
+        assert_eq!(
+            p.twin_named(&held, &json!({"twin": "sc-7"})),
+            None,
+            "a held line"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_join_the_board_refuses_is_on_the_record() {
+        let (mut p, dir) = stubbed(1, "sc-7 is not an open row");
+        assert_eq!(p.join_twin(&row("fix the deploy flake"), "sc-7"), 1);
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        assert!(
+            calls.lines().any(
+                |l| l.starts_with("ingest record --action refused --from scratch")
+                    && l.contains("sc-7 is not an open row")
+            ),
+            "{calls}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

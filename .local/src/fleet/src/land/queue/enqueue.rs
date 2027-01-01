@@ -82,6 +82,7 @@ fn merge_of(extra: &[&str]) -> (i32, String) {
         method: at("--method").unwrap_or("--squash"),
         base: "main",
         queue: on("--queue"),
+        first: on("--first"),
         cross: on("--cross"),
         admin: on("--admin"),
         poll: 30,
@@ -484,6 +485,105 @@ fn a_prior_read_that_fails_enqueues_saying_so() {
     reads(&s, &[IN_QUEUE]);
     assert_eq!(queued(), HELD);
     assert_eq!(s.count("gh pr merge"), 1);
+}
+
+const DEQUEUE_WRITE: &str = "{ dequeuePullRequest(";
+const DISARM_WRITE: &str = "{ disablePullRequestAutoMerge(";
+const JUMP_WRITE: &str = "{ enqueuePullRequest(";
+
+/// #42 open: in the queue at POSITION (0 for out of it), by a jump or not, armed or not.
+fn place(position: u32, jump: bool, armed: bool) -> String {
+    let queued = position > 0;
+    let at = if queued {
+        format!(r#"{{"jump":{jump},"position":{position}}}"#)
+    } else {
+        "null".into()
+    };
+    let auto = if armed {
+        r#"{"enabledAt":"x"}"#
+    } else {
+        "null"
+    };
+    format!(
+        r#"{{"id":"PR_kw42","state":"OPEN","isInMergeQueue":{queued},"mergeQueueEntry":{at},"autoMergeRequest":{auto}}}"#
+    )
+}
+
+/// An urgent item's enqueue of a head no removal holds, its entry reads answering PLACES.
+fn first(places: &[String]) -> (Script, i32) {
+    let s = Script::new();
+    s.ok(PRIOR, &prior(&ejected(&[]), PUSHED));
+    let places: Vec<&str> = places.iter().map(String::as_str).collect();
+    reads(&s, &places);
+    s.ok(DEQUEUE_WRITE, "{}").ok(DISARM_WRITE, "{}");
+    s.ok(JUMP_WRITE, "{}");
+    let end = merge_of(&["--queue", "--first"]).0;
+    (s, end)
+}
+
+#[test]
+fn an_urgent_pr_enters_the_queue_by_a_jump_pinned_to_its_head_and_never_by_auto() {
+    let (s, rc) = first(&[place(0, false, false), place(1, true, false)]);
+    assert_eq!(rc, QUEUED);
+    let pinned = format!("pullRequestId: $id, jump: true, expectedHeadOid: \"{HEAD}\"");
+    assert_eq!(s.count(&pinned), 1, "{:?}", s.log());
+    assert_eq!(s.count("gh pr merge") + s.count(DEQUEUE_WRITE), 0);
+}
+
+#[test]
+fn an_urgent_pr_queued_behind_others_is_taken_out_and_put_back_first() {
+    let (s, rc) = first(&[place(26, false, true), place(1, true, false)]);
+    assert_eq!(rc, QUEUED);
+    let log = s.log();
+    let at = |w: &str| log.iter().position(|l| l.contains(w)).expect(w);
+    assert!(at(DEQUEUE_WRITE) < at(DISARM_WRITE) && at(DISARM_WRITE) < at(JUMP_WRITE));
+}
+
+/// Each move restarts the builds in flight, so a re-run moves nothing.
+#[test]
+fn negative_control_a_pr_that_jumped_or_has_none_ahead_is_not_moved_again() {
+    for at in [place(3, true, false), place(1, false, false)] {
+        let (s, rc) = first(&[at]);
+        assert_eq!(rc, QUEUED);
+        assert_eq!(s.count("mutation"), 0, "{:?}", s.log());
+    }
+}
+
+#[test]
+fn a_pr_whose_jump_github_refuses_is_queued_as_any_other() {
+    // taken out of the line, or armed on a required check that is pending
+    for was in [place(26, false, false), place(0, false, true)] {
+        let s = Script::new();
+        enqueues(&s);
+        reads(&s, &[&was, &place(27, false, true)]);
+        s.ok(DEQUEUE_WRITE, "{}").ok(DISARM_WRITE, "{}");
+        s.on(JUMP_WRITE, 1, "", "GraphQL: required status checks\n");
+        assert_eq!(merge_of(&["--queue", "--first"]), HELD);
+        let log = s.log();
+        let at = |w: &str| log.iter().position(|l| l.contains(w)).expect(w);
+        assert!(at(JUMP_WRITE) < at("gh pr merge 42 --squash --auto"));
+    }
+}
+
+/// The queue is merging it already, say: the landing ends on where the PR stands.
+#[test]
+fn a_pr_github_will_not_take_out_keeps_its_place() {
+    let s = Script::new();
+    s.ok(PRIOR, &prior(&ejected(&[]), PUSHED));
+    reads(&s, &[&place(2, false, false)]);
+    s.on(DEQUEUE_WRITE, 1, "", "GraphQL: entry is locked\n");
+    assert_eq!(merge_of(&["--queue", "--first"]), HELD);
+    assert_eq!(s.count(JUMP_WRITE), 0);
+}
+
+/// A head the queue dropped red stays where it is, out: urgent skips the line, never the gates.
+#[test]
+fn an_urgent_head_the_queue_removed_on_failed_checks_is_not_enqueued() {
+    let s = Script::new();
+    let twice = ejected(&["2026-12-15T00:30:00Z", "2026-12-15T01:30:00Z"]);
+    s.ok(PRIOR, &prior(&twice, PUSHED));
+    assert_eq!(merge_of(&["--queue", "--first"]).0, 1);
+    assert_eq!(s.count("mutation"), 0);
 }
 
 /// Where dispatch reads #42 to stand, its head's prior read answering PULL.
