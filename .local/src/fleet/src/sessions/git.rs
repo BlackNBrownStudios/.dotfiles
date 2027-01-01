@@ -254,7 +254,7 @@ pub fn fetch_once(dir: &str, cache: &str) {
 }
 
 /// Seconds a forge host has to answer for one ref.
-const ANSWER_SECS: i64 = 20; // measured: 60 asks of three repos, p50 1.0 s, max 12.1 s from a Forgejo just back up (2026-12-31)
+const ANSWER_SECS: i64 = 20; // mechanism: a third of FETCH_SECS, so one hung host leaves the others time; measured: 60 asks, p50 1.0 s, max 12.1 s (2026-12-31)
 /// Seconds all the fetches of one pass share, from its first.
 const FETCH_SECS: i64 = 60; // mechanism: half of fleet-state.service's 120 s start timeout; a tick's other steps take about 30 s
 
