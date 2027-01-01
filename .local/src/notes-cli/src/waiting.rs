@@ -57,6 +57,19 @@ pub(crate) struct Line {
     /// The line byte for byte, which `notes outbox move|drop` and the triager's kept answers name
     /// it by.
     pub raw: String,
+    /// The queue item whose row the line becomes, its last `item: <slug>` detail: until triage files
+    /// and links it, this line is the only record that the item gets a row (`agent-queue gate`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+}
+
+/// The slug in a line's last `item: <slug>` detail, the one triage links its row to.
+fn item_of(l: &InboxLine) -> Option<String> {
+    let named = l.details.iter().rev();
+    named
+        .filter_map(|d| d.strip_prefix("item: "))
+        .map(|s| s.trim().to_string())
+        .find(|s| !s.is_empty())
 }
 
 /// One sheet's waiting count.
@@ -96,6 +109,7 @@ impl Waiting {
             profile: profile.to_string(),
             project: None,
             owner: None,
+            item: item_of(&l),
             text: l.text,
             raw: l.raw,
         }));
@@ -124,6 +138,7 @@ impl Waiting {
             profile: profile.to_string(),
             project: Some(project.to_string()),
             owner: Some(owner.name()),
+            item: item_of(&l),
             text: l.text,
             raw: l.raw,
         }));
@@ -162,6 +177,20 @@ mod tests {
         assert_eq!(w.lines.len(), w.total, "every counted line is listed");
         let sources: Vec<Source> = w.lines.iter().map(|l| l.source).collect();
         assert_eq!(sources, [Source::Outbox, Source::Outbox, Source::Sheet]);
+    }
+
+    #[test]
+    fn a_line_says_which_queue_item_its_row_is_for() {
+        let mut w = Waiting::default();
+        let of = |t: &str, d: &[&str]| InboxLine {
+            details: d.iter().map(|d| d.to_string()).collect(),
+            ..line(t)
+        };
+        // The brief may quote an item: line of its own; the last one is the writer's.
+        let named = of("x", &["item: quoted", "goal: y", "item: step-2"]);
+        w.add_outbox("a", vec![named, of("z", &["goal: y"])]);
+        let items: Vec<Option<&str>> = w.lines.iter().map(|l| l.item.as_deref()).collect();
+        assert_eq!(items, [Some("step-2"), None]);
     }
 
     #[test]

@@ -422,8 +422,9 @@ def gives_way(r, twin):
 def pr_checks_all(groups):
     """Each PR's CI on its head commit, from the run ledger, for every (forge, repo, rows) of `groups`:
     `ci` NONE, PENDING, FAIL or PASS (the newest run of each workflow file, a workflow_dispatch run aside:
-    a PR's checks never hold one; so is one no_verdict names), and `red`, the failed runs'
-    failed job ids from the job archive, comma-separated, `-` for a run the archive has no jobs of yet.
+    a PR's checks never hold one; so is one no_verdict names), `red`, the failed runs'
+    failed job ids from the job archive, comma-separated, `-` for a run the archive has no jobs of yet, and
+    `red_workflows`, the failed runs' workflow files, empty unless `ci` is FAIL.
     The run ledger is read once for every group's head shas and the job archive once for every failed run
     id, parsing only the lines that name one (read_ledger's pick): a read of each file per repo was 11.8 of
     the 12.2 s a `prs all --checks` took (ar-7540, ar-7952)."""
@@ -458,8 +459,9 @@ def pr_checks_all(groups):
     jobs = (read_jobs(red_ids, only, run_id_pick(ids))[0] or {}) if ids else {}
     for g, (forge, repo, rows) in enumerate(groups):
         for i, p in enumerate(rows):
-            red = []
-            for r in failed_of.get((g, i), []):
+            red, failed = [], failed_of.get((g, i), [])
+            p["red_workflows"] = sorted({r.get("path") or r.get("workflow") or "-" for r in failed})
+            for r in failed:
                 red += jobs.get((forge, repo.lower(), r["id"], r.get("attempt") or 1), ["-"])
             p["red"] = ",".join(red) or "-"
 

@@ -64,7 +64,6 @@ const SETTABLE: &[&str] = &[
     "context",
     "size",
     "lane_run",
-    "trainee_run",
     "end_reason",
     "salvage",
     "branch",

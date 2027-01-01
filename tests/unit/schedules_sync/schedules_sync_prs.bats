@@ -428,6 +428,7 @@ label = "ubuntu-*"'
   run "$SUBJECT" prs o/game --checks
   assert_success
   assert_equal "$(jq -c 'map([.number, .ci, .red])' <<<"$output")" '[[9,"PENDING","-"],[8,"FAIL","55"],[7,"PASS","-"],[6,"NONE","-"]]'
+  assert_equal "$(jq -c 'map(.red_workflows)' <<<"$output")" '[[],["a.yml"],[],[]]'
 }
 
 @test "prs --checks: a run of a PR_CI_NO_VERDICT workflow is neither red nor pending (ar-11308)" {

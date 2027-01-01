@@ -208,16 +208,16 @@ fn a_green_pr_that_conflicts_with_the_default_branch_is_stalled_whatever_the_sta
     let r = conf();
     assert_eq!(
         b(&r, "shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x yes"),
-        "STALLED PR #1092 conflicts with the default branch"
+        "STALLED PR #1092 conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "busy 0 0 1 0 1 2 0 1099 OPEN PASS 1 - - - yes"),
-        "STALLED PR #1099 conflicts with the default branch"
+        "STALLED PR #1099 conflicts with its base branch"
     );
     // an ask still outranks the bucket, but names the conflict so the PR is nudged too (ar-12104)
     assert_eq!(
         b(&r, "busy 0 1 0 0 1 0 0 1099 OPEN PASS 1 - - - yes"),
-        "NEEDS 1 pending ask(s), PR #1099 conflicts with the default branch"
+        "NEEDS 1 pending ask(s), PR #1099 conflicts with its base branch"
     );
     // unknown or clean sync, or a conflict with no open PR, changes nothing
     assert_eq!(
@@ -518,32 +518,32 @@ fn a_conflict_on_a_red_or_running_pr_stays_in_its_other_bucket_named_in_the_reas
     let r = conf();
     assert_eq!(
         b(&r, "idle 0 0 0 30 1 0 0 1092 OPEN FAIL 1 - 1/3 x yes"),
-        "STALLED PR #1092 CI red, conflicts with the default branch"
+        "STALLED PR #1092 CI red, conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "idle 0 0 0 30 1 0 0 1092 OPEN PENDING 1 - 1/3 x yes"),
-        "WORKING PR #1092 CI running, conflicts with the default branch"
+        "WORKING PR #1092 CI running, conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "busy 0 0 0 0 1 0 0 1092 OPEN FAIL 1 - 1/3 x yes"),
-        "WORKING busy, conflicts with the default branch"
+        "WORKING busy, conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "shell 0 0 0 5 1 0 0 1092 OPEN PENDING 1 - 1/3 x yes"),
-        "WORKING shell, conflicts with the default branch"
+        "WORKING shell, conflicts with its base branch"
     );
     // no checks: ready once the session is idle past FLEET_IDLE_MIN, not before
     assert_eq!(
         b(&r, "busy 0 0 0 0 1 0 0 1092 OPEN NONE 1 - 1/3 x yes"),
-        "WORKING busy, conflicts with the default branch"
+        "WORKING busy, conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "idle 0 0 0 19 1 0 0 1092 OPEN NONE 1 - 1/3 x yes"),
-        "WORKING idle 19m, conflicts with the default branch"
+        "WORKING idle 19m, conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "idle 0 0 0 20 1 0 0 1092 OPEN NONE 1 - 1/3 x yes"),
-        "STALLED PR #1092 conflicts with the default branch"
+        "STALLED PR #1092 conflicts with its base branch"
     );
 }
 
