@@ -229,6 +229,11 @@ path = "src/bin/hub-figure.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agent-web-record"
+path = "src/bin/agent-web-record.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-web-seat-check"
 path = "src/bin/agent-web-seat-check.rs"
 required-features = ["front"]

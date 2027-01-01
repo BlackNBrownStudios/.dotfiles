@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 pub use needs::KUBE_NEEDS;
 
-const USAGE: &str = "usage: fleet-node install|signin|tools|ready [claude|tools]|files|publish|size|peers [--names] [--tools]|peers --homes|drill failover|drill lease-page";
+const USAGE: &str = "usage: fleet-node install|signin|tools|ready [claude|tools]|files|publish|size|peers [--names] [--tools]|peers --homes|kubeconfig|drill failover|drill lease-page";
 
 const HELP: &str = "fleet-node - make this machine a fleet node, and say what it still lacks.
 
@@ -43,6 +43,8 @@ Usage:
   fleet-node peers [--names] [--tools] | peers --homes
       one line per machine that published; exit 1 under FLEET_LEASE_MIN_READY (2). --homes: each lease home,
       OK or RED, for the Sentinel watch fleet-homes-ready.
+  fleet-node kubeconfig
+      the kubeconfig the fleet reads home-k3s with here: the scoped account's, else kubectl's own
   fleet-node drill failover [--taker HOST] [--dry-run]
       the human's failover drill, run on the lease holder: pins the fleet lease to the taker, checks it
       holds and works there, pins it back (any exit pins it back). --help for the steps.
@@ -177,7 +179,16 @@ pub fn run_cli(args: &[String]) -> i32 {
     }
     if !matches!(
         word,
-        "install" | "signin" | "tools" | "ready" | "files" | "publish" | "size" | "peers" | "drill"
+        "install"
+            | "signin"
+            | "tools"
+            | "ready"
+            | "files"
+            | "publish"
+            | "size"
+            | "peers"
+            | "drill"
+            | "kubeconfig"
     ) {
         eprintln!("{USAGE}");
         return 2;
@@ -212,6 +223,10 @@ pub fn run_cli(args: &[String]) -> i32 {
         }
         "peers" => peers::peers_verb(&c, &args[1..]),
         "drill" => drill::run(&c, &args[1..]),
+        "kubeconfig" => {
+            println!("{}", crate::kubeconfig::path(&c.home));
+            0
+        }
         _ => ready(&c, &rest),
     }
 }

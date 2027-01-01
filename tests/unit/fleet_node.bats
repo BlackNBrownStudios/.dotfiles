@@ -719,6 +719,16 @@ stub_store_sync() {
   assert_output node1
 }
 
+@test "kubeconfig prints the scoped kubeconfig when it is readable, else kubectl's own" {
+  run "$FLEET_NODE" kubeconfig
+  assert_success
+  assert_output "$FLEET_KUBECONFIG_SCOPED"
+  rm "$FLEET_KUBECONFIG_SCOPED"
+  KUBECONFIG="$SANDBOX/admin" run "$FLEET_NODE" kubeconfig
+  assert_success
+  assert_output "$SANDBOX/admin"
+}
+
 @test "peers --homes passes when every lease home is lease-ready, whatever a worker lacks" {
   printf 'node1\nrazer\n' >"$SANDBOX/homes"
   peer_record node1 true true 100
