@@ -7,6 +7,7 @@
 
 use super::super::{conf, io};
 use super::live;
+use crate::bench::items::prkeys;
 use crate::bench::{holds, triage};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -90,21 +91,41 @@ pub fn ci_file() -> Option<PathBuf> {
     conf::bench_dir().ok().map(|d| d.join("pr-ci.jsonl"))
 }
 
+/// The repo slug of each PR in `text`, the pr-ci store's lines.
+fn ci_slugs(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(json::parse)
+        .filter(|v| v.at("repo").truthy() && v.at("number").truthy())
+        .filter_map(|v| v.at("repo").as_str().map(str::to_string))
+        .collect()
+}
+
+/// The repo slugs of both sides of the reds join: each PR of `ci` (the pr-ci store's text) and each
+/// PR `items` name.
+fn join_slugs(ci: &str, items: &Value) -> Vec<String> {
+    let mut slugs = ci_slugs(ci);
+    for key in items.items().iter().flat_map(prkeys) {
+        slugs.extend(key.split('#').next().map(str::to_string));
+    }
+    slugs
+}
+
+/// The moved map over join_slugs. It reads no outcome, as ci_moved does: parsing that store was over
+/// half the CPU of `fleet-bench reds` (ar-13218).
+pub(super) fn reds_moved(ledger: &Ledger, ci: &str, items: &Value) -> Value {
+    ledger.moved(join_slugs(ci, items).iter().map(String::as_str))
+}
+
 /// The moved map over the slugs of the pr-ci store and of the newest outcomes' PRs: every join on a
 /// PR's pr-ci row keys it under the slug its repo moved to, so a PR claimed under two slugs of a
 /// moved repo is one PR (BlackNBrownStudios/.dotfiles#4974 under Kblack0610/.dotfiles too,
 /// ar-9451). The outcomes are read too because once the review keeps one row a PR, an outcome may be
 /// the only record of the old slug.
 pub fn ci_moved(ledger: &Ledger) -> Value {
-    let mut slugs = Vec::new();
     let ci = ci_file()
         .and_then(|f| std::fs::read_to_string(f).ok())
         .unwrap_or_default();
-    for v in ci.lines().filter_map(json::parse) {
-        if v.at("repo").truthy() && v.at("number").truthy() {
-            slugs.extend(v.at("repo").as_str().map(str::to_string));
-        }
-    }
+    let mut slugs = ci_slugs(&ci);
     let newest = conf::outcomes_dir()
         .and_then(|d| crate::outcomes::files(&d))
         .and_then(|f| crate::outcomes::newest(&f, None))
@@ -569,4 +590,24 @@ fn repo_holds(
         }
     }
     (out, unread)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn join_slugs_are_the_ledgers_repos_and_the_ones_the_items_name() {
+        let ci = "{\"repo\":\"N/r\",\"number\":5}\nnot json\n{\"repo\":\"no/number\"}\n";
+        let items = json::parse(
+            r#"[{"slug":"a","pr":"Old/r#5"},
+                {"slug":"b","pr":"https://github.com/Other/q/pull/7"},
+                {"slug":"c","pr":null},
+                {"slug":"d","pr":"9"}]"#,
+        )
+        .unwrap();
+        // an item is often the only record of a moved repo's old slug; a bare number names no repo
+        assert_eq!(join_slugs(ci, &items), ["N/r", "old/r", "other/q"]);
+        assert!(join_slugs("", &Value::Arr(Vec::new())).is_empty());
+    }
 }
