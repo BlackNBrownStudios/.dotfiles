@@ -331,6 +331,43 @@ no_load() {
   assert_equal "$(cat "$PUB/f")" v1
 }
 
+# broken_core: the installed agent-core is one from before `bins`: it starts and refuses every verb
+broken_core() {
+  export DOTFILES_AGENT_CORE="$SANDBOX/bin/agent-core"
+  printf '#!/bin/sh\nexit 64\n' >"$DOTFILES_AGENT_CORE" && chmod +x "$DOTFILES_AGENT_CORE"
+}
+
+@test "with DOTFILES_COMPILE=no and a broken agent-core the checkout stays on its old head and runs no cargo (code review, ar-12987)" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  compile_no
+  merge pub v2
+  broken_core
+  ci_built agent-queue
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp "no agent-core here can say whether CI's build of [0-9a-f]{8} is installable"
+  assert_equal "$(cat "$PUB/f")" v1
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
+}
+
+@test "with DOTFILES_COMPILE=no a broken agent-core is replaced by the build tree's, with no cargo (code review, ar-12987)" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  compile_no
+  merge pub v2
+  ci_built agent-queue
+  mkdir -p "$(build_dir)/target/.local/src/release"
+  cp "$SANDBOX/src/target/release/agent-core" "$(build_dir)/target/.local/src/release/agent-core"
+  broken_core
+  run "$PULL" --now "$PUB"
+  assert_success
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
 @test "a merge that changes the build's key is found by its new key, so a machine that waits for CI moves onto it" {
   rust_tool fleet agent-queue 500 front
   inputs

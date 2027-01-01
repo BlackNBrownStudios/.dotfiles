@@ -168,8 +168,16 @@ ci_or_kept() {
 # refuse the new bash (exit 3). A machine that compiles and holds for an open CI run records it in $CI_WAITED (this pass's pid),
 # so attach_rust runs no cargo on the old head while CI builds the new one; the pass ci_wake requests when the run ends asks again.
 ci_waits() {
-  local act msg waited wake=''
-  IFS=$'\t' read -r act msg waited < <("$AGENT_CORE" bins ci-hold "${REPOS[0]}" "$1" "$2" "$3" "$4" "$BUILD_TREE/failed" "$CI_STATE") || return 1
+  local act msg waited wake='' out rc=0
+  out=$("$AGENT_CORE" bins ci-hold "${REPOS[0]}" "$1" "$2" "$3" "$4" "$BUILD_TREE/failed" "$CI_STATE") || rc=$?
+  # Exit 1 is "no hold". Any other failure is an agent-core that is gone, broken or from before `bins`: a host that compiles
+  # nothing cannot build the new head, so it holds, as the bash did, until one that runs is in place (fleet-bootstrap).
+  if [ "$rc" -gt 1 ] && ! machine_compiles; then
+    announce "$1: $2 stays at ${3:0:8}: no agent-core here can say whether CI's build of ${4:0:8} is installable, and this host compiles nothing; fleet-bootstrap on a host that compiles, or a CI-built agent-core in place, clears it"
+    return 0
+  fi
+  [ "$rc" -eq 0 ] || return 1
+  IFS=$'\t' read -r act msg waited <<<"$out" || return 1
   case $act in
     broke) announce "$msg" ;;
     hold)
