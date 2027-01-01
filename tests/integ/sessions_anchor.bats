@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# regen-anchor.sh (the Stop hook runs it each turn: the fleet crate's stop_hook/mod.rs regen_anchor).
+# `sessions anchor` (session_registry/anchor/): the Stop hook runs it in process each turn
+# (stop_hook/mod.rs regen_anchor). Its pure parts have unit tests in anchor/tests.rs.
 #
 # The generator existed for two months with NO caller, so its AUTO block went stale and
 # nothing said so -- a stale generated block and a fresh one render identically. These
@@ -18,13 +19,9 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  REGEN="$REPO_ROOT/.claude/skills/memory/project-index/regen-anchor.sh"
-  # Active plans asks `agent-queue store plan-open` by name: the build under test, not whatever is on PATH.
-  sandbox_split_tool agent-queue
+  SESSIONS="$REPO_ROOT/.local/bin/sessions"
 
-  # The script reads its libs from the STOWED path, which sandbox_init has rewritten;
-  # md-splice.sh is already linked in there by sandbox_init.
-  mkdir -p "$HOME/.config/shared-hooks" "$HOME/.agent/anchors" \
+  mkdir -p "$HOME/.agent/anchors" \
            "$HOME/.agent/plans/proj" "$HOME/.agent/outcomes/proj" "$HOME/.agent/lessons"
 
   MAP="$HOME/project-map.json"
@@ -47,6 +44,10 @@ EOF
   ANCHOR="$HOME/.agent/anchors/proj.md"
 }
 
+regen() { "$SESSIONS" anchor "$@"; }
+
+# The marker line carries the em dash the old shell writer wrote, so each run also proves an old anchor
+# is taken over: any line holding AUTO:START opens the block.
 seed_anchor() {
   local entries="${1:-3}" i
   {
@@ -73,10 +74,10 @@ seed_anchor() {
 
 # ── the generator ────────────────────────────────────────────────────────────
 
-@test "regen-anchor: refreshes a stale AUTO block" {
+@test "sessions anchor: refreshes a stale AUTO block" {
   seed_anchor
   touch "$HOME/.agent/outcomes/proj/2026-08.jsonl"
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   assert_output --partial 'regenerated AUTO block'
   run cat "$ANCHOR"
@@ -84,27 +85,27 @@ seed_anchor() {
   refute_output --partial '1999-01.jsonl'
 }
 
-@test "regen-anchor: --help prints usage and scaffolds nothing" {
+@test "sessions anchor: --help prints usage and scaffolds nothing" {
   before="$(find "$HOME/.agent" | sort)"
-  run bash "$REGEN" --help
+  run regen --help
   assert_success
   assert_output --partial "usage:"
   [ "$(find "$HOME/.agent" | sort)" = "$before" ]
 }
 
-@test "regen-anchor: refuses any other argument starting with a dash and writes nothing" {
+@test "sessions anchor: refuses any other argument starting with a dash and writes nothing" {
   before="$(find "$HOME/.agent" | sort)"
   for a in -x --bogus; do
-    run bash "$REGEN" "$a"
+    run regen "$a"
     assert_failure 2
     assert_output --partial "unknown option"
   done
-  run bash "$REGEN" proj --bogus
+  run regen proj --bogus
   assert_failure 2
   [ "$(find "$HOME/.agent" | sort)" = "$before" ]
 }
 
-@test "regen-anchor: links the newest outcomes month by name, not the archived evals" {
+@test "sessions anchor: links the newest outcomes month by name, not the archived evals" {
   # The eval corpus stopped growing 2026-10-28; outcomes is what the nightly writes now.
   # A late re-observation touches an older month, so mtime would pick the wrong file.
   seed_anchor
@@ -112,18 +113,18 @@ seed_anchor() {
   touch "$HOME/.agent/evals/proj/2026-10-27.md"
   touch "$HOME/.agent/outcomes/proj/2026-10.jsonl"
   touch -d '+1 minute' "$HOME/.agent/outcomes/proj/2026-09.jsonl"
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   assert_output --partial '- Outcomes: `~/.agent/outcomes/proj/` (latest: `2026-10.jsonl`)'
   refute_output --partial 'evals'
 }
 
-@test "regen-anchor: links plans, lessons and outcomes only when they exist" {
+@test "sessions anchor: links plans, lessons and outcomes only when they exist" {
   # A link to a path that is not there reads as a fact; it was 60 of 338 docs findings.
   seed_anchor
   rmdir "$HOME/.agent/plans/proj" "$HOME/.agent/outcomes/proj"
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   assert_output --partial '- Plans:   _(none yet)_'
@@ -134,50 +135,50 @@ seed_anchor() {
   # negative control: once they exist, the links come back
   mkdir -p "$HOME/.agent/plans/proj" "$HOME/.agent/outcomes/proj"
   echo "- a lesson" > "$HOME/.agent/lessons/proj.md"
-  run bash "$REGEN" proj
+  run regen proj
   run cat "$ANCHOR"
   assert_output --partial '- Plans:   `~/.agent/plans/proj/`'
   assert_output --partial '- Lessons: `~/.agent/lessons/proj.md`'
   assert_output --partial '- Outcomes: `~/.agent/outcomes/proj/`'
 }
 
-@test "regen-anchor: preserves the hand-curated sections byte-for-byte" {
+@test "sessions anchor: preserves the hand-curated sections byte-for-byte" {
   seed_anchor
   local before
   before=$(awk '/^## Key URLs/,/^<!-- AUTO:START/' "$ANCHOR" | sed '$d')
-  bash "$REGEN" proj >/dev/null
+  regen proj >/dev/null
   local after
   after=$(awk '/^## Key URLs/,/^<!-- AUTO:START/' "$ANCHOR" | sed '$d')
   assert_equal "$after" "$before"
 }
 
-@test "regen-anchor: a second run does NOT rewrite the file" {
+@test "sessions anchor: a second run does NOT rewrite the file" {
   # The cmp guard. Without it every Stop dirties ~/.agent.
   seed_anchor
-  bash "$REGEN" proj >/dev/null
+  regen proj >/dev/null
   # Backdate it so a rewrite would move the mtime even at 1-second granularity.
   touch -d '1 minute ago' "$ANCHOR"
   local mtime_before
   mtime_before=$(stat -c %Y "$ANCHOR")
 
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   assert_output --partial 'AUTO block unchanged'
   assert_equal "$(stat -c %Y "$ANCHOR")" "$mtime_before"
 }
 
-@test "regen-anchor: errors rather than guessing when the marker is absent" {
+@test "sessions anchor: errors rather than guessing when the marker is absent" {
   printf '# proj\n\n## Key URLs & facts\n- a fact\n' > "$ANCHOR"
-  run bash "$REGEN" proj
+  run regen proj
   assert_failure
   assert_output --partial 'no AUTO:START marker'
 }
 
 # ── --rotate ─────────────────────────────────────────────────────────────────
 
-@test "regen-anchor --rotate: ages the tail into a sidecar and leaves a link" {
+@test "sessions anchor --rotate: ages the tail into a sidecar and leaves a link" {
   seed_anchor 6
-  ANCHOR_ROTATE_KEEP=2 run bash "$REGEN" proj --rotate
+  ANCHOR_ROTATE_KEEP=2 run regen proj --rotate
   assert_success
   assert_output --partial 'rotated 4 decisions'
 
@@ -192,18 +193,18 @@ seed_anchor() {
   assert_output --partial 'a continuation line for 1'
 }
 
-@test "regen-anchor --rotate: repeated rotation does not stack link lines" {
+@test "sessions anchor --rotate: repeated rotation does not stack link lines" {
   seed_anchor 6
-  ANCHOR_ROTATE_KEEP=2 bash "$REGEN" proj --rotate >/dev/null
-  ANCHOR_ROTATE_KEEP=2 bash "$REGEN" proj --rotate >/dev/null
+  ANCHOR_ROTATE_KEEP=2 regen proj --rotate >/dev/null
+  ANCHOR_ROTATE_KEEP=2 regen proj --rotate >/dev/null
   run grep -c 'older entries rotated to' "$ANCHOR"
   assert_output '1'
 }
 
-@test "regen-anchor: rotation NEVER happens without the flag" {
+@test "sessions anchor: rotation NEVER happens without the flag" {
   # The hook runs without it, and rotation rewrites a hand-curated section.
   seed_anchor 6
-  ANCHOR_ROTATE_KEEP=2 run bash "$REGEN" proj
+  ANCHOR_ROTATE_KEEP=2 run regen proj
   assert_success
   run cat "$ANCHOR"
   assert_output --partial 'decision 1'
@@ -230,11 +231,11 @@ hub_card() {
   printf '{"profile":"bnb","name":"%s","state_says":"%s"}' "$1" "$2"
 }
 
-@test "regen-anchor: the Lab section carries the project's card state and its status" {
+@test "sessions anchor: the Lab section carries the project's card state and its status" {
   lab_page proj beta "$(date +%F)" 'boss fight in review'
   lab_page other prod '' ''
   echo "{\"cards\": [$(hub_card proj 'at risk, 21/84 due 11-22'),$(hub_card other 'no window')]}" > "$NOTES_FIXTURE/hub.json"
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   assert_output --partial '## Lab'
@@ -246,36 +247,36 @@ hub_card() {
   refute_output --partial '**other**'
 }
 
-@test "regen-anchor: the Lab section names the type and the standards to meet" {
+@test "sessions anchor: the Lab section names the type and the standards to meet" {
   lab_page proj beta "$(date +%F)" ''
   mkdir -p "$HOME/.local/src/docs"
   : > "$HOME/.local/src/docs/stages.md"
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   # NEGATIVE CONTROL: a link is written only when its target exists.
   refute_output --partial 'Standards:'
   : > "$HOME/.local/src/docs/lifecycle.md"
   jq '.trackers.proj.type = "game"' "$PROJECT_MAP_FILE" > "$BATS_TEST_TMPDIR/map" && cp "$BATS_TEST_TMPDIR/map" "$PROJECT_MAP_FILE"
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   assert_output --partial '- **proj** (bnb, game, beta) v1.2.0'
   assert_output --partial '- Standards: `~/.local/src/docs/lifecycle.md` (each step), `~/.local/src/docs/stages.md` (each stage, by type)'
 }
 
-@test "regen-anchor: the Lab section carries the measured cadence, its knowledge notes and the page command" {
+@test "sessions anchor: the Lab section carries the measured cadence, its knowledge notes and the page command" {
   lab_page proj beta "$(date +%F)" 'x' '.cadence.measured_days = 9 | .knowledge = [{"path":"a.md","title":"A","why":"body"},{"path":"b.md","title":"B","why":"path"}]'
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   assert_output --partial "; cuts every 9d against a 14d target; knowledge: 2 notes; \`~/lab/proj/\`"
   assert_output --partial '- Project page: `notes projects <name> --json`'
 }
 
-@test "regen-anchor: a project never cut and with no knowledge notes says neither" {
+@test "sessions anchor: a project never cut and with no knowledge notes says neither" {
   lab_page proj beta "$(date +%F)" 'x'
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   # NEGATIVE CONTROL: no measured cadence and an empty knowledge list print no clause.
@@ -283,22 +284,22 @@ hub_card() {
   refute_output --partial 'knowledge:'
 }
 
-@test "regen-anchor: a prod project with an old status is flagged STALE" {
+@test "sessions anchor: a prod project with an old status is flagged STALE" {
   lab_page proj prod 2026-01-01 'shipped'
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   assert_output --partial 'status 2026-01-01 (STALE, over 14 days at prod)'
 }
 
-@test "regen-anchor: an old status on an alpha project is not stale" {
+@test "sessions anchor: an old status on an alpha project is not stale" {
   lab_page proj alpha 2026-01-01 'early days'
-  run bash "$REGEN" proj
+  run regen proj
   run cat "$ANCHOR"
   refute_output --partial 'STALE'
 }
 
-@test "regen-anchor: a repo key lists each of its lab projects, without a status line" {
+@test "sessions anchor: a repo key lists each of its lab projects, without a status line" {
   cat > "$MAP" <<'EOF2'
 { "paths": {},
   "trackers": { "proj": {}, "app-a": { "repo": "proj", "path": "apps/a" },
@@ -307,7 +308,7 @@ EOF2
   lab_page app-a beta "$(date +%F)" 'a status'
   lab_page app-b alpha '' ''
   echo "{\"cards\": [$(hub_card app-a 'no window')]}" > "$NOTES_FIXTURE/hub.json"
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   assert_output --partial '- **app-a** (bnb, beta) v1.2.0: no window, 5 on the agent board;'
@@ -315,15 +316,15 @@ EOF2
   refute_output --partial '  - Status:'
 }
 
-@test "regen-anchor: says so when no page names a lab project" {
+@test "sessions anchor: says so when no page names a lab project" {
   # No page for the name: the CLI is there, but the project is not a lab project.
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   assert_output --partial '_(no lab project; `project-map add` scaffolds one)_'
 }
 
-@test "regen-anchor: links the newest three ADRs, never the template" {
+@test "sessions anchor: links the newest three ADRs, never the template" {
   mkdir -p "$HOME/repo/docs/decisions"
   for f in 000-template.md 001-a.md 002-b.md 003-c.md 004-d.md README.md; do
     touch "$HOME/repo/docs/decisions/$f"
@@ -331,20 +332,20 @@ EOF2
   cat > "$MAP" <<EOF2
 { "paths": { "$HOME/repo": "proj" }, "trackers": {} }
 EOF2
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   assert_output --partial "- ADRs: \`$HOME/repo/docs/decisions/\` (latest: 004-d.md, 003-c.md, 002-b.md)"
 }
 
-@test "regen-anchor --all: scaffolds every project's anchor, but none for a repo-only key" {
+@test "sessions anchor --all: scaffolds every project's anchor, but none for a repo-only key" {
   cat > "$MAP" <<'EOF2'
 { "paths": { "/repos/toolrepo": "toolrepo" },
   "trackers": { "default": { "system": "none" }, "_comment": "doc",
                 "game": { "repo": "toolrepo", "path": "games/g" },
                 "board-only": { "repo": "toolrepo" }, "proj": {} } }
 EOF2
-  run bash "$REGEN" --all
+  run regen --all
   assert_success
   for k in toolrepo game proj; do
     [ -f "$HOME/.agent/anchors/$k.md" ] || fail "no anchor for $k"
@@ -355,10 +356,10 @@ EOF2
 
 # ── the stop hook ────────────────────────────────────────────────────────────
 
-@test "regen-anchor: the anchor carries no lessons digest; the preflight ranks lessons itself" {
+@test "sessions anchor: the anchor carries no lessons digest; the preflight ranks lessons itself" {
   seed_anchor
   echo "- **2026-11-05** a lesson" > "$HOME/.agent/lessons/proj.md"
-  run bash "$REGEN" proj
+  run regen proj
   assert_success
   run cat "$ANCHOR"
   refute_output --partial 'Recent lessons'
@@ -366,7 +367,7 @@ EOF2
   assert_output --partial 'Lessons: `~/.agent/lessons/proj.md`'
 }
 
-@test "regen-anchor: large plan directories stay capped without broken pipes" {
+@test "sessions anchor: large plan directories stay capped without broken pipes" {
   seed_anchor
   python3 - "$HOME/.agent/plans/proj" <<'PYTHON'
 import os
@@ -385,15 +386,15 @@ for i in range(7):
 for name in ("active", "archive", "_archive", "tasks"):
     (root / name).mkdir()
 PYTHON
-  # An ignored SIGPIPE makes grep report EPIPE, as in the scheduled runner.
-  run bash -c 'trap "" PIPE; exec bash "$@"' _ "$REGEN" proj
+  # The scheduled runner ignores SIGPIPE; the shell writer's grep then reported EPIPE.
+  run bash -c 'trap "" PIPE; exec "$@"' _ "$SESSIONS" anchor proj
   assert_success
   refute_output --partial 'Broken pipe'
   run sed -n '/^## Active plans/,/^<!-- AUTO:END/p' "$ANCHOR"
   assert_output "$(printf '## Active plans (most recent)\n- `recent-6.md`\n- `recent-5.md`\n- `recent-4.md`\n- `recent-3.md`\n- `recent-2.md`\n<!-- AUTO:END -->')"
 }
 
-@test "regen-anchor: Active plans skips a ticked, landed, superseded or stub-of-done plan" {
+@test "sessions anchor: Active plans skips a ticked, landed, superseded or stub-of-done plan" {
   seed_anchor
   local d="$HOME/.agent/plans/proj" i=0 f
   printf '%s\n' '# Older' > "$d/older.md"
@@ -404,7 +405,7 @@ PYTHON
   printf '%s\n' '# Landed' '' 'One change.' '' '## Results' 'Shipped in #3.' > "$d/landed.md"
   printf '%s\n' '# Stub' '' "Phase 2 of $d/done.md" > "$d/stub.md"
   for f in older open single done superseded landed stub; do touch -d "@$((1000000000 + i))" "$d/$f.md"; i=$((i + 1)); done
-  run "$REGEN" proj
+  run regen proj
   assert_success
   run sed -n '/^## Active plans/,/^<!-- AUTO:END/p' "$ANCHOR"
   assert_output "$(printf '## Active plans (most recent)\n- `single.md`\n- `open.md`\n- `older.md`\n<!-- AUTO:END -->')"
@@ -413,13 +414,13 @@ PYTHON
   printf '%s\n' '# Gone' '' 'Superseded later, maybe' > "$d/superseded.md"
   printf '%s\n' '# Landed' '' 'One change.' > "$d/landed.md"
   i=3; for f in done superseded landed stub; do touch -d "@$((1000000000 + i))" "$d/$f.md"; i=$((i + 1)); done
-  run "$REGEN" proj
+  run regen proj
   assert_success
   run sed -n '/^## Active plans/,/^<!-- AUTO:END/p' "$ANCHOR"
   assert_output "$(printf '## Active plans (most recent)\n- `stub.md`\n- `landed.md`\n- `superseded.md`\n- `done.md`\n- `single.md`\n<!-- AUTO:END -->')"
 }
 
-@test "regen-anchor: Active plans orders linked entries by the plan's age, not the link's" {
+@test "sessions anchor: Active plans orders linked entries by the plan's age, not the link's" {
   seed_anchor
   local d="$HOME/.agent/plans/proj" live="$HOME/.agent/plans/_live" f
   mkdir -p "$live"
@@ -427,21 +428,21 @@ PYTHON
   touch -d '@1000000000' "$live/old.md"; touch -d '@1000000100' "$live/new.md"
   # the links were made in the other order, so their own times disagree with the plans'
   touch -h -d '@1000000100' "$d/old.md"; touch -h -d '@1000000000' "$d/new.md"
-  run "$REGEN" proj
+  run regen proj
   assert_success
   run sed -n '/^## Active plans/,/^<!-- AUTO:END/p' "$ANCHOR"
   assert_output "$(printf '## Active plans (most recent)\n- `new.md`\n- `old.md`\n<!-- AUTO:END -->')"
 }
 
-@test "regen-anchor: Active plans says when there are no plans, and when none of them is open" {
+@test "sessions anchor: Active plans says when there are no plans, and when none of them is open" {
   seed_anchor
   local d="$HOME/.agent/plans/proj"
-  run "$REGEN" proj
+  run regen proj
   assert_success
   run grep -F -- '- _(no plans yet)_' "$ANCHOR"
   assert_success
   printf '%s\n' '# Done' '' '## Phases' '- [x] P1 a (#1)' > "$d/done.md"
-  run "$REGEN" proj
+  run regen proj
   assert_success
   run grep -F -- '- _(no open plans among the newest 60)_' "$ANCHOR"
   assert_success

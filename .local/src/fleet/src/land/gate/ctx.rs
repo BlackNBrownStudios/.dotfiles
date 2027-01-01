@@ -423,11 +423,22 @@ pub fn piped(cmd: &mut Command, text: &str) -> (i32, String, String) {
     answer(cmd, got)
 }
 
-/// CMD's stdout, or the last line of what it printed when it failed.
+/// CMD's stdout, or why it failed (`exit_why`).
 pub fn out_or_why(cmd: &mut Command) -> Result<String, String> {
     match run(cmd.stdin(Stdio::null())) {
         (0, out, _) => Ok(out),
-        (_, out, err) => Err(lastline(if err.is_empty() { &out } else { &err }).to_string()),
+        (rc, out, err) => Err(exit_why(rc, &out, &err)),
+    }
+}
+
+/// Why a call that exited RC failed: the last line of its stderr, else of its stdout, else its exit, never empty.
+/// `timeout` exits 124 and prints nothing, so a download it cut refused #7676 with no reason (ar-13171).
+pub fn exit_why(rc: i32, out: &str, err: &str) -> String {
+    let said = lastline(if err.is_empty() { out } else { err });
+    match rc {
+        _ if !said.trim().is_empty() => said.to_string(),
+        124 => "it timed out (exit 124) and printed nothing".into(),
+        _ => format!("it exited {rc} and printed nothing"),
     }
 }
 
@@ -481,6 +492,23 @@ mod tests {
         assert_eq!(rc("exit 1"), 1);
         assert_eq!(rc("kill -9 $$"), 137);
         assert_eq!(run(&mut Command::new("/no/such/program")).0, 127);
+    }
+
+    #[test]
+    fn a_failed_call_always_says_why() {
+        let why = |s: &str| out_or_why(Command::new("sh").args(["-c", s]));
+        let err = |s: &str| Err::<String, _>(s.to_string());
+        assert_eq!(why("echo a; echo b >&2; echo c >&2; exit 1"), err("c"));
+        assert_eq!(why("echo a; exit 1"), err("a"));
+        // `timeout` cut it: no word on either stream
+        assert_eq!(
+            why("exit 124"),
+            err("it timed out (exit 124) and printed nothing")
+        );
+        assert_eq!(why("exit 4"), err("it exited 4 and printed nothing"));
+        // NEGATIVE CONTROL: a call that printed its own reason keeps it on 124, and one that passed silently is no failure
+        assert_eq!(why("echo late >&2; exit 124"), err("late"));
+        assert_eq!(why("exit 0"), Ok(String::new()));
     }
 
     #[test]
