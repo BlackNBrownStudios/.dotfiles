@@ -405,6 +405,33 @@ fn agy_takes_the_shared_servers_in_its_shape_beside_the_humans_and_a_dropped_one
 }
 
 #[test]
+fn agy_stops_on_a_managed_list_it_cannot_read_and_takes_a_missing_one_as_empty() {
+    let h = Home::new("agy-managed");
+    let config = "home/.gemini/config/mcp_config.json";
+    let managed = "home/.gemini/config/mcp_config.managed";
+    let before = r#"{"mcpServers": {"mine": {"command": "x", "disabled": false}}}"#;
+    h.write(config, before);
+    h.write(
+        "rulesync/.rulesync/mcp.json",
+        r#"{"mcpServers": {"ctx": {"command": "npx"}}}"#,
+    );
+    // A directory, not a mode: root reads past a mode.
+    fs::create_dir(h.p(managed)).unwrap();
+    let s = h.rules();
+    assert!(s.failed);
+    assert!(
+        s.first_err().contains("mcp_config.managed: unreadable"),
+        "{}",
+        text(&s)
+    );
+    assert_eq!(h.read(config), before);
+    fs::remove_dir(h.p(managed)).unwrap();
+    ok(h.rules());
+    assert_eq!(keys(h.json(config).at("mcpServers")), ["ctx", "mine"]);
+    assert_eq!(h.read(managed), "ctx\n");
+}
+
+#[test]
 fn agy_with_no_shared_mcp_json_keeps_its_file_as_it_was() {
     let h = Home::new("agy-none");
     let before = r#"{"mcpServers": {"mine": {"command": "x", "disabled": false}}}"#;
