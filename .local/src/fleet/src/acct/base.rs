@@ -31,6 +31,8 @@ pub struct Base {
     pub spend: Value,
     pub running: Vec<String>,
     pub lives: Vec<Life>,
+    /// Why `lives` misses another machine's sessions (lives.rs `others`), empty when it has them all.
+    pub count_gap: String,
     pub rows: Vec<RowRead>,
 }
 
@@ -77,6 +79,7 @@ impl Base {
             ("spend", self.spend.clone()),
             ("running", strs(&self.running)),
             ("lives", Value::Arr(self.lives.iter().map(life).collect())),
+            ("count_gap", Value::Str(self.count_gap.clone())),
             ("rows", Value::Arr(self.rows.iter().map(row).collect())),
         ])
     }
@@ -105,6 +108,7 @@ impl Base {
             spend: v.at("spend").clone(),
             running: json::texts(v.at("running")),
             lives: lives.collect(),
+            count_gap: v.get("count_gap")?.text(),
             rows: rows.collect(),
         })
     }
@@ -155,6 +159,7 @@ mod tests {
                     weight: 1.0,
                 },
             ],
+            count_gap: "no answer from b".into(),
             rows: vec![
                 RowRead {
                     name: "main".into(),

@@ -31,6 +31,8 @@ pub struct Inputs {
     pub live: f64,
     pub working: f64,
     pub cost: f64,
+    /// Why live, working and cost miss another machine's sessions, empty when they have them all.
+    pub count_gap: String,
     /// Dollars an email spent in 24h (an object), or null when Prometheus was not asked or not read.
     pub spend: Value,
     pub now: i64,
@@ -216,6 +218,7 @@ pub fn row(i: &Inputs) -> Value {
         ("live", Value::Num(i.live)),
         ("working", Value::Num(i.working)),
         ("working_cost", Value::Num(i.cost)),
+        ("count_gap", json::str_or_null(&i.count_gap)),
         ("burn", Value::Num(r.burn)),
         ("rate", Value::Num(i.rate)),
         ("usd_24h", usd_24h),
@@ -541,6 +544,10 @@ pub fn fleet(rows: &[Value], now: i64) -> Value {
         ("live", total("live")),
         ("working", total("working")),
         ("working_cost", total("working_cost")),
+        (
+            "count_gap",
+            c.first().map_or(Value::Null, |r| r.at("count_gap").clone()),
+        ),
         ("rows", Value::Arr(a.iter().map(|r| (*r).clone()).collect())),
         ("rate", rate.unwrap_or(Value::Null)),
         ("burn", num_or_null(burn)),
@@ -627,6 +634,7 @@ mod tests {
             live: 0.0,
             working: 0.0,
             cost: 0.0,
+            count_gap: String::new(),
             spend: Value::Null,
             now: NOW,
             reserve: 10.0,
@@ -697,7 +705,7 @@ mod tests {
         };
         let want = "name kind dir email state paced window reserve plan reached parent alert \
             max_live max_live_basis run_usd rpd usd_used usd_max five_hour five_hour_resets \
-            week_used week_gone resets read_at live working working_cost burn rate usd_24h \
+            week_used week_gone resets read_at live working working_cost count_gap burn rate usd_24h \
             sustain run_out on_pace_idle on_pace_burn rank room";
         assert_eq!(keys.join(" "), want);
     }

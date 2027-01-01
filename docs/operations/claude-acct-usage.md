@@ -4,6 +4,8 @@
 
 Every `claude_account_*` series carries `email="<the account's login>"` beside `account` and `kind`, so usage history follows the Anthropic account when a folder is re-logged in; a row with no known email (a non-Claude kind, a dir with no `.claude.json`) has no `email` label. A login change or a failed `.claude.json` read changes the labelset, so a query that does not aggregate `email` away (`max by (account)`) sees a new series for up to the 5-minute staleness window.
 
+An account's `live`, `working` and `working_cost` count its sessions on every machine: this one's claudes from `/proc`, the others' from the fleet state document (`fleet_state_file`, [fleet-states.md](../../.local/src/docs/fleet-states.md)), which every machine on the roster holds. The burn is that cost times the measured session rate, and the rate is the fleet's week points over that same cost, so it reads alike whichever machine holds the lease. When the document is missing or stale, or a machine did not answer its pass, `status` ends its fleet line with "not every machine's sessions counted" and why, the row's `count_gap` holds the reason, and `textfile` leaves `claude_account_working_cost` out, so a short count never enters the 6 h rate.
+
 ## Add a source
 
 A provider behind the LiteLLM gateway (a z.ai plan, say) needs no new kind and no code: it is a gateway route plus a `litellm-key` row.
