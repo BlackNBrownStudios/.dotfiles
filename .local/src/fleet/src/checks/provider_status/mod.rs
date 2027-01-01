@@ -36,7 +36,7 @@
 mod feeds;
 mod forgejo;
 
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 

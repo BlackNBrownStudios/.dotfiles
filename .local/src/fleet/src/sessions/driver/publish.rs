@@ -5,7 +5,7 @@
 use super::super::collect::text_of;
 use super::super::views::{self, str_val};
 use super::lease_held;
-use crate::ask::sys::{self, Opt};
+use crate::child::{self, Opt};
 use fleet_base::json::{self, Value};
 use fleet_base::promtext::{gauge, Series};
 use fleet_base::signals;
@@ -274,7 +274,7 @@ fn tmux(doc: &Value) {
     let mut servers: BTreeSet<String> = found.unwrap_or_default().into_iter().collect();
     servers.extend(windows.iter().map(|w| w.server.to_string()));
     for server in servers.iter().filter(|s| !s.is_empty()) {
-        let staged = sys::run(
+        let staged = child::run(
             &[
                 "tmux",
                 "-L",
@@ -297,7 +297,7 @@ fn tmux(doc: &Value) {
         }
         let mut call = vec!["tmux", "-L", server.as_str()];
         call.extend(words.iter().map(String::as_str));
-        if !sys::run(&call, &Opt::silent()).ok() {
+        if !child::run(&call, &Opt::silent()).ok() {
             eprintln!("fleet-sessions: tmux projection on {server} failed");
         }
     }

@@ -10,7 +10,7 @@ use super::direct::git_out;
 use super::key_text;
 use super::sys::{self, EndPaths, TOOL};
 use super::trainee_gate::{file_ok, manifests};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
 use fleet_base::call::say;

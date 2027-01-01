@@ -3,7 +3,8 @@
 
 use super::floor;
 use super::learn;
-use super::sys::{self, fm_drop, fm_set, Env, Opt};
+use super::sys::{self, fm_drop, fm_set, Env};
+use crate::child::{self, Opt};
 use crate::store::text::oneline;
 use crate::text::cut_bytes;
 use agent_core::asks::Ask;
@@ -187,7 +188,7 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
             },
         )
     } else {
-        sys::run(&sys::with(mem0, &[&q]), &Opt::quiet())
+        child::run(&sys::with(mem0, &[&q]), &Opt::quiet())
     };
     let floor = env.ctx.s("AGENT_ASK_MEM0_FLOOR");
     match floor.trim().parse::<f64>() {
@@ -202,7 +203,7 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
         ask.get("project")
     );
     if std::fs::File::open(&lf).is_ok() {
-        let r = sys::run(
+        let r = child::run(
             &sys::with(
                 env.ctx.s("AGENT_ASK_LESSONS_CMD"),
                 &["pick", "-n", "3", "--matched", &lf, &q],
@@ -454,7 +455,7 @@ fn call_model(env: &Env, f: &Path, id: &str, prompt: &str, cid: &str) -> Result<
         env.now()
     ));
     let _ = std::fs::create_dir_all(&wd);
-    let r = sys::run(
+    let r = child::run(
         &sys::with(env.ctx.s("AGENT_ASK_JUDGE_CMD"), &["-p", prompt]),
         &Opt {
             cwd: Some(&wd),
@@ -817,7 +818,7 @@ pub fn guarded(env: &Env, file: &Path, reason: &str) -> i32 {
         .unwrap_or_else(|_| "agent-ask".into());
     let guard = env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT");
     let kill = format!("--kill-after={}", env.ctx.n("JUDGE_KILL_WAIT", 5));
-    let r = sys::run(
+    let r = child::run(
         &["timeout", &kill, guard, &exe, "store", "judge", "--", &id],
         &Opt {
             quiet: true,

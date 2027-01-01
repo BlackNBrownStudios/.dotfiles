@@ -18,7 +18,7 @@ use super::pass::{
 use super::restorepull::fill_day;
 use super::switch::{host_free, load_gates, Pass};
 use super::{roundnext, runnow, sys, verbs};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use agent_core::files::{flock_polled, Mode};
 use fleet_base::call::say;
 use fleet_base::json::Value;

@@ -10,7 +10,7 @@ use super::op::{int, Ops};
 use super::startrows::{job_fail_item, JobFix};
 use super::sys::{self, TOOL};
 use super::{key_text, shell_text, verbs};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::proof;
 use crate::queue::admitops::conf_dir;
 use crate::queue::settleafter::job_fix;

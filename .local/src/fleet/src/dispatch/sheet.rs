@@ -10,7 +10,7 @@
 use super::closers::{self, BoardRow};
 use super::key_text;
 use crate::ask::due::SHEET_Q;
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::queue::asks::is_id;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;

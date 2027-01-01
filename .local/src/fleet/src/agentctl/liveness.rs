@@ -34,8 +34,9 @@
 //! reporting broke".
 
 use super::conf::{self, Agent};
-use super::unit::{self, Hold};
+use super::unit;
 use super::{count, fmt_dur, mtime, read_trim, Env};
+use crate::runners_hold::{self, Hold};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -338,14 +339,14 @@ struct Pass {
 /// Whether a runners hold is on, and its line; a hold check that failed is a fault and stops nothing.
 fn hold_state(st: &mut Streak) -> (bool, String) {
     st.load(".liveness/runners-hold");
-    match unit::runners_held(false) {
+    match runners_hold::runners_held(false) {
         Hold::Held { line, .. } => (true, line),
         Hold::Free => (false, String::new()),
         Hold::Failed => {
             let line = format!(
                 "fleet: agent-hold check failed on the runners holds ({}), so neither stops a start: {}",
-                unit::holds().join(" "),
-                unit::hold_bin()
+                runners_hold::holds().join(" "),
+                runners_hold::hold_bin()
             );
             st.fault(".liveness/runners-hold", "check-failed", line);
             (false, String::new())
@@ -594,7 +595,7 @@ pub(crate) fn skip_kvs(env: &Env, name: &str) -> Vec<String> {
     let _ = std::fs::remove_file(env.state(name, "lease_skip"));
     let on = env.enabled(name);
     stamp_since(&ss, &dir, &on);
-    if let Hold::Held { name: hold, .. } = unit::runners_held(false) {
+    if let Hold::Held { name: hold, .. } = runners_hold::runners_held(false) {
         let _ = std::fs::remove_file(&sf);
         return vec!["state=idle".into(), format!("detail=held: {hold}")];
     }
@@ -661,7 +662,7 @@ fn lease_of(env: &Env, name: &str) -> String {
 /// A singleton whose lease another machine holds is the holder's to run, so it is left alone. A hold that
 /// only lapses by --until changes no file; its lanes run at their next fire.
 pub(crate) fn catch_up(env: &Env) -> i32 {
-    match unit::runners_held(true) {
+    match runners_hold::runners_held(true) {
         Hold::Held { name, .. } => {
             println!("catch-up: {name} is held, nothing started");
             return 0;
@@ -672,7 +673,7 @@ pub(crate) fn catch_up(env: &Env) -> i32 {
         }
         Hold::Free => {}
     }
-    let holds = unit::holds();
+    let holds = runners_hold::holds();
     let mut dirs: Vec<String> = std::fs::read_dir(&env.state_dir)
         .into_iter()
         .flatten()

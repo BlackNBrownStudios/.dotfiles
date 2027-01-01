@@ -8,15 +8,16 @@ use super::deliver::{answer_row, answer_said, live_row};
 use super::due::{project_codes, row_named};
 use super::named::board_of_row;
 use super::route::{add_reopen, reopen_sessions};
-use super::sys::{self, Env, Opt};
+use super::sys::{self, Env};
 use super::{session, EX_BAD_CALL, EX_MISSING};
+use crate::child::{self, Opt};
 use crate::store::set;
 use agent_core::asks::Ask;
 use agent_core::tmux;
 use std::path::Path;
 
 /// The last line a failed child printed, stderr first: the one that says why.
-fn last_line(r: &sys::Ran) -> String {
+fn last_line(r: &child::Ran) -> String {
     let all = format!("{}\n{}", r.out, r.err);
     all.lines()
         .rev()
@@ -70,7 +71,7 @@ impl Resume<'_> {
             env: if self.item.is_empty() { &[] } else { &origin },
             ..Opt::default()
         };
-        let r = sys::run(&self.words(), &o);
+        let r = child::run(&self.words(), &o);
         if r.ok() {
             Ok(())
         } else {
@@ -152,7 +153,7 @@ fn session_dir(sid: &str) -> Result<String, String> {
             capture_err: true,
             ..Opt::default()
         };
-        let r = sys::run(&["wt", "revive", &cwd, "--branch", &branch], &o);
+        let r = child::run(&["wt", "revive", &cwd, "--branch", &branch], &o);
         if !r.ok() {
             let why = last_line(&r);
             return Err(format!(
@@ -166,7 +167,7 @@ fn session_dir(sid: &str) -> Result<String, String> {
 /// The world and world session `cwd` routes to (`tmux-world route`); `here` is the caller's own
 /// world, the server this runs on.
 fn world_of(cwd: &str) -> Option<(String, String)> {
-    let r = sys::run(&["tmux-world", "route", cwd], &Opt::default());
+    let r = child::run(&["tmux-world", "route", cwd], &Opt::default());
     let line = r.out.lines().next().unwrap_or("");
     let (world, sess) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
     let world = match world {
@@ -198,7 +199,7 @@ pub(crate) fn reopen_session(
     };
     let win = slot(ask, sid);
     if !prompt.is_empty() {
-        let agents = sys::run(&["tmux-world", "agents"], &Opt::default()).out;
+        let agents = child::run(&["tmux-world", "agents"], &Opt::default()).out;
         let agents = agents.trim();
         if !agents.is_empty() && agents != world {
             world = agents.to_string();
@@ -296,7 +297,7 @@ enum Item {
 /// Field `key` of queue item `slug` (`show --json`), empty when it has none.
 fn item_field(env: &Env, slug: &str, key: &str) -> String {
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
-    let r = sys::run(&sys::with(q, &["show", slug, "--json"]), &Opt::quiet());
+    let r = child::run(&sys::with(q, &["show", slug, "--json"]), &Opt::quiet());
     fleet_base::json::parse(&r.out)
         .and_then(|v| v.at(key).as_str().map(str::to_string))
         .unwrap_or_default()
@@ -312,7 +313,7 @@ fn asker_row(env: &Env, ask: &Ask) -> Option<String> {
         return None;
     }
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
-    let r = sys::run(&sys::with(q, &["show", task, "--json"]), &Opt::quiet());
+    let r = child::run(&sys::with(q, &["show", task, "--json"]), &Opt::quiet());
     let Some(v) = fleet_base::json::parse(&r.out).filter(|_| r.ok()) else {
         let is_row = row_named(&project_codes(), task).as_deref() == Some(task);
         return is_row.then(|| format!("{}:{task}", board_of_row(ask, task)));
@@ -337,7 +338,7 @@ fn link_row(env: &Env, ask: &Ask, slug: &str) {
         return;
     };
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
-    let r = sys::run(
+    let r = child::run(
         &sys::with(q, &["link", slug, row.as_str(), "--free"]),
         &Opt::quiet(),
     );
@@ -367,7 +368,7 @@ fn answer_item(env: &Env, ask: &Ask, sid: &str) -> Item {
         _ => {}
     }
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
-    if sys::run(
+    if child::run(
         &sys::with(q, &["mine", "--sid", sid, "--newest"]),
         &Opt::silent(),
     )
@@ -416,7 +417,7 @@ fn file_item(env: &Env, ask: &Ask, slug: &str) -> Option<String> {
         ("AGENT_QUEUE_ITEM", ""),
         ("TMUX", ""),
     ];
-    let r = sys::run(
+    let r = child::run(
         &w,
         &Opt {
             env: &bare,
@@ -438,10 +439,10 @@ fn claim_item(env: &Env, id: &str, slug: &str, sid: &str) {
         mute: true,
         ..Opt::default()
     };
-    if !sys::run(&sys::with(q, &["set", slug, "origin=ask"]), &o).ok() {
+    if !child::run(&sys::with(q, &["set", slug, "origin=ask"]), &o).ok() {
         eprintln!("{id}: {slug} has no origin: agent-queue set {slug} origin=ask");
     }
-    if !sys::run(&sys::with(q, &["claim", slug, "--sid", sid]), &o).ok() {
+    if !child::run(&sys::with(q, &["claim", slug, "--sid", sid]), &o).ok() {
         eprintln!("{id}: {slug} records no session: agent-queue claim {slug} --sid {sid}");
     }
 }
@@ -607,7 +608,7 @@ fn queue_for_fresh(env: &Env, id: &str, sid: &str, item: &str) -> Result<Option<
         mute: true,
         ..Opt::default()
     };
-    if sys::run(
+    if child::run(
         &sys::with(q, &["move", item, "queued", "--cause", "blocked"]),
         &o,
     )
@@ -667,7 +668,7 @@ mod tests {
 
     #[test]
     fn a_failed_child_says_why_on_its_last_line_stderr_first() {
-        let r = |out: &str, err: &str| sys::Ran {
+        let r = |out: &str, err: &str| child::Ran {
             code: 1,
             out: out.into(),
             err: err.into(),

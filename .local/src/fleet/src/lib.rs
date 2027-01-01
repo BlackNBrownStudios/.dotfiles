@@ -21,6 +21,7 @@ pub mod budget;
 pub mod calls;
 pub mod checkout_work;
 pub mod checks;
+pub mod child;
 pub mod claude_end;
 pub mod claude_status;
 pub mod close_diff;
@@ -97,6 +98,7 @@ pub mod research;
 pub mod retired;
 pub mod row_tags;
 pub mod run;
+pub mod runners_hold;
 pub mod runtypes;
 pub mod said;
 pub mod sandbox;
@@ -143,6 +145,22 @@ pub const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 pub(crate) fn die(tool: &str, msg: &str) -> i32 {
     eprintln!("{tool}: {msg}");
     2
+}
+
+/// The checkout of the repo that owns a project, in the project map (`agent-core project repo-path`): the
+/// project's tracker repo, else its own name, then the first path listed for it.
+pub(crate) fn repo_path(map: &fleet_base::json::Value, project: &str) -> String {
+    let tracked = map.at("trackers").at(project).at("repo");
+    let name = if tracked.truthy() {
+        fleet_base::json::shell_text(tracked)
+    } else {
+        project.to_string()
+    };
+    let paths = map.at("paths").entries();
+    let listed = paths
+        .iter()
+        .find(|(_, v)| v.as_str() == Some(name.as_str()));
+    listed.map(|(k, _)| k.clone()).unwrap_or_default()
 }
 
 /// The project registry, None when it cannot be read.

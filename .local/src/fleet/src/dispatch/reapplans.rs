@@ -318,7 +318,7 @@ fn plan_cause(plan: &str) -> String {
 
 /// `notes ptask <board> --owner agent retire --origin fleet-dispatch --within plan: --keep <keep...>`, stderr
 /// dropped; a dry run when `dry`.
-fn retire(board: &str, keep: &[String], dry: bool) -> crate::ask::sys::Ran {
+fn retire(board: &str, keep: &[String], dry: bool) -> crate::child::Ran {
     sys::read(&sys::retire_words(board, "plan:", keep, dry), Some(""))
 }
 

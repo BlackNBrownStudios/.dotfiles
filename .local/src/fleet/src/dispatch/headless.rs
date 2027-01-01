@@ -14,7 +14,7 @@ use super::marks::set;
 use super::mergeask::short;
 use super::op::{item, text_out, Ops};
 use super::sys::{forge_pr, is_repo_ref, logline, pr_dir, split_ref};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::land::validate::plan_land_args;
 use fleet_base::json::Value;
 

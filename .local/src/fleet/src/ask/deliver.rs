@@ -7,7 +7,8 @@ use super::named;
 use super::route::board_of;
 pub(crate) use super::session::{live_row, Live};
 use super::state;
-use super::sys::{self, Env, Opt};
+use super::sys::{self, Env};
+use crate::child::{self, Opt};
 use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
 use agent_core::send::BUSY_EXIT;
@@ -103,7 +104,7 @@ fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     let board = board_of(ask);
     let w = answer_row_words(ask, &board, text, want);
     let w: Vec<&str> = w.iter().map(String::as_str).collect();
-    match sys::run(&w, &Opt::silent()).code {
+    match child::run(&w, &Opt::silent()).code {
         0 | 3 | 4 => Ok(()),
         rc => Err(format!(
             "the {board} board refused its row (notes exit {rc})"
@@ -177,7 +178,7 @@ pub(crate) fn start_resume(env: &Env, id: &str, who: &str) {
     }
     // ask-resume itself refuses a model resume while the runner is off; a run: resume goes through.
     // None installed: nothing to start.
-    sys::run(
+    child::run(
         &["ask-resume", id],
         &Opt {
             err_out: true,
@@ -246,12 +247,12 @@ fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
     };
     let host = live.host();
     let rc = if host.is_empty() {
-        sys::run(&send, &to_err).code
+        child::run(&send, &to_err).code
     } else {
         let bin = crate::hosts::host_run();
         let mut words = vec![bin.as_str(), host];
         words.extend(send);
-        sys::run(&words, &to_err).code
+        child::run(&words, &to_err).code
     };
     let session = ask.get("session");
     match rc {

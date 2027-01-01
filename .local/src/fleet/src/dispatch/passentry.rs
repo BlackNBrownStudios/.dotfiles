@@ -57,8 +57,8 @@ fn run_pass(pass: &mut Pass, rest: &[&str]) -> i32 {
     let rc = said(kickcycle::start_failed_end(pass, &rc.to_string()));
     said(room_flush(pass, rc));
     if matches!(
-        crate::agentctl::unit::runners_held(false),
-        crate::agentctl::unit::Hold::Held { .. }
+        crate::runners_hold::runners_held(false),
+        crate::runners_hold::Hold::Held { .. }
     ) {
         said(pass_steps_end(pass, "", ""));
         return rc;
@@ -78,11 +78,11 @@ fn run_pass(pass: &mut Pass, rest: &[&str]) -> i32 {
     let promote = !super::verbs::held("promote");
     if real && promote && adopt_due(pass) {
         let me = sys::own_tool();
-        crate::ask::sys::run(
+        crate::child::run(
             &[&me, "adopt-prs"],
-            &crate::ask::sys::Opt {
+            &crate::child::Opt {
                 mute: true,
-                ..crate::ask::sys::Opt::default()
+                ..crate::child::Opt::default()
             },
         );
     }

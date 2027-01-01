@@ -1,7 +1,7 @@
 //! The one read of an opencode DB (`opencode.db`, the sessions opencode writes), for the outcome rows
 //! (session_outcomes' headless lines) and a run's end (fleet-dispatch's runend).
 
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 
 /// How long sqlite waits out a writer's lock. measured: 52 of 1841 reads of a running lane's DB hit
 /// one, the longest spell 45 ms (2026-12-22); with this wait none of 1841 did.

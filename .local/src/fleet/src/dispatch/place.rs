@@ -19,7 +19,7 @@ use super::load::judged_load;
 use super::mem::{cpu_slots, mem_room, session_noun, this_machine, Knobs, Room};
 use super::op::{line, text_out, verdict, Ops};
 use super::pace::{num, over_pace};
-use crate::ask::sys::{run, Opt, Ran};
+use crate::child::{run, Opt, Ran};
 use crate::hosts::{self, SSH_LOST};
 use crate::queue::hold::has_word;
 use fleet_base::call::{emit, Call};

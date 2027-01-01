@@ -3,7 +3,7 @@
 //! `notes board --json`, and notes it with `notes ptask ... edit --detail`; it never touches the
 //! quarantine. The Sentinel `quarantine-expiry` watch runs it.
 
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::text::{ident, say};
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};

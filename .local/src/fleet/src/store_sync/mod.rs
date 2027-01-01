@@ -15,7 +15,6 @@ pub mod renumber;
 pub mod settle;
 pub mod twins;
 
-use crate::hold::text::field_of as field;
 use agent_core::forge::remote::git_cmd;
 use std::io::Write;
 use std::path::{Path, PathBuf};

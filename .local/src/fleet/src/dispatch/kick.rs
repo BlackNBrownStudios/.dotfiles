@@ -17,7 +17,7 @@
 //! round's launches.
 
 use super::worker;
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::hosts;
 use fleet_base::call::{emit, say};
 use fleet_base::clock;

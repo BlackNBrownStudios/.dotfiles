@@ -8,7 +8,7 @@
 
 use super::op::{item, item_is, line, verdict, Ops};
 use super::sys::show;
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::dispatch::key_text;
 use crate::hosts;
 use fleet_base::call::{need, Call};

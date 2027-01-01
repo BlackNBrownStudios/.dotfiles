@@ -193,12 +193,12 @@ fn released(ctx: &Ctx, resource: &str, reason: &str, note: &str) {
 fn end_hold(f: &Path, resource: &str, was: &str, note: &str) -> Option<String> {
     let under = crate::base64::decode(&field(f, "under"))
         .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .filter(|t| super::text::field_of(t, "resource") == resource)
+        .filter(|t| agent_core::line_value(t, "resource") == resource)
         .filter(|t| {
-            let u = super::text::field_of(t, "until");
+            let u = agent_core::line_value(t, "until");
             !super::text::expired_at(
-                &u,
-                fleet_base::clock::epoch_of(&u),
+                u,
+                fleet_base::clock::epoch_of(u),
                 fleet_base::clock::now(),
             )
         });

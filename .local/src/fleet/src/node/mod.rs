@@ -10,7 +10,7 @@ mod drill;
 mod needs;
 mod peers;
 
-use crate::ask::sys::{run, Opt, Ran};
+use crate::child::{run, Opt, Ran};
 use std::path::PathBuf;
 
 pub use needs::KUBE_NEEDS;

@@ -134,7 +134,7 @@ fn a_clone_is_keyed_by_its_store_name_and_one_on_another_host_is_left_out() {
             &["-C", &dir, "remote", "add", "origin", url],
         ] {
             let words = [&["git"], args].concat();
-            assert!(crate::ask::sys::plain(&words).ok());
+            assert!(crate::child::plain(&words).ok());
         }
         paths.push(format!(r#""{dir}":"{name}""#));
     }

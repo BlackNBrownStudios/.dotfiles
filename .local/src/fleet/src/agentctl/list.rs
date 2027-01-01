@@ -3,8 +3,9 @@
 //! `list --md`, the catalog from the confs alone; `list --rows`, what a holder answers a peer.
 
 use super::conf::{self, Agent};
-use super::unit::{self, Hold};
+use super::unit;
 use super::{fmt_dur, Env};
+use crate::runners_hold::{self, Hold};
 use std::collections::{BTreeMap, HashMap};
 use std::process::{Command, Stdio};
 
@@ -26,7 +27,7 @@ fn load_all(env: &Env) -> Vec<(String, Result<Agent, String>)> {
 /// While a runners hold stands, its line and the CRITICAL runners that still start through it, and the
 /// HOLD_SELF ones that read it themselves; nothing while none does.
 fn hold_lead(confs: &[(String, Result<Agent, String>)]) -> Vec<String> {
-    let Hold::Held { line, res, .. } = unit::runners_held(true) else {
+    let Hold::Held { line, res, .. } = runners_hold::runners_held(true) else {
         return vec![];
     };
     let mut out = vec![format!(

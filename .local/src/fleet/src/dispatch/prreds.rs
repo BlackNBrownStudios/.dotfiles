@@ -7,7 +7,7 @@ use super::key_text;
 use super::marks::set;
 use super::mergeask::short;
 use super::sys::{self, checkout, forge_pr, is_repo_ref, logline, pr_dir, split_ref};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::pr_ci::{jobs as ci_jobs, Checks, Settings};
 use crate::queue::itemevent::chain_event;
 use fleet_base::json::{self, Value};
@@ -34,7 +34,7 @@ fn words2(it: &Value, key: &str) -> (String, String) {
 }
 
 /// A program run in `dir` (none: this process's cwd), stdout read, stderr dropped.
-fn run_in(words: &[&str], dir: &str, stdin: Option<&str>) -> crate::ask::sys::Ran {
+fn run_in(words: &[&str], dir: &str, stdin: Option<&str>) -> crate::child::Ran {
     run(
         words,
         &Opt {

@@ -31,7 +31,7 @@ use super::sys::{
     self, forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref,
     TOOL,
 };
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::dispatch::key_text;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::land::validate::hash6;

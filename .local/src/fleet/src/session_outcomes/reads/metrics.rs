@@ -23,7 +23,7 @@
 //!   `effort_mixed` is true when the session's lines name more than one.
 
 use super::{claims_value, subagents, subagents_dir};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::claude_end::is_api_error;
 use agent_core::transcript::{is_edit_tool, prs::session_prs, Commands};
 use fleet_base::ere::Ere;

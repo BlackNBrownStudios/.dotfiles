@@ -5,9 +5,10 @@
 //! the delivery: the id on stdout, the card in an attended pane, or the answer with `--wait`.
 
 use super::due::Out;
-use super::sys::{self, run, Env, Opt};
+use super::sys::{self, Env};
 use super::view::{render_ask, Facts, Look};
 use super::{check, delay, due, floor, judge, options, route, scope, EX_BAD_CALL, EX_MISSING};
+use crate::child::{run, Opt};
 use crate::store::set;
 use crate::store::text::oneline;
 use agent_core::asks::{self, Ask, Scope};

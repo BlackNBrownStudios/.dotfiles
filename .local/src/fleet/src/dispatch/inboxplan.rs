@@ -11,7 +11,7 @@ use super::closers::{self, BoardRow};
 use super::key_text;
 use super::op::Ops;
 use super::sys::{self, TOOL};
-use crate::ask::sys::Opt;
+use crate::child::Opt;
 use crate::queue::admit::EX_HELD;
 use crate::switches::{self, off_of};
 use fleet_base::call::{need, say};

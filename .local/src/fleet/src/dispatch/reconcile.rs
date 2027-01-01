@@ -22,7 +22,7 @@ use super::switch::{load_gates, Pass};
 use super::sys::{self, TOOL};
 use super::{feed, key_text, movedgates, orphans, verbs};
 use crate::ask::due::SHEET_Q;
-use crate::ask::sys::Opt;
+use crate::child::Opt;
 use crate::dispatch_conf::Conf;
 use crate::queue::asktool::Post;
 use fleet_base::call::{emit, say};

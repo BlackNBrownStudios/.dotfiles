@@ -121,7 +121,7 @@ impl Scan {
 fn judge_expiry(scan: &mut Scan, name: &str, val: &str, renew: &Path, now: i64) {
     match date_prefix(val).and_then(|d| day_epoch(d).map(|e| (d, e))) {
         Some((exp, end)) => {
-            let days = (end - now) / crate::outcome_rows::DAY;
+            let days = (end - now) / fleet_base::clock::DAY;
             if end < now {
                 scan.lines.push(format!(
                     "token: {name} expired {exp}: {}",

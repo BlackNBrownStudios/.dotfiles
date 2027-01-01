@@ -228,9 +228,9 @@ impl Ctx {
     /// `agent-core forge <args>`, in process, its stdout less the trailing newline as a program's read
     /// gave it: a `dir` answer is a path, and a view's sha or state is matched whole (a merge commit
     /// read with its newline was no sha, so every earlier PR of a --partial item refused).
-    pub fn forge(&self, args: &[&str]) -> crate::ask::sys::Ran {
+    pub fn forge(&self, args: &[&str]) -> crate::child::Ran {
         let r = crate::forge_pr::call(args, &self.forge_sys());
-        crate::ask::sys::Ran {
+        crate::child::Ran {
             out: r.out.trim_end_matches('\n').to_string(),
             ..r
         }

@@ -475,6 +475,15 @@ pub fn each(v: &Value) -> Vec<&Value> {
     }
 }
 
+/// jq's `.[]`: an array's items or an object's values; any other value cannot be iterated.
+pub fn each_strict(v: &Value) -> Result<Vec<&Value>, String> {
+    match v {
+        Value::Arr(a) => Ok(a.iter().collect()),
+        Value::Obj(kv) => Ok(kv.iter().map(|(_, x)| x).collect()),
+        other => Err(format!("cannot iterate over {}", other.to_json())),
+    }
+}
+
 /// jq's `x // null`: the value, null for false.
 pub fn truthy_or_null(v: &Value) -> Value {
     if v.truthy() {

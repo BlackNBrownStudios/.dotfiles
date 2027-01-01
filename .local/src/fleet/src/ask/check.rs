@@ -8,8 +8,9 @@ use super::answer;
 use super::due::Out;
 use super::floor;
 use super::judge;
-use super::sys::{self, fm_drop, fm_set, Env, Opt};
+use super::sys::{fm_drop, fm_set, Env};
 use super::{EX_BAD_CALL, EX_MISSING};
+use crate::child::{self, Opt};
 use agent_core::asks::Ask;
 use fleet_base::clock;
 use std::cell::RefCell;
@@ -33,7 +34,7 @@ pub(super) fn passes(env: &Env, host: &str, cmd: &str) -> bool {
     }
     let secs = env.ctx.n("AGENT_ASK_CHECK_TIMEOUT", 10).to_string();
     let bin = crate::hosts::host_run();
-    let ok = sys::run(
+    let ok = child::run(
         &[&bin, host, "timeout", &secs, "bash", "-c", cmd],
         &Opt::silent(),
     )

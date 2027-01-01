@@ -8,10 +8,10 @@
 use super::op::{item, line, Ops};
 use super::pace::{cluster_login, has_tag, words_name};
 use super::stack::cut_dir;
-use super::trainee_gate::repo_path;
 use super::{grants, key_text, sys};
 use crate::dispatch_constants::setting;
 use crate::hosts::lease_holder;
+use crate::repo_path;
 use fleet_base::call::need;
 use fleet_base::json::Value;
 

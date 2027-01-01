@@ -11,7 +11,7 @@ use super::ladder;
 use super::op::{answer, item, Ops};
 use super::sys;
 use super::trainee_gate::Gate;
-use crate::ask::sys::Ran;
+use crate::child::Ran;
 use fleet_base::json::{self, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;

@@ -12,7 +12,7 @@
 //!
 //! `validate_slug` is the one name of a validate item, which a landing (`land::gate::review`) names it by too.
 
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::dispatch_constants::TOOL;
 use crate::land::gate::ctx::last;
 use fleet_base::call::say;

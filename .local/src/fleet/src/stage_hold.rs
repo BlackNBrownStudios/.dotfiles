@@ -134,7 +134,7 @@ fn was_read(held: &str) -> bool {
 
 /// Whether a runners hold is set for this machine; an agent-hold that cannot answer reads as held.
 fn runners_held(bin: &str) -> bool {
-    crate::agentctl::unit::holds()
+    crate::runners_hold::holds()
         .iter()
         .any(|r| stage_held(bin, r, Some(r), &["--no-caller"]).is_some())
 }

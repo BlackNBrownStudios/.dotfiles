@@ -13,7 +13,7 @@
 //! pasted-content-id-6936-still-missing-golden-lecun, P1; runbook docs/operations/fleet-failover.md.
 
 use super::sleep_s;
-use crate::ask::sys::{run as sh, Opt, Ran};
+use crate::child::{run as sh, Opt, Ran};
 use crate::node::Ctx;
 use fleet_base::json::{self, Value};
 use std::io::Write;

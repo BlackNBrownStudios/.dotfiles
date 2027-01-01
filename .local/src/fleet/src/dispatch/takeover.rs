@@ -13,7 +13,7 @@ use super::op::{item, text_out, verdict, Ops};
 use super::parked::fix_tries;
 use super::reapclose::{note_add, reap_move};
 use super::sys::{self, forge_pr, logline};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::queue::itemevent::chain_event;
 use crate::queue::items::row_key;
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts};

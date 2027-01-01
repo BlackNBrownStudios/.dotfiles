@@ -5,8 +5,9 @@
 
 use super::answer::{self, session_sets, BAD_BY, BY};
 use super::reply::quote_picks;
-use super::sys::{self, Env, Opt, EX_NO_RUN};
+use super::sys::{self, Env};
 use super::{floor, session, EX_BAD_CALL, EX_MISSING};
+use crate::child::{self, Opt, EX_NO_RUN};
 use crate::store::caller::Caller;
 use crate::store::text::oneline;
 use agent_core::asks::named_options;
@@ -56,7 +57,7 @@ pub fn human_words(c: &Caller, quote: &str, since: &str) -> Result<Vec<Hit>, Str
         return Err(format!("no transcript for session {sid}"));
     };
     let t = t.to_string_lossy();
-    let r = sys::run(
+    let r = child::run(
         &["agent-panel", "human", &t, "--since", since],
         &Opt::default(),
     );

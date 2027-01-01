@@ -14,7 +14,7 @@ use super::source_gate::Sources;
 use super::sys::{self, TOOL};
 use super::{key_text, launch, ready};
 use crate::acct::park::text::account_env;
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::core_cli::telemetry::{self, Sourced};
 use crate::dispatch_conf::{fleet_started, Conf, EX_CONFIG};
 use agent_core::conf::shell_quote as q;
