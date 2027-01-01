@@ -513,7 +513,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
   [ "$(jq -r '[.main[].reason | select(endswith(" red: Tests (no green in window)"))] | length' "$doc")" = 3 ]
   cp "$FLEET_SHEPHERD_DIR/watch.state" "$SANDBOX/state.ok"
-  : > "$FLEET_SHEPHERD_DIR/watch.log"
+  rm -rf "$FLEET_SHEPHERD_DIR/watch.d"
 
   # rate limited: one row, its reset in local time, nothing per repo
   reset="$(date -u -d '+20 min' +%FT%TZ)"
@@ -529,7 +529,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   [ "$(jq -c '[.unreadable[] | select(startswith("run ledger"))]' "$doc")" = '["run ledger: GitHub API rate limit hit, resets '"$reset"'"]' ]
   # each repo's session rows keep their last cells: the tick logs no blink for them
   cmp "$SANDBOX/state.ok" "$FLEET_SHEPHERD_DIR/watch.state"
-  [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
+  [ -z "$(watch_log)" ]
 
   # negative control: one repo stale for its own reason is still its own CI unreadable row
   rm "$LEDGER_DIR/DOWN"; touch "$LEDGER_DIR/FAIL"

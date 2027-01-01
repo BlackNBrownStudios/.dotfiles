@@ -7,13 +7,14 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use super::{
-    build, core, cut_of, every_run_of, is_cut, run_keys, runs_of, start_of, took_of, wait_of,
+    build, core, cut_of, every_run_of, is_cut, job_wait, run_keys, runs_of, start_of, took_of,
+    wait_of,
 };
 use crate::builds::{timed_as, Run, RunKey};
 use crate::display::Shown;
 use crate::release_graph::Reached;
 use crate::releases::App;
-use crate::run_detail::{took_text, Record};
+use crate::run_detail::{span, took_text, ts, Job, Record};
 
 /// What a set of runs came to. The ledger keeps a run's newest attempt, so a run that was re-run
 /// to green counts under `reruns`, not `failed`.
@@ -57,6 +58,20 @@ pub struct RunLine {
     pub took: Option<i64>,
     /// Its jobs' runner waits summed; null until every job is archived.
     pub wait: Option<i64>,
+    /// The jobs its newest attempt ran, by start; null until every job is archived.
+    pub jobs: Option<Vec<JobLine>>,
+}
+
+/// One job that ran: which runner held it, when, and how long it waited for it.
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+pub struct JobLine {
+    pub job: String,
+    pub runner: Option<String>,
+    pub result: Option<String>,
+    pub started: i64,
+    pub ended: Option<i64>,
+    pub took: Option<i64>,
+    pub wait: i64,
 }
 
 /// One workflow in a cut: its newest run's figures, then every run of it, oldest start first.
@@ -250,7 +265,34 @@ fn line(r: &Run, records: &HashMap<RunKey, Record>) -> RunLine {
         ended: r.ended_at.as_deref().and_then(crate::fleet::ts),
         took: took_of(r),
         wait: wait_of(r, records),
+        jobs: records
+            .get(&r.key())
+            .filter(|x| x.complete)
+            .map(|x| ran(&x.jobs)),
     }
+}
+
+/// The jobs that ran in this attempt, by start: not one skipped, nor one carried over from an
+/// older attempt, which has no wait ([`job_wait`]).
+fn ran(jobs: &[Job]) -> Vec<JobLine> {
+    let mut out: Vec<JobLine> = jobs
+        .iter()
+        .filter(|j| j.result.as_deref() != Some("skipped"))
+        .filter_map(|j| {
+            let (started, ended) = (ts(&j.started_at), ts(&j.completed_at));
+            Some(JobLine {
+                job: j.job.clone(),
+                runner: j.runner_name.clone().filter(|n| !n.is_empty()),
+                result: j.result.clone(),
+                started: started?,
+                ended,
+                took: span(started, ended),
+                wait: job_wait(j)?,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.started.cmp(&b.started).then_with(|| a.job.cmp(&b.job)));
+    out
 }
 
 /// A cut's runs counted; `workflows` is how many different ones it ran.
@@ -354,8 +396,6 @@ pub fn text(rows: &[Totals]) -> String {
 mod tests {
     use super::*;
     use crate::release_graph::{RunRelease, Shipment};
-    use crate::run_detail::Job;
-
     const T: i64 = 1_700_000_000;
 
     fn iso(t: i64) -> String {
@@ -519,6 +559,45 @@ mod tests {
         let steam = &r.cuts[0].workflows[1];
         assert_eq!((steam.took, steam.runs[1].ended), (None, None));
         assert!(r.cuts[1].wall.is_some(), "the finished cut keeps its own");
+    }
+
+    #[test]
+    fn a_runs_jobs_read_by_start_without_the_skipped_and_the_carried_over() {
+        let (app, runs) = fixture();
+        let builds = &runs[3];
+        let job = |name: &str, result: &str, created: i64, start: i64, took: i64| Job {
+            job: name.into(),
+            result: Some(result.into()),
+            runner_name: Some("m1".into()),
+            created_at: Some(iso(T + created)),
+            started_at: Some(iso(T + start)),
+            completed_at: Some(iso(T + start + took)),
+            ..Default::default()
+        };
+        let mut rec = Record {
+            complete: true,
+            jobs: vec![
+                job("Steam", "success", 2200, 2400, 50),
+                job("Mac", "success", 2200, 2210, 90),
+                job("Pool linux", "success", 2200, 2050, 40),
+                job("Demo", "skipped", 2200, 2200, 0),
+            ],
+            ..Default::default()
+        };
+        let read = |rec: &Record| {
+            let records = HashMap::from([(builds.key(), rec.clone())]);
+            let r = report(&app, &runs, &records, "0.5.3").unwrap();
+            r.cuts[0].workflows[0].runs[0].jobs.clone()
+        };
+        let jobs = read(&rec).expect("archived whole");
+        let seen: Vec<_> = jobs
+            .iter()
+            .map(|j| (j.job.as_str(), j.wait, j.took))
+            .collect();
+        assert_eq!(seen, [("Mac", 10, Some(90)), ("Steam", 200, Some(50))]);
+        assert_eq!(jobs[0].runner.as_deref(), Some("m1"));
+        rec.complete = false;
+        assert_eq!(read(&rec), None, "only some of its jobs: not a list");
     }
 
     #[test]

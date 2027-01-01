@@ -6,7 +6,7 @@
 //! running — it just calls `catch_up(now)` on read to flush any laps that have come due.
 
 use crate::event::{Event, EventKind};
-use chrono::{DateTime, Duration, Local};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -24,7 +24,8 @@ pub struct Stopwatch {
     pub op: String,
     pub state: RunState,
     /// Anchor for the current running segment. Only meaningful while `Running`.
-    pub started_at: DateTime<Local>,
+    #[serde(with = "crate::stamp")]
+    pub started_at: Timestamp,
     /// Elapsed seconds banked before the current segment (grows on pause/stop).
     #[serde(default)]
     pub accumulated_s: i64,
@@ -46,9 +47,9 @@ pub struct Stopwatch {
 
 impl Stopwatch {
     /// Elapsed seconds at `now`.
-    pub fn elapsed_s(&self, now: DateTime<Local>) -> i64 {
+    pub fn elapsed_s(&self, now: Timestamp) -> i64 {
         match self.state {
-            RunState::Running => self.accumulated_s + (now - self.started_at).num_seconds(),
+            RunState::Running => self.accumulated_s + now.duration_since(self.started_at).as_secs(),
             _ => self.accumulated_s,
         }
     }
@@ -58,7 +59,7 @@ impl Stopwatch {
     }
 
     /// Seconds until the next lap boundary, or `None` for a plain / non-running stopwatch.
-    pub fn next_lap_countdown_s(&self, now: DateTime<Local>) -> Option<i64> {
+    pub fn next_lap_countdown_s(&self, now: Timestamp) -> Option<i64> {
         if self.state != RunState::Running {
             return None;
         }
@@ -72,8 +73,8 @@ impl Stopwatch {
     /// Wall-clock time at which elapsed crossed `boundary_elapsed_s`, within the current
     /// running segment. `elapsed = accumulated + (t - started_at)`, so `t = started_at +
     /// (boundary_elapsed - accumulated)`.
-    fn boundary_ts(&self, boundary_elapsed_s: i64) -> DateTime<Local> {
-        self.started_at + Duration::seconds(boundary_elapsed_s - self.accumulated_s)
+    fn boundary_ts(&self, boundary_elapsed_s: i64) -> Timestamp {
+        self.started_at + SignedDuration::from_secs(boundary_elapsed_s - self.accumulated_s)
     }
 }
 
@@ -184,7 +185,7 @@ impl Snapshot {
     /// queue head, or the head with another lap, takes the queue off (its tasks stay).
     pub fn start(
         &mut self,
-        now: DateTime<Local>,
+        now: Timestamp,
         op: &str,
         lap_len_s: Option<u64>,
         sound: Option<bool>,
@@ -195,7 +196,7 @@ impl Snapshot {
 
     fn start_inner(
         &mut self,
-        now: DateTime<Local>,
+        now: Timestamp,
         op: &str,
         lap_len_s: Option<u64>,
         sound: Option<bool>,
@@ -250,19 +251,19 @@ impl Snapshot {
 
     /// Stop a stopwatch, banking its elapsed time. Stopping the queue head takes the
     /// queue off (its tasks stay; `queue go` picks it up again).
-    pub fn stop(&mut self, now: DateTime<Local>, op: &str) -> Vec<Event> {
+    pub fn stop(&mut self, now: Timestamp, op: &str) -> Vec<Event> {
         if self.queue.head().map(|t| t.op.as_str()) == Some(op) {
             self.queue.active = false;
         }
         self.stop_inner(now, op)
     }
 
-    fn stop_inner(&mut self, now: DateTime<Local>, op: &str) -> Vec<Event> {
+    fn stop_inner(&mut self, now: Timestamp, op: &str) -> Vec<Event> {
         let Some(sw) = self.stopwatches.get_mut(op) else {
             return vec![];
         };
         if sw.state == RunState::Running {
-            sw.accumulated_s += (now - sw.started_at).num_seconds();
+            sw.accumulated_s += now.duration_since(sw.started_at).as_secs();
         }
         sw.state = RunState::Stopped;
         if self.active_sw.as_deref() == Some(op) {
@@ -272,12 +273,12 @@ impl Snapshot {
     }
 
     /// Pause a running stopwatch (bank elapsed, keep it as the active op).
-    pub fn pause(&mut self, now: DateTime<Local>, op: &str) -> Vec<Event> {
+    pub fn pause(&mut self, now: Timestamp, op: &str) -> Vec<Event> {
         let Some(sw) = self.stopwatches.get_mut(op) else {
             return vec![];
         };
         if sw.state == RunState::Running {
-            sw.accumulated_s += (now - sw.started_at).num_seconds();
+            sw.accumulated_s += now.duration_since(sw.started_at).as_secs();
             sw.state = RunState::Paused;
             return vec![Event::new(now, EventKind::Pause, op)];
         }
@@ -285,7 +286,7 @@ impl Snapshot {
     }
 
     /// Resume a paused/stopped stopwatch and make it active.
-    pub fn resume(&mut self, now: DateTime<Local>, op: &str) -> Vec<Event> {
+    pub fn resume(&mut self, now: Timestamp, op: &str) -> Vec<Event> {
         let Some(sw) = self.stopwatches.get_mut(op) else {
             return vec![];
         };
@@ -301,7 +302,7 @@ impl Snapshot {
 
     /// Manually close the current lap window now and restart the cadence from here. On
     /// the queue head it restarts the task's window without counting a miss.
-    pub fn lap(&mut self, now: DateTime<Local>, op: &str) -> Vec<Event> {
+    pub fn lap(&mut self, now: Timestamp, op: &str) -> Vec<Event> {
         let Some(sw) = self.stopwatches.get_mut(op) else {
             return vec![];
         };
@@ -320,7 +321,7 @@ impl Snapshot {
     /// any op but the queue head, or the head with another lap, takes the queue off.
     pub fn switch(
         &mut self,
-        now: DateTime<Local>,
+        now: Timestamp,
         to: &str,
         lap_len_s: Option<u64>,
         sound: Option<bool>,
@@ -331,7 +332,7 @@ impl Snapshot {
 
     fn switch_inner(
         &mut self,
-        now: DateTime<Local>,
+        now: Timestamp,
         to: &str,
         lap_len_s: Option<u64>,
         sound: Option<bool>,
@@ -364,7 +365,7 @@ impl Snapshot {
 
     /// The head task is about to change: stop the old one so the new head starts a fresh
     /// window and miss count, even when it is the same op at the same length.
-    fn retire_head(&mut self, now: DateTime<Local>, op: &str) -> Vec<Event> {
+    fn retire_head(&mut self, now: Timestamp, op: &str) -> Vec<Event> {
         if self.queue.active {
             self.stop_inner(now, op)
         } else {
@@ -384,7 +385,7 @@ impl Snapshot {
             .unwrap_or(0)
     }
 
-    fn qev(now: DateTime<Local>, kind: EventKind, op: &str, meta: serde_json::Value) -> Event {
+    fn qev(now: Timestamp, kind: EventKind, op: &str, meta: serde_json::Value) -> Event {
         let mut e = Event::new(now, kind, op);
         e.meta = meta;
         e
@@ -392,7 +393,7 @@ impl Snapshot {
 
     /// After the queue changed: while active, make sure the head is the running op with
     /// its own lap; with no tasks left, stop and go idle.
-    fn sync_head(&mut self, now: DateTime<Local>, sound: bool) -> Vec<Event> {
+    fn sync_head(&mut self, now: Timestamp, sound: bool) -> Vec<Event> {
         if !self.queue.active {
             return vec![];
         }
@@ -418,7 +419,7 @@ impl Snapshot {
     }
 
     /// Append a task to the queue.
-    pub fn queue_add(&mut self, now: DateTime<Local>, task: Task) -> Vec<Event> {
+    pub fn queue_add(&mut self, now: Timestamp, task: Task) -> Vec<Event> {
         let ev = Self::qev(
             now,
             EventKind::QueueAdd,
@@ -430,7 +431,7 @@ impl Snapshot {
     }
 
     /// Remove the task at `i` (0 = head). Removing the running head starts the next.
-    pub fn queue_rm(&mut self, now: DateTime<Local>, i: usize, sound: bool) -> Vec<Event> {
+    pub fn queue_rm(&mut self, now: Timestamp, i: usize, sound: bool) -> Vec<Event> {
         if i >= self.queue.tasks.len() {
             return vec![];
         }
@@ -449,13 +450,7 @@ impl Snapshot {
     }
 
     /// Move the task at `from` to position `to` (clamped). A new head starts if active.
-    pub fn queue_mv(
-        &mut self,
-        now: DateTime<Local>,
-        from: usize,
-        to: usize,
-        sound: bool,
-    ) -> Vec<Event> {
+    pub fn queue_mv(&mut self, now: Timestamp, from: usize, to: usize, sound: bool) -> Vec<Event> {
         let n = self.queue.tasks.len();
         if from >= n {
             return vec![];
@@ -482,7 +477,7 @@ impl Snapshot {
     }
 
     /// Start working the queue: the head runs with its own lap, and misses count from now.
-    pub fn queue_go(&mut self, now: DateTime<Local>, sound: bool) -> Vec<Event> {
+    pub fn queue_go(&mut self, now: Timestamp, sound: bool) -> Vec<Event> {
         let Some(h) = self.queue.head().cloned() else {
             return vec![];
         };
@@ -502,7 +497,7 @@ impl Snapshot {
     }
 
     /// Finish the head task: it leaves the queue and, if the queue is on, the next starts.
-    pub fn done(&mut self, now: DateTime<Local>, sound: bool) -> Vec<Event> {
+    pub fn done(&mut self, now: Timestamp, sound: bool) -> Vec<Event> {
         if self.queue.tasks.is_empty() {
             return vec![];
         }
@@ -520,7 +515,7 @@ impl Snapshot {
     }
 
     /// Empty the queue, stopping the head if it is running.
-    pub fn queue_clear(&mut self, now: DateTime<Local>) -> Vec<Event> {
+    pub fn queue_clear(&mut self, now: Timestamp) -> Vec<Event> {
         if self.queue.tasks.is_empty() {
             return vec![];
         }
@@ -541,7 +536,7 @@ impl Snapshot {
 
     /// Replace the queue with a preset's tasks (stopping a running head). `queue_go`
     /// starts it.
-    pub fn queue_load(&mut self, now: DateTime<Local>, name: &str, tasks: Vec<Task>) -> Vec<Event> {
+    pub fn queue_load(&mut self, now: Timestamp, name: &str, tasks: Vec<Task>) -> Vec<Event> {
         let mut evs = self.queue_clear(now);
         evs.push(Self::qev(
             now,
@@ -555,7 +550,7 @@ impl Snapshot {
     }
 
     /// Remove a stopwatch from the live snapshot (its events stay in the log).
-    pub fn reset(&mut self, now: DateTime<Local>, op: &str) -> Vec<Event> {
+    pub fn reset(&mut self, now: Timestamp, op: &str) -> Vec<Event> {
         if self.queue.head().map(|t| t.op.as_str()) == Some(op) {
             self.queue.active = false;
         }
@@ -571,7 +566,7 @@ impl Snapshot {
     /// Flush every lap boundary that has come due at or before `now`. Returns the lap
     /// events to append (in chronological order). Fire-once is guaranteed by advancing
     /// each stopwatch's `lap_base_s` past the boundaries it emits.
-    pub fn catch_up(&mut self, now: DateTime<Local>) -> Vec<Event> {
+    pub fn catch_up(&mut self, now: Timestamp) -> Vec<Event> {
         let mut out = Vec::new();
         for sw in self.stopwatches.values_mut() {
             if sw.state != RunState::Running {
@@ -602,13 +597,11 @@ impl Snapshot {
 mod tests {
     use super::*;
 
-    fn t0() -> DateTime<Local> {
-        DateTime::parse_from_rfc3339("2026-07-10T09:00:00-07:00")
-            .unwrap()
-            .with_timezone(&Local)
+    fn t0() -> Timestamp {
+        "2026-07-10T09:00:00-07:00".parse().unwrap()
     }
-    fn at(base: DateTime<Local>, secs: i64) -> DateTime<Local> {
-        base + Duration::seconds(secs)
+    fn at(base: Timestamp, secs: i64) -> Timestamp {
+        base + SignedDuration::from_secs(secs)
     }
 
     #[test]
@@ -924,6 +917,23 @@ mod tests {
         let old = r#"{"v":1,"active_sw":"work","stopwatches":{},"cycle":{"name":"practice","steps":[{"op":"work","len_s":300}],"idx":0}}"#;
         let s: Snapshot = serde_json::from_str(old).unwrap();
         assert!(s.queue.tasks.is_empty());
+    }
+
+    /// A stopwatch the chrono build saved (2026-12-30) loads and saves back as the same text.
+    #[test]
+    fn a_saved_stopwatch_keeps_its_text() {
+        let started = "2026-11-11T14:45:00.581646895-08:00";
+        let saved = format!(
+            r#"{{"op":"work","state":"stopped","started_at":"{started}","accumulated_s":94809,"lap_len_s":600,"lap_base_s":94800,"lap_index":158,"sound":true}}"#
+        );
+        let sw: Stopwatch = serde_json::from_str(&saved).unwrap();
+        assert_eq!(sw.started_at, started.parse::<Timestamp>().unwrap());
+        // The offset written is this machine's.
+        let here = crate::stamp::text(sw.started_at, jiff::tz::TimeZone::system());
+        assert_eq!(
+            serde_json::to_string(&sw).unwrap(),
+            saved.replace(started, &here)
+        );
     }
 
     #[test]

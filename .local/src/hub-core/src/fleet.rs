@@ -20,7 +20,6 @@
 //! Every part is a file read, fresh each time (judge-eval takes seconds, so agent-web keeps the read).
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local, TimeZone};
@@ -208,30 +207,14 @@ pub fn ts(s: &str) -> Option<i64> {
         .map(|d| d.timestamp())
 }
 
-/// The last `max` bytes of a file, from the first whole line, and whether that cut anything.
+/// The last `max` bytes of a file, from the start of a line (`agent_core::files::tail`), and whether that cut anything.
 /// A missing file is empty: a fresh install has no log yet.
 pub(crate) fn tail(p: &Path, max: u64) -> Result<(String, bool), String> {
-    let err = |e: std::io::Error| format!("{}: {e}", p.display());
-    let mut f = match std::fs::File::open(p) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((String::new(), false)),
-        Err(e) => return Err(err(e)),
-    };
-    let len = f.metadata().map_err(err)?.len();
-    let from = len.saturating_sub(max);
-    f.seek(SeekFrom::Start(from)).map_err(err)?;
-    let mut buf = vec![];
-    f.read_to_end(&mut buf).map_err(err)?;
-    let text = String::from_utf8_lossy(&buf).into_owned();
-    if from == 0 {
-        return Ok((text, false));
+    match agent_core::files::tail(p, max) {
+        Ok((text, cut)) => Ok((String::from_utf8_lossy(&text).into_owned(), cut)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((String::new(), false)),
+        Err(e) => Err(format!("{}: {e}", p.display())),
     }
-    Ok((
-        text.split_once('\n')
-            .map(|(_, r)| r.to_string())
-            .unwrap_or_default(),
-        true,
-    ))
 }
 
 #[cfg(test)]

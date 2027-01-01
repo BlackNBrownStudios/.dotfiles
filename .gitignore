@@ -123,6 +123,7 @@ Media/Music
 !.claude/skills/ops/context-trim/
 !.claude/skills/ops/docs-cleanup/
 !.claude/skills/ops/reaper-ops/
+!.claude/skills/ops/release-runs/
 !.claude/skills/ops/usage-cleanup/
 !.claude/skills/ops/pipeline-eval/
 !.claude/skills/reference/compliance/

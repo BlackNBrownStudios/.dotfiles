@@ -1,7 +1,7 @@
 ---
 name: blind-review
 description: >-
-  Independent second plan from a fresh agent that never sees plan X: frozen repo snapshot, banned paths, leak audit, side by side for the human. Use for "independent review", "fresh eyes", "blind plan", "compare to plan X". Own-code research: deep-research-code.
+  Independent second plan from a fresh agent that never sees plan X, set side by side. Use for "independent review", "fresh eyes", "blind plan", "compare to plan X". Own-code research: deep-research-code.
 metadata:
   category: research
   tags: [research, review, planning, subagent]
