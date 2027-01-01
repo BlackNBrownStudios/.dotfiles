@@ -1,6 +1,6 @@
 //! store-sync's rules that read and write git objects, for the bash engine (`.local/bin/store-sync`), which calls
 //! them through `agent-core store-sync` (its `rs`): the ask and hold merge drivers ([`merge_ask`], [`merge_hold`]), the lost-copy
-//! last resort of every driver ([`keep_ours`]), and the queue twins and requeues a merge settles ([`twins`]).
+//! last resort of every driver ([`keep_ours`]), how often a background sync commits ([`pace`]), and the queue twins and requeues a merge settles ([`twins`]).
 //!
 //! The engine passes its state in the environment: STORE (the clone), SYNC_DIR (its `.sync`, where `sync.log`
 //! and `lost/` live), HOST_TAG (the log's host) and STORE_NAME (`agent` or `notes`). Its lock fds are closed for this process (`rs`), so a git here holds none of them.
@@ -11,6 +11,7 @@ pub mod merge_ask;
 pub mod merge_hold;
 pub mod merge_item;
 pub mod merge_plan;
+pub mod pace;
 pub mod renumber;
 pub mod settle;
 pub mod twins;

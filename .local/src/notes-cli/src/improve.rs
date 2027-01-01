@@ -8,7 +8,8 @@
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
 //! Promoting a line to work stays `notes ptask <project> --owner agent add`, which leaves the line in
 //! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file, and
-//! past [`CAP`] lines a write closes the oldest one not tagged `#want/human` the same way ([`evict`]).
+//! past [`CAP`] lines a write closes the oldest one without a human `#want/` tag the same way ([`evict`]),
+//! sending it to the outbox first when the gate calls it board work.
 
 use crate::admission;
 use crate::config::Profile;
@@ -712,21 +713,34 @@ fn remove_line(
 /// cap, no age limit.
 // limit(size): bounds one file a person reads; no work waits on it
 const CAP: usize = 100;
-/// The tag of a line the human wants kept: the cap never closes one. [`board_work`] refuses a new
-/// one, so only lines kept before it did carry it.
-const KEEP_TAG: &str = "#want/human";
+/// Does `line` carry the person's own want (`#want/<channel>`, a human channel)? The cap never
+/// closes one. [`board_work`] refuses a new one, so only lines kept before it did carry it.
+fn human_want(line: &str) -> bool {
+    md::find_hashtags(line)
+        .iter()
+        .filter_map(|t| t.strip_prefix("want/"))
+        .any(|w| projects::want_channel(w).is_ok_and(projects::human_channel))
+}
+
+/// The words of an evicted line as the outbox takes them: no marker comment, no tag only notes
+/// writes (`#origin/`, `#want/`), which would pass triage's gate as a vouched writer's, and no
+/// stale route ([`one_line`]).
+fn follow_up_words(text: &str) -> String {
+    one_line(&crate::project_tasks::without_carried_tags(
+        &md::without_comments(text),
+    ))
+}
+
 /// The proof an eviction is logged with.
 const EVICTED: &str = "note:evicted at cap";
 
-/// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`] that is
-/// not board work ([`board_work`] on its stored words, what `--check` answers for them; a verify
-/// gap needs the `#from/` that [`one_line`] dropped, so that leg cannot fire here) through
-/// [`remove_line`]. A board-work
-/// line got here before the gate refused its kind: evicted, it is lost unfiled (2026-12-30: the cap
-/// closed 117 such lines across three projects), so it stays until it is filed and
-/// closed. Lines are appended in order, so the first is the oldest and the last is the one just
-/// written, which is never evicted: when every older line is kept, the file stays over the cap.
-/// The caller holds the improvements lock.
+/// While `path` holds more than [`CAP`] lines, close its oldest line that is no [`human_want`]
+/// through [`remove_line`]. Lines are appended in order, so the first is the oldest and the last
+/// is the one just written, which is never evicted: when every older line is kept, the file stays
+/// over the cap. A line [`board_work`] or [`names_plan`] refuses (written before its gate, or by
+/// hand) is work, not a nicety: it goes to the outbox as an agent follow-up first, so a failed
+/// second write leaves it in both places, never in neither. The caller holds the
+/// improvements lock.
 fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
     loop {
         let have =
@@ -740,24 +754,37 @@ fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
             return Ok(());
         }
         // The last line is the one just written: it is never its own eviction.
-        let mut oldest = None;
-        for &(i, l) in &lines[..lines.len() - 1] {
-            if !l
-                .split_whitespace()
-                .any(|w| w.eq_ignore_ascii_case(KEEP_TAG))
-                && board_work(p, &l[2..], None)?.is_none()
-            {
-                oldest = Some(i);
-                break;
-            }
-        }
-        let Some(i) = oldest else {
+        let Some(&(i, l)) = lines[..lines.len() - 1]
+            .iter()
+            .find(|(_, l)| !human_want(l))
+        else {
             return Ok(());
         };
-        let words = remove_line(p, log, project, path, &have, i, EVICTED)?;
-        println!("closed {project}: {words} ({EVICTED})");
+        let text = strip_stamp(&l[2..]);
+        let work = if names_plan(text) {
+            Some("it names a plan file")
+        } else {
+            board_work(p, text, None)?
+        };
+        let proof = match work {
+            Some(why) => {
+                let line = format!(
+                    "- [ ] #agent #p:{project} #from/{} {}",
+                    ingest::writer(),
+                    follow_up_words(text)
+                );
+                crate::outbox::append(p, log, std::slice::from_ref(&line))?;
+                format!("note:to the outbox at cap, board work ({why})")
+            }
+            None => EVICTED.to_string(),
+        };
+        let words = remove_line(p, log, project, path, &have, i, &proof)?;
+        println!("closed {project}: {words} ({proof})");
     }
 }
+
+#[cfg(test)]
+mod cap_tests;
 
 #[cfg(test)]
 mod tests;

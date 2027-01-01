@@ -337,6 +337,9 @@ impl Plan {
             self.refused(who, "the model returned no plan", text, &sig);
             return 1;
         };
+        if let Some(twin) = self.twin_named(row, &ans) {
+            return self.join_twin(row, &twin);
+        }
         let day = chrono::Local::now().format("%m%d").to_string();
         match brief::plan_brief(row, &ans, self.backfill, &day) {
             Err((fault, declined)) if declined && !self.backfill => {
@@ -353,6 +356,31 @@ impl Plan {
             Ok(dets) if self.backfill => self.brief_row(row, &dets),
             Ok(dets) => self.file_planned(row, &ans, &dets),
         }
+    }
+
+    /// The open row the model's `twin` names as this very line's task: one of the open rows its
+    /// prompt listed that the board's own twin check ([`crate::project_tasks::twins`], what
+    /// `ptask file` joins by) also finds for the line, so a wrong id never takes a line off the
+    /// Inbox. Never a held line (its person reviews the plan) or a backfill's row.
+    fn twin_named(&self, row: &Value, ans: &Value) -> Option<String> {
+        let twin = clean(&jstr(ans.get("twin")), 40);
+        if self.backfill || twin.is_empty() || row["hold"] == true {
+            return None;
+        }
+        let r = self.board["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| open_beside(r, row))
+            .find(|r| field(r, "id") == twin)?;
+        let rows = format!(
+            "## {}\n- [ ] {} <!-- id:{twin} -->\n",
+            crate::sheet::TASKS,
+            field(r, "text")
+        );
+        let confirmed = crate::project_tasks::twins(&rows, field(row, "text"), None)
+            .any(|l| crate::md::row_id(l).as_deref() == Some(twin.as_str()));
+        confirmed.then_some(twin)
     }
 
     /// The model's output for `row`, its prompt rendered and the project's checkout added; Err is
@@ -420,14 +448,7 @@ impl Plan {
             .flatten()
             .map(|d| jstr(Some(d)))
             .collect();
-        // The open rows of the same owner.
-        let id = Value::String(field(row, "id").into());
-        let open = |r: &&Value| {
-            field(r, "project") == p
-                && field(r, "owner") == lane
-                && field(r, "state") != "done"
-                && r.get("id") != Some(&id)
-        };
+        let open = |r: &&Value| open_beside(r, row);
         let line = |r: &Value| {
             let id = if r["id"].is_null() {
                 "null".into()
@@ -519,4 +540,13 @@ impl Plan {
             self.whys.push(msg.to_string());
         }
     }
+}
+
+/// Whether board row `r` is an open row beside `row` in its prompt: the same project and owner
+/// (ar-7683), not done, and not `row` itself.
+fn open_beside(r: &Value, row: &Value) -> bool {
+    field(r, "project") == field(row, "project")
+        && field(r, "owner") == field(row, "owner")
+        && field(r, "state") != "done"
+        && r.get("id") != Some(&Value::String(field(row, "id").into()))
 }
