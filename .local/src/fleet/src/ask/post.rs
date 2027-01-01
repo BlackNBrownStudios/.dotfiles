@@ -45,6 +45,7 @@ struct Post {
     session: String,
     agent: String,
     task: String,
+    about_pr: String,
     kind: String,
     options: String,
     option_notes: String,
@@ -880,6 +881,7 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
         ("audit_of", oneline(&p.audit_of)),
         ("previews", oneline(&p.previews)),
         ("blocker", p.blocker.clone()),
+        ("about_pr", p.about_pr.clone()),
     ] {
         if !v.is_empty() {
             rows.push((k, v));
@@ -1113,34 +1115,22 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     if scope_question(&p) {
         scope::requeue(env, &p.blocker)?;
     }
-    if p.task.is_empty() && var("AGENT_QUEUE_ITEM").is_empty() {
-        p.task = pr_item(env, &p).unwrap_or_default();
-    }
+    p.about_pr = about_pr(&p).unwrap_or_default();
     Ok(p)
 }
 
-/// The one running item that owns the PR a session's question names, so the ask is filed for it and the
-/// session on that PR reads as waiting on the answer (ar-13235). Running only: an ask filed for an item
-/// in review would park it off its PR, which is also why a script's merge ask names no task (mergeask.rs).
-fn pr_item(env: &Env, p: &Post) -> Option<String> {
-    if p.owner.is_empty() || p.kind != "question" || p.file_answer {
+/// The PR a session's question is about, when the asker runs no item: the session on that PR then reads as
+/// waiting on the answer (facts::item_asks, ar-13235). Its own field, not `task:`, which names the item that
+/// asked: dispatch would park the PR's item on the ask, and a resume would be filed on its row.
+fn about_pr(p: &Post) -> Option<String> {
+    if p.owner.is_empty() || p.file_answer || !p.task.is_empty() {
+        return None;
+    }
+    if !var("AGENT_QUEUE_ITEM").is_empty() {
         return None;
     }
     let here = agent_core::forge::remote::origin_repo(".");
-    let pr = question_pr(&p.question, &here, registered)?;
-    let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
-    let r = run(&sys::with(q, &["owner-check", "--pr", &pr]), &Opt::quiet());
-    running_owner(&r.out)
-}
-
-/// The slug of the only running item in owner-check's `<pr>\t<slug>\t<state>\t<session>` rows.
-fn running_owner(rows: &str) -> Option<String> {
-    let mut slugs = rows.lines().filter_map(|l| {
-        let c: Vec<&str> = l.split('\t').collect();
-        (c.get(2) == Some(&"running")).then(|| c[1].to_string())
-    });
-    let one = slugs.next()?;
-    slugs.next().is_none().then_some(one)
+    question_pr(&p.question, &here, registered)
 }
 
 /// Whether `word` names a project or a registered checkout (`platform`, `dotfiles`).
@@ -1297,16 +1287,6 @@ mod tests {
         assert_eq!(of("Merge dots PR #8053 now?"), dots);
         assert_eq!(of("Merge infra #8053 now?"), None);
         assert_eq!(of("Merge x/y#7 in infra?"), Some("x/y#7".into()));
-    }
-
-    #[test]
-    fn only_a_single_running_owner_takes_the_ask() {
-        let run = "o/r#1\tar-1\trunning\tlab:a\n";
-        assert_eq!(running_owner(run), Some("ar-1".into()));
-        assert_eq!(running_owner(&run.replace("running", "review")), None);
-        let two = format!("{run}o/r#1\tar-2\trunning\tlab:b\n");
-        assert_eq!(running_owner(&two), None);
-        assert_eq!(running_owner(""), None);
     }
 
     #[test]

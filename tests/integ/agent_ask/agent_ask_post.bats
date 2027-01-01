@@ -79,21 +79,19 @@ load 'common'
   run "$AGENT_ASK" show "$id"
   assert_line 'claude_session: sid-1'
   assert_line 'session: agent-1'
-  # ar-13235: a question on a PR a running item holds is filed for that item
-  printf '#!/usr/bin/env bash\n[ "$1 $2 $3" = "owner-check --pr o/r#8053" ] && printf "o/r#8053\\tar-9\\t%%s\\tlab:a\\n" "$OWNER_STATE" && exit 3\nexit 0\n' > "$BATS_TEST_TMPDIR/aq-owner"
-  chmod +x "$BATS_TEST_TMPDIR/aq-owner"
-  export AGENT_ASK_QUEUE_CMD="$BATS_TEST_TMPDIR/aq-owner" OWNER_STATE=running
+  # ar-13235: a question on one PR records that PR, and leaves task: (the item that asked) empty: dispatch
+  # would park the PR's own item on the ask, in review too, and a resume would be filed on its row
   unset AGENT_QUEUE_ITEM
   id="$(CLAUDE_CODE_SESSION_ID=sid-5 post demo 'rework o/r#8053 or keep it as built?')"
-  grep -qx 'task: ar-9' "$HOME/.agent/asks/demo/$id.md"
-  # negative controls: an item in review, a PR no item holds, a post with no session, the asker's own item
-  id="$(OWNER_STATE=review CLAUDE_CODE_SESSION_ID=sid-6 post demo 'rework o/r#8053 in two parts?')"
+  grep -qx 'about_pr: o/r#8053' "$HOME/.agent/asks/demo/$id.md"
   grep -qx 'task: ' "$HOME/.agent/asks/demo/$id.md"
-  id="$(CLAUDE_CODE_SESSION_ID=sid-7 post demo 'rework o/r#7 by hand?')"
-  grep -qx 'task: ' "$HOME/.agent/asks/demo/$id.md"
+  # negative controls: two PRs, a post with no session, an asker that runs an item of its own
+  id="$(CLAUDE_CODE_SESSION_ID=sid-6 post demo 'rework o/r#8053 or o/r#7 in two parts?')"
+  run ! grep '^about_pr:' "$HOME/.agent/asks/demo/$id.md"
   id="$(CLAUDE_CODE_SESSION_ID='' post demo 'rework o/r#8053 from scratch?')"
-  grep -qx 'task: ' "$HOME/.agent/asks/demo/$id.md"
+  run ! grep '^about_pr:' "$HOME/.agent/asks/demo/$id.md"
   id="$(AGENT_QUEUE_ITEM=mine CLAUDE_CODE_SESSION_ID=sid-8 post demo 'rework o/r#8053 as a module?')"
+  run ! grep '^about_pr:' "$HOME/.agent/asks/demo/$id.md"
   grep -qx 'task: mine' "$HOME/.agent/asks/demo/$id.md"
 }
 

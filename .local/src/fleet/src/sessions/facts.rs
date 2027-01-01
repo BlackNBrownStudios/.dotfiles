@@ -5,6 +5,7 @@
 //! reads (`main_state`, `pr_stuck`) are health.rs's, over the one streak rule in src/streaks.rs.
 
 use crate::acct::park::sys::tmux_read;
+use crate::queue::owners::Item;
 use crate::text::records;
 use agent_core::parked::{self, Parked};
 pub(super) use fleet_base::json::values;
@@ -21,11 +22,11 @@ fn joined(set: BTreeSet<String>) -> String {
 
 // --- asks ---------------------------------------------------------------------------------
 
-/// The pending asks under `root`, one `<claude session>\t<ask id>\t<parked_until>\t<task>` line per owner
+/// The pending asks under `root`, one `<claude session>\t<ask id>\t<parked_until>\t<task>\t<about_pr>` line per owner
 /// line (a blocker ask names every session it stops), by path; agent-core `asks::pending_all` owns
 /// what pending and parked mean. A parked ask still holds its session: it waits on the human's later step, so the session
 /// is NEEDS with a reason that says parked, which the shepherd neither escalates nor nudges (ar-7872:
-/// with parked asks dropped, the 11-29 parks moved three sessions with work left to STALLED). The third column is `parked_until` while the ask is parked, else empty; the fourth the queue item it was filed for, else empty.
+/// with parked asks dropped, the 11-29 parks moved three sessions with work left to STALLED). The third column is `parked_until` while the ask is parked, else empty; the fourth the queue item it was filed for, the fifth the PR it is about, each else empty.
 /// None when the store is there but cannot be read: collect marks its pass blind (tick keeps every
 /// last cell, as for a failed panel read) rather than drop every NEEDS. No store is no asks.
 pub fn pending_asks(root: &Path, now: u64) -> Option<String> {
@@ -38,8 +39,8 @@ pub fn pending_asks(root: &Path, now: u64) -> Option<String> {
     for ask in agent_core::asks::pending_all(root, now) {
         for sid in &ask.sessions {
             out.push_str(&format!(
-                "{sid}\t{}\t{}\t{}\n",
-                ask.id, ask.parked_until, ask.task
+                "{sid}\t{}\t{}\t{}\t{}\n",
+                ask.id, ask.parked_until, ask.task, ask.about_pr
             ));
         }
     }
@@ -160,8 +161,8 @@ pub fn held_asks(pending: &str, items: &str, rel: &str) -> String {
     joined(out)
 }
 
-/// The pending asks that hold an item running here, one id per line: each one filed for it (`task`) by a
-/// session that never ran it, live or not (ar-13235: #8053 waited on XQIhlH, asked by such a session, and
+/// The pending asks that hold an item running here, one id per line: each one filed for it (`task`) or about
+/// its PR (`about_pr`) by a session that never ran it, live or not (ar-13235: #8053 waited on XQIhlH, asked by such a session, and
 /// its own session read STALLED and was nudged to land it), and each one its earlier sessions filed (its
 /// `sessions:`, in order, before `me`), skipping a session a panel row shows live: it owns its ask
 /// (ar-4650). `rel` is item_of's answer (`own:`), `panel` the agent-panel rows (JSON lines).
@@ -186,14 +187,18 @@ pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -
             .split(' ')
             .filter(|s| !s.is_empty())
             .collect();
-        let slug = item.at("slug").as_str().unwrap_or("");
+        let rec = Item::from_json(item);
         // An ask's first line names its poster; a run of the item keeps the sessions: rule below.
         let mut seen = HashSet::new();
         for l in records(pending) {
             let c: Vec<&str> = l.split('\t').collect();
             let id = c.get(1).copied().unwrap_or("");
             let first = seen.insert(id);
-            if first && !slug.is_empty() && c.get(3) == Some(&slug) && !list.contains(&c[0]) {
+            let cell = |n: usize| c.get(n).copied().unwrap_or("");
+            let (task, pr) = (cell(3), cell(4).to_ascii_lowercase());
+            let filed = !task.is_empty() && task == rec.slug;
+            let about = !pr.is_empty() && rec.owns_pr(&pr, true, false);
+            if first && (filed || about) && !list.contains(&c[0]) {
                 out.push_str(&format!("{id}\n"));
             }
         }
@@ -525,7 +530,7 @@ mod tests {
         ask(
             &root,
             "a",
-            "status: pending\ntask: ar-1\nclaude_session: sid-asker\n",
+            "status: pending\ntask: ar-1\nclaude_session: sid-asker\nabout_pr: o/r#1\n",
         );
         ask(&root, "b", "status: pending\nclaude_session: \n");
         ask(&root, "c", "status: answered\nclaude_session: sid-asker\n");
@@ -547,7 +552,7 @@ mod tests {
         let p = pending_asks(&root, NOW).unwrap();
         assert_eq!(
             p,
-            "sid-asker\ta\t\tar-1\nsid-asker\te\t2999-01-01T00:00:00Z\t\nsid-asker\tf\t\t\nsid-one\tg\t\t\nsid-two\tg\t\t\n"
+            "sid-asker\ta\t\tar-1\to/r#1\nsid-asker\te\t2999-01-01T00:00:00Z\t\t\nsid-asker\tf\t\t\t\nsid-one\tg\t\t\t\nsid-two\tg\t\t\t\n"
         );
         assert_eq!(asks_for(&p, "sid-asker"), "a\ne\nf\n");
         assert_eq!(
@@ -618,6 +623,16 @@ mod tests {
         let panel = r#"{"session_id":"sid-out"}"#;
         assert_eq!(item_asks(p, items, "own:a", "sid-me", panel), "For1\n");
         assert_eq!(item_asks(p, items, "-", "sid-me", panel), "");
+        // about its PR (ar-13235), in any case; another PR, a validate item and the item's own run are not
+        let of = |p: &str, tags: &str| {
+            let it = format!(
+                r#"{{"slug":"a","tags":"{tags}","open_pr":"O/r#8 o/r#9","sessions":"sid-me sid-run"}}"#
+            );
+            item_asks(p, &it, "own:a", "sid-me", "")
+        };
+        let p = "sid-out\tPr1\t\t\to/R#8\nsid-out\tPr2\t\t\to/r#80\nsid-run\tPr3\t\t\to/r#8\n";
+        assert_eq!(of(p, ""), "Pr1\n");
+        assert_eq!(of(p, "validate"), "");
         // every ask an item's run posts names the item: a live or a later run's stays its own (ar-4650)
         let p = "sid-live\tLive1\t\ta\nsid-x\tLive1\t\ta\nsid-new\tNew1\t\ta\n";
         let panel = r#"{"session_id":"sid-live"}"#;

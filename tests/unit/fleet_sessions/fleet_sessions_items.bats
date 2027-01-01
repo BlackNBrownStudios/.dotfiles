@@ -313,6 +313,15 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
   [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask For1' ]
+  # about its PR, with no task: as #8053's was; about another PR, it holds nothing
+  sed -i "/^---\$/i open_pr: o/r#8053" "$f"
+  sed -i 's/^task: .*/task: \nabout_pr: o\/r#7/' "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+  sed -i 's/^about_pr: .*/about_pr: o\/r#8053/' "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+  [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask For1' ]
 }
 
 @test "end to end: a session whose own ask the human parked waits on the human's later step: NEEDS, never STALLED, and its window reopens on the answer (ar-7872)" {
