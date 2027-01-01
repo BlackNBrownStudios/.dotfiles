@@ -6,7 +6,7 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 
 ## Tiers
 
-- A suite whose whole run fits the gate budget (10 minutes at the shards the repo can afford) gets no picker: a PR runs one fixed set written in the workflow, and the merge queue runs every test once on the merged tree (dotfiles: `.github/workflows/tests.yml` header; `tests/unit/ci_gate.bats`).
+- A suite whose whole run fits the gate budget (10 minutes at the shards the repo can afford) gets no picker: a PR runs one fixed set, and the merge queue runs every test once on the merged tree (dotfiles: `.github/workflows/tests.yml` header; `tests/unit/ci_gate.bats`).
 - A suite that cannot fit runs what the change can affect plus a small broad set on a PR (platform `.github/actions/affected`).
 - A picker fails open: a lookup failure, a root config change or a harness change runs everything, and the job summary says which. Why: a picker that fails closed reports green on work it never ran.
 - A picker that misses a dependency is taught that dependency, with a test; the gate is never widened. Why: each widening grows the gate back to the full suite.
@@ -43,13 +43,13 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 - gate-guard's docs check fails a PR that changes a path `.github/doc-map` lists while that line's doc is unchanged. Pass it by updating the doc or by a PR body line `Docs: none, <why>`. The map is read at the merge base, and a repo with no map passes. Why: no gate checked docs, so they went stale.
 - Cancel a superseded run of your own PR only, never another PR's run, a run on main, or a gate whose test job has started (`gh run cancel` needs its marker: gh-workflows `metadata.replaces`, `.claude/hooks/hand_methods.py`). Tool cancels: `fleet-shepherd sweep-cancel` and `ghost-runs`, `claude-acct park --cancel-ci`. Why: a started gate's shards are lost.
 - A new push cancels its branch's older runs of every workflow, except on main (`concurrency` off main; a `pull_request_target` workflow groups by PR number). A main-only workflow and a merge queue run never cancel. (`tests/unit/ci_gate.bats`).
-- GitHub neither cancels nor signals a queue run whose entry or group it dropped, so `queue-guard`, the first job of every dotfiles queue run, cancels each `merge_group` run whose queue ref is gone (rules: its comments in `tests.yml`).
+- GitHub neither cancels nor signals a queue run whose entry or group it dropped, so `queue-guard`, every dotfiles queue run's first job, cancels each run whose queue ref is gone (rules: its comments).
 - Tests are judged by the faults they catch: a mutation run (`tests/mutants.sh`, `.github/workflows/mutants.yml`) runs nightly and by hand on a branch, never on the merge path, red when no test notices any break in a function; a port PR shows its result.
 - Test the SHA you name: a green on an older commit does not carry past a change it depends on.
 - Gates never poll with `gh run watch`; share one cached run list per machine. Why: per-gate polling spent the fleet's API limit.
-- On a GitHub base with a merge queue the queue tests the combined tree and merges it, and nothing merges `main` into a branch except to resolve a conflict. Only the human changes dotfiles' `merge_queue` rule (the table below). Stuck queue: [docs/operations/merge-queue.md](../../../docs/operations/merge-queue.md).
-- `queue-guard` fails a dotfiles queue run on a fork head, and `fast`, `ui`, `rust`, `notes` and `lint` fail at their first step once the group's ref is gone. A cut shard reads red. In a queue run the first red `fast` shard cancels the others. Why: the entries behind it wait for the gate.
-- agent-land on a queue base merges nothing up, enqueues with `gh pr merge --auto`, waits until merged or removed, and while main reads red on one test holds PRs that do not touch it (`red_main_gate`). Behaviour: `.local/src/fleet/src/land/usage.txt`.
+- On a GitHub base with a merge queue the queue tests and merges the combined tree; `main` is merged into a branch only to resolve a conflict. Only the human changes dotfiles' `merge_queue` rule (the table below). Stuck queue: [docs/operations/merge-queue.md](../../../docs/operations/merge-queue.md).
+- `queue-guard` fails a dotfiles queue run on a fork head, and `fast`, `ui`, `rust`, `notes` and `lint` fail at once when the group's ref is gone. A cut shard reads red. There the first red `fast` shard cancels the others. Why: entries behind wait on the gate.
+- agent-land on a queue base merges nothing up, enqueues with `gh pr merge --auto` (urgent: a jump), ends there, and while main reads red on one test holds PRs that do not touch it (`red_main_gate`). Behaviour: `.local/src/fleet/src/land/usage.txt`.
 
   | Ruleset key | Value | Why | Change it when |
   | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
   | `max_entries_to_merge`, `min_entries_to_merge`, `min_entries_to_merge_wait_minutes` | 5, 1, 0 | a green PR waits for no other | a merge starts a slow deploy |
   | `check_response_timeout_minutes` | 60 | only a stuck run reaches it | - |
 
-  A jump to the front or a forced merge rebuilds every group in flight, so it is only for the fix or revert that gets `main` green, batched in one `kblab land unjam`.
+  An `urgent` item's PR enters the queue first, still tested; only its priority ([priority.md](priority.md)) gets it there. Why: the line is 115 min of median wait, a build 15 (2026-12-31). A forced merge, untested, is only for the fix or revert that gets `main` green, batched in one `kblab land unjam`. Each rebuilds every group in flight.
 - A base with no queue (Forgejo; private GitHub repos) keeps agent-land's catch-up: a green head lands behind a moved base unless the move touches its lines within `HUNK_NEAR` (`base_touches_head`), which is merged up and re-run (`.local/src/fleet/src/land/run/base/catchup.rs`, `moves.rs`). A guard cut is a red, never a pass.
 - A Forgejo PR run checks out the head alone, so a check against another repo's main merges its base in first (`tests/pr-merge-base.sh`).
 - JSON that grows with a store, log or board reaches jq on stdin (`--slurpfile`, `--rawfile`), never `--argjson` or `--arg`; `--argjson` takes only a value that cannot pass one argv entry (128 KB), marked `# bounded: <why>` (rule 7 of `tests/lint.sh`, `tests/unit/lint_argjson.bats`). Why: past 128 KB the call fails, once as a silent no-op.
