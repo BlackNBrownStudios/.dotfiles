@@ -1014,7 +1014,7 @@ impl<'a> Run<'a> {
         }
         let c = add::call("add-run", &add::world_args(self.s), vec![]).map_err(addops::die)?;
         let w = cli::hold_world(&c).map_err(addops::die)?;
-        if let Some(m) = writers::dispatch_held(&w, &self.added.join(" ")) {
+        if let Some(m) = writers::dispatch_held(&w, &self.added.join(" "), false) {
             println!("{m}");
             return Ok(());
         }

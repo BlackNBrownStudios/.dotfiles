@@ -181,7 +181,7 @@ pub const FIXED: &[(&str, &str)] = &[
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
 /// (board-keys, triage-routes, main-state): `KEY` and its default as written there.
 pub const LIB_DEFAULTS: &[(&str, &str)] = &[
-    ("KPI_BOARD", "agent-runtime"),
+    ("KPI_BOARD", crate::board_keys::KPI_BOARD),
     (
         "TRIAGE_REDS_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-reds",
