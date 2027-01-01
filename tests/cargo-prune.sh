@@ -37,7 +37,8 @@ mapfile -t names < <({
 # A cargo metadata hash is 16 hex digits, so the exact-length glob cannot take a dependency whose
 # name only starts with one of ours (hub-core-foo-<hash> is longer).
 h='????????????????'
-for prof in .local/src/{,*/}target/{debug,release}; do
+# A build with --target (rust.sh MAC_CHECK) writes the same layout under target/<triple>.
+for prof in .local/src/{,*/}target/{,*/}{debug,release}; do
   [ -d "$prof" ] || continue
   find "$prof" -maxdepth 1 -type f -delete
   rm -rf "$prof/examples" "$prof/incremental"

@@ -21,7 +21,7 @@ impl Feed {
     /// window cuts), then each row's place in the tree (`tree_order`).
     pub fn titles(&mut self, home: &str) {
         for r in self.rows.iter_mut().chain(&mut self.done) {
-            let (title, summary) = row_title(home, &r.row_text);
+            let (title, summary) = row_title(home, &r.wire.text);
             (r.title, r.summary) = (Shown::name(&title), Shown::sub(&summary));
         }
         let by: std::collections::HashMap<(String, String), String> = self
@@ -30,7 +30,7 @@ impl Feed {
             .chain(&self.done)
             .filter_map(|r| {
                 Some((
-                    (r.project.clone()?.to_lowercase(), r.id.clone()?),
+                    (r.wire.project.clone()?.to_lowercase(), r.wire.id.clone()?),
                     r.title.full().to_string(),
                 ))
             })
@@ -48,7 +48,7 @@ impl Feed {
             .chain(self.done.iter().map(|r| (r, true)))
             .filter(|(r, _)| !r.is_epic())
         {
-            for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
+            for e in r.wire.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
                 let c = kids.entry(e.to_lowercase()).or_default();
                 if closed {
                     c.done += 1;
@@ -58,11 +58,11 @@ impl Feed {
             }
         }
         for r in self.rows.iter_mut().chain(&mut self.done) {
-            r.epic = match (r.project.as_deref(), r.parent.as_deref()) {
+            r.epic = match (r.wire.project.as_deref(), r.wire.parent.as_deref()) {
                 (Some(p), Some(e)) => by.get(&(p.to_lowercase(), e.to_string())).cloned(),
                 _ => None,
             };
-            r.children = match (r.is_epic(), r.id.as_deref()) {
+            r.children = match (r.is_epic(), r.wire.id.as_deref()) {
                 (true, Some(id)) => {
                     let id = id.to_lowercase();
                     let mut c = kids.get(&id).copied().unwrap_or_default();
@@ -84,22 +84,24 @@ impl Feed {
     pub fn split_waits(&mut self) {
         let mut under: std::collections::HashMap<(String, String), Vec<Under>> =
             std::collections::HashMap::new();
-        for r in self.rows.iter().filter(|r| r.state != "done") {
-            let Some(id) = r.id.as_deref() else { continue };
+        for r in self.rows.iter().filter(|r| r.wire.state != "done") {
+            let Some(id) = r.wire.id.as_deref() else {
+                continue;
+            };
             let row = Under {
                 id: id.to_string(),
                 state: r.state_word().to_string(),
-                waits: r.group.clone().filter(|_| r.in_group().is_some()),
+                waits: r.wire.group.clone().filter(|_| r.in_group().is_some()),
             };
-            for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
-                let key = (r.profile.clone(), e.to_lowercase());
+            for e in r.wire.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
+                let key = (r.wire.profile.clone(), e.to_lowercase());
                 under.entry(key).or_default().push(row.clone());
             }
         }
         for r in &mut self.rows {
-            let split = r.group.as_ref().is_some_and(|g| g.reason == SPLIT);
-            let key = (r.id.as_deref().filter(|_| split))
-                .map(|id| (r.profile.clone(), id.to_lowercase()));
+            let split = r.wire.group.as_ref().is_some_and(|g| g.reason == SPLIT);
+            let key = (r.wire.id.as_deref().filter(|_| split))
+                .map(|id| (r.wire.profile.clone(), id.to_lowercase()));
             r.under = key.and_then(|k| under.remove(&k)).unwrap_or_default();
         }
     }
@@ -115,24 +117,24 @@ impl Feed {
             format!("{section:02}{rank:020}")
         };
         // A closed epic leaves the epics section but keeps its type, and its open rows its tree.
-        let epic = |r: &Row| r.is_epic() || agent_core::rows::is_epic(r.r#type.as_deref());
+        let epic = |r: &Row| r.is_epic() || agent_core::rows::is_epic(r.wire.r#type.as_deref());
         let at = |r: &Row| -> Option<Key> {
             Some((
-                r.profile.clone(),
-                r.project.as_deref()?.to_lowercase(),
-                r.id.as_deref()?.to_lowercase(),
+                r.wire.profile.clone(),
+                r.wire.project.as_deref()?.to_lowercase(),
+                r.wire.id.as_deref()?.to_lowercase(),
             ))
         };
         let nodes: std::collections::HashMap<Key, (Option<String>, String, bool)> = self
             .rows
             .iter()
             .chain(&self.done)
-            .filter_map(|r| Some((at(r)?, (r.parent.clone(), place(r), epic(r)))))
+            .filter_map(|r| Some((at(r)?, (r.wire.parent.clone(), place(r), epic(r)))))
             .collect();
         for r in self.rows.iter_mut().chain(&mut self.done) {
-            let project = r.project.as_deref().unwrap_or_default().to_lowercase();
+            let project = r.wire.project.as_deref().unwrap_or_default().to_lowercase();
             let mut path = vec![place(r)];
-            let mut up = r.parent.clone();
+            let mut up = r.wire.parent.clone();
             // A tree under an epic lists before the loose rows; one under a plain row stays with it.
             let mut epic_root = epic(r);
             while let Some(id) = up.take() {
@@ -142,7 +144,7 @@ impl Feed {
                     epic_root = epic(r);
                     break;
                 }
-                let key = (r.profile.clone(), project.clone(), id.to_lowercase());
+                let key = (r.wire.profile.clone(), project.clone(), id.to_lowercase());
                 if let Some((next, p, epic)) = nodes.get(&key) {
                     path.push(p.clone());
                     up = next.clone();
@@ -154,7 +156,7 @@ impl Feed {
             path.reverse();
             r.tree = format!(
                 "{}/{project}/{}/{}",
-                r.profile,
+                r.wire.profile,
                 u8::from(loose),
                 path.join("/")
             );

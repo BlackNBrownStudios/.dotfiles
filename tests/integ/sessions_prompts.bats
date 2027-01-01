@@ -29,6 +29,8 @@ setup() {
     printf '%s\n' '{"type":"user","timestamp":"2026-11-20T10:46:00.000Z","message":{"role":"user","content":"<task-notification>agent noise</task-notification>"}}'
     printf '%s\n' '{"type":"user","timestamp":"2026-11-20T10:50:00.000Z","message":{"role":"user","content":"<div class=\"chip\"> why does this overflow"}}'
     printf '%s\n' '{"type":"user","timestamp":"2026-11-20T10:55:00.000Z","message":{"role":"user","content":"<bash-input>git status</bash-input>"}}'
+    printf '%s\n' '{"type":"attachment","timestamp":"2026-11-20T10:57:00.000Z","attachment":{"type":"queued_command","prompt":"sent while it worked","commandMode":"prompt","origin":{"kind":"human"}}}'
+    printf '%s\n' '{"type":"attachment","timestamp":"2026-11-20T10:58:00.000Z","attachment":{"type":"queued_command","prompt":"peer noise","commandMode":"prompt","origin":{"kind":"peer"}}}'
   } > "$T"
   printf '%s\n' '{"type":"assistant","timestamp":"2026-11-20T09:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}' > "$E"
   for s in "dddddddd-1:$T" "eeeeeeee-2:$E"; do
@@ -39,14 +41,26 @@ setup() {
 @test "lists only the prompts the human typed, oldest first" {
   run "$SUBJECT" prompts dddddddd
   assert_success
-  assert_equal "${#lines[@]}" 6
+  assert_equal "${#lines[@]}" 7
   assert_line --index 0 '11-20 09:12  set up aerc for my gmail'
   assert_line --index 1 '11-20 09:40  make the labels show as folders'
   assert_line --index 2 '11-20 10:31  /one-shot ship it'
   assert_line --index 3 '11-20 10:40  /fix-ci 2861 <b>red</b> now'
   assert_line --index 4 '11-20 10:50  <div class="chip"> why does this overflow'
   assert_line --index 5 '11-20 10:55  ! git status'
+  assert_line --index 6 '11-20 10:57  sent while it worked'
   refute_output --partial 'noise'
+}
+
+@test "claude-recall show and search carry a message sent while the session worked, so ctrl-r opens at it" {
+  run env CLAUDE_TRANSCRIPTS="$HOME/.claude/projects" "$REPO_ROOT/.local/bin/claude-recall" show dddddddd
+  assert_success
+  assert_line 'USER 2026-11-20 10:57:00'
+  assert_line 'sent while it worked'
+  refute_output --partial 'peer noise'
+  run env CLAUDE_TRANSCRIPTS="$HOME/.claude/projects" "$REPO_ROOT/.local/bin/claude-recall" search 'while it worked'
+  assert_success
+  assert_output --partial '1 match(es)'
 }
 
 @test "the time column is local time" {

@@ -43,3 +43,4 @@ done
 ((at > 0)) && tip+=$'\n\n'"$(paint "$C_DIM" "read $(date -d "@$at" +%H:%M); click for Infra's Providers")"
 
 emit "$(paint "${LEVEL_COLOUR[$lv]}" "$ICON $open")" "$tip" "${LEVEL_CLASS[$lv]}"
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views

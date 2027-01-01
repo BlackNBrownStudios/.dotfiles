@@ -17,7 +17,7 @@ use serde_json::Value;
 const REGISTRY: &str = include_str!("../../../../.config/agent-stores/stores.json");
 
 /// The built-in registry, parsed once a process.
-fn registry() -> &'static Value {
+pub(crate) fn registry() -> &'static Value {
     static V: OnceLock<Value> = OnceLock::new();
     V.get_or_init(|| {
         serde_json::from_str(REGISTRY).expect("stores.json is JSON (agent-store-check)")
@@ -91,12 +91,6 @@ macro_rules! store_write_dir {
     ($name:expr) => {
         $crate::store::write_dir($name, env!("CARGO_MANIFEST_DIR"), file!())
     };
-}
-
-/// The writers of store `name` as the registry spells them: checkout-relative paths, `private:` for
-/// the overlay's. A caller that runs a store's writer finds it here, not by a path of its own.
-pub fn writers_of(name: &str) -> Result<Vec<String>> {
-    writers(registry(), name)
 }
 
 /// The store's writers as the registry spells them, or an error for an unknown store.

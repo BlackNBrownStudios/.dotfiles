@@ -97,7 +97,8 @@ names an admin context other than home-k3s, read from `~/.config/fleet/tools-con
 `validate --strict` checks its shape; fleet-triage files a value of another shape as the plain row.
 
 `fault: '<ERE>'` is optional: for a watch that many unrelated faults trip, `fleet-triage triage` adds the
-first capture group of the ERE, matched on the first red line of its evidence, to the red's cause, so
+first capture group of the ERE, matched on the first red line of its evidence (its first `RED` line, else a
+credential status row, else its last line: src/bench/watch.rs red_lines), to the red's cause, so
 each fault gets its own fix ladder and spent ask (fleet-liveness: `'^([^:]+):'`, the runner). Evidence the
 ERE does not match keeps the one cause it had. A watch without one is keyed on its first `RED` line, a
 hex id H and each number N (src/bench/routes.rs watch_red_sig), else on its name. A watch whose RED lines
@@ -712,7 +713,7 @@ def row_errors(doc):
     """--strict only: `row:`, when present, is one prefix lib/board-keys.sh watch_row_ok admits.
 
     That is a type and area `notes row parse` (the grammar's home) reads back, and not a check(...)
-    or fix(hold|logs|unit|runner) prefix that triage_retire closes on that kind's own signal.
+    or fix(hold|logs|unit|runner) prefix that fleet-triage's retire (src/triage/retire.rs) closes on that kind's own signal.
     fleet-triage files a refused value as a plain check(watch) row, so a typo costs the fix row,
     never a key no reader parses; this lint says so when writing.
     """

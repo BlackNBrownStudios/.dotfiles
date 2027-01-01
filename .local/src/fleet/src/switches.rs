@@ -13,7 +13,7 @@ pub fn off_why(project: &str) -> String {
 
 /// The off projects, space-separated, or the line saying why they could not be read.
 pub fn off_list() -> Result<String, String> {
-    if let Some(v) = std::env::var_os("DISPATCH_OFF_PROJECTS") {
+    if let Some(v) = fleet_base::exported::var_os("DISPATCH_OFF_PROJECTS") {
         return Ok(v.to_string_lossy().into_owned());
     }
     Ok(off_of(&lines()?, "dispatch"))

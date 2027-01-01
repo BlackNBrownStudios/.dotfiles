@@ -5,10 +5,11 @@
 # md-splice.sh — ONE implementation of "regenerate the marked block of a markdown
 # file, preserve every hand-written line around it byte-for-byte".
 #
-# Three generators had this as a byte-identical 12-line awk + read loop:
+# Three generators had this as a byte-identical 12-line awk + read loop (the anchor one is
+# Rust now, `sessions anchor`, with the same guard):
 #   regen-project-index.sh   (lab/projects/index.md AUTO block)
 #   regen-lab-feed.sh        (each project's summary.md AUTO block)
-#   regen-anchor.sh          (~/.agent/anchors/<project>.md AUTO block)
+#   the anchor writer        (~/.agent/anchors/<project>.md AUTO block, now Rust)
 #
 # Identical except for ONE thing, and it is the thing that matters: only
 # regen-project-index.sh compared the result before writing. The other two wrote
@@ -33,8 +34,8 @@
 #   0  the file is up to date. $MD_SPLICE_CHANGED is 1 if it was rewritten, 0 if
 #      the generated content was byte-identical and nothing was written.
 #   2  <file> has no <start-pat>. Nothing is written. The caller decides what that
-#      means — regen-anchor.sh treats it as an error, the other two append a fresh
-#      block — so this lib deliberately does not choose.
+#      means: the anchor writer treated it as an error, the other two append a fresh
+#      block, so this lib deliberately does not choose.
 #   1  <file> is missing or unreadable, <emit-cmd> failed, or the write failed;
 #      the file is left as it was.
 #
@@ -109,7 +110,7 @@ md_splice() {
 # md_replace <new> <file>: put <new>'s bytes at <file> so a crash leaves the old file or the new
 # one, never a short one; <new> is left for the caller to remove. Callers build in $TMPDIR, a tmpfs
 # here, and a plain mv from there is a copy into the target: razer's unclean shutdown on 2026-11-30
-# left ~/.agent/anchors/dotfiles.md at 0 bytes, and regen-anchor refused the empty anchor every
+# left ~/.agent/anchors/dotfiles.md at 0 bytes, and the anchor regen refused the empty anchor every
 # night (project-index STALLED, ar-2940). So the bytes go to a sibling of the real file (a link is
 # followed, so it stays a link), take its mode (mktemp makes 0600; a new file gets the umask's),
 # are fsynced, and are renamed over it on one filesystem. Needs write access to the directory.
