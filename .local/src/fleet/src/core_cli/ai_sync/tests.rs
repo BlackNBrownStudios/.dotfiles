@@ -380,6 +380,7 @@ fn a_file_that_can_hold_a_token_is_owner_only_whether_it_was_there_or_is_new() {
     ];
     // The mode each file has before the sync; None is no file.
     for before in [Some(0o600), Some(0o644), None] {
+        let was = before.map_or("no file".into(), |m| format!("{m:o}"));
         let h = Home::new("modes");
         h.write(
             "rulesync/.rulesync/mcp.json",
@@ -397,7 +398,7 @@ fn a_file_that_can_hold_a_token_is_owner_only_whether_it_was_there_or_is_new() {
         for f in files {
             assert!(!["", "{}"].contains(&h.read(f).as_str()), "{f} not written");
             let mode = fs::metadata(h.p(f)).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600, "{f}, before: {before:o?}");
+            assert_eq!(mode, 0o600, "{f} is {mode:o}, before: {was}");
         }
     }
 }
