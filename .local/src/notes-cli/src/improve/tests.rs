@@ -1,6 +1,6 @@
 use super::*;
 
-fn project(tag: &str) -> (std::path::PathBuf, Profile, Logger) {
+pub(super) fn project(tag: &str) -> (std::path::PathBuf, Profile, Logger) {
     let root = std::env::temp_dir().join(format!("improve-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let mut p = crate::config::test_profile(&root.to_string_lossy());
@@ -619,109 +619,6 @@ fn an_ambiguous_missing_or_unproved_close_writes_nothing_and_exits_1() {
         check_proof("pr: owner/repo#12").as_deref(),
         Ok("pr:owner/repo#12")
     );
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
-fn the_101st_line_closes_the_oldest_line_but_a_human_want() {
-    let (root, p, log) = project("cap");
-    let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
-    // `notes improve` refuses a want (board_work), so the kept line is one written before it did.
-    let want = "keep this one #want/human";
-    assert_eq!(save(&p, &log, "demo", None, "seed", None).unwrap(), 0);
-    let seeded = fs::read_to_string(&f)
-        .unwrap()
-        .replace("- seed (", &format!("- {want} ("));
-    fs::write(&f, seeded).unwrap();
-    for n in 1..=CAP {
-        assert_eq!(
-            save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
-            0
-        );
-    }
-    let got = fs::read_to_string(&f).unwrap();
-    assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
-    assert!(got.contains(&format!("- {want} (")), "{got}");
-    assert!(
-        !got.contains("- nicety 1 (") && got.contains("- nicety 2 ("),
-        "{got}"
-    );
-    assert!(got.contains(&format!("- nicety {CAP} (")), "{got}");
-    let rec = fs::read_to_string(ingest::path(&p)).unwrap();
-    let closed: Vec<&str> = rec
-        .lines()
-        .filter(|l| l.contains("\"action\":\"improvement-closed\""))
-        .collect();
-    assert_eq!(closed.len(), 1, "{rec}");
-    assert!(
-        closed[0].contains("\"why\":\"note:evicted at cap\"")
-            && closed[0].contains("\"text\":\"nicety 1\""),
-        "{}",
-        closed[0]
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
-fn the_cap_never_closes_a_line_the_gate_calls_board_work() {
-    let (root, p, log) = project("cap-board");
-    let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
-    assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
-    // Written before the gate refused its kind: `save` would refuse it now.
-    let board = "sweep is slow, 40s a pass";
-    let have = fs::read_to_string(&f).unwrap();
-    fs::write(
-        &f,
-        have.replace(
-            "- a nicety (",
-            &format!("- {board} (2026-11-25)\n- a nicety ("),
-        ),
-    )
-    .unwrap();
-    for n in 1..=CAP {
-        assert_eq!(
-            save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
-            0
-        );
-    }
-    let got = fs::read_to_string(&f).unwrap();
-    assert!(got.contains(&format!("- {board} (")), "{got}");
-    assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
-    // NEGATIVE CONTROL: the niceties around it are the ones the cap closed.
-    assert!(
-        !got.contains("- a nicety (")
-            && !got.contains("- nicety 1 (")
-            && got.contains("- nicety 2 ("),
-        "{got}"
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
-fn a_new_line_past_a_full_file_of_human_wants_is_kept() {
-    let (root, p, log) = project("cap-wants");
-    let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
-    for n in 1..=CAP {
-        assert_eq!(
-            save(&p, &log, "demo", None, &format!("want {n}"), None).unwrap(),
-            0
-        );
-    }
-    // Lines kept before `notes improve` refused a want (board_work): it writes none today.
-    let mut have = fs::read_to_string(&f).unwrap();
-    for n in 1..=CAP {
-        have = have.replace(
-            &format!("- want {n} ("),
-            &format!("- want {n} #want/human ("),
-        );
-    }
-    fs::write(&f, have).unwrap();
-    assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
-    let got = fs::read_to_string(&f).unwrap();
-    assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP + 1);
-    assert!(got.contains("- a nicety ("), "{got}");
-    let rec = fs::read_to_string(ingest::path(&p)).unwrap();
-    assert!(!rec.contains("improvement-closed"), "{rec}");
     let _ = fs::remove_dir_all(&root);
 }
 

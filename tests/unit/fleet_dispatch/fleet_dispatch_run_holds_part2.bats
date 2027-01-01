@@ -44,15 +44,30 @@ load 'fleet_dispatch_run_holds'
 }
 
 # ar-8363: a full store-sync holds store-sync's one lock, so a push inside each launch ran a round's worker starts one
-# after another (11 starts of one round recorded over 82 s on 2026-12-08).
-@test "a round's worker starts share one store push before their panes and one after, never one a launch (ar-8363)" {
-  run_room 2
+# after another (11 starts of one round recorded over 82 s on 2026-12-08). ar-13229: each round then waited out its own
+# push after and pulls before the next one picked, 30% of a round's seconds.
+@test "a round's worker starts share one store push each side of their panes, and the next round starts beside the one after (ar-8363, ar-13229)" {
+  run_room 0
   game_ready
   : > "$NOTES_FIXTURE/rows.game.human"   # no board row: the items under test are the pass's only starts
-  worker '2.0 16 1 50'
+  WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50'   # room for two starts, so the third is a round of its own
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   agent-queue add --project game --slug fix-sound --priority high "Fix the sound" >/dev/null
+  agent-queue add --project game --slug fix-third "Fix the third" >/dev/null
+  mkfifo "$NOTES_FIXTURE/gate"
+  sed "s/^mem .*/$(mem_slots 4)/" "$NOTES_FIXTURE/ssh.probe" > "$NOTES_FIXTURE/ssh.probe.room"
+  # The first launch makes room and wakes the pass; the third opens the gate the first round's push after waits at.
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"
+if mkdir "$NOTES_FIXTURE/launched" 2>/dev/null; then
+  mv "$NOTES_FIXTURE/ssh.probe.room" "$NOTES_FIXTURE/ssh.probe"
+  echo "1796000000 test: a session closed" > "$FLEET_DISPATCH_DIR/.wake"
+fi
+case "$WT_NEW_CMD" in *AGENT_QUEUE_ITEM=fix-third*) command -p timeout 30 bash -c "echo go > \"\$1\"" _ "$NOTES_FIXTURE/gate" || : ;; esac
+echo "game-agent-1"'
+  stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"
+[ $# -eq 0 ] && [ -d "$NOTES_FIXTURE/launched" ] && mkdir "$NOTES_FIXTURE/held" 2>/dev/null || exit 0
+read -r _ < "$NOTES_FIXTURE/gate"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
@@ -60,17 +75,26 @@ load 'fleet_dispatch_run_holds'
   assert_output --regexp 'start: store push for (fix-menu fix-sound|fix-sound fix-menu) before their panes: [0-9]+s'
   assert_output --regexp 'start: store push for (fix-menu fix-sound|fix-sound fix-menu) after their starts: [0-9]+s'
   assert_output --regexp 'start: store pull on razer-laptop for (fix-menu fix-sound|fix-sound fix-menu): [0-9]+s'
-  local log="$NOTES_FIXTURE/calls.log" link wtnew pull
+  local log="$NOTES_FIXTURE/calls.log" link wtnew third pull
   link=$(grep -n "exec env 'claude-acct' 'link'" "$log" | awk 'NR<=1' | cut -d: -f1)
-  wtnew=$(grep -n '^wt new --host razer-laptop' "$log" | tail -1 | cut -d: -f1)
+  wtnew=$(grep -n '^wt new --host razer-laptop' "$log" | awk 'NR==2' | cut -d: -f1)
+  third=$(grep -n '^wt new --host razer-laptop.*AGENT_QUEUE_ITEM=fix-third' "$log" | cut -d: -f1)
   pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$log" | awk 'NR<=1' | cut -d: -f1)
-  [ -n "$link" ] && [ -n "$wtnew" ] && [ -n "$pull" ] || fail "no launch or pull in the calls (link=$link wt=$wtnew pull=$pull)"
-  # No full sync inside either launch, one before them, and one between the launches and the worker's one pull.
+  [ -n "$link" ] && [ -n "$wtnew" ] && [ -n "$third" ] && [ -n "$pull" ] || fail "no launch or pull in the calls (link=$link wt=$wtnew third=$third pull=$pull)"
+  # No full sync inside either launch of the first round, one before them, and one between them and the worker's pull.
   assert_equal "$(awk -v l="$link" -v w="$wtnew" 'NR > l && NR < w && /^store-sync *$/' "$log" | wc -l)" 0
   assert_equal "$(awk -v l="$link" 'NR < l && /^store-sync *$/' "$log" | wc -l)" 1   # the round's push: this pass fills after its starts
-  assert_equal "$(awk -v w="$wtnew" -v p="$pull" 'NR > w && NR < p && /^store-sync *$/' "$log" | wc -l)" 1
-  assert_equal "$(grep -c '^systemd-run --user --wait --quiet --collect store-sync$' "$log")" 1
-  [ -n "$(qitem running fix-menu)" ] && [ -n "$(qitem running fix-sound)" ] || fail "both items are not running"
+  [ "$(awk -v w="$wtnew" -v p="$pull" 'NR > w && NR < p && /^store-sync *$/' "$log" | wc -l)" -ge 1 ] || fail "the worker pulled before the push after its starts"
+  # The third item's round ran while the first one's push after waited at the gate, on the first round's push before.
+  # Rounds one after another leave the gate shut until the push times out, which says it did not confirm.
+  [ -d "$NOTES_FIXTURE/held" ] || fail "no push after the first launch waited at the gate"
+  [ "$third" -lt "$pull" ] || fail "the third start (line $third) waited for the first round's pull (line $pull)"
+  refute_output --partial 'did not confirm'
+  assert_equal "$(grep -c 'before their panes' <<<"$output")" 1
+  assert_equal "$(grep -c 'after their starts' <<<"$output")" 2
+  assert_equal "$(grep -c '^systemd-run --user --wait --quiet --collect store-sync$' "$log")" 2
+  local s
+  for s in fix-menu fix-sound fix-third; do [ -n "$(qitem running "$s")" ] || fail "$s is not running"; done
 }
 
 # ar-9010: a round's logged lines covered 3 of its 10 minutes, and no line named the host of its slowest launch.
@@ -87,7 +111,7 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --regexp 'start steps for fix-menu on razer-laptop: lock '
-  assert_output --regexp 'round steps: 2 starts, pick [0-9]+s, push before [0-9]+s, launches [0-9]+s \(slowest fix-sound on razer-laptop\), finish [0-9]+s, push after [0-9]+s, pull [0-9]+s \(slowest razer-laptop\); [0-9]+s in all; by host: (launch razer-laptop [0-9]+s, pull razer-laptop [0-9]+s|pull razer-laptop [0-9]+s, launch razer-laptop [0-9]+s)'
+  assert_output --regexp 'round steps: 2 starts, pick [0-9]+s, push before [0-9]+s, launches [0-9]+s \(slowest fix-sound on razer-laptop\), finish [0-9]+s; [0-9]+s in all; beside the next round: push after [0-9]+s, pull [0-9]+s \(slowest razer-laptop\); by host: (launch razer-laptop [0-9]+s, pull razer-laptop [0-9]+s|pull razer-laptop [0-9]+s, launch razer-laptop [0-9]+s)'
   local line phases=0 n launches all queue
   line=$(grep -o 'round steps: .*' <<<"$output")
   launches=$(sed -E 's/.*launches ([0-9]+)s.*/\1/' <<<"$line")
