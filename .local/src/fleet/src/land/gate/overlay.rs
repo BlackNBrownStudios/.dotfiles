@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use super::ctx::{cut, git, run, Ctx};
 use super::{die, fail, hold, split, Gate};
@@ -22,8 +22,9 @@ const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (`private_main`) at
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
-/// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit. measured: a download of the
-/// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
+/// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit. One download runs
+/// at a time on a host (`share`). measured: the home link gave gates 11.3 MB/s (2026-12-31), about 20s for the 217M
+/// fleet-bin artifact.
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
@@ -630,50 +631,39 @@ impl<'a> Trees<'a> {
         }
     }
 
-    /// Run ID's agent-core, downloaded once a gate, and its fleet-bin.ids, when it was built for this machine and runs.
+    /// Run ID's agent-core, taken once a gate from the host's one download of it (`share`), and its fleet-bin.ids, when
+    /// it was built for this machine and runs.
     fn fetched(&self, id: &str) -> Result<(PathBuf, String), String> {
         let got = self.dir.join(format!("ci.{id}"));
-        if !got.join("fleet-bin.ids").is_file() {
-            let _ = std::fs::remove_dir_all(&got);
-            // gh stages the artifact as gh-artifact.*.zip in $TMPDIR and leaves it there (41 zips, 6.6G in the tmpfs
-            // /tmp, which failed agent-land on #8020 with ENOSPC, ar-13054), so its TMPDIR is this gate's own dir,
-            // removed after the download and, at any other end, with the gate's dir (`Drop`, `sweep`).
+        if !got.join(share::IDS).is_file() {
             let tmp = self.dir.join(format!("tmp.{id}"));
-            std::fs::create_dir_all(&tmp)
-                .map_err(|e| format!("making {} for its download: {e}", tmp.display()))?;
-            let got_dir = got.display().to_string();
-            let args = [
-                "run",
-                "download",
-                id,
-                "-R",
-                &self.conf.repo,
-                "-n",
-                "fleet-bin",
-                "-D",
-                &got_dir,
-            ];
-            let done = gh_in(Some(&tmp), &args);
-            let _ = std::fs::remove_dir_all(&tmp);
-            done.map_err(|e| format!("downloading its fleet-bin: {e}"))?;
+            share::take(&self.conf.root, id, &got, || {
+                share::download(&self.conf.repo, id, &got, &tmp)?;
+                usable(&got).map(|_| ())
+            })?;
         }
-        let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
-            .map_err(|_| "its fleet-bin has no fleet-bin.ids".to_string())?;
-        let arch = ids
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or_default()
-            .trim();
-        if arch != std::env::consts::ARCH {
-            return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
-        }
-        let core = got.join("agent-core");
-        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("its agent-core: {e}"))?;
-        super::ctx::out_or_why(Command::new(&core).arg("--version"))
-            .map_err(|e| format!("its agent-core --version failed: {e}"))?;
-        Ok((core, ids))
+        usable(&got)
     }
+}
+
+/// The agent-core in GOT and its fleet-bin.ids, when it was built for this machine and runs.
+fn usable(got: &Path) -> Result<(PathBuf, String), String> {
+    let ids = std::fs::read_to_string(got.join(share::IDS))
+        .map_err(|_| "its fleet-bin has no fleet-bin.ids".to_string())?;
+    let arch = ids
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default()
+        .trim();
+    if arch != std::env::consts::ARCH {
+        return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
+    }
+    let core = got.join(share::CORE);
+    std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("its agent-core: {e}"))?;
+    super::ctx::out_or_why(Command::new(&core).arg("--version"))
+        .map_err(|e| format!("its agent-core --version failed: {e}"))?;
+    Ok((core, ids))
 }
 
 /// `gh ARGS` under the guard, its stdout or why it failed.
@@ -685,13 +675,19 @@ fn gh(args: &[&str]) -> Result<String, String> {
 fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
-        return if r.rc == 0 {
-            Ok(r.out)
-        } else {
-            Err(lastline(&format!("{}{}", r.out, r.err)).to_string())
-        };
+        return gh_said((r.rc, r.out, r.err));
     }
-    super::ctx::out_or_why(&mut gh_cmd(tmp, args))
+    gh_said(run(gh_cmd(tmp, args).stdin(Stdio::null())))
+}
+
+/// A `gh` call's stdout or why it failed. `timeout` kills gh with no word of its own, and the refusal read
+/// "downloading its fleet-bin: " and nothing more, so its exit 124 is said as the guard it is.
+fn gh_said((rc, out, err): (i32, String, String)) -> Result<String, String> {
+    match rc {
+        0 => Ok(out),
+        124 => Err(format!("gh was stopped at its {CI_TIMEOUT} s guard")),
+        _ => Err(lastline(if err.is_empty() { &out } else { &err }).to_string()),
+    }
 }
 
 /// The guarded `gh ARGS` command, its TMPDIR set to TMP when given.
@@ -1002,6 +998,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 mod calls;
 mod docs;
 mod ready;
+mod share;
 
 #[cfg(test)]
 mod flow;

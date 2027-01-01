@@ -253,9 +253,10 @@ impl Fx {
         said.join("\n")
     }
 
-    /// Nothing the gate made outlives it.
+    /// Nothing the gate made outlives it but the build it shares with the next one (`share`).
     fn clones_gone(&self) -> bool {
-        std::fs::read_dir(self.root()).map_or(true, |mut d| d.next().is_none())
+        std::fs::read_dir(self.root())
+            .map_or(true, |d| d.flatten().all(|e| e.file_name() == "fleet-bin"))
     }
 }
 
@@ -1078,6 +1079,24 @@ fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_onc
     let zip = staged.borrow().clone().expect("the download ran");
     assert!(!zip.exists(), "{} outlived the gate", zip.display());
     assert!(f.clones_gone());
+}
+
+#[test]
+fn a_download_stopped_at_its_guard_is_refused_saying_so() {
+    // #8072: the refusal read "downloading its fleet-bin: " and nothing more
+    let mut f = Fx::new("ov-ci-stopped");
+    core_head(&f);
+    let s = script();
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    s.ok("actions/workflows/tests.yml", "");
+    s.on("run download 11 ", 124, "", "");
+    let why = f.refused();
+    assert!(
+        why.contains("downloading its fleet-bin: gh was stopped at its 120 s guard"),
+        "{why}"
+    );
 }
 
 #[test]
