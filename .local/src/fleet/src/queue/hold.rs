@@ -1243,8 +1243,6 @@ pub(super) mod tests {
         let s = Scratch::new("hold-at");
         let w = world(&s);
         let mut e = Eval::new(&w);
-        // The retired colon spelling holds as dead, never passes (ar-12177).
-        assert!(e.hold("", "at:12:01", "", "", false).dead);
         assert_eq!(e.hold("", "at/1159", "", "", false).why, "");
         assert_eq!(e.hold("", "at/1201", "", "", false).why, "at/1201");
         assert_eq!(
@@ -1252,8 +1250,8 @@ pub(super) mod tests {
             "at/2026-12-08/1300"
         );
         assert_eq!(e.hold("", "at/2026-12-08/1200", "", "", false).why, "");
-        // A time no clock or calendar has never opens: dead in either spelling, never open.
-        for t in "at:25:99 at:2026-02-31T09:00 at/2599 at/2026-02-31/0900".split(' ') {
+        // Dead, never open: the retired colon spelling (ar-12177), and a time no clock or calendar has.
+        for t in "at:12:01 at:2026-02-31T09:00 at/2599 at/2026-02-31/0900".split(' ') {
             assert!(e.hold("", t, "", "", false).dead, "{t}");
         }
     }
