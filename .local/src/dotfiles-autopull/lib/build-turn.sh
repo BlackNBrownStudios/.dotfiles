@@ -56,3 +56,4 @@ building() {
   shift
   DOTFILES_AUTOPULL_BUILD_DIR="$BUILD_DIR" capped "$secs" "$AGENT_CORE" build run --ticket "$BUILD_TICKET" ${BUILD_JOBS:+--jobs "$BUILD_JOBS"} -- "$@" 7>&- 6>&-
 }
+# Rust or bash: Bash: glue, holds autopull's ticket and claim on the shell's fds 6 and 7 for agent-core build turn, claim and run, with no queue logic | carried by: stays | system: dispatch
