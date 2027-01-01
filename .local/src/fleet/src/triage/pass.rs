@@ -131,30 +131,58 @@ fn coverage() -> i32 {
     1
 }
 
-/// one pass. The board is read only when retire will run (not for --causes), and before
-/// the queue: a row dispatch starts between the two reads then shows its item, so family::in_hand never
-/// reads a just-started row as one no item holds.
-/// Where a pass's time goes (ar-13231): each step's whole seconds, said once as `triage: timing ...` at a
-/// real pass's end, so dispatch's log names the step behind its `triage` line.
-struct Laps(Vec<(&'static str, u64)>, Instant);
+/// What a pass does with its rows, the two flags named so a call cannot swap them.
+struct Mode {
+    dry: bool,
+    causes: bool,
+}
+
+/// Where a pass's time goes (ar-13231): each step's seconds, said as `triage: timing ...` when a real pass
+/// (`arm`ed) ends by any exit, so dispatch's log names the step behind its `triage` line, slow failures too.
+struct Laps {
+    steps: Vec<(&'static str, f64)>,
+    at: Instant,
+    armed: bool,
+}
 
 impl Laps {
     fn new() -> Self {
-        Self(Vec::new(), Instant::now())
+        Self {
+            steps: Vec::new(),
+            at: Instant::now(),
+            armed: false,
+        }
     }
 
     /// The step `name` ended now: its seconds since the last lap.
     fn lap(&mut self, name: &'static str) {
-        self.0.push((name, self.1.elapsed().as_secs()));
-        self.1 = Instant::now();
+        self.steps.push((name, self.at.elapsed().as_secs_f64()));
+        self.at = Instant::now();
     }
 
-    fn say(&self) {
-        let steps: Vec<String> = self.0.iter().map(|(n, s)| format!("{n} {s}s")).collect();
-        say(WRITER, &format!("triage: timing {}", steps.join(", ")));
+    /// A pass that files says its timing when this drops.
+    fn arm(&mut self) {
+        self.armed = true;
     }
 }
 
+impl Drop for Laps {
+    fn drop(&mut self) {
+        if self.armed {
+            self.lap("end");
+            let steps: Vec<String> = self
+                .steps
+                .iter()
+                .map(|(n, s)| format!("{n} {s:.1}s"))
+                .collect();
+            say(WRITER, &format!("triage: timing {}", steps.join(", ")));
+        }
+    }
+}
+
+/// one pass. The board is read only when retire will run (not for --causes), and before
+/// the queue: a row dispatch starts between the two reads then shows its item, so family::in_hand never
+/// reads a just-started row as one no item holds.
 fn run(dry: bool, causes: bool) -> i32 {
     let mut laps = Laps::new();
     let mut p = match Pass::read(None) {
@@ -205,7 +233,7 @@ fn run(dry: bool, causes: bool) -> i32 {
     act(
         &mut p,
         &s,
-        (dry, causes),
+        Mode { dry, causes },
         &gone,
         log.as_deref(),
         Some(red),
@@ -393,7 +421,7 @@ fn list_rows(rows: &str) {
 fn act(
     p: &mut Pass,
     s: &Snap,
-    (dry, causes): (bool, bool),
+    Mode { dry, causes }: Mode,
     gone: &str,
     log: Option<&str>,
     red: live::Snap,
@@ -419,6 +447,7 @@ fn act(
         retire::retire(&ctx, s);
         return 0;
     }
+    laps.arm();
     let retired = retire::retire(&ctx, s);
     laps.lap("retire");
     let mut did = String::new();
@@ -438,13 +467,9 @@ fn act(
         } else {
             native::outcome("WORKED", &did);
         }
-        laps.say();
         return 0;
     }
-    let rc = file(p, s, &rows, &did, laps);
-    laps.lap("report");
-    laps.say();
-    rc
+    file(p, s, &rows, &did, laps)
 }
 
 /// The filing half of a real pass: the agent board's rows, the human sheet's, the twins, the red fixes,
