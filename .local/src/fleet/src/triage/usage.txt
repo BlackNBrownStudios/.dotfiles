@@ -1,0 +1,33 @@
+fleet-triage - the acting half of fleet-bench: it files and queues, where fleet-bench only counts. It reads
+the fleet-bench measurements (reds, KPIs) and acts on them.
+
+  fleet-triage improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]
+                               the KPI furthest past its threshold that no live claim owns (exit 1
+                               when none); file adds its row with a
+                               check and claims it, claim records a row or item that owns it (a
+                               row may claim each KPI its lever moves)
+  fleet-triage retro            a verdict on each claim whose PR landed BENCH_EFFECT_DAYS ago (a
+                               regression files a find-the-cause row), and one agent-board row per lesson
+                               that recurred in BENCH_GUARD_RECUR sessions or that dream found
+                               again in BENCH_GUARD_SEEN sweeps (a guard row)
+  fleet-triage triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <epoch> [<watch>]]
+                               one agent-board row per FAILED or STALLED scheduled runner, failed
+                               user unit, Sentinel watch tripped past TRIAGE_WATCH_AFTER, runner
+                               stderr error signature recurring in BENCH_GUARD_RECUR runs and
+                               cc:red_now item nothing here reads, plus one per red that started
+                               within 24h after a cleanup merge; TRIAGE_ROUTES decides where
+                               each one goes, and an agent route or any watch route but a human's
+                               queues a red fix. Rows of one cause are one row (a runner's failed unit
+                               and a liveness hold's watch trip are symptom lines on it); --dry-run
+                               prints one line a row, its symptoms under it. --route prints
+                               each key (watch X, runner X, unit X) with its route, skill and
+                               tags, filing nothing, and exits 2 when TRIAGE_ROUTES cannot be read; --causes prints, for each red it would queue, the
+                               tags it files the fix with and its key (fix-red step 5 tags a fix
+                               queued by hand with them); --coverage lists each standing watch,
+                               runner and the hold row no line resolves, each owned:<row> route
+                               whose row is not open, each watch on a `pass` route below high (its row
+                               never passes the intake gate), and each runner whose SKILL names nothing; --backs prints a
+                               cause's closes in TRIAGE_FIX_DAYS before <epoch> (slug, PR or -,
+                               finished), the earlier closes a cause item's brief lists, then
+                               the watch's probe output file when given its watch; given an
+                               alert key, the closes of that alert on every host

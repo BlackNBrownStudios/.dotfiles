@@ -33,13 +33,14 @@ Create or refresh a project's anchor - the per-project memory/index.md front doo
   populated AUTO block.
 - Housekeeping after a batch of plans/lessons land.
 
-## How to run (mechanical - prefer the script)
+## How to run (mechanical - prefer the verb)
 
-The regeneration is deterministic, so call the helper rather than hand-editing:
+The regeneration is deterministic, so call the verb rather than hand-editing (it is the anchors store's writer, `.local/src/fleet/src/session_registry/anchor/`, and the Stop hook runs it in process every turn):
 
 ```bash
-~/.claude/skills/project-index/regen-anchor.sh [project]
-~/.claude/skills/project-index/regen-anchor.sh --all    # every key, as agentctl-project-index runs it daily
+sessions anchor [project]
+sessions anchor [project] --rotate   # also age old decisions out to <project>.decisions.md
+sessions anchor --all                # every key, as agentctl-project-index runs it daily
 ```
 
 - `project` omitted -> resolved from `$CLAUDE_PROJECT_DIR`/`$PWD` by `agent-core project for-path`
@@ -63,11 +64,11 @@ The AUTO block it writes:
   missing or over 14 days old is flagged STALE. A key with exactly one lab project also gets
   its STATUS text. A `Project page` line names the command for the rest (docs, plans, lessons,
   queue, asks, knowledge notes).
-- **Active plans** - the newest 5 open plans among the newest 60 files in `~/.agent/plans/{project}/` (`agent-queue store plan-open`: not superseded, and a phase still unchecked, or no checklist and no `## Results` yet; a pointer stub counts as the plan it names).
+- **Active plans** - the newest 5 open plans among the newest 60 files in `~/.agent/plans/{project}/` (`plans::open`, the `agent-queue store plan-open` op: not superseded, and a phase still unchecked, or no checklist and no `## Results` yet; a pointer stub counts as the plan it names).
 
-## After running - curate the part the script can't
+## After running - curate the part the verb can't
 
-The script only refreshes mechanical links/listings. The **irreplaceable** value is above the
+The verb only refreshes mechanical links/listings. The **irreplaceable** value is above the
 marker - so when something non-obvious happens, hand-edit the curated sections:
 - **Decisions log** - record the decision *and why* (the thing no scan reconstructs).
 - **Key URLs & facts** - main branch, deploy target, key paths, release/smoke commands.

@@ -13,7 +13,8 @@
 #                             for a test that wants another language). The script logs what it needs to.
 #
 #   gh.queue                  present => answers the merge queue read (api graphql isInMergeQueue) ahead of gh.script:
-#                             true or false, or fail for a read that fails (HTTP 502)
+#                             true or false, fail for a read that fails (HTTP 502), dropped for a PR out of it after
+#                             two failed runs at its head, or by-hand for one the person kb took out
 #
 # A repo with no fixture returns `[]`, which is the real gh's answer for "no open PRs" --
 # so "this repo has none" and "this repo is not set up" stay distinguishable in a test.
@@ -54,7 +55,12 @@ _dir="${GH_FIXTURE:?GH_FIXTURE unset - stub used outside the sandbox}"
 if [ -f "$_dir/gh.queue" ] && [[ "$*" == *isInMergeQueue* ]]; then
   read -r _q < "$_dir/gh.queue"
   [ "$_q" != fail ] || { echo 'HTTP 502' >&2; exit 1; }
-  printf '{"data":{"repository":{"pullRequest":{"id":"PR_q","state":"OPEN","isInMergeQueue":%s}}}}\n' "$_q"
+  _out=''
+  case "$_q" in
+    dropped) _out='{"reason":"failed_checks","createdAt":"2026-01-02T00:00:00Z"},{"reason":"failed_checks","createdAt":"2026-01-03T00:00:00Z"}' _q=false ;;
+    by-hand) _out='{"reason":"manual","createdAt":"2026-01-02T00:00:00Z","actor":{"login":"kb"}}' _q=false ;;
+  esac
+  printf '{"data":{"repository":{"pullRequest":{"id":"PR_q","state":"OPEN","isInMergeQueue":%s,"baseRefName":"main","timelineItems":{"nodes":[%s]}},"object":{"committedDate":"2026-01-01T00:00:00Z"}}}}\n' "$_q" "$_out"
   exit 0
 fi
 # $FIX is not set yet: a body is the test's own code, and a test may have a FIX of its own.

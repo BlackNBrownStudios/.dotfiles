@@ -111,7 +111,6 @@ dispatch_event() { (SPLIT_BIN=$REPO_ROOT/.local/bin; . "$REPO_ROOT/.local/lib/ch
 load_pool_idle() { [ -n "${POOL_IDLE_LOADED:-}" ] || { POOL_IDLE_LOADED=1; POOL_IDLE=$(PROM_TIMEOUT=5 dispatch_store idle-repos "$DISPATCH_CLASSES") || POOL_IDLE=''; }; }
 runnable() { dispatch_store pass-queue --want kept ${1:+--sizes 1} --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"; }
 next_items() { runnable "$@"; }
-queued_items() { next_items --sizes; }
 walk_store() { load_gates; (walk_env; printf '%s\x1d%s\x1d%s' "${GATES_OUT:-}" "$2" "${POOL_IDLE:-}" | dispatch_store walk --mode "$1" ${3:+--judging "$3"}); }
 row_state_read() {
   load_gates
