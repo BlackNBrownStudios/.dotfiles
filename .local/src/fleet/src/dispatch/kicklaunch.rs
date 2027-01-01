@@ -1009,14 +1009,16 @@ pub fn slot_full(pass: &mut Pass, host: &str, dir: &str) -> Result<i32, String> 
 }
 
 /// lib/core.sh:402 `item_pinned` <item json> -- rc 0 when the item names a harness other than claude (or
-/// claude-cloud) that no route recorded (`routed:`): pinned by hand, so a requeue keeps it.
+/// claude-cloud) that no route recorded (`routed:`): pinned by hand, so a requeue keeps it. One its
+/// worker names (stage_worker.rs) other than claude counts too: model-lane picks for neither.
 pub fn item_pinned(_pass: &mut Pass, item: &str) -> Result<i32, String> {
     let it = json::parse(item.trim()).unwrap_or(Value::Null);
-    let agent = match key_text(&it, "agent") {
-        a if a.is_empty() => "claude".to_owned(),
-        a => a,
+    let worker = super::stage_worker::harness(&it);
+    let pinned = if worker.is_empty() {
+        super::routing::own_harness(&it)
+    } else {
+        worker != "claude"
     };
-    let pinned = agent != "claude" && agent != "claude-cloud" && agent != key_text(&it, "routed");
     Ok(i32::from(!pinned))
 }
 
