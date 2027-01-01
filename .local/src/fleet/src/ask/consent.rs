@@ -407,7 +407,9 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
             Err(Refused::Human(why))
         }
         Stand::Waiting(id) => Err(Refused::Human(format!(
-            "{needs}: ask {id} is waiting on them. {THEN}"
+            "{needs}: ask {id} is waiting on them. {THEN}{}",
+            // at this head: a push that left the protected change alone keeps the ask, and their yes comes after it
+            record(c, &id)
         ))),
         Stand::Unasked => {
             // A no covered the older content, so it holds this one no more.
@@ -426,7 +428,7 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
     }
 }
 
-/// Record ask ID on the item as its merge ask at the head it was posted at (`merge_ask: <id> <head>`, the field
+/// Record ask ID, still open, on the item as its merge ask at the head the gate reads now (`merge_ask: <id> <head>`, the field
 /// dispatch's merge_approved reads): once the human answers approve, dispatch lands that head with no session and a
 /// push since needs a new yes (ar-12395). Empty when it recorded, else the sentence saying it did not: the ask stands
 /// either way, and a lander session re-runs this gate, which reads the answer from the ask itself.

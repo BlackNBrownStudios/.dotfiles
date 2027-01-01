@@ -194,3 +194,22 @@ fn a_pushed_merge_up_carries_the_pin_to_the_pushed_head() {
     l.carry_pin();
     assert!(l.c.approved_head.is_empty() && l.argv == ["42"]);
 }
+
+/// The item's merge ask at the pinned head moves with the pin, so a run that stops before it merges leaves dispatch an
+/// approved head; one recorded at another head is not this yes and stays (code review of ar-12395).
+#[test]
+fn a_pushed_merge_up_moves_the_items_merge_ask_at_the_pinned_head_only() {
+    for (at, sets) in [("AAAAAAAABB", 1), ("cccccccccc", 0)] {
+        let s = Script::new();
+        let it = format!(r#"{{"merge_ask":"a1 {at}"}}"#);
+        s.ok("agent-queue show cap --json", &it)
+            .ok("agent-queue set cap", "");
+        let mut l = scripted(&s, "");
+        l.c.item = "cap".into();
+        l.c.approved_head = "aaaaaaaabb".into();
+        l.carry_pin();
+        let moved = format!("agent-queue set cap merge_ask=a1 {}", l.here());
+        assert_eq!(s.count(&moved), sets, "{at}: {:?}", s.log());
+        assert_eq!(s.count("agent-queue set"), sets, "{at}: {:?}", s.log());
+    }
+}

@@ -27,12 +27,32 @@ impl Land {
         if self.c.approved_head.is_empty() || pushed.is_empty() {
             return;
         }
+        if let Err(why) = self.carry_ask(&pushed) {
+            println!("head: the merge ask on {} still names the head before this merge-up ({why}), so a landing after this run asks again", self.c.item);
+        }
         if let Some(at) = self.argv.iter().position(|w| w == "--head") {
             if let Some(w) = self.argv.get_mut(at + 1) {
                 *w = pushed.clone();
             }
         }
         self.c.approved_head = pushed.to_lowercase();
+    }
+
+    /// The item's `merge_ask: <id> <head>` at the pinned head moves to PUSHED too, so a run that stops before it merges
+    /// leaves dispatch an approved head (merge_approved) and not a parked PR. One at any other head stays.
+    fn carry_ask(&self, pushed: &str) -> Result<(), String> {
+        if self.c.item.is_empty() {
+            return Ok(());
+        }
+        let it = self.read_item()?;
+        let ask = it.at("merge_ask").as_str().unwrap_or_default();
+        match ask.split_once(' ') {
+            Some((id, at)) if at.to_lowercase().starts_with(&self.c.approved_head) => {
+                let moved = format!("merge_ask={id} {pushed}");
+                self.c.aq_do(&["set", &self.c.item, &moved])
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The gates and the merge-up read this checkout's HEAD, so it must be the PR's head. A HEAD the head branch
