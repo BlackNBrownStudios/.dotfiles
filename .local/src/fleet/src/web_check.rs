@@ -373,7 +373,7 @@ pub mod seat {
         let Ok(failed) = failed(&text, since) else {
             unread.push(format!(
                 "{} is not one JSON entry a line",
-                log.unwrap().display()
+                agent_core::audit::path().display()
             ));
             return;
         };

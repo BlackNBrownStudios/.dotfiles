@@ -18,7 +18,6 @@
 //! (`.local/lib/audit.sh`) is `agent-core audit record`, so this file is the log's one writer. `hub_core::audit` adds
 //! the past tense of the surfaces' verbs.
 
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -152,7 +151,7 @@ pub fn read_at(path: &Path) -> std::io::Result<String> {
     let text = Log::at(path)?.read()?;
     let mut lines: Vec<&str> = text.lines().collect();
     lines.sort_by_cached_key(|l| stamp(l));
-    Ok(lines.iter().flat_map(|l| [l, "\n"]).collect())
+    Ok(lines.iter().flat_map(|l| [*l, "\n"]).collect())
 }
 
 /// A line's `at`; a line with none sorts first, and the parsers refuse it.
@@ -182,20 +181,20 @@ pub fn append_to(path: &Path, e: &Entry) -> Result<(), String> {
         .map_err(|err| format!("{}: {err}", log.dir().display()))
 }
 
-/// The log `path` names, its segments' directory made when missing. A new one is readable only by its
-/// owner: the log says what was typed where.
+/// The log `path` names, its segments' directory made when missing and readable only by
+/// its owner: the log says what was typed where. `seglog adopt` or a store pull may have made it open.
 fn open(path: &Path) -> Result<Log, String> {
-    use std::os::unix::fs::DirBuilderExt as _;
+    use std::os::unix::fs::PermissionsExt as _;
     let log = Log::at(path).map_err(|err| err.to_string())?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
-    }
-    match std::fs::DirBuilder::new().mode(0o700).create(log.dir()) {
-        Err(err) if err.kind() != ErrorKind::AlreadyExists => {
-            Err(format!("{}: {err}", log.dir().display()))
-        }
-        _ => Ok(log),
-    }
+    let dir = log.dir();
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::metadata(dir))
+        .and_then(|m| match m.permissions().mode() & 0o077 {
+            0 => Ok(()),
+            _ => std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)),
+        })
+        .map_err(|err| format!("{}: {err}", dir.display()))?;
+    Ok(log)
 }
 
 /// The directory of the log's segments, made when missing, for a file watcher.
@@ -256,6 +255,8 @@ mod tests {
         let e = Entry::new("ken", "queue.bumped", "fix-x", "web")
             .to(json!({"priority": "high", "text": long}))
             .outcome_of::<()>(&Err("agent-queue: no\nsuch item".into()));
+        // Made open, as an adopt or a store pull makes it: the first append closes it.
+        std::fs::create_dir_all(p.with_extension("d")).unwrap();
         append_to(&p, &e).unwrap();
         append_to(&p, &Entry::new("ken", "ask.answered", "abc", "hub")).unwrap();
         let text = read_at(&p).unwrap();
