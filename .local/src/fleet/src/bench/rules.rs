@@ -823,9 +823,9 @@ mod tests {
         );
         put(&mut r, "anchored", Value::Null);
         assert_eq!(
-            problems(&[r], "2026-12-08").0.len(),
-            1,
-            "an unanchored row has no enforcer to fault"
+            problems(&[r], "2026-12-08").0,
+            lines,
+            "a row whose source is not here still has its enforcer judged"
         );
     }
 
