@@ -49,3 +49,4 @@ else
     : > "$STATE"
     notify "$BTN HELD - keep the game focused"
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

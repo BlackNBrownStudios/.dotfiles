@@ -22,3 +22,4 @@ else
   # No other window anywhere — fall back to a known-empty home workspace.
   hyprctl dispatch 'hl.dsp.focus({ workspace = 1 })'
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
