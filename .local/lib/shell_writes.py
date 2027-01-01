@@ -7,7 +7,6 @@ counting. Not followed: a path a function prints or takes as an argument, or one
 """
 import re
 
-SHEBANG_RE = re.compile(r"#!.*\b(ba|z|da|k)?sh\b|# shellcheck shell=")
 ROOT = ""  # what a variable holding the stores' root resolves to: no store until a /<name> follows
 
 NAME = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
@@ -29,17 +28,6 @@ EVENT_RE = re.compile(
 WORD_RE = re.compile(r"""\s*((?:"(?:\\.|[^"\\])*"|'[^']*'|\$\([^()]*\)|\\.|[^\s;|&()<>"'])+)""")
 
 
-def is_shell(path):
-    """Whether the file is a shell one, by its name or its first line."""
-    if path.endswith((".sh", ".bash")):
-        return True
-    try:
-        with open(path, encoding="utf-8") as f:
-            return bool(SHEBANG_RE.match(f.readline()))
-    except (OSError, UnicodeDecodeError):
-        return False
-
-
 def store_at(text, at, held):
     """The store the path at `text[at:]` is in: its name, ROOT for the stores' root itself, None for
     any other path. `held` maps a variable to the store it holds."""
@@ -57,7 +45,7 @@ def store_at(text, at, held):
     return store
 
 
-def operands(line, at, cmd):
+def written_at(line, at, cmd):
     """The offsets in `line` of the operands the command ending at `at` writes."""
     words = []
     m = WORD_RE.match(line, at)
@@ -82,7 +70,7 @@ def store_writes(lines):
             if m["var"]:
                 held[m["var"]] = store_at(line, m.end(), held)
                 continue
-            for at in [m.end()] if m["redirect"] else operands(line, m.end(), m["cmd"]):
+            for at in [m.end()] if m["redirect"] else written_at(line, m.end(), m["cmd"]):
                 store = store_at(line, at, held)
                 if store:
                     found.setdefault(store, line.strip())

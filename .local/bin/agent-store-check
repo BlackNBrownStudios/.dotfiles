@@ -54,9 +54,9 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
-from dotfiles_tree import HOME, REPO, TREES, code_lines, private_root  # noqa: E402
+from dotfiles_tree import HOME, REPO, TREES, code_lines, is_shell, private_root  # noqa: E402
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
-from shell_writes import is_shell, store_writes  # noqa: E402
+from shell_writes import NAME, store_writes  # noqa: E402
 
 REGISTRY_REL = ".config/agent-stores/stores.json"
 # The helpers are the files allowed to spell the home; this check spells it in its patterns.
@@ -68,7 +68,6 @@ PARTS = ["registry", "names", "writes", "writers", "bash", "paths", "dirs", "mer
 # The ratchets: each is a count in the registry that must equal what it counts, so it only falls.
 PINS = ["extra_writers_pinned", "no_writer_pinned", "paths_pinned"]
 
-NAME = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
 # The store's home itself: ~/.agent, $HOME/.agent, "$HOME"/.agent, ${HOME:-...}/.agent, an interpolated
 # home (Python f"{HOME}/.agent", Rust format!("{}/.agent")), or a ".agent" path segment, alone or
 # leading a string (".agent/prs").
@@ -311,18 +310,27 @@ def check_writers(reg):
                   "name the file that writes the new store as its writer")
 
 
+def shell_file(base, rel):
+    """Whether `rel` under `base` is a shell file; one that is not there or not text is none."""
+    try:
+        with open(os.path.join(base, rel), encoding="utf-8") as f:
+            return is_shell(rel, f.readline())
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def bash_writes(root, reg, writes):
     """{(shell file, store it writes): the line that does}, the file as the registry spells it; the line
     is "" for a writer the registry names and for a write-mode call (`writes`)."""
-    found = {(rel, n): "" for rel, n in writes if is_shell(os.path.join(root, rel))}
+    found = {(rel, n): "" for rel, n in writes if shell_file(root, rel)}
     priv = private_root()
     for name, e in reg.get("stores", {}).items():
         for w in writers_of(e) if isinstance(e, dict) else []:
             base = priv if w.startswith("private:") else root
-            if base and is_shell(os.path.join(base, w.removeprefix("private:"))):
+            if base and shell_file(base, w.removeprefix("private:")):
                 found[w, name] = ""
     for rel in code_files(root):
-        if is_shell(os.path.join(root, rel)):
+        if shell_file(root, rel):
             for name, line in store_writes(file_code_lines(root, rel)).items():
                 found.setdefault((rel, name), line)
     return found

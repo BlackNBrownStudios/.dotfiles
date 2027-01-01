@@ -94,6 +94,7 @@ import sys
 from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run, texts_at
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
+from dotfiles_tree import is_shell  # noqa: E402
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 CRATE = (".local/src/fleet/src/", ".local/src/fleet-base/src/")
@@ -130,13 +131,6 @@ def files_at(root, rev=None):
     if rev:
         return ratchet_git(root, "ls-tree", "-r", "--name-only", rev).splitlines()
     return ratchet_git(root, "ls-files").splitlines()
-
-
-def is_shell(path, text):
-    if path.endswith((".sh", ".bash")):
-        return True
-    first = text.split("\n", 1)[0]
-    return first.startswith("#!") and re.search(r"\b(?:ba)?sh\b", first) is not None
 
 
 def is_python(path, text):
