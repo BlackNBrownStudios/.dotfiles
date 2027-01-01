@@ -49,6 +49,13 @@ fn a_head_that_deletes_a_file_home_config_runs_from_the_checkout_is_refused_nami
         task,
         "  command: \"{{ ansible_env.HOME }}/.dotfiles/tests/bootstrap.sh\"\n",
     );
+    // A stowed file is named by its $HOME path too.
+    f.head_deletes(".config/systemd/user/asr.service", "[Unit]\n");
+    let unit = "ansible/roles/asr-servers/tasks/main.yml";
+    f.home_config_has(
+        unit,
+        "  path: \"{{ ansible_env.HOME }}/.config/systemd/user/asr.service\"\n",
+    );
     // Its own tests/bootstrap.sh is another file.
     f.home_config_has("scripts/ci", "#!/bin/sh\ntests/bootstrap.sh\n");
     let why = f.refused();
@@ -56,7 +63,14 @@ fn a_head_that_deletes_a_file_home_config_runs_from_the_checkout_is_refused_nami
         why.contains(&format!("home-config {task} runs tests/bootstrap.sh")),
         "{why}"
     );
+    assert!(
+        why.contains(&format!(
+            "home-config {unit} runs .config/systemd/user/asr.service"
+        )),
+        "{why}"
+    );
     assert!(!why.contains("scripts/ci"), "{why}");
+    f.home_config_has(unit, "  path: /etc/asr.service\n");
     f.home_config_has(task, "  command: \"true\"\n");
     f.passed();
 }

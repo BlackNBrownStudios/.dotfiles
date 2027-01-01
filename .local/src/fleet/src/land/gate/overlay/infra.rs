@@ -5,12 +5,13 @@
 //! the private repo only. home-config is no stowed half of this repo: its roles and units run on the fleet's hosts from
 //! its own Forgejo default branch, so that branch is read here, by `git grep` in the checkout the project map names, and
 //! only when the landing deletes a file. Any file counts, not only a command: the same role runs
-//! `.dotfiles/tests/bootstrap.sh`, which no command dir holds (ar-13441).
+//! `.dotfiles/tests/bootstrap.sh`, which no command dir holds, and others enable stowed units (ar-13441). A file reached
+//! with no whole path on the line (a variable for the checkout, a `cd` into it, its directory alone) is not seen.
 
 use agent_core::forge::remote::git_cmd;
 use agent_core::names::basename;
 
-use super::calls::{calls, command, is_doc, shell};
+use super::calls::{calls, is_doc, shell, SCRIPTS};
 use super::{cut, die, fail, git, Conf, Ctx, Gate};
 
 /// The home-config checkout and the ref its roles ship from (`<remote>/<branch>`); None when the map names no checkout.
@@ -23,16 +24,19 @@ pub(super) fn checkout() -> Option<(String, String)> {
     Some((hc, rf))
 }
 
+/// The dir on PATH, whose files a shell script runs by bare name.
+const BIN: &str = ".local/bin/";
+
 /// A file the landing deletes.
 struct Lost<'a> {
     path: &'a str,
-    /// Whether `$HOME` loses it too: a command (`calls::command`) the private repo does not have either. Any other file
-    /// is gone from the public checkout alone, so only its `.dotfiles/` path names it.
+    /// Whether `$HOME` loses it too: a stowed file (one under SCRIPTS) the private repo does not have either. Any other
+    /// file is gone from the public checkout alone, so only its `.dotfiles/` path names it.
     home: bool,
 }
 
 /// Refuses while home-config calls a file of GONE, the paths the landing deletes, with PRIVATE the private main whose
-/// command of the same path still serves `$HOME`. Its branch is fetched live, else read as last fetched with a line
+/// file of the same path still serves `$HOME`. Its branch is fetched live, else read as last fetched with a line
 /// saying so, as private main is. No checkout, or one that cannot be read, refuses: it never passes unchecked.
 pub(super) fn held(c: &Ctx, conf: &Conf, gone: &[String], private: &str) -> Gate {
     let kept = |p: &str| {
@@ -49,7 +53,7 @@ pub(super) fn held(c: &Ctx, conf: &Conf, gone: &[String], private: &str) -> Gate
         .iter()
         .map(|path| Lost {
             path,
-            home: command(path) && !kept(path),
+            home: SCRIPTS.iter().any(|d| path.starts_with(d)) && !kept(path),
         })
         .collect();
     if lost.is_empty() {
@@ -58,7 +62,7 @@ pub(super) fn held(c: &Ctx, conf: &Conf, gone: &[String], private: &str) -> Gate
     let pr = &c.pr;
     let Some((hc, rf)) = (conf.home_config)() else {
         // gate: al-overlay-gate
-        return die(format!("overlay: #{pr} deletes {} and the project map names no home-config checkout here to read for callers; land it from a machine that has one", gone.join(", ")));
+        return die(format!("overlay: #{pr} deletes {} file(s) and the project map names no home-config checkout here to read for callers; land it from a machine that has one", gone.len()));
     };
     let fetched = crate::hosts::fetch_into(&hc, &rf, conf.fetch_timeout);
     // gate: none
@@ -113,12 +117,13 @@ fn callers(hc: &str, rev: &str, lost: &[Lost]) -> Gate<Vec<String>> {
     Ok(out)
 }
 
-/// The files of REV that hold a LOST path as [`runs`] can find it (a command by its file name) anywhere, each then read line by line.
+/// The files of REV that hold a LOST path as [`runs`] can find it (a `.local/bin` command by its file name) anywhere, each then read line by line.
 fn naming(hc: &str, rev: &str, lost: &[Lost]) -> Gate<Vec<String>> {
     let names: Vec<String> = lost
         .iter()
         .map(|p| match p.home {
-            true => basename(p.path).to_string(),
+            true if p.path.starts_with(BIN) => basename(p.path).to_string(),
+            true => p.path.to_string(),
             false => checkout_path(p.path),
         })
         .collect();
@@ -165,7 +170,7 @@ fn runs(line: &str, lost: &Lost, by_name: bool) -> bool {
         return calls(line, &checkout_path(path), false);
     }
     calls(line, path, false)
-        || by_name && path.starts_with(".local/bin/") && calls(line, basename(path), false)
+        || by_name && path.starts_with(BIN) && calls(line, basename(path), false)
 }
 
 #[cfg(test)]

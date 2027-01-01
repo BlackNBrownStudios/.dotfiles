@@ -21,7 +21,7 @@ use super::{cut, fail, git, Gate};
 /// The private paths read for callers: runner confs (their COMMAND lines), the shell scripts under SCRIPTS and the
 /// systemd units under UNITS (their Exec lines source and run shared-hooks scripts).
 const CONFS: &str = ".config/agentctl/";
-const SCRIPTS: [&str; 3] = [".local/", ".config/", ".claude/"];
+pub(super) const SCRIPTS: [&str; 3] = [".local/", ".config/", ".claude/"];
 const UNITS: &str = ".config/systemd/";
 
 /// The dirs a private file runs a public command from: `.local/bin` by PATH, `.config/shared-hooks`, the sourced
@@ -67,7 +67,7 @@ pub(super) fn changed(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
 
 /// Whether the repo path REL is a command a private file can run: a file right in one of COMMANDS, or at any depth
 /// under SRC, not a doc.
-pub(super) fn command(rel: &str) -> bool {
+fn command(rel: &str) -> bool {
     COMMANDS.iter().any(|d| {
         rel.strip_prefix(d)
             .is_some_and(|n| !n.is_empty() && (*d == SRC || !n.contains('/')) && !is_doc(n))
