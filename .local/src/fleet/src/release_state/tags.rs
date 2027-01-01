@@ -43,10 +43,7 @@ pub fn has_git(repo: &str) -> bool {
 /// `git -C repo <args>`'s stdout and whether it succeeded; stderr dropped, stdin closed.
 pub fn git(repo: &str, args: &[&str]) -> (bool, String) {
     match fleet_base::output(
-        Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
+        agent_core::forge::remote::git_cmd(repo, args)
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     ) {
@@ -617,11 +614,8 @@ pub fn resolve(repo: &str, shas: &[&str]) -> Vec<Option<String>> {
     use std::io::Write;
     let input: String = shas.iter().map(|s| format!("{s}^{{commit}}\n")).collect();
     let child = fleet_base::spawn(
-        Command::new("git")
+        agent_core::forge::remote::git_cmd(repo, &["cat-file", "--batch-check=%(objectname)"])
             .env("GIT_NO_LAZY_FETCH", "1")
-            .arg("-C")
-            .arg(repo)
-            .args(["cat-file", "--batch-check=%(objectname)"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
@@ -711,12 +705,9 @@ pub(super) mod tests {
         at: Option<u64>,
         args: &[&str],
     ) -> String {
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(dir)
-            .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        let mut c =
+            agent_core::forge::remote::git_cmd(dir, &["-c", "user.email=t@t", "-c", "user.name=t"]);
+        c.args(args).env("GIT_CONFIG_GLOBAL", "/dev/null");
         if let Some(t) = at {
             c.env("GIT_COMMITTER_DATE", format!("@{t} +0000"));
         }

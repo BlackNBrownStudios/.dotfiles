@@ -134,13 +134,15 @@ setup() {
 # is tests/lint-port-ratchet.py rule 6, against the base, so a merge on main moves no queued PR's bar (ar-12511)
 # and a port that deletes a file may leave its line.
 BASH_BOOT=.local/bin/fleet-bootstrap BASH_BOOT_MAX=40
+# The scan's pathspec, shared with the test's own check that the scan reached every carrier in it.
+RUST_OR_BASH_PATHS=(':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*'
+  .local/bin .local/lib .claude/hooks .config/shared-hooks)
 rust_or_bash_gaps() {
   local root=$1 f n listed tracked
   listed=$(grep -v '^#' "$root/tests/bash-allowed.list" 2>/dev/null | awk 'NF { print $1 }' || true)
   # Symlinks (mode 120000) point at a file listed under its own path; a submodule (160000, gungan)
   # has its own repo.
-  tracked=$(git -C "$root" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
-    .local/bin .local/lib .claude/hooks .config/shared-hooks | awk '$1 != 120000 && $1 != 160000 { print $4 }')
+  tracked=$(git -C "$root" ls-files -s -- "${RUST_OR_BASH_PATHS[@]}" | awk '$1 != 120000 && $1 != 160000 { print $4 }')
   while read -r f; do
     [ -n "$f" ] || continue
     # A tracked file the checkout left out (CI's sparse fonts) has no text to scan.
@@ -165,11 +167,11 @@ rust_or_bash_gaps() {
 @test "Rust or bash: every agent-system bash file carries one well-formed verdict line" {
   run rust_or_bash_gaps "$REPO_ROOT"
   assert_success
-  # A scan that misses a dir is a broken read, not a clean tree: it reaches every tracked file that carries
-  # the line, wherever that is. No count, which the Rust port shrinks with every PR; build-run stays bash,
-  # so a listing without it read nothing.
+  # A scan that drops a file is a broken read, not a clean tree: it reaches every tracked file under its
+  # pathspec that carries the line. Files outside it carry one too, checked by the bash_left test below. No
+  # count, which the Rust port shrinks with every PR; build-run stays bash, so a listing without it read nothing.
   local carriers missed
-  carriers=$(git -C "$REPO_ROOT" grep -lE '^# Rust or bash: (Rust|Bash)[,:]' | sed 's/^/file:/')
+  carriers=$(git -C "$REPO_ROOT" grep -lE '^# Rust or bash: (Rust|Bash)[,:]' -- "${RUST_OR_BASH_PATHS[@]}" | sed 's/^/file:/')
   grep -qxF file:.local/bin/build-run <<<"$carriers" || fail "git grep found no verdict line in .local/bin/build-run"
   missed=$(grep -vxF -f <(printf '%s\n' "$output") <<<"$carriers" || true)
   [ -z "$missed" ] || fail "the scan did not reach: $missed"
@@ -199,6 +201,48 @@ rust_or_bash_gaps() {
   run rust_or_bash_gaps "$fix"
   assert_success
   assert_output 'file:.local/src/t/lib/good.sh'
+}
+
+# Outside the dirs rust_or_bash_gaps scans, every tracked bash file carries the line too: bash_left skips a file with none, so an
+# unmarked file would be bash the count hides (plan harmonic-moth P15 marked the last 122). The listing of
+# unmarked files is tests/lint-port-ratchet.py's, whose self-test plants one; a read that failed prints no
+# bash_left line, which fails here instead of passing.
+@test "every tracked bash file carries a verdict line, so bash_left counts or excludes each one" {
+  run "$REPO_ROOT/tests/lint-port-ratchet.py" --root "$REPO_ROOT" --bash-left HEAD
+  assert_success
+  assert_output --regexp '^bash_left=[0-9]+'
+  local unmarked
+  unmarked=$(grep '^unmarked ' <<<"$output" || true)
+  [ -z "$unmarked" ] || fail "give each bash file a last line '# Rust or bash: <verdict> | carried by: <owner> | system: <system>' (docs/architecture.md \"Rust or bash\"):"$'\n'"$unmarked"
+}
+
+# CI's integ tier runs the test above in a blob:none sparse checkout, which leaves the images out; `ls-tree -l`
+# exited 128 there on #8011. A left-out image is skipped, and a left-out script fails the read (exit 2), so
+# no count comes out short.
+@test "--bash-left reads a blob:none sparse clone, and fails one that left out a script" {
+  local src="$BATS_TEST_TMPDIR/src" clone="$BATS_TEST_TMPDIR/clone"
+  mkdir -p "$src/.local/bin"
+  git -C "$src" init -q
+  git -C "$src" config uploadpack.allowFilter true
+  printf '#!/bin/bash\necho hi\n' >"$src/.local/bin/t"
+  head -c 4096 /dev/urandom >"$src/logo.png"
+  git -C "$src" add -A
+  git -C "$src" -c user.name=t -c user.email=t@t commit -qm c
+  git clone -q --filter=blob:none --no-checkout "file://$src" "$clone"
+  git -C "$clone" sparse-checkout set --no-cone '/*' '!*.png'
+  git -C "$clone" checkout -q
+  git -C "$clone" config remote.origin.url /nonexistent
+  run "$REPO_ROOT/tests/lint-port-ratchet.py" --root "$clone" --bash-left HEAD
+  assert_success
+  assert_output --partial 'unmarked 1 .local/bin/t'
+
+  # The negative control: the script's blob is left out too, so its lines cannot be counted.
+  rm -rf -- "$clone"
+  git clone -q --filter=blob:none --no-checkout "file://$src" "$clone"
+  git -C "$clone" config remote.origin.url /nonexistent
+  run "$REPO_ROOT/tests/lint-port-ratchet.py" --root "$clone" --bash-left HEAD
+  assert_failure 2
+  assert_output --partial 'not in this partial clone'
 }
 
 # The negative control: agent-system bash of one code line that the list does not name fails, whatever its

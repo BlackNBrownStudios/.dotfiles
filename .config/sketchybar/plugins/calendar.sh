@@ -60,3 +60,4 @@ case "$KIND" in
                              label="Free" label.color="$CALENDAR_COLOR" background.drawing=off
     ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

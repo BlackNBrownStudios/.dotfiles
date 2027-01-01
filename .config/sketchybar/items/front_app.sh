@@ -8,3 +8,4 @@ sketchybar --add item front_app left \
                  label.padding_left=12 \
                  script="$CONFIG_DIR/plugins/front_app.sh" \
            --subscribe front_app front_app_switched
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
