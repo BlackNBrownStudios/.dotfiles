@@ -365,6 +365,16 @@ def check_bash(root, reg, writes):
     return bad + [f"{w}: in bash_writers, but no shell file there writes a store: delete its line" for w in listed if w not in writers]
 
 
+def python_shebang(root, rel):
+    """Whether `rel` is a Python script with no .py name (a tool in a bin dir)."""
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            first = f.readline()
+            return first.startswith("#!") and "python" in first
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def reads_store(name, text):
     """Whether code `text` reaches the store `name` by its path: the spellings --names reads, any mode of
     `store_dir`, a literal join or path prefix, the store's directory variable."""
@@ -395,15 +405,14 @@ def check_readers(root, reg):
         bad += [f"{r}: in stores.{name}.readers with no why" for r, why in listed.items()
                 if not (isinstance(why, str) and why.strip())]
         # A Rust writer's module is its owner; any other writer owns its own file only (a bin dir is no module).
-        owners = [w.rsplit("/", 1)[0] + "/" for w in writers_of(e) if w.endswith(".rs") and "/" in w and not w.startswith("private:")]
+        owners = [w.rsplit("/", 1)[0] + "/" for w in writers_of(e)
+                  if w.endswith(".rs") and not w.startswith("private:") and not w.rsplit("/", 2)[-2:-1] == ["src"]]
         own = set(writers_of(e))
         found = set()
         for rel in code_files(root):
             if rel in own or any(rel.startswith(o) for o in owners):
                 continue
-            if rel.endswith((".rs", ".py")) or shell_file(root, rel):
-                pass
-            else:
+            if not (rel.endswith((".rs", ".py")) or shell_file(root, rel) or python_shebang(root, rel)):
                 continue
             if reads_store(name, "\n".join(file_code_lines(root, rel))):
                 found.add(rel)
@@ -411,8 +420,11 @@ def check_readers(root, reg):
                     bad.append(f"{rel}: reads the store '{name}' outside its owner: take the records from the owner's "
                                f"`--json` or agent-core's type, or list the file in stores.{name}.readers "
                                f"({REGISTRY_REL}) with why it reads them itself")
-        bad += [f"{r}: in stores.{name}.readers, but no code file there reads the store: delete its line"
-                for r in listed if r not in found]
+        for r in listed:
+            if r in own or any(r.startswith(o) for o in owners):
+                bad.append(f"{r}: in stores.{name}.readers, but it is the store's owner and needs no line: delete it")
+            elif r not in found:
+                bad.append(f"{r}: in stores.{name}.readers, but no code file there reads the store: delete its line")
     return bad
 
 

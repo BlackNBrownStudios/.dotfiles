@@ -204,10 +204,10 @@ reg() {
 
 @test "--readers fails a code file that reads an opted-in store outside its owner, and passes it listed with a why (ar-8468)" {
   # Negative control: the owner's own directory and a store that lists no readers never fail.
-  mkdir -p "$R/.local/src/owner/src" "$R/.local/src/other/src"
-  printf 'fn w() { let _ = store::path("holds"); }\n' >"$R/.local/src/owner/src/mod.rs"
-  reg '.stores.holds.writers = [".local/bin/agent-hold", ".local/src/owner/src/w.rs"] | del(.stores.holds.writer) | .stores.holds.readers = {} | .extra_writers_pinned = 2'
-  printf 'fn w() {}\n' >"$R/.local/src/owner/src/w.rs"
+  mkdir -p "$R/.local/src/owner/src/mod" "$R/.local/src/other/src"
+  printf 'fn w() { let _ = store::path("holds"); }\n' >"$R/.local/src/owner/src/mod/mod.rs"
+  reg '.stores.holds.writers = [".local/bin/agent-hold", ".local/src/owner/src/mod/w.rs"] | del(.stores.holds.writer) | .stores.holds.readers = {} | .extra_writers_pinned = 2'
+  printf 'fn w() {}\n' >"$R/.local/src/owner/src/mod/w.rs"
   printf 'x=$(store_dir plans)\n' >"$R/.local/bin/plans-reader"
   stage
   run "$CHECK" check --readers --root "$R"
