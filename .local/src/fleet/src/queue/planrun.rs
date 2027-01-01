@@ -318,6 +318,18 @@ impl<'a> Run<'a> {
         let planf = self.planf.clone();
         let (list, gs) = groups_of(&planf, self.settle_closed(&planf))?;
         self.settle_project()?;
+        let epic = plans::read(&planf).and_then(|t| plans::epic_id(&t));
+        if let Some(epic) = epic {
+            let reg = Registry::from_path(&self.s.map);
+            self.project = planepic::epic_home(
+                &self.s.map,
+                reg.as_ref(),
+                &self.a.project,
+                &self.project,
+                &epic,
+            )
+            .map_err(addops::die)?;
+        }
         let asks = agent_core::asks::root();
         let gated = planepic::gate(
             self.n,

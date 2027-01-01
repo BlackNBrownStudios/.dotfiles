@@ -18,6 +18,33 @@ use std::path::Path;
 /// dropped reads `none` too.
 const PROPOSED_SEEN_DAYS: i64 = 6; // mechanism: that record's 7 days less one of margin
 
+/// The project a plan's phases are filed for: the one its `epic: <code>-<N>` line names (the sheet whose row
+/// code that is), not the directory it is queued from. `flag` is a `--project` the caller passed and
+/// `current` the project that resolved from it or the directory; a flag that names another project than
+/// the epic's is refused, a directory that does is overruled. A code no project carries leaves `current`.
+pub(super) fn epic_home(
+    map: &Path,
+    reg: Option<&Registry>,
+    flag: &str,
+    current: &str,
+    epic: &str,
+) -> Result<String, String> {
+    let Some(owner) = epic
+        .split_once('-')
+        .and_then(|(code, _)| reg?.of_code(code))
+    else {
+        return Ok(current.to_string());
+    };
+    let home = super::addsteps::project_resolve(map, reg, owner)
+        .ok_or_else(|| format!("epic {epic} belongs to {owner}, which has no checkout here"))?;
+    if home != current && !flag.is_empty() {
+        return Err(format!(
+            "--project {flag} is not where epic {epic} lives ({home}): its phases file on the epic's board; drop --project or name {home}"
+        ));
+    }
+    Ok(home)
+}
+
 /// What the gate needs of its caller: the asks root, the project map and the project the ask files under.
 pub(super) struct Gate<'a> {
     pub asks: &'a Path,
@@ -239,5 +266,28 @@ mod tests {
             "/h/.agent/plans/_live/x.md",
             "/h/.claude/plans/y.md"
         ));
+    }
+
+    fn epic_map() -> Registry {
+        Registry::parse(
+            r#"{"paths":{},"trackers":{"agent-runtime":{"code":"ar"},"uc":{"code":"uc"}}}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_plans_epic_decides_the_project_its_phases_file_for() {
+        let m = Path::new("/absent/map.json"); // no map file: a name resolves to itself
+        let r = epic_map();
+        let home = |flag, cur, epic| epic_home(m, Some(&r), flag, cur, epic);
+        // queued from another project's checkout: the epic's board wins
+        assert_eq!(home("", "agent-runtime", "uc-97").unwrap(), "uc");
+        // the epic's own project, with or without the flag
+        assert_eq!(home("", "uc", "uc-97").unwrap(), "uc");
+        assert_eq!(home("uc", "uc", "uc-97").unwrap(), "uc");
+        // NEGATIVE CONTROL: a --project that names another project is refused
+        assert!(home("agent-runtime", "agent-runtime", "uc-97").is_err());
+        // a code no project carries changes nothing
+        assert_eq!(home("", "agent-runtime", "zz-1").unwrap(), "agent-runtime");
     }
 }
