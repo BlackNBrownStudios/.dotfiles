@@ -203,7 +203,7 @@ fn human_merges(i: &Value) -> bool {
 }
 
 /// What a parked item waits on besides an agent, onto its owner: the approval ask dispatch files for it
-/// (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`), the pending approval ask filed for a review
+/// (merge_ask, `<id> <head>`), the pending approval ask filed for a review
 /// item (native/prs.rs asked), the agent-hold in force a hold: tag of one names (native/prs.rs held), and
 /// the returned item a keeper keeps the PR mergeable for (`keeps`, fleet-dispatch adopt.rs).
 fn waits_on(i: &Value, back: &HashSet<&str>, who: &mut Value) {
@@ -242,8 +242,8 @@ fn ran_h(p: &Value, t: i64) -> Value {
 }
 
 /// Whether a PR's owner leaves it with nobody to land it: no item names it, or a review item does. A review
-/// item the human merges, with the merge ask dispatch filed for it (`merge_ask: <id> <head>`, fleet-dispatch
-/// asks.sh), waits on the human, not an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask
+/// item the human merges, with the merge ask dispatch filed for it (`merge_ask: <id>
+/// <head>`), waits on the human, not an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask
 /// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded. So does a
 /// review item a pending approval ask was filed for (`asked`, as agent-land's protected-file gate files one: ar-11823,
 /// home-config#2736 waiting on ask HXlnO2). So does a review item a hold: tag holds (`held`): dispatch

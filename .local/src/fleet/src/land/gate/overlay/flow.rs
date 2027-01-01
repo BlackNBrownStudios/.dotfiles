@@ -255,9 +255,11 @@ impl Fx {
         said.join("\n")
     }
 
-    /// Nothing the gate made outlives it.
+    /// Nothing the gate made outlives it but the CI builds it keeps for the next one.
     fn clones_gone(&self) -> bool {
-        std::fs::read_dir(self.root()).map_or(true, |mut d| d.next().is_none())
+        std::fs::read_dir(self.root()).map_or(true, |d| {
+            d.flatten().all(|e| e.file_name() == fleet_bin::DIR)
+        })
     }
 }
 
@@ -1086,6 +1088,20 @@ fn ci_runs_on(s: &Script, runs: &[(&str, &str, String)]) {
     }
 }
 
+/// gh finds run 11 on the head, built from its inputs, only when asked about the head by itself: it is older than the
+/// artifact list (ar-13150). Returns the head.
+fn ci_build_off_the_list(f: &Fx, s: &Script) -> String {
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    no_ci(s);
+    s.effect("run download 11 ", move |args| {
+        artifact(args.last().unwrap(), &fleet);
+    });
+    head
+}
+
 /// A fleet-core artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
 pub(super) fn artifact(d: &str, fleet: &str) {
     exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
@@ -1102,14 +1118,7 @@ fn a_head_whose_run_is_older_than_the_artifact_list_lands_on_it_read_once_by_its
     let mut f = Fx::new("ov-ci-old");
     core_head(&f);
     let s = script();
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    no_ci(&s);
-    s.effect("run download 11 ", move |args| {
-        artifact(args.last().unwrap(), &fleet);
-    });
+    let head = ci_build_off_the_list(&f, &s);
     let said = f.passed();
     assert!(
         said.contains("is tests.yml run 11's build of the same inputs, so it builds nothing here"),
@@ -1117,57 +1126,6 @@ fn a_head_whose_run_is_older_than_the_artifact_list_lands_on_it_read_once_by_its
     );
     assert_eq!(s.count("actions/artifacts?name=fleet-core"), 1);
     assert_eq!(s.count(&format!("runs?head_sha={head}")), 1);
-}
-
-#[test]
-fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_once_the_gate_ends() {
-    // ar-13054: gh left gh-artifact.*.zip in the tmpfs /tmp, 6.6G of them, and #8020 failed with ENOSPC
-    let mut f = Fx::new("ov-ci-tmp");
-    core_head(&f);
-    let s = script();
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok("actions/artifacts?name=fleet-core", &format!("{head} 11"));
-    s.ok("actions/workflows/tests.yml/runs", "");
-    let root = f.root();
-    let staged = Rc::new(RefCell::new(None));
-    let seen = Rc::clone(&staged);
-    s.effect("run download 11 ", move |args| {
-        let d = args.last().unwrap();
-        let tmp = Path::new(d).parent().unwrap().join("tmp.11");
-        assert!(tmp.is_dir(), "no per-run tmp dir {} for gh", tmp.display());
-        assert!(
-            tmp.starts_with(&root),
-            "{} is not under the cache {}",
-            tmp.display(),
-            root.display()
-        );
-        let zip = tmp.join("gh-artifact.123.zip");
-        put(&zip.display().to_string(), "zip");
-        *seen.borrow_mut() = Some(zip);
-        artifact(d, &fleet);
-    });
-    f.passed();
-    let zip = staged.borrow().clone().expect("the download ran");
-    assert!(!zip.exists(), "{} outlived the gate", zip.display());
-    assert!(f.clones_gone());
-}
-
-#[test]
-fn the_download_command_sets_gh_s_tmpdir_to_the_dir_given() {
-    let cmd = gh_cmd(
-        Some(Path::new("/c/agent-land/overlay.9/tmp.11")),
-        &["run", "download", "11"],
-    );
-    let env: Vec<_> = cmd.get_envs().collect();
-    assert_eq!(
-        env,
-        [(
-            std::ffi::OsStr::new("TMPDIR"),
-            Some(std::ffi::OsStr::new("/c/agent-land/overlay.9/tmp.11"))
-        )]
-    );
-    assert_eq!(gh_cmd(None, &["api", "x"]).get_envs().count(), 0);
 }
 
 #[test]

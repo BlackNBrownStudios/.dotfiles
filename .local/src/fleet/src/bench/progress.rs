@@ -96,8 +96,7 @@ impl Log {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    /// The rows that moved a session's (phases_done, phases_total), in file order (the retired forecast.sh's
-    /// progress_pace): the first row of each session and plan, then each row whose pair differs from the
+    /// The rows that moved a session's (phases_done, phases_total), in file order: the first row of each session and plan, then each row whose pair differs from the
     /// one before it. The pace medians and the phases a plan has read only those, the 13k rows that
     /// carry them, not all 170k. A row the splitting cannot read is kept whole.
     pub fn pace(&self) -> String {

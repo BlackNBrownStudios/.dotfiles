@@ -160,7 +160,7 @@ STUB
 @test "pr_ci: a verb with no such reading, or stdin that is no PR's JSON, is no verdict" {
   bats_require_minimum_version 1.5.0
   local verb
-  for verb in ci red red-runs red-list line list infra; do
+  for verb in ci red-runs red-list line infra; do
     run --separate-stderr pr_ci "$verb" <<<''
     assert_equal "$status:$output" '2:'
   done

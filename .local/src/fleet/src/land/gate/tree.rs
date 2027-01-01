@@ -16,16 +16,13 @@ use fleet_base::json::{self, Value};
 /// runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config: copies) gets its
 /// verdict from the checks the landing waits for, so it does not run here; elsewhere, and under --outage, it runs here,
 /// from the merge-base, so what the base changed since never reads as this PR's. Both accept a body line "Dup: <row id>
-/// <name>..." as covering the copies it lists and "Bash: <row id> <tool>..." as covering the fleet tools whose bash it
-/// grows (a grown function, file or call has no escape since ar-6688 P11), and only this gate reads the boards:
-/// body::escapes holds the row rules, and refuses a "Bash:" line naming a tool whose .local/bin entry is a Rust front
-/// (shape-grow refuses it too).
+/// <name>..." as covering the copies it lists (a grown function or file has no escape since ar-6688 P11), and only
+/// this gate reads the boards: body::escapes holds the row rules.
 // gate: al-shape-gate
 pub fn shape(c: &Ctx) -> Gate {
     let onto = c.onto();
-    let front = |t: &str| body::rust_front(&onto, t);
     let notes = sheet_rows::notes_dir();
-    body::escapes(&c.body, &notes, &front).or_else(|e| fail("shape", e))?;
+    body::escapes(&c.body, &notes).or_else(|e| fail("shape", e))?;
     let named = [
         "grep",
         "-qF",
