@@ -1111,3 +1111,24 @@ fn a_run_waiting_on_approval_is_queued_never_red() {
     // NEGATIVE CONTROL: a cancel is neither red nor waiting.
     assert_eq!(state_of("completed", Some("cancelled")), "other");
 }
+
+#[test]
+fn a_graph_with_no_stages_says_no_data_not_that_a_read_failed() {
+    use crate::view::{Part, Tone};
+    let why = "the workflow file lists no jobs: stages unknown";
+    let parts = page::stages(&run_page::Stages {
+        note: Shown::note(why),
+        ..Default::default()
+    });
+    let Part::Tiles { tiles } = &parts[0] else {
+        panic!("the reason is a tile")
+    };
+    assert_eq!(
+        (tiles[0].label.full(), tiles[0].value.full(), tiles[0].tone),
+        ("Stages", "No data", Tone::Warn)
+    );
+    assert_eq!(tiles[0].sub[0].text.full(), why);
+    // NEGATIVE CONTROL: stages read from the file draw no such tile.
+    let known = page::stages(&run_page::Stages::default());
+    assert!(known.iter().all(|p| !matches!(p, Part::Tiles { .. })));
+}
