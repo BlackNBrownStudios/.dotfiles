@@ -202,7 +202,7 @@ pub fn reds_json(cache: &Cache, now: i64, days: i64) -> Result<(Vec<Value>, bool
         live,
         watches: reds::watch_trips(&super::state()),
         holds: Value::Arr(holds),
-        parsed: reds::parsed(&titles),
+        parsed: crate::red_fix::parsed(&titles),
         alerted: reds::routed(&lines(&routed)),
         quarantined: reds::quarantined(&quarantined(now)),
         merged_at: reds::merged_at(&ledger, &moved),

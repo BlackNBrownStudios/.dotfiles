@@ -72,7 +72,7 @@ fn used<'a>(row: &'a Value, kind: &str) -> impl Iterator<Item = &'a str> {
 }
 
 fn done<'a>(i: &Inputs, item: &'a Value) -> Done<'a> {
-    let pk = items::prkeys(item);
+    let pk = crate::item_prs::prkeys(item);
     let rows: Vec<Value> = items::sids(item)
         .into_iter()
         .filter_map(|s| i.outcomes.get(s))

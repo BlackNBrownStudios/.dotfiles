@@ -8,7 +8,7 @@ pub mod chain_local;
 pub mod chain_view;
 pub mod churn;
 pub mod cli;
-pub(crate) mod comeback;
+mod comeback;
 pub mod epic_idle;
 pub mod epic_projects;
 pub mod epics;

@@ -1,16 +1,17 @@
 //! A red that an earlier merged PR fixed came back, so that fix missed: the PR that fixes it again names that PR on a
 //! `Came back: #N` line and adds to a test or check, which fails if the fault returns a third time (the global CLAUDE.md,
 //! No Workarounds). In the 7 days to 2026-12-31, 16 merged red fixes were a second fix of one red, and nothing read the line.
-//! Two fixes are of one red by `bench::comeback`'s key, the one `fleet-bench reds` counts "came back" by, over the same
+//! Two fixes are of one red by `red_fix`'s key, the one `fleet-bench reds` counts "came back" by, over the same
 //! days (REDS_DAYS). Not asked: an item not tagged `red`, a first fix, a later PR of an item whose first PR merged (the
 //! one that landed first carried both), and a PR of reverts only, which puts back what was there. A watch or alert
 //! definition is no check here: fix-red never lets a fix change its alarm. A queue or diff it cannot read stops the landing.
 
 use super::ctx::{git_for, has_word, Ctx};
 use super::{fail, Gate};
-use crate::bench::{comeback, items::prkeys, native::reds};
+use crate::item_prs::prkeys;
 use crate::land::body;
-use fleet_base::json::Value;
+use crate::red_fix;
+use fleet_base::json::{self, Value};
 
 const STEP: &str = "comeback";
 
@@ -19,8 +20,8 @@ pub fn gate(c: &Ctx) -> Gate {
     if !has_word(&c.of("tags"), "red") || !c.of("merged").is_empty() {
         return Ok(());
     }
-    let items = reds::queue(fleet_base::clock::now()).or_else(unread)?;
-    let fix = comeback::earlier_fix(&c.it, &items, &c.bare_ref()).or_else(unread)?;
+    let items = recent().or_else(unread)?;
+    let fix = red_fix::earlier(&c.it, &items, &c.bare_ref()).or_else(unread)?;
     let Some(fix) = fix else {
         println!("comeback: no earlier merged fix of this red");
         return Ok(());
@@ -44,6 +45,23 @@ pub fn gate(c: &Ctx) -> Gate {
     }
     // gate: al-comeback-gate
     fail(STEP, refusal(fix, &prs, named, check.is_some()))
+}
+
+/// The queue items of the last REDS_DAYS, in every state.
+fn recent() -> Result<Vec<Value>, String> {
+    let days = crate::var_or("REDS_DAYS", red_fix::DAYS);
+    let days: i64 = days
+        .parse()
+        .map_err(|_| format!("REDS_DAYS is {days:?}, not a whole number"))?;
+    let since = fleet_base::clock::local_day(fleet_base::clock::now() - days * 86400);
+    let args = [
+        "list", "--json", "--cached", "--state", "all", "--since", &since,
+    ];
+    let r = crate::queue::TOOL.call(&args).run();
+    if r.rc != 0 {
+        return Err(format!("agent-queue list: exit {}", r.rc));
+    }
+    json::slurp(&r.out, "agent-queue list")
 }
 
 fn unread<T>(why: String) -> Gate<T> {
@@ -166,6 +184,94 @@ fn tests_from(src: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::land::gate::Stop;
+    use fleet_base::test_util::calls::Script;
+
+    const RED: &str = "fix(unit): x.service failed: exit-code";
+
+    /// The gate on PR o/r#42 of a red item queued after o/r#7 fixed the same red: BODY, the FILES its diff changes and
+    /// its commits' messages LOG.
+    fn second_fix(body: &str, files: &str, log: &str) -> (Script, Gate) {
+        let fixed = format!(
+            r#"{{"slug":"first","title":"{RED}","tags":"red unit","merged":"abc","pr":"o/r#7","queued":"2026-12-27T00:00:00Z","finished":"2026-12-28T00:00:00Z"}}"#
+        );
+        let s = Script::new();
+        s.ok("agent-queue list", &fixed)
+            .ok("git merge-base", "5eed\n")
+            .ok("git log", log)
+            .ok("--name-only", files)
+            .ok("git diff -U0", "@@ -1 +1 @@\n-a\n+b\n");
+        let got = gate(&item("red unit", "", body));
+        (s, got)
+    }
+
+    fn item(tags: &str, merged: &str, body: &str) -> Ctx {
+        let it = format!(
+            r#"{{"slug":"again","title":"{RED}","tags":"{tags}","merged":"{merged}","queued":"2026-12-30T00:00:00Z"}}"#
+        );
+        Ctx {
+            pr_ref: "o/r#42".into(),
+            remote: "origin".into(),
+            base: "main".into(),
+            body: body.into(),
+            it: json::parse(&it).unwrap(),
+            ..Ctx::default()
+        }
+    }
+
+    fn refused(got: Gate) -> String {
+        match got {
+            Err(Stop::Fail(STEP, why)) => why,
+            other => panic!("not a comeback failure: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_second_fix_of_one_red_needs_the_line_and_a_test() {
+        let (line, test) = ("a line \"Came back: o/r#7\"", "a test or check in the diff");
+        let why = refused(second_fix("The change.", "src/a.sh\n", "fix: x\n\0").1);
+        assert!(
+            why.starts_with("this red came back: o/r#7 (first) fixed it, finished 2026-12-28"),
+            "{why}"
+        );
+        assert!(why.contains(line) && why.contains(test), "{why}");
+        let named = "The change.\nCame back: #7, it missed the retry\n";
+        let why = refused(second_fix(named, "src/a.sh\n", "fix: x\n\0").1);
+        assert!(!why.contains(line) && why.contains(test), "{why}");
+        let files = "src/a.sh\ntests/unit/a.bats\n";
+        let why = refused(second_fix("The change.", files, "fix: x\n\0").1);
+        assert!(why.contains(line) && !why.contains(test), "{why}");
+        assert_eq!(second_fix(named, files, "fix: x\n\0").1, Ok(()));
+    }
+
+    #[test]
+    fn a_pr_of_reverts_alone_needs_neither() {
+        let log = "Revert \"x\"\n\nThis reverts commit abc.\n\0";
+        assert_eq!(second_fix("The change.", "src/a.sh\n", log).1, Ok(()));
+    }
+
+    #[test]
+    fn a_first_fix_lands_with_no_git_read_and_an_unreadable_queue_refuses() {
+        let s = Script::new();
+        s.ok("agent-queue list", "")
+            .on("agent-queue list", 1, "", "");
+        assert_eq!(gate(&item("red unit", "", "")), Ok(()));
+        assert_eq!(s.count("git "), 0);
+        let why = refused(gate(&item("red unit", "", "")));
+        assert!(
+            why.starts_with("the queue is unreadable (agent-queue list: exit 1)"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn an_item_not_red_or_with_a_pr_already_merged_is_not_asked() {
+        let s = Script::new();
+        for (tags, merged) in [("unit", ""), ("redo unit", ""), ("red unit", "abc")] {
+            assert_eq!(gate(&item(tags, merged, "")), Ok(()), "{tags} {merged}");
+        }
+        assert_eq!(s.count("agent-queue"), 0);
+    }
 
     #[test]
     fn a_came_back_line_names_the_fix_in_full_by_url_or_by_its_number_in_this_repo() {

@@ -1,8 +1,9 @@
 //! fleet-bench chain's link KPIs over the reads bash gathers. Shared rules in links_rules.rs
 //! supply the ownership and landed-epic answers. A source with no input reads `?`.
 
-use super::items::{itemkey, landed, prkeys};
+use super::items::{itemkey, landed};
 use super::oldest_request;
+use crate::item_prs::prkeys;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};

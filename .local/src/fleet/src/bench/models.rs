@@ -8,8 +8,9 @@
 //! `lane_runs` (crate::lane_runs) is the run-log fold, shared with fleet-dispatch's rollup.
 
 use super::board;
-use super::items::{canon, itemkey, landed as is_landed, prkeys, sids};
+use super::items::{canon, itemkey, landed as is_landed, sids};
 use super::kpi::{round_to, Obj};
+use crate::item_prs::prkeys;
 use crate::lane_runs::lane_runs;
 use agent_core::transcript::model_alias as alias;
 use fleet_base::clock::epoch;

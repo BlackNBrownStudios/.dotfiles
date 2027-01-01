@@ -50,7 +50,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "TRIAGE_INFO_RE",
         "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )",
     ),
-    ("REDS_DAYS", "7"), // set-by: a hand run or a test names another window
+    ("REDS_DAYS", crate::red_fix::DAYS), // set-by: a hand run or a test names another window
     ("TRIAGE_ITEMS_CMD", "queue_view --state all"),
     ("TRIAGE_RED_CMD", "bench_red_items"),
     ("TRIAGE_FIX_TRIES", "2"),

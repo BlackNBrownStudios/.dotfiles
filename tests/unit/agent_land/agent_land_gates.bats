@@ -253,7 +253,7 @@ EOF
   assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
 }
 
-@test "a red watch item with --partial skips the probe check, and a non-red item with check(watch) in its task skips it too (ar-1605)" {
+@test "a red watch item with --partial skips the probe check once no earlier fix of its red stands unnamed, and a non-red item with check(watch) in its task skips it too (ar-1605)" {
   cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
 #!/usr/bin/env bash
 printf 'watch-companion-loop %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
@@ -275,8 +275,19 @@ started: 2026-11-03T10:00:00Z
 check(watch): spend tripped since 2026-11-20
 EOF
 
+  # an earlier merged fix of the same watch: the comeback gate refuses a body that does not name it
+  mkdir -p "$AGENT_QUEUE_DIR/done/2026-11-02"
+  sed -e 's/^slug: .*/slug: first/' -e 's/2026-11-03T/2026-11-01T/' -e 's|^---$|status: ok\npr: o/r#7\nmerged: abc1234\nfinished: 2026-11-02T10:00:00Z\n---|' \
+    "$AGENT_QUEUE_DIR/running/20261103-100000-red-spend.md" >"$AGENT_QUEUE_DIR/done/2026-11-02/20261101-100000-first.md"
+  REDS_DAYS=36500 run "$LAND" 42 --item red-spend --partial
+  assert_failure 1
+  assert_output --partial 'comeback failed: this red came back: o/r#7 (first) fixed it, finished 2026-11-02T10:00:00Z'
+  [ "$(grep -c 'pr merge' "$LOG")" -eq 0 ]
+  rm "$AGENT_QUEUE_DIR/done/2026-11-02/20261101-100000-first.md"
+
   run "$LAND" 42 --item red-spend --partial
   assert_success
+  assert_line 'comeback: no earlier merged fix of this red'
   [ "$(grep -c 'watch-companion-loop' "$LOG")" -eq 0 ]
 
   cat >"$AGENT_QUEUE_DIR/running/20261103-100001-non-red.md" <<'EOF'
