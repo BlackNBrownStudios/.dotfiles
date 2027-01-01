@@ -49,4 +49,5 @@ Add a row to `work-machine/manifest`, land it, and let the next shell start (or 
 | `dotfiles-deploy: this is a work machine` | Expected. Use `work-deploy`. |
 | `CONFLICT ~/<path>` from work-deploy | A real file sits where the manifest wants a link. Move it aside, then `work-deploy --apply`. |
 | `pull failed, deploying the checkout as it is` (in its log) | The fast-forward refused (local commits or edits in `~/.dotfiles`) or the network was down. Fix the checkout (`git -C ~/.dotfiles status`), then deploy again with `--apply`. |
-| A link of a dropped row stays | It is not in the `work-links` record (made by hand, or relative). Remove it by hand. |
+| `FAILED to remove ~/<path>` | The link of a dropped row could not be removed, often a directory you cannot write. It stays in the `work-links` record, so fix the cause and the next `--apply` run removes it. |
+| A link of a dropped row stays, with no FAILED line | It is not in the `work-links` record (made by hand, or relative). Remove it by hand. |

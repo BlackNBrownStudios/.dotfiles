@@ -8,6 +8,7 @@
 
 use agent_core::shlib;
 use fleet_base::json::{self, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 fn words(key: &str) -> Vec<String> {
@@ -78,6 +79,14 @@ pub fn conf(key: &str, default: &str) -> String {
         std::env::var(k).ok()
     };
     conf_from(key, default, &var, &agent_core::session::home())
+}
+
+/// The ask policy `work_level` rates by: ask-judge.conf's PROMPT, else the one beside the tools in `bin`.
+pub fn policy(bin: &str) -> String {
+    conf(
+        "PROMPT",
+        &format!("{bin}/../../.config/agent-ask/policy.md"),
+    )
 }
 
 /// [`conf`] with the environment read through `var` and `home` as HOME, so a test can give it the
@@ -416,19 +425,18 @@ pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<Value> {
     out
 }
 
-/// Each call id's session id, the last line of an id winning; a call with none is left out.
-fn call_sessions(calls: &str) -> Vec<(String, Value)> {
-    let mut sid: Vec<(String, Value)> = Vec::new();
-    for c in json::values(calls) {
-        let (Some(id), s) = (c.at("id").as_str(), c.at("session_id")) else {
-            continue;
-        };
-        if s.truthy() {
-            sid.retain(|(k, _)| k != id);
-            sid.push((id.to_string(), s.clone()));
-        }
-    }
-    sid
+/// Each call id's session id, the last line of an id winning; a call with none, and a torn line, is left out.
+fn call_sessions(calls: &str) -> HashMap<String, Value> {
+    let sid = |c: Value| {
+        let s = c.at("session_id");
+        let id = c.at("id").as_str().filter(|_| s.truthy())?;
+        Some((id.to_string(), s.clone()))
+    };
+    calls
+        .lines()
+        .filter_map(json::parse)
+        .filter_map(sid)
+        .collect()
 }
 
 /// A verdict's score metadata: subject, project, rule, judge call, and its level when it has one.
@@ -465,7 +473,7 @@ pub fn langfuse_events(
         .filter_map(|v| {
             let e = v.at("at").as_str().and_then(fleet_base::clock::epoch)?;
             let call = v.at("judge_call").text();
-            let session = sid.iter().find(|(k, _)| *k == call).map(|(_, s)| s)?;
+            let session = sid.get(&call)?;
             if e <= mark || e < since {
                 return None;
             }
@@ -743,7 +751,7 @@ mod tests {
             r#"{"agent":"ask-judge","subject":"b","project":"p","value":"answer","rule":"","reason":"","level":"","judge_call":"c1","at":"2026-12-07T13:00:05-0800"}"#
         );
         assert!(vs[1].at("subject").text() == "q/agent/k" && vs[1].at("level").text() == "tier 2");
-        let calls = "{\"id\":\"c1\",\"session_id\":\"s1\"}\n{\"id\":\"c3\"}\n";
+        let calls = "{torn\n{\"id\":\"c1\",\"session_id\":\"s1\"}\n{\"id\":\"c3\"}\n";
         let ev = langfuse_events(calls, 0, 0, &vs);
         assert_eq!(ev.len(), 1, "{ev:?}");
         assert_eq!(

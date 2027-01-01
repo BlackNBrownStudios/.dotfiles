@@ -18,7 +18,7 @@ use crate::infra::{self, Infra};
 use crate::links::{Kind, Link};
 use crate::prom::Series;
 use crate::reading::NO_DATA;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 use crate::vocab::{pass_level, Level};
 
 /// The job kind a machine's local Unity gates count under.
@@ -322,6 +322,7 @@ impl Row for Machine {
     ];
     const STATES: &'static [&'static str] = &["all", "busy", "idle", NO_DATA, "cloud"];
     const FACETS: &'static [&'static str] = &["state"];
+    const KEY: &'static [&'static str] = &["machine"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "machine";
     const GLANCE: &'static [&'static str] = &["state", "booked", "cpu"];
@@ -384,6 +385,14 @@ impl Row for Pool {
     ];
     const STATES: &'static [&'static str] = &["all", "waiting"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["pool"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("running", Sum::Count),
+        ("waiting", Sum::Count),
+        ("done_1h", Sum::Count),
+        ("done_5h", Sum::Count),
+        ("done", Sum::Count),
+    ];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "pool";
     const GLANCE: &'static [&'static str] = &["state", "waiting", "pass"];

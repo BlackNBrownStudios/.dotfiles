@@ -1,6 +1,6 @@
 # notes
 
-One profile-aware Rust binary that owns the journal, zettelkasten, project-board and knowledge logic of the `~/.notes` vault. It only reads and writes note files. The git and MQTT sync layer is separate (shell plus systemd or launchd). Dates go through chrono, so it behaves the same on macOS and Linux.
+One profile-aware Rust binary that owns the journal, zettelkasten, project-board and knowledge logic of the `~/.notes` vault. It only reads and writes note files. The git and MQTT sync layer is separate (shell plus systemd or launchd). Days go through `agent_core::day` and moments in time through jiff (`moment.rs` owns the RFC 3339 text a stamp carries), so it behaves the same on macOS and Linux.
 
 | Reader | Doc |
 |---|---|

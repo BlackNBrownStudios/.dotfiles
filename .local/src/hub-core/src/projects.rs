@@ -20,7 +20,7 @@ use crate::home::{self, Running};
 use crate::links::{Kind, Link};
 use crate::queue::{Item, Queue, State, Wait};
 use crate::session_actions::Runner;
-use crate::table::Val;
+use crate::table::{Sum, Val};
 use crate::tasks::Feed;
 use crate::vocab::Level;
 use agent_core::board_count::{BoardCount, Entry};
@@ -544,7 +544,7 @@ impl Card {
             Some(_) => self.held += 1,
             None => {
                 self.queued += 1;
-                self.oldest_ready_min = self.oldest_ready_min.max(i.ready_min(now));
+                self.oldest_ready_min = self.oldest_ready_min.max(i.ready_min(now.timestamp()));
             }
         }
     }
@@ -573,6 +573,20 @@ impl crate::table::Row for Card {
     /// Prefix+p popup's `d`, and `all` last keeps every project.
     const STATES: &'static [&'static str] = &["projects", "in flight", "waiting", "drafts", "all"];
     const FACETS: &'static [&'static str] = &["profile", "stage", "state"];
+    const KEY: &'static [&'static str] = &["profile", "project"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("open", Sum::Count),
+        ("doing", Sum::Count),
+        ("hot", Sum::Count),
+        ("done", Sum::Count),
+        ("7d", Sum::Count),
+        ("pts", Sum::Count),
+        ("pts7d", Sum::Count),
+        ("run", Sum::Count),
+        ("wait", Sum::Count),
+        ("queued", Sum::Count),
+        ("shipped", Sum::Count),
+    ];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["state", "stage", "open"];
     const STATUS: &'static str = "state";
@@ -1299,7 +1313,7 @@ fn gather_read<R: Runner + Sync>(
 /// The 7-day board flow ending today from the day-log records in `daylog`
 /// (`boards::daylog_dir`): one read per projects load, never per draw.
 pub fn board_flow(daylog: &std::path::Path) -> crate::board_flow::Flows {
-    crate::board_flow::read(daylog, chrono::Local::now().date_naive())
+    crate::board_flow::read(daylog, agent_core::day::today())
 }
 
 /// The cards ([`build`]) with the board's 7-day flow joined, which the Projects card's Growing

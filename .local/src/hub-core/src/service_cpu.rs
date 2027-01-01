@@ -10,7 +10,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
-use crate::table::{Keys, Row, Summary, Val};
+use crate::table::{Keys, Row, Sum, Summary, Val};
 
 /// The service the headline names: agent-web, whose queue read runs in process.
 pub const HEAD_UNIT: &str = "agent-web.service";
@@ -126,6 +126,8 @@ impl Row for Line {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["run"];
+    const KEY: &'static [&'static str] = &["unit", "run", "at"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("runs", Sum::Count), ("cpu_s", Sum::Secs)];
     const LEAD: &'static str = "unit";
     const GLANCE: &'static [&'static str] = &["cores", "change"];
 
@@ -189,7 +191,7 @@ pub struct Block {
 }
 
 /// What Cores counts: the TUI prints it under the table, agent-web's README names it.
-pub const COUNTS: &str = "Cores are CPU seconds over the run's window, every run alike: the stopped runs in the window plus the instance still running (runs*), whose CPU counts from its start, which may be before the window.";
+pub const COUNTS: &str = "Cores are CPU seconds over the run's window, every run alike: the stopped runs in the window plus the instance still running (runs*). A run that began before the window counts only its share inside it.";
 
 /// The block under the default view; `Block::view` cuts it again under a surface's keys.
 pub fn board(runs: &[Run]) -> Block {

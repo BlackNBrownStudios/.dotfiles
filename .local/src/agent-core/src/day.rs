@@ -20,7 +20,7 @@ const LAST: Day = NaiveDate::from_ymd_opt(9999, 12, 31).expect("December 31st is
 /// always this one.
 pub const EPOCH: Day = NaiveDate::from_ymd_opt(1970, 1, 1).expect("1970-01-01 is a day");
 
-/// A day of the week.
+/// A day of the week, in order from Monday: `as i64` is how many days since Monday.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weekday {
     Mon,
@@ -132,6 +132,8 @@ mod tests {
             "9999-12-31",
         ] {
             assert_eq!(text(d(s)), s);
+            // A message that writes a day with `{day}` gets the same form.
+            assert_eq!(d(s).to_string(), s);
         }
         assert_eq!(new(2026, 7, 2), Some(d("2026-07-02")));
         assert_eq!(parts(d("2026-07-02")), (2026, 7, 2));
@@ -177,6 +179,9 @@ mod tests {
         assert_eq!(text_as(day, "%m%d"), "0702");
         assert_eq!(text_as(day, "%a %m-%d"), "Thu 07-02");
         assert_eq!(text_as(day, "%b %-d"), "Jul 2");
+        // The ISO week, whose year is not always the day's.
+        assert_eq!(text_as(day, "%G-W%V"), "2026-W27");
+        assert_eq!(text_as(d("2027-01-01"), "%G-W%V"), "2026-W53");
     }
 
     #[test]
@@ -213,6 +218,7 @@ mod tests {
         let monday = d("2026-06-29");
         let week: Vec<Weekday> = (0..7).map(|n| weekday(add(monday, n))).collect();
         assert_eq!(week, [Mon, Tue, Wed, Thu, Fri, Sat, Sun]);
+        assert!(week.iter().zip(0..).all(|(w, n)| *w as i64 == n));
     }
 
     #[test]
