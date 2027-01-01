@@ -34,9 +34,9 @@ pub(super) fn run(stop: &mut Stop) -> Verdict {
     if crate::mtime(&f).zip(recent).is_some_and(|(t, r)| t > r) {
         return None;
     }
-    let had: u64 = fs::read_to_string(&f)
-        .ok()
-        .and_then(|t| t.trim().parse().ok())
+    let had: u64 = crate::store::read_or_set_aside(&f)?
+        .trim()
+        .parse()
         .unwrap_or(0);
     // lossy: only stamps the read time; one not stamped asks Prometheus again next Stop
     let _ = fs::write(&f, format!("{had}\n"));
