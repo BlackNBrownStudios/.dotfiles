@@ -220,6 +220,8 @@ fn closed_for(name: &str, comment: &str, line: &str) -> Reap {
     r.s.ok("agent-core forge dir", "/tmp")
         .ok("closedAt,comments", &close)
         .ok("agent-core forge view", "{}")
+        // The item's own PR is read twice, by the settle and by `replaced`, then the PR it names.
+        .ok("agent-core pr-ci line", "CLOSED -")
         .ok("agent-core pr-ci line", "CLOSED -")
         .ok("agent-core pr-ci line", line);
     r.pass.pr_snap.insert("o/r#4".into(), "CLOSED -".into());
