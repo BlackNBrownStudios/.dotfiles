@@ -1016,7 +1016,7 @@ fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
 fn ci_runs_on(s: &Script, runs: &[(&str, &str, String)]) {
     let rows: Vec<String> = runs
         .iter()
-        .map(|(sha, id, _)| format!("{sha} {id}"))
+        .map(|(sha, id, _)| format!("{sha} {id} false"))
         .collect();
     s.ok("actions/artifacts?name=fleet-bin", &rows.join("\n"));
     for (_, id, fleet) in runs {
@@ -1067,7 +1067,7 @@ fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_onc
     let s = script();
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
+    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11 false"));
     s.ok("actions/workflows/tests.yml", "");
     let root = f.root();
     let staged = Rc::new(RefCell::new(None));
@@ -1421,7 +1421,7 @@ fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_mai
         g(&f.public, &["rev-parse", "HEAD"]),
         g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]),
     );
-    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
+    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11 false"));
     let (private, push) = (f.private.clone(), format!("{landed}:refs/heads/main"));
     s.effect("run download 11 ", move |args| {
         artifact(args.last().unwrap(), &fleet);

@@ -786,31 +786,43 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
 /// (ar-13150); the artifact names its run's head sha, so one list answers all three shas.
 fn ci_runs(conf: &Conf, shas: &[&str]) -> Result<HashMap<String, String>, String> {
     let repo = &conf.repo;
-    let mut found: HashMap<String, String> = HashMap::new();
+    let mut found: HashMap<String, u64> = HashMap::new();
     for page in 1..=ARTIFACT_PAGES {
         let rows = gh(&[
             "api",
             &format!("repos/{repo}/actions/artifacts?name=fleet-bin&per_page=100&page={page}"),
             "--jq",
-            r#".artifacts[] | select(.expired | not) | "\(.workflow_run.head_sha) \(.workflow_run.id)""#,
-        ])?;
+            r#".artifacts[] | "\(.workflow_run.head_sha) \(.workflow_run.id) \(.expired)""#,
+        ]);
+        // A later page that fails keeps what the earlier ones found: the gate then takes those runs.
+        let rows = match rows {
+            Ok(r) => r,
+            Err(_) if page > 1 => break,
+            Err(e) => return Err(e),
+        };
         let mut n = 0;
-        for (sha, id) in rows.lines().filter_map(|l| l.split_once(' ')) {
+        for row in rows.lines() {
+            let mut w = row.split(' ');
+            let (Some(sha), Some(id), Some(expired)) = (w.next(), w.next(), w.next()) else {
+                continue;
+            };
             n += 1;
-            if shas.contains(&sha) && id.bytes().all(|b| b.is_ascii_digit()) {
-                found
-                    .entry(sha.to_string())
-                    .or_insert_with(|| id.to_string());
+            let Ok(id) = id.parse::<u64>() else { continue };
+            if expired == "false" && shas.contains(&sha) {
+                let best = found.entry(sha.to_string()).or_insert(id);
+                *best = (*best).max(id);
             }
         }
+        // Raw rows, expired ones included: a full page may have a next.
         if n < 100 || shas.iter().all(|s| found.contains_key(*s)) {
             break;
         }
     }
-    Ok(found)
+    Ok(found.into_iter().map(|(k, v)| (k, v.to_string())).collect())
 }
 
-/// Pages of the artifact list `ci_runs` reads at most, 100 artifacts each.
+/// Pages of the artifact list `ci_runs` reads at most, 100 artifacts each (newest first; a sha whose artifact is older
+/// reads as no run, which the gate refuses with its remedy, never as a pass). Only tests.yml uploads the name `fleet-bin`.
 const ARTIFACT_PAGES: u32 = 3;
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
