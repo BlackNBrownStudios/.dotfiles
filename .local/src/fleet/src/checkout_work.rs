@@ -1,8 +1,7 @@
 //! A checkout's work that has not landed: the files its branch holds ahead of a base whose content
 //! the base has not kept (`ahead_paths`, `unlanded`), and the dirty files that are the session's own
 //! (`dirty_paths`). One home for the rule: fleet-sessions reads it in process (sessions/gitfacts.rs,
-//! handed.rs, held.rs), and a fleet worker's panel (`wp_git` in `.local/lib/fleet-worker-panel.sh`)
-//! asks `agent-core checkout` (core_cli/checkout.rs), the binary every worker builds.
+//! handed.rs, held.rs), and so does a fleet worker's panel (sessions/worker_panel.rs).
 
 use crate::queue::planscan::realpath_m;
 use agent_core::cmd::stdout_of;
@@ -611,7 +610,7 @@ fn scratch_dir() -> std::io::Result<PathBuf> {
 
 /// The commit the superproject's default branch pins for `dir` when `dir` is a submodule and this
 /// clone has that commit. `base_of` names that branch for the superproject (a pass's fetch then
-/// default base; a worker's `wp_base`). A submodule's own default branch says nothing about what
+/// default base; a worker's `worker_panel::base`). A submodule's own default branch says nothing about what
 /// landed: the pin may sit on a pin-merge commit another session owns, off master by design
 /// (2026-11-16 unity-core-playground-agent-20 read STALLED "3 file(s) not on the default branch"
 /// with a clean tree and HEAD the pin on origin/main).

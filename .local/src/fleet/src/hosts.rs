@@ -1,12 +1,10 @@
 //! The fleet roster: home-config's `ansible/inventory.yml` read as the fleet's hosts, its fetch, and
-//! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The
-//! panel walk stays in that lib: it runs ssh and tmux; the ssh path is `host_ssh.rs`.
+//! the worker panel file. The ssh path is `host_ssh.rs`, the panel's read and walk
+//! `sessions/worker_panel.rs` and `sessions/collect/remote.rs`, the verbs `core_cli/hosts.rs`.
 //!
 //! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS and _FH_PANEL_SECS) are [`DEFAULTS`];
 //! [`Cfg::from_env`] reads each from the environment and falls back to it, so a Rust caller
-//! (fleet-bench's worktrees op) reads the roster with no bash. The lib keeps its own copies of the
-//! two other bash tools read (FLEET_HOSTS_GROUP, FLEET_FETCH_SECS); `agent-core hosts default NAME`
-//! is what tests/unit/fleet_hosts.bats holds them to.
+//! (fleet-bench's worktrees op) reads the roster with no bash.
 
 use agent_core::files::{flock_within, Mode};
 use agent_core::files::{touch, with_suffix};
@@ -41,7 +39,7 @@ pub fn short_name() -> String {
     name.split('.').next().unwrap_or_default().to_string()
 }
 
-/// This machine's fleet name: FLEET_HOST, else its short name (fleet-hosts.sh).
+/// This machine's fleet name: FLEET_HOST, else its short name.
 pub fn this_host() -> String {
     std::env::var("FLEET_HOST")
         .ok()
@@ -131,7 +129,7 @@ pub const DEFAULTS: [(&str, &str); 4] = [
     ("FLEET_CI_HOSTS_GROUP", "ci_hosts"),
     // seconds a fetch may take before the roster stays as last fetched
     ("FLEET_FETCH_SECS", "20"),
-    // seconds a worker's panel read may run, which a `ran past` note names (fleet-hosts.sh's own line)
+    // seconds a worker's panel read may run, which a `ran past` note names
     ("_FH_PANEL_SECS", "45"),
 ];
 
@@ -661,8 +659,8 @@ pub fn list(cfg: &Cfg, group: &str) -> Vec<Value> {
     text(cfg).map_or_else(Vec::new, |t| hosts_of(&t, group))
 }
 
-/// The fleet roster, one JSON object a line: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's
-/// once-per-shell copy, or a test's) when it holds one, else read now. A caller that starts others
+/// The fleet roster, one JSON object a line: the caller's FLEET_HOSTS_JSON (a parent's read,
+/// or a test's) when it holds one, else read now. A caller that starts others
 /// that read it hands them this text as their FLEET_HOSTS_JSON.
 pub fn roster_text() -> String {
     std::env::var("FLEET_HOSTS_JSON").unwrap_or_else(|_| {
@@ -705,7 +703,7 @@ pub fn but(rows: &[Value], me: &str) -> Vec<String> {
     names.filter(|n| n != me).collect()
 }
 
-/// The names on the roster but this machine's (fleet-hosts.sh fleet_peers). A machine with no
+/// The names on the roster but this machine's. A machine with no
 /// home-config has no peers; a roster that does not read is an error, so it is not taken for that.
 pub fn peers(cfg: &Cfg) -> Result<Vec<String>, String> {
     Ok(but(&rows(cfg)?, &this_host()))

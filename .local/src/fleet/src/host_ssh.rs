@@ -1,5 +1,5 @@
-//! The one ssh path to a worker (plan P287): `agent-core hosts run WORKER CMD...` and
-//! `agent-core hosts ssh DEST [OPTS...] -- CMD...` (fleet-hosts.sh's `fleet_host_run` calls the first).
+//! The one ssh path to a worker (plan P287): `fleet-host-run WORKER CMD...` ([`cli`]) and
+//! `agent-core hosts ssh DEST [OPTS...] -- CMD...`.
 //! Each argument reaches the worker single-quoted, with ~/.local/bin first on PATH and a UTF-8 LANG
 //! when it set none; the command's own exit comes back, 255 being ssh's (a host that did not answer).
 //!
@@ -20,10 +20,11 @@ use std::time::{Duration, Instant};
 /// `timeout -k`: seconds a call that ignored the deadline's TERM has before KILL.
 const KILL_AFTER: &str = "5"; // mechanism: coreutils timeout(1) grace
 /// ssh's ConnectTimeout and ServerAliveInterval when FLEET_SSH_TIMEOUT sets none.
-const SSH_SECS: &str = "5"; // mechanism: the ConnectTimeout default; fleet-hosts.sh passes its FLEET_SSH_TIMEOUT
+const SSH_SECS: &str = "5"; // mechanism: the ConnectTimeout default; FLEET_SSH_TIMEOUT sets another
 /// What a worker's non-interactive shell lacks: ~/.local/bin on PATH and a UTF-8 locale.
 const REMOTE_ENV: &str = r#"PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env"#;
-const NO_COMMAND: &str = "fleet-hosts: fleet_host_run <worker> <command> [args...]: no command after the NAME=VALUE words";
+const NO_COMMAND: &str =
+    "fleet-host-run: <worker> <command> [args...]: no command after the NAME=VALUE words";
 
 /// The caller's settings, read once.
 #[derive(Debug, Default, PartialEq)]
@@ -280,7 +281,18 @@ fn guarded(dest: &str, e: &Env, call: impl FnOnce() -> i32) -> i32 {
     rc
 }
 
-/// `agent-core hosts run`: one command on the worker, or here when the worker is this machine.
+/// `fleet-host-run`'s verbs: a worker and its command.
+pub fn cli(args: &[String]) -> i32 {
+    match args {
+        [worker, cmd @ ..] if !cmd.is_empty() => run(worker, cmd.to_vec(), &Env::from_env()),
+        _ => {
+            eprintln!("usage: fleet-host-run <worker> <command> [args...]");
+            2
+        }
+    }
+}
+
+/// `fleet-host-run`: one command on the worker, or here when the worker is this machine.
 pub fn run(worker: &str, cmd: Vec<String>, e: &Env) -> i32 {
     run_in(worker, cmd, e, None)
 }
@@ -294,10 +306,15 @@ fn run_in(worker: &str, cmd: Vec<String>, e: &Env, roster: Option<&[Value]>) -> 
     }
 }
 
-/// The argv [`run`] starts for `worker`, with no deadline: for a caller that runs it itself (tmx
-/// attaches over it, and reads a reply back). The exit when there is none to start.
-pub fn argv(worker: &str, cmd: Vec<String>, e: &Env) -> Result<Vec<String>, i32> {
-    Ok(match route(worker, cmd, None)? {
+/// The argv [`run`] starts for `worker`: for a caller that runs it itself (tmx attaches over it, and
+/// reads a reply back). The exit when there is none to start. `roster` as [`run_in`] reads it.
+pub fn argv(
+    worker: &str,
+    cmd: Vec<String>,
+    e: &Env,
+    roster: Option<&[Value]>,
+) -> Result<Vec<String>, i32> {
+    Ok(match route(worker, cmd, roster)? {
         (cmd, None) => here_argv(&cmd, e),
         (cmd, Some((dest, opts))) => ssh_argv(&dest, &opts, &cmd, e),
     })

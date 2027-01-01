@@ -128,7 +128,7 @@ pub fn pane_server(target: &str) -> &str {
     }
 }
 
-/// The one ssh path, fleet-host-run (fleet-hosts.sh's `fleet_host_run`), is here: a worker's row
+/// The one ssh path, fleet-host-run, is here: a worker's row
 /// is skipped when not.
 pub fn hosts_ok(ctx: &Ctx) -> bool {
     ctx.bin.join("fleet-host-run").is_file()

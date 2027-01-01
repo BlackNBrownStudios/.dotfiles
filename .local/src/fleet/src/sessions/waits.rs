@@ -108,9 +108,9 @@ fn split_tab(line: &str) -> (&str, &str) {
     }
 }
 
-/// The `(pid, command line)` of each process the wait reads: the lines of `procs` (wp_procs' pick,
+/// The `(pid, command line)` of each process the wait reads: the lines of `procs` (probes::procs_of's pick,
 /// running in the session's checkout or below its claude), or with `wait` the procs its worker
-/// read for the row (wp_wait's `.procs`, each `[pid, cwd, args]`). Not read: a claude (its argv
+/// read for the row (worker_panel's `wait.procs`, each `[pid, cwd, args]`). Not read: a claude (its argv
 /// carries a dispatch prompt naming agent-land), and a shell's `-c` line, which holds unevaluated
 /// command text (git's `-c` sets configuration on a real git process, so a git_checkout stays).
 pub fn wait_procs(procs: &str, wait: &str) -> Vec<(String, String)> {
@@ -577,7 +577,7 @@ mod tests {
     #[test]
     fn a_worker_rows_live_wait_reads_from_the_processes_its_worker_listed() {
         // ar-7461: a worker session read STALLED while its gate ran under a Monitor. A worker's own
-        // /proc read: fleet_hosts.bats wp_wait.
+        // /proc read: fleet_hosts.bats, worker-panel.
         let s = Scratch::new("waits-worker");
         let conf = s.0.join("time-use.conf");
         write(&conf, "gate gate-run.sh\n");

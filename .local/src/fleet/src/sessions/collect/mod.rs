@@ -76,7 +76,7 @@ pub struct Cfg<'a> {
     pub parked: &'a str,
     /// The two checkouts stow deploys (PUB, PRIV).
     pub checkouts: [&'a str; 2],
-    /// fleet-hosts.sh's _FH_PANEL_SECS, the worker walk's.
+    /// hosts.rs's _FH_PANEL_SECS, the worker walk's.
     pub panel_secs: &'a str,
     /// FLEET_SHARED_RED_OWN.
     pub shared_own: &'a str,

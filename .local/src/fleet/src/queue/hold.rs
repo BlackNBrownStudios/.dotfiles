@@ -5,8 +5,8 @@
 //! every answer an external program gives is asked once per call, so
 //! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
 //!
-//! The rbw host hop (fleet_host_run) is shared bash: this runs
-//! agent-queue's own `glue` verb for it and the forge reads (glue.rs), as one program, until the forge client is ported (P43).
+//! The rbw host hop (fleet-host-run) and the forge reads go through agent-queue's own `glue` verb
+//! (glue.rs), as one program, until the forge client is ported (P43).
 
 use super::gatetag::Gate;
 use super::{asks, gate, gatetag, owners, store, tags, writers};

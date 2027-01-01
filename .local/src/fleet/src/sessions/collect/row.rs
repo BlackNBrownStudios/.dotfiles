@@ -732,7 +732,7 @@ fn panel_cells(v: &Value) -> Vec<String> {
     } else {
         or_dash(s(v.at("plan_file")))
     };
-    // wwait: a worker row's live processes, read on the worker (wp_wait); empty for a local
+    // wwait: a worker row's live processes, read on the worker (worker_panel.rs); empty for a local
     // row, which reads /proc here.
     let wwait = match v.at("wait") {
         w @ Value::Obj(_) if worker => w.to_json(),

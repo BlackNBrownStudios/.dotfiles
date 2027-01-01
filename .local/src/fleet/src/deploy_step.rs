@@ -387,7 +387,7 @@ impl Run {
     ) -> Result<(std::process::Child, std::io::PipeReader), i32> {
         let mut cmd = vec!["bash".to_string(), "-c".into(), script.into(), NAME.into()];
         cmd.extend(args.iter().map(|a| a.to_string()));
-        let argv = host_ssh::argv(&self.host, cmd, &self.hosts)?;
+        let argv = host_ssh::argv(&self.host, cmd, &self.hosts, None)?;
         let joined = std::io::pipe().and_then(|(r, w)| Ok((r, w.try_clone()?, w)));
         let (r, w1, w2) = joined.map_err(|e| {
             eprintln!("agentctl-deploy-step: no pipe: {e}");

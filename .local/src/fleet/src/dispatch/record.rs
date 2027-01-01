@@ -126,7 +126,7 @@ fn text(path: &Path) -> String {
 }
 
 /// One read of the roster for a whole fan-out: the workers, and the roster every `fleet-host-run`
-/// is handed so none reads it again (fleet-hosts.sh fleet_hosts).
+/// is handed so none reads it again (hosts::roster).
 struct Fleet {
     names: Vec<String>,
     json: String,

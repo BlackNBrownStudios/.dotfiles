@@ -498,7 +498,7 @@ fn counts(order: &str, sessions: &[Value]) -> Value {
     Value::Obj(keys.iter().map(|k| (k.text(), count(k))).collect())
 }
 
-/// The machine that wrote this (fleet-hosts.sh FLEET_HOST): a row with no host runs here.
+/// The machine that wrote this (FLEET_HOST): a row with no host runs here.
 fn host(h: &str) -> Value {
     Some(h)
         .filter(|h| !h.is_empty())

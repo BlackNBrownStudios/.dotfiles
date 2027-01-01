@@ -145,7 +145,7 @@ impl Run<'_> {
 
 /// The last `n` lines of the file, read back from its end in blocks, so a transcript of hundreds
 /// of MB costs its tail only.
-fn tail_lines(path: &Path, n: usize) -> Vec<String> {
+pub(super) fn tail_lines(path: &Path, n: usize) -> Vec<String> {
     const BLOCK: u64 = 1 << 20; // mechanism: read size, not a limit
     let Ok(mut f) = fs::File::open(path) else {
         return Vec::new();
