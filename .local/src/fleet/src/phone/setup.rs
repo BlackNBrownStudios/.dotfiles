@@ -73,10 +73,7 @@ fn ok(out: &mut dyn Write, msg: &str) {
 
 /// Runs CMD with ARGS, output to the terminal; true when it exits 0.
 fn run(cmd: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> bool {
-    Command::new(cmd)
-        .args(args)
-        .status()
-        .is_ok_and(|s| rc_of(s) == 0)
+    fleet_base::status(Command::new(cmd).args(args)).is_ok_and(|s| rc_of(s) == 0)
 }
 
 fn packages(out: &mut dyn Write) -> Result<(), String> {
@@ -154,9 +151,7 @@ fn sshd(input: &mut dyn BufRead, out: &mut dyn Write) {
     }
     let _ = run("sshd", &[]);
     ok(out, "sshd up on :8022 (and at boot via Termux:Boot)");
-    let ip = Command::new("tailscale")
-        .args(["ip", "-4"])
-        .output()
+    let ip = fleet_base::output(Command::new("tailscale").args(["ip", "-4"]))
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .and_then(|s| s.lines().next().map(str::to_string))

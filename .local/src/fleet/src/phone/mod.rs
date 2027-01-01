@@ -7,7 +7,7 @@
 //! it, so no C cross toolchain; rustup adds the target on first use). Cargo's output goes to stderr, the tar to stdout,
 //! so nothing but the archive reaches the pipe. Usage: `usage.txt`.
 //!
-//! - DOTFILES_DIR   the host's clone (default ~/.dotfiles)
+//! - DOTFILES         the host's clone (default ~/.dotfiles)
 //! - PHONE_BINS_FILE  the bins, "<crate dir under .local/src> <bin>" a line (default the clone's .config/phone-bins/bins)
 
 mod setup;
@@ -78,13 +78,6 @@ fn fail(msg: &str) -> i32 {
     1
 }
 
-fn clone_dir() -> PathBuf {
-    PathBuf::from(var_or(
-        "DOTFILES_DIR",
-        &format!("{}/.dotfiles", var("HOME")),
-    ))
-}
-
 /// `PATH` for the build: a non-interactive ssh run has no login profile, so rustup's bin dir may be missing.
 fn build_path() -> String {
     format!("{}/.cargo/bin:{}", var("HOME"), var("PATH"))
@@ -99,12 +92,8 @@ fn build(src: &Path, b: &Bin) -> Result<(), String> {
     let path = build_path();
     let run = |mut c: Command, what: &str| -> Result<(), String> {
         let out = to_stderr().map_err(|e| e.to_string())?;
-        let st = c
-            .env("PATH", &path)
-            .stdin(Stdio::null())
-            .stdout(out)
-            .status()
-            .map_err(|e| format!("{what}: {e}"))?;
+        c.env("PATH", &path).stdin(Stdio::null()).stdout(out);
+        let st = fleet_base::status(&mut c).map_err(|e| format!("{what}: {e}"))?;
         match rc_of(st) {
             0 => Ok(()),
             rc => Err(format!("{what} exited {rc}")),
@@ -135,7 +124,7 @@ pub fn run_bins(args: &[String]) -> i32 {
         eprint!("{PHONE_BINS_USAGE}");
         return 2;
     }
-    let clone = clone_dir();
+    let clone = PathBuf::from(crate::deploy::pub_repo());
     let file = PathBuf::from(var_or(
         "PHONE_BINS_FILE",
         &clone.join(".config/phone-bins/bins").to_string_lossy(),
@@ -164,7 +153,7 @@ pub fn run_bins(args: &[String]) -> i32 {
         .arg("-C")
         .arg(src.join("target").join(TARGET).join("release"))
         .args(chosen.iter().map(|b| b.name.as_str()));
-    match tar.status() {
+    match fleet_base::status(&mut tar) {
         Ok(st) if rc_of(st) == 0 => 0,
         Ok(st) => fail(&format!("tar exited {}", rc_of(st))),
         Err(e) => fail(&format!("tar: {e}")),
