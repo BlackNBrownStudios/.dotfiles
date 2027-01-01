@@ -389,12 +389,11 @@ fn waiting(
     landed: &HashSet<String>,
 ) -> bool {
     let head = line.split("<!--").next().unwrap_or(line);
-    head.split_whitespace().any(|w| {
-        (w.strip_prefix("#at/")
-            .is_some_and(|at| crate::at_gate::opens(at, today).is_none_or(|at| at >= cut)))
-            || w.strip_prefix("#after/")
-                .is_some_and(|id| open.contains(id) && !landed.contains(id))
-    })
+    crate::at_gate::tags(line).any(|at| crate::at_gate::opens(at, today).is_none_or(|at| at >= cut))
+        || head
+            .split_whitespace()
+            .filter_map(|w| w.strip_prefix("#after/"))
+            .any(|id| open.contains(id) && !landed.contains(id))
 }
 
 /// Lock version `cur`'s window as a sprint of `minutes` from `now`: the human's call

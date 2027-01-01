@@ -6,7 +6,7 @@
 //! Spelling only, one tag to one tag: a row gate that means more than its tag (an `ask/<id>` that
 //! names no option, a dated `nightly/`) becomes item tags by `tags::queue_tag` first.
 
-use super::glob::matches as glob;
+use agent_core::at_gate::At;
 
 /// One gate tag, each value in the colon form's payload so a reader has one shape to read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,6 +138,14 @@ pub fn item_form(tags: &str) -> String {
         .join(" ")
 }
 
+fn at(a: At) -> Gate {
+    if a.dated() {
+        Gate::Moment(a.colon_form())
+    } else {
+        Gate::Clock(a.colon_form())
+    }
+}
+
 fn colon(tag: &str) -> Option<Gate> {
     let (kind, v) = tag.split_once(':')?;
     if v.is_empty() {
@@ -145,14 +153,7 @@ fn colon(tag: &str) -> Option<Gate> {
     }
     let v = v.to_string();
     Some(match kind {
-        "at" if glob("[0-9][0-9]:[0-9][0-9]", &v) => Gate::Clock(v),
-        "at" if glob(
-            "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]",
-            &v,
-        ) =>
-        {
-            Gate::Moment(v)
-        }
+        "at" => at(At::colon(&v)?),
         "pr" => Gate::Pr(v),
         "rbw" => Gate::Rbw(v),
         "ask" => Gate::Ask(v),
@@ -169,14 +170,7 @@ fn board(tag: &str) -> Option<Gate> {
         return None;
     }
     Some(match kind {
-        "at" if glob("[0-9][0-9][0-9][0-9]", v) => Gate::Clock(format!("{}:{}", &v[..2], &v[2..])),
-        "at" if glob(
-            "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/[0-9][0-9][0-9][0-9]",
-            v,
-        ) =>
-        {
-            Gate::Moment(format!("{}T{}:{}", &v[..10], &v[11..13], &v[13..]))
-        }
+        "at" => at(At::board(v)?),
         "pr" => {
             let (repo, n) = v.rsplit_once('/')?;
             if !repo.contains('/') || n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
@@ -276,6 +270,10 @@ mod tests {
         for t in [
             "at/2027-01-21",
             "at/9",
+            "at/2599",
+            "at:25:99",
+            "at/2026-02-31/0900",
+            "at:2026-02-31T09:00",
             "pr/o/42",
             "pr/o/r/x",
             "ask/",
