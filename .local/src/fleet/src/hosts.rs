@@ -49,6 +49,23 @@ pub fn this_host() -> String {
         .unwrap_or_else(short_name)
 }
 
+/// The `host:` a start on this machine records: its fleet name ([`this_host`]) when the roster lists it,
+/// whoever holds the lease, else nothing. A start with no host: reads as whichever machine reads it: the
+/// holder's reap judged a live worker session gone (ar-5957), and a return from another machine killed
+/// that machine's session of the same name (ar-13004). A host the reap cannot reach (not on the roster)
+/// stays off the item, since reap reads an unlisted host as a gone session.
+pub fn start_host() -> String {
+    let me = this_host();
+    let listed = roster()
+        .iter()
+        .any(|h| h.get("name").and_then(Value::as_str) == Some(me.as_str()));
+    if listed {
+        me
+    } else {
+        String::new()
+    }
+}
+
 /// Another machine holds the fleet lease: `fleet-lease held` says 1 only then, 2 with no holder known.
 pub fn lease_elsewhere() -> bool {
     const HELD_ELSEWHERE: i32 = 1; // mechanism: fleet-lease held's exit code
@@ -183,7 +200,7 @@ impl Cfg {
 /// The home-config checkout project-map names, the roster's home. None when no map names one; a
 /// malformed map says so on stderr (project-map's own warning).
 pub fn inventory_repo() -> Option<String> {
-    let reg = project_map::Registry::load()?;
+    let reg = project_map::Registry::from_path(&crate::map_path())?;
     reg.repo_path("home-config")
         .filter(|p| !p.is_empty())
         .map(str::to_string)
