@@ -37,8 +37,9 @@ pub(super) fn red_hold(pass: &mut Pass, slug: &str, it: &Value, pr: &str, head: 
     true
 }
 
-/// Why REPO's BASE is still red, None once it reads green. Only a green read ends a red: one that failed or was killed
-/// leaves it standing (ar-12648).
+/// Why REPO's BASE still holds its PRs, None once it reads green. The rule is the landing's own (land/gate/redmain.rs):
+/// an unreadable ledger holds nothing, so a ledger that stays broken parks no PR for good, and the landing reads it again
+/// before it enqueues; an interrupted read leaves the red standing (ar-12648).
 fn still_red(repo: &str, base: &str, dir: &str) -> Option<String> {
     let tip;
     let mut words = ask(repo, base).to_vec();
@@ -57,7 +58,11 @@ fn still_red(repo: &str, base: &str, dir: &str) -> Option<String> {
     match r.code {
         0 => None,
         1 => Some(r.out.trim_end().replace('\n', "; ")),
-        rc => Some(format!("hub-cases red-main exit {rc}: {}", last_line(&r))),
+        rc if rc > 128 => Some(format!("hub-cases killed by signal {}", rc - 128)),
+        rc => {
+            logline(&format!("the red {base} of {repo} could not be read (hub-cases red-main exit {rc}: {}); its PRs go to their landings, which read it again", last_line(&r)));
+            None
+        }
     }
 }
 
@@ -103,7 +108,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_green_read_ends_a_red() {
+    fn a_red_or_interrupted_read_holds_and_an_unreadable_ledger_does_not() {
         for (rc, out, err, want) in [
             (0, "", "", None),
             (
@@ -112,17 +117,13 @@ mod tests {
                 "",
                 Some("a.bats: x failed; b.bats: y failed"),
             ),
-            (
-                2,
-                "",
-                "Permission denied\n",
-                Some("hub-cases red-main exit 2: Permission denied"),
-            ),
-            (143, "", "", Some("hub-cases red-main exit 143: ")),
+            (2, "", "Permission denied\n", None),
+            (143, "", "", Some("hub-cases killed by signal 15")),
         ] {
             let s = Script::new();
             s.ok("agent-core forge repo-remote /r/p o/r", "origin\n")
-                .on("hub-cases", rc, out, err);
+                .on("hub-cases", rc, out, err)
+                .ok("logger", "");
             assert_eq!(still_red("o/r", "main", "/r/p").as_deref(), want);
             assert_eq!(
                 s.count("hub-cases red-main --repo o/r --base main --tip origin/main"),
