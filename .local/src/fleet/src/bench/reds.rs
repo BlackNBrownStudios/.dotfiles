@@ -38,9 +38,8 @@ pub struct Facts {
     pub rowed: Vec<(String, String)>,
     /// What the last triage pass read red; None when no pass finished lately (`seen`).
     pub seen: Option<Seen>,
-    /// How long a watch stays tripped before triage files it (TRIAGE_WATCH_AFTER).
-    pub patience: f64,
-    /// Triage's rule for a closed fix its probe cannot read yet (Cause::proving).
+    /// Triage's patience: how long a watch stays tripped before it is filed (`after`), and whether a
+    /// closed fix's probe cannot read it yet (Cause::proving).
     pub(crate) proves: Cause,
     pub now: f64,
     /// How long a merged cleanup holds before it reads held.
@@ -462,7 +461,9 @@ fn triage_owner(miss: &Value, red: &str, f: &Facts) -> R<Value> {
     }
     let due = match (row, watch) {
         (Some(_), _) => true,
-        (None, Some(w)) => f.watches.at(&w).as_f64().unwrap_or(0.0) + f.patience <= seen.at,
+        (None, Some(w)) => {
+            f.watches.at(&w).as_f64().unwrap_or(0.0) + f.proves.after as f64 <= seen.at
+        }
         (None, None) => red.starts_with("fix(hold): "),
     };
     Ok(if due && ep0(miss, "finished")? <= seen.at {
@@ -823,7 +824,6 @@ mod tests {
             moved: v("{}"),
             rowed: vec![],
             seen: None,
-            patience: 1800.0,
             proves: Cause::patience(1_796_741_527, 1800, 86_400, 35 * 86_400),
             now: 1_796_741_527.0,
             hold_s: 86_400.0,
