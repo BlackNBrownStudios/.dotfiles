@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 use agent_core::scratch::Scratch;
 
 /// A scratch vault holding two orgs laid out like the live one: `personal` rooted at the
@@ -300,7 +301,7 @@ fn unreasoned_counts_open_priorities_with_no_reason() {
 // share; tagged, closed, placeholder and child rows are not counted (the negative control).
 #[test]
 fn untriaged_counts_open_untagged_rows_and_the_old_ones() {
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let today = day::new(2026, 11, 9).unwrap();
     let sheet = "## Tasks\n\
             - [ ] fine #low #c1101\n\
             - [ ] new today #c1109\n\

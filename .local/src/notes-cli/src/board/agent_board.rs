@@ -147,12 +147,13 @@ mod tests {
     use super::super::*;
     use super::{holders_record, recount, sort, Answer, Hop};
     use agent_core::board_count::Record;
+    use agent_core::day;
 
     // Open is the OPEN tile's count: hub-core cannot link this crate, so both suites read one
     // table (`tests/fixtures/agent-board.tsv`) and pin their rule to it.
     #[test]
     fn on_agent_board_matches_the_shared_agent_board_fixture() {
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let today = day::new(2026, 11, 30).unwrap();
         let sheet = std::path::Path::new("README.md");
         let mut n = 0;
         let rows = include_str!("../../../../../tests/fixtures/agent-board.tsv")
@@ -213,7 +214,7 @@ mod tests {
              - [/] fix(ui): started early #at/2026-11-20/0900 <!-- id:dm-4 -->\n\
              - [ ] fix(ui): an agent row ready <!-- id:dm-5 -->\n",
         );
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let today = day::new(2026, 11, 4).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
         let held: Vec<_> = rows
             .iter()
@@ -232,7 +233,7 @@ mod tests {
             "dm-2 to dm-5: the held human row alone is out, and dm-4 is started, so no open agent row"
         );
         // Negative control: the date reached, the row counts again (the gate is read, never stored).
-        let later = chrono::NaiveDate::from_ymd_opt(2026, 11, 21).unwrap();
+        let later = day::new(2026, 11, 21).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, later);
         assert!(rows.iter().all(|r| !r.held()));
         let t = totals_of(&rows, std::slice::from_ref(&proj));
@@ -271,7 +272,7 @@ mod tests {
     #[test]
     fn the_board_is_sorted_by_dispatchs_record_and_adds_up_to_its_open_rows() {
         let dir = sorted_sheet();
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let today = day::new(2026, 11, 4).unwrap();
         let (proj, mut rows) = feed_for_dir("bnb", "demo", &dir, today);
         let mut projects = [proj];
         let record: Record = serde_json::from_str(
@@ -338,7 +339,7 @@ mod tests {
     #[test]
     fn a_machine_off_the_lease_counts_by_the_holders_record_whatever_its_own_copy() {
         let dir = sorted_sheet();
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let today = day::new(2026, 11, 4).unwrap();
         let local = dir.join("row-state.json");
         let count = |record: Result<Record, String>| {
             let (proj, mut rows) = feed_for_dir("bnb", "demo", &dir, today);

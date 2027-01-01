@@ -1,6 +1,6 @@
 //! The open PRs' readers and views around prs.rs's classing (plan P148): prs_forgejo's shape for a
 //! Forgejo repo's PRs, and cmd_prs' `--check` lines and its summary, with the one line per PR and
-//! per branch they share (the entry's PRS_LINE). The bash keeps the reads.
+//! per branch they share. native/prs.rs makes the reads.
 
 use super::reds::key;
 use super::vals::each;

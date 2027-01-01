@@ -182,10 +182,13 @@ pub(crate) fn lost_line(it: &Value) -> Option<String> {
 
 /// The `routed:` a start of the item on `harness` records: none on claude, so an earlier route's
 /// record cannot make a later hand pin of that harness read as no pin; else the item's own, which
-/// start_item sets for a routed start.
+/// start_item sets for a routed start. A harness the item's worker named is no hand pin either, so the
+/// next start reads the worker again.
 pub fn routed(it: &Value, harness: &str) -> String {
     if harness == "claude" {
         String::new()
+    } else if super::stage_worker::harness(it) == harness {
+        harness.to_string()
     } else {
         key_text(it, "routed")
     }
@@ -346,6 +349,9 @@ mod tests {
         let it = v(r#"{"routed":"qwen"}"#);
         assert_eq!(routed(&it, "qwen"), "qwen");
         assert_eq!(routed(&v("{}"), "qwen"), "");
+        // the worker's harness is recorded as a route's, never as a pin
+        let laid = v(r#"{"agent":"codex","worker_harness":"codex"}"#);
+        assert_eq!(routed(&laid, "codex"), "codex");
         // NEGATIVE CONTROL: claude records none, whatever the item says
         assert_eq!(routed(&it, "claude"), "");
     }

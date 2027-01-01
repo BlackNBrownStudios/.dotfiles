@@ -31,7 +31,7 @@ fn by_dims(list: &str) -> Option<String> {
     Some(ordered.join(","))
 }
 
-/// The newest outcome row of each session, whole (core.sh outcomes_newest).
+/// The newest outcome row of each session, whole.
 pub(crate) fn outcomes_newest() -> String {
     let Ok(dir) = conf::outcomes_dir() else {
         return String::new();
@@ -45,7 +45,7 @@ pub(crate) fn outcomes_newest() -> String {
     }
 }
 
-/// The PR-CI rows a session claims, one a line (core.sh ci_claimed); a repo with sections also
+/// The PR-CI rows a session claims, one a line; a repo with sections also
 /// holds every other merged PR, and only `sections` and the review itself read those.
 pub(super) fn ci_claimed(ci: &Path) -> String {
     let Ok(text) = fs::read_to_string(ci) else {
@@ -417,7 +417,11 @@ pub fn effect_verb(args: &[String]) -> i32 {
 fn kpi_values() -> Result<kpi::Rows, String> {
     let outcomes = board::values_in(&outcomes_newest(), "outcomes")?;
     let ci = json::values(&ci_claimed(&ci_path()?));
-    Ok(kpi::Rows::of(outcomes, ci, &conf::tokens_dir()?))
+    Ok(kpi::Rows::of(
+        outcomes,
+        ci,
+        &agent_core::store::dir("token-usage").map_err(|e| e.to_string())?,
+    ))
 }
 
 /// The rows every KPI op reads, as its flags: the newest outcome row of each session, the claimed CI
@@ -433,7 +437,7 @@ pub(super) fn kpi_rows() -> Option<KpiRows> {
     let ci = ci_path()
         .and_then(|p| Temp::new(ci_claimed(&p).as_bytes()))
         .ok()?;
-    let tokens = conf::tokens_dir().ok()?;
+    let tokens = agent_core::store::dir("token-usage").ok()?;
     let args = vec![
         "--outcomes".into(),
         outcomes.arg(),

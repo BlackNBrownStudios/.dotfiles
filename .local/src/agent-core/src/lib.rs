@@ -17,6 +17,8 @@ pub mod account;
 pub mod admission;
 pub mod agent;
 pub mod asks;
+#[cfg(feature = "md")]
+pub mod at_gate;
 pub mod audit;
 pub mod board_count;
 pub mod board_feed;

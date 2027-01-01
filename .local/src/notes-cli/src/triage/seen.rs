@@ -18,6 +18,7 @@
 
 use super::{Line, Out, Pass};
 use crate::ingest::Event;
+use agent_core::day;
 use fleet_base::ere::Ere;
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
@@ -82,7 +83,7 @@ impl Pass {
     pub(super) fn record_seen(&self, since: i64) -> Seen {
         let mut s = Seen::default();
         let events = self.events();
-        let today = chrono::Local::now().format("%F").to_string();
+        let today = day::text(day::today());
         let mut last: HashMap<String, bool> = HashMap::new();
         for e in events {
             let key = format!("{}\t{}", e.from, e.text);

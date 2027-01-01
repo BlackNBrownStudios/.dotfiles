@@ -411,6 +411,22 @@ impl Factory {
     pub fn next(&self, name: &str, f: &Facts) -> Option<&Route> {
         self.stages.get(name)?.to.iter().find(|r| r.when.holds(f))
     }
+
+    /// The stage the first `entry` rule that holds on `f` starts an item at; None when none holds.
+    pub fn entry_stage(&self, f: &Facts) -> Option<&str> {
+        let rule = self.entry.iter().find(|r| r.when.holds(f))?;
+        Some(&rule.stage)
+    }
+
+    /// The worker stage `name` runs on.
+    pub fn worker(&self, name: &str) -> Result<&Worker, String> {
+        let stage = self.stages.get(name);
+        let stage = stage.ok_or_else(|| format!("unknown stage {name}"))?;
+        let worker = stage.worker.as_ref();
+        let worker = worker.ok_or_else(|| format!("stage {name} has no worker"))?;
+        let found = self.workers.get(worker);
+        found.ok_or_else(|| format!("stage {name} names no worker {worker}"))
+    }
 }
 
 /// One project's definition with where each value came from.
@@ -688,6 +704,12 @@ fn worker(w: &Worker, names: &Names) -> Result<(), String> {
     }
     if w.model.is_empty() {
         return Err("its model is empty".into());
+    }
+    if w.model == AUTO && ![AUTO, "claude"].contains(&w.harness.as_str()) {
+        return Err(format!(
+            "harness {:?} needs a model: auto picks a Claude one",
+            w.harness
+        ));
     }
     if !EFFORTS.contains(&w.effort.as_str()) {
         return Err(format!("effort {:?} is not one of {EFFORTS:?}", w.effort));

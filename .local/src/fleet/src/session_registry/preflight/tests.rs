@@ -54,7 +54,7 @@ impl Fx {
             c.orders = root.join("orders.md");
             c.daylog = root.join("daylog");
             c.hooks = root.join("hooks");
-            c.build_scope = root.join("build-scope");
+            c.build_jobs = || 4;
             c.gh = true;
             c.item = String::new();
             c.now = fleet_base::clock::now();
@@ -68,14 +68,7 @@ impl Fx {
 
     /// Answers for the programs a test did not script, added after its own so its own win.
     fn defaults(&self) {
-        for n in [
-            "git ",
-            "python3 ",
-            "lessons ",
-            "agent-queue ",
-            "sessions ",
-            "build-scope ",
-        ] {
+        for n in ["git ", "python3 ", "lessons ", "agent-queue ", "sessions "] {
             self.script.ok(n, "");
         }
         self.script.on("timeout ", 1, "", "");
@@ -583,7 +576,6 @@ fn the_build_job_count_is_written_once_and_a_set_one_wins() {
     let env = fx.p("claude.env");
     write(&env, "export OTHER=1\n");
     fx.script.env("CLAUDE_ENV_FILE", &env.display().to_string());
-    fx.script.ok("build-scope --jobs", "4\n");
     fx.start();
     fx.start();
     assert_eq!(
@@ -602,7 +594,7 @@ fn a_clear_or_fork_gets_the_count_and_injects_nothing() {
     let mut fx = Fx::new("pf-fork");
     let env = fx.p("claude.env");
     fx.script.env("CLAUDE_ENV_FILE", &env.display().to_string());
-    fx.script.ok("build-scope --jobs", "3\n");
+    fx.c.build_jobs = || 3;
     fx.c.source = "fork".into();
     fx.defaults();
     assert_eq!(session_start(&fx.c), None);

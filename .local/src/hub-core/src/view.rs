@@ -395,13 +395,6 @@ impl Part {
         }
     }
 
-    /// A label and its words: `label` muted, `text` in `tone`.
-    pub fn labelled(label: &str, text: &str, tone: Tone) -> Part {
-        Part::Line {
-            runs: vec![Run::new(label, Tone::Dim), Run::new(text, tone)],
-        }
-    }
-
     /// Each text as a line of its own, all in one tone.
     pub fn lines<'a>(texts: impl IntoIterator<Item = &'a str>, tone: Tone) -> Vec<Part> {
         texts
