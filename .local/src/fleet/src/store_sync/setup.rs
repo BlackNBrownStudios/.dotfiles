@@ -368,7 +368,7 @@ impl Run {
             return if self.rollback_head(&head) {
                 Ok(())
             } else {
-                stop(format!("ERROR: HEAD {head} names a commit missing here and no commit in its reflog reads; repair {store} by hand (QUEUE.md, Troubleshooting)"))
+                stop(format!("ERROR: HEAD {head} names a commit missing here and no commit in its reflog reads; repair {store} by hand (agent-queue docs/troubleshooting.md)"))
             };
         }
         if std::fs::read_to_string(&refetched)
@@ -406,7 +406,7 @@ impl Run {
         if self.rollback_head(&head) {
             return Ok(());
         }
-        stop(format!("ERROR: HEAD {head} names trees missing here, no remote has them and no commit in its reflog reads; repair {store} by hand (QUEUE.md, Troubleshooting)"))
+        stop(format!("ERROR: HEAD {head} names trees missing here, no remote has them and no commit in its reflog reads; repair {store} by hand (agent-queue docs/troubleshooting.md)"))
     }
 
     /// A zero-byte loose object is never a valid one (each is zlib data), yet git takes it as present: `git add`
