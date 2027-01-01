@@ -164,7 +164,8 @@ STUB
   assert_line "held orphan-p2 -> level:lv-21 (#after/lv-20)"
   # full and the first phase can start; the held second phase is a row, not an item.
   assert_equal "$("$AQ" admission --json | jq -r .runnable)" 2
-  assert_called "ptask level --owner agent add --detail=Phase 1 of the plan $SANDBOX/orphan.md: one."
+  assert_called "ptask level --owner agent add --detail=goal: one, merged as the plan lays out"
+  assert_called "Phase 1 of the plan $SANDBOX/orphan.md: one."
   assert_called "--detail=item: orphan-p1 --origin plan --why epic-turn -- one (P1, P)"
   assert_called "--origin plan --why epic-turn -- two (P2, P) #normal #after/lv-20"
   assert_not_called "Run the open phases"
@@ -294,7 +295,8 @@ STUB
   printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/owned.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/owned.md" --project tools --from auto:plans --priority low
   assert_success
-  assert_called "ptask cockpit --owner agent add --detail=Phase 1 of the plan $SANDBOX/owned.md: one."
+  assert_called "ptask cockpit --owner agent add --detail=goal: one, merged as the plan lays out"
+  assert_called "Phase 1 of the plan $SANDBOX/owned.md: one."
 }
 
 @test "a queued item held to a time of day or a date waits uncounted; admission counts what can start now" {

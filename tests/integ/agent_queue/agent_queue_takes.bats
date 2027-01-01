@@ -123,7 +123,8 @@ taken_board() {
   refute_output --partial "lv-2, which is not an open row"
   run "$AQ" show wt-p2 --json
   assert_failure
-  assert_called "ptask level --owner agent edit lv-2 --detail=taken by a plan phase, which runs on this row: --detail=Phase 2 of the plan $SANDBOX/wt.md"
+  assert_called "ptask level --owner agent edit lv-2 --detail=taken by a plan phase, which runs on this row: --detail=goal: Second"
+  assert_called "Phase 2 of the plan $SANDBOX/wt.md"
   # Promote reads the priority off the row, so the row takes the phase's.
   assert_called 'tag --add after/lv-9 lv-2'
   assert_called 'tag --add high lv-2'
