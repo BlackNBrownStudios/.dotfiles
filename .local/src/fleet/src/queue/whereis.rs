@@ -611,6 +611,21 @@ pub(crate) fn filed_by(log: &str, sid: &str) -> Vec<String> {
     session_targets(log, sid).0
 }
 
+/// A digest of what the [`Check`] reads of plan `planf`: its phases, whether they are a sequence, and its
+/// epic. A Results line or any other prose leaves it as it was. `gone` when the plan cannot be read.
+pub(crate) fn plan_digest(planf: &str) -> String {
+    let Ok(text) = std::fs::read_to_string(planf) else {
+        return "gone".into();
+    };
+    let read = format!(
+        "{}\n{:?}\n{:?}",
+        Value::Arr(plans::phase_list_text(&text)).to_json(),
+        super::planseq::declares_sequence(&text),
+        plans::epic_id(&text)
+    );
+    fleet_base::sha256::hex(read.as_bytes())
+}
+
 /// What is wrong with the tasks a session filed, for its Stop.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct Check {

@@ -1,16 +1,14 @@
-//! placed: a session that filed work, or whose plan behind that work changed, since its last Stop has
+//! placed: a session that filed work, or whose plan behind that work changed its phases, since its last Stop has
 //! it checked as `kblab item where` checks it. A row whose goal its plan line no longer says is rewritten
 //! here (`agent-queue plan-refresh`); each fault left blocks once. The mark `<state>/placed/<sid>` holds
 //! what was checked and told, so a Stop with nothing new reads no board.
 
 use super::{prune, Stop, Verdict, DAY};
-use crate::queue::whereis::{self, Check};
+use crate::queue::whereis::{self, plan_digest, Check};
 use std::fs;
-use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::UNIX_EPOCH;
 
-/// What the last check saw: how many tasks were filed, each plan behind them with its mtime, and the
+/// What the last check saw: how many tasks were filed, each plan behind them with its digest, and the
 /// faults that stood, each already told.
 #[derive(Debug, Default, PartialEq)]
 struct Mark {
@@ -49,13 +47,6 @@ impl Mark {
     }
 }
 
-/// When `plan` was last written, in nanoseconds, or `gone`.
-fn stamp(plan: &str) -> String {
-    crate::mtime(Path::new(plan))
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or_else(|| "gone".into(), |d| d.as_nanos().to_string())
-}
-
 // gate: hook-stop-placed
 pub(super) fn run(stop: &mut Stop) -> Verdict {
     step(stop, &whereis::check_filed)
@@ -80,7 +71,7 @@ fn step(stop: &mut Stop, check: &dyn Fn(&[String]) -> Result<Check, String>) -> 
     }
     let file = stop.at.placed.join(&sid);
     let was = Mark::parse(&fs::read_to_string(&file).unwrap_or_default());
-    if was.filed == names.len() && was.plans.iter().all(|(p, at)| stamp(p) == *at) {
+    if was.filed == names.len() && was.plans.iter().all(|(p, at)| plan_digest(p) == *at) {
         return None;
     }
     let got = match mended(stop, &names, check) {
@@ -94,11 +85,15 @@ fn step(stop: &mut Stop, check: &dyn Fn(&[String]) -> Result<Check, String>) -> 
     let fresh: Vec<&String> = got.wrong.iter().filter(|f| !was.told.contains(f)).collect();
     let verdict = (!fresh.is_empty()).then(|| {
         let list: String = fresh.iter().map(|f| format!("\n- {f}")).collect();
-        format!("placed: work this session filed is not filed right, so it may never start or may start on the wrong words:{list}\nFix each one (agent-queue add --plan <plan> files a phase with no row and sets a row's gates), then run `kblab item where`, which exits 0 when nothing is wrong. If one is right as it stands, say so in one line with its row id and stop: each is told once.")
+        format!("placed: work this session filed, or another phase of a plan behind it, is not filed right, so it may never start or may start on the wrong words:{list}\nFix each one (agent-queue add --plan <plan> files a phase with no row and sets a row's gates), then run `kblab item where`, which exits 0 when nothing is wrong. If one is right as it stands, say so in one line with its row id and stop: each is told once.")
     });
     let mark = Mark {
         filed: names.len(),
-        plans: got.plans.iter().map(|p| (p.clone(), stamp(p))).collect(),
+        plans: got
+            .plans
+            .iter()
+            .map(|p| (p.clone(), plan_digest(p)))
+            .collect(),
         told: got.wrong.clone(),
     };
     let wrote = fs::create_dir_all(&stop.at.placed).and_then(|()| fs::write(&file, mark.text()));

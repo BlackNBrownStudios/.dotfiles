@@ -39,7 +39,7 @@ fn a_badly_filed_row_blocks_once_and_passes_on_the_next_stop() {
     let s = Scratch::new("placed-once");
     let _sc = attended();
     filed(&s, "sid-1", &["ar-7"]);
-    write(&s.0.join("plan.md"), "# p\n");
+    write(&s.0.join("plan.md"), "## Phases\n- [ ] P1 one\n");
     let reads = Cell::new(0);
     let check = |names: &[String]| {
         reads.set(reads.get() + 1);
@@ -52,18 +52,21 @@ fn a_badly_filed_row_blocks_once_and_passes_on_the_next_stop() {
     assert!(step(&mut stop_at(&s.0, ""), &check).is_none());
     assert_eq!(reads.get(), 1, "nothing new: the board is not read again");
 
-    write(&s.0.join("plan.md"), "# p, edited\n");
-    fs::File::options()
-        .write(true)
-        .open(s.0.join("plan.md"))
-        .unwrap()
-        .set_modified(UNIX_EPOCH + DAY)
-        .unwrap();
+    let noted = "## Phases\n- [ ] P1 one\n\n## Results\n\nIt ran.\n";
+    write(&s.0.join("plan.md"), noted);
+    assert!(step(&mut stop_at(&s.0, ""), &check).is_none());
+    assert_eq!(
+        reads.get(),
+        1,
+        "a Results line changes nothing the check reads"
+    );
+
+    write(&s.0.join("plan.md"), "## Phases\n- [ ] P1 one, more\n");
     assert!(
         step(&mut stop_at(&s.0, ""), &check).is_none(),
         "a fault it was told is not told again"
     );
-    assert_eq!(reads.get(), 2, "the plan changed, so it is checked again");
+    assert_eq!(reads.get(), 2, "a phase changed, so it is checked again");
 
     filed(&s, "sid-1", &["ar-7", "ar-8"]);
     let r = step(&mut stop_at(&s.0, ""), &|_| {
