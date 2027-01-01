@@ -51,12 +51,12 @@ load 'fleet_dispatch_run_harness'
   assert_success
   # A trainee run of t-again (a board row promoted again is a new item, so the log is its only record); a
   # canary or claude run of t-fresh is no ladder run, and a line that is no json is skipped.
-  mkdir -p "$HOME/.agent/model-lane"
-  {
-    echo 'not json'
-    echo '{"lane":"trainee","item":"t-again","harness":"nim","outcome":"redo"}'
-    echo '{"lane":"agent","item":"t-fresh"}'
-  } > "$HOME/.agent/model-lane/runs.jsonl"
+  # The log is segments: two sealed ones and a live one, each row in its own.
+  local seg="$HOME/.agent/model-lane/runs.d"
+  mkdir -p "$seg"
+  echo 'not json' > "$seg/0000000000-adopted.jsonl"
+  echo '{"lane":"trainee","item":"t-again","harness":"nim","outcome":"redo"}' > "$seg/0000000001-ctl.jsonl"
+  echo '{"lane":"agent","item":"t-fresh"}' > "$seg/live-razer.jsonl"
   run trainee_why "$(agent-queue show t-again --json)" gotrain
   assert_failure; assert_output "a ladder run took it once already (model-lane's run log)"
   run trainee_why "$(agent-queue show t-fresh --json)" gotrain

@@ -118,11 +118,7 @@ mod tests {
     fn a_head_that_conflicts_with_its_base_is_named_with_its_paths_and_a_clean_one_is_not() {
         let s = Scratch::new("protected-conflict");
         let d = s.0.to_string_lossy().to_string();
-        let g = |args: &[&str]| {
-            let mut all = vec!["-C", &d, "-c", "user.name=t", "-c", "user.email=t@t"];
-            all.extend(args);
-            git(&all).unwrap()
-        };
+        let g = |args: &[&str]| agent_core::git_fixture::git(&d, args);
         let commit = |text: &str, file: &str| {
             std::fs::write(format!("{d}/{file}"), text).unwrap();
             g(&["add", file]);

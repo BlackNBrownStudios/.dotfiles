@@ -87,6 +87,7 @@ shepherd/log.md store-sync=bulk
 shepherd/watch.state store-sync=bulk
 sessions/index.tsv store-sync=bulk
 sessions/*/sessions.jsonl store-sync=bulk
+sessions/*/sessions.d/* store-sync=bulk
 model-lane/*.jsonl store-sync=bulk
 dispatch/*.jsonl store-sync=bulk
 dispatch/log.md store-sync=bulk
