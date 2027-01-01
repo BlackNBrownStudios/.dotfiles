@@ -1,4 +1,4 @@
-//! `ptask split`: one open board row replaced by the rows it is, in one write (ar-7823)
+//! `ptask split`: one open board row replaced by the rows it is, in one write
 
 use super::*;
 
@@ -316,8 +316,8 @@ fn phase_lines(children: &mut [Child], phase: Option<PlanPhase>) {
 /// split into several rows with no `(P<N>)` gets none, since the parent's phase is not its alone,
 /// and so does each child whose `(P<N>)` another child shares (`twin`): the first to close would
 /// tick the phase with the other still open.
-/// Why: split wrote only the session's "as phase 88 of <plan> says", which no reader parses, so
-/// the plan box stayed open when the row closed (2026-12-17, ar-10392).
+/// Why: the session's own "as phase 88 of <plan> says" is words no reader parses, so the plan box
+/// would stay open when the row closes.
 fn phase_line(c: &mut Child, ph: &PlanPhase, alone: bool, twin: bool) {
     if plan_phase(&c.details).is_some() {
         return;

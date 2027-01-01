@@ -189,50 +189,48 @@ test("a firing row's click opens it by `sel` in the URL, which the server answer
 });
 
 test("a standing hold's opened row has Release, which runs hold-release after a confirm and stays busy until the page is read again", async () => {
+  freshBars();
   const hold = frow("hold dispatch", { source: "hold", state: "firing" });
   const withHold = data({ firing: [hold], open: { key: hold.key, parts: [line({ text: sh("hold dispatch"), tone: "head" }), { kind: "ctl", ...ctl("hold-release", "dispatch") }] } });
-  const shut = data({ firing: [hold] });
-  assert.ok(!show(shut).includes("data-hrel"), "a closed row carries no button");
+  const KEY = "hold:dispatch", bar = () => run(`abInner("${KEY}")`);
+  assert.doesNotMatch(show(data({ firing: [hold] })), /data-abn="hold-release"/, "a closed row carries no button");
   const held = () => show(withHold);
-  assert.match(held(), /<button class="btn sm" data-hrel="dispatch" data-pending="hold:dispatch">Release<\/button>/);
+  assert.match(held(), /data-abar="hold:dispatch"><button class="btn sm" data-abn="hold-release"[^>]*>Release<\/button>/);
   // A write waits for reply(); a read of the list answers at once with what the server holds now.
-  const asked = [], reads = [], was = { fetch: ctx.fetch, confirm: ctx.confirm };
+  const asked = [], reads = [], was = ctx.fetch;
   let answer = null, server = withHold;
   const json = (status, body) => ({ ok: status === 200, status, statusText: "", headers: { get: () => "application/json" }, json: async () => body, text: async () => (typeof body === "string" ? body : "") });
   ctx.fetch = (url, init) => {
     if (!init?.method || init.method === "GET") { reads.push(url); return Promise.resolve(json(200, server)); }
-    asked.push([url, init?.body]); return new Promise((done) => { answer = done; });
+    asked.push([url, JSON.parse(init.body)]); return new Promise((done) => { answer = done; });
   };
   const reply = (status, body) => answer(json(status, body));
-  const attrs = {};
-  const btn = { dataset: { hrel: "dispatch", pending: "hold:dispatch" }, tagName: "BUTTON", disabled: false, getAttribute: (k) => attrs[k] ?? null, setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, insertAdjacentHTML() {}, querySelector: () => null };
-  drawn.push(btn);
-  const click = () => fire("click", { target: { closest: (sel) => (sel === "[data-hrel]" ? btn : null), dataset: {} } });
-  ctx.confirm = () => false;
-  click();
-  await settle();
-  assert.deepEqual(asked, [], "declined: nothing is posted");
-  ctx.confirm = () => true;
-  click();
-  assert.equal(attrs["aria-busy"], "true", "pending in the click");
-  assert.ok(btn.disabled, "the button is disabled while the write runs");
-  assert.deepEqual(asked, [["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]]);
-  assert.deepEqual(reads, [], "nothing is read before the write answers");
-  server = data({ firing: [] });
-  reply(200, { action: "hold-release", output: "" });
-  await settle();
-  assert.deepEqual(reads.map((u) => u.split("?")[0]), ["/api/alerts"], "the page is read again");
-  assert.ok(!box.innerHTML.includes("data-hrel"), "and the read has no hold row");
-  assert.ok(!btn.disabled && !attrs["aria-busy"], "the button is free once the read is in");
-  // A refusal says why under the row, which the server still holds.
-  server = withHold;
-  held();
-  click();
-  reply(409, "hold dispatch is not held");
-  await settle();
-  assert.match(box.innerHTML, /data-hrel="dispatch"/, "the row stays");
-  assert.match(box.innerHTML, /hold dispatch is not held/, "and the refusal says why");
-  Object.assign(ctx, { fetch: was.fetch, confirm: was.confirm });
+  try {
+    abPress(KEY, { abn: "hold-release" });
+    assert.match(bar(), /Release the hold on dispatch\? What waited on it goes on\./);
+    abPress(KEY, { abno: "" });
+    await settle();
+    assert.deepEqual(asked, [], "declined: nothing is posted");
+    assert.match(bar(), /data-abn="hold-release"/, "and the button is back");
+    abPress(KEY, { abn: "hold-release" });
+    abPress(KEY, { abgo: "" });
+    assert.match(bar(), /data-abgo[^>]* aria-busy="true"/, "pending in the click");
+    assert.deepEqual(asked, [["/api/action/hold-release", { target: "dispatch", confirm: true }]]);
+    assert.deepEqual(reads, [], "nothing is read before the write answers");
+    server = data({ firing: [] });
+    reply(200, { action: "hold-release", output: "" });
+    await settle();
+    assert.deepEqual(reads.map((u) => u.split("?")[0]), ["/api/alerts"], "the page is read again");
+    assert.doesNotMatch(box.innerHTML, /data-abn="hold-release"/, "and the read has no hold row");
+    // A refusal says why on the row, which the server still holds.
+    server = withHold;
+    held();
+    abPress(KEY, { abn: "hold-release" });
+    abPress(KEY, { abgo: "" });
+    reply(409, "hold dispatch is not held");
+    await settle();
+    assert.match(held(), /data-abar="hold:dispatch">[\s\S]*Release \(dispatch\) failed\. [^<]*hold dispatch is not held/, "the row stays and the refusal says why");
+  } finally { ctx.fetch = was; run("AB.rows = null"); }
 });
 
 test("a search in Watches or History asks the server with that table's own keys, beside the others", async () => {
@@ -314,6 +312,9 @@ const ACTION_ROWS = [
   { name: "resolve", label: "Resolve", describe: "Count from the fix's merge.", confirm: "once", on: "watch", params: [prm("target", true), prm("pr", true)] },
   { name: "sentinel-run", label: "Run a pass", describe: "One Sentinel pass.", confirm: "once", on: "sentinel", params: [] },
   { name: "flush", label: "Resend now", describe: "Resend the spooled pages.", confirm: "no", on: "pager", params: [] },
+  { name: "watch-pause", label: "Pause", describe: "Stop probing the watch.", confirm: "once", on: "watch", params: [prm("target", true)] },
+  { name: "watch-resume", label: "Resume", describe: "Probe the watch again.", confirm: "no", on: "watch", params: [prm("target", true)] },
+  { name: "hold-release", label: "Release", describe: "End the hold.", confirm: "once", on: "hold", params: [prm("target", true)] },
 ];
 // The action bars start clean: nothing armed, typed or said from an earlier test.
 const freshBars = () => {
@@ -425,7 +426,7 @@ test("a failed read of the action table says so once in the head, where every bu
   run("AB.rows = null");
 });
 
-// A watch's pause and quarantine: each row's last cell, posted to /api/alerts/{watch,quarantine,unquarantine}.
+// A watch's pause (an actBar) and quarantine (posted to /api/alerts/{quarantine,unquarantine}): each row's last cell.
 const pressW = (attrs) => {
   const b = { disabled: false, dataset: {}, hasAttribute: (k) => k in attrs };
   for (const [k, v] of Object.entries(attrs)) b.dataset[k.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase())] = v;
@@ -442,29 +443,30 @@ const watchPosts = () => {
 };
 const settleW = () => new Promise((r) => setTimeout(r, 0)).then(settle);
 
-test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {
-  run("Object.assign(alHold, { qopen: '', qHours: '24', qWhy: '', ask: '', msg: {} })");
+test("a watch's pause asks on its bar first and its resume does not, each posting its row with the watch's name", async () => {
+  freshBars();
   const was = ctx.fetch, posted = watchPosts();
   try {
     const h = show(data({ watches: [wrow("disk"), wrow("lag", "OK", { paused: true })], watchesSays: "1 paused" }), "watches");
     assert.match(h, /paused \(was OK\)/, "a paused watch shows the state it froze at");
     assert.match(h, /1 paused/);
-    assert.match(h, /data-wk="resume" data-wn="lag"/);
-    assert.match(h, /data-wk="pause" data-wn="disk"/);
-    pressW({ "data-wk": "pause", "data-wn": "disk" });
+    assert.match(h, /data-abar="alw:lag"><button class="btn sm" data-abn="watch-resume"/);
+    assert.match(h, /data-abar="alw:disk"><button class="btn sm" data-abn="watch-pause"/);
+    abPress("alw:disk", { abn: "watch-pause" });
+    await settleW();
     assert.deepEqual(posted, [], "the first click only asks");
-    assert.match(box.innerHTML, /Sure\? <button class="btn sm primary" data-wk="pause" data-wn="disk" data-yes>/);
-    pressW({ "data-wk": "pause", "data-wn": "disk", "data-yes": "" });
+    assert.match(run('abInner("alw:disk")'), /Pause\? This will Stop probing the watch\..*data-abgo[^>]*>Yes, pause</);
+    abPress("alw:disk", { abgo: "" });
     await settleW();
-    assert.deepEqual(posted.shift(), ["/api/alerts/watch", { name: "disk", paused: true }]);
-    pressW({ "data-wk": "resume", "data-wn": "lag" });
+    assert.deepEqual(posted.shift(), ["/api/action/watch-pause", { target: "disk", confirm: true }]);
+    abPress("alw:lag", { abn: "watch-resume" });
     await settleW();
-    assert.deepEqual(posted.shift(), ["/api/alerts/watch", { name: "lag", paused: false }]);
-  } finally { ctx.fetch = was; }
+    assert.deepEqual(posted.shift(), ["/api/action/watch-resume", { target: "lag", confirm: true }]);
+  } finally { ctx.fetch = was; run("AB.rows = null"); }
 });
 
 test("a red watch takes a quarantine with a span and a reason, a quarantined one ends it, and a blank reason posts nothing", async () => {
-  run("Object.assign(alHold, { qopen: '', qHours: '24', qWhy: '', ask: '', msg: {} })");
+  run("Object.assign(alHold, { qopen: '', qHours: '24', qWhy: '', msg: {} })");
   const was = ctx.fetch, posted = watchPosts();
   try {
     const rows = [wrow("disk"), wrow("lag", "TRIP", { quarantine: { until: "Tue 1 Dec 14:30", owner: "human", why: "waits on the vendor" } }), wrow("ok-one", "OK")];

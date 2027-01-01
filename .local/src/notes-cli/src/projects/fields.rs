@@ -45,8 +45,8 @@ impl StatusNote {
 /// The labels a STATUS block carries, in the order they are written, and where each lands.
 pub(super) const STATUS_LABELS: [&str; 4] = ["Done:", "Doing:", "Next:", "Needs you:"];
 
-/// What opens the numbers the lab-status writer used to paste after `Needs you:`; the page
-/// data owns them, so a note that still carries them is read without them.
+/// What opens the numbers an older note carries after `Needs you:`; the page data owns
+/// them, so such a note is read without them.
 pub(super) const STATUS_NUMBERS: [&str; 6] = [
     "State:",
     "Waves:",
@@ -142,8 +142,8 @@ pub(super) fn is_placeholder(t: &str) -> bool {
 //
 // A project's WIRING (lab profile, type, repo, path, branch, tracker ids, release epic, tag
 // glob) is a field of its `trackers.<name>` entry in project-map.json, read with
-// `agent-core project field`. The `<!-- cockpit: -->` marker that used to carry it in `summary.md` is
-// retired: it was a second registry that six scripts grepped and nothing checked.
+// `agent-core project field`. A `<!-- cockpit: -->` marker in `summary.md` is not read: it would be
+// a second registry.
 //
 // What a person CHANGES does not belong in an HTML comment either. See the stage/group
 // section below: that is a hashtag on the sheet, where every other per-project fact is.
@@ -687,7 +687,7 @@ pub(crate) fn switches_of(dir: &Path) -> (&'static str, &'static str) {
 /// `project<TAB>field<TAB>value` line each (`intake paused`, `inbox off`, `dispatch off`). The one cheap read fleet-dispatch (its off list) and inbox-triage take, so
 /// neither keeps the list in a conf; it reads only each front page's head.
 pub fn switches() -> Result<()> {
-    each_indexed(|name, dir| {
+    each_indexed(|_, name, dir| {
         let (inbox, dispatch) = switches_of(dir);
         if intake_of(dir) == "paused" {
             println!("{name}\tintake\tpaused");
@@ -701,16 +701,35 @@ pub fn switches() -> Result<()> {
     })
 }
 
-/// `f(name, dir)` for every indexed project of every profile: the walk the cheap one-line-a-project
-/// reads (`--prios`, `--switches`) share.
-fn each_indexed(mut f: impl FnMut(&str, &Path)) -> Result<()> {
+/// `notes projects --dirs [NAME]`: every profile's indexed projects, or the one named, as
+/// `profile<TAB>name<TAB>dir`, or one JSON array with `json`. The list `--stats` prints with none
+/// of its counts, for a caller that wants only where the projects are (`fleet-bench epics`).
+pub fn dirs(only: Option<&str>, json: bool) -> Result<()> {
+    let mut rows = Vec::new();
+    each_indexed(|profile, name, dir| {
+        if wanted(only, name) {
+            rows.push(serde_json::json!({"profile": profile, "name": name, "dir": dir}));
+            if !json {
+                println!("{profile}\t{name}\t{}", dir.display());
+            }
+        }
+    })?;
+    if json {
+        println!("{}", serde_json::to_string(&rows)?);
+    }
+    Ok(())
+}
+
+/// `f(profile, name, dir)` for every indexed project of every profile: the walk the cheap
+/// one-line-a-project reads (`--prios`, `--switches`, `--dirs`) share.
+fn each_indexed(mut f: impl FnMut(&str, &str, &Path)) -> Result<()> {
     for profile in config::all_profile_names()? {
         let Ok(p) = config::resolve(Some(&profile)) else {
             continue;
         };
         for (name, summary) in indexed(&p) {
             if let Some(dir) = summary.parent() {
-                f(&name, dir);
+                f(&profile, &name, dir);
             }
         }
     }
@@ -721,7 +740,7 @@ fn each_indexed(mut f: impl FnMut(&str, &Path)) -> Result<()> {
 /// `name<TAB>focus`, one a line. The cheap read `fleet-dispatch` takes for its focus line: it
 /// reads only each front page's head, where `--stats` counts every sheet.
 pub fn prios() -> Result<()> {
-    each_indexed(|name, dir| {
+    each_indexed(|_, name, dir| {
         let v = prio_of(dir);
         if !v.is_empty() {
             println!("{name}\t{v}");

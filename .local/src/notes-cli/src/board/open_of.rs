@@ -27,7 +27,7 @@ mod tests {
     use super::*;
 
     /// A child aimed at a later release is not one of the feed's rows, yet it holds its parent open,
-    /// so `open_of` reads it: dispatch ran ar-1836 empty twice while ar-5600 sat in #v0.3.1.
+    /// so `open_of` reads it: without it dispatch runs the parent with nothing left to do.
     #[test]
     fn open_parents_reads_every_release_and_leaves_closed_rows_and_epic_checks_out() {
         let dir = std::env::temp_dir().join(format!("notes-open-of-{}", std::process::id()));

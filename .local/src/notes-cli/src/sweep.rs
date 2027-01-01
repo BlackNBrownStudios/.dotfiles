@@ -50,9 +50,8 @@ fn is_scaffold(line: &str, layout: Layout) -> bool {
 }
 
 /// A Focus subsection: a column-0 `#### <name>` line inside a lane. It stays in the lane it sits
-/// in, at its place, and opens a group the rows after it belong to (human, 2026-11-30: "use ####
-/// in between urgent etc to make subsections"). It stays when no row follows it, so a heading
-/// typed before its rows survives the save. Indented, it is a row's note.
+/// in, at its place, and opens a group the rows after it belong to. It stays when no row follows
+/// it, so a heading typed before its rows survives the save. Indented, it is a row's note.
 pub(crate) fn is_subsection(line: &str) -> bool {
     line.strip_prefix("####")
         .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_whitespace()) && !r.trim().is_empty())
@@ -63,9 +62,9 @@ pub(crate) const RULE: &str = "---";
 
 /// Is `lines[i]` a `---` the human put between Focus rows to group them, rather than the one
 /// the sweep writes above `### Done`? It is when a row follows it: the next non-blank line is
-/// no scaffold, skipping the rest of a run of rules (human, 2026-11-17: "I'd like to add '---'
-/// for my own organization within focus"). It sits at column 0: an indented `---` is a row's
-/// note. Like a blank, a rule with no row above it in its lane has nothing to group and goes.
+/// no scaffold, skipping the rest of a run of rules. It sits at column 0: an indented `---` is
+/// a row's note. Like a blank, a rule with no row above it in its lane has nothing to group
+/// and goes.
 pub(crate) fn is_group_rule<S: AsRef<str>>(lines: &[S], i: usize) -> bool {
     let is_rule = |l: &str| l.trim_end() == RULE;
     is_rule(lines[i].as_ref())
@@ -172,8 +171,8 @@ fn blocks(lines: Vec<String>) -> Vec<Block> {
 
 /// One Focus lane with its in-progress `[/]` rows moved below its open `[ ]` rows, each kind in
 /// its own order, inside every group the human's breaks (a blank or a `---`) mark off, so a
-/// group never mixes with the next. A row's indented lines move with it, whatever their own mark
-/// (human, 2026-11-17: what I am already on sorts to the bottom of its lane).
+/// group never mixes with the next. A row's indented lines move with it, whatever their own
+/// mark.
 fn in_progress_last(lane: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(lane.len());
     let mut group: Vec<String> = Vec::new();
@@ -238,10 +237,9 @@ fn land(
 /// whatever its priority, which it keeps; a tagged one goes to its tag's lane (the tag is the
 /// source of truth). An untagged one inherits `lane`, the one it was dropped under or the
 /// default, and leaves TAGGED in Focus (`### Parked` gives `#parked`): an open task with no
-/// stated priority used to sort above `### Urgent`. A sheet row with no lane over it
-/// (`under_lane` false) stays untagged: it is untriaged, and a default `#high` would hide that
-/// (human, 2026-11-09: every row gets a real priority from triage). An epic is never tagged: it
-/// ranks as its most urgent open row.
+/// stated priority would sort above `### Urgent`. A sheet row with no lane over it
+/// (`under_lane` false) stays untagged: it is untriaged, and a default `#high` would hide that.
+/// An epic is never tagged: it ranks as its most urgent open row.
 fn task_lane(
     l: &str,
     layout: Layout,
@@ -282,8 +280,7 @@ fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
     // heading, else the lane of the open row above it), kept before the NEXT row that lands in
     // that lane when one is already there. So the break survives the row beside it being
     // checked off or re-tagged away, never opens a lane or goes to Done, and a blank between a
-    // row and its indented note is no break (human, 2026-11-12:
-    // "sometimes I need to still organize a group"). The human's own `---` between rows
+    // row and its indented note is no break. The human's own `---` between rows
     // ([`is_group_rule`]) is the same kind of break, kept as a rule.
     let mut pending: Vec<Option<&'static str>> = vec![None; PARKED + 1];
     let mut last_open: Option<usize> = None;
