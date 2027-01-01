@@ -532,7 +532,7 @@ pub fn calls() -> String {
     })
 }
 
-/// `BENCH_LANE_LOG`: model-lane's run log, one row per dispatched run.
+/// `BENCH_LANE_LOG`: model-lane's run log by its one-file path (read it with `lane_runs::read`).
 pub fn lane_log() -> String {
     in_store("BENCH_LANE_LOG", "model-lane", "runs.jsonl")
 }

@@ -404,7 +404,13 @@ esac'
     echo "{\"id\":\"r1\",\"ts\":\"$now_iso\",\"lane\":\"sonnet\",\"ran\":\"sonnet\",\"outcome\":\"redo\"}"
     echo "{\"id\":\"r2\",\"ts\":\"$now_iso\",\"lane\":\"eval\",\"harness\":\"opencode\",\"ran\":\"sonnet\",\"outcome\":\"redo\"}"
     echo "{\"id\":\"r3\",\"ts\":\"$now_iso\",\"lane\":\"eval\",\"harness\":\"opencode\",\"ran\":\"sonnet\",\"outcome\":\"ok\"}"
-  } > "$BENCH_LANE_LOG"
+  } > "$SANDBOX/rows"
+  # The log is segments: two sealed ones and a live one, a row in each.
+  local seg="${BENCH_LANE_LOG%.jsonl}.d"
+  mkdir -p "$seg"
+  sed -n 1p "$SANDBOX/rows" > "$seg/0000000000-adopted.jsonl"
+  sed -n 2p "$SANDBOX/rows" > "$seg/0000000001-ctl.jsonl"
+  sed -n 3p "$SANDBOX/rows" > "$seg/live-razer.jsonl"
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_success
   assert_equal "$(jq -c '[.models[] | [.run_type, .done, .cost_usd, .cost_per_pr, .redo, .rated, .source]]' <<<"$output")" \

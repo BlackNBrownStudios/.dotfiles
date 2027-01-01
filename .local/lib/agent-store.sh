@@ -93,4 +93,4 @@ store_dir() {
 }
 
 store_prime
-# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust, a sourced glue lib no longer kept as bash; it waits only on callers the open port PRs edit | carried by: outbox bash-to-3000-libs-rest | system: dispatch

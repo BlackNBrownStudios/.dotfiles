@@ -4,6 +4,7 @@ use super::docs::{rows, split_comma};
 use super::judge::{line, Extra};
 use super::{die, Ctx, R};
 use fleet_base::json::{count, str_or_null, text, tsv_escape, Value};
+use project_map::Registry;
 
 /// One judged Criteria row.
 struct Res {
@@ -14,13 +15,10 @@ struct Res {
     na: Option<(String, String)>,
 }
 
-/// The project-map file and its JSON, None when it cannot be read.
-fn map_json() -> (String, Option<Value>) {
-    let path = project_map::map_path().to_string_lossy().into_owned();
-    let v = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| fleet_base::json::parse(&t));
-    (path, v)
+/// The project-map's JSON, None when it cannot be read.
+pub(super) fn map_json() -> Option<Value> {
+    let text = std::fs::read_to_string(project_map::map_path()).ok()?;
+    fleet_base::json::parse(&text)
 }
 
 /// `.trackers[$n].<key>` of the map, null where missing; Err for a tracker that is not an object
@@ -42,8 +40,7 @@ fn tracker_key(map: &Value, name: &str, key: &str) -> Result<Value, String> {
 /// The project's `not_applicable` marks, `(system, criterion, why, until)` each. Per entry, never
 /// inherited, like `systems`. A mark with no why or no until is an error naming it.
 fn na_marks(name: &str) -> Result<Vec<[String; 4]>, String> {
-    let (_, map) = map_json();
-    let map = map.ok_or_else(String::new)?;
+    let map = map_json().ok_or_else(String::new)?;
     let m = match tracker_key(&map, name, "not_applicable")? {
         Value::Null | Value::Bool(false) => return Ok(Vec::new()),
         Value::Arr(a) => a,
@@ -278,10 +275,8 @@ fn word(s: &str, digits: bool) -> bool {
 }
 
 /// The own systems of the project (`trackers.<name>.systems`), checked; Err says which entry is bad.
-fn own_systems(name: &str) -> Result<Vec<(String, Value)>, String> {
-    let (_, map) = map_json();
-    let map = map.ok_or_else(String::new)?;
-    let s = match tracker_key(&map, name, "systems")? {
+fn own_systems(map: &Value, name: &str) -> Result<Vec<(String, Value)>, String> {
+    let s = match tracker_key(map, name, "systems")? {
         Value::Null | Value::Bool(false) => return Ok(Vec::new()),
         Value::Obj(kv) => kv,
         _ => return Err(format!("{name}: systems is not an object")),
@@ -318,7 +313,10 @@ fn aliases(v: &Value) -> Vec<String> {
 /// `--list`: the systems the project takes, the doc's that apply and its own, with their aliases.
 pub(super) fn list(c: &Ctx) -> R<i32> {
     let name = &c.a.name;
-    let own = own_systems(name).map_err(|e| {
+    let own = map_json()
+        .ok_or_else(String::new)
+        .and_then(|map| own_systems(&map, name));
+    let own = own.map_err(|e| {
         if !e.is_empty() {
             eprintln!("project-stage-check: {e}");
         }
@@ -327,7 +325,7 @@ pub(super) fn list(c: &Ctx) -> R<i32> {
             project_map::map_path().display()
         ))
     })?;
-    let out = build_list(c, &own).map_err(|e| {
+    let out = build_list(&c.systems_doc, &c.typ, &c.tags, &own).map_err(|e| {
         eprintln!("project-stage-check: {e}");
         die(&format!("\"{name}\": the systems list did not build"))
     })?;
@@ -356,22 +354,27 @@ pub(super) fn list(c: &Ctx) -> R<i32> {
     Ok(0)
 }
 
-fn build_list(c: &Ctx, own: &[(String, Value)]) -> Result<Vec<Value>, String> {
-    let doc: Vec<Vec<String>> = rows(&c.systems_doc, "Systems");
+/// Whether the systems list `--list` prints for `name` builds from the map and the systems doc,
+/// with no lab, board or checkout; Err says which entry is bad. `project-map doctor` runs it.
+pub(crate) fn builds(map: &Value, reg: &Registry, doc: &str, name: &str) -> Result<(), String> {
+    let own = own_systems(map, name)?;
+    let typ = reg.inherited(name, "type");
+    let tags = super::tags_of(Some(map), Some(reg), name, &typ)
+        .ok_or_else(|| "cannot read its targets".to_string())?;
+    build_list(doc, &typ, &tags, &own).map(|_| ())
+}
+
+fn build_list(
+    systems_doc: &str,
+    typ: &str,
+    tags: &[String],
+    own: &[(String, Value)],
+) -> Result<Vec<Value>, String> {
+    let doc: Vec<Vec<String>> = rows(systems_doc, "Systems");
     let ids: Vec<&str> = doc.iter().map(|r| crate::nth(r, 0)).collect();
     let mut keys: Vec<&str> = own.iter().map(|(k, _)| k.as_str()).collect();
     keys.sort_unstable();
-    let own_at = |k: &str| own.iter().find(|(o, _)| o == k).map(|(_, v)| v);
-    let nois: Vec<&str> = keys
-        .iter()
-        .copied()
-        .filter(|k| {
-            !ids.contains(k)
-                && own_at(k)
-                    .map_or("", |v| v.at("is").as_str().unwrap_or(""))
-                    .is_empty()
-        })
-        .collect();
+    let nois = without_is(own, &keys, &ids);
     if !nois.is_empty() {
         return Err(format!(
             "own systems need an \"is\" line: {}",
@@ -383,7 +386,7 @@ fn build_list(c: &Ctx, own: &[(String, Value)]) -> Result<Vec<Value>, String> {
         .filter(|r| {
             split_comma(crate::nth(r, 1))
                 .iter()
-                .any(|a| c.tags.contains(a))
+                .any(|a| tags.contains(a))
         })
         .map(|r| crate::nth(r, 0))
         .collect();
@@ -393,7 +396,7 @@ fn build_list(c: &Ctx, own: &[(String, Value)]) -> Result<Vec<Value>, String> {
         .filter(|k| ids.contains(k) && !applies.contains(k))
         .collect();
     if !off.is_empty() {
-        let typ = if c.typ.is_empty() { "none" } else { &c.typ };
+        let typ = if typ.is_empty() { "none" } else { typ };
         return Err(format!(
             "{} does not apply to a {typ} project, so it cannot take aliases",
             off.join(", ")
@@ -412,6 +415,18 @@ fn build_list(c: &Ctx, own: &[(String, Value)]) -> Result<Vec<Value>, String> {
         ));
     }
     Ok(entries(&doc, &applies, own))
+}
+
+/// The own systems among `keys` that the doc's `ids` lack and that say no "is" line.
+fn without_is<'a>(own: &[(String, Value)], keys: &[&'a str], ids: &[&str]) -> Vec<&'a str> {
+    let said = |k: &str| {
+        own.iter()
+            .any(|(o, v)| o == k && !v.at("is").as_str().unwrap_or("").is_empty())
+    };
+    keys.iter()
+        .copied()
+        .filter(|k| !ids.contains(k) && !said(k))
+        .collect()
 }
 
 /// The aliases that two own systems share or that are themselves a system id, sorted, once each.
