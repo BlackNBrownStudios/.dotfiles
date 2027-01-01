@@ -58,7 +58,8 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 .github/workflows/advisories.yml  unit/ci_advisories.bats
 tests/advisories.sh  unit/ci_advisories.bats
 tests/fixtures/advisories/  unit/ci_advisories.bats
-.config/ci/run-classes.toml  unit/ci_advisories.bats
+.config/ci/run-classes.toml  unit/ci_advisories.bats integ/ci_failures.bats unit/schedules_sync/schedules_sync_prs.bats
+.local/src/deny.toml  unit/ci_advisories.bats
 # Why: fleet_stages.bats reads the reasons in bucket.rs; it failed 3 PRs only in the merge queue (2026-12-30).
 .local/src/fleet/src/sessions/  unit/fleet_stages.bats
 # Why: #7757 cut the triage ops from ops.rs while triage.sh still called them; its PR ran no triage test, and it failed the merge queue twice (run 52893459916, ar-12255).

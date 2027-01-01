@@ -48,3 +48,15 @@ SH
   run "$ROOT/tests/advisories.sh" --self-test
   assert_failure
 }
+
+@test "the vulnerable fixture is no crate of ours, and every ignored advisory carries a reason" {
+  run git -C "$ROOT" ls-files 'tests/fixtures/advisories/*'
+  assert_output $'tests/fixtures/advisories/Cargo.lock.in\ntests/fixtures/advisories/Cargo.toml.in'
+  run python3 - "$ROOT/.local/src/deny.toml" <<'PY'
+import sys, tomllib
+bad = [e for e in tomllib.load(open(sys.argv[1], "rb"))["advisories"]["ignore"]
+       if not isinstance(e, dict) or not e.get("reason")]
+sys.exit(f"ignored with no reason: {bad}" if bad else 0)
+PY
+  assert_success
+}

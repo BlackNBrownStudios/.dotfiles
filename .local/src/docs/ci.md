@@ -45,6 +45,7 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 - A new push cancels its branch's older runs of every workflow, except on main (`concurrency` off main; a `pull_request_target` workflow groups by PR number). A main-only workflow and a merge queue run never cancel. (`tests/unit/ci_gate.bats`).
 - GitHub neither cancels nor signals a queue run whose entry or group it dropped, so `queue-guard`, the first job of every dotfiles queue run, cancels each `merge_group` run whose queue ref is gone (rules: its comments in `tests.yml`).
 - Tests are judged by the faults they catch: a mutation run (`tests/mutants.sh`, `.github/workflows/mutants.yml`) runs nightly and by hand on a branch, never on the merge path, red when no test notices any break in a function; a port PR shows its result.
+- Known advisories in the locked Rust packages are scanned daily, never on the merge path: [rust-advisories.md](rust-advisories.md). Why: an advisory is published against code that did not change, so a gate on it would stop unrelated PRs.
 - Test the SHA you name: a green on an older commit does not carry past a change it depends on.
 - Gates never poll with `gh run watch`; share one cached run list per machine. Why: per-gate polling spent the fleet's API limit.
 - On a GitHub base with a merge queue the queue tests the combined tree and merges it, and nothing merges `main` into a branch except to resolve a conflict. Only the human changes dotfiles' `merge_queue` rule (the table below). Stuck queue: [docs/operations/merge-queue.md](../../../docs/operations/merge-queue.md).
@@ -75,8 +76,6 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 - A pool pod moves anything over about 100 MB through the LAN registry, never `actions/cache`; a hosted runner keeps `actions/cache` (`.github/actions/cargo-cache`, `test-image`, `fleet-bin`). Why: the Actions cache crosses the WAN and a stalled GET fails it.
 - A pool job hands a binary to another pool job through the LAN registry, never as an artifact; an artifact hosted shards need is built on a hosted runner and copied into the registry after the merge (`main-fronts.yml`). Each transfer has its own measured `timeout-minutes` (`tests/unit/ci_tier_uploads.bats`). Why: a pool pod's upload crosses the home uplink.
 - No test file weighs past about 220 s: split it (`<file>_part2.bats`, setup in `common.bash`) instead of adding shards.
-
-[Rust advisories](rust-advisories.md).
 
 ## Red handling
 
