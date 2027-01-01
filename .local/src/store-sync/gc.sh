@@ -23,4 +23,4 @@ cmd_gc() {
   g -c gc.auto="$GC_AUTO" -c gc.autoDetach=false gc --auto --quiet \
     || { echo "store-sync: git gc failed in $STORE" >&2; exit 1; }
 }
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: an agent-core store-sync verb, once #7645 frees store-sync | carried by: bash-glue-after-ports | system: dispatch

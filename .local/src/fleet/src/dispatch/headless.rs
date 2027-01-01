@@ -34,8 +34,8 @@ pub(crate) const OPS: &Ops = &[("headless-land", &["--held", "--remote"], 3, |c|
     })
 })];
 
-/// The start gate the bash side read (land_gate in lib/adopt.sh): a start is gated as a session's is, none
-/// under the dispatch hold or a runners hold, or this machine's own load (`why`, empty for none); under
+/// The start gate (settle_tree.rs land_gate): none while this machine goes down (its runners.<host> hold), or
+/// under its own load (`why`, empty for none); a dispatch or fleet-wide runners hold leaves a land to run; under
 /// the load with a fleet worker open (`remote`), a lander placed there lands it now instead.
 pub(super) struct Held<'a> {
     pub(super) why: &'a str,
@@ -55,7 +55,7 @@ fn one_repo_ref(pr: &str, it: &Value) -> bool {
     is_repo_ref(pr) && !pr.contains(char::is_whitespace) && split.is_empty()
 }
 
-/// A PR a headless agent-land can take: one GitHub ref of an item that is not split. As pr_fj: ref-forge exits 0 for a
+/// A PR a headless agent-land can take: one GitHub ref of an item that is not split. ref-forge exits 0 for a
 /// Forgejo PR, 1 and 2 for GitHub's, past 2 for a forge it cannot read (never read as GitHub).
 pub(super) fn takes(pr: &str, it: &Value) -> bool {
     let project = key_text(it, "project");
@@ -547,8 +547,8 @@ mod tests {
         let s = fleet_base::test_util::calls::Script::new();
         s.on("far-host systemctl", far, "", "")
             .ok("agent-queue show x --json", r#"{"file":"f"}"#)
-            .ok("forge-pr dir o/r#7", "/r/p")
-            .on("forge-pr ref-forge o/r#7", 1, "", "")
+            .ok("agent-core forge dir o/r#7", "/r/p")
+            .on("agent-core forge ref-forge o/r#7", 1, "", "")
             .on("systemctl --user is-active --quiet fleet-land-x", 3, "", "")
             .ok(
                 "journalctl --user -u fleet-land-x",

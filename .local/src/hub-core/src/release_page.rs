@@ -1155,7 +1155,7 @@ mod tests {
         assert_eq!(c.times[0].vs_text, "-");
     }
 
-    /// The cut run that made the tag (`Cut v<version>`, ucp#3567) is the first stage, drawn before
+    /// The cut run that made the tag (`Cut v<version>`) is the first stage, drawn before
     /// the tag, and the cut's wall starts at it; a retry stands for the failed cut before it.
     #[test]
     fn the_cut_run_is_the_first_stage_and_starts_the_wall() {

@@ -12,6 +12,7 @@ pub mod agentctl;
 pub mod ancestry;
 pub mod ask;
 pub mod ask_local;
+pub mod assess;
 pub mod base64;
 pub mod bench;
 pub mod bench_store;
@@ -42,9 +43,11 @@ pub mod figure;
 pub mod fleet_agent;
 pub mod fleet_view;
 pub mod forge;
+pub mod forge_pr;
 pub mod gh_app;
 pub mod gh_run_wait;
 pub mod gh_wrap;
+pub mod git_creds;
 pub mod hold;
 pub mod holder_file;
 pub mod host_ssh;
@@ -56,6 +59,7 @@ pub mod kinds;
 pub mod land;
 pub mod lane_runs;
 pub mod layout_check;
+pub mod lease;
 pub mod lessons;
 pub mod links_rules;
 pub mod live_sessions;
@@ -109,9 +113,11 @@ pub mod stage_check;
 pub mod stage_hold;
 pub mod steps;
 pub mod stop_hook;
+pub mod stop_reason;
 pub mod stopped_line;
 pub mod store;
 pub mod store_fsck;
+pub mod store_remote;
 pub mod store_sync;
 pub mod streaks;
 pub mod switches;
@@ -278,7 +284,6 @@ pub mod front {
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
-            "fleet-triage" => Some(env!("FLEET_BASH_HASH_FLEET_TRIAGE")),
             _ => None,
         }
     }
@@ -527,10 +532,9 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        assert_ne!(
-            Some(bash),
-            front::bash_hash("fleet-triage"),
-            "one hash a tool"
+        assert!(
+            front::version_line("fleet-triage").ends_with(" bash none"),
+            "fleet-triage is all Rust since P299c"
         );
         assert!(
             front::version_line("fleet-dispatch").ends_with(" bash none"),

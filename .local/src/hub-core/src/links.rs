@@ -155,7 +155,7 @@ pub const PAGES: &[Page] = &[
 ];
 
 /// A page's old word, still read so a saved link or a `hub tab` habit lands on the page; nothing
-/// draws it. A run page was `#infra/ci/<repo>/<id>` until Runs got its own inner tab (2026-11-12).
+/// draws it. A run page was `#infra/ci/<repo>/<id>` before Runs got its own inner tab.
 pub const RETIRED_PAGES: &[Page] = &[Page {
     kind: Kind::CiRun,
     tab: "infra",
@@ -165,7 +165,7 @@ pub const RETIRED_PAGES: &[Page] = &[Page {
 
 /// A retired tab whose `#<tab>/<id>` was a record's page, and that record's kind, so a saved
 /// link or a `hub tab '<tab> <id>'` habit still lands on the page. `#fleet/<runner>` was a
-/// runner's page until Fleet became Sessions' Runners (2026-11-12). app.js `RETIRED_TAB_PAGES`
+/// runner's page before Fleet became Sessions' Runners. app.js `RETIRED_TAB_PAGES`
 /// mirrors it (agent-web's `retired_tab_pages_are_the_links` test).
 pub const RETIRED_TAB_PAGES: &[(&str, Kind)] = &[("fleet", Kind::Runner)];
 

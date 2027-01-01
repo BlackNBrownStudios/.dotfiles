@@ -5,13 +5,13 @@
 #
 #   BOARD_KEY_ERE   matches the start of a row's text (no checkbox) when fleet-bench filed it by a
 #                   key. Group 1 is the key (a runner's carries the space after `is`). board_upsert
-#                   finds a row by its key to refresh or reopen it; triage_retire closes the watch,
+#                   finds a row by its key to refresh or reopen it; fleet-triage's retire (src/triage/retire.rs) closes the watch,
 #                   alert, hold, logs, unit, red and runner rows by theirs once their red is gone, and
 #                   retro's retire (src/triage/retro_run.rs) the lesson ones.
 #   WATCH_ROW_ERE   where a key holds a manifest's `row:`: one `x(y)` word. Whether that word is a row
-#                   type and area is `notes row parse`'s to say (the grammar's one home,
+#                   type and area is `notes row parse`'s to say (agent-core md, the grammar's one home,
 #                   tests/unit/row_grammar_pin.bats), once, when watch_row_ok admits the value.
-#                   WATCH_ROW_RESERVED_ERE: the prefixes other row kinds own (triage_retire closes each
+#                   WATCH_ROW_RESERVED_ERE: the prefixes other row kinds own (fleet-triage's retire (src/triage/retire.rs) closes each
 #                   on its own signal), which a `row:` may not take.
 #   WATCH_KEY_ERE   a watch red's title, in either shape: `check(watch): <name> ...` (triage files
 #                   `tripped since`, and `errored since` for a probe held in ERROR; items and fixtures carry shorter ones), or, for a manifest with a
@@ -48,7 +48,7 @@
 #                   with (`notes ptask add --cause`), and back. The row is found by that marker, never by
 #                   its title, so a row a person or the inbox triager retitled is still its key's row
 #                   (ar-9808). The cause is the lowercased key, readable and invertible, since
-#                   triage_retire needs the key of a retitled row: `type(area): rest` is `type.area:rest`,
+#                   fleet-triage's retire (src/triage/retire.rs) needs the key of a retitled row: `type(area): rest` is `type.area:rest`,
 #                   a space in rest is `+`, and any byte notes' cause alphabet lacks (and `=`, `+`, a
 #                   second `-` in a row) is `=XX`. key_cause fails on a cause longer than notes takes
 #                   (CAUSE_MAX); cause_key fails on a cause of no key. cause_esc <text> <bytes kept> is

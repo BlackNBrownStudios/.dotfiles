@@ -53,6 +53,8 @@ def _writers(name):
     if name not in stores:
         raise StoreError(f"no store '{name}' in {reg}: add it there first (ARCHITECTURE.md, Stores)")
     e = stores[name]
+    if not isinstance(e, dict):
+        raise StoreError(f"store '{name}' in {reg} is not an object: give it a writer and a holds line")
     ws = e.get("writers") if isinstance(e.get("writers"), list) else [e.get("writer")]
     return [w for w in ws if isinstance(w, str)]
 

@@ -1,43 +1,32 @@
-//! fleet-triage's native verbs and the store ops its bash calls. `improve` names one KPI past its
+//! fleet-triage's native verbs and its store ops. `improve` names one KPI past its
 //! threshold at a time, with a check written first: improve [--json] | file <kpi> <text> | claim
 //! <kpi> <ar-N|item:slug> | list [--json]. `retro` gives each claim whose PR landed its verdict and
-//! keeps the lesson guard rows (retro_run.rs). The bash entry keeps triage until its phases port it;
-//! it files its rows through the ops here:
+//! keeps the lesson guard rows (retro_run.rs); `triage` is one pass over what is red (pass.rs, retire.rs).
+//! fleet-triage has no bash entry: `cli` is its main. fleet-bench's store and the bats call the ops here:
 //!
-//! - `board-upsert`: files the rows on stdin (upsert_run::run; TRIAGE_MEMBERS, board_members' lines,
-//!   in the environment) and prints what it did, one JSON object; exit 1 when the board cannot be read,
-//!   2 when the upsert lock stays held (its why the one failed key).
-//! - `upsert-report --rows <rows> [--more <did>] [--part <note>]`: given that object on stdin, says
-//!   the pass's line (its count of rows due) and records its outcome; exit 1 when a write failed.
+//! - `board-upsert`: files the rows on stdin (upsert_run::run, with no group members) and prints
+//!   what it did, one JSON object; exit 1 when the board cannot be read, 2 when the upsert lock stays
+//!   held (its why the one failed key).
+//! - `upsert-report --rows <rows> [--more <did>] [--part <note>] [--failed <ops>]`: given that object on
+//!   stdin, says the pass's line (its count of rows due) and records its one outcome; exit 1 when a write
+//!   or a `--failed` op failed, which it says last.
 //! - `upsert-why -- <key> <priority>`: the priority reason a triage row takes.
-//! - `key-rows -- <key>`: of the board_key_rows lines on stdin, the key's open rows.
-//! - `board-members`: of the board_key_rows lines on stdin, "id TAB key" for each member detail line.
-//! - `upsert-rowless -- <kind> <raw> <key>`: says a tripped alarm with no row, given the object.
-//!
-//! A triage pass's causes, rows and red fixes (promote_run.rs; each takes its rows on stdin as
-//! routed_rows prints them, and the pass's TRIAGE_MEMBERS, UPSERT_STATE, TRIAGE_LOG_READ and
-//! BENCH_READ_CACHE in the environment; with TRIAGE_LOG_READ 1, the pass's log lines are read from
-//! the file TRIAGE_LOG_FILE names, fd 3 from triage_promote):
-//!
-//! - `triage-filed`: the rows the agent board takes.
-//! - `triage-group`: one row per cause group, its members joined.
-//! - `triage-human`: files each human route's sheet row and pages it; prints how many.
-//! - `triage-twins [--filed <keys>]`: drops the twin a row left in its old lane.
-//! - `triage-promote`: queues the red fixes and records the spent causes; prints how many.
-//! - `triage-reset-gone [--dry 1]`: resets each failed unit with nothing left to fix, one a line.
-//! - `triage-backs --cause <c> --before <epoch> [--key <k>]`: "slug TAB fix TAB finished" for each
-//!   close of the cause's family before the epoch; exit 1 when the queue cannot be read.
 //! - `triage-spent-write --spent <lines>`: records the pass's spent causes and its held asks.
 //! - `triage-spent-ask --cause <c> --key <k> [--slugs --capability --final --found --closes
 //!   --route]`: given the items on stdin, the spent cause's ask, or none.
 //! - `triage-red-family -- <key> <cause>`, `triage-human-key -- <keys>` (exit 1 for none),
-//!   `triage-kind -- <key>`, `triage-in-hand -- <raw>` (items on stdin; exit 0 when in hand).
+//!   `triage-kind -- <key>`.
+//!
+//! A pass's causes, rows and red fixes run in process (pass.rs calls promote_run.rs), over the one
+//! log read the pass made.
 
 mod asks;
 mod family;
 mod improve;
 mod ledger;
+mod pass;
 mod promote_run;
+mod retire;
 mod retro;
 mod retro_run;
 #[cfg(test)]
@@ -49,6 +38,7 @@ mod upsert_run;
 #[cfg(test)]
 mod upsert_tests;
 
+pub use pass::cli;
 pub use retro_run::verb as retro;
 
 use crate::bench::native::{self, conf};

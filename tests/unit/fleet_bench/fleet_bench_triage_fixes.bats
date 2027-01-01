@@ -450,7 +450,7 @@ EOS
 # ar-6929: 5 ConvergenceDrift asks, one per host, inside 15 minutes, each "what should the next fix do?".
 @test "triage: the spent reds of one family post on one blocker, and one red leaving keeps the ask its siblings share" {
   log_triage_setup
-  source "$TRIAGE_SRC"
+  source "$SUBJECT_SRC"
   run bench_store triage-red-family -- 'check(alert): ConvergenceDrift host1 firing' c1
   assert_output ConvergenceDrift
   run bench_store triage-red-family -- 'check(watch): links tripped since 2026-11-01, expected: x' c1
@@ -672,9 +672,9 @@ EOS
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
-  # its 35 days of items (TRIAGE_PROVES_DAYS) are read twice: triage_filed (its row) and triage_promote (its item)
+  # its 35 days of items (TRIAGE_PROVES_DAYS) are read once: filed (its row) and promote (its item) share the pass's read
   run grep -cxF -- "--since $(date -d "@$((T0 - 35 * 86400))" +%F)" "$SANDBOX/since.log"
-  assert_output 2
+  assert_output 1
   # NEGATIVE CONTROL: one closed ok before this trip did not see it, so the red is queued
   : > "$ITEMS"; jq -cn --arg t "red watch cause:$want" --arg q "$before" \
     '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
@@ -794,7 +794,6 @@ EOS
 @test "triage: a watch with row: fix(tests) files one fix(tests) row a trip, refreshes it, and files a new one on a re-trip" {
   triage_setup
   watch tests-x TRIP -25200 high
-  parses 'fix(tests): x' fix tests x
   echo 'row: fix(tests)  # the fix row a flip files' >> "$TRIAGE_WATCHES/tests-x.yaml"
   local day old oid
   day=$(date -d "@$((T0 - 25200))" +%F)
@@ -833,7 +832,6 @@ EOS
   echo 'row: Fix tests' >> "$TRIAGE_WATCHES/tests-y.yaml"
   # a prefix another row kind owns would be closed on that kind's signal: the plain row too
   watch tests-z TRIP -25200 high
-  parses 'fix(logs): x' fix logs x
   echo 'row: fix(logs)' >> "$TRIAGE_WATCHES/tests-z.yaml"
   run "$SUBJECT_TRIAGE" triage
   assert_success
@@ -844,7 +842,6 @@ EOS
 @test "triage: a row: watch still red with no readable since keeps its row; once it recovers the row closes" {
   triage_setup
   watch tests-x TRIP -25200 high
-  parses 'fix(tests): x' fix tests x
   echo 'row: fix(tests)' >> "$TRIAGE_WATCHES/tests-x.yaml"
   board_row ' ' "fix(tests): tests-x flipped red $(date -d "@$((T0 - 25200))" +%F), expected: tests-x is healthy."
   rm "$TRIAGE_WATCH_STATE/tests-x.since"
@@ -1103,6 +1100,30 @@ EOS
   assert_output --partial FAILED
 }
 
+# ar-12814: a failed store op (a bad TRIAGE_* setting) read as 0 filed. In process the pass holds its reads, so a bad
+# setting fails the step that reads it (the board upsert, or the human sheet when nothing files), says it last and
+# records no clean outcome; upsert_tests.rs covers the one FAILED outcome a failed op makes.
+@test "triage: a bad upsert lock wait fails the pass, said last, with no row on the sheet and no clean outcome" {
+  log_triage_setup
+  local log="$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
+  watch puck TRIP -25200 high
+  route 'watch.: puck' human:home-config - 'check the puck'
+  rm -f "$log"
+  BENCH_UPSERT_LOCK_WAIT=x run "$SUBJECT_TRIAGE" triage
+  assert_failure
+  assert_regex "${lines[-1]}" 'BENCH_UPSERT_LOCK_WAIT is "x", not a whole number\)?$'
+  [ ! -s "$BOARD.home" ]
+  # a WORKED or NOOP would reset the bad streak that pages (the review of #7950)
+  run grep -E 'outcome=(WORKED|NOOP)' "$log"
+  assert_failure
+  # negative control: with a whole lock wait the same pass files the sheet's row
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial '1 for the human'
+  run outcome
+  refute_output --partial FAILED
+}
+
 # ar-6158: the board's daily cap turns a check row away with exit 6, which is a held row, not a failed one.
 @test "triage: a check row the board's daily cap refuses is said and left for the next pass, no failure" {
   log_triage_setup
@@ -1332,7 +1353,7 @@ NT
 # ar-9015: the ask for a spent red carries what the watch says now, apart from the owner's past-cause note
 @test "triage: a spent red's ask context carries the watch's output now, and says (no watch output) when it has none" {
   log_triage_setup
-  source "$TRIAGE_SRC"
+  source "$SUBJECT_SRC"
   mkdir -p "$TRIAGE_WATCH_STATE"
   printf 'Tests (all) failed\nrun 48724962381\t3 red\n' > "$TRIAGE_WATCH_STATE/alpha.out"
   : > "$ASKLOG"
@@ -1351,7 +1372,7 @@ NT
 # 2026-12-20 (ar-10761): the spent line named one key of its cause, so fleet-dispatch suggest told the cause's other rows "triage queues it".
 @test "triage: the spent file lists every key of a spent cause in a 4th column; a key of no cause is its own" {
   log_triage_setup
-  source "$TRIAGE_SRC"
+  source "$SUBJECT_SRC"
   local routed spent
   routed=$'k1\t_\t_\tagent\tc1\t-\nk2\t_\t_\tagent\tc1\t-\nk1\t_\t_\tagent\tc1\t-\nk3\t_\t_\tagent\t-\t-'
   spent=$'c1\tk1\tA1\nk3\tk3\t'

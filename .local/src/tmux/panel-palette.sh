@@ -42,4 +42,4 @@ G_ATTN='!'
 G_BUSY='~'
 G_OK='✓'
 G_IDLE='·'
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: views
+# Rust or bash: Bash: folds into panel-lib.sh, the one panel palette, once #7570 frees panel-lib.sh | carried by: bash-glue-after-ports | system: views
