@@ -14,6 +14,7 @@ use super::owners::{self, Ask};
 use super::plan::{self, Group};
 use super::planepic;
 use super::planfile;
+use super::planheld;
 use super::planhold::{base, word_in};
 use super::planseq;
 use super::plantakes::{self, Rank, Waits};
@@ -327,6 +328,10 @@ impl<'a> Run<'a> {
             },
             &planf,
         );
+        // a board row's own add is not kept: dispatch promotes the row again
+        if gated == Err(admit::EX_HELD) && !self.a.dry && self.plan_row.is_empty() {
+            planheld::hold(self.a, &planf, &self.project);
+        }
         self.epic_held = match gated {
             Ok(()) => false,
             Err(admit::EX_HELD) if !self.a.keep.is_empty() && !self.a.dry => true,

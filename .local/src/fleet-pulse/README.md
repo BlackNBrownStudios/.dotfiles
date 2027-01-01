@@ -9,7 +9,7 @@ Each machine PUSHES a liveness heartbeat every 60s to gatus (a token-authed
 external-endpoint per host, all in the `fleet` group). Each machine's status bar
 then POLLS the gatus statuses API and renders ONE glyph, judging freshness itself:
 
-- green  = every ROSTER host reported success AND within FLEET_STALE_AFTER_DEFAULT seconds (`.local/lib/fleet-pulse-roster.sh`)
+- green  = every ROSTER host reported success AND within FLEET_STALE_AFTER seconds (default 180, `STALE_AFTER_DEFAULT` in the fleet crate's `src/figure/pulse.rs`)
 - amber  = >=1 host never-reported/stale/failing (API still reachable)
 - red    = statuses API unreachable
 
@@ -23,7 +23,7 @@ The roster is the list of machines that SHOULD be reporting. It has one home, th
 `fleet_pulse` group in home-config `ansible/inventory.yml`: `scripts/hosts/render-fleet-pulse.py`
 renders it, with the bar's display tokens, to `apps/fleet-exporter/roster.json`, which
 fleet-exporter serves at `$GATUS_BASE/roster`. The bars fetch it through
-`~/.local/lib/fleet-pulse-roster.sh` (at most every `FLEET_ROSTER_TTL_MIN`, default 10
+`hub-figure fleet_pulse` (the fleet crate's `src/figure/pulse.rs`; at most every `FLEET_ROSTER_TTL_MIN`, default 10
 minutes, keeping the last good copy in `~/.cache/fleet-pulse/roster.json`). Adding or
 retiring a machine is that one inventory edit plus a render. The bars count against the
 roster rather than against the API's own rows, and that distinction is the whole ballgame:
@@ -61,7 +61,7 @@ default.
 | Cluster: fleet endpoints (rendered) | `apps/gatus-fleet/config.yaml` | home-config |
 | Cluster: roster at `$GATUS_BASE/roster` (rendered) | `apps/fleet-exporter/roster.json` | home-config |
 | Cluster: shared token secret | `apps/gatus-fleet/fleet-token-secret.sops.yaml` -> deployment env `FLEET_TOKEN` | home-config |
-| Roster fetch for the bars | `~/.local/lib/fleet-pulse-roster.sh` | dotfiles |
+| Roster fetch and settings for the bars | `hub-figure fleet_pulse` (`.local/src/fleet/src/figure/pulse.rs`) | dotfiles |
 | Per-machine config (endpoint) | `~/.config/fleet-pulse/env` (`GATUS_BASE`) | dotfiles-private |
 | Shared pusher (Linux + Mac) | `~/.local/src/fleet-pulse/push.sh` | dotfiles |
 | Linux timer | `~/.config/systemd/user/fleet-pulse.{service,timer}` | dotfiles |
@@ -78,7 +78,7 @@ stowed to `~/.config/fleet-pulse/token`) - never in the public repo.
 
 `GATUS_BASE` and `FLEET_GROUP` live beside it in
 `~/.config/fleet-pulse/env` and are sourced by `push.sh`, the waybar module, and
-the sketchybar plugin (the two bars through `fleet_pulse_env` in `.local/lib/fleet-pulse-roster.sh`) - so re-pointing the fleet is ONE edit per machine, not one
+the sketchybar plugin (the two bars through `hub-figure fleet_pulse`, which reads it as sourcing it would) - so re-pointing the fleet is ONE edit per machine, not one
 per module. The env file uses `${VAR:=default}` so an explicit override from the
 caller's environment still wins (plain assignment clobbered it and made the
 modules untestable). Windows has no shell env file; it uses `setx GATUS_BASE` /

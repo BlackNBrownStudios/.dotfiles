@@ -4,7 +4,7 @@
 //! read of the world comes in through `Asks`, so each rule is tested on strings.
 
 use super::asks;
-use super::gatetag::Gate;
+use super::gatetag::{self, Gate};
 use super::glob::matches as glob;
 
 /// requested: the tags of a row the human asked for (#requested).
@@ -209,10 +209,11 @@ pub fn check(tags: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
 
 /// The gate kinds whose colon spelling (`ask:<id>=<opt>`) is retired (ar-12177), each with the
 /// form to write instead, so a caller still writing it is told the one spelling.
-const RETIRED_COLON: [(&str, &str); 6] = [
+const RETIRED_COLON: [(&str, &str); 7] = [
     ("at:", "at/HHMM or at/YYYY-MM-DD/HHMM"),
     ("pr:", "pr/<owner>/<repo>/<N>"),
     ("nightly:", "nightly/<repo>"),
+    ("ci:", "ci/<owner>/<repo>/<workflow file>/<sha>"),
     ("ask:", "ask/<id>[/<option>[/<option>]]"),
     ("hold:", "hold/<resource>"),
     ("rbw:", "rbw/<folder>/<name>"),
@@ -247,6 +248,10 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         Some(Gate::Nightly(r)) => refuse(
             name(&r, b"_.-"),
             "a nightly tag is nightly/<repo>, the repo's name, not {tag}",
+        ),
+        Some(Gate::Ci(v)) => refuse(
+            gatetag::ci_parts(&v).is_some(),
+            &format!("{}, not {{tag}}", gatetag::CI_FORM),
         ),
         Some(Gate::Ask(spec)) => check_ask(tag, &spec, ctx, asks),
         Some(Gate::Hold(r)) => refuse(
@@ -297,7 +302,9 @@ pub fn unread_at(t: &str) -> Option<String> {
 }
 
 /// The prefixes of a board row's gate tags, which an item's tags never carry.
-const BOARD_FORMS: [&str; 7] = ["at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/"];
+const BOARD_FORMS: [&str; 8] = [
+    "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "ci/", "after/",
+];
 
 /// A PR gate's shape, and that it is not the item's own PR (a gate on it never releases).
 fn check_pr(tag: &str, r: &str, ctx: &Ctx) -> Result<(), String> {
@@ -435,6 +442,9 @@ mod tests {
             ("hold/mac", "hold/mac"),
             ("nightly/ci/2026-12-05", "at/2026-12-05/0000 nightly/ci"),
             ("nightly/ci", "nightly/ci"),
+            ("ci/o/r/t.yml/0a1b2c3", "ci/o/r/t.yml/0a1b2c3"),
+            // a misshapen one is a gate too, which check refuses, so the gate verb calls it dead
+            ("ci/o/r", "ci/o/r"),
         ] {
             assert_eq!(q(board).as_deref(), Some(item), "{board}");
         }
@@ -517,6 +527,7 @@ mod tests {
             "rbw/dev/key",
             "pr/o/r/12",
             "hold/mac",
+            "ci/o/r/t.yml/0a1b2c3",
             "ask/Zz",
             "ask/A1/go/stop",
         ] {
@@ -576,7 +587,7 @@ mod tests {
             ..Ctx::default()
         };
         check_with(
-            "at/0900 at/2026-12-05/2359 pr/o/r/7 nightly/ci hold/mac-desk desk:auth needs:cluster needs:workflow-scope needs:fleet-ssh rbw//key rbw/dev/a/b ask/Zz ask/A1/go/stop size/s validate",
+            "at/0900 at/2026-12-05/2359 pr/o/r/7 nightly/ci ci/o/r/t.yml/0a1b2c3 hold/mac-desk desk:auth needs:cluster needs:workflow-scope needs:fleet-ssh rbw//key rbw/dev/a/b ask/Zz ask/A1/go/stop size/s validate",
             &ctx,
         )
         .unwrap();
@@ -589,6 +600,10 @@ mod tests {
             ("at:09:00", "at/HHMM or at/YYYY-MM-DD/HHMM"),
             ("pr:o/r#7", "pr/<owner>/<repo>/<N>"),
             ("nightly:ci", "nightly/<repo>"),
+            (
+                "ci:o/r/t.yml/0a1b2c3",
+                "ci/<owner>/<repo>/<workflow file>/<sha>",
+            ),
             ("ask:A1=go", "ask/<id>[/<option>[/<option>]]"),
             ("hold:gpu", "hold/<resource>"),
             ("rbw:dev/key", "rbw/<folder>/<name>"),
@@ -637,6 +652,15 @@ mod tests {
         assert!(refuse("pr/o/r/x").starts_with("pr/o/r/x is a board row's gate form"));
         assert!(refuse("nightly/").starts_with("nightly/ is a board row's gate form"));
         assert!(refuse("nightly/a.b!").starts_with("a nightly tag"));
+        for bad in ["ci/o/r", "ci/o/r/t.yml/main", "ci/o/r/tests/0a1b2c3"] {
+            let e = refuse(bad);
+            assert!(
+                e.starts_with("a ci tag is ci/<owner>/<repo>/<workflow file>/<sha>")
+                    && e.contains(bad),
+                "{e}"
+            );
+        }
+        assert!(refuse("ci/").starts_with("ci/ is a board row's gate form"));
         assert!(refuse("hold/..").starts_with("a hold tag"));
         assert!(refuse("hold/a/b").starts_with("hold/a/b is a board row's gate form"));
         assert!(refuse("needs:gpu").starts_with("a needs tag"));

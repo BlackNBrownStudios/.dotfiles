@@ -716,6 +716,18 @@ mod tests {
     }
 
     #[test]
+    fn a_ci_gate_goes_back_to_the_row_until_its_build_is_green() {
+        let s = Scratch::new("pg-ci");
+        let mut w = world(&s);
+        let board = "ci/o/r/t.yml/0a1b2c3";
+        let back = |w: &World, tags: &str| pending_gates(w, &pending("x", "", tags, "", "return"));
+        assert_eq!(back(&w, &format!("ui {board}")).unwrap(), board);
+        w.glue = script(&s.0.join("bin/glue-green"), "echo GREEN");
+        w.pr_cache = s.0.join("pr-green");
+        assert_eq!(back(&w, board).unwrap(), "");
+    }
+
+    #[test]
     fn an_after_with_no_row_refuses_unless_this_return_closes_it() {
         let s = Scratch::new("pg-norow");
         let w = world(&s);

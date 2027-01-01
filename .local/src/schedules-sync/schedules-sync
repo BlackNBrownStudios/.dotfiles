@@ -115,7 +115,7 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           after the last sync: that window is not yet complete, and the next
                           pass completes it, 5 when the repo is stale for a cause every repo
                           of the pass shares (no pass in 30 minutes, the GitHub REST budget, the
-                          exporter feed), its reason `ledger down: <cause>[, resets <ISO>]`
+                          exporter feed, its Forgejo host down), its reason `ledger down: <cause>[, resets <ISO>]`
   schedules-sync work <repo> [--branch B] [--since T] [--until T]
                           the finished runs of `runs`, each with work_s (the queue-free critical
                           chain: the replay starts each job when its needs end and runs it for its
