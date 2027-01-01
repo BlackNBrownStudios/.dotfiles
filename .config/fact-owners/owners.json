@@ -1,0 +1,482 @@
+{
+  "debt_pinned": 0,
+  "rows": [
+    {
+      "fact": "A plan's phases: done, deferred, open, the next one; a superseded plan's unchecked phases read done (deferred in the list), so no reader tests for it; all phases done is `plan_left` = 0",
+      "writer": "`.local/src/fleet/src/plans.rs:counts` (also `phase_list`; callers read them through the store ops plan-phases, plan-phase-list and plan-left)",
+      "home": "the plan's `## Phases` checklist",
+      "copy": "`\\\\\\[-\\\\\\]|\\[xX-\\]` (a second parse of the tick marks), an inline awk over `plan-phases` for all phases done",
+      "lock": "-",
+      "pinned": "`plan-phases counts the ## Phases checklist: [x] and [-] done, the first [ ] is next`, `a_deferred_phase_or_a_superseded_plan_leaves_the_plans_rows_open_3466`, `the_dry_run_names_the_plans_rows_on_its_last_phase_only_3466`, `a superseded plan reports every phase closed through plan-phases, plan-phase-list and plan-left (ar-3466)`",
+      "debt": "-"
+    },
+    {
+      "fact": "Whether a plan is superseded: a `Superseded by` line first under its title, in any case (plan_open, which also asks whether a phase or the `## Results` is still to come, uses it)",
+      "writer": "`.local/src/fleet/src/plans.rs:superseded` (the plan-superseded store op, pinned by its crate tests; plan_phases and plan_phase_list read it, so fleet-sessions, agent-land, fleet-dispatch take_epic and plans_orphaned inherit it, and fleet-dispatch's human-urgent store op calls it directly)",
+      "home": "the line under the plan's title",
+      "copy": "`Superseded by` (a second superseded-plan test), a reader that tests `plans::superseded` ahead of `plan_phases` to skip a plan with a checklist (only a plan with none needs it)",
+      "lock": "-",
+      "pinned": "`sessions anchor: Active plans skips a ticked, landed, superseded or stub-of-done plan`, `a_superseded_plan_has_no_open_phase`, `a_plan_on_a_waiting_row_or_with_its_open_phase_dropped_is_not_counted`",
+      "debt": "-"
+    },
+    {
+      "fact": "The pace numbers, and every other `settings` key: claude-acct's verdict, the bulk-wake settle window (also how far back fleet-dispatch's load gate counts starts); the value in force is a window, else a standing override, else the default (the conf line, or the registry's `default`)",
+      "writer": "`.local/src/agent-core/src/settings.rs:get` (also `source`; the agent-core settings get and source verbs)",
+      "home": "the registry `~/.config/agentctl/settings.json` and the conf it names (`.config/claude-acct/pace.conf`)",
+      "copy": "`\\{(PACE_SLACK_PCT|RESERVE_PCT|WAKE_SETTLE_MIN|FLEET_SHEPHERD_GHOST_CANCEL|INBOX_SWEEP_QUIET):[-=]|pace\\.conf[}\"']` (a default beside the conf, or a second reader of it)",
+      "lock": "-",
+      "pinned": "`a number missing from pace.conf is a fault (exit 2) that names the file, never a default batch or a wait`",
+      "debt": "-"
+    },
+    {
+      "fact": "How old a standing override may get before it is stale (`SETTINGS_STALE_DAYS`, 14): the Settings tab's stale flag and the `settings-stale` watch read it from `settings --json`",
+      "writer": "`.local/src/agent-core/src/settings/ops.rs:stale` (the settings stale verb)",
+      "home": "`STALE_DAYS` in `.local/src/fleet/src/core_cli/settings.rs`",
+      "copy": "`SETTINGS_STALE_DAYS=[0-9]`",
+      "lock": "-",
+      "pinned": "`settings stale lists a standing override older than stale_days, never a window or a young one, and --json carries the number`",
+      "debt": "-"
+    },
+    {
+      "fact": "A setting's standing override or window, and its schedule",
+      "writer": "`.local/src/agent-core/src/settings/write.rs:write` (the rows the settings CLI validates)",
+      "home": "`~/.agent/settings/overrides`",
+      "copy": "`>+ *\"?\\$\\{?SETTINGS_OVERRIDES` (a second writer: a redirect into the file)",
+      "lock": "`write`",
+      "pinned": "`a write prunes ended windows and replaces the file whole, leaving no temp file`, `agent-core settings get: a window in force beats the standing override, which beats the conf line; an ended window falls back by itself`",
+      "debt": "-"
+    },
+    {
+      "fact": "Who parked a session and why (`why=` is the owner: `park`, a dispatched session only; `human`; `pr`; `budget`)",
+      "writer": "`.local/src/fleet/src/acct/park/flow.rs:run` (also `.local/src/fleet/src/acct/park/unpark.rs:cmd_unpark`; the ledger text is agent-core's parked.rs)",
+      "home": "`~/.agent/parked/<key>`",
+      "copy": "`[\"']resume=` (a second ledger writer)",
+      "lock": "`.local/src/fleet/src/acct/park/sys.rs:take`",
+      "pinned": "`a park or unpark of a session another one holds the lock for waits, then is refused and types nothing`",
+      "debt": "-"
+    },
+    {
+      "fact": "One shepherd pass, a run or a check, at a time",
+      "writer": "`.local/src/fleet/src/shepherd/pass.rs:run_locked`",
+      "home": "`~/.agent/shepherd/.run.lock`",
+      "copy": "`\"\\.run\\.lock\"|cmd_run\\(ctx` (a second opener of the lock, or a pass started without it)",
+      "lock": "`run_locked`",
+      "pinned": "`a check while a run holds the run lock waits for it, and past FLEET_SHEPHERD_CHECK_WAIT exits 75 having sampled nothing`, `a run or a close while another holds the run lock starts nothing, types nothing and touches no tmux; with the lock free each does its work`",
+      "debt": "-"
+    },
+    {
+      "fact": "Who started a session or item (`by`: dispatch, resume, ask, hand; the caller's `human` kind trusts only a raw `hand` origin, a narrower check on purpose)",
+      "writer": "`.local/src/fleet/src/queue/items.rs:derive_by`",
+      "home": "the item's `origin:` through `derive_by`, as `by` on `kblab item list --json` and on each state.json session",
+      "copy": "`\\[\"item\"\\]\\[\"origin\"\\]|extra\\.get\\(\"origin\"\\)|\\]\\.get\\(\"origin\"\\)|started_by\\(|\\.origin == \"run\"|\\(\\.origin // \"\"\\) == \"|case \"\\$origin\" in|\\.origin . IN\\(|origin: \\(if \\.\\[49\\]` (a second map of origin values)",
+      "lock": "-",
+      "pinned": "`a --running record writes no origin, so it has no by, and each other item's by is its origin through the items engine's origin map`, `--write: a session says who started it (by, its item's origin) and carries its overdue verdict; an unread fleet-bench eta is named unreadable`",
+      "debt": "-"
+    },
+    {
+      "fact": "Whether a session's open plan phase is overdue",
+      "writer": "`.local/src/fleet/src/sessions/tick.rs:overdue` (also `state_doc`; the driver's write calls them)",
+      "home": "state.json session `overdue`",
+      "copy": "`2 \\* \\.phase_min|OVERDUE_MIN:=|if e < n|\\*e < now|late > 0|overdue \\?\\? late` (a second overdue rule, or a past ETA read as overdue)",
+      "lock": "-",
+      "pinned": "`overdue_is_twice_the_estimate_and_the_floor_on_the_session_running_it`, `a WORKING phase open twice its estimate and the floor is overdue, with the exact ledger call`",
+      "debt": "-"
+    },
+    {
+      "fact": "When a session should finish: its estimate's seconds a phase and the finish (a pace picks session, project or fleet medians by one rule)",
+      "writer": "`.local/src/fleet/src/bench/sample.rs:estimates` (also `phase_s`, `pace_pick` and `eta_line` there, behind the store ops that fleet-bench eta calls)",
+      "home": "`estimates.jsonl` in the bench dir (`eta_epoch`, `cal_eta_epoch`, `made_epoch`, `phases_total`, `phases_done`), read as `kblab bench eta --json`",
+      "copy": "`per_phase_min \\* 60|per_phase_min \\* \\(\\.eta\\.factor` (a finish rebuilt from the floored `per_phase_min`)",
+      "lock": "-",
+      "pinned": "`eta_reads_its_pace_off_the_estimate`",
+      "debt": "-"
+    },
+    {
+      "fact": "When an open board row should close: each open leaf row's forecast day, the weight ranked ahead of it in its project plus its own at the project's net weight rate (closed less filed weight over 28 days), the rate the version ETA, its room and the project state read too. Folded from hub-core's `projects::forecast` into fleet-bench (ar-7996), so the hub's board days and fleet-bench's session ETAs have one home; hub-core keeps only the sheet read (which rows are open leaves, in what order)",
+      "writer": "`.local/src/fleet/src/bench/throughput.rs:row_days` (also `net_rate` and `days_at` there; `.local/src/hub-core/src/sheet_view.rs:forecast` feeds it the sheet's open leaf rows, and hub-core's version ETA, room and state call `net_rate`)",
+      "home": "`notes projects --stats --json` (`closed_weight_28d`, `filed_weight_28d`) and the board feed, read as each row's `forecast` on `hub board --json` and the agent-web board",
+      "copy": "`fn (net_rate|days_at|row_days)\\b|\\* 28\\)\\.div_ceil|pub fn forecast\\(feed` (a second row forecast or net rate, or the deleted hub-core copy back)",
+      "lock": "-",
+      "pinned": "`row_days_adds_each_project_s_weight_ahead_and_skips_one_with_no_rate`, `the_net_rate_is_closes_less_filings_and_none_at_or_below_zero`, `the_forecast_walks_the_sheet_order_at_the_close_rate`",
+      "debt": "-"
+    },
+    {
+      "fact": "A project's pace: rows closed per week, its rows closed in the last 28 days over 4, rounded to the one decimal every surface prints. Folded from hub-core's `Card::pace` into fleet-bench (ar-7996) beside the row forecast, so both throughput numbers have one home",
+      "writer": "`.local/src/fleet/src/bench/throughput.rs:pace`",
+      "home": "`notes projects --stats --json` `closed_28d`, read as the projects table's `pace` column (hub-core `Card` val, hub-tui projtab) and `pace` in the cards JSON agent-web draws",
+      "copy": "`closed_28d\\)? \\* 2\\.5|[a-z_]\\.pace\\(\\)` (a second pace sum, or the deleted `Card` method back)",
+      "lock": "-",
+      "pinned": "`pace_is_28_day_closes_over_four_weeks_to_one_decimal`, `the_list_sorts_filters_and_searches_on_the_one_view` (its pace:0.5 filter reads the column)",
+      "debt": "-"
+    },
+    {
+      "fact": "Keystrokes into a Claude pane: one sender types at a time",
+      "writer": "`.local/src/agent-core/src/send.rs:message` (also `.local/src/agent-core/src/dialog.rs:answer_in`; agent-panel send and answer)",
+      "home": "the pane; its lock is `agent-send/<server>.<pane id>.lock` under the state home",
+      "copy": "`send-keys [^|;]*-l [^|;]*&&[^|;]*send-keys [^|;]*Enter` (text typed and its Enter in one breath, the race send's paste wait and lock close). Raw keys that stay: claude-acct's `/exit` and dialog digits (fixed keys, under park_lock), its resume line (typed into a shell once claude exited), hub-core's Escape, digit and `/exit` (single keys from the human's own click)",
+      "lock": "`lock_pane`",
+      "pinned": "`a_send_to_a_pane_another_send_holds_types_nothing_and_is_busy`, `a_second_send_waits_for_the_first_to_finish_then_goes`, `a close whose pane another send holds (agent-panel send exit 75) types no keys of its own and gives its claim back`",
+      "debt": "-"
+    },
+    {
+      "fact": "One page per fact: a keyed page already sent at its priority or higher within the day is not sent again",
+      "writer": "`private:.local/bin/agent-notify:record_page` (its dedupe_page check)",
+      "home": "`~/.local/state/agent-notify/log.keys`, beside the ledger",
+      "copy": "`log\\.keys|LEDGER\\.keys|agent-notify (list|held)[^;]*grep -q` (a second reader or writer of the key record, or a caller deciding a repeat off the ledger)",
+      "lock": "`ledger_lock`",
+      "pinned": "`private:a repeat inside the window buzzes once`, `private:two pages with one key raised at once buzz once`, `private:a lock it cannot take says so`, `private:a page no channel took and nothing spooled gives its key back: the retry is news`",
+      "debt": "-"
+    },
+    {
+      "fact": "Who owns a piece of work: one live item per `cause:` (a red), PR, plan phase, board row or area, whoever files it (triage, fix-red by hand, a session's own claim); triage's `.local/src/fleet/src/bench/causes.rs` also counts a closed item whose PR has not merged, its retry rule, a wider check on purpose. A machine-filed board row follows the one rule in QUEUE.md \"Admission\" (it carries `--cause`, the board door refuses a cause a live item owns, and its writer retires it)",
+      "writer": "`.local/src/fleet/src/queue/addcheck.rs:check` over `.local/src/fleet/src/queue/owners.rs:owners` (add reaches it in process, set, reopen and area_held through addcheck::held, link_row and file_story's taken rows through `.local/src/fleet/src/queue/story.rs:row_owner`, and the board door's agent-queue owner-check (notes-cli project_tasks/owner.rs) through `.local/src/fleet/src/queue/tallies.rs:owner_check`; add, set and reopen run them under the queue lock)",
+      "home": "the live item's `cause:` tag; `kblab triage run --causes` prints the tags of each red fix triage would queue",
+      "copy": "`--state active[^#]*cause:` (a second owner check over the live items)",
+      "lock": "-",
+      "pinned": "`one live item per cause: a second add with its cause: is refused and names the owner, until the owner closes`, `triage: an agent route is queued once as a red fix; no match queues nothing`",
+      "debt": "-"
+    },
+    {
+      "fact": "Where a plan lives: one file in `_live`, read through `~/.claude/plans` (a link to that dir, every account's link one hop to it) and through each project's entry (a relative link `../_live/<name>` that the Stop hook's sync-plans step writes); a finished plan untouched more than 14 days moves to `_archive/_live`, and an open one is listed and counted (`agent-core plans archive`)",
+      "writer": "`.local/src/fleet/src/acct/link.rs:plans_store` (claude-acct link, every cl start and setup_ai_memory call it)",
+      "home": "`~/.agent/plans/_live/<name>`, versioned and carried to peers by store-sync",
+      "copy": "`&& cp( -[a-zA-Z]+)* [^;|]*\"\\$dest/?\"|^[[:space:]]*cp( -[a-zA-Z]+)* [^;|]*\\.claude[^ /]*/plans|PLANS_LINK=` (a copy of a plan into a project dir, or a second link of `~/.claude/plans`)",
+      "lock": "-",
+      "pinned": "`link_live_moves_main_in_merges_a_peers_newer_plans_and_takes_a_flat_stores_top_level`, `plans-store waits for _live, so a peer git has not reached links nothing`, `a_plan_lands_as_a_relative_link_into_live_and_a_second_run_leaves_it`, `a_stale_copy_becomes_the_link`",
+      "debt": "-"
+    },
+    {
+      "fact": "Which command is a test run or a CI poll: a gate, test or build line of the conf where its text runs as a command, first line wins, else a gate for a loop that sleeps and holds every word of a `poll` line",
+      "writer": "`.local/src/agent-core/src/transcript/time_use/classes.rs:job_patterns` (also `.local/src/agent-core/src/transcript/time_use/shell.rs:runs` and `.local/src/agent-core/src/transcript/time_use/classes.rs:class`; burn and session outcomes use Commands, held to tests/fixtures/time-use-commands.tsv)",
+      "home": "`.config/agent-panel/time-use.conf`",
+      "copy": "`[(]view[|]watch[|]list[)]|[(]run[|]suite[)]|gh run watch\\\\b` (the deleted session-outcomes test_run and ci_poll regexes and the CI part of agent-usage-burn WAIT_RE)",
+      "lock": "-",
+      "pinned": "`time_use_classes_follow_the_shared_golden`, `gates_wait_edits_write_tests_investigate_and_quoted_prose_is_not_a_gate`",
+      "debt": "-"
+    },
+    {
+      "fact": "`buckets`: Which buckets are finished (work done, ready to wind down) or in progress",
+      "writer": "`.local/src/fleet/src/sessions/tick.rs:state_doc` (the document `.local/src/fleet/src/sessions/driver/write.rs:replace` renames into place, from conf.rs BUCKET_FINISHED and BUCKET_IN_PROGRESS; Rust reads it through agent-core Vocab)",
+      "home": "state.json `vocab` (`finished`, `in_progress`)",
+      "copy": "`bucket == \"(DONE|LANDED)\"|\"STALLED\" . \"DONE\"|IN\\(\"DONE\",\"LANDED\"` (a second finished set: the one hub-core carried that left LANDED out, in either spelling, or the shepherd's own `IN(...)` lists, which now read `vocab.finished`)",
+      "lock": "-",
+      "pinned": "`the_finished_set_comes_from_the_document`, `a_live_landed_row_is_done_today_not_running`, `a_live_landed_session_counts_as_done_not_working`",
+      "debt": "-"
+    },
+    {
+      "fact": "Whether an ask is pending: `status: pending` and not parked (`parked_until` still ahead waits on the human's later step)",
+      "writer": "`.local/src/agent-core/src/asks.rs:parked` (the Ask method: agent-ask list, count and store parked all read it; fleet-sessions pending_asks reads list --open with its parked_until column, so a parked ask still holds its session in state.json asks and the NEEDS reason says parked, ar-7872; the panel's own read, pending in the same file, skips it too). A reader asking only whether an ask is still filed, parked or not, reads the status through the Ask reader in Rust (fleet's proof.rs Watch::blocked) and in the Stop hook (`.local/src/fleet/src/stop_hook/waits.rs:ask_held`, for one held by a session or naming an item)",
+      "home": "the ask file under `~/.agent/asks/<project>/`",
+      "copy": "`\\$0 == \"status: pending\"` (fleet-sessions' own pending test, which counted a parked ask)",
+      "lock": "-",
+      "pinned": "`a parked ask stays pending but out of --pending and count; --parked and --open list it; unpark brings it back`, `pending_parked_and_open_split_on_the_park_date`, `a_pending_ask_is_its_owners_and_a_parked_one_says_until_when`",
+      "debt": "-"
+    },
+    {
+      "fact": "Which Claude sessions are running: a `~/.claude*/sessions/<pid>.json` whose pid is alive, not a zombie, and whose procStart (when recorded) matches, so a reused pid is no session",
+      "writer": "`.local/src/agent-core/src/live.rs:rows_in` (ids, alive and pid_alive build on it; a registry it cannot list is an error, exit 2 from the verbs, never no session; the agent-core live verbs (rows, files, ids, alive) serve them to bash: agent-ask, fleet-dispatch claude_pid_live, agent-usage export check, fleet-shepherd pass_entry, sessions live_lines, tmx scratch, the agent-web walk and the private reapers)",
+      "home": "the per-process registry files under each account's `sessions/`",
+      "copy": "`in \"\\$HOME\"/\\.claude\\*/sessions|\\.claude\\*/sessions/\\*\\.json|\\.claude/sessions\"?/\\*\\.json|LIVE_ROOT=.*sessions` (a second loop over the registry, the main account's alone included)",
+      "lock": "-",
+      "pinned": "`live ids lists each running session once: a dead pid, a non-numeric file name and a file with no trailing newline are read right, across two accounts`, `live alive: a zombie, a reused pid and a half-written file are not a session`, `NEGATIVE CONTROL: a second loop over the registry in fleet-dispatch fails the owner check`",
+      "debt": "-"
+    },
+    {
+      "fact": "What a `key: value` header says, and how a key is written: the first value up to the `---` line, and one atomic rewrite under flock that replaces a key in place or appends it",
+      "writer": "`.local/lib/frontmatter.sh:fm_set` (agent-queue items, agent-ask asks and agent-hold holds call them)",
+      "home": "the item, ask or hold file's header",
+      "copy": "`^(header_set|set_field|write_fields)\\(\\)` (a second header rewrite)",
+      "lock": "`fm_set`",
+      "pinned": "`fm_set waits for the file's lock, and fails with the file unchanged when it is held past FM_LOCK_WAIT`, `NEGATIVE CONTROL: the same lock check fails against a fm_set with its flock removed`",
+      "debt": "-"
+    },
+    {
+      "fact": "Which Claude tools write a file (an edit)",
+      "writer": "`.local/src/agent-core/src/transcript/usage.rs:edit_tools_re` (claude-recall and native burn read the same list, agent-core plan.rs too; fleet-sessions and the Stop hook's register step (session_registry/register.rs) call usage.rs; the settings.json hook matchers cannot read a file and keep their own)",
+      "home": "`.config/agent-panel/edit-tools.conf`",
+      "copy": "`\"Edit\", *\"Write\", *\"(MultiEdit|NotebookEdit)\"|\\(Edit.Write.MultiEdit.NotebookEdit\\)` (a list or regex of its own)",
+      "lock": "-",
+      "pinned": "`claude-recall reads the edit-tool list`, `plan_writes_follow_the_edit_tool_list`",
+      "debt": "-"
+    },
+    {
+      "fact": "`admission`: Whether a `kblab item add` may start an item or only files a board row (only the board fills the queue; QUEUE.md \"Admission\" says who may add)",
+      "writer": "`.local/src/fleet/src/queue/add.rs:pulls` (also `.local/src/fleet/src/queue/admission.rs:pull_ok`, `.local/lib/caller.sh:caller_pull`, `.local/lib/caller.sh:caller_start`, `.local/lib/caller.sh:caller_land`, `.local/src/fleet/src/queue/addrun.rs:story_owed`, `.local/src/fleet/src/queue/addsteps.rs:landing_after`)",
+      "home": "`~/.config/agentctl/QUEUE.md` \"Admission\", its May add list",
+      "copy": "`^[[:space:]]*(pull_ok|caller_pull|caller_hand|caller_land)\\(\\)|\\$\\{AGENT_QUEUE_PULL` (a second admission function, or a second reader of the pull flag; an inline test under another name is left to the caller test below, and skill-drift's ADMIT is pinned to this one)",
+      "lock": "-",
+      "pinned": "`pull_ok and the caller predicates test exactly the COND conditions`, `every agent-queue add caller is admitted or handles exit 5`",
+      "debt": "-"
+    },
+    {
+      "fact": "`caller`: Who is calling right now: human, session, dispatch, land, machine or unknown, derived by agent-core's `agent-panel caller --json` from the process cgroup and the nearest agent ancestor's `/proc` environ (a claude's `sessions/<pid>.json` too; Codex, opencode and agy are agents, never the human), so a caller cannot set it; a mac-mini (no /proc) and a walk that did not see every ancestor (a sandbox with its own PID namespace, or `docker exec`; what a container's own systemd started is seen whole) are unknown, which is board-only and never falls back to the environment",
+      "writer": "`.local/src/agent-core/src/caller.rs:current` (`.local/lib/caller.sh:caller_load` caches it for shell; notes-cli's ptask writer calls the crate)",
+      "home": "the process tree and cgroup, through those",
+      "copy": "`\"\\$\\{CLAUDE_CODE_ENTRYPOINT:-\\}\" *!?=|^[[:space:]]*(hand_caller|headless_run|human_at_hand|human_session)\\(\\)` (a second test of how claude was started, or a decider of its own beside caller.sh)",
+      "lock": "-",
+      "pinned": "`caller: the board's own pull is dispatch, land, or the human running a board tool by hand`, `a_session_a_headless_run_and_an_unknown_caller_are_never_the_humans_hand`, `a_codex_or_opencode_ancestor_is_an_agent_never_the_human`, `a_walk_that_ends_at_another_namespaces_pid_1_is_unknown`",
+      "debt": "-"
+    },
+    {
+      "fact": "`harness-ready`: When a launched session is ready for its brief: the text its pane shows once its permission mode is on, or none to wait for (`ready`, a field every `harnesses.json` entry states, claude included; a map that cannot say is said at the start and the pane is not waited on)",
+      "writer": "`.local/src/agent-core/src/launch_ready.rs:launch_ready` (called in process by fleet-dispatch's launch, claude_start.rs ready_text, and by fleet-shepherd's pass window; both then wait through claude-acct trust)",
+      "home": "each harness's `ready` in `harnesses.json` (private overlay)",
+      "copy": "`[^ ,] \"(bypass permissions on|plan mode on)\"` (a ready text passed to a second wait)",
+      "lock": "-",
+      "pinned": "`a queue item runs /one-shot in bypass mode, a tier3 item behind the red-fix gate, a plan item in plan mode`",
+      "debt": "-"
+    },
+    {
+      "fact": "Whether the human asked for this work, or is the one adding: `from` human, a #requested row whose `asker` is not an agent, the caller kind (`agent-panel caller`; the item tests live in jq for dispatch and in Rust for agent-queue's cancel guard)",
+      "writer": "`.local/lib/human-ask.sh:HUMAN_ASK_JQ` (its jq defs requested, human_ask and fresh_ask; also `.local/src/fleet/src/queue/hold.rs:human_work` and `.local/src/fleet/src/queue/tags.rs:requested`; a missing from is the human's in `.local/src/fleet/src/queue/order.rs:human_from`)",
+      "home": "an item's `from`, `tags`, `asker` and `asked`, and the add's caller kind (`caller_at_hand`)",
+      "copy": "`^[[:space:]]*(human_at_hand|human_work|requested_tag|human_session)\\(\\)|def (human_ask|fresh_ask|human_from|human_urgent_item|human_plan_item)\\b|\\(\\.from // \"human\"\\) == \"human\"` (a second answer to who asked: a shell function or a jq def of its own, or an inline from-human test)",
+      "lock": "-",
+      "pinned": "`human_ask: the jq requested def and Rust tags::requested answer one tag table`, `requested_answers_the_shared_tag_table`, `human_ask: negative control, a jq def that drifts from the truth table fails it`",
+      "debt": "-"
+    },
+    {
+      "fact": "Whether a prompt was typed by the fleet, not the human",
+      "writer": "`.local/src/agent-core/src/prefixes.rs:fleet_typed` (agent-ask typed calls it; claude-recall's reads the same table, held to one golden)",
+      "home": "`.config/agent-panel/typed-prefixes.conf`",
+      "copy": "`(starts_?with\\(\\(?[\"']|\\[\\[ [^]]*== [\"']?|^[[:space:]]*[\"']?)(/wind-down|Answer to ask|This session was (parked|moved)|This is agent-queue item|fleet-dispatch restore|You were signed out|Moved to the alt)[^)]*([\"']|\\*\\))` (a prefix test of its own instead of the table)",
+      "lock": "-",
+      "pinned": "`claude-recall agrees with the shared golden`, `every writer types a text the table calls fleet-typed`",
+      "debt": "-"
+    },
+    {
+      "fact": "Whether a prompt is harness text, not the human (a task notification, a peer's message, another session's idle or delivery notice)",
+      "writer": "`.local/src/agent-core/src/prefixes.rs:harness_text` (agent-ask typed and agent-ask harness-prefixes call it, and so does claude-recall's harness_prefixes)",
+      "home": "`.config/agent-panel/harness-prefixes.conf`",
+      "copy": "`Cross-session (idle|delivery) notice|NOT USER INPUT|continued from a previous conversation[\"']|[\"']\\[Request interrupted[\"']` (a prefix list of its own: ask-settle.sh's case, deleted in ar-3487; the empty-wakes hook, sessions and agent-usage lists, which each call a peer message a human prompt; session-outcomes' `[Request interrupted by user` count is a different fact, an interrupt, and is left alone)",
+      "lock": "-",
+      "pinned": "`harness_text knows every notice the harness submits as a prompt, and not the human`, `harness_text_follows_the_table`",
+      "debt": "-"
+    },
+    {
+      "fact": "A path's project name, and a worktree session's (a tmux session or panel target named `<project>-agent-N`)",
+      "writer": "`.local/src/project-map/src/lib.rs:project_for_path` (the agent-core project for-path verb), and `.local/src/project-map/src/lib.rs:session_project` for a session",
+      "home": "`project-map.json` (private), through those",
+      "copy": "`strip_agent_suffix|sub\\(/\\(-agent-|%-agent-` (a second `-agent-N` strip: agent-panel's, deleted in #2452, and questions.sh's awk and `%-agent-*` strips, deleted for session_project in ar-3224; the bash session_project, moved to project-map in ar-11687)",
+      "lock": "-",
+      "pinned": "`project_for_path_answers_each_case`, `for_path_resolves_a_worktree_to_its_repo_not_the_worktree_directory_name`, `session_project_strips_world_window_and_agent`, `a prompt with no project is named for its session, not the -agent-N worktree`",
+      "debt": "-"
+    },
+    {
+      "fact": "A repo's default branch: the remote's HEAD, else its develop, main or master; the branch name, or the ref, which keeps the remote a HEAD points at (home-config's origin/HEAD is forgejo/master)",
+      "writer": "`.local/src/agent-core/src/merge_proof.rs:merge_proof_ref` (and `merge_proof_branch`; bash and Python ask agent-core merge-proof ref or branch, fleet core_cli/merge_proof.rs; release-state, fleet-sessions, fleet-bench, fleet-assess, agent-core project timeline, wp_base, wt, checkout-guard.py and stop-session-changes.py call them, and so do agent-queue handoff, dotfiles-deploy unsettled, project-stage-check, .githooks/post-checkout, the 10-git-workflow stop check and the private regen-lab-feed.sh (which keeps a non-origin HEAD's remote and falls back to main only for a repo with no answer); fleet's git.rs default_base, claude-acct cancel-ci and notes-cli's repo doc export read it in process), held by the fixture tests/fixtures/merge-proof-refs.tsv",
+      "home": "`origin/HEAD` (else the remote's develop, main or master)",
+      "copy": "`symbolic-ref[^|]*/HEAD|origin/HEAD .. echo origin/|for [a-z_]+ in (origin/)?(develop|main|master)( (origin/)?(develop|main|master))+;` (a second resolver: a read of a HEAD symref, origin/HEAD with a guessed fallback, or a loop over guessed names: wt's `main master develop` reverses the owner's order and fleet-hosts drops develop)",
+      "lock": "-",
+      "pinned": "`merged: a clone whose origin has no HEAD, only master, reads origin/master`, `every_fixture_row_answers_as_listed`",
+      "debt": "-"
+    },
+    {
+      "fact": "The Needs you count and its kind split: every badge, card, phone line and widget that says what waits on the human (read from the asks: a dead asker's item shows once, on its ask's row; an audit ask is left out, since it does not wait on the human)",
+      "writer": "`.local/src/hub-core/src/home.rs:waiting` (also `split`; agent-web, the phone head row, the widget card, the briefing and the bar's board chip read them)",
+      "home": "`Home.needs`, the rows Needs you lists",
+      "copy": "`matches!\\([a-z_]+\\.kind, *Kind::[A-Za-z]+ *[|]|\\.filter\\([|][a-z_]+[|] *[a-z_]+\\.need *==|\\.filter\\([|][a-z_]+[|] *[a-z_]+\\.kind *== *\\*?[a-z_]+\\)` (a count over a subset of kinds, or a second kind split by `need` or by `kind == k`: phone.rs's own `waiting` and `of`, deleted in #2845; the lock reads Rust only)",
+      "lock": "-",
+      "pinned": "`the_waiting_count_is_what_needs_you_lists_and_links_home`, `needs_you_lists_only_what_the_human_owns_and_ranks_from_one`, `an_audit_ask_lists_nothing`, `a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask`",
+      "debt": "-"
+    },
+    {
+      "fact": "How old the state document may be before it is stale: `FLEET_STATE_STALE_SECS`",
+      "writer": "`.local/src/agent-core/src/fleet_state.rs:stale_secs` (the agent-core state stale-secs verb serves it to bash: fleet-sessions' list, close view and close --self, fleet-dispatch pace, tmx (fleet/src/tmx/rows.rs), and fleet-bench sample through agent-core state rows; sessions preflight calls stale_secs in Rust; hub-core home.rs includes the same conf at build time (conf_number), and hub Home, queue and the Fleet tab read its const)",
+      "home": "`.config/fleet-sessions/state.conf`",
+      "copy": "`FLEET_STATE_STALE_MIN|FLEET_STATE_STALE_SECS: i64 = [0-9]|DISPATCH_STATE_FRESH_MIN|OPEN_MAX_AGE=|FLEET_STATE_MAX_AGE=` (the minutes default beside a script's check, a literal beside hub-core's const, or a second age of its own: dispatch's, the preflight's and tmx's)",
+      "lock": "-",
+      "pinned": "`close: the stale age is FLEET_STATE_STALE_SECS in state.conf, a conf without it reads stale and says so`, `the_stale_age_is_the_confs_number`",
+      "debt": "-"
+    },
+    {
+      "fact": "The dispatch tuning: boards, pace floor, load cap, every key in `DISPATCH_CONF_KEYS`: the conf is its only home, the code holds no default, and a conf that lost a key exits 78 naming it",
+      "writer": "`.local/src/fleet/src/dispatch/entry.rs:head`",
+      "home": "`private:.config/agentctl/agents/fleet-dispatch.conf`",
+      "copy": "`\\{DISPATCH_(PROFILES|T3_PROJECTS|T3_PROFILE|CANARY_KEEP|MAX_LOAD):[-=]` (a default beside another script, or a read of fleet-dispatch's own default)",
+      "lock": "-",
+      "pinned": "`a conf that lost a tuning key, or no conf, exits 78 naming each missing key; the fixture conf runs`, `the fixture conf sets exactly DISPATCH_CONF_KEYS and the two optional model pins, and the code holds no default for any of them`, `the private agentctl conf sets every one of DISPATCH_CONF_KEYS, so the live fleet never exits 78 on a key`, `a run from a shell reads the DISPATCH_* tuning from the agentctl conf; the environment wins`",
+      "debt": "-"
+    },
+    {
+      "fact": "Which tmux servers exist: the sockets in the user's socket dir, and the ones that answer",
+      "writer": "`.local/lib/tmux-servers.sh:tmux_socket_dir` (also `tmux_servers_all`, `tmux_live_servers`; panel-lib.sh sources it; fleet-sessions, fleet-presence and keys call them, claude-acct and fleet-shepherd run its all verb; agent-core's tmux.rs socket_dir is the Rust twin, and also prefers the dir of $TMUX, so a server started on its own socket path outside the dir is its alone)",
+      "home": "the directory `${TMUX_TMPDIR:-/tmp}/tmux-<uid>`, which `tmux -L` resolves names against",
+      "copy": "`tmux-\\$\\(id -u\\)|tmux-\\$UID` (a second walk of the socket dir)",
+      "lock": "-",
+      "pinned": "`tmux_socket_dir is the dir tmux -L resolves against, read at call time`, `tmux_servers_all names every socket and skips a plain file`, `tmux_live_servers drops a socket whose server does not answer`",
+      "debt": "-"
+    },
+    {
+      "fact": "`end-reasons`: Which run ends say nothing about the model (`UNRATED_ENDS`; the other ends and the move causes are in the same lib)",
+      "writer": "`.local/src/fleet/src/queue/moveverbs.rs:unrated_end` (bash reads the list from end-reasons.sh)",
+      "home": "`UNRATED_ENDS` in `.local/lib/end-reasons.conf`",
+      "copy": "generated: a quoted list of 3 or more of its words outside the lib (the private model-lane's `VOIDABLE`, a classifier's own list of ends)",
+      "lock": "-",
+      "pinned": "`end-reasons.sh: the ends that say nothing about the model, one list for every reader`",
+      "debt": "-"
+    },
+    {
+      "fact": "`agent-verdicts`: A runner pass's verdict word (`AGENT_VERDICTS`: worked, noop, blocked, failed, stalled)",
+      "writer": "`.local/lib/agent-proof.sh:proof_verdict`",
+      "home": "`AGENT_VERDICTS` in that file, with its classes `AGENT_VERDICTS_BAD` and `AGENT_VERDICTS_WAIT` (day-log and agent-mqtt-publish read them through `AGENT_VERDICT_JQ`, agent-core's verdicts module through `include_str!`, for hub-core's `word_ok` and fleet's proof writer)",
+      "copy": "generated: a quoted list of 3 or more of its words outside the lib (a severity map, a failed-or-stalled set)",
+      "lock": "-",
+      "pinned": "`a non-zero exit is FAILED even when the artifact changed`, `exit 0 with a changed artifact is WORKED (negative control for the test above)`",
+      "debt": "-"
+    },
+    {
+      "fact": "`kinds`: A row's work kind (`kinds.json`: its rank, entry, rung, exit, `human_only` for what only the human can do, which hub-core's `home::human_only` reads, and `trainee`, false for a kind no trainee takes (default: not `human_only`, read by `trainee_why`); notes-cli's `ROW_TYPES` is its key list)",
+      "writer": "`.local/src/fleet/src/dispatch/walkload.rs:load`",
+      "home": "`.config/fleet-dispatch/kinds.json`",
+      "copy": "generated: a quoted list of 3 or more kind words outside `ROW_TYPES` (a hand list of the human-only kinds beside kinds.json `human_only`; `text.rs` `KINDS`)",
+      "lock": "-",
+      "pinned": "`kinds: kinds.json names every notes-cli row type and no other, each with rank, entry, rung, exit and enabled, and none with stages or off`",
+      "debt": "-"
+    },
+    {
+      "fact": "`accounts`: Which Claude account a dir is, and the names (`main`, `alt`, `bnb`, `max4`)",
+      "writer": "`.local/src/agent-core/src/account.rs:name_of` (the one reader)",
+      "home": "`.config/claude-acct/accounts`",
+      "copy": "`basename \"\\$\\{[A-Za-z_]+:-main\\}` (a dir guessed into a name, which writes `.claude-bnb` where the file says `bnb`); generated: a quoted list of 3 or more account names outside claude-acct and account.rs (the `main`, `alt`, `bnb` lists that miss `max4`)",
+      "lock": "-",
+      "pinned": "`parses_the_accounts_file`",
+      "debt": "-"
+    },
+    {
+      "fact": "`landed`: Whether a queue item shipped: `status: ok` with its PR merged (`merged:` is the proof; a `pr:` alone is an open PR)",
+      "writer": "`.local/src/hub-core/src/queue.rs:closed_as` (also `unproven`; `.local/src/fleet/src/queue/close.rs:close_check` reads the merged field, `.local/src/fleet/src/queue/outcome.rs:outcome` the outcome verdict, `.local/src/fleet/src/queue/reopen.rs:unland_pr` takes a false PR off the pr and merged fields)",
+      "home": "the item file's `status`, `pr` and `merged`, through `closed_as`",
+      "copy": "`status\"?\\)? *== *\"ok\"[^|;]{0,40}[.\"(]pr\\b|\\.pr\\b[^|;]{0,40}status *== *\"ok\"|get\\(\"status\"\\) *== *\"ok\".{0,40}\"pr\"` (an ok-with-a-PR predicate of its own; agent-queue's outcome stamp, `outcome.rs`, which stamps `outcome:` at each close, is the one that stays); generated: a file outside the writers that reads `status` and `pr` or `merged` within 10 lines (fleet-bench's `ok and pr`, day-log's `ok and (pr or merged)`)",
+      "lock": "-",
+      "pinned": "`a_done_item_shows_its_pr_its_cost_and_whether_anything_proves_it`",
+      "debt": "-"
+    },
+    {
+      "fact": "`room-verdict`: Whether an account has room: the pace comparison `used <= gone + slack`, and the reasons it gives",
+      "writer": "`.local/src/fleet/src/acct/usage.rs:row` (the room verdict)",
+      "home": "`.config/claude-acct/pace.conf`",
+      "copy": "`\\$u > \\$g \\+ \\$slack` (a second pace comparison in bash; `claude_acct_report.bats` holds that none is left and that `usage.rs` carries the one)",
+      "lock": "-",
+      "pinned": "`room: the emptier account under pace wins; main prints empty, alt its dir`",
+      "debt": "-"
+    },
+    {
+      "fact": "`pr-state`: Whether a PR is open, merged or closed: `agent-core forge view` honors an adopted `host/owner/repo#N` ref, else resolves the bare ref through checkout remotes or the project map. Landing checks an adopted host against `fleet-forge` canonical before reading it. Lists come from the PR store (`schedules-sync prs`, `pr_store`). Live `gh pr list` readers: `agent-core forge branch-prs` (sees new PRs), agent-land `dead_required` (check names absent from the store), and `pr-viewer` (`fleet/src/pr_viewer`, live review/check picker)",
+      "writer": "`.local/src/fleet/src/forge_pr/view.rs:view`",
+      "home": "the forge named by `project-map forges`",
+      "copy": "`^[[:space:]]*([^#e[:space:]]|e[^c]|ec[^h])[^#]*gh pr (view|list)[^;|]*(--json [^ ]*(state|merged|mergeCommit)|--state (merged|closed|all))` (a PR's state read from gh alone)",
+      "lock": "-",
+      "pinned": "`reap: a Forgejo-canonical repo's PR is read from its Forgejo API, never gh: merged closes the item and row`",
+      "debt": "-"
+    },
+    {
+      "fact": "`row-id`: A board row's id marker, `<!-- id:<code>-<n> -->` (the code is the project's, the number is one past the highest anywhere in the project)",
+      "writer": "`.local/src/notes-cli/src/project_tasks/filing.rs:next_id`",
+      "home": "the row's `<!-- id: -->` comment on the sheet",
+      "copy": "`id:\\(?\\[a-z0-9\\]|id:\\[a-z0-9\\]\\*-\\\\|id:\\(\\[a-z\\]\\[a-z0-9\\]\\*-` (a second parse of the marker)",
+      "lock": "-",
+      "pinned": "`next_id_is_one_past_the_highest_id_anywhere_in_the_project`",
+      "debt": "-"
+    },
+    {
+      "fact": "`item-active`: Which queue states are active (`review running queued`: `kblab item list --state active`)",
+      "writer": "`.local/src/fleet/src/queue/lists.rs:list`",
+      "home": "`kblab item list --json --state active`",
+      "copy": "`state[^\"]*(\"(queued|running|review)\"[^\"]*){3}` (three or more of the active states in one filter on `state`, a second active set)",
+      "lock": "-",
+      "pinned": "`move walks the states and stamps each one`",
+      "debt": "-"
+    },
+    {
+      "fact": "`size-tag`: A row's size, `#size/s`, `m`, `l` or `xl`",
+      "writer": "`.local/src/fleet/src/row_tags.rs:size`",
+      "home": "the row's `#size/` tag",
+      "copy": "`\\*['\"]?#size/['\"]?\\*|#size\\\\/\\[a-z\\]|#size/\\(|size/\\[sml\\]|\"xs\", *\"s\", *\"m\"` (a second read of the tag: a glob, a capture, which in the shepherd is case-sensitive and drops `xl`, or a size word list of its own, hub-core's with an `xs` the writer lacks)",
+      "lock": "-",
+      "pinned": "`size: a row's #size/ tag is its size: the judge reads it as given and picks trust it over the judge`",
+      "debt": "-"
+    },
+    {
+      "fact": "`row-area`: A row's scope, the `(area)` of its `type(area):` title (`fix(ci)` is ci), which is a session's role: `--roadmap --json` prints it as `area` and `agentctl-session-outcomes` stamps it on a session's outcome row as `system`",
+      "writer": "`.local/src/agent-core/src/md/grammar.rs:row_type_area`",
+      "home": "the row's `type(area):` prefix",
+      "copy": "`\\\\\\(\\(\\[a-z-\\]\\+\\)\\\\\\)` (a second parse of the prefix: a capture group over the area word, outside agent-core's grammar)",
+      "lock": "-",
+      "pinned": "`the_roadmap_json_carries_the_rows_the_join_needs`; `system: the area of the item's roadmap row goes on its session's row; a row with no area, a row off the roadmap and no item leave it null, and a re-observation keeps it`",
+      "debt": "-"
+    },
+    {
+      "fact": "`row-owner`: Who does a row, `#owner/human` or `#owner/agent`; an untagged row is the human's, except in an `agent/versions/` note from before the one sheet, whose rows are the agent's (the reader takes that default from its caller); `kblab board show` prints it as `owner` and derives `lane` from it",
+      "writer": "`.local/src/agent-core/src/rows.rs:owner_words` and `.local/src/agent-core/src/rows.rs:owner`",
+      "home": "the row's `#owner/` tag",
+      "copy": "`\\*['\"]?#owner/|#owner/\\(|#owner/\\[` (a second read of the tag: a glob, a capture or a class of its own)",
+      "lock": "-",
+      "pinned": "`the_first_owner_tag_before_any_comment_names_the_owner_in_any_case`, `a_rows_owner_is_its_owner_tag_else_the_human`",
+      "debt": "-"
+    },
+    {
+      "fact": "`priority`: A row's priority word and rank (`#urgent` 0, `#high` 1, bare normal 2, `#low` 3)",
+      "writer": "`.local/lib/priority.sh:prio_rank`",
+      "home": "`.config/priority/priorities.json` (the words in rank order and the default of an untagged row)",
+      "copy": "`\\*['\"]#(urgent|high)['\"]\\*|urgent\\) [^;]*;; *(high|normal|low)\\)|(high[|]urgent|urgent[|]high)\\) echo` (a second tag-to-rank or word-to-rank map; agent-notify's page level and watch-companion-loop's level_rank share the words and are a separate fact, a notify level)",
+      "lock": "-",
+      "pinned": "`a_cleanup_row_is_high_whatever_its_low`",
+      "debt": "-"
+    },
+    {
+      "fact": "`agentctl-state`: Where the agentctl runners keep their state: `$AGENTCTL_STATE_DIR` (agentctl@.service exports it), else `~/.local/state/agentctl`",
+      "writer": "`.local/src/fleet/src/proof.rs:from_env` (agentctl, fleet-view, agent-mqtt-publish and fleet-bench spell the same one-name default)",
+      "home": "`$AGENTCTL_STATE_DIR`",
+      "copy": "`AGENTCTL_STATE([^_]|$)` (a read of the retired second name: a reader that honours it looks in another dir than the writer)",
+      "lock": "-",
+      "pinned": "`negative controls for the landed predicate and the agentctl state dir: an ok-with-a-PR test and a read of the retired state name are found; the outcome stamp and the one-name default are not`",
+      "debt": "-"
+    },
+    {
+      "fact": "`number-formatters`: Money, tokens, durations, ages and plurals on screen (`agent_core::fmt`)",
+      "writer": "`.local/src/agent-core/src/fmt.rs:usd` (also `usd_places`, `dur_secs`, `age`, `plural`)",
+      "home": "`agent_core::fmt`, in the crate every surface builds from; agent-web's `ui.js` (`usd`, `kfmt`, `dur`, `secs`, `ageMin`) cannot call it, so `agent-core/fmt-vectors.json` is the one reading both are tested against (`fmt.test.mjs`)",
+      "copy": "`^[[:space:]]*(pub(\\(crate\\))? )?fn (usd|usd_opt|money|dollars|kilo|dur|age|mins|hrs|plural)\\((\\)|[a-z_]+:)|\\{ \"\" \\} else \\{ \"s\" \\}|\\{ \"s\" \\} else \\{ \"\" \\}|format!\\(\"\\{\\}d\", [^)]*86_?400\\)` (a formatter written again under any name, a day count built by hand, or a hand-built plural; replaces `number-sites.baseline`)",
+      "lock": "-",
+      "pinned": "`number-formatters: a formatter written again and a hand-built plural either way round are found, a test helper is not`",
+      "debt": "-"
+    },
+    {
+      "fact": "`session-registry`: Which row of `sessions.jsonl` answers for a session, and which lines of it are rows: the newest `updated` over every project, a line that is no JSON skipped, a bad byte costing its own line only",
+      "writer": "`.local/src/fleet/src/session_registry/file.rs:newest` (also `files`, `read`, `of`)",
+      "home": "`~/.agent/sessions/<project>/sessions.jsonl`, written by `fleet/src/session_registry/register.rs`",
+      "copy": "`(join|ends_with)\\(\"sessions\\.jsonl\"\\)` (a second reader finding the files itself)",
+      "lock": "-",
+      "pinned": "`a_bad_byte_costs_its_own_line_and_the_rest_still_read`, `a_sessions_newest_row_answers_whichever_project_or_line_holds_it`, `a_project_that_does_not_read_costs_only_itself_and_is_named`",
+      "debt": "-"
+    },
+    {
+      "fact": "`iso-time`: An ISO time with its UTC offset read back to epoch seconds in jq (`now_iso` writes `-0800`, `date -Iseconds` `-08:00`, Rust stamps and Claude a `Z`); jq's own date parsers ignore the offset",
+      "writer": "`.local/lib/fmt.sh:now_iso` (the stamp it reads back)",
+      "home": "`JQ_EPOCH` in that file",
+      "copy": "`tonumber\\) ?\\* ?3600|\\+00:00\\$\"; ?\"Z\"` (an offset sum built by hand, or a parse that takes only UTC: the copies split on `-0800` against `-08:00`, one drops a `Z`, one reads `-0800` 8 hours off)",
+      "lock": "-",
+      "pinned": "`JQ_EPOCH reads a Z, +HH:MM, +HHMM and fractional time to one epoch, and null on anything else`, `iso-time: a hand-built offset sum and a UTC-only parse are found; a JQ_EPOCH reader is not`",
+      "debt": "-"
+    },
+    {
+      "fact": "Which tab or inner tab the human opened on agent-web, and when: one JSON line per open (`at`, `tab`, `inner`), only ids the layout's `TABS` names, none from an automated browser (`ui.js:countOpen`); the README's Tab opens counts them",
+      "writer": "`.local/src/agent-web/src/tab_hits.rs:record` (the route before it keeps only layout ids from the server's own page; the page sends each open from app.js)",
+      "home": "`~/.local/state/agent-web/tab-hits.jsonl`, beside `widget-hits.jsonl`, not the `agent-web` store",
+      "copy": "`tab-hits\\.jsonl` (a second writer or reader of the file in code)",
+      "lock": "-",
+      "pinned": "`only_a_layout_tab_and_its_own_inner_tabs_are_kept`, `only_a_request_from_this_servers_own_page_counts`, `the_counter_sits_beside_the_widget_hits`, `each_open_appends_one_line_with_its_tab_and_inner_tab`",
+      "debt": "-"
+    },
+    {
+      "fact": "The inbox waiting count and the agent Board count every surface draws (the bar and its waybar, noctalia and tmux readers, agent-web's Flow tab and cards, tilecast's widget, `hub phone`, the hub TUI, `hub projects`); a board feed not read is `-`, never the snapshot's copy",
+      "writer": "`.local/src/notes-cli/src/waiting.rs:add_sheet` (also `add_outbox`, `.local/src/agent-core/src/board_count.rs:count` for the Board; every rail reads the feed through hub-core flow.rs Board)",
+      "home": "the board feed's `inbox.total` and `totals.board` (`kblab board show`; `agent_core::board_count::count`, over the groups dispatch's `row-state.json` gives each row)",
+      "copy": "`step\\(\"(inbox|backlog)\"\\)` (a count read off fleet-bench's 10-minute pipeline snapshot, which trailed the page by up to 10 minutes)",
+      "lock": "-",
+      "pinned": "`the_inbox_and_backlog_read_the_feed_never_the_snapshot`, `board_of_reads_the_feeds_inbox_total_and_backlog`, `the_projects_board_count_is_the_chains_board_node_from_one_feed`, `a_card_and_a_chain_node_of_one_name_show_one_figure`",
+      "debt": "-"
+    }
+  ]
+}

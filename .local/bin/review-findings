@@ -162,7 +162,7 @@ def git_show(root, sha, path):
 
 def lib(func, arg):
     """One call of a shell lib's function: origin_repo and main_checkout (origin-repo.sh) are the one
-    parse of a checkout's repo and main checkout (fleet-states.md Owners)."""
+    parse of a checkout's repo and main checkout (.config/fact-owners/owners.json)."""
     return out("bash", "-c", '. "$1" && "$2" "$3"', "review-findings", os.path.join(LIB, "origin-repo.sh"), func, arg)
 
 
