@@ -30,6 +30,7 @@ pub mod twins;
 
 use crate::hold::text::field_of as field;
 use agent_core::forge::remote::git_cmd;
+use agent_core::scratch::RunDir;
 pub use cli::run;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -96,18 +97,11 @@ impl Ctx {
             .collect()
     }
 
-    /// A temp path inside the clone's git dir, removed when dropped: a name only (`mk_dir` false, for an index
-    /// read-tree writes), or a fresh directory.
-    fn scratch(&self, mk_dir: bool) -> Option<Scratch> {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static N: AtomicUsize = AtomicUsize::new(0);
+    /// A temp dir inside the clone's git dir, removed when dropped (an index read-tree writes goes in it as
+    /// a file of its own).
+    fn scratch(&self) -> Option<RunDir> {
         let dir = self.text(&["rev-parse", "--absolute-git-dir"], None)?;
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let p = PathBuf::from(dir).join(format!("store-sync-rs.{}.{n}", std::process::id()));
-        if mk_dir {
-            std::fs::create_dir(&p).ok()?;
-        }
-        Some(Scratch(p))
+        RunDir::under(Path::new(&dir), "store-sync-rs").ok()
     }
 
     /// A line in sync.log (`[date] [host] msg`), then the log rotated; `loud` also prints it on stderr unless the
@@ -184,16 +178,6 @@ pub(crate) fn quiet() -> bool {
 
 pub(crate) fn set_quiet(on: bool) {
     QUIET.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// A temp path removed on drop, file or directory.
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-        let _ = std::fs::remove_file(&self.0);
-    }
 }
 
 /// `git hash-object` of a file in the working directory (a driver's temp file), as git would store it.

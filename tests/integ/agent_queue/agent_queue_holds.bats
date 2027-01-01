@@ -976,7 +976,7 @@ EOF
 
 # 2026-12-08: one `pr view` per held PR every AQ_PR_TTL was 723 calls/h on the App, which ran out and
 # spilled onto the human's token; the repo's open list answers every open PR in one call.
-@test "five held open PRs in one repo cost one open-PR list, and a PR missing from it gets its own view (negative control: a failed list reads each PR)" {
+@test "five held open PRs in one repo cost one open-PR list, a PR missing from it gets its own view, and two repos' lists are read at once (negative control: a failed list reads each PR)" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; if [ \"\$2\" = list ]; then cat \"$SANDBOX/open\"; else cat \"$SANDBOX/pr-\$3\"; fi"
   printf '%s\n' 1 2 3 4 5 > "$SANDBOX/open"
@@ -1003,6 +1003,23 @@ p6 "
   run bash -c "'$AQ' list --json | jq -r 'select(.hold // \"\" | test(\"not merged\")) | .slug' | sort | tr '\n' ' '"
   assert_output "p1 p2 p3 p4 p5 "
   assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "1|6"
+  # Two repos: each list waits for the other to start, so lists read in turn both time out and every PR falls to its
+  # own view (79% of a 3.3 s cold listing was lists read in turn, ar-13221).
+  rm -rf "$AGENT_QUEUE_PR_CACHE" "$SANDBOX/gh.log"
+  mkfifo "$SANDBOX/a" "$SANDBOX/b"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"
+case \"\$2 \$4\" in
+  'list Org/a') timeout 20 sh -c 'echo x > \"\$1/a\"; read -r _ < \"\$1/b\"' sh \"$SANDBOX\" && echo 1 ;;
+  'list Org/b') timeout 20 sh -c 'read -r _ < \"\$1/a\"; echo x > \"\$1/b\"' sh \"$SANDBOX\" && echo 2 ;;
+  'list Org/game') printf '%s\\n' 1 2 3 4 5 6 ;;
+  *) exit 1 ;;
+esac"
+  legacy q1 "tags: pr:Org/a#1" --project game "q1"
+  legacy q2 "tags: pr:Org/b#2" --project game "q2"
+  run bash -c "'$AQ' list --json | jq -r '\"\(.slug) \(.hold // \"\")\"' | grep '^q' | sort"
+  assert_output "q1 pr:Org/a#1 not merged
+q2 pr:Org/b#2 not merged"
+  assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "3|0"
 }
 
 # 2026-12-16: a cold open-PR list was 7.9 s of a project page read (ar-9980). `list --cached` answers from the list it has and refreshes behind the read.

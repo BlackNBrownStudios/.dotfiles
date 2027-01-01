@@ -17,23 +17,27 @@ setup() {
 #!/usr/bin/env bash
 printf '%s|%s\n' "${GH_TOKEN:-none}" "$*" >> "$BATS_TEST_TMPDIR/real.log"
 case "$*" in *--body-file\ -*) cat >> "$BATS_TEST_TMPDIR/stdin.log" ;; esac
-case "$*" in 'api rate_limit --jq .resources.core'*) [ -f "$BATS_TEST_TMPDIR/rate" ] && cat "$BATS_TEST_TMPDIR/rate"; exit 0 ;; esac
-# The rate-limit wait's probe: the reset of the spent bucket, from the file `spent`.
+# rate_limit, whose core count is not the one reads spend: the file `spent`, the earliest reset of a small bucket at 0.
 case "$*" in 'api rate_limit'*) [ -f "$BATS_TEST_TMPDIR/spent" ] && cat "$BATS_TEST_TMPDIR/spent"; exit 0 ;; esac
-# The App's own budget probe: the headers of a read that spends the bucket, from the file served-<bucket>, "<left> <reset>".
-served() {
-  [ ! -f "$BATS_TEST_TMPDIR/served-$1" ] || { read -r left reset < "$BATS_TEST_TMPDIR/served-$1"
-    printf 'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: %s\r\nX-Ratelimit-Reset: %s\r\nX-Ratelimit-Resource: %s\r\n\r\n{}' "$left" "$reset" "$1"; }
+# A budget probe: the headers of a read that spends the bucket, from a file "<left> <reset>": `rate` for the user's
+# core, served-<bucket> for the App's core and for GraphQL. gh exits 1 on a refusal, a 404 and a 304 alike.
+served() { # <file> <bucket>
+  [ ! -f "$BATS_TEST_TMPDIR/$1" ] || { read -r left reset < "$BATS_TEST_TMPDIR/$1"
+    printf 'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: %s\r\nX-Ratelimit-Reset: %s\r\nX-Ratelimit-Resource: %s\r\n\r\n{}' "$left" "$reset" "$2"; }
   exit 1
 }
-case "$*" in 'api -i repos/acme/x') served core ;; 'api -i graphql -f query={rateLimit{remaining}}') served graphql ;; esac
+case "$*" in
+  'api -i repos/octocat/'*) served rate core ;;
+  'api -i repos/acme/x') served served-core core ;;
+  'api -i graphql -f query={rateLimit{remaining}}') served served-graphql graphql ;;
+esac
 # RATE=<n>: the first n reads fail on a rate limit (RATE_ERR replaces the message), on any token.
-if [ -n "${RATE:-}" ] && [ "$(grep -vc '^[^|]*|api \(rate_limit\|-i repos/acme/x$\|-i graphql\)' "$BATS_TEST_TMPDIR/real.log")" -le "$RATE" ]; then
+if [ -n "${RATE:-}" ] && [ "$(grep -vc "$PROBES" "$BATS_TEST_TMPDIR/real.log")" -le "$RATE" ]; then
   echo "${RATE_ERR:-GraphQL: API rate limit already exceeded for user ID 1.}" >&2; exit 1
 fi
 # FAIL5=<n>: the first n calls fail like a GitHub 5xx, body on stdout and status on stderr
 # (FAIL5_ERR replaces that stderr line).
-if [ -n "${FAIL5:-}" ] && [ "$(grep -vc '^[^|]*|api \(rate_limit\|-i repos/acme/x$\|-i graphql\)' "$BATS_TEST_TMPDIR/real.log")" -le "$FAIL5" ]; then
+if [ -n "${FAIL5:-}" ] && [ "$(grep -vc "$PROBES" "$BATS_TEST_TMPDIR/real.log")" -le "$FAIL5" ]; then
   echo '{"message":"Server Error"}'; echo "${FAIL5_ERR:-gh: Server Error (HTTP ${FAIL5_CODE:-504})}" >&2; exit 1
 fi
 # A refusal: `gh api` prints the error body on stdout, unterminated, and the status on stderr.
@@ -59,6 +63,8 @@ SH
   export GH_RETRY_BASE_S=0 # a retry's backoff is a real sleep; the tests check the count, not the wait
   # The reserve programs the tests name, so a suite run under a real one (a night lane) still sees its waits.
   export GH_RESERVE_CALLERS="gh-run-wait night.sh agent-land"
+  # The budget probes' rows of real.log, which are not reads.
+  export PROBES='^[^|]*|api \(rate_limit\|-i repos/acme/x$\|-i repos/octocat/\|-i graphql\)'
   cd "$BATS_TEST_TMPDIR"
 }
 
@@ -254,6 +260,8 @@ case "${@: -1}" in
   */app/installations\?*) echo '[{"id":7,"account":{"login":"Acme"}},{"id":8,"account":{"login":"picky"}}]' ;;
   */installations/7/access_tokens) echo '{"token":"ghs_one","repository_selection":"all"}' ;;
   */installations/8/access_tokens) echo '{"token":"ghs_two","repository_selection":"selected"}' ;;
+  */rate_limit) echo '{"resources":{"core":{"limit":5000,"remaining":4362}}}' ;;
+  */repos/acme/x) printf 'HTTP/2 404\r\nx-ratelimit-limit: 5000\r\nx-ratelimit-remaining: 1392\r\nx-ratelimit-reset: 1798781198\r\nx-ratelimit-resource: core\r\n\r\n{}' ;;
   *) exit 22 ;;
 esac
 SH
@@ -309,6 +317,14 @@ SH
   assert_output ghs_one
 }
 
+@test "gh-app status: an installation's calls left are a repo read's headers, not rate_limit's count (ar-13294)" {
+  app_setup
+  run "$GHAPP" status
+  assert_success
+  assert_output --partial 'acme (installation 7): 1392/5000 REST calls left'
+  refute grep -q 'rate_limit$' "$BATS_TEST_TMPDIR/curl.log"
+}
+
 @test "the wrapper and the real gh-app together: a routed read carries the minted token" {
   app_setup
   ln -s "$GHAPP" "$STUB/gh-app"
@@ -337,18 +353,31 @@ as_caller() { # <script name> <gh args...>
   chmod +x "$BATS_TEST_TMPDIR/$name"
   bash "$BATS_TEST_TMPDIR/$name" "$@" </dev/null
 }
-gh_calls() { { grep -vc '^none|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || true; } 2>/dev/null; }
+calls() { { grep -vc "$PROBES" "$BATS_TEST_TMPDIR/real.log" || true; } 2>/dev/null; }
 
 @test "budget: under the reserve a read from a caller no list names waits, logged as deferred, and never reaches gh" {
   echo "40 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
   run -75 as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
   assert_output --partial 'ci-cost.py waits for the reset'
-  assert_equal "$(gh_calls)" 0
+  assert_equal "$(calls)" 0
   assert_equal "$(bucket)" user:deferred
   # NEGATIVE CONTROL: the same read from a reserve caller spends it
   run as_caller gh-run-wait run download 5 -R other/x --pattern 'phase-times-*'
   assert_success
-  assert_equal "$(gh_calls)" 1
+  assert_equal "$(calls)" 1
+}
+
+# 2026-12-31 21:20 PST: rate_limit said 4362 calls left, a repo read's own headers 1392 (ar-13294).
+@test "budget: the reserve guards what a repo read's headers say is left, never what rate_limit says" {
+  echo "1392 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
+  echo 4362 > "$BATS_TEST_TMPDIR/spent"
+  GH_BUDGET_RESERVE=1500 run -75 as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
+  assert_output --partial '1392 REST calls left, under the 1500 kept'
+  run grep -c 'rate_limit' "$BATS_TEST_TMPDIR/real.log"
+  assert_output 0
+  # NEGATIVE CONTROL: a reserve under it lets the same read through
+  GH_BUDGET_RESERVE=1300 run as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
+  assert_success
 }
 
 @test "budget: the reserve is lib/gh-budget.sh's, GH_BUDGET_RESERVE wins, and one not a number defers nothing and says so" {
@@ -373,12 +402,12 @@ gh_calls() { { grep -vc '^none|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || t
     > "$BATS_TEST_TMPDIR/night.sh"
   run bash -o pipefail "$BATS_TEST_TMPDIR/night.sh" </dev/null
   assert_success
-  assert_equal "$(gh_calls)" 1
+  assert_equal "$(calls)" 1
   assert_equal "$(bucket)" user
   # NEGATIVE CONTROL: the same chain under a script no list names waits
   cp "$BATS_TEST_TMPDIR/night.sh" "$BATS_TEST_TMPDIR/ci-cost.sh"
   run bash -o pipefail "$BATS_TEST_TMPDIR/ci-cost.sh" </dev/null
-  assert_equal "$(gh_calls)" 1
+  assert_equal "$(calls)" 1
   assert_equal "$(bucket)" user:deferred
 }
 
@@ -418,14 +447,14 @@ parent() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f4; }
   command -v script >/dev/null || skip "no script(1) to give the read a terminal"
   echo "40 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
   script -qec "$WRAP run view 5 -R other/x --json status" /dev/null
-  assert_equal "$(gh_calls)" 1
+  assert_equal "$(calls)" 1
   assert_equal "$(bucket)" user
   # NEGATIVE CONTROL: the same command with no terminal waits
   run -75 "$WRAP" run view 5 -R other/x --json status </dev/null
   assert_equal "$(bucket)" user:deferred
   # and so does a loop in a pane, which has the terminal on stdin but reads gh through a pipe
   script -qec "$WRAP run view 5 -R other/x --json status | cat" /dev/null
-  assert_equal "$(gh_calls)" 1
+  assert_equal "$(calls)" 1
   assert_equal "$(bucket)" user:deferred
 }
 
@@ -433,7 +462,7 @@ parent() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f4; }
   echo "4000 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
   run as_caller ci-failures.py api repos/other/x/actions/runs/5
   assert_success
-  assert_equal "$(gh_calls)" 1
+  assert_equal "$(calls)" 1
   rm -f "$GH_CALLS_DIR/budget"
   echo "40 $(( $(date +%s) - 5 ))" > "$BATS_TEST_TMPDIR/rate"
   run as_caller fleet-sessions repo view --json defaultBranchRef
@@ -481,14 +510,13 @@ parent() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f4; }
   echo "40 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
   run -75 as_caller schedules-sync api -i repos/other/x/actions/runs/5
   mkdir -p "$GH_CALLS_DIR"
-  echo "40 $(( $(date +%s) + 1800 )) 1" > "$GH_CALLS_DIR/budget"   # stale
+  echo "40 $(( $(date +%s) + 1800 )) 1 5000" > "$GH_CALLS_DIR/budget" # stale
   exec 8>"$GH_CALLS_DIR/budget.lock"; flock -n 8                    # another process holds the renewal
   run -75 as_caller schedules-sync api repos/other/x/pulls/5
   exec 8>&-
 }
 
 # ar-4701: a lone 5xx on a read must not fail the caller (schedules-sync.service failed 3 times on a 504).
-calls() { grep -vc '^[^|]*|api \(rate_limit\|-i repos/acme/x$\|-i graphql\)' "$BATS_TEST_TMPDIR/real.log" || true; } # the budget probe is not a read
 
 @test "retry: a read that fails with a 5xx once is run again and answers once, on both tokens" {
   FAIL5=1 REAL_OUT=ok run --separate-stderr "$WRAP" api repos/acme/x/pulls
@@ -609,7 +637,7 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
 
 @test "rate: a GraphQL limit under a reserve caller waits for the graphql reset, then answers once" {
   rate_setup
-  echo $(( $(date +%s) + 120 )) > "$BATS_TEST_TMPDIR/spent"
+  echo "3 $(( $(date +%s) + 120 ))" > "$BATS_TEST_TMPDIR/served-graphql"
   RATE=1 REAL_OUT=ok run --separate-stderr as_caller agent-land search prs --owner other --state open --json number -- 'Item: ar-1'
   assert_success
   assert_output ok
@@ -617,12 +645,7 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
   assert_equal "$(calls)" 2
   [ "$(slept)" -ge 118 ]
   [ "$(slept)" -le 121 ]
-  grep -q '|api rate_limit --jq .resources.graphql.reset' "$BATS_TEST_TMPDIR/real.log"
-  # A REST limit reads the reset of whichever bucket is spent.
-  : > "$BATS_TEST_TMPDIR/real.log"
-  RATE=1 RATE_ERR='HTTP 403: API rate limit exceeded for user ID 1.' REAL_OUT=ok run as_caller agent-land api repos/other/x/pulls
-  assert_success
-  grep -q '|api rate_limit --jq \[.resources\[\] | select(.remaining == 0) | .reset\] | min' "$BATS_TEST_TMPDIR/real.log"
+  refute grep -q 'rate_limit' "$BATS_TEST_TMPDIR/real.log"
   # GH_RETRY_TRIES=1 turns off the 5xx retry only, never this wait.
   : > "$BATS_TEST_TMPDIR/real.log"
   GH_RETRY_TRIES=1 RATE=1 REAL_OUT=ok run as_caller agent-land search prs --owner other -- x
@@ -630,9 +653,36 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
   assert_equal "$(calls)" 2
 }
 
+@test "rate: a REST limit waits for core's reset by a repo read's headers, or an earlier one of a small bucket at 0" {
+  rate_setup
+  rest() {
+    : > "$BATS_TEST_TMPDIR/real.log"; rm -f "$BATS_TEST_TMPDIR/slept"
+    RATE=1 RATE_ERR='HTTP 403: API rate limit exceeded for user ID 1.' REAL_OUT=ok run as_caller agent-land api repos/other/x/pulls
+  }
+  # core is spent by its own headers, while rate_limit shows no bucket at 0
+  echo "0 $(( $(date +%s) + 300 ))" > "$BATS_TEST_TMPDIR/rate"
+  echo 0 > "$BATS_TEST_TMPDIR/spent"
+  rest
+  assert_success
+  [ "$(slept)" -ge 290 ]
+  [ "$(slept)" -le 301 ]
+  # a small bucket (search), which no repo read shows, resets sooner
+  echo $(( $(date +%s) + 60 )) > "$BATS_TEST_TMPDIR/spent"
+  rest
+  assert_success
+  [ "$(slept)" -ge 50 ]
+  [ "$(slept)" -le 61 ]
+  # NEGATIVE CONTROL: with neither readable there is no reset to wait for
+  rm "$BATS_TEST_TMPDIR/rate" "$BATS_TEST_TMPDIR/spent"
+  rest
+  assert_failure 1
+  assert_output --partial 'GitHub gave no reset to wait for'
+  assert_equal "$(slept)" ""
+}
+
 @test "rate: a spent budget fails at once for a caller no reserve list names, and past GH_RATE_WAIT_CAP_S" {
   rate_setup
-  echo $(( $(date +%s) + 120 )) > "$BATS_TEST_TMPDIR/spent"
+  echo "3 $(( $(date +%s) + 120 ))" > "$BATS_TEST_TMPDIR/served-graphql"
   RATE=99 run --separate-stderr as_caller fleet-bench search prs --owner other -- x
   assert_failure 1
   assert_equal "$(calls)" 1
@@ -739,7 +789,7 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
   reset=$(( $(date +%s) + 1800 ))
   echo "0 $reset" > "$BATS_TEST_TMPDIR/served-core"
   # rate_limit reads another counter and still shows calls left (2026-12-31: 3901 of 5050, ar-13215)
-  echo "3901 $((reset - 600))" > "$BATS_TEST_TMPDIR/rate"
+  echo 3901 > "$BATS_TEST_TMPDIR/spent"
   RATE=99 RATE_ERR='HTTP 403: API rate limit exceeded for installation ID 1.' run -75 --separate-stderr as_caller fleet-bench run view 5 -R acme/x --json status
   assert_equal "$(grep -c '^none|' "$BATS_TEST_TMPDIR/real.log")" 0
   assert_equal "$(grep -c '^tok-acme|run view 5' "$BATS_TEST_TMPDIR/real.log")" 1
@@ -987,7 +1037,7 @@ app_wait_setup() {
 @test "a run log read gets a private gh cache, removed at exit; a poisoned shared entry is never read" {
   cat > "$STUB/cache-gh" <<'SH'
 #!/usr/bin/env bash
-case "$*" in 'api rate_limit'*) exit 0 ;; esac
+case "$*" in 'run view '*) ;; *) exit 0 ;; esac # a budget probe is not the read
 echo "${XDG_CACHE_HOME:-unset}" >> "$BATS_TEST_TMPDIR/cache-dirs"
 case "$*" in *--log*) ;; *) exit 0 ;; esac
 [ -e "$XDG_CACHE_HOME/gh/run-log-7-1.zip" ] && { echo "failed to get run log: opening cache entry: zip: not a valid zip file" >&2; exit 1; }
@@ -1020,7 +1070,7 @@ SH
   mkfifo "$BATS_TEST_TMPDIR/ready"
   cat > "$STUB/slow-gh" <<'SH'
 #!/usr/bin/env bash
-case "$*" in 'api rate_limit'*) exit 0 ;; esac
+case "$*" in 'run view '*) ;; *) exit 0 ;; esac # a budget probe is not the read
 mkdir -p "$XDG_CACHE_HOME/gh" && echo zip > "$XDG_CACHE_HOME/gh/run-log-7-1.zip"
 ps -o pgid= $$ | tr -d ' ' > "$BATS_TEST_TMPDIR/ready"
 exec sleep 300
