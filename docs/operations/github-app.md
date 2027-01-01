@@ -48,7 +48,7 @@ A read that fails on a rate limit (`GH_RATE_ERR`: `API rate limit exceeded`, `se
 
 Every step deploy-step runs sets `GH_APP_WAIT_UNTIL` an hour ahead (fleet `deploy_step.rs` IN_DIR), inside that runner's 4h `MAX_RUNTIME` cap: a step has no session, and an App back-off of minutes failed one into a session (2026-12-30).
 
-A guarded `gh` that `timeout` cuts with no word (exit 124) while the wrapper marks a limit (`app-spent-*`, or `budget` at 0) is reported by agent-land's overlay gate as `GitHub is rate limited until <time>` (fleet `gh_wrap::limited_until`), not as a missing CI build (ar-13251: #8057 held 5 runs).
+A `gh` that `timeout` cuts with no word while a limit is marked (`app-spent-*`, `budget` at 0) is reported by agent-land's overlay gate as `GitHub is rate limited until <time>`, not as a missing CI build (`gh_wrap::limited_until`, ar-13251).
 
 The hour the budget ran out (2026-11-13 05:35Z to 06:35Z, 4,651 calls, all on the user token because the App was off):
 

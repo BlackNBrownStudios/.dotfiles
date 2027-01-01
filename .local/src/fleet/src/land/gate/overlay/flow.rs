@@ -44,7 +44,7 @@ const BATS: &str = "#!/bin/sh\n[ \"$1\" = --tap ] && shift\nexec sh \"$1\"\n";
 /// The private checkout's origin, which the forge search reads its owner from.
 const ORIGIN: &str = "https://forge.example/kblack0610/.dotfiles-private.git";
 
-fn put(path: &str, body: &str) {
+pub(super) fn put(path: &str, body: &str) {
     fleet_base::test_util::write(Path::new(path), body);
 }
 
@@ -53,7 +53,7 @@ fn exe(path: &str, body: &str) {
 }
 
 /// `git -C DIR ARGS` as a test user, its stdout.
-fn g(dir: &str, args: &[&str]) -> String {
+pub(super) fn g(dir: &str, args: &[&str]) -> String {
     let mut all = vec!["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"];
     all.extend(args);
     git(&all).unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")))
@@ -61,7 +61,7 @@ fn g(dir: &str, args: &[&str]) -> String {
 
 /// A script for one case: a call through `fleet_base::output` to the sandbox repos' git, the in-process forge fetch, the
 /// CI agent-core the gate copied in or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
-fn script() -> Script {
+pub(super) fn script() -> Script {
     let s = Script::new();
     s.real("git")
         .real("agent-core forge ")
@@ -74,11 +74,11 @@ fn short(sha: &str) -> &str {
     &sha[..8]
 }
 
-struct Fx {
-    s: Scratch,
+pub(super) struct Fx {
+    pub(super) s: Scratch,
     c: Ctx,
     /// The PR's checkout, on its head.
-    public: String,
+    pub(super) public: String,
     /// The private checkout, on main.
     private: String,
     /// What the forge search finds.
@@ -143,7 +143,7 @@ fn tools(top: &str) {
 }
 
 impl Fx {
-    fn new(name: &str) -> Fx {
+    pub(super) fn new(name: &str) -> Fx {
         let s = Scratch::new(name);
         let top = s.0.display().to_string();
         let (public, private) = (public_repo(&top), private_repo(&top));
@@ -244,7 +244,7 @@ impl Fx {
     }
 
     /// The gate's refusal, which changed nothing.
-    fn refused(&mut self) -> String {
+    pub(super) fn refused(&mut self) -> String {
         match self.land().0 {
             Err(Stop::Die(why)) => why,
             other => panic!("not a refusal: {other:?}"),
@@ -905,7 +905,7 @@ fn a_private_fetch_that_hangs_is_cut_at_the_fetch_guard_and_falls_back_to_the_ca
 
 /// Private main gets row b, and the head adds a fleet crate, the checkout's .local/bin/agent-core link into its workspace
 /// target/release, and a suite that runs that link, as the settings callers do since P170 (ar-10754).
-fn core_head(f: &Fx) {
+pub(super) fn core_head(f: &Fx) {
     f.private_main("a\nb\n");
     let public = &f.public;
     put(
@@ -1027,36 +1027,6 @@ fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not
         "{why}"
     );
     assert!(why.contains("nothing touched: re-run agent-land"), "{why}");
-}
-
-#[test]
-fn a_fleet_bin_download_cut_by_the_guard_while_github_is_rate_limited_holds_with_the_reset_not_a_timeout(
-) {
-    // ar-13251: #8057 held 5 runs: the wrapper waited out the App's back-off past the 120s guard, `timeout` exited 124
-    // with no word, and the gate said "no CI build". The wrapper's mark names the reset.
-    let mut f = Fx::new("ov-ci-limited");
-    core_head(&f);
-    let reset = fleet_base::clock::now() + 1800;
-    let calls = format!("{}/gh-calls", f.s.0.display());
-    std::fs::create_dir_all(&calls).unwrap();
-    put(
-        &format!("{calls}/app-spent-o-core"),
-        &format!("{reset} 240\n"),
-    );
-    let s = script();
-    s.env("GH_CALLS_DIR", &calls);
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.on("run download 11 ", 124, "", "");
-    s.ok("actions/workflows/tests.yml", "");
-    let why = f.refused();
-    let until = fleet_base::clock::local_clock(reset);
-    assert!(
-        why.contains(&format!("GitHub is rate limited until {until}")),
-        "{why}"
-    );
-    assert!(!why.contains("exit 124"), "{why}");
 }
 
 /// gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the inputs it
