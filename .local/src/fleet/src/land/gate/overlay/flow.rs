@@ -955,7 +955,7 @@ fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_is_refused_naming_t
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     let (got, said) = f.land();
     let why = format!(
-        "no tests.yml run on {}, the base tip or the PR's head kept a fleet-bin artifact",
+        "no tests.yml run on {}, the base tip or the PR's head kept an agent-core artifact",
         short(&head)
     );
     assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
@@ -1027,9 +1027,45 @@ fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not
         "{why}"
     );
     assert!(why.contains("nothing touched: re-run agent-land"), "{why}");
+    assert!(!why.contains("no tests.yml run on"), "{why}");
 }
 
-/// gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the inputs it
+#[test]
+fn an_artifact_read_that_fails_is_said_as_the_failed_read_never_as_a_build_ci_did_not_keep() {
+    // ar-13238: with the App's budget spent, a failed artifact read was taken as "kept no build".
+    let mut f = Fx::new("ov-ci-budget");
+    core_head(&f);
+    let s = script();
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let spent = "gh: the GitHub App's budget for o is rate limited, backing off until 21:10:08";
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.on("runs/11/artifacts", 75, "", spent);
+    no_ci(&s);
+    let why = f.refused();
+    assert!(
+        why.contains(&format!(
+            "reading the tests.yml runs on {}: {spent}",
+            short(&head)
+        )),
+        "{why}"
+    );
+    assert!(!why.contains("no tests.yml run on"), "{why}");
+    assert_eq!(s.count("run download"), 0);
+}
+
+#[test]
+fn a_gh_call_the_guard_cut_names_the_guard_and_gh_s_last_line_and_any_other_failure_its_own() {
+    // ar-13238: three downloads the guard cut read as a gh that hung with no reason.
+    let cut = "still running at its 120s guard, which ended it (exit 124)";
+    assert_eq!(gh_why(124, "", ""), cut);
+    assert_eq!(
+        gh_why(124, "", "gh: this read waits 9s\n"),
+        format!("{cut}; gh last said: gh: this read waits 9s")
+    );
+    assert_eq!(gh_why(1, "", "HTTP 502\n"), "HTTP 502");
+}
+
+/// gh finds tests.yml run 11 on the head, whose agent-core artifact holds an agent-core and the git ids of the inputs it
 /// was built from: the head's fleet crate (or FLEET when given) and fleet-bin.sh, which the sandbox lacks.
 fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
     let head = g(&f.public, &["rev-parse", "HEAD"]);
@@ -1041,7 +1077,7 @@ fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
     s.ok("actions/workflows/tests.yml", "");
 }
 
-/// tests.yml run ID on SHA kept a fleet-bin artifact built from FLEET, the git id of `.local/src/fleet`.
+/// tests.yml run ID on SHA kept an agent-core artifact built from FLEET, the git id of `.local/src/fleet`.
 fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
     s.ok(&format!("runs?head_sha={sha}"), id);
     s.ok(&format!("runs/{id}/artifacts"), "5");
@@ -1050,7 +1086,7 @@ fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
     });
 }
 
-/// A fleet-bin artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
+/// An agent-core artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
 fn artifact(d: &str, fleet: &str) {
     exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
     let ids = format!(
@@ -1077,7 +1113,7 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
         said.contains("the queue doc suites pass with #42"),
         "{said}"
     );
-    assert_eq!(s.count("run download 11 -R o/r -n fleet-bin -D "), 1);
+    assert_eq!(s.count("run download 11 -R o/r -n agent-core -D "), 1);
 }
 
 #[test]
@@ -1298,8 +1334,8 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
         (vec![pr], started),
         // A schedule run building the tip is named past the newer pull request's, and none is started.
         (vec![pr, (31, "schedule", "in_progress", "")], "tests.yml run 31 on main is building its tip {t} (in_progress): re-run agent-land once it is green"),
-        // A green run whose fleet-bin fits nothing is named with a rerun, never a second dispatch on each re-run.
-        (vec![(31, "workflow_dispatch", "completed", "success")], "tests.yml run 31 on main built its tip {t} green but left no fleet-bin that fits: `gh run rerun 31 -R o/r`, then re-run agent-land once it is green"),
+        // A green run whose build fits nothing is named with a rerun, never a second dispatch on each re-run.
+        (vec![(31, "workflow_dispatch", "completed", "success")], "tests.yml run 31 on main built its tip {t} green but left no agent-core build that fits: `gh run rerun 31 -R o/r`, then re-run agent-land once it is green"),
     ] {
         let answer = tip_runs(&runs);
         let mut f = Fx::new("ov-main-nobuild");
@@ -1317,7 +1353,7 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
         no_ci(&s);
         let t = short(&base);
         let want = format!(
-            "overlay: agent-core at {t} has no CI build of the same inputs (no tests.yml run on {t}, the base tip or the PR's head kept a fleet-bin artifact), and the gate builds none here, nothing touched: {}",
+            "overlay: agent-core at {t} has no CI build of the same inputs (no tests.yml run on {t}, the base tip or the PR's head kept an agent-core artifact), and the gate builds none here, nothing touched: {}",
             remedy.replace("{t}", t)
         );
         assert_eq!(f.refused(), want);
@@ -1344,7 +1380,7 @@ fn onto_port(f: &mut Fx) -> String {
     tip
 }
 
-/// The port tip's only tests.yml run with a fleet-bin is 21, its own PR's, which built it merged with main (#7745);
+/// The port tip's only tests.yml run with a build is 21, its own PR's, which built it merged with main (#7745);
 /// the head has none, and a workflow_dispatch the gate starts is answered.
 fn port_runs(s: &Script, tip: &str) {
     ci_run_on(s, tip, "21", "0".repeat(40));

@@ -841,7 +841,7 @@ jobs:
         run: |
           tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml --features fixtures
           [ "$UI" != true ] || tests/docker.sh --run cargo build --locked --manifest-path .local/src/agent-panel/Cargo.toml
-      # fleet-bin.ids lets agent-land's overlay gate reuse this run's agent-core (ar-11875); fleet-bin.sha256 lets
+      # fleet-bin.ids lets agent-land's overlay gate reuse this run's agent-core (ar-11875), uploaded below; fleet-bin.sha256 lets
       # queue-bin's download retry a file that came short (ar-12659).
       - name: The fronts' paths
         id: fronts
@@ -863,6 +863,18 @@ jobs:
           overwrite: true
           # A --failed rerun reuses this artifact, so it outlives a PR parked a day (ar-8803).
           retention-days: 14
+      # agent-land's overlay gate downloads this one program to the landing host, not every front (ar-13238).
+      - name: Upload agent-core for the overlay gate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        timeout-minutes: 2
+        with:
+          name: agent-core
+          path: |
+            .local/src/target/release/agent-core
+            .local/src/target/release/fleet-bin.ids
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14   # as the fronts above
       # Under target/debug, where the cases read them; main-fronts.yml and the private repo read the fronts' layout.
       - name: Upload notes and agent-panel
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
