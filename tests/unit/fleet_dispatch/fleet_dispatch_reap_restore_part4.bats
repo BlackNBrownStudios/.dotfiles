@@ -208,6 +208,18 @@ load 'common'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .merged)" "$OID"
   run grep -F 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
   assert_output "notes --profile bnb ptask game --owner agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
+  # ar-13397: so does a row no session started, past the grace; but not one that reads as other work, as
+  # pmp-639 did once a renumber moved the item's own row off that id (2027-01-01)
+  f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done")
+  sed -i "s/^finished: .*/finished: $(date -u -d '-1 hour' +%FT%TZ)/" "$f"
+  printf 'fix crash\t- [ ] fix(payments): charge a care request only once\n' > "$NOTES_FIXTURE/rows.game.agent"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'closed game'
+  printf 'fix crash\t- [ ] fix crash\n' > "$NOTES_FIXTURE/rows.game.agent"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
 }
 
 @test "reap: a done item with merged: recorded closes its row with no gh call" {

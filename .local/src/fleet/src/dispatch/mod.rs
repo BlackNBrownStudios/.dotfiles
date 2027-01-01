@@ -50,6 +50,7 @@ pub mod ledgers;
 pub mod live;
 pub mod locks;
 pub mod lost;
+mod lostclose;
 pub mod movedgates;
 pub(crate) mod op;
 pub mod orphans;

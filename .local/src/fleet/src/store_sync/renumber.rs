@@ -344,7 +344,7 @@ fn items_since(aq: &Path, day: &str) -> Option<Vec<Value>> {
 }
 
 /// The lowercased words of three or more letters and digits, sorted and unique.
-fn words_of(s: &str) -> Vec<String> {
+pub(crate) fn words_of(s: &str) -> Vec<String> {
     let mut w = Ere::new("[a-z0-9]{3,}").each(&s.to_ascii_lowercase());
     w.sort();
     w.dedup();

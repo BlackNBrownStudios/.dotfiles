@@ -63,6 +63,7 @@ pub mod lease;
 pub mod lessons;
 pub mod links_rules;
 pub mod live_sessions;
+pub mod lost_closes;
 pub mod lost_runner;
 pub mod machine;
 pub mod machine_mode_cli;

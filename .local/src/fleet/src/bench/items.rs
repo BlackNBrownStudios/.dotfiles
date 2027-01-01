@@ -3,6 +3,7 @@
 //! those PRs. fleet-bench's JQ_LIB `sids`, `landed`, `rated` and `ep`, and core.sh's
 //! outcomes_by_session, as one home.
 
+pub use crate::lost_closes::landed;
 use crate::queue;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
@@ -38,11 +39,6 @@ pub fn sids(item: &Value) -> Vec<&str> {
         .split(' ')
         .filter(|s| !s.is_empty())
         .collect()
-}
-
-/// `.outcome == "landed"`, the outcome agent-queue stamps on a done item.
-pub fn landed(item: &Value) -> bool {
-    item.at("outcome").as_str() == Some("landed")
 }
 
 /// What a landed rate is over: `.outcome | IN("landed", "no-pr", "failed")`.

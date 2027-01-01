@@ -84,7 +84,7 @@ pub(super) struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(t: i64, cache: &'a Cache) -> Run<'a> {
+    pub(super) fn new(t: i64, cache: &'a Cache) -> Run<'a> {
         Run { t, cache, fix: 0 }
     }
 
