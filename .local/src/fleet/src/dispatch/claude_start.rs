@@ -12,7 +12,7 @@
 use super::op::{item, Ops};
 use super::source_gate::Sources;
 use super::sys::{self, TOOL};
-use super::{key_text, launch, ready};
+use super::{key_text, launch, ready, stage_worker};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
 use crate::core_cli::telemetry::{self, Sourced};
@@ -123,6 +123,15 @@ fn drop_flag(list: &str, task: &str) -> String {
         return String::new();
     }
     format!(" --disallowedTools {list}")
+}
+
+/// The dropped tools' flag (`drop_flag`) with the tools the worker's role denies, which no task's words keep.
+fn denied_flag(dropped: &str, denied: &str) -> String {
+    match (dropped, denied) {
+        (d, "") => d.to_string(),
+        ("", n) => format!(" --disallowedTools {}", q(n)),
+        (d, n) => format!("{d},{}", q(n)),
+    }
 }
 
 /// A fresh id for `claude --session-id`, so the item claims it before the pane starts and the
@@ -246,7 +255,7 @@ fn model_pin(
 }
 
 /// Whether a launch re-opens the human's own conversation: a resume of no item a fleet start opened.
-fn is_humans(it: &Value, resume: &str) -> bool {
+pub(super) fn is_humans(it: &Value, resume: &str) -> bool {
     !resume.is_empty() && !fleet_started(&key_text(it, "origin"))
 }
 
@@ -283,7 +292,7 @@ pub(super) fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Laun
     if !slug.is_empty() {
         cmd = format!("AGENT_QUEUE_ITEM={} AGENT_QUEUE_SID={} ", q(&slug), q(&sid));
         // Ahead of the next flag: it takes a list, so a brief after it would join it.
-        flags += &dropped_tools(it, &tel);
+        flags += &denied_flag(&dropped_tools(it, &tel), &stage_worker::denied(it));
     }
     cmd += &tel.prefix(cwd, &slug);
     cmd += &model_pin(it, resume, Conf::load).map_err(|why| refuse(EX_CONFIG, &why))?;
@@ -403,6 +412,21 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_roles_denied_tools_join_the_dropped_ones() {
+        let d = drop_flag("Workflow", "fix it");
+        assert_eq!(denied_flag(&d, "Bash"), " --disallowedTools Workflow,Bash");
+        assert_eq!(
+            denied_flag("", "Write,Edit"),
+            " --disallowedTools Write,Edit"
+        );
+        // the launch line is eval'd, so a glob is quoted
+        assert!(!denied_flag("", "mcp__x__*").ends_with(" mcp__x__*"));
+        // NEGATIVE CONTROL: a role that denies nothing changes no flag
+        assert_eq!(denied_flag(&d, ""), d);
+        assert_eq!(denied_flag("", ""), "");
+    }
 
     #[test]
     fn a_task_that_names_a_dropped_tool_keeps_them_all() {

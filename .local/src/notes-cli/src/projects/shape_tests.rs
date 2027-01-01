@@ -20,6 +20,15 @@ fn sandbox(tag: &str) -> Sandbox {
     Sandbox { root, p, log }
 }
 
+/// The demo project's version closed with its open rows carried to the next, as a tag does it.
+fn release_carrying(s: &Sandbox) {
+    let opts = ReleaseOpts {
+        carry: true,
+        ..Default::default()
+    };
+    release(&s.p, &s.log, "demo", &opts).unwrap();
+}
+
 #[test]
 fn new_writes_the_whole_shape_and_one_index_line() {
     let s = sandbox("new");
@@ -67,10 +76,7 @@ fn a_sprints_dir_is_in_the_shape_and_a_cut_moves_an_old_window_there_first() {
             format!("# n\n\n## Committed\n<!-- window: opened={day} due={day} -->\n- fix(a): ships <!-- id:dm-1 -->\n<!-- /window -->\n"),
         )
         .unwrap();
-    release(
-        &s.p, &s.log, "demo", None, false, true, None, false, None, None,
-    )
-    .unwrap();
+    release_carrying(&s);
     let w = crate::window::history(&dir);
     assert_eq!(
         (w.len(), w[0].committed, w[0].delivered),
@@ -466,10 +472,7 @@ fn an_alpha_project_releases_at_the_bump_its_closed_rows_derive() {
     let (cut, why) = cut_version(&dir, &ix, (0, 3, 0));
     assert_eq!(cut, (0, 3, 0));
     assert!(why.is_some_and(|t| t.contains("school days")));
-    release(
-        &s.p, &s.log, "demo", None, false, false, None, false, None, None,
-    )
-    .unwrap();
+    release(&s.p, &s.log, "demo", &ReleaseOpts::default()).unwrap();
     let read = |f: &str| fs::read_to_string(dir.join(f)).unwrap_or_default();
     assert!(
         read("README.md").contains("Version: v0.3.1 #alpha"),
@@ -505,10 +508,7 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
         ),
     )
     .unwrap();
-    release(
-        &s.p, &s.log, "demo", None, false, true, None, false, None, None,
-    )
-    .unwrap();
+    release_carrying(&s);
     let frozen = fs::read_to_string(dir.join("versions/v0.3.0.md")).unwrap();
     assert!(!frozen.contains("## Window"), "{frozen}");
     assert!(
@@ -563,10 +563,7 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
     let opened = crate::window::open(&dir, (0, 3, 1), &ix).unwrap();
     assert_eq!(opened.tally.committed, 1);
     fs::remove_file(crate::window::sprint_path(&dir, (0, 3, 1))).unwrap();
-    release(
-        &s.p, &s.log, "demo", None, false, true, None, false, None, None,
-    )
-    .unwrap();
+    release_carrying(&s);
     let frozen = fs::read_to_string(dir.join("versions/v0.3.1.md")).unwrap();
     assert!(
         !frozen.contains("## Window") && !frozen.contains("Sprint:"),

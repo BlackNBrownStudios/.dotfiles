@@ -2,7 +2,7 @@
 //! cases. The public repo's queue-doc.yml names one suite, ids.bats, a shell script that prints TAP (a fake bats runs it):
 //! every id the public code names is a row of the private repo, and with a `both` file every row an id (a fact checked
 //! both ways). Main names id a and private main has row a; the PR head names b too, and the private PR #7 adds row b.
-//! The forge search and gh answer from the test; the gate builds nothing, so no cargo or build-scope stands in.
+//! The forge search and gh answer from the test; the gate builds nothing, so no cargo or `agent-core build` stands in.
 
 use super::*;
 use crate::land::gate::Stop;
