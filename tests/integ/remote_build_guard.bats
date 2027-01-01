@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # remote-build-guard.py: a session compiles no Rust that its repo's pull request CI compiles (2026-12-30); elsewhere a cargo or rustc build sent to a fleet worker over ssh, or run here on a host whose
-# user slice is capped, is sent to build-run (epic ar-1282, ar-11404). Pure command parsing: the roster and
+# user slice is capped, is sent to agent-core build run (epic ar-1282, ar-11404). Pure command parsing: the roster and
 # the cgroup tree are stubs and nothing reaches a host.
 
 setup() {
@@ -30,11 +30,11 @@ at() { jq -nc --arg c "$1" --arg d "${CWD:-/tmp}" '{tool_name:"Bash", cwd:$d, to
 denied() { assert_success; assert_output --partial '"deny"'; assert_output --partial 'remote-build-guard:'; }
 allowed() { assert_success; assert_output ''; }
 
-@test "the 2026-12-22 builds are denied and the deny names build-run, the build and the host" {
+@test "the 2026-12-22 builds are denied and the deny names agent-core build run, the build and the host" {
   run at "ssh hp-victus 'cd ~/.worktrees/x && nice -n 19 cargo test --lib'"
   denied
   assert_output --partial '`cargo test` on hp-victus'
-  assert_output --partial '/.local/bin/build-run cargo test'
+  assert_output --partial 'agent-core build run -- cargo test'
   run at "ssh hp-victus 'systemd-run --user --unit p225-test -p MemoryMax=3G --wait bash -lc \"cd x; cargo test\"'"
   denied
 }
@@ -47,28 +47,28 @@ allowed() { assert_success; assert_output ''; }
     "ssh hp-victus 'timeout -k 5 10m cargo bench'" "ssh hp-victus 'env A=1 rustc -O a.rs'" \
     "ssh hp-victus 'ionice -c 3 nice sh -c \"cargo test\"'" "ssh hp-victus 'systemd-run --user --scope cargo test'" \
     "fleet-host-run hp-victus cargo test" "fleet-host-run razer-laptop bash -c 'cd x && cargo test'" \
-    "ssh otherhost 'ssh hp-victus cargo test'" "ssh hp-victus 'build-run cargo build; cargo test'" \
+    "ssh otherhost 'ssh hp-victus cargo test'" "ssh hp-victus 'agent-core build run -- cargo build; cargo test'" \
     "ssh hp-victus -- cargo test" "ssh hp-victus -p 22 cargo test" "ssh -- hp-victus cargo test" \
     "ssh hp-victus 'if cargo build; then echo ok; fi'" "ssh hp-victus 'while ! cargo test; do :; done'" \
     "if ssh hp-victus cargo test; then echo ok; fi" "until ssh hp-victus cargo test; do :; done" \
-    "~/.local/bin/build-run ssh hp-victus 'cd ~/x/.local/src && cargo test -q -p fleet --lib'" \
-    "build-run nice ssh hp-victus cargo test" "build-run fleet-host-run hp-victus cargo test"; do
+    "agent-core build run -- ssh hp-victus 'cd ~/x/.local/src && cargo test -q -p fleet --lib'" \
+    "agent-core build run -- nice ssh hp-victus cargo test" "agent-core build run -- fleet-host-run hp-victus cargo test"; do
     run at "$c"
     denied
   done
 }
 
-@test "cargo run is sent to a build under build-run, then the binary outside it, so a server never holds the slot" {
+@test "cargo run is sent to a build under agent-core build run, then the binary outside it, so a server never holds the slot" {
   run at "ssh hp-victus 'cargo run --bin server'"
   denied
   assert_output --partial '`cargo run` on hp-victus'
-  assert_output --partial '/.local/bin/build-run cargo build'
-  assert_output --partial 'start the built binary without build-run'
+  assert_output --partial 'agent-core build run -- cargo build'
+  assert_output --partial 'start the built binary without `agent-core build run`'
 }
 
-@test "build-run, reads, local builds on a host with no slice limit and other hosts pass (negative control)" {
+@test "agent-core build run, reads, local builds on a host with no slice limit and other hosts pass (negative control)" {
   local c
-  for c in "ssh hp-victus 'cd x && ~/.local/bin/build-run cargo test'" "fleet-host-run hp-victus build-run cargo test" \
+  for c in "ssh hp-victus 'cd x && agent-core build run -- cargo test'" "fleet-host-run hp-victus agent-core build run -- cargo test" \
     "ssh hp-victus uptime" "ssh hp-victus" "ssh hp-victus -p 22" "ssh hp-victus -- uptime" "ssh hp-victus 'cargo --version; rustc -vV; cargo metadata'" \
     "ssh hp-victus 'ps aux | grep cargo build'" "ssh hp-victus 'nice grep cargo build'" "cargo test" \
     "nice cargo build" "ssh otherhost cargo test" "rg 'ssh hp-victus cargo test' docs" \
@@ -78,13 +78,13 @@ allowed() { assert_success; assert_output ''; }
   done
 }
 
-@test "the 2026-12-29 local builds on a capped slice are denied and the deny names build-run and the cap" {
+@test "the 2026-12-29 local builds on a capped slice are denied and the deny names agent-core build run and the cap" {
   capped
   run at "cd ~/.worktrees/dotfiles-agent-1/.local/src; timeout 590 cargo check -p hub-core 2>&1 | tail -40"
   denied
   assert_output --partial '`cargo check` here'
   assert_output --partial 'capped at 20 GiB'
-  assert_output --partial '/.local/bin/build-run cargo check'
+  assert_output --partial 'agent-core build run -- cargo check'
   local c
   for c in "cargo test" "nice cargo build" "CARGO_BUILD_JOBS=2 cargo clippy" "bash -c 'cd x && cargo t'" "rustc -O a.rs" \
     "cargo metadata >/dev/null && cargo test"; do
@@ -93,8 +93,8 @@ allowed() { assert_success; assert_output ''; }
   done
   run at "cargo run --bin server"
   denied
-  assert_output --partial '/.local/bin/build-run cargo build'
-  assert_output --partial 'start the built binary without build-run'
+  assert_output --partial 'agent-core build run -- cargo build'
+  assert_output --partial 'start the built binary without `agent-core build run`'
 }
 
 @test "a container's own limit counts when the user slice has none" {
@@ -104,10 +104,10 @@ allowed() { assert_success; assert_output ''; }
   assert_output --partial 'capped at 6 GiB'
 }
 
-@test "on a capped slice build-run and reads pass (negative control)" {
+@test "on a capped slice agent-core build run and reads pass (negative control)" {
   capped
   local c
-  for c in "cd x && ~/.local/bin/build-run cargo test" "timeout 590 build-run cargo check -p hub-core" \
+  for c in "cd x && agent-core build run -- cargo test" "timeout 590 agent-core build run -- cargo check -p hub-core" \
     "cargo --version; rustc -vV; cargo metadata" "cargo fmt --check" "rg 'cargo test' docs" "git commit -m 'cargo test'"; do
     run at "$c"
     allowed
@@ -121,19 +121,19 @@ ci_checkout() {
   printf 'on:\n  pull_request:\njobs:\n  rust:\n    steps:\n      - run: cargo test\n' >"$CI/.github/workflows/tests.yml"
 }
 
-@test "the 2026-12-30 builds are denied where CI compiles them, filtered or under build-run too, and the deny sends them to the PR" {
+@test "the 2026-12-30 builds are denied where CI compiles them, filtered or under agent-core build run too, and the deny sends them to the PR" {
   ci_checkout
   run at "cd $CI/src/deep && timeout 590 cargo clippy -p fleet --all-targets -- -D warnings"
   denied
   assert_output --partial '`cargo clippy`'
   assert_output --partial 'open the PR'
-  refute_output --partial 'Put build-run'
+  refute_output --partial 'Put `agent-core build run --`'
   local c
   for c in "cargo check --tests" "nice cargo build --release -p fleet" "cargo test -p fleet --lib store_sync::" "cargo test --no-run" \
-    "cargo run --bin x" "cargo nextest run a" "~/.local/bin/build-run cargo test a" "timeout 590 build-run cargo check" \
-    "bash -c 'cargo t'" "ssh hp-victus 'cd $CI/src && ~/.local/bin/build-run cargo test'" \
+    "cargo run --bin x" "cargo nextest run a" "agent-core build run -- cargo test a" "timeout 590 agent-core build run -- cargo check" \
+    "bash -c 'cargo t'" "ssh hp-victus 'cd $CI/src && agent-core build run -- cargo test'" \
     "cargo install --path ." "cargo install --path=." 'cd "$WT" && cargo test' 'cd "$(git rev-parse --show-toplevel)" && cargo clippy' \
-    "build-run nice cargo test" "build-run timeout 600 cargo clippy" "build-run env A=1 cargo test" "build-run bash -c 'cargo test'"; do
+    "agent-core build run -- nice cargo test" "agent-core build run -- timeout 600 cargo clippy" "agent-core build run -- env A=1 cargo test" "agent-core build run -- bash -c 'cargo test'"; do
     CWD="$CI/src" run at "$c"
     denied
     assert_output --partial 'open the PR'
@@ -172,7 +172,7 @@ ci_checkout() {
   capped
   run at 'cd "$WT" && cargo test'
   denied
-  assert_output --partial '/.local/bin/build-run cargo test'
+  assert_output --partial 'agent-core build run -- cargo test'
 }
 
 @test "with no roster to read the build passes: the guard fails open" {

@@ -634,23 +634,24 @@ mod tests {
 
     #[test]
     fn a_build_run_waiting_on_the_host_build_lock_reads_build() {
-        // ar-12310, 2026-12-30 lab/dotfiles-agent-8: a background build-run sat in flock on the host's
-        // build slot, its cargo not yet started, and the row read "background shell is not a gate or test".
+        // ar-12310, 2026-12-30 lab/dotfiles-agent-8: a background build run sat waiting for the host's
+        // build turn, its cargo not yet started, and the row read "background shell is not a gate or test".
         let waiting = [
-            "/usr/bin/bash /home/u/.local/bin/build-run cargo test -p fleet --lib",
-            "flock -E 75 5",
+            "/home/u/.local/bin/agent-core build run -- cargo test -p fleet --lib",
             "sleep 60",
         ];
-        assert_eq!(wait_of(&waiting, GATES, TIME_USE_CONF), Some("build"));
-        // once the slot is taken its cargo test runs below it and reads test, as any test run does
+        assert_eq!(wait_of(&waiting[..1], GATES, TIME_USE_CONF), Some("build"));
+        // once the turn is taken its cargo test runs below it and reads test, as any test run does
         let running = [waiting[0], "cargo test -p fleet --lib"];
         assert_eq!(wait_of(&running, GATES, TIME_USE_CONF), Some("test"));
-        // negative controls: the flock and sleep alone, and a read of the script, are no wait
+        // negative controls: a sleep alone, another agent-core verb, and a read of the binary are no wait
         assert_eq!(wait_of(&waiting[1..], GATES, TIME_USE_CONF), None);
-        assert_eq!(
-            wait_of(&["less /home/u/.local/bin/build-run"], GATES, TIME_USE_CONF),
-            None
-        );
+        for argv in [
+            "agent-core build why 76",
+            "less /home/u/.local/bin/agent-core",
+        ] {
+            assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), None, "{argv}");
+        }
     }
 
     #[test]

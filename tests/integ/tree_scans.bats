@@ -78,7 +78,7 @@ setup() {
     grep -qxF -- "$f" <<< "$selected" || missing+=("$f")
   done < <(git -C "$REPO_ROOT" ls-files .local/bin)
 
-  grep -qxF .local/bin/build-run <<<"$seen" || { echo "build-run is not among the $bins shell bins found - the enumeration broke" >&2; return 1; }
+  grep -qxF .local/bin/fleet-bootstrap <<<"$seen" || { echo "fleet-bootstrap is not among the $bins shell bins found - the enumeration broke" >&2; return 1; }
   [ "${#missing[@]}" -eq 0 ] || { printf 'unlinted: %s\n' "${missing[@]}" >&2; return 1; }
 }
 
@@ -165,11 +165,11 @@ rust_or_bash_gaps() {
   run rust_or_bash_gaps "$REPO_ROOT"
   assert_success
   # A scan that misses a dir is a broken read, not a clean tree: it reaches every tracked file that carries
-  # the line, wherever that is. No count, which the Rust port shrinks with every PR; build-run stays bash,
-  # so a listing without it read nothing.
+  # the line, wherever that is. No count, which the Rust port shrinks with every PR; fleet-bootstrap stays bash
+  # (it runs when no Rust binary works), so a listing without it read nothing.
   local carriers missed
   carriers=$(git -C "$REPO_ROOT" grep -lE '^# Rust or bash: (Rust|Bash)[,:]' | sed 's/^/file:/')
-  grep -qxF file:.local/bin/build-run <<<"$carriers" || fail "git grep found no verdict line in .local/bin/build-run"
+  grep -qxF file:.local/bin/fleet-bootstrap <<<"$carriers" || fail "git grep found no verdict line in .local/bin/fleet-bootstrap"
   missed=$(grep -vxF -f <(printf '%s\n' "$output") <<<"$carriers" || true)
   [ -z "$missed" ] || fail "the scan did not reach: $missed"
   local gaps

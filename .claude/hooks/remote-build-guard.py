@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""PreToolUse(Bash) guard: an agent session compiles no Rust that CI compiles; any other build goes through build-run.
+"""PreToolUse(Bash) guard: an agent session compiles no Rust that CI compiles; any other build goes through `agent-core build run`.
 
 In a checkout whose pull request workflow runs cargo (rust_ci), every compiling cargo verb is denied, filtered or
-not, here or on a worker, under build-run or not: the push is the build. 2026-12-30: sessions' own `cargo clippy`,
+not, here or on a worker, under `agent-core build run` or not: the push is the build. 2026-12-30: sessions' own `cargo clippy`,
 `check`, `build` and filtered `test` of the fleet crate held the workstation's 20 agent CPUs at 91% and load 54,
 while the PR's rust job ran the same in 4 to 9 minutes on the CI pool. The rest is for a repo with no such CI:
 
@@ -11,16 +11,16 @@ login has no memory cap of its own, so the builds filled the worker's 6G user sl
 killed 12 logins and 2 agent sessions. 2026-12-29 15:15-15:21 (ar-11404): sessions on razer-laptop ran
 `cargo check` and `cargo test` of the hub crates in their own scopes at once, 3.7 GiB each, the 20G slice
 reached 14.5 GiB of agent scopes alone, and systemd-oomd killed agent-web, sentinel and one session.
-`.local/bin/build-run <cmd>` starts the build once the host has the room and a build job for it, and caps
-the build at its share (.local/lib/build-scope.sh).
+`agent-core build run -- <cmd>` starts the build once the host has the room and a build job for it, and caps
+the build at its share (.local/src/fleet/src/build).
 
 Denied: `ssh <worker>` or `fleet-host-run <worker>` whose remote command, walked as shell code (env,
 `sh -c`, `;`, `&&`, nested ssh, and the wrappers in WRAPPERS), runs a cargo verb in BUILDS or a rustc
-that compiles, outside build-run; the workers are the roster's, `agent-core hosts list`. Also denied: the
-same build run here, when this host's user slice has a memory limit (build_slice in build-scope.sh, which
+that compiles, outside `agent-core build run`; the workers are the roster's, `agent-core hosts list`. Also denied: the
+same build run here, when this host's user slice has a memory limit (Host::slice in the fleet crate's build module, which
 BUILD_CGROUP points elsewhere for tests), since every session here shares that limit. Allowed: any other
 command, a build of a repo with no Rust CI on a host with no slice limit (the workstation), a remote host that is not a worker.
-A build-run in front of `ssh <worker>` counts for nothing: it caps the local ssh client, not the build. Not
+An `agent-core build run` in front of `ssh <worker>` counts for nothing: it caps the local ssh client, not the build. Not
 covered: a build inside a script file or a heredoc sent to `ssh <worker> bash -s`, a script that runs cargo
 itself (`tests/rust.sh`), and a command built by a variable or $(...).
 Fail-open: any error allows the command.
@@ -42,24 +42,24 @@ WRAPPERS = {"nice", "ionice", "chrt", "taskset", "timeout", "stdbuf", "setsid", 
 MSG = (
     "remote-build-guard: `{what}` on {host} would run outside the host's build admission with no memory cap, and "
     "builds sent there over ssh have filled its user slice and got agent sessions killed (2026-12-22). Put "
-    "build-run right before the build: `~/.local/bin/build-run {use} ...`, with any `cd` before it and no "
+    "`agent-core build run --` right before the build: `~/.local/bin/agent-core build run -- {use} ...`, with any `cd` before it and no "
     "nice or systemd-run around it. It starts a build when the host has memory and build jobs for it and caps it."
 )
 LOCAL_MSG = (
     "remote-build-guard: `{what}` here would run in this session's own scope, outside the host's build admission, and "
     "every session on this host shares one user slice capped at {cap} GiB: session builds side by side filled "
-    "razer-laptop's slice and got agent sessions killed (2026-12-29). Put build-run right before the build: "
-    "`~/.local/bin/build-run {use} ...`, with any `cd` before it and no nice or systemd-run around it. It starts a "
+    "razer-laptop's slice and got agent sessions killed (2026-12-29). Put `agent-core build run --` right before the "
+    "build: `agent-core build run -- {use} ...`, with any `cd` before it and no nice or systemd-run around it. It starts a "
     "build when the host has memory and build jobs for it and caps it."
 )
 CI_MSG = (
     "remote-build-guard: `{what}` compiles what this repo's CI compiles, so no agent session runs it, here or on a "
-    "worker, filtered or not, under build-run or not. Commit, push and open the PR (a draft is fine): its rust jobs run "
+    "worker, filtered or not, under `agent-core build run` or not. Commit, push and open the PR (a draft is fine): its rust jobs run "
     "clippy and the tests off this machine. Read a red with `gh pr checks <N>` and `gh run view <run> --log-failed`, "
     "fix and push again. `cargo fmt` and `cargo metadata` pass."
 )
-# A build's memory and jobs stay promised until build-run's command exits, so a program left running under it holds them.
-RUN_MSG = " Then start the built binary without build-run, which holds the build's memory and jobs until its command exits."
+# A build's memory and jobs stay promised until its command exits, so a program left running under it holds them.
+RUN_MSG = " Then start the built binary without `agent-core build run`, which holds the build's memory and jobs until its command exits."
 
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py
 SESSION_CWD = None  # the payload's cwd
@@ -78,7 +78,7 @@ def wrapped(argv):
     A known command name right after an option is the command, not the option's value."""
     after_opt = False
     for i, a in enumerate(argv[1:], 1):
-        known = a.rsplit("/", 1)[-1] in WRAPPERS | {"cargo", "rustc", "env", "bash", "sh", "build-run"}
+        known = a.rsplit("/", 1)[-1] in WRAPPERS | {"cargo", "rustc", "env", "bash", "sh", "agent-core"}
         if a.startswith("-"):
             after_opt = a != "--" and "=" not in a
         elif known or not (after_opt or a[:1].isdigit() or a.split("=", 1)[0].isidentifier() and "=" in a):
@@ -86,6 +86,13 @@ def wrapped(argv):
         else:
             after_opt = False
     return []
+
+
+def under_build(head, argv):
+    """The command `agent-core build run [opts] -- <cmd>` starts, or None for any other command."""
+    if head != "agent-core" or argv[1:3] != ["build", "run"] or "--" not in argv:
+        return None
+    return argv[argv.index("--") + 1 :] or None
 
 
 def build_verb(head, argv):
@@ -142,9 +149,10 @@ def ci_verb(head, argv, cwd):
 
 
 def ci_under_build_run(head, argv, env, cwd):
-    """ci_verb for the command build-run starts, through whatever wrappers follow it."""
-    if head == "build-run" or head in WRAPPERS:
-        return FORGE.reason(shlex.join(wrapped(argv)), cwd, ci_under_build_run)
+    """ci_verb for the command `agent-core build run` starts, through whatever wrappers follow it."""
+    inner = under_build(head, argv) or (head in WRAPPERS and wrapped(argv))
+    if inner:
+        return FORGE.reason(shlex.join(inner), cwd, ci_under_build_run)
     return ci_verb(head, argv, cwd)
 
 
@@ -164,7 +172,7 @@ def slice_cap_gib():
 
 
 def remote_build(head, argv, env, cwd):
-    """The build a remote simple command runs outside build-run, or None."""
+    """The build a remote simple command runs outside `agent-core build run`, or None."""
     if head in WRAPPERS:
         return FORGE.reason(shlex.join(wrapped(argv)), cwd, remote_build)
     ci = ci_under_build_run(head, argv, env, cwd)
@@ -173,10 +181,11 @@ def remote_build(head, argv, env, cwd):
 
 def ssh_build(head, argv, env, cwd):
     """The deny reason for one simple command on this machine, or None."""
-    # build-run here caps only the ssh client, never the remote build: `build-run ssh hp-victus "cargo test"` ran
+    # A build run here caps only the ssh client, never the remote build: `build-run ssh hp-victus "cargo test"` ran
     # uncapped in an ssh login and the kernel OOM-killed its rustc at 4.8 GiB (2026-12-29 23:02, hc-2448).
-    if head in WRAPPERS or head == "build-run":
-        return FORGE.reason(shlex.join(wrapped(argv)), cwd, ssh_build)
+    inner = under_build(head, argv) or (head in WRAPPERS and wrapped(argv))
+    if inner:
+        return FORGE.reason(shlex.join(inner), cwd, ssh_build)
     if head == "ssh":
         host, rest = hooklib.load("host-power-guard").ssh_target(argv)
         remote = " ".join(rest)

@@ -18,6 +18,7 @@ pub mod bench;
 pub mod bench_store;
 pub mod board_keys;
 pub mod budget;
+pub mod build;
 pub mod calls;
 pub mod checkout_work;
 pub mod checks;
