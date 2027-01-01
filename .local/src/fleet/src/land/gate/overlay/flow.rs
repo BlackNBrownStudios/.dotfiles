@@ -248,7 +248,7 @@ impl Fx {
     }
 
     /// The gate passed; what it said.
-    fn passed(&mut self) -> String {
+    pub(super) fn passed(&mut self) -> String {
         let (got, said) = self.land();
         assert_eq!(got, Ok(()), "said: {said:?}");
         said.join("\n")
@@ -1064,7 +1064,7 @@ fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
 }
 
 /// A fleet-bin artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
-fn artifact(d: &str, fleet: &str) {
+pub(super) fn artifact(d: &str, fleet: &str) {
     exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
     let ids = format!(
         "{}\n.github/actions/fleet-bin/fleet-bin.sh missing\n.local/src/fleet {fleet}\n",
@@ -1252,14 +1252,14 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
     // the gate refused #7809 three times asking for a merge queue build that nothing starts. Once that run is green it
     // fits the tip, and the head behind lands on it (`a_head_behind_main_lands_the_base_tips_ci_build_...`).
     let pr = (7, "pull_request", "completed", "success");
-    let started = "the gate started tests.yml on main (workflow_dispatch), which builds its tip {t}: re-run agent-land once it is green (`gh run list -R o/r -w tests.yml -b main`)";
+    let started = "the gate started tests.yml on main (workflow_dispatch), which builds its tip {t}: re-run agent-land once it is green (`gh run list -R o/r -w tests.yml -b main`); to wait without a session, `agent-queue return hc-x --why \"main has no build\" --gate ci/o/r/tests.yml/{base}`";
     for (runs, remedy) in [
         (vec![], started),
         // A pull request's run built a merge with main, never the tip, so it is skipped.
         (vec![pr], started),
         // A schedule run building the tip is named past the newer pull request's, and none is started.
-        (vec![pr, (31, "schedule", "in_progress", "")], "tests.yml run 31 on main is building its tip {t} (in_progress): re-run agent-land once it is green"),
-        // A green run whose fleet-bin fits nothing is named with a rerun, never a second dispatch on each re-run.
+        (vec![pr, (31, "schedule", "in_progress", "")], "tests.yml run 31 on main is building its tip {t} (in_progress): re-run agent-land once it is green; to wait without a session, `agent-queue return hc-x --why \"main has no build\" --gate ci/o/r/tests.yml/{base}`"),
+        // A green run whose fleet-bin fits nothing is named with a rerun, never a second dispatch or a ci gate it passes.
         (vec![(31, "workflow_dispatch", "completed", "success")], "tests.yml run 31 on main built its tip {t} green but left no fleet-bin that fits: `gh run rerun 31 -R o/r`, then re-run agent-land once it is green"),
     ] {
         let answer = tip_runs(&runs);
@@ -1279,7 +1279,7 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
         let t = short(&base);
         let want = format!(
             "overlay: agent-core at {t} has no CI build of the same inputs (no tests.yml run on {t}, the base tip or the PR's head kept a fleet-bin artifact), and the gate builds none here, nothing touched: {}",
-            remedy.replace("{t}", t)
+            remedy.replace("{t}", t).replace("{base}", &base)
         );
         assert_eq!(f.refused(), want);
         // The landing waits on a run that builds the tip, and on no run that ended.

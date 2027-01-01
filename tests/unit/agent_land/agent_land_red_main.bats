@@ -39,36 +39,37 @@ esac
 EOF2
 }
 
-@test "a red main the PR does not fix holds the enqueue: past RED_MAIN_WAIT it exits 75 naming the test, nothing enqueued" {
-  red_base 1
+@test "a red main the PR does not fix ends the landing after one read: exit 6 naming the test, the item left to dispatch, nothing enqueued" {
+  red_base 1 0
   printf 'docs/x.md\n' >"$NOTES_FIXTURE/files"
-  AGENT_LAND_RED_MAIN_WAIT=0 run "$LAND" 42 --item ship
-  assert_failure 75
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 6
   assert_output --partial "$RED_LINE"
   assert_output --partial 'agent-land: red-main: main is red on the test above and #42 changes neither its file nor its subject'
+  assert_output --partial 'dispatch lands #42 once main reads green'
   refute_line 'landed #42'
-  run grep '^gh pr merge' "$LOG"
+  run grep '^gh pr merge\|^sleep' "$LOG"
   assert_failure
   run grep '^hub-cases' "$LOG"
   assert_output 'hub-cases red-main --repo o/r --base main --head pr-42 --tip origin/main --files -'
   run cat "$NOTES_FIXTURE/hub.stdin"
   assert_output 'docs/x.md'
+  run agent-queue show ship --json
+  run jq -r '.state + " " + .headless_land' <<<"$output"
+  assert_output --regexp '^review 0123456789abcdef [^ ]+ red main$'
 }
 
-@test "a red main that clears while the land waits: one read a QUEUE_POLL, then the PR enqueues" {
-  red_base 1 1 0
-  fake_sleep
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_line 'red-main: main is red; #42 waits for a pass, a read per 30s, up to 3600s'
-  assert_line 'red-main: main reads green again; enqueueing'
-  assert_line 'landed #42'
-  run grep -c '^hub-cases red-main' "$LOG"
-  assert_output 3
-  run grep -c '^sleep 30$' "$LOG"
-  assert_output 2
+@test "a partial landing on a red main keeps its item: exit 75, re-run once a fix lands" {
+  red_base 1
+  run "$LAND" 42 --item ship --partial
+  assert_failure 75
+  assert_output --partial 're-run once a fix lands'
   run grep '^gh pr merge' "$LOG"
-  assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
+  assert_failure
+  run agent-queue show ship --json
+  run jq -r '.state + " " + (.headless_land // "")' <<<"$output"
+  assert_output 'running '
 }
 
 @test "the fix PR (hub-cases reads no red its files leave unfixed) enqueues, its changed files read on stdin" {
@@ -85,7 +86,7 @@ EOF2
 @test "a PR already in the merge queue (a re-run) is not held on a red: a line says so and the land goes on" {
   red_base 1
   touch "$NOTES_FIXTURE/queued"
-  AGENT_LAND_RED_MAIN_WAIT=0 run "$LAND" 42 --item ship
+  run "$LAND" 42 --item ship
   assert_success
   assert_line 'red-main: main reads red, but #42 is already in its merge queue, so nothing is held'
   assert_line 'landed #42'
@@ -110,7 +111,7 @@ EOF2
 @test "negative control: a base with no merge queue never reads the ledger" {
   red_base 1
   rm "$NOTES_FIXTURE/rules.json"
-  AGENT_LAND_RED_MAIN_WAIT=0 run "$LAND" 42 --item ship
+  run "$LAND" 42 --item ship
   assert_success
   assert_line 'landed #42'
   run grep '^hub-cases' "$LOG"

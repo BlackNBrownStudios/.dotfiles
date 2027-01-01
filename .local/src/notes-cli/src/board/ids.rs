@@ -33,10 +33,10 @@ fn closed_block(lines: &[&str], r: &std::ops::Range<usize>) -> Vec<String> {
         .collect()
 }
 
-/// The rows of the live sheet whose id `wanted` picks, open (`## Tasks`, then `## Waiting` with
+/// The rows of the live sheet whose line `wanted` picks, open (`## Tasks`, then `## Waiting` with
 /// `section` `waiting`) then closed, an open one ranked at its lift over the open version's rows
 /// ([`lifted`]): what waits on a wanted row is rarely wanted.
-fn sheet_rows_by_id(
+fn sheet_rows_where(
     (profile, project): (&str, &str),
     dir: &std::path::Path,
     today: chrono::NaiveDate,
@@ -71,19 +71,23 @@ fn sheet_rows_by_id(
     open.into_iter().chain(waiting).chain(done).collect()
 }
 
-/// The rows of one project dir whose id is in `ids`, wherever they sit: open in any version or
+/// Picks the row lines whose id is in `ids`.
+pub(super) fn with_id(ids: &[String]) -> impl Fn(&str) -> bool + '_ {
+    move |l| md::row_id(l).is_some_and(|id| ids.contains(&id))
+}
+
+/// The rows of one project dir whose line `wanted` picks, wherever they sit: open in any version or
 /// closed (dropped and dup-closed too) on the sheet, then rolled into
 /// `agent/versions/` or frozen into `versions/`. Live sheets come first, so a reader taking the
 /// first match per id sees the row as it stands now.
-pub(super) fn rows_by_id(
+pub(super) fn rows_where(
     profile: &str,
     project: &str,
     dir: &std::path::Path,
     today: chrono::NaiveDate,
-    ids: &[String],
+    wanted: &dyn Fn(&str) -> bool,
 ) -> Vec<FeedRow> {
-    let wanted = |l: &str| md::row_id(l).is_some_and(|id| ids.contains(&id));
-    let mut out = sheet_rows_by_id((profile, project), dir, today, &wanted);
+    let mut out = sheet_rows_where((profile, project), dir, today, wanted);
     // The agent note holds both lanes' rolled-off rows, the human sheet's under its own
     // section; a frozen release note holds the human sheet as it shipped.
     let notes = [
@@ -118,14 +122,26 @@ pub(super) fn rows_by_id(
 }
 
 /// `notes board --json --id <ID>...` - the rows with these ids wherever they sit, in every
-/// profile in board order ([`rows_by_id`]), as `{today, rows: [...]}`. READ-ONLY. For a caller that holds
+/// profile in board order ([`rows_where`]), as `{today, rows: [...]}`. READ-ONLY. For a caller that holds
 /// an id the open board may not list: a row aimed at a later release, or one closed into
 /// another (`dup`), which the caller follows to the row that owns the work now.
 pub fn print_ids(ids: &[String]) -> Result<i32> {
+    print_where(&with_id(ids))
+}
+
+/// `notes board --json --dropped` - every row closed undelivered (dropped or dup-closed), wherever it
+/// sits, in [`print_ids`]'s shape. READ-ONLY. For a caller that must tell dropped work from work never
+/// filed and holds no id: add --plan and the reap's plans step settle a phase whose hand-filed row was
+/// dropped (fleet crate plandrop.rs, ar-13216).
+pub fn print_dropped() -> Result<i32> {
+    print_where(&md::is_dropped)
+}
+
+fn print_where(wanted: &dyn Fn(&str) -> bool) -> Result<i32> {
     let today = Local::now().date_naive();
     let feed = agent_core::board_feed::IdFeed {
         today: today.format("%Y-%m-%d").to_string(),
-        rows: id_rows::rows_with_ids(ids, today)?,
+        rows: id_rows::every_row_where(wanted, today)?,
     };
     println!("{}", serde_json::to_string(&feed)?);
     Ok(0)

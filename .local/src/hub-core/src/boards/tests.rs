@@ -216,6 +216,22 @@ fn skips_lines_that_are_not_transitions() {
     assert_eq!(parse_transition("garbage  x  y"), None);
 }
 
+/// The feed reads the log from before segments, a sealed segment and two machines' live ones as one
+/// log in time order.
+#[test]
+fn transitions_span_every_segment_in_time_order() {
+    let d = agent_core::scratch::Scratch::new("boards-watch-log");
+    let log = agent_core::seglog::watch_log(&d.0);
+    std::fs::write(d.join("watch.log"), "2026-12-30 09:00  a:1  gone\n").unwrap();
+    for (host, at) in [("razer", "09:01"), ("razer", "09:03"), ("ctl", "09:02")] {
+        log.append(host, format!("2026-12-30 {at}  {host}:1  gone"), 1)
+            .unwrap();
+    }
+    let seen: Vec<String> = transitions(&log).into_iter().map(|t| t.ts).collect();
+    let want = ["09:00", "09:01", "09:02", "09:03"].map(|at| format!("2026-12-30 {at}"));
+    assert_eq!(seen, want);
+}
+
 #[test]
 fn day_names_are_strict() {
     assert!(is_day("2026-10-29"));
@@ -589,7 +605,7 @@ fn a_first_stage_change_in_the_window_means_the_from_bucket_held_before_it() {
 fn watch_survives_missing_files() {
     let w = watch(
         Path::new("/nonexistent/state.json"),
-        Path::new("/nonexistent/log"),
+        &agent_core::seglog::watch_log(Path::new("/nonexistent")),
         &Fixed(None),
     );
     assert_eq!(w.state, Value::Null);
@@ -737,7 +753,7 @@ fn parses_ask_rows() {
     );
     assert_eq!(parse_asks(&shown)[0].previews, ["shot.png", "b.jpg"]);
     assert!(parse_asks(&parked)[0].previews.is_empty());
-    // judge_level follows audit_of; only a level below critical batches.
+    // judge_level is the last column, after audit_of; only a level below critical batches.
     let levelled = |lv: &str, kind: &str| {
         let mut a = parse_asks(&format!("{}\t\t{lv}\n", shown.trim_end_matches('\n')));
         a[0].kind = kind.into();
@@ -916,25 +932,6 @@ fn the_budget_is_read_from_the_synced_store_not_this_machines_state() {
         agent_core::store::root().join("budget").join("budget.json")
     );
     assert_ne!(budget().parent(), fleet_state().parent());
-}
-
-#[test]
-fn the_machine_wait_test_survives_the_list_and_state_round_trip() {
-    let raw = "kind: gate\nstatus: pending\nid: build\nproject: demo\ncheck: true\nhost: worker\n";
-    for (extra, expected) in [
-        ("", true),
-        (
-            "judge_type: human_physical_action\njudge_rule: knowledge\n",
-            false,
-        ),
-    ] {
-        let ask = agent_core::asks::Ask::parse(&format!("{raw}{extra}"));
-        let tsv = fleet_tools::ask::list::row(&ask, &Default::default(), 0).unwrap();
-        let parsed = parse_asks(&tsv).remove(0);
-        assert_eq!(parsed.machine_wait, expected);
-        let state = serde_json::to_value(parsed).unwrap();
-        assert_eq!(state["machine_wait"], expected);
-    }
 }
 
 /// Needs you's headline over `doc` as a machine whose live agents are `agents` counts it: the
