@@ -450,6 +450,8 @@ mod tests {
         );
         let live = "1 queue item(s) this pass picked are still live in a run of their own, and another start took 1";
         assert_eq!(held("1000 4 3 7 9", "0", live), r#""live""#);
+        let taken = "another start took the 1 queue item(s) this pass picked";
+        assert_eq!(held("1000 1 1 7 9", "0", taken), r#""taken""#);
         assert_eq!(held("1000 4 3 7 9", "0", "something new"), r#""other""#);
         let gate = "gate: held (agent-hold dispatch); a reboot";
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""hold""#);
