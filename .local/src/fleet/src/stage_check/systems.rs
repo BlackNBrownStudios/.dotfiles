@@ -374,17 +374,7 @@ fn build_list(
     let ids: Vec<&str> = doc.iter().map(|r| crate::nth(r, 0)).collect();
     let mut keys: Vec<&str> = own.iter().map(|(k, _)| k.as_str()).collect();
     keys.sort_unstable();
-    let own_at = |k: &str| own.iter().find(|(o, _)| o == k).map(|(_, v)| v);
-    let nois: Vec<&str> = keys
-        .iter()
-        .copied()
-        .filter(|k| {
-            !ids.contains(k)
-                && own_at(k)
-                    .map_or("", |v| v.at("is").as_str().unwrap_or(""))
-                    .is_empty()
-        })
-        .collect();
+    let nois = without_is(own, &keys, &ids);
     if !nois.is_empty() {
         return Err(format!(
             "own systems need an \"is\" line: {}",
@@ -425,6 +415,18 @@ fn build_list(
         ));
     }
     Ok(entries(&doc, &applies, own))
+}
+
+/// The own systems among `keys` that the doc's `ids` lack and that say no "is" line.
+fn without_is<'a>(own: &[(String, Value)], keys: &[&'a str], ids: &[&str]) -> Vec<&'a str> {
+    let said = |k: &str| {
+        own.iter()
+            .any(|(o, v)| o == k && !v.at("is").as_str().unwrap_or("").is_empty())
+    };
+    keys.iter()
+        .copied()
+        .filter(|k| !ids.contains(k) && !said(k))
+        .collect()
 }
 
 /// The aliases that two own systems share or that are themselves a system id, sorted, once each.
