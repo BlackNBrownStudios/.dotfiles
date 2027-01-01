@@ -28,6 +28,7 @@ use super::settle::{self as witness, launcher};
 use super::settle_tree::{
     fleet_paused, handoff_ended, land_started, reap_settle, settle_row, settle_sessionless,
 };
+use super::sheet::tidy_sheets;
 use super::switch::{reap_item, Pass};
 use super::{askhome, heldrows, key_text, partial, sys};
 use crate::agentctl::unit::{runners_held, Hold};
@@ -550,7 +551,7 @@ fn prune(dir: &Path, life: Duration) {
     }
 }
 
-/// reap_reconcile: the reap's closing steps over what the session loop left: replays, orphaned starts, held rows,
+/// reap_reconcile: the reap's closing steps over what the session loop left: replays, orphaned starts, sheets, held rows,
 /// answered and moved gates, plans and epics, each timed.
 fn reap_reconcile(pass: &mut Pass, orphans: &Orphans) {
     reap_replays(&pass.dir.join("replay"));
@@ -559,6 +560,8 @@ fn reap_reconcile(pass: &mut Pass, orphans: &Orphans) {
     mark(pass, "reap orphans");
     cancel_shaped_away();
     mark(pass, "reap shaped rows");
+    tidy_sheets();
+    mark(pass, "reap sheets");
     ask_failed_rows();
     mark(pass, "reap held rows");
     said(settle_answered_gates(pass));

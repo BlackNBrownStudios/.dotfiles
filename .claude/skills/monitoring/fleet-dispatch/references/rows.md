@@ -55,6 +55,7 @@ Every agent row only the human can decide (a route `sheet` move, held failed run
 - Options are `recs`, `start-all` and `sheet-all`, never drop. The human may name rows first (`gm-4 sheet, gm-9 start, rest recs`); only a per-row `<id> drop` drops one.
 - Reap settles each line (`settle_sheet_line`): start retags the row `#ask/<sheet>`, which the answer clears, so it is gated work; sheet moves it to the human lane, keeping its `capability:` or taking the key the answer names (`gm-4 sheet physical`). A line notes refuses for want of a capability key joins the next sheet as a `(key)` line that only its own `<id> sheet <key>` or `<id> start` settles.
 - A line the answer does not decide, and every line of a cancelled sheet, joins the next sheet.
+- The ask store, not the rows' gates, says which sheets are open, and each reap tidies them (`tidy_sheets`, `fleet-dispatch store sheets`): a sheet with no open row left is cancelled naming its rows, a finished row's line comes off (`agent-ask unline`), and a later sheet's rows fold onto the board's oldest (ar-13132).
 - Another `#ask/` gate answered with another option: the human's skip drops the row; any other answer, or a skip from anyone else, puts it on the sheet. A cancelled ask closes a row whose done item's PR merged, else is posed again once (`settle_answered_gates`).
 
 ## Stage switches

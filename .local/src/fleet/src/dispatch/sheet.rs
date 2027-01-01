@@ -3,18 +3,21 @@
 //! and never drop, since only the human drops a row (notes ptask drop). SHEET_Q opens its question, which
 //! is how a reader tells a sheet from any other ask (ask/due.rs owns it). A row on it is gated
 //! #ask/<sheet>/line, a gate no answer clears (line is no option), so every answer is settled line by
-//! line (reconcile.rs sheet_line). The rows' gates are the record of which sheets are open; there
-//! is no store of its own. A row of a project dispatch does not list, or has off, is held by that, as one of a kind that is
+//! line (reconcile.rs sheet_line). The ask store is the record of which sheets are open (ar-13132: the
+//! rows' gates were, so a sheet whose rows had all finished was found by nothing, stayed open, and the next
+//! row opened a second); each reap tidies it (tidy_sheets). A row of a project dispatch does not list, or has off, is held by that, as one of a kind that is
 //! off or that no worker takes is, and is on no sheet (rowstate_contract.rs held_by).
 
 use super::closers::{self, BoardRow};
 use super::key_text;
-use crate::ask::due::SHEET_Q;
+use crate::ask::due::{sheet_lines, SHEET_Q};
 use crate::ask::sys::{run, Opt};
 use crate::queue::asks::is_id;
-use fleet_base::ere::Ere;
+use agent_core::asks::{files, root, Ask, Scope};
+use fleet_base::call::say;
 use fleet_base::json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 /// The sheet's options: recs takes each line's own recommendation.
 const SHEET_OPTS: &str = "recs=take each line's recommendation, in brackets after its row id|start-all=an agent starts every row as it reads, your answer the approval|sheet-all=every row moves to your human sheet";
@@ -29,8 +32,7 @@ pub(super) struct Page<'a> {
     pub(super) project: &'a str,
 }
 
-/// The sheet each `<profile>/<project>` joined this run: the board was read before it, so a second
-/// line would otherwise open a sheet of its own.
+/// The sheet each `<profile>/<project>` joined this run, tried first, and what [`Sheets::of`] names.
 #[derive(Default)]
 pub(super) struct Sheets {
     of: HashMap<String, String>,
@@ -51,15 +53,7 @@ impl Sheets {
     /// False when no sheet takes the line or the row cannot be gated; a new sheet is then cancelled.
     /// `rec` is start or sheet, and may carry ", capability: <key>"; or key, a row notes would not
     /// move to the human sheet without a capability key, which only its own word settles.
-    pub(super) fn join(
-        &mut self,
-        at: Page,
-        id: &str,
-        rec: &str,
-        text: &str,
-        board: &Value,
-        old: &str,
-    ) -> bool {
+    pub(super) fn join(&mut self, at: Page, id: &str, rec: &str, text: &str, old: &str) -> bool {
         let line = format!("{id} ({rec}): {}", sheet_text(text));
         let Page {
             profile: prof,
@@ -72,7 +66,7 @@ impl Sheets {
             .get(&key)
             .cloned()
             .into_iter()
-            .chain(open(prof, p, board))
+            .chain(open(prof, p, &root()))
             .collect();
         for a in tries {
             let g = format!("ask/{a}/line");
@@ -165,27 +159,222 @@ pub(super) fn sheet_text(s: &str) -> String {
     out.chars().take(240).collect()
 }
 
-/// The sheets the board may have open: each ask an open agent row of that project and profile, in
-/// `## Waiting` too, is
-/// gated #ask/<id>/line on, unique and sorted.
-fn open(prof: &str, p: &str, board: &Value) -> Vec<String> {
-    let gate = Ere::new("^ask/[A-Za-z0-9_-]+/line$");
-    let mut ids: Vec<String> = ["rows", "waiting"]
+/// A pending decision sheet: its id, board and lines (`(row, line)`, in order).
+#[derive(Debug, Clone, PartialEq)]
+struct Open {
+    id: String,
+    profile: String,
+    project: String,
+    lines: Vec<(String, String)>,
+}
+
+/// Every pending decision sheet under `root` in `scope`, oldest first.
+fn pending(root: &Path, scope: Scope) -> Vec<Open> {
+    let mut v: Vec<(String, Open)> = files(root, scope)
+        .iter()
+        .filter_map(|f| Some((f, Ask::read(f)?)))
+        .filter(|(_, a)| a.get("status") == "pending" && a.get("question").starts_with(SHEET_Q))
+        .map(|(f, a)| {
+            let open = Open {
+                id: a.id_or(f).to_string(),
+                profile: a.get("profile").to_string(),
+                project: a.get("project").to_string(),
+                lines: sheet_lines(a.get("context"))
+                    .into_iter()
+                    .map(|(_, r, l)| (r, l))
+                    .collect(),
+            };
+            (format!("{}\t{}", a.get("created"), open.id), open)
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v.into_iter().map(|(_, o)| o).collect()
+}
+
+/// The board's pending sheets in the ask store, oldest first; `prof` empty matches any profile.
+fn open(prof: &str, p: &str, root: &Path) -> Vec<String> {
+    pending(root, Scope::Project(p))
+        .into_iter()
+        .filter(|o| o.project == p && (prof.is_empty() || o.profile == prof))
+        .map(|o| o.id)
+        .collect()
+}
+
+/// What tidying a sheet does, in order.
+#[derive(Debug, PartialEq)]
+enum Tidy {
+    /// No open row is left on it: cancelled, `why` naming its rows.
+    Drop { id: String, why: String },
+    /// These rows finished: their lines come off a sheet that keeps others.
+    Unline { id: String, rows: Vec<String> },
+    /// The row moves from a later sheet of its board onto the board's first, with its line.
+    Fold {
+        row: String,
+        from: String,
+        to: String,
+        line: String,
+    },
+}
+
+/// The rows open on the board (rows and `## Waiting`, open or doing) gated on sheet `id` of `p`.
+fn rows_on(board: &Value, p: &str, id: &str) -> Vec<String> {
+    let gate = format!("ask/{id}/line");
+    ["rows", "waiting"]
         .iter()
         .flat_map(|k| board.at(k).items())
         .filter(|r| {
             key_text(r, "project") == p
-                && key_text(r, "profile") == prof
-                && key_text(r, "owner") == "agent"
-                && key_text(r, "state") == "open"
+                && matches!(key_text(r, "state").as_str(), "open" | "doing")
+                && tags(r).iter().any(|t| t.eq_ignore_ascii_case(&gate))
         })
-        .flat_map(tags)
-        .filter(|t| gate.is_match(t))
-        .filter_map(|t| t.split('/').nth(1).map(String::from))
+        .map(|r| key_text(r, "id"))
+        .collect()
+}
+
+/// What each pending sheet needs so every board has at most one, holding only open rows. A sheet of a
+/// project the board lists no row of is left: an unread board is no proof its rows finished.
+fn tidy(board: &Value, sheets: &[Open]) -> Vec<Tidy> {
+    let listed = |p: &str| {
+        ["rows", "waiting"]
+            .iter()
+            .flat_map(|k| board.at(k).items())
+            .any(|r| key_text(r, "project") == p)
+    };
+    let mut out = vec![];
+    let mut kept: BTreeMap<(String, String), String> = BTreeMap::new();
+    for s in sheets.iter().filter(|s| listed(&s.project)) {
+        let live = rows_on(board, &s.project, &s.id);
+        if live.is_empty() {
+            let rows: Vec<&str> = s.lines.iter().map(|l| l.0.as_str()).collect();
+            let why = if rows.is_empty() {
+                "fleet-dispatch: no open row is on this sheet".to_string()
+            } else {
+                format!(
+                    "fleet-dispatch: every row on this sheet is finished: {}",
+                    rows.join(", ")
+                )
+            };
+            out.push(Tidy::Drop {
+                id: s.id.clone(),
+                why,
+            });
+            continue;
+        }
+        let gone: Vec<String> = s
+            .lines
+            .iter()
+            .map(|l| l.0.clone())
+            .filter(|r| !live.contains(r))
+            .collect();
+        let board_key = (s.profile.clone(), s.project.clone());
+        let Some(to) = kept.get(&board_key).cloned() else {
+            if !gone.is_empty() {
+                out.push(Tidy::Unline {
+                    id: s.id.clone(),
+                    rows: gone,
+                });
+            }
+            kept.insert(board_key, s.id.clone());
+            continue;
+        };
+        // A later sheet: each open row with a line moves to the first; one with none stays, and so does it.
+        let mut all = true;
+        for row in &live {
+            match s.lines.iter().find(|l| &l.0 == row) {
+                Some((_, line)) => out.push(Tidy::Fold {
+                    row: row.clone(),
+                    from: s.id.clone(),
+                    to: to.clone(),
+                    line: line.clone(),
+                }),
+                None => all = false,
+            }
+        }
+        if all {
+            let why = format!("fleet-dispatch: folded into {to}, its board's one open sheet");
+            out.push(Tidy::Drop {
+                id: s.id.clone(),
+                why,
+            });
+        } else if !gone.is_empty() {
+            out.push(Tidy::Unline {
+                id: s.id.clone(),
+                rows: gone,
+            });
+        }
+    }
+    out
+}
+
+/// tidy_sheets (reap step): every pending decision sheet is cancelled once no open row is on it, loses
+/// the lines of rows that finished, and folds into its board's first (ar-13132). A fold whose gate or line
+/// does not write keeps its sheet open, so no row is left on a cancelled one.
+pub(super) fn tidy_sheets() -> i32 {
+    let sheets = pending(&root(), Scope::All);
+    if sheets.is_empty() {
+        return 0;
+    }
+    let Some(board) = super::sys::board(&[]) else {
+        return 0;
+    };
+    let prof_of: HashMap<&str, &str> = sheets
+        .iter()
+        .map(|s| (s.id.as_str(), s.profile.as_str()))
         .collect();
-    ids.sort();
-    ids.dedup();
-    ids
+    let project_of: HashMap<&str, &str> = sheets
+        .iter()
+        .map(|s| (s.id.as_str(), s.project.as_str()))
+        .collect();
+    let mut failed: Vec<String> = vec![];
+    for t in tidy(&board, &sheets) {
+        match t {
+            Tidy::Drop { id, why } => {
+                if failed.contains(&id) {
+                    continue;
+                }
+                let rc = crate::ask::TOOL.call(&["drop", &id, &why]).run().rc;
+                say(
+                    super::sys::TOOL,
+                    &format!("tidy_sheets: drop {id} ({why}): rc {rc}"),
+                );
+            }
+            Tidy::Unline { id, rows } => {
+                let mut w = vec!["unline", id.as_str()];
+                w.extend(rows.iter().map(String::as_str));
+                let rc = crate::ask::TOOL.call(&w).run().rc;
+                say(
+                    super::sys::TOOL,
+                    &format!("tidy_sheets: {} off {id}: rc {rc}", rows.join(", ")),
+                );
+            }
+            Tidy::Fold {
+                row,
+                from,
+                to,
+                line,
+            } => {
+                let (prof, p) = (prof_of[from.as_str()], project_of[from.as_str()]);
+                let moved = gate_row(
+                    prof,
+                    p,
+                    &format!("ask/{to}/line"),
+                    &format!("ask/{from}/line"),
+                    &row,
+                ) && crate::ask::TOOL.call(&["line", &to, &line]).run().rc == 0;
+                if !moved {
+                    failed.push(from.clone());
+                }
+                say(
+                    super::sys::TOOL,
+                    &format!(
+                        "tidy_sheets: {row} from {from} to {to}: {}",
+                        if moved { "moved" } else { "failed" }
+                    ),
+                );
+            }
+        }
+    }
+    0
 }
 
 /// A board row's tags, as cased as the board kept them.
@@ -283,16 +472,140 @@ mod tests {
         assert_eq!(sheet_text(&"a".repeat(300)).len(), 240);
     }
 
+    fn sheet(id: &str, p: &str, rows: &[&str]) -> Open {
+        Open {
+            id: id.into(),
+            profile: "personal".into(),
+            project: p.into(),
+            lines: rows
+                .iter()
+                .map(|r| (r.to_string(), format!("{r} (sheet): t")))
+                .collect(),
+        }
+    }
+
+    fn board(rows: &str) -> Value {
+        json::parse(&format!(r#"{{"rows":[{rows}],"waiting":[]}}"#)).unwrap()
+    }
+
     #[test]
-    fn the_open_sheets_are_the_gates_of_open_agent_rows() {
-        let board = json::parse(
-            r#"{"rows":[{"project":"p","profile":"","owner":"agent","state":"open","tags":["ask/b1/line","after/x"]},
-            {"project":"p","owner":"agent","state":"open","tags_cased":["ask/A2/line"],"tags":["ask/a2/line"]},
-            {"project":"p","owner":"agent","state":"doing","tags":["ask/c3/line"]},
-            {"project":"q","owner":"agent","state":"open","tags":["ask/d4/line"]}],
-            "waiting":[{"project":"p","owner":"agent","state":"open","tags":["ask/w5/line"]}]}"#,
-        )
-        .unwrap();
-        assert_eq!(open("", "p", &board), vec!["A2", "b1", "w5"]);
+    fn the_open_sheets_are_the_pending_sheet_asks_of_the_board_oldest_first_whatever_gates_rows_hold(
+    ) {
+        let root = std::env::temp_dir().join(format!("sheet-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        let ask = |id: &str, prof: &str, created: &str, status: &str, q: &str| {
+            let body = format!("id: {id}\nproject: p\nprofile: {prof}\ncreated: {created}\nstatus: {status}\nquestion: {q}\ncontext: {SHEET_CTX} - ar-1 (sheet): a\n");
+            std::fs::write(root.join("p").join(format!("{id}.md")), body).unwrap();
+        };
+        let q = format!("{SHEET_Q} start each p agent row below?");
+        ask(
+            "zNew",
+            "personal",
+            "2026-12-31T13:00:00-0800",
+            "pending",
+            &q,
+        );
+        ask(
+            "aOld",
+            "personal",
+            "2026-12-31T10:00:00-0800",
+            "pending",
+            &q,
+        );
+        ask(
+            "done1",
+            "personal",
+            "2026-12-31T09:00:00-0800",
+            "cancelled",
+            &q,
+        );
+        ask(
+            "other",
+            "personal",
+            "2026-12-31T09:00:00-0800",
+            "pending",
+            "Merge this?",
+        );
+        ask("bnb1", "bnb", "2026-12-31T09:00:00-0800", "pending", &q);
+        assert_eq!(open("personal", "p", &root), ["aOld", "zNew"]);
+        assert_eq!(open("", "p", &root), ["bnb1", "aOld", "zNew"]);
+        assert!(open("personal", "q", &root).is_empty());
+        assert_eq!(
+            pending(&root, Scope::All)[1].lines,
+            [("ar-1".to_string(), "ar-1 (sheet): a".to_string())]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_sheet_whose_rows_all_finished_is_dropped_naming_them_and_one_with_an_open_row_stays() {
+        let b = board(
+            r#"{"id":"ar-2","project":"p","state":"open","tags_cased":["ask/S2/line"]},{"id":"x-1","project":"q","state":"open","tags":[]}"#,
+        );
+        let sheets = [
+            sheet("S1", "p", &["ar-1"]),
+            sheet("S2", "p", &["ar-2"]),
+            sheet("Q1", "q", &["x-9", "x-8"]),
+        ];
+        assert_eq!(
+            tidy(&b, &sheets),
+            [
+                Tidy::Drop {
+                    id: "S1".into(),
+                    why: "fleet-dispatch: every row on this sheet is finished: ar-1".into()
+                },
+                Tidy::Drop {
+                    id: "Q1".into(),
+                    why: "fleet-dispatch: every row on this sheet is finished: x-9, x-8".into()
+                },
+            ]
+        );
+        // Negative control: the one sheet with its one open row is left as it is.
+        assert!(tidy(&b, &[sheet("S2", "p", &["ar-2"])]).is_empty());
+        // A board that lists no row of the project is no proof: its sheet stays.
+        assert!(tidy(&b, &[sheet("R1", "r", &["r-1"])]).is_empty());
+    }
+
+    #[test]
+    fn a_finished_row_comes_off_a_sheet_that_keeps_others() {
+        let b = board(r#"{"id":"ar-2","project":"p","state":"doing","tags":["ask/s1/line"]}"#);
+        assert_eq!(
+            tidy(&b, &[sheet("s1", "p", &["ar-1", "ar-2", "ar-3"])]),
+            [Tidy::Unline {
+                id: "s1".into(),
+                rows: vec!["ar-1".into(), "ar-3".into()]
+            }]
+        );
+    }
+
+    #[test]
+    fn a_second_open_sheet_folds_into_the_boards_first_and_is_dropped() {
+        let b = board(
+            r#"{"id":"ar-1","project":"p","state":"open","tags":["ask/s1/line"]},
+            {"id":"ar-2","project":"p","state":"open","tags":["ask/s2/line"]},
+            {"id":"ar-4","project":"p","state":"open","tags":["ask/s3/line"]}"#,
+        );
+        let sheets = [
+            sheet("s1", "p", &["ar-1"]),
+            sheet("s2", "p", &["ar-2", "ar-9"]),
+            sheet("s3", "p", &[]),
+        ];
+        assert_eq!(
+            tidy(&b, &sheets),
+            [
+                Tidy::Fold {
+                    row: "ar-2".into(),
+                    from: "s2".into(),
+                    to: "s1".into(),
+                    line: "ar-2 (sheet): t".into()
+                },
+                Tidy::Drop {
+                    id: "s2".into(),
+                    why: "fleet-dispatch: folded into s1, its board's one open sheet".into()
+                },
+                // A gated row with no line to move keeps its sheet open.
+            ]
+        );
     }
 }
