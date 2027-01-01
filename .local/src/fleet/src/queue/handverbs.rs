@@ -578,19 +578,12 @@ fn handoff_locked(
     };
     let mv = move_locked(s, &m, ends)?.ok_or(1)?;
     let n = n + 1;
-    handoff_stamps(s, &mv.dest, h, &sv, n, max)?;
+    handoff_stamps(&mv.dest, h, &sv, n, max)?;
     Ok((m, mv, n))
 }
 
 /// The handed-off item's stamps: the note, the count, the salvage head or its drop, and an --await's PR.
-fn handoff_stamps(
-    s: &Setting,
-    f: &Path,
-    h: &Handoff,
-    sv: &str,
-    n: u64,
-    max: u64,
-) -> Result<(), i32> {
+fn handoff_stamps(f: &Path, h: &Handoff, sv: &str, n: u64, max: u64) -> Result<(), i32> {
     let mut pairs = vec![pair("handoff", &h.note), pair("handoffs", &n.to_string())];
     let mut drop = Vec::new();
     // An older salvage: (a lost run's) is not this head: the next start begins from the trunk or the PR instead.

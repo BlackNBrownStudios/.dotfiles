@@ -448,7 +448,8 @@ mod tests {
         at(&mark, 200);
         assert_eq!(event_after(&events, &mark).as_deref(), Some("new.start"));
         // A name being written is not an event yet.
-        fs::rename(events.join("new.start"), events.join(".new.tmp")).unwrap();
+        fs::remove_file(events.join("new.start")).unwrap();
+        at(&events.join(".new.tmp"), 300);
         assert_eq!(event_after(&events, &mark), None);
     }
 }

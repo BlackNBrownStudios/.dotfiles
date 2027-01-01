@@ -94,7 +94,8 @@ exec "'"$real"'" "$@"'
   assert_equal "$(jq -c '[.alone, .log_min, (.procs[] | select(.[0] == '"$gate"') | .[2] | rtrimstr(" "))]' <<<"$output")" '[true,3,"x suite.sh 12"]'
   assert_equal "$(jq -r '.procs[] | select(.[0] == '"$gate"') | .[1] | type' <<<"$output")" number
   # its claude's child counts from any directory; a checkout another row shares, or none, is not alone
-  row a "$SANDBOX/away" "$BASHPID" | panel
+  local me="$BASHPID"   # read before the pipe: inside it, it names the pipe's own subshell
+  row a "$SANDBOX/away" "$me" | panel
   run wait_facts
   assert_equal "$(jq -c '[.log_min, ([.procs[][0]] | index('"$gate"') != null)]' <<<"$output")" '[null,true]'
   { row a "$w"; row b "$w/Logs"; } | panel
