@@ -12,7 +12,7 @@ git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles
 ~/.dotfiles/.local/bin/termux-fleet-onboard
 ```
 
-`termux-fleet-onboard` first runs `pkg upgrade` and enrolls the fleet heartbeat, which is not optional: have the fleet board URL (or set `FLEET_GATUS`), a kebab-case phone name matching the gatus-fleet config, and the shared fleet token ready, or it stops. Then it asks y/N for each of: sshd on port 8022 (paste the workstation's `~/.ssh/id_ed25519.pub` when asked), notes on the phone (`notes-phone-setup`, troubleshooting in `.local/src/git/NOTES_SYNC_SETUP.md`), the terminal profile (`termux-style`), and the fleet lease shortcuts (`termux-bins termux-lease`, then `~/.local/bin/termux-lease install`, [below](#the-fleet-lease-from-the-phone)).
+`termux-fleet-onboard` first runs `pkg upgrade` and enrolls the fleet heartbeat, which is not optional: have the fleet board URL (or set `FLEET_GATUS`), a kebab-case phone name matching the gatus-fleet config, and the shared fleet token ready, or it stops. Then it asks y/N for each of: sshd on port 8022 (paste the workstation's `~/.ssh/id_ed25519.pub` when asked), notes on the phone (`notes-phone-setup`, troubleshooting in `.local/src/git/NOTES_SYNC_SETUP.md`), the terminal profile (`termux-style`), and the fleet lease shortcuts (`termux-bins termux-lease`, then `~/.local/bin/termux-lease install`, [below](#the-fleet-lease-from-the-phone)). <!-- skill-drift: ignore (paths on the phone only) -->
 
 ## Update the phone
 
@@ -45,7 +45,7 @@ Two Termux:Widget shortcuts reach the fleet lease when no desk is at hand. `leas
 ~/.local/bin/termux-lease install
 ```
 
-`termux-bins` asks for the ssh destinations to try, in order, when it has none: the workstation, then razer-laptop. They are kept in `~/.config/termux-lease/hosts`, one a line; `termux-bins --hosts` changes them. Each host must accept this phone's key (`~/.ssh/id_ed25519.pub` in its `authorized_keys`). `install` writes `~/.shortcuts/lease-status` and `~/.shortcuts/lease-pin`, each running `~/.local/bin/termux-lease`, so a `termux-bins` fetch updates them.
+`termux-bins` asks for the ssh destinations to try, in order, when it has none: the workstation, then razer-laptop. They are kept in `~/.config/termux-lease/hosts`, one a line; `termux-bins --hosts` changes them. Each host must accept this phone's key (`~/.ssh/id_ed25519.pub` in its `authorized_keys`). `install` writes `~/.shortcuts/lease-status` and `~/.shortcuts/lease-pin`, each running `~/.local/bin/termux-lease`, so a `termux-bins` fetch updates them. <!-- skill-drift: ignore (paths on the phone only) -->
 
 `lease-pin` lists the hosts from `fleet-lease homes`, plus `o` to type another name. After a y/N it runs `fleet-lease pin`, then shows the new status. `fleet-lease pin` applies its own refusals (a host with no lease-ready record, or one that never holds the lease) and says which one. The agent-session refusal does not apply here, because the phone is the human's.
 
