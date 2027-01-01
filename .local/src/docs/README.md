@@ -15,7 +15,7 @@ The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: th
 | [dashboards.md](dashboards.md) | What a dashboard shows and how to add or change a tab, section or tile (hub, agent-web, waybar, Grafana) |
 | [factory.md](factory.md) | The factory definition: stages, routes, workers and merge gates in one file, what a project may change and what the loader refuses |
 | [fleet-dispatch contract](../fleet-dispatch/docs/contract.md) | What `fleet-dispatch` does with the queue: run, start, session record, urgent items, fill, reap, fleet workers |
-| [fleet-states.md](fleet-states.md) | The fleet state document and its words: buckets, activity, the close verdict |
+| [fleet-states.md](fleet-states.md) | The session states: buckets, activity, the close verdict (the state document's schema and readers: [fleet-state.md](../fleet/docs/fleet-state.md)) |
 | [judges.md](judges.md) | How a judge or scored runner is graded against each lane's ground truth |
 | [layout.md](layout.md) | Where code, tooling, config, tests and docs go in a repo; `repo-layout-check` checks it |
 | [lifecycle.md](lifecycle.md) | Which step a piece of work is at, from idea to verified, and each step's template and check |
@@ -26,6 +26,7 @@ The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: th
 | [release-windows.md](release-windows.md) | How versions are numbered and cut, and the release window (sprint) each open version runs as |
 | [roles.md](roles.md) | What a role must have before another model may take it: a rung, a checker, a rating, a score, cross-family review, safe routes |
 | [rust-advisories.md](rust-advisories.md) | The scheduled Rust dependency advisory scan, its negative control and troubleshooting |
+| [rust.md](rust.md) | The rules for the Rust we write, each with its why and the lint or review that enforces it |
 | [settings.md](settings.md) | The settings registry, the overrides and windows `settings` lays over each default without a PR, and where the hub shows them |
 | [skills.md](skills.md) | What every skill, command and agent file holds to; `skill-drift` checks it |
 | [stage-checks.md](stage-checks.md) | How a stages.md Check cell is written and run, its helpers and evidence, and how `--file` files gaps |

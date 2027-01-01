@@ -9,11 +9,11 @@ use super::new::{creds, hold, ok, to_stderr, Held};
 use super::reap::{add_tree, name_of, realpath, repo_lock, repo_of_name, work_reason_fetched};
 use super::recycle::warn;
 use super::state::{self, Work};
-use super::{git, git_fed, git_ok, merged, repo, rows, slots};
-use agent_core::forge::remote::main_checkout;
+use super::{git_fed, git_ok, merged, repo, rows, slots};
+use agent_core::forge::remote::{git, git_cmd, main_checkout};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const REFS: &str = "refs/wt-archive";
 
@@ -178,12 +178,8 @@ fn snapshot_tree(path: &str) -> Result<String, String> {
     let _gone = Gone(&idx);
     let env = [("GIT_INDEX_FILE", idx.as_str())];
     let in_idx = |args: &[&str]| {
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(path)
-            .args(args)
-            .envs(env)
-            .stdin(Stdio::null());
+        let mut c = git_cmd(path, args);
+        c.envs(env).stdin(Stdio::null());
         fleet_base::output(&mut c).ok()
     };
     if std::fs::copy(&gidx, &idx).is_err()
@@ -222,8 +218,8 @@ impl Drop for Gone<'_> {
 
 /// A git call in `dir`: Ok(stdout and stderr) when it succeeds, Err(the same) when it fails.
 fn git_both(dir: &str, args: &[&str]) -> Result<String, String> {
-    let mut c = Command::new("git");
-    c.arg("-C").arg(dir).args(args).stdin(Stdio::null());
+    let mut c = git_cmd(dir, args);
+    c.stdin(Stdio::null());
     let o = fleet_base::output(&mut c).map_err(|e| e.to_string())?;
     let out = format!(
         "{}{}",
@@ -310,8 +306,7 @@ fn bundle_file(repo: &str, name: &str) -> Result<String, Fail> {
         .collect();
     let file = format!("{dir}/{repo}/{name}@{stamp}.bundle");
     let ignored = fleet_base::status(
-        Command::new("git")
-            .args(["-C", &dir, "check-ignore", "-q", "--", &file])
+        git_cmd(&dir, &["check-ignore", "-q", "--", &file])
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     );

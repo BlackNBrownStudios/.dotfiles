@@ -103,3 +103,4 @@ while read -r -u "$ev" line; do
     scan
   fi
 done
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
