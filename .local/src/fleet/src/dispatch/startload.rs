@@ -393,8 +393,8 @@ fn waited(it: &Value) -> Value {
 /// A queued item whose `pr:` its forge reads MERGED, with a merge commit (`line` is its PR_STATE when
 /// the caller already read it), is done ok with that PR and merge recorded, and its row closes on
 /// merge proof, a row handed back while the item was held too. The reap calls it for a queued item held
-/// from starting, its `pr:` the union of `pr:` and `open_pr:`. A validate item, which reviews its
-/// author's PR, is never closed by it. Why: an item on a PR another session had already merged started a session that
+/// from starting, its `pr:` the union of `pr:` and `open_pr:`. A queued validate item closes moot when
+/// its `review_pr:` merged; its author's `pr:` is not its own work. Why: an item on a PR another session had already merged started a session that
 /// found nothing to do (#2539).
 ///
 /// A PR that is open, closed unmerged, unreadable or has no merge commit lets the start go on, and so
@@ -420,9 +420,12 @@ pub(super) fn start_merged(
     wait: &str,
     held: &Held,
 ) -> Merged {
+    if tagged(it, "validate") {
+        return merged_review(slug, it);
+    }
     let pr = key_text(it, "pr");
     // A red item reap requeued because its merged fix did not hold (red_retried) starts for a new fix.
-    if pr.is_empty() || tagged(it, "validate") || red_retried(it) {
+    if pr.is_empty() || red_retried(it) {
         return Merged::GoOn;
     }
     let read = match line {
@@ -451,6 +454,35 @@ pub(super) fn start_merged(
         return Merged::GoOn;
     }
     close_merged(slug, it, &pr, &oid, wait)
+}
+
+/// A verdict cannot be posted after merge, so the queued review has no work left. Read review_pr
+/// itself: a caller's cached line describes pr, which can name different work.
+fn merged_review(slug: &str, it: &Value) -> Merged {
+    let pr = key_text(it, "review_pr");
+    if key_text(it, "state") != "queued" || pr.is_empty() {
+        return Merged::GoOn;
+    }
+    let read = closers::pr_line(&pr, &key_text(it, "project"), "state,mergeCommit", ".");
+    if !read.is_ok_and(|line| closers::state_of(&line).0 == "MERGED") {
+        return Merged::GoOn;
+    }
+    if !closers::own_record(slug, it) {
+        return Merged::Busy;
+    }
+    let why = format!("review PR {pr} already merged; no verdict can be posted");
+    let rc = sys::queue_quiet(sys::queue(&["drop", slug, "--as", "moot", "--why", &why]));
+    if rc != 0 {
+        sys::logline(&format!(
+            "start: queue item {slug} not started: {why}; moot close refused (exit {rc})"
+        ));
+        return Merged::Busy;
+    }
+    sys::logline(&format!(
+        "start: queue item {slug} not started: {why}; closed moot"
+    ));
+    super::claude_start::refuse(0, &format!("{slug} not started: {why}; closed moot"));
+    Merged::Closed(sys::show(slug).unwrap_or(Value::Null), Did::Nothing)
 }
 
 /// start_merged's close of an item whose PR agent-land cannot take, or one held: `merged:` recorded, then done ok
