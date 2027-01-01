@@ -211,9 +211,9 @@ pub fn after_fix(w: &World, id: &str) -> String {
     String::new()
 }
 
-/// What a dead gate on a queue item says between its slug and its status: that item closed, not ok. A dispatch
-/// route reads it to take the gate off (rowstate_contract.rs `lifts`).
-pub(crate) const ITEM_CLOSED: &str = ": that item closed ";
+/// What a dead gate on a cancelled queue item says after its slug. A dispatch route reads it to take the gate off
+/// (rowstate_contract.rs `lifts`); a failed item can be queued again, so its gate says that and stays.
+pub(crate) const ITEM_CANCELLED: &str = ": that item closed cancelled, ";
 
 /// `<tag>` without a leading `#`.
 fn bare(t: &str) -> &str {
@@ -381,9 +381,13 @@ impl<'a> Engine<'a> {
         let st = store::header(&f, "status").unwrap_or_default();
         Some(match st.as_str() {
             "ok" => (State::Clear, String::new()),
+            "cancelled" => (
+                State::Dead,
+                format!("after {slug}{ITEM_CANCELLED}so it never closes ok; take the tag off the row"),
+            ),
             _ => (
                 State::Dead,
-                format!("after {slug}{ITEM_CLOSED}{st}, so it never closes ok; take the tag off the row"),
+                format!("after {slug}: that item closed {st}; queue it again (agent-queue reopen {slug} --queue), or take the tag off the row"),
             ),
         })
     }
@@ -903,6 +907,7 @@ mod tests {
         done(&w, "moved", "cancelled", "row: ar:ar-5\n");
         done(&w, "landed", "ok", "");
         done(&w, "stopped", "cancelled", "");
+        done(&w, "broke", "failed", "");
         // closed once, then queued again: the live copy answers
         done(&w, "again", "failed", "");
         item(&w, "queued", "again", "");
@@ -923,12 +928,15 @@ mod tests {
         for met in ["moved", "landed", "ar-6"] {
             assert_eq!(line(met), ("clear", String::new()), "{met}");
         }
-        let (state, why) = line("stopped");
-        assert_eq!(state, "dead");
-        assert!(
-            why.starts_with("after stopped: that item closed cancelled, "),
-            "{why}"
-        );
+        // only the cancelled one's words take the gate off: the failed one can run again
+        for (slug, lifts) in [("stopped", true), ("broke", false)] {
+            let (state, why) = line(slug);
+            assert_eq!(
+                (state, why.contains(ITEM_CANCELLED)),
+                ("dead", lifts),
+                "{why}"
+            );
+        }
         assert_eq!(
             line("none-such").1,
             "after none-such: no board row has that id"

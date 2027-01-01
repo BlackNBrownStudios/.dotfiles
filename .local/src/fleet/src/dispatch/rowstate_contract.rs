@@ -13,7 +13,7 @@ use super::rowstate_group::{self as group, Group};
 use super::stalled::Id;
 use super::suggest::Keys;
 use crate::links_rules::{started_owner, Started};
-use crate::queue::gate::ITEM_CLOSED;
+use crate::queue::gate::ITEM_CANCELLED;
 use agent_core::board_count::DEAD_GATE;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -178,7 +178,7 @@ struct Open<'a> {
 
 impl Open<'_> {
     /// A dead gate route takes off: an #after/ on a row dropped or never filed (ar-7842) or on an item
-    /// with no row that did not close ok (gate.rs item_line), an #outbox/ line that is gone (ar-8441), or a
+    /// with no row that closed cancelled (gate.rs item_line), an #outbox/ line that is gone (ar-8441), or a
     /// PR closed unmerged (ar-8776).
     fn lifts(&self) -> bool {
         self.dead
@@ -186,7 +186,7 @@ impl Open<'_> {
                 || (self.tag.starts_with("pr/") && self.why.contains(" closed unmerged, "))
                 || (self.tag.starts_with("after/")
                     && (self.why.contains(": that row was dropped, ")
-                        || self.why.contains(ITEM_CLOSED)
+                        || self.why.contains(ITEM_CANCELLED)
                         || self.why.ends_with(": no board row has that id"))))
     }
 
@@ -1335,24 +1335,31 @@ mod tests {
 
     #[test]
     fn a_gate_on_a_dropped_row_comes_off_and_one_with_a_fix_of_its_own_stays() {
-        // the words of gate.rs item_line for an item with no row that closed cancelled (ar-12084)
-        let closed = format!("after lead{ITEM_CLOSED}cancelled, so it never closes ok");
+        // the words of gate.rs item_line for an item with no row: a failed one can run again (ar-12084)
+        let cancelled = format!("after lead{ITEM_CANCELLED}so it never closes ok");
         let gates = [
-            ["after/lead", "dead", closed.as_str()],
+            ["after/lead", "dead", cancelled.as_str()],
+            [
+                "after/broke",
+                "dead",
+                "after broke: that item closed failed; queue it again",
+            ],
             ["after/gm-8", "dead", "after/gm-8: no board row has that id"],
             ["after/2026-13-01", "dead", "no such date"],
         ];
-        let f = facts(&["gm-1", "gm-2", "gm-3"], &gates);
+        let f = facts(&["gm-1", "gm-2", "gm-3", "gm-4"], &gates);
         let rows = [
             row("gm-1", r#","tags":["after/gm-8"],"size":"L""#),
             row("gm-2", r#","tags":["after/2026-13-01"]"#),
             row("gm-3", r#","tags":["after/lead"]"#),
+            row("gm-4", r#","tags":["after/broke"]"#),
         ];
         let read = read(&f, &rows.join(","));
         let moved = [
             "gm-1 waits false ungate",
             "gm-2 waits false ",
             "gm-3 waits false ungate",
+            "gm-4 waits false ",
         ];
         assert_eq!(read, moved);
     }
