@@ -212,6 +212,24 @@ fn shepherd_log() -> PathBuf {
     boards::shepherd_dir().join("log.md")
 }
 
+/// The segment directories of the fleet's logs (verdicts, operator audit, shepherd), made so the first line reaches an open page.
+fn log_targets(targets: &mut Vec<Target>) -> Result<()> {
+    let flat = RecursiveMode::NonRecursive;
+    // fleet-dispatch's verdicts log is per-host segments in `verdicts.d/` (agent_core::seglog), not
+    // a file of `dispatch/`. Made here, so the first verdict reaches an open page.
+    let verdicts = agent_core::store::dispatch_dir().join("verdicts.d");
+    std::fs::create_dir_all(&verdicts)?;
+    targets.push((verdicts, flat));
+    // The segments of the operator audit log and of the shepherd's log, for Log's Actions section. Made
+    // here, so the first line reaches an open page.
+    let audit = hub_core::audit::segments_dir().map_err(std::io::Error::other)?;
+    targets.push((audit, flat));
+    let segments = Log::at(&shepherd_log())?.dir().to_path_buf();
+    std::fs::create_dir_all(&segments)?;
+    targets.push((segments, flat));
+    Ok(())
+}
+
 /// The schedulers' and boards' state directories, made so the first write reaches an open page.
 fn state_targets(targets: &mut Vec<Target>) -> Result<()> {
     let flat = RecursiveMode::NonRecursive;
@@ -246,18 +264,7 @@ fn state_targets(targets: &mut Vec<Target>) -> Result<()> {
             targets.push((dir, flat));
         }
     }
-    // fleet-dispatch's verdicts log is per-host segments in `verdicts.d/` (agent_core::seglog), not
-    // a file of `dispatch/`. Made here, so the first verdict reaches an open page.
-    let verdicts = agent_core::store::dispatch_dir().join("verdicts.d");
-    std::fs::create_dir_all(&verdicts)?;
-    targets.push((verdicts, flat));
-    // The segments of the operator audit log and of the shepherd's log, for Log's Actions section. Made
-    // here, so the first line reaches an open page.
-    let audit = hub_core::audit::segments_dir().map_err(std::io::Error::other)?;
-    targets.push((audit, flat));
-    let segments = Log::at(&shepherd_log())?.dir().to_path_buf();
-    std::fs::create_dir_all(&segments)?;
-    targets.push((segments, flat));
+    log_targets(targets)?;
     // fleet-dispatch's state directory, for its Candidates snapshot (replaced by a rename). Made
     // here, as the queue's is, so the first snapshot reaches an open page.
     let dispatch_state = boards::dispatch_state_dir();
