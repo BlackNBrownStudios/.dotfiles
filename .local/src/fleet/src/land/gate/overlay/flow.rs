@@ -978,45 +978,6 @@ fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_is_refused_naming_t
     assert!(!said.join("\n").contains("builds here"));
 }
 
-#[test]
-fn a_head_with_no_run_of_its_own_takes_an_earlier_green_main_build_of_the_same_inputs_and_lands() {
-    // ar-13170: main moved faster than tests.yml, so each tip's run was cancelled and nothing fit.
-    let mut f = Fx::new("ov-main-run");
-    core_head(&f);
-    let s = script();
-    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok("runs?status=success&per_page=40", "33");
-    s.ok("runs/33/artifacts", "5");
-    s.effect("run download 33 ", move |args| {
-        artifact(args.last().unwrap(), &fleet);
-    });
-    s.ok("actions/workflows/tests.yml", "");
-    let said = f.passed();
-    assert!(
-        said.contains("is tests.yml run 33's build of the same inputs, so it builds nothing here"),
-        "{said}"
-    );
-    assert_eq!(s.count("dispatches"), 0);
-}
-
-#[test]
-fn an_earlier_main_build_of_other_inputs_fits_nothing_and_the_head_is_still_refused() {
-    let mut f = Fx::new("ov-main-run-other");
-    core_head(&f);
-    let s = script();
-    s.ok("runs?status=success&per_page=40", "33");
-    s.ok("runs/33/artifacts", "5");
-    s.effect("run download 33 ", |args| {
-        artifact(
-            args.last().unwrap(),
-            "0000000000000000000000000000000000000000",
-        );
-    });
-    s.ok("actions/workflows/tests.yml", "");
-    let why = f.refused();
-    assert!(why.contains("run 33:"), "{why}");
-}
-
 /// A head whose suite runs agent-core (`core_head`), behind main by one commit, with no CI build of any tree.
 fn core_head_behind(f: &Fx) -> Script {
     core_head(f);
@@ -1105,7 +1066,7 @@ fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
 }
 
 /// A fleet-bin artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
-fn artifact(d: &str, fleet: &str) {
+pub(super) fn artifact(d: &str, fleet: &str) {
     exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
     let ids = format!(
         "{}\n.github/actions/fleet-bin/fleet-bin.sh missing\n.local/src/fleet {fleet}\n",

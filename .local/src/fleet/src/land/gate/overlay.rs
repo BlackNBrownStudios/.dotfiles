@@ -1119,6 +1119,8 @@ mod ready;
 mod flow;
 #[cfg(test)]
 mod limited;
+#[cfg(test)]
+mod main_run;
 
 #[cfg(test)]
 mod tests {
