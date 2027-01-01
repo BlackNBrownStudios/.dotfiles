@@ -215,6 +215,8 @@ SH
   assert_success
   assert_line --partial "::warning::cargo cache: registry miss, unpacking $TAG failed after "
   assert_equal "$(tail -n 1 "$GITHUB_OUTPUT")" cache-hit=false
+  # The tag list, the manifest and the layer each took no more than the limit.
+  assert_equal "$(grep -c -- '--max-time 1 ' "$STUB/args")" 3
   run kill -0 "$(cat "$STUB/tar.pid")"
   assert_failure
   exec 7>&-

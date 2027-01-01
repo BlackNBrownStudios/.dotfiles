@@ -12,8 +12,8 @@
 #                                             and cache-miss=<why> when the registry failed them
 # Env CACHE_NAME picks the cache (default cargo-target, the repo kblab-ci/dotfiles/<name>),
 # CACHE_PATHS replaces the paths (one a line), and CACHE_DIR is where a restore unpacks and a save
-# packs from (default the workspace). RESTORE_SECS ends a restore's fetch and unpack after that many
-# seconds as a miss, its tar dead, for a caller that has another source and will write the same paths.
+# packs from (default the workspace). RESTORE_SECS ends a restore, every request and the unpack, after that
+# many seconds as a miss, its tar dead, for a caller that has another source and will write the same paths.
 #
 # The cache is an OCI image under kblab-ci/dotfiles/<name> whose one layer is a tar.gz of the
 # paths, moved with curl over the registry's HTTP API, so the runner needs no docker and the layer is
@@ -118,10 +118,17 @@ miss() {
   exit 0
 }
 
+# left <most>: the seconds a restore may still take, 1 to <most>; <most> with no RESTORE_SECS.
+left() {
+  local s=$1
+  [ -z "${RESTORE_SECS-}" ] || s=$((RESTORE_SECS - SECONDS))
+  echo $((s < 1 ? 1 : s > $1 ? $1 : s))
+}
+
 # tags: every tag of the repo; none before its first push (the registry answers 404).
 tags() {
   local code
-  code=$(curl -q -sS --connect-timeout 10 --max-time 30 -K <(auth) -o "$tmp/tags.json" -w '%{http_code}' "$base/tags/list") || return 1
+  code=$(curl -q -sS --connect-timeout 10 --max-time "$(left 30)" -K <(auth) -o "$tmp/tags.json" -w '%{http_code}' "$base/tags/list") || return 1
   case $code in
     200) jq -r '.tags // [] | .[]' "$tmp/tags.json" ;;
     404) ;;
@@ -129,12 +136,8 @@ tags() {
   esac
 }
 
-# left <most>: the seconds a restore may still take, 1 to <most>; <most> with no RESTORE_SECS.
-left() {
-  local s=$1
-  [ -z "${RESTORE_SECS-}" ] || s=$((RESTORE_SECS - SECONDS))
-  echo $((s < 1 ? 1 : s > $1 ? $1 : s))
-}
+# manifest <tag>: the tag's manifest into $tmp.
+manifest() { reg --max-time "$(left 30)" -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o "$tmp/manifest.json" "$base/manifests/$1"; }
 # layer <digest>: the layer into $tmp. A stall below 1 MB/s for 30 s ends it; the LAN moves it in seconds.
 layer() { reg -L --max-time "$(left 300)" --speed-limit 1000000 --speed-time 30 -o "$tmp/layer.tgz" "$base/blobs/$1"; }
 # unpack: $tmp/layer.tgz into DIR. timeout returns once tar is dead, so nothing writes DIR after a miss.
@@ -161,7 +164,7 @@ cache_fetch() {
     exit 0
   fi
   start=$SECONDS
-  twice reg --max-time 30 -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o "$tmp/manifest.json" "$base/manifests/$tag" ||
+  twice manifest "$tag" ||
     miss "reading the manifest of $tag failed: $(last_err)"
   digest=$(jq -r '.layers[0].digest // empty' "$tmp/manifest.json" 2>/dev/null) || digest=
   [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || miss "the manifest of $tag is not JSON naming a layer"
