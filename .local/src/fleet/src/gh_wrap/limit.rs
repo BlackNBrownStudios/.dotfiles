@@ -24,12 +24,12 @@ fn limited_until_in(dir: &Path, t: i64) -> Option<i64> {
     let mut resets = Vec::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if e.file_name().to_string_lossy().starts_with("app-spent-") {
-            resets.extend(crate::count(&crate::nth(&first(&e.path()), 0)));
+            resets.extend(crate::count(crate::nth(&first(&e.path()), 0)));
         }
     }
     let user = first(&dir.join("budget"));
     if crate::nth(&user, 0) == "0" {
-        resets.extend(crate::count(&crate::nth(&user, 1)));
+        resets.extend(crate::count(crate::nth(&user, 1)));
     }
     resets.into_iter().filter(|r| *r > t).max()
 }
