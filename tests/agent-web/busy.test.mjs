@@ -125,7 +125,8 @@ test("Projects: a card's control spins and locks the card's others", async () =>
 });
 
 test("Triage: the clicked action spins and every other control of the inbox is locked", async () => {
-  await midWrite({ id: "tri:propose", lock: "tri:apply", setup: `tri.approved.add("h1")`, start: `triRun("intake-propose", {}, null, "tri:propose")`, draw: `viewCtl({ ctl: "inbox-review", target: "" })` });
+  const bar = `pickBar({ ...pickView("qi-body", "", null), set: { sums: [], rows: new Map([["h1", { n: {}, row: { hash: "h1" } }]]) } })`;
+  await midWrite({ id: "tri:propose", lock: "tri:apply", start: `triRun("intake-propose", {}, null, "tri:propose")`, draw: `viewCtl({ ctl: "inbox-review", target: "" }) + ${bar}` });
 });
 
 test("Releases: a flag's flip spins and locks every flip", async () => {

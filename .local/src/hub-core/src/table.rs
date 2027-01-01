@@ -522,6 +522,14 @@ impl Summary {
         self.links = links(rows);
         self.picks = picks(rows);
     }
+
+    /// [`page`] for rows already worded as cells: keeps page `at` of `per` of them, with what is
+    /// laid beside them.
+    pub fn cut<T>(&mut self, cells: &mut Vec<T>, at: usize, per: usize) {
+        self.pager = page_of(cells, at, per);
+        page_of(&mut self.links, at, per);
+        page_of(&mut self.picks.rows, at, per);
+    }
 }
 
 /// A paged table's place: page `page` (from 1) of `pages`, `per` rows a page. The web draws one
