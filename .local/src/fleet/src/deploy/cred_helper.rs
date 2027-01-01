@@ -29,11 +29,13 @@ pub fn gone(repo: &str) -> Vec<Gone> {
     // None when git cannot list its commands: a name is then unknown, not gone.
     let cmds = git(repo, &["--list-cmds=builtins,main,others"])
         .map(|o| String::from_utf8_lossy(&o).into_owned());
-    rows.chunks_exact(2)
-        .filter_map(|row| {
-            let (key, value) = row[1].split_once('\n')?;
+    rows.as_chunks::<2>()
+        .0
+        .iter()
+        .filter_map(|[origin, entry]| {
+            let (key, value) = entry.split_once('\n')?;
             let program = missing_program(value, cmds.as_deref())?;
-            let file = row[0].strip_prefix("file:").unwrap_or(&row[0]);
+            let file = origin.strip_prefix("file:").unwrap_or(origin);
             Some(Gone {
                 file: if file.starts_with(".git/") {
                     format!("{repo}/{file}")
