@@ -140,7 +140,7 @@ fn found(prog: &str) -> bool {
     }
 }
 
-/// STORE_PRIMARY_URL and STORE_BACKUP_URL joined, as store-remote.sh's load_conf reads them: empty
+/// STORE_PRIMARY_URL and STORE_BACKUP_URL joined, as store_remote::urls reads them: empty
 /// when the conf cannot be read.
 fn store_urls(conf: &str) -> String {
     let text = std::fs::read_to_string(conf).unwrap_or_default();

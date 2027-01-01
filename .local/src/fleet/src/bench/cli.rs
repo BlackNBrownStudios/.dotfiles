@@ -2,8 +2,6 @@
 //! sentinel-manifest and the bats ask for. Not a user verb. A call the op does not know exits EX_USAGE; a store the
 //! op cannot read exits 1 with nothing printed, as the jq it replaced failed.
 //!
-//! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
-//!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions FILE names.
 //! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
 //! - `watch-fault W` (routes.rs), with its settings (`--routes --watches --state --skills --system-skills
 //!   --alert-watch --notes --key-ere --reserved-ere`).
@@ -134,15 +132,6 @@ fn moved(c: &Call) -> Result<json::Value, Fail> {
     }
 }
 
-/// The newest outcome line of each session under `--dir` (only those in `only`), by session id.
-fn newest_rows(
-    c: &Call,
-    only: Option<&std::collections::BTreeSet<String>>,
-) -> Result<std::collections::BTreeMap<String, String>, Fail> {
-    let files = crate::outcomes::files(Path::new(need(c, "--dir")?)).map_err(Fail::Read)?;
-    crate::outcomes::newest(&files, only).map_err(Fail::Read)
-}
-
 /// The settings watch-fault reads.
 const ROUTE_FLAGS: [&str; 9] = [
     "--routes",
@@ -187,16 +176,6 @@ fn stdin_bytes() -> Result<Vec<u8>, Fail> {
 
 fn dispatch(c: &Call) -> Result<i32, Fail> {
     match c.op.as_str() {
-        "outcomes-newest" => {
-            flags_only(c, &["--dir", "--rows"])?;
-            let only = match c.flag("--rows") {
-                Some(f) => Some(crate::outcomes::ids(Path::new(f)).map_err(Fail::Read)?),
-                None => None,
-            };
-            let rows = newest_rows(c, only.as_ref())?;
-            let lines: String = rows.values().flat_map(|t| [t.as_str(), "\n"]).collect();
-            stream::out_text(&lines);
-        }
         _ if findings_cmd::op(c)? => {}
         _ if sample_op(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? => {}
@@ -443,7 +422,7 @@ fn flow_cmd(c: &Call) -> Result<(), Fail> {
     render(c, &json::Value::Obj(f), flow::flow_text)
 }
 
-const SWITCHES: [&str; 12] = [
+const SWITCHES: [&str; 10] = [
     "--past",
     "--hourly",
     "--text",
@@ -451,8 +430,6 @@ const SWITCHES: [&str; 12] = [
     "--check",
     "--no-asks",
     "--no-merges",
-    "--count",
-    "--keep",
     "--no-reds",
     "--match",
     "--firing",
@@ -532,13 +509,6 @@ mod tests {
     fn a_call_the_op_does_not_know_is_a_usage_error() {
         assert_eq!(run_args(&[]), EX_USAGE);
         assert_eq!(run_args(&["nope"]), EX_USAGE);
-        assert_eq!(run_args(&["outcomes-newest"]), EX_USAGE, "needs --dir");
-        assert_eq!(run_args(&["outcomes-newest", "--dir"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["outcomes-newest", "--dir", "/d", "--keep", "."]),
-            EX_USAGE
-        );
-        assert_eq!(run_args(&["outcomes-newest", "x", "--dir", "/d"]), EX_USAGE);
         assert_eq!(run_args(&["window-stats", "--now", "x"]), EX_USAGE);
         assert_eq!(
             run_args(&["window-stats", "--since", "1"]),
@@ -657,27 +627,6 @@ mod tests {
             run_args(&["flow", "--rows", &empty, "--to", "2"]),
             EX_USAGE,
             "needs --from"
-        );
-    }
-
-    #[test]
-    fn an_empty_store_prints_nothing_and_a_bad_one_exits_1() {
-        assert_eq!(run_args(&["outcomes-newest", "--dir", "/no/such/dir"]), 0);
-        let s = Scratch::new("bench-cli");
-        write(&s.0.join("p/1.jsonl"), "{\"session_id\":\n");
-        let d = s.0.display().to_string();
-        assert_eq!(run_args(&["outcomes-newest", "--dir", &d]), 1);
-        write(&s.0.join("p/1.jsonl"), "{}\n");
-        let rows = s.0.join("rows").display().to_string();
-        assert_eq!(
-            run_args(&["outcomes-newest", "--dir", &d, "--rows", &rows]),
-            1,
-            "no rows file"
-        );
-        write(&s.0.join("rows"), "");
-        assert_eq!(
-            run_args(&["outcomes-newest", "--dir", &d, "--rows", &rows]),
-            0
         );
     }
 }

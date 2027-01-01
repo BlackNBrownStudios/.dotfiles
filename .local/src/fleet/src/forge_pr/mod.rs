@@ -39,7 +39,7 @@ use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 /// The usage error's exit code.
-pub const EX_USAGE: i32 = 2; // mechanism: the exit code forge-pr.sh callers test for a bad call
+pub const EX_USAGE: i32 = 2; // mechanism: the exit code forge-pr's callers test for a bad call
 
 const USAGE: &str = "usage: agent-core forge dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | open <owner/repo> <checkout> <fields> | ref-forge <ref> <checkout> | files [--lines] <owner/repo> <N> [checkout] [remote] | gh-files [--lines] <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> [sha] [since] | repo-remote <checkout> <owner/repo> | fetch <dir> <secs> [args...] | creds <command> [args...] | failover on|off|status [<checkout or project>]";
 

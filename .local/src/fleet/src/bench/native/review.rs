@@ -1,4 +1,4 @@
-//! fleet-bench's review and sections verbs (once lib/review.sh): review counts the CI reds of each
+//! fleet-bench's review and sections verbs: review counts the CI reds of each
 //! merged PR into pr-ci.jsonl, sections reports what each repo section cost. The counting is
 //! `bench::review`'s; this gathers what it reads: the PR store, the run ledger, each PR's view (gh
 //! through `agent-core forge view`, a Forgejo PR through its API in this process) and its merge commit's paths.

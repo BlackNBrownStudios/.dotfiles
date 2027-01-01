@@ -31,6 +31,22 @@ pub struct Event<'a> {
 /// The wake lib's name in the shared `lib/`.
 pub(crate) const WAKE_LIB: &str = "dispatch-wake.sh";
 
+/// A lifted hold starts back what it held: the wake, and a touch of fleet-dispatch's promote wake
+/// (DISPATCH_PROMOTE_WAKE, else the notes state's board.changed), which fleet-promote.path watches, so the board
+/// rows it readies are promoted now. Best effort, as the wake is.
+pub fn dispatch_release_wake(why: &str) {
+    dispatch_wake(why);
+    let f = agent_core::paths::state_dir("DISPATCH_PROMOTE_WAKE", "notes/board.changed");
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(&f)
+        .and_then(|w| w.set_modified(std::time::SystemTime::now()));
+}
+
 /// `dispatch-wake.sh <verb> <arg>`: `wake` or `holder` (the lease holder's) with a why, or
 /// `release-holder` (agent-hold's release), whose arg is unused. Its failures are its own.
 pub(crate) fn wake(lib: &str, verb: &str, why: &str) {

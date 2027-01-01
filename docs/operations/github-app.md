@@ -14,9 +14,9 @@ Everything else stays on your token: writes (`pr create`, `pr merge`, `pr edit`,
 
 When GitHub refuses the App's token for a read (HTTP 401 or 403 that is not a rate limit, or `Resource not accessible by integration`), the wrapper reruns it on your token, so a broken App slows nothing down. The refused attempt's stderr is dropped, and so is the error body `gh api` prints on stdout, so a routed `gh api` read arrives whole when gh exits instead of streaming. After a failed mint, `gh-app` skips the App for 5 minutes instead of waiting on the network for every call; `gh-app status` clears that.
 
-Every call, routed or not, gets one row in `~/.local/state/gh-calls/<YYYY-MM-DD>.tsv`: epoch, bucket (`user`, `app:<owner>`, `user:app-error`, `user:app-denied`, `deferred:app`, `user:deferred`, `env`), exit code, caller (the script that ran gh, `zsh` for an agent's own command), `$AGENT_QUEUE_ITEM`, the command with bodies, fields and headers blanked (`secret`, `variable` and `auth` keep only their subcommand), and last the `GH_RESERVE_CALLERS` program that let the read through under the reserve (`-` when no reserve check ran or none granted it, so a deferred row and a read made above the reserve both show `-`: tell them apart by bucket; rows logged before ar-3009 landed have six columns). The files are mode 600, and files older than 7 days are deleted. When the user budget runs LOW, `fleet-assess` names the top spenders from this log; `fleet-assess --gh-callers [since epoch]` counts `user:deferred` rows by caller and reserve-granted reads by granting ancestor over every day file.
+Every call, routed or not, gets one row in `~/.local/state/gh-calls/<YYYY-MM-DD>.tsv`: epoch, bucket (`user`, `app:<owner>`, `user:app-error`, `user:app-denied`, `deferred:app`, `user:deferred`, `shared`, `env`), exit code, caller (the script that ran gh, `zsh` for an agent's own command), `$AGENT_QUEUE_ITEM`, the command with bodies, fields and headers blanked (`secret`, `variable` and `auth` keep only their subcommand), and last the `GH_RESERVE_CALLERS` program that let the read through under the reserve (`-` when no reserve check ran or none granted it, so a deferred row and a read made above the reserve both show `-`: tell them apart by bucket). The files are mode 600, and files older than 7 days are deleted. When the user budget runs LOW, `fleet-assess` names the top spenders from this log; `fleet-assess --gh-callers [since epoch]` counts `user:deferred` rows by caller and reserve-granted reads by granting ancestor over every day file.
 
-With no App configured, the wrapper only logs and passes every call straight through.
+With no App configured, the wrapper only logs and passes calls through.
 
 ## Setup (one time, by you)
 
@@ -64,6 +64,7 @@ GitHub refused the App on a secondary limit on 2026-12-28, 12-30 and 12-31 with 
 
 - Per-item pace: a queue item's App reads go at once up to 60, then one a second (`APP_PACE_BURST`, `APP_PACE_S`; slots in `~/.local/state/gh-calls/app-pace`). One item's reads had a p99.9 of 53 a minute; the loops it slows ran 64 to 340. A terminal or a read with no item is not paced.
 - CI waits slow as they grow: agent-land's check watch and `gh-run-wait` read once a minute, then every fifth of the time waited, at most every 5 minutes (`poll_gap`).
+- Landings share answers: [gh-shared-answers.md](gh-shared-answers.md).
 
 ## Reading the log
 
