@@ -1356,7 +1356,7 @@ fn a_merge_ask_on_a_security_row_needs_you_and_an_ordinary_one_waits_a_day() {
          "kind": "approval", "judge_level": "fleet", "created": 1793894400},
     ]);
     let review = |slug: &str, why: &str, ask: &str| {
-        let mut i = item(slug, State::Review, None);
+        let mut i = task(slug, State::Review, "p");
         i.item_text = format!("fix(net): close {slug} #why/{why} #high");
         i.extra
             .insert("merge_ask".into(), json!(format!("{ask} 1ef8992")));
@@ -1388,7 +1388,7 @@ fn a_merge_ask_on_a_security_row_needs_you_and_an_ordinary_one_waits_a_day() {
         .as_object_mut()
         .unwrap()
         .remove("judge_level");
-    let mut after = item("next", State::Queued, None);
+    let mut after = task("next", State::Queued, "p");
     after.deps = Some("ssh".into());
     let mut q2 = q.clone();
     q2.items.push(after);
