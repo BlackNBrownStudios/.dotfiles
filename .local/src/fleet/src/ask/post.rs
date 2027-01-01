@@ -7,7 +7,9 @@
 use super::due::Out;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
-use super::{check, delay, due, floor, judge, options, route, scope, EX_BAD_CALL, EX_MISSING};
+use super::{
+    check, delay, due, floor, heldwait, judge, options, route, scope, EX_BAD_CALL, EX_MISSING,
+};
 use crate::store::set;
 use crate::store::text::oneline;
 use agent_core::asks::{self, Ask, Scope};
@@ -537,6 +539,25 @@ fn session_approval(env: &Env, p: &Post, raised: bool) -> Res<()> {
     let gates = env.ctx.s("HARD_GATES");
     let keys = route::keys_of(env).join(" ");
     no(&format!("agent-ask post: no ask filed: an approval goes to the human with no judge, so it is only for an act that is theirs alone, named on a line of its own in --context: capability: <key>, a key of the human-only table of {} ({keys}) or a go hard gate ({gates}). Anything else is a gate: post it --kind gate with --recommend, and the judge settles it or sends it on.", env.ctx.s("AGENT_ASK_CAPABILITIES_DOC")), EX_BAD_CALL)
+}
+
+/// A gate that only waits on a machine is refused, with a check or without one (`heldwait`).
+fn machine_wait(p: &Post) -> Res<()> {
+    let wait = heldwait::Wait {
+        kind: &p.kind,
+        options: &p.options,
+        question: &p.question,
+        context: &p.context,
+        blocker: &p.blocker,
+        check: &p.check,
+    };
+    match wait.belongs() {
+        Some(home) => no(
+            &format!("agent-ask post: this asks the human nothing, it waits on a machine. That wait is {home}. If only the human can end it, ask them for that act."),
+            EX_BAD_CALL,
+        ),
+        None => Ok(()),
+    }
 }
 
 /// `--check`: a command whose pass settles the ask. A gh-login ask gets the login check unasked.
@@ -1153,6 +1174,7 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
         p.options = "approve|hold".into();
     }
     check_recommend(&p.options, &p.recommend, &p.why)?;
+    machine_wait(&p)?;
     session_recommend(&p)?;
     post_check(env, &mut p)?;
     sets_check(&mut p)?;

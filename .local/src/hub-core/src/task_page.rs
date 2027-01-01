@@ -112,7 +112,7 @@ fn row_page(
     };
     let project = row
         .as_ref()
-        .and_then(|r| r.project.clone())
+        .and_then(|r| r.wire.project.clone())
         .or(project.map(str::to_string));
     let since = items_since(row.as_ref());
     let items = items_of(runner, project.as_deref(), id, &since, &mut errors);
@@ -144,7 +144,7 @@ fn row_page(
         section("Row", row_parts(&row)),
         section("Work", work(&items, &since)),
         section("Cost", vec![cost(&items)]),
-        section("PRs, CI", prs(row.prs.iter().map(String::as_str), &items)),
+        section("PRs, CI", prs(&row.wire.prs, &items)),
         section("Close", close(Some(&row), &items)),
     ];
     TaskPage {
@@ -183,10 +183,11 @@ fn row_head(row: &Row, id: &str, items: &[Item], now: i64) -> TaskPage {
         title: row.title.clone(),
         state: row.state_word().to_string(),
         since: row
+            .wire
             .closed
             .clone()
-            .or_else(|| row.filed.clone())
-            .or_else(|| row.since.clone()),
+            .or_else(|| row.wire.filed.clone())
+            .or_else(|| row.wire.since.clone()),
         needs: row
             .held_words()
             .or_else(|| row.waits_on())
@@ -228,7 +229,7 @@ fn item_page(item: Item, now: i64) -> TaskPage {
             ),
             section("Work", work(&items, &Since::default())),
             section("Cost", vec![cost(&items)]),
-            section("PRs, CI", prs(std::iter::empty(), &items)),
+            section("PRs, CI", prs(&[], &items)),
             section("Close", close(None, &items)),
         ],
         errors: vec![],
@@ -248,7 +249,7 @@ struct Since {
 fn items_since(row: Option<&Row>) -> Since {
     let window = queue::days_ago(queue::DONE_DAYS);
     let floor = queue::days_ago(ITEMS_DAYS_MAX);
-    let opened = row.and_then(|r| r.filed.as_deref().or(r.since.as_deref()));
+    let opened = row.and_then(|r| r.wire.filed.as_deref().or(r.wire.since.as_deref()));
     match opened.map(|d| d.get(..10).unwrap_or(d)) {
         None => Since {
             day: floor,
@@ -290,7 +291,7 @@ fn origin<'a>(row: &Row, steps: impl Iterator<Item = &'a intake_trace::Step>) ->
     {
         parts.push(Part::new("Was", was.trim()));
     }
-    if let Some(day) = &row.filed {
+    if let Some(day) = &row.wire.filed {
         parts.push(Part::new("Filed", day));
     }
     let mut traced = false;
@@ -320,35 +321,35 @@ fn origin<'a>(row: &Row, steps: impl Iterator<Item = &'a intake_trace::Step>) ->
 
 /// The row as the sheet holds it.
 fn row_parts(row: &Row) -> Vec<Part> {
-    let id = row.id.as_deref().unwrap_or_default();
+    let id = row.wire.id.as_deref().unwrap_or_default();
     let mut parts = vec![Part::new("State", row.state_word())];
-    if let Some(p) = &row.project {
+    if let Some(p) = &row.wire.project {
         parts.push(Part::new("Project", p).link(Link::to(Kind::Project, p)));
     }
     let said = |s: &str| !s.is_empty();
     for (label, v) in [
-        ("Priority", Some(row.priority.as_str())),
-        ("Owner", row.owner.as_deref()),
-        ("Size", row.size.as_deref()),
+        ("Priority", Some(row.wire.priority.as_str())),
+        ("Owner", row.wire.owner.as_deref()),
+        ("Size", row.wire.size.as_deref()),
     ] {
         if let Some(v) = v.filter(|v| said(v)) {
             parts.push(Part::new(label, v));
         }
     }
-    if !row.tags.is_empty() {
-        parts.push(Part::new("Tags", row.tags.join(" ")));
+    if !row.wire.tags.is_empty() {
+        parts.push(Part::new("Tags", row.wire.tags.join(" ")));
     }
-    if let Some(e) = &row.parent {
+    if let Some(e) = &row.wire.parent {
         parts.push(Part::new("Epic", e).link(Link::to(Kind::Row, e)));
     }
     if row.is_epic() {
         parts.push(Part::new("Rows under it", id).link(Link::to(Kind::Children, id)));
     }
-    if let Some(d) = &row.dup {
+    if let Some(d) = &row.wire.dup {
         parts.push(Part::new("Folded into", d).link(Link::to(Kind::Row, d)));
     }
-    let rolled = row.sheet.contains("versions/");
-    let sheet = format!("{}:{}", row.sheet, row.line);
+    let rolled = row.wire.sheet.contains("versions/");
+    let sheet = format!("{}:{}", row.wire.sheet, row.wire.line);
     parts.push(Part::new(
         "Sheet",
         if rolled {
@@ -438,9 +439,10 @@ fn cost(items: &[Item]) -> Part {
 }
 
 /// Each PR the row's marker or an item names, once, and that PR's CI runs.
-fn prs<'a>(row: impl Iterator<Item = &'a str>, items: &'a [Item]) -> Vec<Part> {
+fn prs(row: &[String], items: &[Item]) -> Vec<Part> {
     let mut seen: Vec<&str> = vec![];
-    for pr in row.chain(items.iter().flat_map(Item::pr_refs)) {
+    let of_row = row.iter().map(String::as_str);
+    for pr in of_row.chain(items.iter().flat_map(Item::pr_refs)) {
         if !seen.contains(&pr) {
             seen.push(pr);
         }
@@ -459,9 +461,10 @@ fn prs<'a>(row: impl Iterator<Item = &'a str>, items: &'a [Item]) -> Vec<Part> {
 fn close(row: Option<&Row>, items: &[Item]) -> Vec<Part> {
     let mut parts = vec![];
     if let Some(r) = row {
-        parts.push(match &r.closed {
+        parts.push(match &r.wire.closed {
             Some(day) => {
                 let marker = r
+                    .wire
                     .marker
                     .as_deref()
                     .map(|m| format!("  {m}"))

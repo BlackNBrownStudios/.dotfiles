@@ -722,7 +722,7 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
         sync: dir.join("sync.json"),
         fleet: dir.join("state.json"),
         prs: dir.join("prs"),
-        jobs: dir.join("jobs.jsonl"),
+        jobs: dir.join("jobs.jsonl").into(),
         quarantine: dir.join("quarantine.json"),
         run_tags: dir.join("run-tags.jsonl"),
     };
@@ -873,7 +873,7 @@ fn one_release_run(dir: &std::path::Path) -> builds::Paths {
         sync: dir.join("sync.json"),
         fleet: dir.join("state.json"),
         prs: dir.join("prs"),
-        jobs: dir.join("jobs.jsonl"),
+        jobs: dir.join("jobs.jsonl").into(),
         quarantine: dir.join("quarantine.json"),
         run_tags: dir.join("run-tags.jsonl"),
     };

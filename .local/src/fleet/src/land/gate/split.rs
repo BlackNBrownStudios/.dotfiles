@@ -47,7 +47,7 @@ fn others(c: &Ctx, hits: &[Value]) -> Vec<String> {
 
 fn search(c: &Ctx, store_ok: bool) -> open_prs::Ctx {
     open_prs::Ctx {
-        pr_ref: c.pr_ref.clone(),
+        pr_ref: c.bare_ref(),
         fj: c.fj.clone(),
         pub_dir: c.pub_dir.clone(),
         priv_dir: c.priv_dir.clone(),
@@ -105,7 +105,7 @@ fn full(pr: &Value) -> String {
 /// PR is the one this landing merges.
 fn mine(c: &Ctx, pr: &Value) -> bool {
     let forge = if c.fj.is_empty() { "gh" } else { "fj" };
-    text(pr, "forge") == forge && full(pr).eq_ignore_ascii_case(&c.pr_ref)
+    text(pr, "forge") == forge && full(pr).eq_ignore_ascii_case(&c.bare_ref())
 }
 
 /// Refuse a full landing while the PRs OPEN are, naming the way out: this PR --partial, then the others, the last with
@@ -293,6 +293,24 @@ mod tests {
         ];
         assert_eq!(others(&c, &hits), ["o/r#7"]);
         assert!(mine(&c, &hits[0]) && !mine(&c, &hits[1]));
+    }
+
+    /// An adopted Forgejo PR's ref carries its host (ar-12883): the search asks for its owner, not the host, and the
+    /// PR is still this landing's. NEGATIVE CONTROL: the host was searched as the owner, a Forgejo 400.
+    #[test]
+    fn a_host_prefixed_ref_searches_its_owner_and_is_still_this_pr() {
+        let c = Ctx {
+            pr_ref: "git.example/o/r#7".into(),
+            fj: "git.example/o/r".into(),
+            ..Ctx::default()
+        };
+        assert_eq!(search(&c, false).pr_ref, "o/r#7");
+        assert!(mine(&c, &pr("o/r", 7, "fj", "")));
+        let bare = Ctx {
+            pr_ref: "o/r#7".into(),
+            ..Ctx::default()
+        };
+        assert_eq!(bare.bare_ref(), "o/r#7");
     }
 
     /// ar-7279: an open PR whose first "Item:" line names the item stops a full landing, naming #42 --partial first and

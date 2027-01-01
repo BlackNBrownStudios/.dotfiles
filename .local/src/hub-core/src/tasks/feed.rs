@@ -87,7 +87,7 @@ pub struct Feed {
 /// Is `r` in `scope`, a (profile, project), or is there no scope?
 fn in_scope(r: &Row, scope: Option<(&str, &str)>) -> bool {
     scope.is_none_or(|(profile, project)| {
-        r.profile == profile && r.project.as_deref() == Some(project)
+        r.wire.profile == profile && r.wire.project.as_deref() == Some(project)
     })
 }
 
@@ -98,8 +98,9 @@ impl Feed {
     /// The row `project`'s `id` names, open or closed; the project matches without case.
     pub fn row(&self, project: &str, id: &str) -> Option<&Row> {
         self.rows.iter().chain(&self.done).find(|r| {
-            r.id.as_deref() == Some(id)
-                && r.project
+            r.wire.id.as_deref() == Some(id)
+                && r.wire
+                    .project
                     .as_deref()
                     .is_some_and(|p| p.eq_ignore_ascii_case(project))
         })
@@ -116,7 +117,7 @@ impl Feed {
         let mut rows: Vec<&Row> = self
             .rows
             .iter()
-            .filter(|r| r.state != "done" && in_scope(r, scope))
+            .filter(|r| r.wire.state != "done" && in_scope(r, scope))
             .collect();
         rows.sort_by_key(|r| r.sheet_key());
         rows
@@ -174,7 +175,7 @@ impl Feed {
         }?;
         let filed = (self.rows.iter().chain(&self.done))
             .filter(|r| in_scope(r, scope) && !r.is_epic())
-            .filter(|r| r.filed.as_deref() == Some(self.day.as_str()))
+            .filter(|r| r.wire.filed.as_deref() == Some(self.day.as_str()))
             .count();
         Some(format!("{tiers} | Filed today {filed}"))
     }
@@ -193,10 +194,11 @@ impl Feed {
     pub fn board_rows(&self, scope: Option<(&str, &str)>) -> Vec<&Row> {
         let mut done: Vec<&Row> = self.done.iter().filter(|r| in_scope(r, scope)).collect();
         done.sort_by(|a, b| {
-            b.closed
-                .cmp(&a.closed)
-                .then_with(|| a.project.cmp(&b.project))
-                .then_with(|| a.profile.cmp(&b.profile))
+            b.wire
+                .closed
+                .cmp(&a.wire.closed)
+                .then_with(|| a.wire.project.cmp(&b.wire.project))
+                .then_with(|| a.wire.profile.cmp(&b.wire.profile))
         });
         let mut rows = self.open_rows(scope);
         rows.extend(done);
@@ -221,7 +223,7 @@ impl Feed {
             }
         }
         for r in &mut self.rows {
-            if let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) {
+            if let (Some(p), Some(id)) = (r.wire.project.as_deref(), r.wire.id.as_deref()) {
                 let got = by.get(&(p, id));
                 r.queue = got.map(|(w, _)| (*w).to_string());
                 r.lands = got.and_then(|(_, l)| l.clone());
@@ -263,7 +265,8 @@ impl Feed {
 pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
     let out = runner.run(&["notes", "board", "--json", "--waiting"].map(String::from))?;
     let mut f: Feed = serde_json::from_str(&out).map_err(|e| format!("notes board --json: {e}"))?;
-    let (focus, rows): (Vec<Row>, Vec<Row>) = f.rows.drain(..).partition(|r| r.owner.is_none());
+    let (focus, rows): (Vec<Row>, Vec<Row>) =
+        f.rows.drain(..).partition(|r| r.wire.owner.is_none());
     f.rows = rows;
     f.rows.append(&mut f.in_waiting);
     groups::fill(
@@ -275,10 +278,10 @@ pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
     f.titles(&crate::plans::home());
     f.split_waits();
     for r in focus {
-        match f.focus.iter_mut().find(|c| c.profile == r.profile) {
+        match f.focus.iter_mut().find(|c| c.profile == r.wire.profile) {
             Some(c) => c.open += 1,
             None => f.focus.push(FocusOpen {
-                profile: r.profile,
+                profile: r.wire.profile,
                 open: 1,
             }),
         }
