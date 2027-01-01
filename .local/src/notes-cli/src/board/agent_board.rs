@@ -69,9 +69,9 @@ pub(super) fn totals(rows: &mut [FeedRow], projects: &mut [FeedProject]) -> Tota
 
 /// Dispatch's record as the fleet lease holder has it: `local` when this machine holds the lease or knows
 /// no `holder`, else the holder's own file, read by `hop`. Only the holder's passes write it, so another
-/// machine's copy is its last tenure's or none; read, it counted rows of a project that went off and
-/// printed a total the holder did not (2026-12-30, ar-12720). A failed hop leaves the groups out and
-/// says why, never this machine's copy.
+/// machine's copy is its last tenure's or none; read, it would count rows of a project that is off
+/// and print a total the holder does not. A failed hop leaves the groups out and says why, never
+/// this machine's copy.
 fn holders_record(
     holder: Option<&str>,
     local: &Path,
@@ -147,12 +147,13 @@ mod tests {
     use super::super::*;
     use super::{holders_record, recount, sort, Answer, Hop};
     use agent_core::board_count::Record;
+    use agent_core::day;
 
     // Open is the OPEN tile's count: hub-core cannot link this crate, so both suites read one
     // table (`tests/fixtures/agent-board.tsv`) and pin their rule to it.
     #[test]
     fn on_agent_board_matches_the_shared_agent_board_fixture() {
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let today = day::new(2026, 11, 30).unwrap();
         let sheet = std::path::Path::new("README.md");
         let mut n = 0;
         let rows = include_str!("../../../../../tests/fixtures/agent-board.tsv")
@@ -213,7 +214,7 @@ mod tests {
              - [/] fix(ui): started early #at/2026-11-20/0900 <!-- id:dm-4 -->\n\
              - [ ] fix(ui): an agent row ready <!-- id:dm-5 -->\n",
         );
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let today = day::new(2026, 11, 4).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
         let held: Vec<_> = rows
             .iter()
@@ -232,7 +233,7 @@ mod tests {
             "dm-2 to dm-5: the held human row alone is out, and dm-4 is started, so no open agent row"
         );
         // Negative control: the date reached, the row counts again (the gate is read, never stored).
-        let later = chrono::NaiveDate::from_ymd_opt(2026, 11, 21).unwrap();
+        let later = day::new(2026, 11, 21).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, later);
         assert!(rows.iter().all(|r| !r.held()));
         let t = totals_of(&rows, std::slice::from_ref(&proj));
@@ -271,7 +272,7 @@ mod tests {
     #[test]
     fn the_board_is_sorted_by_dispatchs_record_and_adds_up_to_its_open_rows() {
         let dir = sorted_sheet();
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let today = day::new(2026, 11, 4).unwrap();
         let (proj, mut rows) = feed_for_dir("bnb", "demo", &dir, today);
         let mut projects = [proj];
         let record: Record = serde_json::from_str(
@@ -280,7 +281,7 @@ mod tests {
                 {"project":"demo","key":"dm-3","group":"scheduled","reason":"date","on":"2026-11-20/0900"},
                 {"project":"demo","key":"dm-4","group":"next","reason":"","on":""},
                 {"project":"demo","key":"dm-6","group":"next","reason":"","on":""},
-                {"project":"demo","key":"dm-7","group":"human","reason":"ask","on":"k1"}]}"#,
+                {"project":"demo","key":"dm-7","group":"planned","reason":"ask","on":"k1"}]}"#,
         )
         .unwrap();
         let b = sort(&mut rows, &mut projects, Ok(&record));
@@ -292,8 +293,8 @@ mod tests {
         assert_eq!(b.open, 5, "dm-4 is started");
         assert_eq!(
             b.words().unwrap(),
-            "1 next, 1 planned, 1 scheduled, 1 human, 1 unsorted, 1 started",
-            "a row filed since the pass is unsorted, one behind a cancelled question is blocked"
+            "1 next, 2 planned, 1 scheduled, 1 unsorted, 1 started",
+            "a row filed since the pass is unsorted, one behind a question is planned"
         );
         let t = totals_of(&rows, &projects);
         assert_eq!((t.agent, t.human), (5, 1), "waiting human excluded");
@@ -307,7 +308,7 @@ mod tests {
         assert_eq!(sorted.dates[0].title, "fix(ui): dated");
         let dm7 = |r: &&FeedRow| r.wire.id.as_deref() == Some("dm-7");
         let asked = projects[0].waiting.iter().find(dm7);
-        assert_eq!(asked.unwrap().wire.group.as_ref().unwrap().group, "human");
+        assert_eq!(asked.unwrap().wire.group.as_ref().unwrap().group, "planned");
         let by_human = |r: &&FeedRow| r.wire.owner.as_deref() == Some("human");
         let human = rows.iter().find(by_human).unwrap();
         assert_eq!(human.wire.group, None, "a human row is in no group");
@@ -338,7 +339,7 @@ mod tests {
     #[test]
     fn a_machine_off_the_lease_counts_by_the_holders_record_whatever_its_own_copy() {
         let dir = sorted_sheet();
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let today = day::new(2026, 11, 4).unwrap();
         let local = dir.join("row-state.json");
         let count = |record: Result<Record, String>| {
             let (proj, mut rows) = feed_for_dir("bnb", "demo", &dir, today);

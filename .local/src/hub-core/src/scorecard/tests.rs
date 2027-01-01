@@ -135,7 +135,7 @@ fn the_markdown_says_each_section_as_the_hubs_draw_it() {
     for want in [
         "## Front page\n\n1 of 1 off target\n\n- You: 61.3 buzzes a day, limit 15",
         // The vital's own KPI stays on the front page; the other one past its limit is listed.
-        "## Past their limit (1)\n\nci minutes 30, limit 20",
+        "## Past their limit (1)\n\n- KPI: Past limit, ci minutes 30, limit 20",
         "## Bottlenecks (3)\n\nHours lost over the last 24h",
         // Most hours first, an unreadable row last as `?`.
         "| Sessions waiting on you | 303.2 | session-hours | hub:3 23.8h |\n| Pool queue: light | 6.9 | job-hours | 1070 jobs in 24h waited a mean 0.4m |\n| Local runs not passed | ? | editor-hours |  |",

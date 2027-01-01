@@ -1,8 +1,9 @@
 use super::*;
+use agent_core::day;
 
 #[test]
 fn a_unit_test_reads_no_machine_config() {
-    // ar-4202: the live config's orgs leaked into fixtures that share a live project's name
+    // The live config's orgs leaked into fixtures that share a live project's name
     let set = std::env::var("NOTES_CONFIG").is_ok_and(|c| !c.is_empty());
     assert_eq!(config_paths().len(), usize::from(set));
 }
@@ -19,7 +20,7 @@ fn shared_scratch(tag: &str, text: Option<&str>) -> PathBuf {
     p
 }
 
-// ar-6354: a worker reads the shared tables beside its own config, with the same flags.
+// A worker reads the shared tables beside its own config, with the same flags.
 #[test]
 fn shared_profiles_join_the_machine_config() {
     let p = shared_scratch(
@@ -118,7 +119,7 @@ fn profile_pick_hostname_map() {
 
 #[test]
 fn system_hostname_reads_the_kernel_with_no_binary_or_env() {
-    // ar-7608: a host with no `hostname` binary and no $HOSTNAME still names itself.
+    // A host with no `hostname` binary and no $HOSTNAME still names itself.
     let h = system_hostname();
     assert!(!h.is_empty());
     assert!(!h.contains('.'));
@@ -205,7 +206,7 @@ fn release_cadence_is_weekly_until_prod_and_a_partial_table_keeps_the_rest() {
 
 #[test]
 fn a_project_window_beats_the_stage_cadence_until_its_day() {
-    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+    let day = |d: &str| day::parse(d).unwrap();
     let raw: RawConfig = toml::from_str(
         "[release.windows.dodginballs]\ndays = 1\nuntil = \"2026-11-26\"\n\
              [release.windows.shape-city]\ndays = 2\n\
@@ -242,9 +243,8 @@ fn wikilink_strips_root_and_ext() {
 }
 
 /// An org declares its root and nothing else. This is the whole point of the defaults:
-/// every non-personal org was byte-identical on every one of these keys, each restating a
-/// convention that had nowhere to live, and personal's divergence read as structure rather
-/// than as the legacy override it is.
+/// the convention lives in the defaults, so an org that follows it restates none of these
+/// keys.
 #[test]
 fn an_org_is_one_line() {
     let raw: RawProfile = toml::from_str(r#"root = "~/notes/orgs/newco""#).unwrap();
@@ -259,9 +259,8 @@ fn an_org_is_one_line() {
     assert_eq!(raw.projects.as_deref(), Some("projects/current"));
 }
 
-/// The defaults must not become a straitjacket: personal overrides all ten, and that
-/// override block is what "personal is still special" now means — visible and countable
-/// instead of baked into the code.
+/// The defaults must not become a straitjacket: personal overrides all ten in its own
+/// config block, and none of that is baked into the code.
 #[test]
 fn an_explicit_key_still_beats_the_default() {
     let raw: RawProfile = toml::from_str(

@@ -1,6 +1,7 @@
 //! the status note and the stage, prio and target fields
 
 use super::*;
+use agent_core::day::{self, Day};
 use agent_core::lines::one_line;
 
 /// First real line of the summary's `<!-- STATUS:START --> … <!-- STATUS:END -->`
@@ -45,8 +46,8 @@ impl StatusNote {
 /// The labels a STATUS block carries, in the order they are written, and where each lands.
 pub(super) const STATUS_LABELS: [&str; 4] = ["Done:", "Doing:", "Next:", "Needs you:"];
 
-/// What opens the numbers the lab-status writer used to paste after `Needs you:`; the page
-/// data owns them, so a note that still carries them is read without them.
+/// What opens the numbers an older note carries after `Needs you:`; the page data owns
+/// them, so such a note is read without them.
 pub(super) const STATUS_NUMBERS: [&str; 6] = [
     "State:",
     "Waves:",
@@ -142,8 +143,8 @@ pub(super) fn is_placeholder(t: &str) -> bool {
 //
 // A project's WIRING (lab profile, type, repo, path, branch, tracker ids, release epic, tag
 // glob) is a field of its `trackers.<name>` entry in project-map.json, read with
-// `agent-core project field`. The `<!-- cockpit: -->` marker that used to carry it in `summary.md` is
-// retired: it was a second registry that six scripts grepped and nothing checked.
+// `agent-core project field`. A `<!-- cockpit: -->` marker in `summary.md` is not read: it would be
+// a second registry.
 //
 // What a person CHANGES does not belong in an HTML comment either. See the stage/group
 // section below: that is a hashtag on the sheet, where every other per-project fact is.
@@ -786,7 +787,7 @@ pub(crate) fn prio_of(dir: &Path) -> String {
 pub(super) const TARGET: &str = "Target:";
 
 /// A targeted version and the day it is promised for.
-pub(crate) type Target = (V, chrono::NaiveDate);
+pub(crate) type Target = (V, Day);
 
 /// Parse `vX.Y.Z YYYY-MM-DD`, refusing anything else: the one grammar `--set` and the head
 /// line share.
@@ -798,7 +799,7 @@ pub(super) fn parse_target(value: &str) -> Result<Target> {
     let Some(ver) = parse_version(v) else {
         bail!("'{v}' is not a version (want vX.Y.Z)");
     };
-    let Ok(on) = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d") else {
+    let Some(on) = day::parse(d) else {
         bail!("'{d}' is not a date (want YYYY-MM-DD)");
     };
     Ok((ver, on))

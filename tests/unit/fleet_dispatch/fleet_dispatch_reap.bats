@@ -135,7 +135,8 @@ real_epic_board() {
   run reconcile plans
   assert_success
   assert_equal "$(agent-queue list --json --state queued,held | jq -r '.slug + " " + (.after // "")' | paste -sd,)" 'orphan-p2 '
-  assert_output --partial 'cannot hold orphan-p3 on the board'
+  assert_output --partial 'game has no board row to file this on'
+  assert_output --partial 'orphan-p3 and the rest are not queued'
   [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a plan whose waiting phase was refused is marked filed"
   rm -f "$FLEET_DISPATCH_DIR/plans-filed"
   # held with nothing filed (its epic: new proposal waits): not marked filed, so the next pass tries again (ar-5605)
@@ -419,8 +420,14 @@ esac; exit 0'
   [ ! -e "$FLEET_DISPATCH_DIR/plans-unfiled/old.md" ] || fail "a filed plan kept its failure: $(cat "$FLEET_DISPATCH_DIR/plans-unfiled/old.md")"
 }
 
+# dropped_row <id> <marker> [text] -- one row of the board feed, as `notes` prints it (a dropped row has no `closed` date).
+dropped_row() {
+  jq -cn --arg i "$1" --arg m "id:$1 $2" --arg t "${3:-fix: x}" \
+    '{project: "game", owner: "agent", id: $i, state: "done", closed: null, dup: null, marker: $m, prs: [], text: $t, raw: $t, details: [], tags: []}'
+}
+
 # ar-11546: an orphan has the phases its taken rows closed ticked, so plans_unqueued counts only the plans with work left.
-@test "reconcile_plans ticks each open phase of an orphan whose every taken row closed done (ar-11546)" {
+@test "reconcile_plans ticks a phase whose taken rows closed done (ar-11546), and defers one whose row or epic was dropped and files it no more (ar-13216)" {
   unset AGENT_CALLER_FAKE
   stub agent-ask 'echo other-session'
   approved_plan orphan gone-session '- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five'
@@ -443,11 +450,41 @@ esac; exit 0'
   assert_success
   grep -qxF -- '- [x] P1 one, takes gm-5 (o/r#12)' "$SANDBOX/orphan.md" || fail "a phase whose row landed a PR stayed open: $(cat "$SANDBOX/orphan.md")"
   grep -qxF -- '- [x] P2 two (takes gm-6) (no PR: row gm-6)' "$SANDBOX/orphan.md" || fail "a phase whose row closed done with no PR stayed open"
-  # a dropped row, a row still open beside a closed one, and a phase that takes no row stay open
-  grep -qxF -- '- [ ] P3 three (takes gm-7)' "$SANDBOX/orphan.md" || fail "a phase whose row was dropped was ticked"
+  grep -qxF -- '- [-] P3 three (takes gm-7) (dropped: row gm-7)' "$SANDBOX/orphan.md" || fail "a phase whose row was dropped was not deferred"
+  # a row still open beside a closed one, and a phase that takes no row stay open
   grep -qxF -- '- [ ] P4 four (takes gm-5) (takes gm-8)' "$SANDBOX/orphan.md" || fail "a phase with a row still open was ticked"
   grep -qxF -- '- [ ] P5 five' "$SANDBOX/orphan.md" || fail "a phase that takes no row was ticked"
   grep -q 'ticked phase 1 of orphan.md: the rows it takes (gm-5) closed (o/r#12)' "$FLEET_DISPATCH_JOURNAL"
+
+  # 2026-12-31: P2 to P6 of a plan were filed again after the human dropped their rows and epic (ar-13216)
+  plan_reconcile_fixture
+  # NEGATIVE CONTROL: with no row dropped, the pass files the plan
+  approved_plan kept gone-session '- [ ] P1 one\n- [ ] P2 two'
+  run reconcile plans
+  assert_success
+  grep -qF '/kept.md' "$NOTES_FIXTURE/aq-adds" || fail "a plan with no row dropped was not filed"
+
+  # a plan filed before is passed over for that record alone, so each case below is a plan of its own
+  approved_plan taken gone-session '- [ ] P1 one (takes gm-1)\n- [ ] P2 two <!-- row:gm-2 -->'
+  approved_plan byhand gone-session '- [ ] P1 one\n- [ ] P2 two'
+  approved_plan epic gone-session
+  # the epic line sits above the checklist, as `add --plan` writes it
+  printf '# Plan\nepic: gm-5\n\n## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/epic.md"
+  { dropped_row gm-1 'dropped: human: not wanted'
+    dropped_row gm-2 'dropped: human: not wanted'
+    dropped_row gm-3 'dropped: human: not wanted' 'feat(x): P1: one, before P2 (plan byhand)'
+    dropped_row gm-4 'dropped: human: not wanted' 'chore(x): finish plan byhand: P2 two'
+    dropped_row gm-5 'dropped: human: not wanted'; } > "$NOTES_FIXTURE/board.rows"
+  run reconcile plans
+  assert_success
+  local open; open=$(grep -H '^- \[ \]' "$SANDBOX"/{taken,byhand,epic}.md || true)
+  assert_equal "$open" ''
+  grep -qxF -- '- [-] P1 one (takes gm-1) (dropped: row gm-1)' "$SANDBOX/taken.md"
+  grep -qxF -- '- [-] P1 one (dropped: row gm-3)' "$SANDBOX/byhand.md"
+  grep -qxF -- '- [-] P2 two (dropped: row gm-4)' "$SANDBOX/byhand.md"
+  grep -qxF -- '- [-] two (dropped: epic gm-5)' "$SANDBOX/epic.md"
+  run grep -E '/(taken|byhand|epic)\.md' "$NOTES_FIXTURE/aq-adds"
+  assert_failure
 }
 
 @test "plans_orphaned keys a plan by its file name: one approved from two account dirs is one line (ar-6523)" {

@@ -23,6 +23,7 @@ pub(super) mod redgreen;
 mod resource;
 mod review;
 
+pub(super) use prcache::{gate_pr, Asks};
 pub use resource::resource_held;
 
 /// after_status of a board row that was dropped or is gone; no item closes with this status.
@@ -382,7 +383,7 @@ pub fn rbw_pending(spec: &str, listing: &str) -> String {
 /// `at/`): it never releases, so it holds as dead.
 fn board_form(tag: &str) -> bool {
     [
-        "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "ci/", "after/", "rbw:",
+        "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "ci/", "after/", "rbw:", "at:",
     ]
     .iter()
     .any(|p| tag.starts_with(p))
@@ -1252,6 +1253,10 @@ pub(super) mod tests {
             "at/2026-12-08/1300"
         );
         assert_eq!(e.hold("", "at/2026-12-08/1200", "", "", false).why, "");
+        // A time no clock or calendar has never opens: dead in either spelling, never open.
+        for t in "at:25:99 at:2026-02-31T09:00 at/2599 at/2026-02-31/0900".split(' ') {
+            assert!(e.hold("", t, "", "", false).dead, "{t}");
+        }
     }
 
     #[test]

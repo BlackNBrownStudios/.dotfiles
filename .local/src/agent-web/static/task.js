@@ -100,7 +100,7 @@ function taskSection(s) {
 }
 
 function taskHtml(d) {
-  return taskHead(d) + (tkst.msg ? `<div class="cline${tkst.bad ? " capwarn" : " muted"}" role="status">${esc(tkst.msg)}</div>` : "") + errPanels(d.errors) + (d.sections || []).map(taskSection).join("");
+  return taskHead(d) + (tkst.msg ? (tkst.bad ? errPanel(tkst.msg, { id: "t-msg" }) : `<div class="cline muted" role="status">${esc(tkst.msg)}</div>`) : "") + errPanels(d.errors) + (d.sections || []).map(taskSection).join("");
 }
 
 // The heavy reads, by a fold key's kind: each answers { html } for the fold or throws its why.

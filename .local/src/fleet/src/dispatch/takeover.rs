@@ -271,8 +271,8 @@ fn announce(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git as sh_git;
     use fleet_base::test_util::calls::Script;
-    use fleet_base::test_util::sub::git as sh_git;
     use fleet_base::test_util::Scratch;
 
     fn it(text: &str) -> Value {
@@ -410,9 +410,9 @@ mod tests {
         let i = it(r#"{"project":"game","branch":"fix/x@abc1234","open_pr":"o/game#5"}"#);
         let s = Script::new();
         quiet(&s);
-        // NEGATIVE CONTROL: a recorded PR or a report is never set again
+        // NEGATIVE CONTROL: a recorded PR or a report is never set again, whatever its open_pr:
         for done in [
-            r#"{"pr":"o/game#3"}"#,
+            r#"{"pr":"o/game#3","open_pr":"o/game#99"}"#,
             r#"{"report":"r.md","open_pr":"o/game#5"}"#,
         ] {
             assert_eq!(
