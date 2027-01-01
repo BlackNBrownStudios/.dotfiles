@@ -397,7 +397,7 @@ pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<Value> {
             ])
         })
         .collect();
-    let text = std::fs::read_to_string(verdicts).unwrap_or_default();
+    let text = fleet_store::dispatch_conf::verdicts_read(verdicts).unwrap_or_default();
     out.extend(json::values(&text).iter().filter(|v| called(v)).map(|v| {
         let tier = v.or("tier", &empty);
         let level = if tier == &empty {

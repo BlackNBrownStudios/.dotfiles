@@ -302,14 +302,15 @@ fn record_cleared(p: &str, key: &str, aid: &str) -> bool {
         ("at", s(&clock::local_is(clock::now()))),
     ]);
     let file = fleet_store::dispatch_conf::verdicts_file();
-    agent_core::files::append(&file, format!("{}\n", cleared.to_json())).is_ok()
+    fleet_store::dispatch_conf::verdicts_append(&file, &format!("{}\n", cleared.to_json())).is_ok()
 }
 
 /// The agent row's failed records since its last `cleared`: their count, whether one holds at once, and their
 /// reasons, plain ASCII and at most 600 long.
 fn failures(p: &str, key: &str) -> (usize, bool, String) {
     let text =
-        std::fs::read_to_string(fleet_store::dispatch_conf::verdicts_file()).unwrap_or_default();
+        fleet_store::dispatch_conf::verdicts_read(&fleet_store::dispatch_conf::verdicts_file())
+            .unwrap_or_default();
     let mine: Vec<Value> = text
         .lines()
         .filter_map(json::parse)
@@ -1133,7 +1134,7 @@ fn post_options(ask: &str) -> String {
 
 /// Whether ask_failed_rows posted the ask: a `cleared` verdict names it. One posted before 2026-11-23 was an approval.
 fn cleared_ask(aid: &str) -> bool {
-    std::fs::read_to_string(fleet_store::dispatch_conf::verdicts_file())
+    fleet_store::dispatch_conf::verdicts_read_raw(&fleet_store::dispatch_conf::verdicts_file())
         .unwrap_or_default()
         .lines()
         .filter_map(json::parse)

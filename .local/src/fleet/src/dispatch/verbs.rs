@@ -12,7 +12,7 @@ use super::reads;
 use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use fleet_base::call::say;
 use fleet_base::Verb;
-use fleet_store::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
+use fleet_store::dispatch_conf::{verdicts_file, verdicts_read, Conf, EX_CONFIG};
 use fleet_store::stage_hold::{stage_held, stage_line, stages, HOLD_BIN};
 use std::path::PathBuf;
 
@@ -125,12 +125,22 @@ pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
         say("fleet-dispatch", &e);
         EX_CONFIG
     };
-    let Ok(text) = std::fs::read(file.unwrap_or_else(verdicts_file)) else {
-        return Ok(Vec::new());
+    // No log (or no log name, as the bats' /dev/null) is no verdicts; any other fault is not.
+    let text = match verdicts_read(&file.unwrap_or_else(verdicts_file)) {
+        Ok(t) => t,
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+            ) =>
+        {
+            return Ok(Vec::new())
+        }
+        Err(e) => return Err(refuse(format!("the verdicts could not be read: {e}"))),
     };
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
     let cut = Some((fleet_base::clock::now() - DISPATCH_SKIP_TTL_HOURS * 3600) as f64);
-    super::records::latest_verdicts(&String::from_utf8_lossy(&text), tries, cut).map_err(|e| {
+    super::records::latest_verdicts(&text, tries, cut).map_err(|e| {
         say("fleet-dispatch", &e);
         1
     })

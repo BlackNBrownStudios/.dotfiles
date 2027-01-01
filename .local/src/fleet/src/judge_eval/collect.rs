@@ -299,10 +299,11 @@ fn my_calls(here: &[String]) -> Result<Vec<Value>, String> {
 }
 
 fn read_verdicts() -> Result<Vec<Value>, String> {
-    let p = agent_core::store::dispatch_dir().join("verdicts.jsonl");
-    let text = match p.exists() {
-        true => std::fs::read_to_string(&p).map_err(|e| e.to_string())?,
-        false => String::new(),
+    let p = fleet_store::dispatch_conf::verdicts_file();
+    let text = match fleet_store::dispatch_conf::verdicts_read(&p) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.to_string()),
     };
     objects(&text, "verdicts")
 }
