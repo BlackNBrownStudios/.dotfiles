@@ -220,6 +220,39 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
   assert_success
   assert_output --partial 'kick: held (agent-hold dispatch)'
   assert_not_called 'wt new'
+  # A green PR's land is finished work, so the green reap still starts under the hold (ar-13075).
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"'
+  touch "$FLEET_DISPATCH_DIR/.green"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_called 'unit=fleet-dispatch-reap'
+  [ ! -e "$FLEET_DISPATCH_DIR/.green" ] || fail "the held kick left the green marker unread"
+  assert_not_called 'wt new'
+  # 2026-12-28: #7148's review sat 69 min unstarted behind this hold. A validate item starts under it; a runners hold or load keeps it (ar-13080).
+  review_item
+  run_room 5
+  stub agent-hold 'echo "held: $2 since 2026-12-28T08:00:00-0800 by agent-1: a full line"; exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_output --partial 'kick: held (agent-hold dispatch)'
+  stub agent-hold '[ "$2" = dispatch ] || exit 0; echo "held: $2 since 2026-12-28T08:00:00-0800 by agent-1: a full line"; exit 1'
+  local restore="$NOTES_FIXTURE/systemctl.show.fleet-restore.service.ActiveState"
+  echo activating > "$restore"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  rm "$restore"
+  local load; load=$(cat "$DISPATCH_LOADAVG")
+  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_not_called 'wt new'
+  echo "$load" > "$DISPATCH_LOADAVG"
+  # headroom counts the one it may start, and still names the hold.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -r '[.could_start, .runnable, .held_kind] | @tsv' <<<"$output")" $'1\t2\thold'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial 'the validate items start past the dispatch hold'
+  [ -n "$(qitem running review)" ] || fail "the review did not start under the dispatch hold: $output"
+  [ -n "$(qitem queued mine)" ] || fail "a plain item started under the dispatch hold"
+  : > "$NOTES_FIXTURE/calls.log"
   stub agent-hold 'exit 0'
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick

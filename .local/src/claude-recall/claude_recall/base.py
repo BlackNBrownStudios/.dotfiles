@@ -145,6 +145,22 @@ def blocks_to_text(content, include_thinking=False):
     return "\n".join(p for p in parts if p)
 
 
+def turn_of(rec):
+    """The (role, content) of a record that is one turn of the conversation, else None. A message the
+    human sent while the session worked is stored as a `queued_command` attachment, never as a user
+    record; a task notice or a peer's message queued the same way is not theirs. agent-core's
+    `queued_prompt` picks the same records, and `sessions_prompts.bats` holds both to one transcript."""
+    kind = rec.get("type")
+    if kind in ("user", "assistant"):
+        msg = rec.get("message")
+        return (msg.get("role", kind), msg.get("content")) if isinstance(msg, dict) else None
+    att = rec.get("attachment")
+    if (kind == "attachment" and isinstance(att, dict) and att.get("type") == "queued_command"
+            and att.get("commandMode") == "prompt" and (att.get("origin") or {}).get("kind") == "human"):
+        return "user", att.get("prompt")
+    return None
+
+
 def project_of(rec, path):
     """Friendly project label: prefer cwd basename, else encoded dir name."""
     cwd = rec.get("cwd")
