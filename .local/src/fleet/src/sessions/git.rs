@@ -247,9 +247,39 @@ pub fn fetch_once(dir: &str, cache: &str) {
     }
     pass_fill(&Path::new(cache).join(format!("fetched_{slug}")), || {
         let rem = canonical_remote(dir, cache);
-        git_ok(dir, &["fetch", "-q", &rem]);
+        fetch_within(dir, &rem, cache, FETCH_SECS);
         String::new()
     });
+}
+
+/// Seconds one fetch of a pass may take.
+const FETCH_SECS: &str = "15"; // measured: max 2.7 s over 36 fetches of three repos, GitHub and Forgejo (2026-12-31)
+
+/// `git fetch` of `rem`, ended after `secs`. A host that drops packets holds git past two minutes, and
+/// one such fetch a tick timed fleet-state.service out nine times running (ar-12480), so a host that ran
+/// past it is marked (`hung_<host>`) and not asked again this pass. The facts then read the last fetch.
+fn fetch_within(dir: &str, rem: &str, cache: &str, secs: &str) {
+    let url = remote::git(dir, &["remote", "get-url", rem]).unwrap_or_default();
+    let host = remote::url_host(&url);
+    let mark = Path::new(cache).join(format!("hung_{host}"));
+    if !host.is_empty() && mark.exists() {
+        return;
+    }
+    let ran = fleet_base::status(
+        Command::new("timeout")
+            .args(["-k", "5", secs, "git", "-C", dir, "fetch", "-q", rem])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
+    // timeout's 124, or 137 once -k had to kill.
+    if !ran.is_ok_and(|s| matches!(s.code(), Some(124 | 137))) {
+        return;
+    }
+    eprintln!("fleet-sessions: git fetch of {rem} in {dir} did not finish in {secs}s: {host} is not fetched again this pass");
+    if !host.is_empty() {
+        files::report_write(&mark, std::fs::write(&mark, ""));
+    }
 }
 
 #[cfg(test)]
@@ -552,6 +582,25 @@ pub(crate) mod tests {
         fetch_once(d, &pass);
         fetch_once(d, "");
         assert_eq!(tip("refs/remotes/forgejo/master"), None);
+    }
+
+    /// ar-12480: a forge that takes the connection and never answers.
+    #[test]
+    fn a_hung_host_ends_the_fetch_and_is_asked_once_a_pass() {
+        let s = Scratch::new("fetch-hung");
+        let (pass, _) = dirs(&s);
+        let forge = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = forge.local_addr().unwrap();
+        for repo in ["a", "b"] {
+            git(&s.0, &["init", "-q", repo]);
+            let wt = s.0.join(repo);
+            let url = format!("git://{at}/{repo}.git");
+            git(&wt, &["remote", "add", "forgejo", &url]);
+            fetch_within(wt.to_str().unwrap(), "forgejo", &pass, "1");
+        }
+        assert!(Path::new(&pass).join("hung_127.0.0.1").exists());
+        forge.set_nonblocking(true).unwrap();
+        assert_eq!(std::iter::from_fn(|| forge.accept().ok()).count(), 1);
     }
 
     #[test]
