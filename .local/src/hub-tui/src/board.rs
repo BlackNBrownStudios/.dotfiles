@@ -710,7 +710,7 @@ pub(crate) mod tests {
             l,
             [
                 "PROVIDERS",
-                "provider-status not read: provider-status exited 127"
+                "Providers not read provider-status not read: provider-status exited 127"
             ]
         );
         assert!(plain(&providers(None, Palette::default(), 80)[1]).contains("Reading"));

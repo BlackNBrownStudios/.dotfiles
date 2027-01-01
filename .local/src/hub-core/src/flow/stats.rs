@@ -34,7 +34,7 @@ pub fn verdict(r: &Rail) -> Vec<Part> {
         .flat_map(|(who, s)| said(who, s))
         .collect();
     if let Some(n) = &r.moves_note {
-        out.push(Part::line(n.full(), Tone::Dim));
+        out.push(Part::line(n.full(), Tone::Plain));
     }
     out
 }
@@ -89,10 +89,12 @@ pub fn stages(read: Result<Option<Vec<StageRow>>, String>, k: &Keys, paged: bool
 
 /// Why a Stats table is not drawn, in red: `Stages not read: no snapshot yet`.
 pub(super) fn not_read(what: &str, why: &str) -> Part {
-    Part::line(
-        &format!("{what} {}: {why}", crate::reading::NOT_READ),
-        Tone::Bad,
-    )
+    Part::Tiles {
+        tiles: vec![
+            crate::view::Tile::figure("Read", crate::reading::NOT_READ, Tone::Bad)
+                .noted(&format!("{what} {}: {why}", crate::reading::NOT_READ)),
+        ],
+    }
 }
 
 fn stages_table(rows: &[StageRow], view: Option<Summary>) -> Table {
@@ -215,6 +217,7 @@ mod tests {
                     t.cols.iter().map(|c| c.name).collect::<Vec<_>>().join(","),
                 ),
                 Part::Line { runs } => ("line", runs[0].text.full().to_string()),
+                Part::Tiles { tiles } => ("tiles", tiles[0].sub[0].text.full().to_string()),
                 _ => ("other", String::new()),
             })
             .collect()
@@ -243,11 +246,11 @@ mod tests {
         // NEGATIVE CONTROL: no snapshot, or one unread, draws no table, only why.
         assert_eq!(
             kinds(&stages(Ok(None), &k, true)),
-            [("line", "Stages not read: no snapshot yet".to_string())]
+            [("tiles", "Stages not read: no snapshot yet".to_string())]
         );
         assert_eq!(
             kinds(&stages(Err("bad json".into()), &k, true)),
-            [("line", "Stages not read: bad json".to_string())]
+            [("tiles", "Stages not read: bad json".to_string())]
         );
     }
 
