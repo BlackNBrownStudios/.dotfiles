@@ -49,7 +49,7 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 - Gates never poll with `gh run watch`; share one cached run list per machine. Why: per-gate polling spent the fleet's API limit.
 - On a GitHub base with a merge queue the queue tests and merges the combined tree; `main` is merged into a branch only to resolve a conflict. Only the human changes dotfiles' `merge_queue` rule (the table below). Stuck queue: [docs/operations/merge-queue.md](../../../docs/operations/merge-queue.md).
 - `queue-guard` fails a dotfiles queue run on a fork head, and `fast`, `ui`, `rust`, `notes` and `lint` fail at once when the group's ref is gone. A cut shard reads red. There the first red `fast` shard cancels the others. Why: entries behind wait on the gate.
-- agent-land on a queue base merges nothing up, enqueues with `gh pr merge --auto` (urgent: a jump), ends there, and while main reads red on a test the PR does not touch, ends unqueued; dispatch lands it on green (`redmain` gate). Behaviour: `.local/src/fleet/src/land/usage.txt`.
+- agent-land on a queue base merges nothing up, enqueues with `gh pr merge --auto` (urgent: a jump) and ends; while main is red on a test the PR leaves alone, dispatch lands it on green (`redmain`). Behaviour: `.local/src/fleet/src/land/usage.txt`.
 
   | Ruleset key | Value | Why | Change it when |
   | --- | --- | --- | --- |
