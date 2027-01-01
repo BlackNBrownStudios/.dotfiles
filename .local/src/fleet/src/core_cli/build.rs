@@ -53,7 +53,7 @@ pub fn run(args: &[String]) -> i32 {
     let Some((verb, rest)) = args.split_first() else {
         return usage("build: no verb");
     };
-    let o = match parse(rest) {
+    let o = match parse(rest, verb == "run") {
         Ok(o) => o,
         Err(e) => return usage(&format!("build {verb}: {e}")),
     };
@@ -72,7 +72,9 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-fn parse(args: &[String]) -> Result<Opts, String> {
+/// The options and the words left. With `cmd` (run) the first other word starts CMD, whose own options are its own;
+/// otherwise options may follow a word, as `turn --fd N DOT [OPTS]` has them.
+fn parse(args: &[String], cmd: bool) -> Result<Opts, String> {
     let mut o = Opts::default();
     let mut it = args.iter();
     fn val<'a>(
@@ -102,17 +104,17 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--first" => o.first = true,
             "--quiet" => o.quiet = true,
             "--idle" => o.idle = true,
-            "--" => {
-                o.rest = it.cloned().collect();
-                break;
-            }
+            "--" => break,
             s if s.starts_with("--") => return Err(format!("unknown option {s}")),
             _ => {
-                o.rest = std::iter::once(a.clone()).chain(it.cloned()).collect();
-                break;
+                o.rest.push(a.clone());
+                if cmd {
+                    break;
+                }
             }
         }
     }
+    o.rest.extend(it.cloned());
     Ok(o)
 }
 
@@ -224,6 +226,28 @@ mod tests {
         assert_eq!(code(&["claim"]), usage);
         assert_eq!(code(&["why"]), usage);
         assert_eq!(code(&["why", "x"]), usage);
+    }
+
+    #[test]
+    fn turn_takes_options_after_its_dot_and_run_leaves_cmds_own_to_cmd() {
+        let words = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let o = super::parse(
+            &words(&[
+                "--fd", "7", "runs/.b", "--wait", "5", "--need", "light", "--next",
+            ]),
+            false,
+        );
+        let o = o.expect("autopull's turn call parses");
+        assert_eq!(
+            (o.rest, o.fd, o.wait, o.next),
+            (words(&["runs/.b"]), Some(7), Some(5), true)
+        );
+        let o = super::parse(&words(&["cargo", "build", "--quiet"]), true)
+            .expect("a bare command parses");
+        assert_eq!(
+            (o.rest, o.quiet),
+            (words(&["cargo", "build", "--quiet"]), false)
+        );
     }
 
     #[test]
