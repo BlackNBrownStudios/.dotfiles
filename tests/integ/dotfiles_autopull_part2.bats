@@ -573,7 +573,7 @@ LANDING
   assert_called 'agentctl reload --if-stale'
 }
 
-@test "a pass whose agent-core is gone or cannot run a build builds it first with no turn, then the rest through it (ar-12986)" {
+@test "a pass whose agent-core is gone or cannot run a build builds it first with no turn, then every crate through it (ar-12986)" {
   rust_tool aaa aaa-front 500 front
   rust_tool fleet agent-core 500 front
   local bin="$PUB/.local/src/target/release/agent-core" kind
@@ -592,13 +592,24 @@ STUB
     assert_success
     refute_output --partial 'not rebuilt'
     run grep -o -- '--bin [a-z-]* in' "$NOTES_FIXTURE/calls.log"
-    assert_output "$(printf '%s\n' '--bin agent-core in' '--bin aaa-front in')"
+    assert_output "$(printf '%s\n' '--bin agent-core in' '--bin aaa-front in' '--bin agent-core in')"
     run "$bin" build why 75
     assert_success
   done
-  run grep -c 'cargo builds agent-core outside the build queue' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  run grep -c 'outside the build queue' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   assert_output 2
-  # Negative control: an agent-core that works takes its turn like any other, in the order of the links.
+  # A build of it that fails is tried once a round, and every crate is said as not rebuilt.
+  rm -rf "$bin" "$(build_dir)"
+  : >"$NOTES_FIXTURE/calls.log"
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --after-round
+  assert_success
+  assert_line --partial 'building it failed, agent-core not rebuilt'
+  assert_equal "$(grep -c -- '--bin agent-core in' "$NOTES_FIXTURE/calls.log")" 1
+  rm "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_success
+  # Negative control: an agent-core that works takes its turn like any other.
   rm -rf "$(build_dir)"
   : >"$NOTES_FIXTURE/calls.log"
   run "$PULL" --now "$PUB"
@@ -606,7 +617,7 @@ STUB
   run grep -o -- '--bin [a-z-]* in' "$NOTES_FIXTURE/calls.log"
   assert_output "$(printf '%s\n' '--bin aaa-front in' '--bin agent-core in')"
   run grep -c 'outside the build queue' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
-  assert_output 2
+  assert_output 4
 }
 
 @test "an after build is installed as it ends, so a later crate's failed build does not hold it back (ar-11420)" {

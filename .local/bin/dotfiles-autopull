@@ -113,7 +113,7 @@ BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 # the workspace's target dir, kept between passes so a build is incremental.
 # Several GB, so in the cache.
 BUILD_DIR="${DOTFILES_AUTOPULL_BUILD_DIR:-$CACHE_DIR/build}"
-BUILD_TICKET='' BUILD_FIRST_HELD='' FRONT_PLAIN='' # FRONT_PLAIN: front_ready's; the others set by turn (its ticket in $BUILD_DIR/runs, held on fd 7) and build_first (fd 6)
+BUILD_TICKET='' BUILD_FIRST_HELD='' # set by turn (its ticket in $BUILD_DIR/runs, held on fd 7) and build_first (fd 6)
 # The pid of the after build compiling now (its timeout); the mark a staged build leaves when it stops that build
 # (after_give_way), so the after round reads the stop as giving way, not as a failed build; and the pid of the staged
 # build waiting for its turn, so an after build that starts after that wait began gives way at once (staged_waits).
@@ -380,11 +380,10 @@ sync_tree() {
 # member (member_pkgs), so each resolves one feature set and shares their crates: built alone, notes compiled the fleet lib again,
 # 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
-  local rev crate bins member b rel skip out rc left deadline how key new crates pkgs='' synced='' CRATE_NEED='' i=0 again=0 once='' moved='' todo=()
-  local AGENT_CORE=$AGENT_CORE FRONT_PLAIN='' # front_ready sets both
+  local rev crate bins member b rel skip out rc left deadline how key new crates pkgs='' synced='' CRATE_NEED='' i=0 again=0 once='' moved='' todo=() AGENT_CORE=$AGENT_CORE
   BUILT='' CI_TOOK=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
-  crates=$(rust_crates "$rev" "$2" | front_first)
+  crates=$(rust_crates "$rev" "$2")
   [ "$2" != staged ] || pkgs=$(member_pkgs "${REPOS[0]}" "$rev" <<<"$crates")
   mapfile -t todo <<<"$crates"
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
@@ -402,12 +401,12 @@ build_at() {
     if ! command -v cargo >/dev/null 2>&1; then
       announce "~: cargo not found, $bins not rebuilt"
       continue
-    elif ! front_ready "$bins"; then
-      announce "~: ${AGENT_CORE/#"$HOME"/\~} cannot run a build, $bins not rebuilt; run fleet-bootstrap"
-      continue
     elif [ "$left" -le 0 ]; then
       announce "~: build budget of ${BUILD_SECS}s spent, $bins not rebuilt"
       CUT=1
+      continue
+    elif ! front_ready; then
+      announce "~: no agent-core here can run a build and building it failed, $bins not rebuilt; report in ${LOG/#"$HOME"/\~}"
       continue
     fi
     out='' skip=''
@@ -528,8 +527,7 @@ build_crate() {
   for bin in $6; do args+=(--bin "$bin"); done
   if [ "$3" = after ] && command -v timeout >/dev/null 2>&1; then
     # In the background, so its timeout's pid is the one after_give_way stops, and that stop reaches every rustc.
-    in_turn
-    timeout "$left" "${IN_TURN[@]}" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&- 6>&- &
+    timeout "$left" "$AGENT_CORE" build run --ticket "$BUILD_TICKET" ${BUILD_JOBS:+--jobs "$BUILD_JOBS"} -- env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&- 6>&- &
     # The round's kind (a --build round's, named, is no pass's to stop: served_preempt) before the ticket, which may be empty.
     write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0)) ${BUILD_NAMES:+named}${BUILD_NAMES:-full} $BUILD_TICKET"
     # A staged build that began its wait before that pid was written stopped nothing, so this build stops its own child.

@@ -9,32 +9,18 @@
 # front_up -> agent-core can run a build: it is there, starts, and has the build group (`build why` reads nothing).
 front_up() { "$AGENT_CORE" build why 75 >/dev/null 2>&1; }
 
-# front_first -> rust_crates' lines on stdin, the one that builds agent-core first while it cannot run a build, since
-# every other build runs through it.
-front_first() { if front_up; then cat; else awk -F'\t' '(" " $2 " ") ~ / agent-core / { print; next } { rest = rest $0 "\n" } END { printf "%s", rest }'; fi; }
-
-# front_ready <bins> -> 0 when build_at can build <bins>: through agent-core, the one this round built when the one in
-# place cannot run a build; or, for the crate that holds agent-core itself, with no turn and no cap (FRONT_PLAIN), as
-# fleet-bootstrap builds it. So a host whose agent-core is gone or broken still builds the fix. AGENT_CORE and
-# FRONT_PLAIN are build_at's locals.
+# front_ready -> 0 when AGENT_CORE (build_at's local) can run build_at's builds: the one in place, else the build tree's (an
+# earlier round's, or CI's), else one built there now at build_at's rev with no turn and no cap, as fleet-bootstrap builds
+# it. So a host whose agent-core is gone or broken still builds the fix, that crate's own build installs it, and a
+# build of it that failed is not tried again for the round's next crate.
 front_ready() {
-  FRONT_PLAIN=''
+  local built="$BUILD_TREE/target/.local/src/release/agent-core"
   front_up && return
-  case $'\n'$BUILT in
-    */agent-core$'\n'*) AGENT_CORE="$BUILD_TREE/target/.local/src/release/agent-core"; front_up; return ;;
-  esac
-  [[ " $1 " == *' agent-core '* ]] || return
-  FRONT_PLAIN=1
-  log "~: agent-core cannot run a build, so cargo builds $1 outside the build queue"
-}
-
-# in_turn -> IN_TURN, the words before a build's command that run it in this shell's turn (FRONT_PLAIN: niced, no more)
-in_turn() {
-  if [ -n "$FRONT_PLAIN" ]; then
-    IN_TURN=(nice -n 19 env ${BUILD_JOBS:+CARGO_BUILD_JOBS="$BUILD_JOBS"})
-  else
-    IN_TURN=("$AGENT_CORE" build run --ticket "$BUILD_TICKET" ${BUILD_JOBS:+--jobs "$BUILD_JOBS"} --)
-  fi
+  [ "$AGENT_CORE" != "$built" ] && AGENT_CORE=$built || return
+  front_up && return
+  log "~: agent-core cannot run a build, so cargo builds it first, outside the build queue"
+  sync_tree "$rev" && (cd "$BUILD_TREE/src/.local/src" && CARGO_TARGET_DIR="$BUILD_TREE/target/.local/src" capped "$left" nice -n 19 cargo build --release --quiet -p fleet --features front --bin agent-core) >>"$LOG" 2>&1 6>&-
+  front_up
 }
 
 # turn <secs|''> release|light [--next]: take this shell's build turn (`agent-core build turn`) on a ticket it holds on
@@ -42,7 +28,6 @@ in_turn() {
 # or 76 when it never came (build_why), and then no ticket is left. The deploy's builds take it with its claim (build_first).
 turn() {
   local dot rc=0
-  [ -z "$FRONT_PLAIN" ] || return 0
   mkdir -p "$BUILD_DIR/runs" || return 1
   dot="$BUILD_DIR/runs/.build-${BASHPID:-$$}-$RANDOM"
   exec 7>"$dot"
@@ -83,9 +68,6 @@ build_first_end() {
 # build runs (`agent-core build run`: its own memory-capped scope, at most BUILD_JOBS jobs, nice 19, idle IO). A
 # failed build, the OOM kill of its own scope included, is retried by the next pass.
 building() {
-  local secs=$1
-  shift
-  in_turn
-  capped "$secs" "${IN_TURN[@]}" "$@" 7>&- 6>&-
+  capped "$1" "$AGENT_CORE" build run --ticket "$BUILD_TICKET" ${BUILD_JOBS:+--jobs "$BUILD_JOBS"} -- "${@:2}" 7>&- 6>&-
 }
 # Rust or bash: Bash: glue, holds autopull's ticket and claim on the shell's fds 6 and 7 for agent-core build turn, claim and run, with no queue logic | carried by: stays | system: dispatch

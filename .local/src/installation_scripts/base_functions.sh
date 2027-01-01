@@ -507,17 +507,6 @@ build_tool() {
 # installer_agent_core -> the agent-core build_tool runs each build through; DOTFILES_AGENT_CORE names another (tests).
 installer_agent_core() { echo "${DOTFILES_AGENT_CORE:-$HOME/.dotfiles/.local/bin/agent-core}"; }
 
-# installer_core_ready -> 0 once agent-core is built, from fleet-bootstrap, which on a tree with no .git stops
-# there. Each build then runs the way dotfiles-autopull's do (`agent-core build run`): its own memory-capped scope,
-# so a build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and in its
-# turn among the host's builds (ar-10550).
-installer_core_ready() {
-    bootstrap_fleet "$HOME/.dotfiles" agent-core
-    [[ -x "$(installer_agent_core)" ]] && return 0
-    log_warn "agent-core is not built, so no local Rust tool is; run fleet-bootstrap once the build is fixed."
-    return 1
-}
-
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
@@ -557,8 +546,11 @@ build_local_rust_tools() {
     )
     [[ ${#names[@]} -gt 0 ]] || return 0
 
-    # core: whether agent-core can run a build here, asked at the first tool that needs one, so a tree of prebuilt
-    # tools links them with no cargo run. 'no' builds no later tool and still links each that has its binary.
+    # core: with no .git, the agent-core each build runs through (`agent-core build run`, as dotfiles-autopull's do: its own
+    # memory-capped scope, so a build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1,
+    # ar-10035), in its turn among the host's builds (ar-10550)). fleet-bootstrap builds it, which on such a tree stops
+    # there, at the first tool that needs a build, so prebuilt tools are linked with no cargo run. 'no' (not built, or
+    # no room came) builds no later tool and still links the prebuilt ones.
     local by_autopull='' core=''
     if [[ -d "$HOME/.dotfiles/.git" ]]; then
         by_autopull=1
@@ -570,8 +562,8 @@ build_local_rust_tools() {
     for i in "${!names[@]}"; do
         name=${names[i]} bin=${bins[i]}
         if [[ -z "$by_autopull" ]] && ! [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
-            [[ -n "$core" ]] || { installer_core_ready && core=yes || core=no; }
-            [[ "$core" == yes ]] || continue
+            [[ -n "$core" ]] || { bootstrap_fleet "$HOME/.dotfiles" agent-core; core=$(installer_agent_core); [[ -x "$core" ]] || { log_warn "agent-core is not built, so no local Rust tool is; run fleet-bootstrap once the build is fixed."; core=no; }; }
+            [[ "$core" != no ]] || continue
             build_tool "$name" "${dirs[i]}" "${bin##*/}" || { [[ $? -ne 76 ]] || core=no; continue; }
         elif [[ ! -x "$bin" ]]; then
             log_warn "$name has no build; dotfiles-autopull's next pass tries it again."
