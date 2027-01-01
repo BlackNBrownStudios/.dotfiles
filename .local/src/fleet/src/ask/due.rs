@@ -5,8 +5,8 @@
 
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
-    answer, board, check, consent, delay, err, floor, judge, learn, list, relay, route, session,
-    Say,
+    answer, board, check, consent, delay, err, floor, judge, learn, list, prs, relay, route,
+    session, Say,
 };
 use crate::store::set;
 use crate::store::text::oneline;
@@ -727,6 +727,8 @@ fn dated_word(question: &str) -> Option<String> {
 /// on, `<project> <id> <action> <reason>`; with `dry` it only prints them.
 ///   - A question that names a board row the human answered an ask on after it was posted is
 ///     cancelled as a duplicate of that answer, when no live session waits on it.
+///   - An ask whose question names only PRs that have all merged or closed, the last after it was
+///     posted, is cancelled as moot, a live session's too: that session is done waiting.
 ///   - An audit whose row's queue item landed after it was posted is cancelled as moot.
 ///   - An ask whose task row was dropped, with no hand-off and no open row gated on it, is
 ///     cancelled as moot, the drop's words its evidence.
@@ -776,7 +778,7 @@ pub fn expire(env: &Env, dry: bool) -> Out {
         } else {
             Moot::default()
         };
-        if moot.any() && any_session(env, &ask) {
+        if moot.session_keeps() && any_session(env, &ask) {
             moot = Moot::default();
         }
         if parked && !moot.any() {
@@ -808,11 +810,12 @@ fn any_session(env: &Env, a: &Ask) -> bool {
         .any(|s| session::alive(s).unwrap_or(true))
 }
 
-/// What makes a pending ask moot: a board row the human answered since (`row`, ask id, said), an
+/// What makes a pending ask moot: every PR it names done (how each ended), a board row the human answered since (`row`, ask id, said), an
 /// audit whose row landed (`row`, pr), the row its task works dropped (`row`, the drop's words), or
 /// the day its question named passing (the word).
 #[derive(Default)]
 struct Moot {
+    prs: Option<String>,
     row: Option<(String, String, String)>,
     landed: Option<(String, String)>,
     dropped: Option<(String, String)>,
@@ -821,10 +824,17 @@ struct Moot {
 
 impl Moot {
     fn any(&self) -> bool {
-        self.row.is_some()
+        self.prs.is_some()
+            || self.row.is_some()
             || self.landed.is_some()
             || self.dropped.is_some()
             || self.dated.is_some()
+    }
+
+    /// Whether a live session that waits on the ask keeps it open. Not once its PRs are all done: an
+    /// idle session stays alive for days, and its question is over (ar-12903).
+    fn session_keeps(&self) -> bool {
+        self.any() && self.prs.is_none()
     }
 }
 
@@ -835,6 +845,7 @@ struct Expiry {
     dated_h: i64,
     codes: Vec<String>,
     answers: HashMap<String, (i64, String, String)>,
+    prs: prs::Store,
     landed_rows: HashMap<String, Option<(i64, String)>>,
     /// Each task row read this pass: the drop's words when it is dropped with no hand-off.
     dropped_rows: HashMap<String, Option<String>>,
@@ -880,6 +891,7 @@ impl Expiry {
             dated_h: n(&conf[2]),
             codes,
             answers,
+            prs: prs::Store::default(),
             landed_rows: HashMap::new(),
             dropped_rows: HashMap::new(),
             open_gates: None,
@@ -891,6 +903,10 @@ impl Expiry {
     fn moot(&mut self, env: &Env, ask: &Ask, born: i64) -> Moot {
         let mut m = Moot::default();
         let question = ask.get("question");
+        m.prs = self.prs.settled(question, ask.get("repo"), born);
+        if m.prs.is_some() {
+            return m;
+        }
         let named = if self.codes.is_empty() {
             None
         } else {
@@ -1042,8 +1058,11 @@ impl Expiry {
     }
 }
 
-/// Why an ask is moot, when the sheet row or the landed work it asked about already settled it.
+/// Why an ask is moot, when the PRs it names, the sheet row or the landed work it asked about already settled it.
 fn moot_reason(moot: Moot, born: i64) -> Option<String> {
+    if let Some(ends) = moot.prs {
+        return Some(format!("moot: {ends} after this was asked"));
+    }
     if let Some((r, aid, said)) = moot.row {
         return Some(format!(
             "duplicate of {aid}: the human answered \"{said}\" on row {r} after this was asked"
@@ -1455,5 +1474,103 @@ mod tests {
             said_out.contains("not a whole number of days"),
             "{said_out}"
         );
+    }
+
+    #[test]
+    fn expire_withdraws_an_ask_once_every_pr_it_names_merged_or_closed_and_keeps_an_open_ones() {
+        use fleet_base::test_util::{calls::Script, write, Scratch};
+        let s = Scratch::new("expire-prs");
+        let ask = |id: &str, created: &str, more: &str| {
+            write(
+                &s.0.join(format!("asks/demo/{id}.md")),
+                &format!("id: {id}\nproject: demo\nstatus: pending\ncreated: {created}\n{more}\n"),
+            )
+        };
+        let (before, after) = ("2026-12-30T10:00:00-0800", "2026-12-31T10:00:00-0800");
+        ask("A1merged", before, "question: PR o/r#1 is green; retry it?");
+        ask("A2closed", before, "question: Land r#2 past its gate?");
+        ask("A3both", before, "question: #1 or #2 first?\nrepo: o/r");
+        // NEGATIVE CONTROLS: an open PR, one of two open, a bare number with no repo, a question
+        // asked once its PR was in, one a queue item waits on, one the human parked
+        ask("B1open", before, "question: Merge o/r#3?");
+        ask("B2half", before, "question: Fold o/r#3 into o/r#1?");
+        ask("B3bare", before, "question: Merge #1?");
+        ask("B4later", after, "question: o/r#1 is in; restart the hub?");
+        ask("B5held", before, "question: Merge o/r#1 now?");
+        ask(
+            "B6parked",
+            before,
+            "question: Merge o/r#1 later?\nparked_until: 2999-01-01T00:00:00Z",
+        );
+        write(&s.0.join("park.conf"), "IDLE_DAYS=99999\n");
+        let env = || {
+            Env::for_test(
+                s.0.join("asks"),
+                &[
+                    (
+                        "AGENT_ASK_PARK_CONF",
+                        s.0.join("park.conf").to_str().unwrap(),
+                    ),
+                    ("AGENT_ASK_QUEUE_CMD", "aq"),
+                ],
+            )
+        };
+        let rows = r#"[
+            {"number":1,"state":"MERGED","merged_at":"2026-12-31T01:00:00Z","closed_at":"2026-12-31T01:00:00Z"},
+            {"number":2,"state":"CLOSED","merged_at":null,"closed_at":"2026-12-31T02:00:00Z"},
+            {"number":3,"state":"OPEN","merged_at":null,"closed_at":null}]"#;
+        let held = "item\tB5held\tapprove\n";
+        // A store that is behind answers with its rows and exit 1: nothing is withdrawn on it.
+        {
+            let sh = Script::new();
+            sh.ok("aq ask-holds", held)
+                .ok("schedules-sync repos", r#"[{"repo":"o/r"}]"#)
+                .on("schedules-sync prs o/r --state all", 1, rows, "");
+            assert_eq!(expire(&env(), false), (String::new(), 0));
+        }
+        let sh = Script::new();
+        sh.ok("aq ask-holds", held)
+            .ok("schedules-sync repos", r#"[{"repo":"o/r"}]"#)
+            .ok("schedules-sync prs o/r --state all", rows);
+        let (out, rc) = expire(&env(), false);
+        assert_eq!(rc, 0);
+        assert_eq!(
+            out.lines().collect::<Vec<_>>(),
+            [
+                "demo\tA1merged\tcancel\tmoot: o/r#1 merged after this was asked",
+                "demo\tA2closed\tcancel\tmoot: o/r#2 closed after this was asked",
+                "demo\tA3both\tcancel\tmoot: o/r#1 merged, o/r#2 closed after this was asked",
+            ]
+        );
+        assert_eq!(sh.count("schedules-sync prs"), 1, "one read a repo a pass");
+        let status = |id: &str| {
+            Ask::read(&s.0.join(format!("asks/demo/{id}.md")))
+                .unwrap()
+                .get("status")
+                .to_string()
+        };
+        for id in ["A1merged", "A2closed", "A3both"] {
+            assert_eq!(status(id), "cancelled", "{id}");
+        }
+        for id in [
+            "B1open", "B2half", "B3bare", "B4later", "B5held", "B6parked",
+        ] {
+            assert_eq!(status(id), "pending", "{id}");
+        }
+    }
+
+    #[test]
+    fn a_live_session_keeps_a_moot_ask_open_unless_its_prs_are_done() {
+        let dated = Moot {
+            dated: Some("today".into()),
+            ..Moot::default()
+        };
+        let prs = Moot {
+            prs: Some("o/r#1 merged".into()),
+            ..Moot::default()
+        };
+        assert!(dated.session_keeps());
+        assert!(!prs.session_keeps());
+        assert!(!Moot::default().session_keeps());
     }
 }
