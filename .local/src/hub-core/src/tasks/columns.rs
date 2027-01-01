@@ -163,8 +163,8 @@ impl crate::table::Row for Row {
     }
 
     /// The groups are dispatch's: with its record unread only a row its sheet marks `doing` has one,
-    /// and a 0 on the others would say the board is clear. The same holds for Home's list: with nothing
-    /// read from it there is no `human` chip.
+    /// and a 0 on the others would say the board is clear. Rows alone cannot say Home was
+    /// read, so its `human` chip at 0 is `needs::Listed::chips`'s to add.
     fn counted(rows: &[&Self], chip: &str) -> bool {
         if chip == ON_YOU {
             return rows.iter().any(|r| r.need.is_some());

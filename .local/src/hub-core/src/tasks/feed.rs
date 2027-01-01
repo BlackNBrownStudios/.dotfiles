@@ -82,9 +82,9 @@ pub struct Feed {
     /// notes-cli (`waiting.rs`). `None` from a notes that predates it.
     #[serde(rename = "inbox")]
     pub waiting: Option<waiting::Waiting>,
-    /// Home's Needs you as rows ([`super::needs::rows`]), set by a surface that holds its own feed.
+    /// Home's Needs you ([`super::needs::Listed`]), set by a surface that holds its own feed.
     #[serde(skip)]
-    pub needs: Vec<Row>,
+    pub needs: super::needs::Listed,
 }
 
 /// Is `r` in `scope`, a (profile, project), or is there no scope?
@@ -195,7 +195,7 @@ impl Feed {
     /// The board's rows: the open ones as `open_rows` orders them, then the closed ones newest
     /// first, each day's by project, so Done reads as the days' work, and last Home's Needs you.
     pub fn board_rows(&self, scope: Option<(&str, &str)>) -> Vec<&Row> {
-        self.board_with(&self.needs, scope)
+        self.board_with(&self.needs.rows, scope)
     }
 
     /// [`Feed::board_rows`] with `needs` in place of its own, for a feed kept in a shared cache.

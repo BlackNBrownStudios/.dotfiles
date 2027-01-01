@@ -80,6 +80,7 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     let view = View::new::<Row>(&q.q, &q.s, &q.sort, &q.dir);
     let (kept, mut table) =
         view.shown_page(&rows, q.pg.parse().unwrap_or(1), layout::page_rows("tasks"));
+    table.states = r.needs.chips(table.states);
     if let Some(first) = table.states.first_mut() {
         first.state = FIRST_CHIP.into();
         first.means = Some(hub_core::display::Shown::note(FIRST_MEANS));

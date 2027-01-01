@@ -365,6 +365,22 @@ fn a_human_chip_short_of_home_says_why() {
     );
     let none = needs::Listed::of(Err("timed out"), &feed);
     assert!(none.rows.is_empty());
+    // Nothing waiting is a 0 on the chip, in its place; a Home not read, or read in part, is no number.
+    home.errors.clear();
+    home.needs.clear();
+    let drawn = |l: &needs::Listed| -> Vec<(String, usize)> {
+        let chips = crate::table::View::new::<Row>("", "", "", "").states::<Row>(&[]);
+        (l.chips(chips).into_iter())
+            .map(|c| (c.state.into_owned(), c.n))
+            .collect()
+    };
+    let zero = drawn(&needs::Listed::of(Ok(&home), &feed));
+    let at = zero.iter().position(|c| c.0 == needs::ON_YOU).unwrap();
+    assert_eq!((zero[at].1, zero[at + 1].0.as_str()), (0, "epics"));
+    home.errors = vec![Shown::note("asks: not readable")];
+    for l in [&none, &needs::Listed::of(Ok(&home), &feed)] {
+        assert!(drawn(l).iter().all(|c| c.0 != needs::ON_YOU));
+    }
     assert!(none
         .unread
         .unwrap()

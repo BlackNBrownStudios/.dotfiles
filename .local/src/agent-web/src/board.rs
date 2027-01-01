@@ -170,6 +170,7 @@ fn shown(f: &Feed, needs: &Listed, q: &BoardQuery) -> Value {
     let rows = f.board_with(&needs.rows, q.scope.split_once('/'));
     let view = View::new::<Row>(&q.q, &q.s, &q.sort, &q.dir);
     let (mut kept, mut table) = view.summary(&rows);
+    table.states = needs.chips(table.states);
     let all: Vec<&Row> = kept.iter().map(|r| **r).collect();
     let mut labels = tasks::section_labels(&all, view.sorted::<Row>());
     let page = q.pg.parse().unwrap_or(1);

@@ -228,7 +228,12 @@ impl DataTable {
     /// The state chips with their counts (the one in force in the head style), the query and
     /// the sort.
     pub fn status<R: Row>(&self, rows: &[R], p: Palette) -> Vec<Span<'static>> {
-        let mut out = self.chips(rows, p);
+        self.status_over::<R>(&self.view.states(rows), p)
+    }
+
+    /// [`DataTable::status`] over `chips`, for a table that adds one its rows cannot give.
+    pub fn status_over<R: Row>(&self, chips: &[Chip], p: Palette) -> Vec<Span<'static>> {
+        let mut out = self.chips_of(chips, p);
         out.extend(self.asked::<R>(p));
         out
     }

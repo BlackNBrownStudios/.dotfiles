@@ -512,6 +512,7 @@ fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
 pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>, Option<usize>) {
     let all = scoped(f, v);
     let rows = v.table.view.apply(&all);
+    let chips = f.needs.chips(v.table.view.states(&all));
     let mut out = vec![
         clip_line(
             heading(
@@ -522,11 +523,7 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
                 },
                 format!(
                     "  {}",
-                    tasks::count::words(
-                        &v.table.view.state,
-                        &v.table.view.states(&all),
-                        rows.len()
-                    )
+                    tasks::count::words(&v.table.view.state, &chips, rows.len())
                 ) + &f
                     .agent_tiers(scope(v))
                     .map_or(String::new(), |t| format!("; {t}")),
@@ -534,7 +531,7 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
             ),
             w,
         ),
-        clip_line(Line::from(v.table.status(&all, p)), w),
+        clip_line(Line::from(v.table.status_over::<Row>(&chips, p)), w),
         status_line(v, p, w),
     ];
     if v.project.is_none() && !f.focus.is_empty() {
@@ -939,9 +936,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_home_read_whole_with_nothing_waiting_shows_human_0() {
+        let (mut f, v) = (fixture(), every_owner());
+        assert!(!text(&f, &v, 200).contains("human 0"), "Home not read");
+        f.needs.whole = true;
+        assert!(
+            text(&f, &v, 200).contains("human 0"),
+            "{}",
+            text(&f, &v, 200)
+        );
+    }
+
+    #[test]
     fn a_needs_you_row_takes_no_write_and_opens_no_sheet() {
         let mut f = fixture();
-        f.needs = vec![Row {
+        f.needs.rows = vec![Row {
             need: Some(tasks::needs::Waits {
                 key: "ask:a1".into(),
                 words: "Question".into(),

@@ -9,6 +9,7 @@ use super::{Feed, Row, OWNERS};
 use crate::display::Shown;
 use crate::home::{Home, Need};
 use crate::links::Link;
+use crate::table::{Chip, Row as _};
 
 /// The chip that lists what waits on the human: Home's Needs you, row for row.
 pub const ON_YOU: &str = "human";
@@ -73,12 +74,15 @@ pub fn rows(needs: &[Need], f: &Feed) -> Vec<Row> {
 pub struct Listed {
     pub rows: Vec<Row>,
     pub unread: Option<Shown>,
+    /// Home was read whole, so no rows here is a true 0. False before any read.
+    pub whole: bool,
 }
 
 impl Listed {
     pub fn of(home: Result<&Home, &str>, f: &Feed) -> Listed {
         match home {
             Ok(h) => Listed {
+                whole: h.errors.is_empty(),
                 rows: rows(&h.needs, f),
                 unread: (!h.errors.is_empty()).then(|| {
                     let why: Vec<&str> = h.errors.iter().map(Shown::full).collect();
@@ -88,7 +92,33 @@ impl Listed {
             Err(e) => Listed {
                 rows: Vec::new(),
                 unread: Some(Shown::note_led("Needs you was not read", e)),
+                whole: false,
             },
         }
+    }
+
+    /// A table's chips with the `human` chip at 0 when Home was read whole and no row here is in them.
+    /// The table draws that chip only over a need's row, since rows alone cannot say Home was read.
+    pub fn chips(&self, mut chips: Vec<Chip>) -> Vec<Chip> {
+        if !self.whole || chips.iter().any(|c| c.state == ON_YOU) {
+            return chips;
+        }
+        let place = |state: &str| Row::STATES.iter().position(|s| *s == state);
+        // The first chip has a surface's own word on the Tasks tab, which is not one of `STATES`.
+        let at = (chips.iter())
+            .position(|c| place(&c.state) > place(ON_YOU))
+            .unwrap_or(chips.len());
+        chips.insert(
+            at,
+            Chip {
+                state: ON_YOU.into(),
+                n: 0,
+                tone: None,
+                means: (Row::LEGEND.iter())
+                    .find(|(w, _)| *w == ON_YOU)
+                    .map(|(_, m)| Shown::note_kept(m)),
+            },
+        );
+        chips
     }
 }

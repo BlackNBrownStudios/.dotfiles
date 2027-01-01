@@ -1112,7 +1112,7 @@ impl App {
     /// again, and the selection follows `was`.
     pub(super) fn needs_in(&mut self, was: Option<hub_core::tasks::Row>) {
         let needs = match &self.tasks {
-            Some(Ok(f)) => hub_core::tasks::needs::rows(&self.home_build().needs, f),
+            Some(Ok(f)) => hub_core::tasks::needs::Listed::of(Ok(&self.home_build()), f),
             _ => return,
         };
         if let Some(Ok(f)) = self.tasks.as_mut() {
