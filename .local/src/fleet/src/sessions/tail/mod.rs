@@ -48,6 +48,7 @@ pub const CELLS: &[&str] = &[
     "dlive",
     "landers",
     "parkn",
+    "outn",
     "wend",
     "askids",
     "askfor",
@@ -164,8 +165,6 @@ pub trait Reads {
     fn watch_wait(&self, item_of: &str, text: &str, items: &str) -> String;
     fn nudged(&self, sid: &str, fact: &str) -> bool;
     fn escalated(&self, sid: &str, fact: &str) -> bool;
-    /// The close mark `$CLOSED/<sid>` exists.
-    fn closed(&self, sid: &str) -> bool;
     fn labels(&self, sid: &str) -> String;
     /// `agent-core project for-path`: the project a path belongs to.
     fn project_of(&self, path: &str) -> String;
@@ -553,7 +552,7 @@ pub fn fact_step(c: &Cells, v: &Verdict, r: &dyn Reads) -> Fact {
     }
     let sid = c.v("sid");
     Fact {
-        nudged: r.nudged(sid, &fact) || r.closed(sid),
+        nudged: r.nudged(sid, &fact),
         escalated: r.escalated(sid, &fact),
         bucket,
         blk,
@@ -681,6 +680,7 @@ const COLS: &[Col] = {
         WaitProject,
         Or("iat", "-"),
         Or("dialog", "-"),
+        Or("outn", "0"),
     ]
 };
 

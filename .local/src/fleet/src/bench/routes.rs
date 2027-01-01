@@ -2,9 +2,8 @@
 //! files (`triage_shape`), the watch readers its title, key, row and fault come from, and the
 //! `triage --route` and `--coverage` readers fleet-triage answers with. The route table
 //! (`TRIAGE_ROUTES`) and a watch's `fault:` are POSIX EREs, matched by libc's regcomp as bash's `=~`
-//! matched them (fleet_base::ere). Each fn keeps the name of the bash function it replaced; fleet-bench's
-//! lib/core.sh `routes_store` wrappers call them through `fleet-bench store` (cli), and native/reds
-//! in process.
+//! matched them (fleet_base::ere). fleet-triage, native/reds and hub-core
+//! call them in process; sentinel-manifest asks `store watch-fault` (cli).
 
 mod coverage;
 
@@ -12,8 +11,7 @@ use super::watch::{fail_subject, is_stage_red, red_lines, Sed};
 use crate::board_keys::{key_watch, WATCH_KEY_ERE, WATCH_ROW_RESERVED_ERE};
 use crate::triage_files::nonempty;
 pub use crate::triage_files::{
-    process_env, read_table, routed, setting, settings_sh, tab_read, table_at, table_of, Line,
-    SETTINGS,
+    process_env, read_table, routed, setting, tab_read, table_at, table_of, Line,
 };
 use agent_core::md;
 use fleet_base::ere::{collate, Ere};
@@ -30,13 +28,15 @@ pub(crate) fn is_ifs(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }
 
-/// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1; under a test script, a line `Script::said` reads.
+/// fleet-bench's `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1; under a test script, a line `Script::said` reads.
 pub(super) fn say(msg: &str) {
     #[cfg(test)]
     if fleet_base::test_util::calls::said(msg) {
         return;
     }
-    fleet_base::call::say("fleet-bench", msg);
+    if std::env::var("SAY_QUIET").as_deref() != Ok("1") {
+        crate::stream::err_line(&format!("fleet-bench: {msg}"));
+    }
 }
 
 /// A file's lines as awk and grep read them (a last line with no newline included); a missing or
@@ -85,7 +85,7 @@ pub(crate) fn cut_comment(s: &str) -> &str {
     s
 }
 
-/// What every routes op reads: the paths and settings the bash took from fleet-bench's globals.
+/// What every routes op reads: its paths and settings.
 pub struct Ctx {
     pub routes: String,
     pub watches: String,
@@ -770,24 +770,6 @@ mod tests {
         assert_eq!(c.watches, "/w");
         let bad = env(&[("HOME", "/h"), ("TRIAGE_SYSTEM_SKILLS", "six")]);
         assert!(Ctx::from_env(&bad, "/s").is_err());
-    }
-
-    #[test]
-    fn settings_sh_is_safe_to_eval() {
-        let sh = settings_sh();
-        assert_eq!(sh.lines().count(), SETTINGS.len());
-        assert!(sh.starts_with(": \"${TRIAGE_ROUTES:=$HOME/.config/agentctl/triage-routes}\"\n"));
-        for (k, v) in SETTINGS {
-            assert!(
-                k.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'),
-                "{k}"
-            );
-            let rest = v.strip_prefix("$HOME/").unwrap_or(v);
-            assert!(
-                !rest.contains(['$', '"', '`', '\\', '}', '\n']),
-                "{k}'s default holds a shell character: {v}"
-            );
-        }
     }
 
     #[test]

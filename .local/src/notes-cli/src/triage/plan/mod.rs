@@ -28,6 +28,7 @@ use super::link::{epics_open, Epic};
 use super::model::{self, clean, jstr};
 use super::{field, run_cmd, words, Out, NOTES};
 use crate::reasons::Reason;
+use agent_core::day;
 use clap::Args as ClapArgs;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -339,7 +340,7 @@ impl Plan {
         if let Some(rc) = self.twin_answer(row, &ans) {
             return rc;
         }
-        let day = chrono::Local::now().format("%m%d").to_string();
+        let day = day::text_as(day::today(), "%m%d");
         match brief::plan_brief(row, &ans, self.backfill, &day) {
             Err((fault, declined)) if declined && !self.backfill => {
                 self.line_refused(row, &fault, "")

@@ -1,6 +1,7 @@
 //! The stamped rows an add, a filing, a split or a standing epic writes.
 
 use super::*;
+use agent_core::day;
 
 /// The rows [`new_rows`] stamps: one per text, all with the same version, marker and details.
 pub(super) struct NewRows<'a> {
@@ -45,7 +46,7 @@ pub(super) fn new_rows(
         marker,
         details,
     } = rows;
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let code = project_map::Registry::load().and_then(|r| r.code(name));
     if code.is_none() {
         eprintln!(

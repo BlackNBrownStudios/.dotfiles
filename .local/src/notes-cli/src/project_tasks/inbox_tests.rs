@@ -97,6 +97,7 @@ fn rows(texts: &[&str]) -> Filing {
             to: None,
             details: Vec::new(),
         },
+        gated: false,
     }
 }
 

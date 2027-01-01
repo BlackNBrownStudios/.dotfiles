@@ -53,10 +53,21 @@ pub fn page(s: &Schedules, rows: &[&Schedule], table: Summary, open: &str) -> Ve
     let read = s.ci_read();
     let mut parts = vec![
         Part::Tiles { tiles: tiles(s) },
-        Part::line(&read, Tone::warn_if(s.ci_at.is_none(), Tone::Dim)),
+        Part::Tiles {
+            tiles: vec![Tile::figure(
+                "CI read",
+                &read,
+                Tone::warn_if(s.ci_at.is_none(), Tone::Plain),
+            )],
+        },
     ];
     for e in &s.errors {
-        parts.push(Part::line(&format!("unread: {}", e.full()), Tone::Warn));
+        parts.push(Part::Tiles {
+            tiles: vec![
+                Tile::figure("Schedule sources", crate::reading::NOT_READ, Tone::Warn)
+                    .noted(&format!("unread: {}", e.full())),
+            ],
+        });
     }
     parts.push(Part::table(Table {
         id: "sched",
@@ -200,10 +211,10 @@ fn detail(r: &Schedule, now: i64) -> Section {
     };
     let mut parts = vec![];
     if r.purpose.is_empty() {
-        parts.push(Part::line(
-            "no purpose written: it says what it is, not why it runs",
-            Tone::Warn,
-        ));
+        parts.push(Part::Tiles {
+            tiles: vec![Tile::figure("Purpose", "Missing", Tone::Warn)
+                .noted("no purpose written: it says what it is, not why it runs")],
+        });
     }
     let texts = [
         ("Why it exists", r.purpose.full()),

@@ -1,29 +1,14 @@
-//! The triage and watch store ops (`fleet-bench store triage-*`, `watch-*`): the flags of
-//! fleet-triage's and sentinel-watch.sh's calls read into triage.rs and watch.rs, and their text
-//! printed. Each reads its flags before
-//! stdin, so a wrong call fails at once. What is red now and the cleanup holds are native
+//! The `triage-routed` and `watch-uncovered` store ops: the flags of the tests' and
+//! sentinel-watch.sh's calls read into routes.rs and watch.rs, and their text printed. Each reads its flags before stdin,
+//! so a wrong call fails at once. What is red now and the cleanup holds are native
 //! (bench/native/reds).
 //!
-//! The triage ops (fleet-triage's helpers, triage.rs):
-//!
-//! - `triage-log-recent --recur N`: of log_lines' lines on stdin, log_recent's keys (`runner <name>`
-//!   and each signature its newest N runs logged).
-//! - `triage-watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first
-//!   line is all digits, else nothing (a missing file too); exits 1 when the file cannot be read.
 //! - `triage-routed [--routes FILE] [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one
 //!   a line, the first FILE line whose ERE matches routes, else R, else none; no FILE is the
 //!   TRIAGE_ROUTES setting.
-//! - `triage-settings`: `: "${NAME:=default}"` for each triage setting (routes::SETTINGS), the
-//!   defaults fleet-bench evals.
-//!
-//! The watch reader ops (sentinel-watch.sh's rules, watch.rs); a test exits 0 or 1:
-//!
-//! - `watch-level MANIFEST STATE_DIR`: the trip's level, no newline; `watch-stale MANIFEST
-//!   [LASTRUN [NOW]]`: stale past three intervals.
-//! - `watch-uncovered STATE_DIR W --quarantine DIR`: each red line no quarantine cover has;
-//!   `watch-quarantined STATE_DIR W [NOW] --quarantine DIR`: an open quarantine covers every red.
+//! - `watch-uncovered STATE_DIR W --quarantine DIR`: each red line no quarantine cover has (watch.rs).
 
-use super::cli::{flags_only, known_flags, print, stdin_bytes, text_of, whole, Fail};
+use super::cli::{flags_only, known_flags, print, text_of, Fail};
 use super::{routes, triage, watch};
 use fleet_base::call::{need, Call};
 use std::path::Path;
@@ -31,70 +16,21 @@ use std::path::Path;
 /// Runs one of triage.rs's or watch.rs's ops; false for any other op.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        // by name: the other triage-* and watch-* ops (triage-route, watch-row, ...) are routes.rs's
-        "triage-log-recent" | "triage-watch-since" | "triage-routed" | "triage-settings" => {
-            triage_op(c)?
-        }
-        "watch-level" | "watch-stale" | "watch-uncovered" | "watch-quarantined" => watch_op(c)?,
+        // by name: watch-fault is routes.rs's
+        "triage-routed" => triage_op(c)?,
+        "watch-uncovered" => uncovered_op(c)?,
         _ => return Ok(false),
     }
     Ok(true)
 }
 
-/// The op's words, `min` to `max` of them, after refusing a flag outside `known`.
-fn words<'a>(c: &'a Call, min: usize, max: usize, known: &[&str]) -> Result<&'a [String], String> {
-    known_flags(c, known)?;
-    if c.words.len() < min || c.words.len() > max {
-        return Err(format!("{} takes {min} to {max} words", c.op));
-    }
-    Ok(&c.words)
-}
-
-/// An epoch word, now for an empty or missing one (`${3:-$(date +%s)}`).
-fn now_word(c: &Call, i: usize) -> Result<i64, String> {
-    match c.words.get(i).map(String::as_str) {
-        None | Some("") => Ok(fleet_base::clock::now()),
-        Some(w) => w.parse().map_err(|_| format!("{}: {w} is no epoch", c.op)),
-    }
-}
-
-/// A test op's answer as its exit status.
-fn status(yes: bool) -> Result<(), Fail> {
-    if yes {
-        Ok(())
-    } else {
-        Err(Fail::No)
-    }
-}
-
-/// The watch reader ops (watch.rs): sentinel-watch.sh's rules, each a function there.
-fn watch_op(c: &Call) -> Result<(), Fail> {
-    match c.op.as_str() {
-        "watch-level" => {
-            let w = words(c, 2, 2, &[])?;
-            print(&watch::trip_level(&w[0], &w[1]))
-        }
-        "watch-stale" => {
-            let w = words(c, 1, 3, &[])?;
-            let lastrun = w.get(1).map_or("", String::as_str);
-            status(watch::is_stale(&w[0], lastrun, now_word(c, 2)?))
-        }
-        "watch-uncovered" => {
-            let w = words(c, 2, 2, &["--quarantine"])?;
-            let lines = watch::uncovered(need(c, "--quarantine")?, &w[0], &w[1]);
-            print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
-        }
-        "watch-quarantined" => {
-            let w = words(c, 2, 3, &["--quarantine"])?;
-            status(watch::quarantined(
-                need(c, "--quarantine")?,
-                &w[0],
-                &w[1],
-                now_word(c, 2)?,
-            ))
-        }
-        op => Err(Fail::Usage(format!("no op {op}"))),
-    }
+fn uncovered_op(c: &Call) -> Result<(), Fail> {
+    known_flags(c, &["--quarantine"])?;
+    let [state, name] = c.words.as_slice() else {
+        return Err(Fail::Usage("watch-uncovered takes STATE_DIR W".into()));
+    };
+    let lines = watch::uncovered(need(c, "--quarantine")?, state, name);
+    print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
 }
 
 /// Replace a triage pass's since file whole (a temp file renamed over it), so a reader never sees half.
@@ -136,81 +72,25 @@ pub fn red_rows(
 }
 
 fn triage_op(c: &Call) -> Result<(), Fail> {
-    let text = match c.op.as_str() {
-        "triage-log-recent" => {
-            flags_only(c, &["--recur"])?;
-            let recur = whole::<usize>(c, "--recur")?;
-            return print(&triage::logs(&stdin_bytes()?, recur).recent(recur));
-        }
-        "triage-watch-since" => {
-            flags_only(c, &["--watch-state", "--watch"])?;
-            let (state, w) = (need(c, "--watch-state")?, need(c, "--watch")?);
-            let since = triage::watch_since(Path::new(state), w).map_err(Fail::Read)?;
-            since.map_or(String::new(), |s| s + "\n")
-        }
-        "triage-routed" => {
-            flags_only(c, &["--routes", "--unrouted"])?;
-            let table = routes::table_at(c.flag("--routes"))?;
-            routes::routed(&table, &text_of(None)?, c.flag("--unrouted"))
-        }
-        "triage-settings" => {
-            flags_only(c, &[])?;
-            routes::settings_sh()
-        }
-        op => return Err(Fail::Usage(format!("no op {op}"))),
-    };
-    print(&text)
+    flags_only(c, &["--routes", "--unrouted"])?;
+    let table = routes::table_at(c.flag("--routes"))?;
+    print(&routes::routed(
+        &table,
+        &text_of(None)?,
+        c.flag("--unrouted"),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::cli::{run, EX_USAGE};
-    use fleet_base::call::Call;
-    use fleet_base::test_util::{write, Scratch};
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
     }
 
     #[test]
-    fn a_routes_triage_op_is_left_to_routes() {
-        for op in ["triage-route", "triage-lookup", "triage-coverage"] {
-            let c = Call::parse(&[op.to_string()], &[]).unwrap();
-            assert!(matches!(super::op(&c), Ok(false)), "{op} is routes.rs's");
-        }
-    }
-
-    #[test]
-    fn a_kept_op_checks_its_flags_before_it_reads_stdin() {
-        assert_eq!(
-            run_args(&["triage-log-recent", "--recur", "2", "--state-dir", "/d"]),
-            EX_USAGE
-        );
-        assert_eq!(run_args(&["triage-watch-since", "--watch", "w"]), EX_USAGE);
-    }
-
-    #[test]
-    fn the_watch_tests_answer_by_status_and_refuse_a_wrong_call() {
-        let s = Scratch::new("cli-watch-ops");
-        let d = s.0.display().to_string();
-        write(&s.0.join("w/s.yaml"), "interval: 1m\n");
-        let m = format!("{d}/w/s.yaml");
-        assert_eq!(run_args(&["watch-stale", &m, "1000", "1181"]), 0);
-        assert_eq!(run_args(&["watch-stale", &m, "1000", "1180"]), 1);
-        assert_eq!(
-            run_args(&["watch-stale", &m, ""]),
-            1,
-            "never polled is not stale"
-        );
-        assert_eq!(run_args(&["watch-stale", &m, "1000", "soon"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["watch-quarantined", "/st", "a", "--quarantine", "/none"]),
-            1
-        );
-        assert_eq!(
-            run_args(&["watch-level", &m]),
-            EX_USAGE,
-            "needs the state dir"
-        );
+    fn uncovered_refuses_a_call_without_the_watch() {
+        assert_eq!(run_args(&["watch-uncovered", "/st"]), EX_USAGE);
     }
 }

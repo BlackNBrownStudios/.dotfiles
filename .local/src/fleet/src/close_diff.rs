@@ -9,6 +9,7 @@
 use agent_core::scratch::RunDir;
 use fleet_base::json::{self, Value};
 use fleet_base::signals;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -112,8 +113,8 @@ fn run(args: &[String]) -> Result<i32, String> {
         own,
     };
     let doc = json::parse(&String::from_utf8_lossy(&body)).unwrap_or_default();
-    let va = r.verdicts(&args[0], "a", &local)?;
-    let vb = r.verdicts(&args[1], "b", &local)?;
+    let va = r.verdicts(&args[0], "a")?;
+    let vb = r.verdicts(&args[1], "b")?;
     let lines = diff(&va, &vb);
     let n = json::num(doc.at("sessions").len());
     if lines.is_empty() {
@@ -192,7 +193,7 @@ impl Run {
     /// That version's fleet-sessions binary. A path builds in its own target directory and a
     /// revision from a copy of its tree with its own: cargo judges freshness by mtime, so a target
     /// directory shared by two trees can hand back the other one's binary.
-    fn build(&self, side: &str, slot: &str, local: &Path) -> Result<PathBuf, String> {
+    fn build(&self, side: &str, slot: &str) -> Result<PathBuf, String> {
         let cannot = || format!("fleet-close-diff: cannot build {side}");
         let tree = if Path::new(side).is_dir() {
             PathBuf::from(side)
@@ -205,17 +206,23 @@ impl Run {
         };
         let target = tree.join(".local/src/target");
         let cargo = crate::var_or("CARGO", "cargo");
-        // in its turn and a memory-capped scope, as every build on a shared host runs
-        let built = fleet_base::succeeds(
-            Command::new(local.join("bin/build-run"))
-                .arg(&cargo)
-                .args(["build", "--quiet", "--locked", "--manifest-path"])
-                .arg(tree.join(".local/src/fleet/Cargo.toml"))
-                .args(["--bin", "fleet-sessions", "--target-dir"])
-                .arg(&target)
-                .env("CARGO_PROFILE_DEV_DEBUG", "0")
-                .stdin(Stdio::null())
-                .stdout(std::io::stderr()),
+        let manifest = tree.join(".local/src/fleet/Cargo.toml");
+        let built = build_in_turn(
+            [
+                cargo.as_str(),
+                "build",
+                "--quiet",
+                "--locked",
+                "--manifest-path",
+            ]
+            .map(OsStr::new)
+            .into_iter()
+            .chain([
+                manifest.as_os_str(),
+                OsStr::new("--bin"),
+                OsStr::new("fleet-sessions"),
+            ])
+            .chain([OsStr::new("--target-dir"), target.as_os_str()]),
         );
         go_on()?;
         if !built {
@@ -242,13 +249,13 @@ impl Run {
     }
 
     /// One row per session the document holds, judged by `side`'s binary.
-    fn verdicts(&self, side: &str, slot: &str, local: &Path) -> Result<Vec<Value>, String> {
+    fn verdicts(&self, side: &str, slot: &str) -> Result<Vec<Value>, String> {
         if !self.judges_alone(side) {
             return Err(format!(
                 "fleet-close-diff: cannot read fleet-sessions at {side}, or it is older than P268"
             ));
         }
-        let bin = self.build(side, slot, local)?;
+        let bin = self.build(side, slot)?;
         let text = std::fs::read_to_string(&self.state).unwrap_or_default();
         let doc = json::parse(&text).unwrap_or_default();
         let unclosed = |s: &Value| {
@@ -308,6 +315,32 @@ fn judge(bin: &Path, sid: Option<&str>, input: &str, side: &str) -> Result<Vec<V
     json::slurp(&text, "its output")
         .map(|vs| vs.iter().map(row).collect())
         .map_err(failed)
+}
+
+/// A cargo build in its turn and a memory-capped scope, as every build on a shared host runs
+/// ([`crate::build`]); its output to stderr, beside this tool's own.
+fn build_in_turn<'a>(cmd: impl Iterator<Item = &'a OsStr>) -> bool {
+    use crate::build::{self, Ask, Host, Ticket};
+    let cmd: Vec<OsString> = cmd.map(OsStr::to_os_string).collect();
+    let host = Host::from_env();
+    let ask = Ask {
+        need: build::NEED_MB,
+        ..Ask::default()
+    };
+    let Ok(turn) = build::take(&host, &ask, Ticket::Own, &mut |l| {
+        eprintln!("fleet-close-diff: {l}")
+    }) else {
+        return false;
+    };
+    let Some(mut c) = build::command(&host.argv(&turn, None, &cmd)) else {
+        return false;
+    };
+    c.env("CARGO_PROFILE_DEV_DEBUG", "0")
+        .stdin(Stdio::null())
+        .stdout(std::io::stderr());
+    let built = fleet_base::succeeds(&mut c);
+    drop(turn);
+    built
 }
 
 #[cfg(test)]
