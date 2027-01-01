@@ -6,6 +6,7 @@
 use super::super::io::{self, Cache};
 use super::super::{conf, reads};
 use super::{hold, live};
+use crate::bench::causes::Cause;
 use crate::bench::{board, reds, routes, watch};
 use crate::triage_files::{fresh, SPENT_STALE_MIN};
 use fleet_base::ere::Ere;
@@ -198,6 +199,7 @@ pub fn reds_json(cache: &Cache, now: i64, days: i64) -> Result<(Vec<Value>, bool
             .map(String::from)
             .collect()
     };
+    let after = conf::whole("TRIAGE_WATCH_AFTER").map_err(fail)?;
     let f = reds::Facts {
         live,
         watches: reds::watch_trips(&super::state()),
@@ -209,7 +211,13 @@ pub fn reds_json(cache: &Cache, now: i64, days: i64) -> Result<(Vec<Value>, bool
         moved,
         rowed: reds::rowed(&rowed),
         seen: seen(now),
-        patience: conf::whole("TRIAGE_WATCH_AFTER").map_err(fail)? as f64,
+        patience: after as f64,
+        proves: Cause::patience(
+            now,
+            after,
+            conf::whole("TRIAGE_PROVES_MAX").map_err(fail)?,
+            conf::whole("TRIAGE_PROVES_DAYS").map_err(fail)? * 86400,
+        ),
         now: now as f64,
         hold_s: (conf::whole("HOLD_HOURS").map_err(fail)? * 3600) as f64,
         samples: conf::whole("REDS_ETA_SAMPLES").map_err(fail)? as f64,
