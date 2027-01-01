@@ -354,7 +354,7 @@ fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
 
 /// git `args` in `dir` with `input` on stdin and no lazy fetch: its stdout, None when it would
 /// not start or exited non-zero.
-fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
+pub(crate) fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
     let mut child = fleet_base::spawn(
         git_cmd(dir, args)
             .env("GIT_NO_LAZY_FETCH", "1")
