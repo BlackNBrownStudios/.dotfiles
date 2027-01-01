@@ -57,7 +57,7 @@ impl Lease {
         )
     }
 
-    /// git for `remote` as store-remote.sh's `net` runs it, sharing store-sync's connection.
+    /// git for `remote` as store_remote::net runs it, sharing store-sync's connection.
     pub(super) fn net(&self, remote: &str) -> Command {
         crate::store_remote::net(remote, &self.key, true)
     }

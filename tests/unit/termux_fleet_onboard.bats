@@ -24,13 +24,13 @@ printf '#!/bin/sh\necho "termux-lease $*" >> "$CALLS"\n' > "$HOME/.local/bin/ter
 chmod +x "$HOME/.local/bin/termux-lease"
 SH
   chmod +x "$STUB/pkg" "$STUB/curl" "$HOME/.dotfiles/.local/bin/termux-bins"
-  export PATH="$STUB:$PATH" FLEET_GATUS=https://fleet.example.lan TMPDIR="$BATS_TEST_TMPDIR"
+  export PATH="$STUB:$PATH" TMPDIR="$BATS_TEST_TMPDIR"
 }
 
 # onboard <lease answer>: setsid drops the terminal, so the prompts read these lines from stdin
-# (name, token, then no to sshd, notes and the profile).
+# (no to sshd, notes and the profile, then the lease answer).
 onboard() {
-  printf 'ken-phone\ntok\nn\nn\nn\n%s\n' "$1" > "$BATS_TEST_TMPDIR/answers"
+  printf 'n\nn\nn\n%s\n' "$1" > "$BATS_TEST_TMPDIR/answers"
   run setsid -w bash "$ROOT/.local/bin/termux-fleet-onboard" < "$BATS_TEST_TMPDIR/answers"
 }
 
