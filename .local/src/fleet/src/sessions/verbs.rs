@@ -155,7 +155,7 @@ fn judge(conf: &Conf, sid: &str) -> Result<i32, String> {
 
 /// watch.log, every machine's lines in time order, replayed over a window by fleet-stages.py.
 fn stages(conf: &Conf, words: &[String]) -> i32 {
-    let log = match seglog::watch_log(conf.ledger.dir).read() {
+    let log = match seglog::watch_log(&conf.ledger.dir).read() {
         Ok(text) => text,
         // The script's own help needs no log.
         Err(_) if words.iter().any(|w| matches!(w.as_str(), "-h" | "--help")) => String::new(),
