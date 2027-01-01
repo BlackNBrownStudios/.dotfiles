@@ -1,23 +1,25 @@
-//! The one reader of the registry files, `<sessions store>/<project>/sessions.jsonl`. The Stop hooks
-//! of many sessions write them, so a line that is no row is skipped and never ends a file's read, and
-//! a session can have a row under two projects, so the newest one answers for it.
+//! The one reader and writer of the session registry: a log a project, `<sessions store>/<project>/`,
+//! kept as per-host segments in `sessions.d/` ([`agent_core::seglog`]) and named by its one-file path,
+//! `sessions.jsonl`. Each Stop appends a row, so a session has many, on more than one machine and under
+//! more than one project: the newest by [`Seen`] answers for it, never the last in the log, whose
+//! order across machines is not time. A line that is no row is skipped and never ends a log's read.
 
 use crate::outcomes::Seen;
+use agent_core::seglog::{cap_bytes, Log};
 use fleet_base::json::{self, Value};
-use fleet_base::jsonl;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fs::Metadata;
 use std::io::ErrorKind;
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 const NAME: &str = "sessions.jsonl";
 
-/// The registry file of `project`, there or not.
+/// The one-file path that names the registry of `project`, there or not.
 pub fn of(root: &Path, project: &str) -> PathBuf {
     root.join(project).join(NAME)
 }
 
-/// The registry files found, and why each one that could not be looked at failed.
+/// The registries found, each by its one-file path, and why each that could not be looked at failed.
 pub struct Files {
     pub found: Vec<PathBuf>,
     pub unread: Vec<String>,
@@ -34,7 +36,7 @@ impl Files {
     }
 }
 
-/// Every registry file under `root` in path order, or one project's when named. A project that
+/// Every registry under `root` in path order, or one project's when named. A project that
 /// does not read costs only itself. One with no registry, and a store not made yet, are no failure.
 pub fn files(root: &Path, project: &str) -> Files {
     let mut out = Files {
@@ -58,15 +60,42 @@ pub fn files(root: &Path, project: &str) -> Files {
         one => vec![of(root, one)],
     };
     for f in candidates {
-        match std::fs::metadata(&f) {
-            Ok(m) if m.is_file() => out.found.push(f),
-            Ok(_) => {}
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
-            Err(e) => out.unread.push(format!("{}: {e}", f.display())),
+        let single = there(&f, Metadata::is_file);
+        match single.and_then(|one| Ok(one || there(&f.with_extension("d"), Metadata::is_dir)?)) {
+            Ok(true) => out.found.push(f),
+            Ok(false) => {}
+            Err(why) => out.unread.push(why),
         }
     }
     out.found.sort();
     out
+}
+
+/// Whether `p` is there and is what `kind` tests.
+fn there(p: &Path, kind: fn(&Metadata) -> bool) -> Result<bool, String> {
+    match std::fs::metadata(p) {
+        Ok(m) => Ok(kind(&m)),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
+        Err(e) => Err(format!("{}: {e}", p.display())),
+    }
+}
+
+/// Every line of the registry `f` names, each machine's.
+pub fn text(f: &Path) -> Result<String, String> {
+    let read = Log::at(f).and_then(|log| log.read());
+    read.map_err(|e| format!("{}: {e}", f.display()))
+}
+
+/// `row` added to `host`'s segment of the registry `f` names. A one-file registry still there (one not
+/// moved yet, or written since by a peer on older code) becomes a sealed segment first.
+pub fn append(f: &Path, host: &str, row: &Value) -> Result<(), String> {
+    let add = || -> std::io::Result<()> {
+        std::fs::create_dir_all(f.parent().unwrap_or(Path::new(".")))?;
+        let log = Log::at(f)?;
+        log.adopt(host)?;
+        log.append(host, row.to_json(), cap_bytes())
+    };
+    add().map_err(|e| format!("{}: {e}", f.display()))
 }
 
 /// Each line of `f` that `want` takes, parsed: None for one that is no JSON.
@@ -75,23 +104,48 @@ fn each(
     want: impl Fn(&str) -> bool,
     mut take: impl FnMut(Option<Value>),
 ) -> Result<(), String> {
-    jsonl::lines(f, |line| {
+    for line in text(f)?.split('\n') {
         if !line.trim().is_empty() && want(line) {
             take(json::parse(line));
         }
-        ControlFlow::Continue(())
-    })
+    }
+    Ok(())
 }
 
-/// Each registry file with its rows in file order, one project's when named. A file that does not
-/// read is said on stderr as `who`, and the others still answer.
+/// The newest row of each session in the registry `f` names, a later line winning a tie, in the order
+/// those rows have in the log. A row with no session id is kept as it is.
+pub fn rows(f: &Path) -> Result<Vec<Value>, String> {
+    let mut rows: Vec<Option<Value>> = Vec::new();
+    let mut at: HashMap<String, (Seen, usize)> = HashMap::new();
+    each(
+        f,
+        |_| true,
+        |row| {
+            let Some(row) = row else { return };
+            if let Some(id) = row.at("session_id").as_str() {
+                let seen = Seen::of(&row);
+                if let Some((held, i)) = at.get(id) {
+                    if seen.before(held) {
+                        return;
+                    }
+                    rows[*i] = None;
+                }
+                at.insert(id.to_string(), (seen, rows.len()));
+            }
+            rows.push(Some(row));
+        },
+    )?;
+    Ok(rows.into_iter().flatten().collect())
+}
+
+/// Each registry with its [`rows`], one project's when named. One that does not read is said on
+/// stderr as `who`, and the others still answer.
 pub fn read(root: &Path, project: &str, who: &str) -> Vec<(PathBuf, Vec<Value>)> {
     let Files { found, mut unread } = files(root, project);
     let mut out = Vec::new();
     for f in found {
-        let mut rows = Vec::new();
-        match each(&f, |_| true, |row| rows.extend(row)) {
-            Ok(()) => out.push((f, rows)),
+        match rows(&f) {
+            Ok(rows) => out.push((f, rows)),
             Err(why) => unread.push(why),
         }
     }
@@ -194,6 +248,63 @@ mod tests {
         );
         assert!(files(&s.0, "none").all().unwrap().is_empty());
         assert!(files(&s.0.join("none"), "").all().unwrap().is_empty());
+    }
+
+    /// Two sealed segments and a live one on two machines; the newest row of `x` is in the middle.
+    fn segmented(s: &Scratch) -> PathBuf {
+        let d = s.0.join("p/sessions.d");
+        for (name, rows) in [
+            (
+                "0000000000-adopted.jsonl",
+                "{\"session_id\":\"x\",\"updated\":1,\"n\":1}\n{\"session_id\":\"y\",\"updated\":1,\"n\":2}\n",
+            ),
+            (
+                "0000000100-b.jsonl",
+                "{\"session_id\":\"x\",\"updated\":9,\"n\":3}\n{\"session_id\":\"torn",
+            ),
+            (
+                "live-a.jsonl",
+                "{\"session_id\":\"x\",\"updated\":5,\"n\":4}\n{\"session_id\":\"z\",\"updated\":5,\"n\":5}\n",
+            ),
+        ] {
+            write(&d.join(name), rows);
+        }
+        of(&s.0, "p")
+    }
+
+    #[test]
+    fn a_registry_reads_across_its_segments_and_the_newest_row_wins_not_the_last() {
+        let s = Scratch::new("registry-segments");
+        let f = segmented(&s);
+        assert_eq!(files(&s.0, "").all().unwrap(), [f.clone()]);
+        let n: Vec<f64> = rows(&f).unwrap().iter().map(|r| r.at("n").f()).collect();
+        assert_eq!(n, [2.0, 3.0, 5.0]);
+        let all = newest(&s.0, |_| true, |r| r.at("n").as_f64());
+        let want = [("x", 3.0), ("y", 2.0), ("z", 5.0)].map(|(k, v)| (k.to_string(), v));
+        assert_eq!((all.rows, all.skipped), (BTreeMap::from(want), 1));
+        // What a peer on older code still writes is read beside the segments.
+        write(&f, "{\"session_id\":\"old\",\"updated\":1,\"n\":6}\n");
+        assert_eq!(rows(&f).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn an_append_takes_in_the_one_file_log_and_leaves_no_row_out() {
+        let s = Scratch::new("registry-append");
+        let f = of(&s.0, "p");
+        let row = |id: &str| json::parse(&format!("{{\"session_id\":\"{id}\"}}")).unwrap();
+        for (old, new) in [("a", "b"), ("late", "c")] {
+            write(&f, &format!("{}\n", row(old).to_json()));
+            append(&f, "here", &row(new)).unwrap();
+            assert!(!f.exists());
+        }
+        let mut ids: Vec<String> = rows(&f)
+            .unwrap()
+            .iter()
+            .map(|r| r.str_at("session_id").to_string())
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["a", "b", "c", "late"]);
+        assert!(append(&f, "", &row("d")).is_err());
     }
 
     // A link to itself fails to open for root too, which a mode of 000 does not.

@@ -452,6 +452,8 @@ record_conflict() {
 # paths_to_commit <ref>: the dirty paths to commit before merging <ref>, one a line. Every file the
 # remote changed since the merge base that is dirty here goes into a commit first, so the merge sees
 # both sides instead of refusing to touch the working tree.
+# A log moved into its segments (agent-core seglog adopt) is such a move too: its new segments go in with the
+# delete of the one-file path, or an older peer's append to that path conflicts with a bare delete (ar-13264).
 paths_to_commit() {
   # A queue item moved here since the last commit (a move mid-fetch) is dirty at both paths, and the
   # remote changed only the old one: its new path goes in too, so the merge reads a move, not a bare
@@ -466,7 +468,9 @@ paths_to_commit() {
     { n = $0; sub(/.*\//, "", n); sub(/^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-/, "", n) }
     FILENAME == ARGV[1] { changed[$0] = 1; if ($0 ~ /^queue\//) want[n] = 1; next }
     FILENAME == ARGV[2] { tracked[$0] = 1; next }
-    ($0 in changed) || (/^queue\// && (n in want) && !($0 in tracked))' \
+    # The one-file path of the log whose segment this is: a/log.d/<segment>.ext -> a/log.ext.
+    { one = $0; ext = n; sub(/.*\./, ".", ext); if (!sub(/\.d\/[^\/]*$/, ext, one)) one = "" }
+    ($0 in changed) || (/^queue\// && (n in want) && !($0 in tracked)) || ((one in changed) && !($0 in tracked))' \
     <(g diff -z --no-renames --name-only "HEAD...$1" | tr '\0' '\n') <(g ls-tree -r -z --name-only HEAD | tr '\0' '\n') \
     <(g status -z --porcelain=v1 -uall --no-renames | tr '\0' '\n' | cut -c4- | sort -u)
 }
