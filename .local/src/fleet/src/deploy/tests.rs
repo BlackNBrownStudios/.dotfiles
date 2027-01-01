@@ -473,14 +473,16 @@ fn the_bootstrap_crate_link_lists_answer_as_stow_rs_does() {
     assert!(on_disk.contains("agent-queue\t") && !on_disk.contains("script"));
     // At a rev: the same links committed, then the checkout's own removed, so only git can answer.
     let g = |args: &[&str]| {
-        let mut cmd = std::process::Command::new("git");
         // no host hook or signing key reaches the fixture's commit
-        cmd.arg("-C").arg(&c).args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "commit.gpgsign=false",
-        ]);
+        let mut cmd = agent_core::forge::remote::git_cmd(
+            &c,
+            &[
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgsign=false",
+            ],
+        );
         cmd.args(args);
         assert!(
             fleet_base::output(&mut cmd).unwrap().status.success(),

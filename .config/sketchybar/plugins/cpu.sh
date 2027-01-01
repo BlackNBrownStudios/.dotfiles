@@ -7,3 +7,4 @@ if [ -z "$IDLE" ]; then
 fi
 USAGE=$(printf "%.0f" "$(echo "100 - $IDLE" | bc -l)")
 sketchybar --set "$NAME" label="${USAGE}%"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

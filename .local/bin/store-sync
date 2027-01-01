@@ -13,7 +13,9 @@
 #
 # Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue, agent-ask and agent-hold run
 # `--now --bg` after each write, which commits the coordination paths (NOW_PATHS), plus any dirty
-# file the merge also changes, and pushes at once. A plain sync (fleet-dispatch's pushes, fresh) commits
+# file the merge also changes, at most once a minute per host (`store-sync pace` in agent-core; the fork
+# runs as `--now --paced`), at once for a hold or a watch request or without --bg. `fresh` commits those
+# paths too, and no others (`--fresh`): it is a read. A plain sync (fleet-dispatch's pushes) commits
 # every path but the bulk ones (agent.attributes, `store-sync=bulk`: the growing logs and per-minute
 # snapshots); only store-sync.timer's bulk pass (--bulk) commits those, and a bulk pass that finds the
 # lock busy leaves .sync/bulk-want for the next --now sync to carry. notes is
@@ -588,12 +590,12 @@ at_head() {
 }
 
 cmd_sync() {
-  local mode=all paths=(. ':(exclude,attr:store-sync=bulk)') bg=0 a fwd=()
+  local mode=all paths=(. ':(exclude,attr:store-sync=bulk)') bg=0 paced=0 a fwd=()
   for a in "$@"; do
     case "$a" in
-      --now) mode=now; paths=("${NOW_PATHS[@]}"); fwd+=("$a") ;;
+      --now | --fresh) mode=${a#--}; paths=("${NOW_PATHS[@]}"); fwd+=("$a") ;;
       --bulk) mode=bulk; paths=(.); fwd+=("$a") ;;
-      --bg) bg=1 QUIET=1 ;;
+      --bg | --paced) paced=1; [ "$a" = --paced ] || bg=1 QUIET=1 ;;
       --no-backup) SYNC_NO_BACKUP=1; fwd+=("$a") ;;
       *) die "unknown flag $a (try --help)" ;;
     esac
@@ -625,10 +627,10 @@ cmd_sync() {
       [ -r "$cgf" ] && while IFS= read -r cg; do [[ "$cg" == 0::* ]] && break; cg=""; done < "$cgf"
       ( for a in /dev/fd/*; do a="${a##*/}"; [ "$a" -gt 2 ] && eval "exec $a>&-"; done
         if [[ "$cg" == *.service ]]; then
-          systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" && exit 0
+          systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" --paced && exit 0
           log "WARN: systemd-run gave the background sync no scope; it runs in ${cg#0::}, whose stop may kill it"
         fi
-        exec setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" ) </dev/null >/dev/null 2>/dev/null
+        exec setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" --paced ) </dev/null >/dev/null 2>/dev/null
       exit 0
     }
   fi

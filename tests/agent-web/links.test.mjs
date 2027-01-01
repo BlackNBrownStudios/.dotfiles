@@ -36,11 +36,10 @@ export function sites(text) {
 const files = () => readdirSync(dir).filter((f) => f.endsWith(".js"));
 
 // A `#` joined to a name at run time: `"#" + tab`. The router writes the open page's own URL from
-// its parts, and two joins are text, not links; any other is a link built by hand.
+// its parts (app.js); any other is a link built by hand.
 const JOIN = /["'`]#["'`]\s*\+/g;
 const JOIN_ALLOW = {
   "app.js": { n: 2, by: "keeps: urlFrag writes the open page's own URL from st, the router's half of hrefTo" },
-  "board.js": { n: 1, by: "keeps: a tag chip's words, not a link" },
 };
 
 test("static/*.js joins no `#` to a tab name at run time: hrefTo builds the address", () => {

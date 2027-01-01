@@ -10,10 +10,13 @@
 //! is the app page's (`links::Kind::App`) with the version after a slash, so one link resolver
 //! serves both: `#releases/apps/dodginballs/0.5.3`.
 
+pub mod report;
+
 use std::collections::HashMap;
 
 use crate::builds::{Run, RunKey};
 use crate::display::Shown;
+use crate::job_archive::JobArchive;
 use crate::links::{Kind, Link};
 use crate::pipeline::dated;
 use crate::release_graph::{Reached, Shipment};
@@ -147,7 +150,9 @@ pub struct Timing {
     pub wait_text: Shown,
     /// The attempt of its newest run: above 1 means it was re-run.
     pub attempts: u32,
-    /// `took` minus the older cut's, `+2m10`, `-45s`, `same`; `-` when either has no time.
+    /// `took` minus the older cut's, seconds; none when either has no time.
+    pub vs: Option<i64>,
+    /// `vs` as `+2m10`, `-45s`, `same`, `-`.
     pub vs_text: Shown,
 }
 
@@ -170,7 +175,8 @@ pub struct Cut {
     /// First start to last end over all its runs, seconds; none while any run is live or it has none.
     pub wall: Option<i64>,
     pub wall_text: Shown,
-    /// `wall` against the nearest older cut's that has runs, the previous version's after this one's.
+    /// `wall` minus the nearest older cut's that has runs, the previous version's after this one's.
+    pub wall_vs: Option<i64>,
     pub wall_vs_text: Shown,
     /// Runner wait summed over its runs' jobs, seconds; what the table sorts `wait` by.
     pub wait: Option<i64>,
@@ -236,30 +242,39 @@ fn is_cut(r: &Run) -> bool {
     crate::release_graph::cut_version(&r.workflow).is_some()
 }
 
-/// The newest attempt of each run joined to `tag` of `project`, oldest start first. Every cut
-/// run of the tag is one cut: a retry stands for the failed one before it, as an attempt does.
-pub(crate) fn runs_of<'a>(runs: &'a [Run], project: &str, tag: &str) -> Vec<&'a Run> {
-    // Keyed by forge, repo and run id (0 for every cut run), ranked by attempt or a cut's start.
-    type Newest<'r> = HashMap<(&'r str, &'r str, u64), ((i64, u64), &'r Run)>;
-    let mut newest: Newest = HashMap::new();
+/// The newest attempt of every run joined to `tag` of `project`, oldest start first in stage order.
+fn every_run_of<'a>(runs: &'a [Run], project: &str, tag: &str) -> Vec<&'a Run> {
+    let mut newest: HashMap<(&str, &str, u64), &Run> = HashMap::new();
     for r in runs.iter().filter(|r| {
         r.release
             .as_ref()
             .is_some_and(|x| x.project == project && x.tag == tag)
     }) {
-        let (id, rank) = if is_cut(r) {
-            (0, (r.started, r.id))
-        } else {
-            (r.id, (i64::from(r.attempt), 0))
-        };
-        let e = newest.entry((&r.forge, &r.repo, id)).or_insert((rank, r));
-        if rank > e.0 {
-            *e = (rank, r);
+        let e = newest.entry((&r.forge, &r.repo, r.id)).or_insert(r);
+        if r.attempt > e.attempt {
+            *e = r;
         }
     }
-    let mut out: Vec<&Run> = newest.into_values().map(|(_, r)| r).collect();
+    let mut out: Vec<&Run> = newest.into_values().collect();
     out.sort_by_key(|r| (depth(r), r.started, r.id));
     out
+}
+
+/// [`every_run_of`] with the tag's cut runs as one, the newest in each repo: a retry stands for
+/// the failed one before it, as an attempt does.
+pub(crate) fn runs_of<'a>(runs: &'a [Run], project: &str, tag: &str) -> Vec<&'a Run> {
+    let all = every_run_of(runs, project, tag);
+    let retried = |i: usize, r: &Run| {
+        is_cut(r)
+            && all[i + 1..]
+                .iter()
+                .any(|x| is_cut(x) && (&x.forge, &x.repo) == (&r.forge, &r.repo))
+    };
+    all.iter()
+        .enumerate()
+        .filter(|(i, r)| !retried(*i, r))
+        .map(|(_, r)| *r)
+        .collect()
 }
 
 /// The tag of `want` a cut run names but the app does not hold, as a cut: the cut failed or
@@ -305,32 +320,24 @@ fn shown_of<'a>(cuts: &[&'a Shipment], version: &str) -> Option<&'a Shipment> {
     own.or(cuts.first()).copied()
 }
 
-/// The run ids a page of `version` can draw: what the caller reads from the job archive.
+/// The run ids a page or [`report`] of `version` can draw: what the caller reads from the job archive.
 pub fn run_keys(app: &App, runs: &[Run], version: &str) -> Vec<RunKey> {
     let mut gap = None;
     cuts_drawn(app, runs, version, &mut gap)
         .1
         .into_iter()
-        .flat_map(|s| runs_of(runs, &app.project, &s.tag))
+        .flat_map(|s| every_run_of(runs, &app.project, &s.tag))
         .map(Run::key)
         .collect()
 }
 
-/// The job archive's records of `keys`, read from `path` (`builds::Paths::jobs`) a line at a
-/// time, since the archive runs to hundreds of MB: only lines that name one of the runs are
-/// parsed, each key kept as its last line wrote it. A missing archive is no records, not an error;
-/// a line that does not parse (a write in progress) is skipped. The test reads each line's
-/// `"run_id":` once (it sits near the line's start), so the archive is one pass however many runs
-/// are asked.
-pub fn records(path: &std::path::Path, keys: &[RunKey]) -> HashMap<RunKey, Record> {
-    use std::io::BufRead;
-    let mut got = HashMap::new();
+/// The job archive's records of `keys`. A missing archive is no records, not an error. Only a line
+/// whose `"run_id":` is one of the runs' is parsed: the test reads it once (it sits near the line's
+/// start), so the read is one pass however many runs are asked.
+pub fn records(archive: &JobArchive, keys: &[RunKey]) -> HashMap<RunKey, Record> {
     if keys.is_empty() {
-        return got;
+        return HashMap::new();
     }
-    let Ok(file) = std::fs::File::open(path) else {
-        return got;
-    };
     let ids: std::collections::HashSet<u64> = keys.iter().map(|k| k.id).collect();
     let run_id = |l: &str| {
         let at = l.find("\"run_id\":")? + "\"run_id\":".len();
@@ -341,17 +348,13 @@ pub fn records(path: &std::path::Path, keys: &[RunKey]) -> HashMap<RunKey, Recor
             .parse::<u64>()
             .ok()
     };
-    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
-        if !run_id(&line).is_some_and(|i| ids.contains(&i)) {
-            continue;
-        }
-        if let Ok(r) = serde_json::from_str::<Record>(&line) {
-            if keys.contains(&r.key()) {
-                got.insert(r.key(), r);
-            }
-        }
-    }
-    got
+    archive
+        .read(
+            |l| run_id(l).is_some_and(|i| ids.contains(&i)),
+            |r| keys.contains(&r.key()).then_some(r),
+        )
+        .unwrap_or_default()
+        .0
 }
 
 fn action(r: &Run, rec: Option<&Record>) -> Action {
@@ -470,6 +473,11 @@ fn began_of(r: &Run) -> i64 {
     }
 }
 
+/// When a cut's first run began; none with no run.
+fn start_of(rs: &[&Run]) -> Option<i64> {
+    rs.iter().map(|r| began_of(r)).min()
+}
+
 /// First start to last end of a cut's runs; none while any is live, or with no run.
 fn wall_of(rs: &[&Run]) -> Option<i64> {
     if rs.is_empty() || !rs.iter().all(|r| r.done()) {
@@ -479,18 +487,20 @@ fn wall_of(rs: &[&Run]) -> Option<i64> {
         .iter()
         .filter_map(|r| r.ended_at.as_deref().and_then(crate::fleet::ts))
         .max()?;
-    let start = rs.iter().map(|r| began_of(r)).min()?;
-    Some((end - start).max(0))
+    Some((end - start_of(rs)?).max(0))
 }
 
-/// `now` against `before`, signed: `+2m10`, `-45s`, `same`; `-` when either is unknown.
-fn vs_text(now: Option<i64>, before: Option<i64>) -> String {
-    let (Some(a), Some(b)) = (now, before) else {
-        return "-".into();
-    };
-    match a - b {
-        0 => "same".into(),
-        d => format!(
+/// `now` minus `before`; none when either is unknown.
+fn vs(now: Option<i64>, before: Option<i64>) -> Option<i64> {
+    Some(now? - before?)
+}
+
+/// A difference signed: `+2m10`, `-45s`, `same`; `-` when unknown.
+fn vs_text(d: Option<i64>) -> String {
+    match d {
+        None => "-".into(),
+        Some(0) => "same".into(),
+        Some(d) => format!(
             "{}{}",
             if d > 0 { "+" } else { "-" },
             took_text(Some(d.abs()))
@@ -512,13 +522,15 @@ fn timed(
             let took = r.and_then(took_of);
             let wait = r.and_then(|r| wait_of(r, records));
             let before = older.iter().find_map(|o| newest_of(o, w)).and_then(took_of);
+            let vs = vs(took, before);
             Timing {
                 took,
                 took_text: Shown::note(&took_text(took)),
                 wait,
                 wait_text: Shown::note(&took_text(wait)),
                 attempts: r.map_or(0, |r| r.attempt),
-                vs_text: Shown::note(&vs_text(took, before)),
+                vs,
+                vs_text: Shown::note(&vs_text(vs)),
             }
         })
         .collect()
@@ -557,6 +569,7 @@ fn cut_rows(
                 .iter()
                 .find(|o| !o.is_empty())
                 .and_then(|o| wall_of(o));
+            let wall_vs = vs(wall, wall_before);
             let wait = wait_sum(rs, records);
             Cut {
                 app: project.to_string(),
@@ -569,7 +582,8 @@ fn cut_rows(
                 times: timed(rs, workflows, &older, records),
                 wall,
                 wall_text: Shown::note(&took_text(wall)),
-                wall_vs_text: Shown::note(&vs_text(wall, wall_before)),
+                wall_vs,
+                wall_vs_text: Shown::note(&vs_text(wall_vs)),
                 wait,
                 wait_text: Shown::note(&took_text(wait)),
                 reached_text: s.reached_text.clone(),
@@ -680,6 +694,7 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::job_archive::Held;
     use crate::release_graph::RunRelease;
     use crate::releases::Release;
     use crate::run_detail::{Job, Step};
@@ -1263,25 +1278,22 @@ mod tests {
     /// The archive read keeps the asked run by its `run_id`, never a run whose id contains it.
     #[test]
     fn records_reads_the_asked_runs_by_run_id() {
-        let file =
-            std::env::temp_dir().join(format!("hub-core-release-jobs-{}", std::process::id()));
         let line = |id: u64| {
             format!(
                 r#"{{"forge":"github.com","repo":"o/app","run_id":{id},"attempt":1,"complete":true,"jobs":[]}}"#
             )
         };
-        std::fs::write(&file, [line(55), line(5), line(9)].join("\n")).unwrap();
+        let archive = Held::new([line(55), line(5), line(9)].join("\n"));
         let key = RunKey {
             forge: "github.com".into(),
             repo: "o/app".into(),
             id: 5,
             attempt: 1,
         };
-        let got = records(&file, std::slice::from_ref(&key));
-        std::fs::remove_file(&file).unwrap();
+        let got = records(&archive, std::slice::from_ref(&key));
         assert_eq!(got.keys().collect::<Vec<_>>(), vec![&key]);
         assert!(
-            records(&file, &[key]).is_empty(),
+            records(&"/nonexistent/jobs.jsonl".into(), &[key]).is_empty(),
             "a missing archive is no records"
         );
     }

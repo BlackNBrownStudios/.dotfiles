@@ -41,7 +41,7 @@ fn guarded(
 /// held marks, the exits, the adopt, the judge, the headroom and the snapshots; its steps line at the end.
 pub(super) fn run(mut pass: Pass, rest: &[&str]) -> i32 {
     // The judge a pass runs never waits on a running one (the bash's `local JUDGE_NOWAIT=1`).
-    std::env::set_var("JUDGE_NOWAIT", "1");
+    fleet_base::exported::set("JUDGE_NOWAIT", "1");
     guarded(
         &mut pass,
         |pass| run_pass(pass, rest),
@@ -104,11 +104,19 @@ fn run_pass(pass: &mut Pass, rest: &[&str]) -> i32 {
         super::fill::fill_held_record(&pass.fresh_board.clone());
     }
     mark(pass, "headroom, candidates and hosts");
+    starts_end(pass, past);
+    said(pass_steps_end(pass, &ran, &held));
+    rc
+}
+
+/// The end of the pass's starts: its note to the kicks beside it gone, and its last rounds' tails done.
+fn starts_end(pass: &mut Pass, past: bool) {
     if past {
         let _ = std::fs::remove_file(pass.dir.join(".beside-open"));
     }
-    said(pass_steps_end(pass, &ran, &held));
-    rc
+    if pass.tails.wait() {
+        mark(pass, "round tails");
+    }
 }
 
 /// The headroom the pass ends on, written beside the snapshot and pushed to every peer under the lock; its

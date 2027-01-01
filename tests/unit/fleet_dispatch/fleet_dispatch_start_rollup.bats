@@ -507,14 +507,14 @@ lane_event() {
   sed -i 's|^slug: .*|&\nhandoff: /home/u/.agent/handoffs/fix-menu-land-42.md\nhandoffs: 1\nawaiting: o/r#42\npr: o/r#42|' "$f"
   for owner in land fix; do
     run item_brief "$(agent-queue show fix-menu --json | jq -c --arg o "$owner" '. + {pr_owner: $o, ($o + "_tries"): 1}')"
-    assert_output --partial 'ended its wait on the checks of o/r#42 before the prompt cache lapsed (agent-queue handoff --await): read /home/u/.agent/handoffs/fix-menu-land-42.md first'
+    assert_output --partial 'left o/r#42 to its checks or its merge queue and ended (agent-queue handoff --await): read /home/u/.agent/handoffs/fix-menu-land-42.md first'
     refute_output --partial 'handed it to this fresh session'
   done
   # NEGATIVE CONTROL: a plain handoff's note (no awaiting: line) is not a lander's plan, and its stale handoff: line stays out.
   sed -i '/^awaiting:/d' "$f"
   run item_brief "$(agent-queue show fix-menu --json | jq -c '. + {pr_owner: "land", land_tries: 1}')"
   refute_output --partial 'handed it to this fresh session'
-  refute_output --partial 'ended its wait on the checks'
+  refute_output --partial 'to its checks or its merge queue'
 }
 
 # vbrief [--forgejo <host/owner/repo>] [--partial] -- the brief fleet-dispatch validate files for fix-crash's o/game#12, each
@@ -755,7 +755,7 @@ CALLERS
   assert_failure 6
   assert_output --partial 'start: far is still live in a Claude conversation on razer-laptop, where it last ran; it stays queued'
   assert_not_called 'wt new'
-  grep -q 'host-claude-live' "$NOTES_FIXTURE/calls.log" || fail "razer-laptop was not asked for its Claude"
+  grep -q 'host-claudes' "$NOTES_FIXTURE/calls.log" || fail "razer-laptop was not asked for its Claude"
   [ -n "$(qitem queued far)" ] || fail "the refused item left the queue"
   # NEGATIVE CONTROL: once that conversation ends there, the same start goes ahead.
   rm "$WORKER_HOME/.claude/sessions/$$.json"
