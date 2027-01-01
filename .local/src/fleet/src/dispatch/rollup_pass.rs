@@ -526,7 +526,8 @@ mod tests {
     /// A pass on 2026-12-08 over a scratch store: the log folds a run's copies by id, so each
     /// reject is given its own.
     struct Night {
-        d: fleet_base::test_util::Scratch,
+        /// Held for its drop, which removes the store.
+        _d: fleet_base::test_util::Scratch,
         s: fleet_base::test_util::calls::Script,
         runs: std::cell::Cell<usize>,
         p: Pass,
@@ -553,7 +554,7 @@ mod tests {
             s.ok("logger", "");
             s.ok("agent retire", "");
             Night {
-                d,
+                _d: d,
                 s,
                 runs: std::cell::Cell::new(0),
                 p,
@@ -584,7 +585,7 @@ mod tests {
         }
 
         fn stamped(&self) -> String {
-            std::fs::read_to_string(self.d.0.join("rollup.tsv")).unwrap_or_default()
+            std::fs::read_to_string(&self.p.stamps).unwrap_or_default()
         }
 
         fn line(&self, needle: &str) -> String {
