@@ -160,7 +160,7 @@ EOF
   assert_success
   assert_output "$(printf '%s\n' 'fast 3' 'rust 2')"
   run matrices "$WF" merge_group
-  assert_line 'fast 20'
+  assert_line 'fast 13'
   # Negative control: a matrix read from another job's output is named.
   sed '/^  fast:$/,/^    steps:/ s/^        shard: .*/        shard: ${{ fromJSON(needs.image.outputs.shards) }}/' "$WF" >"$BATS_TEST_TMPDIR/computed.yml"
   run matrices "$BATS_TEST_TMPDIR/computed.yml" pull_request

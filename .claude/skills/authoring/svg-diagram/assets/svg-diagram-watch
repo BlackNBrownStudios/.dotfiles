@@ -113,3 +113,4 @@ else
     case "$fn" in *.svg) publish "$SRC/$fn" ;; esac
   done
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

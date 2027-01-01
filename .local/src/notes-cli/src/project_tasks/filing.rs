@@ -742,7 +742,7 @@ pub(super) fn new_rows(
     let ix = (!parents.is_empty()).then(|| crate::epics::Parents::of(p, proj_dir, &parents));
     let mut block = Vec::new();
     for (k, text) in texts.iter().enumerate() {
-        let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
+        let typed = md::one_priority(&format!("- [ ] {}", row_words(text)?));
         let typed = crate::reasons::priced(&typed)?;
         crate::reasons::refuse_bad("", &typed)?;
         crate::split_phase::refuse_row_text(&typed)?;
