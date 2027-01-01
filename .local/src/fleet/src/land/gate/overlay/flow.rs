@@ -935,7 +935,7 @@ fn a_head_with_no_run_of_its_own_takes_an_earlier_green_main_build_of_the_same_i
     core_head(&f);
     let s = script();
     let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok("runs?status=success&branch=", "33");
+    s.ok("runs?status=success&per_page=40", "33");
     s.ok("runs/33/artifacts", "5");
     s.effect("run download 33 ", move |args| {
         artifact(args.last().unwrap(), &fleet);
@@ -954,7 +954,7 @@ fn an_earlier_main_build_of_other_inputs_fits_nothing_and_the_head_is_still_refu
     let mut f = Fx::new("ov-main-run-other");
     core_head(&f);
     let s = script();
-    s.ok("runs?status=success&branch=", "33");
+    s.ok("runs?status=success&per_page=40", "33");
     s.ok("runs/33/artifacts", "5");
     s.effect("run download 33 ", |args| {
         artifact(
