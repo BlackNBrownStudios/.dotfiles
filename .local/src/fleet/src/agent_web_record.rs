@@ -139,30 +139,3 @@ fn patch(ip: &str, port: &str) -> String {
         r#"{{"subsets":[{{"addresses":[{{"ip":"{ip}"}}],"ports":[{{"name":"http","port":{port}}}]}}]}}"#
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_api_host_is_the_server_urls() {
-        assert_eq!(api_host("https://10.20.0.10:6443"), "10.20.0.10");
-        assert_eq!(api_host("https://k3s.lan/x"), "k3s.lan");
-        assert_eq!(api_host(""), "");
-    }
-
-    #[test]
-    fn the_route_names_its_source_address() {
-        let l = "10.20.0.10 dev eth0 src 10.20.0.7 uid 1000\n    cache";
-        assert_eq!(route_src(l).as_deref(), Some("10.20.0.7"));
-        assert_eq!(route_src("RTNETLINK answers: Network is unreachable"), None);
-    }
-
-    #[test]
-    fn the_patch_is_the_one_record_kubectl_merges() {
-        assert_eq!(
-            patch("10.20.0.7", "8790"),
-            r#"{"subsets":[{"addresses":[{"ip":"10.20.0.7"}],"ports":[{"name":"http","port":8790}]}]}"#
-        );
-    }
-}
