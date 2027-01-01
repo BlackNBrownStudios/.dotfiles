@@ -482,7 +482,7 @@ fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str) -> String) -> Vec<S
             continue;
         };
         for l in open.rows.iter().map(|r| &r.text) {
-            if crate::projects::row_type_area(l).is_none_or(|(t, _)| t != "decide") {
+            if md::row_type_area(l).is_none_or(|(t, _)| t != "decide") {
                 continue;
             }
             let Some(id) = md::row_id(l) else { continue };
