@@ -35,7 +35,7 @@ pub fn ownerless_check(items: &[Value]) -> String {
     )
 }
 
-/// The chain count's lines of a `pipeline-json` answer: the record's drift and the queued
+/// The chain count's lines of a pipeline snapshot: the record's drift and the queued
 /// step's 24h net, `?` for each one unread.
 pub fn pipeline_kv(pl: &Value) -> String {
     let drift = match pl.at("drift") {

@@ -21,7 +21,7 @@ setup() {
   # they run at the same time. The timeouts bound a serial run, where neither side meets the other.
   cat >"$bin/cargo" <<'EOF'
 #!/usr/bin/env bash
-case $1 in test|clippy|fmt) ;; *) exit 0 ;; esac
+case $1 in test|clippy|check|fmt) ;; *) exit 0 ;; esac
 for a; do case $prev in --manifest-path) crate=$(basename "$(dirname "$a")") ;; -p) pkgs+=" -p $a" ;; esac; prev=$a; done
 case " $* " in *" --all "*) all=' --all' ;; esac
 echo "stub $1 $crate${pkgs:-}${all:-}"
@@ -118,6 +118,22 @@ members() {
   assert_output --partial "cargo clippy: a FAILED"
   assert_output --partial "cargo clippy: b clean"
   assert_output --partial "ran test:a+b,clippy:a,clippy:b,fmt:a,fmt:b"
+}
+
+# The mac-mini's checkout stayed put for 13 passes on a crate that compiled only on Linux (ar-13239).
+@test "MAC_CHECK=1 type-checks the crates for macOS and reds the gate when that fails, and by default nothing does" {
+  members
+  STUB_FAIL=none MAC_CHECK=1 run gate
+  assert_success
+  assert_line "stub check c -p a -p b-pkg"
+  assert_line "cargo check: a+b (aarch64-apple-darwin) clean"
+  STUB_FAIL=none STUB_FAIL_STEP="check c" MAC_CHECK=1 run gate
+  assert_failure 1
+  assert_line "cargo check: a+b (aarch64-apple-darwin) FAILED"
+  assert_output --partial "stub fmt b"
+  STUB_FAIL=none run gate
+  assert_success
+  refute_output --partial "stub check"
 }
 
 @test "a grouped clippy failure reds the gate while fmt still runs" {
