@@ -648,6 +648,43 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
   assert_success
 }
 
+# 2026-12-31 23:37: a deploy step's read of the repo's runners, which the App is denied, hit the user's spent
+# budget with an hour's deadline set and failed the whole step (hc-2643).
+@test "rate: before GH_APP_WAIT_UNTIL any caller's read on the user's spent budget waits for the reset; past it, it fails" {
+  rate_setup
+  local now; now=$(date +%s)
+  echo $((now + 120)) > "$BATS_TEST_TMPDIR/spent"
+  GH_APP_WAIT_UNTIL=$((now + 600)) RATE=1 RATE_ERR='HTTP 403: API rate limit exceeded for user ID 1.' REAL_OUT=ok \
+    run --separate-stderr as_caller AnsiballZ_command.py api 'repos/other/x/actions/runners?name=m'
+  assert_success
+  assert_output ok
+  assert_equal "$(calls)" 2
+  [ "$(slept)" -ge 110 ]
+  [ "$(slept)" -le 121 ]
+  # NEGATIVE CONTROL: a reset past the deadline is not waited for
+  : > "$BATS_TEST_TMPDIR/real.log"
+  rm -f "$BATS_TEST_TMPDIR/slept"
+  GH_APP_WAIT_UNTIL=$((now + 60)) RATE=99 RATE_ERR='HTTP 403: API rate limit exceeded for user ID 1.' \
+    run --separate-stderr as_caller AnsiballZ_command.py api 'repos/other/x/actions/runners?name=m'
+  assert_failure 1
+  assert_equal "$(calls)" 1
+  assert_equal "$(slept)" ""
+  [[ "$stderr" == *"past its GH_APP_WAIT_UNTIL"* ]] || fail "$stderr"
+}
+
+@test "budget: under the reserve a read waits for a reset before its GH_APP_WAIT_UNTIL, and exits 75 for one past it" {
+  rate_setup
+  local now; now=$(date +%s)
+  echo "40 $((now + 120))" > "$BATS_TEST_TMPDIR/rate"
+  GH_APP_WAIT_UNTIL=$((now + 60)) run -75 as_caller ci-cost.py run list -R other/x --json status
+  assert_equal "$(slept)" ""
+  GH_APP_WAIT_UNTIL=$((now + 600)) REAL_OUT=ok run --separate-stderr as_caller ci-cost.py run list -R other/x --json status
+  assert_success
+  assert_output ok
+  [ "$(slept)" -ge 110 ]
+  [ "$(slept)" -le 122 ]
+}
+
 @test "rate: a secondary limit or a 429 pauses GH_RATE_PAUSE_S, doubling, for any caller, at most GH_RATE_TRIES runs" {
   rate_setup
   GH_RATE_PAUSE_S=5 RATE=99 RATE_ERR='HTTP 403: You have exceeded a secondary rate limit.' run --separate-stderr as_caller fleet-bench api repos/other/x/pulls

@@ -358,6 +358,10 @@ struct World {
 }
 
 impl World {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a verb run in this process gets its variables as a program would; no other thread runs (module doc)"
+    )]
     fn enter(env: &[(&str, String)], files: [&File; 3]) -> io::Result<World> {
         io::stdout().flush()?;
         let own = World {
@@ -380,6 +384,10 @@ impl World {
 }
 
 impl Drop for World {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "puts back what the verb changed; no other thread runs (module doc)"
+    )]
     fn drop(&mut self) {
         let _ = io::stdout().flush();
         fleet_base::exported::restore(self.exported.clone());
@@ -415,6 +423,10 @@ mod tests {
 
     /// A tool that writes on both streams, itself and through a child, reads its stdin and its
     /// variable, changes the environment, and ends as its first argument says.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the verb changes the environment, which the call must put back"
+    )]
     fn main(args: &[String]) -> i32 {
         println!("own {}", std::env::var("KEPT_ONE").unwrap_or_default());
         eprintln!("own err");
@@ -438,6 +450,10 @@ mod tests {
     /// descriptors. Run by the test below.
     #[test]
     #[ignore = "run alone by a_call_is_kept_and_the_process_is_as_it_was"]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test runs alone in a process of its own"
+    )]
     fn alone() {
         std::env::set_var("KEPT_OWN", "own");
         std::env::set_var("TMPDIR", "/no/such/dir");

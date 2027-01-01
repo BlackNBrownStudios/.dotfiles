@@ -1,6 +1,6 @@
 # Trainee and direct runs, rollup, replays
 
-The model ladder: a cheaper harness and model earns work by its record. Trainee runs are reviewed before they land; direct runs land on green checks alone. Model-lane owns the scores (`model-lane score`, `model-lane report`); dispatch owns the starts. Code: `src/dispatch/trainee*.rs`, `direct.rs`, `ladder.rs`, `gateway.rs`, `rollup*.rs`; tests: `tests/unit/fleet_dispatch/fleet_dispatch_trainee_ladder.bats` and `fleet_dispatch_start_harness.bats`.
+The model ladder: a cheaper harness and model earns work by its record. Trainee runs are reviewed before they land; direct runs land on green checks alone. Model-lane owns the scores (`model-lane score`, `model-lane report`); dispatch owns the starts. Code: `src/dispatch/trainee*.rs`, `direct.rs`, `ladder.rs`, `gateway.rs`, `rollup*.rs`; tests: in those files and `source_gate.rs`, the start in `tests/unit/fleet_dispatch/fleet_dispatch_start_harness.bats`.
 
 ## Who a trainee takes
 

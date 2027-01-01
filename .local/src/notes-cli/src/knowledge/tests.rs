@@ -19,7 +19,7 @@ fn logger(root: &Path) -> Logger {
 
 #[test]
 fn trace_says_where_a_moved_or_merged_page_is_now() {
-    // ar-3783: a log from before a move names the old page, and the log is never rewritten.
+    // A log from before a move names the old page, and the log is never rewritten.
     let root = vault("trace-moved");
     fs::create_dir_all(root.join("knowledge/subjects/health")).unwrap();
     fs::write(root.join("knowledge/subjects/health/bw.md"), "# BW\n").unwrap();
