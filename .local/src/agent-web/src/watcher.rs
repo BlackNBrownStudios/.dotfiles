@@ -584,9 +584,8 @@ pub(super) fn classify(p: &Path) -> Option<String> {
         return Some(OUTBOX_EVENT.to_string());
     }
     let ext = p.extension()?.to_str()?;
-    if (parent == "agentctl" && name == "runs.jsonl")
-        || (parent == "dispatch" && name == "verdicts.jsonl")
-        || (parent == "verdicts.d" && name.ends_with(".jsonl"))
+    if matches!((parent, name), ("agentctl", "runs.jsonl") | ("dispatch", "verdicts.jsonl"))
+        || parent == "verdicts.d"
     {
         return Some(FLEET_EVENT.to_string());
     }

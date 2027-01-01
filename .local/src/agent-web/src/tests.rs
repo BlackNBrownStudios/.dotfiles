@@ -431,6 +431,14 @@ fn the_chain_record_is_outbox_and_costs() {
 }
 
 #[test]
+fn classifies_the_verdicts_segments_as_the_fleet_event() {
+    for p in ["live-razer.jsonl", "1767225600-razer.jsonl"] {
+        let path = Path::new("/h/.agent/dispatch/verdicts.d").join(p);
+        assert_eq!(classify(&path).as_deref(), Some(FLEET_EVENT));
+    }
+}
+
+#[test]
 fn classifies_watched_paths() {
     let queue = hub_core::queue::store_dir();
     assert_eq!(
@@ -533,8 +541,6 @@ fn classifies_watched_paths() {
     for p in [
         "/h/.local/state/agentctl/runs.jsonl",
         "/h/.agent/dispatch/verdicts.jsonl",
-        "/h/.agent/dispatch/verdicts.d/live-razer.jsonl",
-        "/h/.agent/dispatch/verdicts.d/1767225600-razer.jsonl",
     ] {
         assert_eq!(classify(Path::new(p)).as_deref(), Some(FLEET_EVENT));
     }
