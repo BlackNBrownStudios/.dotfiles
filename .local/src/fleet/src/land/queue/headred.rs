@@ -208,7 +208,8 @@ fn code_red_jobs(jobs: &str) -> Result<String, String> {
         .join(", "))
 }
 
-/// Whether the first step of JOB that neither succeeded nor was skipped is a checkout.
+/// Whether the first step of JOB that neither succeeded nor was skipped is a checkout, or the workflows' second try
+/// at one ("Check out again after a stalled checkout"; the first try is continue-on-error, so it reads success).
 fn stopped_at_checkout(job: &Value) -> bool {
     job.at("steps")
         .items()
@@ -217,7 +218,10 @@ fn stopped_at_checkout(job: &Value) -> bool {
         .and_then(|s| s.at("name").as_str())
         .is_some_and(|n| {
             let n = n.to_ascii_lowercase();
-            n.starts_with("run actions/checkout") || n == "checkout" || n.starts_with("checkout ")
+            n.starts_with("run actions/checkout")
+                || n == "checkout"
+                || n.starts_with("checkout ")
+                || n.starts_with("check out again after ")
         })
 }
 
@@ -281,7 +285,8 @@ fn reds_since_push(ans: &Value) -> Option<(String, Vec<String>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::code_red_jobs;
+    use super::{code_red_jobs, stopped_at_checkout};
+    use fleet_base::json;
 
     /// A job as `gh run view --json jobs` lists it: NAME, its CONCLUSION, and the first step that did not succeed.
     fn job(name: &str, concl: &str, step: &str) -> String {
@@ -314,5 +319,20 @@ mod tests {
         assert_eq!(reds(&[&rust_stall, &cut]), "");
         let red = job("fast tier (unit 5/24)", "failure", "Run the shard");
         assert_eq!(reds(&[&red, &cut]), "fast tier (unit 5/24)");
+    }
+
+    /// Run 53107612711 (#8060): both checkouts of a shard stalled, and the red step is the retry's.
+    #[test]
+    fn a_stall_in_the_retry_checkout_is_stopped_at_checkout_ar_13385() {
+        let stopped = |step: &str| {
+            let ran = job("fast tier (unit 1/9)", "failure", step);
+            stopped_at_checkout(&json::parse(&ran).unwrap())
+        };
+        assert!(stopped("Check out again after a stalled checkout"));
+        // skill-lint.yml's name for the same retry.
+        assert!(stopped("Check out again after a failed checkout"));
+        // Negative control: a step past the checkout is the code's.
+        assert!(!stopped("Check outputs"));
+        assert!(!stopped("Fast tier shard"));
     }
 }
