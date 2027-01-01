@@ -794,7 +794,6 @@ EOS
 @test "triage: a watch with row: fix(tests) files one fix(tests) row a trip, refreshes it, and files a new one on a re-trip" {
   triage_setup
   watch tests-x TRIP -25200 high
-  parses 'fix(tests): x' fix tests x
   echo 'row: fix(tests)  # the fix row a flip files' >> "$TRIAGE_WATCHES/tests-x.yaml"
   local day old oid
   day=$(date -d "@$((T0 - 25200))" +%F)
@@ -833,7 +832,6 @@ EOS
   echo 'row: Fix tests' >> "$TRIAGE_WATCHES/tests-y.yaml"
   # a prefix another row kind owns would be closed on that kind's signal: the plain row too
   watch tests-z TRIP -25200 high
-  parses 'fix(logs): x' fix logs x
   echo 'row: fix(logs)' >> "$TRIAGE_WATCHES/tests-z.yaml"
   run "$SUBJECT_TRIAGE" triage
   assert_success
@@ -844,7 +842,6 @@ EOS
 @test "triage: a row: watch still red with no readable since keeps its row; once it recovers the row closes" {
   triage_setup
   watch tests-x TRIP -25200 high
-  parses 'fix(tests): x' fix tests x
   echo 'row: fix(tests)' >> "$TRIAGE_WATCHES/tests-x.yaml"
   board_row ' ' "fix(tests): tests-x flipped red $(date -d "@$((T0 - 25200))" +%F), expected: tests-x is healthy."
   rm "$TRIAGE_WATCH_STATE/tests-x.since"
@@ -1101,6 +1098,47 @@ EOS
   assert_output --regexp "--tags red cause:$(cause_of) --raw "
   run outcome
   assert_output --partial FAILED
+}
+
+# ar-12814: triage_act read a failed triage-filed, triage-human or triage-promote op (a bad TRIAGE_* setting) as 0 filed.
+@test "triage: a failed triage-filed, triage-human or triage-promote store op fails the pass and its outcome, naming the op" {
+  log_triage_setup
+  lock_route
+  local op log="$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
+  : > "$PLOG"
+  for op in triage-filed triage-human triage-promote; do
+    rm -f "$log"  # one pass's outcome lines only; the first pass makes its dir
+    # bench_store as core.sh defines it, failing the one op under test
+    FAIL_OP=$op run bash -c '. "$1"; bench_store() { [ "$1" != "$FAIL_OP" ] || exit 1; "$SPLIT_BIN/fleet-bench" store "$@"; }
+      scratch_open fleet-triage || exit 9; triage_main triage' _ "$TRIAGE_SRC"
+    assert_failure
+    assert_equal "${lines[-1]}" "fleet-bench: triage: $op failed (status 1)"
+    # the steps after it still run: a failed triage-filed files no row, so no red fix; triage-human's failure
+    # still files the row and queues its fix; triage-promote's still files the row
+    local want_row=1 want_fix=0
+    [ "$op" != triage-filed ] || want_row=0
+    [ "$op" != triage-human ] || want_fix=1
+    run grep -c 'fix(logs): alpha error' "$BOARD"
+    assert_output "$want_row"
+    run grep -c -- '--tags red cause:' "$PLOG"
+    assert_output "$want_fix"
+    : > "$PLOG"
+    sed -i '/fix(logs): alpha error/d' "$BOARD"
+    run outcome
+    assert_output FAILED
+    # one outcome a pass, FAILED with the op as its why: a WORKED or NOOP before it would reset the bad streak
+    # that pages (the review of #7950), and the why keeps it from reading as a failed_unexplained
+    run grep -c 'outcome=' "$log"
+    assert_output 1
+    run grep 'outcome=' "$log"
+    assert_output --partial "outcome=FAILED why: $op failed (status 1)"
+  done
+  # negative control: no op fails, the same pass files and queues
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial '1 queued as red fixes'
+  run outcome
+  refute_output --partial FAILED
 }
 
 # ar-6158: the board's daily cap turns a check row away with exit 6, which is a held row, not a failed one.

@@ -129,7 +129,7 @@ setup() {
 # lives in the file, so a port that deletes a file deletes its verdict and edits no shared doc.
 # It also prints each file of any size whose verdict is not `Bash: not agent system`, unless
 # <root>/tests/bash-allowed.list, the shrink-only list of today's agent-system bash, names it; and BASH_BOOT,
-# the first-stage script plan harmonic-moth P2 adds, over BASH_BOOT_MAX code lines (ar-12984). The list holds
+# the first-stage script (plan harmonic-moth P2), over BASH_BOOT_MAX code lines (ar-12984). The list holds
 # paths, no counts: that a listed file does not grow, and that no new file takes a deleted file's listed path,
 # is tests/lint-port-ratchet.py rule 6, against the base, so a merge on main moves no queued PR's bar (ar-12511)
 # and a port that deletes a file may leave its line.

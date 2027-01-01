@@ -3,7 +3,7 @@
 //! `builds::detail` reads it only when a run is opened (docs/dashboards.md rule 10), and only from
 //! local files, so neither a list render nor an open asks GitHub anything, and a complete record
 //! is never fetched again. A job is priced by `schedules-sync` (`.config/ci/run-classes.toml`
-//! `[[kind]]` and `[rate]`, ar-1952) and read here as written: this file never prices one. A job
+//! `[[kind]]` and `[rate]`) and read here as written: this file never prices one. A job
 //! with minutes and no rate shows its minutes, never $0 (`cost_text`).
 //!
 //! | fact                    | home                                                              |
@@ -282,7 +282,7 @@ pub(crate) fn short_sha(s: &str) -> &str {
 }
 
 /// A GitHub-hosted runner, told by the name GitHub gives every one, never by the labels: the
-/// archive's self-hosted Unity jobs carry `unity` and `unity-gate` with no `self-hosted` (ar-3083).
+/// archive's self-hosted Unity jobs carry `unity` and `unity-gate` with no `self-hosted`.
 pub(crate) fn hosted(runner: &str) -> bool {
     runner.starts_with("GitHub Actions")
 }
@@ -517,7 +517,7 @@ mod tests {
 
     #[test]
     fn hosted_is_told_by_the_runner_name_never_by_a_missing_self_hosted_label() {
-        // A playground Unity gate job asks for unity and unity-gate with no self-hosted (ar-3083).
+        // A playground Unity gate job asks for unity and unity-gate with no self-hosted.
         let job = |runner: &str, labels: &[&str]| Job {
             runner_name: Some(runner.into()),
             labels: labels.iter().map(|l| l.to_string()).collect(),
