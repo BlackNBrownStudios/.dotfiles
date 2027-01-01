@@ -695,7 +695,8 @@ impl Gh {
         let core = self.left(gh_budget::USER_READ, "core", "");
         let spent = core.as_ref().filter(|l| l.left == 0).map(|l| l.reset);
         let first = spent.into_iter().chain(small.filter(|r| *r > 0)).min();
-        first.or(core.and(small).map(|_| 0))
+        let both_read = core.is_some() && small.is_some();
+        first.or(both_read.then_some(0))
     }
 
     /// The real gh once, on `tok` or on gh's own, each stream held when asked.
