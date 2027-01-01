@@ -20,13 +20,25 @@ use yaml_rust2::YamlLoader;
 // mechanism: an exit code of the CLI's contract, no operator choice
 const NO_LOG: i32 = 3;
 
-/// The watches under `dir` whose probe names `log` by its one-file path and not through `seglog read`,
-/// so moving the log blinds them. The path is matched by its last two parts: a probe spells the store's
-/// root its own way (`$HOME/.agent`, `~/.agent`, `store_dir`). A manifest that is no YAML is skipped:
-/// Sentinel shows it as an ERROR of its own.
+/// Whether `cmd` names the file `name` anywhere but as the path given to `seglog read`. Only the file's
+/// name is matched, since a probe may build its directory (`$d/watch.log`, `sessions/*/sessions.jsonl`),
+/// and a path first put in a variable counts as opened: the variable's uses are not followed.
+fn opens(cmd: &str, name: &str) -> bool {
+    let in_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
+    cmd.match_indices(name).any(|(at, _)| {
+        let (before, after) = (&cmd[..at], &cmd[at + name.len()..]);
+        if before.ends_with(in_name) || after.starts_with(in_name) {
+            return false;
+        }
+        let word = before.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+        !before[..word].trim_end().ends_with("seglog read")
+    })
+}
+
+/// The watches under `dir` whose probe opens `log` itself ([`opens`]), so moving the log blinds them. A
+/// manifest that is no YAML is skipped: Sentinel shows it as an ERROR of its own.
 fn blinded(log: &Path, dir: &Path) -> std::io::Result<Vec<String>> {
-    let parts: Vec<_> = log.iter().map(|p| p.to_string_lossy()).collect();
-    let name = parts[parts.len().saturating_sub(2)..].join("/");
+    let name = log.file_name().unwrap_or_default().to_string_lossy();
     let entries = match std::fs::read_dir(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         r => r?,
@@ -41,7 +53,7 @@ fn blinded(log: &Path, dir: &Path) -> std::io::Result<Vec<String>> {
             continue;
         };
         let probe = docs.first().and_then(|d| d["expect_cmd"].as_str());
-        if probe.is_some_and(|c| c.contains(&name) && !c.contains("seglog read")) {
+        if probe.is_some_and(|c| opens(c, &name)) {
             out.push(path.display().to_string());
         }
     }
@@ -55,7 +67,7 @@ fn adopt(path: &Path, log: &Log, host: &str, watches: &Path) -> std::io::Result<
         let blind = blinded(path, watches)?;
         if !blind.is_empty() {
             return Err(Error::other(format!(
-                "not moved, a watch's probe still opens it: {}. Have each read it with `agent-core seglog read`, then run this again",
+                "not moved, a watch's probe still opens it: {}. Have each read it as `agent-core seglog read <path>`, the path written out there, then run this again",
                 blind.join(", ")
             )));
         }
@@ -136,6 +148,26 @@ mod tests {
     }
 
     #[test]
+    fn a_probe_opens_a_log_unless_seglog_read_is_given_its_path() {
+        for cmd in [
+            r#"[ -r "$HOME/.agent/shepherd/watch.log" ]"#,
+            r#"d="$HOME/.agent/shepherd"; tail "$d/watch.log""#,
+            r#"cat ~/.agent/*/watch.log"#,
+            r#"agent-core seglog read ~/a/other.log; cat ~/a/watch.log"#,
+            r#"agent-core seglog read ~/a/watch.log; cat ~/a/watch.log"#,
+        ] {
+            assert!(opens(cmd, "watch.log"), "{cmd}");
+        }
+        for cmd in [
+            r#""$core" seglog read "$HOME/.agent/shepherd/watch.log" | tail"#,
+            "cat ~/a/notes-watch.log ~/a/watch.log.1 ~/a/watch.d/live-h.log",
+            "agent-web-seat-check",
+        ] {
+            assert!(!opens(cmd, "watch.log"), "{cmd}");
+        }
+    }
+
+    #[test]
     fn adopt_waits_for_a_watch_that_opens_the_log_itself() {
         let d = Scratch::new("core-seglog-watch");
         let (dir, watches) = (d.join("shepherd"), d.join("watches"));
@@ -158,7 +190,7 @@ mod tests {
         assert!(path.exists());
 
         // NEGATIVE CONTROL: a probe on the reader, and prose that names the log, hold nothing.
-        watch(r#"log="$HOME/.agent/shepherd/watch.log"; agent-core seglog read "$log""#);
+        watch(r#"agent-core seglog read "$HOME/.agent/shepherd/watch.log" | tail -n 1"#);
         adopt(&path, &log, "razer", &watches).unwrap();
         assert!(!path.exists());
         assert_eq!(log.read().unwrap(), "old\n");
