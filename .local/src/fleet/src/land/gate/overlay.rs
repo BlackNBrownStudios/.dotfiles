@@ -512,6 +512,34 @@ impl<'a> Trees<'a> {
     /// ar-12467). Err says why none fits. CI's is a release build: the suites read only what its verbs print, which the
     /// profile does not change.
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
+        let (mut ids, mut whys, head_run) = self.own_runs(rev);
+        let (mut stand_in, mut tried) = (None, 0);
+        // The branch's runs are read only once no nearer run fits: up to 6 App reads (ar-13150).
+        for wider in [false, true] {
+            if wider {
+                self.main_runs(&mut ids, &mut whys);
+            }
+            for id in &ids[tried..] {
+                match self.fit(rev, id) {
+                    Ok(core) => return Ok(core),
+                    Err((e, core)) => {
+                        whys.push(format!("run {id}: {e}"));
+                        if head_run.as_ref() == Some(id) {
+                            stand_in = core.map(|core| (id.clone(), core));
+                        }
+                    }
+                }
+            }
+            tried = ids.len();
+        }
+        match stand_in.filter(|_| self.behind(rev)) {
+            Some((id, core)) => self.stand_in(rev, &id, core),
+            None => Err(whys.join("; ")),
+        }
+    }
+
+    /// The runs of REV, the base tip and the head to try for REV, why any is missing, and which run is the head's.
+    fn own_runs(&self, rev: &str) -> (Vec<String>, Vec<String>, Option<String>) {
         let (mut shas, mut ids, mut whys) = (Vec::new(), Vec::new(), Vec::new());
         let mut head_run = None;
         // REV is the base tip, the head, or the tree `merged` wrote, which has no run, so it is never asked for.
@@ -549,29 +577,7 @@ impl<'a> Trees<'a> {
                 ),
             );
         }
-        let (mut stand_in, mut tried) = (None, 0);
-        // The branch's runs are read only once no nearer run fits: up to 6 App reads (ar-13150).
-        for wider in [false, true] {
-            if wider {
-                self.main_runs(&mut ids, &mut whys);
-            }
-            for id in &ids[tried..] {
-                match self.fit(rev, id) {
-                    Ok(core) => return Ok(core),
-                    Err((e, core)) => {
-                        whys.push(format!("run {id}: {e}"));
-                        if head_run.as_ref() == Some(id) {
-                            stand_in = core.map(|core| (id.clone(), core));
-                        }
-                    }
-                }
-            }
-            tried = ids.len();
-        }
-        match stand_in.filter(|_| self.behind(rev)) {
-            Some((id, core)) => self.stand_in(rev, &id, core),
-            None => Err(whys.join("; ")),
-        }
+        (ids, whys, head_run)
     }
 
     /// Adds the green base-branch runs to IDS after the tip's and head's own: the tip's run is often cancelled by the next
