@@ -380,7 +380,7 @@ pub(super) fn last_cut(dir: &Path) -> Option<Day> {
             })
             .max()
     })?;
-    epoch_day(epoch)
+    crate::moment::epoch_day(epoch)
 }
 
 /// Every `<!-- rolled:EPOCH -->` stamp in a version note.
@@ -394,11 +394,6 @@ pub(super) fn rolled_stamps(text: &str) -> Vec<i64> {
             rest[..end].parse::<i64>().ok()
         })
         .collect()
-}
-
-/// The local calendar day of a unix epoch.
-pub(super) fn epoch_day(epoch: i64) -> Option<Day> {
-    chrono::DateTime::from_timestamp(epoch, 0).map(|t| t.with_timezone(&chrono::Local).date_naive())
 }
 
 /// The least days past due before a cut reads as a backlog for `projects --backfill`.
@@ -996,7 +991,7 @@ pub(super) fn cut_days(dir: &Path) -> Vec<Day> {
             let stamp = rolled_stamps(&fs::read_to_string(path).ok()?)
                 .into_iter()
                 .max()?;
-            epoch_day(stamp)
+            crate::moment::epoch_day(stamp)
         })
         .collect();
     days.sort();

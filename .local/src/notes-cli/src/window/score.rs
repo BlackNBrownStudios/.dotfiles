@@ -220,8 +220,8 @@ pub(crate) fn open(dir: &Path, cur: V, ix: &Index) -> Option<OpenWindow> {
         version: projects::fmt_version(cur),
         opened: snap.opened.to_string(),
         due: snap.due.map(|d| d.to_string()),
-        cut: snap.cut.map(|c| c.format(CUT_FORMAT).to_string()),
-        locked: snap.locked.map(|c| c.format(CUT_FORMAT).to_string()),
+        cut: snap.cut.map(|c| c.strftime(CUT_FORMAT).to_string()),
+        locked: snap.locked.map(|c| c.strftime(CUT_FORMAT).to_string()),
         tally: tally(&snap, &rows_for(dir, cur, ix, &snap)),
     })
 }

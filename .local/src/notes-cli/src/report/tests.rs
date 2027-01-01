@@ -3,8 +3,8 @@ use super::*;
 
 use crate::md::date as d;
 
-fn at(s: &str) -> DateTime<FixedOffset> {
-    DateTime::parse_from_rfc3339(s).unwrap()
+fn at(s: &str) -> ZonedDateTime {
+    crate::moment::parse(s).unwrap()
 }
 
 fn vault(name: &str) -> (PathBuf, Profile, Logger) {
@@ -40,7 +40,7 @@ fn add_list_read_and_a_same_slug_revision() {
         "2026-11-24",
     );
     n.body = "# Old heading\n\nThe table.\n".into();
-    let (path, id) = add(&p, &log, &n, at("2026-11-24T07:02:00-08:00")).unwrap();
+    let (path, id) = add(&p, &log, &n, &at("2026-11-24T07:02:00-08:00")).unwrap();
     assert_eq!(id, "2026-11-24-nightly-flake-readout");
     assert_eq!(path, dir.join("inbox/2026-11-24/nightly-flake-readout.md"));
     let text = fs::read_to_string(&path).unwrap();
@@ -55,13 +55,13 @@ fn add_list_read_and_a_same_slug_revision() {
     assert_eq!(j["target"], "inbox/2026-11-24/nightly-flake-readout");
     assert_eq!(list(&p, None, true, false).len(), 1);
 
-    read(&p, &log, &id, at("2026-11-24T09:00:00-08:00")).unwrap();
+    read(&p, &log, &id, &at("2026-11-24T09:00:00-08:00")).unwrap();
     let rows = list(&p, None, false, false);
     assert_eq!(rows[0].read, "2026-11-24T09:00:00-08:00");
     assert!(list(&p, None, true, false).is_empty());
 
     n.summary = "5 flaky specs".into();
-    add(&p, &log, &n, at("2026-11-24T10:00:00-08:00")).unwrap();
+    add(&p, &log, &n, &at("2026-11-24T10:00:00-08:00")).unwrap();
     let rows = list(&p, None, false, false);
     assert_eq!(rows.len(), 1, "a revision, not a duplicate");
     assert_eq!(rows[0].created, "2026-11-24T07:02:00-08:00");
@@ -75,7 +75,7 @@ fn add_list_read_and_a_same_slug_revision() {
         "{}\n## Morning\n\nAll green.\n",
         fs::read_to_string(&path).unwrap()
     );
-    add(&p, &log, &n, at("2026-11-24T11:00:00-08:00")).unwrap();
+    add(&p, &log, &n, &at("2026-11-24T11:00:00-08:00")).unwrap();
     let text = fs::read_to_string(&path).unwrap();
     assert_eq!(text.matches("kind: report").count(), 1, "{text}");
     assert!(
@@ -97,7 +97,7 @@ fn inbox_lines_are_the_stream_needs_you_first() {
         &p,
         &log,
         &new("Fresh audit", "All clear.", "2026-11-24"),
-        at("2026-11-24T09:00:00-08:00"),
+        &at("2026-11-24T09:00:00-08:00"),
     )
     .unwrap();
     let mut urgent = new(
@@ -106,20 +106,20 @@ fn inbox_lines_are_the_stream_needs_you_first() {
         "2026-11-23",
     );
     urgent.needs_you = true;
-    add(&p, &log, &urgent, at("2026-11-23T08:00:00-08:00")).unwrap();
+    add(&p, &log, &urgent, &at("2026-11-23T08:00:00-08:00")).unwrap();
     let (_, old_id) = add(
         &p,
         &log,
         &new("Old read", "Done.", "2026-11-22"),
-        at("2026-11-22T08:00:00-08:00"),
+        &at("2026-11-22T08:00:00-08:00"),
     )
     .unwrap();
-    read(&p, &log, &old_id, at("2026-11-23T08:00:00-08:00")).unwrap();
+    read(&p, &log, &old_id, &at("2026-11-23T08:00:00-08:00")).unwrap();
     add(
         &p,
         &log,
         &new("Too old", "Stale.", "2026-11-10"),
-        at("2026-11-10T08:00:00-08:00"),
+        &at("2026-11-10T08:00:00-08:00"),
     )
     .unwrap();
     fs::create_dir_all(dir.join("journal/refs/2026-11-24")).unwrap();
@@ -143,7 +143,7 @@ fn inbox_lines_are_the_stream_needs_you_first() {
 #[test]
 fn add_refuses_what_breaks_the_contract() {
     let (dir, p, log) = vault("refuse");
-    let now = at("2026-11-24T07:00:00-08:00");
+    let now = &at("2026-11-24T07:00:00-08:00");
     let err = |n: &New| add(&p, &log, n, now).unwrap_err().to_string();
     assert!(err(&new("T", "  \n", "2026-11-24")).contains("needs a --summary"));
     assert!(err(&new("T", "1\n2\n3\n4\n5\n6", "2026-11-24")).contains("at most 5"));
@@ -197,12 +197,12 @@ fn the_refs_index_lists_digests_and_notes_and_a_paste_is_a_capture() {
         "2026-11-24",
     );
     ups.needs_you = true;
-    add(&p, &log, &ups, at("2026-11-24T15:40:00-08:00")).unwrap();
+    add(&p, &log, &ups, &at("2026-11-24T15:40:00-08:00")).unwrap();
     add(
         &p,
         &log,
         &new("Board cleanup", "212 -> 168 rows", "2026-11-24"),
-        at("2026-11-24T11:15:00-08:00"),
+        &at("2026-11-24T11:15:00-08:00"),
     )
     .unwrap();
     assert_eq!(
@@ -249,7 +249,7 @@ fn an_archived_day_resolves() {
         &p,
         &log,
         &new("Old audit", "it was fine", "2026-10-03"),
-        at("2026-10-03T08:00:00-07:00"),
+        &at("2026-10-03T08:00:00-07:00"),
     )
     .unwrap();
     assert!(
@@ -273,7 +273,7 @@ fn an_archived_day_resolves() {
         &p,
         &log,
         "2026-10-03-old-audit",
-        at("2026-11-24T08:00:00-08:00"),
+        &at("2026-11-24T08:00:00-08:00"),
     )
     .unwrap();
     assert!(list(&p, None, true, false).is_empty());
@@ -332,7 +332,7 @@ fn an_archived_day_resolves() {
 #[test]
 fn archive_past_moves_old_days_and_is_idempotent() {
     let (dir, p, log) = vault("nightly");
-    let now = at("2026-11-26T01:00:00-08:00");
+    let now = &at("2026-11-26T01:00:00-08:00");
     let today = d("2026-11-26");
     for day in ["2026-11-24", "2026-11-25", "2026-11-26"] {
         add(&p, &log, &new(day, "s", day), now).unwrap();
@@ -511,21 +511,21 @@ fn two_reports(name: &str) -> (PathBuf, Profile, Logger, PathBuf, String, String
         &p,
         &log,
         &new("Disk report", "disk at 80%", "2026-12-19"),
-        at("2026-12-19T07:00:00-08:00"),
+        &at("2026-12-19T07:00:00-08:00"),
     )
     .unwrap();
     let (_, other) = add(
         &p,
         &log,
         &new("CI report", "all green", "2026-12-20"),
-        at("2026-12-20T07:00:00-08:00"),
+        &at("2026-12-20T07:00:00-08:00"),
     )
     .unwrap();
     (dir, p, log, path, id, other)
 }
 
 fn drop_at(p: &Profile, log: &Logger, id: &str, why: &str, by: &str, when: &str) -> Result<Entry> {
-    drop(p, log, id, why, by, at(when))
+    drop(p, log, id, why, by, &at(when))
 }
 
 /// Edit rewrites the summary and keeps the body; show prints the file.
@@ -537,7 +537,7 @@ fn edit_rewrites_the_summary_and_show_prints_it() {
         &log,
         &id,
         "disk at 85%\nprune soon",
-        at("2026-12-19T08:00:00-08:00"),
+        &at("2026-12-19T08:00:00-08:00"),
     )
     .unwrap();
     assert_eq!(e.summary, "disk at 85%\nprune soon");
@@ -554,7 +554,7 @@ fn edit_rewrites_the_summary_and_show_prints_it() {
         text.ends_with("# Disk report\n\nDetail line.\n"),
         "the body is kept: {text}"
     );
-    assert!(edit(&p, &log, &id, "", at("2026-12-19T08:00:00-08:00")).is_err());
+    assert!(edit(&p, &log, &id, "", &at("2026-12-19T08:00:00-08:00")).is_err());
     let _ = fs::remove_dir_all(dir);
 }
 
@@ -615,7 +615,7 @@ fn dropped_lists_newest_first_and_restore_puts_it_back() {
 
     // A same-slug revision is new content, but the human's drop stands.
     let revision = new("Disk report", "disk at 90%", "2026-12-19");
-    add(&p, &log, &revision, at("2026-12-20T10:00:00-08:00")).unwrap();
+    add(&p, &log, &revision, &at("2026-12-20T10:00:00-08:00")).unwrap();
     assert_eq!(dropped(&p).len(), 2);
 
     restore(&p, &log, &id).unwrap();

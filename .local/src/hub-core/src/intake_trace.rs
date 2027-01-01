@@ -52,13 +52,9 @@ struct Ev {
 }
 
 impl Ev {
-    /// The words this event's line joins by: the stamped key, else its text folded. The fold
-    /// fallback reads events written before the key (2026-12-07); drop it once the record's week
-    /// has passed, on or after 2026-12-15.
-    fn line(&self) -> String {
-        self.key
-            .clone()
-            .unwrap_or_else(|| agent_core::lines::fold_line(self.text.full()))
+    /// The key this event's line joins by, empty on a chain step, which joins by its row id or item.
+    fn line(&self) -> &str {
+        self.key.as_deref().unwrap_or_default()
     }
 }
 
@@ -113,7 +109,7 @@ pub struct Line {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Shown>,
     pub steps: Vec<Step>,
-    /// Each of its events' words folded (`fold_line`), the key a waiting line finds it by
+    /// The join keys its events carry (`Ev::line`), the words a waiting line finds it by
     /// (`intake_review`); not shown.
     #[serde(skip)]
     pub fold_keys: Vec<String>,
@@ -427,7 +423,7 @@ impl Joins {
 
 fn keys(e: &Ev) -> Vec<String> {
     let mut k = Vec::new();
-    if by_words(e) && !e.text.is_empty() {
+    if by_words(e) && !e.line().is_empty() {
         k.push(format!("line:{}", e.line()));
     }
     if let Some(i) = id_of(e) {
@@ -594,14 +590,23 @@ fn words_id(folded: &str) -> String {
     format!("{}~{:04x}", clip(folded, ID_MAX), h.finish() as u16)
 }
 
+/// The join keys the events carry, oldest first; a chain step has none.
+fn join_keys(evs: &[&(Ev, Vec<Step>)]) -> Vec<String> {
+    (evs.iter().map(|(e, _)| e.line()))
+        .filter(|k| !k.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
     // The record is oldest first, so `members` already is.
     let evs: Vec<&(Ev, Vec<Step>)> = members.iter().map(|&n| &events[n]).collect();
+    let fold_keys = join_keys(&evs);
     let steps = collapse(evs.iter().flat_map(|(_, s)| s.iter().cloned()).collect());
     let id = evs
         .iter()
         .find_map(|(e, _)| id_of(e).map(str::to_string))
-        .unwrap_or_else(|| words_id(&evs[0].0.line()));
+        .unwrap_or_else(|| words_id(fold_keys.first().map_or("", String::as_str)));
     // The words as the row reads, else the first the line was seen as.
     let text = evs
         .iter()
@@ -649,7 +654,7 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
         when: steps.iter().map(|s| s.last).max().unwrap_or(0),
         stopped: stopped(&steps, state),
         steps,
-        fold_keys: evs.iter().map(|(e, _)| e.line()).collect(),
+        fold_keys,
     }
 }
 
@@ -812,8 +817,15 @@ mod tests {
         }
     }
 
+    /// One event as notes writes it: an intake or row write with no key gets it stamped.
     fn ev(ts: &str, json: &str) -> String {
-        format!(r#"{{"ts":"2026-11-30T{ts}-08:00",{json}}}"#)
+        let line = format!(r#"{{"ts":"2026-11-30T{ts}-08:00",{json}}}"#);
+        let mut v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let keyed = matches!(v["stage"].as_str(), None | Some("intake" | "backlog"));
+        if keyed && v.get("key").is_none() {
+            v["key"] = agent_core::lines::fold_line(v["text"].as_str().unwrap()).into();
+        }
+        v.to_string()
     }
 
     /// One agent line from capture to merge, one the gate refused twice, one the triager left.
@@ -870,7 +882,7 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("refused", "gate", "pool tripped"),
+                ("refused", "gate", "check watch pool tripped"),
                 ("left", "triage", "where is it"),
                 ("landed", "pr", "de-1"),
             ],

@@ -740,7 +740,8 @@ rule_scratch_copy() {
 }
 
 # RULE 21: the fleet's small helpers have one home each (epic ar-10964, P11): no raw epoch read of the system clock, no
-# second days_from_civil or stdout_of, and no $HOME read that falls back to empty outside the home module of each.
+# second days_from_civil or stdout_of, no $HOME read that falls back to empty, no status(..) read only for success and
+# no second die (a tool's message and its exit code) outside the home module of each.
 # tests/lint-helpers.py holds the rule and its homes; its --self-test plants each copy and is the negative control.
 rule_helpers() {
   local hp_hits

@@ -4,7 +4,7 @@
 use crate::config::Profile;
 use agent_core::cli::Logger;
 use anyhow::{bail, Result};
-use chrono::{DateTime, Local};
+use jiff::{civil::DateTime, ZonedDateTime};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -13,11 +13,11 @@ pub fn new_note(p: &Profile, log: &Logger, title: &str) -> Result<()> {
     create(&p.zettel, log, "zettel", "note", title, note_text)
 }
 
-fn note_text(id: &str, title: &str, now: DateTime<Local>) -> String {
+fn note_text(id: &str, title: &str, now: DateTime) -> String {
     format!(
         "---\nid: {id}\ntitle: {q}\ncreated: {date}\ntags: []\nlinks: []\n---\n\n# {title}\n\n",
         q = crate::md::yaml_quote(title),
-        date = now.format("%Y-%m-%d")
+        date = now.strftime("%Y-%m-%d")
     )
 }
 
@@ -31,15 +31,15 @@ pub(crate) fn create(
     kind: &str,
     fallback: &str,
     title: &str,
-    body: impl FnOnce(&str, &str, DateTime<Local>) -> String,
+    body: impl FnOnce(&str, &str, DateTime) -> String,
 ) -> Result<()> {
     let title = one_line(title);
     let title = title.as_str();
     if title.is_empty() {
         bail!("{kind} title must not be empty");
     }
-    let now = Local::now();
-    let id = now.format("%Y%m%dT%H%M").to_string();
+    let now = ZonedDateTime::now().datetime();
+    let id = now.strftime("%Y%m%dT%H%M").to_string();
     let slug = slugify(title, fallback);
     fs::create_dir_all(dir)?;
     let file = dir.join(format!("{id}-{slug}.md"));
@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn note_title_survives_the_front_matter() {
         let t = "He said \"x\" in C:\\temp";
-        let text = note_text("id", t, Local::now());
+        let text = note_text("id", t, ZonedDateTime::now().datetime());
         assert_eq!(
             crate::md::parse_yaml_scalar(&text, "title").as_deref(),
             Some(t)

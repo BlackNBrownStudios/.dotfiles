@@ -587,7 +587,7 @@ fn close_on(s: &Setting, host: &str, args: &[&str], quiet: bool) -> bool {
     if quiet {
         cmd.stderr(Stdio::null());
     }
-    fleet_base::status(&mut cmd).is_ok_and(|st| st.success())
+    fleet_base::succeeds(&mut cmd)
 }
 
 /// `<slug> <status>`: the first slug in the item's after: that closed other than ok, else the first board row in

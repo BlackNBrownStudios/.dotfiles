@@ -291,7 +291,7 @@ fn change(
 /// commit the same move, and a sheet edit that keeps the checkbox is no stage change.
 fn sort(changes: &mut Vec<Change>) {
     changes.sort_by(|a, b| {
-        let at = |c: &Change| chrono::DateTime::parse_from_rfc3339(&c.at).ok();
+        let at = |c: &Change| crate::moment::instant(&c.at);
         (at(a), a.source, &a.name).cmp(&(at(b), b.source, &b.name))
     });
     let mut last: std::collections::HashMap<(&'static str, String), String> = Default::default();
