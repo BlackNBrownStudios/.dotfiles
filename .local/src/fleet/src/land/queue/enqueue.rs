@@ -580,9 +580,12 @@ fn a_pr_github_will_not_take_out_keeps_its_place() {
 #[test]
 fn an_urgent_head_the_queue_removed_on_failed_checks_is_not_enqueued() {
     let s = Script::new();
-    let twice = ejected(&["2026-12-15T00:30:00Z", "2026-12-15T01:30:00Z"]);
-    s.ok(PRIOR, &prior(&twice, PUSHED));
-    assert_eq!(merge_of(&["--queue", "--first"]).0, 1);
+    removed_twice(&s);
+    s.ok(RUNS, &two_entries(("11", "failure"), ("12", "failure")));
+    s.ok(JOBS, &jobs(&[("shard (unit, 7)", "failure", "Run tests")]));
+    let (rc, line) = merge_of(&["--queue", "--first"]);
+    assert_eq!(rc, 1);
+    assert!(line.contains("run 12, failed: shard (unit, 7))"), "{line}");
     assert_eq!(s.count("mutation"), 0);
 }
 
