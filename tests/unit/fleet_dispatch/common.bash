@@ -755,9 +755,6 @@ held_game_app_row() {
   cluster_red game
 }
 
-# state_counts <jq filter> -- that filter over the fleet state document's counts, as live_total reads them.
-state_counts() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$FLEET_STATE_FILE" | jq -c "$1"; }
-
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,
 # holding that many live sessions, written that long ago. On top sit a parked, a finished, the
 # shepherd's session and a codex and an opencode run, which the live count never holds.
@@ -774,15 +771,6 @@ fleet_state() {
 dispatch_sessions() {
   fleet_state "$@"
   jq -c '.sessions |= map(. + {by: "dispatch"})' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-}
-
-# line_state <working> <waiting> <project>: fleet_state's <working> sessions plus <waiting> of <project> whose
-# background shell is a gate waiting its landing turn (open_job queue, fleet-sessions live_wait).
-line_state() {
-  fleet_state "$1"
-  # bounded: a test fixture value
-  jq -c --argjson q "$2" --arg p "$3" '.sessions += [range($q) | {target: "lab/q:\(.)", bucket: "WORKING", project: $p, open_job: "queue"}]' \
-    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }
 
 # outcome: what the pass told fleet-liveness, through the real agent-proof.sh the sandbox links.

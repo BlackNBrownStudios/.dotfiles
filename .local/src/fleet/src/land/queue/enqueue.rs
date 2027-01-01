@@ -194,6 +194,43 @@ fn negative_control_no_queue_or_admin_merges_directly_with_no_auto_and_no_queue_
     );
 }
 
+/// gh's error for a direct merge GitHub refused since the base moved under it.
+const BASE_MOVED_ERR: &str =
+    "GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)\n";
+
+#[test]
+fn a_direct_merge_refused_since_the_base_moved_is_tried_once_more_at_the_same_head() {
+    let s = Script::new();
+    s.on("gh pr merge", 1, "", BASE_MOVED_ERR);
+    s.ok("gh pr merge", "");
+    assert_eq!(merge_of(&[]), (0, String::new()));
+    let call = format!("gh pr merge 42 --squash --match-head-commit {HEAD}");
+    assert_eq!((s.count("gh pr merge"), s.count(&call)), (2, 2));
+    assert_eq!(s.sleeps(), ["sleep 5"]);
+}
+
+#[test]
+fn a_base_that_moved_under_both_tries_is_a_failed_merge() {
+    let s = Script::new();
+    s.on("gh pr merge", 1, "", BASE_MOVED_ERR);
+    assert_eq!(merge_of(&[]), (NO_ANSWER, String::new()));
+    assert_eq!(s.count("gh pr merge"), 2);
+}
+
+#[test]
+fn negative_control_a_merge_refused_for_another_reason_is_not_tried_again() {
+    for why in [
+        "GraphQL: Pull request is not mergeable (mergePullRequest)\n",
+        "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)\n",
+    ] {
+        let s = Script::new();
+        s.on("gh pr merge", 1, "", why);
+        assert_eq!(merge_of(&[]), (NO_ANSWER, String::new()));
+        assert_eq!(s.count("gh pr merge"), 1);
+        assert!(s.sleeps().is_empty());
+    }
+}
+
 /// ar-10351, ar-10224: GitHub never enqueues a CONFLICTING PR, though its auto-merge stays set.
 #[test]
 fn a_conflicting_pr_with_auto_merge_set_exits_3_saying_merge_main_in_and_reads_no_run() {
