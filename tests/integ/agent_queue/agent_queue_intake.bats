@@ -416,7 +416,7 @@ STUB
   assert_output --partial "$adopt (after up)"
   # NEGATIVE CONTROL: a filer that files its item again when due gets no row, so its gated return is refused.
   "$AQ" set "$adopt" from=auto:sweep >/dev/null
-  run "$AQ" return "$adopt" --gate after/lv-9 --why "waits"
+  run "$AQ" return "$adopt" --gate at/2099-01-01/0000 --why "waits"
   assert_failure
   assert_output --partial "it has no board row to carry a gate"
   "$AQ" set "$adopt" from=auto:adopt >/dev/null
