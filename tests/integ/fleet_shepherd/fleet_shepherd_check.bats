@@ -59,7 +59,7 @@ load 'common'
   run "$SH" due
   assert_output ''
   refute_output --partial 'nudge'
-  # One typed its close (close_sent, read as nudged) whose verdict held is close_sample's window close
+  # One typed its close (close_sent) whose verdict held is close_sample's window close
   # (close_refused); its ask is the human's on the asks board, so the pass gets no line either (ar-2763).
   doc "[$(row e NEEDS true false '[]' now | jq -c '. + {own_asks: 1, close_sent: true, reason: "1 pending ask(s)"}')]"
   run "$SH" due

@@ -23,7 +23,7 @@ pub struct Reads<'a> {
     pub roadmap_cmd: &'a str,
     /// Whether a project with no roadmap goes unsaid: the chain count reads the doc for a count only.
     pub quiet: bool,
-    /// BENCH_READ_CACHE, when the run has one.
+    /// The run's read cache directory, when it has one.
     pub cache: Option<&'a Path>,
     pub project: Option<&'a str>,
 }
@@ -34,7 +34,7 @@ pub fn read(r: &Reads) -> Result<Vec<Value>, String> {
     let mut argv = words(r.projects_cmd);
     argv.extend(r.project.map(String::from));
     // a named project's roadmap is read beside the list, not after it (ar-8853)
-    let (list, named) = std::thread::scope(|s| {
+    let (list, named) = fleet_base::stream::scope(|s| {
         let rm = r
             .project
             .map(|p| s.spawn(move || roadmap(r.roadmap_cmd, p)));
@@ -52,7 +52,9 @@ pub fn read(r: &Reads) -> Result<Vec<Value>, String> {
         match rm {
             Some(rm) => out.push(project(name, profile, dir, rm)),
             None if r.quiet => {}
-            None => eprintln!("fleet-bench: epics: no roadmap for {name}"),
+            None => {
+                fleet_base::stream::err_line(&format!("fleet-bench: epics: no roadmap for {name}"))
+            }
         }
     }
     if out.is_empty() {
@@ -93,7 +95,7 @@ fn cell(v: &Value) -> String {
 fn roadmaps(cmd: &str, rows: &[(String, String, String)]) -> Vec<Option<Value>> {
     let next = AtomicUsize::new(0);
     let got = Mutex::new(vec![None; rows.len()]);
-    std::thread::scope(|s| {
+    fleet_base::stream::scope(|s| {
         for _ in 0..ROADMAP_JOBS.min(rows.len()) {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
@@ -270,7 +272,7 @@ mod tests {
         let s = Scratch::new("bench-epic-projects-cache");
         let cache = s.0.join("cache");
         std::fs::create_dir_all(&cache).unwrap();
-        // bash's bench_read of `notes projects --dirs --json game` left this answer
+        // an earlier read of `notes projects --dirs --json game` left this answer
         let key = fleet_base::sha1::hex(b"notes\0projects\0--dirs\0--json\0game\0");
         std::fs::write(
             cache.join(format!("read.{key}.out")),

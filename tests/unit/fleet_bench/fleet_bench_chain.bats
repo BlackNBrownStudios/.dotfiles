@@ -171,7 +171,7 @@ bats_require_minimum_version 1.5.0
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
   # and request_to_live_h reads BENCH_LEAD_DAYS (28) back, so a merge released this week counts, cut to the keys it reads (DONE_KEYS_SIZES)
-  assert_output "$({ printf -- '--keys %s --since %s\n' "$(sed -n 's/^DONE_KEYS_SIZES=//p' "$REPO_ROOT/.local/src/fleet-bench/fleet-bench")" "$(date -d "@$((T0 - 28 * 86400))" +%F)"
+  assert_output "$({ printf -- '--keys %s --since %s\n' "$(sed -nE '/^pub const DONE_KEYS_SIZES/{n;s/^ *"([^"]*)";$/\1/p}' "$REPO_ROOT/.local/src/fleet/src/bench/native/conf.rs")" "$(date -d "@$((T0 - 28 * 86400))" +%F)"
     printf -- '--since %s\n' "$(date -d "@$((T0 - 8 * 86400))" +%F)" "$(date -d "@$((T0 - 86400))" +%F)"; } | sort -u)"
 }
 

@@ -43,7 +43,7 @@ pub fn answer(c: &Call) -> Option<i32> {
             0
         }
         Err(e) => {
-            eprintln!("fleet-bench: store: {e}");
+            fleet_base::stream::err_line(&format!("fleet-bench: store: {e}"));
             1
         }
     })

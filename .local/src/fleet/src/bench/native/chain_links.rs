@@ -81,7 +81,7 @@ fn sources(r: &Run) -> Reads {
     }
 }
 
-/// The claimed merges of the CI record (core.sh ci_claimed) in one array.
+/// The claimed merges of the CI record in one array.
 fn ci_claimed(ci: &Path) -> Option<Value> {
     let text = fs::read_to_string(ci).ok()?;
     let rows = json::slurp(&text, "the CI record").ok()?;

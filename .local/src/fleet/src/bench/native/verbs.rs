@@ -1,7 +1,7 @@
 //! fleet-bench's native verbs: queue, requests, sources, sizes, churn and inflow (the others
 //! `VERBS` lists live in the module it names). Each parses
-//! its arguments as the bash `cmd_*` did (the same usage line, exit 2), gathers its inputs here (reads.rs)
-//! and has a store op shape them. `fleet-bench --help`-style text stays in the bash entry's header.
+//! its arguments (a wrong one prints the usage line, exit 2), gathers its inputs here (reads.rs)
+//! and has a store op shape them. The `--help` text is ../usage.txt.
 
 use super::io::{self, Cache, Temp};
 use super::{conf, reads};
@@ -11,7 +11,7 @@ use fleet_base::Verb;
 use fleet_store::queue::requests::last_rundown;
 use std::path::PathBuf;
 
-/// The verbs the front runs itself: every other verb is the bash entry's.
+/// The verbs and the function that runs each.
 pub const VERBS: &[(&str, Verb)] = &[
     ("queue", queue),
     ("requests", requests),
@@ -290,7 +290,7 @@ fn churn_args(args: &[String]) -> Result<(String, bool, &'static str), i32> {
             "--days" => match it.next() {
                 Some(n) => days = n.clone(),
                 None => {
-                    eprintln!("fleet-bench: --days needs a number");
+                    fleet_base::stream::err_line("fleet-bench: --days needs a number");
                     return Err(1);
                 }
             },
@@ -389,7 +389,7 @@ fn inflow_args(args: &[String]) -> Result<(String, String, bool), i32> {
         match a.as_str() {
             "--project" | "--days" => {
                 let Some(v) = it.next() else {
-                    eprintln!("fleet-bench: {a} needs a value");
+                    fleet_base::stream::err_line(&format!("fleet-bench: {a} needs a value"));
                     return Err(1);
                 };
                 if a == "--project" {

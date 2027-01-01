@@ -2,8 +2,8 @@
 //! claude-acct source, the holds a provider refusal set, the window's points, first samples and
 //! list dollars from VictoriaMetrics (Prometheus keeps about 2 days and the landed counts cover the
 //! whole window), and the done queue items. Every read runs at once; one that fails reads null in
-//! the object, never empty. The done items go through the run's read cache (core.sh bench_read's
-//! files, `read_cached`), so a bash section that asks the same command line after gets this answer.
+//! the object, never empty. The done items go through the run's read cache (`read_cached`),
+//! so a later read of the same command line gets this answer.
 
 use super::{board, own_reads, sources};
 use agent_core::files::with_suffix;
@@ -28,7 +28,7 @@ pub struct Reads<'a> {
     pub vm: Option<&'a str>,
     pub harnesses: &'a Path,
     pub outcomes_dir: &'a Path,
-    /// BENCH_READ_CACHE, when the run has one.
+    /// The run's read cache directory, when it has one.
     pub cache: Option<&'a Path>,
 }
 
@@ -45,7 +45,7 @@ pub fn attr(r: &Reads) -> Result<Value, String> {
         format!("sum by (user_email) (increase(claude_code_cost_usage_USD_total[{days}d]))");
     let mut items_argv = words(r.items_cmd);
     items_argv.extend(["--since".into(), clock::local_day(t - days * 86400)]);
-    let (rows, pts, first, usd, holds, (items_rc, items_text)) = std::thread::scope(|s| {
+    let (rows, pts, first, usd, holds, (items_rc, items_text)) = fleet_base::stream::scope(|s| {
         let rows = s.spawn(|| ok_text(&words(r.sources_cmd)));
         let pts = s.spawn(|| vm_map(r.vm, "account", &pts_q, t));
         let first = s.spawn(|| vm_map(r.vm, "account", &first_q, t));
@@ -89,8 +89,7 @@ pub fn attr(r: &Reads) -> Result<Value, String> {
     sources::report(&i)
 }
 
-/// A BENCH_*_CMD's words, split on blanks as bash splits the unquoted variable: the words bash
-/// ran, and so the read cache's key.
+/// A BENCH_*_CMD's words, split on blanks as bash splits the unquoted variable: and the read cache's key.
 pub(crate) fn words(cmd: &str) -> Vec<String> {
     cmd.split_whitespace().map(String::from).collect()
 }
@@ -119,11 +118,11 @@ pub(crate) fn ok_text(argv: &[String]) -> Option<String> {
     (rc == 0).then_some(out)
 }
 
-/// core.sh bench_read without --once: under a read cache each distinct command line runs once
-/// (`read.<sha1 of each word and a NUL>` with `.out`, `.ok`, `.rc` and `.lock` beside it, the
-/// lock held over the run and the read), keyed by the words as bash wrote them, `queue_view` and
-/// all, so bash's bench_read of the same line finds it; a failed read is not kept, so the next caller runs it
-/// again; with none the command just runs. A cache it cannot lock reads as a failure, as bash's.
+/// Under a read cache each distinct command line runs once
+/// (`read.<sha1 of each word and a NUL>` with `.out`, `.ok` and `.lock` beside it, the
+/// lock held over the run and the read), keyed by the words as written, `queue_view` and
+/// all; a failed read is not kept, so the next caller runs it
+/// again; with none the command just runs. A cache it cannot lock reads as a failure.
 pub(crate) fn read_cached(cache: Option<&Path>, argv: &[String]) -> (i32, String) {
     let Some(dir) = cache else {
         return run(argv);
@@ -131,7 +130,7 @@ pub(crate) fn read_cached(cache: Option<&Path>, argv: &[String]) -> (i32, String
     read_keyed(dir, argv, argv)
 }
 
-/// [`read_cached`] of `argv` in the files bash keeps for the command line `line`.
+/// [`read_cached`] of `argv` in the files kept for the command line `line`.
 pub(crate) fn read_keyed(dir: &Path, line: &[String], argv: &[String]) -> (i32, String) {
     let mut key = Vec::new();
     for w in line {
@@ -145,11 +144,7 @@ pub(crate) fn read_keyed(dir: &Path, line: &[String], argv: &[String]) -> (i32, 
     if lock.lock().is_err() {
         return (1, String::new());
     }
-    let (out, ok, rcf) = (
-        with_suffix(&f, ".out"),
-        with_suffix(&f, ".ok"),
-        with_suffix(&f, ".rc"),
-    );
+    let (out, ok) = (with_suffix(&f, ".out"), with_suffix(&f, ".ok"));
     let mut rc = 0;
     if !ok.exists() {
         let (code, text) = run(argv);
@@ -160,15 +155,12 @@ pub(crate) fn read_keyed(dir: &Path, line: &[String], argv: &[String]) -> (i32, 
         }
         if rc == 0 {
             agent_core::files::report_write(&ok, fs::write(&ok, ""));
-            let _ = fs::remove_file(&rcf);
-        } else {
-            agent_core::files::report_write(&rcf, fs::write(&rcf, format!("{rc}\n")));
         }
     }
     (rc, fs::read_to_string(&out).unwrap_or_default())
 }
 
-/// core.sh vm_map: an instant query of VictoriaMetrics at `t` ([`agent_core::prom::api`], the reader
+/// An instant query of VictoriaMetrics at `t` ([`agent_core::prom::api`], the reader
 /// prom.sh's vm_q wraps) as `{<label>: value}`, a series with no such label under `-`; none when the
 /// endpoint is unset, does not answer success, or answers a value that is no number.
 pub(crate) fn vm_map(base: Option<&str>, label: &str, q: &str, t: i64) -> Option<Value> {
@@ -259,10 +251,10 @@ mod tests {
         assert_eq!(runs(), 3, "a failed read is not kept");
         assert_eq!(read_cached(None, &argv(0)).0, 0);
         assert_eq!(runs(), 4, "with no cache the command just runs");
-        // bash's key: sha1 over each word and a NUL
+        // the key: sha1 over each word and a NUL
         let key = fleet_base::sha1::hex(format!("sh\0-c\0{}\0", argv(0)[2]).as_bytes());
         assert!(s.0.join(format!("read.{key}.ok")).exists());
-        // a queue_view line keys as bash wrote it: the answer bash's bench_read cached is read,
+        // a queue_view line keys as written: the answer cached under it is read,
         // and nothing runs
         let key = fleet_base::sha1::hex(b"queue_view\0--state\0done\0");
         let f = s.0.join(format!("read.{key}"));

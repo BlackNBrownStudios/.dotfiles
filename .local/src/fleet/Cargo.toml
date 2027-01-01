@@ -2,15 +2,14 @@
 name = "fleet"
 version = "0.1.0"
 edition = "2021"
-description = "The fleet tools in Rust, one [[bin]] per tool under its old name; each bash tool is ported verb by verb behind its front"
+description = "The fleet tools in Rust, one [[bin]] per tool under its old name"
 build = "build.rs"
 
 [lib]
 path = "src/lib.rs"
 
-# `front`: the bins and what they embed (FLEET_SRC_HASH, one FLEET_BASH_HASH_<TOOL> per bash tool).
-# hub-core takes the lib without it, so a bash edit rebuilds only these fronts, never hub-core,
-# hub-tui and agent-web (ar-10215: on a 4-core host that chain outran autopull's build budget).
+# `front`: the bins and what they embed (FLEET_SRC_HASH, the sources `--version` names).
+# hub-core takes the lib without it: no hub prints a fleet version.
 [features]
 default = ["front"]
 front = []

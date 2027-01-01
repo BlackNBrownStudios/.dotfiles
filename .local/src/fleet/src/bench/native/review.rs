@@ -67,7 +67,7 @@ fn first_value(text: &str, what: &str) -> Result<Value, String> {
         .unwrap_or(Value::Null))
 }
 
-/// The proof record of the pass (core.sh report_outcome).
+/// The proof record of the pass.
 pub(crate) fn outcome(verdict: &str, words: &str) {
     let name = std::env::var("AGENTCTL_NAME")
         .ok()
@@ -129,7 +129,7 @@ impl Forgejo {
                 1
             }
         })?;
-        eprint!("{err}");
+        fleet_base::stream::err(&err);
         let line = agent_core::forge::api::json_line(&pr).map_err(crate::forge::fail)?;
         json::parse(&line).ok_or(1)
     }
@@ -148,11 +148,11 @@ impl Pass<'_> {
         let r#ref = format!("{repo}#{n}");
         let sys = crate::forge_pr::Sys::over(fleet_store::map_path());
         let dir = crate::forge_pr::call(&["dir", &r#ref], &sys);
-        eprint!("{}", dir.err);
+        fleet_base::stream::err(&dir.err);
         let fields = "headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit";
         let dir = dir.out.trim_end_matches('\n');
         let r = crate::forge_pr::call(&["view", &r#ref, dir, fields, "."], &sys);
-        eprint!("{}", r.err);
+        fleet_base::stream::err(&r.err);
         if !r.ok() {
             return Err(1);
         }
@@ -183,7 +183,7 @@ impl Pass<'_> {
             Err(NoMove::Stayed)
         };
         if moved.is_err() {
-            eprint!("{}", first.err);
+            fleet_base::stream::err(&first.err);
         }
         match moved {
             Err(NoMove::Unread) => return Err(1),

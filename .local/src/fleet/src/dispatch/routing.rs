@@ -9,7 +9,7 @@
 use super::op::{verdict, Ops};
 use super::source_gate::{names, Sources};
 use super::trainee_gate::{cksum, Gate};
-use super::{key_text, ladder, launch, sys, trainee};
+use super::{key_text, ladder, launch, stage_worker, sys, trainee};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
@@ -98,9 +98,14 @@ pub(super) fn agent(it: &Value) -> String {
 }
 
 /// An item whose harness a person or a lane named: any but claude and the one route recorded.
-fn pinned(it: &Value) -> bool {
+pub(super) fn own_harness(it: &Value) -> bool {
     let a = agent(it);
     a != "claude" && a != "claude-cloud" && a != key_text(it, "routed")
+}
+
+/// An item with one harness to run on: its own pin, or the one its stage's worker names.
+pub(super) fn pinned(it: &Value) -> bool {
+    !stage_worker::harness(it).is_empty() || own_harness(it)
 }
 
 /// The last run's thread and rollout, when a start of the item on `h` takes it up instead of
@@ -467,13 +472,14 @@ impl Router {
 
 /// agent=claude-cloud is what a start recorded, so a re-queued item routes again.
 pub(super) fn cloud_routed(it: &Value) -> bool {
-    let own = matches!(agent(it).as_str(), "claude" | "claude-cloud");
+    let own = matches!(agent(it).as_str(), "claude" | "claude-cloud")
+        && stage_worker::harness(it).is_empty();
     own && matches!(key_text(it, "model").as_str(), "" | "cloud") && tagged(it, "cloud-ok")
 }
 
 pub(crate) const OPS: &Ops = &[("cloud-routed", &[], 1, |c| {
-    let it = sys::show(c.word(0, "a queue item")?);
-    Ok(verdict(it.is_some_and(|it| cloud_routed(&it))))
+    let slug = c.word(0, "a queue item")?;
+    Ok(verdict(stage_worker::cloud_routed(slug)))
 })];
 
 #[cfg(test)]

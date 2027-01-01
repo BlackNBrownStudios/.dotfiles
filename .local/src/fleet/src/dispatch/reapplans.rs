@@ -17,7 +17,11 @@ use agent_core::names::basename;
 use fleet_base::call::{emit, say};
 use fleet_base::json::{text_at, Value};
 use fleet_store::planlinks::{self, epoch_field as epoch, Commands, Feeds, Plans};
-use fleet_store::queue::{addrun::EX_FINISHED, admit::EX_HELD, planheld};
+use fleet_store::queue::{
+    addrun::{EX_FINISHED, EX_PLACED},
+    admit::EX_HELD,
+    planheld,
+};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
 use std::time::Duration;
@@ -88,7 +92,7 @@ enum Retried {
 }
 
 fn retried(rc: i32, out: &str, stands: bool, since_held: Duration) -> Retried {
-    if filed(rc, out) || rc == EX_FINISHED || out.contains("already queued or filed") {
+    if filed(rc, out) || rc == EX_FINISHED || rc == EX_PLACED {
         Retried::Filed
     } else if rc == EX_HELD {
         Retried::Waits
@@ -585,6 +589,8 @@ mod tests {
             Retried::Filed
         );
         assert_eq!(retried(EX_FINISHED, "", true, soon), Retried::Filed);
+        // every phase is on the board or in the queue already, however long the add was held
+        assert_eq!(retried(EX_PLACED, "", true, late), Retried::Filed);
         // an epic may wait in triage for any time
         assert_eq!(retried(EX_HELD, held, true, late), Retried::Waits);
         assert_eq!(retried(1, "was dropped", false, late), Retried::Refused);

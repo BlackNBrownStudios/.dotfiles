@@ -1,4 +1,4 @@
-//! stage-hold.sh in Rust: whether a pipeline stage's agent-hold switch is set, read from the factory
+//! Whether a pipeline stage's agent-hold switch is set, read from the factory
 //! definition's arrows, and the one dispatch hold a dispatch pass and an agent-queue add both read. It
 //! sits below both (fleet-dispatch is layer 2, agent-queue layer 1; `.config/shape-grow/coupling.conf`),
 //! so neither keeps a copy.
@@ -37,7 +37,7 @@ pub fn stage_line(bin: &str, stage: &str, flags: &[&str]) -> Option<String> {
     stage_held(bin, stage, res.map(|(_, r)| r.as_str()), flags)
 }
 
-/// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for
+/// The stage's hold line while it is held (a registry that names no hold for
 /// it, or an agent-hold that cannot answer, reads as held), None while it is free.
 pub fn stage_held(bin: &str, stage: &str, res: Option<&str>, flags: &[&str]) -> Option<String> {
     let Some(res) = res else {

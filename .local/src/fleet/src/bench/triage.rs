@@ -627,7 +627,7 @@ impl WatchReds {
         match &self.off {
             Some(list) => format!(" {list} ").contains(&format!(" {p} ")),
             None => {
-                eprintln!("fleet-bench: watch {n}: the off projects (#dispatch/off) cannot be read, so it files as on");
+                fleet_base::stream::err_line(&format!("fleet-bench: watch {n}: the off projects (#dispatch/off) cannot be read, so it files as on"));
                 false
             }
         }

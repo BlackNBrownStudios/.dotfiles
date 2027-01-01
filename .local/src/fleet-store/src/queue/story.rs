@@ -317,7 +317,21 @@ pub(super) fn board_of_plans(n: &dyn Notes) -> Option<Value> {
     with_waiting(n, &ask)
 }
 
-/// The feed `ask` prints, its `waiting` rows moved behind `rows`.
+/// What `agent-queue where` reads: [`board_of_plans`] plus each row aimed at a later release, so a
+/// plan line naming a deferred row finds it.
+pub(super) fn board_of_where(n: &dyn Notes) -> Option<Value> {
+    let ask = [
+        "board",
+        "--json",
+        "--waiting",
+        "--later",
+        "--done-days",
+        ALL_DONE_DAYS,
+    ];
+    with_waiting(n, &ask)
+}
+
+/// The feed `ask` prints, its `waiting` and `later` rows moved behind `rows`.
 fn with_waiting(n: &dyn Notes, ask: &[&str]) -> Option<Value> {
     let (rc, out) = call(n, "", ask);
     let Value::Obj(feed) = json::parse(&out).filter(|_| rc == 0)? else {
@@ -328,7 +342,7 @@ fn with_waiting(n: &dyn Notes, ask: &[&str]) -> Option<Value> {
     for (k, v) in feed {
         match (k.as_str(), v) {
             ("rows", Value::Arr(a)) => rows = a,
-            ("waiting", Value::Arr(a)) => waiting = a,
+            ("waiting" | "later", Value::Arr(mut a)) => waiting.append(&mut a),
             ("done", v) => done = v,
             _ => {}
         }

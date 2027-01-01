@@ -38,7 +38,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
         Ok(rc)
     })();
     Some(result.unwrap_or_else(|e| {
-        eprintln!("fleet-bench: store: {e}");
+        fleet_base::stream::err_line(&format!("fleet-bench: store: {e}"));
         1
     }))
 }
@@ -124,7 +124,7 @@ fn sec<'a>(name: &'static str, f: impl FnOnce() -> String + Send + 'a) -> Sectio
 /// Every section at once, each on a thread; a section that panicked printed nothing, as a failed
 /// bash section did.
 fn run_all(sections: Vec<Section>) -> Vec<(&'static str, String)> {
-    std::thread::scope(|s| {
+    fleet_base::stream::scope(|s| {
         let running: Vec<_> = sections
             .into_iter()
             .map(|(name, f)| (name, s.spawn(f)))
@@ -255,7 +255,7 @@ pub(super) fn owned(cache: &Cache) -> Option<Vec<Value>> {
 fn board(r: &Run) -> String {
     match super::board_links::links_value(r.t, r.cache) {
         Some(bl) => crate::bench::chain_local::board_kv(&bl).unwrap_or_else(|e| {
-            eprintln!("chain: the board counts: {e}");
+            fleet_base::stream::err_line(&format!("chain: the board counts: {e}"));
             String::new()
         }),
         None => BOARD_KEYS.iter().map(|k| format!("{k}=?\n")).collect(),
@@ -466,7 +466,7 @@ fn fresh(f: &Path) -> bool {
         .is_some_and(|age| age.as_secs() < 45 * 60)
 }
 
-/// core.sh bench_profile: BENCH_PROFILE, else the `profile` notes config names.
+/// BENCH_PROFILE, else the `profile` notes config names.
 pub fn profile() -> String {
     if let Some(p) = std::env::var("BENCH_PROFILE")
         .ok()
@@ -492,7 +492,9 @@ fn stopped_read() -> Option<String> {
     if rc <= 1 {
         return Some(out);
     }
-    eprintln!("fleet-bench: BENCH_STOPPED_CMD ({cmd}) answered {rc}, no stopped read");
+    fleet_base::stream::err_line(&format!(
+        "fleet-bench: BENCH_STOPPED_CMD ({cmd}) answered {rc}, no stopped read"
+    ));
     None
 }
 

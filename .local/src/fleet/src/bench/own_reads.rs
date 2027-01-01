@@ -61,12 +61,6 @@ const READS: &[(&str, Read)] = &[
     ),
 ];
 
-#[cfg(test)]
-/// Whether `word` names a read made here.
-pub fn known(word: &str) -> bool {
-    READS.iter().any(|(name, _)| *name == word)
-}
-
 /// The read `words` names, made; None when its first word names none, so it is a program.
 pub fn run(words: &[String]) -> Option<Answer> {
     let (name, args) = words.split_first()?;
@@ -84,7 +78,7 @@ fn queue_read(verb: &[&str], args: &[String]) -> Answer {
     }
 }
 
-/// core.sh queue_view: the queue's listing of `args`.
+/// `queue_view`: the queue's listing of `args`.
 fn queue_view(args: &[String]) -> Answer {
     queue_read(&LISTING, args)
 }
@@ -98,6 +92,5 @@ mod tests {
     fn a_program_s_name_is_not_a_read_made_here() {
         assert!(run(&words("agent-queue stats --json")).is_none());
         assert!(run(&[]).is_none());
-        assert!(known("queue_stats") && !known("agent-queue"));
     }
 }

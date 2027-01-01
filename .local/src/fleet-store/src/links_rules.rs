@@ -1,7 +1,6 @@
 //! Shared ownership and landed-epic rules for dispatch and bench.
 
 use crate::queue::owners::Item;
-use fleet_base::call::{emit, need, Call};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;
@@ -191,11 +190,6 @@ fn pick_epic(
     Some(out)
 }
 
-fn read(path: &str) -> Result<Value, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    json::parse(text.trim()).ok_or_else(|| format!("{path}: not JSON"))
-}
-
 /// What owns a started row: an item, else the gated phase rows of its plan, by id.
 #[derive(Debug, PartialEq)]
 pub enum Started {
@@ -265,15 +259,6 @@ pub fn landed_epics_of(projects: &Value, board: &Value, map: &Value) -> Result<V
     Ok(landed_epics(projects, board, map))
 }
 
-/// landed-epics --board FILE --map FILE; project rollups on stdin, landed records as an array.
-fn epics_op(c: &Call) -> Result<i32, String> {
-    let board = read(need(c, "--board")?)?;
-    let map = read(need(c, "--map")?).unwrap_or(Value::Null);
-    let projects = stdin(c)?;
-    emit(Value::Arr(landed_epics_of(&projects, &board, &map)?).to_json());
-    Ok(0)
-}
-
 fn epic_inputs(projects: &Value, board: &Value) -> Result<(), String> {
     if !matches!(projects, Value::Arr(_)) {
         return Err("landed-epics: projects is not an array".into());
@@ -282,27 +267,6 @@ fn epic_inputs(projects: &Value, board: &Value) -> Result<(), String> {
         return Err("landed-epics: board has no rows array".into());
     }
     Ok(())
-}
-
-fn stdin(c: &Call) -> Result<Value, String> {
-    let raw = c.stdin_text()?;
-    json::parse(raw.trim()).ok_or_else(|| format!("{}: stdin is not JSON", c.op))
-}
-
-/// The shared store door, called by bench and dispatch without a subprocess between them.
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    if c.op != "landed-epics" {
-        return None;
-    }
-    Some(
-        c.refuse_unless(|k| ["--board", "--map"].contains(&k))
-            .and_then(|()| {
-                if let Some(w) = c.words.first() {
-                    return Err(format!("{}: no word {w}", c.op));
-                }
-                epics_op(c)
-            }),
-    )
 }
 
 #[cfg(test)]

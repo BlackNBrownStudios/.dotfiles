@@ -7,7 +7,7 @@ use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use fleet_store::board_keys::{key_cause, BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 
-/// One open row of a board as board-keys.sh's board_key_rows reads it: the text lowercased with its
+/// One open row of a board as a key's lookup reads it: the text lowercased with its
 /// leading #tags cut, the raw line, and the cause and origin of its marker (both empty unless it
 /// has both).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -55,7 +55,7 @@ fn token(marker: &str, k: &str) -> String {
     String::new()
 }
 
-/// board_key_rows of a `notes ptask <board> list --all`.
+/// The keyed rows of a `notes ptask <board> list --all`.
 pub fn rows(list: &str) -> Vec<Row> {
     let tags = Ere::new(BOARD_TAGS_ERE);
     list.lines()
@@ -303,7 +303,7 @@ pub fn head(text: &str) -> &str {
     &text[..text.find(", ").unwrap_or(text.len())]
 }
 
-/// Whether `rows` (board_key_rows of a human sheet) hold `cause`'s fleet-bench row started there.
+/// Whether `rows` (a human sheet's keyed rows) hold `cause`'s fleet-bench row started there.
 pub fn started_on(rows: &[Row], cause: &str) -> bool {
     rows.iter().any(|r| r.started() && r.caused(cause))
 }

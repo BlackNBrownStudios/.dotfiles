@@ -45,7 +45,8 @@ pub(super) struct Ctx {
     pub state: Option<(PathBuf, i64)>,
     /// The shared-hooks directory: stop-session-changes.py and knowledge-hint.conf.
     pub hooks: PathBuf,
-    pub build_scope: PathBuf,
+    /// This host's cargo job count for a session's own runs ([`crate::build::session_jobs`]).
+    pub build_jobs: fn() -> u64,
     pub gh: bool,
     pub payload: Value,
     pub sid: String,
@@ -94,7 +95,6 @@ impl Ctx {
         let hooks = local.join("../.config/shared-hooks");
         Ok(Ctx::new(dir, reg, payload).with(|c| {
             c.state = state;
-            c.build_scope = local.join("bin/build-scope");
             c.hooks = hooks;
             c.gh = fleet_base::which("gh").is_some();
         }))
@@ -135,7 +135,7 @@ impl Ctx {
             reg,
             state: None,
             hooks: PathBuf::new(),
-            build_scope: PathBuf::new(),
+            build_jobs: || crate::build::session_jobs(&crate::build::Host::from_env()),
             gh: false,
             item: fleet_base::var("AGENT_QUEUE_ITEM"),
             now: fleet_base::clock::now(),
@@ -305,7 +305,7 @@ impl Assembly {
     }
 }
 
-/// This host's cargo job count (`build-scope --jobs`) written to the file Claude Code
+/// This host's cargo job count ([`crate::build::session_jobs`]) written to the file Claude Code
 /// sources before each Bash command; a count already set wins. Why: at cargo's default, a job per
 /// CPU, the overlapping builds of about 9 sessions paged NodeLoadHigh (2026-12-21, ar-11107).
 fn build_jobs(c: &Ctx) {
@@ -317,17 +317,7 @@ fn build_jobs(c: &Ctx) {
     if fleet_base::env_set("CARGO_BUILD_JOBS").is_some() || set {
         return;
     }
-    let jobs = out_of(Command::new(&c.build_scope).arg("--jobs"))
-        .trim()
-        .to_string();
-    if jobs.is_empty() {
-        eprintln!(
-            "session-preflight: no build job count from {}, so cargo runs at its default here",
-            c.build_scope.display()
-        );
-        return;
-    }
-    let line = format!("export CARGO_BUILD_JOBS={jobs}\n");
+    let line = format!("export CARGO_BUILD_JOBS={}\n", (c.build_jobs)());
     let env_file = std::path::Path::new(&env_file);
     agent_core::files::report_write(env_file, agent_core::files::append(env_file, line));
 }

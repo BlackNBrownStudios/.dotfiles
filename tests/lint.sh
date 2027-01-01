@@ -363,17 +363,17 @@ rule_argjson() {
 # source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
 # time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s
 # untraced, ar-9947). The planted lines are the controls: three bare sources it must catch (a .local/bin script, two
-# tools' own entries), one library it must pass. A tool with a Rust front (fleet-triage) keeps its bash entry at
-# .local/src/<tool>/<tool>; its .local/bin link is an ELF, so a test sources the entry by that path.
+# tools' own entries), one library it must pass. A split tool's bash entry is
+# .local/src/<tool>/<tool>, which its .local/bin link reaches.
 rule_untraced_source() {
   su_re='^[^#]*(^|[;&|({[:space:]])(source|\.)[[:space:]]+"?\$\{?REPO_ROOT\}?/\.local/(bin/|src/([^/"]+)/\4("|$|[[:space:]]))'
   if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/skill-drift"'; then
     echo "house-rules: FAILED - the bare-source match missed its planted .local/bin line (tests/lint.sh rule 9 is broken)" >&2
     rc=1
-  elif ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/fleet-triage/fleet-triage"'; then
-    echo "house-rules: FAILED - the bare-source match missed its planted fleet-triage entry line (tests/lint.sh rule 9 is broken)" >&2
+  elif ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/claude-recall/claude-recall"'; then
+    echo "house-rules: FAILED - the bare-source match missed its planted claude-recall entry line (tests/lint.sh rule 9 is broken)" >&2
     rc=1
-  elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-bench/fleet-bench" && x)'; then
+  elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/schedules-sync/schedules-sync" && x)'; then
     echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
     rc=1
   elif grep -qE "$su_re" <<<'  source "$REPO_ROOT/.local/src/tmux/servers.sh"'; then

@@ -6,9 +6,12 @@
 //! human to approve, so it earns no line (ar-6692). Fails open: nothing here may get in the way of
 //! the session that just got its plan approved; each notice goes out as one JSON document at the end.
 
+use super::addrun::EX_PLACED;
 use super::planfile;
 use super::planstandard::{hook_out, plan_project, run};
+use super::reads;
 use super::story::{Notes, Real};
+use super::whereis;
 use crate::plans;
 use crate::store::caller::Caller;
 use fleet_base::json::{self, Value};
@@ -16,10 +19,12 @@ use fleet_base::signals;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 const CHAIN_LOCK_TRIES: &str = "2"; // mechanism: two tries of two 10 s lock waits, 40 s, under CHAIN_ADD_TIMEOUT
 const CHAIN_ADD_TIMEOUT: &str = "60"; // mechanism: the add's hard bound, half the hook's 120 s timeout in settings.json
+const CHAIN_WHERE_TIMEOUT: Duration = Duration::from_secs(30); // mechanism: the report's bound; with the add's 60 and its 5 s kill, under 120 s
 
 /// One approval: the plan, where it is logged and who approved it.
 pub struct Approval<'a> {
@@ -34,7 +39,13 @@ pub struct Approval<'a> {
     /// Runs `agent-queue add` with these words: its exit, its output (stderr with it), its seconds and
     /// whether a signal reached the hook meanwhile.
     pub add: &'a dyn Fn(&[&str]) -> Added,
+    /// Where each task of the plan is and whether anything is wrong with one (`agent-queue where`), none
+    /// when the queue cannot be read: what the hook says of a chain in place of a sentence of its own.
+    pub place: &'a dyn Fn(&str) -> Option<Placed>,
 }
+
+/// What `agent-queue where` said of a plan: whether anything is wrong, and its lines.
+pub type Placed = (bool, String);
 
 /// What a chain add gave back: its exit, its output, its seconds, and whether a signal reached the hook.
 pub type Added = (i32, String, u64, bool);
@@ -79,6 +90,7 @@ pub fn main(_args: &[String]) -> i32 {
         caller: &caller,
         notes: &Real,
         add: &run_add,
+        place: &place_of,
     };
     a.line("plan", &[("cwd", Value::Str(cwd))]);
     let said = approve(&a);
@@ -106,6 +118,21 @@ fn plan_path(v: &Value) -> Option<String> {
         _ => r.at("filePath").as_str().unwrap_or(""),
     };
     Path::new(p).is_file().then(|| p.to_string())
+}
+
+/// The where report on plan `p` as the add just left it (whereis.rs), read on a thread so add and report
+/// together stay under the hook's timeout; none when the queue cannot be read or the read outlasts its bound.
+fn place_of(p: &str) -> Option<Placed> {
+    let plan = p.to_string();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let placed = reads::setting().ok().map(|s| {
+            let r = whereis::of_plan(&Real, &s, &plan);
+            (r.bad(), r.text())
+        });
+        let _ = tx.send(placed);
+    });
+    rx.recv_timeout(CHAIN_WHERE_TIMEOUT).ok().flatten()
 }
 
 /// `agent-queue add` bounded well under the hook's 120 s timeout (ar-9990), a signal recorded so the
@@ -236,11 +263,12 @@ impl Approval<'_> {
                 .filter(|l| l.contains("is not raised to #urgent"))
                 .map(String::from),
         );
-        self.added(count, keep, added, said);
+        self.added(count, added, said);
     }
 
-    /// The chain add's outcome: its line in the chain log and, unless it filed or held, what to do.
-    fn added(&self, count: usize, keep: Option<String>, added: Added, said: &mut Vec<String>) {
+    /// The chain add's outcome: its line in the chain log and what to say: where each task is once it filed,
+    /// what to do when it did not, nothing when it held or found the chain filed and sound.
+    fn added(&self, count: usize, added: Added, said: &mut Vec<String>) {
         let (rc, out, secs, sig) = added;
         let (plan, project, base) = (&self.plan, &self.project, self.base());
         let again = format!("Run agent-queue add --plan {plan} --project {project} --from auto:plans now; it keeps what is queued.");
@@ -252,15 +280,19 @@ impl Approval<'_> {
         match rc {
             0 => {
                 self.note("filed", count, ran);
-                let k = keep.map_or(String::new(), |k| {
-                    format!(", phase {k} running under this session")
-                });
-                said.push(format!("the chain of {base} is in the queue{k}."));
+                if let Some((_, text)) = (self.place)(plan) {
+                    said.push(format!("the chain of {base}:\n{text}"));
+                }
             }
             // its epic proposal waits for a verdict, the next add files it
             5 => self.note("held", count, ran),
-            // approved again: nothing new
-            _ if out.contains("already queued or filed") => self.note("already queued", count, ran),
+            // approved again: nothing new, told only when something filed is wrong
+            EX_PLACED => {
+                self.note("already queued", count, ran);
+                if let Some((true, text)) = (self.place)(plan) {
+                    said.push(format!("the chain of {base} was filed before, and something in it is wrong:\n{text}"));
+                }
+            }
             75 | 124 | 137 => {
                 self.note("timed out", count, ran);
                 let why = if rc == 75 {

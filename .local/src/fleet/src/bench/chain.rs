@@ -1,4 +1,4 @@
-//! fleet-bench chain's link KPIs over the reads bash gathers. Shared rules in links_rules.rs
+//! fleet-bench chain's link KPIs over the reads native/chain_run.rs gathers. Shared rules in links_rules.rs
 //! supply the ownership and landed-epic answers. A source with no input reads `?`.
 
 use super::items::{itemkey, landed, prkeys};
@@ -198,6 +198,10 @@ fn open_reads<'a>(items: &Value, feed: &'a Value) -> Result<Option<Open<'a>>, St
 /// the outcome check landed_unverified counts (ar-9890: #6297 and #6407 named epic ar-10441). The
 /// test is agent_core::rows::is_epic on the feed's `type`, which notes reads only from a typed
 /// `epic(<area>): ` prefix, so a bare `epic:` row, which a PR does close, still counts.
+/// Nor is a row another open item works or takes, in any state: it is that item's to close (ar-6521). Nor one an
+/// open row names as its `#of/` parent: `ptask done` refuses a row with open children, so the landing's close was
+/// refused by design (ar-6771). Nor a `#requested` row with a child done on or after the item's finish day: the
+/// close went to its children, and notes keeps such a parent open past them on its own work.
 fn lost_close(o: &Open, l: &Links, key: &str, f: Option<i64>) -> bool {
     let Some(row) = o.open.get(key) else {
         return false;

@@ -4,7 +4,7 @@
 //! tables cut from those rows. Each prints what the jq it replaced printed, byte for byte.
 //!
 //! The run-type profiles (run-types.json) provide the harness keys and lists used here.
-//! A mode's `item_match` is a jq filter, so bash (models_items) tags each item with `canary` first.
+//! A mode's `item_match` is a jq filter, so native/models_run.rs tags each item with `canary` first.
 //! `lane_runs` (fleet_store::lane_runs) is the run-log fold, shared with fleet-dispatch's rollup.
 
 use super::board;

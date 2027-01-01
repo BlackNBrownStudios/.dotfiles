@@ -384,7 +384,7 @@ pub(crate) fn home_cores() -> Result<u64, i32> {
         p.get("EffectiveCPUs").to_string(),
         p.get("AllowedCPUs").to_string(),
     );
-    let uid = super::uid();
+    let uid = crate::uid();
     let cg = fleet_base::var_or(
         "FLEET_NODE_USER_CGROUP",
         &format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service"),
@@ -404,7 +404,7 @@ pub(crate) fn home_cores() -> Result<u64, i32> {
 }
 
 /// How many CPUs a cpu list such as 2-3 or 2-11 18-27 names, None when it is not shaped like one.
-fn cpuset_len(set: &str) -> Option<u64> {
+pub(crate) fn cpuset_len(set: &str) -> Option<u64> {
     let shaped = set.starts_with(|c: char| c.is_ascii_digit())
         && set
             .chars()

@@ -21,8 +21,8 @@ struct Reader {
 }
 
 /// Every in-process reader: agent-queue's `list`, `stats` and `show --json`, the outcome rows,
-/// release-state's `show --json` and `changelog --json`.
-const READERS: [Reader; 3] = [
+/// release-state's `show --json` and `changelog --json`, and fleet-bench's `--json` reads.
+const READERS: [Reader; 4] = [
     Reader {
         cli: crate::queue::CLI,
         runs: fleet_store::queue::hub::runs,
@@ -37,6 +37,11 @@ const READERS: [Reader; 3] = [
         cli: "release-state",
         runs: fleet_tools::release_state::hub::runs,
         run: fleet_tools::release_state::hub::run,
+    },
+    Reader {
+        cli: "fleet-bench",
+        runs: fleet_tools::bench::hub::runs,
+        run: fleet_tools::bench::hub::run,
     },
 ];
 
@@ -175,6 +180,8 @@ mod tests {
             &["release-state", "refresh"],
             &["release-state", "show"],
             &["release-state", "check", "--json"],
+            &["fleet-bench", "epics"],
+            &["fleet-bench", "sample", "--json"],
             &[],
         ] {
             assert!(!runs_in_process(&argv(spawned)), "{spawned:?}");

@@ -15,7 +15,7 @@ use super::pass::settle;
 use super::source_gate::Sources;
 use super::switch::{dispatch_event, Pass};
 use super::trainee_gate::Gate;
-use super::{held, ladder, routing, runnow, skips, sys};
+use super::{held, ladder, runnow, skips, stage_worker, sys};
 use fleet_base::call::say;
 use fleet_base::json::{self, Value};
 use fleet_store::machine::Machine;
@@ -105,6 +105,21 @@ pub fn start_item_prep(pass: &mut Pass, item: &str, i: usize) -> Result<i32, Str
         say(sys::TOOL, &format!("would start queue item {slug}: {what}"));
         return Ok(0);
     }
+    // The worker of the item's stage, laid on it, so the pick, the route and the start read one item.
+    let it = match stage_worker::lay(&it, "") {
+        Ok(laid) => laid,
+        Err(why) => {
+            say(
+                sys::TOOL,
+                &format!("queue item {slug} does not start: {why}"),
+            );
+            pass.run.no_route.push(format!("{slug} ({why})"));
+            pass.round.unrouted = true;
+            item_skip(pass, item, "no-route", "", "")?;
+            return Ok(5);
+        }
+    };
+    let item = &it.to_json();
     // ACCT_* and SHORT_PASS are the bash's locals: a later gate reads afresh after this start.
     let short = pass.pace.short_pass;
     let kept = Acct::clear(pass);
@@ -196,8 +211,7 @@ fn prep_verdict(pass: &mut Pass, item: &str, i: usize, slug: &str) -> Result<Rou
         return Ok(routed);
     }
     let mut verdict = String::new();
-    let cloud = || sys::show(slug).is_some_and(|it| routing::cloud_routed(&it));
-    if item_pinned(pass, item)? != 0 && !cloud() {
+    if item_pinned(pass, item)? != 0 && !stage_worker::cloud_routed(slug) {
         let r = &pass.round;
         let ahead = r.room - r.n - pass.pace.start_pending - 1;
         verdict = lane_pick(pass, slug, "claude", ahead);
@@ -226,7 +240,15 @@ fn lane_cache(slug: &str, claude_only: bool, verdict: &str) {
 /// asked beside it and kept in PICK_SHARE (lanepick.rs).
 fn lane_pick(pass: &Pass, slug: &str, harness: &str, ahead: i64) -> String {
     let ahead = ahead.to_string();
-    let args = lane_pick_args(slug, harness, &ahead);
+    let args = [
+        "lane-pick",
+        "--harness",
+        harness,
+        "--ahead",
+        &ahead,
+        "--",
+        slug,
+    ];
     let pool: Vec<String> = pass.round.pool.iter().map(Value::to_json).collect();
     let share = pass
         .round
@@ -240,23 +262,6 @@ fn lane_pick(pass: &Pass, slug: &str, harness: &str, ahead: i64) -> String {
         eprint!("{}", ran.err);
     }
     ran.out.trim_end_matches('\n').to_owned()
-}
-
-/// The `store lane-pick` words: the floor is the start's own (startrun.rs lock_item), a constant the entry
-/// exported, never a setting (`setting` read it as empty, so a pick asked model-lane with `--floor ''`).
-fn lane_pick_args<'a>(slug: &'a str, harness: &'a str, ahead: &'a str) -> [&'a str; 9] {
-    let floor = crate::dispatch_constants::DISPATCH_LANE_FLOOR;
-    [
-        "lane-pick",
-        "--floor",
-        floor,
-        "--harness",
-        harness,
-        "--ahead",
-        ahead,
-        "--",
-        slug,
-    ]
 }
 
 /// What route_place answers: ROUTE_HARNESS, ROUTE_MODEL (empty for claude, which runs the verdict's model),
@@ -563,15 +568,5 @@ mod tests {
         assert!(known_gate(gates, "files"));
         assert!(!known_gate(gates, "# id"));
         assert!(!known_gate(gates, "room"));
-    }
-
-    // P239d: the round's lane pick read DISPATCH_LANE_FLOOR as a setting, which it is not, and asked
-    // model-lane with no floor (fleet_dispatch_run_part8.bats, the model-lane pick carries the item's kind).
-    #[test]
-    fn a_rounds_lane_pick_asks_at_the_starts_floor() {
-        let args = lane_pick_args("fix-menu", "", "2");
-        assert_eq!(&args[..3], ["lane-pick", "--floor", "sonnet"]);
-        assert_eq!(args[2], crate::dispatch_constants::DISPATCH_LANE_FLOOR);
-        assert_eq!(&args[7..], ["--", "fix-menu"]);
     }
 }

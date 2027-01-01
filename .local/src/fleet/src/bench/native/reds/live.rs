@@ -1,7 +1,7 @@
 //! What is red now, read only: a scheduled runner's FAILED or STALLED verdict, a failed user unit,
 //! a Sentinel watch held at TRIP, a runner stderr error that recurs, a cc:red_now item, and the
 //! aggregate alert watch's firing alerts. reds_json reads them as its live keys, and fleet-triage
-//! files and retires its rows from them (lib/core.sh's one-line wrappers, until P23).
+//! files and retires its rows from them.
 
 use super::super::{conf, io};
 use super::{set, state};

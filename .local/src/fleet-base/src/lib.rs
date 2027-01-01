@@ -1,6 +1,6 @@
 //! What the fleet's Rust tools share that holds no fleet fact: the jq value model, bash's EREs, the
 //! `date` strings, sha1 and sha256, the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, the shell
-//! idioms (`text`), a tool's word to its caller (`said`), a verb run in process (`kept`), and the one way to run a program.
+//! idioms (`text`), a tool's word to its caller (`said`), a verb run in process (`kept`), where a verb reads and writes (`stream`), and the one way to run a program.
 //! A module that names a queue, an ask, an account or a lane belongs above this
 //! crate; it depends on agent-core alone.
 #![warn(unused_crate_dependencies)]
@@ -20,6 +20,7 @@ pub mod said;
 pub mod sha1;
 pub mod sha256;
 pub mod signals;
+pub mod stream;
 pub mod systemd;
 pub mod text;
 pub mod tty;
@@ -217,46 +218,12 @@ pub fn runtime_dir() -> std::path::PathBuf {
         })
 }
 
-thread_local! {
-    /// The stdin and stdout of the op [`captured`] runs on this thread; None for a process run.
-    static SCOPE: std::cell::RefCell<Option<(Vec<u8>, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Runs `f` with `input` as the stdin [`held_input`] gives and what [`out`] writes held: the result
-/// and the held bytes. Held per thread, so calls on different threads do not mix:
-/// fleet-bench's kpi reads run side by side, where `kept`, which swaps the whole process's descriptors, cannot be used.
-pub fn captured<R>(input: &[u8], f: impl FnOnce() -> R) -> (R, Vec<u8>) {
-    let before = SCOPE.with(|s| s.replace(Some((input.to_vec(), Vec::new()))));
-    let r = f();
-    let (_, held) = SCOPE.with(|s| s.replace(before)).unwrap_or_default();
-    (r, held)
-}
-
-/// The input of the enclosing [`captured`] call on this thread, None outside one.
-pub fn held_input() -> Option<Vec<u8>> {
-    SCOPE.with(|s| s.borrow().as_ref().map(|(i, _)| i.clone()))
-}
-
-/// The stdout a verb prints, written whole: a closed pipe is no error. Inside [`captured`] it is
-/// held instead.
+/// The stdout a verb prints, written whole: a closed pipe is no error.
 pub fn out(text: &str) {
     use std::io::Write;
-    if put(text.as_bytes()) {
-        return;
-    }
     let mut o = std::io::stdout().lock();
     let _ = o.write_all(text.as_bytes());
     let _ = o.flush();
-}
-
-/// Holds `bytes` when a [`captured`] call is running on this thread; false when none is.
-pub fn put(bytes: &[u8]) -> bool {
-    SCOPE.with(|s| {
-        s.borrow_mut()
-            .as_mut()
-            .map(|(_, out)| out.extend_from_slice(bytes))
-            .is_some()
-    })
 }
 
 /// A native verb: its arguments after the verb's name, and its exit code.
@@ -292,7 +259,7 @@ pub mod test_util {
     pub mod sub;
 
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     /// The one test temp dir, defined in agent-core so its own tests reach it too.
     pub use agent_core::scratch::Scratch;
@@ -326,19 +293,6 @@ pub mod test_util {
     pub fn stub_last_call(dir: &Path) -> String {
         let log = fs::read_to_string(dir.join("stub.log")).unwrap_or_default();
         log.lines().last().unwrap_or_default().to_string()
-    }
-
-    /// `<root>/.local/src/fleet-bench/{fleet-bench,lib/a.sh,lib/b.sh}`, and the path the binary
-    /// would have in the same checkout.
-    pub fn tool_checkout(root: &Path) -> (PathBuf, PathBuf) {
-        let dir = root.join(".local/src/fleet-bench");
-        write(&dir.join("fleet-bench"), "#!/usr/bin/env bash\n");
-        write(&dir.join("lib/b.sh"), "b\n");
-        write(&dir.join("lib/a.sh"), "a\n");
-        write(&dir.join("lib/notes.md"), "not a source\n");
-        let exe = root.join(".local/src/target/release/fleet-bench");
-        write(&exe, "");
-        (dir, exe)
     }
 }
 

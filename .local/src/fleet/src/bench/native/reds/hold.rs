@@ -235,8 +235,10 @@ fn failed(ledger: &Ledger, repo: &str, id: &str) -> Option<String> {
 /// generate (#1403, 2.7M lines), nor `pr view --json files`, which stops at 100. A squash holds the
 /// whole PR. The reds hold and the review pass's section paths both read it.
 pub fn commit_paths(repo: &str, sha: &str) -> Option<String> {
-    let url = format!("repos/{repo}/commits/{sha}?per_page=100");
-    gh(&["api", "--paginate", &url, "--jq", ".files[].filename"])
+    let sys = crate::forge_pr::Sys::over(fleet_store::map_path());
+    crate::forge_pr::commit_files(&sys, repo, sha)
+        .map_err(|why| io::say(&format!("{repo}@{sha}: {why}")))
+        .ok()
 }
 
 fn slug_key(repo: &str) -> String {
