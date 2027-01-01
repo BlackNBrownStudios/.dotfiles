@@ -245,6 +245,21 @@ RUN case "$(dpkg --print-architecture)" in \
     esac \
     && cargo mutants --version
 
+# cargo-deny runs only in advisories.yml; pin the scanner in the shared CI image.
+ARG CARGO_DENY_VERSION=0.22.3
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) t=x86_64 sha=f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c ;; \
+      arm64) t=aarch64 sha=7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d ;; \
+      *) echo "unsupported arch" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/cargo-deny.tar.gz \
+      "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-${t}-unknown-linux-musl.tar.gz" \
+    && echo "$sha  /tmp/cargo-deny.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/cargo-deny.tar.gz --strip-components=1 -C "$CARGO_HOME/bin" \
+      "cargo-deny-${CARGO_DENY_VERSION}-${t}-unknown-linux-musl/cargo-deny" \
+    && rm /tmp/cargo-deny.tar.gz \
+    && cargo deny --version
+
 # --- full: the phone harness's chromium and tmux and fzf, for the ui and rust jobs ---
 FROM rust AS full
 # Pinned so a CI run and a laptop run agree. Override to sweep versions:

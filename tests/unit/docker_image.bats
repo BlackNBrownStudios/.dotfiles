@@ -107,6 +107,18 @@ FAKE
   assert_output 0
 }
 
+@test "TEST_IMAGE_BASE takes a stage from a built image, and a plain build names none" {
+  TEST_IMAGE_KIND=rust TEST_IMAGE_BASE=editors=docker-image://reg:5000/i:t run "$T/tests/docker.sh" --build
+  assert_success
+  run grep -c '^build .*--build-context editors=docker-image://reg:5000/i:t .*--target rust ' "$LOG"
+  assert_output 1
+  : > "$LOG"
+  TEST_IMAGE_KIND=rust run "$T/tests/docker.sh" --build
+  assert_success
+  run grep -c '^build .*--build-context' "$LOG"
+  assert_output 0
+}
+
 @test "an image named by COCKPIT_TEST_IMAGE is always built" {
   touch "$BATS_TEST_TMPDIR/present"
   COCKPIT_TEST_IMAGE=mine:latest run "$T/tests/docker.sh" --build
