@@ -141,7 +141,7 @@ fn a_usage_limit_requeues_the_item_with_or_without_an_open_pr() {
     r.pass.pr_snap.insert("o/r#4".into(), "OPEN -".into());
     r.settle(&far(r#","pr":"o/r#4""#));
     r.one("agent-queue move t queued --end limit --if running");
-    r.one("the plan's usage limit, with PR o/r#4 open");
+    r.one("the plan's usage limit, with PR o/r#4 open; requeued");
     r.none("pr=");
     r.none("agent-queue move t review");
 }
@@ -264,7 +264,7 @@ fn a_pause_requeues_a_stopped_run_and_starts_nothing() {
     r.s.on("agent-hold check runners --no-caller", 1, held, "");
     r.settle(&far(r#","from":"human","fix_tries":"1""#));
     r.one("agent-queue move t queued --end stopped --cause paused --if running");
-    r.one("the fleet is paused (runners since 10:00 by me: reboot)");
+    r.one("the fleet is paused (runners since 10:00 by me: reboot); requeued");
     r.none("agent-queue start");
     r.none("tries=");
     drop(r);
@@ -301,7 +301,7 @@ fn a_provider_refusal_requeues_up_to_its_bound() {
     assert!(provider(&mut r, "1"));
     r.one("agent-queue set t provider_tries=2");
     r.one("agent-queue move t queued --end provider --if running");
-    r.one("a provider refusal, try 2 of 2");
+    r.one("a provider refusal, try 2 of 2: its source waits out the provider hold; requeued");
     drop(r);
     let mut r = reap("flow-provider-none");
     assert!(provider(&mut r, ""));

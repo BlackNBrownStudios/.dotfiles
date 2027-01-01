@@ -158,6 +158,12 @@ fn promote_cut(ingest: &str, project: &str, id: &str) -> bool {
 /// on that item (agent-queue reclose). A row whose promote was cut owns no item and never will: it is
 /// un-started with no failed verdict, since the pass that died failed, not the row.
 fn orphan_settle(row: &BoardRow, done: &[Value]) -> bool {
+    let ingest = paths::home_state_dir("DISPATCH_NOTES_INGEST", "notes/ingest.jsonl");
+    orphan_settle_by(row, done, &ingest)
+}
+
+/// orphan_settle with the notes ingest record it reads a cut promote from.
+fn orphan_settle_by(row: &BoardRow, done: &[Value], ingest: &std::path::Path) -> bool {
     let (p, id) = (&row.project, &row.key);
     let closed = sys::queue_read(&["reclose", &format!("{p}:{id}")]);
     if closed.ok() {
@@ -171,7 +177,6 @@ fn orphan_settle(row: &BoardRow, done: &[Value]) -> bool {
         emit(format!("settled {p}: {id} ({how})"));
         return true;
     }
-    let ingest = paths::home_state_dir("DISPATCH_NOTES_INGEST", "notes/ingest.jsonl");
     let ingest = std::fs::read_to_string(ingest).unwrap_or_default();
     if !promote_cut(&ingest, p, id) {
         return orphan_item_ended(row, done);
@@ -543,11 +548,10 @@ mod tests {
             ),
         );
         let settle = |s: &Script, rc| {
-            s.env("DISPATCH_NOTES_INGEST", ingest.to_str().unwrap());
             s.on("agent-queue reclose p:ar-1", rc, "", "")
                 .ok("logger", "")
                 .ok("notes", "");
-            orphan_settle(&row, &[])
+            orphan_settle_by(&row, &[], &ingest)
         };
         let s = Script::new();
         assert!(settle(&s, 0));
