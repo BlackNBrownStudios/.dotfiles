@@ -36,9 +36,9 @@ bats_require_minimum_version 1.5.0
   assert_success
   assert_output ''
   queued_item stuck high "$old"
-  . "$HOME/.local/lib/agent-proof.sh"; mkdir -p "$(proof_state_dir)/fleet-dispatch"
-  [[ "$(proof_state_dir)" == "$HOME"/* || "$(proof_state_dir)" == "$SANDBOX"/* ]]   # never the live state dir
-  echo '[t] outcome=NOOP load 30 on 24 cores is over the 0.7 pace' > "$(proof_state_dir)/fleet-dispatch/activity.log"
+  local sd="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"; mkdir -p "$sd/fleet-dispatch"
+  [[ "$sd" == "$HOME"/* || "$sd" == "$SANDBOX"/* ]]   # never the live state dir
+  echo '[t] outcome=NOOP load 30 on 24 cores is over the 0.7 pace' > "$sd/fleet-dispatch/activity.log"
   run starved_run
   assert_failure
   assert_line --index 0 --regexp '^reason: urgent or high items sat ready over 60 min with no start'
