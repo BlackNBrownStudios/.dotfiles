@@ -9,7 +9,7 @@
 //!   human's `admin` landing bypasses the queue, as GitHub lets it, so a landing never asks `queue` with it. A fork head
 //!   is never enqueued, nor a `--merge` (gate_op merge-method's): the queue squashes by its rule and would flatten the
 //!   parent that `--merge` keeps, nor a head the queue already removed on failed checks since its push (`headred`;
-//!   one removal whose runs failed or timed out no job gets one more enqueue). A failed enqueue is 1 whatever gh
+//!   an entry only cancelled never counts, and one stopped at checkout gets one more enqueue). A failed enqueue is 1 whatever gh
 //!   exits; only the wait's conflict is 3. `handoff`, from a dispatched session's landing: the wait exits 6 that many
 //!   seconds on with the PR still queued, and agent-land hands the item off. `since` (epoch seconds, now when None) is
 //!   the landing's first enqueue: a second run after a refused handoff passes the same one, so it still reads that
