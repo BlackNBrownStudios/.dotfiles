@@ -18,13 +18,9 @@ fn a_why_drop_takes_its_after_gate_off_each_waiter() {
     );
     let go = |id: &str, why: Option<&str>, dup: Option<&str>| {
         drop(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::Id(id.into()),
+            RowEdit::new(&v.p, &v.log, "scratch", &Pick::Id(id.into()), Lane::Human),
             why,
             dup,
-            Lane::Human,
             None,
         )
     };
@@ -69,13 +65,9 @@ fn a_dropped_child_or_spent_parent_frees_its_waiters() {
     let go = |id: &str, kids: Option<&Children>| {
         let pick = Pick::Id(id.into());
         drop(
-            &v.p,
-            &v.log,
-            "scratch",
-            &pick,
+            RowEdit::new(&v.p, &v.log, "scratch", &pick, Lane::Human),
             Some("moot"),
             None,
-            Lane::Human,
             kids,
         )
     };

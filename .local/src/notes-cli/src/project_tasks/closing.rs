@@ -8,15 +8,14 @@ use super::*;
 /// The verb that splits a pile into a roadmap, and the one the release gate points at: a
 /// version that still has open work does not close, so either finish the task or say
 /// explicitly which version it belongs to instead.
-pub fn move_task(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    to: &str,
-    lane: Lane,
-    writer: &Writer,
-) -> Result<i32> {
+pub fn move_task(e: RowEdit, to: &str, writer: &Writer) -> Result<i32> {
+    let RowEdit {
+        p,
+        log,
+        name,
+        pick,
+        lane,
+    } = e;
     let dir = projects::project_dir(p, name)?;
     let Some(path) = task_sheet(&dir) else {
         bail!("'{name}' has no task sheet yet — add one with `notes ptask {name} add \"…\"`");
@@ -94,18 +93,20 @@ pub(super) fn find_open(content: &str, pick: &Pick) -> Option<String> {
 /// DEST, so they are settled first as `drop` settles them: refused, unless `children` moves
 /// them under a row of SRC or drops them. Left alone, one closed on DEST (ucp-2590, dup-closed
 /// after its move) strands them under a closed parent no close of DEST can see (ar-6522).
-#[allow(clippy::too_many_arguments)]
 pub fn move_to_project(
-    p: &Profile,
-    log: &Logger,
-    src: &str,
+    e: RowEdit,
     dest: &str,
-    pick: &Pick,
     to: Option<&str>,
-    lane: Lane,
     writer: &Writer,
     children: Option<&Children>,
 ) -> Result<i32> {
+    let RowEdit {
+        p,
+        log,
+        name: src,
+        pick,
+        lane,
+    } = e;
     let src_dir = projects::project_dir(p, src)?;
     let dest_dir = projects::project_dir(p, dest)?;
     let Some(src_sheet) = task_sheet(&src_dir) else {
@@ -137,7 +138,7 @@ pub fn move_to_project(
     let lifted = || plan_move(&src_sheet, &dest_sheet, pick, to, &held);
     let mut moved = lifted()?;
     if moved.is_some() {
-        settle_left_children(p, log, src, dest, pick, children)?;
+        settle_left_children(e, dest, children)?;
         // Read again: settling the children may have rewritten the source sheet.
         moved = lifted()?;
     }
@@ -274,25 +275,14 @@ pub(crate) fn relane_in(
 /// Settle the open children of the row a move to `dest` takes off `src`, which stay on `src`
 /// (see [`move_to_project`]): with no `children`, any open one refuses the move.
 pub(super) fn settle_left_children(
-    p: &Profile,
-    log: &Logger,
-    src: &str,
+    e: RowEdit,
     dest: &str,
-    pick: &Pick,
     children: Option<&Children>,
 ) -> Result<()> {
     let stamp = format!("dropped: its parent moved to {dest}");
     let close = |l: &str| md::add_marker(&closed(l), &stamp);
     let check = |_: &str| Ok(());
-    settle_children(
-        p,
-        log,
-        src,
-        pick,
-        children,
-        ("dropped", &stamp, &close, &check),
-        false,
-    )
+    settle_children(e, children, ("dropped", &stamp, &close, &check), false)
 }
 
 pub(super) const REHOME_BIN: &str = "agent-queue";
@@ -464,15 +454,14 @@ pub(super) fn lift_into(
 /// `promote` clamps at the open version and exits NON-ZERO there: the cockpit drives these
 /// through fzf `execute-silent`, which discards stdout, so a zero exit would render "there is
 /// nothing sooner" as silence.
-pub fn step(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    dir: i32,
-    lane: Lane,
-    writer: &Writer,
-) -> Result<i32> {
+pub fn step(e: RowEdit, dir: i32, writer: &Writer) -> Result<i32> {
+    let RowEdit {
+        p,
+        log,
+        name,
+        pick,
+        lane,
+    } = e;
     let dir_word = if dir < 0 { "promote" } else { "demote" };
     let proj = projects::project_dir(p, name)?;
     let Some(path) = task_sheet(&proj) else {
@@ -542,18 +531,16 @@ pub fn step(
 /// Either way the stamp stays on the row, which is what turns a pile of ticked boxes into an
 /// evidence trail somebody can audit. A `#security` or `#prod-data` row's `--proof` also names
 /// the release tag that ships it (`tag:<T>`, [`check_release_proof`]).
-#[allow(clippy::too_many_arguments)]
 pub fn done(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     proof: Option<&str>,
     unverified: Option<&str>,
     on: Option<&str>,
-    lane: Lane,
     children: Option<&Children>,
 ) -> Result<i32> {
+    let RowEdit {
+        p, log, name, pick, ..
+    } = e;
     let stamp = proof_stamp(proof, unverified)?;
     let day = close_day(on)?;
     if proof.is_some() {
@@ -569,18 +556,8 @@ pub fn done(
         }),
         None => Ok(()),
     };
-    settle_children(
-        p,
-        log,
-        name,
-        pick,
-        children,
-        ("done", &stamp, &close, &check),
-        true,
-    )?;
-    let (code, matched) = edit(p, log, name, pick, "done", Some(&stamp), lane, |l| {
-        Some(close(l))
-    })?;
+    settle_children(e, children, ("done", &stamp, &close, &check), true)?;
+    let (code, matched) = edit(e, "done", Some(&stamp), |l| Some(close(l)))?;
     close_spent_parents(
         p,
         log,
@@ -823,17 +800,8 @@ pub(crate) fn done_on(line: &str) -> Option<chrono::NaiveDate> {
 /// first matching open task, before its marker. A version tag is refused: `move`, `promote`
 /// and `demote` own a row's release. An added `#of/` naming a closed row goes under the open row
 /// above it, or is not added ([`relink`]).
-#[allow(clippy::too_many_arguments)]
-pub fn tag(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    add: &[String],
-    remove: &[String],
-    lane: Lane,
-    writer: &Writer,
-) -> Result<i32> {
+pub fn tag(e: RowEdit, add: &[String], remove: &[String], writer: &Writer) -> Result<i32> {
+    let RowEdit { p, name, pick, .. } = e;
     let add: Vec<String> = add.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
     let remove: Vec<String> = remove
         .iter()
@@ -876,10 +844,7 @@ pub fn tag(
         .chain(remove.iter().map(|t| format!("-{t}")))
         .collect::<Vec<_>>()
         .join(" ");
-    let rc = edit(p, log, name, pick, "tagged", Some(&change), lane, |l| {
-        Some(row(l))
-    })?
-    .0;
+    let rc = edit(e, "tagged", Some(&change), |l| Some(row(l)))?.0;
     say();
     Ok(rc)
 }
@@ -1015,17 +980,13 @@ pub(crate) fn proof_stamp(proof: Option<&str>, unverified: Option<&str>) -> Resu
 /// marker, so its id is never reused, its detail lines stay under it, and the sweep and roll
 /// treat it as any closed row. There is no delete. A `--why` drop takes `#after/<id>` off each
 /// open row waiting on it ([`free_waiters`]).
-#[allow(clippy::too_many_arguments)]
 pub fn drop(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     why: Option<&str>,
     dup: Option<&str>,
-    lane: Lane,
     children: Option<&Children>,
 ) -> Result<i32> {
+    let RowEdit { p, log, name, .. } = e;
     let stamp = crate::board::id_rows::drop_stamp(p, why, dup)?;
     // A dup's children carry on under the row it duplicates, unless --children says otherwise.
     let onto_id = dup.map(|d| d.trim().to_lowercase());
@@ -1033,18 +994,8 @@ pub fn drop(
     let close = |l: &str| md::add_marker(&closed(l), &stamp);
     let check = |_: &str| Ok(());
     let how = children.or(onto.as_ref());
-    settle_children(
-        p,
-        log,
-        name,
-        pick,
-        how,
-        ("dropped", &stamp, &close, &check),
-        true,
-    )?;
-    let (code, matched) = edit(p, log, name, pick, "dropped", Some(&stamp), lane, |l| {
-        Some(close(l))
-    })?;
+    settle_children(e, how, ("dropped", &stamp, &close, &check), true)?;
+    let (code, matched) = edit(e, "dropped", Some(&stamp), |l| Some(close(l)))?;
     // A dup needs no regate: `agent-queue gate` follows a dup-closed row to its target.
     if let Some(id) = matched
         .as_deref()

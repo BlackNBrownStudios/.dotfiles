@@ -322,11 +322,7 @@ fn a_backfill_stamps_its_writers_cause_on_an_old_row_which_then_retires_by_it() 
     let stamp = |row: &str, id: &str, w: Writer| {
         let pick = Pick::new(row, false).unwrap();
         stamp_cause(
-            &v.p,
-            &v.log,
-            "scratch",
-            &pick,
-            Lane::Human,
+            RowEdit::new(&v.p, &v.log, "scratch", &pick, Lane::Human),
             id,
             "fleet-bench",
             w,

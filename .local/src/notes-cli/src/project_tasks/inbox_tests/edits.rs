@@ -11,16 +11,12 @@ fn edit_text_keeps_the_parent_and_refuses_another() {
     let w = Writer::of(None, None, None, None, &[], false);
     let go = |text: &str| {
         retext(
-            &v.p,
-            &v.log,
-            "scratch",
-            &one,
+            RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human),
             Some(text),
             None,
             &[],
             false,
             None,
-            Lane::Human,
             &w,
         )
     };
@@ -47,55 +43,39 @@ fn row_writes_leave_a_record_with_id_words_and_lane() {
     let one = Pick::Id("sc-1".into());
     let new = Some("fix(ui): the menu blinks #high");
     retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
+        RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human),
         new,
         None,
         &[],
         false,
         None,
-        Lane::Human,
         &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
     let details = ["seen on the pause screen".to_string()];
     retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
+        RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human),
         None,
         None,
         &details,
         false,
         None,
-        Lane::Human,
         &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
     done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
+        RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human),
         Some("pr:7"),
         None,
         None,
-        Lane::Human,
         None,
     )
     .unwrap();
     let two = Pick::Id("sc-2".into());
     drop(
-        &v.p,
-        &v.log,
-        "scratch",
-        &two,
+        RowEdit::new(&v.p, &v.log, "scratch", &two, Lane::Human),
         Some("stale"),
         None,
-        Lane::Human,
         None,
     )
     .unwrap();
@@ -178,14 +158,10 @@ fn a_rolled_off_sheet_row_reopens_from_the_agent_note() {
     let note = v.root.join("projects/scratch/agent/versions/v0.1.0.md");
     let one = Pick::Id("sc-1".into());
     done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
+        RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human),
         Some("pr:7"),
         None,
         Some("2026-10-03"),
-        Lane::Human,
         None,
     )
     .unwrap();
@@ -222,14 +198,10 @@ fn done_takes_the_close_day_and_refuses_a_future_one() {
     let close = |id: &str, proof: &str, on: Option<&str>| {
         let pick = Pick::Id(id.into());
         done(
-            &v.p,
-            &v.log,
-            "scratch",
-            &pick,
+            RowEdit::new(&v.p, &v.log, "scratch", &pick, Lane::Human),
             Some(proof),
             None,
             on,
-            Lane::Human,
             None,
         )
     };
@@ -271,16 +243,12 @@ fn edit_and_drop_reach_a_row_aimed_at_a_later_release() {
     );
     let edited = |pick: Pick, text: Option<&str>, details: &[String]| {
         retext(
-            &v.p,
-            &v.log,
-            "scratch",
-            &pick,
+            RowEdit::new(&v.p, &v.log, "scratch", &pick, Lane::Human),
             text,
             None,
             details,
             false,
             None,
-            Lane::Human,
             &Writer::of(None, None, None, None, &[], false),
         )
         .unwrap()
@@ -310,14 +278,16 @@ fn edit_and_drop_reach_a_row_aimed_at_a_later_release() {
     );
     assert_eq!(
         drop(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::Id("sc-2".into()),
+            RowEdit::new(
+                &v.p,
+                &v.log,
+                "scratch",
+                &Pick::Id("sc-2".into()),
+                Lane::Human
+            ),
             Some("moot"),
             None,
-            Lane::Human,
-            None,
+            None
         )
         .unwrap(),
         0
@@ -351,13 +321,9 @@ fn an_edit_refuses_a_retired_priority_word() {
     let id = |i: &str| Pick::Id(i.to_string());
     let tag_as = |pick: &Pick, t: &str| {
         tag(
-            &v.p,
-            &v.log,
-            "scratch",
-            pick,
+            RowEdit::new(&v.p, &v.log, "scratch", pick, Lane::Human),
             &[t.to_string()],
             &[],
-            Lane::Human,
             &w,
         )
     };
@@ -365,16 +331,12 @@ fn an_edit_refuses_a_retired_priority_word() {
     let e = tag_as(&id("sc-1"), "p1").expect_err("refused").to_string();
     assert!(e.contains("#p1 is not a priority"), "{e}");
     let e = retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &id("sc-1"),
+        RowEdit::new(&v.p, &v.log, "scratch", &id("sc-1"), Lane::Human),
         Some("fix(a): clean row #medium"),
         None,
         &[],
         false,
         None,
-        Lane::Human,
         &w,
     )
     .expect_err("refused")
@@ -385,16 +347,12 @@ fn an_edit_refuses_a_retired_priority_word() {
     // With a systems list the refusal comes before the standing epic is filed: a missing
     // systems binary would fail later, so this error proves nothing reached it.
     let e = retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &id("sc-1"),
+        RowEdit::new(&v.p, &v.log, "scratch", &id("sc-1"), Lane::Human),
         Some("fix(a): clean row #p3"),
         None,
         &[],
         false,
         Some("/nonexistent/systems"),
-        Lane::Human,
         &w,
     )
     .expect_err("refused")
@@ -439,13 +397,9 @@ fn a_new_row_and_an_edit_refuse_a_retired_tag() {
     let pick = Pick::Id("sc-1".into());
     let add_tag = ["worker/fleet".to_string()];
     let e = tag(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
+        RowEdit::new(&v.p, &v.log, "scratch", &pick, Lane::Human),
         &add_tag,
         &[],
-        Lane::Human,
         &w,
     );
     let e = e.expect_err("refused").to_string();
@@ -761,46 +715,42 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
         );
     };
     let mv = |pick: &Pick, w: &Writer| {
-        move_task(&v.p, &v.log, "scratch", pick, "v0.1.1", Lane::Human, w)
+        move_task(
+            RowEdit::new(&v.p, &v.log, "scratch", pick, Lane::Human),
+            "v0.1.1",
+            w,
+        )
     };
     refused(mv(&held, &item));
     refused(mv(&held, &session));
-    refused(step(&v.p, &v.log, "scratch", &held, 1, Lane::Human, &item));
+    refused(step(
+        RowEdit::new(&v.p, &v.log, "scratch", &held, Lane::Human),
+        1,
+        &item,
+    ));
     let urgent = ["urgent".to_string()];
     let high = ["high".to_string()];
     refused(tag(
-        &v.p,
-        &v.log,
-        "scratch",
-        &held,
+        RowEdit::new(&v.p, &v.log, "scratch", &held, Lane::Human),
         &high,
         &urgent,
-        Lane::Human,
         &session,
     ));
     refused(tag(
-        &v.p,
-        &v.log,
-        "scratch",
-        &held,
+        RowEdit::new(&v.p, &v.log, "scratch", &held, Lane::Human),
         &[],
         &urgent,
-        Lane::Human,
         &item,
     ));
     let words = |t: &str, w: &Writer| {
         let t = Some(t);
         retext(
-            &v.p,
-            &v.log,
-            "scratch",
-            &held,
+            RowEdit::new(&v.p, &v.log, "scratch", &held, Lane::Human),
             t,
             None,
             &[],
             false,
             None,
-            Lane::Human,
             w,
         )
     };
@@ -812,13 +762,9 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
     let size = ["size/s".to_string()];
     assert_eq!(
         tag(
-            &v.p,
-            &v.log,
-            "scratch",
-            &held,
+            RowEdit::new(&v.p, &v.log, "scratch", &held, Lane::Human),
             &size,
             &[],
-            Lane::Human,
             &item
         )
         .unwrap(),
@@ -872,23 +818,31 @@ fn only_a_person_moves_a_row_out_of_a_queued_sprint() {
         );
     };
     let mv = |pick: &Pick, to: &str, w: &Writer| {
-        move_task(&v.p, &v.log, "scratch", pick, to, Lane::Human, w)
+        move_task(
+            RowEdit::new(&v.p, &v.log, "scratch", pick, Lane::Human),
+            to,
+            w,
+        )
     };
     refused(mv(&held, "v0.1.2", &item));
     refused(mv(&held, "v0.1.0", &item));
-    refused(step(&v.p, &v.log, "scratch", &held, 1, Lane::Human, &item));
-    refused(step(&v.p, &v.log, "scratch", &held, -1, Lane::Human, &item));
+    refused(step(
+        RowEdit::new(&v.p, &v.log, "scratch", &held, Lane::Human),
+        1,
+        &item,
+    ));
+    refused(step(
+        RowEdit::new(&v.p, &v.log, "scratch", &held, Lane::Human),
+        -1,
+        &item,
+    ));
     let words = retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &held,
+        RowEdit::new(&v.p, &v.log, "scratch", &held, Lane::Human),
         Some("fix(a): queued row #v0.1.2"),
         None,
         &[],
         false,
         None,
-        Lane::Human,
         &item,
     );
     refused(words);
@@ -901,13 +855,9 @@ fn only_a_person_moves_a_row_out_of_a_queued_sprint() {
     )
     .unwrap();
     refused(move_to_project(
-        &v.p,
-        &v.log,
-        "scratch",
+        RowEdit::new(&v.p, &v.log, "scratch", &held, Lane::Human),
         "other",
-        &held,
         None,
-        Lane::Human,
         &item,
         None,
     ));
@@ -1122,13 +1072,9 @@ fn tag_at(v: &Vault, add: &[&str], remove: &[&str]) -> Result<i32> {
     let w = Writer::human();
     let one = Pick::Id("sc-1".into());
     tag(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
+        RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human),
         &s(add),
         &s(remove),
-        Lane::Human,
         &w,
     )
 }
@@ -1136,16 +1082,12 @@ fn tag_at(v: &Vault, add: &[&str], remove: &[&str]) -> Result<i32> {
 fn edit_at(v: &Vault, text: Option<&str>, append: Option<&str>) -> Result<i32> {
     let (w, one) = (Writer::human(), Pick::Id("sc-1".into()));
     retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
+        RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human),
         text,
         append,
         &[],
         false,
         None,
-        Lane::Human,
         &w,
     )
 }
