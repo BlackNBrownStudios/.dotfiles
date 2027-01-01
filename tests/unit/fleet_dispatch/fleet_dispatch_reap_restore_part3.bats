@@ -52,7 +52,7 @@ load 'common'
   assert_success
   assert_output --partial 'un-started game: gm-8 (its promote stopped before it filed an item)'
   grep -qF -- '- [ ] fix z' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
-  ! verdicts_log | grep -q gm-8 || fail "a cut promote was judged failed"
+  ! grep -q gm-8 <<<"$(verdicts_log)" || fail "a cut promote was judged failed"
   ! grep -q gm-8 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "un-started row still tracked"
 }
 
@@ -87,7 +87,7 @@ load 'common'
   assert_output --partial 'settled game: gm-7 (closed)'
   grep -qF -- '- [x] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed"
   grep -qF -- '--owner agent done gm-7 --proof item:gm-7' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
-  ! verdicts_log | grep -q gm-7 || fail "a lost close was judged failed"
+  ! grep -q gm-7 <<<"$(verdicts_log)" || fail "a lost close was judged failed"
 }
 
 @test "reap: an orphan parent whose item closed ok over open children is un-started past the reap grace, with no failed verdict (ar-6517)" {
@@ -103,7 +103,7 @@ load 'common'
   assert_success
   assert_output --partial 'settled game: gm-5 (un-started, it closes with its open children (gm-6))'
   grep -qF -- '- [ ] fix parent' "$NOTES_FIXTURE/rows.game.agent" || fail "parent still started"
-  ! verdicts_log | grep -q gm-5 || fail "a waiting parent was judged failed"
+  ! grep -q gm-5 <<<"$(verdicts_log)" || fail "a waiting parent was judged failed"
 }
 
 @test "reap: an orphan whose newest item ended failed long ago is handed back past the reap grace, not at the 24h timer (ar-8775)" {
