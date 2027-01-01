@@ -74,6 +74,11 @@ fn hold(h: &Host, name: &str, line: &str) -> File {
     f
 }
 
+/// Let a lock go as another process's exit does: unlocked, since a child another test forks meanwhile shares the file.
+fn free(f: File) {
+    f.unlock().unwrap();
+}
+
 fn ask(need: u64, wait: i64) -> Ask {
     Ask {
         need,
@@ -535,7 +540,7 @@ fn on_a_slice_with_no_limit_the_first_build_never_waits_and_the_next_fit_in_mem_
         ),
     );
     assert!(turn(&h, &ask(NEED_MB, 0)).0.is_ok());
-    drop(held);
+    free(held);
     // A dead build's ticket is swept by the next admission.
     h.mem_override = "6500".into();
     assert!(turn(&h, &ask(NEED_MB, 0)).0.is_ok());
@@ -623,7 +628,7 @@ fn a_waiting_build_takes_its_job_once_a_running_build_ends() {
         first,
         "waiting for a build job: 1 running builds hold the host's 2 build jobs"
     );
-    drop(held);
+    free(held);
     assert!(j.join().unwrap().is_ok());
 }
 
@@ -656,7 +661,7 @@ fn while_the_deploy_holds_its_claim_another_build_leaves_it_room_and_the_deploy_
         .ends_with(" 1"));
     drop(deploy);
     // Negative control: with no claim held, a build takes its turn and says nothing.
-    drop(claim);
+    free(claim);
     let (r, said) = turn(&h, &ask(NEED_MB, 0));
     assert!(r.is_ok() && said.is_empty(), "{said:?}");
 }
@@ -677,7 +682,7 @@ fn a_holder_of_build_lock_keeps_no_build_out_of_the_queue() {
     );
     assert_eq!(fs::read_dir(h.dir.join("runs")).unwrap().count(), 0);
     // Negative control: with the lock free the same build starts.
-    drop(lock);
+    free(lock);
     assert!(turn(&h, &ask(NEED_MB, 0)).0.is_ok());
 }
 
@@ -705,7 +710,7 @@ fn a_shell_held_ticket_is_the_shells_after_the_turn() {
         .unwrap()
         .try_lock()
         .is_err());
-    drop(shell);
+    free(shell);
     assert!(File::open(h.dir.join("runs/build-7-7"))
         .unwrap()
         .try_lock()

@@ -94,8 +94,8 @@ impl Turn {
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        if self.held.take().is_some() {
-            let _ = fs::remove_file(&self.ticket);
+        if let Some(f) = self.held.take() {
+            let _ = (fs::remove_file(&self.ticket), f.unlock());
         }
     }
 }
@@ -123,7 +123,8 @@ pub fn take(
     loop {
         let free = host.free_mb();
         let r = match admission_lock(host) {
-            Ok(Some(_lock)) => admit(host, ask, &path, since, free),
+            // unlocked after admit: a child another thread forked shares the file, and its lock
+            Ok(Some(lock)) => (admit(host, ask, &path, since, free), lock.unlock()).0,
             // A lock held past the guard is a busy admission, not a failure: the build waits one more poll.
             Ok(None) => Err(w.busy()),
             Err(_) => Err((1, String::new())),
@@ -243,11 +244,7 @@ fn enter(f: &mut File, dot: &Path, ask: &Ask, since: i64) -> std::io::Result<Pat
     f.set_len(0)?;
     f.seek(SeekFrom::Start(0))?;
     writeln!(f, "wait {} {since} {}", ask.need, u8::from(ask.next))?;
-    let name = dot
-        .file_name()
-        .map(|n| n.to_string_lossy().trim_start_matches('.').to_string())
-        .unwrap_or_default();
-    let to = dot.with_file_name(name);
+    let to = dot.with_file_name(agent_core::paths::base_name(dot).trim_start_matches('.'));
     #[allow(
         clippy::disallowed_methods,
         reason = "moves a locked ticket into the queue: a copy would drop its lock"
@@ -313,10 +310,7 @@ fn admit(
     let other_claim = !ask.first && !seen.deploy && claim_held(host);
     let (jobs, room) = decide(host.ncpus(), &seen, free, other_claim, ask, now)?;
     let promise = host.mem_mb(Some(ask.need), room);
-    let unit = mine
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let unit = agent_core::paths::base_name(mine);
     let line = format!(
         "run {} {since} {} {jobs} {unit} {}\n",
         ask.need,
@@ -454,8 +448,12 @@ fn kept_for_others(seen: &Seen, other_claim: bool, ask: &Ask, now: i64) -> (u64,
 
 /// Another shell holds the deploy's claim now. A claim that cannot be read is none.
 fn claim_held(host: &Host) -> bool {
-    File::open(host.dir.join("build.first"))
-        .is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)))
+    File::open(host.dir.join("build.first")).is_ok_and(|f| {
+        matches!(
+            f.try_lock().map(|()| f.unlock()),
+            Err(TryLockError::WouldBlock)
+        )
+    })
 }
 
 /// Field `i` of a ticket line as a number, 0 when it is not one.
