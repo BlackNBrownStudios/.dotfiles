@@ -88,6 +88,7 @@ pub mod propose;
 pub mod quarantine_expiry;
 pub mod questions;
 pub mod queue;
+pub mod rbw_put;
 pub mod release_cut;
 pub mod release_state;
 pub mod request;

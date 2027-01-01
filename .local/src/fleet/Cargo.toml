@@ -449,3 +449,8 @@ required-features = ["front"]
 name = "rgs"
 path = "src/bin/rgs.rs"
 required-features = ["front"]
+
+[[bin]]
+name = "rbw-put"
+path = "src/bin/rbw-put.rs"
+required-features = ["front"]
