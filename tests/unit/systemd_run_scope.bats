@@ -45,3 +45,16 @@ scan() {
   run scan "${files[@]}"
   assert_output ''
 }
+
+@test "the tree scan accepts a command classifier that checks scope without launching it" {
+  local d="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$d/tests/unit"
+  # Read the committed scanner: fail-before overlays this test file onto the base tree.
+  git -C "$ROOT" show HEAD:tests/unit/systemd_run_scope.bats >"$d/tests/unit/systemd_run_scope.bats"
+  ln -s "$(cd "$ROOT/tests/vendor" && pwd)" "$d/tests/vendor"
+  printf '%s\n' 'match cmd {' '    "systemd-run" => {' '        !has("--scope")' '    }' '}' >"$d/classifier.rs"
+  git -C "$d" init -q
+  git -C "$d" add classifier.rs
+  run "$ROOT/tests/vendor/bats-core/bin/bats" --filter '^every systemd-run --scope call' "$d/tests/unit/systemd_run_scope.bats"
+  assert_success
+}
