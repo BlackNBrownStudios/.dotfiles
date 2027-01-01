@@ -510,6 +510,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         ids,
         later,
         waiting,
+        dropped,
         epics,
         weigh: _,
     } = cmd
@@ -520,6 +521,8 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         board::print_version(&v, &projects, json)
     } else if !ids.is_empty() {
         board::print_ids(&ids)
+    } else if dropped {
+        board::print_dropped()
     } else if epics {
         board::print_epics()
     } else if json {

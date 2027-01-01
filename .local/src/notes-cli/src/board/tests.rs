@@ -168,7 +168,7 @@ fn an_id_lookup_finds_a_row_in_any_version_open_or_closed_and_names_its_dup() {
     .unwrap();
     let today = Local::now().date_naive();
     let ids: Vec<String> = ["dm-2", "dm-3", "dm-4", "dm-5"].map(String::from).to_vec();
-    let rows = rows_by_id("bnb", "demo", &dir, today, &ids);
+    let rows = rows_where("bnb", "demo", &dir, today, &with_id(&ids));
     let got: Vec<_> = rows
         .iter()
         .map(|r| {
@@ -199,7 +199,12 @@ fn an_id_lookup_finds_a_row_in_any_version_open_or_closed_and_names_its_dup() {
     );
     // NEGATIVE CONTROL: an id that is not asked for, open on the board, is not printed.
     assert!(rows.iter().all(|r| r.wire.id.as_deref() != Some("dm-1")));
-    assert!(rows_by_id("bnb", "demo", &dir, today, &["dm-77".into()]).is_empty());
+    let none = ["dm-77".to_string()];
+    assert!(rows_where("bnb", "demo", &dir, today, &with_id(&none)).is_empty());
+    // --dropped: every row closed undelivered, rolled ones too, and never an open row
+    let gone = rows_where("bnb", "demo", &dir, today, &md::is_dropped);
+    let gone: Vec<_> = gone.iter().filter_map(|r| r.wire.id.as_deref()).collect();
+    assert_eq!(gone, ["dm-3", "dm-4", "dm-5"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1408,7 +1413,7 @@ fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
         "it ranks with the high rows"
     );
     let ids: Vec<String> = ["dm-1", "dm-4"].map(String::from).to_vec();
-    let by_id = rows_by_id("bnb", "demo", &dir, today, &ids);
+    let by_id = rows_where("bnb", "demo", &dir, today, &with_id(&ids));
     assert_eq!(
         of(&by_id, "dm-1"),
         of(&rows, "dm-1"),

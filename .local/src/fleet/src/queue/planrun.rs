@@ -12,6 +12,7 @@ use super::admit;
 use super::cli;
 use super::owners::{self, Ask};
 use super::plan::{self, Group};
+use super::plandrop::Closed;
 use super::planepic;
 use super::planfile;
 use super::planhold::{base, word_in};
@@ -361,16 +362,14 @@ impl<'a> Run<'a> {
     /// the file, or on --dry-run only read so, so neither queues a phase its row already closed (ar-11961).
     /// The phases as they read when the board cannot be read.
     fn settle_closed(&self, planf: &str) -> Vec<Value> {
-        let board = |ids: &[String]| {
+        let board = |words: &[String]| {
             let mut ask = vec!["board", "--json"];
-            ask.extend(ids.iter().flat_map(|i| ["--id", i.as_str()]));
+            ask.extend(words.iter().map(String::as_str));
             let (rc, out) = super::story::call(self.n, "", &ask);
             (rc == 0).then_some(out)
         };
-        let Some(closed) = plantick::closes_of(
-            plantick::row_ids(&plans::phase_list(planf)).into_iter(),
-            &board,
-        ) else {
+        let now = plans::read(planf).unwrap_or_default();
+        let Some(closed) = Closed::read(std::iter::once((planf, now.as_str())), &board) else {
             eprintln!("agent-queue: could not read the board rows of {planf}'s phases, so a phase whose row closed is not settled first");
             return plans::phase_list(planf);
         };

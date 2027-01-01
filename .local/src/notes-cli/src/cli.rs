@@ -181,6 +181,10 @@ pub(crate) enum Cmd {
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["version", "done_days"])]
         ids: Vec<String>,
+        /// With --json: print only the rows closed undelivered (dropped or dup-closed) as
+        /// `{today, rows}`, every project's, rolled ones included. READ-ONLY
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "done_days", "later", "waiting", "ids", "epics"])]
+        dropped: bool,
         /// With --json: print only the epic rows as `{today, rows, done}` in the feed's shape,
         /// order and ranking: `rows` the open ones, `done` each sheet's `### Done` ones. For a
         /// reader of epics alone: the whole feed costs seconds on a slow host. READ-ONLY

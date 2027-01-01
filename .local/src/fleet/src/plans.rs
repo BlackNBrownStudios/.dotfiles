@@ -205,6 +205,13 @@ fn label(name: &str) -> Option<&str> {
     (d > 0 && ends_word(rest, d)).then(|| &name[..=d])
 }
 
+/// The label a phase's name carries, as `P<n>` or `P<n><letter>` whatever its case or form; none when it
+/// is numbered by its place alone.
+pub fn phase_label(name: &str) -> Option<String> {
+    let n = sub_label(name).or_else(|| label(name).map(|l| &l[1..]))?;
+    Some(format!("P{n}"))
+}
+
 fn number_label(name: &str) -> Option<f64> {
     label(name)?[1..].parse().ok()
 }
