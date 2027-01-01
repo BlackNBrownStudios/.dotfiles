@@ -36,7 +36,7 @@ fn board(rows: Vec<Value>) -> Value {
 
 /// The detail lines an add writes for plan item `i` of `planf`.
 fn filed(planf: &str, i: usize) -> Vec<String> {
-    planrun::items(planf).unwrap()[i]
+    planrun::items(planf).unwrap().0[i]
         .task()
         .lines()
         .map(str::to_string)
@@ -80,6 +80,21 @@ fn an_open_phase_with_no_row_and_no_item_is_wrong() {
         "{}",
         r.text()
     );
+}
+
+#[test]
+fn a_phase_that_waits_on_a_deferred_one_is_wrong_and_the_rest_still_read() {
+    let s = Scratch::new("whereis-deferred");
+    let planf = plan_file(
+        &s,
+        "- [-] P1 later: deferred, ar-1\n- [ ] P2 the next one (after 1; needs its parser)\n- [ ] P3 apart <!-- row:ar-9 -->\n",
+    );
+    let b = board(vec![row("ar-9", &[], filed(&planf, 0))]);
+    let r = run(&s, Some(&b), &[&planf], &no_gates);
+    assert_eq!(r.tasks.len(), 1, "{r:?}");
+    assert!(r.tasks[0].wrong.is_empty(), "{r:?}");
+    assert_eq!(r.wrong.len(), 1, "{r:?}");
+    assert!(r.wrong[0].contains(" waits on phase "), "{r:?}");
 }
 
 #[test]

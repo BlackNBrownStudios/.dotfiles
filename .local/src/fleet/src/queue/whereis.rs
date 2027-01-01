@@ -274,6 +274,11 @@ impl<'a> World<'a> {
         for it in &v.groups {
             out.tasks.push(self.phase_task(&v, it, &ids));
         }
+        for (ph, k) in &v.aside {
+            out.wrong.push(format!(
+                "phase {ph} of {planf} waits on phase {k}, which is deferred or waits on one, so add --plan refuses the plan: undefer {k} or drop the marker"
+            ));
+        }
     }
 
     /// The task of one phase group `it` of plan `v`, with what is wrong with it.
@@ -336,6 +341,8 @@ impl<'a> World<'a> {
 struct PlanView<'p> {
     planf: &'p str,
     groups: Vec<Row>,
+    /// Each open phase that waits on a deferred one ([`planrun::items`]), which no group holds.
+    aside: Vec<planrun::Aside>,
     marks: Vec<(String, String)>,
     found: Vec<planscan::PhaseRow>,
     epic: Option<String>,
@@ -343,7 +350,7 @@ struct PlanView<'p> {
 
 impl<'p> PlanView<'p> {
     fn read(planf: &'p str, board: Option<&Value>) -> Option<Self> {
-        let groups = planrun::items(planf).ok()?;
+        let (groups, aside) = planrun::items(planf).ok()?;
         let marks = plan::of_file(planf)
             .into_iter()
             .filter_map(|p| Some((plan::n_text(&p.n), p.row?)))
@@ -357,6 +364,7 @@ impl<'p> PlanView<'p> {
         Some(Self {
             planf,
             groups,
+            aside,
             marks,
             found,
             epic,

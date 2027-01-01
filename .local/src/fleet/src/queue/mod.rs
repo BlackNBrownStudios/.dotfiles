@@ -25,6 +25,7 @@ pub mod cancelverbs;
 pub mod cli;
 pub mod close;
 pub mod closerows;
+pub mod codexstop;
 pub mod epicplans;
 pub mod events;
 pub mod front;

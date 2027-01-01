@@ -33,7 +33,7 @@ fn die(msg: &str) -> i32 {
     REFUSED
 }
 
-/// `<path>` in this binary's checkout, where its config and the anchors writer live.
+/// `<path>` in this binary's checkout, where its config lives.
 fn checkout_file(path: &str) -> Result<std::path::PathBuf, String> {
     fleet_base::checkout::local().map(|l| agent_core::settings::checkout(&l).join(path))
 }

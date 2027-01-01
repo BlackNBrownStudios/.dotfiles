@@ -33,10 +33,10 @@
 //! in it (`cases::class_share`), and it is a false red when each class (or bats file) that went red
 //! in it passed in a later gate run of the same tested commit. A run that never re-ran a red class
 //! clears nothing: two branches' class runs share a commit, and a main run of three other classes
-//! once read as clearing reds it never re-ran (ar-6983). Nor does a run started before the red
+//! once read as clearing reds it never re-ran. Nor does a run started before the red
 //! run's failed cases began (the run folder's stamp in `dir`): it was started beside the red, not
 //! after it, as a fan-out of repeats is, and nine runs one session started in 13 seconds once read
-//! as a red re-run green (ar-6983, 2026-12-01).
+//! as a red re-run green.
 //! A run with no rows (an infra mark) is in neither count. The rate is counted
 //! twice: over the whole ledger (`false_red`) and over the policy window ending at the score's
 //! `generated_at` (`false_red_window`, 7 days by `policy.gateFalseRedBudget.windowDays`) against
@@ -61,7 +61,7 @@ pub const DEFAULT_LIFT_BOUND: f64 = 0.05;
 /// The branches a commit is tested on that are expected to be green.
 pub const MAIN_BRANCHES: [&str; 2] = ["main", "master"];
 /// The commit the cause table is read at, in the repo's checkout: the base as last fetched, never
-/// the working tree, which may sit on a branch or behind a move of the table (ar-11932).
+/// the working tree, which may sit on a branch or behind a move of the table.
 pub const CAUSES_REF: &str = "origin/main";
 /// The lane whose runs the false-red rate counts.
 pub const GATE_LANE: &str = "gate";
@@ -1232,7 +1232,7 @@ mod tests {
 
     #[test]
     fn a_later_green_that_never_ran_the_red_class_clears_nothing() {
-        // ar-6983: two branches' class runs on one commit, then a main run of other classes
+        // Two branches' class runs on one commit, then a main run of other classes
         let in_class = |class: &str, at: i64, pass: bool| Row {
             class: class.into(),
             ..row(&format!("{class}.t"), "X", at, pass)
@@ -1283,7 +1283,7 @@ mod tests {
 
     #[test]
     fn a_green_started_beside_the_red_before_its_cases_began_clears_nothing() {
-        // ar-6983: a fan-out of repeats, all started before any of them ran a case
+        // A fan-out of repeats, all started before any of them ran a case
         let ran_at = |at: i64, dir: &str, pass: bool| Row {
             dir: dir.into(),
             ..row("T.A", "X", at, pass)

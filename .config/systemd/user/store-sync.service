@@ -3,7 +3,7 @@ Description=Sync the agent store (~/.agent) with its remotes (store-sync)
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/store-sync
+ExecStart=%h/.local/bin/store-sync --bulk
 # The lock wait (300 s) plus a merge and two pushes of the bulk logs.
 TimeoutStartSec=900
 # A sync a remote refused or could not reach (1) is in sync.log, which store-sync-age and its watch

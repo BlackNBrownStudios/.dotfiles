@@ -12,9 +12,9 @@ use super::add::{self, Setting};
 use super::addops::die;
 use super::moveverbs::{fatal, kinds, Ends};
 use super::{
-    add as addverb, cancelverbs, cli, glue, handoffprune, handverbs, humanwork, lists, moveverbs,
-    planapproved, planrefresh, planstandard, plantick, reads, reopen, restore, returnverbs,
-    rowverbs, setlink, settleafter, setverbs, stats, tagverb, tallies, whereis,
+    add as addverb, cancelverbs, cli, codexstop, glue, handoffprune, handverbs, humanwork, lists,
+    moveverbs, planapproved, planrefresh, planstandard, plantick, reads, reopen, restore,
+    returnverbs, rowverbs, setlink, settleafter, setverbs, stats, tagverb, tallies, whereis,
 };
 use crate::front::Verb;
 
@@ -27,6 +27,7 @@ const VERBS: &[(&str, Verb)] = &[
     ("plan-refresh", planrefresh::verb),
     ("plan-standard", planstandard::main),
     ("plan-approved", planapproved::main),
+    ("codex-stop", codexstop::verb),
     ("mine", reads::mine),
     ("list", lists::list),
     ("next", lists::next),

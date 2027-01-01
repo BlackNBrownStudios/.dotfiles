@@ -8,13 +8,12 @@
 //! fleet_dispatch runner, the queue-starved watch and summary/shepherd, plus the accounts' room
 //! reasons from the claude-acct textfile. Prometheus is where every host sees the same numbers,
 //! and the host whose pass ran last is the source: only the lease holder runs a pass, and a peer
-//! with a frozen store clone once sent 622 queued (ar-4306), so its series are dropped.
+//! with a frozen store clone once sent 622 queued, so its series are dropped.
 //!
 //! The holder's last pass itself comes from the synced dispatch store (`pass_health`), not the
 //! broker: a holder that never publishes still writes it. A pass its unit stopped is raised on the
 //! dispatch node, amber for one and red for two or more in a row, and until it is older than
-//! PASS_LATE_SECS no Run now is offered, since a pass started by hand would stop the same way
-//! (ar-10155).
+//! PASS_LATE_SECS no Run now is offered, since a pass started by hand would stop the same way.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1109,7 +1108,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_failing_row_state_write_is_promotes_line_never_unnamed() {
-        // ar-9357: a write that fails every pass leaves starved no record to name rows from.
+        // A write that fails every pass leaves starved no record to name rows from.
         let rs = judge(&[
             "watch_queue_starved.tripped=1",
             "summary_dispatch.starve_rowstate=1",
@@ -1213,7 +1212,7 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(v.exceptions[0].level, Level::Red);
-        // NEGATIVE CONTROL: with no pass cut, a could_start count raises no line: it is what the next pass starts (ar-10156).
+        // NEGATIVE CONTROL: with no pass cut, a could_start count raises no line: it is what the next pass starts.
         let room = judge(&[
             "summary_dispatch.passes_cut=0",
             "summary_dispatch.could_start=11",

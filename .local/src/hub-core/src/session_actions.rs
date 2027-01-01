@@ -528,7 +528,7 @@ pub trait Runner {
 /// The real runner: the command with no shell, marked as audited by its caller
 /// (`crate::audit::AUDITED_ENV`), answered at the `answer_within` limit when one is set. A hub action is the human's, so it drops
 /// the session and item ids a hub started from a Claude session inherits: with them, agent-queue
-/// read the Queue tab's cancel as a session's and refused it for want of --why (ar-2717). A CLI is
+/// reads the Queue tab's cancel as a session's and refuses it for want of --why. A CLI is
 /// its caller's instead (`run_as_caller`).
 pub struct System;
 
@@ -537,13 +537,13 @@ static AS_CALLER: OnceLock<()> = OnceLock::new();
 
 /// This process is a command its caller ran, not a hub the human clicks: `System` leaves the
 /// session and item ids on each command, so a session's `kblab` call is recorded and guarded as
-/// that session's (ar-11240). `kblab` calls it; agent-web and the hub TUI never do.
+/// that session's. `kblab` calls it; agent-web and the hub TUI never do.
 pub fn run_as_caller() {
     let _ = AS_CALLER.set(());
 }
 
 /// Every variable that marks an agent session off `command`, for a hub's action: `settings` takes
-/// an audited run with one of them for a session's `kblab` call, not the human's click (ar-11144).
+/// an audited run with one of them for a session's `kblab` call, not the human's click.
 fn drop_session_ids(command: &mut Command) {
     for v in agent_core::settings::AGENT_ENV {
         command.env_remove(v);
@@ -940,7 +940,7 @@ mod tests {
         }
     }
 
-    // ar-11243: a hub's runner clears the ids, so what holds a session's cancel is that its claude is
+    // A hub's runner clears the ids, so what holds a session's cancel is that its claude is
     // still found above the command (fleet store/caller.rs, agent_queue_settle.bats).
     #[test]
     #[cfg(target_os = "linux")]

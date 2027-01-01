@@ -123,7 +123,7 @@ pub const SETTINGS: [(&str, &str); 11] = [
         "TRIAGE_ALERT_SEEN_FILE",
         "$HOME/.local/state/agentctl/triage-alert-seen",
     ),
-    ("BENCH_NOTES_CMD", "notes"), // the notes CLI watch_row_ok asks
+    ("BENCH_NOTES_CMD", "notes"), // the notes CLI the owned-row feed reads (routes/coverage.rs)
 ];
 
 /// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.
