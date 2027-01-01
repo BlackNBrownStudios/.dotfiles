@@ -8,6 +8,8 @@
 //!   session's (SID's alone when named) built and handed to its tail, then the NIGHTLY, CHECKOUT and
 //!   SHARED rows. The driver runs it as its child.
 //! - `publish --state S`: what a new state document S is published to, `--write`'s last step.
+//! - `windows`: this machine's tmux windows marked with the stage and labels in its state document; the
+//!   lease holder runs it on each worker after sending that worker its copy.
 //! - `overdue --now T --floor MIN -- ROWS ETA`: the overdue verdicts (tick.rs overdue) over a `--json`
 //!   rows file and `fleet-bench eta --json` lines, as one JSON object.
 //! - The shepherd ledger and the labels (verbs.rs): `nudged SID FACT`, `escalated SID FACT`, `mark SID
@@ -100,6 +102,12 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             takes_words(c, 0)?;
             driver::publish::all(Path::new(need(c, "--state")?), &hosts::roster_text());
             Ok(0)
+        }
+        "windows" => {
+            only(c, &[])?;
+            takes_words(c, 0)?;
+            let state = agent_core::vocab::fleet_state_file();
+            Ok(driver::publish::windows_here(Path::new(&state)))
         }
         "overdue" => overdue_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate" | "label" => {

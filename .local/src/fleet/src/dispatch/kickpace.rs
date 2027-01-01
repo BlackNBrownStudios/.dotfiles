@@ -10,7 +10,6 @@
 //! are the other P237 modules', through kickcycle.rs.
 
 use super::kickcycle::{item_skip, place_store, remote_open, runnable_held, start_items};
-use super::lease::Lease;
 use super::pace::{acct_pick, gate_id, has_tag, Pick};
 use super::switch::{host_free, Pass};
 use super::{active, feed, gate as gates, live, load, marks, snap, sys};
@@ -332,7 +331,7 @@ pub fn held_mark(pass: &mut Pass) -> Result<i32, String> {
         return Ok(0);
     };
     // A map that cannot be read hides nothing, as project_visible.
-    let reg = project_map::Registry::load();
+    let reg = project_map::Registry::from_path(&crate::map_path());
     let runner = crate::release_state::facts::quiet;
     let mut machine = Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
     for line in held.lines().take_while(|l| !l.is_empty()) {
@@ -699,25 +698,6 @@ pub fn cluster_words() -> String {
     crate::shepherd::infra::infra_now().unwrap_or_default()
 }
 
-/// lease_why <item json> <host, empty for here> -> why that machine cannot start the item for the lease it
-/// needs (lease.rs: the tools lease holder for the cluster login, a fleet-client-only host, a repo the forge
-/// bot cannot push to), or nothing when it can.
-#[expect(
-    dead_code,
-    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
-)]
-pub(crate) fn lease_why(item: &str, host: &str) -> String {
-    let read = || {
-        let it = match item.trim() {
-            "" => Value::Null,
-            text => json::parse(text).ok_or("lease-why: the item is no JSON value")?,
-        };
-        let l = Lease::load();
-        Ok(l.why(&l.ties(&it), host).unwrap_or_default())
-    };
-    held_on("lease-why", read())
-}
-
 /// workflow_scope_why <item json> <host, empty for here> -> why that machine cannot push the item's workflow
 /// change, or nothing (route.rs). Most items name no such tag, so one is not asked about.
 pub fn workflow_scope_why(pass: &mut Pass, item: &str, host: &str) -> String {
@@ -805,7 +785,7 @@ mod tests {
             held_on("load-why", Err("store load-why exited 64".into())),
             "held: store load-why failed, so this gate cannot be read"
         );
-        assert_eq!(held_on("lease-why", Ok(String::new())), "");
+        assert_eq!(held_on("load-why", Ok(String::new())), "");
         assert_eq!(held_on("machine-why", Ok("load 9".into())), "load 9");
     }
 

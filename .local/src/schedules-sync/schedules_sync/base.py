@@ -19,8 +19,8 @@ class GhError(Exception):
 
 
 class GhShared(GhError):
-    """A cause every repo of the pass meets, not this repo's own: the REST budget (`budget`), or
-    the exporter feed (`feed`). sync.json keeps the kind as the entry's `error_shared`, and `runs`
+    """A cause every repo of the pass meets, not this repo's own: the user's REST budget (`budget`), a
+    GitHub App's own budget (`app`), or the exporter feed (`feed`). sync.json keeps the kind as the entry's `error_shared`, and `runs`
     exits 5 on it, so a reader shows one outage, not one unreadable repo per repo (ar-230)."""
 
     def __init__(self, msg, detail=None, kind="budget"):
@@ -34,7 +34,8 @@ class GhConfig(GhError):
 
 
 class GhDeferred(GhShared):
-    """The gh wrapper held this read for the shared REST reserve (its exit 75). The repo keeps
+    """The gh wrapper held this read (its exit 75), for the user's REST reserve or for the GitHub App's
+    own budget, spent or backing off after a secondary limit; the error names which. The repo keeps
     its last state with this as its error, but the pass is not a failure: the wait is by design."""
 
 
