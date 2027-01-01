@@ -538,7 +538,7 @@ build_local_rust_tools() {
             printf '%s\t%s\tln\t%s\n' "$name" "$(bin_path "$HOME/.dotfiles" "$dir" "$name")" "$HOME/.dotfiles/$dir"
         done
         crate_links "$HOME/.dotfiles" | while IFS=$'\t' read -r name bin; do
-            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(bin_build_dir "$HOME/.dotfiles" "${bin%/target/release/*}" "$name")"
+            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(bin_build_dir "$HOME/.dotfiles" "${bin%/target/release/*}" "${bin##*/}")"
         done
     )
     [[ ${#names[@]} -gt 0 ]] || return 0
@@ -810,17 +810,26 @@ setup_ssh_key() {
 }
 
 # Links each submodule path (relative to the checkout, the cwd) as one directory: dotfiles-deploy
-# once the fleet crate is built, before that first-link.sh, which adds missing links and repairs nothing.
+# once the fleet crate is built, before that fleet-bootstrap builds it.
 link_submodules() {
     local sub only=()
-    if [ -x ./.local/bin/dotfiles-deploy ]; then
-        for sub; do only+=(--only "$sub"); done
-        ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
-            || log_warn "a submodule is not one directory link (see the SKIP line above)"
-    else
-        ( . ./.local/src/installation_scripts/lib/first-link.sh && first_link_submodules "$PWD" "$@" ) \
-            || log_warn "a submodule could not be linked; dotfiles-deploy --apply repairs it once built"
+    bootstrap_fleet "$PWD" dotfiles-deploy
+    if [ ! -x ./.local/bin/dotfiles-deploy ]; then
+        log_warn "dotfiles-deploy is not built, so stow would lay the submodules out per file (ar-6981); not applying"
+        return 1
     fi
+    for sub; do only+=(--only "$sub"); done
+    ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
+        || log_warn "a submodule is not one directory link (see the SKIP line above)"
+}
+
+# bootstrap_fleet <checkout> <front>: when <front> is not built, run fleet-bootstrap once per install
+# (a failed build is not retried by the next caller). Not on a work machine: work-deploy owns its links.
+bootstrap_fleet() {
+    [ -x "$1/.local/bin/$2" ] || [ -n "${FLEET_BOOTSTRAP_TRIED:-}" ] && return 0
+    FLEET_BOOTSTRAP_TRIED=1
+    [ "$(machine-role 2>/dev/null)" != work ] || return 0
+    "$1/.local/bin/fleet-bootstrap" "$1" || log_warn "fleet-bootstrap failed; run it again once the build is fixed"
 }
 
 # Links every overlay path that resolves to nothing. Not built yet: dotfiles-autopull attaches
@@ -873,7 +882,7 @@ apply_dotfiles() {
                 subs+=("$sub")
             fi
         done < <(git config -f .gitmodules --get-regexp '\.path$' 2>/dev/null)
-        [ "${#subs[@]}" -eq 0 ] || link_submodules "${subs[@]}"
+        [ "${#subs[@]}" -eq 0 ] || link_submodules "${subs[@]}" || return 1
     fi
 
     # --no-folding: per-item symlinks so the private overlay (~/.dotfiles-private)
@@ -911,12 +920,8 @@ apply_dotfiles() {
 # exist - a public-only machine gets the public half and nothing dangles.
 deploy_skills() {
     local sd="$HOME/.dotfiles/.local/bin/skill-deploy"
-    if [ ! -x "$sd" ]; then
-        # skill-deploy is not built yet: link the missing ones; it resolves the rest once built.
-        ( . "$HOME/.dotfiles/.local/src/installation_scripts/lib/first-link.sh" && first_link_skills "$HOME/.dotfiles" "$HOME/.dotfiles-private" ) \
-            || log_warn "some skills could not be linked; skill-deploy links them once built"
-        return 0
-    fi
+    bootstrap_fleet "$HOME/.dotfiles" skill-deploy
+    [ -x "$sd" ] || { log_warn "skill-deploy is not built; dotfiles-autopull links the skills once it is"; return 0; }
     # Non-fatal: a conflict must not abort an install.
     "$sd" --quiet || log_warn "skill-deploy reported conflicts; run 'skill-deploy --dry-run' to inspect"
 }

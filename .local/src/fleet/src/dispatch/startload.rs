@@ -643,8 +643,8 @@ mod tests {
     fn merged_world(ref_forge: i32, run: i32) -> (fleet_base::test_util::calls::Script, Value) {
         let s = fleet_base::test_util::calls::Script::new();
         s.ok("agent-queue show x --json", r#"{"file":"f"}"#)
-            .ok("forge-pr dir o/r#7", "/r/p")
-            .on("forge-pr ref-forge o/r#7", ref_forge, "", "")
+            .ok("agent-core forge dir o/r#7", "/r/p")
+            .on("agent-core forge ref-forge o/r#7", ref_forge, "", "")
             .on("systemctl --user is-active --quiet fleet-land-x", 3, "", "")
             .ok("logger", "")
             .ok("agent-queue set x", "")
@@ -734,7 +734,7 @@ mod tests {
             Merged::GoOn
         ));
         assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
-        assert_eq!(s.count("forge-pr ref-forge"), 0, "{:?}", s.log());
+        assert_eq!(s.count("agent-core forge ref-forge"), 0, "{:?}", s.log());
     }
 
     #[test]

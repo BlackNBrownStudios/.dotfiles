@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
-# The board row grammar, `type(area): title`, has one home: notes-cli (`notes row parse`, `notes row
-# types`). No other tracked file spells that shape as a regex; a script that needs a row's type asks
-# the verb. KNOWN lists what is still left, each with why, so a new copy fails here and an old one
-# leaves the list when it goes. The plan: ~/.claude/plans/arch-intake-one-path.md (P3).
+# The board row grammar, `type(area): title`, has one home: agent-core's `md` module, which Rust
+# reads in process and a script reads through `notes row parse` and `notes row types`. No other
+# tracked file spells that shape as a regex; a script that needs a row's type asks the verb.
+# KNOWN lists what is still left, each with why, so a new copy fails here and an old one leaves
+# the list when it goes. The plan: ~/.claude/plans/arch-intake-one-path.md (P3).
 
 setup() {
   load '../vendor/bats-support/load'
@@ -20,7 +21,7 @@ KNOWN=(
 )
 
 # row_regexes <root> -- the tracked paths on stdin (NUL-separated, relative to <root>), minus notes-cli
-# (the home), the tests, and the KNOWN ones: one "path:line: text" per line that spells the shape.
+# (the verbs that print it), the tests, and the KNOWN ones: one "path:line: text" per line that spells the shape.
 row_regexes() {
   local root="$1" p k known
   while IFS= read -r -d '' p; do

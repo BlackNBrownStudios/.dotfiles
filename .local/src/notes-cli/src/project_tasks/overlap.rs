@@ -59,7 +59,7 @@ fn bare_names(line: &str) -> Words {
 /// like `platform` is no [`names`] unit, so the repo is read here: the last word before `PR` in the last such
 /// group, so `(the platform PR)` reads as `platform`. A row naming no repo is never told apart by this.
 fn target_repo(line: &str) -> Option<String> {
-    let title = projects::row_title(line).to_lowercase();
+    let title = crate::md::row_title(line).to_lowercase();
     title.rsplit('(').find_map(|part| {
         let group = part.split(')').next()?;
         let repo = group.strip_suffix(" pr")?.split_whitespace().next_back()?;
