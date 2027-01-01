@@ -207,7 +207,7 @@ fn run(c: &Ctx, exe: &Path, args: &[String]) -> i32 {
     exec_or_die("run", &mut cmd)
 }
 
-/// The settings a session the human opens runs on, over the shared ones: its wider compaction window.
+/// The settings a session the human opens runs on, over the shared ones: its wider compaction window and its effort.
 /// A flag, not an env var, so nothing the session starts inherits it. `local` is `<checkout>/.local`.
 pub(crate) fn hand_settings(local: &Path) -> PathBuf {
     local.with_file_name(".config/claude/hand-settings.json")
