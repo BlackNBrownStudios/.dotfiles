@@ -1060,7 +1060,7 @@ fn a_download_the_guard_cuts_is_refused_saying_it_timed_out_never_with_an_empty_
     s.on("run download 11 -R o/r -n fleet-core -D ", 124, "", "");
     s.ok("actions/workflows/tests.yml", "");
     let (got, _) = f.land();
-    let why = format!("run 11: downloading its fleet-core: timed out after {CI_TIMEOUT}s");
+    let why = "run 11: downloading its fleet-core: it timed out (exit 124) and printed nothing";
     assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
 }
 

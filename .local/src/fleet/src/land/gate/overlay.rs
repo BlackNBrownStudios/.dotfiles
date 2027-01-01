@@ -690,20 +690,13 @@ fn gh(args: &[&str]) -> Result<String, String> {
 fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
-        return guarded(r.rc, &r.out, &r.err);
+        return if r.rc == 0 {
+            Ok(r.out)
+        } else {
+            Err(super::ctx::exit_why(r.rc, &r.out, &r.err))
+        };
     }
-    let (rc, out, err) = run(gh_cmd(tmp, args).stdin(std::process::Stdio::null()));
-    guarded(rc, &out, &err)
-}
-
-/// A guarded call's exit RC as its OUT or why it failed. `timeout` exits 124 and says nothing when the guard cuts the
-/// call, so that reads as timed out, never as an empty reason (ar-13023).
-fn guarded(rc: i32, out: &str, err: &str) -> Result<String, String> {
-    match rc {
-        0 => Ok(out.to_string()),
-        124 => Err(format!("timed out after {CI_TIMEOUT}s")),
-        _ => Err(lastline(if err.is_empty() { out } else { err }).to_string()),
-    }
+    super::ctx::out_or_why(&mut gh_cmd(tmp, args))
 }
 
 /// The guarded `gh ARGS` command, its TMPDIR set to TMP when given.
