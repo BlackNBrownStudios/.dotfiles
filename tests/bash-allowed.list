@@ -44,7 +44,6 @@
 .local/lib/fan-out.sh
 .local/lib/fleet-hosts.sh
 .local/lib/fleet-kubeconfig.sh
-.local/lib/fleet-pulse-roster.sh
 .local/lib/fleet-worker-panel.sh
 .local/lib/fmt.sh
 .local/lib/frontmatter.sh
