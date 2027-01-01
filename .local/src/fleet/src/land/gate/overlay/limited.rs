@@ -3,7 +3,7 @@
 use super::flow::{core_head, g, put, script, Fx};
 
 #[test]
-fn a_fleet_bin_download_cut_by_the_guard_while_github_is_rate_limited_holds_with_the_reset_not_a_timeout(
+fn a_fleet_core_download_cut_by_the_guard_while_github_is_rate_limited_holds_with_the_reset_not_a_timeout(
 ) {
     // ar-13251: #8057 held 5 runs: the wrapper waited out the App's back-off past the 120s guard, `timeout` exited 124
     // with no word, and the gate said "no CI build". The wrapper's mark names the reset.
@@ -19,8 +19,7 @@ fn a_fleet_bin_download_cut_by_the_guard_while_github_is_rate_limited_holds_with
     let s = script();
     s.env("GH_CALLS_DIR", &calls);
     let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
+    s.ok("actions/artifacts?name=fleet-core", &format!("{head} 11"));
     s.on("run download 11 ", 124, "", "");
     s.ok("actions/workflows/tests.yml", "");
     let why = f.refused();

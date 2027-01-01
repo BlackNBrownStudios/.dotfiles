@@ -215,6 +215,10 @@ struct Trees<'a> {
     seen: HashMap<(String, String), BTreeSet<String>>,
     /// Set once a CI build of the base tip's own inputs fit it (`ci_core`), the proof `behind` asks for.
     base_fit: std::cell::Cell<bool>,
+    /// The runs `ci_runs` found for the base tip and the head, read once for both trees the gate builds (`ci_core`).
+    runs: std::cell::OnceCell<HashMap<String, Result<String, String>>>,
+    /// The base branch's green runs (`branch_runs`), read once and only when no run of the base tip or the head fits.
+    branch: std::cell::OnceCell<Result<Vec<String>, String>>,
 }
 
 impl Drop for Trees<'_> {
@@ -278,6 +282,8 @@ impl<'a> Trees<'a> {
             gone,
             seen: HashMap::new(),
             base_fit: std::cell::Cell::new(false),
+            runs: std::cell::OnceCell::new(),
+            branch: std::cell::OnceCell::new(),
         };
         let clone = |from: &str, to: &str| {
             git(&[
@@ -511,15 +517,47 @@ impl<'a> Trees<'a> {
     /// ar-12467). Err says why none fits. CI's is a release build: the suites read only what its verbs print, which the
     /// profile does not change.
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
+        let (mut ids, mut whys, head_run) = self.own_runs(rev);
+        let (mut stand_in, mut tried) = (None, 0);
+        // The branch's runs are read only once no nearer run fits: up to 6 App reads (ar-13150).
+        for wider in [false, true] {
+            if wider {
+                self.main_runs(&mut ids, &mut whys);
+            }
+            for id in &ids[tried..] {
+                match self.fit(rev, id) {
+                    Ok(core) => return Ok(core),
+                    Err((e, core)) => {
+                        whys.push(format!("run {id}: {e}"));
+                        if head_run.as_ref() == Some(id) {
+                            stand_in = core.map(|core| (id.clone(), core));
+                        }
+                    }
+                }
+            }
+            tried = ids.len();
+        }
+        match stand_in.filter(|_| self.behind(rev)) {
+            Some((id, core)) => self.stand_in(rev, &id, core),
+            None => Err(whys.join("; ")),
+        }
+    }
+
+    /// The runs of REV, the base tip and the head to try for REV, why any is missing, and which run is the head's.
+    fn own_runs(&self, rev: &str) -> (Vec<String>, Vec<String>, Option<String>) {
         let (mut shas, mut ids, mut whys) = (Vec::new(), Vec::new(), Vec::new());
         let mut head_run = None;
-        for sha in [rev, self.base.as_str(), self.c.head.as_str()] {
+        // REV is the base tip, the head, or the tree `merged` wrote, which has no run, so it is never asked for.
+        let (base, head) = (self.base.as_str(), self.c.head.as_str());
+        let runs = self.runs.get_or_init(|| ci_runs(self.conf, &[base, head]));
+        for sha in [rev, base, head] {
             if shas.contains(&sha) {
                 continue;
             }
             shas.push(sha);
-            match ci_run(self.conf, sha) {
-                Ok(Some(id)) => {
+            match runs.get(sha) {
+                Some(Ok(id)) => {
+                    let id = id.clone();
                     if sha == self.c.head {
                         head_run = Some(id.clone());
                     }
@@ -527,9 +565,12 @@ impl<'a> Trees<'a> {
                         ids.push(id);
                     }
                 }
-                Ok(None) => {}
+                None => {}
                 // A failed read is said as such, never as a run CI did not make.
-                Err(e) => whys.push(format!("reading the tests.yml runs on {}: {e}", cut(sha))),
+                Some(Err(e)) => whys.push(format!(
+                    "reading the {ARTIFACT} artifacts for {}: {e}",
+                    cut(sha)
+                )),
             }
         }
         if ids.is_empty() {
@@ -541,33 +582,20 @@ impl<'a> Trees<'a> {
                 ),
             );
         }
-        self.main_runs(&mut ids, &mut whys);
-        let mut stand_in = None;
-        for id in &ids {
-            match self.fit(rev, id) {
-                Ok(core) => return Ok(core),
-                Err((e, core)) => {
-                    whys.push(format!("run {id}: {e}"));
-                    if head_run.as_ref() == Some(id) {
-                        stand_in = core.map(|core| (id, core));
-                    }
-                }
-            }
-        }
-        match stand_in.filter(|_| self.behind(rev)) {
-            Some((id, core)) => self.stand_in(rev, id, core),
-            None => Err(whys.join("; ")),
-        }
+        (ids, whys, head_run)
     }
 
     /// Adds the green base-branch runs to IDS after the tip's and head's own: the tip's run is often cancelled by the next
     /// push, and an earlier one fits whenever the tree has the same inputs (ar-13170).
     fn main_runs(&self, ids: &mut Vec<String>, whys: &mut Vec<String>) {
-        match branch_runs(self.conf, &self.c.base) {
+        let runs = self
+            .branch
+            .get_or_init(|| branch_runs(self.conf, &self.c.base));
+        match runs {
             Ok(runs) => {
                 for id in runs {
-                    if !ids.contains(&id) {
-                        ids.push(id);
+                    if !ids.contains(id) {
+                        ids.push(id.clone());
                     }
                 }
             }
@@ -865,6 +893,41 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The newest run that kept an unexpired `ARTIFACT`, for each of SHAS that has one, or why its read failed; a
+/// sha with no such run is left out. ONE read of the repo's newest 100 artifacts answers a recent sha, and only a sha
+/// not among them is asked for by itself (`ci_run`). Why: that lookup costs 1+N App reads a sha, 2285 a day (ar-13150),
+/// but the list alone is no proof of a missing run: 100 artifacts span under two hours (measured 2027-01-01) and each
+/// is kept 14 days. Only tests.yml uploads that name.
+fn ci_runs(conf: &Conf, shas: &[&str]) -> HashMap<String, Result<String, String>> {
+    let rows = gh(&[
+        "api",
+        &format!(
+            "repos/{}/actions/artifacts?name={ARTIFACT}&per_page=100",
+            conf.repo
+        ),
+        "--jq",
+        r#".artifacts[] | select(.expired | not) | "\(.workflow_run.head_sha) \(.workflow_run.id)""#,
+    ]);
+    let run = |sha: &str| match &rows {
+        Ok(rows) => {
+            let listed = rows
+                .lines()
+                .filter_map(|row| row.split_once(' '))
+                .filter(|(of, _)| *of == sha)
+                .filter_map(|(_, id)| id.parse::<u64>().ok())
+                .max();
+            match listed {
+                Some(id) => Ok(Some(id.to_string())),
+                None => ci_run(conf, sha),
+            }
+        }
+        Err(e) => Err(e.clone()),
+    };
+    shas.iter()
+        .filter_map(|sha| Some((sha.to_string(), run(sha).transpose()?)))
+        .collect()
 }
 
 /// The ids in OUT, gh's one-id-a-line answer.

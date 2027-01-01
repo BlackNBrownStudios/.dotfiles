@@ -2,7 +2,7 @@
 //! the holds in force. The Flow rail draws each stage's switch on its connector from it and the flow strip
 //! marks a stage's arrow stopped from it, so both read one stage list and one hold store.
 //! A stage is held while a hold stands on the
-//! resource its row names, as `stage_held` (`.local/lib/stage-hold.sh`) reads it; a registry or hold
+//! resource its row names, as fleet's `stage_hold.rs` reads it; a registry or hold
 //! store that cannot be read is said, and then no stage reads as running.
 
 use agent_core::stages::{Registry, StateDef};

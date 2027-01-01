@@ -280,7 +280,7 @@ mod tests {
                 {"project":"demo","key":"dm-3","group":"scheduled","reason":"date","on":"2026-11-20/0900"},
                 {"project":"demo","key":"dm-4","group":"next","reason":"","on":""},
                 {"project":"demo","key":"dm-6","group":"next","reason":"","on":""},
-                {"project":"demo","key":"dm-7","group":"human","reason":"ask","on":"k1"}]}"#,
+                {"project":"demo","key":"dm-7","group":"planned","reason":"ask","on":"k1"}]}"#,
         )
         .unwrap();
         let b = sort(&mut rows, &mut projects, Ok(&record));
@@ -292,8 +292,8 @@ mod tests {
         assert_eq!(b.open, 5, "dm-4 is started");
         assert_eq!(
             b.words().unwrap(),
-            "1 next, 1 planned, 1 scheduled, 1 human, 1 unsorted, 1 started",
-            "a row filed since the pass is unsorted, one behind a cancelled question is blocked"
+            "1 next, 2 planned, 1 scheduled, 1 unsorted, 1 started",
+            "a row filed since the pass is unsorted, one behind a question is planned"
         );
         let t = totals_of(&rows, &projects);
         assert_eq!((t.agent, t.human), (5, 1), "waiting human excluded");
@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(sorted.dates[0].title, "fix(ui): dated");
         let dm7 = |r: &&FeedRow| r.wire.id.as_deref() == Some("dm-7");
         let asked = projects[0].waiting.iter().find(dm7);
-        assert_eq!(asked.unwrap().wire.group.as_ref().unwrap().group, "human");
+        assert_eq!(asked.unwrap().wire.group.as_ref().unwrap().group, "planned");
         let by_human = |r: &&FeedRow| r.wire.owner.as_deref() == Some("human");
         let human = rows.iter().find(by_human).unwrap();
         assert_eq!(human.wire.group, None, "a human row is in no group");

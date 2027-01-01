@@ -22,6 +22,11 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
     // ar-13023: the small artifact alone, never all of fleet-bin.
     assert_eq!(s.count("run download 11 -R o/r -n fleet-core -D "), 1);
     assert_eq!(s.count("fleet-bin"), 0);
+    // ar-13150: one artifact list names the run, so no run is asked for by its sha or the branch.
+    assert_eq!(s.count("actions/artifacts?name=fleet-core"), 1);
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    assert_eq!(s.count(&format!("runs?head_sha={head}")), 0);
+    assert_eq!(s.count("runs?status=success"), 0);
 }
 
 #[test]
@@ -34,8 +39,7 @@ fn a_download_the_guard_cuts_is_refused_saying_it_timed_out_never_with_an_empty_
     // No rate limit is marked, whatever the machine the test runs on has marked (`gh_wrap::limited_until`).
     s.env("GH_CALLS_DIR", &format!("{}/gh-calls", f.s.0.display()));
     let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts?name=fleet-core", "5");
+    s.ok("actions/artifacts?name=fleet-core", &format!("{head} 11"));
     s.on("run download 11 -R o/r -n fleet-core -D ", 124, "", "");
     s.ok("actions/workflows/tests.yml", "");
     let (got, _) = f.land();

@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn a_run_that_kept_its_build_is_not_waited_out() {
-        // The job that uploads fleet-bin ends long before the run's suites do.
+        // The job that uploads fleet-core ends long before the run's suites do.
         let s = checkout();
         s.ok("agent-core forge fetch", "")
             .ok("git rev-parse origin/main", TIP)
