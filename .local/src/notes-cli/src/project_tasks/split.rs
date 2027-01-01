@@ -225,7 +225,7 @@ fn with_line(content: &str, n: usize, line: &str) -> String {
 fn child_of(typed: &str, parent: &str, id: &str, shared: &[String]) -> Result<Child> {
     let (line, more) = typed.trim().split_once('\n').unwrap_or((typed.trim(), ""));
     let mut text = without_tags(
-        &without_origin(&md::without_agent_tag(line.trim())),
+        &without_carried_tags(&md::without_agent_tag(line.trim())),
         "from/",
     );
     if !projects::is_typed(&text) {

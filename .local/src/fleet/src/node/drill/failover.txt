@@ -1,0 +1,16 @@
+fleet-node drill failover - prove another peer can hold the fleet lease, then pin it back.
+
+  fleet-node drill failover [--taker HOST] [--dry-run]
+
+The human runs it on the lease holder; an agent session is refused, since the drill moves the lease by
+`fleet-lease pin`, which only the human runs. It pins the lease to the taker, then checks on the taker
+that the lease is held, a dispatch pass ran, the agents Endpoints name the taker, and a page leaves it.
+Then it pins the lease back here. Any exit after the first pin pins it back.
+--dry-run runs the preconditions only. A run that moves the lease writes each line, timestamped, to the
+drills store as fleet-failover-<holder>-<stamp>.txt.
+
+Preconditions, each a refusal: not an agent session; this machine holds the lease; the taker (default:
+the first other peer `fleet-node peers --names` lists) is lease-ready and in the fleet roster; no
+agent-land is running.
+Knobs: DRILL_LEASE_WAIT_S (180), DRILL_PASS_WAIT_S (900), DRILL_POLL_S (10).
+Runbook: docs/operations/fleet-failover.md.

@@ -28,7 +28,7 @@ fn has_line(file: &Path, line: &str) -> bool {
 /// answer unless it is a question or a slash command; a reply that agrees and names no option, to
 /// the session's only pending ask, one with a recommend and no other session on it, answers the
 /// recommend; any other message cancels it, recording no answer, and prints one line per ask
-/// cancelled (ask-settle.sh returns it to the session) telling the session to answer the human in
+/// cancelled (settle-hook returns it to the session, settlehook.rs) telling the session to answer the human in
 /// chat and post again only when a later step changes the question (ar-7267). An ask a queue item
 /// waits on, or one whose options set a setting only the human applies, is not cancelled (ar-8743).
 /// A prompt the fleet typed (fleet_typed: a board's "Answer to ask <id>: ...", the shepherd's
@@ -204,7 +204,7 @@ fn unsettled(
     if let Some(l) = pending_set(ask) {
         return Some(l);
     }
-    // What this prints is what ask-settle.sh hands the session: without it the session keeps saying
+    // What this prints is what settle-hook hands the session: without it the session keeps saying
     // "this is still ask X" and waits on the human (2026-11-17, ask qAlEej, hub %75).
     let reason = format!(
         "replied in session: {}",

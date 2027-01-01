@@ -7,14 +7,14 @@ impl FeedRow {
     /// without it holds a queue item no session has started (or a stale one), so it waits. An
     /// open or closed row is never running, whatever its marker still says.
     fn is_running(&self) -> bool {
-        self.state == "doing" && md::marker_token(&self.raw, "run:").is_some()
+        self.wire.state == "doing" && md::marker_token(&self.wire.raw, "run:").is_some()
     }
 }
 
 /// Fill `t.running` and `t.queued` over the rows `doing` counts: a task either owner holds, never
 /// an epic.
 pub(super) fn count_running(t: &mut Totals, rows: &[FeedRow]) {
-    let doing = |r: &&FeedRow| r.state == "doing" && r.on_board();
+    let doing = |r: &&FeedRow| r.wire.state == "doing" && r.on_board();
     t.running = rows.iter().filter(doing).filter(|r| r.is_running()).count();
     t.queued = t.doing - t.running;
 }
@@ -66,7 +66,7 @@ mod tests {
         let running: Vec<Option<&str>> = rows
             .iter()
             .filter(|r| r.is_running())
-            .map(|r| r.id.as_deref())
+            .map(|r| r.wire.id.as_deref())
             .collect();
         assert_eq!(
             running,
