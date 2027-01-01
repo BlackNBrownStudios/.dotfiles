@@ -1348,6 +1348,161 @@ mod tests {
         assert_eq!(read, ["gm-1 waits false ungate", "gm-2 waits false "]);
     }
 
+    /// `key state owner live: why` of each row, sorted; a row with a move has it in brackets.
+    fn said(facts: &Facts, rows: &[String]) -> Vec<String> {
+        let board = json::parse(&format!(r#"{{"rows":[{}]}}"#, rows.join(","))).unwrap();
+        let report = Contract::new(facts, &board).report();
+        let line = |r: &Value| {
+            let of = |k| field(r, k);
+            let live = if r.at("live").truthy() {
+                "live"
+            } else {
+                "unowned"
+            };
+            let moves = match of("move") {
+                "" => String::new(),
+                m => format!(" [{m}]"),
+            };
+            format!(
+                "{} {}, {}, {live}: {}{moves}",
+                of("key"),
+                of("state"),
+                of("owner"),
+                of("why")
+            )
+        };
+        let mut lines: Vec<String> = report.at("rows").items().iter().map(line).collect();
+        lines.sort();
+        lines
+    }
+
+    /// Facts that list `gm-1` and on, each with its candidate fields, under `gates`.
+    fn listed(fields: &[&str], gates: &[[&str; 3]]) -> Facts {
+        let mut f = facts(&[], gates);
+        for (i, more) in fields.iter().enumerate() {
+            let id = ("game".to_string(), format!("gm-{}", i + 1));
+            f.candidates.insert(id, json::parse(more).unwrap());
+        }
+        f
+    }
+
+    const DATE: [&str; 3] = ["at/2099-01-01/0000", "pending", "waits"];
+    const DATED: &str = r#","tags":["at/2099-01-01/0000"]"#;
+
+    /// No sheet answer changes the worker list, so the row has an owner and no move (ar-7864, ar-12140).
+    #[test]
+    fn a_row_no_worker_takes_is_held_by_the_worker_list_and_moves_nowhere() {
+        let none = r#"{"nobody":"no worker reads the agent lane"}"#;
+        let tier3 = r#"{"nobody":"tier3 only: no day worker reads the agent lane"}"#;
+        let f = listed(&[none, none, tier3], &[DATE]);
+        let rows = [row("gm-1", ""), row("gm-2", DATED), row("gm-3", "")];
+        assert_eq!(
+            said(&f, &rows),
+            [
+                "gm-1 human, the human, by giving it a worker, live: no worker takes it: no worker reads the agent lane",
+                "gm-2 waits, the clearer of its gate, live: #at/2099-01-01/0000",
+                "gm-3 ready, dispatch, live: ",
+            ]
+        );
+    }
+
+    #[test]
+    fn route_shapes_a_row_too_big_or_unbriefed_or_past_a_switched_off_planner() {
+        let kind = r#"{"off":"kind epic is off"}"#;
+        let mut f = listed(&["{}", "{}", "{}", "{}", kind, "{}"], &[DATE]);
+        f.plan_wait = "#plan, waits on inbox-plan, but inbox-plan is off".into();
+        let big = r#","size":"l""#;
+        let rows = [
+            row("gm-1", big),
+            row("gm-2", r#","size":"S","unbriefed":true"#),
+            row("gm-3", r#","size":"M","tags":["plan"]"#),
+            row("gm-4", r#","size":"M""#),
+            row("gm-5", big).replace(r#""fix""#, r#""epic""#),
+            // promote refuses it until the gate clears, so it reads the gate
+            row("gm-6", &format!("{big}{DATED}")),
+        ];
+        let shape = "shaping, a shaping item, by route, unowned";
+        assert_eq!(
+            said(&f, &rows),
+            [
+                format!("gm-1 {shape}: needs shaping (size L) [shape]"),
+                format!("gm-2 {shape}: needs shaping (no brief) [shape]"),
+                format!("gm-3 {shape}: {} [shape]", f.plan_wait),
+                "gm-4 ready, dispatch, live: ".into(),
+                "gm-5 human, the human, by turning its kind on, live: kind epic is off, so no worker or judge reads it on the lane".into(),
+                "gm-6 waits, the clearer of its gate, live: #at/2099-01-01/0000".into(),
+            ]
+        );
+        // NEGATIVE CONTROL: with the planner on, the #plan row is its work
+        f.plan_wait = "#plan, waits on inbox-plan".into();
+        assert_eq!(
+            said(&f, &rows)[2],
+            "gm-3 shaping, the planner, live: #plan, waits on inbox-plan"
+        );
+    }
+
+    #[test]
+    fn a_gate_has_an_owner_until_its_ask_dies_and_a_row_after_it_loses_its_owner_too() {
+        let rows = [
+            row("gm-1", r#","tags":["ask/a1"]"#),
+            row("gm-2", r#","tags":["after/gm-1"]"#),
+        ];
+        let after = ["after/gm-1", "pending", "waits"];
+        let of = |ask| listed(&["{}", "{}"], &[ask, after]);
+        assert_eq!(
+            said(&of(["ask/a1", "pending", "waits"]), &rows),
+            [
+                "gm-1 human, the human, by one ask, live: #ask/a1",
+                "gm-2 waits, the clearer of its gate, live: #after/gm-1",
+            ]
+        );
+        assert_eq!(
+            said(&of(["ask/a1", "dead", "that ask was cancelled"]), &rows),
+            [
+                "gm-1 human, the human, by one ask, unowned: #ask/a1 never clears: that ask was cancelled",
+                "gm-2 waits, the clearer of its gate, unowned: #after/gm-1, whose owner is not live",
+            ]
+        );
+    }
+
+    /// Route never moves a row fleet-triage filed by key: triage owns its text.
+    #[test]
+    fn a_keyed_row_and_a_rule_no_route_maps_carry_no_move() {
+        let mut f = facts(&["gm-1", "gm-2"], &[]);
+        for (id, rule) in [("gm-1", "auth"), ("gm-2", "fits")] {
+            let skip = Skip {
+                rule: rule.into(),
+                capability: String::new(),
+                agent_only: false,
+                fits: true,
+                reason: None,
+                call: "c1".into(),
+            };
+            let judged = Judged {
+                line: "*".into(),
+                dsig: "*".into(),
+                skip: Some(skip),
+            };
+            f.judged.insert(("game".into(), id.into()), judged);
+        }
+        let keyed = "check(watch): board-chain tripped since 2026-11-05, expected: x #high";
+        let rows = [
+            row("gm-1", "").replace("fix(game): x", keyed),
+            row("gm-2", ""),
+        ];
+        let read: Vec<String> = said(&f, &rows)
+            .iter()
+            .map(|l| l.split(':').next().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(
+            read,
+            [
+                "gm-1 skipped, fleet-triage triage, its route, live",
+                "gm-2 skipped, none, unowned",
+            ]
+        );
+    }
+
     #[test]
     fn a_skip_moves_its_row_by_rule_and_only_a_person_s_act_is_a_sheet_row() {
         let judged = |rule: &str, capability: &str| Judged {
