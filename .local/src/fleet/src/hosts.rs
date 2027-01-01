@@ -1054,6 +1054,18 @@ all:
         assert_eq!(c("Permission denied (publickey)."), SshCause::Refused);
         assert_eq!(c("Host key verification failed."), SshCause::HostKey);
         assert_eq!(c("ssh: connect: Connection refused"), SshCause::Unanswered);
+        assert_eq!(
+            c("ssh: Could not resolve hostname x: Name or service not known"),
+            SshCause::Unresolved
+        );
+        assert_eq!(
+            c("fleet-hosts: h did not finish in 30s"),
+            SshCause::Deadline
+        );
+        assert_eq!(
+            c("fleet-hosts: h is not in fleet_workers"),
+            SshCause::OffRoster
+        );
         assert_eq!(c(""), SshCause::Unknown);
         assert_eq!(c("the remote command said no"), SshCause::Unknown);
     }
