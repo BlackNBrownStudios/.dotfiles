@@ -111,6 +111,23 @@ pub(crate) fn project() -> String {
     crate::core_cli::project::for_path(crate::registry().as_ref(), &dir)
 }
 
+/// The project `wind-down note` files under: the one of the session's own start directory, so a
+/// note written from a scratchpad does not land in `_unscoped`; `project()` for a caller with no
+/// session id or a session whose start directory is unknown.
+fn note_project() -> String {
+    let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
+    let dir = if sid.is_empty() {
+        String::new()
+    } else {
+        crate::session_registry::start_dir(&sid)
+    };
+    if dir.is_empty() {
+        project()
+    } else {
+        crate::core_cli::project::for_path(crate::registry().as_ref(), &dir)
+    }
+}
+
 /// The tmux argv as `<tm...> <args...>`, its stderr dropped; stdout trimmed of its newline.
 fn tmux(tm: &[String], args: &[&str]) -> Option<String> {
     let o = fleet_base::output(Command::new(&tm[0]).args(&tm[1..]).args(args)).ok()?;
@@ -362,7 +379,7 @@ fn note(draft: &str) -> i32 {
         return 2;
     }
     let dir = match agent_core::store_write_dir!("sessions") {
-        Ok(d) => d.join(project()),
+        Ok(d) => d.join(note_project()),
         Err(e) => return crate::die(TOOL, &format!("{e:#}")),
     };
     let _ = fs::create_dir_all(&dir);

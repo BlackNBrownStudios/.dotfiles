@@ -89,6 +89,12 @@ impl Env {
     }
 }
 
+/// The directory session `id` started in: its live registry entry's cwd, else its transcript's.
+/// Empty when neither is known. A shell's own cwd is not it: a session's Bash runs from a scratchpad.
+pub(crate) fn start_dir(id: &str) -> String {
+    Env::new().map_or_else(|_| String::new(), |env| reg::session_cwd(&env, id))
+}
+
 /// The Stop hook's register step: this session's line in the registry, or why it was not written.
 pub(crate) fn register(payload: &str) -> Result<(), String> {
     register::register(&Env::new()?, payload);
