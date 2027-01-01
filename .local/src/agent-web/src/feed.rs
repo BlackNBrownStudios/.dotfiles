@@ -112,7 +112,7 @@ pub async fn kept(s: &Shared, hours: Option<i64>) -> Arc<Gathered> {
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> Json<Value> {
     let g = kept(&s, q.hours).await;
-    Json(shown(&g, &q, chrono::Utc::now().timestamp()))
+    Json(shown(&g, &q, agent_core::now()))
 }
 
 #[cfg(test)]

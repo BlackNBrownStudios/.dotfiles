@@ -443,9 +443,9 @@ fn failed_began(gate: &[Row]) -> HashMap<String, i64> {
 /// NTP-synced, and a stamp before the run's start is clamped to it where it is read.
 fn folder_began(dir: &str) -> Option<i64> {
     let stamp = dir.get(..16)?;
-    chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ")
-        .ok()
-        .map(|t| t.and_utc().timestamp())
+    let at = jiff::civil::DateTime::strptime("%Y%m%dT%H%M%SZ", stamp).ok()?;
+    let at = at.to_zoned(jiff::tz::TimeZone::UTC).ok()?;
+    Some(at.timestamp().as_second())
 }
 
 /// Reads a ledger run by run, then scores it.

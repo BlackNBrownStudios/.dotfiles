@@ -151,7 +151,7 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
                 vec![
                     i.sent
                         .or(i.created)
-                        .map(reading::hm)
+                        .map(fleet_base::clock::local_md_hm)
                         .unwrap_or_default()
                         .into(),
                     i.channel.clone().into(),

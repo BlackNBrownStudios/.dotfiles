@@ -1400,7 +1400,7 @@ fn a_day_log_record_carrying_points_puts_growing_on_the_home_projects_card() {
     let dir = std::env::temp_dir().join(format!("hub-tui-growing-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
-    let today = chrono::Local::now().date_naive();
+    let today = agent_core::day::today();
     std::fs::write(
         dir.join(format!("{today}.json")),
         serde_json::json!({"work": {"board": {
@@ -1428,11 +1428,11 @@ fn flows_merges_by_hour_are_todays_whatever_day_log_shows() {
     let dir = std::env::temp_dir().join(format!("hub-tui-today-grid-{}", std::process::id()));
     let daylog = dir.join("daylog");
     std::fs::create_dir_all(&daylog).unwrap();
-    let now = chrono::Local::now();
-    let today = now.date_naive().to_string();
+    let now = agent_core::now();
+    let today = fleet_base::clock::local_day(now);
     let rec = |date: &str, n: usize| {
         let merged: Vec<_> = (0..n)
-            .map(|_| serde_json::json!({"repo": ".dotfiles", "project": "dotfiles", "merged_at": now.to_rfc3339()}))
+            .map(|_| serde_json::json!({"repo": ".dotfiles", "project": "dotfiles", "merged_at": fleet_base::clock::local_is(now)}))
             .collect();
         serde_json::json!({"date": date, "merged": merged}).to_string()
     };

@@ -301,7 +301,7 @@ pub(super) fn builds(i: &Inputs) -> Vec<String> {
                             r.project,
                             r.channel,
                             d.version,
-                            clock(d.at)
+                            local_clock(d.at)
                         ),
                         ITEM_MAX,
                     ));
@@ -351,7 +351,10 @@ pub(super) fn builds(i: &Inputs) -> Vec<String> {
         ));
     }
     if out.is_empty() {
-        out.push(format!("No release changes since {}.", clock(i.since)));
+        out.push(format!(
+            "No release changes since {}.",
+            local_clock(i.since)
+        ));
     }
     out
 }

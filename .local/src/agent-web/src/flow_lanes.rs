@@ -47,7 +47,7 @@ async fn get_lanes(
             &queue,
             p.as_ref().map(Option::as_ref).map_err(String::as_str),
         );
-        let now = chrono::Utc::now().timestamp();
+        let now = agent_core::now();
         json!({ "page": [lanes::section(read, &Keys::of(&q, lanes::PRE), now, true)] })
     })
     .await

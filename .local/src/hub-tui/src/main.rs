@@ -465,7 +465,7 @@ fn ui_text(args: Vec<String>) -> i32 {
         die(USAGE);
     }
     let (state, queue, board, infra) = hub_core::home::gather(false);
-    let now = chrono::Utc::now().timestamp();
+    let now = agent_core::now();
     let home = hub_core::home::build(
         Some(&state),
         Some(&queue),
@@ -487,7 +487,7 @@ fn ui_text(args: Vec<String>) -> i32 {
             serde_json::to_value(&briefing).unwrap_or_default(),
         ),
     ];
-    let ts = chrono::Local::now().to_rfc3339();
+    let ts = fleet_base::clock::local_is(agent_core::now());
     for r in hub_core::display::records(&pages, &ts) {
         println!("{r}");
     }
@@ -543,7 +543,7 @@ fn needs(args: Vec<String>) -> i32 {
             return 1;
         }
     };
-    let now = chrono::Utc::now().timestamp();
+    let now = agent_core::now();
     match hub_core::pager::run(
         &home.needs,
         home.errors.is_empty(),
@@ -565,7 +565,7 @@ fn needs(args: Vec<String>) -> i32 {
 
 /// `hub ci pass`: the pass rate of the ledger's runs over a window, by repo and workflow.
 fn ci_pass(args: &[String]) -> i32 {
-    let now = chrono::Utc::now().timestamp();
+    let now = agent_core::now();
     let (mut since, mut until, mut branch) = (now - 86400, now, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -593,7 +593,7 @@ fn ci_pass(args: &[String]) -> i32 {
 
 /// `hub ci hosts`: the pass rate of each runner group's last jobs, from the job archive.
 fn ci_hosts(args: &[String]) -> i32 {
-    let (mut since, mut until, mut last) = (None, chrono::Utc::now().timestamp(), 50);
+    let (mut since, mut until, mut last) = (None, agent_core::now(), 50);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let v = it.next().unwrap_or_else(|| die(USAGE));
@@ -692,7 +692,7 @@ fn briefing(args: Vec<String>) -> i32 {
         }
     }
     let md = md.unwrap_or_else(|| die(USAGE));
-    let now = chrono::Utc::now().timestamp();
+    let now = agent_core::now();
     let since = since.unwrap_or(now - hub_core::briefing::DEFAULT_WINDOW_SECS);
     let b = hub_core::briefing::build(&hub_core::briefing::gather(since, now));
     if let Some(path) = agents {
@@ -769,7 +769,7 @@ fn phone(args: Vec<String>) -> i32 {
         hub_core::jobs::now(),
     );
     let projects = hub_core::projects::gather();
-    let now = chrono::Utc::now().timestamp();
+    let now = agent_core::now();
     let chain = hub_core::chain::Chain::live(&queue, board.as_ref().ok(), now);
     let phone = hub_core::phone::build(
         &home,
@@ -809,7 +809,7 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
             }
         },
     };
-    let soon = hub_core::quarantine::ending(&lanes, chrono::Local::now().date_naive());
+    let soon = hub_core::quarantine::ending(&lanes, agent_core::day::today());
     for r in &soon.rows {
         println!(
             "{}\t{}\t{}\t{}\t{}",
@@ -890,7 +890,7 @@ fn scorecard(args: Vec<String>) -> i32 {
     let c = hub_core::scorecard::read();
     let page = hub_core::scorecard::page(&c);
     if md {
-        let day = chrono::Local::now().format("%Y-%m-%d");
+        let day = fleet_base::clock::today();
         print!(
             "# Scorecard, {day}\n\n{}",
             hub_core::view::markdown::markdown(&page)
@@ -918,11 +918,7 @@ fn read_runs(
 
 /// Epoch seconds, or an RFC 3339 time.
 fn parse_since(s: &str) -> Option<i64> {
-    s.parse().ok().or_else(|| {
-        chrono::DateTime::parse_from_rfc3339(s)
-            .ok()
-            .map(|t| t.timestamp())
-    })
+    s.parse().ok().or_else(|| hub_core::fleet::ts(s))
 }
 
 fn die(msg: &str) -> ! {
@@ -1029,7 +1025,7 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
         a.ladder = Some(hub_core::stages::read(
             &sys,
             &hub_core::stages::Paths::from_env(),
-            chrono::Local::now(),
+            agent_core::now(),
         ));
     }
     // `--tab 'projects coverage'` and a product's department tab read Coverage here too.

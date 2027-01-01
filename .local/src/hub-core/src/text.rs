@@ -7,6 +7,7 @@
 
 use std::sync::OnceLock;
 
+use agent_core::day::{self, Day};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 
@@ -397,6 +398,24 @@ pub fn cap(s: &str, max: usize) -> String {
 /// `MM-DD` of a `YYYY-MM-DD`: a day beside a row, where the year is plain.
 pub fn short_day(d: &str) -> &str {
     d.get(5..).unwrap_or(d)
+}
+
+/// `t` in `tz` as `fmt` writes it (strftime); empty for a time out of range.
+pub fn zone_text(t: i64, tz: &TimeZone, fmt: &str) -> String {
+    Timestamp::from_second(t).map_or_else(
+        |_| String::new(),
+        |t| t.to_zoned_datetime(tz.clone()).strftime(fmt).to_string(),
+    )
+}
+
+/// [`zone_text`] in the local zone, for a form `fleet_base::clock` has no name for.
+pub fn local_text(t: i64, fmt: &str) -> String {
+    zone_text(t, &TimeZone::system(), fmt)
+}
+
+/// The local day `t` falls on.
+pub fn local_date(t: i64) -> Day {
+    Timestamp::from_second(t).map_or(day::EPOCH, |t| day::of(TimeZone::system().to_datetime(t)))
 }
 
 /// Unix seconds at the local midnight that starts the day holding `now`.

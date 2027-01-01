@@ -83,24 +83,13 @@ pub fn janitor(stream: &str, now: i64) -> Vec<Value> {
         {
             continue;
         }
-        let item = json!({"when": clock(at), "at": at, "who": m["title"].as_str().unwrap_or("?"),
+        let item = json!({"when": fleet_base::clock::local_hm(at), "at": at, "who": m["title"].as_str().unwrap_or("?"),
                           "what": what, "key": key});
         newest.insert(key, item);
     }
     let mut out: Vec<Value> = newest.into_values().collect();
     out.sort_by_key(|j| (j["at"].as_i64(), j["key"].as_str().map(String::from)));
     out
-}
-
-/// A post's local day and clock, as the digest writes it ("Mon 15:16").
-fn clock(at: i64) -> String {
-    chrono::DateTime::from_timestamp(at, 0)
-        .map(|t| {
-            t.with_timezone(&chrono::Local)
-                .format("%a %H:%M")
-                .to_string()
-        })
-        .unwrap_or_default()
 }
 
 /// A janitor line's subject: its text without the parenthesized groups that carry a clock time
@@ -415,12 +404,7 @@ mod tests {
                             "message": "NEEDS YOU: pvc stuck"});
         let holds = dir.join("holds");
         std::fs::create_dir_all(&holds).unwrap();
-        let since = |days: i64| {
-            chrono::DateTime::from_timestamp(now - days * 86400, 0)
-                .unwrap()
-                .format("%Y-%m-%dT%H:%M:%S%z")
-                .to_string()
-        };
+        let since = |days: i64| fleet_base::clock::utc_iso(now - days * 86400);
         let put = |name: &str, kind: &str, by: &str, days: i64| {
             let text = format!(
                 "kind: {kind}\nsince: {}\nby: {by}\nreason: why {name}\n",

@@ -34,9 +34,7 @@ pub struct Proposal {
 impl Proposal {
     /// When it was filed, in epoch seconds.
     pub fn at(&self) -> Option<i64> {
-        chrono::DateTime::parse_from_rfc3339(&self.created)
-            .ok()
-            .map(|t| t.timestamp())
+        crate::fleet::ts(&self.created)
     }
 }
 
