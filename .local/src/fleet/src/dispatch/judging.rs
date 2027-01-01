@@ -135,7 +135,12 @@ impl Judge {
         // A budget stop is no verdict on any row, so it leaves no error line and they are judged again.
         if got.rc == EX_BUDGET {
             // The file is newer than the candidates snapshot, so the pass tail rewrites it.
-            let _ = crate::dispatch_conf::verdicts_touch(&self.file);
+            if let Err(e) = crate::dispatch_conf::verdicts_touch(&self.file) {
+                say(
+                    sys::TOOL,
+                    &format!("judge: could not mark {}: {e}", self.file.display()),
+                );
+            }
             say(sys::TOOL, &format!("judge {}", self.why));
             return got.rc;
         }

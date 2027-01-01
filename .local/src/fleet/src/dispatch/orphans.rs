@@ -199,7 +199,7 @@ fn orphan_item_ended(row: &BoardRow, done: &[Value]) -> bool {
         return false;
     };
     let charged = format!("\"reason\":\"queue item {slug} ended");
-    let verdicts = crate::dispatch_conf::verdicts_read(&crate::dispatch_conf::verdicts_file());
+    let verdicts = crate::dispatch_conf::verdicts_read_raw(&crate::dispatch_conf::verdicts_file());
     if verdicts.is_ok_and(|v| v.contains(&charged)) {
         return false;
     }

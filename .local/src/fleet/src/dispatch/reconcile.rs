@@ -1051,7 +1051,7 @@ fn post_options(ask: &str) -> String {
 
 /// Whether ask_failed_rows posted the ask: a `cleared` verdict names it. One posted before 2026-11-23 was an approval.
 fn cleared_ask(aid: &str) -> bool {
-    crate::dispatch_conf::verdicts_read(&crate::dispatch_conf::verdicts_file())
+    crate::dispatch_conf::verdicts_read_raw(&crate::dispatch_conf::verdicts_file())
         .unwrap_or_default()
         .lines()
         .filter_map(json::parse)

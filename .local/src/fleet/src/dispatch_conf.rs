@@ -176,11 +176,17 @@ pub fn verdicts_append(file: &Path, text: &str) -> std::io::Result<()> {
     )
 }
 
-/// The verdicts log at `file`, every machine's lines, oldest first by each line's own `at`
-/// (a line with none stays after the line before it, and a machine's own lines stay in order).
-/// `NotFound` when there is no such log.
+/// The verdicts log at `file` as it is stored, every machine's lines in [`agent_core::seglog`] order,
+/// for a reader that only searches it. `NotFound` when there is no such log.
+pub fn verdicts_read_raw(file: &Path) -> std::io::Result<String> {
+    agent_core::seglog::Log::at(file)?.read()
+}
+
+/// The verdicts log at `file`, every machine's lines, oldest first by each line's own `at` (every
+/// writer stamps one; a line with none, a fixture's, takes the stamp of the line before it), for a
+/// reader that takes the last line of a row. `NotFound` when there is no such log.
 pub fn verdicts_read(file: &Path) -> std::io::Result<String> {
-    let text = agent_core::seglog::Log::at(file)?.read()?;
+    let text = verdicts_read_raw(file)?;
     let stamp = |l: &str| fleet_base::json::parse(l).and_then(|v| clock::epoch_of(v.str_at("at")));
     let mut last = i64::MIN;
     let mut rows: Vec<(i64, &str)> = text
