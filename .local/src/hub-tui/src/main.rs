@@ -1210,6 +1210,7 @@ fn watch_files(app: &mut App, files: mpsc::Sender<Msg>) -> Option<impl Watcher> 
     std::fs::create_dir_all(&app.files.tokens).ok();
     std::fs::create_dir_all(&app.files.releases).ok();
     std::fs::create_dir_all(&app.files.watches).ok();
+    std::fs::create_dir_all(hub_core::boards::watch_log().dir()).ok();
     let paths = app.watched();
     let routes = Routes {
         probe: app.paths.clone(),

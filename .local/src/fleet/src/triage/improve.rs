@@ -344,22 +344,6 @@ pub fn subject_ok(subject: &str) -> bool {
     }
 }
 
-/// The id notes printed for an added row: the first `<!-- id:<prefix>-<n>` of its output.
-pub fn added_id(out: &str) -> Option<String> {
-    out.match_indices("<!-- id:").find_map(|(i, lead)| {
-        let rest = &out[i + lead.len()..];
-        let dash = rest.find(|c: char| !c.is_ascii_lowercase())?;
-        if dash == 0 || !rest[dash..].starts_with('-') {
-            return None;
-        }
-        let tail = &rest[dash + 1..];
-        let digits = tail
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(tail.len());
-        (digits > 0).then(|| rest[..dash + 1 + digits].to_string())
-    })
-}
-
 /// improve list's rows: the live claims with their age and whether their work is open, how many
 /// are, and the newest 20 verdicts.
 pub fn list_rows(e: &[Value], closes: &[Value], now: i64) -> Value {

@@ -72,8 +72,6 @@ pub(super) struct Facts {
     pub(super) gates: Gates,
     /// The words of the open asks.
     pub(super) asked: HashSet<String>,
-    /// The pending machine waits by ask id, and whether each is late (`Ask::check_late`).
-    pub(super) machine_waits: HashMap<String, bool>,
     /// Why a #plan row waits.
     pub(super) plan_wait: String,
     pub(super) profiles: Vec<String>,
@@ -266,7 +264,7 @@ impl<'a> Contract<'a> {
                 ("key", r.at("id").clone()),
             ];
             let row = (json::field(r, "project").to_string(), id.to_string());
-            let group = group::held(gates, self.project_off(&row), &self.facts.machine_waits);
+            let group = group::held(gates, self.project_off(&row));
             out.extend(grouped(&group));
             if group.reason == DEAD_GATE {
                 out.extend(stuck_move(r, &open));
@@ -788,7 +786,6 @@ impl<'a> Row<'a> {
             ahead: s.said("ahead"),
             file: s.said("file"),
             besides: self.besides(s),
-            machine_waits: Some(&self.on.facts.machine_waits),
         })
     }
 

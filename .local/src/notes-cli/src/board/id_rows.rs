@@ -1,34 +1,41 @@
 //! Rows found by id in every profile, and whether a row's work can still close done: the rows
 //! `notes board --json --id` prints, and the check `ptask drop --dup` makes of its target.
 
-use super::{rows_by_id, FeedRow};
+use super::{rows_where, with_id, FeedRow};
 use crate::config::{self, Profile};
 use crate::daily;
 use anyhow::{bail, Result};
 use chrono::Local;
 
-/// The rows with these ids wherever they sit, in every profile in board order ([`rows_by_id`]).
-pub(super) fn rows_with_ids(ids: &[String], today: chrono::NaiveDate) -> Result<Vec<FeedRow>> {
+/// The rows whose line `wanted` picks wherever they sit, in every profile in board order ([`rows_where`]).
+pub(super) fn every_row_where(
+    wanted: &dyn Fn(&str) -> bool,
+    today: chrono::NaiveDate,
+) -> Result<Vec<FeedRow>> {
     let mut rows = Vec::new();
     let layout = config::board_layout().unwrap_or_default();
     for name in layout.sort(config::all_profile_names()?) {
         let Ok(p) = config::resolve(Some(&name)) else {
             continue;
         };
-        rows.extend(profile_rows(&p, ids, today));
+        rows.extend(profile_rows(&p, wanted, today));
     }
     Ok(rows)
 }
 
-/// The rows of one profile with these ids ([`rows_by_id`]), project by project.
-fn profile_rows(p: &Profile, ids: &[String], today: chrono::NaiveDate) -> Vec<FeedRow> {
+/// The rows of one profile whose line `wanted` picks ([`rows_where`]), project by project.
+fn profile_rows(
+    p: &Profile,
+    wanted: &dyn Fn(&str) -> bool,
+    today: chrono::NaiveDate,
+) -> Vec<FeedRow> {
     let automation = config::automation(&p.name);
     let mut rows = Vec::new();
     for (proj, summary) in daily::discover_project_dirs(p) {
         let Some(dir) = summary.parent() else {
             continue;
         };
-        for mut r in rows_by_id(&p.name, &proj, dir, today, ids) {
+        for mut r in rows_where(&p.name, &proj, dir, today, wanted) {
             r.automation = automation;
             rows.push(r);
         }
@@ -51,9 +58,9 @@ fn dead_work(p: &Profile, id: &str) -> Result<Option<String>> {
     let mut via = String::new();
     for _ in 0..=DUP_HOPS {
         let ids = std::slice::from_ref(&id);
-        let mut rows = profile_rows(p, ids, today);
+        let mut rows = profile_rows(p, &with_id(ids), today);
         if rows.is_empty() {
-            rows = rows_with_ids(ids, today)?;
+            rows = every_row_where(&with_id(ids), today)?;
         }
         let dead = match row_work(&rows) {
             Work::Kept => return Ok(None),

@@ -60,6 +60,7 @@ No row carries a ticket id: a ticket is linked from the tracker, never copied in
 | `--later` | adds `later`: open task rows aimed past their project's open version, both lanes, with `version` the release aimed at and no `release_due`. Absent without the flag |
 | `--waiting` | adds `waiting`: every row in `## Waiting`, both lanes, `section` `waiting`. Absent without the flag |
 | `--id <ID>` (repeatable) | prints `{today, rows}` with only those ids, from wherever each sits: open in any version, waiting, closed, dropped, rolled or frozen, live sheets first |
+| `--dropped` | prints `{today, rows}` with every row closed undelivered (dropped or dup-closed), sheets and rolled notes, for a reader that holds no id |
 | `--epics` | prints `{today, rows, done}` with only epic rows, open and done, no totals or tiers; much faster than the whole feed |
 | `--done-days N` | widens `done` |
 | `--version vX.Y.Z [--project N]` | not JSON: every row aimed at that release |

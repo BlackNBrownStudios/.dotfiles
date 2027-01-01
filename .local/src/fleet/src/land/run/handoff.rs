@@ -1,6 +1,7 @@
 //! The hand-off of a landing whose PR merges, or runs its checks, with no session: the item goes to review awaiting its
 //! PR, with a note a fresh session lands it from. A PR in its merge queue is handed off at once (`queued`), one whose
-//! checks still run once its session has waited out the prompt cache (`wait_handoff`).
+//! checks still run once its session has waited out the prompt cache (`wait_handoff`), and one a red base holds after
+//! one read (`held_on_red`).
 
 use super::{Gate, Land};
 use crate::land::gate::ctx::{cut, last};
@@ -113,13 +114,57 @@ impl Land {
         if self.c.partial {
             eprintln!("agent-land: #{pr} is in {base}'s merge queue: this session keeps {item}. Run `pr-land {pr} --repo {}` in the background, whose notice says it merged, then this command again, which records it, then land the rest", self.c.pr_ref.rsplit_once('#').map_or("", |(r, _)| r));
         } else {
-            self.leave_to_dispatch();
+            if let Err(why) = self.stamp("queue") {
+                eprintln!("agent-land: {item} has no headless_land stamp ({why}): run this command again once the PR merged, to record it");
+            }
+            self.park();
             eprintln!("agent-land: #{pr} is in {base}'s merge queue and nothing here waits on it: dispatch records its merge on {item}; if the queue drops it, a fix session starts once this window closes");
         }
         Err(Stop::Exit(QUEUED))
     }
 
-    /// The plan and phase this landing was given, kept on the item for the run that records the merge
+    /// The end of a landing its red base holds (WHY): the item goes to review stamped `headless_land: <head> <host> red
+    /// <base>`, and dispatch lands the PR once that base reads green (dispatch/redhold.rs), so no session waits on another
+    /// PR's fix. An item dispatch does not land from review (none, a closed or queued one) and a --partial or
+    /// `--verdict fail` landing, whose flag the headless run would not have, exit EX_TEMPFAIL to be run again.
+    pub(super) fn held_on_red(&self, why: &str) -> Gate {
+        let (c, pr, base) = (&self.c, &self.c.pr, &self.c.base);
+        let item = &c.item;
+        let dispatch_lands = !item.is_empty()
+            && !c.partial
+            && c.verdict != "fail"
+            && matches!(c.of("state").as_str(), "running" | "review");
+        let stamped = if dispatch_lands {
+            self.stamp(&format!("red {base}"))
+                .map_err(|e| format!(" ({item} has no headless_land stamp: {e})"))
+        } else {
+            Err(String::new())
+        };
+        if let Err(unstamped) = stamped {
+            eprintln!("agent-land: red-main: {why}. Nothing merged: re-run once a fix lands, or put the fix in this PR{unstamped}");
+            return Err(Stop::Exit(fleet_base::EX_TEMPFAIL));
+        }
+        self.keep_flags();
+        eprintln!("agent-land: red-main: {why}. Nothing merged: dispatch lands #{pr} once {base} reads green, and a fix pushed to this PR lands it sooner");
+        if c.own_run() {
+            let note = Note {
+                title: format!("while {base} is red"),
+                why: format!("{base} was red on a test {} does not fix, so its session ended (agent-land exit 6) and dispatch lands the PR with none once {base} reads green. This item starts again only when that landing stopped on something else.", c.pr_ref),
+            };
+            match self.hand_off(&note) {
+                Ok(()) => {
+                    eprintln!("agent-land: {item} is handed off: end this session now (/wind-down, not auto)");
+                    return Err(Stop::Exit(HANDED_OFF));
+                }
+                Err(e) => eprintln!("agent-land: {item} is not handed off ({e})"),
+            }
+        }
+        self.park();
+        eprintln!("agent-land: nothing here waits on {base}: dispatch takes {item} once this window closes");
+        Err(Stop::Exit(HANDED_OFF))
+    }
+
+    /// The plan and phase this landing was given, kept on the item for the run that lands it or records the merge
     /// (dispatch/headless.rs land_args).
     fn keep_flags(&self) {
         let (c, item) = (&self.c, &self.c.item);
@@ -136,18 +181,16 @@ impl Land {
         }
     }
 
-    /// The item parked in review with the stamp dispatch records its merge by; a write that fails is said, since the
-    /// merge then closes the item with its After deploy: steps unfiled.
-    fn leave_to_dispatch(&self) {
+    /// The stamp dispatch finishes this landing by: END is how it ended, `queue` or `red <base>` (dispatch/headless.rs).
+    fn stamp(&self, end: &str) -> Result<(), String> {
+        let (head, host) = (&self.c.head, crate::hosts::short_name());
+        let stamp = format!("headless_land={head} {host} {end}");
+        self.c.aq_do(&["set", &self.c.item, &stamp])
+    }
+
+    /// The running item parked in review, for dispatch to finish; another session's stays with it.
+    fn park(&self) {
         let item = &self.c.item;
-        let stamp = format!(
-            "headless_land={} {} queue",
-            self.c.head,
-            crate::hosts::short_name()
-        );
-        if let Err(why) = self.c.aq_do(&["set", item, &stamp]) {
-            eprintln!("agent-land: {item} has no headless_land stamp ({why}): run this command again once the PR merged, to record it");
-        }
         if self.c.other_session() || self.c.of("state") != "running" {
             return;
         }
