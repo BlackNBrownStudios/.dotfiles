@@ -22,10 +22,12 @@ use super::kickround::{
 };
 use super::pass::{room_flush, room_pick_back, settle};
 use super::restorepull::{start_words, walk_env};
+#[cfg(target_os = "linux")]
+use super::roundnext::next as round_next;
 use super::roundtail::{round_push, RoundTail};
 use super::startrows::no_route_list;
 use super::switch::{item_state, Pass};
-use super::{key_text, roundnext, runnow, sys};
+use super::{key_text, kickwake, runnow, sys};
 use fleet_base::call::say;
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -644,6 +646,13 @@ fn round_wait(
     rc
 }
 
+/// roundnext.rs `next` off Linux, which has no pidfd or inotify: it cannot watch, so serve_wait ends the watching
+/// and the round waits for its launches.
+#[cfg(not(target_os = "linux"))]
+fn round_next(_: i32, _: &[i32], _: &Path, _: &str) -> std::io::Result<Vec<String>> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// The round's picks not finished yet (start_round_run's todo): the wave's, its exit once reaped, and the later
 /// waves', which wait for theirs.
 fn unfinished(running: &[Launch], later: &[usize]) -> Vec<Unfinished> {
@@ -677,7 +686,7 @@ fn serve_wait(
         if pids.is_empty() {
             break;
         }
-        let next = roundnext::next(me, &pids, &wake, &served).unwrap_or_default();
+        let next = round_next(me, &pids, &wake, &served).unwrap_or_default();
         if next.is_empty() {
             w.serve = false;
             let at = wake.display();
@@ -692,7 +701,7 @@ fn serve_wait(
         if !next.iter().any(|n| n == "wake") || running.iter().all(|l| l.child.is_none()) {
             continue;
         }
-        served = roundnext::mtime(&wake);
+        served = kickwake::mtime(&wake);
         // start_items' room (this round's caller) was read before the serve's starts, so they come off it.
         let started = pass.run.started;
         let rc = kick_serve(pass, &unfinished(running, later))?;

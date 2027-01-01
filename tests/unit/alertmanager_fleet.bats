@@ -74,6 +74,22 @@ EOF
   refute_output --partial "kube-state-metrics"
 }
 
+@test "a pod alert is named by its workload, so a replacement pod is the same red (ar-13085)" {
+  watchdog
+  named() {
+    jq -n --arg p "$1" '[{labels: {alertname: "CriticalServiceCrashLooping", severity: "warning", fleet: "fix", pod: $p}}]' > "$STUB_DIR/fleet.json"
+    run "$BIN" --url https://am.example
+    assert_failure 1
+    assert_line --index 0 "CriticalServiceCrashLooping $2"
+  }
+  named traefik-c765c4b5d-xtrwg traefik   # a Deployment's pod
+  named agent-x7k2p agent                 # a DaemonSet's, then the one that replaced it
+  named agent-m4qzd agent
+  # NEGATIVE CONTROLS: a StatefulSet's pod keeps its number, and a plain name its last word
+  named loki-0 loki-0
+  named node-agent node-agent
+}
+
 @test "many jobs waiting in one CI pool are one line, so triage files one red (ar-11295)" {
   watchdog
   # The 2026-12-22 series: nine home-config jobs waiting on the docker pool (ar-11180, ar-11269 to ar-11276).
