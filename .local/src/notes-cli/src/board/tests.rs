@@ -716,6 +716,43 @@ fn an_open_agent_row_with_no_brief_is_unbriefed() {
     assert!(!row("human", bare, &[]));
 }
 
+// `unready` is the board door's own ready check on one row (`ready::unready`), read by
+// `kblab item where`: an open agent row sized L says why; a ready one, a closed one and a
+// human-lane row carry nothing, so the key is absent from the feed.
+#[test]
+fn an_open_agent_row_the_door_refuses_says_why() {
+    let sheet = std::path::Path::new("README.md");
+    let row = |owner: &'static str, line: &str| {
+        let o = Origin {
+            profile: "p",
+            project: Some("demo"),
+            owner: Lane::parse(owner),
+            version: Some("v0.3.0"),
+            sheet,
+            sheet_row: true,
+            aim: None,
+        };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let brief = vec!["goal: g".to_string(), "check: c".to_string()];
+        feed_row(&o, (1, line), brief, today)
+    };
+    let large = "- [ ] fix(x): too big #size/l <!-- id:dm-1 -->";
+    let why = row("agent", large).unready;
+    assert_eq!(why.len(), 1, "{why:?}");
+    assert!(why[0].starts_with("#size/l"), "{why:?}");
+    // Negative controls.
+    let ready = row("agent", "- [ ] fix(x): fine #size/m <!-- id:dm-2 -->");
+    assert!(ready.unready.is_empty());
+    let v = serde_json::to_value(&ready).unwrap();
+    assert!(v.get("unready").is_none(), "absent when ready: {v}");
+    assert!(
+        row("agent", "- [x] fix(x): too big #size/l <!-- id:dm-3 -->")
+            .unready
+            .is_empty()
+    );
+    assert!(row("human", large).unready.is_empty());
+}
+
 // The feed says where the sweep lays each row out and in what order, so a view groups and
 // sorts by `section` and `rank` instead of deriving its own.
 #[test]

@@ -24,11 +24,13 @@
 //! A ref is `owner/repo#N` (as a recorded `pr:` names it) or a bare number read in the checkout.
 
 mod branch;
+mod commit;
 mod failover;
 mod fetch;
 mod files;
 mod view;
 
+pub use commit::commit_files;
 pub use fetch::creds_env;
 
 use crate::ask::sys::{run, Opt, Ran};

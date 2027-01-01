@@ -96,6 +96,7 @@ pub mod stage;
 pub mod stage_finish;
 mod stage_limit;
 pub mod stage_route;
+mod stage_worker;
 pub mod stalled;
 pub mod start;
 mod startargs;
@@ -161,6 +162,8 @@ mod reapplans;
 mod reconcile;
 pub mod restorepull;
 pub mod settle;
+#[cfg(test)]
+mod settle_flow_tests;
 mod settle_state;
 pub mod settle_tree;
 pub mod switch;

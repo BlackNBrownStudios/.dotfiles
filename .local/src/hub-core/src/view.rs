@@ -839,3 +839,6 @@ pub fn clock(ts: i64, now: i64) -> String {
         t.format("%m-%d %H:%M").to_string()
     }
 }
+
+#[cfg(test)]
+mod sentence_tests;

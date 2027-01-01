@@ -112,7 +112,7 @@ impl Land {
             }
         }
         if self.c.partial {
-            eprintln!("agent-land: #{pr} is in {base}'s merge queue: this session keeps {item}. Run `pr-land {pr} --repo {}` in the background, whose notice says it merged, then this command again, which records it, then land the rest", self.c.pr_ref.rsplit_once('#').map_or("", |(r, _)| r));
+            eprintln!("agent-land: #{pr} is in {base}'s merge queue: this session keeps {item}. Run `gh event listen --resource https://github.com/{}/pull/{pr} --event com.github.pull_request.state.changed.v1` in the background, whose notice says its state changed, then this command again, which records it, then land the rest", self.c.pr_ref.rsplit_once('#').map_or("", |(r, _)| r));
         } else {
             if let Err(why) = self.stamp("queue") {
                 eprintln!("agent-land: {item} has no headless_land stamp ({why}): run this command again once the PR merged, to record it");

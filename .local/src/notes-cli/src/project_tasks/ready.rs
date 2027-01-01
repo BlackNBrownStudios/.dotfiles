@@ -37,7 +37,7 @@ pub(super) fn open_rows(block: &[String]) -> Vec<(String, Vec<String>)> {
 /// rule it fails, empty when it is ready. A story row is owned by its item, so it is ready whatever
 /// it says. An epic is held to its own rules instead ([`refuse_epic_on_board`], a session's epic
 /// goes to the human sheet).
-pub(super) fn unready(line: &str, details: &[String]) -> Vec<String> {
+pub(crate) fn unready(line: &str, details: &[String]) -> Vec<String> {
     if is_epic_or_story(line, details) {
         return Vec::new();
     }
@@ -147,32 +147,110 @@ fn capabilities_doc() -> std::path::PathBuf {
     agent_core::session::home().join(".local/src/docs/capabilities.md")
 }
 
-/// The door of the human sheet for `owner <id> human` (capabilities.md: an action only the human
-/// can do is a row there, a choice is an ask). A person moves any row; a session, queue item or
-/// runner moves only one whose brief or new `details` carry a `capability: <key>` line naming a
-/// key of the human-only table, so nothing lands there without the reason. Some refusal, to print
-/// before exiting `agent_core::capabilities::NO_KEY_EXIT`, when the row names no such key; an error
-/// when the keys cannot be read, which is no fault of the row.
+/// The row types an automated writer may put on the human sheet: the act the human-only table
+/// names (`run(`), or a check only the human can make (`check(`). A choice is an ask.
+const HUMAN_TYPES: [&str; 2] = ["run", "check"];
+
+/// The one door of the human sheet (capabilities.md: an action only the human can do is a row
+/// there, a choice is an ask), for every writer that puts a row on it: `ptask add` and an outbox
+/// line ([`intake::file`]) and triage's `ptask file` ([`refused_on_human_sheet`]); a move of a row
+/// already on a board has [`move_door`].
+/// A person writes any row, and an intake runner relaying their words any but a `decide(`; any
+/// other session, queue item or runner writes only a `run(` or `check(` row whose brief or new `details` carry a `capability: <key>` line naming a key
+/// of the human-only table, and never a `decide(` row (plan pelsae P2, ar-13071). Some refusal, to
+/// print before exiting `agent_core::capabilities::NO_KEY_EXIT`; an error when the keys cannot be
+/// read, which is no fault of the row.
 pub(super) fn human_door(writer: &Writer, row: &str, brief: &[String]) -> Result<Option<String>> {
     if !writer.automated {
         return Ok(None);
     }
+    // An intake runner (`ingest`) relays the person's own words, which only lose a choice.
+    human_refusal(row, brief, !writer.ingest)
+}
+
+/// Why the human sheet refuses `row` with its `brief` from an automated writer, or None. An epic,
+/// a story row and an ask row (`ask:<id>` marker) keep their own rules. A `decide(` row is always
+/// refused; with `acts` the row must also be a keyed `run(` or `check(` row, which a person's own
+/// inbox line triage files is not held to.
+pub(super) fn human_refusal(row: &str, brief: &[String], acts: bool) -> Result<Option<String>> {
+    // An add's text comes bare; a sheet's row with its checkbox.
+    let line = if row.trim_start().starts_with("- [") {
+        row.trim().to_string()
+    } else {
+        format!("- [ ] {}", row.trim())
+    };
+    let row = line.as_str();
+    if is_epic_or_story(row, brief) || projects::is_ask_row(row) {
+        return Ok(None);
+    }
+    let id = md::row_id(row).unwrap_or_else(|| md::task_text(row));
+    let ty = crate::md::row_type_area(row).map(|(t, _)| t);
+    let why = match ty.as_deref() {
+        Some("decide") => format!("{id}: a choice is an ask, never a row, so it was not put on the human sheet; post it with `kblab ask add` (its options and a recommendation), and Needs you counts it under Decide"),
+        _ if !acts => return Ok(None),
+        Some(t) if HUMAN_TYPES.contains(&t) => return key_refusal(&id, brief, "put on"),
+        _ => format!("{id}: the human sheet takes an automated writer's row only as `run(area): <the act>` or `check(area): <what to look at>`, with a `capability: <key>` line; a choice is an ask (`kblab ask add`), and anything else stays the agent's (`--owner agent`)"),
+    };
+    Ok(Some(why))
+}
+
+/// Why `brief` names no key of the human-only table for row `id`, or None; an error when the keys
+/// cannot be read, which is no fault of the row. `verb` says what was not done ("put on", "moved to").
+fn key_refusal(id: &str, brief: &[String], verb: &str) -> Result<Option<String>> {
     let doc = capabilities_doc();
     let keys = agent_core::capabilities::keys(&doc);
     if keys.is_empty() {
         bail!(
-            "no capability key could be read from {}, so the row was not moved to the human sheet",
+            "no capability key could be read from {}, so the row was not {verb} the human sheet",
             doc.display()
         );
     }
-    let Some(why) = unkeyed(brief, &keys) else {
-        return Ok(None);
-    };
-    Ok(Some(format!(
-        "{}: {why}, so it was not moved to the human sheet. A session moves a row there only for an act of the human-only table of {}, named on a detail line (`--detail \"capability: <key>\"`); a choice is an ask (`kblab ask add`), and anything else stays the agent's",
-        md::row_id(row).unwrap_or_else(|| row.trim().to_string()),
-        doc.display(),
+    Ok(unkeyed(brief, &keys).map(|why| format!(
+        "{id}: {why}, so it was not {verb} the human sheet. A session puts a row there only for an act of the human-only table of {}, named on a detail line (`--detail \"capability: <key>\"`); a choice is an ask (`kblab ask add`), and anything else stays the agent's",
+        doc.display()
     )))
+}
+
+/// The door of the human sheet for `owner <id> human`, a row already on a board: a person moves
+/// any row; a session, queue item or runner (the dispatcher's move on the human's `sheet <key>`
+/// answer included) moves one whose brief or new `details` name a key of the human-only table
+/// (plan pelsae P2). Its type is not held to `run(`/`check(`: the row was filed before, and a
+/// refusal here exits `agent_core::capabilities::NO_KEY_EXIT`, which asks only for a key.
+pub(super) fn move_door(writer: &Writer, row: &str, brief: &[String]) -> Result<Option<String>> {
+    if !writer.automated {
+        return Ok(None);
+    }
+    let id = md::row_id(row).unwrap_or_else(|| row.trim().to_string());
+    key_refusal(&id, brief, "moved to")
+}
+
+/// The first open row of a stamped `block` that [`human_refusal`] turns away, with why.
+pub(super) fn human_refused_block(block: &[String], acts: bool) -> Result<Option<String>> {
+    for (row, details) in open_rows(block) {
+        if let Some(why) = human_refusal(&row, &details, acts)? {
+            return Ok(Some(why));
+        }
+    }
+    Ok(None)
+}
+
+/// Triage's `ptask file` of an inbox `line` as `block` on the human lane, by an automated writer
+/// (`gated`): why the human sheet refuses it, so the line stays in the Inbox. An agent's line
+/// (it carries a `#from/` tag) is held to the whole door; the person's own words only lose a
+/// `decide(` row, which [`decision::file_decision`] posts as an ask before the lock.
+pub(super) fn refused_on_human_sheet(
+    gated: bool,
+    lane: Lane,
+    line: &str,
+    block: &[String],
+) -> Result<Option<String>> {
+    if !gated || lane != Lane::Human {
+        return Ok(None);
+    }
+    let agents = md::find_hashtags(line)
+        .iter()
+        .any(|t| t.starts_with("from/"));
+    human_refused_block(block, agents)
 }
 
 /// Why `brief` gives no reason a row is the human's, or None when one of its `capability: <key>`
@@ -412,5 +490,53 @@ mod tests {
         let doc = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/capabilities.md");
         let keys = agent_core::capabilities::keys(std::path::Path::new(doc));
         assert_eq!(unkeyed(&d(&["capability: store-credential"]), &keys), None);
+    }
+
+    /// ar-13071: ar-13019 (an agent's run row retyped `decide(`) and ucp-5058 (the person's line
+    /// filed as `decide(`) reached the human sheet through triage's `file`, which had no door. A
+    /// choice is refused from every automated writer; a row that is no `run(`/`check(` act only
+    /// from one that is not relaying the person's words. Neither case reads the capability table.
+    #[test]
+    fn the_human_sheet_refuses_a_choice_from_every_writer_and_any_non_act_from_an_agent() {
+        let decide = "decide(ucp): give players their own macros #size/m";
+        for acts in [true, false] {
+            let why = human_refusal(decide, &[], acts)
+                .unwrap()
+                .expect("a choice is an ask");
+            assert!(why.contains("a choice is an ask"), "{why}");
+        }
+        let fix = "fix(notes): the door #high";
+        let why = human_refusal(fix, &[], true).unwrap().expect("no act");
+        assert!(why.contains("only as `run(area)"), "{why}");
+        // NEGATIVE CONTROLS: the person's own words keep a non-choice row; an ask row
+        // (`ask:<id>` marker) keeps its own rules, with its checkbox or bare.
+        assert_eq!(human_refusal(fix, &[], false).unwrap(), None);
+        let ask = "- [ ] decide(a): ask row <!-- ask:abc id:t-9 -->";
+        assert_eq!(human_refusal(ask, &[], true).unwrap(), None);
+    }
+
+    #[test]
+    fn triage_files_onto_the_human_sheet_only_through_its_door() {
+        let block = d(&["- [ ] fix(a): x #high", "  was: x"]);
+        let agents = "#from/sess-a fix(a): x";
+        let why = refused_on_human_sheet(true, Lane::Human, agents, &block).unwrap();
+        assert!(why.is_some_and(|w| w.contains("only as `run(area)")));
+        let choice = d(&["- [ ] decide(a): x", "  was: x"]);
+        assert!(refused_on_human_sheet(true, Lane::Human, "x", &choice)
+            .unwrap()
+            .is_some());
+        // NEGATIVE CONTROLS: the person's own line, the agent lane, and a person filing by hand.
+        assert_eq!(
+            refused_on_human_sheet(true, Lane::Human, "fix(a): x", &block).unwrap(),
+            None
+        );
+        assert_eq!(
+            refused_on_human_sheet(true, Lane::Agent, agents, &block).unwrap(),
+            None
+        );
+        assert_eq!(
+            refused_on_human_sheet(false, Lane::Human, agents, &choice).unwrap(),
+            None
+        );
     }
 }

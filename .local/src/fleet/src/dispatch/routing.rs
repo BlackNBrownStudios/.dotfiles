@@ -9,7 +9,7 @@
 use super::op::{verdict, Ops};
 use super::source_gate::{names, Sources};
 use super::trainee_gate::{cksum, Gate};
-use super::{key_text, ladder, launch, sys, trainee};
+use super::{key_text, ladder, launch, stage_worker, sys, trainee};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
@@ -98,9 +98,14 @@ pub(super) fn agent(it: &Value) -> String {
 }
 
 /// An item whose harness a person or a lane named: any but claude and the one route recorded.
-fn pinned(it: &Value) -> bool {
+pub(super) fn own_harness(it: &Value) -> bool {
     let a = agent(it);
     a != "claude" && a != "claude-cloud" && a != key_text(it, "routed")
+}
+
+/// An item with one harness to run on: its own pin, or the one its stage's worker names.
+pub(super) fn pinned(it: &Value) -> bool {
+    !stage_worker::harness(it).is_empty() || own_harness(it)
 }
 
 /// The last run's thread and rollout, when a start of the item on `h` takes it up instead of
@@ -466,13 +471,14 @@ impl Router {
 
 /// agent=claude-cloud is what a start recorded, so a re-queued item routes again.
 pub(super) fn cloud_routed(it: &Value) -> bool {
-    let own = matches!(agent(it).as_str(), "claude" | "claude-cloud");
+    let own = matches!(agent(it).as_str(), "claude" | "claude-cloud")
+        && stage_worker::harness(it).is_empty();
     own && matches!(key_text(it, "model").as_str(), "" | "cloud") && tagged(it, "cloud-ok")
 }
 
 pub(crate) const OPS: &Ops = &[("cloud-routed", &[], 1, |c| {
-    let it = sys::show(c.word(0, "a queue item")?);
-    Ok(verdict(it.is_some_and(|it| cloud_routed(&it))))
+    let slug = c.word(0, "a queue item")?;
+    Ok(verdict(stage_worker::cloud_routed(slug)))
 })];
 
 #[cfg(test)]
@@ -505,6 +511,7 @@ mod tests {
         "paid":{"source":"go","metered":true},
         "boxed":{"source":"go","sandbox":"lane","headless":true},
         "gw":{"source":"go","launcher":"opencode"},
+        "listed":{"source":"codex","projects":["game"]},
         "lazer":{"launcher":"claude-lazer"}}}"#;
     const ROWS: &str = r#"{"accounts":[{"dir":"","rank":2}],"sources":[
         {"name":"codex","rank":1,"room":{"ok":true}},{"name":"go","rank":3,"room":{"ok":true}}]}"#;
@@ -607,6 +614,28 @@ mod tests {
         // NEGATIVE CONTROL: the harness route itself recorded is no pin
         let own = r#"{"slug":"x","project":"game","type":"fix","title":"t","agent":"codex","routed":"codex","model":"sol"}"#;
         assert_eq!(routed(&r, own, &[("claude", 0)], &pass()).0, ["claude "]);
+    }
+
+    #[test]
+    fn a_project_a_harness_does_not_list_never_goes_to_it_pinned_or_routed() {
+        let r = router();
+        let item = |project: &str, more: &str| {
+            format!(r#"{{"slug":"x","project":"{project}","type":"fix","title":"t"{more}}}"#)
+        };
+        let pin = r#","agent":"listed","model":"m""#;
+        let (ok, why) = routed(&r, &item("private", pin), &[], &pass());
+        assert!(ok.is_empty() && why.contains("private"), "{ok:?} {why}");
+        let cands = [("listed", 0), ("codex", 1)];
+        assert_eq!(
+            routed(&r, &item("private", ""), &cands, &pass()).0,
+            ["codex m"]
+        );
+        // NEGATIVE CONTROL: the project it lists goes to it, pinned or routed
+        assert_eq!(routed(&r, &item("game", pin), &[], &pass()).0, ["listed m"]);
+        assert_eq!(
+            routed(&r, &item("game", ""), &cands, &pass()).0,
+            ["listed m", "codex m"]
+        );
     }
 
     #[test]

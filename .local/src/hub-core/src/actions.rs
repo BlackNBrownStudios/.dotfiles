@@ -19,8 +19,9 @@
 //! and `window` (`hub actions`, the briefing's digest) read the ledgers alone.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use agent_core::seglog::Log;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone};
 use serde::Serialize;
 
@@ -188,7 +189,8 @@ impl Reject {
 /// actor -> verb -> how many.
 pub type Counts = BTreeMap<String, BTreeMap<String, u64>>;
 
-/// The ledger files, by the same variables their writers resolve.
+/// The ledger files, by the same variables their writers resolve. `shepherd_log` and `audit` name
+/// segmented logs (`agent_core::seglog`).
 #[derive(Clone, Debug)]
 pub struct Paths {
     pub shepherd_log: PathBuf,
@@ -350,21 +352,29 @@ pub fn gather(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
     g
 }
 
+/// A segmented log's text as `read` gives it, empty when there is no log.
+fn segments(p: &Path, read: impl Fn(&Path) -> std::io::Result<String>) -> Result<String, String> {
+    match read(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        r => r.map_err(|e| format!("{}: {e}", p.display())),
+    }
+}
+
 /// Every action and reject at or after `since`, none dropped: what `hub actions --records` streams.
 pub fn window(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
     let mut errors = vec![];
-    let mut read = |p: &PathBuf| {
-        read_or_empty(p).unwrap_or_else(|e| {
+    let mut said = |r: Result<String, String>| {
+        r.unwrap_or_else(|e| {
             errors.push(e);
             String::new()
         })
     };
     let (shepherd, notify, runs, ingest, audit) = (
-        read(&paths.shepherd_log),
-        read(&paths.notify_log),
-        read(&paths.runs),
-        read(&paths.ingest),
-        read(&paths.audit),
+        said(segments(&paths.shepherd_log, |p| Log::at(p)?.read())),
+        said(read_or_empty(&paths.notify_log)),
+        said(read_or_empty(&paths.runs)),
+        said(read_or_empty(&paths.ingest)),
+        said(segments(&paths.audit, crate::audit::read_at)),
     );
     let (failed, bad) = failed_runs(&runs);
     if bad > 0 {
@@ -452,6 +462,12 @@ fn shepherd_verb(s: &str) -> &'static str {
     }
 }
 
+/// The year of an entry in `month`: the one nearest its heading's. The heading may be another machine's
+/// (each has its own segments), so a December entry may be under a January one as well as the reverse.
+fn entry_year(month: u32, head: NaiveDate) -> i32 {
+    head.year() + i32::from(month + 6 < head.month()) - i32::from(month > head.month() + 6)
+}
+
 /// `fleet-shepherd`'s `log.md`: `## YYYY-MM-DD HH:MM UTC <what>` headings give the year, and each
 /// entry is `- HH:MM UTC MM-DD: <text>`. An entry in another shape under a dated heading is a
 /// reject; prose and indented lines between entries belong to the entry above.
@@ -488,9 +504,8 @@ pub fn parse_shepherd(text: &str) -> (Vec<Action>, Vec<Reject>) {
             reject(&mut rejects);
             continue;
         };
-        // An entry after New Year under a heading from December.
         let month: u32 = md.get(..2).and_then(|m| m.parse().ok()).unwrap_or(0);
-        let year = head.year() + i32::from(month < head.month());
+        let year = entry_year(month, head);
         let Ok(t) = NaiveDateTime::parse_from_str(&format!("{year}-{md} {hm}"), "%Y-%m-%d %H:%M")
         else {
             reject(&mut rejects);

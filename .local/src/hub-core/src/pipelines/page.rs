@@ -3,7 +3,7 @@
 use super::{Detail, DetailRun, Pipeline, Pipelines};
 use crate::display::Shown;
 use crate::table::{Row as _, View};
-use crate::view::{clock, Cell, Col, Head, Part, Row, Run, Section, Table, Tone};
+use crate::view::{clock, Cell, Col, Head, Part, Row, Run, Section, Table, Tile, Tone};
 use agent_core::fmt::{age, dur_secs};
 
 pub const LIST_ID: &str = "pip";
@@ -94,7 +94,12 @@ pub fn list(p: &Pipelines, view: &View) -> Section {
     let mut parts: Vec<Part> = p
         .errors
         .iter()
-        .map(|e| Part::line(&format!("unread: {}", e.full()), Tone::Warn))
+        .map(|e| Part::Tiles {
+            tiles: vec![
+                Tile::figure("Pipeline sources", crate::reading::NOT_READ, Tone::Warn)
+                    .noted(&format!("unread: {}", e.full())),
+            ],
+        })
         .collect();
     parts.push(Part::table(Table {
         pre: "l",
@@ -153,10 +158,11 @@ fn run_row(r: &DetailRun, now: i64) -> Row {
 /// The opened record: fields, then the Last runs table under its independent view keys.
 pub fn detail(d: &Detail, view: &View, page: usize, now: i64) -> Section {
     let r = &d.row;
-    let mut parts = vec![Part::line(
-        &format!("{} - {}", r.state, r.why.full()),
-        state_tone(&r.state),
-    )];
+    let mut parts = vec![Part::Tiles {
+        tiles: vec![
+            Tile::figure("Pipeline state", &r.state, state_tone(&r.state)).noted(r.why.full()),
+        ],
+    }];
     let mut field = |label, text: &str| {
         if !text.is_empty() {
             parts.push(Part::Field {
@@ -213,5 +219,37 @@ fn runs_table(d: &Detail, view: &View, page: usize, now: i64) -> Table {
         })),
         view: Some(summary),
         ..Table::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pipeline_state_tile_keeps_its_state_and_reason() {
+        for (state, tone) in [("ok", Tone::Plain), ("red", Tone::Bad), ("off", Tone::Dim)] {
+            let d = Detail {
+                row: Pipeline {
+                    state: state.into(),
+                    why: Shown::note_kept("last recorded result"),
+                    ..Default::default()
+                },
+                purpose: None,
+                crons: vec![],
+                jobs: Shown::note_kept(""),
+                night_title: None,
+                runs: vec![],
+            };
+            let p = detail(&d, &View::default(), 0, 0);
+            let Part::Tiles { tiles } = &p.parts[0] else {
+                panic!("no state tile")
+            };
+            assert_eq!(
+                (tiles[0].label.full(), tiles[0].value.full(), tiles[0].tone),
+                ("Pipeline state", state, tone)
+            );
+            assert_eq!(tiles[0].sub[0].text.full(), "last recorded result");
+        }
     }
 }

@@ -27,7 +27,7 @@ use crate::Shared;
 const RUNDOWNS: usize = 60;
 
 /// The shepherd's files that reach the page as a `shepherd` event (main.rs `classify`: `.due`,
-/// `.lease`, `.pass`, `passes.tsv`, `log.md` and the rundowns), which the shepherd's stats count.
+/// `.lease`, `.pass`, `passes.tsv`, `log.md` by its segments and the rundowns), which the shepherd's stats count.
 const KINDS: [&str; 1] = ["shepherd"];
 /// A change the stats count that pushes no event shows within this.
 const STATS_SECS: u64 = 30;
