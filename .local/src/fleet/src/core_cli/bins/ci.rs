@@ -126,6 +126,8 @@ fn gh_read(cmd: &mut Command) -> (i32, String, String) {
     if let Some((_, why)) = held_now() {
         return (RATE_HELD, String::new(), why);
     }
+    let held = build_dir().map(|b| b.join("ci-gh-held"));
+    let now = agent_core::now_secs() as i64;
     cmd.stdin(std::process::Stdio::null());
     let Ok(o) = fleet_base::output(cmd) else {
         return (127, String::new(), "exit 127".to_string());
