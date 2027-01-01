@@ -15,7 +15,6 @@ use super::ci::{
 };
 use super::targets::crates;
 use super::{print_lines, short, usage};
-use std::path::Path;
 
 /// Separates the fields of a state, which travels through a bash variable between calls.
 const SEP: char = '\u{1f}';

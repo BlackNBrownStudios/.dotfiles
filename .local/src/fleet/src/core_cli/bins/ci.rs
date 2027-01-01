@@ -307,7 +307,7 @@ fn prune(parent: &Path) {
         .flatten()
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
-    all.sort_by(|a, b| b.0.cmp(&a.0));
+    all.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, p) in all.into_iter().skip(KEPT) {
         let _ = std::fs::remove_dir_all(&p);
     }

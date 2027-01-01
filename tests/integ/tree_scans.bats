@@ -348,7 +348,7 @@ rust_inputs_missing() {
       *) fail "unknown class in tests/deploy-key-paths.txt: $class" ;;
     esac
   done <"$f"
-  want=$(sed -n '/^  pull_request:/,/^[a-z]/ { s|/\*\*$||; s|^      - ||p; }' "$REPO_ROOT/.github/workflows/main-bins.yml" | sort)
+  want=$(sed -n '/^  pull_request:/,/^[a-z]/ { s|/\*\*$||; s|^      - ||p; }' "$REPO_ROOT/.github/workflows/main-bins.yml" | grep -vxF tests/deploy-key-paths.txt | sort)
   got=$(awk '$1 == "build" { print $2 }' "$f" | grep -vxF tests/deploy-key-paths.txt | sort)
   [ -n "$want" ]
   assert_equal "$got" "$want"

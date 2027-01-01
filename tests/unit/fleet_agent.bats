@@ -441,6 +441,10 @@ collect_tree() {
   cp -r "$REPO_ROOT/.local/lib" "$DOT/.local/"
   cp "$REPO_ROOT/.local/src/Cargo.toml" "$DOT/.local/src/"
   ln -s ../src/target/release/agent-queue "$DOT/.local/bin/agent-queue"
+  # agent-core stands in for the built one: `bins crate-links` names the one link and its binary
+  mkdir -p "$DOT/.local/src/target/release"
+  printf '#!/bin/sh\nprintf "agent-queue\\t%%s\\n" "%s/.local/src/target/release/agent-queue"\n' "$DOT" >"$DOT/.local/src/target/release/agent-core"
+  chmod +x "$DOT/.local/src/target/release/agent-core"
   local b
   for b in "$@"; do mkdir -p "$DOT/.local/src/${b%/*}" && echo bin >"$DOT/.local/src/$b" && chmod +x "$DOT/.local/src/$b"; done
 }
