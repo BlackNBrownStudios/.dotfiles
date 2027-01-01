@@ -140,6 +140,8 @@ AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/served.sh"   # served_first, after_turn, served_preempt
 # shellcheck source=../src/dotfiles-autopull/lib/build-named.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/build-named.sh"   # --build: installer_tools, staged_round, build_named
+# shellcheck source=../lib/prom-textfile.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"   # prom_textfile_target: where stuck.sh publishes
 # shellcheck source=../src/dotfiles-autopull/lib/stuck.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/stuck.sh"   # pass_pull: pull, and count a checkout it left (hc-2523)
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
