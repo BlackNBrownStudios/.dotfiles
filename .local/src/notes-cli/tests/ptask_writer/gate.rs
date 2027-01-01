@@ -86,7 +86,7 @@ fn a_gated_board_takes_a_hand_sessions_row_only_as_a_fault_or_the_persons_ask() 
         &h,
         &[HAND, TRIAGE_OFF],
         &["--why", "upkeep"],
-        "test(parser): add a regression test for quoted heredoc lines #size/s",
+        "fix(parser): the parser is slow, 9s on a 2 MB note #size/s",
     ));
     // A person at a terminal is never gated.
     ok(&add_as(
@@ -388,5 +388,166 @@ fn with_triage_off_fleet_dispatch_files_a_landed_epics_verify_row_and_the_gate_h
             && !board.contains("closes fast")
             && !board.contains("redraws"),
         "{board}"
+    );
+}
+
+/// The human, 2026-12-31: CI, test, build, deploy and marketing work reaches a board only as the
+/// person's ask. No reason a session gives lifts it; the one row an agent files on its own is
+/// shepherd's for a test red on 3 or more branches at once (fleet-states.md SHARED).
+#[test]
+fn a_gated_board_refuses_an_agents_ci_test_build_deploy_and_marketing_rows_and_passes_the_persons_and_shepherds(
+) {
+    let h = Home::new("gate-kind");
+    // NEGATIVE CONTROL: with no gate the same CI row files.
+    ok(&add_as(
+        &h,
+        &[HAND, TRIAGE_OFF],
+        &[],
+        "ci(lint): quarantine the flaky parser job #high #size/s",
+    ));
+    h.gate();
+    for (kind, row) in [
+        (
+            "CI",
+            "fix(ci): the lint job is flaky, 3 of 20 runs red #high #size/s",
+        ),
+        (
+            "test",
+            "test(parser): add a regression test for quoted heredoc lines #high #size/s",
+        ),
+        (
+            "build",
+            "fix(build): the release build fails on a clean checkout #high #size/s",
+        ),
+        (
+            "deploy",
+            "fix(deploy): the api rollout fails its health probe #high #size/s",
+        ),
+        (
+            "marketing",
+            "feat(mkt): a press kit for the next fest #high #size/s",
+        ),
+    ] {
+        let o = add_as(&h, &[HAND, TRIAGE_OFF], &["--why", "runtime-fault"], row);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(6), "{kind}: {row}: {err}");
+        assert!(
+            err.contains(&format!("never as {kind} work")) && err.contains("evidenced fault"),
+            "{kind}: {err}"
+        );
+    }
+    assert_eq!(
+        ids(&h.sheet()).len(),
+        1,
+        "nothing more filed: {}",
+        h.sheet()
+    );
+}
+
+/// What still passes the kind check: the person's ask, and shepherd's row for a test red on
+/// several branches at once, from shepherd alone.
+#[test]
+fn a_gated_board_takes_the_persons_ci_row_and_shepherds_shared_red_row() {
+    let h = Home::new("gate-kind-pass");
+    h.gate();
+    // NEGATIVE CONTROLS: shepherd's row from a session, and from another runner.
+    for env in [
+        vec![HAND, TRIAGE_OFF],
+        vec![("AGENTCTL_NAME", "fleet-bench"), TRIAGE_OFF],
+    ] {
+        let o = add_as(
+            &h,
+            &env,
+            &[],
+            "fix(test): parser.quoted red on several branches at once #high #size/s",
+        );
+        assert_eq!(
+            o.status.code(),
+            Some(6),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    // The person's ask, and shepherd's one row for a test red on several branches at once.
+    ok(&add_as(
+        &h,
+        &[HAND, TRIAGE_OFF],
+        &["--want", "human"],
+        "ci(lint): a lint job for the docs the person asked for #high #size/s",
+    ));
+    ok(&add_as(
+        &h,
+        &[("AGENTCTL_NAME", "shepherd"), TRIAGE_OFF],
+        &[],
+        "fix(test): parser.quoted red on several branches at once #high #size/s",
+    ));
+    let board = h.sheet();
+    assert_eq!(ids(&board).len(), 2, "{board}");
+    assert!(
+        board.contains("docs the person asked for") && board.contains("parser.quoted red"),
+        "{board}"
+    );
+}
+
+/// Inbox-triage filing a session's outbox line holds the same kinds: only the person's line and
+/// shepherd's shared-red line pass.
+#[test]
+fn a_gated_board_files_no_agents_ci_follow_up_but_the_persons_and_shepherds_shared_red_line() {
+    let h = Home::new("gate-kind-file");
+    h.gate();
+    let readme = h.0.join("notes/projects/current/demo/README.md");
+    fs::write(
+        &readme,
+        "# demo\nVersion: v0.1.0\n\n## Inbox\n\
+         - #agent #from/abcdef01 the lint job is flaky, 3 of 20 runs red\n\
+         - #agent #from/abcdef01 parser.quoted red on several branches at once\n\
+         - #agent #from/shepherd fix(test): parser.quoted red on several branches at once\n\
+         - the person wants a docs lint job\n\n## Tasks\n",
+    )
+    .unwrap();
+    let file = |pick: &str, row: &str, want: bool| {
+        let mut args = vec![
+            "ptask", "demo", "file", pick, "--owner", "agent", "--as", row, "--detail", GOAL,
+            "--detail", CHECK,
+        ];
+        if want {
+            args.extend(["--want", "human"]);
+        }
+        h.run(&args)
+    };
+    for (pick, row) in [
+        (
+            "lint job is flaky",
+            "fix(ci): the lint job is flaky #high #why/runtime-fault #size/s",
+        ),
+        (
+            "abcdef01 parser.quoted",
+            "fix(test): parser.quoted red on several branches at once #high #size/s",
+        ),
+    ] {
+        let o = file(pick, row, false);
+        assert_eq!(
+            o.status.code(),
+            Some(6),
+            "{pick}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    ok(&file(
+        "shepherd",
+        "fix(test): parser.quoted red on several branches at once #high #size/s",
+        false,
+    ));
+    ok(&file(
+        "docs lint job",
+        "ci(lint): a docs lint job #normal #size/s",
+        true,
+    ));
+    let board = h.sheet();
+    assert_eq!(ids(&board).len(), 2, "{board}");
+    assert!(
+        board.contains("#from/abcdef01 parser.quoted")
+            && board.contains("ci(lint): a docs lint job"),
+        "the refused lines wait in the inbox: {board}"
     );
 }

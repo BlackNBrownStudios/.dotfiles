@@ -480,21 +480,10 @@ mod tests {
         write(&st.join(SHEET), &sheet(mine));
         commit(&st, "ours");
         // The merge conflicts; the merged sheet is written below.
-        let merge = [
-            "-C",
-            &st.to_string_lossy(),
-            // A merge needs a committer even when it stops on a conflict; CI has no global identity.
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "merge",
-            "-q",
-            "--no-commit",
-            "other",
-        ]
-        .map(String::from);
-        let _ = fleet_base::output(Command::new("git").args(merge));
+        let _ = fleet_base::output(&mut agent_core::git_fixture::command(
+            &st,
+            &["merge", "-q", "--no-commit", "other"],
+        ));
         let both = "- [ ] epic(fix the sync) #plan/sync-fix <!-- id:ab-2 -->\n  Phase 2 of the plan x.md: go\n- [ ] other host row <!-- id:ab-1 -->\n";
         write(&st.join(SHEET), &sheet(both));
         commit(&st, "merge")

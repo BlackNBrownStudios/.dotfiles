@@ -356,9 +356,17 @@ EOF
   assert_success
   assert_called '-p 2222 kb@192.0.2.30 PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env '\''tmux-close'\'' '\''-L'\'' '\''lab'\'' '\''session'\'' '\''agent-1'\'''
   assert_not_called 'here -L'
-  # negative control: the same item with no host closes here.
+  # an item with no host: ran on an unknown machine, so nothing closes (ar-13004).
+  "$q" add --project game --slug fix-nohost "No host" >/dev/null
+  "$q" set fix-nohost session=lab:agent-4 origin=run >/dev/null
+  "$q" move fix-nohost running >/dev/null
+  run "$q" drop fix-nohost
+  assert_success
+  assert_output --partial "the item records no host:"
+  assert_not_called 'here -L'
+  # negative control: the same item recorded on this machine (setup's FLEET_HOST) closes here.
   "$q" add --project game --slug fix-hud "Fix the hud" >/dev/null
-  "$q" set fix-hud session=lab:agent-2 origin=run >/dev/null
+  "$q" set fix-hud session=lab:agent-2 origin=run host=workstation >/dev/null
   "$q" move fix-hud running >/dev/null
   run "$q" drop fix-hud
   assert_called 'here -L lab session agent-2'

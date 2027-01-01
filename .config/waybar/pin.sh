@@ -74,3 +74,4 @@ case "${1:-toggle}" in
             if running; then start "$(get_size)"; fi ;;
     *)      echo "usage: pin.sh {toggle|size|min|full|off|reload}" >&2; exit 2 ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
