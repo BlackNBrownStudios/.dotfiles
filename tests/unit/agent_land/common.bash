@@ -213,12 +213,10 @@ push) [ ! -f "$NOTES_FIXTURE/push.fail" ] || { cat "$NOTES_FIXTURE/push.fail" >&
 # merge commit's (rev-parse <m>^{tree}, 0123456789abcdef): a merge carrying a resolution or an edit
 merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; }
   [ "$2" != --write-tree ] || cat "$NOTES_FIXTURE/merge.tree" 2>/dev/null || echo 0123456789abcdef ;;
-# after-merge: the base's .agent-land/after-merge (none when absent)
-# show.<rev>:<path, / as _>: a file at a commit (nothing when absent)
+# after-merge: the base's .agent-land/after-merge (none when absent); show.<rev>:<path, / as _>: any other file (nothing when absent)
 # role-targets: the merged commit's .agent-land/role-targets (none when absent)
 show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2>/dev/null || exit 128 ;;
-  *:.agent-land/role-targets) cat "$NOTES_FIXTURE/role-targets" 2>/dev/null || exit 128 ;;
-  *) cat "$NOTES_FIXTURE/show.${2//\//_}" 2>/dev/null || true ;; esac ;;
+  *:.agent-land/role-targets) cat "$NOTES_FIXTURE/role-targets" 2>/dev/null || exit 128 ;; *) cat "$NOTES_FIXTURE/show.${2//\//_}" 2>/dev/null || true ;; esac ;;
 # tree/: the files of the commit git archive packs (an empty tar when absent)
 archive) mkdir -p "$NOTES_FIXTURE/tree"; out=-; [ "$3" != -o ] || out=$4; tar -C "$NOTES_FIXTURE/tree" -cf "$out" . ;;
 # diff.status: what `git diff --name-status` prints (nothing when absent)
