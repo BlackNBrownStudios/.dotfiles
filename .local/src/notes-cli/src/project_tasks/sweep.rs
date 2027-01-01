@@ -2,11 +2,12 @@
 
 use super::*;
 use crate::line_store;
+use agent_core::day;
 
 /// `notes ptask <name> start <query>` - mark the first matching open task in progress (`[/]`).
 /// A row already started is left as it is (exit 0, "already started"): start sets, it never
-/// toggles, so answering a gate with `start` cannot clear the mark (lesson 2748). `unstart`
-/// hands a row back.
+/// toggles, so answering a gate with `start` cannot clear the mark. `unstart` hands a row
+/// back.
 ///
 /// A row going to `[/]` with no id gets one, as [`add`] would have given it: a started row has
 /// a queue item, and the item joins its row by that id, which survives a retext. The new id
@@ -32,7 +33,7 @@ pub(super) fn start_as(e: RowEdit, running: bool) -> Result<i32> {
     let id = project_map::Registry::load()
         .and_then(|r| r.code(name))
         .map(|code| next_id(&dir, &code));
-    let today = chrono::Local::now().format("%m%d").to_string();
+    let today = day::text_as(day::today(), "%m%d");
     let verb = if running { "running" } else { "started" };
     let (rc, matched) = edit(e, verb, None, |l| {
         let row = started(l, id.as_deref());
@@ -319,7 +320,7 @@ pub(crate) fn sweep_file(
 /// `Version:` bump counts.
 pub(crate) fn sweep_ctx(dir: &Path, content: &str, rewrite: bool) -> project_sweep::Ctx {
     project_sweep::Ctx {
-        today: chrono::Local::now().date_naive(),
+        today: day::today(),
         shape: crate::config::sheet_shape(),
         aim: crate::rank::Aim::of_sheet(content),
         open: version_in(dir, content),
@@ -339,7 +340,7 @@ pub(crate) fn board_budget(dir: &Path, days: u32) -> u32 {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let shipped = crate::board::shipped_weight(&name, dir, today, BUDGET_WINDOW_DAYS.into());
     (shipped * days).div_ceil(BUDGET_WINDOW_DAYS)
 }
@@ -440,9 +441,9 @@ pub(crate) fn write_sheet(sheet: &Path, content: &str) -> Result<()> {
 
 /// The done rows on a sheet, as line ranges: each top-level checked task with its block, the
 /// row's brief as the sweep keeps it ([`md::brief_end`], a paragraph break included). A checked
-/// subtask under an open row is part of that row and stays. Why: this stopped at a blank, so the
-/// archive moved a brief's first paragraph and left the rest, which the row above then read as
-/// its own (ar-4554 took 70 lines of other items' steps, 2026-11-29, ar-6527).
+/// subtask under an open row is part of that row and stays. Why: stopping at a blank, the
+/// archive would move a brief's first paragraph and leave the rest, which the row above then
+/// reads as its own.
 pub(crate) fn done_rows(content: &str) -> Vec<std::ops::Range<usize>> {
     let lines: Vec<&str> = content.lines().collect();
     let mut out = Vec::new();
@@ -646,7 +647,7 @@ fn checked(matched: &str, line: &str, new: String, from: &str) -> Result<String>
 }
 
 /// `new`, the rewrite of the row `old`, as a row edit writes it: one priority tag, whatever the
-/// edit added (nc-70), and an epic with none it already had.
+/// edit added, and an epic with none it already had.
 pub(super) fn written(old: &str, new: String) -> String {
     projects::unrank_epic(old, md::one_priority(&new))
 }

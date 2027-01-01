@@ -12,8 +12,8 @@ use crate::ask::sys::{run, Opt, Ran};
 use crate::dispatch_constants::{
     setting, DISPATCH_START_SSH_S, DISPATCH_START_WAIT, WORKER_PULL_SECS,
 };
+use crate::said::say;
 use crate::store::caller::Caller;
-use fleet_base::call::say;
 use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -310,16 +310,17 @@ impl St {
         Ok(())
     }
 
-    /// The claude launch. A pin is not the lane's pick, so like --model it logs no lane run; either one
+    /// The model a claude start runs. A pin is not the lane's pick, so like --model it logs no lane run; either one
     /// records pin=1, so the model stays a pin when the item is requeued (P240 lost sonnet to opus,
-    /// ar-10913).
-    fn claude_cmd(&mut self) -> Result<(), i32> {
+    /// ar-10913). The worker's model is run as a pin and recorded as none: the next start reads the worker.
+    pub(super) fn claude_model(&mut self) {
         if !self.a.model.is_empty() {
             self.pin = true;
         } else {
             let pinned = super::launch::pin(&self.it);
             if !pinned.is_empty() {
-                (self.a.model, self.verdict, self.pin) = (pinned, Value::Null, true);
+                self.pin = !super::stage_worker::names_model(&self.it);
+                (self.a.model, self.verdict) = (pinned, Value::Null);
             }
         }
         if self.a.model.is_empty() {
@@ -328,6 +329,11 @@ impl St {
         if self.a.model.is_empty() {
             self.a.model = "opus".into();
         }
+    }
+
+    /// The claude launch.
+    fn claude_cmd(&mut self) -> Result<(), i32> {
+        self.claude_model();
         let brief = self.brief("claude")?;
         let (mode, cwd, model) = (
             key_text(&self.it, "mode"),

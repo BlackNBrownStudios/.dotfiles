@@ -1,6 +1,6 @@
 //! The gather's rules on hand-written input; tests/unit/day_log.bats runs the ops on stub sources.
 
-use super::{agents, board, ci, credits, epoch, filled, local, run_json, run_lines};
+use super::{agents, board, ci, credits, epoch, filled, gather, local, run_json, run_lines};
 use agent_core::fmt::round_to;
 use fleet_base::call::strs;
 use fleet_base::json::{self, Value};
@@ -322,4 +322,24 @@ fn a_repo_row_names_each_read_that_failed_and_reads_an_absent_repo_as_no_runs() 
         row(Err("no".into()), None, None),
         ("{}".into(), vec!["O/r ci-failures: no".to_string()])
     );
+}
+
+#[test]
+fn the_timeline_is_the_days_last_50_changes_over_every_machine_in_time_order() {
+    let d = fleet_base::test_util::Scratch::new("daylog-timeline");
+    let path = d.join("watch.log");
+    let log = agent_core::seglog::Log::at(&path).unwrap();
+    std::fs::write(&path, "2026-10-27 23:59  a:1  gone\n").unwrap();
+    for m in 10..60 {
+        log.append("one", format!("2026-10-28 08:{m}  a:1  n{m}"), 1 << 20)
+            .unwrap();
+    }
+    log.append("two", "2026-10-28 08:30  b:1  from two", 1 << 20)
+        .unwrap();
+    let got = json::texts(&Value::Arr(gather::timeline(&path, "2026-10-28")));
+    // 51 lines that day: the oldest goes, and the other machine's line sits at its own minute.
+    assert_eq!(got.len(), 50);
+    assert_eq!(got[0], "2026-10-28 08:11  a:1  n11");
+    assert_eq!(got[20], "2026-10-28 08:30  b:1  from two");
+    assert_eq!(got[49], "2026-10-28 08:59  a:1  n59");
 }

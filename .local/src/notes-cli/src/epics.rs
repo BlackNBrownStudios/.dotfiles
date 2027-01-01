@@ -68,10 +68,9 @@ impl Relink {
 /// in ([`Index::relink`]): its own, then for each parent it lacks the tree of the project that
 /// holds that row, looked for in `p`'s projects and then every profile's (a row id is unique
 /// across them). Why: a row's parent may sit in another project, and judged only in its own tree
-/// such a link was left as written, so rows were still filed under another project's closed
-/// parent after #4340 (ar-6522: hc-1484 under agent-runtime's ar-6357). A chain is judged in
-/// the one tree holding the parent: one that climbs out of it is left as written
-/// ([`Index::open_above`]).
+/// such a link is left as written, and the row is filed under another project's closed parent. A
+/// chain is judged in the one tree holding the parent: one that climbs out of it is left as
+/// written ([`Index::open_above`]).
 pub(crate) struct Parents(Vec<Index>);
 
 impl Parents {
@@ -124,7 +123,7 @@ fn project_dirs(p: &crate::config::Profile) -> impl Iterator<Item = (String, Pat
 /// The project holding row `id`, other than the one at `from`, as (name, dir, its tree naming
 /// `id`), looked for as [`Parents::of`] looks. Why: a row's parent may sit in another project,
 /// and a close judged only in the child's tree never found it, so the parent stayed open after
-/// its last child closed (ar-10233).
+/// its last child closed.
 pub(crate) fn holder(
     p: &crate::config::Profile,
     from: &Path,
@@ -182,9 +181,8 @@ pub(crate) fn parent_of(line: &str) -> Option<String> {
 /// rows), a red's row (it closes when the red clears, [`project_tasks::Cause::is_red`]), or a row
 /// whose title or brief names a plan's open phases (`6 phases left`, `open phases of the plan`,
 /// `(plan <slug>)`). `details` are the lines under the row; a nested task line is a child's own
-/// text and is not read. Why: ar-3849 (4 open plan phases) and ar-718 (`#requested`, 6 phases
-/// left) closed when one child did, ar-5834; ar-10505 closed with its split rows while its watch
-/// was still tripped, so reds_unfixed read a red with no owner (ar-11104).
+/// text and is not read. Why: such a row closed with one child drops its open phases, and a red
+/// closed while its watch is still tripped leaves the red with no owner.
 pub(crate) fn has_own_work(line: &str, details: &[String]) -> bool {
     if md::find_hashtags(line).iter().any(|t| t == "#requested")
         || project_tasks::Cause::of(line).is_some_and(|c| c.is_red())
@@ -377,7 +375,7 @@ pub(crate) struct EpicProgress {
     pub standing: bool,
     /// The human parked it: a detail line `parked <date> (ask <id>` ([`has_park_line`]). A parked
     /// epic waits on a decision, so no verify item is filed for it and no gap row against the
-    /// park. Why: verify-ar-3691-74 filed a supply gap on a parked epic (ar-12001).
+    /// park.
     pub parked: bool,
     /// What closed it, empty on an open epic.
     pub proof: String,
@@ -575,7 +573,7 @@ impl Index {
 
     /// How a row under `parent` moves once `parent` has closed ([`Index::open_above`]), or None
     /// when it is open or this tree cannot judge it. The one rule for every verb that writes or
-    /// keeps an `#of/` link, so no verb leaves an open row under a closed one (ar-6522).
+    /// keeps an `#of/` link, so no verb leaves an open row under a closed one.
     pub(crate) fn relink(&self, parent: &str) -> Option<Relink> {
         let onto = self.open_above(parent)?;
         Some(Relink {
@@ -963,6 +961,7 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::day::{self, Day};
     use std::path::PathBuf;
 
     const V14: Option<V> = Some((1, 4, 0));
@@ -987,8 +986,8 @@ mod tests {
         dir
     }
 
-    fn today() -> chrono::NaiveDate {
-        chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap()
+    fn today() -> Day {
+        day::new(2026, 11, 5).unwrap()
     }
 
     const HUMAN: &str = "\

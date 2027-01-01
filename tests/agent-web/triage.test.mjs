@@ -1,10 +1,11 @@
 // Unit tests for Flow's inbox panel (.local/src/agent-web/static/triage.js, `#flow/inbox`), run by
 // `node --test` from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm
-// context; the DOM, fetch, prompt and confirm are stubs. What the review holds is
+// context; the DOM, fetch and prompt are stubs. What the review holds is
 // hub_core::intake_review and what each button runs is action_table's intake rows, both tested in
 // Rust; this checks the page draws the server's page of lines on the shared table (its view keys
 // under `i` in the read, the summary's headers and bar), gates each action on its line, that every
-// button posts its action-table row with the params that row takes, and that a project's inbox
+// button posts its action-table row with the params that row takes, a row that confirms only once
+// its question under the line (actbar.js) is answered, and that a project's inbox
 // switch posts Settings' writer, and that a click on a line opens it in place with its steps and
 // twins read on open.
 import { test } from "node:test";
@@ -60,6 +61,8 @@ const REVIEW = {
   live: ["0123456789", "abcdefabcd"],
 };
 
+TABLE.picks = { sums: [], rows: LINES.map((_, i) => ({ key: `l${i}` })) };
+
 // Serialized hub-core parts beside the task rows; action tests use the real shared drawer.
 const cols = ["title", "project", "source", "since", "hold", "answer"].map((key, i) => ({ key, name: ["line", "project", "source", "age", "why held", "kept answer"][i], num: key === "since" }));
 const fixtureTable = () => ({ kind: "table", pre: "i", id: "qi", hint: "search, or project:dotfiles source:red -owner:agent", view: TABLE, cols,
@@ -88,30 +91,44 @@ const TRACE = { rows: [{ id: "ar-12", steps: [
   { phase: "row", at: NOW - 60, word: note("row ar-12 opened"), by: "inbox-triage", n: 1, last: NOW - 60, link: "#projects/rows/ar-12" },
 ] }] };
 const TWINS = { twins: [{ id: "ar-9", percent: 81, text: { role: "note", text: "P6 review again" }, owner: "agent" }] };
-let posts = [], prompts = [], asks = [], reads = [];
+// The rows the panel posts, as GET /api/action serves them (hub_core action_table/intake.rs).
+const prm = (name, required = true) => ({ name, kind: "line", required });
+const SHEET = [prm("target"), prm("project"), prm("owner", false), prm("profile", false)];
+const actRow = (name, params, confirm = "once") => ({ name, label: { edit: "Edit", drop: "Drop", move: "Move", restore: "Restore", apply: "Apply", propose: "Propose" }[name.split("-")[1]] || name, describe: name, danger: false, confirm, on: "intake", params });
+const ACTS = [
+  actRow("intake-propose", [prm("project", false)]), actRow("intake-apply", [prm("only")]),
+  actRow("intake-change", [prm("target"), prm("action"), ...["project", "lane", "rows", "id", "why"].map((k) => prm(k, false))], "no"),
+  actRow("outbox-move", [prm("target"), prm("project")]), actRow("outbox-drop", [prm("target"), prm("why", false)]), actRow("outbox-edit", [prm("target"), prm("to")]),
+  actRow("inbox-drop", [...SHEET, prm("why", false)]), actRow("inbox-edit", [...SHEET, prm("to")]), actRow("inbox-restore", SHEET), actRow("captures-restore", [prm("target")]),
+];
+let posts = [], prompts = [], reads = [];
+// The refusal the next write is answered with, "" for none.
+let refuse = "";
 const ctx = vm.createContext({
   console, document: doc, window: { addEventListener() {} }, location: { reload() {} },
   setTimeout: () => 0, clearTimeout() {}, URLSearchParams,
   prompt: (q) => { prompts.push(q); return ctx.answer; },
-  confirm: (q) => { asks.push(q); return true; },
   fetch: async (path, opts) => {
-    if (opts && opts.method === "POST") posts.push([path, JSON.parse(opts.body)]);
-    else reads.push(path);
-    const body = path.startsWith("/api/tasks/inbox") ? REVIEW : path.startsWith("/api/log/intake") ? TRACE : path.startsWith("/api/intake/twins") ? TWINS : { action: "x", output: "answer changed" };
+    if (opts && opts.method === "POST") {
+      posts.push([path, JSON.parse(opts.body)]);
+      if (refuse) return { ok: false, status: 400, statusText: "", headers: { get: () => "text/plain" }, text: async () => refuse };
+    } else reads.push(path);
+    const body = path === "/api/action" ? ACTS : path.startsWith("/api/tasks/inbox") ? REVIEW : path.startsWith("/api/log/intake") ? TRACE : path.startsWith("/api/intake/twins") ? TWINS : { action: "x", output: "answer changed" };
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" };
   },
 });
 // What intake.js takes from scripts this page does not load: queue.js's read of the intake record,
 // which an opened line reads too, and settings.js's gates prefix.
 vm.runInContext('const INTAKE_TRACE_API = "/api/log/intake", GATES_PRE = "gb";', ctx);
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "app.js", "table.js", "page.js", "triage.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "select.js", "page.js", "triage.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (code) => vm.runInContext(code, ctx);
 run("st.tab = 'flow'");
+await run("abLoad()");
 
 async function shown() {
-  run('triSelect("waiting"); tri.approved.clear(); tri.said = null;');
+  run('triSelect("waiting"); PICKED.clear(); tri.said = null; AB.armed = {}; AB.vals = {}; AB.msg = {};');
   await run("TRIAGE.show(), triRead()");
-  posts = []; prompts = []; asks = []; reads = [];
+  posts = []; prompts = []; reads = [];
   return panel.innerHTML;
 }
 // A click on the control drawn as data-t=t (data-i=i), as the panel's one listener gets it.
@@ -119,6 +136,25 @@ const click = async (t, i, extra = {}) => {
   const b = { dataset: { t, i: String(i) }, disabled: false, tagName: "BUTTON", ...extra };
   for (const f of on.click) await f({ target: { closest: () => b } });
   await run("triRead()");
+};
+// The shared selection (select.js) as the drawn page finds it: a ticked line is an approved one.
+const PICKS = 'pickView("qi-body", "", { sums: [], rows: tri.data.rows.map((r) => [r.key]) })';
+const tick = (i) => run(`pickTick(${PICKS}, ${i}, true)`);
+const bar = () => run(`pickBar(${PICKS})`);
+const apply = () => run(`pickActs(${PICKS})[0].run()`);
+// The question open in the panel or the selection's bar: its bar's key and its HTML, null when none is asked.
+const asked = () => {
+  const key = run("Object.keys(AB.armed)[0]");
+  if (!key) return null;
+  const page = panel.innerHTML + bar(), at = page.indexOf(`data-abar="${run(`esc(${JSON.stringify(key)})`)}"`);
+  assert.ok(at > 0, `the page draws the question asked on ${key}`);
+  return { key, html: page.slice(at).split("</tr>")[0] };
+};
+// A press on the open question's button (abgo, its Yes; abno, Cancel) with `typed` in its inputs.
+const press = async (what, typed = {}) => {
+  const { key } = asked();
+  run(`Object.assign(AB.vals[${JSON.stringify(key)}] ||= {}, ${JSON.stringify(typed)}); abPress(${JSON.stringify(key)}, { ${what}: "" })`);
+  for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r));
 };
 const row = (h, text) => h.split("<tr").find((r) => r.includes(text));
 
@@ -137,7 +173,8 @@ test("the inbox is the shared table: its bar, sortable headers, state tiles, and
   assert.match(h, /data-fkey="owner"/, "the undrawn owner column's facet is in the bar");
   assert.doesNotMatch(h, /<table>|class="rec"/, "no bare table");
   assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>.*: on/);
-  assert.match(h, /data-t="apply" data-pending="tri:apply" data-lock="tri" data-off disabled>Apply 0 approved</);
+  assert.match(h, /<tr data-picks="/, "its rows can be ticked");
+  assert.doesNotMatch(h, /data-t="(approve|apply)"/, "the panel draws no box or Apply of its own");
   const kept = row(h, "fix waybar chip"), inbox = row(h, "P6 review");
   assert.match(kept, /fix waybar chip/);
   assert.match(kept, /class="muted">outbox/);
@@ -165,12 +202,13 @@ test("a search, a tile or a sort reads the server's view under the i keys, and t
 
 test("an approval outlives a view change while its line still waits, and goes once it does not", async () => {
   await shown();
-  await click("approve", 0, { checked: true });
-  assert.match(panel.innerHTML, /Apply 1 approved/);
+  tick(0);
+  tick(2);
+  assert.match(bar(), /Apply 2 approved/);
   REVIEW.live = ["abcdefabcd"];
   try {
     await run("triRead()");
-    assert.match(panel.innerHTML, /Apply 0 approved/, "pruned by live, not by the rows on screen");
+    assert.match(bar(), /Apply 1 approved/, "pruned by live, not by the rows on screen");
   } finally { REVIEW.live = ["0123456789", "abcdefabcd"]; }
 });
 
@@ -204,8 +242,11 @@ test("a line acts only as far as it can: no kept answer moves or drops, an inbox
   assert.doesNotMatch(inbox, /data-t="move"/, "notes outbox move takes outbox lines only");
   assert.match(inbox, /data-t="drop" data-i="2"[^>]*>Drop</, "a project line drops through its sheet");
   assert.match(off, /inbox off: no sweep reads it/);
-  assert.match(off, /data-t="approve" data-i="3" aria-label="approve"[^>]* disabled/);
-  assert.match(off, /<td[^>]*><input type="checkbox" data-t="approve"/, "the tick box leads the line's cell");
+  for (const [i, why] of [[1, /Propose makes one/], [3, /inbox is off/], [4, /agent sheet/]]) {
+    assert.match(run(`pickOff(${PICKS}, ${i})`), why);
+    tick(i);
+  }
+  assert.equal(bar(), "", "a line with nothing to apply is never ticked");
   assert.match(off, /data-t="drop" data-i="3"[^>]*>Drop</, "a drop needs no sweep");
   const agent = row(h, "an agent note");
   assert.match(agent, /agent sheet: no sweep reads it/);
@@ -215,13 +256,26 @@ test("a line acts only as far as it can: no kept answer moves or drops, an inbox
 
 test("approved lines apply together through intake-apply, after its one ask", async () => {
   await shown();
-  await click("approve", 0, { checked: true });
-  await click("approve", 2, { checked: true });
-  assert.match(panel.innerHTML, /data-t="apply" data-pending="tri:apply" data-lock="tri">Apply 2 approved</);
-  await click("apply");
+  tick(0);
+  tick(2);
+  assert.match(bar(), /data-pact="0" data-pending="tri:apply" data-lock="tri">Apply 2 approved</);
+  await apply();
+  assert.deepEqual(posts, [], "nothing goes before the Yes");
+  assert.match(asked().html, /File the 2 approved lines as their kept answers say\?/);
+  await press("abgo");
   assert.deepEqual(posts, [["/api/action/intake-apply", { only: "0123456789,abcdefabcd", confirm: true }]]);
-  assert.equal(asks.length, 1);
   assert.match(panel.innerHTML, /answer changed/);
+  assert.equal(asked(), null, "the question goes with its run");
+});
+
+test("an approval changed under an asked Apply drops the question, which names the lines approved before it", async () => {
+  await shown();
+  tick(0);
+  await apply();
+  assert.match(asked().html, /File the 1 approved line as/);
+  tick(2);
+  assert.equal(asked(), null);
+  assert.deepEqual(posts, []);
 });
 
 test("File as, Dup of, Skip and To sheet change the kept answer; an empty answer to Dup or Skip runs nothing", async () => {
@@ -239,42 +293,49 @@ test("File as, Dup of, Skip and To sheet change the kept answer; an empty answer
     ["/api/action/intake-change", { target: "abcdefabcd", action: "skip", why: "said twice" }],
     ["/api/action/intake-change", { target: "abcdefabcd", action: "file", lane: "human" }],
   ]);
-  assert.deepEqual(asks, [], "intake-change asks nothing");
+  assert.equal(asked(), null, "intake-change asks nothing");
 });
 
 test("Move and Drop route an outbox line by its raw words through notes outbox", async () => {
   await shown();
   const sel = { dataset: { t: "move", i: "1" }, value: "game" };
   for (const f of on.change) await f({ target: { closest: () => sel } });
-  await run("triRead()");
-  ctx.answer = "";
+  assert.match(asked().html, /Move (&quot;|")new idea(&quot;|") to game(&#39;|')s inbox\?/);
+  assert.doesNotMatch(asked().html, /data-abin/, "a move has nothing to type");
+  await press("abgo");
   await click("drop", 0);
-  ctx.answer = null;
+  await press("abgo");
   await click("drop", 1);
+  await press("abno");
+  assert.equal(asked(), null, "Cancel drops the question, never the line");
   assert.deepEqual(posts, [
     ["/api/action/outbox-move", { target: "- new idea", project: "game", confirm: true }],
-    ["/api/action/outbox-drop", { target: "- fix waybar chip", why: "", confirm: true }],
+    ["/api/action/outbox-drop", { target: "- fix waybar chip", confirm: true }],
   ]);
-  assert.equal(asks.length, 1, "the move asks; the drop's prompt was its ask, and a cancelled prompt drops nothing");
+  assert.deepEqual(prompts, []);
   assert.equal(sel.value, "", "the picker resets for the next move");
 });
 
 test("Drop takes a project's line out through inbox-drop, with its project and the sheet's owner", async () => {
   await shown();
-  ctx.answer = "row ar-1 done";
   await click("drop", 2);
-  ctx.answer = "";
+  const q = asked().html;
+  assert.match(q, /from agent-runtime(&#39;|')s inbox\?/);
+  assert.deepEqual([...q.matchAll(/data-abin="(\w+)"/g)].map((m) => m[1]), ["why"], "the one input is the why: the line's place is given, a blank profile too");
+  await press("abgo", { why: "row ar-1 done" });
   await click("drop", 4);
+  await press("abgo");
   assert.deepEqual(posts, [
     ["/api/action/inbox-drop", { target: "- [ ] P6 review", project: "agent-runtime", owner: "human", why: "row ar-1 done", confirm: true }],
-    ["/api/action/inbox-drop", { target: "- an agent note", project: "agent-runtime", owner: "agent", why: "", confirm: true }],
+    ["/api/action/inbox-drop", { target: "- an agent note", project: "agent-runtime", owner: "agent", confirm: true }],
   ]);
-  assert.match(prompts[0], /from agent-runtime's inbox\?/);
 });
 
 test("Propose runs the dry run, and a part the review could not read says so above the rows", async () => {
   await shown();
   await click("propose");
+  assert.match(asked().html, /run a triage dry run over every waiting line/);
+  await press("abgo");
   assert.deepEqual(posts, [["/api/action/intake-propose", { confirm: true }]]);
   run(`tri.data.page[0].parts.unshift({ kind: "line", runs: [{ text: { text: "not read: notes inbox-triage --report --json: no such command" }, tone: "bad" }] }); tri.render();`);
   assert.match(panel.innerHTML, /class="bad">not read: notes inbox-triage --report --json: no such command<\/span>/);
@@ -283,18 +344,29 @@ test("Propose runs the dry run, and a part the review could not read says so abo
 
 test("Edit writes exact words on outbox and project lines, including a switched-off inbox", async () => {
   await shown();
-  ctx.answer = "fixed words #high";
   await click("edit", 0);
+  assert.match(asked().html, /data-abin="to"[^>]* value="fix waybar chip"/, "it starts from the line as written");
+  await press("abgo", { to: "fixed words #high" });
   await click("edit", 3);
-  ctx.answer = null;
+  await press("abgo", { to: "fixed words #high" });
   await click("edit", 2);
-  ctx.answer = "   ";
-  await click("edit", 2);
+  await press("abgo", { to: "   " });
+  assert.match(asked().html, /Type to first\./, "blank words are no edit");
+  await press("abno");
   assert.deepEqual(posts, [
     ["/api/action/outbox-edit", { target: "- fix waybar chip", to: "fixed words #high", confirm: true }],
     ["/api/action/inbox-edit", { target: "- jump", project: "game", owner: "human", to: "fixed words #high", confirm: true }],
   ]);
   assert.match(panel.innerHTML, /data-t="edit"/);
+});
+
+test("a refused edit says why under its line and keeps the words typed", async () => {
+  await shown();
+  await click("edit", 0);
+  refuse = "no such line";
+  try { await press("abgo", { to: "better words" }); } finally { refuse = ""; }
+  assert.match(asked().html, /value="better words"/);
+  assert.match(asked().html, /Edit \(- fix waybar chip\) failed\. .*no such line/);
 });
 
 test("Dropped offers Restore with the exact stamped line and profile", async () => {
@@ -304,13 +376,13 @@ test("Dropped offers Restore with the exact stamped line and profile", async () 
   assert.match(panel.innerHTML, /data-t="restore"/);
   assert.match(run("st.views.flow"), /iview=dropped/);
   assert.match(panel.innerHTML, /stale/);
-  assert.doesNotMatch(panel.innerHTML, /data-t="apply"/);
-  const result = JSON.parse(run(`JSON.stringify(TRI_ACTS.restore(triDropped.data.rows[0]))`));
+  assert.doesNotMatch(panel.innerHTML, /data-t="propose"/);
+  const result = JSON.parse(run(`JSON.stringify(TRI_ASKS.restore(triDropped.data.rows[0]))`));
   assert.deepEqual(result.slice(0, 2), ["inbox-restore", { target: gone.raw, project: "game", owner: "agent", profile: "work" }]);
   assert.match(result[2], /Restore "jump"/);
   // A captures line has no owner either, and goes back to the captures, not the outbox.
   const capture = { ...gone, from: "captures", profile: "", owner: null };
-  const back = JSON.parse(run(`JSON.stringify(TRI_ACTS.restore(${JSON.stringify(capture)}))`));
+  const back = JSON.parse(run(`JSON.stringify(TRI_ASKS.restore(${JSON.stringify(capture)}))`));
   assert.deepEqual(back.slice(0, 2), ["captures-restore", { target: gone.raw }]);
   assert.match(back[2], /to the captures\?/);
   run('triSelect("waiting")');

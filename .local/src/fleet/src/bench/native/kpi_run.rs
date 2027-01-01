@@ -93,7 +93,7 @@ fn file_of(flag: &str, (rc, text): (i32, String), args: &mut Vec<String>) -> Opt
 /// show - rather than an old number. An agent-ask that cannot be read gives no ask KPIs, and merges
 /// that cannot be read give null churn KPIs, never 0. Every read runs at once.
 fn live(t: i64, cache: &Cache) -> String {
-    let [asks, comms, judge, owners, unrecorded, pool, merges] = std::thread::scope(|s| {
+    let [asks, comms, judge, owners, unrecorded, pool, merges] = crate::stream::scope(|s| {
         let rc0 = |text: String| (0, text);
         [
             s.spawn(|| run_cmd("BENCH_ASKS_ALL_CMD", &[], &[])),
@@ -180,7 +180,7 @@ fn json_of(t: i64, counts: &str, live: &str, past: bool) -> Option<Value> {
     }
 }
 
-/// The KPI object as of `t`, read through BENCH_READ_CACHE when it is set; None when it cannot be
+/// The KPI object as of `t`, read through a cache of its own; None when it cannot be
 /// read. fleet-triage's improve and retro verbs call it in process.
 pub fn kpi_now(t: i64) -> Option<Value> {
     let cache = Cache::open().ok()?;
@@ -190,7 +190,7 @@ pub fn kpi_now(t: i64) -> Option<Value> {
 /// The KPI object as of `t` and the ledger counts it graded, the counts and the live KPIs taken at
 /// once. `chain` is the chain section, counted with the rest when none.
 pub(super) fn now_of(t: i64, cache: &Cache, chain: Option<String>) -> Option<(Value, String)> {
-    let (counts, live) = std::thread::scope(|s| {
+    let (counts, live) = crate::stream::scope(|s| {
         let counts = s.spawn(move || ledger_run::counts(t, cache, chain));
         let live = s.spawn(move || live(t, cache));
         (

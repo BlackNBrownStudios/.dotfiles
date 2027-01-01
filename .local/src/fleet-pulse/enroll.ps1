@@ -8,7 +8,7 @@
 #
 # DO YOU DRIVE THIS BOX THROUGH WSL? Then enroll INSIDE WSL instead:
 #
-#     ~/.dotfiles/.local/src/fleet-pulse/enroll.sh --name <name> --group <group>
+#     agent-core fleet-pulse enroll --name <name> --group <group>
 #
 # That path needs no Windows admin and no Windows scheduler, and it NEVER draws a
 # window. This script cannot make that last promise: it registers a task with
@@ -17,7 +17,7 @@
 # times a day). The clean native fix is -LogonType S4U (session 0, no desktop), but
 # it needs SeBatchLogonRight, which a managed image may deny - and a non-persistent
 # VDI may not keep the task across a reboot regardless. On a VDI you only ever use
-# via WSL, none of that is worth fighting: use enroll.sh. See README.md.
+# via WSL, none of that is worth fighting: use `agent-core fleet-pulse enroll`. See README.md.
 #
 # This script is for NATIVE Windows hosts (no WSL in the loop).
 #

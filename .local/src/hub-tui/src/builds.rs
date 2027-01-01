@@ -468,7 +468,10 @@ pub mod tests {
             ..fixture()
         };
         let out: Vec<String> = quarantine(&bad, p, 140, 2).iter().map(plain).collect();
-        assert_eq!(out[1], "quarantine.json: expected value", "{out:?}");
+        assert_eq!(
+            out[1], "Quarantine Read failed quarantine.json: expected value",
+            "{out:?}"
+        );
     }
 
     #[test]

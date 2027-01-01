@@ -467,7 +467,8 @@ fn pass_prelude(pass: &mut Pass) -> Result<(), String> {
     pass_reset(pass)?;
     if !pass.dry {
         // This pass counts its own holds (pass_held); a kick shares pass_reset, so not there.
-        let _ = std::fs::write(super::kickprep::pass_held_file(), "");
+        let held = super::kickprep::pass_held_file();
+        agent_core::files::report_write(held.as_ref(), std::fs::write(&held, ""));
         triage_pass(pass);
         mark(pass, "triage");
     }
@@ -706,7 +707,7 @@ fn pass_lock_busy(pass: &mut Pass) -> Result<i32, String> {
     let blind = pass.dir.join(".blind");
     let seen = std::fs::read_to_string(&blind).unwrap_or_default();
     if !pass.dry && seen.trim_end_matches('\n') != oldest {
-        let _ = std::fs::write(&blind, format!("{oldest}\n"));
+        agent_core::files::report_write(&blind, std::fs::write(&blind, format!("{oldest}\n")));
         said(super::switch::dispatch_event(
             pass,
             &["dispatch-blind", "-", &why],
@@ -833,7 +834,12 @@ fn triage_pass(pass: &mut Pass) {
         },
     );
     if !r.ok() {
-        let last = r.out.lines().last().unwrap_or("");
+        // the pass's own timing line (ar-13231) ends every real pass, so the failure named is the last line before it
+        let last = r
+            .out
+            .lines()
+            .rfind(|l| !l.starts_with("fleet-bench: triage: timing "))
+            .unwrap_or("");
         pass.run.triage_failed = last.chars().take(TRIAGE_WHY).collect();
     }
     for line in triage_lines(&r.out) {

@@ -50,6 +50,7 @@ impl Row for Verdict {
     ];
     const STATES: &'static [&'static str] = &["all", "dispatch", "skip", "failed", "error"];
     const FACETS: &'static [&'static str] = &["project", "owner", "verdict"];
+    const KEY: &'static [&'static str] = &["when", "project", "row"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "row";
     const GLANCE: &'static [&'static str] = &["when", "verdict", "reason"];

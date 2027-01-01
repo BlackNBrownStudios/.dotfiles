@@ -345,7 +345,7 @@ def text(r):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fleet-sessions stages")
-    ap.add_argument("--log", required=True, help="the shepherd ledger's watch.log (fleet-sessions passes $LEDGER/watch.log)")
+    ap.add_argument("--log", required=True, help="watch.log in time order (fleet-sessions pipes every machine's segments to /dev/stdin)")
     ap.add_argument("--state", required=True, help="fleet-sessions' state.json, which carries vocab.finished")
     ap.add_argument("--from", dest="start", type=int)
     ap.add_argument("--to", dest="end", type=int)

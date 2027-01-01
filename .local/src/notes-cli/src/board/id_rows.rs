@@ -1,34 +1,34 @@
 //! Rows found by id in every profile, and whether a row's work can still close done: the rows
-//! `notes board --json --id` prints, and the check `ptask drop --dup` makes of its target (ar-5747).
+//! `notes board --json --id` prints, and the check `ptask drop --dup` makes of its target.
 
-use super::{rows_by_id, FeedRow};
+use super::{rows_where, with_id, FeedRow};
 use crate::config::{self, Profile};
 use crate::daily;
+use agent_core::day::{self, Day};
 use anyhow::{bail, Result};
-use chrono::Local;
 
-/// The rows with these ids wherever they sit, in every profile in board order ([`rows_by_id`]).
-pub(super) fn rows_with_ids(ids: &[String], today: chrono::NaiveDate) -> Result<Vec<FeedRow>> {
+/// The rows whose line `wanted` picks wherever they sit, in every profile in board order ([`rows_where`]).
+pub(super) fn every_row_where(wanted: &dyn Fn(&str) -> bool, today: Day) -> Result<Vec<FeedRow>> {
     let mut rows = Vec::new();
     let layout = config::board_layout().unwrap_or_default();
     for name in layout.sort(config::all_profile_names()?) {
         let Ok(p) = config::resolve(Some(&name)) else {
             continue;
         };
-        rows.extend(profile_rows(&p, ids, today));
+        rows.extend(profile_rows(&p, wanted, today));
     }
     Ok(rows)
 }
 
-/// The rows of one profile with these ids ([`rows_by_id`]), project by project.
-fn profile_rows(p: &Profile, ids: &[String], today: chrono::NaiveDate) -> Vec<FeedRow> {
+/// The rows of one profile whose line `wanted` picks ([`rows_where`]), project by project.
+fn profile_rows(p: &Profile, wanted: &dyn Fn(&str) -> bool, today: Day) -> Vec<FeedRow> {
     let automation = config::automation(&p.name);
     let mut rows = Vec::new();
     for (proj, summary) in daily::discover_project_dirs(p) {
         let Some(dir) = summary.parent() else {
             continue;
         };
-        for mut r in rows_by_id(&p.name, &proj, dir, today, ids) {
+        for mut r in rows_where(&p.name, &proj, dir, today, wanted) {
             r.automation = automation;
             rows.push(r);
         }
@@ -43,18 +43,17 @@ const DUP_HOPS: usize = 4;
 /// dead: the row, followed through each dup close to the row it was folded into, was dropped, no
 /// row has the id, or the chain is longer than [`DUP_HOPS`]. `None` when it is open anywhere or
 /// closed done. Each id is looked for in `p` first, then in every profile (a row id is unique
-/// across them). Why: on 2026-11-29 a cleanup dup-closed 120 sheet copies into their own dropped
-/// agent rows, and the rows gated on the copies waited for good (ar-5747).
+/// across them). Why: a row gated on one dup-closed into dropped work waits for good.
 fn dead_work(p: &Profile, id: &str) -> Result<Option<String>> {
-    let today = Local::now().date_naive();
+    let today = day::today();
     let first = id.trim().to_lowercase();
     let mut id = first.clone();
     let mut via = String::new();
     for _ in 0..=DUP_HOPS {
         let ids = std::slice::from_ref(&id);
-        let mut rows = profile_rows(p, ids, today);
+        let mut rows = profile_rows(p, &with_id(ids), today);
         if rows.is_empty() {
-            rows = rows_with_ids(ids, today)?;
+            rows = every_row_where(&with_id(ids), today)?;
         }
         let dead = match row_work(&rows) {
             Work::Kept => return Ok(None),
@@ -117,9 +116,8 @@ pub(crate) fn drop_stamp(p: &Profile, why: Option<&str>, dup: Option<&str>) -> R
 /// Refuse `drop --dup <d>` when `d`'s work can never close done ([`dead_work`]): `d`
 /// was dropped, folded on into a dropped row, or names no row. A dup says this row's work lives on
 /// in `d`, so one into dead work closes it as if delivered, and names none of the rows gated on it.
-/// Why: on 2026-11-29 a cleanup read `notes board --json`'s `state: done` on 119 dropped agent rows
-/// as finished and closed the open human-sheet copy each one's needs-person work had moved to as
-/// its dup, and the rows gated on those copies were left on gates that never clear (ar-5747).
+/// Why: `notes board --json` gives a dropped row `state: done` too, so a cleanup can take it for
+/// finished work.
 fn refuse_dup_into_dead_work(p: &Profile, dup: Option<&str>) -> Result<()> {
     let Some(d) = dup else {
         return Ok(());
@@ -140,7 +138,7 @@ mod tests {
     use crate::project_tasks::inbox_tests::{row_of, vault};
     use crate::project_tasks::{drop, Pick};
 
-    // ar-5747: a chain of dup closes longer than `agent-queue gate` follows reads dead there, so a
+    // A chain of dup closes longer than `agent-queue gate` follows reads dead there, so a
     // dup into its far end is refused; one hop shorter is followed to the open row and closes.
     #[test]
     fn a_dup_past_the_gates_hop_limit_is_refused() {
@@ -165,9 +163,8 @@ mod tests {
         assert!(err.contains("folded more than 4 times"), "{err}");
     }
 
-    // ar-5747: a dup into a dropped row is refused and writes nothing, since it would close the
-    // row's work as if delivered (2026-11-29: 119 sheet copies dup-closed into their own dropped
-    // agent rows). The target is followed as `agent-queue gate` follows it.
+    // A dup into a dropped row is refused and writes nothing, since it would close the
+    // row's work as if delivered. The target is followed as `agent-queue gate` follows it.
     #[test]
     fn a_dup_into_a_dropped_row_is_refused_and_one_into_a_kept_row_closes() {
         let v = vault(

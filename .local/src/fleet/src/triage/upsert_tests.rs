@@ -109,7 +109,14 @@ fn a_rows_cause_is_the_pair_of_its_marker() {
     ));
     assert_eq!(r[0].text, "check(watch): spend tripped since x");
     assert_eq!(r[0].cause, "check.watch:spend+tripped+since");
-    assert_eq!((r[0].id(), r[0].started()), (Some("ar-1"), false));
+    assert_eq!(
+        (r[0].id().as_deref(), r[0].started()),
+        (Some("ar-1"), false)
+    );
+    // the id is read wherever it stands in the marker, and only a whole one
+    let id = |m: &str| upsert::rows(&listed(" ", "x", m))[0].id();
+    assert_eq!(id("by:me id:ar-3").as_deref(), Some("ar-3"));
+    assert_eq!(id("id:ar-3z"), None);
     // a lone cause with no origin is no cause (notes Cause::of)
     let r = upsert::rows(&listed("/", "x", "id:ar-2 cause:a.b:c"));
     assert_eq!((r[0].cause.as_str(), r[0].started()), ("", true));
@@ -135,7 +142,6 @@ fn a_keys_rows_are_its_causes_else_those_that_record_it_as_a_member() {
         upsert::key_rows(&board, k, members)
             .iter()
             .filter_map(|r| r.id())
-            .map(String::from)
             .collect()
     };
     assert_eq!(ids("fix(y): member"), ["ar-1"]);
@@ -210,7 +216,11 @@ fn a_refusal_names_the_row_by_its_last_marker_id() {
     assert_eq!(upsert::named_row(err).as_deref(), Some("ar-5"));
     let err = "near-duplicate of an open row on agent-runtime: y <!-- size:s id:ar-6 -->";
     assert_eq!(upsert::named_row(err).as_deref(), Some("ar-6"));
-    // negative control: a refusal that names no row
+    // negative control: a near id is none, and so is a refusal that names no row
+    assert_eq!(
+        upsert::named_row("already open on agent-runtime: y <!-- id:ar-5z -->"),
+        None
+    );
     assert_eq!(upsert::named_row("already open on agent-runtime: y"), None);
 }
 

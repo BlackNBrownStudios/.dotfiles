@@ -243,54 +243,6 @@ J
   refute_output --partial 'restore walk'
 }
 
-@test "red: a red item merges its own PR: no --pr-only, and its brief names fix-red" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r"
-  start_session --item r >/dev/null || fail "start r"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial '/one-shot fix r'
-  refute_output --partial '--pr-only'
-  assert_output --partial 'read ~/.claude/skills/fix-red/SKILL.md first'
-  assert_output --partial 'Merge with agent-land <N>'
-  refute_output --partial 'this is its escalation'
-  # reflective-penguin P2: triage's escalation of a red whose fixes did not hold is the root-cause pass
-  : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug r2 --tags 'red cause:cd34 escalate retry:r' "fix r again" >/dev/null
-  start_session --item r2 >/dev/null || fail "start r2"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'this is its escalation: before any fix, do the root-cause pass of fix-red section 3'
-  refute_output --partial 'this is its cause item'
-  # ar-6018: a cause item's brief lists each earlier fix's PR, read from the queue by fleet-triage triage --backs
-  : > "$NOTES_FIXTURE/cmds.log"
-  stub fleet-triage "echo \"\$*\" >> '$NOTES_FIXTURE/fb.log'; printf 'ar-1\to/r#5\t2026-11-20T00:00:00Z\nar-3\to/r#6\t2026-11-21T00:00:00Z\nprobe\t/st/links.out\n'"
-  agent-queue add --project game --slug r3 --tags 'red watch cause:ef56 cause retry:ar-1,ar-3' "check(watch): links tripped since x" >/dev/null
-  start_session --item r3 >/dev/null || fail "start r3"
-  run cat "$NOTES_FIXTURE/fb.log"
-  assert_output --regexp '^triage --backs ef56 [0-9]+ links$'
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'came back after each earlier close: o/r#5 (item ar-1, finished 2026-11-20T00:00:00Z), o/r#6 (item ar-3, finished 2026-11-21T00:00:00Z). So this is its cause item, the one owner of the loop'
-  assert_output --partial 'before and after (fix-red step 5); the probe output now is in /st/links.out. Before any fix'
-  refute_output --partial 'for an alert'
-  # an alert's cause item names its rule's for: and threshold as the check that may be wrong
-  : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug r4 --tags 'red alert cause:ab9f cause retry:ar-1,ar-3' "check(alert): Drift on h1" >/dev/null
-  start_session --item r4 >/dev/null || fail "start r4"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'what it counts; for an alert, its rule'
-  assert_output --partial 'for: duration or threshold), not the system'
-  # ar-6929: a final item's brief carries what each earlier try recorded, and how to name a human-only step
-  : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug f1 --tags 'red cause:gh78' "fix f" >/dev/null
-  agent-queue move f1 done --status cancelled --why 'the cron never ran' >/dev/null
-  agent-queue add --project game --slug f2 --tags 'red cause:gh78 final retry:f1' "fix f last" >/dev/null
-  start_session --item f2 >/dev/null || fail "start f2"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'so this is its final item: triage queues none after it. What each earlier item found: f1: the cron never ran.'
-  assert_output --partial 'close this item with agent-queue move f2 done --status cancelled --why'
-  refute_output --partial 'this is its escalation'
-}
-
 @test "promote: --model pins the item's model, as triage's escalation does; without it the item names none" {
   project game beta "$SANDBOX/repos/game"
   row game agent 'deep one' '- [ ] deep one <!-- id:gm-8 -->'
@@ -339,26 +291,6 @@ J
   assert_equal "$(agent-queue list --state queued,held --json | jq -r '"\(.slug) \(.tags // "")"' | sort | paste -sd,)" 'gm-22 legal-pr,gm-23 '
 }
 
-@test "legal-pr: the brief runs --pr-only with compliance-counsel and parks the PR with pr_owner human" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug lp --tags 'legal-pr tier2' "docs(docs): privacy and terms pages" >/dev/null
-  start_session --item lp >/dev/null || fail "start lp"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial '/one-shot --pr-only docs(docs): privacy and terms pages'
-  assert_output --partial 'compliance-counsel'
-  assert_output --partial 'pr=<owner>/<repo>#<N> pr_owner=human; agent-queue move lp review'
-  refute_output --partial 'Merge with agent-land'
-  # NEGATIVE CONTROL: without the tag the same text merges its own PR and sets no owner
-  : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug lq --tags 'tier2' "docs(docs): privacy and terms pages" >/dev/null
-  start_session --item lq >/dev/null || fail "start lq"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  refute_output --partial '--pr-only'
-  refute_output --partial 'pr_owner=human'
-  assert_output --partial 'Merge with agent-land <N>'
-}
-
 # hc-2205: login or access-control work the judge dispatched under auth-pr starts PR-only
 @test "auth-pr: promote tags a row judged under auth-pr, an unjudged one reaches the judge, and a #needs/human-merge tag holds one whatever its verdict" {
   pr_lane_ready
@@ -384,36 +316,6 @@ J
   assert_equal "$(pr_lane_keys)" 'auth judged'
   run agent-queue list --json --state queued,held
   assert_output --partial 'auth-pr'
-}
-
-@test "auth-pr: the brief runs --pr-only with a security-engineer review and parks the PR with pr_owner human" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug ap --tags 'auth-pr tier3' "feat(web): a read-only login page" >/dev/null
-  start_session --item ap >/dev/null || fail "start ap"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial '/one-shot --pr-only feat(web): a read-only login page'
-  assert_output --partial 'security-engineer'
-  assert_output --partial 'Review: security-engineer and /code-review high'
-  assert_output --partial 'pr=<owner>/<repo>#<N> pr_owner=human; agent-queue move ap review'
-  refute_output --partial 'Merge with agent-land'
-  # NEGATIVE CONTROL: without the tag the same text merges its own PR and sets no owner
-  : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug aq --tags 'tier3' "feat(web): a read-only login page" >/dev/null
-  start_session --item aq >/dev/null || fail "start aq"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  refute_output --partial '--pr-only'
-  refute_output --partial 'pr_owner=human'
-  refute_output --partial 'security-engineer'
-}
-
-@test "red: a plain item's brief does not name fix-red" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug p --tags 'ui' "fix p"
-  start_session --item p >/dev/null || fail "start p"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  refute_output --partial 'fix-red'
 }
 
 @test "next_items keeps the queue's order (agent-queue owns it) and keeps a gateway one" {

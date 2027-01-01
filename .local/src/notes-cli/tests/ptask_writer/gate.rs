@@ -124,8 +124,8 @@ fn fill_the_day(h: &Home) {
     }
 }
 
-/// There is no daily quota (the human, 2026-12-08: "remove all caps on inbox ingesting"): a gated
-/// board takes the intake runner's eleventh new row of a day and a session's evidenced fault (ar-8272).
+/// There is no daily quota: a gated board takes the intake runner's eleventh new row of a day and
+/// a session's evidenced fault.
 #[test]
 fn a_gated_board_takes_an_eleventh_agent_row_a_day() {
     let h = Home::new("gate-no-cap");
@@ -319,7 +319,7 @@ fn with_triage_off_a_verify_pass_files_its_own_gap_under_its_epic_and_the_gate_h
         as_writer(&mut c, &[("AGENT_QUEUE_ITEM", item), TRIAGE_OFF]);
         fleet_base::output(&mut c).unwrap()
     };
-    // The verify pass's gap under its epic passes the gate, as it does when triage files it (ar-6520).
+    // The verify pass's gap under its epic passes the gate, as it does when triage files it.
     let gap = "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1";
     ok(&add("verify-dm-1-1", gap));
     assert!(h.sheet().contains("drops its focus ring"), "{}", h.sheet());
@@ -358,7 +358,7 @@ fn with_triage_off_fleet_dispatch_files_a_landed_epics_verify_row_and_the_gate_h
     ]));
     let verify = "check(epics): verify dm-1 the pause menu feels instant #high #of/dm-1";
     let dispatch = [("AGENTCTL_NAME", "fleet-dispatch"), TRIAGE_OFF];
-    // reconcile_epics' story row passes the gate (ar-7586): refused, no gated epic got a verify.
+    // reconcile_epics' story row passes the gate: refused, no gated epic got a verify.
     ok(&add_as(&h, &dispatch, &[], verify));
     assert!(h.sheet().contains("verify dm-1"), "{}", h.sheet());
     // NEGATIVE CONTROLS: the same row from a session and from another runner, and dispatch's
@@ -391,9 +391,9 @@ fn with_triage_off_fleet_dispatch_files_a_landed_epics_verify_row_and_the_gate_h
     );
 }
 
-/// The human, 2026-12-31: CI, test, build, deploy and marketing work reaches a board only as the
-/// person's ask. No reason a session gives lifts it; the one row an agent files on its own is
-/// shepherd's for a test red on 3 or more branches at once (fleet-states.md SHARED).
+/// CI, test, build, deploy and marketing work reaches a board only as the person's ask. No
+/// reason a session gives lifts it; the one row an agent files on its own is shepherd's for a
+/// test red on 3 or more branches at once (fleet-states.md SHARED).
 #[test]
 fn a_gated_board_refuses_an_agents_ci_test_build_deploy_and_marketing_rows_and_passes_the_persons_and_shepherds(
 ) {

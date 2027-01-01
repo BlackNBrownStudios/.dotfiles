@@ -53,7 +53,7 @@ fn untagged_or_missed(o: &Value, missed: &[String]) -> bool {
 
 /// Marks each line a session's or a `#plan` line. A key fleet-bench files a red row by is filed
 /// as written, never retitled by the model, so fleet-triage's retire (src/triage/retire.rs) closes the row by that title once its
-/// red clears (ar-8344).
+/// red clears.
 fn mark_lines(all: &mut [Line]) {
     let session = Ere::new(SESSION_RE);
     let plan = Ere::icase("(^|[[:space:]])#plan([[:space:]]|$)");
@@ -444,7 +444,7 @@ impl Pass {
     /// The runners hold that stops this sweep, if one is set: `runners` or `runners.<host>`, by
     /// `agent-hold check`. Only its exit 1 is a hold; a check that could not run is said.
     fn runners_held(&self) -> Option<String> {
-        let host = format!("runners.{}", crate::config::system_hostname());
+        let host = format!("runners.{}", agent_core::host::short_name());
         for r in ["runners".to_string(), host] {
             let o = run_cmd(
                 Command::new("agent-hold").args(["check", &r, "--no-caller"]),

@@ -7,7 +7,8 @@
 //! in words it waits on a time ("merge nothing before 2026-12-29 22:00Z", [`prose_at`]) holds the same
 //! way: ar-11799 started 23 hours early with its time only in prose (ar-11861).
 
-use super::tags::{queue_tag, time_tag};
+use super::tags::queue_tag;
+use agent_core::at_gate::At;
 use fleet_base::clock;
 
 /// The words that make the time after them a start no earlier than it, never a deadline ("done
@@ -70,11 +71,8 @@ pub(super) fn size_tag(tags: &str) -> Option<&str> {
 
 /// The `at:` hold an `at/` tag names, None for any other tag or one that names no time.
 fn at_of(t: &str) -> Option<String> {
-    if t.starts_with("at/") {
-        queue_tag(t, &|_| Vec::new())
-    } else {
-        None
-    }
+    let at = At::board(t.strip_prefix("at/")?)?;
+    Some(format!("at:{}", at.colon_form()))
 }
 
 /// The tags of a phase line read onto its item.
@@ -157,7 +155,7 @@ fn time_at(s: &str) -> Option<String> {
         return None;
     }
     let local = format!("at:{}T{}", &t[..10], &t[11..]);
-    time_tag(&local).then_some(())?;
+    At::tag(&local)?;
     let utc = s.as_bytes().get(16) == Some(&b'Z')
         || s.get(16..20)
             .is_some_and(|u| u.eq_ignore_ascii_case(" utc"));
@@ -379,6 +377,14 @@ mod tests {
             refusal("2", "P2 b #at/tomorrow", None, true).unwrap(),
             "phase 2: #at/tomorrow names no time the queue reads; write #at/YYYY-MM-DD/HHMM or (at YYYY-MM-DD HH:MM)"
         );
+        // at/2599 was carried as at:25:99, and a day its month does not have as that day.
+        for t in ["at/2599", "at/2026-02-31/0900"] {
+            let line = format!("P2 b #{t}");
+            assert_eq!(line_tags(&line).at, None, "{t}");
+            let e = refusal("2", &line, None, false).unwrap();
+            assert!(e.contains("names no time the queue reads"), "{e}");
+        }
+        assert!(prose_at("P2 b: not before 2026-02-31 09:00").is_err());
         let two = Some("phase 2: its line names two start times; hold the phase to one");
         assert_eq!(
             refusal("2", "P2 b #at/0900 #at/1000", None, false).as_deref(),

@@ -7,7 +7,8 @@
 //! branch read offline, [`heap`], the malloc arena cap
 //! the long-running views set before their first thread, and (feature `cli`) [`cli`], the
 //! logger and SIGPIPE reset the one-shot CLIs share, and (feature `md`) [`md`], the board row and
-//! task-line grammar notes-cli writes and fleet reads. Its verbs a bash tool calls (the live
+//! task-line grammar notes-cli writes and fleet reads, and (feature `day`) [`day`], what a calendar
+//! day is, its text form and its arithmetic. Its verbs a bash tool calls (the live
 //! sessions, a transcript, the state document's freshness) are the fleet crate's `agent-core` bin.
 // The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
@@ -16,6 +17,8 @@ pub mod account;
 pub mod admission;
 pub mod agent;
 pub mod asks;
+#[cfg(feature = "md")]
+pub mod at_gate;
 pub mod audit;
 pub mod board_count;
 pub mod board_feed;
@@ -26,6 +29,8 @@ pub mod ci;
 pub mod cli;
 pub mod cmd;
 pub mod conf;
+#[cfg(feature = "day")]
+pub mod day;
 pub mod dialog;
 #[cfg(any(test, feature = "exec_stub"))]
 pub mod exec_stub;
@@ -37,6 +42,7 @@ pub mod forge;
 #[cfg(any(test, feature = "git_fixture"))]
 pub mod git_fixture;
 pub mod heap;
+pub mod host;
 pub mod launch_ready;
 pub mod lines;
 pub mod live;
@@ -52,7 +58,6 @@ pub mod priority;
 pub mod procmap;
 pub mod prom;
 pub mod rows;
-#[cfg(any(test, feature = "scratch"))]
 pub mod scratch;
 pub mod seglog;
 pub mod send;

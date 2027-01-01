@@ -100,7 +100,7 @@ Shared rules and MCP server definitions live once in `.config/rulesync-global/.r
 curl -fsSL https://github.com/dyoshikawa/rulesync/releases/latest/download/install.sh | bash
 
 # sync to ~/.claude, ~/.codex, ~/.gemini, ~/.config/opencode
-~/.dotfiles/.config/codex/sync-ai-global-config.sh
+agent-core ai-sync run
 ```
 
 Editing rules: change `.config/rulesync-global/.rulesync/rules/overview.md` (canonical) or `AGENTS.md` (Codex root) and re-run the sync. There's also an `update-rules` skill that handles the right-scope-and-sync flow — see "Claude harness" below.

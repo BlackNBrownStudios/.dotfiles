@@ -659,12 +659,15 @@ legacy_hold() {
   awk -v h="$2" '!d && $0 == "---" { print h; d = 1 } { print }' "$f" > "$f.new" && mv "$f.new" "$f"
 }
 
-# factory_with <jq filter> -- a copy of the fixture factory tree (factory/, roles/, harnesses.json) whose
-# pipeline is the filter applied to the fixture's, exported as AGENT_FACTORY_DIR: a test of a planted flow
-# plants it here. The copy is BATS_TEST_TMPDIR/agentctl, made fresh on each call.
-factory_with() {
+# factory_with <jq filter> -- factory_edit on the pipeline alone: a test of a planted flow plants it here.
+factory_with() { factory_edit ".pipeline |= ($1)"; }
+
+# factory_edit <jq filter> -- a copy of the fixture factory tree (factory/, roles/, harnesses.json) whose
+# definition is the filter applied to the fixture's, exported as AGENT_FACTORY_DIR. The copy is
+# BATS_TEST_TMPDIR/agentctl, made fresh on each call.
+factory_edit() {
   local top="$BATS_TEST_TMPDIR/agentctl"
   rm -rf "$top" && cp -r "$TESTS_DIR/fixtures/factory" "$top" || return 1
-  jq ".pipeline |= ($1)" "$TESTS_DIR/fixtures/factory/factory/factory.json" > "$top/factory/factory.json" || return 1
+  jq "$1" "$TESTS_DIR/fixtures/factory/factory/factory.json" > "$top/factory/factory.json" || return 1
   export AGENT_FACTORY_DIR="$top/factory"
 }

@@ -1,7 +1,6 @@
-//! `wt new`: cut a worktree off the repo a directory is in and open its tmux session. Ported from
-//! worktree-new.sh (P7d, ar-12272): [`new`] (cmd_new, with the slot claim and the cut on a fleet
-//! worker), [`prepare`] (wt_prepare, the slow half: fetch, then recycle or cut), [`pane`] (cmd_prepare,
-//! the first pane of a session opened inside tmux), [`hold`] (wt_hold) and [`ensure_session`].
+//! `wt new`: cut a worktree off the repo a directory is in and open its tmux session: [`new`] (with the
+//! slot claim and the cut on a fleet worker), [`prepare`] (the slow half: fetch, then recycle or cut),
+//! [`pane`] (the first pane of a session opened inside tmux), [`hold`] and [`ensure_session`].
 //!
 //! The `wt` binary ([`super::cli`]) runs it, so the locks it takes are held as that run's pid, and the
 //! server and the session's command are the run's too ([`Run`]), which the words set over the environment.
@@ -402,8 +401,9 @@ pub fn hold(run: &Run, path: &str) {
 /// with the reason warned, when it fails.
 pub fn prepare(run: &Run, main: &str, path: &str, n: &str, kind: &str, pin: &str) -> bool {
     fetch(run, main);
-    // A recycle's checkout runs the tree's hooks, and dotfiles' post-checkout is a link to the tree's
-    // own fleet-shepherd build, so its builds are brought current before it (ar-11282).
+    // A recycle's checkout runs the tree's hooks, and a `pin` cut before ar-13148 has dotfiles'
+    // post-checkout as a link to the tree's own fleet-shepherd build, so its builds are brought
+    // current before it (ar-11282).
     if kind == "recycle" {
         borrow(run, main, path);
     }

@@ -7,23 +7,22 @@ use super::pair_cut::Pair;
 use super::{fail, item, Gate};
 use crate::land::body;
 use crate::land::plumb::lastline;
+use crate::land::pr::gh_text;
 use agent_core::sheet_rows;
+use fleet_base::call::strs;
 use fleet_base::json::{self, Value};
 
 /// shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A repo whose CI
 /// runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config: copies) gets its
 /// verdict from the checks the landing waits for, so it does not run here; elsewhere, and under --outage, it runs here,
 /// from the merge-base, so what the base changed since never reads as this PR's. Both accept a body line "Dup: <row id>
-/// <name>..." as covering the copies it lists and "Bash: <row id> <tool>..." as covering the fleet tools whose bash it
-/// grows (a grown function, file or call has no escape since ar-6688 P11), and only this gate reads the boards:
-/// body::escapes holds the row rules, and refuses a "Bash:" line naming a tool whose .local/bin entry is a Rust front
-/// (shape-grow refuses it too).
+/// <name>..." as covering the copies it lists (a grown function or file has no escape since ar-6688 P11), and only
+/// this gate reads the boards: body::escapes holds the row rules.
 // gate: al-shape-gate
 pub fn shape(c: &Ctx) -> Gate {
     let onto = c.onto();
-    let front = |t: &str| body::rust_front(&onto, t);
     let notes = sheet_rows::notes_dir();
-    body::escapes(&c.body, &notes, &front).or_else(|e| fail("shape", e))?;
+    body::escapes(&c.body, &notes).or_else(|e| fail("shape", e))?;
     let named = [
         "grep",
         "-qF",
@@ -281,7 +280,7 @@ fn restated(scored: &Value, added: &[(String, usize)]) -> Vec<Hit> {
 /// base (second parent on it) or a `git pull` of the PR's own branch (first parent off it) still squashes. Only the
 /// first-parent line: a merge inside a side branch is that branch's own history, which a squash is meant to fold. A
 /// second parent off the base is checked again after a fetch, so a base that moved on since catch_up's fetch never reads
-/// a merge-up as foreign.
+/// a merge-up as foreign. Nor is the branch of a PR that already landed on the base (`in_landed_pr`).
 pub fn merge_method(c: &Ctx) -> Gate<String> {
     let method = if c.method == "--squash" {
         foreign(c)?
@@ -324,10 +323,30 @@ fn foreign(c: &Ctx) -> Gate<Option<&'static str>> {
                 continue;
             }
         }
+        if in_landed_pr(c, &second)? {
+            continue;
+        }
         eprintln!("merge: {} merges a history from outside {onto} onto it, so #{} lands as a merge commit, which keeps that parent, not a squash", cut(m), c.pr);
         return Ok(Some("--merge"));
     }
     Ok(None)
+}
+
+/// REV is a commit of a PR that merged into the base, its head or an earlier one. That PR's squash put its work on the
+/// base, so a PR stacked on it drops nothing when it squashes too; read as foreign, #8177 could never land, since the
+/// queue refuses a merge commit and its ruleset has no bypass actor. GitHub only: a Forgejo base has no merge queue, so
+/// a merge commit lands there. A failed read fails the merge step, as `on_base`'s does.
+fn in_landed_pr(c: &Ctx, rev: &str) -> Gate<bool> {
+    let (true, Some(repo)) = (c.fj.is_empty(), c.nwo()) else {
+        return Ok(false);
+    };
+    let sha = git_for("merge", &["rev-parse", rev])?;
+    let path = format!("repos/{repo}/commits/{sha}/pulls?per_page=100");
+    let each = ".[] | select(.merged_at != null) | .base.ref";
+    let prs = gh_text(&strs(&["api", &path, "--jq", each]), &c.as_pr())
+        // gate: none
+        .or_else(|e| fail("merge", format!("reading the PRs of {}: {e}", cut(&sha))))?;
+    Ok(prs.lines().any(|base| base == c.base))
 }
 
 /// REV is on ONTO. A git error (a missing ref or object) fails the merge step: read as either answer, it would pick the
@@ -440,6 +459,37 @@ mod tests {
         // NEGATIVE CONTROL: a merge-up of the base (second parent on it) squashes
         let (_, got) = method_of("cafe2222cafe2222\n", &[]);
         assert_eq!(got, Ok("--squash".into()));
+    }
+
+    /// A landing of o/r#42 whose head merged d00d onto the base, where GitHub's read of d00d's merged PRs exits RC with PRS.
+    fn stacked_on(rc: i32, prs: &str) -> Gate<String> {
+        let s = Script::new();
+        s.on("--is-ancestor cafe2222^2 origin/main", 1, "", "");
+        s.ok("git merge-base --is-ancestor", "")
+            .ok("agent-core forge fetch", "")
+            .ok("git rev-list --first-parent --merges", "cafe2222\n")
+            .ok("git rev-parse cafe2222^2", "d00d\n");
+        s.on("gh api repos/o/r/commits/d00d/pulls", rc, prs, "HTTP 502\n");
+        merge_method(&Ctx {
+            pr: "42".into(),
+            pr_ref: "o/r#42".into(),
+            remote: "origin".into(),
+            base: "main".into(),
+            method: "--squash".into(),
+            ..Ctx::default()
+        })
+    }
+
+    /// #8177 merged #8174's branch, #8174 landed as a squash, and the landing then asked for a merge commit the queue
+    /// refuses.
+    #[test]
+    fn a_pr_stacked_on_a_landed_pr_squashes() {
+        assert_eq!(stacked_on(0, "main\n"), Ok("--squash".into()));
+        // NEGATIVE CONTROL: no merged PR, and one merged into another base
+        for prs in ["", "dev\n"] {
+            assert_eq!(stacked_on(0, prs), Ok("--merge".into()), "{prs:?}");
+        }
+        assert!(matches!(stacked_on(1, ""), Err(Stop::Fail("merge", _))));
     }
 
     /// ar-7535: merges whose first parents are all off the base are the PR branch's own pulls, so it squashes, with no

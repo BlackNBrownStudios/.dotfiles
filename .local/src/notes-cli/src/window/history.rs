@@ -2,6 +2,7 @@
 
 use super::*;
 use agent_core::board_feed::LastWindow;
+use agent_core::day::{self, Day};
 
 /// What [`migrate_sprints`] moved: committed sections, scores, and sprint files it left alone
 /// because one already existed.
@@ -143,16 +144,15 @@ fn parse(version: String, line: String) -> Past {
 /// sprint files that hold a `## Score`. A window still running, or queued, has none, and a
 /// version that never recorded a window has no file.
 pub(crate) fn history(dir: &Path) -> Vec<Past> {
-    let mut found: Vec<(Option<NaiveDate>, V, Past)> =
-        projects::version_notes(&dir.join(SPRINTS_DIR))
-            .into_iter()
-            .filter_map(|(v, path)| {
-                let note = fs::read_to_string(path).ok()?;
-                let line = md::section_text(&note, SCORE)?.lines().next()?.to_string();
-                let past = parse(projects::fmt_version(v), line);
-                Some((cut_day(&past.line), v, past))
-            })
-            .collect();
+    let mut found: Vec<(Option<Day>, V, Past)> = projects::version_notes(&dir.join(SPRINTS_DIR))
+        .into_iter()
+        .filter_map(|(v, path)| {
+            let note = fs::read_to_string(path).ok()?;
+            let line = md::section_text(&note, SCORE)?.lines().next()?.to_string();
+            let past = parse(projects::fmt_version(v), line);
+            Some((cut_day(&past.line), v, past))
+        })
+        .collect();
     found.sort_by_key(|(day, v, _)| (*day, *v));
     found.into_iter().map(|(_, _, p)| p).collect()
 }
@@ -168,9 +168,9 @@ pub(crate) fn last(dir: &Path) -> Option<LastWindow> {
 }
 
 /// The `cut` day a [`cut_line`] records, `None` when the line has none.
-pub(super) fn cut_day(line: &str) -> Option<NaiveDate> {
+pub(super) fn cut_day(line: &str) -> Option<Day> {
     let (_, rest) = line.split_once(", cut ")?;
-    NaiveDate::parse_from_str(rest.get(..10)?, "%Y-%m-%d").ok()
+    day::parse(rest.get(..10)?)
 }
 
 /// Whether a project's windows are sprints: it is `#prio/focus`, or its open window is a sprint
@@ -286,13 +286,13 @@ pub(crate) enum Route {
 
 /// Route a new row `line` into `window`, the [`frozen_window`] of its project. Only the row says
 /// it is an interrupt: `#interrupt`, `#urgent`, or aimed at the open version by hand. Who files it
-/// does not: a `#high #requested` want from the human's capture joined a locked CI-and-release
-/// window that way (ucp-2807, 2026-11-20, ar-3940), so every other new row goes to the next window.
+/// does not: a `#high #requested` want from the human's capture would join a locked window that
+/// way, so every other new row goes to the next window.
 ///
 /// A row aimed later keeps its aim, and one aimed at the open version by hand is pushed into
 /// the window, so it goes in as an interrupt the score counts. An urgent row that `waits` (it
 /// is [`waiting`] at the window's end) goes to the next window unless aimed at the open one by
-/// hand: a wait would only carry it at the cut, so it ranks in the window it can ship in (ar-3833).
+/// hand: a wait would only carry it at the cut, so it ranks in the window it can ship in.
 pub(super) fn route(window: Option<V>, line: &str, waits: bool) -> Route {
     let Some(c) = window else {
         return Route::Open;

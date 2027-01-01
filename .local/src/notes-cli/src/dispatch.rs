@@ -246,7 +246,7 @@ fn cmd_ptask(
     name: &str,
     owner: Option<Lane>,
     exact: bool,
-    sub: Option<PtaskCmd>,
+    mut sub: Option<PtaskCmd>,
 ) -> Result<i32> {
     let name = project_map::canonical(name);
     let lane = owner.unwrap_or(Lane::Human);
@@ -259,7 +259,7 @@ fn cmd_ptask(
         }
     };
     // A choice is an ask: posted before the lock, which the ask's own `notes ptask add` may take.
-    if let Some(rc) = crate::ptask_decision(log, &name, lane, owner, &sub)? {
+    if let Some(rc) = crate::ptask_decision(prof, log, &name, lane, owner, exact, &mut sub)? {
         return Ok(rc);
     }
     let _lock = write_lock(prof, &sub)?;
@@ -379,6 +379,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
                 details: detail,
             },
         },
+        gated: ctx.writer.is_automated(),
     };
     project_tasks::file(ctx.prof, ctx.log, ctx.name, &inbox_pick(ctx, &query)?, &how)
 }
@@ -491,6 +492,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         ids,
         later,
         waiting,
+        dropped,
         epics,
         weigh: _,
     } = cmd
@@ -501,6 +503,8 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         board::print_version(&v, &projects, json)
     } else if !ids.is_empty() {
         board::print_ids(&ids)
+    } else if dropped {
+        board::print_dropped()
     } else if epics {
         board::print_epics()
     } else if json {
@@ -594,6 +598,10 @@ fn cmd_config(prof: &Prof, profiles: bool, machine_profile: bool) -> Result<i32>
 fn cmd_projects(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<i32> {
     if let Some(code) = cmd_projects_flag(prof, log, &a)? {
         return Ok(code);
+    }
+    if a.dirs {
+        projects::dirs(a.name.as_deref(), a.json)?;
+        return Ok(0);
     }
     if a.json && !a.stats && a.roadmap.is_none() && a.sprints.is_none() {
         project_space::print_or_bail(prof, a.name.as_deref())?;
@@ -703,9 +711,9 @@ fn cmd_projects_read(prof: &Prof, a: &ProjectsArgs) -> Result<bool> {
     Ok(true)
 }
 
-/// The `projects` lifecycle and read flags: they take precedence over the plain list.
-fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()> {
-    let level = if a.major {
+/// The bump `--major`, `--minor` or `--patch` names, None with none of them.
+fn release_level(a: &ProjectsArgs) -> Option<projects::Bump> {
+    if a.major {
         Some(projects::Bump::Major)
     } else if a.minor {
         Some(projects::Bump::Minor)
@@ -713,7 +721,12 @@ fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()>
         Some(projects::Bump::Patch)
     } else {
         None
-    };
+    }
+}
+
+/// The `projects` lifecycle and read flags: they take precedence over the plain list.
+fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()> {
+    let level = release_level(&a);
     match (
         a.new,
         a.archive,
@@ -747,13 +760,15 @@ fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()>
                 prof,
                 log,
                 &n,
-                level,
-                a.force,
-                a.carry,
-                a.next.as_deref(),
-                a.renumber,
-                a.tag.as_deref(),
-                family.as_ref(),
+                &projects::ReleaseOpts {
+                    level,
+                    force: a.force,
+                    carry: a.carry,
+                    next_at: a.next.as_deref(),
+                    renumber: a.renumber,
+                    tag: a.tag.as_deref(),
+                    family: family.as_ref(),
+                },
             )?;
             lab_refresh::kick();
         }

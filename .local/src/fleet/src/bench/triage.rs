@@ -9,6 +9,7 @@
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
 use crate::board_keys::BOARD_KEY_ERE;
+use crate::rotated::Output;
 use fleet_base::ere::Ere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -55,19 +56,19 @@ pub struct Logs {
     sigs: BTreeMap<(Vec<u8>, Vec<u8>), Sig>,
 }
 
-/// log_lines' output, read as the awk read it: a line of two fields is a run (`<name> TAB <err
-/// start>`, oldest first), any other line an error (`<name> TAB <err start> TAB <normalized> TAB
-/// <line>`). A signature counts each run (by its err start) once, and is newest when one of its
+/// log_lines' output, read as the awk read it: a line of two fields is a run (`<name> TAB
+/// <finish>`, oldest first), any other line an error (`<name> TAB <finish> TAB <normalized> TAB
+/// <line>`). A signature counts each run (by its finish) once, and is newest when one of its
 /// runner's newest `recur` runs logged it.
 pub fn logs(text: &[u8], recur: usize) -> Logs {
     type Seen<'a> = (BTreeSet<&'a [u8]>, &'a [u8]);
-    let mut starts: BTreeMap<&[u8], Vec<&[u8]>> = BTreeMap::new();
+    let mut ran: BTreeMap<&[u8], Vec<&[u8]>> = BTreeMap::new();
     let mut seen: BTreeMap<(&[u8], &[u8]), Seen> = BTreeMap::new();
     for line in text.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
         let f: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
         let at = |i: usize| f.get(i).copied().unwrap_or_default();
         if f.len() == 2 {
-            starts.entry(at(0)).or_default().push(at(1));
+            ran.entry(at(0)).or_default().push(at(1));
             continue;
         }
         let (runs, _) = seen
@@ -78,7 +79,7 @@ pub fn logs(text: &[u8], recur: usize) -> Logs {
     let sigs = seen
         .into_iter()
         .map(|((name, norm), (logged, sample))| {
-            let runs = starts.get(name).map_or(&[][..], Vec::as_slice);
+            let runs = ran.get(name).map_or(&[][..], Vec::as_slice);
             let newest = runs[runs.len().saturating_sub(recur)..]
                 .iter()
                 .any(|s| logged.contains(s));
@@ -91,7 +92,7 @@ pub fn logs(text: &[u8], recur: usize) -> Logs {
         })
         .collect();
     Logs {
-        runs: starts
+        runs: ran
             .into_iter()
             .map(|(n, s)| (n.to_vec(), s.len()))
             .collect(),
@@ -237,7 +238,7 @@ impl Logs {
 /// promote_run.rs verdict: the epoch of the newest reading a runner red rests on, with
 /// its newline. A `fix(runner): <name> ..` row: when `<sd>/<name>/last-outcome` was written. A
 /// fix(logs) row: when the newest run that logged its signature finished, of log_lines' lines in
-/// `text` (log_last) and that run's `<sd>/runs.jsonl` record. Nothing for any other row, or when
+/// `text` (log_last). Nothing for any other row, or when
 /// nothing can be read. causes.rs holds a merged fix that closed after it until a later reading
 /// says it failed, at most TRIAGE_PROVES_MAX. 2026-12-20 (ar-10743): a fix(logs) row clears only once
 /// its runner's newest BENCH_GUARD_RECUR runs are clean, so #6444's tmp-gc fix, merged at 05:53Z, had
@@ -252,47 +253,27 @@ pub fn verdict_at(sd: &Path, key: &[u8], text: &[u8]) -> Vec<u8> {
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as f64)
+        .map(|d| d.as_secs() as i64)
     } else if key.to_ascii_lowercase().starts_with(b"fix(logs): ") {
-        log_last(text, key).and_then(|(name, start)| run_finished(sd, &name, start))
+        log_last(text, key)
     } else {
         None
     };
-    at.map_or_else(Vec::new, |t| format!("{}\n", t as i64).into_bytes())
+    at.map_or_else(Vec::new, |t| format!("{t}\n").into_bytes())
 }
 
-/// Of log_lines' lines (oldest first), the runner and err start of the newest run that logged the
-/// signature of `key`, a fix(logs) row key in any case.
-fn log_last(text: &[u8], key: &[u8]) -> Option<(String, f64)> {
+/// Of log_lines' lines (oldest first), the finish of the newest run that logged the signature of
+/// `key`, a fix(logs) row key in any case.
+fn log_last(text: &[u8], key: &[u8]) -> Option<i64> {
     let key = key.to_ascii_lowercase();
     let mut last = None;
     for line in text.split(|&b| b == b'\n') {
         let f: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
         if f.len() >= 3 && row_key(f[0], f[2]).to_ascii_lowercase() == key {
-            last = Some((f[0], f[1]));
+            last = Some(f[1]);
         }
     }
-    let (name, start) = last?;
-    let start = String::from_utf8_lossy(start).parse().ok()?;
-    Some((String::from_utf8_lossy(name).into_owned(), start))
-}
-
-/// The `finished` of the newest run of `name` in `<sd>/runs.jsonl` whose err range starts at `start`
-/// and is not empty: the run that logged a line there, since a run with no stderr just before it
-/// shares its start.
-fn run_finished(sd: &Path, name: &str, start: f64) -> Option<f64> {
-    use fleet_base::json::{self, Value};
-    let ledger = std::fs::read_to_string(sd.join("runs.jsonl")).ok()?;
-    json::stream(&ledger)
-        .filter_map(|r| r.ok().map(|(v, _)| v))
-        .filter(|r| matches!(r, Value::Obj(_)) && r.at("name").as_str() == Some(name))
-        .filter(|r| {
-            let e = r.at("err").items();
-            let n = |i: usize| e.get(i).and_then(Value::as_f64);
-            n(0) == Some(start) && n(1).is_some_and(|b| b > start)
-        })
-        .filter_map(|r| r.at("finished").as_f64())
-        .last()
+    String::from_utf8_lossy(last?).parse().ok()
 }
 
 /// unit_reset_why: why a failed unit has nothing left to fix but its failed state, `None` when
@@ -431,16 +412,21 @@ fn cut(s: &str, n: usize) -> &str {
     &s[..end]
 }
 
-/// log_lines' read of one proof state dir: each run of runs.jsonl finished at or after `since` with
-/// a numeric err range (`err[1] >= err[0]`), oldest first, whose `<name>.stderr.log` is readable and
-/// still holds the range, as `<name> TAB <err start>`; then for each line of that byte range the
+/// log_lines' read of one proof state dir: each run of runs.jsonl and its rotations finished at or after `since` with
+/// a numeric err range (`err[1] >= err[0]`), oldest first, whose `<name>.stderr.log` or a
+/// rotation of it holds the range, as `<name> TAB <finish>` (an err start names no run: it
+/// comes back each time the log rotates); then for each line of that byte range the
 /// case-folded `err_re` matches (`grep -aiE`) outside a board row's key ([`Errs::keeps`]) and the
 /// case-folded `info_re` does not (an error-looking line that is info, never a row; empty: none is), tabs and CRs dropped, `<name> TAB
-/// <err start> TAB <log_norm> TAB <line>`. A ledger jq could not read gives nothing, as the pipe it
+/// <finish> TAB <log_norm> TAB <line>`. A ledger jq could not read gives nothing, as the pipe it
 /// fed read none.
 pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<Vec<u8>, String> {
     let ledger = sd.join("runs.jsonl");
-    let b = std::fs::read(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
+    std::fs::metadata(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
+    let (runs, why) = crate::rotated::runs(&ledger, since as f64);
+    if let Some(why) = why {
+        return Err(why);
+    }
     let errs = Errs {
         re: Ere::icase(err_re),
         key: Ere::new(BOARD_KEY_ERE.trim_start_matches('^')),
@@ -448,35 +434,35 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<V
         norm: Sed::log_norm(),
     };
     let mut out = Vec::new();
-    for (name, a_text, b_text) in log_runs(&String::from_utf8_lossy(&b), since) {
+    let mut logs: BTreeMap<String, Output> = BTreeMap::new();
+    for (name, a_text, b_text, ran) in log_runs(&runs, since) {
         // the bash read each through `[ -ge ]`, which takes a whole number only
         let (Ok(a), Ok(b)) = (a_text.parse::<i64>(), b_text.parse::<i64>()) else {
             continue;
         };
-        let Ok(file) = std::fs::File::open(sd.join(format!("{name}.stderr.log"))) else {
+        if name.is_empty() {
+            continue;
+        }
+        let log = logs
+            .entry(name.clone())
+            .or_insert_with(|| Output::of(&sd.join(format!("{name}.stderr.log"))));
+        let end = b.max(0) as u64;
+        let from = u64::try_from(a).unwrap_or(end);
+        let Some(range) = log.range((from, end), ran) else {
             continue;
         };
-        if name.is_empty()
-            || file
-                .metadata()
-                .map_or(true, |m| i128::from(m.len()) < i128::from(b))
-        {
-            continue;
-        }
-        out.extend_from_slice(format!("{name}\t{a_text}\n").as_bytes());
-        if b > a && a >= 0 {
-            let lead = format!("{name}\t{a_text}\t");
-            run_errors(&mut out, file, a as u64, (b - a) as u64, &lead, &errs);
-        }
+        let run = format!("{name}\t{}", ran.1);
+        out.extend_from_slice(format!("{run}\n").as_bytes());
+        run_errors(&mut out, &range, &format!("{run}\t"), &errs);
     }
     Ok(out)
 }
 
-/// The jq half of log_lines: `[name, err[0], err[1]]` as `@tsv` writes each, for each run of the
+/// The jq half of log_lines: `[name, err[0], err[1]]` as `@tsv` writes each, and its finish, for each run of the
 /// ledger finished at or after `since` whose err range is two numbers in order, oldest first. A
 /// ledger jq could not read gives none: a text that is no JSON, or a selected run that is no object
 /// or whose err is no array (`.err[0]` fails the whole read).
-fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
+fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String, (i64, i64))> {
     use fleet_base::json::{self, Value};
     let Ok(runs) = json::stream(ledger)
         .map(|r| r.map(|(v, _)| v))
@@ -512,7 +498,8 @@ fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
         ) else {
             break;
         };
-        rows.push((name, a, b));
+        let when = |key: &str| r.at(key).as_f64().unwrap_or(0.0) as i64;
+        rows.push((name, a, b, (when("started"), when("finished"))));
     }
     rows
 }
@@ -536,22 +523,9 @@ impl Errs {
     }
 }
 
-/// The `len` bytes of `file` from `start`, each line `errs` keeps with tabs, CRs and NULs dropped
+/// Each line of `range` `errs` keeps, with tabs, CRs and NULs dropped
 /// (`tr -d '\t\r'`, and bash's read drops a NUL), as `<lead><log_norm> TAB <line>`.
-fn run_errors(
-    out: &mut Vec<u8>,
-    mut file: std::fs::File,
-    start: u64,
-    len: u64,
-    lead: &str,
-    errs: &Errs,
-) {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut range = Vec::new();
-    if file.seek(SeekFrom::Start(start)).is_err() || file.take(len).read_to_end(&mut range).is_err()
-    {
-        return;
-    }
+fn run_errors(out: &mut Vec<u8>, range: &[u8], lead: &str, errs: &Errs) {
     for line in range.split(|&c| c == b'\n') {
         // grep -a matched a line with a NUL in it, which the C string regexec reads cannot hold
         let text: Vec<u8> = line.iter().copied().filter(|&c| c != 0).collect();
@@ -627,7 +601,7 @@ impl WatchReds {
         match &self.off {
             Some(list) => format!(" {list} ").contains(&format!(" {p} ")),
             None => {
-                eprintln!("fleet-bench: watch {n}: the off projects (#dispatch/off) cannot be read, so it files as on");
+                crate::stream::err_line(&format!("fleet-bench: watch {n}: the off projects (#dispatch/off) cannot be read, so it files as on"));
                 false
             }
         }
@@ -877,13 +851,13 @@ mod tests {
         assert_eq!(log_sig(b"alpha", b"error: seen once"), "99fc44ad");
     }
 
-    /// log_lines' output: each run `(name, start, error lines)` in the order given.
+    /// log_lines' output: each run `(name, finish, error lines)` in the order given.
     fn lines(runs: &[(&str, u32, &[&str])]) -> Vec<u8> {
         let mut out = String::new();
-        for (name, start, errs) in runs {
-            out.push_str(&format!("{name}\t{start}\n"));
+        for (name, finish, errs) in runs {
+            out.push_str(&format!("{name}\t{finish}\n"));
             for e in *errs {
-                out.push_str(&format!("{name}\t{start}\t{}\t{e}\n", e.to_lowercase()));
+                out.push_str(&format!("{name}\t{finish}\t{}\t{e}\n", e.to_lowercase()));
             }
         }
         out.into_bytes()
@@ -1112,27 +1086,18 @@ mod tests {
     fn verdict_at_reads_a_runner_rows_verdict_and_a_log_rows_newest_error_run() {
         let s = Scratch::new("triage-verdict-at");
         let key = String::from_utf8(row_key(b"a", b"error: lock held")).unwrap();
-        // run 80 logged the error; the empty run at 40 and the clean one at 120 did not
-        let text = "a\t0\na\t0\terror: lock held\terror: lock /x held\n\
-                    a\t40\na\t40\n\
-                    a\t80\na\t80\terror: lock held\terror: lock /y held\n\
-                    b\t5\nb\t5\terror: lock held\terror: lock /z held\n\
-                    a\t120\na\t120\tother\tother\n";
-        write(
-            &s.0.join("runs.jsonl"),
-            "{\"name\":\"a\",\"finished\":1000,\"err\":[0,40]}\n\
-             {\"name\":\"a\",\"finished\":1100,\"err\":[40,40]}\n\
-             {\"name\":\"a\",\"finished\":1200,\"err\":[80,80]}\n\
-             {\"name\":\"a\",\"finished\":1300,\"err\":[80,120]}\n\
-             {\"name\":\"b\",\"finished\":1250,\"err\":[5,9]}\n\
-             {\"name\":\"a\",\"finished\":1400,\"err\":[120,160]}\n",
-        );
+        // the run that finished at 1300 logged the error; the empty one at 1200 and the clean one at 1400 did not
+        let text = "a\t1000\na\t1000\terror: lock held\terror: lock /x held\n\
+                    a\t1200\n\
+                    b\t1250\nb\t1250\terror: lock held\terror: lock /z held\n\
+                    a\t1300\na\t1300\terror: lock held\terror: lock /y held\n\
+                    a\t1400\na\t1400\tother\tother\n";
         let v =
             |k: &str| String::from_utf8(verdict_at(&s.0, k.as_bytes(), text.as_bytes())).unwrap();
         assert_eq!(
             v(&key),
             "1300\n",
-            "the non-empty run at 80, not the empty one before it"
+            "the newest run that logged it, not the clean one after it"
         );
         assert_eq!(v(&key.to_ascii_uppercase()), "1300\n", "any case");
         // NEGATIVE CONTROLS: another runner's line with the same text is its own; an unseen signature,
@@ -1174,10 +1139,10 @@ mod tests {
         let out = String::from_utf8(log_lines(&s.0, 100, "error|fail", "").unwrap()).unwrap();
         assert_eq!(
             out,
-            "a\t0\n\
-             a\t0\tERROR: open \"Q\" failed N times\tERROR: open \"/tmp/a b\" failed 12 times\n\
-             a\t0\terror at H\t[12:00] error at deadbeef12\n\
-             a\t8\n",
+            "a\t200\n\
+             a\t200\tERROR: open \"Q\" failed N times\tERROR: open \"/tmp/a b\" failed 12 times\n\
+             a\t200\terror at H\t[12:00] error at deadbeef12\n\
+             a\t250\n",
             "the old run, the reversed range and the range past its log's end are no run"
         );
         write(
@@ -1196,12 +1161,56 @@ mod tests {
         );
         assert_eq!(
             log_lines(&s.0, 100, "failed", "").unwrap(),
-            b"d\t0\nd\t0\tdisk failed\tdisk failed\n",
+            b"d\t200\nd\t200\tdisk failed\tdisk failed\n",
             "grep -a matches a line with a NUL; read drops the NUL"
         );
         write(&s.0.join("runs.jsonl"), "not json\n");
         assert_eq!(log_lines(&s.0, 100, "error", "").unwrap(), b"");
         assert!(log_lines(&s.0.join("none"), 100, "error", "").is_err());
+        // the ledger just rotated: its rows still count
+        write(
+            &s.0.join("runs.jsonl.1"),
+            "{\"name\":\"d\",\"finished\":200,\"err\":[0,14]}\n",
+        );
+        write(&s.0.join("runs.jsonl"), "");
+        assert_eq!(
+            log_lines(&s.0, 100, "failed", "").unwrap(),
+            b"d\t200\nd\t200\tdisk failed\tdisk failed\n"
+        );
+    }
+
+    #[test]
+    fn two_runs_at_one_err_start_either_side_of_a_rotation_are_two_runs() {
+        let s = Scratch::new("triage-log-rotated");
+        write(&s.0.join("a.stderr.log.1"), "disk failed\n");
+        write(&s.0.join("a.stderr.log"), "all is well\n");
+        for (log, at) in [("a.stderr.log.1", 200), ("a.stderr.log", 300)] {
+            let f = std::fs::File::options().write(true).open(s.0.join(log));
+            f.unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(at))
+                .unwrap();
+        }
+        write(
+            &s.0.join("runs.jsonl.1"),
+            "{\"name\":\"a\",\"started\":190,\"finished\":200,\"err\":[0,12]}\n",
+        );
+        write(
+            &s.0.join("runs.jsonl"),
+            "{\"name\":\"a\",\"started\":290,\"finished\":300,\"err\":[0,12]}\n",
+        );
+        let out = log_lines(&s.0, 100, "failed", "").unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            "a\t200\na\t200\tdisk failed\tdisk failed\na\t300\n"
+        );
+        let key = row_key(b"a", b"disk failed");
+        assert_eq!(
+            verdict_at(&s.0, &key, &out),
+            b"200\n",
+            "the run that logged it, not the clean one at the same start"
+        );
+        let sig = (b"a".to_vec(), b"disk failed".to_vec());
+        assert!(!logs(&out, 1).sigs[&sig].newest, "the newest run is clean");
     }
 
     #[test]

@@ -53,9 +53,9 @@ function tasksRow(r, i, t) {
   const epic = r.epic || r.parent ? tblLink(L.epic, r.epic || r.parent) : "-";
   const line = `<tr class="jr${open ? " sel" : ""}" data-key="${esc(r.key)}">` +
     `<td>${tkDash(r.type)}</td><td>${tkDash(r.area)}</td><td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${esc(shownFull(r.title))}</div></td>` +
-    `<td class="bepic">${epic}</td><td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td><td class="bwhen">${tkDash(r.when)}</td>` +
+    `<td class="bepic">${epic}</td><td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td><td class="bwhen">${L.when ? tblLink(L.when, r.when) : tkDash(r.when)}</td>` +
     `<td>${tkDash(r.project)}</td><td>${tkDash(r.owner)}</td><td><code>${tblLink(L.id, r.id || r.item)}</code></td>` +
-    `<td><b>${esc(r.stage)}</b></td><td>${tkDash(r.source)}</td><td>${tkDash(r.worker)}</td></tr>`;
+    `<td><b>${tkDash(r.stage)}</b></td><td>${tkDash(r.source)}</td><td>${tkDash(r.worker)}</td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${TASKS_SPAN}">${tasksOpen(r, L)}</td></tr>` : line;
 }
 
