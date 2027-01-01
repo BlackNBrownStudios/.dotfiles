@@ -134,7 +134,7 @@ def check_edit(data):
 def decide(data):
     # gate: hook-checkout-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this for Bash."""
-    if data.get("tool_name") in ("Edit", "Write", "MultiEdit"):
+    if data.get("tool_name", "Bash") != "Bash":  # the settings.json matcher sends only edit tools
         return check_edit(data)
     cmd = hooklib.bash_command(data, ("checkout", "switch"))
     return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
