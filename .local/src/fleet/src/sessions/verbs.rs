@@ -4,7 +4,7 @@
 
 use super::driver::{self, Mode};
 use super::views::{self, Shown};
-use super::{cli, close as chain, conf::Conf, held};
+use super::{cli, close as chain, conf::Conf, gone_coordinators, held};
 use crate::shepherd::marks::{Live, Refused};
 use agent_core::seglog;
 use fleet_base::clock::now;
@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 
 /// What `fleet-sessions --help` prints.
 const SYNOPSIS: &str = include_str!("usage.txt");
-const VERBS: &str = "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages|gate-run";
+const VERBS: &str = "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages|gone-coordinators|gate-run";
 /// A call no verb takes.
 const EX_USAGE: i32 = 2; // mechanism: the usage exit the ledger verbs refuse with too
 
@@ -51,6 +51,7 @@ pub fn main(args: &[String]) -> i32 {
         },
         "close" => close,
         "stages" => stages,
+        "gone-coordinators" => |c, _| gone(c),
         "mark" => mark,
         "escalate" => |c, w| as_holder(c, "escalate", w),
         "label" => |c, w| ledger(c, "label", w),
@@ -151,6 +152,14 @@ fn judge(conf: &Conf, sid: &str) -> Result<i32, String> {
         eprintln!("fleet-sessions: close --judge: {why}");
         1
     }))
+}
+
+/// `gone-coordinators`, the coordinator-gone watch's probe (gone_coordinators.rs).
+fn gone(conf: &Conf) -> i32 {
+    said(
+        conf.coordinator_gone_min()
+            .map(|min| shown(&gone_coordinators::view(&conf.ledger(), min, now()))),
+    )
 }
 
 /// watch.log, every machine's lines in time order, replayed over a window by fleet-stages.py.

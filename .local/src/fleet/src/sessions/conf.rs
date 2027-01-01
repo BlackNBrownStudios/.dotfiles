@@ -325,6 +325,12 @@ impl Conf {
         use agent_core::fleet_state::{conf_path, stale_or_all, stale_secs};
         stale_or_all(stale_secs(&conf_path(&self.local)))
     }
+
+    /// Minutes a coordinator may be out of the fleet before gone_coordinators.rs names it.
+    pub fn coordinator_gone_min(&self) -> Result<i64, String> {
+        let key = "FLEET_COORDINATOR_GONE_MIN";
+        whole(key, &ENV.value(key)).map_err(|why| format!("unreadable: {why}"))
+    }
 }
 
 fn browser_root() -> String {
