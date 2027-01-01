@@ -163,10 +163,13 @@ function railWalk(r) {
   return r.order.map((k) => at.get(k)).filter(Boolean);
 }
 
-// The rail's head (hub-core `worst`): where work stops or piles up, in its tone.
+// The rail's head (hub-core `worst`): where work stops or piles up, a panel in red or amber, a plain
+// line for a deliberate hold.
 function railHeadLine(r) {
   const h = r?.head;
-  return h ? `<div class="cline ${toneClass(h.tone)}">${esc(shownFull(h.text))}</div>` : "";
+  if (!h) return "";
+  const text = shownFull(h.text);
+  return h.tone === "bad" ? errPanel(text) : h.tone === "warn" ? errPanel(text, { cls: "warn" }) : `<div class="cline">${esc(text)}</div>`;
 }
 
 // The rail alone, on both inner tabs (picking an entry is how either moves between stages); its

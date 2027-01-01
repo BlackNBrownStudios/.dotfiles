@@ -87,7 +87,7 @@ function setrowDetail(it, o) {
   const sched = it.schedule.map((r) => {
     const end = r.can_end ? ` <button type="button" class="btn sm" data-end="${k}"${r.start != null ? ` data-from="${r.start}"` : ""}${setPend(it.key, `end:${r.start ?? ""}`)}>End</button>` : "";
     const when = r.from === "-" ? "" : r.until === "-" ? ` from ${esc(r.from)}` : ` from ${esc(r.from)} until ${esc(r.until)}`;
-    return `<div class="cline"><b>${esc(r.value)}</b>${when}, by ${esc(r.by)} ${statePill(r.state, r.state === "In force" ? "ok" : "")}${end}</div>`;
+    return stateLine(statePill(r.state, r.state === "In force" ? "ok" : ""), `<b>${esc(r.value)}</b>${when}, by ${esc(r.by)}${end}`);
   }).join("");
   const why = shownFull(it.why);
   return setrowText(it) +
