@@ -20,9 +20,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [HERE]  # python3 -I drops the script dir
-from rust_text import rust_code  # noqa: E402  (tests/rust_text.py, beside this script)
+from rust_text import ROOT, rust_code  # noqa: E402  (tests/rust_text.py, beside this script)
 
-ROOT = '.local/src'
 CLOCK = re.compile(r'SystemTime\s*::\s*now\s*\(\s*\)\s*\.\s*duration_since\s*\(\s*(?:\w+\s*::\s*)*UNIX_EPOCH')
 DAYS = re.compile(r'\bfn\s+days_from_civil\b')
 STDOUT = re.compile(r'\bfn\s+stdout_of\b')

@@ -317,7 +317,11 @@ fn the_fleet_state_and_asks_route_to_the_watch_and_day_records_to_the_boards() {
         daylog: "/d".into(),
         ..BoardFiles::from_env()
     };
-    for p in ["/s/state.json", "/sh/watch.log", "/a/asks/dotfiles/x1.md"] {
+    for p in [
+        "/s/state.json",
+        "/sh/watch.d/live-razer.log",
+        "/a/asks/dotfiles/x1.md",
+    ] {
         assert!(
             f.is_fleet_file(Path::new(p)) && !f.is_board_file(Path::new(p)),
             "{p}"

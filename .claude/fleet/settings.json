@@ -259,6 +259,11 @@
             "type": "command",
             "command": "python3 ~/.claude/hooks/hosted-runner-guard.py || true",
             "timeout": 8
+          },
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/checkout-guard.py || true",
+            "timeout": 8
           }
         ]
       },

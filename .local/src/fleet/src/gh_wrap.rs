@@ -27,7 +27,7 @@
 //! Kept 7 days, readable by you only.
 //!
 //! Budget: every account spends the user's one REST budget, so the wrapper keeps one shared reading of
-//! it (GH_CALLS_DIR/budget, from the free rate_limit call, at most GH_BUDGET_STALE_S old) and, below
+//! it (GH_CALLS_DIR/budget, [`gh_budget::user_left`], at most GH_BUDGET_STALE_S old) and, below
 //! GH_BUDGET_RESERVE calls left, refuses every read (exit 75, bucket user:deferred) but the human's at
 //! a terminal and one with a GH_RESERVE_CALLERS program above it, so gates, agent-land and the night
 //! keep what is left. Writes never wait.
@@ -42,7 +42,7 @@
 //! runs in all (ar-6683: split gate's `gh search prs` failed 20 land runs on a spent GraphQL budget,
 //! 2026-11-27). A secondary limit or a 429 waits GH_RATE_PAUSE_S, doubling up to GH_RATE_WAIT_CAP_S, as
 //! GitHub asks when it sends no Retry-After. A human at a terminal (stdin) never waits. A spent primary
-//! bucket waits until the reset the free rate_limit probe reads for that token, plus up to
+//! bucket waits until the reset a read's headers give for it, plus up to
 //! GH_RATE_JITTER_S so the waiters do not all fire at once, but only under a GH_RESERVE_CALLERS program
 //! with that reset at most GH_RATE_WAIT_CAP_S away, or for a caller whose GH_APP_WAIT_UNTIL it falls
 //! inside: any other read fails as before, and says why.
@@ -65,6 +65,8 @@ use std::process::{Command, Stdio};
 
 use fleet_base::clock::now;
 use fleet_base::ere::{Ere, Grep};
+
+use crate::gh_budget::{self, Left};
 
 mod limit;
 mod pace;
@@ -104,7 +106,7 @@ const MAX_HOPS: usize = 64; // limit(fact): deeper than any real chain, a bound 
 
 /// The tunables, each an env var with its default (`${X:=default}`: empty is unset).
 struct Knobs {
-    budget_stale_s: i64, // age of the shared reading before one rate_limit call renews it
+    budget_stale_s: i64, // age of the shared reading before one call renews it
     retry_tries: i64, // runs of a read that keeps failing with a 5xx or a network error; 1 turns the retry off
     retry_err: String,
     retry_base_s: i64, // seconds before the first rerun, whole seconds
@@ -163,24 +165,6 @@ fn above(list: &str) -> Option<String> {
         hops += 1;
     }
     None
-}
-
-/// The calls left and the reset epoch in the headers `gh api -i` printed, when they are for bucket `bkt`.
-fn served_left(out: &str, bkt: &str) -> Option<(i64, i64)> {
-    let head = |name: &str| {
-        out.lines()
-            .take_while(|l| !l.trim().is_empty())
-            .filter_map(|l| l.split_once(':'))
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.trim())
-    };
-    if head("x-ratelimit-resource") != Some(bkt) {
-        return None;
-    }
-    Some((
-        head("x-ratelimit-remaining").and_then(crate::count)?,
-        head("x-ratelimit-reset").and_then(crate::count)?,
-    ))
 }
 
 fn has(pat: &str, text: &[u8]) -> bool {
@@ -709,42 +693,33 @@ impl Gh {
         c
     }
 
-    /// `timeout 5 <real> api rate_limit --jq <q>` on gh's own token: its stdout, or
-    /// None when it failed.
-    fn probe(&self, q: &str) -> Option<String> {
-        let (rc, out) = self.ask("", &["rate_limit", "--jq", q]);
-        (rc == 0).then(|| out.trim_end_matches('\n').to_string())
-    }
-
-    /// What is left of the App's bucket for `owner` and when it resets, from the headers of a read that spends it.
-    /// Never from `rate_limit`: that endpoint reads another counter. On 2026-12-31 it said 3901 calls left while
-    /// every read under repos/ was refused with 0 left (ar-13215). A refused read costs nothing, and the repo need
-    /// not exist.
-    fn app_left(&self, owner: &str, bkt: &str, tok: &str) -> Option<(i64, i64)> {
-        let (_, out) = if bkt == "graphql" {
-            self.ask(
-                tok,
-                &["-i", "graphql", "-f", "query={rateLimit{remaining}}"],
-            )
-        } else {
-            self.ask(tok, &["-i", &format!("repos/{owner}/x")])
+    /// The budget for bucket `bkt` in the headers of a read on `tok`, or on gh's own: GraphQL's, or core's by the REST
+    /// read `path`. A refused read costs nothing.
+    fn left(&self, path: &str, bkt: &str, tok: &str) -> Option<Left> {
+        let args = match bkt {
+            "graphql" => vec!["-i", "graphql", "-f", "query={rateLimit{remaining}}"],
+            _ => vec!["-i", path],
         };
-        served_left(&out, bkt)
-    }
-
-    /// `gh api <args>` by the real gh on `tok` or on gh's own, in at most 5 seconds: its exit code and stdout.
-    fn ask(&self, tok: &str, args: &[&str]) -> (i32, String) {
-        let mut c = Command::new("timeout");
-        c.args(["5", &self.real, "api"])
-            .args(args)
-            .env("GH_WRAPPED", "1")
-            .env("GH_REAL", &self.real)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
+        let mut c = gh_budget::api(&self.real, &args);
         if !tok.is_empty() {
             c.env("GH_TOKEN", tok);
         }
-        fleet_base::code_and_out(&mut c)
+        gh_budget::served(&fleet_base::code_and_out(&mut c).1, bkt)
+    }
+
+    /// The reset a spent REST budget waits for. The error names no bucket, so it is the earliest of those at 0: core by
+    /// a read's own headers, the small ones no repo read shows (search) by `rate_limit`. 0 when none is at 0 (one
+    /// refilled since the failure), None when neither could be read.
+    fn rest_reset(&self) -> Option<i64> {
+        let q = r#"[.resources | to_entries[] | select(.key != "core" and .key != "graphql") | .value | select(.remaining == 0) | .reset] | min // 0"#;
+        let (rc, out) =
+            fleet_base::code_and_out(&mut gh_budget::api(&self.real, &["rate_limit", "--jq", q]));
+        let small = crate::count(out.trim()).filter(|_| rc == 0);
+        let core = self.left(gh_budget::USER_READ, "core", "");
+        let spent = core.as_ref().filter(|l| l.left == 0).map(|l| l.reset);
+        let first = spent.into_iter().chain(small.filter(|r| *r > 0)).min();
+        let both_read = core.is_some() && small.is_some();
+        first.or(both_read.then_some(0))
     }
 
     /// The real gh once, on `tok` or on gh's own, each stream held when asked.
@@ -834,57 +809,13 @@ impl Gh {
             .write_all(row.as_bytes())
     }
 
-    /// "<remaining> <reset epoch>" of the user's core REST bucket, one reading shared by every
-    /// process: a reading older than GH_BUDGET_STALE_S is renewed by whoever gets the lock first
-    /// (rate_limit costs nothing), the rest use the old one. A failed renewal stores "- -" so a dead
-    /// network is retried once per stale window, not once per call.
-    fn budget_left(&self) -> (String, String) {
-        let f = self.calls_dir.join("budget");
-        let read = || {
-            let t = std::fs::read_to_string(&f).ok()?;
-            let w: Vec<String> = t.split_whitespace().map(String::from).collect();
-            Some((
-                crate::nth(&w, 0).to_string(),
-                crate::nth(&w, 1).to_string(),
-                crate::nth(&w, 2).parse::<i64>().unwrap_or(0),
-            ))
-        };
-        let (mut rem, mut reset, at) = read().unwrap_or(("-".into(), "-".into(), 0));
-        let t = now();
-        if t - at >= self.k.budget_stale_s {
-            let _ = std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(&self.calls_dir);
-            let lock = std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(false)
-                .mode(0o600)
-                .open(self.calls_dir.join("budget.lock"));
-            // held until the renewal is written: whoever else is stale meanwhile reads the old one
-            let held = lock.ok().filter(|l| l.try_lock().is_ok());
-            if held.is_some() {
-                let line = self
-                    .probe(r#".resources.core | "\(.remaining) \(.reset)""#)
-                    .filter(|l| !l.is_empty())
-                    .unwrap_or_else(|| "- -".into());
-                let _ = write_private(&f, &format!("{line} {t}\n"));
-            }
-            if let Some((r, s, _)) = read() {
-                (rem, reset) = (r, s);
-            }
-        }
-        (rem, reset)
-    }
-
     /// This read must wait (and stderr says why): the shared budget is under the reserve with its reset
     /// still ahead, no human is at a terminal (stdin and stdout; a dashboard in a pane reads gh through a
     /// pipe, so it waits), and no program above it is in GH_RESERVE_CALLERS. The process walk runs only
     /// under the reserve.
     fn defer_read(&mut self) -> bool {
         if !is_read(&self.args) || self.args.iter().any(|a| a == "rate_limit") {
-            return false; // rate_limit: the free probe that shows the reset
+            return false; // free, so it spends nothing this guards
         }
         if crate::nth(&self.args, 0) == "search" {
             return false; // spends the search and GraphQL buckets, never the core one this guards
@@ -892,8 +823,10 @@ impl Gh {
         if std::io::stdin().is_terminal() && self.stdout_tty {
             return false; // the human never waits, so never pays for the reading either
         }
-        let (rem, reset) = self.budget_left();
-        let (Some(rem), Some(reset)) = (crate::count(&rem), crate::count(&reset)) else {
+        let Some(Left {
+            left: rem, reset, ..
+        }) = gh_budget::user_left(&self.real, &self.calls_dir, self.k.budget_stale_s)
+        else {
             return false;
         };
         // GH_BUDGET_RESERVE (lib/gh-budget.sh, its one home, shared with fleet-assess): calls left
@@ -938,7 +871,7 @@ impl Gh {
 
     /// How long the user's read that failed with rate-limit error `err` waits before its next run
     /// (rate_s), or false with the reason in rate_why. A REST error names no bucket, so it waits for
-    /// the earliest reset of one the free rate_limit probe reads at 0; if that was another bucket, the
+    /// the earliest reset of one at 0 ([`Gh::rest_reset`]); if that was another bucket, the
     /// next run fails again and waits for the next one. A human at a terminal (stdin; stdout is never
     /// one here) never waits, as in defer_read: a `gh ... | jq` shows the limit.
     fn rate_wait(&mut self, err: &[u8]) -> bool {
@@ -961,13 +894,13 @@ impl Gh {
             return false;
         }
         // GraphQL counts points, so a costly query is refused with a few left: its own bucket's reset, then.
-        let q = if contains(err, "GraphQL:") {
-            ".resources.graphql.reset // 0"
+        let reset = if contains(err, "GraphQL:") {
+            self.left("", "graphql", "").map(|l| l.reset)
         } else {
-            "[.resources[] | select(.remaining == 0) | .reset] | min // 0"
+            self.rest_reset()
         };
-        let Some(reset) = self.probe(q).as_deref().and_then(crate::count) else {
-            self.rate_why = "its budget is spent and rate_limit gave no reset to wait for".into();
+        let Some(reset) = reset else {
+            self.rate_why = "its budget is spent and GitHub gave no reset to wait for".into();
             return false;
         };
         let t = now();
@@ -1061,7 +994,7 @@ impl Gh {
     }
 
     /// After a rate-limit refusal, writes app-spent-<owner key>-<bucket>, so no read tries the App on
-    /// that bucket again before it. A spent budget holds until the reset [`Gh::app_left`] reads
+    /// that bucket again before it. A spent budget holds until the reset [`Gh::left`] reads
     /// on the App's token. A refusal that gives no reset (a secondary limit leaves budget, so it is not
     /// probed; a probe that failed or reads calls left) backs off GH_RATE_PAUSE_S, twice the last pause
     /// when the App has answered no read since (app_answered), up to GH_RATE_WAIT_CAP_S. A back-off
@@ -1070,10 +1003,11 @@ impl Gh {
         let f = self.spent_file(okey, bkt);
         let mut reset = None;
         if has(PRIMARY_ERR, err) {
-            reset = match self.app_left(okey, bkt, tok) {
-                Some((0, r)) => Some(r),
-                _ => None,
-            };
+            // the App's own count is the owner's; the repo need not exist
+            reset = self
+                .left(&format!("repos/{okey}/x"), bkt, tok)
+                .filter(|l| l.left == 0)
+                .map(|l| l.reset);
         }
         let mut pause = None;
         let reset = match reset {
@@ -1082,6 +1016,7 @@ impl Gh {
                 if self.app_spent(okey, bkt) {
                     return;
                 }
+                // lossy: an unread pause only starts the back-off at its first step.
                 let t = std::fs::read_to_string(&f).unwrap_or_default();
                 let old = t
                     .lines()
@@ -1110,6 +1045,7 @@ impl Gh {
             .create(&self.calls_dir)
             .is_ok()
         {
+            // lossy: a back-off mark; stderr here is gh's, and the next refusal writes it again.
             let _ = write_private(&f, &line);
         }
     }
@@ -1274,14 +1210,15 @@ fn sweep(dir: &Path) {
 /// A sandboxed HOME (a test's temp home) never reaches GitHub. A test that forgot to put its gh stub
 /// first on PATH acts on the real repos with the real token otherwise: tests/playground-night.sh
 /// started hd.yml and soak.yml on unity-core-playground main on 2026-11-12.
-fn sandboxed(home: &str) -> bool {
+fn sandboxed(home: &str) -> Option<String> {
     let acct = account_home();
     if acct.is_empty() || canon(if home.is_empty() { "/" } else { home }) == canon(&acct) {
-        return false;
+        return None;
     }
     let shown = if home.is_empty() { "unset" } else { home };
-    eprintln!("gh: HOME is {shown}, not {acct}: a sandboxed caller never reaches GitHub");
-    true
+    Some(format!(
+        "HOME is {shown}, not {acct}: a sandboxed caller never reaches GitHub"
+    ))
 }
 
 /// The real gh: GH_REAL, refused when it is this wrapper, else the first gh on PATH that is not a copy of it.
@@ -1291,18 +1228,20 @@ fn real_gh(me: &Me) -> Option<String> {
         return Some(r);
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let found = std::env::split_paths(&path)
+    std::env::split_paths(&path)
         .map(|d| d.join("gh"))
-        .find(|p| p.is_file() && agent_core::paths::executable(p) && !me.copy(p));
-    if found.is_none() {
-        let shown = me
-            .path
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
-        eprintln!("gh: no gh on PATH besides this wrapper ({shown})");
+        .find(|p| p.is_file() && agent_core::paths::executable(p) && !me.copy(p))
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// The user's core budget as fleet-assess reads it, by the wrapper's own shared reading in `dir` and the real gh, so
+/// it is neither routed to the App nor deferred. None where this wrapper would not reach GitHub.
+pub(crate) fn user_left(dir: &Path) -> Option<Left> {
+    if sandboxed(&fleet_base::var("HOME")).is_some() {
+        return None;
     }
-    found.map(|p| p.to_string_lossy().into_owned())
+    let real = real_gh(&Me::new())?;
+    gh_budget::user_left(&real, dir, Knobs::from_env().budget_stale_s)
 }
 
 /// GH_CALLS_DIR, else gh-calls under XDG_STATE_HOME or HOME's .local/state: where the wrapper keeps its log and marks.
@@ -1338,10 +1277,14 @@ pub fn main() -> i32 {
         return 126;
     }
     let home = fleet_base::var("HOME");
-    if sandboxed(&home) {
+    if let Some(why) = sandboxed(&home) {
+        eprintln!("gh: {why}");
         return 3;
     }
     let Some(real) = real_gh(&me) else {
+        let shown = me.path.as_deref().unwrap_or(Path::new(""));
+        let shown = shown.display();
+        eprintln!("gh: no gh on PATH besides this wrapper ({shown})");
         return 127;
     };
     let calls_dir = calls_dir_of(&home);
@@ -1464,19 +1407,6 @@ mod tests {
             redact(&v("pr edit 5 --body x -fa=b --header=h -H y")),
             "pr edit 5 --body _ -f_ --header=_ -H _"
         );
-    }
-
-    #[test]
-    fn the_served_headers_give_what_is_left_of_their_own_bucket_only() {
-        let out = "HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: 1798781198\r\nX-Ratelimit-Resource: core\r\n\r\n{}";
-        assert_eq!(served_left(out, "core"), Some((0, 1798781198)));
-        assert_eq!(served_left(out, "graphql"), None);
-        // the body is not a header, and a reply with no headers says nothing
-        assert_eq!(
-            served_left("HTTP/2.0 200 OK\r\n\r\nx-ratelimit-resource: core", "core"),
-            None
-        );
-        assert_eq!(served_left("", "core"), None);
     }
 
     #[test]

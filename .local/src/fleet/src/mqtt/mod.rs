@@ -1065,7 +1065,7 @@ impl Ctx {
                 self.say(&format!("publish failed ({}:{})", self.host, self.port));
                 return Err(());
             }
-            let _ = fs::write(&f, &payload);
+            agent_core::files::report_write(&f, fs::write(&f, &payload));
             *sent += 1;
         }
         Ok(())
@@ -1117,7 +1117,8 @@ impl Ctx {
         });
         let Some(_lock) = lock else {
             if !self.runner.is_empty() {
-                let _ = File::create(self.cache.join("pending").join(&self.runner));
+                let pending = self.cache.join("pending").join(&self.runner);
+                agent_core::files::report_write(&pending, File::create(&pending).map(drop));
             }
             self.say("lock busy");
             return 0;

@@ -317,8 +317,8 @@ impl BoardFiles {
             watches: hub_core::alerts::watch_dirs().1,
         }
     }
-    fn watch_log(&self) -> PathBuf {
-        self.shepherd.join("watch.log")
+    fn watch_log(&self) -> agent_core::seglog::Log {
+        agent_core::seglog::watch_log(&self.shepherd)
     }
     /// The shepherd's ledger behind Sessions' Shepherd: what is due (`.due`) and the pass lease.
     pub fn is_due_file(&self, p: &Path) -> bool {
@@ -357,7 +357,7 @@ impl BoardFiles {
     /// Only the watch is read again for it (`Msg::FleetFiles`), never the day records.
     pub fn is_fleet_file(&self, p: &Path) -> bool {
         p == self.state
-            || p == self.watch_log()
+            || self.watch_log().is_part(p)
             || p.starts_with(&self.asks) && p.extension().is_some_and(|e| e == "md")
     }
 
@@ -1102,6 +1102,7 @@ impl App {
             (self.paths.agentctl.clone(), false),
             (self.files.shepherd.clone(), false),
             (self.files.rundowns(), false),
+            (self.files.watch_log().dir().to_path_buf(), false),
             (self.files.daylog.clone(), false),
             (self.queue_dir.clone(), true),
             (self.files.asks.clone(), true),

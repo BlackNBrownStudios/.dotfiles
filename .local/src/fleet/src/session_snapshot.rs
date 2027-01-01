@@ -273,7 +273,7 @@ fn up(m: &Path, args: &[String]) -> i32 {
     if left.is_empty() {
         let _ = std::fs::remove_file(m);
     } else {
-        let _ = write_marker(m, reason, since, &left);
+        agent_core::files::report_write(m, write_marker(m, reason, since, &left));
         (rc, prio) = (1, "high");
     }
     page(reason, restore, &undone, &left, reopened, prio);

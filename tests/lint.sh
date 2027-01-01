@@ -782,13 +782,31 @@ rule_exec_stub() {
   fi
 }
 
+# RULE 25: no shipped Rust drops a file write's failure, or writes back what a swallowed read left empty, without a
+# `// lossy: <why>` comment (epic ar-12361). tests/lint-lost-io.py holds the match and says what it cannot see; its
+# --self-test plants each fault and each good form and is the negative control.
+rule_lost_io() {
+  local li_hits
+  if ! tests/lint-lost-io.py --self-test; then
+    echo "house-rules: FAILED - the lost-write lint's controls (tests/lint-lost-io.py is broken)" >&2
+    rc=1
+  elif ! li_hits=$(tests/lint-lost-io.py); then
+    echo "house-rules: FAILED - a file's content can be lost and nothing says so:" >&2
+    printf '%s\n' "$li_hits" | sed 's/^/  /' >&2
+    echo "  Report the write (agent_core::files::report_write), stop on the failed read, or say why on // lossy:. See tests/lint.sh rule 25." >&2
+    rc=1
+  else
+    echo "house-rules: every file write's failure and every read written back is handled or says why not (// lossy:)"
+  fi
+}
+
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules untraced-source
 py_rules mktemp-owner
 rules redirect-order fork-loop built-copy linux-ffi scratch-copy raw-git exec-stub
-py_rules dead-code port-ratchet old-names layers doc-paths helpers
+py_rules dead-code port-ratchet old-names layers doc-paths helpers lost-io
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }

@@ -8,6 +8,7 @@
 mod pango;
 
 use crate::panel::{self, shell_word};
+use agent_core::scratch::RunDir;
 use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -57,6 +58,7 @@ pub fn cli(args: &[String]) -> i32 {
                 return crate::die(TOOL, 2, "CONTROL_MENU_MARK: set by the menu");
             };
             let ev = Event::from_env();
+            // lossy: the mark lives only for this menu, and the press writes it afresh.
             let saved = std::fs::read_to_string(&mark).unwrap_or_default();
             let (text, mark_now) =
                 ev.actions(arg(1), &panel::me(TOOL), saved.trim_end_matches('\n'));
@@ -228,21 +230,10 @@ fn sh(cmd: &str) -> Command {
 }
 
 /// A temp dir removed when dropped: the live read's chip files and the menu's mark.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Scratch, String> {
-        let base = crate::env_set("TMPDIR").unwrap_or_else(|| "/tmp".to_string());
-        let d = Path::new(&base).join(format!("control-menu.{}", std::process::id()));
-        std::fs::create_dir_all(&d).map_err(|e| format!("cannot make {}: {e}", d.display()))?;
-        Ok(Scratch(d))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn scratch() -> Result<RunDir, String> {
+    let base = crate::env_set("TMPDIR").unwrap_or_else(|| "/tmp".to_string());
+    RunDir::under(Path::new(&base), "control-menu")
+        .map_err(|e| format!("cannot make a dir in {base}: {e}"))
 }
 
 /// The most a chip's exec may run in the live read. fleet_pulse's curl takes up to 8 s, so 12 s
@@ -309,7 +300,7 @@ fn rows(live: bool) -> Result<String, String> {
 
 /// Each chip's bar text, asked of every chip at once: a slow chip costs its own time, a hung one the cap.
 fn live_texts(m: &Menu, chips: &[(String, String, String)]) -> Result<Vec<Option<String>>, String> {
-    let tmp = Scratch::new()?;
+    let tmp = scratch()?;
     let cap = chip_cap();
     Ok(std::thread::scope(|s| {
         let handles: Vec<_> = chips
@@ -317,7 +308,7 @@ fn live_texts(m: &Menu, chips: &[(String, String, String)]) -> Result<Vec<Option
             .enumerate()
             .map(|(n, c)| {
                 let cmd = m.exec(&c.2);
-                let raw = tmp.0.join(format!("{n}.raw"));
+                let raw = tmp.join(format!("{n}.raw"));
                 let cap = cap.as_str();
                 s.spawn(move || (!cmd.is_empty()).then(|| live_text(&cmd, &raw, cap)))
             })
@@ -597,7 +588,7 @@ fn menu() -> i32 {
         eprintln!("control-menu needs fzf");
         return 2;
     }
-    let tmp = match Scratch::new() {
+    let tmp = match scratch() {
         Ok(t) => t,
         Err(e) => return crate::die(TOOL, 2, &e),
     };
@@ -625,7 +616,7 @@ fn menu() -> i32 {
     for k in ["load", "ctrl-r", "enter", "alt-enter"] {
         c.arg(format!("--bind={k}:transform({me} on {k})"));
     }
-    c.env("CONTROL_MENU_MARK", tmp.0.join("mark"))
+    c.env("CONTROL_MENU_MARK", tmp.join("mark"))
         .stdin(Stdio::piped());
     let Ok(mut child) = fleet_base::spawn(&mut c) else {
         return crate::die(TOOL, 2, "cannot start fzf");

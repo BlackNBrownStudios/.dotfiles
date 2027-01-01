@@ -205,6 +205,13 @@ fn label(name: &str) -> Option<&str> {
     (d > 0 && ends_word(rest, d)).then(|| &name[..=d])
 }
 
+/// The label a phase's name carries, as `P<n>` or `P<n><letter>` whatever its case or form; none when it
+/// is numbered by its place alone.
+pub fn phase_label(name: &str) -> Option<String> {
+    let n = sub_label(name).or_else(|| label(name).map(|l| &l[1..]))?;
+    Some(format!("P{n}"))
+}
+
 fn number_label(name: &str) -> Option<f64> {
     label(name)?[1..].parse().ok()
 }
@@ -488,8 +495,13 @@ pub fn key_id(text: &str, k: &str) -> Option<String> {
 /// plan_epic_tag: `#plan/<file name without .md>`, the tag an approval puts on a proposal and its
 /// verdict is found by.
 pub fn epic_tag(file: &str) -> String {
+    format!("#plan/{}", slug(file))
+}
+
+/// A plan's file name without `.md`.
+pub(crate) fn slug(file: &str) -> &str {
     let b = file.rsplit('/').next().unwrap_or(file);
-    format!("#plan/{}", b.strip_suffix(".md").unwrap_or(b))
+    b.strip_suffix(".md").unwrap_or(b)
 }
 
 /// `^[a-z][a-z0-9]*-[0-9]+$`: the id a settled `epic:` line holds.
