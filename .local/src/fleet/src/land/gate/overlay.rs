@@ -705,12 +705,14 @@ fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
     if rc == 0 {
         return Ok(out);
     }
-    match crate::gh_wrap::limited_until() {
-        Some(reset) if rc == 124 && format!("{out}{err}").trim().is_empty() => Err(format!(
-            "GitHub is rate limited until {}, so its read waited past the {CI_TIMEOUT}s guard; re-run agent-land after it",
-            fleet_base::clock::local_clock(reset)
+    let silent = rc == 124 && format!("{out}{err}").trim().is_empty();
+    match crate::gh_wrap::limited_until().filter(|_| silent) {
+        Some(reset) => Err(format!(
+            "it timed out (exit 124) and printed nothing, while GitHub is marked rate limited until {} (in {} min), which its wait likely ran into; re-run agent-land after it, or at once if that passes",
+            fleet_base::clock::local_clock(reset),
+            (reset - fleet_base::clock::now() + 59) / 60
         )),
-        _ => Err(super::ctx::exit_why(rc, &out, &err)),
+        None => Err(super::ctx::exit_why(rc, &out, &err)),
     }
 }
 

@@ -26,8 +26,8 @@ fn a_fleet_bin_download_cut_by_the_guard_while_github_is_rate_limited_holds_with
     let why = f.refused();
     let until = fleet_base::clock::local_clock(reset);
     assert!(
-        why.contains(&format!("GitHub is rate limited until {until}")),
+        why.contains(&format!("GitHub is marked rate limited until {until}")),
         "{why}"
     );
-    assert!(!why.contains("exit 124"), "{why}");
+    assert!(why.contains("exit 124"), "{why}");
 }
