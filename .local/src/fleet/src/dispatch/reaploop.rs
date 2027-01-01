@@ -593,6 +593,46 @@ fn reap_reconcile(pass: &mut Pass, orphans: &Orphans) {
 mod tests {
     use super::*;
 
+    /// A lost pane record holds the conversation restore will reopen, and dispatch may have started the item again
+    /// since: only the newest Claude it records counts, or an old one pins it in running.
+    #[test]
+    fn a_lost_record_holds_an_item_by_its_newest_claude_only() {
+        let rt = r#"{"run_types":{"claude":{"kind":"harness","default":true,"harnesses":["claude"],"end_classifier":"claude","liveness":"panel","process_match":""}}}"#;
+        let tmp = fleet_base::test_util::Scratch::new("reaploop-newest");
+        let s = fleet_base::test_util::calls::Script::new();
+        s.ok("agent-queue show t", r#"{"slug":"t","state":"running"}"#)
+            .ok("logger", "");
+        let mut pass = Pass {
+            dir: tmp.0.clone(),
+            parked_dir: tmp.0.join("parked"),
+            fleet_host: "here".into(),
+            profiles: crate::runtypes::RunTypes::parse("rt", rt),
+            reap_lost: Some(vec!["sid:old".into()]),
+            reap_panel: Some(vec![json::parse(
+                r#"{"session_id":"other","target":"lab/s9:1.0"}"#,
+            )
+            .unwrap()]),
+            reap_confirm: Some(0),
+            ..Pass::default()
+        };
+        let slot = |sids| Slot {
+            slug: "t",
+            server: "lab",
+            sess: "",
+            state: "running",
+            agent: "claude",
+            started: "",
+            sids,
+            host: "",
+        };
+        // The first miss is only recorded, the second settles.
+        assert!(!gone(&mut pass, &slot("old new"), &[]));
+        assert!(gone(&mut pass, &slot("old new"), &[]));
+        // NEGATIVE CONTROL: the newest Claude is the one on the record, so the item is owed its reopen
+        assert!(!gone(&mut pass, &slot("older old"), &[]));
+        assert!(!gone(&mut pass, &slot("older old"), &[]));
+    }
+
     #[test]
     fn the_session_snapshot_reads_each_line_and_skips_a_bad_one() {
         let s: std::collections::HashMap<_, _> =
