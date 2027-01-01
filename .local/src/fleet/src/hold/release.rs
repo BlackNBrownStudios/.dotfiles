@@ -196,11 +196,7 @@ fn end_hold(f: &Path, resource: &str, was: &str, note: &str) -> Option<String> {
         .filter(|t| agent_core::line_value(t, "resource") == resource)
         .filter(|t| {
             let u = agent_core::line_value(t, "until");
-            !super::text::expired_at(
-                u,
-                fleet_base::clock::epoch_of(u),
-                fleet_base::clock::now(),
-            )
+            !super::text::expired_at(u, fleet_base::clock::epoch_of(u), fleet_base::clock::now())
         });
     if let Some(text) = under {
         if super::write::replace(f, &text).is_ok() {
