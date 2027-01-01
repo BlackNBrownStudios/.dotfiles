@@ -564,8 +564,8 @@ rule_layers() {
 
 # RULE 19: an extern "C" declaration of a Linux-only symbol (memfd_create, inotify, pidfd, epoll...) carries a Linux
 # cfg. macOS has no such symbol, so one ungated line fails the whole crate's link there: the mac-mini built no fleet
-# tool from 2026-12-28, and its git-credential-forgejo answered nothing (hc-2515). CI builds only Linux, so this is
-# the check that holds the mac build; tests/lint-linux-ffi.awk is the match. The planted files are the controls.
+# tool from 2026-12-28, and its git-credential-forgejo answered nothing (hc-2515). CI's macOS
+# check (tests/rust.sh MAC_CHECK) only type-checks, so this holds the link; tests/lint-linux-ffi.awk is the match. The planted files are the controls.
 rule_linux_ffi() {
   lf_plant=$(mktemp -d "$T/plant.XXXXXX")
   printf '%s\n' 'extern "C" {' '    fn dup2(from: i32, to: i32) -> i32;' '    fn memfd_create(name: *const c_char, flags: u32) -> i32;' '}' >"$lf_plant/bad.rs"

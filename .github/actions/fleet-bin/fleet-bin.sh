@@ -148,3 +148,4 @@ case "${1-}" in
     exit 2
     ;;
 esac
+# Rust or bash: Bash: not agent system (CI and the worker image's build: a job or image-stage step, like the installer, that reads no agent store) | carried by: stays | system: none

@@ -21,7 +21,7 @@ function sessionsOf() {
   return s && Array.isArray(s.sessions) ? s.sessions : [];
 }
 
-// A session's closed time by what it waited on (fleet-states.md). The line under the bar carries
+// A session's closed time by what it waited on (`time` in .local/src/fleet/docs/fleet-state.md). The line under the bar carries
 // the numbers, in the bar's order, so the colours are only a shape to scan.
 const TIME_PARTS = [["work", "work_min", "var(--c1)"], ["gate", "gate_min", "var(--c5)"], ["test", "test_min", "var(--c6)"], ["jobs", "jobs_min", "var(--c2)"], ["you", "human_min", "var(--c3)"], ["parked", "parked_min", "var(--c4)"]];
 

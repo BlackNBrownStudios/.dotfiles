@@ -73,3 +73,4 @@ done
 
 echo ""
 echo "Done. $patched patched, $skipped already up to date."
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

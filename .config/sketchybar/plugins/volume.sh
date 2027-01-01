@@ -19,3 +19,4 @@ esac
 [ "$VOLUME" = "0" ] && ICON="$ICON_VOLUME_MUTE"
 
 sketchybar --set "$NAME" icon="$ICON" label="${VOLUME}%"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

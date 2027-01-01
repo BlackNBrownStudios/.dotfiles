@@ -196,7 +196,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_GATES_CMD", "gate-guard"),
     // the judge lanes scored against their ground truth: `kpi --json`
     ("BENCH_JUDGE_CMD", "judge-eval"),
-    // the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out
+    // the Owners rows' counts: `count --json` is {owner_debt, unowned}, the one place they are worked out
     ("BENCH_OWNERS_CMD", "fact-owners"),
     // a kept read older than FRESH_S, up to this, is still the answer while one refresh runs behind;
     // past it the read runs now; 0 keeps nothing (tests)
@@ -226,6 +226,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("MAIN_STALE_HOURS", "72"),
     // the main health and PR answers kept across passes, as fleet-sessions' defaults.conf has it
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
+    // .local/lib/board-keys.sh's, which the build embeds
+    ("KPI_BOARD", crate::board_keys::KPI_BOARD),
 ];
 
 /// The values nothing sets: fixed, so the environment never overrides one.
@@ -316,8 +318,6 @@ pub const FIXED: &[(&str, &str)] = &[
     ("BENCH_KEPT_WAIT_S", "300"),
     // the verbs answered through kept, which kept-step refreshes, plain and --json
     ("BENCH_KEPT_VERBS", "kpi ledger rules"),
-    // .local/lib/board-keys.sh's, which the build embeds
-    ("KPI_BOARD", crate::board_keys::KPI_BOARD),
 ];
 
 /// How old a chain count `chain --kpi` reuses: under the chain-<key> watches' 1h interval.
@@ -585,7 +585,12 @@ mod tests {
             assert!(!FIXED.iter().any(|(k, _)| k == key), "{key} is in both");
         }
         let script = fleet_base::test_util::calls::Script::new();
-        for key in ["TRIAGE_SPENT_FILE", "TRIAGE_REDS_FILE", "MAIN_CACHE"] {
+        for key in [
+            "TRIAGE_SPENT_FILE",
+            "TRIAGE_REDS_FILE",
+            "MAIN_CACHE",
+            "KPI_BOARD",
+        ] {
             script.env(key, "/elsewhere");
             assert_eq!(get(key), "/elsewhere");
         }

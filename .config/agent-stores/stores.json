@@ -1,8 +1,9 @@
 {
-  "_doc": "The ~/.agent stores: each top-level entry, the file that writes it, and what it holds. One line per store; a store with more than one writer lists them under writers, which is debt: extra_writers_pinned counts the writers past each store's first and no_writer_pinned the stores with none, and like paths_pinned each only falls. agent-store-check checks this file; ARCHITECTURE.md, Stores, says how to add one.",
-  "extra_writers_pinned": 41,
+  "_doc": "The ~/.agent stores: each top-level entry, the file that writes it, and what it holds. One line per store; a store with more than one writer lists them under writers, which is debt: extra_writers_pinned counts the writers past each store's first and no_writer_pinned the stores with none, and like paths_pinned each only falls. agent-store-check checks this file; ARCHITECTURE.md, Stores, says how to add one. seglog.cap_bytes is the size at which a log kept as segments (agent_core::seglog) seals its live one.",
+  "extra_writers_pinned": 40,
   "no_writer_pinned": 0,
   "paths_pinned": 0,
+  "seglog": {"cap_bytes": 262144},
   "stores": {
     "agent-web": {"writer": ".local/src/agent-web/src/push.rs", "holds": "the phones registered for widget push, shared so whichever machine holds the fleet lease pushes to them, made on use", "lazy": true},
     "agy": {"writers": [".local/src/fleet/src/agent_agy.rs", ".local/src/fleet/src/run/harness/agy.rs"], "holds": "agy run logs and sandbox settings"},

@@ -1,11 +1,10 @@
 //! What is red now, read natively: the watch, alert, failed-unit, runner, log and red-item rows
 //! (live.rs), the cleanup holds (hold.rs) and reds_json with the `reds`, `skills` and `landed` verbs
-//! (gather.rs). fleet-triage's pass reads them in process (triage/pass.rs); two store ops are left
-//! for callers outside it:
+//! (gather.rs). fleet-triage's pass reads them in process (triage/pass.rs); one store op is left
+//! for a caller outside it:
 //!
 //! - `alerts-held --watches DIR --now T [--keep]`: the check(alert) row keys a triage pass may not close yet,
 //!   a lone `*` for all of them (settle.rs); exits 1 when it cannot tell (alertmanager-fleet).
-//! - `ci-moved`: the moved-repo map of the PR ledger (models_run.rs).
 
 pub(super) mod gather;
 mod hold;
@@ -36,14 +35,12 @@ pub(super) fn state() -> PathBuf {
     PathBuf::from(set("TRIAGE_WATCH_STATE"))
 }
 
-const OPS: [&str; 2] = ["alerts-held", "ci-moved"];
-
-/// The op's exit code, or None for an op that is not one of these.
+/// The op's exit code, or None for an op that is not `alerts-held`.
 pub fn answer(c: &Call) -> Option<i32> {
-    OPS.contains(&c.op.as_str()).then(|| match text(c) {
-        Ok((code, t)) => {
+    (c.op == "alerts-held").then(|| match held(c) {
+        Ok(t) => {
             io::out(&t);
-            code
+            0
         }
         Err(e) => {
             crate::stream::err_line(&format!("fleet-bench: store: {e}"));
@@ -52,17 +49,11 @@ pub fn answer(c: &Call) -> Option<i32> {
     })
 }
 
-/// The op's exit code and the text it prints; `c.op` is one of OPS.
-fn text(c: &Call) -> Result<(i32, String), String> {
-    Ok(match c.op.as_str() {
-        "alerts-held" => (
-            0,
-            settle::alerts_held(
-                fleet_base::call::need(c, "--watches")?,
-                fleet_base::call::whole(c, "--now")?,
-                c.flag("--keep").is_some(),
-            )?,
-        ),
-        _ => (0, hold::ci_moved(&hold::Ledger::read()).to_json() + "\n"),
-    })
+/// The row keys `alerts-held` prints.
+fn held(c: &Call) -> Result<String, String> {
+    settle::alerts_held(
+        fleet_base::call::need(c, "--watches")?,
+        fleet_base::call::whole(c, "--now")?,
+        c.flag("--keep").is_some(),
+    )
 }

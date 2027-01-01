@@ -87,7 +87,7 @@ mod tests {
     fn a_verb_refuses_through_its_kept_stderr() {
         let said = run(&argv(&["epics", "--json", "--no-such-flag"]));
         assert!(
-            matches!(&said, Some(Err(e)) if e.contains("no-such-flag")),
+            matches!(&said, Some(Err(e)) if e.starts_with("fleet-bench: usage: fleet-bench epics")),
             "{said:?}"
         );
     }

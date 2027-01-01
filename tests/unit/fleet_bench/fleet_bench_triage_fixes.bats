@@ -1374,6 +1374,6 @@ NT
   routed=$'k1\t_\t_\tagent\tc1\t-\nk2\t_\t_\tagent\tc1\t-\nk1\t_\t_\tagent\tc1\t-\nk3\t_\t_\tagent\t-\t-'
   spent=$'c1\tk1\tA1\nk3\tk3\t'
   run triage_spent_write "$spent" "$routed"   # run: its first read of a missing spent file returns 2 under bats' set -e
-  run cat "$TRIAGE_SPENT_FILE"
+  run cat "$HOME/.local/state/agentctl/triage-spent"
   assert_output $'c1\tk1\tA1\tk1\037k2\nk3\tk3\t\tk3'
 }

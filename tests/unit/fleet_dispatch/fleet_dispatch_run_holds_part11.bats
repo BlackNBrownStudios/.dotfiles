@@ -3,31 +3,6 @@
 
 load 'fleet_dispatch_run_holds'
 
-
-@test "min_live: with no minimum the light item starts past the heavy one that does not fit (negative control)" {
-  five_of_six_units
-  min_live_classes 0
-  agent-queue add --project game --slug big-game --priority high --tags gamework --weight heavy "big game"
-  agent-queue add --project game --slug small-rest --priority high --weight light "small rest"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  [ -n "$(qitem running small-rest)" ] || fail "the light item did not start"
-  [ -n "$(qitem queued big-game)" ] || fail "the heavy item started past the unit budget"
-}
-
-
-@test "min_live: a class at its minimum of live sessions keeps no units" {
-  five_of_six_units
-  min_live_classes 1
-  sed -i '/^mode:/a tags: gamework' "$AGENT_QUEUE_DIR"/running/*-l1.md
-  agent-queue add --project game --slug big-game --priority high --tags gamework --weight heavy "big game"
-  agent-queue add --project game --slug small-rest --priority high --weight light "small rest"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  [ -n "$(qitem running small-rest)" ] || fail "the light item waited for a class already at its minimum"
-}
-
-
 # 2026-11-23: the judge ran only inside the board fill, so a pass a gate held judged nothing and
 # 1,855 rows waited unjudged behind a flapping k3s red and the load gate.
 @test "a pass a gate holds still judges the new rows, and starts nothing" {

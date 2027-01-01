@@ -1,27 +1,23 @@
-//! `fleet-bench epics`, and its store op (epics_json, and
-//! epic-idle.sh's epics_idle_json). It reads what the pure documents (epics.rs, epic_idle.rs) take, side
-//! by side where the reads are independent, and hands it over.
-//!
-//! - `epics-read --now T [--project P] [--read-cache DIR] [--share DAY] [--idle|--text|--count|--reds B]`:
-//!   epics_json's document, or with a view flag its idle-annotated form: the document (`--idle`), the epics
-//!   view (`--text`), the `epic_idle_h` line (`--count`: a failed read prints `epic_idle_h=?`, exit 0) or
-//!   the RED lines past a bound (`--reds`).
+//! `fleet-bench epics`, and the chain's idle epics ([`idle_line`], [`idle_reds`]). It reads what the
+//! pure documents (epics.rs, epic_idle.rs) take, side by side where the reads are independent, and hands
+//! it over.
 
 use super::io::{self, Cache};
 use super::{conf, reads, review};
 use crate::bench::epic_idle::Ask;
 use crate::bench::{board, epic_idle, epic_projects, epics, epics_view};
 use crate::queue::{epicplans, story::Real};
-use fleet_base::call::Call;
 use fleet_base::json::Value;
 use std::collections::HashMap;
 
 const USAGE_EPICS: &str = "usage: fleet-bench epics [--json] [--project P]";
 
-/// One run's reads: the clock it works at and the cache its commands go through.
+/// One run's reads: the clock it works at, the cache its commands go through, and whether what it
+/// could not read goes unsaid (the chain count, which reads `?` instead).
 struct Run<'a> {
     t: i64,
     cache: &'a Cache,
+    quiet: bool,
 }
 
 fn words(key: &str) -> Vec<String> {
@@ -82,6 +78,7 @@ fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String
             epic_projects::read(&epic_projects::Reads {
                 projects_cmd: &conf::get("BENCH_PROJECTS_CMD"),
                 roadmap_cmd: &conf::get("BENCH_ROADMAP_CMD"),
+                quiet: r.quiet,
                 cache: Some(&r.cache.dir),
                 project,
             })
@@ -117,7 +114,9 @@ fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String
         idle: extra,
     } = gather(r, project, idle)?;
     let all = items.clone().unwrap_or_else(|| {
-        io::say("epics: the agent queue could not be read");
+        if !r.quiet {
+            io::say("epics: the agent queue could not be read");
+        }
         Vec::new()
     });
     let mut doc = epics::epics(&epics::Input {
@@ -142,44 +141,34 @@ fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String
     Ok(doc)
 }
 
-/// The store op of this file; None for an op that is not it.
-pub(super) fn op(c: &Call) -> Option<i32> {
-    if c.op != "epics-read" {
-        return None;
-    }
-    let count = c.flag("--count").is_some();
-    let run = || -> Result<i32, String> {
-        let t = fleet_base::call::whole(c, "--now")?;
-        let cache = super::ops::cache(c)?;
-        let r = Run { t, cache: &cache };
-        let reds = c.flag("--reds");
-        let idle = ["--idle", "--text", "--count"]
-            .iter()
-            .any(|f| c.flag(f).is_some())
-            || reds.is_some();
-        let doc = epics_doc(&r, c.flag("--project"), idle)?;
-        let out = match reds {
-            _ if count => epic_idle::chain_line(&doc),
-            _ if c.flag("--text").is_some() => epics_view::text(&doc),
-            Some(b) => epic_idle::reds(
-                &doc,
-                b.parse().map_err(|_| "--reds is a number".to_string())?,
-            ),
-            None => doc.to_json() + "\n",
-        };
-        io::out(&out);
-        Ok(0)
+/// The chain count's `epic_idle_h` line at `t`, `epic_idle_h=?` when a read failed.
+pub(super) fn idle_line(t: i64, cache: &Cache) -> String {
+    let r = Run {
+        t,
+        cache,
+        quiet: true,
     };
-    Some(run().unwrap_or_else(|e| match count {
-        true => {
-            io::out("epic_idle_h=?\n");
-            0
-        }
-        false => {
-            crate::stream::err_line(&format!("fleet-bench: store: {e}"));
-            1
-        }
-    }))
+    epics_doc(&r, None, true).map_or_else(
+        |_| "epic_idle_h=?\n".into(),
+        |doc| epic_idle::chain_line(&doc),
+    )
+}
+
+/// The RED lines of the epics idle past `bound` hours at `t`; nothing, said on stderr, when a read
+/// failed.
+pub(super) fn idle_reds(t: i64, cache: &Cache, bound: f64) -> String {
+    let r = Run {
+        t,
+        cache,
+        quiet: false,
+    };
+    epics_doc(&r, None, true).map_or_else(
+        |e| {
+            io::say(&format!("store: {e}"));
+            String::new()
+        },
+        |doc| epic_idle::reds(&doc, bound),
+    )
 }
 
 fn usage(msg: &str) -> i32 {
@@ -214,6 +203,7 @@ pub fn epics_verb(args: &[String]) -> i32 {
             &Run {
                 t: io::now(),
                 cache: &cache,
+                quiet: false,
             },
             project,
             true,
