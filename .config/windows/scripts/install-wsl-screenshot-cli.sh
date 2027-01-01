@@ -30,3 +30,4 @@ bash "$installer" </dev/null
 echo
 echo "Installed. Daemon auto-start is wired in ~/.commonrc — open a new shell,"
 echo "or run: wsl-screenshot-cli start --daemon"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

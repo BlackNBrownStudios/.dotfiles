@@ -1,4 +1,4 @@
-//! The git facts a session's row reads (once lib/facts.sh `git_facts` and what it calls): HEAD's PR out
+//! The git facts a session's row reads: HEAD's PR out
 //! of the pass's PR store (`pr_of_head`, `pr_for_head`, `pr_holding_head`), how far the branch is
 //! behind its base (`sync_facts`), the dirty names a reason lists (`dirty_names`), whether a HEAD
 //! past its merged PR is nothing new (`merged_inpr`), a worker's checkout read from the row it
@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Stdio;
 
-/// `dir` has the commit `sha` (once facts.sh has_commit), without a lazy fetch of a missing one.
+/// `dir` has the commit `sha`, without a lazy fetch of a missing one.
 pub fn has_commit(dir: &str, sha: &str) -> bool {
     git::git_ok_env(
         dir,
@@ -139,7 +139,7 @@ fn sync_head<'a>(dir: &str, pr_state: &str, oid: &'a str) -> &'a str {
     }
 }
 
-// A PR-store row is the TSV "branch number state ci head_oid red draft": `field` reads one cell.
+// A PR-store row is the TSV "branch number state ci head_oid red draft base": `field` reads one cell.
 
 fn is_open(row: &str) -> bool {
     field(row, 2) == "OPEN"
@@ -406,6 +406,8 @@ struct Pr {
     red: String,
     /// "1" for a draft PR (the store's `draft` is true), else "0".
     draft: &'static str,
+    /// The branch it merges into: another PR's head for a stacked PR.
+    base: String,
 }
 
 impl Pr {
@@ -419,6 +421,7 @@ impl Pr {
             oid: f(4),
             red: f(5),
             draft: if f(6) == "true" { "1" } else { "0" },
+            base: f(7),
         }
     }
 
@@ -442,6 +445,20 @@ impl Pr {
         } else {
             self.branch.clone()
         }
+    }
+
+    /// The ref `dir`'s sync cells are measured against: the base branch of an open PR on the
+    /// canonical remote, else `default`. A stacked PR merges into another PR's branch, and that
+    /// PR's conflict with the default branch is not its own (ar-13408: #8158 on #8058). A base
+    /// this clone has not fetched reads unknown (`sync_facts`), never the default branch's answer.
+    fn sync_base(&self, dir: &str, cache: &str, default: &str) -> String {
+        if self.state != "OPEN"
+            || self.base.is_empty()
+            || self.base == crate::text::after_slash(default)
+        {
+            return default.to_string();
+        }
+        format!("{}/{}", git::canonical_remote(dir, cache), self.base)
     }
 
     /// The CI cell: an open PR's reads its red jobs (`open_pr_ci`), any other keeps the store's.
@@ -533,7 +550,11 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
         dash(&ci),
         u8::from(inpr),
         dash(&branch),
-        sync_facts(d, &base, sync_head(d, &pr.state, &pr.oid)),
+        sync_facts(
+            d,
+            &pr.sync_base(d, p.cache, &base),
+            sync_head(d, &pr.state, &pr.oid)
+        ),
         dash(&pr.oid),
         pr.draft,
         pr.held(

@@ -429,6 +429,19 @@ SH
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_failure 1
   assert_line --index 0 "keep: land it: PR #11 open, CI PENDING"
+  # A PR another item took leaves the holder's row no blocker, and its pushed files are not work left here (ar-13453).
+  work() { echo "$1" > "$w/$1"; git -C "$w" add "$1"; git -C "$w" -c user.name=t -c user.email=t@t commit -q -m "$1"; }
+  work pushed
+  printf 'feat/x\t11\tOPEN\tPASS\t%s\t-\t\n' "$(git -C "$w" rev-parse HEAD)" > "$LEDGER_DIR/prs_fj.example_o_r.tsv"
+  jq -c '.sessions[0].blockers = []' "$f" > "$f.new" && mv "$f.new" "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_success
+  assert_output "now: quiet 0m, nothing to land"
+  # NEGATIVE CONTROL: a commit since the push is work left here, and the only file counted.
+  work unpushed
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 --partial "keep: land it: 1 file(s) not on the default branch here since the lease holder last read"
 }
 
 @test "close --self on a fleet worker: a landing the holder has not read yet (no PR, item running) reads landed here (hc-1550)" {
@@ -535,6 +548,8 @@ SH
     '[1000,"razer-laptop","state",[["a",null,"lab/a:1"],["b","state","state@hub/b:3"],["c","asus","asus@lab/c:1"]]]'
   [ ! -e "$got.tmp" ]
   [ ! -e "$XDG_STATE_HOME/fleet/holder-state.json" ]
+  # Then the worker marks its own tmux windows: only it can reach them.
+  grep -qF "'fleet-sessions' 'store' 'windows'" "$SANDBOX/ssh.log"
   # A worker the pass could not read gets nothing.
   rm -f "$SANDBOX/ssh.log"
   jq -c '.silent = [{host: "razer-laptop", why: "x"}]' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"

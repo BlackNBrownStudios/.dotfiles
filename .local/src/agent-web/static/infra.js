@@ -242,7 +242,7 @@ function drawInfra() {
   // As the board blanks: a failed read never leaves the last (maybe green) numbers up.
   if (!d.ok) { paint(el, strip + head() + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + providersHtml(d.providers)); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
-  let html = strip + head() + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)} <span class="muted">read ${clock(t1)}</span></div>`;
+  let html = strip + head() + stalePanel(ist.err) + stateLine(overallPill(cc), `<span class="muted">read ${clock(t1)}</span>`);
   viewTables(d.page).forEach((x) => infraPageTable(x));
   // hub-core orders the sections (page::SECTIONS): Waiting follows the runners it waits for.
   html += viewPage("infra", d.page, ist.open) + innerWrap("infra", "local", doneTodayFold(d.ci)) + providersHtml(d.providers);

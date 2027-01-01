@@ -273,11 +273,11 @@
     },
     {
       "fact": "The Needs you count and its kind split: every badge, card, phone line and widget that says what waits on the human (read from the asks: a dead asker's item shows once, on its ask's row; an audit ask is left out, since it does not wait on the human)",
-      "writer": "`.local/src/hub-core/src/home.rs:waiting` (also `split`; agent-web, the phone head row, the widget card, the briefing and the bar's board chip read them)",
+      "writer": "`.local/src/hub-core/src/home.rs:waiting` (also `split`; agent-web, the phone head row, the widget card, the briefing and the bar's board chip read them; the Board's Human chip lists the same rows through `.local/src/hub-core/src/tasks/needs.rs:rows`)",
       "home": "`Home.needs`, the rows Needs you lists",
       "copy": "`matches!\\([a-z_]+\\.kind, *Kind::[A-Za-z]+ *[|]|\\.filter\\([|][a-z_]+[|] *[a-z_]+\\.need *==|\\.filter\\([|][a-z_]+[|] *[a-z_]+\\.kind *== *\\*?[a-z_]+\\)` (a count over a subset of kinds, or a second kind split by `need` or by `kind == k`: phone.rs's own `waiting` and `of`, deleted in #2845; the lock reads Rust only)",
       "lock": "-",
-      "pinned": "`the_waiting_count_is_what_needs_you_lists_and_links_home`, `needs_you_lists_only_what_the_human_owns_and_ranks_from_one`, `an_audit_ask_lists_nothing`, `a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask`",
+      "pinned": "`the_waiting_count_is_what_needs_you_lists_and_links_home`, `the_human_chip_counts_and_lists_home_s_needs_you_and_no_other_chip_does`, `needs_you_lists_only_what_the_human_owns_and_ranks_from_one`, `an_audit_ask_lists_nothing`, `a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask`",
       "debt": "-"
     },
     {
@@ -362,7 +362,7 @@
       "debt": "-"
     },
     {
-      "fact": "`pr-state`: Whether a PR is open, merged or closed: `agent-core forge view` honors an adopted `host/owner/repo#N` ref, else resolves the bare ref through checkout remotes or the project map. Landing checks an adopted host against `fleet-forge` canonical before reading it. Lists come from the PR store (`schedules-sync prs`, `pr_store`). Live `gh pr list` readers: `agent-core forge branch-prs` (sees new PRs), agent-land `dead_required` (check names absent from the store), and `pr-viewer` (`fleet/src/pr_viewer`, live review/check picker)",
+      "fact": "`pr-state`: Whether a PR is open, merged or closed: `agent-core forge view` honors an adopted `host/owner/repo#N` ref, else resolves the bare ref through checkout remotes or the project map. Landing checks an adopted host against `fleet-forge` canonical before reading it. Lists come from the PR store (`schedules-sync prs`, `pr_store`). Live `gh pr list` readers: `agent-core forge branch-prs` (sees new PRs), `agent-core forge open` (the reap's snap: mergeable and the check rollup, absent from the store), agent-land `dead_required` (check names absent from the store), and `pr-viewer` (`fleet/src/pr_viewer`, live review/check picker)",
       "writer": "`.local/src/fleet/src/forge_pr/view.rs:view`",
       "home": "the forge named by `project-map forges`",
       "copy": "`^[[:space:]]*([^#e[:space:]]|e[^c]|ec[^h])[^#]*gh pr (view|list)[^;|]*(--json [^ ]*(state|merged|mergeCommit)|--state (merged|closed|all))` (a PR's state read from gh alone)",
@@ -394,7 +394,7 @@
       "home": "the row's `#size/` tag",
       "copy": "`\\*['\"]?#size/['\"]?\\*|#size\\\\/\\[a-z\\]|#size/\\(|size/\\[sml\\]|\"xs\", *\"s\", *\"m\"` (a second read of the tag: a glob, a capture, which in the shepherd is case-sensitive and drops `xl`, or a size word list of its own, hub-core's with an `xs` the writer lacks)",
       "lock": "-",
-      "pinned": "`size: a row's #size/ tag is its size: the judge reads it as given and picks trust it over the judge`",
+      "pinned": "`a_day_pick_is_a_clear_small_agent_only_dispatch_at_no_higher_a_tier`",
       "debt": "-"
     },
     {
@@ -443,12 +443,12 @@
       "debt": "-"
     },
     {
-      "fact": "`session-registry`: Which row of `sessions.jsonl` answers for a session, and which lines of it are rows: the newest `updated` over every project, a line that is no JSON skipped, a bad byte costing its own line only",
-      "writer": "`.local/src/fleet/src/session_registry/file.rs:newest` (also `files`, `read`, `of`)",
-      "home": "`~/.agent/sessions/<project>/sessions.jsonl`, written by `fleet/src/session_registry/register.rs`",
+      "fact": "`session-registry`: Which row of the `sessions.jsonl` log answers for a session, and which lines of it are rows: the newest `updated` over every project and segment, a line that is no JSON skipped, a bad byte costing its own line only",
+      "writer": "`.local/src/fleet/src/session_registry/file.rs:newest` (also `files`, `read`, `rows`, `text`, `of`, `append`)",
+      "home": "`~/.agent/sessions/<project>/sessions.d/`, written by `fleet/src/session_registry/register.rs`",
       "copy": "`(join|ends_with)\\(\"sessions\\.jsonl\"\\)` (a second reader finding the files itself)",
       "lock": "-",
-      "pinned": "`a_bad_byte_costs_its_own_line_and_the_rest_still_read`, `a_sessions_newest_row_answers_whichever_project_or_line_holds_it`, `a_project_that_does_not_read_costs_only_itself_and_is_named`",
+      "pinned": "`a_bad_byte_costs_its_own_line_and_the_rest_still_read`, `a_sessions_newest_row_answers_whichever_project_or_line_holds_it`, `a_project_that_does_not_read_costs_only_itself_and_is_named`, `a_registry_reads_across_its_segments_and_the_newest_row_wins_not_the_last`",
       "debt": "-"
     },
     {

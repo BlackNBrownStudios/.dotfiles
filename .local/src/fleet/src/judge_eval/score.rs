@@ -212,11 +212,11 @@ fn prio_word(w: &str) -> bool {
 }
 
 /// A re-tag word of a pass that gates, sizes or labels a row: a priority, a size, `#plan`, `#go`,
-/// a hold, an ordering, an at or nightly wait, an ask, a desk, a PR, or an added why label.
+/// a hold, an ordering, an at or nightly wait, an ask, a desk, a PR, a green build, or an added why label.
 fn pass_word(w: &str) -> bool {
     let prefixed = |r: &str| {
         [
-            "size/", "hold/", "after/", "at/", "nightly/", "ask/", "desk/", "pr/",
+            "size/", "hold/", "after/", "at/", "nightly/", "ask/", "desk/", "pr/", "ci/",
         ]
         .iter()
         .any(|p| r.strip_prefix(p).is_some_and(|r| !r.is_empty()))

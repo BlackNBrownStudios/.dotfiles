@@ -1,12 +1,12 @@
 [Unit]
-Description=Fleet Pulse - push this machine's liveness heartbeat to gatus
+Description=Fleet Pulse - check this machine in with gatus
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/src/fleet-pulse/push.sh
+# The config holds the URL, the key and the token (agent-core fleet-pulse enroll writes it). The "-" keeps a
+# dead network from failing the unit: a missed check-in just lets this host go stale on the others.
+ExecStart=-/usr/bin/env curl -K %h/.config/fleet-pulse/curl.conf
 TimeoutStartSec=30
-# Never fail the unit: the pusher always exits 0, but be explicit.
-SuccessExitStatus=0 1
 
 [Install]
 WantedBy=default.target

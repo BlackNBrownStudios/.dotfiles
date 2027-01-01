@@ -364,7 +364,7 @@ pub fn epic_title_gaps(t: &str) -> (Option<String>, Vec<String>) {
     if Ere::icase("^epic\\([^)]*\\):.* to standard([[:space:]]+#[^[:space:]]+)*$").is_match(t) {
         gaps.push(format!("epic: new {t} is a standing \"to standard\" title, which notes and project-stage-check file, never a plan"));
     }
-    if Ere::new("(^|[[:space:]])#(urgent|high|normal|low)([[:space:]]|$)").is_match(t) {
+    if agent_core::md::task_priority(t).is_some() {
         gaps.push(format!("epic: new {t} carries a priority, which notes refuses on an epic: it ranks as its most urgent open row, so drop the tag"));
     }
     (Some(sys), gaps)

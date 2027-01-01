@@ -1,9 +1,8 @@
 use super::*;
 
-// ar-10531: a dropped row never closes done, so a row gated #after/ on it waited for good, and
-// naming the waiter alone (ar-5747) left db-1019, db-1033 and mkt-51 starved. A --why drop takes
-// the gate off each open waiter, in any case and either lane, and leaves every other row as it was;
-// a dup drop regates nothing, since agent-queue gate follows a dup.
+// A dropped row never closes done, so a row gated #after/ on it would wait for good. A --why drop
+// takes the gate off each open waiter, in any case and either lane, and leaves every other row as
+// it was; a dup drop regates nothing, since agent-queue gate follows a dup.
 #[test]
 fn a_why_drop_takes_its_after_gate_off_each_waiter() {
     let v = vault(
@@ -17,16 +16,7 @@ fn a_why_drop_takes_its_after_gate_off_each_waiter() {
              - [ ] fix(ui): again sound #high #after/sc-6 <!-- id:sc-7 -->\n",
     );
     let go = |id: &str, why: Option<&str>, dup: Option<&str>| {
-        drop(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::Id(id.into()),
-            why,
-            dup,
-            Lane::Human,
-            None,
-        )
+        drop(v.row(&Pick::Id(id.into())), why, dup, None)
     };
     assert_eq!(go("sc-1", Some("stale"), None).unwrap(), 0);
     assert!(row_of(&v, "sc-1").contains("dropped: stale"));
@@ -52,7 +42,7 @@ fn a_why_drop_takes_its_after_gate_off_each_waiter() {
     );
 }
 
-// ar-10531: a row dropped as a child (`--children drop`) or a parent dropped once every child
+// A row dropped as a child (`--children drop`) or a parent dropped once every child
 // went frees its waiters too, as a row dropped by name does.
 #[test]
 fn a_dropped_child_or_spent_parent_frees_its_waiters() {
@@ -68,16 +58,7 @@ fn a_dropped_child_or_spent_parent_frees_its_waiters() {
     );
     let go = |id: &str, kids: Option<&Children>| {
         let pick = Pick::Id(id.into());
-        drop(
-            &v.p,
-            &v.log,
-            "scratch",
-            &pick,
-            Some("moot"),
-            None,
-            Lane::Human,
-            kids,
-        )
+        drop(v.row(&pick), Some("moot"), None, kids)
     };
     assert_eq!(go("sc-1", Some(&Children::Close)).unwrap(), 0);
     assert!(row_of(&v, "sc-2").contains("dropped: moot"));

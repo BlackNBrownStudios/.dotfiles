@@ -135,6 +135,8 @@ pub struct Env {
     /// Where the slack comes from ([`Env::limits`]).
     limit_src: String,
     rate_ttl: i64,
+    /// The age in seconds past which the fleet state document is stale.
+    fleet_stale: i64,
 }
 
 impl Env {
@@ -182,6 +184,7 @@ impl Env {
             local: local.to_path_buf(),
             pace: v,
             limit_src,
+            fleet_stale: agent_core::fleet_state::stale_or_all(crate::core_cli::state::stale_secs()),
             rate_ttl,
         })
     }
@@ -203,6 +206,8 @@ impl Env {
             slack: self.pace("pace.PACE_SLACK_PCT").into(),
             reserve: self.pace("pace.RESERVE_PCT").into(),
             rate_ttl: self.rate_ttl,
+            fleet_state: agent_core::vocab::fleet_state_file(),
+            fleet_stale: self.fleet_stale,
         }
     }
 
@@ -290,8 +295,7 @@ pub fn run(args: &[String]) -> i32 {
 
 /// A verb missing its argument: exit 1, as bash's `${1:?usage: ...}` did.
 fn need(usage: &str) -> i32 {
-    eprintln!("usage: {usage}");
-    1
+    crate::die("usage", 1, usage)
 }
 
 fn rows_json(rows: Vec<Value>) -> String {
@@ -363,6 +367,9 @@ fn textfile(env: &Env, given: &str) -> i32 {
         return 1;
     };
     let fleet = usage::fleet(&rows, env.probe.now);
+    if let Some(why) = fleet.at("count_gap").as_str() {
+        eprintln!("claude-acct: textfile: no working cost published: {why}");
+    }
     let body = textfile::textfile(&rows, &fleet);
     match replace_mode(
         &Path::new(&dir).join("claude_acct.prom"),

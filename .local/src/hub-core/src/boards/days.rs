@@ -163,17 +163,16 @@ pub struct HourRow {
 
 /// `rec`'s merged PRs bucketed by the hour they merged in `tz`. A PR whose `merged_at` does not
 /// parse is left out of the grid.
-pub fn merges_by_hour<Tz: chrono::TimeZone>(rec: &Value, tz: &Tz) -> HourGrid {
-    use chrono::Timelike;
+pub fn merges_by_hour(rec: &Value, tz: &jiff::tz::TimeZone) -> HourGrid {
     let mut per: std::collections::BTreeMap<String, [usize; 24]> = Default::default();
     for pr in rec["merged"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
         let Some(at) = pr["merged_at"]
             .as_str()
-            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .and_then(|t| t.parse::<jiff::Timestamp>().ok())
         else {
             continue;
         };
-        per.entry(pr_project(pr)).or_insert([0; 24])[at.with_timezone(tz).hour() as usize] += 1;
+        per.entry(pr_project(pr)).or_insert([0; 24])[tz.to_datetime(at).hour() as usize] += 1;
     }
     let mut all = [0usize; 24];
     for c in per.values() {

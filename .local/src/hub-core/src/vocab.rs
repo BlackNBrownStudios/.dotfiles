@@ -296,7 +296,7 @@ mod tests {
             sessions: Some([("s".to_string(), stalled)].into()),
             ..Queue::default()
         };
-        let rows = q.rows(chrono::Utc::now());
+        let rows = q.rows(agent_core::now());
         // Each word the Flow tab's legend defines is the state cell of its one row.
         for (word, _) in crate::flow::items::LEGEND {
             let n = rows.iter().filter(|r| r.state_word() == *word).count();

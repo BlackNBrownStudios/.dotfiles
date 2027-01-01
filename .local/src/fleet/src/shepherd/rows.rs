@@ -2,6 +2,7 @@
 //! finished, close_nudge, needs_nudge, takeover_row ...), one home each, and the field forms a due
 //! line and a ledger line print.
 
+use agent_core::asks::none_its_own;
 use fleet_base::json::{num, Value};
 
 /// The state document's rows and its `vocab.finished` buckets.
@@ -65,16 +66,18 @@ impl Doc {
     /// flow's, holding an ask its session filed, the session idle `needs_min` or more (idle time,
     /// not the ask's age). A dialog or plan approval holds no ask of its own; one carrying on past
     /// its ask is overdue's, which keys the same fact slot. A row whose every ask the human parked
-    /// (parked_asks, ar-7872) waits on the human's later step: no nudge.
+    /// (parked_asks, ar-7872) waits on the human's later step: no nudge, nor one that waits on others'
+    /// asks (`others_ask`).
     pub fn needs_nudge(&self, r: &Value, needs_min: i64) -> bool {
-        let parked = n(r.at("parked_asks"));
+        let count = |k: &str| n(r.at(k)) as i64;
         s(r.at("bucket")) == "NEEDS"
             && !r.at("nudged").truthy()
             && !r.at("close_sent").truthy()
             && !kept(r)
             && self.close_nudge(r).is_none()
             && !s(r.at("reason")).ends_with("carrying on")
-            && !(parked > 0.0 && parked >= n(r.at("asks")))
+            && !none_its_own(count("asks"), count("parked_asks"), 0)
+            && !others_ask(r)
             && n(r.at("own_asks")) > 0.0
             && s(r.at("activity")) == "idle"
             && n(r.at("idle_min")) >= needs_min as f64
@@ -119,6 +122,16 @@ pub fn close_refused(r: &Value) -> bool {
     r.at("close_sent").truthy()
         && s(r.at("close").at("verdict")) == "now"
         && !matches!(r.at("bucket").as_str(), Some("WORKING"))
+}
+
+/// `others_ask`: every ask the row waits on that the human has not parked was filed by a session outside its
+/// item (outside_asks, ar-13235), which alone can drop or reroute it. A conflict of its own PR beside the ask is
+/// still its own to fix.
+fn others_ask(r: &Value) -> bool {
+    let count = |k: &str| n(r.at(k)) as i64;
+    count("outside_asks") > 0
+        && none_its_own(count("asks"), count("parked_asks"), count("outside_asks"))
+        && !s(r.at("reason")).contains("conflicts with its base branch")
 }
 
 /// `gateway_run`: a headless opencode eval, which no nudge reaches.
@@ -354,6 +367,8 @@ mod tests {
             r#""reason":"1 pending ask, carrying on""#,
             r#""parked_asks":2,"asks":2"#,
             r#""labels":["stay"]"#,
+            r#""outside_asks":1,"asks":1"#,
+            r#""outside_asks":1,"parked_asks":1,"asks":2"#,
         ] {
             assert!(
                 !d.needs_nudge(&row(&format!("{{{base},{extra}}}")), 120),
@@ -362,9 +377,17 @@ mod tests {
         }
         // A conflicting own PR beside the ask is a fresh fact (not nudged yet): the row is due its nudge.
         let conflict = format!(
-            r#"{{{base},"reason":"NEEDS 1 pending ask(s), PR #9 conflicts with the default branch","pr_state":"OPEN","conflicts":true}}"#
+            r#"{{{base},"reason":"NEEDS 1 pending ask(s), PR #9 conflicts with its base branch","pr_state":"OPEN","conflicts":true}}"#
         );
         assert!(d.needs_nudge(&row(&conflict), 120));
+        // Another session's ask beside one of its own, or beside its own PR's conflict, leaves it its nudge.
+        for extra in [
+            r#""outside_asks":1,"asks":2"#,
+            r#""outside_asks":1,"asks":1,"reason":"1 pending ask(s), PR #9 conflicts with its base branch""#,
+        ] {
+            let r = row(&format!("{{{base},{extra}}}"));
+            assert!(d.needs_nudge(&r, 120), "{extra}");
+        }
         assert!(ask_wait(&row(&conflict)));
         assert!(ask_wait(&row(
             r#"{"bucket":"NEEDS","reason":"2 pending asks"}"#

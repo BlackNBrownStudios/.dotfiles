@@ -47,7 +47,7 @@ Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresho
 | `owner_debt`, `unowned` | from `fact-owners count --json`: copies of an owned fact still to remove, and owned files with no Owners row (`unowned_max=0`) |
 | `untracked_merged_prs` | PRs merged in `CHAIN_DAYS` (7) that no queue item's `pr` names |
 | `board_orphan_started` | started agent rows no active item owns (`row_owned` in `links_rules.rs`), counted only once seen orphaned for `DISPATCH_REAP_GRACE`; `?` while a store sync is behind. One reader (`started` in `orphans.rs`) gives the count kpi, chain and ledger print and the line under the chain table naming the rows |
-| `merged_open_rows` | items done with a merge whose row is still open and was not reopened; a parent kept open by its children and epics are left out |
+| `merged_open_rows` | items done with a merge whose row is still open and was not reopened; a parent kept open by its children and epics are left out; `chain` and `chain --kpi merged_open_rows` name each row and its item, and the next reap closes it |
 | `orphan_request_rows` | open rows whose `#of/` parent is no open row, or that a merged item named as its subject while it worked another row |
 | `ownerless_running` | running items with no session, less a review item with an active validate item |
 | `next_up_blocked` | open agent rows whose latest dispatch verdict is a `DISPATCH_PLAN_RULES` skip over 24h old |
@@ -58,7 +58,7 @@ Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresho
 | `request_to_live_h` | p50 hours from a human request queued to live (merged, or the first release tag holding it), over `BENCH_LEAD_DAYS` (28) |
 | `landed_unverified` | open epics whose every leaf is done, waiting on proof of the outcome; standing epics left out |
 | `epic_idle_h` | the most hours an open, unlanded epic with no running item has gone without a move |
-| `plan_rows_loose` | open agent rows an approved plan owns no phase for; `reconcile_plans` files a phase for each such row, a held plan's too (ar-12660) |
+| `plan_rows_loose` | open agent rows an approved plan owns no phase for; `reconcile_plans` files a phase for each such row, a held plan's too (ar-12660), so a row counts only once it has been loose for two of its passes, 30 minutes (`planlinks::stuck`, ar-13276) |
 | `release_overdue` | projects a day past their target or due date with the version uncut. An alert watch: a trip files one ask |
 | `version_tag_drift` | projects whose sheet version is neither their newest vX.Y.Z tag nor a next version above it |
 | `doctor_fail` | `FAIL` lines in the last `notes doctor` run, less the stage-gate lines `project-stage-check` owns |

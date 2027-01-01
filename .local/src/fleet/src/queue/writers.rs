@@ -47,14 +47,14 @@ pub(crate) fn row_id(row: &str) -> &str {
 }
 
 /// The board gate tags (space-separated) for what an item still waits on, so its row waits on the board
-/// for the same: each live `after:` slug as `after/<its row's id>`, and each hold tag holding it now. An
+/// for the same: each live `after:` slug as `after/<its row's id>`, or `after/<slug>` for an item with no
+/// row (gate.rs item_line reads the item, ar-12084), and each hold tag holding it now. An
 /// `ask:` tag goes back answered or not, so the human's answer still reaches the work when the row is
 /// promoted again. An `after:` slug that closed ok is met, and one that closed otherwise is the dead
 /// cause the return settles, so neither goes, but the failed item a settle-after return keeps goes as
 /// `after/<its row's id>`, since that row runs again. A validate item goes as `pr/<the PR it reviews>` until
 /// that PR merges: it has no row, and its close is no merge (ar-11105). Nor does an `after:` item with no row that is in
-/// the chain: it closes here undelivered. Refuses a hold with no board form, or any other `after:` item
-/// with no row.
+/// the chain: it closes here undelivered. Refuses a hold with no board form.
 pub fn pending_gates(w: &World, p: &Pending) -> Result<String, String> {
     let mut e = Eval::new(w);
     let mut out = after_gates(w, &mut e, p)?;
@@ -62,26 +62,16 @@ pub fn pending_gates(w: &World, p: &Pending) -> Result<String, String> {
     Ok(out.join(" "))
 }
 
-/// The refusal for an `after:` item with no board row to wait on.
-fn no_row(p: &Pending, s: &str) -> String {
-    let slug = p.slug;
-    if p.verb == "return" {
-        format!("cannot return {slug}: it waits on {s}, which has no board row for its row to wait on (#after/<row-id>); return {s}, which takes {slug} back with it, or set {slug} after= without it")
-    } else {
-        format!("cannot hold {slug} on the board: it waits on {s}, which has no board row for its row to wait on (#after/<row-id>); give {s} a row (agent-queue set {s} row=<board>:<id>), or add {slug} without --after {s}")
-    }
-}
-
-/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return, or the
-/// `pr/` gate of a review's PR; a board row's id no item has as its slug is that row's gate, dropped or not:
-/// the board settles a dead gate.
+/// One `after/<row id>` gate, or `after/<slug>` for an item with no row, for each `after:` slug still live
+/// or kept by a settle-after return, or the `pr/` gate of a review's PR; a board row's id no item has as its
+/// slug is that row's gate, dropped or not: the board settles a dead gate.
 fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let own = own_prs(&w.dir, p.slug, p.own_pr_set)?;
     for s in p.after.split_whitespace() {
         let st = e.after_status(s);
         if matches!(st.as_str(), "" | "ok") && !p.chain.contains(&format!(" {s} ")) {
-            // One closed unmerged goes too: the board settles that gate (fleet-dispatch status.sh).
+            // One closed unmerged goes too: the board settles that gate (fleet-dispatch status).
             let open = e.unmerged_review(s, &own);
             if let Some(g) = open.and_then(|(r, _)| tags::board_tag(&format!("pr:{r}"), None)) {
                 out.push(g);
@@ -97,18 +87,14 @@ fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, Stri
         };
         let row = match g {
             Some(f) => hold::item_row(&f.display().to_string()),
-            None if names_row(&w.dir, s)? => s.to_string(),
             None => String::new(),
         };
         if row.is_empty() && p.chain.contains(&format!(" {s} ")) {
             continue;
         }
-        if row.is_empty() {
-            return Err(no_row(p, s));
-        }
-        let id = row_id(&row);
+        let id = if row.is_empty() { s } else { row_id(&row) };
         if !hashtag(id) {
-            return Err(format!("cannot {} {}: it waits on {s}, whose row id '{id}' has no board form (a hashtag is letters, digits and _ . / -)", p.verb, p.slug));
+            return Err(format!("cannot {} {}: it waits on {s}, whose id '{id}' has no board form (a hashtag is letters, digits and _ . / -)", p.verb, p.slug));
         }
         out.push(format!("after/{id}"));
     }
@@ -143,10 +129,7 @@ fn tag_gate(w: &World, e: &mut Eval, p: &Pending, t: &str, attag: &str) -> Resul
         }
         return Ok(true);
     }
-    if !["at:", "rbw:", "pr:", "hold:", "nightly:"]
-        .iter()
-        .any(|k| t.starts_with(k))
-    {
+    if Gate::parse(t).is_none() {
         return Ok(false);
     }
     // Judged with the item's at: date, as a nightly is judged: on that night.
@@ -507,12 +490,11 @@ pub(super) fn ptask(prof: &str, project: &str, agent: bool, args: &[String]) -> 
         c.args(["--owner", "agent"]);
     }
     c.args(args);
-    fleet_base::status(
+    fleet_base::succeeds(
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
     )
-    .is_ok_and(|s| s.success())
 }
 
 /// [`ptask`] as the command to run by hand.
@@ -731,27 +713,36 @@ mod tests {
     }
 
     #[test]
-    fn an_after_with_no_row_refuses_unless_this_return_closes_it() {
+    fn a_ci_gate_goes_back_to_the_row_until_its_build_is_green() {
+        let s = Scratch::new("pg-ci");
+        let mut w = world(&s);
+        let board = "ci/o/r/t.yml/0a1b2c3";
+        let back = |w: &World, tags: &str| pending_gates(w, &pending("x", "", tags, "", "return"));
+        for tag in [board, "ci:o/r/t.yml/0a1b2c3"] {
+            assert_eq!(back(&w, &format!("ui {tag}")).unwrap(), board);
+        }
+        w.glue = script(&s.0.join("bin/glue-green"), "echo GREEN");
+        w.pr_cache = s.0.join("pr-green");
+        assert_eq!(back(&w, board).unwrap(), "");
+    }
+
+    #[test]
+    fn an_after_with_no_row_goes_back_as_the_items_slug_unless_this_return_closes_it() {
         let s = Scratch::new("pg-norow");
         let w = world(&s);
         item(&w, "running", "a", "");
-        let e = pending_gates(&w, &pending("x", "a", "", " x ", "return")).unwrap_err();
-        assert!(
-            e.starts_with("cannot return x: it waits on a, which has no board row"),
-            "{e}"
-        );
-        let e = pending_gates(&w, &pending("x", "a", "", "", "hold")).unwrap_err();
-        assert!(
-            e.starts_with("cannot hold x on the board: it waits on a,"),
-            "{e}"
-        );
+        for (chain, verb) in [(" x ", "return"), ("", "hold")] {
+            let gates = pending_gates(&w, &pending("x", "a", "", chain, verb)).unwrap();
+            assert_eq!(gates, "after/a", "{verb}");
+            assert_eq!(Engine::row_state(&w, "a").0, State::Pending, "{verb}");
+        }
         assert_eq!(
             pending_gates(&w, &pending("x", "a", "", " a x ", "return")).unwrap(),
             ""
         );
         item(&w, "running", "b", "row: ar:a b\n");
         let e = pending_gates(&w, &pending("x", "b", "", "", "return")).unwrap_err();
-        assert!(e.contains("row id 'a b' has no board form"), "{e}");
+        assert!(e.contains("whose id 'a b' has no board form"), "{e}");
     }
 
     /// A world whose agent-hold holds every resource but `free`, and whose asks root has one pending ask.

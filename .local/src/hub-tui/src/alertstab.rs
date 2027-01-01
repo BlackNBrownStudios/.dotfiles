@@ -308,7 +308,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let (s, _) = page(&v, &a, 120);
-        assert!(s.contains("What it checks the nightly on main"), "{s}");
+        assert!(s.contains("What it checks: the nightly on main"), "{s}");
         assert!(s.contains("pull/1170"), "{s}");
         assert!(s.contains("PlayMode 2 failed"), "{s}");
         assert!(
@@ -357,7 +357,7 @@ pub(crate) mod tests {
         let (s, _) = page(&every(), &a, 160);
         assert!(s.contains("  watches: no such dir"), "{s}");
         assert!(
-            s.contains("FIXES  read failed\nfleet-bench reds: exit 1"),
+            s.contains("FIXES  read failed\nFixes Read failed fleet-bench reds: exit 1"),
             "{s}"
         );
         assert!(!s.contains("No red was queued"), "{s}");

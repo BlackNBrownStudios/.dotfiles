@@ -80,7 +80,7 @@ pub fn stopped_bucket(
     };
     let resumes = bucket.starts_with("WORKING")
         || (bucket.starts_with("STALLED")
-            && !pr_fault(" conflicts with the default branch")
+            && !pr_fault(" conflicts with its base branch")
             && !pr_fault(" CI red")
             && red == "-");
     if !api && !resumes {
@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(
             stopped_bucket(
                 || Some(USER.into()),
-                "STALLED PR #3 conflicts with the default branch",
+                "STALLED PR #3 conflicts with its base branch",
                 "-",
                 "",
                 || {
@@ -512,7 +512,7 @@ mod tests {
         };
         let red = "STALLED nightly red after PR #12: Tests (all)";
         assert_eq!(said(red, "Tests (all)"), None);
-        let conflict = "STALLED PR #12 conflicts with the default branch";
+        let conflict = "STALLED PR #12 conflicts with its base branch";
         assert_eq!(said(conflict, "-"), None);
         assert_eq!(said("STALLED PR #12 CI red", "-"), None);
         assert_eq!(
@@ -788,6 +788,9 @@ mod tests {
         fn run(&self, _: &str, _: &[&str], _: bool) -> (i32, String) {
             (1, String::new())
         }
+        fn failed_units(&self) -> Option<String> {
+            None
+        }
     }
 
     fn item(slug: &str, tags: &str, pr: &str) -> String {
@@ -844,6 +847,9 @@ mod tests {
                 "fleet-triage" => (0, "watch queue-starved\talert".into()),
                 _ => (1, String::new()),
             }
+        }
+        fn failed_units(&self) -> Option<String> {
+            None
         }
     }
 

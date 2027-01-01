@@ -121,7 +121,7 @@ fn ok(o: &Output) {
 /// The intake runner: the one automated writer whose row reaches the sheet, so the pause is what holds it.
 const MACHINE: [(&str, &str); 1] = [("AGENTCTL_NAME", "inbox-triage")];
 const ROW: &str = "fix(a1): the export stalls #size/s";
-/// The agentctl stub reads inbox-triage off, so a session files its own row (ar-7422).
+/// The agentctl stub reads inbox-triage off, so a session files its own row.
 const TRIAGE_OFF: (&str, &str) = ("NOTES_TEST_TRIAGE", "1");
 
 #[test]
@@ -443,7 +443,7 @@ fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
     );
 }
 
-// ar-10531: a split closes its row dropped, so a row gated #after/ on it would wait for good; it
+// A split closes its row dropped, so a row gated #after/ on it would wait for good; it
 // now waits on the rows that carry the work.
 #[test]
 fn a_split_moves_its_after_gate_onto_the_new_rows() {
@@ -474,10 +474,9 @@ fn a_split_moves_its_after_gate_onto_the_new_rows() {
     }
 }
 
-// ar-12444: ar-12333 was split off ar-11652 with `#after/ar-11652` in its own text, so the gate
-// move above put `#after/ar-12333` on ar-12333 itself and it and every row behind it never started.
-// A part of the split loses the gate on its parent and gains none, and the tag verb refuses a
-// self-gate.
+// A part split off with its parent's `#after/` in its own text would be gated on itself by the gate
+// move above, and it and every row behind it would never start. A part of the split loses the gate
+// on its parent and gains none, and the tag verb refuses a self-gate.
 #[test]
 fn a_split_part_gated_on_its_parent_is_never_gated_on_itself() {
     let h = Home::new();
@@ -671,7 +670,7 @@ fn title(row: &str) -> &str {
 fn on_a_paused_board_a_live_items_follow_up_files_and_a_new_want_still_waits() {
     let h = Home::new();
     h.pause();
-    let done_today = format!("done/{}", chrono::Local::now().format("%Y-%m-%d"));
+    let done_today = format!("done/{}", agent_core::day::text(agent_core::day::today()));
     let items = [
         ("running", "dm-10"),
         ("review", "dm-11"),

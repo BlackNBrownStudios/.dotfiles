@@ -3,7 +3,7 @@
 //! fold over the same log with no migration — that's the whole point of logging events.
 
 use crate::event::{Event, EventKind};
-use chrono::{DateTime, Duration, Local, Timelike};
+use jiff::{Timestamp, ZonedDateTime};
 use std::collections::BTreeMap;
 
 /// Sum active (running) seconds per stopwatch that fall within today's window
@@ -11,24 +11,26 @@ use std::collections::BTreeMap;
 /// stop/pause/reset; an interval still open at the end is closed at `now` (live tail).
 /// Intervals are clamped to the today window, so a session spanning midnight is
 /// counted only for its portion after midnight.
-pub fn today_totals(events: &[Event], now: DateTime<Local>) -> BTreeMap<String, i64> {
-    let midnight = now - Duration::seconds(i64::from(now.num_seconds_from_midnight()));
+pub fn today_totals(events: &[Event], now: &ZonedDateTime) -> BTreeMap<String, i64> {
+    let midnight = now
+        .start_of_day()
+        .map_or(Timestamp::MIN, |day| day.timestamp()); // fails only below jiff's first moment
+    let now = now.timestamp();
 
     // Sort a copy by timestamp so out-of-order appends (rare) don't corrupt the fold.
     let mut evs: Vec<&Event> = events.iter().collect();
     evs.sort_by_key(|e| e.ts);
 
-    let mut running_since: BTreeMap<String, DateTime<Local>> = BTreeMap::new();
+    let mut running_since: BTreeMap<String, Timestamp> = BTreeMap::new();
     let mut totals: BTreeMap<String, i64> = BTreeMap::new();
 
-    let add =
-        |totals: &mut BTreeMap<String, i64>, sw: &str, a: DateTime<Local>, b: DateTime<Local>| {
-            let lo = a.max(midnight);
-            let hi = b.min(now);
-            if hi > lo {
-                *totals.entry(sw.to_string()).or_insert(0) += (hi - lo).num_seconds();
-            }
-        };
+    let add = |totals: &mut BTreeMap<String, i64>, sw: &str, a: Timestamp, b: Timestamp| {
+        let lo = a.max(midnight);
+        let hi = b.min(now);
+        if hi > lo {
+            *totals.entry(sw.to_string()).or_insert(0) += hi.duration_since(lo).as_secs();
+        }
+    };
 
     for e in evs {
         match e.kind {
@@ -53,18 +55,21 @@ pub fn today_totals(events: &[Event], now: DateTime<Local>) -> BTreeMap<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::{tz::TimeZone, SignedDuration};
 
-    fn ev(kind: EventKind, sw: &str, ts: DateTime<Local>) -> Event {
+    fn ev(kind: EventKind, sw: &str, ts: Timestamp) -> Event {
         Event::new(ts, kind, sw)
     }
-    fn base() -> DateTime<Local> {
+    fn base() -> Timestamp {
         // A fixed mid-day instant so the whole session lands inside "today".
-        DateTime::parse_from_rfc3339("2026-07-10T12:00:00-07:00")
-            .unwrap()
-            .with_timezone(&Local)
+        "2026-07-10T12:00:00-07:00".parse().unwrap()
     }
-    fn at(b: DateTime<Local>, s: i64) -> DateTime<Local> {
-        b + Duration::seconds(s)
+    fn at(b: Timestamp, s: i64) -> Timestamp {
+        b + SignedDuration::from_secs(s)
+    }
+    /// Los Angeles by rule, so the tests need no zone files.
+    fn la(ts: Timestamp) -> ZonedDateTime {
+        ts.to_zoned_datetime(TimeZone::posix("PST8PDT,M3.2.0,M11.1.0").unwrap())
     }
 
     #[test]
@@ -74,7 +79,7 @@ mod tests {
             ev(EventKind::Start, "deep-work", at(b, 0)),
             ev(EventKind::Stop, "deep-work", at(b, 120)),
         ];
-        let totals = today_totals(&evs, at(b, 200));
+        let totals = today_totals(&evs, &la(at(b, 200)));
         assert_eq!(totals["deep-work"], 120);
     }
 
@@ -82,7 +87,7 @@ mod tests {
     fn counts_open_interval_up_to_now() {
         let b = base();
         let evs = vec![ev(EventKind::Start, "email", at(b, 0))];
-        let totals = today_totals(&evs, at(b, 45));
+        let totals = today_totals(&evs, &la(at(b, 45)));
         assert_eq!(totals["email"], 45);
     }
 
@@ -95,7 +100,19 @@ mod tests {
             ev(EventKind::Resume, "op", at(b, 1000)),
             ev(EventKind::Stop, "op", at(b, 1050)),
         ];
-        let totals = today_totals(&evs, at(b, 2000));
+        let totals = today_totals(&evs, &la(at(b, 2000)));
         assert_eq!(totals["op"], 150); // 100 + 50, not the 900 paused
+    }
+
+    /// The day DST ends has 25 hours: today starts at its midnight, not at now less the clock time.
+    #[test]
+    fn today_starts_at_midnight_on_a_dst_day() {
+        let ts = |s: &str| s.parse::<Timestamp>().unwrap();
+        let evs = vec![
+            ev(EventKind::Start, "op", ts("2026-10-31T23:50:00-07:00")),
+            ev(EventKind::Stop, "op", ts("2026-11-01T00:40:00-07:00")),
+        ];
+        let totals = today_totals(&evs, &la(ts("2026-11-01T12:00:00-08:00")));
+        assert_eq!(totals["op"], 40 * 60);
     }
 }

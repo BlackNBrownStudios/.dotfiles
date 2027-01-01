@@ -457,15 +457,17 @@ fn details_text(r: &Value) -> String {
     d.replace(['\t', '\n'], " ")
 }
 
-/// Whether a tag holds the row back: after, at, ask, pr, hold, rbw, nightly or outbox.
+/// Whether a tag holds its row back: after, at, ask, pr, hold, rbw, nightly, ci or outbox.
+pub(super) fn is_gate(t: &str) -> bool {
+    [
+        "after", "at", "ask", "pr", "hold", "rbw", "nightly", "ci", "outbox",
+    ]
+    .iter()
+    .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
+}
+
 fn is_gated(tags: &[String]) -> bool {
-    tags.iter().any(|t| {
-        [
-            "after", "at", "ask", "pr", "hold", "rbw", "nightly", "outbox",
-        ]
-        .iter()
-        .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
-    })
+    tags.iter().any(|t| is_gate(t))
 }
 
 /// plan_phase_rows: each open or started board row that stands for phases of `plan`.

@@ -1,6 +1,12 @@
 use super::*;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use std::fs;
 use std::io::Write;
+
+/// A stamp to the second in its own offset, as a shell writer's `date` prints it.
+fn secs(at: &ZonedDateTime) -> String {
+    at.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
+}
 
 /// One byte that is not UTF-8 in the record: an import stops with the record as it was, since
 /// read as empty it would add every line a second time; a reader skips that line, reports it
@@ -73,7 +79,7 @@ fn an_import_takes_every_line_it_lacks_row_writes_too_and_reports_the_newest_ins
     let held = line("2026-11-23T12:00:00-08:00", Some("a"));
     let new = line("2026-11-23T12:05:00-08:00", Some("a"));
     // A row write (a reopen, no item) is taken too: the worker's sync carries its sheet, not
-    // this record (tr-550, ar-6525).
+    // this record.
     let itemless = line("2026-11-23T12:09:00-08:00", None);
     let input = format!("{held}\n{new}\n{itemless}\nnot json\n");
     let have = std::collections::HashSet::from([held.as_str()]);
@@ -285,8 +291,8 @@ fn a_filter_matches_either_end_of_a_move_and_narrows_on_each_field() {
 
 #[test]
 fn a_json_trace_that_matches_nothing_is_an_empty_stream_and_exit_0_the_text_one_fails() {
-    // plan_epic_verdicts reads `--trace --json` by its exit code: a no-match exit 1 there was
-    // read by its words, and when #5294 reworded them every `epic: new` plan read unknown.
+    // plan_epic_verdicts reads `--trace --json` by its exit code: a no-match exit 1 there
+    // could be told from a failure only by its words.
     let dir = std::env::temp_dir().join(format!("ingest-trace-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let p = crate::config::test_profile(dir.to_str().unwrap());
@@ -365,8 +371,7 @@ fn a_record_a_day_past_keep_days_is_pruned_on_its_next_append_however_small() {
     fs::create_dir_all(path(&p).parent().unwrap()).unwrap();
     let line = |days: i64, t: &str| {
         let mut e = Event::new("item-moved", "ar", "review", t);
-        e.ts = (chrono::Local::now().fixed_offset() - chrono::Duration::hours(days * 24))
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+        e.ts = secs(&(ZonedDateTime::now() - SignedDuration::from_hours(days * 24)));
         serde_json::to_string(&e).unwrap() + "\n"
     };
     // NEGATIVE CONTROL: a first line inside KEEP_DAYS and a day leaves a small record whole.
@@ -374,7 +379,7 @@ fn a_record_a_day_past_keep_days_is_pruned_on_its_next_append_however_small() {
     fs::write(path(&p), &young).unwrap();
     assert!(!outlived(&path(&p)));
     // A worker's record far under MAX_BYTES whose first line is 12 days old: a worker-era move
-    // whose close only the old lease holder wrote (ar-7910).
+    // whose close only the old lease holder wrote.
     let old = line(12, "worker-era") + &line(1, "kept");
     fs::write(path(&p), &old).unwrap();
     assert!(outlived(&path(&p)));
@@ -402,18 +407,16 @@ fn a_prune_keeps_a_record_of_keep_days_at_normal_volume_whole() {
     let _ = fs::remove_dir_all(&dir);
     let p = crate::config::test_profile(dir.to_str().unwrap());
     fs::create_dir_all(path(&p).parent().unwrap()).unwrap();
-    // The top day measured (2026-11-24..25), as one line an hour back to KEEP_DAYS ago. Under the
-    // old 16 MB cut this kept the newest day and a third and lost the rest (ar-5881).
+    // The top day measured (2026-11-24..25), as one line an hour back to KEEP_DAYS ago.
     let normal_day = 12 * 1024 * 1024;
     let hours = KEEP_DAYS * 24 - 1;
     let pad = "x".repeat(normal_day / 24);
-    let now = chrono::Local::now().fixed_offset();
+    let now = ZonedDateTime::now();
     let text: String = (0..=hours)
         .rev()
         .map(|h| {
             let mut e = Event::new("item-set", "ar", "", &pad);
-            e.ts = (now - chrono::Duration::hours(h))
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+            e.ts = secs(&(&now - SignedDuration::from_hours(h)));
             serde_json::to_string(&e).unwrap() + "\n"
         })
         .collect();
@@ -441,15 +444,14 @@ fn a_prune_cuts_by_stamp_so_an_imported_older_block_goes_before_newer_local_line
     fs::create_dir_all(path(&p).parent().unwrap()).unwrap();
     // This machine stamps in its own zone (-08:00 here), a worker's import in UTC: compared as
     // text, 2026-11-25T01:00-08:00 sorts before 2026-11-25T03:00Z though it is six hours later.
-    let pst = chrono::FixedOffset::west_opt(8 * 3600).unwrap();
+    let pst = jiff::tz::Offset::constant(-8).to_time_zone();
     let line = |h: i64, utc: bool, t: &str| {
-        let at = chrono::Utc::now() - chrono::Duration::hours(h);
+        let at = Timestamp::now() - SignedDuration::from_hours(h);
         let mut e = Event::new("filed", "outbox", "nc", t);
         e.ts = if utc {
-            at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+            at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
         } else {
-            at.with_timezone(&pst)
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+            secs(&at.to_zoned_datetime(pst.clone()))
         };
         serde_json::to_string(&e).unwrap()
     };
@@ -471,8 +473,8 @@ fn a_prune_cuts_by_stamp_so_an_imported_older_block_goes_before_newer_local_line
         .lines()
         .map(|l| serde_json::from_str::<Event>(l).unwrap().text)
         .collect();
-    // A cut by place (the code before ar-4902) kept local c and the worker's block; one by stamp text
-    // kept the worker's UTC lines over this machine's newer -08:00 ones.
+    // A cut by place keeps local c and the worker's block; one by stamp text keeps the worker's UTC
+    // lines over this machine's newer -08:00 ones.
     assert_eq!(
         texts,
         ["local a", "local b", "local c"],
@@ -489,7 +491,7 @@ fn a_torn_line_is_a_reject_dated_by_the_event_before_it() {
     let ev = Event::new("filed", "outbox", "nc", "a row");
     record(&p, &ev);
     let day = &ev.ts[..10];
-    let torn = format!("{{\"ts\":\"{day}T23:59:00-08:00\",\"action\":\"fi");
+    let torn = format!("{{\"ts\":\"{}\",\"action\":\"fi", ev.ts);
     let mut f = fs::OpenOptions::new().append(true).open(path(&p)).unwrap();
     writeln!(f, "{torn}").unwrap();
     let (events, rejects) = read_since(&p, 1);
@@ -551,10 +553,6 @@ fn a_capture_its_move_its_filing_and_a_row_write_share_one_key_and_a_chain_step_
             None
         ]
     );
-    assert_eq!(
-        evs[4].line_key(),
-        "fix the flaky test",
-        "an unkeyed event folds its text"
-    );
+    assert_eq!(evs[4].line_key(), "", "a chain step joins by no words");
     let _ = fs::remove_dir_all(&dir);
 }

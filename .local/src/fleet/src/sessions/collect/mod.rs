@@ -447,7 +447,7 @@ fn guarded(build: impl FnOnce() -> Option<String>, p: &Pass, line: &str) -> Opti
         eprintln!(
             "fleet-sessions: the row of session {sid} failed to build, so it keeps its last cells"
         );
-        let _ = append(&p.file("blind"), &format!("{sid}\n+"));
+        note_or_say(&p.file("blind"), &format!("{sid}\n+"));
         None
     })
 }
@@ -583,6 +583,13 @@ pub(super) fn append(f: &Path, line: &str) -> Result<(), String> {
         .map_err(|e| format!("collect: {}: {e}", f.display()))
 }
 
+/// [`append`] for a caller that goes on without the line: a write that fails is said on stderr.
+pub(super) fn note_or_say(f: &Path, line: &str) {
+    if let Err(e) = append(f, line) {
+        eprintln!("fleet-sessions: {e}");
+    }
+}
+
 /// Whose CPU a step counts.
 #[derive(Clone, Copy)]
 pub(super) enum Cpu {
@@ -641,6 +648,7 @@ impl Prof {
     fn line(&self, name: &str, t0: Instant, cpu: u64) {
         let Some(p) = &self.0 else { return };
         let wall = t0.elapsed().as_millis();
+        // lossy: a profile line, no state.
         let _ = append(p, &format!("{name}\t{wall}\t{cpu}"));
     }
 }

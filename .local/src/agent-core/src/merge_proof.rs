@@ -247,9 +247,7 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    fn run(dir: &Path, args: &[&str]) {
-        crate::git_fixture::git(dir, args);
-    }
+    use crate::git_fixture::git as run;
 
     /// A throwaway repo with one commit, each of `refs` (`remote/branch`, comma-separated) at it
     /// and each of `heads` (`remote=remote/branch`) as that remote's HEAD symref.
@@ -281,12 +279,8 @@ mod tests {
         let (u, d) = (up.to_str().unwrap(), dir.to_str().unwrap());
         run(&dir, &["remote", "add", "origin", u]);
         let head = |r: &str| git(r, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
         // Two roots made in one second are one commit, so the clone's own work is a second commit.
-        run(
-            &dir,
-            &[&id[..], &["commit", "-q", "--allow-empty", "-m", "local"]].concat(),
-        );
+        run(&*dir, &["commit", "-q", "--allow-empty", "-m", "local"]);
         // The clone has no origin/main yet: the proof fetches it.
         let proof = evidence_proof(d, "origin", "main", &head(d));
         assert!(proof
@@ -326,24 +320,19 @@ mod tests {
         let (up, dir) = (root.join("up"), root.join("clone"));
         repo(&up, "", "");
         run(&up, &["branch", "-M", "main"]);
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
         run(
             &up,
             &[
-                &id[..],
-                &[
-                    "commit",
-                    "-q",
-                    "--allow-empty",
-                    "-m",
-                    "fix FAC-180 and 1559",
-                ],
-            ]
-            .concat(),
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "fix FAC-180 and 1559",
+            ],
         );
         repo(&dir, "", "");
         let (u, d) = (up.to_str().unwrap(), dir.to_str().unwrap());
-        run(&dir, &["remote", "add", "origin", u]);
+        run(&*dir, &["remote", "add", "origin", u]);
         let p = |t: &str| merge_proof(d, "origin", t, "main", "");
         assert!(matches!(p("FAC-18"), Proof::NoEvidence(_)));
         assert!(matches!(p("559"), Proof::NoEvidence(_)));

@@ -1,7 +1,7 @@
 //! fleet-shepherd's front, all Rust: every verb is served in process (`shepherd::cli`), and
 //! `--version` prints the crate's hash with `bash none`. Called by a hook's name (argv[0]
-//! `post-checkout`: `.githooks/post-checkout` is a link to this binary), it runs that verb with
-//! git's arguments.
+//! `post-checkout`), it runs that verb with git's arguments. Why: a branch cut before ar-13148 has
+//! `.githooks/post-checkout` as a link to this binary, and `crate_borrow` gives its tree this build.
 
 fn main() {
     let hook = std::env::args_os().next().map(std::path::PathBuf::from);

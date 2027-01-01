@@ -51,12 +51,15 @@
 // line and fails unless it is reported at both widths.
 // The look check (looks): on the same pages and widths, a fold's arrow sits on its heading's line and a warn or bad word
 // has a colour of its own. --control undoes both and fails unless each is reported.
+// The selection check (picks.mjs): at phone and desk width a tick on Costs, Flow's inbox and a version's Board shows the bar with
+// its count, subtotal and action, opens no row, and the action sends exactly the ticked ones.
 // The filter check (filters.mjs): at phone width the first record of Log, Home and Sessions is in the first screen, the
 // bar is one line and the sort, facets and window are only in the Filters sheet, which sorts, ticks and picks a window
 // on Log staying open; --control draws them in the bar again and fails unless that is reported.
 // The dialog check: each page head's dialog (an opened project's Rows' New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
+import { checkGallery } from "./gallery.mjs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism, homedir } from "node:os";
@@ -65,6 +68,7 @@ import { fileURLToPath } from "node:url";
 import { FILTER_CONTROL_CSS, filterCheck } from "./filters.mjs";
 import { intakeCheck } from "./intake.mjs";
 import { OPENING_CONTROL_CSS, openingCheck } from "./opening.mjs";
+import { picksCheck } from "./picks.mjs";
 import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, pageRows } from "./fixtures.mjs";
 
 const VIEWPORT = { width: 390, height: 844 };
@@ -403,7 +407,10 @@ function rowCards({ row: selector, cards, strip }) {
       for (const e of facts) if (!("named" in e.dataset) && /^[\d.,]+$/.test(e.textContent.trim())) faults.add(`the fact ${e.dataset.label} is a bare number`);
       if (!lead) faults.add("a record has no title");
       else {
-        if (!near(lead.getBoundingClientRect().left - box.left, 13)) faults.add("a title is not at the card's left edge");
+        // A table whose rows can be selected has its tick box at the card's left edge, a thumb wide, and the title beside it.
+        const tick = lead.querySelector(":scope > .tpick")?.getBoundingClientRect();
+        if (tick && (!near(tick.left - box.left, 1) || !near(tick.width, 44))) faults.add("a tick box is not at the card's left edge, a thumb wide");
+        if (!near(lead.getBoundingClientRect().left - box.left, tick ? 45 : 13)) faults.add(`a title is not at the card's left edge${tick ? ", beside its tick box" : ""}`);
         if (/nowrap|pre$/.test(getComputedStyle(lead).whiteSpace)) faults.add(`a title cannot wrap: "${lead.textContent.trim().slice(0, 40)}"`);
         if (!tr.classList.contains("tx") && lines(lead) > 2.2) faults.add(`a title takes ${lines(lead).toFixed(1)} lines: "${lead.textContent.trim().slice(0, 40)}"`);
         if (status && status.getBoundingClientRect().left < lead.getBoundingClientRect().right - 1) faults.add("the state lies over the title");
@@ -739,7 +746,7 @@ const DLGS = [
 const DLG_CONTROL_CSS = "dialog.kb-dlg { width: 560px !important; max-width: none !important; margin: auto !important; } dialog.kb-dlg input, dialog.kb-dlg select { font-size: 13px !important; }";
 async function controlsCheck(browser, page0, css) {
   const errors = await dialogCheck(browser, page0, css);
-  if (!css && !api) errors.push(...await intakeCheck((viewport, phone) => openPage(browser, page0, viewport, phone), ORIGIN, out, (body, drift) => withRoles(body, page0.roles, drift)));
+  if (!css && !api) for (const check of [intakeCheck, picksCheck]) errors.push(...await check((viewport, phone) => openPage(browser, page0, viewport, phone), ORIGIN, out, (body, drift) => withRoles(body, page0.roles, drift)));
   return errors;
 }
 
@@ -1074,6 +1081,7 @@ async function main() {
     noKit ? [] : Promise.all(TABS.map((spec) => slot(() => renderTab(browser, spec, page)))),
     noKit ? [] : Promise.all(TALL.map((spec) => slot(() => heightOf(browser, spec, page)))),
   ]);
+  if (!control && !noKit) await checkGallery(browser, staticFile, out);
   await browser.close();
   const cardErrors = [...phoneCardErrors, ...deskCardErrors];
   for (const e of openingErrors) console.log(`OPENING ${e}`);

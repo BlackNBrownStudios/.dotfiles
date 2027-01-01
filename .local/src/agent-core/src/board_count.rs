@@ -20,12 +20,11 @@ const DATES: usize = 5; // mechanism: the lines a dropdown has room for, no oper
 /// says who or what moves the row, so none is only "blocked".
 /// Nothing is in its way: it starts when a machine has room.
 pub const NEXT: &str = "next";
-/// Behind other agent work, which its reason names: another row, a PR, a file, a hold. It clears by itself.
+/// Behind something its reason names, and it starts when that clears: another row, a PR, a file, a hold, or
+/// what the human gives ([`on_you`]), whose own count is Home's Needs you and no group here.
 pub const PLANNED: &str = "planned";
 /// It starts by itself on a day.
 pub const SCHEDULED: &str = "scheduled";
-/// Only the human moves it: an answer, a secret, a start, a project that is not set up for agents.
-pub const ON_HUMAN: &str = "human";
 /// Nothing will move it until an agent repairs it, so a healthy board has none.
 pub const STUCK: &str = "stuck";
 /// A session is on it, or its PR is open. It is not open work, so no open total holds it.
@@ -38,23 +37,35 @@ pub const UNSORTED: &str = "unsorted";
 pub const OFF_BOARD: &str = "off";
 
 /// Every group, in the order a surface lists them: the open ones, the rows worked on now, the rows off the board.
-pub const GROUPS: [&str; 8] = [
-    NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, UNSORTED, STARTED, OFF_BOARD,
+pub const GROUPS: [&str; 7] = [
+    NEXT, PLANNED, SCHEDULED, STUCK, UNSORTED, STARTED, OFF_BOARD,
 ];
 
 /// The group a row waiting for `reason` is in, the one map from reason to group. A reason it does not
 /// name is [`STUCK`], so a new one shows up as a fault and never hides in a healthy group.
 pub fn group_of(reason: &str) -> &'static str {
     match reason {
+        _ if on_you(reason) => PLANNED,
         "" | QUEUED => NEXT,
         UNSORTED => UNSORTED,
-        "row" | "pr" | "file" | "area" | "child" | "plan" | "hold" | "nightly" | "outbox"
-        | MACHINE => PLANNED,
+        "row" | "pr" | "file" | "area" | "child" | "plan" | "hold" | "nightly" | "ci"
+        | "outbox" => PLANNED,
         "date" => SCHEDULED,
-        "ask" | "secret" | "held" | "signoff" | "yours" | "project" => ON_HUMAN,
         "off" => OFF_BOARD,
         _ => STUCK,
     }
+}
+
+/// The reason of a row behind an ask only a person answers.
+pub const ASK: &str = "ask";
+
+/// Whether only the human clears `reason`: an answer, a secret, a start, a project that is not set up for
+/// agents.
+pub fn on_you(reason: &str) -> bool {
+    matches!(
+        reason,
+        ASK | "secret" | "held" | "signoff" | "yours" | "project"
+    )
 }
 
 /// Whether an agent row still waits to be started, what every open total counts: not [`STARTED`] nor [`OFF_BOARD`],
@@ -67,10 +78,6 @@ pub fn unstarted(state: &str, group: Option<&RowGroup>) -> bool {
 pub const DEAD_GATE: &str = "gate";
 /// The reason of a row the queue holds and no session has started.
 pub const QUEUED: &str = "queued";
-/// The reason of a row behind an ask its check answers (`asks::Ask::machine_wait`).
-pub const MACHINE: &str = "machine";
-/// The reason of one whose check is late (`asks::Ask::check_late`).
-pub const MACHINE_STUCK: &str = "machine-stuck";
 
 /// One row's group as dispatch wrote it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -104,9 +111,7 @@ impl RowGroup {
 /// key this build does not know is shown as it is, so a newer dispatch never hides a reason.
 pub fn says(reason: &str) -> &str {
     match reason {
-        "ask" => "waiting on your answer",
-        MACHINE => "waiting for its check to pass",
-        MACHINE_STUCK => "its check has waited past completed waits' p99",
+        ASK => "waiting on your answer",
         "secret" => "waiting on a secret from you",
         "hold" => "under a hold",
         "held" => "held until you release it",
@@ -114,6 +119,7 @@ pub fn says(reason: &str) -> &str {
         "row" => "waiting on another row",
         "pr" => "waiting on a PR",
         "nightly" => "waiting for a nightly run",
+        "ci" => "waiting for a green build",
         "outbox" => "waiting on an outbox line",
         "area" => "behind another row in the same area",
         "file" => "waiting on a file another item is changing",
@@ -228,8 +234,8 @@ pub fn row_key(project: &str, id: &str) -> (String, String) {
 }
 
 /// The one group an open agent row is in: the record's, save that a row its sheet marks `doing` is
-/// [`STARTED`], which a pass may not have seen yet, unless its item is only [`QUEUED`] or behind a
-/// machine's check. A row the record does not hold is [`UNSORTED`]. None with no record to ask, save for a `doing` row.
+/// [`STARTED`], which a pass may not have seen yet, unless its item is only [`QUEUED`]. A row the
+/// record does not hold is [`UNSORTED`]. None with no record to ask, save for a `doing` row.
 pub fn place(doing: bool, project: &str, id: &str, record: Option<&ByRow>) -> Option<RowGroup> {
     let of = |group: &str, reason: &str| RowGroup {
         group: group.into(),
@@ -238,11 +244,7 @@ pub fn place(doing: bool, project: &str, id: &str, record: Option<&ByRow>) -> Op
     };
     let said = record.map(|by| by.get(&row_key(project, id)).copied());
     match said {
-        Some(Some(g))
-            if !doing || matches!(g.reason.as_str(), QUEUED | MACHINE | MACHINE_STUCK) =>
-        {
-            Some(g.clone())
-        }
+        Some(Some(g)) if !doing || g.reason == QUEUED => Some(g.clone()),
         _ if doing => Some(of(STARTED, "")),
         Some(_) => Some(of(UNSORTED, UNSORTED)),
         None => None,
@@ -278,8 +280,10 @@ fn known_groups<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Sorted>
 }
 
 /// The rows of each group; all but `started` and `off` add up to [`BoardCount::open`]. The counts are
-/// required, so a reader never takes another build's groups for zeros.
+/// required and no other is taken, so a reader never takes another build's groups for zeros, nor drops the
+/// rows of a group this build does not have.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Sorted {
     /// When dispatch sorted them, in unix seconds.
     #[serde(default)]
@@ -287,16 +291,15 @@ pub struct Sorted {
     pub next: usize,
     pub planned: usize,
     pub scheduled: usize,
-    pub human: usize,
     pub stuck: usize,
     pub started: usize,
     #[serde(default)]
     pub unsorted: usize,
     pub off: usize,
-    /// The `human` rows and the `planned` ones that end at one or at a row that is `off`, row behind row.
+    /// The waiting rows that end, row behind row, at one only the human moves ([`on_you`]) or one that is `off`.
     #[serde(default)]
     pub ends_on_you: usize,
-    /// Why the `planned`, `human` and `stuck` rows wait, most common first; each group's add up to it.
+    /// Why the `planned` and `stuck` rows wait, most common first; each group's add up to it.
     #[serde(default)]
     pub reasons: Vec<Reason>,
     /// The `scheduled` rows that start soonest.
@@ -330,7 +333,6 @@ impl Sorted {
             self.next,
             self.planned,
             self.scheduled,
-            self.human,
             self.stuck,
             self.unsorted,
             self.started,
@@ -341,7 +343,7 @@ impl Sorted {
 }
 
 impl BoardCount {
-    /// `16 next, 40 planned, 14 scheduled, 20 human, 72 started`, [`STUCK`] named only when a row is
+    /// `16 next, 60 planned, 14 scheduled, 72 started`, [`STUCK`] named only when a row is
     /// and [`OFF_BOARD`] never, since its rows are not on the board; None when the rows are not sorted.
     pub fn words(&self) -> Option<String> {
         let groups = self.sorted.as_ref()?.groups();
@@ -370,7 +372,7 @@ fn ends_on_you<'a>(g: &'a RowGroup, by_id: &HashMap<String, &'a RowGroup>) -> bo
     let mut seen = HashSet::new();
     let mut left = vec![g];
     while let Some(g) = left.pop() {
-        if g.group == ON_HUMAN || g.is_off() {
+        if on_you(&g.reason) || g.is_off() {
             return true;
         }
         if matches!(g.reason.as_str(), "row" | "area") {
@@ -416,7 +418,6 @@ fn sort<'a>(rows: &[Counted<'a>], as_of: i64) -> Sorted {
             STARTED => s.started += 1,
             OFF_BOARD => s.off += 1,
             PLANNED => s.planned += 1,
-            ON_HUMAN => s.human += 1,
             STUCK => s.stuck += 1,
             SCHEDULED => {
                 s.scheduled += 1;
@@ -434,7 +435,7 @@ fn sort<'a>(rows: &[Counted<'a>], as_of: i64) -> Sorted {
             NEXT => s.next += 1,
             _ => s.unsorted += 1,
         }
-        if let (PLANNED | ON_HUMAN | STUCK, Some(g)) = (g.group.as_str(), r.group) {
+        if let (PLANNED | STUCK, Some(g)) = (g.group.as_str(), r.group) {
             *why.entry(&g.reason).or_default() += 1;
             s.ends_on_you += usize::from(ends_on_you(g, &by_id));
         }
@@ -488,9 +489,9 @@ mod tests {
                 sorted("dm-1", NEXT, "", ""),
                 sorted("dm-2", NEXT, "", ""),
                 sorted("dm-3", NEXT, QUEUED, ""),
-                sorted("dm-4", ON_HUMAN, "ask", "kX1"),
-                sorted("dm-5", ON_HUMAN, "ask", "kX1"),
-                sorted("dm-6", ON_HUMAN, "secret", "kX2"),
+                sorted("dm-4", PLANNED, "ask", "kX1"),
+                sorted("dm-5", PLANNED, "ask", "kX1"),
+                sorted("dm-6", PLANNED, "secret", "kX2"),
                 sorted("dm-7", SCHEDULED, "date", "2027-01-02/0900"),
                 sorted("dm-8", SCHEDULED, "date", "2026-12-31/0900"),
                 // behind dm-11, which is behind the question on DM-4
@@ -524,24 +525,11 @@ mod tests {
     }
 
     #[test]
-    fn a_doing_row_whose_item_is_behind_a_check_is_not_started() {
-        for (reason, group) in [(MACHINE, PLANNED), (MACHINE_STUCK, STUCK), ("row", STARTED)] {
-            let said = RowGroup {
-                group: group_of(reason).into(),
-                reason: reason.into(),
-                on: "x".into(),
-            };
-            let by = HashMap::from([(row_key("demo", "dm-1"), &said)]);
-            assert_eq!(place(true, "demo", "dm-1", Some(&by)).unwrap().group, group);
-        }
-    }
-
-    #[test]
     fn every_row_is_in_one_group_and_the_open_ones_add_up_to_open() {
         let c = a_count();
         assert_eq!(
             c.words().unwrap(),
-            "2 next, 6 planned, 2 scheduled, 3 human, 1 stuck, 1 unsorted, 1 started"
+            "2 next, 9 planned, 2 scheduled, 1 stuck, 1 unsorted, 1 started"
         );
         assert_eq!(c.open, 15, "dm-2 is started and dm-16 off the board");
         let groups = c.sorted.unwrap().groups();
@@ -578,7 +566,7 @@ mod tests {
             "an ask already answered is no new question"
         );
         let s = c.sorted.unwrap();
-        for (group, n) in [(PLANNED, s.planned), (ON_HUMAN, s.human), (STUCK, s.stuck)] {
+        for (group, n) in [(PLANNED, s.planned), (STUCK, s.stuck)] {
             let of = s.reasons.iter().filter(|r| r.group == group).map(|r| r.n);
             assert_eq!(of.sum::<usize>(), n, "{group}");
         }
@@ -600,14 +588,14 @@ mod tests {
             (
                 PLANNED,
                 &[
-                    "row", "pr", "file", "area", "child", "plan", "hold", "nightly", "outbox",
+                    "row", "pr", "file", "area", "child", "plan", "hold", "nightly", "ci", "outbox",
                 ],
             ),
-            (SCHEDULED, &["date"]),
             (
-                ON_HUMAN,
-                &["ask", "secret", "held", "signoff", "yours", "project"],
+                PLANNED,
+                &[ASK, "secret", "held", "signoff", "yours", "project"],
             ),
+            (SCHEDULED, &["date"]),
             (OFF_BOARD, &["off"]),
             (
                 STUCK,
@@ -650,13 +638,15 @@ mod tests {
             r#"{"as_of": 1, "working": 83, "next": 2, "on_you": 53}"#,
             r#"{"as_of": 1, "ready": 2, "blocked": 79, "scheduled": 18, "started": 83}"#,
             r#"{"next": 2, "planned": 50, "scheduled": 18, "human": 29, "stuck": 0, "started": 83}"#,
+            // its 29 rows would be in no group here
+            r#"{"next": 2, "planned": 50, "scheduled": 18, "human": 29, "stuck": 0, "started": 83, "off": 9}"#,
         ] {
             let old = read(old);
             assert_eq!((old.open, old.sorted), (182, None));
         }
         assert_eq!(read("null").sorted, None);
         let ours = read(
-            r#"{"next": 2, "planned": 50, "scheduled": 18, "human": 29, "stuck": 0, "started": 83, "off": 9}"#,
+            r#"{"next": 2, "planned": 50, "scheduled": 18, "stuck": 0, "started": 83, "off": 9}"#,
         );
         assert_eq!(ours.sorted.unwrap().planned, 50);
         let without: BoardCount = serde_json::from_str(r#"{"open": 1}"#).unwrap();

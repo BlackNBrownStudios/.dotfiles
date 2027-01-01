@@ -3,9 +3,12 @@
 //! so `--version` says `bash none`. A write to a closed pipe stops a listing quietly with exit 0, as
 //! `head` expects.
 
+pub(crate) mod ai_sync;
 mod audit;
 mod autopull;
+mod blind;
 mod budget;
+mod build;
 mod calls;
 mod capabilities;
 mod checkout;
@@ -13,6 +16,7 @@ mod compact;
 mod conf;
 mod context_guard;
 mod factory;
+mod fleet_pulse;
 mod forge;
 mod git_release;
 mod hosts;
@@ -26,10 +30,10 @@ mod prom;
 mod prompt;
 mod proof;
 mod sandbox;
+mod seglog;
 mod session;
 pub(crate) mod settings;
 pub mod state;
-mod store_sync;
 pub mod telemetry;
 mod wake;
 mod wt;
@@ -40,7 +44,7 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: ai-sync, audit, autopull, blind, budget, build, calls, capabilities, checkout, compact, conf, context-guard, factory, fleet-pulse, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -65,7 +69,9 @@ pub fn run(args: &[String]) -> i32 {
     let code = match group.as_str() {
         "audit" => audit::run(rest),
         "autopull" => autopull::run(rest),
+        "blind" => blind::run(rest),
         "budget" => budget::run(rest),
+        "build" => build::run(rest),
         "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
         "checkout" => checkout::run(rest),
@@ -73,6 +79,7 @@ pub fn run(args: &[String]) -> i32 {
         "conf" => conf::run(rest),
         "context-guard" => context_guard::run(rest),
         "factory" => factory::run(rest),
+        "fleet-pulse" => fleet_pulse::run(rest),
         "git-release" => git_release::run(rest),
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
@@ -86,11 +93,12 @@ pub fn run(args: &[String]) -> i32 {
         "prompt" => prompt::run(rest),
         "proof" => proof::run(rest),
         "sandbox" => sandbox::run(rest),
+        "seglog" => seglog::run(rest),
         "live" => session::live(rest),
         "transcript" => session::transcript(rest),
         "state" => state::run(rest),
         "settings" => settings::run(rest),
-        "store-sync" => store_sync::run(rest),
+        "ai-sync" => ai_sync::run(rest),
         "telemetry" => telemetry::run(rest),
         "wake" => wake::run(rest),
         "wt" => wt::run(rest),
@@ -113,6 +121,7 @@ mod tests {
         assert_eq!(code(&[]), EX_USAGE);
         assert_eq!(code(&["bogus"]), EX_USAGE);
         assert_eq!(code(&["hosts"]), EX_USAGE);
+        assert_eq!(code(&["build"]), EX_USAGE);
         assert_eq!(code(&["hosts", "ref"]), EX_USAGE);
         assert_eq!(code(&["pr-ci"]), EX_USAGE);
         assert_eq!(code(&["pr-ci", "verdict"]), EX_USAGE);
@@ -124,7 +133,7 @@ mod tests {
         assert_eq!(code(&["prom", "q"]), EX_USAGE);
         assert_eq!(code(&["prom", "range", "up", "1", "2"]), EX_USAGE);
         assert_eq!(code(&["telemetry"]), EX_USAGE);
-        assert_eq!(code(&["telemetry", "attr"]), EX_USAGE);
+        assert_eq!(code(&["telemetry", "env", "extra"]), EX_USAGE);
         assert_eq!(code(&["telemetry", "launch-env"]), EX_USAGE);
         assert_eq!(code(&["telemetry", "launch-env", "on", "dir"]), EX_USAGE);
         assert_eq!(code(&["plans"]), EX_USAGE);
