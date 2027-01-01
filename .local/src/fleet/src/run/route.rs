@@ -466,11 +466,13 @@ mod tests {
         assert_eq!(rbw_value("\n"), "");
     }
 
-    fn route(set: &[(&str, &str)]) -> Route {
+    /// A route holding `lines`, each `KEY=value` as a route file writes it.
+    fn route(lines: &[&str]) -> Route {
         Route {
             name: "r".into(),
-            set: set
+            set: lines
                 .iter()
+                .filter_map(|l| l.split_once('='))
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
             ..Route::default()
@@ -486,10 +488,10 @@ mod tests {
         let t = Script::new();
         t.env("RUN_T_KEY", "k1").env("ANTHROPIC_API_KEY", "other");
         let mut r = route(&[
-            ("ROUTE_TRANSPORT", "anthropic-gateway"),
-            ("ROUTE_BASE_URL", "http://gw"),
-            ("ROUTE_MODEL_CLAUDE", "m-1"),
-            ("ROUTE_KEY_SOURCE", "env:RUN_T_KEY"),
+            "ROUTE_TRANSPORT=anthropic-gateway",
+            "ROUTE_BASE_URL=http://gw",
+            "ROUTE_MODEL_CLAUDE=m-1",
+            "ROUTE_KEY_SOURCE=env:RUN_T_KEY",
         ]);
         let mut env = CallEnv::default();
         assert!(r.apply(&mut env).is_ok());
@@ -503,9 +505,9 @@ mod tests {
     #[test]
     fn an_openai_compatible_route_sets_the_llm_names() {
         let mut r = route(&[
-            ("ROUTE_TRANSPORT", "openai-compatible"),
-            ("ROUTE_BASE_URL", "http://llm/v1"),
-            ("ROUTE_MODEL_RAW", "qwen"),
+            "ROUTE_TRANSPORT=openai-compatible",
+            "ROUTE_BASE_URL=http://llm/v1",
+            "ROUTE_MODEL_RAW=qwen",
         ]);
         let mut env = CallEnv::default();
         assert!(r.apply(&mut env).is_ok());
@@ -519,7 +521,7 @@ mod tests {
     fn a_key_the_scrub_took_is_not_read_back() {
         let t = Script::new();
         t.env("LLM_API_KEY", "ambient");
-        let r = route(&[("ROUTE_KEY_SOURCE", "env:LLM_API_KEY")]);
+        let r = route(&["ROUTE_KEY_SOURCE=env:LLM_API_KEY"]);
         let mut env = CallEnv::default();
         env.unset("LLM_API_KEY");
         assert_eq!(r.key(&env).ok().unwrap(), "");
@@ -533,10 +535,7 @@ mod tests {
             .env("AGENTCTL_ACCOUNT", "/acct/b")
             .env("CLAUDE_CODE_OAUTH_TOKEN", "ambient")
             .ok("true token /acct/b", "sk-ant-oat-1\n");
-        let mut r = route(&[
-            ("ROUTE_TRANSPORT", "anthropic-native"),
-            ("ROUTE_KEY_SOURCE", "oauth"),
-        ]);
+        let mut r = route(&["ROUTE_TRANSPORT=anthropic-native", "ROUTE_KEY_SOURCE=oauth"]);
         let mut env = CallEnv::default();
         assert!(r.apply(&mut env).is_ok());
         let cmd = env.command("claude");
