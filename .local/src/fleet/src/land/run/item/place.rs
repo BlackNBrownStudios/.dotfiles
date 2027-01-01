@@ -8,14 +8,15 @@ use std::path::Path;
 use agent_core::forge::remote::Hosts;
 
 use super::super::args::Args;
-use super::super::main::{config_env, forge_config};
+use super::super::main::forge_config;
 use super::super::place::unmapped;
 use super::super::tests::{checkout, failed, scripted, BODY, HEAD};
 use super::super::Land;
-use crate::json::{self, Value};
+use crate::git_creds::config_env;
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::json::{self, Value};
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 
 /// The read of the superseded PR (closed_pr), of when this one merged, and of this one's body (read_body).
 const SUP: &str = "state,headRefOid,body,createdAt";
@@ -168,22 +169,26 @@ fn supersedes_reads_when_the_prs_opened_and_merged_offset_or_not() {
 fn repo_names_the_repo_in_every_gh_call_and_a_checkout_of_another_repo_is_refused_before_anything_is_touched(
 ) {
     let s = checkout();
-    s.ok("gh ", "").ok("pr-merge", "");
+    s.ok("gh ", "").ok("pr-disarm", "");
     let mut l = on_item(&s, "ship", "{}");
     (l.c.repo, l.c.pr_ref, l.repo_from) = ("o/p".into(), "o/p#42".into(), "--repo".into());
     let (step, why) = failed(l.repo_is("o/r"));
     assert_eq!(step, "repo");
     assert_eq!(why, "#42 is o/p#42 (--repo), but this checkout's origin is o/r: run from a checkout of o/p, or pass --repo o/r for o/r#42");
     assert!(s.log().is_empty(), "{:?}", s.log());
-    // A checkout of the repo, in any case, lands it, and gh and the merge op each name the repo.
+    // A checkout of the repo, in any case, lands it, and gh and a queue write each name the repo.
     assert_eq!(l.repo_is("O/P"), Ok(()));
     l.pr_checks("state", "");
     l.gh_r(&["run", "list"], &["--json", "status"]);
-    let _ = l.c.op("pr-merge", &[], &[]);
+    let _ = l.c.disarm("main");
     let log = s.log();
     assert_eq!(log[0], "gh pr checks 42 -R o/p --json state");
     assert_eq!(log[1], "gh run list -R o/p --json status");
-    assert!(log[2].contains("pr-merge --pr 42 --repo o/p"), "{}", log[2]);
+    assert!(
+        log[2].contains("pr-disarm --pr 42 --repo o/p"),
+        "{}",
+        log[2]
+    );
 }
 
 /// ar-2371
@@ -229,19 +234,19 @@ fn repo_outside_a_checkout_clones_the_repo_sparse_enters_the_prs_branch_and_the_
     let (mut l, dir) = cloning(&s, &scratch);
     // the scripted clone makes no dir, so the test does
     std::fs::create_dir_all(&dir).unwrap();
-    s.ok("forge-pr creds git clone", "")
+    s.ok("agent-core forge creds git clone", "")
         .ok("sparse-checkout set", "")
         .ok("gh pr view 42 -R o/r", "pr-42")
-        .ok("forge-pr fetch . 0 origin", "")
+        .ok("agent-core forge fetch . 0 origin", "")
         .ok("git checkout -q -B pr-42", "");
     assert_eq!(l.clone(NOWHERE), Ok(()));
     assert!(l.c.clone);
     let want = [
-        format!("forge-pr creds git clone -q --filter=blob:none --sparse https://github.com/o/r.git {dir}"),
+        format!("agent-core forge creds git clone -q --filter=blob:none --sparse https://github.com/o/r.git {dir}"),
         format!("git -C {dir} sparse-checkout set .github .agent-land config docs scripts tests"),
         format!("cd {dir}"),
         "gh pr view 42 -R o/r --json baseRefName,headRefName,isCrossRepository -q select(.isCrossRepository | not) | .headRefName".into(),
-        "forge-pr fetch . 0 origin +refs/heads/pr-42:refs/remotes/origin/pr-42".into(),
+        "agent-core forge fetch . 0 origin +refs/heads/pr-42:refs/remotes/origin/pr-42".into(),
         "git checkout -q -B pr-42 --track origin/pr-42".into(),
     ];
     assert_eq!(s.log(), want);
@@ -273,7 +278,7 @@ fn a_clone_that_fails_refuses_the_landing_saying_why_and_leaves_no_clone_dir() {
     let (mut l, dir) = cloning(&s, &scratch);
     std::fs::create_dir_all(&dir).unwrap();
     s.on(
-        "forge-pr creds git clone",
+        "agent-core forge creds git clone",
         128,
         "",
         "fatal: repository not found",
@@ -314,7 +319,7 @@ fn a_repo_the_project_map_puts_on_forgejo_with_no_clone_of_it_is_refused_before_
 fn from_dot(s: &Script, clone: &str) -> Land {
     s.ok("git remote get-url origin", "git@github.com:o/dot.git")
         .ok("git remote", "origin")
-        .ok("forge-pr dir o/r#42", clone);
+        .ok("agent-core forge dir o/r#42", clone);
     let mut l = on_item(s, "ship", "{}");
     l.c.repo = "o/r".into();
     (l.c.head, l.c.head_ref) = (HEAD.into(), "pr-42".into());
@@ -340,7 +345,7 @@ fn mapped(s: &Script, scratch: &Scratch) -> (Land, String) {
     let clone = scratch.0.join("r").display().to_string();
     std::fs::create_dir_all(&clone).unwrap();
     s.ok("git rev-parse HEAD", "5eed5eed5eed5eed")
-        .ok("forge-pr fetch . 0 origin +refs/heads/pr-42", "");
+        .ok("agent-core forge fetch . 0 origin +refs/heads/pr-42", "");
     let mut l = from_dot(s, &clone);
     assert_eq!(l.home(None), Ok(true));
     (l, clone)
@@ -444,7 +449,7 @@ fn every_git_of_a_landing_reads_the_superproject_only_after_the_callers_own_conf
 #[test]
 fn repo_takes_owner_slash_repo_only() {
     let s = Script::new();
-    let read = Args::read(&mut crate::call::strs(&[
+    let read = Args::read(&mut fleet_base::call::strs(&[
         "42", "--repo", "o", "--item", "ship",
     ]));
     let why = match read {

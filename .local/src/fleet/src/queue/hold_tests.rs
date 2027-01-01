@@ -2,7 +2,7 @@
 
 use super::hold::tests::{item, world};
 use super::hold::{rbw_pending, Eval, Hold, World};
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 use std::fs;
 
 #[test]

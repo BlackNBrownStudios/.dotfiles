@@ -21,10 +21,10 @@
 //!
 //! A cursor (the ts of the last event read) makes each re-arm replay what landed while unarmed.
 //! Follow mode also writes `session-<CLAUDE_CODE_SESSION_ID>.pid` (its pid and the plan) while it
-//! runs: the armed mark `.claude/hooks/stop-post.d/89-coord-watch.sh` reads.
+//! runs: the armed mark the Stop hook's coord-watch step reads ([`unwatched`]).
 
-use crate::json::{self, Value};
-use crate::signals;
+use fleet_base::json::{self, Value};
+use fleet_base::signals;
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::os::unix::process::CommandExt;
@@ -218,7 +218,7 @@ fn judge(
     writers: &[String],
     since: &str,
 ) -> Option<(String, Option<String>)> {
-    let ev = crate::json::parse(line)?;
+    let ev = fleet_base::json::parse(line)?;
     if !matches!(ev, Value::Obj(_)) {
         return None;
     }
@@ -274,7 +274,7 @@ fn judge(
 fn tracked(plan: &Path) -> Result<HashSet<String>, Fail> {
     let mut out = HashSet::new();
     for w in ids(plan)? {
-        let (_, shown) = crate::code_and_out(
+        let (_, shown) = fleet_base::code_and_out(
             Command::new("agent-queue")
                 .args(["show", &w])
                 .stdin(Stdio::null())
@@ -336,7 +336,7 @@ fn filter(plan: &Path, o: &Opts, rx: mpsc::Receiver<String>) -> Result<i32, Fail
             let floor = if last.is_empty() { &o.since } else { &last };
             if ts.as_str() > floor.as_str() {
                 last = ts.clone();
-                let _ = std::fs::write(cursor, format!("{ts}\n"));
+                let _ = std::fs::write(cursor, format!("{ts}\n")); // lossy: replays once
             }
         }
         let Some(hit) = hit else { continue };
@@ -371,7 +371,7 @@ fn log() -> PathBuf {
         .unwrap_or_else(|| agent_core::paths::home_state("notes/ingest.jsonl"))
 }
 
-/// store-sync feed_pulled writes it, local to this machine (the store's untracked .sync/).
+/// store-sync feed-pulled (store_sync::feed) writes it, local to this machine (the store's untracked .sync/).
 fn pulled() -> PathBuf {
     agent_core::paths::env_path("COORD_WATCH_PULLED")
         .unwrap_or_else(|| agent_core::store::root().join(".sync/pulled.jsonl"))
@@ -403,10 +403,8 @@ fn absolute(p: &Path) -> PathBuf {
 
 /// `date +%Y-%m-%dT%H:%M:%S.%N%:z`: the record's ts form.
 fn now_ts() -> String {
-    let d = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let mut t = crate::clock::local_is(d.as_secs() as i64);
+    let d = fleet_base::clock::since_epoch();
+    let mut t = fleet_base::clock::local_is(d.as_secs() as i64);
     if t.len() >= 19 {
         t.insert_str(19, &format!(".{:09}", d.subsec_nanos()));
     }
@@ -445,7 +443,7 @@ fn unknown(open: &[String]) -> Vec<String> {
     if left.is_empty() {
         return left;
     }
-    let (rc, board) = crate::code_and_out(
+    let (rc, board) = fleet_base::code_and_out(
         Command::new("notes")
             .args(["board", "--json"])
             .stdin(Stdio::null())
@@ -453,7 +451,7 @@ fn unknown(open: &[String]) -> Vec<String> {
     );
     let mut rows = Vec::new();
     if rc == 0 {
-        if let Some(doc) = crate::json::parse(&board) {
+        if let Some(doc) = fleet_base::json::parse(&board) {
             board_ids(&doc, &mut rows);
         }
     }
@@ -466,7 +464,7 @@ fn unknown(open: &[String]) -> Vec<String> {
     }
     left.retain(|w| !rows.contains(w));
     left.retain(|w| {
-        !crate::status(
+        !fleet_base::status(
             Command::new("agent-queue")
                 .args(["show", w])
                 .stdin(Stdio::null())
@@ -521,18 +519,15 @@ fn follow(args: &[String]) -> Result<i32, Fail> {
     // A ledger with every line ticked tracks nothing, so a watch on it is a timer that only wakes
     // the session: 2026-11-22 a coordinator re-armed one 58 times over 29h.
     let open = ids(plan)?;
-    let state = agent_core::paths::env_path("COORD_WATCH_STATE")
-        .unwrap_or_else(|| agent_core::paths::state_home().join("coord-watch"));
+    let state = state_dir();
     let _ = std::fs::create_dir_all(&state);
     let sid = crate::env_set("CLAUDE_CODE_SESSION_ID");
     let abs = absolute(plan);
     // The session's plan, kept past the watch's exit (the mark below goes with it), so the Stop
     // check can tell a ticked ledger from a missing watch. Coordinate step 6 removes it.
     if let Some(sid) = &sid {
-        let _ = std::fs::write(
-            state.join(format!("session-{sid}.plan")),
-            format!("{}\n", abs.display()),
-        );
+        let at = state.join(format!("session-{sid}.plan"));
+        agent_core::files::report_write(&at, std::fs::write(&at, format!("{}\n", abs.display())));
     }
     watchable(plan, &open)?;
     let _mark = arm(&state, sid.as_deref(), &abs);
@@ -573,17 +568,77 @@ fn watchable(plan: &Path, open: &[String]) -> Result<(), Fail> {
     Ok(())
 }
 
-/// The armed mark: stop-post.d/89-coord-watch.sh blocks a coordinator's turn end while no live
+/// Where the marks and cursors live.
+pub(crate) fn state_dir() -> PathBuf {
+    agent_core::paths::state_dir("COORD_WATCH_STATE", "coord-watch")
+}
+
+/// The armed mark: the Stop hook's coord-watch step blocks a coordinator's turn end while no live
 /// watch of its own session is recorded here. A kill that skips the cleanup leaves the file; the
-/// reader checks the pid is a live coord-watch, so a stale file never passes.
+/// reader ([`unwatched`]) checks the pid is a live coord-watch, so a stale file never passes.
 fn arm(state: &Path, sid: Option<&str>, abs: &Path) -> Mark {
     let Some(sid) = sid else {
         eprintln!("coord-watch: no CLAUDE_CODE_SESSION_ID, so no armed mark for the Stop check");
         return Mark(None);
     };
     let mark = state.join(format!("session-{sid}.pid"));
-    let _ = std::fs::write(&mark, format!("{} {}\n", std::process::id(), abs.display()));
+    let body = format!("{} {}\n", std::process::id(), abs.display());
+    agent_core::files::report_write(&mark, std::fs::write(&mark, body));
     Mark(Some(mark))
+}
+
+/// None while a live `coord-watch` of session `sid` follows its plan (its mark in `state`, its pid
+/// read under `proc`),
+/// else the plan it last watched ("" for none) and whether every ledger line in it is ticked.
+pub(crate) fn unwatched(sid: &str, state: &Path, proc: &Path) -> Option<(String, bool)> {
+    let mark =
+        std::fs::read_to_string(state.join(format!("session-{sid}.pid"))).unwrap_or_default();
+    let (pid, plan) = mark
+        .trim_end_matches('\n')
+        .split_once(' ')
+        .unwrap_or((mark.trim(), ""));
+    let plan = match plan {
+        "" => std::fs::read_to_string(state.join(format!("session-{sid}.plan")))
+            .map(|t| t.lines().next().unwrap_or("").to_string())
+            .unwrap_or_default(),
+        p => p.to_string(),
+    };
+    if agent_core::digits(pid) && following(&argv(proc, pid)) {
+        return None;
+    }
+    let ticked = Path::new(&plan).is_file() && ids(Path::new(&plan)).is_ok_and(|o| o.is_empty());
+    Some((plan, ticked))
+}
+
+/// A process's argv: its /proc cmdline, else `ps` split on spaces.
+fn argv(proc: &Path, pid: &str) -> Vec<String> {
+    if let Ok(raw) = std::fs::read(proc.join(pid).join("cmdline")) {
+        return raw
+            .split(|b| *b == 0)
+            .map(|w| String::from_utf8_lossy(w).into_owned())
+            .collect();
+    }
+    let mut c = Command::new("ps");
+    c.args(["-p", pid, "-o", "args="]);
+    fleet_base::output(c.stdin(Stdio::null()))
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .split_whitespace()
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether argv is a follow-mode coord-watch: the program (or the script an interpreter runs) is
+/// coord-watch, and the word after it is a plan, not a listing verb or help.
+fn following(a: &[String]) -> bool {
+    (0..2).any(|i| {
+        let prog = a.get(i).map_or("", String::as_str);
+        let next = a.get(i + 1).map_or("", String::as_str);
+        (prog == "coord-watch" || prog.ends_with("/coord-watch"))
+            && !matches!(next, "" | "ids" | "filter" | "-h" | "--help")
+    })
 }
 
 /// The plan's file name without `.md`, the name of its cursor file.
@@ -610,8 +665,8 @@ fn tail_filter(plan: &Path, opts: &Opts) -> Result<i32, Fail> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0);
-    let mut tail =
-        crate::spawn(&mut cmd).map_err(|e| (BAD, format!("coord-watch: cannot run tail: {e}")))?;
+    let mut tail = fleet_base::spawn(&mut cmd)
+        .map_err(|e| (BAD, format!("coord-watch: cannot run tail: {e}")))?;
     signals::end_on_signal(tail.id() as i32);
     let (tx, rx) = mpsc::channel();
     if let Some(out) = tail.stdout.take() {

@@ -1,15 +1,37 @@
-//! What a pane's screen says: a turn running in its footer, or Claude's input box empty and idle.
+//! What a pane's screen says: a turn or background shells running in its footer, or Claude's input
+//! box empty and idle.
 
 /// The footer, the lines below the screen's last rule, says a turn runs ("esc to interrupt", its
 /// head, as a narrow pane cuts it). Only the footer: the conversation above can quote the words
 /// (3e7d9635 sat closable 11h on one). A screen with no rule is read whole.
 pub fn working_footer(screen: &str) -> bool {
+    footer(screen).any(|l| l.contains("esc to inter"))
+}
+
+/// The footer says a turn runs, or background shells do: Claude Code counts them as a `N shell`
+/// or `N shells` cell between its middots (lab/home-config-agent-2 %1087, 2026-12-31:
+/// "bypass permissions on · 1 shell · ↓ to manage"), drawn below the box with an idle prompt.
+pub fn busy_footer(screen: &str) -> bool {
+    working_footer(screen)
+        || footer(screen).any(|l| {
+            l.split('·').any(|cell| {
+            let mut w = cell.split_whitespace();
+            matches!(
+                (w.next(), w.next(), w.next()),
+                (Some(n), Some("shell" | "shells"), None) if n.bytes().all(|b| b.is_ascii_digit())
+            )
+        })
+        })
+}
+
+/// The lines below the screen's last rule, or the whole screen when it has none.
+fn footer(screen: &str) -> impl Iterator<Item = &str> {
     let lines: Vec<&str> = screen.split('\n').collect();
     let from = lines
         .iter()
         .rposition(|l| l.starts_with('─'))
         .map_or(0, |i| i + 1);
-    lines[from..].iter().any(|l| l.contains("esc to inter"))
+    lines.into_iter().skip(from)
 }
 
 /// The placeholders Claude Code itself puts in an empty input box after an error, drawn dim with the
@@ -101,5 +123,27 @@ mod tests {
             "quoted: esc to interrupt\n{RULE}\n ? for shortcuts"
         )));
         assert!(working_footer("no rule, esc to interrupt anywhere"));
+    }
+
+    #[test]
+    fn background_shells_in_the_footer_are_busy() {
+        let shells =
+            "  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage      10% until auto-compact";
+        assert!(busy_footer(&screen("❯ ", shells)));
+        assert!(idle_prompt(&screen("❯ ", shells)), "the box is still empty");
+        assert!(busy_footer(&screen(
+            "❯ ",
+            "  ⏵⏵ bypass permissions on · 3 shells"
+        )));
+        assert!(busy_footer(&screen("❯ ", "  esc to interrupt")));
+        assert!(!busy_footer(&screen(
+            "❯ ",
+            "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+        )));
+        assert!(
+            !busy_footer(&format!("ran · 2 shells · above\n{RULE}\n ? for shortcuts")),
+            "only the footer counts"
+        );
+        assert!(!busy_footer(&screen("❯ ", "  · the shell · ")));
     }
 }

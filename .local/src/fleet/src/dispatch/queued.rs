@@ -11,8 +11,8 @@ use super::snap::cached;
 use super::sys::{forge_pr, is_repo_ref, logline, pr_dir};
 use crate::dispatch::key_text;
 use crate::dispatch::op::{item, verdict, Ops};
-use crate::json::Value;
 use crate::land::queue::in_queue;
+use fleet_base::json::Value;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -27,7 +27,7 @@ fn refs(it: &Value) -> Vec<String> {
 /// Whether the GitHub PR is queued: Ok(false) for a PR on no GitHub forge, Err with gh's words for a
 /// read that failed.
 fn queued(pr: &str, project: &str) -> Result<bool, String> {
-    // As pr_fj (lib/core.sh): 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot read.
+    // ref-forge: 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot read.
     if !matches!(
         forge_pr(&["ref-forge", pr, &pr_dir(pr, project)], false).code,
         1 | 2
@@ -113,7 +113,7 @@ pub(crate) const OPS: &Ops = &[("pr-queued", &[], 0, |c| Ok(verdict(pr_queued(&i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     #[test]
     fn only_a_ref_that_names_its_repo_is_asked_about() {

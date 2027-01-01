@@ -10,8 +10,8 @@ use project_map::Registry;
 use super::scaffold::{self, Cut, Template};
 use super::splice::splice;
 use super::{checkout_file, die, usage, REFUSED};
-use crate::json::{self, Value};
-use crate::signals::{self, SIGHUP, SIGINT, SIGTERM};
+use fleet_base::json::{self, Value};
+use fleet_base::signals::{self, SIGHUP, SIGINT, SIGTERM};
 
 /// The parsed command line; an empty field was not given.
 #[derive(Debug, Default, PartialEq)]
@@ -154,8 +154,8 @@ fn check_name(o: &Opts, m: &Value, reg: &Registry) -> Result<bool, String> {
 }
 
 /// The closed set of types a map entry may declare, space-joined: `.config/project-map/types` of
-/// this checkout, one per line, which project-map-doctor checks the map against too.
-fn project_types() -> Result<String, String> {
+/// this checkout, one per line, which `project-map doctor` checks the map against too.
+pub(super) fn project_types() -> Result<String, String> {
     let file = checkout_file(".config/project-map/types")?;
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let types: Vec<&str> = text
@@ -227,7 +227,7 @@ fn check_lab(lab: &str) -> Result<(), String> {
     }
     let mut c = Command::new("notes");
     c.args(["config", "--profiles"]).stderr(Stdio::null());
-    let profiles = crate::code_and_out(&mut c).1;
+    let profiles = fleet_base::code_and_out(&mut c).1;
     if profiles.lines().any(|p| p == lab) {
         return Ok(());
     }
@@ -293,8 +293,8 @@ fn write(o: &Opts, map: &Path, c: &Checked, cut: &mut Cut) -> i32 {
     if !o.lab.is_empty() {
         let mut n = Command::new("notes");
         n.args(["--profile", &o.lab, "projects", "--new", name]);
-        if !crate::status(&mut n).is_ok_and(|s| s.success()) {
-            let _ = std::fs::write(map, &c.text);
+        if !fleet_base::status(&mut n).is_ok_and(|s| s.success()) {
+            agent_core::files::report_write(map, std::fs::write(map, &c.text));
             eprintln!(
                 "project-map: notes could not scaffold {name}; the registry is back as it was"
             );
@@ -309,9 +309,11 @@ fn write(o: &Opts, map: &Path, c: &Checked, cut: &mut Cut) -> i32 {
         "registry changed in {}; land it with dotfiles-land",
         real.display()
     );
-    if crate::sandbox::on_path("project-map-doctor") {
-        let mut d = Command::new("project-map-doctor");
-        if !crate::status(&mut d).is_ok_and(|s| s.success()) {
+    // The doctor runs as its own process, so a test stubs it by PATH.
+    if crate::sandbox::on_path("project-map") {
+        let mut d = Command::new("project-map");
+        d.arg("doctor").arg(map);
+        if !fleet_base::status(&mut d).is_ok_and(|s| s.success()) {
             eprintln!("project-map: the doctor failed (the entry stays); fix what it names");
             return 1;
         }
@@ -322,37 +324,12 @@ fn write(o: &Opts, map: &Path, c: &Checked, cut: &mut Cut) -> i32 {
     0
 }
 
-/// The project-index anchor for the new project, by the anchors store's writer in this checkout
-/// (`.config/agent-stores/stores.json`); `REGEN_ANCHOR` overrides it.
+/// The project-index anchor for the new project, scaffolded by the anchors store's writer
+/// (`sessions anchor`, in process).
 fn regen_anchor(name: &str) {
-    let regen = match crate::env_set("REGEN_ANCHOR") {
-        Some(r) => r,
-        None => match anchor_writer() {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("project-map: {e}; no anchor written for {name}");
-                return;
-            }
-        },
-    };
-    if !agent_core::paths::executable(Path::new(&regen)) {
-        eprintln!("project-map: {regen} not found; no anchor written for {name}");
-        return;
+    if let Err(e) = crate::session_registry::regen_anchor(name) {
+        eprintln!("project-map: anchor regen failed for {name} (the entry stays): {e}");
     }
-    let mut r = Command::new(&regen);
-    r.arg(name).stdout(Stdio::null());
-    if !crate::status(&mut r).is_ok_and(|s| s.success()) {
-        eprintln!("project-map: anchor regen failed for {name} (the entry stays)");
-    }
-}
-
-/// The anchors store's writer as a path in this checkout.
-fn anchor_writer() -> Result<String, String> {
-    let ws = agent_core::store::writers_of("anchors").map_err(|e| e.to_string())?;
-    let w = ws
-        .first()
-        .ok_or("the anchors store names no writer in .config/agent-stores/stores.json")?;
-    Ok(checkout_file(w)?.display().to_string())
 }
 
 #[cfg(test)]

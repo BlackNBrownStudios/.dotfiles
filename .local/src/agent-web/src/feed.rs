@@ -68,9 +68,7 @@ fn read(
     (items, err): (Vec<hub_core::queue::Item>, Option<String>),
     reds: Result<Vec<Red>, String>,
 ) -> Gathered {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
+    let now = agent_core::now();
     let mut g = actions::window(&actions::Paths::from_env(), now - span, &items);
     g.errors
         .extend(err.map(|e| hub_core::display::Shown::note(&e)));

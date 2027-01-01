@@ -1,6 +1,6 @@
 //! How a tool on this host opens agent-web's `/widget.json`: where the fleet's agent-web is and the
-//! widget key as curl options. `key_args` is the Rust copy of `.local/lib/agent-web-key.sh`'s
-//! `web_key`, which agent-mqtt-publish still sources; `base` is the only copy of `web_base`.
+//! widget key as curl options. `key_args` is the one reader of the widget key; `base` is the only
+//! copy of `web_base`.
 
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
@@ -70,5 +70,5 @@ pub fn widget_figures() -> std::io::Result<Output> {
         .arg(format!("{base}/widget.json?figures=true"))
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    crate::output(&mut c)
+    fleet_base::output(&mut c)
 }

@@ -36,7 +36,7 @@ load 'common'
   assert_output ''
 }
 
-@test "a shell marked with gate-test-run is a gate wait past FLEET_SHELL_STALE_MIN, the same run unmarked is STALLED (ar-11860)" {
+@test "a shell marked with fleet-sessions gate-run is a gate wait past FLEET_SHELL_STALE_MIN, the same run unmarked is STALLED (ar-11860)" {
   # 2026-12-28 home-config #2710: the PR's gate asked for a restore drill on asus (6h fsck cap), run over ssh in a
   # background shell; no time-use.conf line names it, so the row read "background shell is not a gate or test".
   mkdir -p "$SANDBOX/wt"
@@ -44,11 +44,11 @@ load 'common'
   printf 'gate agent-land\n' > "$SANDBOX/time-use.conf"
   export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
   local pid
-  # the shipped wrapper, by its repo path, as the stowed one runs: its argv stays in /proc while the command runs
-  (cd "$SANDBOX/wt" && exec "$REPO_ROOT/.local/bin/gate-test-run" 6h bash restore-drill) >/dev/null 2>&1 3>&- &
+  # the shipped verb, by its repo path, as the stowed one runs: its argv stays in /proc while the command runs
+  (cd "$SANDBOX/wt" && exec "$REPO_ROOT/.local/bin/fleet-sessions" gate-run 6h bash restore-drill) >/dev/null 2>&1 3>&- &
   pid=$!
   # the process is the event: wait until /proc shows the wrapper's exec, not for a delay
-  until grep -q gate-test-run "/proc/$pid/cmdline" 2>/dev/null; do kill -0 "$pid" || fail "the wrapper exited before it started"; done
+  until grep -q gate-run "/proc/$pid/cmdline" 2>/dev/null; do kill -0 "$pid" || fail "the wrapper exited before it started"; done
   run live_wait "$SANDBOX/wt"
   assert_output 'marked'
   run b shell 0 0 0 400 1 0 0 2710 OPEN PASS 1 - 2/3 x - marked
@@ -65,19 +65,19 @@ load 'common'
   kill "$pid"; wait "$pid" 2>/dev/null || true
 }
 
-@test "gate-test-run kills its command at the cap and passes the command's status through (ar-11860)" {
-  run "$REPO_ROOT/.local/bin/gate-test-run" 1s sleep 30
+@test "fleet-sessions gate-run kills its command at the cap and passes the command's status through (ar-11860)" {
+  run "$REPO_ROOT/.local/bin/fleet-sessions" gate-run 1s sleep 30
   assert_failure 124
-  run "$REPO_ROOT/.local/bin/gate-test-run" 1m bash -c 'exit 3'
+  run "$REPO_ROOT/.local/bin/fleet-sessions" gate-run 1m bash -c 'exit 3'
   assert_failure 3
-  run "$REPO_ROOT/.local/bin/gate-test-run" soon true
+  run "$REPO_ROOT/.local/bin/fleet-sessions" gate-run soon true
   assert_failure 2
   # timeout 0 is no limit, so a zero cap is refused
-  run "$REPO_ROOT/.local/bin/gate-test-run" 0m true
+  run "$REPO_ROOT/.local/bin/fleet-sessions" gate-run 0m true
   assert_failure 2
-  run "$REPO_ROOT/.local/bin/gate-test-run" 0.0 true
+  run "$REPO_ROOT/.local/bin/fleet-sessions" gate-run 0.0 true
   assert_failure 2
-  run "$REPO_ROOT/.local/bin/gate-test-run" 1m
+  run "$REPO_ROOT/.local/bin/fleet-sessions" gate-run 1m
   assert_failure 2
 }
 
@@ -461,7 +461,7 @@ load 'common'
   "${g[@]}" remote set-url forgejo https://fj.example/o/r.git
   rm "$LEDGER_DIR/prs.tsv"
   printf 'feat/x\t9\tOPEN\tPENDING\t%s\t-\n' "$("${g[@]}" rev-parse HEAD)" > "$LEDGER_DIR/prs_fj.example_o_r.tsv"
-  # the poll and its class are a line of the golden agent-core's cargo test holds time_use.rs to under the shipped conf
+  # the poll and its class are a line of the golden agent-core's cargo test holds time_use/classes.rs to under the shipped conf
   IFS=$'\t' read -r job poll < <(grep -F 'commits/d81ce70b/status' "$REPO_ROOT/tests/fixtures/time-use-commands.tsv")
   [[ "$poll" == 'for i in '* ]] || fail "the golden has no commit status poll: $poll"
   assert_equal "$job" gate

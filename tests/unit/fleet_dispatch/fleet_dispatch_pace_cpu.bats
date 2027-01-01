@@ -74,7 +74,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
     fail "the pace did not read the sample of 60 s ago: $output"
 }
 
-@test "the minute record keeps the CPU samples of the last five minutes for the load pace; a worker's keeps none" {
+@test "the minute record keeps the CPU samples of the last five minutes for the load pace, a worker's too" {
   local now; now=$(date +%s)
   printf '%s 0 0 0-3\n' $(( now - 400 )) $(( now - 200 )) $(( now - 100 )) > "$DISPATCH_CPU_SAMPLES"
   echo 'cpu  60 20 20 800 100 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
@@ -83,7 +83,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_equal "$(head -n 1 "$DISPATCH_CPU_SAMPLES")" "$(( now - 200 )) 0 0 0-3"
   assert_equal "$(tail -n 1 "$DISPATCH_CPU_SAMPLES" | cut -d' ' -f2-)" '200 1000 0-3'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" record --here
-  assert_equal "$(wc -l < "$DISPATCH_CPU_SAMPLES")" 3
+  assert_equal "$(wc -l < "$DISPATCH_CPU_SAMPLES")" 4
 }
 
 # 2026-11-30 (ar-7003): agent work is pinned to a cpuset (20 of the workstation's 32 CPUs). The whole-machine
@@ -120,10 +120,9 @@ export DISPATCH_CPUS_ALLOWED=0-3
   jq -nc --arg ts "$(date -d '-4 min' --iso-8601=seconds)" '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: "c", to: "queued", why: "running -> queued: on ask x", by: "fleet-dispatch", text: "c"}' >> "$NOTES_FIXTURE/log.jsonl"
   mkdir -p "$FLEET_DISPATCH_DIR"
   touch "$NOTES_FIXTURE/log.fail"
-  run load_why
-  assert_output --partial "load unknown: the chain record (notes log --days 2 --json) could not be read"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
+  assert_output --partial "load unknown: the chain record (notes log --days 2 --json) could not be read"
   jq -e '.could_start == 0 and (.held | startswith("load unknown: ")) and .held_kind == "machine" and .starting == null and .load_room == null' <<<"$output" >/dev/null ||
     fail "headroom did not hold on the unread record: $output"
   run dispatch_stats
@@ -202,9 +201,27 @@ export DISPATCH_CPUS_ALLOWED=0-3
 # stamps its own writer, and agent-queue reads it once, so a plain move (or anything that move starts) names its own.
 @test "reap's moves name REAP_BY as their writer, and a plain move does not" {
   two_items
-  reap_move fix-game running >/dev/null
+  AGENT_QUEUE_BY=fleet-dispatch-reap agent-queue move fix-game running >/dev/null   # reap's writer (stats.rs REAP_BY)
   agent-queue move fix-app running >/dev/null
   # the notes stub keeps only the flags it is given: a plain move passes no --by
   assert_equal "$(jq -rs '[.[] | select(.action == "item-moved") | "\(.item) \(.by // "-")"] | join(",")' "$NOTES_FIXTURE/log.jsonl")" \
     "fix-game fleet-dispatch-reap,fix-app -"
+}
+
+# 2026-12-31: a worker's tick (`record --here`) took no sample, so its cpu-read answered `-` and the pace
+# held an open workstation, 65% idle, on its load average (#7660 read a file no worker wrote).
+@test "a worker's own record takes the CPU sample its cpu-read is judged by" {
+  echo 'cpu  60 20 20 900 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
+  rm -f "$DISPATCH_CPU_SAMPLES"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" cpu-read
+  assert_output --regexp '^- '
+  "$REPO_ROOT/.local/bin/fleet-dispatch" record --here
+  [ -s "$DISPATCH_CPU_SAMPLES" ] || fail "record --here took no CPU sample"
+  # A minute on, 100 of the next 1000 jiffies busy on 4 CPUs.
+  awk -v t="$(( $(date +%s) - 60 ))" '{ $1 = t; print }' "$DISPATCH_CPU_SAMPLES" > "$DISPATCH_CPU_SAMPLES.old"
+  mv "$DISPATCH_CPU_SAMPLES.old" "$DISPATCH_CPU_SAMPLES"
+  echo 'cpu  120 40 40 1800 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" cpu-read
+  assert_success
+  assert_output --regexp '^0\.4 '
 }

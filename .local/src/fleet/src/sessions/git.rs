@@ -45,6 +45,7 @@ pub fn pass_fill(file: &Path, fill: impl FnOnce() -> String) -> String {
         return s;
     }
     let body = fill();
+    // lossy: a cache; the next caller fills it again
     let _ = files::replace(file, &body);
     body
 }
@@ -72,6 +73,7 @@ pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
         })
         .collect();
     if let Some(f) = f {
+        // lossy: a cache; the next caller asks git again
         let _ = files::replace(&f, format!("{slug}\n"));
     }
     Some(slug)
@@ -91,6 +93,7 @@ pub fn forge_of(dir: &str, cache: &str) -> String {
         Err(_) => "origin".to_string(),
     };
     if let Some(f) = f {
+        // lossy: a cache; the next caller asks git again
         let _ = files::replace(&f, format!("{r}\n"));
     }
     r
@@ -150,7 +153,7 @@ pub fn default_base(dir: &str, b: &Base) -> String {
 
 /// `default_base`'s one read a pass, with its trailing newline (the pass file's content).
 fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
-    let gh = crate::output(
+    let gh = fleet_base::output(
         Command::new("gh")
             .args([
                 "repo",
@@ -194,9 +197,20 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
         if let Some(parent) = key.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
+        // lossy: a cache; the next pass asks GitHub again
         let _ = files::replace(key, format!("{base}\n"));
     }
     format!("{base}\n")
+}
+
+/// `<canonical remote>/<default branch>` of `dir` by its remote refs alone, with no forge call (a
+/// worker's `close --self`), empty when they name none. The ref is the merge-proof reader's whole
+/// answer: origin's HEAD may name `forgejo/master`, and rebuilding that as `origin/master` reads the
+/// GitHub mirror, which trails a Forgejo merge (ar-12975: hc-2534 read 32 landed files as unlanded).
+pub fn remote_base(dir: &str, cache: &str) -> String {
+    let rem = canonical_remote(dir, cache);
+    agent_core::merge_proof::merge_proof_ref(dir, &rem, &agent_core::merge_proof::env_branch())
+        .unwrap_or_default()
 }
 
 /// The default branch of `dir` on remote `rem` by its remote refs alone (agent_core::merge_proof,
@@ -240,26 +254,11 @@ pub fn fetch_once(dir: &str, cache: &str) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::super::fills::tests::clone_of;
     use super::*;
-    use crate::test_util::Scratch;
+    use agent_core::git_fixture::git;
+    use fleet_base::test_util::Scratch;
     use std::cell::Cell;
-
-    /// `git -C dir <args>` as a test user with no global config, which must succeed.
-    pub(crate) fn sh(dir: &Path, args: &[&str]) {
-        let ok = crate::status(
-            Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-                .args(["-c", "protocol.file.allow=always"])
-                .args(args)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        )
-        .is_ok_and(|s| s.success());
-        assert!(ok, "git -C {} {args:?}", dir.display());
-    }
 
     /// The pass's answer to which forge `dir` lands on (forge_of's `canon_` file), so a test reads a
     /// Forgejo-canonical checkout without SO_FORGEJO_HOSTS, which is process-wide.
@@ -273,18 +272,18 @@ pub(crate) mod tests {
     pub(crate) fn forgejo_clone(s: &Scratch) -> (PathBuf, PathBuf) {
         let (gh, fj, wt) = (s.0.join("gh.git"), s.0.join("fj.git"), s.0.join("wt"));
         for bare in [&gh, &fj] {
-            sh(&s.0, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+            git(&s.0, &["init", "-q", "--bare", bare.to_str().unwrap()]);
         }
-        sh(&s.0, &["clone", "-q", gh.to_str().unwrap(), "wt"]);
-        sh(&wt, &["commit", "-q", "--allow-empty", "-m", "init"]);
-        sh(&wt, &["push", "-q", "origin", "HEAD:master"]);
-        sh(&wt, &["remote", "add", "forgejo", fj.to_str().unwrap()]);
-        sh(&wt, &["commit", "-q", "--allow-empty", "-m", "merged"]);
-        sh(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
-        sh(&wt, &["fetch", "-q", "forgejo"]);
-        sh(&wt, &["fetch", "-q", "origin"]);
-        sh(&wt, &["remote", "set-head", "forgejo", "master"]);
-        sh(&wt, &["remote", "set-head", "origin", "master"]);
+        git(&s.0, &["clone", "-q", gh.to_str().unwrap(), "wt"]);
+        git(&wt, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&wt, &["push", "-q", "origin", "HEAD:master"]);
+        git(&wt, &["remote", "add", "forgejo", fj.to_str().unwrap()]);
+        git(&wt, &["commit", "-q", "--allow-empty", "-m", "merged"]);
+        git(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        git(&wt, &["fetch", "-q", "forgejo"]);
+        git(&wt, &["fetch", "-q", "origin"]);
+        git(&wt, &["remote", "set-head", "forgejo", "master"]);
+        git(&wt, &["remote", "set-head", "origin", "master"]);
         (wt, fj)
     }
 
@@ -305,12 +304,12 @@ pub(crate) mod tests {
         let s = Scratch::new("base-shaping-close");
         let (wt, _) = forgejo_clone(&s);
         let d = wt.to_str().unwrap();
-        sh(&wt, &["checkout", "-qb", "shape"]);
+        git(&wt, &["checkout", "-qb", "shape"]);
         std::fs::write(wt.join("f"), "landed\n").unwrap();
-        sh(&wt, &["add", "f"]);
-        sh(&wt, &["commit", "-qm", "landed"]);
-        sh(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
-        sh(
+        git(&wt, &["add", "f"]);
+        git(&wt, &["commit", "-qm", "landed"]);
+        git(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        git(
             &wt,
             &[
                 "symbolic-ref",
@@ -331,7 +330,7 @@ pub(crate) mod tests {
         for (unlanded, want) in [(false, "now"), (true, "keep")] {
             if unlanded {
                 std::fs::write(wt.join("f"), "unlanded\n").unwrap();
-                sh(&wt, &["commit", "-qam", "unlanded"]);
+                git(&wt, &["commit", "-qam", "unlanded"]);
             }
             let row = close_checkout(d, &base);
             assert_eq!(
@@ -345,9 +344,58 @@ pub(crate) mod tests {
         assert_eq!(base, "forgejo/master");
     }
 
-    fn close_checkout(d: &str, base: &str) -> crate::json::Value {
-        use crate::json::{self, Value};
+    /// ar-12975: a worker's `close --self` (held.rs) reads its base from refs alone. Local master
+    /// and the GitHub mirror both trail the Forgejo merge of the session's branch, and origin's HEAD
+    /// names `forgejo/master` (home-config's clone): the base is the canonical remote's tip, so the
+    /// landed branch reads close now and a commit after the merge keeps it.
+    #[test]
+    fn a_landed_branch_closes_against_the_canonical_tip_not_local_master_or_the_mirror() {
+        let s = Scratch::new("base-remote-tip");
+        let (wt, _) = forgejo_clone(&s);
+        let d = wt.to_str().unwrap();
+        git(&wt, &["checkout", "-qb", "fix"]);
+        git(&wt, &["branch", "-qf", "master", "origin/master"]);
+        for f in ["a", "b"] {
+            std::fs::write(wt.join(f), "landed\n").unwrap();
+        }
+        git(&wt, &["add", "a", "b"]);
+        git(&wt, &["commit", "-qm", "landed"]);
+        git(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        git(&wt, &["fetch", "-q", "forgejo"]);
+        git(
+            &wt,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/forgejo/master",
+            ],
+        );
+        let (pass, _) = dirs(&s);
+        seed_forge(&pass, d, "forgejo git.example/o/r");
+        let base = remote_base(d, &pass);
+        assert_eq!(base, "forgejo/master");
+        for behind in ["master", "origin/master"] {
+            let (_, ahead) = crate::sessions::gitfacts::unlanded_here(d, behind, |_| String::new());
+            assert_eq!(ahead, 2, "{behind} trails the merge");
+        }
+        for (unlanded, want) in [(false, "now"), (true, "keep")] {
+            if unlanded {
+                std::fs::write(wt.join("a"), "unlanded\n").unwrap();
+                git(&wt, &["commit", "-qam", "unlanded"]);
+            }
+            let row = close_checkout(d, &base);
+            assert_eq!(
+                row.at("close").at("verdict").text(),
+                want,
+                "{}",
+                row.to_json()
+            );
+        }
+    }
+
+    fn close_checkout(d: &str, base: &str) -> fleet_base::json::Value {
         use crate::sessions::{bucket, close, gitfacts, items};
+        use fleet_base::json::{self, Value};
 
         let item = items::item_of(
             "done\tlab:s1\tsid-9\tshape\t1000\t-\tcancelled\t-\n",
@@ -425,7 +473,7 @@ pub(crate) mod tests {
         assert_eq!(default_base(d, &b), "origin/master");
         // The marker on a remote on a listed host makes it Forgejo-canonical (agent-core's rule,
         // which forge_of keeps for the pass in `canon_`).
-        sh(
+        git(
             &wt,
             &["remote", "set-url", "forgejo", "https://fj.example/o/r.git"],
         );
@@ -458,7 +506,7 @@ pub(crate) mod tests {
         assert_eq!(default_base(d, &b), "forgejo/master");
         // Offline, with no HEAD symref on the forgejo remote: its own master names the branch.
         drop_bases(&pass);
-        sh(
+        git(
             &wt,
             &["symbolic-ref", "--delete", "refs/remotes/forgejo/HEAD"],
         );
@@ -494,30 +542,16 @@ pub(crate) mod tests {
         seed_forge(&pass, d, "forgejo fj.example/o/r");
         let tip = |r: &str| remote::git(d, &["rev-parse", "-q", "--verify", r]);
         // A tip pushed to forgejo alone arrives.
-        sh(&wt, &["commit", "-q", "--allow-empty", "-m", "later"]);
-        sh(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
-        sh(&wt, &["update-ref", "-d", "refs/remotes/forgejo/master"]);
+        git(&wt, &["commit", "-q", "--allow-empty", "-m", "later"]);
+        git(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        git(&wt, &["update-ref", "-d", "refs/remotes/forgejo/master"]);
         fetch_once(d, &pass);
         assert_eq!(tip("refs/remotes/forgejo/master"), tip("HEAD"));
         // Once a pass: a second call fetches nothing, and with no pass dir nothing is fetched.
-        sh(&wt, &["update-ref", "-d", "refs/remotes/forgejo/master"]);
+        git(&wt, &["update-ref", "-d", "refs/remotes/forgejo/master"]);
         fetch_once(d, &pass);
         fetch_once(d, "");
         assert_eq!(tip("refs/remotes/forgejo/master"), None);
-    }
-
-    fn init(dir: &Path, origin: &str) {
-        let run = |a: &[&str]| {
-            assert!(
-                crate::output(Command::new("git").arg("-C").arg(dir).args(a))
-                    .unwrap()
-                    .status
-                    .success()
-            )
-        };
-        std::fs::create_dir_all(dir).unwrap();
-        run(&["init", "-q"]);
-        run(&["remote", "add", "origin", origin]);
     }
 
     #[test]
@@ -526,24 +560,23 @@ pub(crate) mod tests {
         let cache = s.0.join("pass");
         std::fs::create_dir_all(&cache).unwrap();
         let (a, ab) = (s.0.join("a"), s.0.join("a_b"));
-        init(&ab, "git@github.com:o/r-1.git");
-        init(&a, "git@github.com:o/other.git");
+        clone_of(&s.0, "a_b", "git@github.com:o/r-1.git");
+        clone_of(&s.0, "a", "git@github.com:o/other.git");
         let c = cache.to_str().unwrap();
         let ab = ab.to_str().unwrap();
         assert_eq!(
             repo_slug(ab, c).as_deref(),
             Some("git_github_com_o_r_1_git")
         );
-        let set = crate::status(Command::new("git").args([
-            "-C",
+        git(
             ab,
-            "remote",
-            "set-url",
-            "origin",
-            "git@github.com:o/changed.git",
-        ]))
-        .unwrap();
-        assert!(set.success());
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@github.com:o/changed.git",
+            ],
+        );
         assert_eq!(
             repo_slug(ab, c).as_deref(),
             Some("git_github_com_o_r_1_git"),
@@ -562,7 +595,7 @@ pub(crate) mod tests {
     #[test]
     fn a_non_ascii_byte_is_one_underscore_each() {
         let s = Scratch::new("slug-bytes");
-        init(&s.0.join("w"), "https://h.test/\u{e9}/r.git");
+        clone_of(&s.0, "w", "https://h.test/\u{e9}/r.git");
         assert_eq!(
             repo_slug(s.0.join("w").to_str().unwrap(), "").as_deref(),
             Some("https___h_test____r_git"),
@@ -594,7 +627,7 @@ pub(crate) mod tests {
     #[test]
     fn a_checkout_with_no_forgejo_host_lands_on_origin() {
         let s = Scratch::new("forge-of");
-        init(&s.0.join("w"), "git@github.com:o/r.git");
+        clone_of(&s.0, "w", "git@github.com:o/r.git");
         let d = s.0.join("w");
         let d = d.to_str().unwrap();
         assert_eq!(forge_of(d, ""), "origin");

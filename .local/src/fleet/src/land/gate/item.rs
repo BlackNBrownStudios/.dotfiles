@@ -33,7 +33,7 @@ pub fn loose(c: &Ctx) -> Gate {
 }
 
 /// " -<ref>" for each PR but this one the item's `open_pr:` names that --supersedes closes (`sup_ref`) or its forge
-/// reads merged, closed or missing (forge-pr view's exit 3). One the forge cannot say stays: nothing else names an
+/// reads merged, closed or missing (agent-core forge view's exit 3). One the forge cannot say stays: nothing else names an
 /// unmerged PR (ar-11430).
 pub fn gone_prs(c: &Ctx, sup_ref: &str) -> String {
     let project = c.of("project");
@@ -44,15 +44,9 @@ pub fn gone_prs(c: &Ctx, sup_ref: &str) -> String {
         }
         let done = r == sup_ref || {
             let dir = c.forge_pr(&["dir", r, &project]).unwrap_or_default();
-            match super::ctx::run(&mut c.forge_cmd(&[
-                "view",
-                r,
-                &dir,
-                "state,mergeCommit",
-                ".state",
-            ])) {
-                (0, st, _) => matches!(st.trim(), "MERGED" | "CLOSED"),
-                (rc, _, _) => rc == 3,
+            match c.forge(&["view", r, &dir, "state,mergeCommit", ".state"]) {
+                v if v.code == 0 => matches!(v.out.trim(), "MERGED" | "CLOSED"),
+                v => v.code == 3,
             }
         };
         if done {
@@ -150,26 +144,29 @@ fn rows(c: &Ctx) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::calls::Script;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn a_finished_pr_leaves_open_pr_and_one_the_forge_cannot_read_stays() {
-        use std::os::unix::fs::PermissionsExt;
         // NEGATIVE CONTROL: record_open wrote open_pr: whole, so a re-run on the first of two PRs dropped the
         // second (ar-11107, 2026-12-22); now only a PR the forge reads done, or --supersedes closes, goes (ar-11430).
-        let s = crate::test_util::Scratch::new("land-gone-prs");
-        let bin = s.0.display().to_string();
-        let tool = s.0.join("forge-pr");
-        // view prints the state its ref's number names: 1 merged, 2 closed, 3 open, 4 gone (exit 3), 5 unread (exit 1).
-        let script = "#!/bin/sh\n[ \"$1\" = dir ] && exit 0\ncase \"$2\" in\n*#1) echo MERGED;; *#2) echo CLOSED;; *#3) echo OPEN;;\n*#4) exit 3;; *) exit 1;;\nesac\n";
-        std::fs::write(&tool, script).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // view prints the state its ref's number names: 1 merged, 2 closed, 3 open, 4 gone (exit 3), 5 and 6 unread (exit 1).
+        // dir answers a line, and view is asked in that checkout, its newline dropped: a dir read with it named no
+        // directory, so every Forgejo PR read unread.
+        let x = Script::new();
+        x.ok("agent-core forge dir ", "/co\n");
+        x.ok("agent-core forge view o/p#1 /co ", "MERGED\n");
+        x.ok("agent-core forge view o/p#2 /co ", "CLOSED\n");
+        x.ok("agent-core forge view o/p#3 /co ", "OPEN\n");
+        x.on("agent-core forge view o/p#4 /co ", 3, "", "");
+        x.on("agent-core forge view ", 1, "", "");
         let c = Ctx {
-            land_bin: bin,
             pr: "42".into(),
             pr_ref: "o/r#42".into(),
-            it: crate::json::parse(r#"{"open_pr":"o/r#42 o/p#1 o/p#2 o/p#3 o/p#4 o/p#5 o/p#6"}"#)
-                .unwrap(),
+            it: fleet_base::json::parse(
+                r#"{"open_pr":"o/r#42 o/p#1 o/p#2 o/p#3 o/p#4 o/p#5 o/p#6"}"#,
+            )
+            .unwrap(),
             ..Ctx::default()
         };
         assert_eq!(gone_prs(&c, ""), " -o/p#1 -o/p#2 -o/p#4");
@@ -180,7 +177,7 @@ mod tests {
     fn a_landing_closes_its_own_row_and_the_ones_it_takes() {
         let it = r#"{"row":"b:ar-9","takes":"b:ar-2 loose b:ar-9 b:ar-1"}"#;
         let c = Ctx {
-            it: crate::json::parse(it).unwrap(),
+            it: fleet_base::json::parse(it).unwrap(),
             ..Ctx::default()
         };
         assert_eq!(rows(&c), ["b:ar-1", "b:ar-2", "b:ar-9"]);
@@ -189,7 +186,7 @@ mod tests {
 
     #[test]
     fn a_plan_s_rows_close_with_its_last_phase_only() {
-        let s = crate::test_util::Scratch::new("land-last-phase");
+        let s = fleet_base::test_util::Scratch::new("land-last-phase");
         let at = |name: &str, phases: &str| {
             let plan = s.0.join(name).display().to_string();
             let text = format!("# T\nrows: AR-7 ar-8\n## Phases\n{phases}");
@@ -240,7 +237,7 @@ mod tests {
 
     /// The loose gate on item ship, whose record names PLAN (none for ""), holding TEXT; its failure, "" for a pass.
     fn loose_of(text: &str, named: bool, partial: bool) -> (String, String) {
-        let s = crate::test_util::Scratch::new("land-loose");
+        let s = fleet_base::test_util::Scratch::new("land-loose");
         let plan = s.0.join("p.md");
         std::fs::write(&plan, text).unwrap();
         let plan = plan.display().to_string();
@@ -251,7 +248,7 @@ mod tests {
         };
         let c = Ctx {
             item: "ship".into(),
-            it: crate::json::parse(&it).unwrap(),
+            it: fleet_base::json::parse(&it).unwrap(),
             partial,
             ..Ctx::default()
         };

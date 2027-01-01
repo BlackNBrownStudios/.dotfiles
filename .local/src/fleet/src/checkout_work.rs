@@ -38,7 +38,8 @@ const SERIAL: [&str; 5] = [
     "core.preloadIndex=false",
 ];
 
-fn git(dir: &str) -> Command {
+/// git run in `dir`, as `git -C <dir>`.
+pub(crate) fn git(dir: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut c = Command::new("git");
     c.arg("-C").arg(dir);
     c
@@ -75,7 +76,7 @@ fn read_failed() {
 
 /// `c` exited 0; a command that did not start is also a failed read.
 fn ok(mut c: Command) -> bool {
-    let s = crate::status(
+    let s = fleet_base::status(
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -93,7 +94,7 @@ fn is_ancestor(dir: &str, a: &str, b: &str) -> bool {
 
 /// A command's raw stdout (a pipe's left side); a non-zero exit is a failed read.
 fn bytes(c: &mut Command) -> Vec<u8> {
-    match crate::output(c.stdin(Stdio::null()).stderr(Stdio::null())) {
+    match fleet_base::output(c.stdin(Stdio::null()).stderr(Stdio::null())) {
         Ok(o) if o.status.success() => o.stdout,
         Ok(o) => {
             read_failed();
@@ -118,7 +119,7 @@ fn fed(mut c: Command, input: Vec<u8>) -> Vec<u8> {
     if input.is_empty() {
         return Vec::new();
     }
-    let Ok(mut child) = crate::spawn(
+    let Ok(mut child) = fleet_base::spawn(
         c.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
@@ -530,7 +531,7 @@ fn patch_at_in(top: &str, head: &str, c: &str, mb: &str, p: &str, want: &str, d:
     // simply absent.
     let parent = blob(&format!("{c}^"));
     if let Some(b) = &parent {
-        let _ = std::fs::write(&target, b);
+        agent_core::files::report_write(&target, std::fs::write(&target, b));
     }
     let (fp, fm, fh) = (d.join("parent"), d.join("mb"), d.join("head"));
     let wrote = [
@@ -554,7 +555,7 @@ fn patch_at_in(top: &str, head: &str, c: &str, mb: &str, p: &str, want: &str, d:
 fn merged_to(top: &str, d: &Path, sides: [&PathBuf; 3], want: &str) -> bool {
     let mut m = isolated(d);
     m.args(["merge-file", "-p"]).args(sides);
-    let Ok(o) = crate::output(m.stdin(Stdio::null()).stderr(Stdio::null())) else {
+    let Ok(o) = fleet_base::output(m.stdin(Stdio::null()).stderr(Stdio::null())) else {
         read_failed();
         return false;
     };
@@ -594,7 +595,7 @@ fn applied_to(top: &str, head: &str, mb: &str, p: &str, want: &str, d: &Path) ->
 }
 
 fn out_bytes(dir: &str, args: &[&str]) -> Option<Vec<u8>> {
-    let o = crate::output(
+    let o = fleet_base::output(
         git(dir)
             .args(args)
             .stdin(Stdio::null())
@@ -792,7 +793,8 @@ fn base_unignored(dir: &str, base: &str, recs: Vec<String>) -> Vec<String> {
         let at = t.join(&*p);
         let blob = out_bytes(dir, &["cat-file", "blob", &format!("{base}:{p}")]);
         if let (Some(parent), Some(blob)) = (at.parent(), blob) {
-            let _ = std::fs::create_dir_all(parent).and_then(|()| std::fs::write(&at, blob));
+            let wrote = std::fs::create_dir_all(parent).and_then(|()| std::fs::write(&at, blob));
+            agent_core::files::report_write(&at, wrote);
         }
     }
     let mut check = Command::new("git");
@@ -926,8 +928,8 @@ fn holds_a_file(dir: &Path) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sessions::git::tests::sh;
-    use crate::test_util::Scratch;
+    use agent_core::git_fixture::git;
+    use fleet_base::test_util::Scratch;
     use std::time::SystemTime;
 
     /// A repo at `<s>/wt` on branch `feat` one commit ahead of `main` with `a`, while `main` moved on
@@ -935,17 +937,17 @@ mod tests {
     fn branch_ahead(s: &Scratch) -> PathBuf {
         let wt = s.0.join("wt");
         std::fs::create_dir_all(&wt).unwrap();
-        sh(&wt, &["init", "-q", "-b", "main"]);
-        sh(&wt, &["commit", "-q", "--allow-empty", "-m", "init"]);
-        sh(&wt, &["checkout", "-q", "-b", "feat"]);
+        git(&wt, &["init", "-q", "-b", "main"]);
+        git(&wt, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&wt, &["checkout", "-q", "-b", "feat"]);
         std::fs::write(wt.join("a"), "a\n").unwrap();
-        sh(&wt, &["add", "a"]);
-        sh(&wt, &["commit", "-q", "-m", "a"]);
-        sh(&wt, &["checkout", "-q", "main"]);
+        git(&wt, &["add", "a"]);
+        git(&wt, &["commit", "-q", "-m", "a"]);
+        git(&wt, &["checkout", "-q", "main"]);
         std::fs::write(wt.join("b"), "b\n").unwrap();
-        sh(&wt, &["add", "b"]);
-        sh(&wt, &["commit", "-q", "-m", "b"]);
-        sh(&wt, &["checkout", "-q", "feat"]);
+        git(&wt, &["add", "b"]);
+        git(&wt, &["commit", "-q", "-m", "b"]);
+        git(&wt, &["checkout", "-q", "feat"]);
         wt
     }
 
@@ -973,8 +975,8 @@ mod tests {
         assert_eq!(ahead_paths_kept(&kept, dir, "main"), vec!["planted"]);
         // NEGATIVE CONTROL: a new HEAD is a new key, so the walk runs again and is kept anew.
         std::fs::write(wt.join("c"), "c\n").unwrap();
-        sh(&wt, &["add", "c"]);
-        sh(&wt, &["commit", "-q", "-m", "c"]);
+        git(&wt, &["add", "c"]);
+        git(&wt, &["commit", "-q", "-m", "c"]);
         assert_eq!(ahead_paths_kept(&kept, dir, "main"), vec!["a", "c"]);
         assert_eq!(kept_files(&kept).len(), 2);
     }
@@ -1003,11 +1005,11 @@ mod tests {
         let s = Scratch::new("ahead-broken");
         let (wt, kept) = (branch_ahead(&s), s.0.join("kept"));
         // main adds its own `a`, so the walk reads main's blob in `log -p`; that blob is then lost.
-        sh(&wt, &["checkout", "-q", "main"]);
+        git(&wt, &["checkout", "-q", "main"]);
         std::fs::write(wt.join("a"), "m\n").unwrap();
-        sh(&wt, &["add", "a"]);
-        sh(&wt, &["commit", "-q", "-m", "m"]);
-        sh(&wt, &["checkout", "-q", "feat"]);
+        git(&wt, &["add", "a"]);
+        git(&wt, &["commit", "-q", "-m", "m"]);
+        git(&wt, &["checkout", "-q", "feat"]);
         let dir = wt.to_str().unwrap();
         let blob = out(dir, &["rev-parse", "main:a"]).unwrap();
         let gd = out(dir, &["rev-parse", "--absolute-git-dir"]).unwrap();

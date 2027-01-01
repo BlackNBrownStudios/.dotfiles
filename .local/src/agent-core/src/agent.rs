@@ -72,7 +72,7 @@ pub struct Agent {
 impl Agent {
     /// Waiting on the human, the fleet's NEEDS (`~/.local/src/docs/fleet-states.md`): at a
     /// prompt or dialog (`!`, a plan to approve included) or holding a pending ask. Idle in plan
-    /// mode with no dialog open waits on nothing, as fleet-sessions reads it since #1360. A
+    /// mode with no dialog open waits on nothing, as fleet-sessions reads it. A
     /// question asked only in the conversation is not a source here: the Stop check makes the
     /// session file it, and fleet-sessions reads it from the row's `asks_human`.
     pub fn needs_attention(&self) -> bool {
@@ -93,7 +93,7 @@ pub fn collect() -> Vec<Agent> {
 
 /// What one read of the live agents could not see, one line per source that failed: a live
 /// tmux server's panes, `ps`, a live claude's session file. Empty when the read was whole. A
-/// view can show a partial list; a caller that decides a session is gone must not (ar-916).
+/// view can show a partial list; a caller that decides a session is gone must not.
 pub type Gaps = Vec<String>;
 
 /// `collect`, and what that read could not see.
@@ -143,59 +143,11 @@ fn live(panes: Vec<tmux::Pane>, asking: &HashMap<String, String>) -> (Vec<Agent>
             continue;
         }
 
-        let jsonl_path = session::jsonl_path(&sess.session_id, &sess.cwd);
-        // Claude's pane title (the live session title) wins over the JSONL "say:" text filled in
-        // below; the row glyph already conveys status.
-        let summary = names::strip_title_glyph(&pane.title);
-
-        let project = project_map::project_for_path(&pane.current_path);
-        let repo_full = names::basename(&pane.current_path).to_string();
-        let short_target = names::short_target(&pane.session, &pane.window_index);
-
-        agents.push(Agent {
-            glyph: session::glyph(&sess.status),
-            target,
-            short_target,
-            project,
-            repo_full,
-            summary,
-            jsonl: jsonl_path.exists().then_some(jsonl_path),
-            tags: pane.tags.clone(),
-            stage: pane.stage.clone(),
-            labels: pane.labels.clone(),
-            dispatched: pane.dispatched,
-            pane: format!("{}/{}", pane.server, pane.pane_id),
-            session_id: sess.session_id.clone(),
-            cwd: sess.cwd.clone(),
-            status: sess.status.clone(),
-            mode: transcript::Mode::Other,
-            plan_slug: String::new(),
-            ask: asking.get(&sess.session_id).cloned(),
-            started_at: sess.started_at.map(|ms| ms / 1000),
-            server: pane.server.clone(),
-            tmux_session: pane.session.clone(),
-            window_id: pane.window_id.clone(),
-            pid: cpid,
-            attached: pane.attached,
-            account: account::of_pid(&proc_root, cpid, &home, &accounts),
-            parked: false,
-            harness: "",
-            rollout: None,
-            last_active: None,
-            // Its transcript dates a Claude, never the pane (a sibling split, or a redraw).
-            activity: 0,
-        });
+        let account = account::of_pid(&proc_root, cpid, &home, &accounts);
+        let ask = asking.get(&sess.session_id).cloned();
+        agents.push(claude_agent(&pane, target, cpid, sess, ask, account));
     }
-    // Side by side (par_map); each row streams its transcript, keeping only what it reads.
-    let infos = par_map(&agents, |a| a.jsonl.as_deref().map(transcript::row_info));
-    for (a, info) in agents.iter_mut().zip(infos) {
-        let Some(info) = info else { continue };
-        if a.summary.is_empty() {
-            a.summary = info.summary;
-        }
-        a.mode = info.mode;
-        a.plan_slug = info.plan_slug;
-    }
+    fill_from_transcripts(&mut agents);
     // After every Claude pane, so a window with a Claude in one split stays that Claude's row.
     let now = crate::now_secs();
     for (pane, target, xpid, harness) in others {
@@ -207,6 +159,74 @@ fn live(panes: Vec<tmux::Pane>, asking: &HashMap<String, String>) -> (Vec<Agent>
         }
     }
     (agents, gaps)
+}
+
+/// The row for a window's Claude pane `pane` (its Claude process `cpid`, session `sess`), before
+/// its transcript is read.
+fn claude_agent(
+    pane: &tmux::Pane,
+    target: String,
+    cpid: u32,
+    sess: &session::Session,
+    ask: Option<String>,
+    account: String,
+) -> Agent {
+    let jsonl_path = session::jsonl_path(&sess.session_id, &sess.cwd);
+    // Claude's pane title (the live session title) wins over the JSONL "say:" text filled in
+    // by `fill_from_transcripts`; the row glyph already conveys status.
+    let summary = names::strip_title_glyph(&pane.title);
+
+    let project = project_map::project_for_path(&pane.current_path);
+    let repo_full = names::basename(&pane.current_path).to_string();
+    let short_target = names::short_target(&pane.session, &pane.window_index);
+
+    Agent {
+        glyph: session::glyph(&sess.status),
+        target,
+        short_target,
+        project,
+        repo_full,
+        summary,
+        jsonl: jsonl_path.exists().then_some(jsonl_path),
+        tags: pane.tags.clone(),
+        stage: pane.stage.clone(),
+        labels: pane.labels.clone(),
+        dispatched: pane.dispatched,
+        pane: format!("{}/{}", pane.server, pane.pane_id),
+        session_id: sess.session_id.clone(),
+        cwd: sess.cwd.clone(),
+        status: sess.status.clone(),
+        mode: transcript::Mode::Other,
+        plan_slug: String::new(),
+        ask,
+        started_at: sess.started_at.map(|ms| ms / 1000),
+        server: pane.server.clone(),
+        tmux_session: pane.session.clone(),
+        window_id: pane.window_id.clone(),
+        pid: cpid,
+        attached: pane.attached,
+        account,
+        parked: false,
+        harness: "",
+        rollout: None,
+        last_active: None,
+        // Its transcript dates a Claude, never the pane (a sibling split, or a redraw).
+        activity: 0,
+    }
+}
+
+/// Side by side (par_map), each row streams its transcript, keeping only what it reads: the
+/// summary when the pane title gave none, the mode and the plan.
+fn fill_from_transcripts(agents: &mut [Agent]) {
+    let infos = par_map(agents, |a| a.jsonl.as_deref().map(transcript::row_info));
+    for (a, info) in agents.iter_mut().zip(infos) {
+        let Some(info) = info else { continue };
+        if a.summary.is_empty() {
+            a.summary = info.summary;
+        }
+        a.mode = info.mode;
+        a.plan_slug = info.plan_slug;
+    }
 }
 
 /// A row for a run on another harness in `pane` (`xpid` its `harness` process), so the fleet's views
@@ -345,7 +365,7 @@ fn last_write(file: Option<&Path>, activity: u64) -> u64 {
 /// Epoch seconds process `pid` started: its start in clock ticks after boot (`/proc/<pid>/stat`
 /// field 22) plus the boot time (`btime` in `/proc/stat`). None when either cannot be read (no
 /// `/proc`, as on macOS). Linux reports these ticks at USER_HZ, which is 100.
-fn proc_started(proc_root: &Path, pid: u32) -> Option<u64> {
+pub fn proc_started(proc_root: &Path, pid: u32) -> Option<u64> {
     const USER_HZ: u64 = 100;
     let stat = fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).ok()?;
     // Fields after the parenthesised comm, which may hold spaces: state is field 3, starttime 22.
@@ -386,7 +406,7 @@ fn context_window(proc_root: &Path, pid: u32, model: &str) -> Option<u64> {
 }
 
 /// Process `pid`'s NUL-separated argv; None when it cannot be read.
-fn cmdline(proc_root: &Path, pid: u32) -> Option<Vec<u8>> {
+pub fn cmdline(proc_root: &Path, pid: u32) -> Option<Vec<u8>> {
     fs::read(proc_root.join(pid.to_string()).join("cmdline")).ok()
 }
 

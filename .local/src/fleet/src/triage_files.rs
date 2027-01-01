@@ -2,7 +2,7 @@
 //! (tests/lint.sh rule 18): the triage settings, the route table (`TRIAGE_ROUTES`) and the files a
 //! triage pass rewrites. bench/routes.rs re-exports the table and the settings for its callers.
 
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -123,7 +123,7 @@ pub const SETTINGS: [(&str, &str); 11] = [
         "TRIAGE_ALERT_SEEN_FILE",
         "$HOME/.local/state/agentctl/triage-alert-seen",
     ),
-    ("BENCH_NOTES_CMD", "notes"), // the notes CLI watch_row_ok asks
+    ("BENCH_NOTES_CMD", "notes"), // the notes CLI the owned-row feed reads (routes/coverage.rs)
 ];
 
 /// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.

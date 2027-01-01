@@ -1,6 +1,6 @@
 # Settings
 
-A setting is one tunable number, switch or list the fleet reads at run time, such as claude-acct's pace slack or the load a machine may carry. Each one is a row in the registry, `~/.config/agentctl/settings.json` (private repo). `settings` (`.local/bin/settings`) lays a standing override or a time-bounded window over any key without a PR. `agent_core::settings` reads the value in force for every caller, in this order:
+A setting is one tunable number, switch or list the fleet reads at run time, such as claude-acct's pace slack or the load a machine may carry. Each one is a row in the registry, `~/.config/agentctl/settings.json` (private repo). `settings` (`.local/src/fleet/src/settings_cli/`) lays a standing override or a time-bounded window over any key without a PR. `agent_core::settings` reads the value in force for every caller, in this order:
 
 1. a window for the key that is in force now;
 2. else the key's standing override;
@@ -10,7 +10,7 @@ No timer resets a key: a window ends the next time anything reads it past its en
 
 ## Use
 
-The full usage is the header of `.local/bin/settings`. The common calls:
+The full usage is `.local/src/fleet/src/settings_cli/usage.txt`. The common calls:
 
 ```bash
 settings [--group pace] [--json]                          # every key: value in force, source, default, range (--json adds schedule and why)
@@ -24,7 +24,7 @@ settings why dispatch.MAX_LOAD                            # the comment block ab
 settings promote KEY [--dry-run]                          # make the standing override the default, by PR
 ```
 
-A `raise_needs_end` key takes a value above its default only with `--for` or `--until`. Times are what `date -d` reads. A window lasts at most the registry's `window_max_days` (7), and two windows of one key may not overlap. Ending a window in force ends it now; ending one that has not started removes it.
+A `raise_needs_end` key takes a value above its default only with `--for` or `--until`. Times are what the fleet's one time reader takes (`epoch_of`, `.local/src/fleet-base/src/clock.rs`). A window lasts at most the registry's `window_max_days` (7), and two windows of one key may not overlap. Ending a window in force ends it now; ending one that has not started removes it.
 
 ## The registry
 
@@ -49,7 +49,7 @@ An agent session may not set or end a `who: human` key: the human sets it on age
 
 An ask names the set per option, `kblab ask add --options 'on=...|off=...' --set 'KEY=VALUE|'`, and the human's answer applies the picked option (`setting` in `.local/src/fleet/src/ask/answer.rs`), its `by` reading `agent-web (ask <id>)`; a refused set leaves the ask pending. Post refuses a `--check` on a `who: human` key with no `--set` for it. Only the human's own answer on a pending ask applies a set: the judge, an agent, a standing order, a relayed answer or a pick in chat applies nothing, so the session gives the human the `kblab setting set` command.
 
-`set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) treat any caller with one of its `AGENT_ENV` variables set as an agent session, `kblab` calls included, and log the refusal to history as op `refused`. agent-web's audited path drops those variables. A shell that inherited one (a tmux server an agent started) is refused too. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
+`set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) treat any caller with one of its `AGENT_ENV` variables set as an agent session, `kblab` calls included, and log the refusal as op `refused`; `agent_core::caller::who` reads the same list for agent-queue writes. agent-web's audited path drops those variables. A shell that inherited one (a tmux server an agent started) is refused too. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
 
 A locked key is refused to everyone, agent-web included: `kblab setting show` prints nothing for it, an override row of it is ignored, and changing one is a PR to its `file`, under its rule.
 
@@ -59,15 +59,15 @@ A switch needs no registry row: a runner's budget and tunables are lines of its 
 
 ## Hard-coded policy lint
 
-`tests/lint-policy-defaults.py` holds these rules (its docstring is the full spec) and `tests/lint.sh` runs it on every PR. A policy-shaped default in code is a registry row of its tool or carries `# mechanism: <reason>`; a limit-named one (MAX, CAP, LIMIT, QUOTA, RESERVE, SLOTS) carries `# limit(<class>): <reason>` instead, since work waits only for load or cost; a start-path time limit carries `# measured: <where> p99 <N>s` and is at least twice that p99; and a switch nothing in the tree sets is a constant, or names its outside setter with `# set-by:`. What predates the lint only shrinks (counted against the PR's base; `tests/start-path-limits.baseline`).
+`tests/lint-policy-defaults.py` holds these rules (its docstring is the full spec) and `tests/lint.sh` runs it on every PR. A policy-shaped default in code is a registry row of its tool or carries `# mechanism: <reason>`; a limit-named one (MAX, CAP, LIMIT, QUOTA, RESERVE, SLOTS) carries `# limit(<class>): <reason>` instead, since work waits only for load or cost; a start-path time limit carries `# measured: <where> p99 <N>s` and is at least twice that p99; and a setting nothing in the tree sets (any env read in Rust; a limit, time or count switch in shell and Python) is a constant, names its outside setter with `# set-by:`, or, in Rust, is named in a tracked doc (`.md` or `usage.txt`) that tells the human to set it. What predates the lint only shrinks (counted against the PR's base; `tests/start-path-limits.baseline`).
 
 ## Hooks
 
-Hooks, guards and stop scripts have no rows: each always runs, and a change is a PR to its file. `agent-core settings orphans` lists an old `hook.*.MODE` override, or any override with no row.
+Hooks, guards and stop scripts have no rows: each always runs, and a change is a PR to its file. `settings stale` lists an old `hook.*.MODE` override, or any override with no row.
 
 ## Readers
 
-One reader, `agent_core::settings`: the fleet tools read it in process, and shell calls the `agent-core settings` verbs (`.local/src/fleet/src/core_cli/settings.rs`), so shell and Rust cannot read a key two ways. Nothing is cached, and without `agent-core` on PATH the call exits 127. The conf paths a script sets (`_SETTINGS_ENVS` of `agent-core settings shell`) are exported so the verb sees them.
+One reader, `agent_core::settings`: the fleet tools, both hubs and `notes inbox-triage` read it in process, and shell calls the `agent-core settings` verbs (`.local/src/fleet/src/core_cli/settings.rs`), so shell and Rust cannot read a key two ways. Nothing is cached, and without `agent-core` on PATH the call exits 127. The conf paths a script sets (`_SETTINGS_ENVS` of `agent-core settings shell`) are exported so the verb sees them.
 
 ## Runners
 
@@ -77,7 +77,7 @@ A runner's budget (`BUDGET_CALL_USD`, and a `BUDGET_DAY_USD` or `MAX_CALLS_HOUR`
 
 - `agentctl load_agent` (every verb) lays the override over the conf's `ENABLED`, so the timer follows, and `agentctl enabled <id>` is the unit's start check, so a hand start of an off runner refuses too.
 - `agentctl-run` refuses a call of an off runner, a hand call too, exit 75 ("call not made"). A call runner (`KIND=call`) has no timer, so this is its only switch (`kblab runner disable ask-judge` stops the judge).
-- The unit (`agentctl@.service`) runs `eval "$(settings env runner.<id>)"` before `exec ${COMMAND}`, exiting 1 on a malformed row.
+- The unit (`agentctl@.service`) runs `eval "$(settings env runner.<id>)"` before `exec ${COMMAND}`, exiting 1 on a malformed row. It unsets another group's key whose default is a line of that runner's conf (`dispatch.MAX_LOAD`), which the unit's EnvironmentFile set, so its reader takes the live setting.
 
 A window on `ENABLED` refuses starts from its first moment, and `agentctl reload` removes the timer; nothing runs at its end, so the timer returns when `dotfiles-autopull`'s `reload --if-stale` sees it lag. No hold stops the inbox runners as a whole: each runner's `ENABLED` does, and a board's `#intake/paused` closes that board.
 
@@ -87,7 +87,7 @@ A non-Claude source's caps and `alert=off` have no rows: they are tokens on its 
 
 ## Dispatch, queue and intake
 
-Only `dispatch.MAX_LOAD` and `dispatch.YOUNG_SESSION_MIB` have rows, defaulting to their `DISPATCH_` lines in `~/.config/agentctl/agents/fleet-dispatch.conf`; `dispatch_conf_pairs` (`.local/lib/dispatch-conf.sh`, and fleet's `dispatch_conf.rs`) puts each live override ahead of the conf lines, and a `DISPATCH_*` variable beats both. Every other `DISPATCH_` line is a conf line with no row. Dispatch's fixed values are `.local/src/fleet/src/dispatch_constants.rs` (shell: `fleet-dispatch store constants`); the class mix is `.config/fleet-dispatch/classes.json`.
+Only `dispatch.MAX_LOAD` and `dispatch.YOUNG_SESSION_MIB` have rows, defaulting to their `DISPATCH_` lines in `~/.config/agentctl/agents/fleet-dispatch.conf`; `dispatch_conf_pairs` (fleet's `dispatch_conf.rs`) puts each live override ahead of the conf lines, and a `DISPATCH_*` variable beats both. Every other `DISPATCH_` line is a conf line with no row. Dispatch's fixed values are `.local/src/fleet/src/dispatch_constants.rs` (shell: `fleet-dispatch store constants`); the class mix is `.config/fleet-dispatch/classes.json`.
 
 Session timers and retention bounds are not settings: each lives with its one reader (fleet `src/sessions/defaults.conf`, `src/shepherd/defaults.conf`, `src/defaults.rs`, `src/presence.rs`, `src/queue/handoffprune.rs`; the gh reserve in `.local/lib/gh-budget.sh`), and its env variable wins for a test or a hand run.
 
@@ -105,7 +105,7 @@ A conf line's default carries its reason in the comment block above it, written 
 
 ## Where the overrides live
 
-`~/.agent/settings/overrides` holds one `key|value|from|until|by` row each (epoch seconds; an empty `until` is a standing override). `by` is `agent-web` from the hub's audited route, else `hand`. Only `settings_write` writes it, under a lock, whole; each set and end also appends to `history.jsonl` beside it.
+`~/.agent/settings/overrides` holds one `key|value|from|until|by` row each (epoch seconds; an empty `until` is a standing override). `by` is `agent-web` from the hub's audited route, else `hand`. Only `agent_core::settings::write` writes it, under a lock, whole; each set and end also appends to `history.jsonl` beside it.
 
 The file syncs across hosts with the store (`store-sync`), row by row: a set on each host keeps both, a row one host ended stays ended, and a row both changed keeps the one that moved from the last common copy.
 
@@ -117,7 +117,7 @@ There are two ways out: `kblab setting end KEY` drops the override, and `setting
 
 ## Where to see and set it
 
-agent-web's Settings tab is the human's editor; its layout and API are in `.local/src/agent-web/README.md` (Settings tab) and `hub_core::settings_page` (`SECTIONS` maps each group prefix to its section). Each key is one setting row (`static/setrow.js`), which Flow's dispatch panel draws too: a typed editor runs the action table's `setting-set` and `setting-end` rows, audited, so the row's `by` is `agent-web`. `hub_core::settings` checks key, type, bounds and times before building the `settings` argv, and a refusal shows the CLI's words. The hub TUI is read-only, and promote is CLI only.
+agent-web's Settings tab is the human's editor; its layout and API are in `.local/src/agent-web/docs/internals.md` (Pieces, Settings) and `hub_core::settings_page` (`SECTIONS` maps each group prefix to its section). Each key is one setting row (`static/setrow.js`), which Flow's dispatch panel draws too: a typed editor runs the action table's `setting-set` and `setting-end` rows, audited, so the row's `by` is `agent-web`. `hub_core::settings` checks key, type, bounds and times before building the `settings` argv, and a refusal shows the CLI's words. The hub TUI is read-only, and promote is CLI only.
 
 A project's own switches (`#intake/paused`, `#inbox/off`, `#dispatch/off`, its focus) are tags on its page (`#intake/paused` takes no new want, while work under way still passes by the admission row `notes-continue`), written through the action table's `project-switch` and `project-focus` rows; `notes projects --switches` lists every set one.
 
@@ -131,7 +131,7 @@ Each stage of the work flow (the factory definition's `pipeline`, fixture `tests
 
 | Stage | Hold | What stops while it is held | What still passes |
 | --- | --- | --- | --- |
-| intake | none | No switch on Flow. A board's valve is its own `#intake/paused` (notes `gate.rs` `pause_refusal`), before it the evidence gate (`gate.rs` `refusal`; rules in the private `QUEUE.md`, intake gate) | on a paused board: the person's own words, a fault happening now, work already on the board |
+| intake | none | No switch on Flow. A board's valve is its own `#intake/paused` (notes `gate.rs` `pause_refusal`), before it the evidence gate (`gate.rs` `refusal`; rules in the private `QUEUE.md`, intake gate) | on a paused board: the person's own words (a `--want`, or the `#want/` a session's outbox line carries, `gate.rs` `carried_want`), a fault happening now, work already on the board |
 | promote | `promote` | every automatic board -> queue move, each logged `promote held` | the human's own Start or promote (`promote.rs` `by_the_human`) |
 | dispatch | `dispatch` | starts only; the pass still promotes | a hand `fleet-dispatch start` |
 | land | `land` | `agent-land` merges nothing (a granted item still lands), and settle closes no row | nothing |

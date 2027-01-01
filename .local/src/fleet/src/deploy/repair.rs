@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 fn cp_p(from: &str, to: &str) -> bool {
     let mut cmd = std::process::Command::new("cp");
     cmd.args(["-p", "--", from, to]);
-    crate::status(&mut cmd).is_ok_and(|s| s.success())
+    fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
 }
 
 /// `ln -sfn target at`, the link text as given.
@@ -400,9 +400,9 @@ pub fn stop_gone_unit(path: &str, indent: &str) {
     }
     let show = |prop: &str| {
         let mut cmd = std::process::Command::new("systemctl");
-        cmd.args(["--user", "show", &unit, "-p", prop, "--value"])
+        cmd.args(["--user", "show", unit, "-p", prop, "--value"])
             .stderr(std::process::Stdio::null());
-        crate::code_and_out(&mut cmd)
+        fleet_base::code_and_out(&mut cmd)
             .1
             .trim_end_matches('\n')
             .to_string()
@@ -411,12 +411,13 @@ pub fn stop_gone_unit(path: &str, indent: &str) {
         return;
     }
     let mut stop = std::process::Command::new("systemctl");
-    stop.args(["--user", "stop", &unit])
+    stop.args(["--user", "stop", unit])
         .stderr(std::process::Stdio::null());
-    if crate::status(&mut stop).is_ok_and(|s| s.success()) {
+    if fleet_base::status(&mut stop).is_ok_and(|s| s.success()) {
         let dir = crate::runtime_dir().join("gone-units");
         if fs::create_dir_all(&dir).is_ok() {
-            let _ = fs::write(dir.join(&unit), "");
+            let gone = dir.join(unit);
+            agent_core::files::report_write(&gone, fs::write(&gone, ""));
         }
         println!("{indent}stopped {unit}, its unit file is gone");
     } else {

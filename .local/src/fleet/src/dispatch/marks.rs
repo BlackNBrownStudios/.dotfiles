@@ -12,10 +12,10 @@ use super::pace::cluster_item;
 use super::rowfacts::sprint_rows;
 use super::runnow::{fresh_ask, slurp};
 use super::sys;
-use crate::call::{need, Call};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::queue::order::human_from;
+use fleet_base::call::{need, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 
 /// Why the gateway cannot serve a run now: its unauthenticated /health/readiness must answer status
 /// healthy with its database connected (budgets and keys live there). Unreadable refuses, as every
@@ -52,7 +52,7 @@ pub(crate) fn gateway_why(
     Some(format!("the gateway is not ready ({ready}: {said})"))
 }
 
-fn curl(url: &str) -> Option<String> {
+pub(super) fn curl(url: &str) -> Option<String> {
     let r = sys::read(&["curl", "-sS", "-f", "-m", "10", url], None);
     r.ok().then_some(r.out)
 }
@@ -72,10 +72,9 @@ pub(super) fn set(slug: &str, pairs: &[&str]) -> bool {
 /// the item's `outside_hold`, and cleared with an `outside_cleared` stamp once nothing holds it, so
 /// `ready` and the queued age count only the wait dispatch itself owns (ask eUUTE6, ar-4554). The item
 /// keeps no hold, so the pass weighs it as before. A board that cannot be read leaves a mark as it was.
-fn outside_mark(c: &Call) -> Result<i32, String> {
-    let projects = need(c, "--projects")?;
+/// What it could not write, a line each. `projects` and `words` are outside-mark's `--projects` and `--cluster`.
+pub(super) fn outside_marks(projects: &str, words: &str) -> Vec<String> {
     let now = clock::utc_z(clock::now());
-    let words = need(c, "--cluster")?;
     let mut said = vec![];
     for it in queued_items() {
         if *it.at("hold") != Value::Null {
@@ -103,6 +102,11 @@ fn outside_mark(c: &Call) -> Result<i32, String> {
             ));
         }
     }
+    said
+}
+
+fn outside_mark(c: &Call) -> Result<i32, String> {
+    let said = outside_marks(need(c, "--projects")?, need(c, "--cluster")?);
     Ok(text_out(&said.join("\n")))
 }
 
@@ -127,11 +131,15 @@ fn retag(tags: &str, in_sprint: bool) -> Option<String> {
 /// its row leaves it, and one queued before its row joined an open sprint gains it. A board that does
 /// not read changes nothing, so an unreadable feed never strips sprint tags.
 fn sprint_tags(c: &Call) -> Result<i32, String> {
-    let board = c.stdin_text()?;
+    Ok(text_out(&sprint_changes(&c.stdin_text()?).join("\n")))
+}
+
+/// sprint-tags over `board` (the promote feed): each change it made or could not make, a line each.
+pub(super) fn sprint_changes(board: &str) -> Vec<String> {
     if json::parse(board.trim()).is_none() {
-        return Ok(0);
+        return vec![];
     }
-    let open: Vec<(String, String)> = sprint_rows(&board)
+    let open: Vec<(String, String)> = sprint_rows(board)
         .iter()
         .filter_map(|l| {
             let mut f = l.split('\t');
@@ -165,7 +173,7 @@ fn sprint_tags(c: &Call) -> Result<i32, String> {
             format!("queue item {slug}: agent-queue set failed, sprint tag left as it is (wanted: {why})")
         });
     }
-    Ok(text_out(&said.join("\n")))
+    said
 }
 
 /// The human's own work among `items`, which their standing rule keeps clear of the weekly pace
@@ -240,7 +248,7 @@ pub(super) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_gateway_is_ready_only_healthy_with_its_database() {

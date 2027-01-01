@@ -13,11 +13,11 @@
 
 use super::op::{text_out, Ops};
 use super::walkload::{row_kinds, Kinds};
-use crate::call::emit;
-use crate::ere::Ere;
-use crate::json::{self, field, Value};
 use crate::row_tags::said;
-use crate::sha256;
+use fleet_base::call::emit;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, field, Value};
+use fleet_base::sha256;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -350,8 +350,8 @@ pub fn row_holds(rows: &[HoldRow], kinds: Option<&Kinds>, h: &Holds) -> String {
 }
 
 /// The `kind US text` records on stdin, each ended by RS (a row's text may hold a newline or
-/// a tab, never US or RS), with every kind of "?" parsed in one `notes row parse` when `need` says a
-/// kind is read; a parse that fails leaves them unread.
+/// a tab, never US or RS), with every kind of "?" read by the row grammar (`agent_core::md`) when `need`
+/// says a kind is read.
 fn hold_rows(input: &str, need: bool) -> Vec<HoldRow<'_>> {
     let mut rows: Vec<HoldRow> = input
         .split('\x1e')
@@ -367,7 +367,7 @@ fn hold_rows(input: &str, need: bool) -> Vec<HoldRow<'_>> {
         .collect();
     if need && !unread.is_empty() {
         let texts: Vec<&str> = unread.iter().map(|&i| rows[i].text).collect();
-        for (i, k) in unread.iter().zip(row_kinds(&texts).unwrap_or_default()) {
+        for (i, k) in unread.iter().zip(row_kinds(&texts)) {
             rows[*i].kind = Some(k);
         }
     }
@@ -484,7 +484,7 @@ mod tests {
             ]
         );
     }
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn sig_is_the_sha256sum_prefix() {

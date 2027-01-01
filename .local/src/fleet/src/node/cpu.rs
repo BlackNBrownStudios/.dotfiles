@@ -2,7 +2,7 @@
 //! read from this machine's user journal, and the largest such peak any machine published.
 
 use super::{digits, go, md_hm, Ctx};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
 /// The seconds in one CPU bucket.
@@ -82,40 +82,26 @@ fn live_runs(units: &[String], out: &mut String) {
         .collect();
     w.extend(units.iter().map(String::as_str));
     let s = go(&w, 30, false, &[]);
-    let now = crate::clock::now();
-    let mut live = |m: &HashMap<&str, &str>| {
-        let g = |k: &str| m.get(k).copied().unwrap_or("");
-        let ns = g("CPUUsageNSec");
-        let t = g("InactiveExitTimestamp")
-            .trim_start_matches('@')
-            .parse::<f64>()
-            .unwrap_or(0.0) as i64;
+    let now = fleet_base::clock::now();
+    for p in fleet_base::systemd::show(&s.out) {
+        let ns = p.get("CPUUsageNSec");
+        let t = p.epoch("InactiveExitTimestamp").unwrap_or(0);
         let on = matches!(
-            g("ActiveState"),
+            p.get("ActiveState"),
             "active" | "activating" | "deactivating" | "reloading"
         );
-        if !g("Id").is_empty()
+        if !p.get("Id").is_empty()
             && on
-            && g("SubState") != "exited"
+            && p.get("SubState") != "exited"
             && digits(ns).is_some()
             && ns != "18446744073709551615"
             && t > 0
             && now > t
         {
             let secs = ns.parse::<f64>().unwrap_or(0.0) / 1e9;
-            out.push_str(&format!("{now} live systemd[0]: {}: Consumed {secs:.3}s CPU time over {}s wall clock time\n", g("Id"), now - t));
-        }
-    };
-    let mut block: HashMap<&str, &str> = HashMap::new();
-    for l in s.out.lines() {
-        if l.is_empty() {
-            live(&block);
-            block.clear();
-        } else if let Some((k, v)) = l.split_once('=') {
-            block.insert(k, v);
+            out.push_str(&format!("{now} live systemd[0]: {}: Consumed {secs:.3}s CPU time over {}s wall clock time\n", p.get("Id"), now - t));
         }
     }
-    live(&block);
 }
 
 /// systemd's span text ("1h 5min 3.2s", "850ms") in seconds.
@@ -275,7 +261,7 @@ pub(crate) fn lease_cpu(c: &Ctx, lease: &str) -> Result<LeaseCpu, (i32, String)>
             format!("fleet-node: fleet-lease singletons --lease {lease} lists no units"),
         ));
     }
-    let since = crate::clock::now() - win as i64;
+    let since = fleet_base::clock::now() - win as i64;
     let log = ulog(since, &units);
     Ok(buckets(&units, &log, since))
 }
@@ -315,7 +301,7 @@ pub(crate) fn holder_need(
     extra: Option<(u64, i64, &str)>,
 ) -> Result<Option<Need>, ()> {
     let m = margin().ok_or(())?;
-    let since = crate::clock::now() - window_s().unwrap_or(86400) as i64;
+    let since = fleet_base::clock::now() - window_s().unwrap_or(86400) as i64;
     let mut rows: Vec<(f64, String, Need)> = Vec::new();
     let mut push = |peak: f64, at: i64, host: String| {
         let line = format!("{peak} {at} {host}");
@@ -390,14 +376,14 @@ pub(crate) fn home_cores() -> Result<u64, i32> {
     if show.code != 0 {
         return Err(2);
     }
-    let get = |k: &str| {
-        show.out
-            .lines()
-            .find_map(|l| l.strip_prefix(k))
-            .unwrap_or("")
-            .to_string()
-    };
-    let (eff, alw) = (get("EffectiveCPUs="), get("AllowedCPUs="));
+    let p = fleet_base::systemd::show(&show.out)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let (eff, alw) = (
+        p.get("EffectiveCPUs").to_string(),
+        p.get("AllowedCPUs").to_string(),
+    );
     let uid = super::uid();
     let cg = crate::var_or(
         "FLEET_NODE_USER_CGROUP",

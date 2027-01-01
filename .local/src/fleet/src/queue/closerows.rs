@@ -41,9 +41,10 @@ use super::planscan;
 use super::rowparent;
 use super::setrows::{agent_lane, hint_head, items, ptask, split, takes_feed};
 use super::story::{self, last_line, Notes};
-use crate::call::{emit, Call};
-use crate::json::{self, Value};
-use crate::{clock, ere, plans};
+use crate::plans;
+use fleet_base::call::{emit, Call};
+use fleet_base::json::{self, Value};
+use fleet_base::{clock, ere};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
@@ -268,7 +269,7 @@ pub(super) fn said(c: &Call, n: &dyn Notes) -> Result<Vec<Said>, String> {
     c.need("--dir")?;
     let head = header_last(file).unwrap_or_default();
     let linked = c.flag("--linked").is_some();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     // Read the queue (under its lock) only once a closer has a row to close, and once for both.
     let read = OnceCell::new();
     let active = || read.get_or_init(|| items(c).ok().flatten()).as_deref();
@@ -495,7 +496,7 @@ fn close_plan_rows(
 mod tests {
     use super::*;
     use crate::queue::storytest::Fake;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn head(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs

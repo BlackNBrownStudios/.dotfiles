@@ -38,13 +38,13 @@ impl Fleet {
         let max = crate::core_cli::state::stale_secs().ok()?;
         Fleet::parse(
             &std::fs::read_to_string(file).ok()?,
-            crate::clock::now_f64() as i64,
+            fleet_base::clock::now_f64() as i64,
             max,
         )
     }
 
     pub fn parse(text: &str, now: i64, max: i64) -> Option<Fleet> {
-        let v = crate::json::parse(text)?;
+        let v = fleet_base::json::parse(text)?;
         if v.at("unreadable")
             .items()
             .iter()
@@ -237,8 +237,8 @@ fn all_rows_with(fleet: Option<Fleet>) -> String {
             Some(_) => worlds::declared().into_iter().map(|(n, _)| n).collect(),
             None => HashSet::new(),
         },
-        now: crate::clock::now_f64() as i64,
-        home: crate::var("HOME"),
+        now: fleet_base::clock::now_f64() as i64,
+        home: fleet_base::var("HOME"),
     };
     let (mut body, mut stranded) = (String::new(), Vec::new());
     for s in land::all_servers() {
@@ -473,11 +473,10 @@ pub fn tree_fold(key: &str) -> String {
         return String::new();
     }
     let f = dir.join("open");
-    let open: Vec<String> = std::fs::read_to_string(&f)
-        .unwrap_or_default()
-        .lines()
-        .map(String::from)
-        .collect();
+    let Some(text) = crate::store::read_or_set_aside(&f) else {
+        return String::new();
+    };
+    let open: Vec<String> = text.lines().map(String::from).collect();
     let next: Vec<&String> = open.iter().filter(|k| *k != key).collect();
     let body = if next.len() < open.len() {
         next.iter().map(|k| format!("{k}\n")).collect::<String>()
@@ -487,6 +486,7 @@ pub fn tree_fold(key: &str) -> String {
             .map(|k| format!("{k}\n"))
             .collect()
     };
+    // lossy: picker scratch; a fold not kept only leaves the row as it was
     let _ = agent_core::files::replace(&f, body);
     format!(
         "reload:{} tree-rows\n",
@@ -521,13 +521,15 @@ pub fn pick() -> i32 {
     let dir = std::env::temp_dir().join(format!(
         "tmx-pick.{}.{}",
         std::process::id(),
-        crate::clock::now_f64() as u64
+        fleet_base::clock::now_f64() as u64
     ));
     if std::fs::create_dir_all(&dir).is_err() {
         return die("no temp dir");
     }
     let rows = all_rows();
+    // lossy: picker scratch, gone with the picker; a row not kept is not shown
     let _ = std::fs::write(dir.join("rows"), &rows);
+    // lossy: as above; no file reads as nothing open
     let _ = std::fs::write(dir.join("open"), "");
     if rows.is_empty() {
         let _ = std::fs::remove_dir_all(&dir);
@@ -589,7 +591,7 @@ fn go_row(choice: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{calls::Script, Scratch};
+    use fleet_base::test_util::{calls::Script, Scratch};
 
     #[test]
     fn a_long_name_keeps_its_start_and_end_and_a_row_its_width() {

@@ -27,7 +27,7 @@ fn has_line(file: &Path, line: &str) -> bool {
 /// answer unless it is a question or a slash command; a reply that agrees and names no option, to
 /// the session's only pending ask, one with a recommend and no other session on it, answers the
 /// recommend; any other message cancels it, recording no answer, and prints one line per ask
-/// cancelled (ask-settle.sh returns it to the session) telling the session to answer the human in
+/// cancelled (settle-hook returns it to the session, settlehook.rs) telling the session to answer the human in
 /// chat and post again only when a later step changes the question (ar-7267). An ask a queue item
 /// waits on, or one whose options set a setting only the human applies, is not cancelled (ar-8743).
 /// A prompt the fleet typed (fleet_typed: a board's "Answer to ask <id>: ...", the shepherd's
@@ -170,7 +170,7 @@ fn unsettled(
     if let Some(l) = pending_set(ask) {
         return Some(l);
     }
-    // What this prints is what ask-settle.sh hands the session: without it the session keeps saying
+    // What this prints is what settle-hook hands the session: without it the session keeps saying
     // "this is still ask X" and waits on the human (2026-11-17, ask qAlEej, hub %75).
     let reason = format!(
         "replied in session: {}",
@@ -182,7 +182,7 @@ fn unsettled(
     } else {
         "names none of its options"
     };
-    Some(format!("agent-ask: ask {id} (\"{q}\") was cancelled: the message just sent {why}, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again. If your reply ends on a question for the human, file that question (88-ask-filed), not this one."))
+    Some(format!("agent-ask: ask {id} (\"{q}\") was cancelled: the message just sent {why}, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again. If your reply ends on a question for the human, file that question (the Stop hook's ask-filed step), not this one."))
 }
 
 /// The human's pick in the session answers the ask, unless the option sets a `who: human` key the
@@ -365,23 +365,13 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
 /// hold of a routed one. The stored status stays `cancelled`, which every reader and board keys on.
 pub fn drop(env: &Env, args: &[String]) -> state::Said {
     let id = args.first().map_or("", String::as_str);
-    let by = who(&agent_core::caller::current());
+    let by = agent_core::caller::stamp();
     unroute::close(
         env,
         "cancelled",
         (id, &by),
         args.get(1..).unwrap_or_default(),
     )
-}
-
-/// Who a drop is stamped by: `human` at a terminal, else the queue item the caller works, else
-/// `agent` (the notes line stores stamp theirs the same way).
-fn who(c: &agent_core::caller::Caller) -> String {
-    match c.kind {
-        agent_core::caller::Kind::Human => "human".into(),
-        _ if !c.item.is_empty() => c.item.clone(),
-        _ => "agent".into(),
-    }
 }
 
 #[cfg(test)]

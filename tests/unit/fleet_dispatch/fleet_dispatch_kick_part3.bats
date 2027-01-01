@@ -79,9 +79,11 @@ echo \"game-agent-\$k\""
   release
   wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
   # The round's own read owed 3 starts (room 3); the serve's read, with them all launching, owes none and ends nothing.
+  # ar-12677: the serve writes its own line as it returns, and the round's lands once its launches settle, after it: the
+  # serve no longer flushes the round's line before a hold could take a pick off it (room_pick_back).
   run jq -c '[.room, .runnable]' "$f"
-  assert_line --index 0 '[3,5]'
-  assert_line --index 1 '[null,5]'
+  assert_line --index 0 '[null,5]'
+  assert_line --index 1 '[3,5]'
   # NEGATIVE CONTROL: only the serve's read is null: the round's own read and the rounds after it record a number.
   assert_equal "$(jq -c 'select(.room == null)' "$f" | wc -l)" 1
 }
@@ -117,8 +119,9 @@ echo \"game-agent-\$k\""
   assert_output --regexp "kick: run units: h3 \(heavy needs 2 run units, 0 free\).* beside the 2 launching, the next round reads it with them done"
   # Round one's two started, each named once: the serve started none of its own.
   assert_equal "$(grep -c 'kick: started queue item h[12]' <<<"$output")" 2
-  # ar-11042: it had room and readied nothing beside them, so its read is room null, never a 0 that ends round one's closes.
-  assert_equal "$(jq -sc '[.[0:2][].room]' "$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl")" '[2,null]'
+  # ar-11042: it had room and readied nothing beside them, so its read is room null, never a 0 that ends round one's closes;
+  # written as the serve returns, before round one's own line, which waits for its launches (ar-12677).
+  assert_equal "$(jq -sc '[.[0:2][].room]' "$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl")" '[null,2]'
 }
 
 
@@ -306,17 +309,17 @@ echo \"game-agent-\$k\""
 
 
 # The tier-3 and cleanup regexes are data in classes.json `tier3` (P7 of ar-6688); an empty one would match every row.
-@test "tier3 policy: read from classes.json; a registry missing one stops the run with 78; the environment wins" {
+@test "tier3 policy: read from classes.json; a registry missing one stops the verb with 78; the environment wins" {
   export DISPATCH_CLASSES="$SANDBOX/classes.json"
   unset DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
-  echo '{"tier3": {"skip": "^#needs/human-merge$", "observer": "#kpi/", "cleanup_not": "\\bdeps\\b"}}' > "$DISPATCH_CLASSES"
-  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy && printf "%s|%s|%s" "$DISPATCH_T3_SKIP" "$DISPATCH_T3_OBSERVER" "$DISPATCH_CLEANUP_NOT"' _ "$REPO_ROOT"
+  jq '.tier3 = {skip: "^#needs/human-merge$", observer: "#kpi/", cleanup_not: "\\bdeps\\b"}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" > "$DISPATCH_CLASSES"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
-  assert_output '^#needs/human-merge$|#kpi/|\bdeps\b'
-  echo '{"tier3": {"skip": "\\bsudo\\b", "observer": "#kpi/"}}' > "$DISPATCH_CLASSES"
-  run bash -c 'source "$1/.local/lib/exit-codes.sh"; source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy' _ "$REPO_ROOT"
+  jq '.tier3 = {skip: "\\bsudo\\b", observer: "#kpi/"}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" > "$DISPATCH_CLASSES"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_failure 78
   assert_output --partial "not all set"
-  run env DISPATCH_T3_SKIP=a DISPATCH_T3_OBSERVER=b DISPATCH_CLEANUP_NOT=c bash -c 'source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy && printf "%s" "$DISPATCH_T3_SKIP"' _ "$REPO_ROOT"
-  assert_output a
+  # the environment's three set, the registry's gap reads nothing (entry.rs tier3)
+  DISPATCH_T3_SKIP=a DISPATCH_T3_OBSERVER=b DISPATCH_CLEANUP_NOT=c run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_success
 }

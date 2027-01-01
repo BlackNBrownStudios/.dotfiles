@@ -1,4 +1,11 @@
+use super::fetch::{
+    from_github, matches, none_note, part_dir, run_dir, told, GH_DEFERRED, NONE_MARK,
+};
 use super::*;
+use crate::builds::{Builds, Run};
+use crate::session_actions::Runner;
+use project_map::Registry;
+use std::path::{Path, PathBuf};
 
 const REPORT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <testsuites time="1.5">
@@ -263,6 +270,35 @@ fn a_held_failure_is_quarantined_amber_and_not_counted_as_failed() {
         totals(&loaded.quarantined(&HashSet::new()).suites).failed,
         3
     );
+}
+
+#[test]
+fn failed_lists_each_failed_test_with_its_suite_tier_and_text_and_no_quarantined_one() {
+    let loaded = Loaded {
+        suites: parse(REPORT, "unit").unwrap(),
+        ..Default::default()
+    };
+    let f = loaded.failed();
+    assert_eq!(f.len(), 1, "{f:?}");
+    let (s0, c0) = f[0];
+    assert_eq!(
+        (s0.tier.as_str(), s0.suite.as_str(), c0.test.as_str()),
+        ("unit", "a.bats", "fails here")
+    );
+    assert!(
+        c0.failure_log.contains("failed <here>"),
+        "{}",
+        c0.failure_log
+    );
+    // negative control: a held failure is quarantined, not failed
+    let mut s = suite("playmode", "A", &["failed"]);
+    s.cases[0].fullname = "A.t0".into();
+    let held = Loaded {
+        suites: vec![s],
+        ..Default::default()
+    };
+    assert_eq!(held.failed().len(), 1);
+    assert!(held.quarantined(&["A.t0"].into()).failed().is_empty());
 }
 
 fn suite(tier: &str, name: &str, results: &[&str]) -> Suite {

@@ -179,6 +179,47 @@ ci_open() {
   assert_equal "$(cat "$PUB/f")" v3
 }
 
+# ci_done <commit> <conclusion>: main-bins.yml's run 9 of <commit> on main ended with <conclusion>
+ci_done() {
+  jq -n --arg c "$1" --arg e "$2" '{workflow_runs: [{id: 9, status: "completed", conclusion: $e, head_sha: $c, head_branch: "main", repository: {id: 1}, head_repository: {id: 1}}]}' >"$SANDBOX/runs.json"
+}
+
+@test "a staged build that fails where CI's run of the head failed too holds the checkout, so its bash never runs against the old binaries, and a head that builds moves it (ar-13044)" {
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.fail"
+  inputs
+  setup_gh
+  merge pub v2
+  ci_done "$(head_of "$SANDBOX/pub-up")" failure
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: cargo build of agent-queue failed (exit 101), the binary on disk stays'
+  assert_line --regexp "^~/\\.dotfiles: [0-9a-f]{8} does not build \\(agent-queue\\), here or on CI \\(CI's run 9 failed to build it\\), so main stays at [0-9a-f]{8} until a head that builds\$"
+  assert_equal "$(cat "$PUB/f")" v1
+  # the fix lands: its head builds, so the checkout moves with its binary
+  rm "$SANDBOX/cargo.fail"
+  touch "$SANDBOX/cargo.builds"
+  merge pub v3
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_equal "$(cat "$PUB/f")" v3
+}
+
+# NEGATIVE CONTROL of that hold: CI built the head, so the failure is this host's and the checkout still moves
+@test "a staged build that fails where CI's run of the head succeeded still moves, so a breakage on one host cannot pin it" {
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.fail"
+  inputs
+  setup_gh
+  merge pub v2
+  ci_done "$(head_of "$SANDBOX/pub-up")" success
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: cargo build of agent-queue failed (exit 101), the binary on disk stays'
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
 @test "an artifact by the right name from a pull request's run, or a fork's branch named main, or a queue run thrown out, is not installed" {
   rust_tool fleet agent-queue 500 front
   inputs
@@ -214,6 +255,40 @@ ci_open() {
   merge pub v2
   run "$PULL" --now "$PUB"
   assert_line '~: rebuilt agent-queue (cargo build --release)'
+}
+
+@test "CI's build of an after tool leaves the stamp of its key, so a served crate CI installed reads current (ar-12390)" {
+  rust_tool hub hub 500
+  inputs
+  setup_gh
+  merge pub v2
+  ci_built hub
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line "~: installed hub (CI's build)"
+  run cat "$(build_dir)/after/target/.local/src/built-key.hub"
+  assert_output --regexp '^[^ ]+ hub$'
+}
+
+@test "CI's build of one member drops only that member's stamp, so a later pass at the same Rust compiles no other" {
+  rust_tool fleet agent-queue 500 front
+  rust_tool zed zq 500 front
+  touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
+  merge pub v2
+  ci_built zq
+  run "$PULL" --now "$PUB"
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_line "~: installed zq (CI's build)"
+  assert [ -s "$(build_dir)/target/.local/src/built-key.fleet" ]
+  run cat "$(build_dir)/target/.local/src/built-key.zed"
+  assert_output --regexp '^[^ ]+ zq$'
+  : >"$NOTES_FIXTURE/calls.log"
+  add_upstream pub other x
+  run "$PULL" --now "$PUB"
+  assert_success
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
 }
 
 # no_load <ldd line>: ldd here answers it for CI's build

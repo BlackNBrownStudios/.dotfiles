@@ -168,11 +168,11 @@ fn home_says_nothing_about_proposals_before_the_read_answers() {
     let mut a = app(Tab::Home);
     let s = screen(&mut a, 120, 44);
     assert!(
-        s.contains("PROPOSALS  reading") && !s.contains("nothing proposed"),
+        s.contains("PROPOSALS  reading") && !s.contains("Nothing proposed."),
         "{s}"
     );
     a.proposals = Some(Ok(vec![]));
-    assert!(screen(&mut a, 120, 44).contains("nothing proposed"));
+    assert!(screen(&mut a, 120, 44).contains("Nothing proposed."));
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn home_shows_proposals_and_enter_opens_the_table_and_the_record() {
     a.proposals = Some(Ok(vec![proposal("aa", "dream"), proposal("bb", "ci")]));
     let s = screen(&mut a, 120, 46);
     assert!(
-        s.contains("PROPOSALS (2 from 2 streams)") && s.contains("STREAM") && !s.contains("Do aa"),
+        s.contains("PROPOSALS (2 from 2 streams)") && s.contains("stream") && !s.contains("Do aa"),
         "one row per stream, the records open on Enter: {s}"
     );
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
@@ -319,7 +319,7 @@ fn home_draws_what_needs_you_and_green_collapses() {
     for card in ["HEALTH", "BOARD  ", "PROJECTS  "] {
         assert!(!s.contains(card), "{card}: {s}");
     }
-    // cc:red_now is agent work: Home routes it to Alerts, so Needs you does not list it (ar-4018).
+    // cc:red_now is agent work: Home routes it to Alerts, so Needs you does not list it.
     assert!(!s.contains("watch gateway-errors"), "{s}");
     assert!(!s.contains("NEEDS YOU (1)"), "{s}");
     assert!(at("NEEDS YOU") < at("SINCE LAST NIGHT"), "{s}");
@@ -672,7 +672,7 @@ fn the_fleet_keys_query_the_table_and_esc_clears_them() {
     a.handle(ch('/'));
     a.handle(ch('z'));
     a.handle(key(KeyCode::Enter));
-    assert!(screen(&mut a, 160, 40).contains("No runner matches"));
+    assert!(screen(&mut a, 160, 40).contains("no row matches"));
     a.handle(key(KeyCode::Esc));
     assert!(a.fleet_table.is_default());
     assert!(screen(&mut a, 160, 40).contains("dream"));
@@ -711,7 +711,7 @@ fn fleet_lands_on_sessions_runners_and_a_moved_section_opens_on_costs() {
     let s = screen(&mut a, 160, 40);
     let bar = s.lines().next().unwrap();
     assert!(bar.contains("6 Sessions") && !bar.contains("Fleet"), "{s}");
-    assert!(s.contains("RUNNERS  3 of 3 rows"), "{s}");
+    assert!(s.contains("RUNNERS (3)"), "{s}");
     assert!(
         !s.contains("WHERE THE TOKENS GO"),
         "tokens are Costs' now\n{s}"

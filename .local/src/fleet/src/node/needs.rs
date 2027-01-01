@@ -2,8 +2,10 @@
 //! Each check is local to this machine or asks one peer, store remote or the cluster, bounded.
 
 use super::{digits, first_line, go, md_hm, ok, pq, uid, Ctx};
-use crate::json::{self, Value};
+use crate::deploy::is_repo_root;
+use fleet_base::json::{self, Value};
 use std::path::Path;
+use std::process::Stdio;
 
 /// The home-k3s calls the singleton lanes make, one of each kind, as "<can-i args>|<who makes it>".
 /// home-config grants them to the scoped account (apps/github-runner-exporter/fleet-read-rbac.yaml,
@@ -85,31 +87,6 @@ fn codex_runs_here(c: &Ctx) -> bool {
     }
 }
 
-/// `dir` is the top of its own git checkout.
-fn is_repo_root(dir: &str) -> bool {
-    if !Path::new(dir).is_dir() {
-        return false;
-    }
-    let top = go(
-        &["git", "-C", dir, "rev-parse", "--show-toplevel"],
-        0,
-        false,
-        &[],
-    );
-    let top = top.out.trim();
-    top.is_empty()
-        .not_then(|| std::fs::canonicalize(top).ok() == std::fs::canonicalize(dir).ok())
-}
-
-trait NotThen {
-    fn not_then(self, f: impl FnOnce() -> bool) -> bool;
-}
-impl NotThen for bool {
-    fn not_then(self, f: impl FnOnce() -> bool) -> bool {
-        !self && f()
-    }
-}
-
 /// One line per thing the human still has to do on this node.
 pub(crate) fn missing(c: &Ctx) -> Vec<String> {
     let mut v = unsigned_accounts(c);
@@ -147,7 +124,7 @@ fn image_behind(c: &Ctx) -> Option<String> {
         && b[..8].iter().chain(&b[9..15]).all(u8::is_ascii_digit);
     let built = shaped
         .then(|| {
-            crate::clock::iso_epoch(&format!(
+            fleet_base::clock::iso_epoch(&format!(
                 "{}-{}-{}T{}:{}:{}Z",
                 &at[0..4],
                 &at[4..6],
@@ -165,7 +142,7 @@ fn image_behind(c: &Ctx) -> Option<String> {
     };
     // mechanism: the pin's cadence, a week, plus the build's day and two for the merge and the play
     let max = digits(&set("FLEET_IMAGE_MAX_AGE_S", "864000")).unwrap_or(864_000) as i64;
-    let age = crate::clock::now() - built;
+    let age = fleet_base::clock::now() - built;
     (age > max).then(|| {
         format!(
             "{} is the fleet-agent image's snapshot of {}, built {}d ago: bump home-config's fleet_agent_image pin, then re-run the fleet-worker play",
@@ -224,16 +201,8 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
     for repo in [&c.public, &c.private] {
         // Not a checkout of its own (missing, or a parent repo's), or no origin to fetch from: what it lacks
         // is another check's line.
-        let top = go(
-            &["git", "-C", repo, "rev-parse", "--show-toplevel"],
-            0,
-            false,
-            &[],
-        );
-        let own = std::fs::canonicalize(repo).ok() == std::fs::canonicalize(top.out.trim()).ok()
-            && !top.out.trim().is_empty();
         if !Path::new(&format!("{repo}/.git")).exists()
-            || !own
+            || !is_repo_root(repo)
             || !ok(&["git", "-C", repo, "remote", "get-url", "origin"], 0)
         {
             continue;
@@ -275,24 +244,15 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
 /// One line per agent store remote this peer cannot reach the way store-sync and fleet-lease do
 /// (store-remote.sh): a holder renews the lease and syncs through both.
 fn store_unreachable(c: &Ctx) -> Vec<String> {
-    let conf = crate::var_or(
-        "CONF",
-        &crate::var_or(
-            "STORE_SYNC_CONF",
-            &c.under_home(".config/agentctl/store.env"),
-        ),
-    );
-    let urls = store_urls(&conf);
+    let conf = crate::store_remote::conf_path(&c.home);
+    let urls = crate::store_remote::urls(&conf);
     let (primary, backup) = (urls.0.as_str(), urls.1.as_str());
     if primary.is_empty() && backup.is_empty() {
         return vec![format!(
             "no store remotes in {conf}: stow the private overlay"
         )];
     }
-    let key = crate::var_or(
-        "SSH_KEY",
-        &crate::var_or("STORE_SYNC_SSH_KEY", &c.under_home(".ssh/id_agent_sync")),
-    );
+    let key = crate::store_remote::key_path(&c.home);
     let mut v = Vec::new();
     for (name, url) in [("origin", primary), ("backup", backup)] {
         if url.is_empty() {
@@ -308,75 +268,14 @@ fn store_unreachable(c: &Ctx) -> Vec<String> {
     v
 }
 
-/// STORE_PRIMARY_URL and STORE_BACKUP_URL from the store's env file (store-remote's load_conf), empty when
-/// it names none or cannot be read.
-fn store_urls(conf: &str) -> (String, String) {
-    let text = std::fs::read_to_string(conf).unwrap_or_default();
-    let get = |k: &str| {
-        text.lines()
-            .filter_map(|l| l.trim().strip_prefix("export ").or(Some(l.trim())))
-            .filter_map(|l| l.strip_prefix(k)?.strip_prefix('='))
-            .next_back()
-            .map(|v| unquote(v.trim()))
-            .unwrap_or_default()
-    };
-    (get("STORE_PRIMARY_URL"), get("STORE_BACKUP_URL"))
-}
-
-/// A shell word as `printf %q` or a hand edit writes it: backslash escapes the next character, quotes group.
-fn unquote(w: &str) -> String {
-    let (mut out, mut q, mut esc) = (String::new(), None, false);
-    for ch in w.chars() {
-        match (esc, q, ch) {
-            (true, _, _) => {
-                out.push(ch);
-                esc = false;
-            }
-            (false, None | Some('"'), '\\') => esc = true,
-            (false, None, '"' | '\'') => q = Some(ch),
-            (false, Some(c), _) if c == ch => q = None,
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-/// `git ls-remote <url> HEAD` the way store-sync's `net` runs it: origin over ssh with the store's deploy
-/// key when this machine has one, backup (https) through git's credential helper; bounded by ssh's connect
-/// timeout and git's low-speed limit. The shared ssh connection (ControlMaster) is store-sync's speedup
-/// and is left out: one call here.
+/// `git ls-remote <url> HEAD` the way store-sync's `net` runs it, with no shared connection: one call here.
 fn store_reach(remote: &str, url: &str, key: &str) -> bool {
-    let mut ssh = String::from(
-        "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new",
-    );
-    if remote == "origin" && Path::new(key).is_file() {
-        ssh.push_str(&format!(" -i '{key}' -o IdentitiesOnly=yes"));
-    }
-    let sshcmd = format!("core.sshCommand={ssh}");
-    let r = go(
-        &[
-            "git",
-            "-c",
-            "maintenance.reflog-expire.auto=0",
-            "-c",
-            "gc.reflogExpire=never",
-            "-c",
-            "gc.reflogExpireUnreachable=never",
-            "-c",
-            &sshcmd,
-            "-c",
-            "http.lowSpeedLimit=1",
-            "-c",
-            "http.lowSpeedTime=15",
-            "ls-remote",
-            url,
-            "HEAD",
-        ],
-        0,
-        false,
-        &[("GIT_TERMINAL_PROMPT", "0")],
-    );
-    r.code == 0
+    let mut g = crate::store_remote::net(remote, key, false);
+    g.args(["ls-remote", url, "HEAD"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    fleet_base::status(&mut g).is_ok_and(|s| s.success())
 }
 
 /// The kubeconfig a worker's lanes read: the scoped one when it exists, else the default.
@@ -447,7 +346,7 @@ fn kube_needs(c: &Ctx) -> Vec<String> {
 /// The board dispatch reads first: a peer whose notes cannot list it fails every dispatch run (hp-victus,
 /// 2026-12-02: no ~/.config/notes/config.toml there, so notes saw no project).
 fn board() -> String {
-    set("FLEET_NODE_BOARD", "agent-runtime")
+    "agent-runtime".into()
 }
 
 /// One line when notes cannot list the board here. A line that starts "notes took" is a slow read, not a
@@ -521,7 +420,7 @@ fn tool_needs(c: &Ctx) -> Vec<String> {
     }
     // Each crate link (agent-queue, the fleet crate's front): stow links it and autopull builds it.
     // Its --version exits 3 when the build predates the checkout's bash, 78 with no entry.
-    for name in crate_links(&c.dotfiles) {
+    for (name, _) in crate::deploy::stow::crate_links(&c.dotfiles) {
         let bin = c.under_home(&format!(".local/bin/{name}"));
         if !is_exec(&bin) {
             v.push(format!("{name} is not built here, so ~/.local/bin/{name} dangles: dotfiles-autopull builds it (cargo build --release)"));
@@ -536,28 +435,6 @@ fn tool_needs(c: &Ctx) -> Vec<String> {
             ));
         }
     }
-    v
-}
-
-/// The names of the links the checkout tracks in .local/bin into a crate's release build (crate-links.sh's
-/// crate_links): a link whose text is ../<dir>/target/release/<bin>, built or not.
-fn crate_links(dotfiles: &Path) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(dotfiles.join(".local/bin")) else {
-        return Vec::new();
-    };
-    let mut v: Vec<String> = rd
-        .flatten()
-        .filter_map(|e| {
-            let t = std::fs::read_link(e.path()).ok()?.display().to_string();
-            let inside = t.strip_prefix("../")?;
-            let ok = !t.starts_with("../../")
-                && inside
-                    .split_once("/target/release/")
-                    .is_some_and(|(d, b)| !d.is_empty() && !b.is_empty());
-            ok.then(|| e.file_name().to_string_lossy().into_owned())
-        })
-        .collect();
-    v.sort();
     v
 }
 
@@ -640,7 +517,7 @@ pub(crate) fn oom_kills() -> Result<Option<(u64, i64)>, ()> {
     // measured: razer-laptop, 2026-12-12 to 12-16: 21 kills at its 20 GiB slice, 16 of them on 12-14 and 1 on 12-16; a day with none is a slice that fits its load again
     // mechanism: a window read off the kills, re-measured when a home's kills are, not an operator choice
     let window = digits(&set("FLEET_READY_OOM_WINDOW_S", "86400")).ok_or(())? as i64;
-    let since = crate::clock::now() - window;
+    let since = fleet_base::clock::now() - window;
     let log = match crate::env_set("FLEET_NODE_KLOG") {
         Some(f) => match std::fs::read_to_string(f) {
             Ok(t) => t,
@@ -764,11 +641,11 @@ fn no_checkout(reg: Option<&project_map::Registry>, p: &str, why: &str) -> Optio
 
 /// One line per project-map repo (every `paths` value) and per project the release-window lane cuts
 /// (agentctl-release-cut's config) with no git checkout at the path project-map names for it
-/// (project_checkout_missing, project-name.sh), a client's project apart unless release-window cuts it (its
+/// (`project_map::Registry`), a client's project apart unless release-window cuts it (its
 /// checkout is on the client's machine). A repo added to the map later would otherwise go missing unseen;
 /// for a cut project release-cut cannot find its forge and wave-wave-roll cannot read its tags. ctl-hel1 held
 /// the lease with no playground clone, release-cut FAILED every pass, and v0.6.0 was never cut (2026-12-17,
-/// ar-10536). project-name.sh owns the path; it runs in its own bash so its functions stay out of this one.
+/// ar-10536).
 fn checkout_needs(c: &Ctx) -> Vec<String> {
     let conf = crate::var_or(
         "RELEASE_CUT_CONF",
@@ -834,7 +711,7 @@ fn owner_needs(c: &Ctx) -> Vec<String> {
 /// no ~/.local/bin, where model-lane, agent-usage and the CLIs they call are stowed, so each runs with that
 /// dir first.
 pub(crate) fn lease_files(c: &Ctx) -> Vec<(String, String)> {
-    let path = format!("{}:{}", c.under_home(".local/bin"), crate::var("PATH"));
+    let path = format!("{}:{}", c.under_home(".local/bin"), fleet_base::var("PATH"));
     let env = [("PATH", path.as_str())];
     let ask = |tool: &str, args: &[&str]| -> (String, String) {
         let found = std::env::split_paths(&path)

@@ -60,6 +60,19 @@ pub fn fixture() -> Projects {
     }
 }
 
+/// The chain's counts a_page carries.
+fn flow() -> hub_core::epics::Flow {
+    hub_core::epics::Flow {
+        ideas: 3,
+        briefs: 1,
+        plans: 1,
+        epics: 2,
+        rows: 5,
+        landed: 1,
+        verified: 0,
+    }
+}
+
 fn a_page() -> Page {
     Page {
         project: "garden".into(),
@@ -69,9 +82,7 @@ fn a_page() -> Page {
         alerts: None,
         checks: None,
         check_groups: vec![],
-        flow_line: Some(Shown::note(
-            "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0",
-        )),
+        flow: Some(flow()),
         systems: vec![
             hub_core::page::System {
                 id: "ui".into(),
@@ -1195,7 +1206,7 @@ fn the_sprints_tab_lists_every_open_and_queued_window_then_each_projects_last_sc
     let mut pr = fixture();
     pr.cards[0].last_window = Some(projects::LastWindow {
         version: "v0.2.0".into(),
-        line: Shown::note("delivered 3 of 4"),
+        line: "delivered 3 of 4".into(),
     });
     let pv = ProjView {
         sfocus: true,

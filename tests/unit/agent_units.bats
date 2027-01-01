@@ -1,24 +1,10 @@
 #!/usr/bin/env bats
-# .local/lib/agent-units.sh is the one list of agent batch units that agent-hold, fleet-assess
-# CAP_PROBE and worktree.sh read (ar-4869).
+# .local/lib/agent-units.sh is the one list of agent batch units that the fleet-assess cap probe (assess/fleet.rs, through agent-core shlib)
+# and wt read; the Rust agent-hold keeps a copy, hold/lower.rs BATCH_UNITS, which the last test holds equal (ar-4869).
 
 setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
   . "$ROOT/.local/lib/agent-units.sh"
-}
-
-@test "a pane scope, an agent session scope and an agentctl unit are batch work" {
-  agent_batch_unit tmux-spawn-1f2e.scope
-  agent_batch_unit agent-dotfiles-3.scope
-  agent_batch_unit agentctl@fleet-dispatch.service
-}
-
-@test "a desktop app scope, another service and a near miss are not batch work (negative control)" {
-  local u
-  # `! cmd` never fails a bats test (errexit ignores it), so each miss is an explicit return.
-  for u in app-firefox-123.scope fleet-dispatch.service tmux-spawn-1f2e.service agentctl.service; do
-    if agent_batch_unit "$u"; then echo "$u read as batch work" >&2; return 1; fi
-  done
 }
 
 @test "the pane scopes are a subset of the batch units, so every reader sees the same pane globs" {
@@ -28,11 +14,10 @@ setup() {
   done
 }
 
-@test "fleet-assess CAP_PROBE lists the pane scopes from the lib" {
-  run bash -c 'set -e; . "$1/.local/lib/agent-units.sh"; eval "$(grep "^CAP_PROBE=" "$1/.local/bin/fleet-assess")"; printf "%s" "$CAP_PROBE"' _ "$ROOT"
-  [ "$status" -eq 0 ]
-  local g
-  for g in "${AGENT_PANE_SCOPES[@]}"; do
-    [[ "$output" == *"\"$g\" "* ]] || { echo "CAP_PROBE does not list $g" >&2; return 1; }
-  done
+@test "the Rust agent-hold BATCH_UNITS lists the same globs as AGENT_BATCH_UNITS" {
+  local rs="$ROOT/.local/src/fleet/src/hold/lower.rs" rust lib
+  rust="$(sed -n '/^const BATCH_UNITS/,/^];/p' "$rs" | sed -n 's/^ *("\([^"]*\)", "\([^"]*\)"),$/\1*\2/p' | sort)"
+  lib="$(printf '%s\n' "${AGENT_BATCH_UNITS[@]}" | sort)"
+  [ -n "$rust" ]
+  [ "$rust" = "$lib" ] || { printf 'hold/lower.rs BATCH_UNITS:\n%s\nagent-units.sh AGENT_BATCH_UNITS:\n%s\n' "$rust" "$lib" >&2; return 1; }
 }

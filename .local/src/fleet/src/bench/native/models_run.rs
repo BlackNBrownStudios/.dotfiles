@@ -1,4 +1,4 @@
-//! `fleet-bench models [--by class,role,lane] [--json]` and `fleet-bench effect <T | owner/repo#N>
+//! `fleet-bench models [--by class,role,lane,harness,account] [--json]` and `fleet-bench effect <T | owner/repo#N>
 //! [--days N] [--compare C] [--json]`, with the gathers they share.
 //!
 //! The counting is `bench::models` (store `models-json`, `unrecorded-kpi`); this is
@@ -7,12 +7,11 @@
 //! rows the KPIs read (`kpi_rows`).
 
 use super::io::{self, Cache, Temp};
-use super::{conf, models_text, reads, review};
-use crate::ask::sys::{run, Opt};
+use super::{conf, models_text, reads};
 use crate::bench::models;
-use crate::call::strs;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::call::strs;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::Path;
 
@@ -38,22 +37,18 @@ fn has_role(by: &str) -> bool {
     by.split(',').any(|d| d == "role")
 }
 
-/// `--by`'s comma list as the one order the table's columns take (class, role, lane); None for an
+/// `--by`'s comma list as the one order the table's columns take ([`models::DIMS`]); None for an
 /// empty list, an unknown word or a repeat.
 fn by_dims(list: &str) -> Option<String> {
     let words: Vec<&str> = list.split(',').collect();
-    if list.is_empty()
-        || words
-            .iter()
-            .any(|w| !matches!(*w, "class" | "role" | "lane"))
-    {
+    if list.is_empty() || words.iter().any(|w| !models::DIMS.contains(w)) {
         return None;
     }
     let mut seen = std::collections::HashSet::new();
     if !words.iter().all(|w| seen.insert(*w)) {
         return None;
     }
-    let ordered: Vec<&str> = ["class", "role", "lane"]
+    let ordered: Vec<&str> = models::DIMS
         .into_iter()
         .filter(|d| words.contains(d))
         .collect();
@@ -131,7 +126,7 @@ fn outcomes_latest() -> Result<String, String> {
 }
 
 /// The newest outcome row of each session, whole (core.sh outcomes_newest).
-fn outcomes_newest() -> String {
+pub(crate) fn outcomes_newest() -> String {
     let Ok(dir) = conf::outcomes_dir() else {
         return String::new();
     };
@@ -320,6 +315,18 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
         o.push_str(&format!("{}\n\n", models_text::lane_note()));
         cols.push_str("Lane | ");
     }
+    if split("harness") {
+        cols.push_str("Harness | ");
+    }
+    if split("account") {
+        cols.push_str("Account | ");
+    }
+    let scorecard = if models::scorecard::split(by) {
+        o.push_str(&format!("{}\n\n", models_text::scorecard_note()));
+        " | Ends | Tokens per item | Errors per item | Tested"
+    } else {
+        ""
+    };
     let unrated = unrated_ends().join(", ");
     o.push_str(&format!("{}\n\n", models_text::unrated_note(&unrated)));
     o.push_str(&format!("{}\n\n", models_text::interval_note()));
@@ -331,7 +338,7 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
     } else {
         ("Redo | ", "")
     };
-    let hdr = format!("{cols}Model | Run type | {runs_h}Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | {redo_h}First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR");
+    let hdr = format!("{cols}Model | Run type | {runs_h}Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | {redo_h}First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR{scorecard}");
     let cells = hdr.split('|').count();
     o.push_str(&format!("| {hdr} |\n|{}|\n", vec!["---"; cells].join("|")));
     match json::parse(&j).map(|v| models::table(&v, by)) {
@@ -348,24 +355,24 @@ fn unrated_ends() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `fleet-bench models [--by class,role,lane] [--json]`.
+/// `fleet-bench models [--by class,role,lane,harness,account] [--json]`.
 pub fn models_verb(args: &[String]) -> i32 {
     let (mut by, mut json) = (String::new(), false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => json = true,
-            "--by" => {
-                match by_dims(it.next().map_or("", String::as_str)) {
-                    Some(b) => by = b,
-                    None => {
-                        io::say("models: --by takes class, role, lane or a comma list of them, each once");
-                        return 2;
-                    }
+            "--by" => match by_dims(it.next().map_or("", String::as_str)) {
+                Some(b) => by = b,
+                None => {
+                    io::say("models: --by takes class, role, lane, harness, account or a comma list of them, each once");
+                    return 2;
                 }
-            }
+            },
             _ => {
-                io::say("usage: fleet-bench models [--by class,role,lane] [--json]");
+                io::say(
+                    "usage: fleet-bench models [--by class,role,lane,harness,account] [--json]",
+                );
                 return 2;
             }
         }
@@ -407,28 +414,12 @@ pub(super) fn days() -> i64 {
 
 /// Seconds since the epoch of the merge time of `reference` (`owner/repo#N`), read from its forge.
 fn merged_at(reference: &str) -> Result<i64, i32> {
-    let forge = review::tool("forge-pr");
-    let dir = run(
-        &[&forge, "dir", reference],
-        &Opt {
-            capture_err: true,
-            ..Opt::default()
-        },
-    );
+    let sys = crate::forge_pr::Sys::over(crate::map_path());
+    let dir = crate::forge_pr::call(&["dir", reference], &sys);
     let dir = dir.out.trim_end_matches('\n').to_string();
-    let view = run(
-        &[
-            &forge,
-            "view",
-            reference,
-            &dir,
-            "mergedAt",
-            ".mergedAt // \"\"",
-        ],
-        &Opt {
-            capture_err: true,
-            ..Opt::default()
-        },
+    let view = crate::forge_pr::call(
+        &["view", reference, &dir, "mergedAt", ".mergedAt // \"\""],
+        &sys,
     );
     if !view.ok() {
         io::say(&format!("effect: cannot read {reference} from its forge"));

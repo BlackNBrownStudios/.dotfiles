@@ -159,6 +159,16 @@ lane_event() {
   assert_output 0
 }
 
+# 293 of 295 validate items ran on the lease holder in three days, since a stacked item was never placed (ar-12597).
+@test "a run places a validate item stacked on an open PR on the roomiest worker, cut there from that PR's head (ar-12597)" {
+  stacked_pair
+  agent-queue drop second --why test >/dev/null
+  worker '2.0 16 1 50'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called "wt new --host razer-laptop --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=review"
+}
+
 # ar-9037: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine has cloned, was
 # cut in ~/.dotfiles, where wt found no such commit, and failed every pass.
 @test "start --item of an item stacked on a PR of a repo with no checkout here refuses it and cuts nothing (ar-9037)" {
@@ -395,6 +405,7 @@ lane_event() {
 # ar-11268: three script jobs (deploy steps, a release cut) closed failed by fleet-dispatch's job reap, with no
 # --end, filed "runs end on stopped" for claude:-. A job runs no model, and one whose runner sets JOB_FAIL=session
 # opens its own session when it fails; a job whose runner does not still counts.
+# A close with no reason given (no --why) is the harness cause; a stated one is no shared cause (ar-12808).
 @test "rollup: three failed jobs of a JOB_FAIL=session runner file no fix(runs) row; three of another runner, or three failed sessions, do" {
   rollup_setup
   mkdir -p "$SANDBOX/agents"
@@ -402,7 +413,7 @@ lane_event() {
   export AGENTCTL_CONF_DIR="$SANDBOX/agents"
   for i in 1 2 3; do
     agent-queue add --project agent-runtime --mode job --run "deploy-step job-$i" --slug job-$i >/dev/null
-    agent-queue move job-$i done --status failed --why "runner deploy-step ended FAILED" >/dev/null
+    agent-queue move job-$i done --status failed >/dev/null
   done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
@@ -418,9 +429,29 @@ lane_event() {
   printf 'JOB_FAIL=session\n' >> "$SANDBOX/agents/deploy-step.conf"
   for i in 1 2 3; do
     agent-queue add --project agent-runtime --slug s-$i "session $i" >/dev/null
-    agent-queue move s-$i done --status failed --why "the gate stayed red" >/dev/null
+    agent-queue move s-$i done --status failed >/dev/null
   done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'runs end on failed (3 since'
+}
+
+# ar-12808: a close that states its reason (--why) is the closer's own blocker, no shared harness cause.
+@test "rollup: three items closed failed with a stated reason file no fix(runs) row; the same three with no reason do" {
+  rollup_setup
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug st-$i "stated $i" >/dev/null
+    agent-queue move st-$i done --status failed --why "the gate stayed red" >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
+  assert_success
+  refute_output --partial 'runs end on failed'
+  # NEGATIVE CONTROL: three closes with no reason given are a cause.
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug nr-$i "no reason $i" >/dev/null
+    agent-queue move nr-$i done --status failed >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
   assert_success
   assert_output --partial 'runs end on failed (3 since'
 }
@@ -671,7 +702,9 @@ EOF
   pr_item MERGED
   agent-queue add --project game --slug land-12 --pr o/game#13 --tags "red watch" "check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
   # A Forgejo PR: agent-land takes only GitHub's, so dispatch closes this one itself (ar-12298).
-  stub forge-pr "[ \"\$1\" = ref-forge ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; echo git.example/o/game"
+  fj_checkout
+  fj_pr merged
+  stub curl-fj 'cat >/dev/null; case "${*: -1}" in */pulls/13) cat "$NOTES_FIXTURE/fj.pr" ;; *) exit 22 ;; esac'
   stub watch-companion-loop 'echo "wait=${SENTINEL_LOCK_WAIT:-unset}" >> "$NOTES_FIXTURE/watch.waits"; exit "$(cat "$NOTES_FIXTURE/watch.rc")"'
   echo 75 > "$NOTES_FIXTURE/watch.rc"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-12

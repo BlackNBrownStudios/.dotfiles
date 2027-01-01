@@ -5,20 +5,19 @@
 //! and plan-phase-list.
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (a plan-epic-propose that filed nothing: its sentence on stdout
-//! either way; a plan-row-follow that could not write a plan; plan-open's no); 64 a bad call.
+//! either way; plan-open's no); 64 a bad call.
 
 use super::addops::stdin_text;
 use super::cli::EX_NO;
 use super::story::{Extra, Notes};
-use crate::call::{emit, Call};
-use crate::json::{self, Value};
 use crate::plans;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::call::{emit, Call};
+use fleet_base::json::{self, Value};
 
-pub(crate) const OPS: [(&str, &[&str]); 12] = [
+pub(crate) const OPS: [(&str, &[&str]); 10] = [
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
-    ("plan-row-follow", &["--epics", "--ours", "--theirs"]),
     ("plan-epic-propose", &["--board", "--title"]),
     ("plan-rows", &[]),
     ("epic-plans", &["--dirs"]),
@@ -27,7 +26,6 @@ pub(crate) const OPS: [(&str, &[&str]); 12] = [
     ("plan-open", &[]),
     ("plan-phase-list", &[]),
     ("plan-left", &[]),
-    ("plan-take-loose", &[]),
 ];
 
 /// A file's text as `cat` gives it: nothing for one that cannot be read. Not plans::read, which takes
@@ -111,8 +109,8 @@ pub(crate) fn settle(file: &str, id: &str) -> bool {
     plans::is_epic_id(id) && rewrite(file, false, |t| Some(plans::settle_text(t, id))).is_ok()
 }
 
-/// The wait for a plan file's lock, the one plan_phase_append takes.
-const LOCK_S: u64 = 10; // mechanism: as long as plan_phase_append's flock -w
+/// The wait for a plan file's lock, the one every writer of a plan takes.
+const LOCK_S: u64 = 10; // mechanism: the flock -w the bash plan writers held, kept so none waits longer
 
 /// `plan` rewritten under its lock to what `edit` makes of its text, none for no change; whether it
 /// changed. A file that is not UTF-8 is an error: a lossy read would write U+FFFD over its bytes.
@@ -127,6 +125,15 @@ pub(super) fn rewrite(
         let new = edit(std::str::from_utf8(b).map_err(bad)?);
         Ok((new.is_some(), new.map(String::into_bytes)))
     })
+}
+
+/// The phase reapplans.rs plan_file_loose adds: `- [ ] <phase>` added to the plan's `## Phases` section under its lock
+/// ([`crate::planphase::phase_appended`]), written in place so a link stays a link; an error with no such section.
+pub(crate) fn append_phase(plan: &str, phase: &str) -> std::io::Result<()> {
+    match rewrite(plan, false, |t| crate::planphase::phase_appended(t, phase))? {
+        true => Ok(()),
+        false => Err(std::io::Error::other("it has no ## Phases section")),
+    }
 }
 
 /// `rewrite` over the file's bytes, answering what `edit` says beside the new text. The one write of
@@ -208,71 +215,6 @@ fn left(counts: &[String; 3]) -> String {
     }
 }
 
-/// The phase a loose row gets on the plan whose epic or items found it, numbered `n`.
-fn loose_phase(row: &Value, n: u64) -> String {
-    let (id, title) = (
-        json::truthy_text(row.at("row")),
-        json::truthy_text(row.at("title")),
-    );
-    format!("- [ ] P{n} close out {id}: {title} (takes {id}) (independent)")
-}
-
-/// plan-take-loose: one open phase per loose row on stdin (`{row, title}` JSON a line) after the last
-/// line of the plan's `## Phases`, each numbered past the highest the checklist holds, all under the
-/// plan's lock so a box ticked meanwhile is not written back open (ar-9122). Prints `P<n>\t<row>` per
-/// phase; exit 1 for a plan with no `## Phases` or one it could not write.
-fn take_loose(plan: &str, rows: &str) -> i32 {
-    let rows: Vec<Value> = rows.lines().filter_map(json::parse).collect();
-    let mut said = Vec::new();
-    let wrote = rewrite(plan, false, |t| {
-        let ls: Vec<&str> = t.lines().collect();
-        let head = ls
-            .iter()
-            .position(|l| crate::ere::Ere::new("^## Phases([[:space:]]|$)").is_match(l))?;
-        let end = ls[head + 1..]
-            .iter()
-            .position(|l| l.starts_with("## "))
-            .map_or(ls.len(), |e| head + 1 + e);
-        let at = (head + 1..end)
-            .rev()
-            .find(|i| !ls[*i].trim().is_empty())
-            .unwrap_or(head);
-        let top = plans::phase_list_text(t)
-            .iter()
-            .filter_map(|p| {
-                let n = json::truthy_text(p.at("n"));
-                n[..n.bytes().take_while(u8::is_ascii_digit).count()]
-                    .parse::<u64>()
-                    .ok()
-            })
-            .max()
-            .unwrap_or(0);
-        let added: Vec<String> = rows
-            .iter()
-            .zip(top + 1..)
-            .map(|(r, n)| {
-                said.push(format!("P{n}\t{}", json::truthy_text(r.at("row"))));
-                loose_phase(r, n)
-            })
-            .collect();
-        let mut out: Vec<&str> = ls[..=at].to_vec();
-        out.extend(added.iter().map(String::as_str));
-        out.extend(&ls[at + 1..]);
-        Some(out.join("\n") + "\n")
-    });
-    match wrote {
-        Ok(true) => lines(said),
-        Ok(false) => {
-            emit(format!("{plan} has no ## Phases section to add a phase to"));
-            EX_NO
-        }
-        Err(e) => {
-            emit(format!("could not add the phases to {plan}: {e}"));
-            EX_NO
-        }
-    }
-}
-
 /// The checklist reads (module header).
 fn checklist(c: &Call) -> Result<i32, String> {
     let w = |i: usize, what: &str| c.word(i, what);
@@ -297,7 +239,6 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             None => plans::epic_new(&stdin_text(&c.op)?),
         }),
         "plan-epic-verdicts" => lines(verdicts(n, c.flag("--board"), c.flag("--log"), &c.words)),
-        "plan-row-follow" => super::planfollow::run(c)?,
         "plan-epic-propose" => {
             let (rc, said) = propose(
                 n,
@@ -314,7 +255,6 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "plan-phases" | "plan-pointer" | "plan-open" | "plan-phase-list" | "plan-left" => {
             checklist(c)?
         }
-        "plan-take-loose" => take_loose(w(0, "a plan file")?, &stdin_text(&c.op)?),
         "epic-plans" => lines(
             super::epicplans::read(n, c.need("--dirs")?)
                 .iter()
@@ -328,7 +268,7 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
 mod tests {
     use super::super::storytest::Fake;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const TRACE: &str = r#"{"action":"dup","id":"gm-5","text":"epic(ui): thing a #plan/a"}
 {"action":"added","lane":"agent","id":"gm-6","text":"epic(ui): thing b #plan/b"}

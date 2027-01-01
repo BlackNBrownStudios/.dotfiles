@@ -1,14 +1,14 @@
 //! fleet-bench's review and sections verbs (once lib/review.sh): review counts the CI reds of each
 //! merged PR into pr-ci.jsonl, sections reports what each repo section cost. The counting is
 //! `bench::review`'s; this gathers what it reads: the PR store, the run ledger, each PR's view (gh
-//! through forge-pr, a Forgejo PR through its API in this process) and its merge commit's paths.
+//! through `agent-core forge view`, a Forgejo PR through its API in this process) and its merge commit's paths.
 
 use super::{conf, io};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, review};
-use crate::json::{self, Value};
 use crate::moved::NoMove;
-use crate::signals;
+use fleet_base::json::{self, Value};
+use fleet_base::signals;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ fn days_arg(s: &str) -> Option<i64> {
 
 /// `name` in this checkout's `.local/bin`, else on PATH.
 pub(super) fn tool(name: &str) -> String {
-    crate::front::local()
+    fleet_base::checkout::local()
         .map(|l| l.join("bin").join(name).display().to_string())
         .unwrap_or_else(|_| name.to_string())
 }
@@ -132,22 +132,21 @@ impl Forgejo {
 /// One review pass's reads.
 struct Pass<'a> {
     ss: String,
-    forge_pr: String,
     cfg: &'a Value,
     forgejo: Forgejo,
 }
 
 impl Pass<'_> {
-    /// A GitHub PR's view through forge-pr (so_pr_view in the checkout so_pr_dir names).
+    /// A GitHub PR's view through `agent-core forge view` in the checkout its `dir` names.
     fn gh_pr(&self, repo: &str, n: &str) -> Result<Value, i32> {
         let r#ref = format!("{repo}#{n}");
-        let dir = run(&[&self.forge_pr, "dir", &r#ref], &Opt::default());
+        let sys = crate::forge_pr::Sys::over(crate::map_path());
+        let dir = crate::forge_pr::call(&["dir", &r#ref], &sys);
+        eprint!("{}", dir.err);
         let fields = "headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit";
         let dir = dir.out.trim_end_matches('\n');
-        let r = run(
-            &[&self.forge_pr, "view", &r#ref, dir, fields, "."],
-            &Opt::default(),
-        );
+        let r = crate::forge_pr::call(&["view", &r#ref, dir, fields, "."], &sys);
+        eprint!("{}", r.err);
         if !r.ok() {
             return Err(1);
         }
@@ -249,7 +248,7 @@ fn forgejo(repo: &str) -> bool {
 /// and a refresh that fails says why and leaves that check to decide.
 fn merged_new(since: i64, cfg: &Value, moved: &Value) -> Result<String, String> {
     let ss = crate::schedules::program();
-    let iso = crate::clock::utc_z(since);
+    let iso = fleet_base::clock::utc_z(since);
     let mut repos: Vec<&str> = match cfg {
         Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
         _ => Vec::new(),
@@ -338,7 +337,6 @@ pub fn review(args: &[String]) -> i32 {
     };
     let mut pass = Pass {
         ss: crate::schedules::program(),
-        forge_pr: tool("forge-pr"),
         cfg: &cfg,
         forgejo: Forgejo::default(),
     };

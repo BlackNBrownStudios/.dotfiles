@@ -30,8 +30,8 @@
 // The cards check: the Overview at phone width shows every card, two across, and at phone and desk width
 // each card starts one gap under the card above it in its section; under --control it forces one card
 // per row and cards that do not fill their row, and fails unless both are reported.
-// The Home check: at phone width Home draws no status card and Needs you's head ends inside the first
-// screen; --control pushes the head down a screen and fails unless that is reported.
+// The Home check: at phone width Needs you's head ends inside the first screen, under the opening
+// figure row (opening.mjs checks the row on Home as on every site); --control pushes the head down a screen and fails unless that is reported.
 // The panel check (app.css .tbl-body): at 1400x900 Flow's table, a full page of FOLD_ROWS items, scrolls its rows inside
 // its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
 // cap off and fails unless the check reports it.
@@ -45,7 +45,7 @@
 // tab with one reports it.
 // The row card check (rowCards; ui.md rule 9, web-kit .kb-rowcard): at phone width each tab's records are cards of their own,
 // one border each with a gap between, no box round them, the title at most two lines, the state pill at one place in
-// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts, and each list a tab names in `cards` (Home's Since last night, Infra's Space, Machines and Job kinds) is cards, each with a title and a state; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
+// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts, and each list a tab names in `cards` (Home's Since last night, Infra's Space, Machines, Job kinds and CI machines, and CI runners' TAKEN BY, a list with no state, `{ sel, stateless }`) is cards, each with a title and, unless stateless, a state; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
@@ -92,18 +92,19 @@ const UNFOLD_CSS = "[data-pin][hidden], [data-in][hidden] { display: block !impo
 // table on a tab is its own entry (`name`), scrolled to so its screenshot shows it.
 const DATA_ROW = "tr:has(> td):not(.tfilters)";
 const TABS = [
-  { tab: "home", row: `#home tr.jr`, cards: ["#home-night"] },
+  { tab: "home", row: `#home tr.click`, cards: ["#home-night"] },
   { tab: "reports", row: `#reports tr.wr` },
   { tab: "flow", row: `#flow tr[data-key]` },
   { tab: "tasks", row: `#tasks tr.jr` },
   { tab: "projects", row: `#p-cards tr.jr` },
-  { tab: "projects", name: "projects-coverage", inner: "coverage", row: `#p-cov tr.jr` },
-  { tab: "projects", name: "projects-ladder", inner: "ladder", row: `#p-lstages tr.jr` },
+  { tab: "projects", name: "projects-coverage", inner: "coverage", row: `#p-cov tr[data-key]` },
+  { tab: "projects", name: "projects-ladder", inner: "ladder", row: `#p-lstages tr[data-key]` },
   { tab: "projects", name: "projects-requirements", inner: "ladder", row: `#p-lreqs ${DATA_ROW}` },
   { tab: "sessions", row: `#ov-sessions tr.click, #ov-sessions .srow` },
-  { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
+  { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr[data-key]` },
   { tab: "alerts", row: `#al-body ${DATA_ROW}` },
   { tab: "infra", inner: "machines", name: "infra-machines", row: `#infra-main [data-tbl="m"] ${DATA_ROW}`, cards: ["#infra-main [data-tbl=\"sp\"] table", "#infra-main [data-tbl=\"m\"] table", "#infra-main [data-tbl=\"p\"] table"] },
+  { tab: "infra", inner: "runners", name: "infra-runners", row: `#infra-cm ${DATA_ROW}`, cards: [{ sel: "#infra-pool", stateless: true }, "#infra-cm"] },
   { tab: "infra", inner: "jobs", row: `#jobs tr[data-key]` },
   { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr[data-key]` },
   { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr[data-key]` },
@@ -435,13 +436,14 @@ function rowCards({ row: selector, cards, strip }) {
   }
   const first = [...document.querySelectorAll(selector)].find(shown);
   if (first && !first.matches(".kb-rowcard")) out.push("the first record is not a row card");
-  // A list the tab must draw as cards (`cards`: Home's Since last night, Infra's Space, Machines and Job kinds) is a
-  // stamped table whose every card has a title and a state, so a return to hairline or flat rows is caught and not
-  // just left out of the lists above.
-  for (const sel of cards) {
+  // A list the tab must draw as cards (`cards`: Home's Since last night, Infra's Space, Machines, Job kinds, CI
+  // machines and TAKEN BY) is a stamped table whose every card has a title and, unless the list has no state column
+  // (`stateless`), a state, so a return to hairline or flat rows is caught and not just left out of the lists above.
+  for (const want of cards) {
+    const { sel, stateless } = typeof want === "string" ? { sel: want, stateless: false } : want;
     const recs = [...document.querySelectorAll(`${sel}.tphone > * > tr[data-phone=row]`)];
     if (!recs.length) out.push(`${sel} is not drawn as row cards`);
-    else if (recs.some((tr) => !tr.querySelector(":scope > [data-role=lead]") || !tr.querySelector(":scope > [data-role=status]"))) out.push(`${sel} has a card with no title or no state pill`);
+    else if (recs.some((tr) => !tr.querySelector(":scope > [data-role=lead]") || (!stateless && !tr.querySelector(":scope > [data-role=status]")))) out.push(`${sel} has a card with no title or no state pill`);
   }
   return out;
 }
@@ -547,7 +549,7 @@ async function heightOf(browser, spec, page0) {
 // padding and hairline, plus ROW_ROOM_PX. `css` is the --control breakage: the clamp of a long cell taken off,
 // which must be reported.
 const ROW_ROOM_PX = 1;
-const ROWS_CHECKED = [["home", "#home tr.jr"], ["sessions", "#ov-sessions tr.click"], ["releases", `#releases ${DATA_ROW}`]];
+const ROWS_CHECKED = [["home", "#home tr.click"], ["sessions", "#ov-sessions tr.click"], ["releases", `#releases ${DATA_ROW}`]];
 const ROWS_CONTROL_CSS = ".c2, .c12 { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; max-width: 14ch !important; }";
 const PANEL_CONTROL_CSS = ".tbl-body > .panel.kb-scroll { max-height: none !important; overflow-y: visible !important; }";
 async function panelCheck(browser, page0, css) {
@@ -997,20 +999,18 @@ const cardsCheck = (browser, page0, css = null) => overviewCards(browser, page0,
 ]);
 const gridCheck = (browser, page0, css = null) => overviewCards(browser, page0, GRID, false, css, "overview-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
 
-// Home at phone width: no status card (they are the Overview's), and the Needs you head inside the
-// first screen (dashboards.md, Needs-you pattern). `css` is the --control breakage, which must be reported.
-const HOME_CONTROL_CSS = "#home-need-head { padding-top: 900px !important; }";
+// Home at phone width: the Needs you head inside the first screen under the figure row (dashboards.md,
+// Needs-you pattern; the row itself is openingCheck's). `css` is the --control breakage, which must be reported.
+const HOME_CONTROL_CSS = "#sec-needs h3 { padding-top: 900px !important; }";
 async function homeCheck(browser, page0, css = null) {
   const errors = [];
   const { context, page, seen } = await openPage(browser, page0, VIEWPORT, true);
   try {
     await page.goto(`${ORIGIN}/#home`, { waitUntil: "load" });
     await page.waitForLoadState("networkidle");
-    await page.waitForSelector("#home-need-head", { state: "attached", timeout: WAIT_MS });
+    await page.waitForSelector("#sec-needs h3", { state: "attached", timeout: WAIT_MS });
     if (css) await page.addStyleTag({ content: css });
-    const h = await page.evaluate(() => ({ cards: document.querySelectorAll("#home .kcard").length,
-      need: Math.round(document.getElementById("home-need-head").getBoundingClientRect().bottom + window.scrollY) }));
-    if (h.cards) errors.push(`${h.cards} status card(s) on Home`);
+    const h = await page.evaluate(() => ({ need: Math.round(document.querySelector("#sec-needs h3").getBoundingClientRect().bottom + window.scrollY) }));
     if (h.need > VIEWPORT.height) errors.push(`the Needs you head ends at ${h.need}px, not inside the first screen`);
   } catch (e) {
     errors.push(e.message.split("\n")[0]);
@@ -1125,7 +1125,7 @@ async function main() {
   if (!control && cardErrors.length) fail.push(`Overview cards check, ${cardErrors.length} error(s)`);
   else if (!control && !wide) console.log("cards ok: the Overview's cards show two across, no count cut mid-word, each one gap under the card above it");
   if (!control && homeErrors.length) fail.push(`Home check, ${homeErrors.length} error(s)`);
-  else if (!control && !wide) console.log("home ok: no status card, and the Needs you head inside the first screen");
+  else if (!control && !wide) console.log("home ok: the Needs you head inside the first screen, under the figure row");
   if (!control && filterErrors.length) fail.push(`filter check, ${filterErrors.length} error(s)`);
   else if (!control && !wide) console.log(`filters ok: Log, Home and Sessions start their first record inside the first screen at ${VIEWPORT.width}px under a one-line bar, and Log's Filters sheet sorts, ticks a facet and picks a window, staying open`);
   if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);

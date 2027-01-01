@@ -11,22 +11,20 @@ use super::route::Probe;
 use super::sources::Source;
 use super::textfile;
 use super::usage;
-use crate::call::emit;
 use crate::env_set;
-use crate::json::{self, Value};
-use crate::promtext;
 use agent_core::files::replace_mode;
 use agent_core::settings::{say, Settings};
+use fleet_base::call::emit;
+use fleet_base::json::{self, Value};
+use fleet_base::promtext;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const VERBS_HELP: &str = include_str!("usage.txt");
-const UNDERUSE_HOURS: f64 = 48.0; // mechanism: fixed near-reset window, no operator choice.
-const UNDERUSE_GAP_PCT: f64 = 25.0; // mechanism: fixed underuse margin, no operator choice.
 
 /// Seconds a cached usage answer or route verdict is kept, when CLAUDE_ACCT_TTL is unset.
 const TTL: i64 = 300; // mechanism: the cache lifetime a probe call is worth, no operator choice
-/// Seconds a measured session rate is kept, when CLAUDE_ACCT_RATE_TTL is unset.
+/// Seconds a measured session rate is kept.
 const RATE_TTL: i64 = 3600; // mechanism: Prometheus's 6 h rate moves slowly, no operator choice
 
 /// The report verbs, so an unknown one is refused before any setting is read.
@@ -96,12 +94,9 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
     env_set(&format!("XDG_{kind}_HOME")).map_or_else(|| home.join(dot), PathBuf::from)
 }
 
-/// claude-acct's cache dir: CLAUDE_ACCT_CACHE, else `${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct`.
+/// claude-acct's cache dir: `${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct`.
 pub fn cache_dir(home: &Path) -> PathBuf {
-    env_set("CLAUDE_ACCT_CACHE").map_or_else(
-        || xdg("CACHE", ".cache", home).join("claude-acct"),
-        PathBuf::from,
-    )
+    xdg("CACHE", ".cache", home).join("claude-acct")
 }
 
 /// `claude-acct gateway`'s snapshot in the cache dir, when no `--out` names another file.
@@ -161,14 +156,13 @@ impl Env {
                 .trim()
                 .parse()
                 .map_err(|_| fail(format!("CLAUDE_ACCT_NOW is not a whole number: {v}")))?,
-            None => std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64),
+            None => fleet_base::clock::now(),
         };
         let probe = Probe {
             cache: cache_dir(&home),
             ttl: seconds("CLAUDE_ACCT_TTL", TTL).map_err(fail)?,
             harnesses: env_set("CLAUDE_ACCT_HARNESSES").map_or_else(
+                // set-by: the login session, per the XDG base dir spec (XDG_CONFIG_HOME)
                 || xdg("CONFIG", ".config", &home).join("agentctl/harnesses.json"),
                 PathBuf::from,
             ),
@@ -176,7 +170,7 @@ impl Env {
             prom: Box::new(agent_core::prom::q_within),
             now,
         };
-        let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
+        let rate_ttl = RATE_TTL;
         let (v, limit_src) = pace_settings(local)?;
         Ok(Env {
             probe,
@@ -263,7 +257,7 @@ pub fn run(args: &[String]) -> i32 {
         eprint!("{VERBS_HELP}");
         return 1;
     }
-    let local = match crate::front::local() {
+    let local = match fleet_base::checkout::local() {
         Ok(l) => l,
         Err(e) => {
             eprintln!("claude-acct: {e}");
@@ -287,7 +281,7 @@ pub fn run(args: &[String]) -> i32 {
         "textfile" => textfile(&env, word),
         "gateway" => gateway(&env, rest),
         "room" => room(&env, rest),
-        "check" => check(&mut env, word, rest.get(1..).unwrap_or_default()),
+        "check" => check(&mut env, word),
         "models" => models(&env, rest),
         "usage-source" => usage_source(&env, word),
         _ => cost(&env),
@@ -306,7 +300,7 @@ fn rows_json(rows: Vec<Value>) -> String {
 
 /// What `status --json` prints, for a reader in this crate; None having said why on stderr.
 pub fn status_json() -> Option<String> {
-    let local = crate::front::local()
+    let local = fleet_base::checkout::local()
         .map_err(|e| eprintln!("claude-acct: {e}"))
         .ok()?;
     let env = Env::load(&local).ok()?;
@@ -353,7 +347,10 @@ fn textfile(env: &Env, given: &str) -> i32 {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        match crate::status(&mut lease).map(crate::rc_of).unwrap_or(127) {
+        match fleet_base::status(&mut lease)
+            .map(crate::rc_of)
+            .unwrap_or(127)
+        {
             0 => {}
             1 => return 0,
             rc => {
@@ -408,7 +405,7 @@ fn routing(home: &Path) -> (Value, String) {
                 .arg(&hc)
                 .args(["show", "@{upstream}:apps/litellm/config.yaml"])
                 .stderr(Stdio::null());
-            let y = super::accounts::stdout_of(&mut git).unwrap_or_default();
+            let y = super::accounts::stdout_utf8(&mut git).unwrap_or_default();
             (
                 format!("{} @{{upstream}}:apps/litellm/config.yaml", hc.display()),
                 y,
@@ -639,9 +636,9 @@ fn room_source(env: &Env, name: &str, args: &[String]) -> i32 {
     report::room_exit(&row)
 }
 
-/// `check usage|pace|underuse [source...]`: one line, exit 1 when it trips, 2 when it cannot
+/// `check usage|pace`: one line, exit 1 when it trips, 2 when it cannot
 /// judge. `check tokens` is launch.rs's.
-fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
+fn check(env: &mut Env, what: &str) -> i32 {
     let (msg, rc) = match what {
         "usage" => {
             // ttl 0: every account is read live, so a read that fails now trips even while an
@@ -660,20 +657,8 @@ fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
             };
             report::check_pace(&rows, env.probe.now)
         }
-        "underuse" => {
-            let Ok(rows) = env.rows(true, true, "") else {
-                return 2;
-            };
-            report::check_underuse(
-                &rows,
-                env.probe.now,
-                UNDERUSE_HOURS,
-                UNDERUSE_GAP_PCT,
-                names,
-            )
-        }
         _ => {
-            eprintln!("usage: claude-acct check usage|pace|underuse|tokens [source...]");
+            eprintln!("usage: claude-acct check usage|pace|tokens");
             return 2;
         }
     };
@@ -728,13 +713,16 @@ fn usage_source(env: &Env, name: &str) -> i32 {
     }
 }
 
-/// `cost`: {"<session id>": dollars} for every session with spend over CLAUDE_ACCT_COST_WINDOW
+/// The span `cost` sums spend over, as a PromQL range.
+const COST_WINDOW: &str = "7d";
+
+/// `cost`: {"<session id>": dollars} for every session with spend over COST_WINDOW
 /// (7d). increase(), not the counter's value, so a session resumed in a new process (its counter
 /// restarted) still sums its whole spend. Exit 2 when Prometheus cannot be read: no answer is not
 /// "spent nothing".
 fn cost(env: &Env) -> i32 {
-    let window = env_set("CLAUDE_ACCT_COST_WINDOW").unwrap_or_else(|| "7d".into());
-    let q = format!("sum by (session_id) (increase(claude_code_cost_usage_USD_total[{window}]))");
+    let q =
+        format!("sum by (session_id) (increase(claude_code_cost_usage_USD_total[{COST_WINDOW}]))");
     let answer = env.probe.prom_q(&q, None).unwrap_or_default();
     match report::cost(&answer) {
         Some(by_session) => {

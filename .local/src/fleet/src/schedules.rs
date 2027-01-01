@@ -9,7 +9,7 @@ pub fn program() -> String {
         .ok()
         .filter(|v| !v.is_empty())
         .or_else(|| {
-            crate::front::local()
+            fleet_base::checkout::local()
                 .ok()
                 .map(|l| l.join("bin/schedules-sync").display().to_string())
         })

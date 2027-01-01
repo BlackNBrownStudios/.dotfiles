@@ -1,68 +1,26 @@
-//! The verbs of a trainee run after it ends, and of the batch review that reads its diff.
-//!
-//! `fleet-dispatch trainee-review <slug>`: the tail of a trainee's run (gateway.rs), outside its
-//! sandbox, in its worktree. The diff it left becomes TRAINEE_DIR/<slug>.patch beside its base
-//! (<slug>.base), the worktree goes back to that base so wt reaps it, and the row waits in review,
-//! where reap leaves an item with a note, for the next batch review (trainee_batch_start). No diff,
-//! a diff the sandbox could not build, or no reviewer lane (lanes.yaml trainee:) is a reject.
+//! The verbs of a trainee run after it ends, outside its sandbox: direct-land (direct.rs) opens
+//! the PR of a diff it left, and sends the row back here when it left none or touched a file the
+//! sandbox could not build.
 //!
 //! `fleet-dispatch trainee-reject <slug> [--cause <c> | --end <e>] --why <text>`: the row goes back
 //! to the normal queue on claude, the reason its note and its run's outcome; its `trainee:` stays,
 //! so no trainee takes it again.
-//!
-//! `fleet-dispatch trainee-patch <slug>`: the base commit, then the diff, of a run that waits for
-//! review here; the dispatching machine reads a fleet worker's run through it (trainee_fetch).
 
-use super::direct::{git, git_out, linked_base, restore, take_no_diff};
+use super::direct::git_out;
 use super::key_text;
 use super::sys::{self, EndPaths, TOOL};
 use super::trainee_gate::{file_ok, manifests};
 use crate::ask::sys::{run, Opt};
-use crate::call::say;
-use crate::clock;
-use crate::json::Value;
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-
-/// The `judged_by` of the run type a trainee's run is (run-types.json).
-const JUDGE: &str = "trainee-review";
+use fleet_base::call::say;
+use fleet_base::clock;
+use fleet_base::json::Value;
 
 /// The end a provider refusal records (END_REASONS), the one whose reject stamps ladder_provider_end:.
 const PROVIDER_END: &str = "provider";
 
-fn saved(slug: &str, ext: &str) -> PathBuf {
-    Path::new(&sys::trainee_dir()).join(format!("{slug}.{ext}"))
-}
-
-pub fn patch_verb(args: &[String]) -> i32 {
-    let slug = args.first().map_or("", String::as_str);
-    let word = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
-    if slug.is_empty() || !slug.bytes().all(word) {
-        say(TOOL, "trainee-patch: no slug");
-        return 2;
-    }
-    let read = |ext| {
-        std::fs::read(saved(slug, ext))
-            .ok()
-            .filter(|b| !b.is_empty())
-    };
-    let (Some(patch), Some(base)) = (read("patch"), read("base")) else {
-        return 1;
-    };
-    let mut out = std::io::stdout();
-    let first = base.split(|b| *b == b'\n').next().unwrap_or_default();
-    let done = out
-        .write_all(first)
-        .and_then(|()| out.write_all(b"\n"))
-        .and_then(|()| out.write_all(&patch))
-        .and_then(|()| out.flush());
-    i32::from(done.is_err())
-}
-
-/// Why the run's session ended (item_end), read where the run ran: the review runs there, so the
+/// Why the run's session ended (item_end), read where the run ran: direct-land runs there, so the
 /// item's host is dropped.
 fn ended(it: &Value) -> String {
     let mut here = it.clone();
@@ -218,10 +176,7 @@ fn cause_of(
             return Err(("--end and --cause name the same thing: give one".into(), 2));
         }
         let types = RunTypes::load(&sys::run_types()).map_err(|e| (e, 1))?;
-        let Some(kind) = types.by_judge(JUDGE) else {
-            return Err((format!("no run type is judged by '{JUDGE}'"), 1));
-        };
-        let outside = types.outside_ends(kind);
+        let outside = types.outside_ends("trainee");
         if !outside.contains(&end) {
             let all = outside.join(" ");
             return Err((format!("--end is one of {all}, not {end}"), 2));
@@ -270,8 +225,6 @@ fn reject(slug: &str, cause: Option<&str>, end: &str, why: &str) -> i32 {
     if !requeue(slug, &note, back, end) {
         return refuse(format!("could not send {slug} back to the queue"), 1);
     }
-    let _ = std::fs::remove_file(saved(slug, "patch"));
-    let _ = std::fs::remove_file(saved(slug, "base"));
     say(
         TOOL,
         &format!("trainee-reject: {slug} is back in the queue, on claude: {why}"),
@@ -306,21 +259,10 @@ pub fn reject_verb(args: &[String]) -> i32 {
     reject(slug, cause, end, why)
 }
 
-/// The staged diff against `base` into `patch`, byte for byte.
-fn save_diff(base: &str, patch: &Path) -> bool {
-    let Ok(out) = std::fs::File::create(patch) else {
-        return false;
-    };
-    let mut cmd = Command::new("git");
-    cmd.args(["diff", "--cached", "--binary", base])
-        .stdout(Stdio::from(out));
-    crate::status(&mut cmd).is_ok_and(|s| s.success())
-}
-
 /// The first file the staged diff against `base` touches that the sandbox could not build. The
 /// row's words need not name its files, so the diff is where that limit (no cargo or npm build) is
 /// held. A deleted file, or a rename's source, is judged by its path alone.
-fn unbuildable(repo: &str, base: &str) -> Option<String> {
+pub(super) fn unbuildable(repo: &str, base: &str) -> Option<String> {
     let trees = manifests(repo);
     // --no-renames lists a rename's source too, and -z keeps a path with non-ASCII bytes unquoted.
     let names = git_out(&[
@@ -368,116 +310,17 @@ pub(super) fn reject_empty(slug: &str, it: &Value, nodiff: &str) -> i32 {
     reject(slug, None, if outside { &end } else { "" }, &why)
 }
 
-/// The lanes.yaml `trainee:` block's reviewer, empty with none or no answer.
-fn reviewer() -> String {
-    let r = run(&["model-lane", "trainee"], &Opt::quiet());
-    crate::json::parse(r.out.trim())
-        .map(|v| key_text(&v, "reviewer_model"))
-        .unwrap_or_default()
-}
-
-/// The item a review takes, a trainee's and still running, and the base of the linked worktree it
-/// runs in; else why not, with the exit.
-fn reviewable(slug: &str) -> Result<(Value, String), (String, i32)> {
-    let Some(it) = sys::show(slug) else {
-        return Err((format!("no queue item {slug}"), 1));
-    };
-    if key_text(&it, "trainee").is_empty() {
-        return Err((format!("no trainee ran {slug}"), 2));
-    }
-    let state = key_text(&it, "state");
-    if state != "running" {
-        return Err((format!("{slug} is {state}, not running"), 2));
-    }
-    // The reset after a review discards what the diff saved, so it runs only in a linked worktree.
-    let Some(base) = linked_base() else {
-        let here = std::env::current_dir().unwrap_or_default();
-        return Err((format!("{} is no linked worktree", here.display()), 1));
-    };
-    Ok((it, base))
-}
-
-/// The diff the run left against `base`, and that base, saved for the batch review: the patch.
-fn save_run(slug: &str, trainee: &str, base: &str) -> Result<PathBuf, String> {
-    let dir = sys::trainee_dir();
-    if std::fs::create_dir_all(&dir).is_err() {
-        return Err(format!("no {dir}"));
-    }
-    let patch = saved(slug, "patch");
-    let kept = git(&["add", "-A"]) == 0
-        && save_diff(base, &patch)
-        && std::fs::write(saved(slug, "base"), format!("{base}\n")).is_ok();
-    kept.then_some(patch)
-        .ok_or_else(|| format!("could not save the diff {trainee} left on {slug}"))
-}
-
-/// The row to review, where the next batch review reads its diff.
-fn park(slug: &str, trainee: &str, patch: &Path) -> Result<(), String> {
-    let note = format!(
-        "note=trainee {trainee} left a diff; the next trainee batch review lands it or sends the row back"
+/// The reject of a run whose staged diff touches `file`, which the sandbox could not build.
+pub(super) fn reject_unbuildable(slug: &str, file: &str) -> i32 {
+    let why = format!(
+        "its diff touches {file}, which is no markdown file, nor a shell or bats file outside a cargo or npm tree, so the sandbox could not build it"
     );
-    let parked = sys::queue_quiet(sys::queue(&["set", slug, &note])) == 0
-        && sys::queue_quiet(sys::queue(&["move", slug, "review"])) == 0;
-    let patch = patch.display();
-    if !parked {
-        let here = std::env::current_dir().unwrap_or_default();
-        return Err(format!(
-            "could not move {slug} to review; it stays running, its diff in {patch} and in {}",
-            here.display()
-        ));
-    }
-    say(
-        TOOL,
-        &format!("trainee-review: {slug}'s diff is {patch}; it waits for the next batch review"),
-    );
-    Ok(())
-}
-
-pub fn review_verb(args: &[String]) -> i32 {
-    let refuse = |msg: String, rc: i32| {
-        say(TOOL, &format!("trainee-review: {msg}"));
-        rc
-    };
-    let Some(slug) = args.first().filter(|s| !s.is_empty()) else {
-        return refuse("needs a slug".into(), 1);
-    };
-    let (it, base) = match reviewable(slug) {
-        Ok(r) => r,
-        Err((msg, rc)) => return refuse(msg, rc),
-    };
-    let trainee = key_text(&it, "trainee");
-    // Read and removed before the diff is saved, so it never counts as the run's diff.
-    let nodiff = take_no_diff(Path::new(".no-diff"));
-    let patch = match save_run(slug, &trainee, &base) {
-        Ok(p) => p,
-        Err(msg) => return refuse(msg, 1),
-    };
-    if std::fs::metadata(&patch).map_or(true, |m| m.len() == 0) {
-        return reject_empty(slug, &it, nodiff);
-    }
-    let repo = git_out(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
-    let why = match unbuildable(&repo, &base) {
-        Some(f) => Some(format!(
-            "its diff touches {f}, which is no markdown file, nor a shell or bats file outside a cargo or npm tree, so the sandbox could not build it"
-        )),
-        None => reviewer()
-            .is_empty()
-            .then(|| "lanes.yaml names no trainee reviewer".to_string()),
-    };
-    // The worktree goes back to its base only once the row is rejected or waits in review: until
-    // then it holds the diff too.
-    let rc = match why {
-        Some(why) => reject(slug, None, "", &why),
-        None => park(slug, &trainee, &patch).map_or_else(|msg| refuse(msg, 1), |()| 0),
-    };
-    if rc == 0 {
-        restore("trainee-review", &base);
-    }
-    rc
+    reject(slug, None, "", &why)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::direct::git;
     use super::*;
 
     #[test]

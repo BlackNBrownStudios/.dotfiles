@@ -1,6 +1,9 @@
-// The web opening pages use one nine-figure row, three across on a phone.
+// The web opening pages use one nine-figure row, three across on a phone. A page is its tab's id:
+// Work's opening is Home (`home`).
+import { openingStrip } from "./fixtures.mjs";
+
 export const OPENING_CONTROL_CSS = ".kb-opening { display: none !important; }";
-const LABELS = ["Health", "Providers", "Needs you", "Inbox", "Projects", "Up next", "Running", "CI", "Done today"];
+const LABELS = openingStrip.map((f) => f.label.text);
 
 function figuresOf(site) {
   const root = document.getElementById(site), row = root.querySelector(".kb-opening");
@@ -41,7 +44,7 @@ async function openingAt(open, origin, out, css, viewport, wait, site) {
 
 export async function openingCheck(open, origin, out, css, viewports, wait) {
   const errors = [];
-  for (const site of ["kblab", "agents", "ops"]) {
+  for (const site of ["kblab", "home", "agents", "ops"]) {
     for (const viewport of viewports) errors.push(...await openingAt(open, origin, out, css, viewport, wait, site));
   }
   return errors;

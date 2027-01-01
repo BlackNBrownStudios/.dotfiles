@@ -5,9 +5,9 @@
 //! the board row that stands for it, `<!-- row:<code>-<N> -->`, which `add --plan` writes
 //! (queue/planstamp.rs); it is no part of the phase's name.
 
-use crate::ere::{self, Ere};
-use crate::json::{self, Value};
 use crate::text::records;
+use fleet_base::ere::{self, Ere};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -20,13 +20,13 @@ pub struct Phase {
     pub row: Option<String>,
 }
 
-const ROW_MARK: &str = "<!-- row:";
-const MARK_END: &str = " -->";
+pub(crate) const ROW_MARK: &str = "<!-- row:";
+pub(crate) const MARK_END: &str = " -->";
 
 /// A phase line's text around its row mark, and the mark's id: `(before, id, after)`, the spaces
 /// before the mark in neither part. A landed tick writes its proof after the mark. The last mark on
-/// the line is the one; a mark in a code span is words about marks. merge-plan.awk's `mark` reads it so.
-fn row_mark(l: &str) -> Option<(&str, &str, &str)> {
+/// the line is the one; a mark in a code span is words about marks. store_sync::merge_plan's `mark` reads it so.
+pub(crate) fn row_mark(l: &str) -> Option<(&str, &str, &str)> {
     l.rmatch_indices(ROW_MARK).find_map(|(i, _)| {
         let before = &l[..i];
         let (id, after) = l[i + ROW_MARK.len()..].split_once(MARK_END)?;
@@ -57,7 +57,7 @@ pub(crate) fn read(file: &str) -> Option<String> {
 }
 
 /// POSIX `[[:space:]]`.
-fn space(c: char) -> bool {
+pub(crate) fn space(c: char) -> bool {
     matches!(c, ' ' | '\t'..='\r')
 }
 
@@ -103,7 +103,7 @@ fn heads_phases(h: &str) -> bool {
         .is_some_and(|r| r.is_empty() || r.starts_with(space))
 }
 
-/// The plan has a `## Phases` section, the one place plan_phase_append can add a phase.
+/// The plan has a `## Phases` section, the one place planphase::phase_appended (queue planfile::append_phase) can add a phase.
 pub fn has_phases(text: &str) -> bool {
     records(text).any(|l| l.strip_prefix("## ").is_some_and(heads_phases))
 }
@@ -387,6 +387,20 @@ fn pointed(rest: &str) -> Option<&str> {
     rest[1..run].rfind(".md").map(|i| &rest[..i + 4])
 }
 
+/// A pointer stub's shape, whether or not the plan it names is still there: at most 40 lines, the
+/// first 8 holding `Phase N of <path>.md`; `(N, path)` as written.
+pub fn stub_line(text: &str) -> Option<(u64, &str)> {
+    if text.matches('\n').count() > 40 {
+        return None;
+    }
+    records(text).take(8).find_map(|l| {
+        let rest = l.strip_prefix("Phase ")?;
+        let d = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let path = pointed(rest[d..].strip_prefix(" of ").filter(|_| d > 0)?)?;
+        Some((rest[..d].parse::<u64>().ok()?, path))
+    })
+}
+
 /// `(canonical plan, N)` when `file` is a pointer stub, a file of at most 40 lines
 /// whose first 8 hold a line `Phase N of <path>.md` (agent-queue writes one into ~/.claude*/plans/)
 /// whose plan exists (`~` read as `home`); else None. The queue items name the canonical plan and
@@ -394,15 +408,7 @@ fn pointed(rest: &str) -> Option<&str> {
 /// sessions with a stub read LANDED, next phase, while their phases were queue items.
 pub fn pointer(file: &str, home: &str) -> Option<(String, u64)> {
     let text = read(file)?;
-    if text.matches('\n').count() > 40 {
-        return None;
-    }
-    let (n, path) = records(&text).take(8).find_map(|l| {
-        let rest = l.strip_prefix("Phase ")?;
-        let d = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let path = pointed(rest[d..].strip_prefix(" of ").filter(|_| d > 0)?)?;
-        Some((rest[..d].parse::<u64>().ok()?, path))
-    })?;
+    let (n, path) = stub_line(&text)?;
     let path = match path.strip_prefix('~') {
         Some(r) => format!("{home}{r}"),
         None => path.to_string(),
@@ -881,18 +887,43 @@ pub fn open(file: &str, home: &str) -> bool {
     }
     let [done, total, _] = counts(&f);
     if total == "-" {
-        return !text.lines().any(|l| {
-            l.get(..10)
-                .is_some_and(|h| h.eq_ignore_ascii_case("## results"))
-        });
+        return !has_results(&text);
     }
     matches!((done.parse::<usize>(), total.parse::<usize>()), (Ok(d), Ok(t)) if d < t)
+}
+
+/// The plan has a `## Results` heading, in any case: what it did is on record.
+pub fn has_results(text: &str) -> bool {
+    text.lines().any(|l| {
+        l.get(..10)
+            .is_some_and(|h| h.eq_ignore_ascii_case("## results"))
+    })
+}
+
+/// The plan's `## Changes` section says nothing changes: it has a line, and every line of it, its
+/// list mark off, starts `none`, `nothing`, `no change` or `n/a` (a plan that answered a question).
+pub fn changes_none(text: &str) -> bool {
+    let mut inside = false;
+    let mut lines = Vec::new();
+    for l in records(text) {
+        if let Some(h) = l.strip_prefix("## ") {
+            inside = h.trim_end().eq_ignore_ascii_case("changes");
+        } else if inside && !l.chars().all(space) {
+            lines.push(l.trim_start_matches(['-', '*', ' ']).to_lowercase());
+        }
+    }
+    !lines.is_empty()
+        && lines.iter().all(|l| {
+            ["none", "nothing", "no change", "n/a"]
+                .iter()
+                .any(|w| l.starts_with(w))
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_stub_follows_its_plan_into_the_archive() {
@@ -1422,5 +1453,21 @@ mod tests {
         assert!(o("d.md", "# D\n\nno checklist yet\n"));
         assert!(!o("e.md", "# E\n\n## Results\nlanded\n"));
         assert!(!open(&s.0.join("none.md").to_string_lossy(), "/nohome"));
+    }
+
+    #[test]
+    fn changes_none_is_a_changes_section_that_names_no_change() {
+        assert!(changes_none(
+            "# Q\n\n## Changes\n\nNone: this answers a question.\n\n## Context\n- a fix\n"
+        ));
+        assert!(changes_none(
+            "## Changes\n- Nothing changes.\n- n/a: a decision\n"
+        ));
+        // NEGATIVE CONTROL: a change named beside a none, an empty section, no section
+        assert!(!changes_none(
+            "## Changes\n- Adds: a count\n- Removes: none: new\n"
+        ));
+        assert!(!changes_none("## Changes\n\n## Context\nnone\n"));
+        assert!(!changes_none("# P\n\nnone\n"));
     }
 }

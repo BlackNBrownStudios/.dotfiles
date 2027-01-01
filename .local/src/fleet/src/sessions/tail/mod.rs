@@ -7,7 +7,7 @@
 use super::bucket::{self, Facts, Rule};
 use super::own_prs::{is_ref, ref_repo};
 use super::prs_store;
-use crate::json;
+use fleet_base::json;
 use std::collections::HashMap;
 
 /// How many of `CELLS` open it as session_bucket's first arguments, in its order.
@@ -102,6 +102,7 @@ pub const CELLS: &[&str] = &[
     "age",
     "asked",
     "draft",
+    "held",
 ];
 
 /// The row's values by name: every name of `CELLS` once, no other.
@@ -165,9 +166,9 @@ pub trait Reads {
     /// The close mark `$CLOSED/<sid>` exists.
     fn closed(&self, sid: &str) -> bool;
     fn labels(&self, sid: &str) -> String;
-    /// resolve_project_name: the project a path belongs to.
+    /// `agent-core project for-path`: the project a path belongs to.
     fn project_of(&self, path: &str) -> String;
-    /// project_lookup: the key a name spells, None when none does.
+    /// `agent-core project lookup`: the key a name spells, None when none does.
     fn project_named(&self, name: &str) -> Option<String>;
     /// quiet_before over the pass's restored panes.
     fn quiet_before(&self, host: &str, pane: &str, since: &str) -> String;
@@ -217,7 +218,7 @@ fn pair(s: &str) -> (String, String) {
     }
 }
 
-/// The 28 session_bucket arguments, with positions 22 to 25 given.
+/// The 29 session_bucket arguments, with positions 22 to 25 given.
 fn facts(c: &Cells, p22: &str, p23: &str, p24: &str, p25: &str) -> Facts {
     let mut a: Vec<String> = CELLS[..BUCKET_ARGS]
         .iter()
@@ -232,6 +233,7 @@ fn facts(c: &Cells, p22: &str, p23: &str, p24: &str, p25: &str) -> Facts {
             c.v("landers"),
             c.v("asked"),
             c.v("draft"),
+            c.v("held"),
         ]
         .map(String::from),
     );

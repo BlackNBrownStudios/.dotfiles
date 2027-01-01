@@ -123,7 +123,7 @@ fn calendar_words_read_the_shapes_agentctl_and_systemd_write() {
     assert_eq!(calendar_words("*-*-* *:00,30:00"), "hourly at :00, :30");
     assert_eq!(calendar_words("*-*-* *:00/15:00"), "every 15m");
     assert_eq!(calendar_words("*-*-* 00/6:00:00"), "every 6h");
-    // P1's walk found these three left as written beside the worded rows.
+    // Three shapes that stay as written beside the worded rows.
     assert_eq!(calendar_words("*-*-* 00/6:17"), "every 6h at :17");
     assert_eq!(calendar_words("*-*-* 00/6:17:00"), "every 6h at :17");
     assert_eq!(calendar_words("*-*-* 02/6:00:00"), "every 6h from 02:00");
@@ -260,9 +260,9 @@ fn a_runner_row_keeps_the_summary_and_opens_its_fleet_page() {
         done("x", false, 30),
         done("kicked", true, 25),
     ];
-    let timers = [Listed {
+    let timers = [Timer {
         activates: "agentctl@dream.service".into(),
-        next: Some(99_000_000),
+        next: Some(99),
         ..Default::default()
     }];
     let live = HashMap::from([("faulted".to_string(), "FAILED".to_string())]);
@@ -315,11 +315,11 @@ ExecStart={ path=/h/bin/day-log ; argv[]=/h/bin/day-log --write ; ignore_errors=
 Id=pulse.service\nDescription=Fleet pulse\nResult=success\nExecStart=\n\n\
 Id=bare.service\nDescription=bare.service\nResult=exit-code\nExecStart=\n";
 
-fn listed(name: &str, last: Option<u64>) -> Listed {
-    Listed {
+fn listed(name: &str, last: Option<i64>) -> Timer {
+    Timer {
         unit: format!("{name}.timer"),
         activates: format!("{name}.service"),
-        next: Some(0),
+        next: None,
         last,
     }
 }
@@ -329,8 +329,8 @@ fn a_timer_row_reads_its_purpose_triggers_and_command() {
     let list = [
         listed("day-log", None),
         listed("pulse", None),
-        listed("bare", Some(7_000_000)),
-        Listed {
+        listed("bare", Some(7)),
+        Timer {
             unit: "agentctl-dream.timer".into(),
             activates: "agentctl@dream.service".into(),
             ..Default::default()
@@ -340,8 +340,8 @@ fn a_timer_row_reads_its_purpose_triggers_and_command() {
     j.source = jobs::Source::Timer;
     let rows = timer_rows(
         &list,
-        &parse_show(SHOW_TIMERS),
-        &parse_show(SHOW_UNITS),
+        &systemd::show_by_id(SHOW_TIMERS),
+        &systemd::show_by_id(SHOW_UNITS),
         &[j],
         "/h",
     );
@@ -823,16 +823,16 @@ fn a_liveness_fault_folds_into_the_state_and_says_why() {
 #[test]
 fn a_timer_that_never_fired_reads_never_and_its_interval_comes_from_systemd() {
     let mut t = listed("fresh", None);
-    t.next = Some((AT as u64 + 3600) * 1_000_000);
+    t.next = Some(AT + 3600);
     let rows = timer_rows(&[t], &HashMap::new(), &HashMap::new(), &[], "/h");
     let mut r = rows[0].clone();
     r.triage = Shown::note_kept("-");
     r.judge(AT);
     assert_eq!((r.state, r.state.level()), (JobState::Never, Level::Warn));
     assert_eq!(status(&r, AT, PST), "never ran, next 15:00");
-    let t = Listed {
-        next: Some(700_000_000),
-        last: Some(400_000_000),
+    let t = Timer {
+        next: Some(700),
+        last: Some(400),
         ..Default::default()
     };
     assert_eq!(timer_every(&t), Some(300));
@@ -847,11 +847,11 @@ fn the_streak_reads_as_its_colour_and_count() {
 
 #[test]
 fn the_tab_reads_back_the_same_so_a_restart_can_load_it() {
-    let list = [listed("day-log", None), listed("bare", Some(7_000_000))];
+    let list = [listed("day-log", None), listed("bare", Some(7))];
     let mut rows = timer_rows(
         &list,
-        &parse_show(SHOW_TIMERS),
-        &parse_show(SHOW_UNITS),
+        &systemd::show_by_id(SHOW_TIMERS),
+        &systemd::show_by_id(SHOW_UNITS),
         &[done("day-log", false, 40)],
         "/h",
     );

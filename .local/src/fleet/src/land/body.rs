@@ -448,7 +448,7 @@ pub fn steps(body: &str) -> Vec<String> {
 pub fn past_holds(body: &str, now: i64) -> Vec<String> {
     let past = |s: &String| {
         let (at, rest) = s.split_once('\x1f')?;
-        let when = crate::clock::local_epoch(at.strip_prefix("at:")?)?;
+        let when = fleet_base::clock::local_epoch(at.strip_prefix("at:")?)?;
         let step = rest.split_once('\x1f').map_or(rest, |(_, step)| step);
         (when <= now).then(|| format!("{at} {step}"))
     };
@@ -549,12 +549,57 @@ pub fn deploy_cmds(body: &str) -> Result<usize, String> {
     ))
 }
 
+/// Each `After deploy:` step of BODY that resolves or rechecks WATCH, the aggregate alert watch (TRIAGE_ALERT_WATCH),
+/// whose probe trips while any fleet=fix alert fires: its exit says whether every fleet alert is quiet, never whether
+/// this change is live. A red alert item is proven on its own cause (agent-land's proves_at, then triage). Why: home-config#2837
+/// fixed CoreHostRoom and its step `resolve alertmanager-fleet` failed on two other alerts' reds (ar-12714).
+pub fn alert_watch_steps(body: &str, watch: &str) -> Vec<String> {
+    steps(body)
+        .iter()
+        .filter_map(|s| s.rsplit('\x1f').next())
+        .filter(|step| !watch.is_empty() && calls_watch(step, watch))
+        .map(String::from)
+        .collect()
+}
+
+/// STEP runs `watch-companion-loop resolve|recheck` naming WATCH in any of its commands: quotes are dropped, not their
+/// text, and `;`, `&`, `|` and parens end a command, so `"alertmanager-fleet"`, `alertmanager-fleet;` and a second call
+/// after `&&` all count; the verb is the call's first word that is no option.
+fn calls_watch(step: &str, watch: &str) -> bool {
+    let plain: String = step
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"'))
+        .map(|c| {
+            if matches!(c, ';' | '&' | '|' | '(' | ')') {
+                '\n'
+            } else {
+                c
+            }
+        })
+        .collect();
+    plain.lines().any(|cmd| {
+        let words: Vec<&str> = cmd
+            .split_whitespace()
+            .take_while(|w| !w.starts_with('#'))
+            .collect();
+        words.iter().enumerate().any(|(i, w)| {
+            let rest = &words[i + 1..];
+            w.rsplit('/').next() == Some("watch-companion-loop")
+                && matches!(
+                    rest.iter().find(|r| !r.starts_with('-')),
+                    Some(&"resolve" | &"recheck")
+                )
+                && rest.contains(&watch)
+        })
+    })
+}
+
 /// STEP parses as bash and FIRST is a program on PATH or a builtin, one bash asked both. A FIRST with a `/` is a script
 /// of the repo's own checkout on the tools host, where deploy-step runs it, so only the parse is asked.
 fn runs(step: &str, first: &str) -> bool {
     const ASK: &str = "bash -n -c \"$1\" 2>/dev/null && case $2 in */*) exit 0 ;; esac && case $(type -t -- \"$2\") in file | builtin) ;; *) exit 1 ;; esac";
     let mut ask = Command::new("bash");
-    crate::output(ask.args(["-c", ASK, "_", step, first]).stdin(Stdio::null()))
+    fleet_base::output(ask.args(["-c", ASK, "_", step, first]).stdin(Stdio::null()))
         .is_ok_and(|o| o.status.success())
 }
 
@@ -873,7 +918,7 @@ mod tests {
     fn a_dated_hold_at_or_before_now_is_past_and_a_clock_hold_never_is() {
         let body = "After deploy: at:2026-12-23T04:30 fleet-bench models\nAfter deploy: at:2026-12-29T01:00 later\n\
                     After deploy: at:2026-12-28 today\nAfter deploy: at:04:30 nightly\nAfter deploy: plain\n";
-        let now = crate::clock::local_epoch("2026-12-28T12:00").unwrap();
+        let now = fleet_base::clock::local_epoch("2026-12-28T12:00").unwrap();
         assert_eq!(
             past_holds(body, now),
             [
@@ -881,7 +926,7 @@ mod tests {
                 "at:2026-12-28T00:00 today"
             ]
         );
-        let at = crate::clock::local_epoch("2026-12-29T01:00").unwrap();
+        let at = fleet_base::clock::local_epoch("2026-12-29T01:00").unwrap();
         assert_eq!(past_holds(body, at).len(), 3);
         assert_eq!(past_holds(body, at - 1).len(), 2);
     }
@@ -951,6 +996,28 @@ mod tests {
         );
         let e = deploy_cmds("After deploy: run `ls`\n").unwrap_err();
         assert!(e.contains("it has a backtick"), "{e}");
+    }
+
+    #[test]
+    fn alert_watch_steps_names_each_resolve_or_recheck_of_the_alert_watch() {
+        let body = "After deploy: watch-companion-loop resolve alertmanager-fleet --pr o/r#2837\n\
+                    After deploy: at:09:30 ~/.local/bin/watch-companion-loop recheck alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve gw-errors --pr o/r#5\n\
+                    After deploy: watch-companion-loop list alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve \"alertmanager-fleet\"; true\n\
+                    After deploy: watch-companion-loop list x && watch-companion-loop -q recheck alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve\n\
+                    ```\nAfter deploy: watch-companion-loop recheck alertmanager-fleet\n```\n";
+        assert_eq!(
+            alert_watch_steps(body, "alertmanager-fleet"),
+            [
+                "watch-companion-loop resolve alertmanager-fleet --pr o/r#2837",
+                "~/.local/bin/watch-companion-loop recheck alertmanager-fleet",
+                "watch-companion-loop resolve \"alertmanager-fleet\"; true",
+                "watch-companion-loop list x && watch-companion-loop -q recheck alertmanager-fleet",
+            ]
+        );
+        assert!(alert_watch_steps(body, "").is_empty());
     }
 
     #[test]

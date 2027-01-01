@@ -1,7 +1,11 @@
 //! the ptask, row and knowledge subcommand handlers
 
 use super::*;
+use crate::agent_sheet::Lane;
+use crate::cli::{DomainCmd, KnowledgeCmd, PtaskCmd, RowCmd, TagArgs};
+use crate::project_tasks::Pick;
 use agent_core::cli::Logger;
+use anyhow::bail;
 use config::Profile;
 
 /// `notes row parse|types|id` ([`row_cmd`]) is one of them.
@@ -21,7 +25,7 @@ pub(super) fn row_cmd(sub: &RowCmd) -> Result<()> {
     let mut out = std::io::stdout().lock();
     match sub {
         RowCmd::Parse => {
-            each_stdin_line(|line| writeln!(out, "{}", projects::row_parse_tsv(line)))?
+            each_stdin_line(|line| writeln!(out, "{}", crate::md::row_parse_tsv(line)))?
         }
         RowCmd::Id => each_stdin_line(|line| match md::row_id(line) {
             Some(id) => writeln!(out, "{id}"),
@@ -30,7 +34,7 @@ pub(super) fn row_cmd(sub: &RowCmd) -> Result<()> {
         RowCmd::Types => writeln!(
             out,
             "{}",
-            projects::filer_types().collect::<Vec<_>>().join(" ")
+            crate::md::filer_types().collect::<Vec<_>>().join(" ")
         )?,
     }
     Ok(())

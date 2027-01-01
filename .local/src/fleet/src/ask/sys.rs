@@ -3,9 +3,9 @@
 //! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
 use super::state;
-use crate::clock;
 use crate::store::{drop, set};
 use agent_core::asks::{find, Ask};
+use fleet_base::clock;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::io::Write;
@@ -87,7 +87,7 @@ impl Ran {
 }
 
 /// Run `words` (a program and its arguments); stdout captured, stderr passed through unless quiet. A test's held
-/// script answers it as it answers `crate::output` (test_util::calls).
+/// script answers it as it answers `fleet_base::output` (test_util::calls).
 pub fn run(words: &[&str], o: &Opt) -> Ran {
     let Some((prog, args)) = words.split_first() else {
         return Ran::none(EX_NO_RUN);
@@ -118,10 +118,10 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
             Stdio::inherit()
         });
     #[cfg(test)]
-    if let Some(o) = crate::test_util::calls::ran(&mut cmd) {
+    if let Some(o) = fleet_base::test_util::calls::ran(&mut cmd) {
         return ran_of(o);
     }
-    let Ok(mut child) = crate::spawn(&mut cmd) else {
+    let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
         return Ran::none(EX_NO_RUN);
     };
     // A thread feeds stdin, so a child that answers before it has read all of it cannot stall.
@@ -139,7 +139,7 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
 }
 
 /// A finished child's exit (128 plus the signal that killed it), stdout and stderr.
-fn ran_of(o: std::process::Output) -> Ran {
+pub(crate) fn ran_of(o: std::process::Output) -> Ran {
     use std::os::unix::process::ExitStatusExt;
     Ran {
         code: o
@@ -169,7 +169,7 @@ pub fn plain(words: &[&str]) -> Ran {
 /// Run the shared bash file `rel` (`lib/mem0.sh`, `bin/fleet-host-panel`, under this checkout's
 /// `.local`) as a program, so what stays bash keeps one home.
 pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
-    let file = match crate::front::local() {
+    let file = match fleet_base::checkout::local() {
         Ok(l) => l.join(rel).to_string_lossy().into_owned(),
         Err(e) => {
             eprintln!("agent-ask: {e}");
@@ -181,11 +181,29 @@ pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
     run(&words, o)
 }
 
+/// mem0's one caller in the crate: `lib/mem0.sh` run as a program (it reads MEM0_BASE_URL and the key
+/// from the private overlay, so the URL never enters this repo), or `lib`, a copy a test names.
+pub fn mem0(lib: Option<&str>, args: &[&str], o: &Opt) -> Ran {
+    match lib {
+        Some(f) => {
+            let mut words = vec!["bash", f];
+            words.extend_from_slice(args);
+            run(&words, o)
+        }
+        None => shared("lib/mem0.sh", args, o),
+    }
+}
+
 /// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
 pub fn dispatch_wake(why: &str) {
+    dispatch_lib("wake", why);
+}
+
+/// `dispatch-wake.sh <verb> <arg>`; its failures are its own.
+pub fn dispatch_lib(verb: &str, arg: &str) {
     use crate::queue::itemevent::{wake, WAKE_LIB};
-    match crate::front::local() {
-        Ok(l) => wake(&l.join("lib").join(WAKE_LIB).to_string_lossy(), "wake", why),
+    match fleet_base::checkout::local() {
+        Ok(l) => wake(&l.join("lib").join(WAKE_LIB).to_string_lossy(), verb, arg),
         Err(e) => eprintln!("dispatch wake: {e}"),
     }
 }
@@ -294,7 +312,7 @@ impl Ctx {
 
     /// The settings, and ask-judge.conf's `conf` keys.
     pub fn load(conf: &[&str]) -> Result<Ctx, String> {
-        let bin = crate::front::local()?.join("bin");
+        let bin = fleet_base::checkout::local()?.join("bin");
         let mut vars: HashMap<String, String> = Self::defaults(&bin).into_iter().collect();
         for (k, v) in std::env::vars() {
             if k.starts_with("AGENT_ASK_") && (!v.is_empty() || !vars.contains_key(&k)) {
@@ -303,7 +321,7 @@ impl Ctx {
         }
         use agent_core::shlib::{colour, judge_words};
         let shared = [
-            ("EX_BUDGET", crate::EX_TEMPFAIL.to_string()),
+            ("EX_BUDGET", fleet_base::EX_TEMPFAIL.to_string()),
             ("JUDGE_HARD_STOPS", judge_words("HARD_STOPS")),
             ("JUDGE_HUMAN_CRITERIA", judge_words("HUMAN_CRITERIA")),
             ("JUDGE_LEVELS", judge_words("LEVELS")),
@@ -501,7 +519,7 @@ impl Env {
             });
         let conf = format!("{agents}/{id}.conf");
         let conf = std::path::Path::new(&conf);
-        let on = match crate::front::settings() {
+        let on = match fleet_base::checkout::settings() {
             Ok(s) => s.runner_enabled(id, conf),
             Err(e) => {
                 eprintln!(
@@ -578,7 +596,7 @@ mod tests {
 
     #[test]
     fn the_queue_holds_by_whole_id_from_one_read_and_an_unread_queue_holds_nothing() {
-        use crate::test_util::{logging_stub, Scratch};
+        use fleet_base::test_util::{logging_stub, Scratch};
         let s = Scratch::new("holds");
         let q = Queue::load(&logging_stub(
             &s.0,

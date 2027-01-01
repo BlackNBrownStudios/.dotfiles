@@ -43,12 +43,6 @@ AGENTCTL_BIN="$REPO_ROOT/.local/bin/agentctl"
 # The shared lab-feed parser, same reason again. Its other consumer lives in the private
 # overlay (lab-sync's regen-project-index.sh), so this suite is where the grammar is pinned.
 LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
-# The shared markdown renderer every preview pane goes through, same reason again.
-MD_RENDER_LIB="$REPO_ROOT/.local/lib/md-render.sh"
-# The shared release-git lib (what shipped / what is waiting / what is open). Its other
-# consumers are the private overlay's regen scripts, so -- like lab-feed.sh and the merge
-# proof above -- this suite is the only place its contract is pinned.
-GIT_RELEASE_LIB="$REPO_ROOT/.local/lib/git-release.sh"
 # The shared AUTO-block splicer, same reason again.
 MD_SPLICE_LIB="$REPO_ROOT/.local/lib/md-splice.sh"
 # The chain event writer agent-queue, fleet-dispatch and agent-land share, same reason again.
@@ -58,7 +52,7 @@ CHAIN_EVENT_LIB="$REPO_ROOT/.local/lib/chain-event.sh"
 FLEET_HOSTS_LIB="$REPO_ROOT/.local/lib/fleet-hosts.sh"
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB FLEET_HOSTS_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB FLEET_HOSTS_LIB FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
@@ -66,8 +60,8 @@ export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN L
 export STORE_SYNC_FG=1
 unset AGENT_STORE_HOOK
 
-# The settings registry is private (~/.config/agentctl/settings.json, absent in CI), and claude-acct,
-# fleet-dispatch and token-expiry stop without it: every suite reads the public fixture copy, which
+# The settings registry is private (~/.config/agentctl/settings.json, absent in CI), and claude-acct
+# and fleet-dispatch stop without it: every suite reads the public fixture copy, which
 # settings_registry.bats keeps equal to the private file. Overrides and history default under HOME,
 # so a suite that calls sandbox_home writes them inside $SANDBOX.
 export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
@@ -75,7 +69,7 @@ export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
 # without its pipeline and agent-land stops without its gates, so every suite reads the public fixture, which
 # flow_registry.bats and factory_definition.bats keep equal to the private file.
 export AGENT_FACTORY_DIR="$TESTS_DIR/fixtures/factory/factory"
-unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
+unset SETTINGS_OVERRIDES SETTINGS_NOW
 
 # sandbox_worlds -- the manifests the fleet scripts ask `tmux-world` about: agents on lab, the
 # human's dotfiles on hub. A test of routing itself writes its own.
@@ -263,7 +257,7 @@ sandbox_detach_env() {
 
   # The real registry, when a shell exports it, would beat the sandbox's $HOME and make
   # the resolver answer from this host's projects; a test that needs a map writes its own.
-  unset PROJECT_MAP_FILE
+  unset PROJECT_MAP_FILE AGENT_QUEUE_PROJECT_MAP
 
   # Detach from any inherited agentctl identity, for the same reason and with a worse
   # blast radius: rewriting $HOME is NOT enough to isolate agentctl state.
@@ -282,7 +276,8 @@ sandbox_detach_env() {
   # The suite runs from inside a Claude session, whose id, attended flag and dispatched queue
   # item would otherwise be read as the test's own: an attended post renders into the pane,
   # and agent-land lands on the item. With none of them (and no AGENT_CALLER_FAKE), the agent-panel stub reports the human at a terminal, so an agent-queue add is a hand start.
-  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM AGENT_QUEUE_SID CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL
+  # The CLI markers go too (settings::AGENT_ENV): with no claude above, the queue's who() reads any of them as a session (ar-11224).
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM AGENT_QUEUE_SID CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE
 
   # A suite run from a dispatched session (agentctl-run) also inherits AGENTCTL_MODEL, which
   # outranks the conf MODEL and the route's model. It is not a transport name, so the scrub.list
@@ -347,8 +342,10 @@ sandbox_detach_env() {
   unset SANDBOX_PROFILE GH_TOKEN_FILE AGENTCTL_SANDBOX_DIR GH_TOKEN GITHUB_TOKEN
 }
 
-# The repo's own bins every sandbox gets on PATH (sandbox_stubs says why).
-SANDBOX_REPO_BINS=(ask-resume settings forge-pr fleet-host-run fleet-host-panel)
+# The repo's own bash bins every sandbox gets on PATH (sandbox_stubs says why). A Rust front never goes here: cp
+# copies the whole binary into each test's sandbox, and settings as one filled every full-suite shard's 1 GB /tmp
+# (run 52781732424, #7554); sandbox_stubs lays a front out by sandbox_split_tool, one hard-linked copy a run.
+SANDBOX_REPO_BINS=(fleet-host-run fleet-host-panel)
 
 # sandbox_stubs -> stubs and the repo bins first on PATH
 sandbox_stubs() {
@@ -361,8 +358,8 @@ sandbox_stubs() {
   # subjects shell out to `agent-ask` by name, and its whole state lives under $HOME
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
   # `settings` too: the real notes binary runs `settings get` by name (doctor's urgent bars), on the fixture
-  # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides. `forge-pr` and `fleet-host-run` too: the
-  # agent-queue front runs them from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin, and
+  # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides. `fleet-host-run` too: the
+  # agent-queue front runs it from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin, and
   # agent-ask runs `fleet-host-panel` the same way (src/ask/session.rs): without it every ended session reads as unseen.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and
@@ -378,8 +375,12 @@ sandbox_stubs() {
   cp "${bins[@]}" "$SANDBOX/bin/"
   # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
-  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; project-name.sh calls the build beside it, so a test that deploys it links it from the repo rather than copying it.
+  # ask-resume too (P8): `agent-ask answer` runs it by name, and the tests drive it by name.
+  sandbox_split_tool ask-resume shared
+  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; the project registry verbs (`agent-core project`) are among them.
   sandbox_split_tool agent-core shared
+  # settings is a Rust front: the notes binary runs `settings get` by name (doctor's urgent bars), see above.
+  sandbox_split_tool settings shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.
@@ -387,7 +388,6 @@ sandbox_stubs() {
   # And the panel palette, at ../src/tmux.
   [ -d "$SANDBOX/src" ] || mkdir -p "$SANDBOX/src"
   ln -sfn "$REPO_ROOT/.local/src/tmux" "$SANDBOX/src/tmux"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
 
   # The world resolver and the session closer are fleet fronts, found on PATH like agent-ask.
   sandbox_split_tool tmux-world shared
@@ -434,7 +434,7 @@ sandbox_deployed() {
   # sandbox_init rewrites $HOME -- so without this the source silently no-ops and a
   # test asserting on proof output sees an empty file rather than a failure.
   mkdir -p "$HOME/.local/lib"
-  ln -sfn "$REPO_ROOT/.local/lib/"{agent-proof,lab-feed,md-render,git-release,md-splice,agent-store}.sh "$HOME/.local/lib/"
+  ln -sfn "$REPO_ROOT/.local/lib/"{agent-proof,lab-feed,md-splice,agent-store}.sh "$HOME/.local/lib/"
 
   export AGENTCTL_CONF_DIR="$HOME/.config/agentctl/agents"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"

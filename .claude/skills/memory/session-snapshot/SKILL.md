@@ -106,7 +106,7 @@ Write the file with these sections (see the template the skill emits):
 - **⚠️ Before reboot** - dirty/unpushed repos (commit/stash prompt)
 - **🟢 Auto-restarts (enabled --user units)** - do nothing
 - **🟡 Manual restart** - running-but-not-enabled services + dev servers (with exact relaunch cmd + port)
-- **🔴 Dies on reboot** - tmux/Claude sessions table (server | session | dir | branch | project | Claude session id | queue item, if it was working one). A session found only by step 7 is listed too (its row says "from transcript", with no tmux server and the cwd from the transcript). The id is what `restore` resumes; the project comes from `resolve_project_name <dir>` (`~/.config/shared-hooks/project-name.sh`), the item from `agent-queue list --json --state active`, the one whose `session` is `<server>:<session>` (a bare name means `lab`).
+- **🔴 Dies on reboot** - tmux/Claude sessions table (server | session | dir | branch | project | Claude session id | queue item, if it was working one). A session found only by step 7 is listed too (its row says "from transcript", with no tmux server and the cwd from the transcript). The id is what `restore` resumes; the project comes from `agent-core project for-path <dir>`, the item from `agent-queue list --json --state active`, the one whose `session` is `<server>:<session>` (a bare name means `lab`).
 - **Docker** - containers w/ vs w/o restart policy; note `mcp/filesystem` are ephemeral (Claude respawns)
 - **Resume task** - any in-flight task to pick up (e.g. the original reason for rebooting)
 
@@ -126,7 +126,7 @@ ls -t ~/.agent/sessions/dotfiles/*-reboot-restore.md | head -1      # newest che
 ```
 
 Read it, then **with confirmation** offer to:
-- bring back the Claude sessions with `fleet-dispatch restore --dry-run`, then `fleet-dispatch restore`. It reads the pane record `fleet-state` keeps each minute, not this checklist, and reopens each conversation as a window of its old session (`fleet-dispatch` skill, "A world server died"). A conversation it could not reopen, or one the record never held, goes through `fleet-dispatch start --project <project> --server <server> --session <name> --window <name> --cwd <dir> --resume <session id> [--item <slug>]`, the one way an agent starts a session. Never `tmux new-session` + `claude --resume` by hand, and never tag a session with `set-option` afterwards.
+- bring back the Claude sessions with `fleet-dispatch restore --dry-run`, then `fleet-dispatch restore`. It reads the pane record `fleet-state` keeps each minute, not this checklist, and reopens each conversation as a window of its old session (`fleet-dispatch` `references/start.md`, "A world server died"). A conversation it could not reopen, or one the record never held, goes through `fleet-dispatch start --project <project> --server <server> --session <name> --window <name> --cwd <dir> --resume <session id> [--item <slug>]`, the one way an agent starts a session. Never `tmux new-session` + `claude --resume` by hand, and never tag a session with `set-option` afterwards.
 - recreate other tmux sessions (no Claude in them) on the server their row names: `tmux -L <server> new-session -d -s <name> -c <dir>`
 - start the manual services: `systemctl --user start <unit>`
 - relaunch dev servers with the captured command line

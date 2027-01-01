@@ -15,7 +15,7 @@ pub(crate) mod reload;
 pub(crate) mod report;
 pub(crate) mod unit;
 
-pub(crate) use crate::acct::route::digits as count;
+pub(crate) use crate::count;
 use crate::dispatch::ledgers::ledger_value;
 pub(crate) use crate::sessions::browsers::mtime;
 use agent_core::settings::{self, Paths, Settings};
@@ -47,7 +47,7 @@ impl Env {
         let home = agent_core::session::home();
         let config = path_or("XDG_CONFIG_HOME", home.join(".config"));
         let lanes_file = path_or("AGENTCTL_LANES_FILE", config.join("agentctl/lanes.tsv"));
-        let repo = crate::front::local()
+        let repo = fleet_base::checkout::local()
             .map(|l| settings::checkout(&l))
             .unwrap_or_default();
         let paths = Paths::from_env(&repo);
@@ -60,7 +60,7 @@ impl Env {
             lanes_file,
             skills_dir: path_or("AGENTCTL_SKILLS_DIR", home.join(".claude/skills")),
             commands_dir: path_or("AGENTCTL_COMMANDS_DIR", home.join(".claude/commands")),
-            settings: Settings::load(paths.clone()).unwrap_or_else(|_| Settings::empty(paths)),
+            settings: Settings::load_or_empty(paths),
         }
     }
 
@@ -116,8 +116,8 @@ impl Env {
 /// The lanes of a lanes.tsv: column 1 of each row not a comment whose column 4 is yes.
 fn lanes_of(text: &str) -> Vec<String> {
     text.lines()
-        .filter(|l| !l.starts_with('#') && crate::field(l, 3) == "yes")
-        .map(|l| crate::field(l, 0).to_string())
+        .filter(|l| !l.starts_with('#') && fleet_base::field(l, 3) == "yes")
+        .map(|l| fleet_base::field(l, 0).to_string())
         .collect()
 }
 
@@ -147,9 +147,75 @@ pub(crate) fn die(msg: &str) -> i32 {
     1
 }
 
+/// Each runner whose name starts with `prefix` and whether it is on, by name. One whose conf is invalid
+/// is off, since no start of it loads; Err when the conf dir cannot be read.
+pub fn switches(prefix: &str) -> Result<Vec<(String, bool)>, String> {
+    switches_in(&Env::from_env(), prefix)
+}
+
+fn switches_in(env: &Env, prefix: &str) -> Result<Vec<(String, bool)>, String> {
+    std::fs::read_dir(&env.conf_dir).map_err(|e| format!("{}: {e}", env.conf_dir.display()))?;
+    let mut names = env.names();
+    names.retain(|n| n.starts_with(prefix));
+    let on = |n: &str| conf::load(env, n).is_ok_and(|a| a.get("ENABLED") == "yes");
+    Ok(names
+        .into_iter()
+        .map(|n| {
+            let on = on(&n);
+            (n, on)
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_switch_is_the_override_over_a_conf_that_loads() {
+        let dir = std::env::temp_dir().join(format!("agentctl-switches-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |n: &str, t: &str| std::fs::write(dir.join(n), t).unwrap();
+        let conf = |n: &str, more: &str| {
+            let text =
+                format!("NAME={n}\nCOMMAND=true\nLANE=deliver\nDESCRIPTION=d\nEFFECT=none\n{more}");
+            put(&format!("{n}.conf"), &text);
+        };
+        conf("inbox-plan", "ENABLED=yes\n"); // no KIND, so it never loads
+        conf("inbox-size", "KIND=oneshot\nENABLED=no\n");
+        conf("inbox-triage", "KIND=oneshot\nENABLED=yes\n");
+        std::os::unix::fs::symlink(dir.join("gone"), dir.join("old-runner.conf")).unwrap();
+        // a registry that cannot be read: the switch and its override need none
+        let read = |prefix: &str| {
+            let env = Env {
+                conf_dir: dir.clone(),
+                state_dir: dir.join("state"),
+                lanes: vec!["deliver".into()],
+                lanes_file: dir.join("lanes.tsv"),
+                skills_dir: dir.join("skills"),
+                commands_dir: dir.join("commands"),
+                settings: Settings::load_or_empty(Paths {
+                    registry: dir.join("none.json"),
+                    overrides: dir.join("overrides"),
+                    repo: dir.clone(),
+                    now: 10,
+                }),
+            };
+            switches_in(&env, prefix).unwrap()
+        };
+        let want = |triage: bool| {
+            vec![
+                ("inbox-plan".to_string(), false),
+                ("inbox-size".to_string(), false),
+                ("inbox-triage".to_string(), triage),
+            ]
+        };
+        // NEGATIVE CONTROL: with no override the conf's own line decides.
+        assert_eq!(read("inbox-"), want(true));
+        put("overrides", "runner.inbox-triage.ENABLED|no|1||me\n");
+        assert_eq!(read("inbox-"), want(false));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn fmt_dur_names_the_two_largest_units() {

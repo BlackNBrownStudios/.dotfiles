@@ -15,15 +15,15 @@ use super::closers::unstuck;
 use super::key_text;
 use super::op::{item, text_out, Ops};
 use super::sys::{self, TOOL};
-use crate::call::{need, say};
-use crate::clock;
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
-use crate::json::Value;
 use crate::queue::asks;
 use crate::queue::asktool::Post;
 use crate::queue::story::project_board;
 use agent_core::asks::root;
 use agent_core::lines::one_line;
+use fleet_base::call::{need, say};
+use fleet_base::clock;
+use fleet_base::json::Value;
 
 pub(crate) const OPS: &Ops = &[
     ("reap-stuck", &["--reason", "--title"], 2, |c| {
@@ -174,6 +174,15 @@ pub(super) fn reap_stuck(
     said
 }
 
+/// stood: the item's stuck marker under the dispatch dir `dir` has held it under `title` for `hours` or more, asked
+/// or not (a red hold reap_close_ok keeps in review, which reapclose.rs still_red sends to a fresh session once it has stood).
+pub(super) fn stood(dir: &std::path::Path, slug: &str, title: &str, hours: i64) -> bool {
+    let mark = std::fs::read_to_string(dir.join("stuck").join(slug)).unwrap_or_default();
+    let now = clock::now();
+    let m = Mark::judge(&mark, &one_line(title), false, now);
+    !m.fresh && m.due(now, hours)
+}
+
 fn write_mark(file: &std::path::Path, m: &Mark, title: &str) -> std::io::Result<()> {
     if let Some(d) = file.parent() {
         std::fs::create_dir_all(d)?;
@@ -232,7 +241,7 @@ pub(super) struct Stuck<'a> {
     pub(super) kind: &'a str,
 }
 
-/// ask_stuck: "ask <id>" once the human is asked: one ask_post in the project project_board names
+/// ask_stuck: "ask <id>" once the human is asked: one ask_post in the project `agent-core project board` names
 /// (dotfiles-private -> agent-runtime), with blocker `fleet-dispatch/<project>:<cause>`, so a second item
 /// on that cause joins the open ask and adds its context, and `--task <slug>`; the item records `ask:
 /// <id>` (a joining item too, which the ask's task: does not name), where item_ask finds it and
@@ -279,7 +288,7 @@ pub(super) fn ask_stuck(slug: &str, it: &Value, ask: &Stuck) -> Result<String, S
     Ok(format!("ask {id}"))
 }
 
-/// The project an item's asks go to: its board's (project_board), else its own, else agent-runtime.
+/// The project an item's asks go to: its board's (`agent-core project board`), else its own, else agent-runtime.
 pub(super) fn board_of(project: &str) -> String {
     let board = project_map::Registry::from_path(&sys::map_path())
         .map(|reg| project_board(&reg, project).0)
@@ -297,22 +306,7 @@ pub(super) fn posting() -> Post<'static> {
     use std::sync::OnceLock;
     static PATHS: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
     let (root, map) = PATHS.get_or_init(|| (root(), sys::map_path()));
-    Post {
-        root,
-        map,
-        project: "",
-        profile: "",
-        kind: "",
-        options: "",
-        recommend: "",
-        why: "",
-        context: "",
-        resume: "",
-        task: "",
-        blocker: "",
-        agent: "",
-        question: "",
-    }
+    Post::to(root, map)
 }
 
 /// ask_post: the id of the ask one headless `agent-ask post` took (ask/forqueue.rs, an action included: the

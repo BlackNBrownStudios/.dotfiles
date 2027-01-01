@@ -1,8 +1,8 @@
 //! termux-lease against scripted ssh calls (the bats suite it replaced: plan golden-lecun P3, ar-9872).
 
 use super::*;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 
 const STATUS: &str = "origin: razer-laptop holds it until 12:00";
 

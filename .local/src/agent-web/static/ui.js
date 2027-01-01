@@ -23,7 +23,7 @@ const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}",
 const TONE_WORD = { "ok": "ok", "warn": "warn", "bad": "red", "neutral": NO_DATA };
 // hub_core::vocab::TILES in lower case: a KPI tile's label by key, which `.kb-tile .tl` uppercases
 // (ui.md rule 6); a page types none (text.test.mjs). Written by the same test as LINK_KINDS.
-const TILE_WORD = { "started": "started", "reaped": "reaped", "filled": "filled", "agree": "agree", "disagree": "disagree", "deferred": "deferred", "pending": "pending", "unscored": "unscored", "state": "state", "next": "next", "runs_14d": "runs 14d", "calls_24h": "calls 24h", "ci_runs": "ci runs", "failed_main": "failed on main", "failed_branch": "failed on branches", "cancelled": "cancelled", "local_gates": "local gates", "merged": "merged", "open": "open", "waiting": "waiting", "sessions": "sessions", "spend": "spend", "fleet_24h": "fleet 24h", "lazer_direct": "lazer direct", "tests": "tests", "all": "all", "stuck": "stuck", "moved": "moved to archive", "gate": "gate", "filer": "filer", "kinds": "kinds", "tripped": "tripped" };
+const TILE_WORD = { "started": "started", "reaped": "reaped", "filled": "filled", "agree": "agree", "disagree": "disagree", "deferred": "deferred", "pending": "pending", "unscored": "unscored", "state": "state", "next": "next", "runs_14d": "runs 14d", "calls_24h": "calls 24h", "ci_runs": "ci runs", "failed_main": "failed on main", "failed_branch": "failed on branches", "cancelled": "cancelled", "local_gates": "local gates", "merged": "merged", "open": "open", "waiting": "waiting", "sessions": "sessions", "spend": "spend", "fleet_24h": "fleet 24h", "lazer_direct": "lazer direct", "tests": "tests", "all": "all", "stuck": "stuck", "moved": "moved to archive", "gate": "gate", "filer": "filer", "kinds": "kinds", "tripped": "tripped", "releases": "releases", "checks": "checks", "alerts": "alerts", "merged_today": "merged today", "ideas": "ideas", "briefs": "briefs", "plans": "plans", "epics": "epics", "rows": "rows", "landed": "landed", "verified": "verified", "next_stage": "next stage", "cadence": "cadence", "measured": "measured", "due": "due", "committed": "committed", "delivered": "delivered", "carried": "carried", "dropped": "dropped", "interrupts": "interrupts" };
 // A record's address (rule 8), as Link::href draws it: `hrefTo("runner", name)`. No page spells a
 // `#tab/...` string for a record; tests/agent-web/links.test.mjs fails on one.
 const hrefTo = (kind, id) => {
@@ -33,6 +33,9 @@ const hrefTo = (kind, id) => {
   const seg = nested ? String(id).split("/").map(encodeURIComponent).join("/") : encodeURIComponent(id);
   return slot.replace(nested ? "{/}" : "{}", () => seg);
 };
+// A board row's id, `<code>-<n>` (`ar-6518`): what a page may link as a task when the field
+// can hold other words too (a sheet need's id, an item's hold).
+const ROW_ID = /^[a-z][a-z0-9]*-[0-9]+$/;
 // An address with search words added: `?` when it has none yet, `&` after one. `view` is a query
 // string, a URLSearchParams or empty, for the page that keeps its tab's view when it opens another.
 const withQuery = (href, view) => {
@@ -130,8 +133,6 @@ function missingParams(name, params) {
   return blank.length ? `${row.label} needs ${blank.join(" and ")}.` : "";
 }
 
-// A row's `confirm` (hub-core's action table, read by actbar.js abLoad) as the number of asks.
-const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // The one write layer, TanStack Query's useMutation in plain JS: every POST, PUT and DELETE in
 // static/ goes through mutate (text.test.mjs refuses one anywhere else). o:
 //   action       an action-table row (POST /api/action/<name>, hub_core::action_table), or
@@ -435,10 +436,11 @@ const pfold = (k, summary, inner, head = false) =>
   fold(`pfold${head ? " hfold" : ""}`, summary, inner, { attrs: ` data-pf="${esc(k)}"`, open: pfoldOpen(k) });
 // Crossing the width: every drawn fold, on every tab, takes the state for the new side.
 const pfoldFit = () => document.querySelectorAll("details.pfold").forEach((d) => { d.open = pfoldOpen(d.dataset.pf); });
-// The facts (text) that have a value, as a name/value grid for a fold.
+// The facts that have a value, as a name/value grid for a fold: text, or `{ html }` a page drew
+// (a record's link).
 function facts(rows) {
   const r = rows.filter(([, v]) => v);
-  return r.length ? `<dl>${r.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "";
+  return r.length ? `<dl>${r.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v.html ?? esc(v)}</dd>`).join("")}</dl>` : "";
 }
 // A session's estimate from its plan phases (fleet-bench through fleet-sessions): "ETA 14:30",
 // or "overdue 2h" (how long its open phase has run) when fleet-sessions' verdict `p.overdue` is set:

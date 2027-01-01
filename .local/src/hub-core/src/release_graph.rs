@@ -386,7 +386,7 @@ enum Named {
     Cut(String),
 }
 
-/// The version a cut run cuts, from cut.yml's `run-name` (`Cut v0.5.8 at <sha>`, ucp#3567):
+/// The version a cut run cuts, from cut.yml's `run-name` (`Cut v0.5.8 at <sha>`):
 /// `0.5.8`, whose tag is `v0.5.8`. The version is `X.Y.Z`, with any `-suffix` kept.
 pub(crate) fn cut_version(title: &str) -> Option<&str> {
     let word = title.strip_prefix("Cut v")?.split_whitespace().next()?;
@@ -482,7 +482,7 @@ pub fn read_prs(dir: &Path) -> (Vec<Pr>, Vec<String>) {
                 Ok(p) if p.number > 0 => {
                     // A PR's row is its newest by updated_at, an equal time keeping the later line
                     // unless it is OPEN over a closed one (schedules-sync `older`): store-sync's
-                    // union merge can put a peer's older OPEN row after the MERGED one (ar-5949).
+                    // union merge can put a peer's older OPEN row after the MERGED one.
                     let k = (repo_key(&p.repo), p.number);
                     let older = by.get(&k).is_some_and(|had| {
                         matches!((&p.updated_at, &had.updated_at), (Some(new), Some(old))
@@ -904,6 +904,24 @@ impl<'a> Graph<'a> {
         let since = now - CHECK_SECS;
         let held: HashSet<String> = self.i.prs.iter().map(|p| repo_key(&p.repo)).collect();
         let mut out: Vec<String> = vec![];
+        out.extend(self.check_item_prs(&held, since));
+        out.extend(self.check_bare_prs());
+        out.extend(self.check_tag_lines(&held, since));
+        out.extend(self.check_channels());
+        if let Some(runs) = f.runs {
+            out.extend(self.unrecorded_runs(runs, since));
+        }
+        if let Some(links) = f.links {
+            out.extend(self.check_links(links, f, now));
+        }
+        out.extend(Self::check_sync(f, now));
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn check_item_prs(&self, held: &HashSet<String>, since: i64) -> Vec<String> {
+        let mut out = vec![];
         for (n, repo, num) in &self.item_refs {
             let it = &self.i.items[*n];
             let recent = it
@@ -918,6 +936,11 @@ impl<'a> Graph<'a> {
                 ));
             }
         }
+        out
+    }
+
+    fn check_bare_prs(&self) -> Vec<String> {
+        let mut out = vec![];
         let mut bare: HashMap<(&str, usize), Vec<&str>> = HashMap::new();
         for b in &self.bare {
             let slugs = bare.entry((&b.project, b.repos)).or_default();
@@ -938,6 +961,11 @@ impl<'a> Graph<'a> {
                 if slugs.len() > 3 { ", ..." } else { "" }
             ));
         }
+        out
+    }
+
+    fn check_tag_lines(&self, held: &HashSet<String>, since: i64) -> Vec<String> {
+        let mut out = vec![];
         let mut lines_of: HashMap<(String, &str), Vec<&str>> = HashMap::new();
         for (project, line) in self.i.lines {
             let Some(repo) = line.repo.as_deref().map(repo_key) else {
@@ -978,6 +1006,11 @@ impl<'a> Graph<'a> {
                 ));
             }
         }
+        out
+    }
+
+    fn check_channels(&self) -> Vec<String> {
+        let mut out = vec![];
         for r in self.i.channels.iter().filter(|r| !r.implicit) {
             let who = format!("{} {}", r.project, r.id);
             match self.deployed(&r.id) {
@@ -999,12 +1032,11 @@ impl<'a> Graph<'a> {
                 out.push(format!("{who}: telemetry watch {} does not exist", w.watch));
             }
         }
-        if let Some(runs) = f.runs {
-            out.extend(self.unrecorded_runs(runs, since));
-        }
-        if let Some(links) = f.links {
-            out.extend(self.check_links(links, f, now));
-        }
+        out
+    }
+
+    fn check_sync(f: &Facts, now: i64) -> Vec<String> {
+        let mut out = vec![];
         if let Some(synced) = f.synced {
             for (repo, s) in synced {
                 let age = s
@@ -1026,8 +1058,6 @@ impl<'a> Graph<'a> {
                 }
             }
         }
-        out.sort();
-        out.dedup();
         out
     }
 

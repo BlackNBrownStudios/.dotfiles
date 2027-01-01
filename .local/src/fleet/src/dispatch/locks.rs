@@ -15,12 +15,12 @@
 use super::holding::{closed_prs, pending_asks, Marks};
 use super::op::{lines, Ops};
 use super::sys;
-use crate::call::{need, say, Call};
-use crate::clock;
-use crate::ere::{word_char, Ere};
-use crate::json::{self, Value};
 use crate::queue::order::{starts_before, Age};
 use crate::queue::{add::queue_dir, lists, owners};
+use fleet_base::call::{need, say, Call};
+use fleet_base::clock;
+use fleet_base::ere::{word_char, Ere};
+use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -75,7 +75,7 @@ fn changes_none(it: &Value) -> bool {
 /// The number that leads `s`, when a `-` ends it.
 fn lead_number(s: &str) -> Option<&str> {
     let (n, _) = s.split_once('-')?;
-    crate::ere::digits(n).then_some(n)
+    fleet_base::ere::digits(n).then_some(n)
 }
 
 /// The keys of an item one merge left (agent-land's `after-deploy-<N>-...` and
@@ -169,7 +169,7 @@ fn gate_form(p: &str) -> bool {
         return day.get(..10).is_some_and(clock::day_shape);
     }
     let parts: Vec<&str> = p.split('/').collect();
-    matches!(parts[..], ["pr", _, _, n] if crate::ere::digits(n))
+    matches!(parts[..], ["pr", _, _, n] if fleet_base::ere::digits(n))
 }
 
 /// The repo paths the item's task and title name (a phase's brief carries its line), sorted: all the files a queued item
@@ -267,6 +267,7 @@ impl Lists {
             }
         }
         if let Some(text) = list {
+            // lossy: a kept list; one not written is listed again by the next read
             let _ = agent_core::files::replace(f, text);
         } else if let Ok(kept) = std::fs::File::options().create(true).append(true).open(f) {
             let _ = kept.set_modified(std::time::SystemTime::now());
@@ -779,7 +780,12 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
 /// The rows of `want` (kept or held) over this machine's reads: rc 1 and a stderr line when they do not read.
 /// `scratch` is the pass's dir, where the merge-queue gate keeps its one read.
 fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result<i32, String> {
-    let r = match split_here(queued, active, scratch) {
+    wanted(want, split_here(queued, active, scratch))
+}
+
+/// The rows of `want` from a split, or rc 1 and its why on stderr when it did not read.
+fn wanted(want: &str, split: Result<Runnable, String>) -> Result<i32, String> {
+    let r = match split {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);
@@ -820,32 +826,38 @@ pub(super) fn runnable_kept(active: &[Value], scratch: &str) -> Result<Vec<Value
     Ok(split_here(&queued, active, scratch)?.kept)
 }
 
-/// `pass-queue`: `runnable` with its own reads, the queued list (`--sizes` joins each row's size) and the
-/// active items (`--active F` when the caller holds a snapshot of them, else the scratch dir's one read).
-fn pass_queue_op(c: &Call) -> Result<i32, String> {
-    let want = need(c, "--want")?;
-    let queued = match queued_list(c.flag("--sizes").is_some()) {
-        Some(q) => q,
+/// The pass's split of the queue over its own reads (lib/core.sh runnable_read): the queued list (`sized` joins
+/// each row's size) and the active items (`snap` when the pass holds a read of them, else the scratch dir's one
+/// read), or why they do not read.
+pub(super) fn pass_queue(
+    sized: bool,
+    snap: Option<&str>,
+    scratch: &str,
+) -> Result<Runnable, String> {
+    let queued = queued_list(sized).ok_or("runnable: agent-queue list failed")?;
+    let active = match snap {
+        Some(text) => json::slurp(text, "stdin").ok(),
         None => {
-            say(sys::TOOL, "runnable: agent-queue list failed");
-            return Ok(1);
-        }
-    };
-    let active = match c.flag("--snap").filter(|v| !v.is_empty()) {
-        Some(_) => json::slurp(&c.stdin_text()?, "stdin").ok(),
-        None => {
-            let (rc, text) = super::snap::active(c.flag("--scratch").unwrap_or(""));
+            let (rc, text) = super::snap::active(scratch);
             json::slurp(&text, "active items").ok().filter(|_| rc == 0)
         }
     };
-    let Some(active) = active else {
-        say(
-            sys::TOOL,
-            "runnable: lock_holders could not read the active items",
-        );
-        return Ok(1);
+    let active = active.ok_or("runnable: lock_holders could not read the active items")?;
+    split_here(&queued, &active, scratch)
+}
+
+/// `pass-queue`: `runnable` with its own reads (pass_queue), the active items on stdin with `--snap`.
+fn pass_queue_op(c: &Call) -> Result<i32, String> {
+    let want = need(c, "--want")?;
+    let snap = match c.flag("--snap").filter(|v| !v.is_empty()) {
+        Some(_) => Some(c.stdin_text()?),
+        None => None,
     };
-    pick(want, &queued, &active, c.flag("--scratch").unwrap_or(""))
+    let scratch = c.flag("--scratch").unwrap_or("");
+    wanted(
+        want,
+        pass_queue(c.flag("--sizes").is_some(), snap.as_deref(), scratch),
+    )
 }
 
 pub(crate) const OPS: &Ops = &[
@@ -977,7 +989,7 @@ mod tests {
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(args)
             .env("GIT_COMMITTER_DATE", at);
-        let o = crate::output(&mut cmd).unwrap();
+        let o = fleet_base::output(&mut cmd).unwrap();
         assert!(o.status.success(), "git {args:?}");
     }
 

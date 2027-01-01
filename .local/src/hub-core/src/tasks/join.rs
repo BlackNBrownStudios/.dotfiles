@@ -1,4 +1,4 @@
-//! One task row across the whole flow (ar-8177, epic ar-7961, phase 1): [`all`] reads the
+//! One task row across the whole flow: [`all`] reads the
 //! three stores, each through the reader that owns it, and emits one [`Row`] per piece of work, so
 //! a view is a filter of this one list. It is a read projection: the inbox, the sheets and the
 //! queue keep their stores and writers.
@@ -92,6 +92,10 @@ fn by_row(items: &[Item]) -> HashMap<(String, String), &Item> {
 
 fn put_item(r: &mut Row, i: &Item) {
     r.queue_item = Some(i.slug.clone());
+    if r.tags.is_empty() {
+        // An item with no board row keeps its tags on the item (`tags:night`), not on a line.
+        r.tags = i.tag_list().map(str::to_string).collect();
+    }
     r.session = i.session.clone().filter(|s| !s.is_empty());
     r.pr = i.pr.clone().filter(|s| !s.is_empty());
     r.started = i.started.clone().filter(|s| !s.is_empty());
@@ -185,7 +189,7 @@ fn ranked(r: &mut Row, c: &Candidate) {
 }
 
 /// A queue item with no line on the board, as a row of its own. A row id it names (`row:`) is kept
-/// as the row's `id` when the feed no longer lists that row, so its key stays the row's.
+/// as the row's `id` when the feed does not list that row, so its key stays the row's.
 fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
     let mut r = Row {
         profile: profiles
@@ -303,7 +307,7 @@ pub fn finished(items: &[Item]) -> Vec<Row> {
 
 /// The pipeline states that list tasks, each with a [`preset`], plus `active`, the work in
 /// progress across them ([`ACTIVE`]): Flow's chip for it is no pipeline state, so no rail node
-/// reads its count (ar-8550).
+/// reads its count.
 pub const PRESET_STAGES: [&str; 8] = [
     "inbox", "backlog", "queued", HELD, "running", "review", "done", "active",
 ];
@@ -317,7 +321,7 @@ pub const ACTIVE: [&str; 4] = ["queued", HELD, "running", "review"];
 
 /// The states whose rail count is one figure every surface reads, never their table's total: done
 /// (`Queue::done_today`) and the inbox and the agent board (the board feed's two counts,
-/// `flow::Board`), so [`stage_counts`] leaves them out (`flow::Ctx::sourced`, ar-8396, ar-8423).
+/// `flow::Board`), so [`stage_counts`] leaves them out (`flow::Ctx::sourced`).
 pub const SOURCED: [&str; 3] = ["inbox", "backlog", "done"];
 
 /// The query a stage's list is: Flow's table for that state reads `/api/tasks/<stage>`, the rail
@@ -339,7 +343,7 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
 /// Each queue stage's count, its [`preset`]'s rows on the list's first chip: the rail's numbers,
 /// so a count and the list it opens never disagree. Done, the inbox and the backlog read the one
 /// figure every surface shows (`flow::Ctx::sourced`), while their lists move after it, so they
-/// have none here (ar-8396, ar-8423).
+/// have none here.
 pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<String, u64> {
     use crate::table::View;
     PRESET_STAGES
@@ -353,9 +357,25 @@ pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<Str
         .collect()
 }
 
+/// The rail's queue-state counts ([`stage_counts`]) over the queue's items alone: a queue stage's
+/// rows are its live items, one per board row (`by_row`), whether or not the feed carries the row,
+/// and an inbox line, a candidate or a done item moves none of them. So every surface that holds
+/// the queue (the bar's chain, the hub, agent-web) counts the list agent-web's Flow table shows
+/// (ar-12766).
+pub fn queue_counts(items: &[Item]) -> std::collections::BTreeMap<String, u64> {
+    let rows = all(&Sources {
+        feed: &Feed::default(),
+        items,
+        inbox: &[],
+        candidates: &[],
+        done_since: i64::MAX,
+    });
+    stage_counts(&rows, "")
+}
+
 /// An item row's queue facts, joined on the item's slug: its start place, its minutes in state
 /// and running, what it waits on, its own session's CI word, and the stuck word when it is stuck.
-/// The words are `QueueRow`'s cells, so the two never say it differently.
+/// The words are `QueueRow`'s own, so the two never say it differently.
 pub fn with_queue(rows: &mut [Row], queue: &[crate::queue::QueueRow]) {
     let by: HashMap<&str, &crate::queue::QueueRow> =
         queue.iter().map(|q| (q.item.slug.as_str(), q)).collect();
@@ -375,12 +395,11 @@ pub fn queue_row(q: &crate::queue::QueueRow) -> Row {
 }
 
 fn put_queue(r: &mut Row, q: &crate::queue::QueueRow) {
-    use crate::table::Row as _;
     r.order = q.start.map(|n| n as u64);
     r.r#in = q.timing.in_state;
     r.run = q.timing.run;
-    r.hold = q.val("hold").shown().map(|h| Shown::note(&h));
-    r.ci = q.val("ci").shown();
+    r.hold = q.hold().map(|h| Shown::note(&h));
+    r.ci = q.ci();
     r.stuck = q.stuck().then(|| q.state_word().to_string());
     r.stuck_why = q
         .stuck()
@@ -439,6 +458,9 @@ mod tests {
             hash: None,
             says: None,
             off: false,
+            writer: None,
+            trace: None,
+            row: None,
         }
     }
 

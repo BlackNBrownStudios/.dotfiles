@@ -1,22 +1,19 @@
-//! agent-land `--outage`, the break-glass merge during a GitHub Actions incident, as `agent-land store`
-//! ops: its gate, the worker run and the record a merge past the gate leaves. The landing (`run`)
-//! keeps the two `git fetch`es, the head checks it already reads (no workflow, open runs) and `add_step`.
+//! agent-land `--outage`, the break-glass merge during a GitHub Actions incident: its gate, the worker run and the
+//! record a merge past the gate leaves. The landing (`run`) keeps the two `git fetch`es, the head checks it already
+//! reads (no workflow, open runs) and `add_step`.
 //!
-//! Ops that take the landing (`--pr --repo --fj --pr-ref --base`, the held token on stdin); each prints
-//! its answer on stdout, or the line saying why not with exit 1:
-//! - `outage-gate --remote R --head-ref H --open-runs N`: two lines, the picked files (space
-//!   separated, may be empty) then the open incidents.
-//! - `outage-run --head SHA --base-sha SHA --files F`: the lint and the picked files on a fleet worker,
-//!   progress on stderr; two lines, the test count (may be empty) then the worker.
-//! - `outage-note --incident I --worker W --tests N`: the body's Outage-land line, written and printed.
-//! - `outage-recall`: the Outage-land line a merged PR's body holds, nothing for none; always exit 0.
-//! - `outage-record --merged SHA --line L`: `add_step`'s slug, tags, label, title and
-//!   detail, one a line.
+//! The landing's calls (`gate::writes`), each on its PR (`pr::Pr`) and base; each prints its answer on stdout, or the
+//! line saying why not with exit 1:
+//! - `answer_gate`: two lines, the picked files (space separated, may be empty) then the open incidents.
+//! - `answer_run`: the lint and the picked files on a fleet worker, progress on stderr; two lines, the test count (may
+//!   be empty) then the worker.
+//! - `answer_note`: the body's Outage-land line, written and printed.
+//! - `answer_recall`: the Outage-land line a merged PR's body holds, nothing for none; always exit 0.
+//! - `answer_record`: `add_step`'s slug, tags, label, title and detail, one a line.
+//! - `answer_incident`: GitHub's open incidents on a `COMPONENTS` component, `<name> (<impact>)` joined by "; " (empty
+//!   for none), exit 1 when provider-status read no ok or incident row (the checks wait).
 //!
-//! The rest:
-//! - `outage-incident`: GitHub's open incidents on a `COMPONENTS` component, `<name> (<impact>)` joined by
-//!   "; " (empty for none), exit 1 when provider-status read no ok or incident row (the
-//!   checks wait).
+//! The `agent-land store` ops a worker runs over ssh:
 //! - `outage-probe --slug O/R -- CHECKOUT...`: on a worker, exit 0 when one of the checkouts is that
 //!   repo's and docker answers.
 //! - `outage-worker --slug O/R --pr N --head SHA --base-sha SHA --files F -- CHECKOUT...`: on a worker,
@@ -32,13 +29,13 @@ use std::process::{Command, Stdio};
 use agent_core::forge::remote;
 
 use super::checks::TIMED_OUT;
-use super::cli::NO_ANSWER;
+use super::cli::{answer, NO_ANSWER};
 use super::gate::ctx::{git, run};
 use super::plumb::{lastline, push_why};
-use super::pr::{body_of, gh, gh_text, pr_args, Pr, PR_FLAGS};
-use crate::call::{emit, need, strs, Call};
-use crate::json::{self, Value};
-use crate::signals::{self, SIGHUP, SIGINT, SIGTERM};
+use super::pr::{body_of, gh, gh_text, pr_args, Pr};
+use fleet_base::call::{emit, need, strs, Call};
+use fleet_base::json::{self, Value};
+use fleet_base::signals::{self, SIGHUP, SIGINT, SIGTERM};
 
 /// The provider-status components whose open incident is a GitHub Actions outage.
 const COMPONENTS: [&str; 2] = ["Actions", "Webhooks"]; // mechanism: the status page's own component names
@@ -63,28 +60,12 @@ const TIERS: [&str; 5] = ["unit", "integ", "rust", "notes", "ui"]; // mechanism:
 /// (a check run only when the pick names files, with `FILES=<them>` added).
 const REPO_FILE: &str = ".agent-land/outage";
 
-/// The ops this module answers, each with the words it takes (probe and worker take any number).
-pub(super) const OPS: [(&str, usize); 8] = [
-    ("outage-incident", 0),
-    ("outage-gate", 0),
-    ("outage-run", 0),
-    ("outage-note", 0),
-    ("outage-recall", 0),
-    ("outage-record", 0),
-    ("outage-probe", 0),
-    ("outage-worker", 0),
-];
+/// The ops a worker runs, each with the words it takes (any number: its checkouts).
+pub(super) const OPS: [(&str, usize); 2] = [("outage-probe", 0), ("outage-worker", 0)];
 
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
-    // The landing names the base on every call.
-    let of = |own: &[&str]| PR_FLAGS.contains(&k) || k == "--base" || own.contains(&k);
     match op {
-        "outage-gate" => of(&["--remote", "--head-ref", "--open-runs"]),
-        "outage-run" => of(&["--head", "--base-sha", "--files"]),
-        "outage-note" => of(&["--incident", "--worker", "--tests"]),
-        "outage-recall" => of(&[]),
-        "outage-record" => of(&["--merged", "--line"]),
         "outage-probe" => k == "--slug",
         "outage-worker" => ["--slug", "--pr", "--head", "--base-sha", "--files"].contains(&k),
         _ => false,
@@ -98,7 +79,7 @@ fn quiet_secs(given: &str) -> u64 {
 }
 
 fn cut(sha: &str) -> &str {
-    sha.get(..12).unwrap_or(sha)
+    crate::text::prefix(sha, 12)
 }
 
 /// The open incidents in provider-status's `--json GitHub` output; None when it holds no ok or
@@ -127,8 +108,7 @@ fn incidents(status: &str) -> Option<String> {
 }
 
 fn read_incidents() -> Option<String> {
-    let bin = crate::var_or("PROVIDER_STATUS_BIN", "provider-status");
-    let (_, out, _) = run(Command::new(bin)
+    let (_, out, _) = run(Command::new("provider-status")
         .args(["--json", "GitHub"])
         .stdin(Stdio::null()));
     incidents(&out)
@@ -220,7 +200,7 @@ fn quiet(pr: &Pr, remote: &str, head_ref: &str, open_runs: &str) -> Result<(), S
             "{open_runs} runs are open on the head {short}, so the gate judges it: agent-land {n} without --outage"
         ));
     }
-    let window = quiet_secs(&crate::var("AGENT_LAND_OUTAGE_QUIET"));
+    let window = quiet_secs(&fleet_base::var("AGENT_LAND_OUTAGE_QUIET"));
     let head = git(&["rev-parse", "HEAD"])?;
     let tracking = format!("refs/remotes/{remote}/{head_ref}");
     let log = git(&["reflog", "--date=unix", "--format=%H %gd", &tracking]).unwrap_or_default();
@@ -330,14 +310,11 @@ fn pick(pr: &Pr, remote: &str, base: &str) -> Result<String, String> {
     let top = git(&["rev-parse", "--show-toplevel"])
         .map_err(|e| format!("git rev-parse --show-toplevel: {e}"))?;
     let upstream = format!("{remote}/{base}");
-    let pick = match std::env::var("AGENT_LAND_OUTAGE_PICK") {
-        Ok(p) if !p.is_empty() => p,
-        _ => repo_steps(&top, &upstream)?
-            .iter()
-            .find(|l| l.verb == "pick")
-            .map(|l| format!("{top}/{}", l.words[0]))
-            .unwrap_or_default(),
-    };
+    let pick = repo_steps(&top, &upstream)?
+        .iter()
+        .find(|l| l.verb == "pick")
+        .map(|l| format!("{top}/{}", l.words[0]))
+        .unwrap_or_default();
     if !std::fs::metadata(&pick).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
         return Err(format!(
             "{top} has no test pick ({REPO_FILE} on {upstream}), so no outage run can stand in for its CI"
@@ -363,7 +340,13 @@ fn picked(n: &str, pick: &str, mb: &str) -> Result<String, String> {
 // run that reached the remote the quiet time ago or more, and a pick the worker can run in minutes. Each
 // refusal names the normal landing, which outage_wait carries to recovery. That the caller is the human
 // is checked by the landing, with --admin's.
-fn gate(c: &Call, pr: &Pr) -> Result<(String, String), String> {
+fn gate(
+    pr: &Pr,
+    base: &str,
+    remote: &str,
+    head_ref: &str,
+    open_runs: &str,
+) -> Result<(String, String), String> {
     let n = &pr.n;
     // gate: al-outage-land
     let inc = read_incidents().ok_or_else(|| {
@@ -372,10 +355,8 @@ fn gate(c: &Call, pr: &Pr) -> Result<(String, String), String> {
     if inc.is_empty() {
         return Err(format!("provider-status names no open GitHub incident on Actions or Webhooks, so the gate stands: agent-land {n} waits for the checks"));
     }
-    let flag = |k: &str| c.flag(k).unwrap_or("");
-    let (base, remote) = (flag("--base"), flag("--remote"));
     bypass(pr, base)?;
-    quiet(pr, remote, flag("--head-ref"), flag("--open-runs"))?;
+    quiet(pr, remote, head_ref, open_runs)?;
     Ok((pick(pr, remote, base)?, inc))
 }
 
@@ -424,7 +405,7 @@ fn counted(out: &str) -> Option<&str> {
 fn first_worker(ssh: &str, slug: &str) -> Result<(String, Vec<String>), String> {
     let found = workers(
         &crate::hosts::roster(),
-        &crate::var("AGENT_LAND_OUTAGE_WORKERS"),
+        &fleet_base::var("AGENT_LAND_OUTAGE_WORKERS"),
         &crate::hosts::this_host(),
     )?;
     first_of(&found, ssh, slug)
@@ -473,11 +454,9 @@ fn failed_run(n: &str, w: &str, rc: i32, limit: u64, text: &str) -> String {
 /// The lint and the picked files on a fleet worker, in the test image there, never on this machine
 /// (AGENTS.md, "Tests: CI is the gate"). The worker tests the PR head as GitHub serves it, merged into
 /// the base the gate fetched. The test count (empty when none was printed) and the worker.
-fn run_on_worker(c: &Call, pr: &Pr) -> Result<(String, String), String> {
+fn run_on_worker(pr: &Pr, head: &str, bsha: &str, files: &str) -> Result<(String, String), String> {
     let n = &pr.n;
     let slug = pr.owner_repo();
-    let (head, bsha) = (need(c, "--head")?, need(c, "--base-sha")?);
-    let files = c.flag("--files").unwrap_or("");
     let ssh = crate::hosts::host_run();
     let (w, repos) = first_worker(&ssh, slug)?;
     let limit = RUN_TIMEOUT_S;
@@ -515,18 +494,12 @@ fn with_line(body: &str, line: &str) -> String {
     format!("{}\n\n{line}\n", kept.join("\n").trim_end_matches('\n'))
 }
 
-/// Just before the merge the PR body gets the Outage-land line. It is the record `outage-record` reads
-/// after the merge, a re-run on the merged PR included, so a body that cannot be written merges nothing.
-fn note(c: &Call, pr: &Pr) -> Result<String, String> {
-    let flag = |k: &str| c.flag(k).unwrap_or("");
-    let tests = Some(flag("--tests"))
-        .filter(|t| !t.is_empty())
-        .unwrap_or("?");
-    let line = format!(
-        "{MARK}GitHub: {}, {}, {tests} tests",
-        flag("--incident"),
-        flag("--worker")
-    );
+/// Just before the merge the PR body gets the Outage-land line, naming INCIDENT, the WORKER and its TESTS. It is the
+/// record `answer_record` reads after the merge, a re-run on the merged PR included, so a body that cannot be written
+/// merges nothing.
+fn note(pr: &Pr, incident: &str, worker: &str, tests: &str) -> Result<String, String> {
+    let tests = Some(tests).filter(|t| !t.is_empty()).unwrap_or("?");
+    let line = format!("{MARK}GitHub: {incident}, {worker}, {tests} tests");
     let body = body_of(pr).map_err(|e| format!("{} pr view: {e}", api(pr)))?;
     let a = pr_args(pr, "edit", &["--body-file", "-"]);
     gh(&a, Some(with_line(&body, &line).as_bytes()), pr).map_err(|f| {
@@ -568,7 +541,7 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
     let short = repo.rsplit_once('/').map_or(repo, |(_, r)| r);
     let slug = format!("outage-ci-{}-{short}", pr.n);
     // Local time, as agent-queue reads an at: tag (ar-9207).
-    let at = crate::clock::local_minute(now + RECHECK_S);
+    let at = fleet_base::clock::local_minute(now + RECHECK_S);
     let pr_ref = &pr.pr_ref;
     let detail = format!(
         "{pr_ref} merged at {} by agent-land --outage ({line}). No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R {repo} --ref {base} and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set {slug} tags=at:<an hour on> and stop.",
@@ -585,9 +558,9 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
 
 /// The `--dry-run` line.
 pub(super) fn plan(pr: &str) -> String {
-    let quiet = quiet_secs(&crate::var("AGENT_LAND_OUTAGE_QUIET"));
+    let quiet = quiet_secs(&fleet_base::var("AGENT_LAND_OUTAGE_QUIET"));
     let limit = RUN_TIMEOUT_S;
-    let given = crate::var("AGENT_LAND_OUTAGE_WORKERS");
+    let given = fleet_base::var("AGENT_LAND_OUTAGE_WORKERS");
     let workers = if given.is_empty() {
         "the roster peers but the workstation"
     } else {
@@ -614,7 +587,7 @@ fn step(cmd: &mut Command) -> bool {
         cmd.stderr(Stdio::from(out));
     }
     signals::caught().is_none()
-        && crate::status(cmd.stdin(Stdio::null())).is_ok_and(|s| s.success())
+        && fleet_base::status(cmd.stdin(Stdio::null())).is_ok_and(|s| s.success())
 }
 
 /// The run's worktree and private refs, removed on drop.
@@ -632,7 +605,7 @@ impl Scratch {
     }
 
     fn remove_worktree(&self) {
-        let _ = crate::output(
+        let _ = fleet_base::output(
             self.git()
                 .args(["worktree", "remove", "--force"])
                 .arg(&self.dir)
@@ -645,7 +618,7 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         self.remove_worktree();
         for r in &self.refs {
-            let _ = crate::output(
+            let _ = fleet_base::output(
                 self.git()
                     .args(["update-ref", "-d", r])
                     .stdin(Stdio::null()),
@@ -791,7 +764,7 @@ fn probe(c: &Call) -> Result<i32, String> {
         emit(why);
         return Ok(NOT_STARTED);
     }
-    let docker = crate::status(
+    let docker = fleet_base::status(
         Command::new("docker")
             .args(["info", "--format", "{{.ServerVersion}}"])
             .stdin(Stdio::null()),
@@ -807,7 +780,7 @@ fn worker(c: &Call) -> Result<i32, String> {
         files: c.flag("--files").unwrap_or(""),
     };
     let cache = agent_core::paths::env_path("XDG_CACHE_HOME")
-        .unwrap_or_else(|| PathBuf::from(crate::var("HOME")).join(".cache"));
+        .unwrap_or_else(|| PathBuf::from(fleet_base::var("HOME")).join(".cache"));
     signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
     let got = checkout(need(c, "--slug")?, &c.words)
         .map_err(|why| (NOT_STARTED, why))
@@ -826,51 +799,62 @@ fn worker(c: &Call) -> Result<i32, String> {
     })
 }
 
-/// An answer on stdout, or the line saying why not with exit 1.
-fn answer(got: Result<String, String>) -> i32 {
-    match got {
-        Ok(text) => {
-            emit(text);
-            0
-        }
-        Err(why) => {
-            emit(why);
-            NO_ANSWER
-        }
-    }
+/// The open incidents, printed; exit 1 when none could be read.
+pub(super) fn answer_incident() -> i32 {
+    read_incidents().map_or(NO_ANSWER, |inc| {
+        emit(inc);
+        0
+    })
 }
 
-pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    if !matches!(c.op.as_str(), "outage-probe" | "outage-worker") {
-        super::cli::words(c, 0)?;
+/// `gate`'s picked files and incidents, a line each.
+pub(super) fn answer_gate(
+    pr: &Pr,
+    base: &str,
+    remote: &str,
+    head_ref: &str,
+    open_runs: &str,
+) -> i32 {
+    answer(
+        gate(pr, base, remote, head_ref, open_runs).map(|(files, inc)| format!("{files}\n{inc}")),
+    )
+}
+
+/// `run_on_worker`'s test count and worker, a line each.
+pub(super) fn answer_run(pr: &Pr, head: &str, base_sha: &str, files: &str) -> i32 {
+    answer(
+        run_on_worker(pr, head, base_sha, files)
+            .map(|(tests, worker)| format!("{tests}\n{worker}")),
+    )
+}
+
+/// `note`'s Outage-land line.
+pub(super) fn answer_note(pr: &Pr, incident: &str, worker: &str, tests: &str) -> i32 {
+    answer(note(pr, incident, worker, tests))
+}
+
+/// `recall`'s line; always 0.
+pub(super) fn answer_recall(pr: &Pr) -> i32 {
+    recall(pr);
+    0
+}
+
+/// `record`'s fields of the merge MERGED onto BASE past the gate LINE names, one a line.
+pub(super) fn answer_record(pr: &Pr, base: &str, merged: &str, line: &str) -> i32 {
+    let now = agent_core::now_secs() as i64;
+    for field in record(pr, base, merged, line, now) {
+        emit(field);
     }
-    let pr = Pr::of(c);
-    let flag = |k: &str| c.flag(k).unwrap_or("");
-    Ok(match c.op.as_str() {
-        "outage-incident" => read_incidents().map_or(NO_ANSWER, |inc| {
-            emit(inc);
-            0
-        }),
-        "outage-gate" => answer(gate(c, &pr).map(|(files, inc)| format!("{files}\n{inc}"))),
-        "outage-run" => {
-            answer(run_on_worker(c, &pr).map(|(tests, worker)| format!("{tests}\n{worker}")))
-        }
-        "outage-note" => answer(note(c, &pr)),
-        "outage-recall" => {
-            recall(&pr);
-            0
-        }
-        "outage-record" => {
-            let now = agent_core::now_secs() as i64;
-            for field in record(&pr, flag("--base"), flag("--merged"), flag("--line"), now) {
-                emit(field);
-            }
-            0
-        }
-        "outage-probe" => probe(c)?,
-        "outage-worker" => worker(c)?,
-        op => return Err(format!("no op {op}")),
-    })
+    0
+}
+
+/// The worker's ops (`OPS`).
+pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
+    match c.op.as_str() {
+        "outage-probe" => probe(c),
+        "outage-worker" => worker(c),
+        op => Err(format!("no op {op}")),
+    }
 }
 
 #[cfg(test)]

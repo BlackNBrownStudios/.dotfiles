@@ -31,7 +31,8 @@ pub struct Event<'a> {
 /// The wake lib's name in the shared `lib/`.
 pub(crate) const WAKE_LIB: &str = "dispatch-wake.sh";
 
-/// `dispatch-wake.sh <verb> <why>`: `wake`, or `holder` for the lease holder's. Its failures are its own.
+/// `dispatch-wake.sh <verb> <arg>`: `wake` or `holder` (the lease holder's) with a why, or
+/// `release-holder` (agent-hold's release), whose arg is unused. Its failures are its own.
 pub(crate) fn wake(lib: &str, verb: &str, why: &str) {
     if lib.is_empty() {
         return;
@@ -41,7 +42,7 @@ pub(crate) fn wake(lib: &str, verb: &str, why: &str) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::output(&mut cmd);
+    let _ = fleet_base::output(&mut cmd);
 }
 
 /// chain_event: `notes ingest record --stage <stage> --action <action> --from <from> <flags> -- <text>`,
@@ -67,7 +68,7 @@ pub fn chain_event(stage: &str, action: &str, from: &str, text: &str, flags: &[(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    let err = match crate::output(&mut cmd) {
+    let err = match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => return,
         Ok(o) => String::from_utf8_lossy(&o.stderr)
             .trim_end_matches('\n')

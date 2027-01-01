@@ -5,7 +5,7 @@
 //! cadence); this module adds what `notes` does not own, the project's open asks (agent-ask's
 //! store, read in process) and live queue items (`agent-queue`), and says the words. A source
 //! that fails is named in `errors` and the rest of the space still shows. Field list: notes-cli
-//! README, "The project page".
+//! docs/projects.md, "The JSON readers".
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -203,7 +203,7 @@ pub fn cadence_says(c: &Cadence) -> String {
 
 /// The page: `notes projects <name> --json`, and the project's asks and active queue items. On a
 /// runner that runs on two threads (`Runner::shared`) the three read side by side: one after the
-/// other they were 1.5 s of the cold page's 2.3 s critical path on razer (ar-8853).
+/// other they were 1.5 s of the cold page's 2.3 s critical path on razer.
 pub fn read(runner: &dyn Runner, name: &str) -> Result<Space, String> {
     if !crate::projects::safe_name(name) {
         return Err(format!("refusing project name {name:?}"));
@@ -287,7 +287,7 @@ mod tests {
     fn the_page_joins_only_this_projects_asks_and_queue_items() {
         let queue = r#"{"slug":"a-1","state":"running","project":"garden"}
 {"slug":"a-2","state":"queued","project":"other"}"#;
-        let store = crate::boards::TestAsks::new(
+        let store = crate::boards::test_asks(
             "space",
             "G1\tgarden\t\tpending\tquestion\tDig?\nO1\tother\t\tpending\tquestion\tSow?",
         );

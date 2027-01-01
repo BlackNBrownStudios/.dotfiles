@@ -113,7 +113,7 @@ pub struct Alert {
 impl Alert {
     /// A state word's hue where `vocab::tone` has none or another: no owner and unfixed are
     /// broken, a fix in hand needs a look.
-    const TONES: &'static [(&'static str, Tone)] = &[
+    const STATE_TONES: &'static [(&'static str, Tone)] = &[
         ("no owner", Tone::Bad),
         ("unfixed", Tone::Bad),
         ("fixing", Tone::Warn),
@@ -127,7 +127,7 @@ impl Alert {
             Level::Warn => Tone::Warn,
             _ => Tone::Neutral,
         };
-        self.state_level = vocab::tone(Self::TONES, &self.state).unwrap_or(Tone::Ok);
+        self.state_level = vocab::tone(Self::STATE_TONES, &self.state).unwrap_or(Tone::Ok);
         self.pages.iter_mut().for_each(Alert::settle);
     }
 
@@ -163,7 +163,6 @@ impl Row for Alert {
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["sev", "since", "state"];
     const STATUS: &'static str = "state";
-    const TONES: &'static [(&'static str, Tone)] = Alert::TONES;
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| match s {
@@ -223,10 +222,13 @@ impl Row for Alert {
         .join("\n")
         .to_lowercase()
     }
+
+    fn tone(&self, chip: &str) -> Option<Tone> {
+        vocab::tone(Alert::STATE_TONES, chip)
+    }
 }
 
-/// Watches, the Alerts tab's table of every one, the paused too (Settings' Watches until
-/// 2026-12-18). The reader's order (live worst first, then the paused) is the default; the state
+/// Watches, the Alerts tab's table of every one, the paused too. The reader's order (live worst first, then the paused) is the default; the state
 /// tiles split it, so no fold hides the ok ones. A paused watch keeps the state it froze at but is
 /// under `paused` only, so `trip` counts what still fires.
 impl Row for Watch {
@@ -244,8 +246,6 @@ impl Row for Watch {
     // trip and error red, ok green, new plain (`vocab::tone`); paused and quarantined warn.
     const STATES: &'static [&'static str] =
         &["all", "trip", "error", "new", "ok", "quarantined", "paused"];
-    const TONES: &'static [(&'static str, Tone)] =
-        &[("quarantined", Tone::Warn), ("paused", Tone::Warn)];
     const FACETS: &'static [&'static str] = &["severity", "project", "system"];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "since"];
@@ -303,6 +303,10 @@ impl Row for Watch {
         ]
         .join("\n")
         .to_lowercase()
+    }
+
+    fn tone(&self, chip: &str) -> Option<Tone> {
+        matches!(chip, "quarantined" | "paused").then_some(Tone::Warn)
     }
 }
 
@@ -365,7 +369,7 @@ pub struct Alerts {
     /// The alert senders' pages of the last `DAYS`, newest first, the first `FOLD_ROWS`.
     pub history: Vec<Action>,
     /// Every watch (`runner::every_watch`), tripped and errors first, the paused last, each with
-    /// its pause and quarantine: Settings' Watches until 2026-12-18.
+    /// its pause and quarantine.
     pub watches: Vec<Watch>,
     pub counts: Counts,
     /// The count each inner tab's label carries (`layout`'s Alerts strip), from `counts`: every
@@ -601,7 +605,7 @@ pub fn machinery(infra: &Infra) -> Vec<String> {
 
 /// One repo with runs waiting and stuck (`waiting{stuck="true"}`): its branches, its oldest age and
 /// its runs' workflows. The exporter has a series per workflow run and a push starts several, so one
-/// row each read as one run listed 2-4 times (ar-4358); one row per branch still listed a repo's
+/// row each read as one run listed 2-4 times; one row per branch still listed a repo's
 /// ghost runs as 11 high rows of one fault. Alerts' rows
 /// and the CI card's Stuck count both read this one list.
 #[derive(Debug, PartialEq)]
@@ -784,7 +788,7 @@ fn order(a: &Alert) -> (usize, usize, i64, String) {
 /// The hue a severity gives a firing row (rule 5), the one colour rule for every watch and
 /// alert: only urgent (critical: prod, the home cluster, the fleet dead) is red; high and normal
 /// need a look; low and none are neither (a firing watch still floors at amber, `Alert::hue`).
-/// The human, 2026-12-15: red means critical only.
+/// The human's rule: red means critical only.
 pub(crate) fn sev_hue(sev: &str) -> Level {
     match sev {
         "urgent" => Level::Red,
@@ -911,7 +915,7 @@ fn machinery_rows(infra: &Infra, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
 }
 
 /// One amber row per standing hold, oldest first: only the human releases one, so it stands until
-/// they do (ar-4645); a hold is not a critical system, so it is never red. Its owner is the `hold-age` watch's fix item, when one is filed; a row opens
+/// they do; a hold is not a critical system, so it is never red. Its owner is the `hold-age` watch's fix item, when one is filed; a row opens
 /// to the hold's reason and to `agent-hold show`.
 fn hold_rows(list: Vec<Hold>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
     holds::standing(list, now)
@@ -1291,7 +1295,7 @@ pub fn head_word(level: Level) -> String {
 
 /// Sentinel's watch and state directories as this process's environment says.
 pub fn watch_dirs() -> (std::path::PathBuf, std::path::PathBuf) {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::plans::home();
     runner::watch_dirs(&home, |k| std::env::var(k).unwrap_or_default())
 }
 

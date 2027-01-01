@@ -16,12 +16,13 @@ use super::rowfacts::sig;
 use super::verdicts::{self, Stamp};
 use super::{feed, key_text, suggest, sys, walk};
 use crate::ask::sys::{run, Opt};
-use crate::call::say;
 use crate::dispatch_constants::{
     DISPATCH_TWIN_CHARS, DISPATCH_TWIN_DAYS, DISPATCH_TWIN_MIN, DISPATCH_TWIN_TOP,
 };
-use crate::json::{self, Value};
+use agent_core::md;
 use agent_core::sheet_rows::is_row_id;
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -30,9 +31,9 @@ use std::path::{Path, PathBuf};
 // mechanism: a prompt's size, and every row is asked; no operator choice
 pub(super) const BATCH: usize = 40;
 // mechanism: agentctl-run's exit for a budget stop
-const EX_BUDGET: i32 = crate::EX_TEMPFAIL;
+const EX_BUDGET: i32 = fleet_base::EX_TEMPFAIL;
 /// The decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule
-/// skip may name besides the capabilities.md keys, unless DISPATCH_HUMAN_CLASSES sets its own.
+/// skip may name besides the capabilities.md keys.
 const HUMAN_CLASSES: &str = "knowledge external taste";
 /// The judge call, unless DISPATCH_JUDGE_CMD sets its own (a word list: the tests' stub).
 const JUDGE_CMD: &str = "agentctl-run --agent dispatch-judge";
@@ -77,8 +78,8 @@ impl Judge {
                 return Err(format!("no readable schema with a verdicts array at {s}"));
             }
         }
-        let words = |v: String| v.split_whitespace().map(String::from).collect::<Vec<_>>();
-        let classes = words(crate::var_or("DISPATCH_HUMAN_CLASSES", HUMAN_CLASSES));
+        let split = |v: &str| v.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let classes = split(HUMAN_CLASSES);
         let keys = agent_core::capabilities::keys(&doc).join("\n");
         let rules = Value::Arr(
             crate::judge::rules(&policy)
@@ -93,7 +94,7 @@ impl Judge {
             psig,
             doc,
             schema,
-            cmd: words(crate::var_or("DISPATCH_JUDGE_CMD", JUDGE_CMD)),
+            cmd: split(&crate::var_or("DISPATCH_JUDGE_CMD", JUDGE_CMD)),
             file: crate::dispatch_conf::verdicts_file(),
             why: String::new(),
         })
@@ -203,7 +204,7 @@ impl Judge {
 
     fn stamp<'a>(&'a self, cid: &'a str) -> Stamp<'a> {
         Stamp {
-            at: crate::clock::local_is(crate::clock::now()),
+            at: fleet_base::clock::local_is(fleet_base::clock::now()),
             policy: &self.psig,
             call: cid,
         }
@@ -467,7 +468,7 @@ fn work(rows: &str) -> String {
         .collect();
     let rows = json::values(rows);
     // Each row's text, then each item's title (else its task's first line), as the titles the row
-    // grammar's home, `notes row parse`, reads out of them: no type, area, hashtag or stamp.
+    // grammar's home, `agent_core::md`, reads out of them: no type, area, hashtag or stamp.
     let flat = |s: String| s.replace(['\r', '\n', '\t'], " ");
     let texts: Vec<String> = rows
         .iter()
@@ -485,19 +486,7 @@ fn work(rows: &str) -> String {
             })
         }))
         .collect();
-    let parsed = sys::read(&["notes", "row", "parse"], Some(&(texts.join("\n") + "\n")));
-    if !parsed.ok() {
-        say(
-            sys::TOOL,
-            "judge: notes row parse failed, so no row is shown the work near it",
-        );
-        return String::new();
-    }
-    let titles: Vec<String> = parsed
-        .out
-        .split('\n')
-        .map(|l| l.split('\t').nth(2).unwrap_or("").to_string())
-        .collect();
+    let titles: Vec<String> = texts.iter().map(|t| md::row_title_field(t)).collect();
     near(&rows, &items, &titles)
 }
 

@@ -329,7 +329,7 @@ fn an_ask_finds_its_session_by_claude_session_never_by_name() {
 
 #[test]
 fn a_session_whose_every_ask_is_parked_is_not_a_needs_you_row() {
-    // The human parked its ask, so agent-ask lists it nowhere and the row waits on the human's later step (ar-7872).
+    // The human parked its ask, so agent-ask lists it nowhere and the row waits on the human's later step.
     let mut st = state();
     st["asks"] = json!([]);
     st["sessions"][0]["parked_asks"] = json!(1);
@@ -1201,7 +1201,7 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
         e.len() == 1 && e[0].full().starts_with("fleet state stopped reporting at "),
         "{e:?}"
     );
-    // a read still on its way is reading, never "no fleet state yet" (ar-919)
+    // a read still on its way is reading, never "no fleet state yet"
     let errs = build(None, None, None, None, NOW).errors;
     assert!(errs.iter().any(|e| e == "fleet state: reading"), "{errs:?}");
     assert!(
@@ -1215,7 +1215,7 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
 }
 
 /// Needs you lists only what cannot wait: an ask the judge levelled below critical goes to
-/// `decisions` (the briefing's daily batch), never into Needs you or its count (ar-4072).
+/// `decisions` (the briefing's daily batch), never into Needs you or its count.
 #[test]
 fn a_levelled_ask_is_a_decision_not_a_need() {
     let mut st = state();
@@ -1245,8 +1245,7 @@ fn a_levelled_ask_is_a_decision_not_a_need() {
 }
 
 /// A levelled ask that blocks an epic idle past the bar holds work: it leaves the daily batch,
-/// pages once with the epic and its idle hours, and a levelled ask holding nothing stays a decision
-/// (ar-11606).
+/// pages once with the epic and its idle hours, and a levelled ask holding nothing stays a decision.
 #[test]
 fn a_levelled_ask_blocking_an_idle_epic_pages_with_the_epic_and_its_hours() {
     let mut st = state();
@@ -1268,7 +1267,7 @@ fn a_levelled_ask_blocking_an_idle_epic_pages_with_the_epic_and_its_hours() {
 
 /// A levelled ask that an agent board row not started waits on holds work: it counts in Needs you
 /// and says how many rows, but pages no more than before. A levelled ask with no row, or whose
-/// row is started (no group), stays a decision (ar-12598).
+/// row is started (no group), stays a decision.
 #[test]
 fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
     use agent_core::board_count::{RowGroup, ON_HUMAN};
@@ -1322,6 +1321,66 @@ fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
     // Negative control: with no board read, Ab2 is a decision again.
     let h = build(Some(&st), None, None, None, NOW);
     assert_eq!(ids(&h.decisions), ["Ab2", "a4", "a5"]);
+}
+
+/// Dispatch's merge approval names no task or owner: the item names it, by `merge_ask:`. When
+/// that item works an access-hole or live-exposure row the ask is in Needs you and pages no more
+/// than before; an ordinary levelled merge ask stays a decision.
+#[test]
+fn a_merge_ask_on_a_security_row_needs_you_and_an_ordinary_one_waits_a_day() {
+    let mut st = state();
+    st["asks"] = json!([
+        {"id": "70JCeI", "project": "repo", "question": "Merge PR o/r#1 at 1ef8992?",
+         "kind": "approval", "judge_level": "fleet", "created": 1793894400},
+        {"id": "Plain1", "project": "repo", "question": "Merge PR o/r#2 at 2ab0000?",
+         "kind": "approval", "judge_level": "fleet", "created": 1793894400},
+    ]);
+    let review = |slug: &str, why: &str, ask: &str| {
+        let mut i = item(slug, State::Review, None);
+        i.item_text = format!("fix(net): close {slug} #why/{why} #high");
+        i.extra
+            .insert("merge_ask".into(), json!(format!("{ask} 1ef8992")));
+        i
+    };
+    let q = Queue {
+        items: vec![
+            review("ssh", "access-hole", "70JCeI"),
+            review("plain", "runtime-fault", "Plain1"),
+        ],
+        ..Default::default()
+    };
+    let h = build(Some(&st), Some(&q), None, None, NOW);
+    let ids = |l: &[Need]| l.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&h.decisions), ["Plain1"], "{:?}", ids(&h.decisions));
+    let held = h
+        .needs
+        .iter()
+        .find(|n| n.id == "70JCeI")
+        .expect("70JCeI needs you");
+    assert_eq!(held.queue_item.as_deref(), Some("ssh"));
+    assert!(held.score.as_ref().unwrap().security);
+    assert!(!held.pages(), "a security row adds no page");
+    assert_eq!(h.decisions[0].queue_item.as_deref(), Some("plain"));
+    // The item adds nothing to what an ask holds, so an unlevelled merge ask whose item has a
+    // queued dependent pages no more than before.
+    let mut st2 = st.clone();
+    st2["asks"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("judge_level");
+    let mut after = item("next", State::Queued, None);
+    after.deps = Some("ssh".into());
+    let mut q2 = q.clone();
+    q2.items.push(after);
+    let h = build(Some(&st2), Some(&q2), None, None, NOW);
+    let unlevelled = h.needs.iter().find(|n| n.id == "70JCeI").unwrap();
+    assert_eq!(unlevelled.holds(), "");
+    assert!(!unlevelled.pages());
+    // live-exposure is the other security reason.
+    let mut q = q;
+    q.items[1].item_text = "fix(net): close plain #why/live-exposure #urgent".into();
+    let h = build(Some(&st), Some(&q), None, None, NOW);
+    assert!(h.decisions.is_empty(), "{:?}", ids(&h.decisions));
 }
 
 #[test]

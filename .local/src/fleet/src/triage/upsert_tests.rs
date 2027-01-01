@@ -1,6 +1,6 @@
 use super::upsert::{self, Closed, State};
 use super::upsert_run::{self, Ctx, Stop};
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const SPEND: &str = "check(watch): spend tripped since";
 const SPEND_CAUSE: &str = "cause:check.watch:spend+tripped+since origin:fleet-bench";
@@ -216,7 +216,7 @@ fn a_refusal_names_the_row_by_its_last_marker_id() {
 
 #[test]
 fn the_report_is_noop_worked_or_failed_as_bash_said() {
-    let (said, v, w) = upsert::report(&State::default(), 2, "", "");
+    let (said, v, w) = upsert::report(&State::default(), 2, "", "", "");
     assert_eq!(
         (said[0].as_str(), v, w.as_str()),
         (
@@ -230,7 +230,7 @@ fn the_report_is_noop_worked_or_failed_as_bash_said() {
         ..State::default()
     };
     assert_eq!(
-        upsert::report(&owned, 1, "", "p").2,
+        upsert::report(&owned, 1, "", "p", "").2,
         "0 added, 0 refreshed, 1 owned already; p"
     );
     let s = State {
@@ -238,18 +238,36 @@ fn the_report_is_noop_worked_or_failed_as_bash_said() {
         dropped: 2,
         ..State::default()
     };
-    assert_eq!(upsert::report(&s, 1, "x", "").1, "WORKED");
+    assert_eq!(upsert::report(&s, 1, "x", "", "").1, "WORKED");
     let f = State {
         failed: vec!["a".into(), "b".into()],
         ..State::default()
     };
-    let (said, v, w) = upsert::report(&f, 1, "", "");
+    let (said, v, w) = upsert::report(&f, 1, "", "", "");
     assert_eq!(
         (said[1].as_str(), v),
         ("board write failed for a;b", "FAILED")
     );
     assert_eq!(w, "board write failed for a;b; 0 added, 0 refreshed");
     assert_eq!(State::parse(&f.to_json()).unwrap(), f);
+    // ar-12814: a failed store op turns a pass that wrote rows FAILED, one outcome, the op said last
+    let (said, v, w) = upsert::report(&s, 1, "x", "", "triage-human failed (status 1)");
+    assert_eq!(
+        (said.last().unwrap().as_str(), v),
+        ("triage: triage-human failed (status 1)", "FAILED")
+    );
+    assert_eq!(
+        w,
+        "triage-human failed (status 1); 1 added, 0 refreshed, 2 twins dropped, x"
+    );
+    // with a failed board write too, both reasons stay in the one outcome
+    let (said, v, w) = upsert::report(&f, 1, "", "", "triage-promote failed (status 1)");
+    assert_eq!(said.len(), 3);
+    assert_eq!(v, "FAILED");
+    assert_eq!(
+        w,
+        "board write failed for a;b; triage-promote failed (status 1); 0 added, 0 refreshed"
+    );
 }
 
 #[test]

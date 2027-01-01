@@ -80,20 +80,26 @@ ci_download() {
   ls -1dt "$BUILD_DIR/ci"/* | tail -n +3 | while IFS= read -r old; do rm -rf "$old"; done
 }
 
-# ci_bins <rev> <dir> <bin>... -> 0 with each <bin> of CI's deploy build of <rev> in <dir>; else 1, and CI_BINS_WHY.
+# built_key <dir> <target dir> -> the file build_crate (dotfiles-autopull) stamps the last build of <dir> in: one per member or crate, since
+# members share a target dir, so dropping one (ci_bins) leaves the others' builds current.
+built_key() { printf '%s/built-key.%s\n' "$2" "${1##*/}"; }
+
+# ci_bins <rev> <dir> <stamp> <bin>... -> 0 with each <bin> of CI's deploy build of <rev> in <dir>, and <stamp> (built_key
+# of the crate they are) gone; else 1, and CI_BINS_WHY.
 ci_bins() {
-  local into=$2 b
+  local into=$2 stamp=$3 b
   ci_build "$1" || return 1
-  shift 2
+  shift 3
   ci_has "$@" || return 1
   # cargo's stamp says these files are its own build of another key (build_crate): with CI's in their place it is not.
-  mkdir -p "$into" && rm -f "$into"/../built-key.* || { CI_BINS_WHY="$into cannot be written"; return 1; }
+  # Only this crate's: another member's in the shared target dir still names what cargo built there.
+  mkdir -p "$into" && rm -f "$stamp" || { CI_BINS_WHY="$into cannot be written"; return 1; }
   for b in "$@"; do
     install -m 755 "$CI_BINS_DIR/$b" "$into/$b" || { CI_BINS_WHY="$b could not be copied"; return 1; }
   done
 }
 
-# ci_or_kept staged|after -> true when build_at is done with its crate (its locals rev, rel, crate and bins): CI's build of
+# ci_or_kept staged|after -> true when build_at is done with its crate (its locals rev, rel, crate, member and bins): CI's build of
 # it is in place, or the binary on disk stays, since this machine compiles nothing or CI is still building <rev>
 # (ci_running) and the crate is a workspace member (CI never builds a hand-made one). False: cargo builds it.
 # shellcheck disable=SC2154 # build_at's locals
@@ -103,7 +109,10 @@ ci_or_kept() {
   # 4c746910 missed at 15:29, CI's build landed at 15:34, and the round still compiled hub at 15:35 (2026-12-30, ar-12463).
   [ "$1" != after ] || CI_BINS_MISS=''
   # shellcheck disable=SC2086 # bins is a list of names
-  if ci_bins "$rev" "$BUILD_TREE/target/$rel/release" $bins; then
+  if ci_bins "$rev" "$BUILD_TREE/target/$rel/release" "$(built_key "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel")" $bins; then
+    # The stamp a cargo success leaves (build_crate): these files are the build at this key, so a served crate CI put in
+    # place reads current (served_preempt) and cargo does not build it again.
+    printf '%s\n' "$key $bins" >"$(built_key "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel")"
     for b in $bins; do new+="$crate/target/release/$b"$'\n' CI_TOOK+=" $b "; done
     [ "$1" != after ] || after_installed "$new"
     BUILT+=$new
@@ -141,16 +150,38 @@ ci_running() {
   CI_BINS_WHY="CI's run $CI_RUN is still building it"
 }
 
+# ci_broke <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this pass's staged build of <up>
+# failed ($BUILD_TREE/failed, which build_at writes) and a main-bins.yml run of <up> itself, on main or its merge queue,
+# ended in failure with none of <up> open or a success (an open one is ci_running's): <up> builds nowhere, so the failure is the head's, not this host's, and
+# the checkout stays on its old head until a head that builds. Only a workspace member's failure, and only where CI builds for this machine (ci_serves). Why:
+# razer's staged build of 3e154e60 failed on the compile error #8013 fixed, the checkout moved anyway, and store-sync's
+# new bash ran 19 minutes against the old agent-core, which lacked the merge drivers it called: git read each as a
+# conflict and git-sync-notes failed (ar-13044).
+ci_broke() {
+  local broke slug run
+  # only a workspace member's: CI never builds a hand-made crate, so its failure here says nothing of the head
+  broke=$(awk -F'\t' -v r="$4" 'NR == FNR { if ($3 != "") m[$2] = 1; next } { s = $0; sub(/^[^ ]+ [^ ]+ /, "", s) } $0 ~ "^" r " " && s in m { print s }' \
+    <(rust_crates "$4" staged) "$BUILD_TREE/failed" 2>/dev/null | paste -sd ' ' -)
+  [ -n "$broke" ] && ci_serves && slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || return 1
+  run=$(timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?head_sha=$4&per_page=30" --jq "[.workflow_runs[]
+    | select(.head_sha == \"$4\") | select(.head_repository.id == .repository.id)
+    | select(.head_branch == \"main\" or (.head_branch | startswith(\"gh-readonly-queue/main/\")))]
+    | if any(.status != \"completed\" or .conclusion == \"success\") then empty else (map(select(.conclusion == \"failure\"))[0].id // empty) end" 2>/dev/null) || return 1
+  [[ "$run" =~ ^[0-9]+$ ]] || return 1
+  announce "$1: ${4:0:8} does not build ($broke), here or on CI (CI's run $run failed to build it), so $2 stays at ${3:0:8} until a head that builds"
+}
+
 # ci_waits <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this machine compiles nothing, or
 # CI is still building <up> (ci_running, so the pre-merge build ran no cargo), and CI's build of <up> is not here or lacks
 # a staged tool, so the checkout stays on its old head: moved without it, that front refuses the new bash (exit 3). Only a
 # workspace member's tools: CI never builds a hand-made one. Asked of the build itself, since stage_build builds nothing
 # when local files are in the way. No count of passes gets past it; the pass ci_wake requests when CI's run ends asks
-# again, as does the next landing's or shell's. A machine that compiles records the hold in $CI_WAITED (this pass's pid),
+# again, as does the next landing's or shell's. First it asks ci_broke, whose hold the fix's landing ends. A machine that compiles records the hold in $CI_WAITED (this pass's pid),
 # so attach_rust runs no cargo on the old head while CI builds the new one.
 CI_WAITED="$CACHE_DIR/ci-waited"
 ci_waits() {
   local bins wake=''
+  ! ci_broke "$@" || return 0
   ! compiles_here || ci_serves || return 1
   bins=$(rust_crates "$4" staged | awk -F'\t' '$3 != "" { print $2 }')
   # shellcheck disable=SC2086 # bins is a list of names

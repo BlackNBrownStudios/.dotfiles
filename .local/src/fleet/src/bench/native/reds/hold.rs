@@ -8,8 +8,8 @@
 use super::super::{conf, io};
 use super::live;
 use crate::bench::{holds, triage};
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -149,6 +149,7 @@ fn memo(key: &str, read: impl FnOnce() -> Option<String>) -> Option<String> {
     let _ = std::fs::create_dir_all(&dir);
     purge(&dir);
     // a temp file beside it, renamed over: concurrent readers share the dir
+    // lossy: a memo; one not kept is read again by the next caller
     let _ = agent_core::files::replace_private(&file, format!("{out}\n").as_bytes());
     Some(out)
 }
@@ -366,7 +367,7 @@ fn liveness_reach() -> Option<Vec<(String, String)>> {
         .filter(|l| name.is_match(l))
         .filter_map(|l| l.split_once(':').map(|(n, _)| n.to_string()))
         .collect();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let confs: Vec<(PathBuf, String)> = live::confs()
         .into_iter()
         .map(|c| {

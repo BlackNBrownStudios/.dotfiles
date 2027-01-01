@@ -1,5 +1,5 @@
 //! sessions: list, search and resume Claude sessions from the agent-facing registry that
-//! `sessions register` writes (register.rs, the Stop hook stop-post.d/80-session-register.cmd),
+//! the Stop hook `sessions stop` writes (register.rs, called from stop_hook),
 //! plus the running sessions every account's CLI reports.
 //!
 //! Registry: `{project}/sessions.jsonl` in the sessions store, one JSON line a session.
@@ -8,6 +8,7 @@
 //! Plans: `$XDG_CACHE_HOME/sessions/plans.tsv`, the titles of the plans store, for `plans`.
 //! Agent axis only: nothing here touches ~/.notes/captures.
 
+mod anchor;
 pub mod file;
 mod index;
 mod list;
@@ -31,6 +32,7 @@ const USAGE: &str = "sessions - list / resume important Claude sessions
   sessions resume [-w] <id|prefix|--pick>  reopen a session, cd'ing to its repo
   sessions prompts <id|prefix>             every prompt you typed in it, oldest first
   sessions prompts --pane <pane>           the same, for the session running in that tmux pane
+  sessions anchor [project] [--rotate]     refresh the project's anchor AUTO block (--all: every key)
 
 Ids are matched by prefix, so the 8-char ID column is enough:
   sessions resume d950ba9f
@@ -77,9 +79,9 @@ impl Env {
     fn new() -> Result<Env, String> {
         let root =
             agent_core::store_write_dir!("sessions").map_err(|e| format!("sessions: {e}"))?;
-        let me =
-            crate::front::own_exe().map_err(|e| format!("sessions: cannot find itself: {e}"))?;
-        let local = crate::front::local().map_err(|e| format!("sessions: {e}"))?;
+        let me = fleet_base::checkout::own_exe()
+            .map_err(|e| format!("sessions: cannot find itself: {e}"))?;
+        let local = fleet_base::checkout::local().map_err(|e| format!("sessions: {e}"))?;
         Ok(Env { root, me, local })
     }
 
@@ -89,21 +91,33 @@ impl Env {
     }
 }
 
+/// The Stop hook's regen-anchor step and `project-map add`: refresh `project`'s anchor in process.
+pub(crate) fn regen_anchor(project: &str) -> Result<String, String> {
+    anchor::regen(project_map::Registry::load().as_ref(), project, false)
+}
+
+/// The Stop hook's register step: this session's line in the registry, or why it was not written.
+pub(crate) fn register(payload: &str) -> Result<(), String> {
+    register::register(&Env::new()?, payload);
+    Ok(())
+}
+
 pub fn main(args: &[String]) -> i32 {
     // The SessionStart hook needs no registry, so a store it cannot resolve does not end it.
-    if args.first().map(String::as_str) == Some("preflight") {
-        return preflight::main(&args[1..]);
+    // The hooks (SessionStart, Stop, PostToolUse) need no registry, so a store they cannot resolve
+    // does not end them.
+    match args.first().map(String::as_str) {
+        Some("preflight") => return preflight::main(&args[1..]),
+        Some("anchor") => return anchor::main(&args[1..]),
+        Some("stop") => return crate::stop_hook::main(&args[1..]),
+        Some("sync-plans") => return crate::stop_hook::plans::main(),
+        _ => {}
     }
     let env = match Env::new() {
         Ok(e) => e,
         Err(msg) => {
             eprintln!("{msg}");
-            // The Stop hook never holds a Stop: an exit of 2 there blocks the turn's end.
-            return if args.first().map(String::as_str) == Some("register") {
-                0
-            } else {
-                2
-            };
+            return 2;
         }
     };
     let sub = args.first().map_or("list", String::as_str);
@@ -136,7 +150,6 @@ pub fn main(args: &[String]) -> i32 {
         "_jump" => prompts::jump(&env, rest),
         "_read" => prompts::read(arg1, rest.get(1).map_or("", String::as_str)),
         "resume" => resume::resume(&env, rest),
-        "register" => register::register(&env),
         "-h" | "--help" | "help" => {
             eprintln!("{USAGE}");
             0
@@ -151,10 +164,20 @@ pub fn main(args: &[String]) -> i32 {
 
 /// `_branch <id>`: the branch a conversation last ran on (fleet-dispatch restore).
 fn branch(env: &Env, id: &str) -> i32 {
-    if let Some(b) = reg::transcript_path(env, id).and_then(|t| reg::last_branch(&t, false)) {
+    if let Some(b) = last_branch(env, id) {
         println!("{b}");
     }
     0
+}
+
+fn last_branch(env: &Env, id: &str) -> Option<String> {
+    reg::transcript_path(env, id).and_then(|t| reg::last_branch(&t, false))
+}
+
+/// The branch conversation `id` last ran on, as `_branch` prints it, for a caller in the crate (restore's
+/// wt revive); None when its transcript or the registry does not read.
+pub fn conversation_branch(id: &str) -> Option<String> {
+    last_branch(&Env::new().ok()?, id)
 }
 
 /// `_window <id>`: the tmux window a live session runs in, nothing when none.

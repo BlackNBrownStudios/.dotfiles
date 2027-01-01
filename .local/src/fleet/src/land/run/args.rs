@@ -1,11 +1,11 @@
 //! What a landing is asked: its words, and the queue item it lands. Each refusal here is exit 2 with nothing touched.
 
 use super::{Gate, Land};
-use crate::json;
 use crate::land::gate::ctx::Ctx;
 use crate::land::gate::{die, Stop};
 use crate::queue::planscan::realpath_m;
 use agent_core::digits;
+use fleet_base::json;
 
 const USAGE: &str = include_str!("../usage.txt");
 
@@ -147,14 +147,14 @@ impl Land {
     pub(super) fn find_item(&mut self, named: &str) -> Gate<bool> {
         self.c.item = named.to_string();
         if named.is_empty() {
-            self.c.item = crate::var("AGENT_QUEUE_ITEM");
+            self.c.item = fleet_base::var("AGENT_QUEUE_ITEM");
             self.implied = "$AGENT_QUEUE_ITEM".into();
         }
         if self.c.item.is_empty() {
             let mine = self.c.aq(&["mine"]);
             match mine.rc {
                 // gate: none
-                crate::EX_TEMPFAIL => return die("the queue is locked by another writer: re-run (agent-queue mine)"),
+                fleet_base::EX_TEMPFAIL => return die("the queue is locked by another writer: re-run (agent-queue mine)"),
                 // gate: none
                 2 => return die("more than one queue item records this session: pass --item <slug> (agent-queue mine)"),
                 _ => self.c.item = mine.out.trim().to_string(),
@@ -194,20 +194,33 @@ impl Land {
         self.c.repo = named.to_string();
         if !named.is_empty() {
             self.repo_from = "--repo".into();
-            return Ok(());
         }
         let tail = format!("#{}", self.c.pr);
         let refs = self.c.of("pr");
         let mut hits: Vec<&str> = refs
             .split(' ')
             .filter_map(|r| r.strip_suffix(&tail))
-            .filter(|r| slug(r))
+            .filter(|r| slug(r) || r.split_once('/').is_some_and(|(_, bare)| slug(bare)))
+            .filter(|r| {
+                named.is_empty()
+                    || r.split_once('/')
+                        .is_some_and(|(_, bare)| bare.eq_ignore_ascii_case(named))
+            })
             .collect();
         hits.sort_by_key(|r| r.to_lowercase());
         hits.dedup_by_key(|r| r.to_lowercase());
         match hits[..] {
             [] => {}
-            [one] => (self.c.repo, self.repo_from) = (one.to_string(), "the item's pr:".into()),
+            [one] => {
+                self.c.repo = one.to_string();
+                if !slug(one) {
+                    let (_, bare) = one.split_once('/').unwrap();
+                    self.c.fj = one.to_string();
+                    self.c.pr_ref = format!("{one}{tail}");
+                    self.c.repo = bare.to_string();
+                }
+                self.repo_from = "the item's pr:".into();
+            }
             // gate: none
             _ => {
                 return die(format!(
@@ -268,7 +281,8 @@ impl Land {
             eprintln!("item: {item} reopened, but: {e}");
         }
         println!("item: reopened {item}, returned to its board row, to land #{pr} under it");
-        if !crate::var("CLAUDE_CODE_SESSION_ID").is_empty() && self.c.aq(&["claim", &item]).rc != 0
+        if !fleet_base::var("CLAUDE_CODE_SESSION_ID").is_empty()
+            && self.c.aq(&["claim", &item]).rc != 0
         {
             eprintln!("item: could not record this session on {item} (agent-queue claim)");
         }
@@ -285,8 +299,11 @@ impl Land {
 
 /// The landing's fixed facts: where its tools, its plans and the two dotfiles repos are.
 pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
-    let bin = crate::front::local()?.join("bin").display().to_string();
-    let home = crate::var("HOME");
+    let bin = fleet_base::checkout::local()?
+        .join("bin")
+        .display()
+        .to_string();
+    let home = fleet_base::var("HOME");
     let stowed = [
         format!("{home}/.dotfiles"),
         format!("{home}/.dotfiles-private"),
@@ -308,7 +325,7 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
         partial: a.partial,
         dry: a.dry,
         outage: a.outage,
-        hold_bin: crate::var_or("AGENT_LAND_HOLD", &format!("{bin}/agent-hold")),
+        hold_bin: format!("{bin}/agent-hold"),
         land_bin: bin,
         plan_store: crate::planlinks::store(),
         pub_dir: crate::var_or("DOTFILES", &stowed[0]),
@@ -344,8 +361,21 @@ fn not_human(
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_adopted_pr_names_its_forge_even_with_an_explicit_repo() {
+        for named in ["", "o/r"] {
+            let mut l = super::super::tests::landing();
+            l.c.it = json::parse(r#"{"pr":"forgejo.example/o/r#42"}"#).unwrap();
+            assert_eq!(l.find_repo(named), Ok(()));
+            assert_eq!(l.c.repo, "o/r");
+            assert_eq!(l.c.fj, "forgejo.example/o/r");
+            assert_eq!(l.c.pr_ref, "forgejo.example/o/r#42");
+            assert_eq!(l.c.nwo(), Some("o/r"));
+        }
+    }
+
     fn read(words: &[&str]) -> Gate<Args> {
-        Args::read(&mut crate::call::strs(words))
+        Args::read(&mut fleet_base::call::strs(words))
     }
 
     fn stop_of(words: &[&str]) -> String {
@@ -359,7 +389,7 @@ mod tests {
     #[test]
     fn the_words_are_read_and_a_plan_made_absolute() {
         let mut argv =
-            crate::call::strs(&["42", "--plan", "/a/../b.md", "--phase", "P1", "--admin"]);
+            fleet_base::call::strs(&["42", "--plan", "/a/../b.md", "--phase", "P1", "--admin"]);
         let a = Args::read(&mut argv).ok().unwrap();
         assert_eq!(
             (a.pr.as_str(), a.plan.as_str(), a.phase.as_str(), a.admin),
@@ -443,13 +473,13 @@ mod tests {
     /// checkout). The caller reads human, so the item's origin alone refuses it.
     #[test]
     fn a_dispatched_outage_land_is_refused_before_any_call() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         let mut l = super::super::tests::scripted(&s, "");
         s.ok("agent-panel caller --json", r#"{"kind":"human"}"#);
         let before = s.log().len() + 1;
         (l.admin, l.c.outage) = (true, true);
         l.c.item = "it".into();
-        l.c.it = crate::json::parse(r#"{"origin":"dispatch"}"#).unwrap();
+        l.c.it = fleet_base::json::parse(r#"{"origin":"dispatch"}"#).unwrap();
         let why = match l.admin_human() {
             Err(crate::land::gate::Stop::Die(why)) => why,
             other => panic!("{other:?}"),

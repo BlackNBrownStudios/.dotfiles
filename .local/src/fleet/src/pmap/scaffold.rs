@@ -13,7 +13,7 @@ use agent_core::forge::remote::git;
 use project_map::Registry;
 
 use super::add::Opts;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// What a template cuts and where.
 pub(super) enum Template {
@@ -112,7 +112,7 @@ fn plan_git(o: &mut Opts, tpl: &Value) -> Result<Template, String> {
             ));
         }
         let dest = match dest.strip_prefix('~') {
-            Some(rest) => format!("{}{rest}", crate::var("HOME")),
+            Some(rest) => format!("{}{rest}", fleet_base::var("HOME")),
             None => dest.to_string(),
         };
         format!("{dest}/{}", o.name)
@@ -200,7 +200,7 @@ fn plan_run(o: &mut Opts, tpl: &Value, m: &Value, reg: &Registry) -> Result<Temp
 }
 
 /// The checkout path of repo key `repo` as the registry gives it: its tracker's `repo`, else the
-/// key, looked up in `paths` in file order (project-name.sh's project_repo_path); empty for none.
+/// key, looked up in `paths` in file order; empty for none.
 pub(super) fn repo_path(m: &Value, repo: &str) -> String {
     let named = m.dig(&["trackers", repo]).str_at("repo");
     let name = if named.is_empty() { repo } else { named };
@@ -220,7 +220,7 @@ pub(super) fn cut(t: &Template, o: &mut Opts, m: &Value, cut: &mut Cut) -> Resul
             c.args(["clone", "-q", "--depth", "1", "--"])
                 .arg(url)
                 .arg(dir);
-            if !crate::status(&mut c).is_ok_and(|s| s.success()) {
+            if !fleet_base::status(&mut c).is_ok_and(|s| s.success()) {
                 return Err(format!("--scaffold: could not clone {url}"));
             }
             let _ = std::fs::remove_dir_all(dir.join(".git"));
@@ -249,7 +249,7 @@ pub(super) fn cut(t: &Template, o: &mut Opts, m: &Value, cut: &mut Cut) -> Resul
             let mut c = Command::new(&argv[0]);
             // PWD as a `cd` sets it, so a generator that reads it sees the registered path.
             c.args(&argv[1..]).current_dir(dir).env("PWD", dir);
-            if !crate::status(&mut c).is_ok_and(|s| s.success()) {
+            if !fleet_base::status(&mut c).is_ok_and(|s| s.success()) {
                 return Err(format!("--scaffold: {shown} failed in {}", dir.display()));
             }
             if !target.is_dir() {
@@ -309,13 +309,13 @@ pub(super) fn stage_check(name: &str) -> bool {
     }
     let mut stages = Command::new("notes");
     stages.args(["projects", "--stages"]).stderr(Stdio::null());
-    let out = crate::code_and_out(&mut stages).1;
+    let out = fleet_base::code_and_out(&mut stages).1;
     let mut c = Command::new(&check);
     c.arg(name);
     if let Some(first) = out.split_whitespace().next() {
         c.args(["--stage", first]);
     }
-    let rc = crate::status(&mut c).map_or(127, crate::rc_of);
+    let rc = fleet_base::status(&mut c).map_or(127, crate::rc_of);
     match rc {
         0 => true,
         1 => {

@@ -1,15 +1,16 @@
 //! The human's yes to one change: the ask for it, and what their answer to that ask means. An ask
-//! ends in a token of the files' content before and after, so a yes covers that content alone and an
-//! edited change is asked again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
+//! ends in a token of the lines the change itself adds and removes, so a yes covers those lines alone,
+//! a merge of the base or of another PR into the same file keeps it, and an edited change is asked
+//! again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
 
 use agent_core::asks::{self, Ask, Scope};
 
 use super::post::{HOLDS_ONE, QUESTION_MAX};
-use crate::json::Value;
 use crate::land::body::git;
 use crate::land::plumb::lastline;
 use crate::row_tags::human_approves;
 use crate::store::text::oneline;
+use fleet_base::json::Value;
 
 /// How much of a change the ask shows.
 const SHOWN_LINES: usize = 12; // mechanism: an ask is read on a phone
@@ -105,8 +106,8 @@ pub fn change(range: &str, paths: &[String]) -> Result<String, String> {
     }
 }
 
-/// The git words that print a change for a `Change`: a `:` line per file with its blob before and
-/// after, then its lines. No attribute, textconv, rename read or git config can hide a line or
+/// The git words that print a change for a `Change`: a `:` line per file with its modes, blobs and
+/// status, then its lines. No attribute, textconv, rename read or git config can hide a line or
 /// change the token.
 const DIFF: [&str; 18] = [
     "-c",
@@ -134,10 +135,25 @@ fn mark(of: &str) -> String {
     format!(" of {of})")
 }
 
-/// The token of a change to the PR `of`: each file's path and its content before and after.
+/// The token of a change to the PR `of`: each file's path, modes and status, and the lines it adds
+/// and removes. Not the blobs or a hunk's place: those move when the base or another PR changes other
+/// lines of the same file, and the human's yes was to these lines.
 fn token(diff: &str, of: &str) -> String {
-    let files: Vec<&str> = diff.lines().filter(|l| l.starts_with(':')).collect();
-    let hex = crate::sha256::hex(files.join("\n").as_bytes());
+    let mut said: Vec<String> = diff
+        .lines()
+        .filter_map(|l| l.strip_prefix(':'))
+        .map(|raw| {
+            let (meta, path) = raw.split_once('\t').unwrap_or((raw, ""));
+            let f: Vec<&str> = meta.split(' ').collect();
+            let kept = [0, 1, 4].map(|i| f.get(i).copied().unwrap_or_default());
+            format!(":{} {path}", kept.join(" "))
+        })
+        .collect();
+    said.extend(parts(diff).into_iter().map(|p| match p {
+        Part::File(name) => format!("diff {name}"),
+        Part::Mode(l) | Part::Line(l) | Part::Note(l) => l.to_string(),
+    }));
+    let hex = fleet_base::sha256::hex(said.join("\n").as_bytes());
     format!("(change {}{}", &hex[..12], mark(of))
 }
 
@@ -181,30 +197,57 @@ fn line(l: &str) -> String {
     }
 }
 
-/// The first changed lines of a change under their files, and how many more there are.
-fn shown(diff: &str) -> String {
-    let (mut out, mut lines, mut hunk) = (Vec::new(), 0, false);
+/// What a reader of a change is told, in its order.
+#[derive(Debug, PartialEq)]
+enum Part<'a> {
+    /// A file's path.
+    File(&'a str),
+    /// A mode line before its hunks.
+    Mode(&'a str),
+    /// A line added (`+`) or removed (`-`).
+    Line(&'a str),
+    /// A `\` note on the line before it.
+    Note(&'a str),
+}
+
+/// The parts of a change, as git prints it with `DIFF`.
+fn parts(diff: &str) -> Vec<Part<'_>> {
+    let (mut out, mut hunk) = (Vec::new(), false);
     // Not `lines()`, which would drop the carriage return a change adds or removes.
     for l in diff.split('\n') {
         if let Some(names) = l.strip_prefix("diff --git ") {
             hunk = false;
             // `a/x b/x`: the same path twice, whatever it holds.
             let name = names.get(names.len() / 2 + 1..).unwrap_or(names);
-            out.push(format!(
-                "[{}]",
-                visible(name.strip_prefix("b/").unwrap_or(name))
-            ));
+            out.push(Part::File(name.strip_prefix("b/").unwrap_or(name)));
         } else if l.starts_with("@@") {
             hunk = true;
         } else if hunk && l.starts_with(['+', '-']) {
-            lines += 1;
-            if lines <= SHOWN_LINES {
-                out.push(line(l));
+            out.push(Part::Line(l));
+        } else if hunk && l.starts_with('\\') {
+            out.push(Part::Note(l));
+        } else if !hunk && l.contains(" mode ") {
+            out.push(Part::Mode(l));
+        }
+    }
+    out
+}
+
+/// The first changed lines of a change under their files, and how many more there are.
+fn shown(diff: &str) -> String {
+    let (mut out, mut lines) = (Vec::new(), 0);
+    for p in parts(diff) {
+        match p {
+            Part::File(name) => out.push(format!("[{}]", visible(name))),
+            Part::Line(l) => {
+                lines += 1;
+                if lines <= SHOWN_LINES {
+                    out.push(line(l));
+                }
             }
-        } else if (hunk && l.starts_with('\\') && lines <= SHOWN_LINES)
-            || (!hunk && l.contains(" mode "))
-        {
-            out.push(l.to_string());
+            Part::Note(l) if lines <= SHOWN_LINES => out.push(l.to_string()),
+            Part::Mode(l) => out.push(l.to_string()),
+            Part::Note(_) => {}
         }
     }
     if lines == 0 {
@@ -334,7 +377,7 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
 /// The queue item, Null when it cannot be read.
 fn shown_item(item: &str) -> Value {
     let shown = crate::queue::TOOL.call(&["show", item, "--json"]).run();
-    crate::json::parse(&shown.out).unwrap_or(Value::Null)
+    fleet_base::json::parse(&shown.out).unwrap_or(Value::Null)
 }
 
 /// The PRs an item's `held_prs:` names: those the human said no to.
@@ -359,7 +402,7 @@ fn queue_said(r: crate::kept::Ran, verb: &str) -> Result<String, String> {
 /// The `set` that holds the PR `of` on an item shown as SHOWN: an item that could not be read or
 /// parsed is an error, so a failed read never writes over the holds already on it.
 fn held(shown: Result<String, String>, of: &str) -> Result<String, String> {
-    let it = crate::json::parse(&shown?)
+    let it = fleet_base::json::parse(&shown?)
         .ok_or_else(|| "agent-queue show printed no item".to_string())?;
     let mut prs = held_prs(&it);
     if !prs.contains(&of) {
@@ -459,7 +502,7 @@ mod tests {
 
     #[test]
     fn a_protected_path_is_one_the_list_names_and_an_unread_list_is_none() {
-        let d = crate::test_util::Scratch::new("protected");
+        let d = fleet_base::test_util::Scratch::new("protected");
         let list = d.0.join("protected-files.md");
         std::fs::write(&list, "### Protected files\n- `ci/pool/`\n- `list.md`\n").unwrap();
         let at = |paths| protected(list.to_str().unwrap(), paths);
@@ -478,7 +521,7 @@ mod tests {
     fn a_token_is_the_content_and_the_ask_says_what_it_leaves_out() {
         let at = |diff: &str| token(diff, "o/r#7");
         assert_eq!(at(SLOTS), at(&SLOTS.replace("@@ -1 +1", "@@ -9 +9")));
-        assert_ne!(at(SLOTS), at(&SLOTS.replace("bbb", "ccc")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace("+slots: 19", "+slots: 18")));
         assert_ne!(at(SLOTS), token(SLOTS, "o/r#70"));
         assert!(at(SLOTS).ends_with(" of o/r#7)"));
         assert_eq!(shown(SLOTS), "[s] ; -slots: 46 ; +slots: 19");
@@ -517,6 +560,28 @@ mod tests {
     }
 
     #[test]
+    fn a_yes_survives_a_merge_into_the_same_file_and_not_a_new_line() {
+        let at = |diff: &str| token(diff, "o/r#7");
+        // Main changed other lines of s and was merged in: new blobs, the hunk moved, same lines.
+        let merged = SLOTS
+            .replace("aaa bbb", "ddd eee")
+            .replace("aaa..bbb", "ddd..eee")
+            .replace("@@ -1 +1", "@@ -40 +41");
+        assert_eq!(at(SLOTS), at(&merged));
+        let added = SLOTS.replace("+slots: 19\n", "+slots: 19\n+pool: 3\n");
+        assert_ne!(at(SLOTS), at(&added));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace("-slots: 46\n", "")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace("+slots: 19", "+slots: 20")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace("\ts\n", "\tt\n")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace(" M\t", " A\t")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace(":100644", ":100755")));
+        let cr = SLOTS.replace("+slots: 19\n", "+slots: 19\r\n");
+        assert_ne!(at(SLOTS), at(&cr));
+        let gone = SLOTS.replace("+slots: 19\n", "+slots: 19\n\\ No newline at end of file\n");
+        assert_ne!(at(SLOTS), at(&gone));
+    }
+
+    #[test]
     fn a_consent_ask_is_told_from_any_other_approval() {
         let ask = |kind: &str, end: &str| {
             asks_for_one(&Ask::parse(&format!("kind: {kind}\ncontext: x. {end}\n")))
@@ -530,7 +595,7 @@ mod tests {
 
     #[test]
     fn a_yes_lifts_its_own_prs_hold_and_the_stamp_goes_with_the_last_one() {
-        let at = |s: &str| lifted(&crate::json::parse(s).unwrap(), "o/r#4").join(",");
+        let at = |s: &str| lifted(&fleet_base::json::parse(s).unwrap(), "o/r#4").join(",");
         let held = |prs: &str, tags: &str| {
             at(&format!(
                 r#"{{"pr_owner":"human","held_prs":"{prs}","tags":"{tags}"}}"#

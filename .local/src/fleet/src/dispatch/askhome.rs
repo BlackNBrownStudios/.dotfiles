@@ -13,11 +13,11 @@ use super::heldrows::{active, boards, row_home, Queue, PENDING_ASK};
 use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
-use crate::call::{need, say};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::queue::close::note_over;
 use crate::queue::gatetag::{self, Gate};
+use fleet_base::call::{need, say};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 
 pub(crate) const OPS: &Ops = &[
     ("ask-home", &["--tag", "--state", "--why"], 1, |c| {
@@ -152,7 +152,7 @@ fn holds_ask(tags: &str, ask: &str) -> bool {
 /// reap_ask_held: a queued item a pending ask holds goes back to its row once the row can carry the wait
 /// (its followers closed, say). An answered ask releases its item, and a cancelled one is a dead hold
 /// (settle-after).
-fn reap(hours: i64) {
+pub(super) fn reap(hours: i64) {
     for (slug, tag) in pending(&sys::queue_items(&QUEUED).unwrap_or_default()) {
         let Some(it) = sys::show(&slug).filter(row_carries) else {
             continue;
@@ -187,7 +187,7 @@ fn pending(queued: &[Value]) -> Vec<(String, String)> {
 mod tests {
     use super::super::heldrows::follows;
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn v(text: &str) -> Value {
         json::parse(text).unwrap()

@@ -15,7 +15,7 @@ setup() {
   ST="$REPO_ROOT/.local/bin/settings"
   CONF="$REPO_ROOT/.config/claude-acct/pace.conf"
   DEFAULT=$(sed -n 's/^RESERVE_PCT=//p' "$CONF")
-  # a suite run from an agent session would be one to `agent-core settings refusal`: each case sets the env it tests
+  # a suite run from an agent session would be one `Settings::refusal` refuses: each case sets the env it tests
   eval "$(agent-core settings shell)"
   unset $SETTINGS_AGENT_ENV
 }
@@ -525,7 +525,7 @@ promote_split() {
   run --separate-stderr "$ST" promote $K --dry-run
   assert_success
   assert_output --partial "RESERVE_PCT=$DEFAULT -> RESERVE_PCT=27"
-  # the scratch copy is gone with no exit trap left behind (one fired under set -u: "tmp: unbound variable")
+  # the check is made in memory and prints nothing
   assert_equal "$stderr" ""
   [ ! -e "$SANDBOX/wts" ]
   run "$ST" promote $K
@@ -723,6 +723,25 @@ ROWS
   AGENTCTL_CONF_DIR="$priv/.config/agentctl/agents" SETTINGS_REGISTRY="$priv/.config/agentctl/settings.json" SETTINGS_OVERRIDES=/dev/null \
     run agent-core settings get runner.alpha.ENABLED
   assert_output no
+}
+
+# 2026-12-31: the unit's EnvironmentFile put DISPATCH_MAX_LOAD=0.9 in every full dispatch pass, which reads its
+# environment first, so the human's 1.2 reached only the passes that load the conf themselves.
+@test "settings env GROUP.ID unsets another group's keys that runner's conf holds, so their reader takes the live setting" {
+  runner_registry
+  cp "$DISPATCH_CONF" "$AGENTCTL_CONF_DIR/fleet-dispatch.conf"
+  export DISPATCH_CONF="$AGENTCTL_CONF_DIR/fleet-dispatch.conf"
+  "$ST" set dispatch.MAX_LOAD 1.2
+  run "$ST" env runner.fleet-dispatch
+  assert_success
+  assert_line 'unset DISPATCH_MAX_LOAD'
+  # The live value is never exported: a session the runner starts would keep it past its window.
+  refute_output --partial '1.2'
+  assert_equal "$(export DISPATCH_MAX_LOAD=0.9; eval "$output"; echo "${DISPATCH_MAX_LOAD-unset}")" unset
+  # NEGATIVE CONTROL: a runner whose conf does not hold the key gets nothing.
+  run "$ST" env runner.beta
+  assert_success
+  assert_output ''
 }
 
 @test "a runner with a conf and no row: settings env exports its switch, and promote adds the conf line and touches no registry" {

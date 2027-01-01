@@ -1,12 +1,14 @@
 //! agent-codex: run a queue item on the Codex CLI, claim its thread, and salvage what it leaves. The
 //! usage text below is what the bare command prints.
 
-use crate::json::{self, Value};
-use crate::{rc_of, signals, var};
+use crate::out_line as show;
+use crate::rc_of;
 use agent_core::cmd::stdout_of;
 use agent_core::forge::remote::git;
 use agent_core::merge_proof::{env_branch, env_remote, merge_proof_ref};
-use std::io::{BufRead, BufReader, Write};
+use fleet_base::json::{self, Value};
+use fleet_base::{signals, var};
+use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
 const USAGE: &str = "agent-codex - run a queue item on the Codex CLI.
@@ -71,17 +73,11 @@ fn show_line(line: &str) -> Option<String> {
     }
 }
 
-/// One line to the pane. A closed pane (EPIPE: Rust ignores SIGPIPE, so println! would panic) is
-/// dropped, so the run still records its thread and salvages.
-fn show(line: &str) {
-    let _ = writeln!(std::io::stdout(), "{line}");
-}
-
 /// `agent-queue ARGS` with stdout shut, whether it succeeded; its stderr shows.
 fn queue_ok(args: &[&str]) -> bool {
     let mut c = Command::new("agent-queue");
     c.args(args).stdin(Stdio::null()).stdout(Stdio::null());
-    crate::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 
 /// The item's row as `agent-queue show --json` gives it.
@@ -95,7 +91,7 @@ fn item_row(item: &str) -> Option<Value> {
 fn git_ok(args: &[&str]) -> bool {
     let mut c = Command::new("git");
     c.args(args).stdin(Stdio::null());
-    crate::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 
 /// codex exec with `args` (--json among them), its events printed as they finish. The thread it names
@@ -118,7 +114,7 @@ fn stream(args: &[String]) -> Run {
         return Run { rc: 1, ..run };
     };
     cmd.stdout(out).stderr(wr);
-    let child = crate::spawn(&mut cmd);
+    let child = fleet_base::spawn(&mut cmd);
     drop(cmd); // the parent's copies of the write end, or the read below never ends
     let mut child = match child {
         Ok(c) => c,

@@ -5,7 +5,7 @@
 //! of the queue, squash merges it at the head it showed, and closes the bypass however the run ends. An agent session
 //! gets the reads and the command to hand over. The procedure around it: docs/operations/merge-queue.md.
 
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 use agent_core::fmt;
@@ -14,12 +14,12 @@ use super::cli::NO_ANSWER;
 use super::plumb::lastline;
 use super::pr::{gh, gh_required, gh_text, pause, Pr};
 use super::queue::{entry, mutate};
-use crate::call::strs;
-use crate::json::{self, Value};
 use crate::pr_ci::{Checks, Settings};
-use crate::signals::{self, SIGHUP, SIGINT, SIGTERM};
 use crate::store::caller::Caller;
-use crate::{clock, EX_USAGE};
+use fleet_base::call::strs;
+use fleet_base::json::{self, Value};
+use fleet_base::signals::{self, SIGHUP, SIGINT, SIGTERM};
+use fleet_base::{clock, EX_USAGE};
 
 const USAGE: &str = "agent-land unjam [<pr>...] [--anyway <pr>]... [--repo <owner>/<repo>]\nagent-land unjam --close [--repo <owner>/<repo>]";
 
@@ -31,6 +31,8 @@ const ADMIN_ROLE: f64 = 5.0; // mechanism: GitHub's id of the repository admin r
 /// The most commits GitHub lists for a PR; a longer list is cut, so it does not say what the head merged in.
 /// What tests every PR: a red change here is never merged past its check.
 const CI_PATHS: [&str; 3] = [".github/workflows/", ".github/actions/", "tests/"]; // mechanism: the repo layout
+/// The workflow whose run by hand is the full suite: a PR's own run of it tests a small fixed set.
+const SUITE: &str = "tests.yml"; // mechanism: the repo layout
 const LISTED_FILES: usize = 3000; // mechanism: GitHub's cap on pulls/<n>/files
 const LISTED_COMMITS: usize = 250; // mechanism: GitHub's cap on pulls/<n>/commits
 
@@ -57,7 +59,7 @@ const PR_FIELDS: &str =
 /// One line on stdout. A terminal that is gone is no error: the bypass still has to close.
 fn out(line: impl AsRef<str>) {
     #[cfg(test)]
-    if crate::test_util::calls::said(line.as_ref()) {
+    if fleet_base::test_util::calls::said(line.as_ref()) {
         return;
     }
     let _ = writeln!(std::io::stdout(), "{}", line.as_ref());
@@ -65,7 +67,7 @@ fn out(line: impl AsRef<str>) {
 
 fn err(line: impl AsRef<str>) {
     #[cfg(test)]
-    if crate::test_util::calls::said(&format!("agent-land: {}", line.as_ref())) {
+    if fleet_base::test_util::calls::said(&format!("agent-land: {}", line.as_ref())) {
         return;
     }
     let _ = writeln!(std::io::stderr(), "agent-land: {}", line.as_ref());
@@ -434,8 +436,8 @@ struct Facts {
     lacks: Vec<String>,
     /// Its head has no review status at all.
     unruled: bool,
-    /// A check the base requires has not passed on its head.
-    ungated: bool,
+    /// The checks the base requires that have not passed on its head.
+    unpassed: Vec<String>,
     /// The first file its head changes that tests every PR, read at the first look.
     ci: Option<String>,
 }
@@ -463,17 +465,40 @@ impl Facts {
         let path = format!("repos/{}/pulls/{n}/files?per_page=100", at.repo);
         let each = ".[] | .filename, (.previous_filename // empty)";
         let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
-        f.hold_ci(changes_ci(&ans));
+        f.read_ci(at, &pr, changes_ci(&ans))?;
         Ok(f)
     }
 
-    /// Keep what the head changes in CI, and stop the PR for it while its required check has not passed. A check can be
-    /// re-run on the same head, so the re-read before the merge asks this again.
-    fn hold_ci(&mut self, ci: Option<String>) {
-        if let (true, Some(what)) = (self.ungated, &ci) {
-            self.never.push(format!("it changes CI ({what}) and its required check has not passed, so land it green or revert what broke CI"));
-        }
+    /// Keep what the head changes in CI and what its runs of the suite say. A check can be re-run on the same head, so
+    /// the re-read before the merge asks this again.
+    fn read_ci(&mut self, at: &Place, pr: &Pr, ci: Option<String>) -> Result<(), String> {
+        let suite = suite_runs(at, pr, &self.head)?;
+        self.hold_ci(&at.repo, ci, suite);
+        Ok(())
+    }
+
+    /// Hold every PR whose head has no green full run until --anyway, since the merge skips the queue's full test
+    /// (#7656), and stop one that changes CI while its required check has not passed. A run by hand reports under the
+    /// same check names, skips the secret scan and can fail where the PR's own passed, so the PR's own run answers for
+    /// the checks it reports, and one by hand only for the full suite.
+    fn hold_ci(&mut self, repo: &str, ci: Option<String>, suite: Option<Suite>) {
         self.ci = ci;
+        let (mut own, mut full) = (true, true);
+        if let Some(s) = suite {
+            self.unpassed.retain(|r| !s.gates.contains(r));
+            own = s.own.unwrap_or(!s.full);
+            full = s.full;
+        }
+        if let Some(what) = &self.ci {
+            if !own {
+                self.never.push(format!("it changes CI ({what}) and its own run of {SUITE} has not passed, whatever a run by hand says, so land it green or revert what broke CI"));
+            } else if !self.unpassed.is_empty() {
+                self.never.push(format!("it changes CI ({what}) and its required check has not passed, so land it green or revert what broke CI"));
+            }
+        }
+        if !full {
+            self.lacks.push(format!("no full run passed on its head, only the smaller set a PR runs: gh workflow run {SUITE} -R {repo} --ref <its branch>, and again once that is green"));
+        }
     }
 
     fn read(n: &str, at: &Place, ans: &str, set: &Settings) -> Result<Facts, String> {
@@ -503,11 +528,11 @@ impl Facts {
             f.never
                 .push(format!("it merges into {}", text("baseRefName")));
         }
-        f.ungated = !at.required.iter().all(|r| passed(&v, r));
+        let unpassed = at.required.iter().filter(|r| !passed(&v, r));
+        f.unpassed = unpassed.cloned().collect();
         match Checks::read(&v, set)?.ci() {
             "PASS" => {
-                let mut need = at.required.iter();
-                if let Some(r) = need.find(|r| !passed(&v, r)) {
+                if let Some(r) = f.unpassed.first() {
                     f.lacks.push(format!("required check {r} has not passed"));
                 }
             }
@@ -551,6 +576,60 @@ fn passed(pr: &Value, name: &str) -> bool {
         c.or("name", c.at("context")).as_str() == Some(name)
             && c.or("conclusion", c.at("state")).as_str() == Some("SUCCESS")
     })
+}
+
+/// HEAD's runs of the suite.
+struct Suite {
+    /// Whether the newest run the PR itself started passed. With none, the PR's checks speak, unless the only run is one
+    /// by hand: then they are that run's, and the head has not passed its own.
+    own: Option<bool>,
+    /// The required checks that run reports.
+    gates: Vec<String>,
+    /// Whether a run by hand, which is a full one, passed.
+    full: bool,
+}
+
+/// None in a repo with no such workflow. The PR's own run is judged by the required checks among its jobs: the run also
+/// goes red for a job no required check needs. While it has reported none of them, by its own conclusion.
+fn suite_runs(at: &Place, pr: &Pr, head: &str) -> Result<Option<Suite>, String> {
+    let runs = format!("repos/{}/actions", at.repo);
+    let path = format!("{runs}/workflows/{SUITE}/runs?head_sha={head}&per_page=100");
+    let each = "[.workflow_runs[] | {id: (.id | tostring), event, conclusion}]";
+    let ans = match gh_text(&strs(&["api", &path, "--jq", each]), pr) {
+        Err(e) if e.contains("HTTP 404") => return Ok(None),
+        r => r?,
+    };
+    let v = json::parse(&ans).ok_or("its runs of the suite could not be read")?;
+    let ok = |r: &Value| r.at("conclusion").as_str() == Some("success");
+    let is = |r: &Value, event: &str| r.at("event").as_str() == Some(event);
+    let mut suite = Suite {
+        own: None,
+        gates: vec![],
+        full: v
+            .items()
+            .iter()
+            .any(|r| is(r, "workflow_dispatch") && ok(r)),
+    };
+    let Some(own) = v.items().iter().find(|r| is(r, "pull_request")) else {
+        return Ok(Some(suite));
+    };
+    let id = own
+        .at("id")
+        .as_str()
+        .ok_or("a run of the suite has no id")?;
+    let path = format!("{runs}/runs/{id}/jobs?per_page=100");
+    let each = ".jobs[] | {name, conclusion}";
+    let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), pr)?;
+    let mut passed = None;
+    for job in json::values(&ans) {
+        let name = job.at("name").as_str().unwrap_or_default();
+        if at.required.iter().any(|r| r == name) {
+            suite.gates.push(name.into());
+            passed = Some(passed.unwrap_or(true) && ok(&job));
+        }
+    }
+    suite.own = Some(passed.unwrap_or_else(|| ok(own)));
+    Ok(Some(suite))
 }
 
 /// The first of FILES, one path a line, that tests every other PR. Merging one red stops the queue for all of them
@@ -646,7 +725,7 @@ impl Force<'_> {
             if now.head != shown.head {
                 return Err("its head changed after it was shown".into());
             }
-            now.hold_ci(shown.ci.clone());
+            now.read_ci(self.at, &self.at.pr(&shown.n), shown.ci.clone())?;
             if let Some(stop) = now.stop(self.anyway.contains(&shown.n)) {
                 return Err(stop);
             }
@@ -711,17 +790,13 @@ impl Force<'_> {
     }
 }
 
-/// One y/N at the terminal; no answer is no.
+/// One y/N at the terminal; no answer is no, and keys typed while this loaded are no answer.
 fn yes(question: &str) -> bool {
     #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer("tty", &strs(&[question])) {
+    if let Some(r) = fleet_base::test_util::calls::answer("tty", &strs(&[question])) {
         return r.rc == 0 && matches!(r.out.trim(), "y" | "Y" | "yes");
     }
-    let _ = write!(std::io::stdout(), "{question} [y/N] ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    let _ = std::io::stdin().lock().read_line(&mut line);
-    matches!(line.trim(), "y" | "Y" | "yes")
+    fleet_base::tty::yes(question)
 }
 
 /// Turn the bypass off and say so; whether it is off.
@@ -742,7 +817,7 @@ fn shut(at: &Place) -> bool {
 /// too, so a handler set there would swallow the TERM that ends a hung run and `ending` would outlive the test.
 fn owns_signals() -> bool {
     #[cfg(test)]
-    if crate::test_util::calls::held() {
+    if fleet_base::test_util::calls::held() {
         return false;
     }
     true
@@ -962,8 +1037,8 @@ mod tests {
 
     #[test]
     fn a_ci_change_without_its_required_check_is_never_merged() {
-        assert!(facts("OPEN", "FAILURE", "").ungated);
-        assert!(!facts("OPEN", "SUCCESS", "").ungated);
+        assert_eq!(facts("OPEN", "FAILURE", "").unpassed, ["gate"]);
+        assert!(facts("OPEN", "SUCCESS", "").unpassed.is_empty());
         assert_eq!(changes_ci("docs/a.md\n.local/src/tests/a.rs\n"), None);
         for f in [
             ".github/workflows/tests.yml",
@@ -978,12 +1053,12 @@ mod tests {
             "a cut list"
         );
         let mut red = facts("OPEN", "FAILURE", "");
-        red.hold_ci(None);
+        red.hold_ci("o/r", None, None);
         assert_eq!(red.stop(true), None);
-        red.hold_ci(Some("tests/a".into()));
+        red.hold_ci("o/r", Some("tests/a".into()), None);
         assert!(red.stop(true).unwrap().contains("tests/a"));
         let mut green = facts("OPEN", "SUCCESS", "");
-        green.hold_ci(Some("tests/a".into()));
+        green.hold_ci("o/r", Some("tests/a".into()), None);
         assert_eq!(green.stop(false), None);
     }
 

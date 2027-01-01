@@ -6,10 +6,10 @@
 use super::pass::Pass;
 use super::{browsers, bucket, close, collect, driver, facts, health};
 use crate::defaults::{whole, Defaults};
-use crate::json::{self, Value};
 use crate::shepherd::marks::Ledger;
 use crate::{env_set, which};
 use agent_core::store;
+use fleet_base::json::{self, Value};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -77,7 +77,7 @@ pub struct Conf {
     pub local: PathBuf,
     /// The state document (agent_core::vocab).
     pub state: PathBuf,
-    /// The shepherd's ledger (shepherd-stores.sh LEDGER). Its files are marks.rs's: `labels/<sid>`
+    /// The shepherd's ledger ($FLEET_SHEPHERD_DIR, else the shepherd store). Its files are marks.rs's: `labels/<sid>`
     /// (one label a line), `.closed/<sid>` (the close claim) and `nudges.jsonl` (every claim taken).
     pub ledger: LedgerPaths,
     /// The bucket order, a space between.
@@ -138,7 +138,7 @@ impl Conf {
     }
 
     fn read() -> Result<Conf, String> {
-        let local = crate::front::local()?;
+        let local = fleet_base::checkout::local()?;
         let bin = |name: &str| text(local.join("bin").join(name));
         Ok(Conf {
             state: agent_core::vocab::fleet_state_file(),
@@ -163,7 +163,7 @@ impl Conf {
             assess: which("fleet-assess").map_or_else(|| bin("fleet-assess"), text),
             main_cache: ENV.value("MAIN_CACHE"),
             worktrees: crate::checkout_work::worktrees(),
-            panel_secs: ENV.value("_FH_PANEL_SECS"),
+            panel_secs: crate::hosts::panel_secs(),
             map: ENV.value("SO_PROJECT_MAP"),
             gated_re: crate::planlinks::BOARD_GATED_RE.into(),
             edit_re: agent_core::transcript::edit_tools_re(),
@@ -328,8 +328,7 @@ impl Conf {
 }
 
 fn browser_root() -> String {
-    env_set("AGENT_BROWSER_ROOT")
-        .or_else(|| env_set("PLAYWRIGHT_BROWSERS_PATH"))
+    env_set("PLAYWRIGHT_BROWSERS_PATH")
         .unwrap_or_else(|| text(agent_core::session::home().join(".cache/ms-playwright")))
 }
 
@@ -367,7 +366,6 @@ mod tests {
         for (lib, key, line) in [
             (MAIN, "MAIN_CACHE", ": \"${MAIN_CACHE:={}}\""),
             (MAIN, "MAIN_STALE_HOURS", ": \"${MAIN_STALE_HOURS:={}}\""),
-            (HOSTS, "_FH_PANEL_SECS", "_FH_PANEL_SECS={}"),
             (PANEL, "FLEET_GATE_LOGS", ": \"${FLEET_GATE_LOGS:={}}\""),
         ] {
             let text = std::fs::read_to_string(lib).unwrap();
@@ -375,6 +373,15 @@ mod tests {
             let want = want.replace(&*cache.to_string_lossy(), "${XDG_CACHE_HOME:-$HOME/.cache}");
             assert!(text.lines().any(|l| l == want), "{lib} has no line {want}");
         }
+        let want = format!(
+            "_FH_PANEL_SECS={}",
+            crate::hosts::default_of("_FH_PANEL_SECS").unwrap()
+        );
+        let text = std::fs::read_to_string(HOSTS).unwrap();
+        assert!(
+            text.lines().any(|l| l == want),
+            "{HOSTS} has no line {want}"
+        );
     }
 
     #[test]

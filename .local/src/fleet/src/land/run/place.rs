@@ -9,10 +9,10 @@ use std::time::{Duration, SystemTime};
 use agent_core::forge::remote::{url_repo, Hosts};
 
 use super::{Gate, Land};
-use crate::json::{self, Value};
-use crate::land::gate::ctx::{git, git_ok, run, Ctx};
+use crate::land::gate::ctx::{git, git_ok, Ctx};
 use crate::land::gate::{die, fail, Stop};
 use crate::land::plumb::{head_worktree, lastline};
+use fleet_base::json::{self, Value};
 
 const CLONE_KEEP: Duration = Duration::from_secs(8 * 86400); // mechanism: `find -mtime +7`, a cache's sweep
 /// What the gates read of a repo: tests/pr-files.sh, the workflows, its CI docs.
@@ -21,7 +21,7 @@ const CONE: &str = ".github .agent-land config docs scripts tests";
 /// Work from DIR. `$PWD` moves with it, which a child reads before it asks the kernel.
 pub(super) fn enter(dir: &str) -> std::io::Result<()> {
     #[cfg(test)]
-    if Path::new(dir).is_dir() && crate::test_util::calls::entered(dir) {
+    if Path::new(dir).is_dir() && fleet_base::test_util::calls::entered(dir) {
         return Ok(());
     }
     std::env::set_current_dir(dir)?;
@@ -72,25 +72,29 @@ fn sweep(root: &str, keep: &str) {
 /// One checksum over the code a landing runs: the crates its steps are compiled from and the shared libs, never the
 /// binary, whose bytes a relink changes. A file that cannot be read mid-replace reads as changed code.
 pub(super) fn code_sum() -> String {
-    fn walk(dir: PathBuf, ext: &str, all: &mut Vec<PathBuf>) {
-        for p in std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-        {
-            if p.is_dir() {
-                walk(p, ext, all);
-            } else if p.extension().is_some_and(|e| e == ext) {
-                all.push(p);
-            }
+    fleet_base::checkout::local().map_or(String::new(), |l| sum_of(&l))
+}
+
+/// Every file under DIR whose extension is EXT, at any depth.
+fn walk(dir: PathBuf, ext: &str, all: &mut Vec<PathBuf>) {
+    for p in std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+    {
+        if p.is_dir() {
+            walk(p, ext, all);
+        } else if p.extension().is_some_and(|e| e == ext) {
+            all.push(p);
         }
     }
-    let Ok(local) = crate::front::local() else {
-        return String::new();
-    };
+}
+
+/// [`code_sum`] of the checkout whose `.local` is LOCAL.
+fn sum_of(local: &std::path::Path) -> String {
     let mut files = Vec::new();
-    for krate in ["fleet", "agent-core", "project-map"] {
+    for krate in ["fleet", "fleet-base", "agent-core", "project-map"] {
         walk(local.join("src").join(krate).join("src"), "rs", &mut files);
     }
     walk(local.join("lib"), "sh", &mut files);
@@ -99,7 +103,7 @@ pub(super) fn code_sum() -> String {
     for f in files {
         all.extend(std::fs::read(f).unwrap_or_default());
     }
-    crate::sha1::hex(&all)
+    fleet_base::sha1::hex(&all)
 }
 
 /// This process's scratch directory, and the ones a SIGKILL left swept: those whose pid file names a process that is
@@ -109,10 +113,10 @@ pub(super) fn scratch() -> Option<String> {
     let tmp = crate::var_or("TMPDIR", "/tmp");
     let me = std::process::id();
     let made = (0..100u32).find_map(|n| {
-        let seed = format!("{me} {n} {}", crate::clock::now_f64());
+        let seed = format!("{me} {n} {}", fleet_base::clock::now_f64());
         let dir = format!(
             "{tmp}/agent-land.{}",
-            &crate::sha1::hex(seed.as_bytes())[..6]
+            &fleet_base::sha1::hex(seed.as_bytes())[..6]
         );
         std::fs::DirBuilder::new()
             .mode(0o700)
@@ -135,7 +139,7 @@ pub(super) fn scratch() -> Option<String> {
             && pid
                 .trim()
                 .parse()
-                .is_ok_and(|p| !crate::signals::running(p))
+                .is_ok_and(|p| !fleet_base::signals::running(p))
         {
             let _ = std::fs::remove_dir_all(e.path());
         }
@@ -173,7 +177,7 @@ fn unlock((top, file): &(String, String)) {
 fn make_clone(c: &Ctx, repo: &str, dir: &str) -> Result<(), String> {
     if !Path::new(dir).join(".git").exists() {
         let url = format!("https://github.com/{repo}.git");
-        let (rc, out, err) = run(&mut c.forge_cmd(&[
+        let crate::ask::sys::Ran { code, out, err } = c.forge(&[
             "creds",
             "git",
             "clone",
@@ -182,8 +186,8 @@ fn make_clone(c: &Ctx, repo: &str, dir: &str) -> Result<(), String> {
             "--sparse",
             &url,
             dir,
-        ]));
-        if rc != 0 {
+        ]);
+        if code != 0 {
             let _ = std::fs::remove_dir_all(dir);
             return Err(format!(
                 "cloning {repo} for it failed: {}",
@@ -255,7 +259,10 @@ impl Land {
     /// branch: its merge proof needs no head.
     pub(super) fn clone(&mut self, why: &str) -> Gate {
         let (repo, pr) = (self.c.repo.clone(), self.c.pr.clone());
-        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", crate::var("HOME")));
+        let cache = crate::var_or(
+            "XDG_CACHE_HOME",
+            &format!("{}/.cache", fleet_base::var("HOME")),
+        );
         let root = crate::var_or("AGENT_LAND_CLONES", &format!("{cache}/agent-land/clones"));
         let dir = format!("{root}/{}-{pr}", repo.replace('/', "--"));
         self.clone_dir = dir.clone();
@@ -333,7 +340,10 @@ impl Land {
         }
         let name = self.c.repo.rsplit('/').next().unwrap_or("");
         let name = name.strip_prefix('.').unwrap_or(name).replace('.', "_");
-        let root = crate::var_or("WT_ROOT", &format!("{}/.worktrees", crate::var("HOME")));
+        let root = crate::var_or(
+            "WT_ROOT",
+            &format!("{}/.worktrees", fleet_base::var("HOME")),
+        );
         let tree = format!("{root}/{name}-land-{}-{}", self.c.pr, std::process::id());
         let remote = self.c.remote.clone();
         if let Err(e) = self.c.fetch(
@@ -376,7 +386,7 @@ impl Land {
 
     /// Remove the clone `clone` made, once the PR is landed and recorded.
     pub(super) fn clone_reap(&self) {
-        if !self.clone_dir.is_empty() && enter(&crate::var("HOME")).is_ok() {
+        if !self.clone_dir.is_empty() && enter(&fleet_base::var("HOME")).is_ok() {
             let _ = std::fs::remove_dir_all(&self.clone_dir);
         }
     }
@@ -433,13 +443,13 @@ impl Land {
 
     /// Whether the code changed since this run began, in a run that is not already the fresh one.
     fn moved(&self) -> bool {
-        crate::var("AGENT_LAND_RERUN").is_empty() && code_sum() != self.code
+        fleet_base::var("AGENT_LAND_RERUN").is_empty() && code_sum() != self.code
     }
 
     /// A fresh agent-land with ARGS (a refusal, exit 2, passes through unless MERGED), marked so it never restarts itself; its exit is this run's.
     fn fresh_run(&mut self, args: Vec<String>, merged: bool) -> Gate {
-        let rc = crate::status(&mut self.fresh_cmd(args)).map_or(2, crate::rc_of);
-        crate::signals::stop_if_caught();
+        let rc = fleet_base::status(&mut self.fresh_cmd(args)).map_or(2, crate::rc_of);
+        fleet_base::signals::stop_if_caught();
         if rc == 0 {
             self.clone_reap(); // one the fresh run shared, if it left it
             self.armed = false; // the fresh run merged or disarmed it
@@ -455,13 +465,13 @@ impl Land {
     /// never a tree this run cut, which goes when it ends, nor the clone that tree was cut from, which is on another
     /// branch (#7755's restart read main's head there and quit, ar-12589).
     pub(super) fn fresh_cmd(&self, args: Vec<String>) -> Command {
-        let bin = crate::front::local()
+        let bin = fleet_base::checkout::local()
             .map(|l| l.join("bin/agent-land"))
             .unwrap_or_else(|_| "agent-land".into());
         let mut cmd = Command::new(bin);
         cmd.args(args).env("AGENT_LAND_RERUN", "1");
         // A start folder gone since (a reaped worktree) gives way to $HOME, outside any tree this run removes.
-        let home = crate::var("HOME");
+        let home = fleet_base::var("HOME");
         let dir = if Path::new(&self.start_dir).is_dir() {
             &self.start_dir
         } else {
@@ -496,7 +506,23 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::{write, Scratch};
+
+    #[test]
+    fn a_change_to_any_crate_a_landing_runs_moves_its_code_sum() {
+        let s = Scratch::new("code-sum");
+        let local = s.0.join(".local");
+        let sum = || sum_of(&local);
+        write(&local.join("src/fleet/src/lib.rs"), "a\n");
+        let before = sum();
+        // ar-10968: fleet-base's sources are compiled into agent-land too.
+        write(&local.join("src/fleet-base/src/moved.rs"), "// moved\n");
+        let after = sum();
+        assert_ne!(before, after);
+        // NEGATIVE CONTROL: a crate agent-land does not build from leaves the sum alone
+        write(&local.join("src/hub-tui/src/moved.rs"), "// moved\n");
+        assert_eq!(sum(), after);
+    }
 
     /// A repo and a worktree of it, as `wt` cuts one.
     fn trees(s: &Scratch) -> (String, String) {

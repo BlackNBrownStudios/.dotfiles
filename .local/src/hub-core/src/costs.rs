@@ -440,8 +440,8 @@ fn day_work(c: &mut Costs) {
 
 /// The items `agent-queue list` gives back to the longest window's first day, for the sessions
 /// whose item the queue memo's `DONE_DAYS` did not hold. That read skips the memo and joins the
-/// boards (ar-8853), so a process keeps it for the day it ran: an item that finished before the
-/// memo's window no longer changes, and the memo answers for every later one first.
+/// boards, so a process keeps it for the day it ran: an item that finished before the
+/// memo's window does not change, and the memo answers for every later one first.
 fn older_items(runner: &dyn Runner) -> Result<Arc<Vec<queue::Item>>, String> {
     static KEPT: Mutex<Option<(String, Arc<Vec<queue::Item>>)>> = Mutex::new(None);
     let today = queue::days_ago(0);
@@ -1355,7 +1355,6 @@ pub fn board(
 ) -> Board {
     let by = cut(by);
     let (w, secs) = window(w);
-    let since = c.at - secs;
     let cols = columns(by);
     // A sort on a column this cut does not show is no sort.
     let sort = if cols.iter().any(|x| x.eq_ignore_ascii_case(sort)) {
@@ -1363,11 +1362,49 @@ pub fn board(
     } else {
         ""
     };
-    // `total` is the cut's rows under no query, so "3 of 12" counts rows, not slices.
-    let (mut lines, filter, total) = match by {
+    let (lines, filter, total) = cut_rows(c, by, secs, q);
+    let unpriced = unpriced(c, by, secs);
+    let (rows, shown_usd, table) = order_rows(lines, filter, total, cols, sort, dir);
+    let consumers = consumers(c, Keys::default());
+    Board {
+        at: c.at,
+        by: by.into(),
+        window: w.into(),
+        cuts: &CUTS,
+        windows: WINDOWS.iter().map(|w| w.0).collect(),
+        totals: totals(c),
+        fleet_cost: c.fleet_cost.clone(),
+        budget: c.budget.clone(),
+        history: c.history.clone(),
+        day: crate::spend_history::day_view(&c.spend_days, c.live.as_ref(), spend),
+        totals_note: TOTALS_NOTE,
+        direct: direct(&c.spend_days, c.at),
+        burn: c.burn.clone(),
+        amber: amber(c, &consumers),
+        consumers,
+        tokens: c.tokens.clone(),
+        sections: sections::board(&c.sections, sec),
+        cpu: crate::service_cpu::board(&c.cpu),
+        sources: sources(c),
+        errors: c.errors.clone(),
+        columns: cols,
+        source: source(by),
+        eval_days: c.eval_days,
+        unpriced: unpriced.then_some(UNPRICED),
+        rows,
+        shown_usd,
+        table,
+        grafana: c.grafana.as_ref().map(|g| format!("{g}/d/{DASHBOARD}")),
+    }
+}
+
+/// The cut's lines under the query, the query's summary, and the cut's rows under no query
+/// (`total`), so "3 of 12" counts rows, not slices.
+fn cut_rows(c: &Costs, by: &str, secs: i64, q: &str) -> (Vec<Line>, Summary, usize) {
+    match by {
         "runner" | "tool" | "skill" => {
             let all = if by == "runner" {
-                runner_lines(&c.calls, since)
+                runner_lines(&c.calls, c.at - secs)
             } else if by == "skill" {
                 skill_lines(in_window(&c.snapshots, c.at, secs))
             } else {
@@ -1390,8 +1427,19 @@ pub fn board(
             };
             (lines, s, n)
         }
-    };
-    let unpriced = unpriced(c, by, secs);
+    }
+}
+
+/// Each line's share of the shown spend, the lines in the view's order, the shown spend, and
+/// the table's summary over the cut's own columns.
+fn order_rows(
+    mut lines: Vec<Line>,
+    filter: Summary,
+    total: usize,
+    cols: &'static [&'static str],
+    sort: &str,
+    dir: &str,
+) -> (Vec<Line>, f64, Summary) {
     let shown_usd: f64 = lines.iter().map(|l| l.cost).sum();
     for l in &mut lines {
         l.share = if shown_usd > 0.0 {
@@ -1431,37 +1479,7 @@ pub fn board(
         legend: None,
         pager: None,
     };
-    let consumers = consumers(c, Keys::default());
-    Board {
-        at: c.at,
-        by: by.into(),
-        window: w.into(),
-        cuts: &CUTS,
-        windows: WINDOWS.iter().map(|w| w.0).collect(),
-        totals: totals(c),
-        fleet_cost: c.fleet_cost.clone(),
-        budget: c.budget.clone(),
-        history: c.history.clone(),
-        day: crate::spend_history::day_view(&c.spend_days, c.live.as_ref(), spend),
-        totals_note: TOTALS_NOTE,
-        direct: direct(&c.spend_days, c.at),
-        burn: c.burn.clone(),
-        amber: amber(c, &consumers),
-        consumers,
-        tokens: c.tokens.clone(),
-        sections: sections::board(&c.sections, sec),
-        cpu: crate::service_cpu::board(&c.cpu),
-        sources: sources(c),
-        errors: c.errors.clone(),
-        columns: cols,
-        source: source(by),
-        eval_days: c.eval_days,
-        unpriced: unpriced.then_some(UNPRICED),
-        rows,
-        shown_usd,
-        table,
-        grafana: c.grafana.as_ref().map(|g| format!("{g}/d/{DASHBOARD}")),
-    }
+    (rows, shown_usd, table)
 }
 
 #[cfg(test)]

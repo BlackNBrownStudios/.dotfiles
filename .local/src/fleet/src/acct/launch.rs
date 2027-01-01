@@ -6,9 +6,9 @@
 use super::accounts::Ctx;
 use super::{cli, link, park, setup, token};
 use crate::core_cli::telemetry;
-use crate::json::{self, Value};
 use crate::{env_set, which};
 use agent_core::cmd::unit_part;
+use fleet_base::json::{self, Value};
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -20,9 +20,9 @@ pub fn main(words: &[String]) -> Option<i32> {
     let first = rest.first().map_or("", String::as_str);
     // The context, or exit 1 having said why: a binary outside its checkout has no lib or bin.
     let with = |f: &dyn Fn(&Ctx, &Path) -> i32| -> i32 {
-        let ctx = crate::front::own_exe()
+        let ctx = fleet_base::checkout::own_exe()
             .map_err(|e| format!("cannot resolve its own path: {e}"))
-            .and_then(|exe| Ok((Ctx::new(&crate::front::local()?), exe)));
+            .and_then(|exe| Ok((Ctx::new(&fleet_base::checkout::local()?), exe)));
         match ctx {
             Ok((c, exe)) => f(&c, &exe),
             Err(e) => {
@@ -249,8 +249,8 @@ fn tmux_server(tmux: &str) -> Option<String> {
     tmux.split(',').nth(1).map(str::to_string)
 }
 
-/// The project the working dir belongs to: project-map's `project_for_path`, the Rust twin of the
-/// shared hooks' `resolve_project_name`.
+/// The project the working dir belongs to: project-map's `project_for_path`, which
+/// `agent-core project for-path` answers for a shell.
 fn project_name() -> String {
     project_map::project_for_path(&logical_cwd().to_string_lossy())
 }
@@ -282,7 +282,7 @@ fn user_manager() -> bool {
 /// each scope's CPU and memory with its project and queue item, and agent-host-budget's agent-.scope
 /// drop-in holds it to the agent CPUs. In a tmux pane the description reads as tmux's own, "tmux
 /// child pane <pid> ... launched by process <server pid>", so `wt orphans` ends what the session
-/// left once the pane closes (worktree.sh wt_closed_pane_scopes reads both pids by word position:
+/// left once the pane closes (`wt orphans` reads both pids by word position:
 /// keep the shape). A hand start outside tmux is the human's own terminal session: it stays in that
 /// terminal's scope, which agent-hold never lowers and the agent CPU cap never holds. With no user
 /// manager, or when the manager refuses the scope, the command runs unscoped, and says so. Either
@@ -389,7 +389,7 @@ fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
 /// itself, and a scope it fails to start (a name a leftover scope still holds, a manager that
 /// refuses it) would then start no session at all.
 fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
-    crate::status(
+    fleet_base::status(
         Command::new("busctl")
             .args(scope_args(unit, pid, d))
             .stdout(Stdio::null()),

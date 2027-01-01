@@ -6,8 +6,8 @@
 //! hostile session can still start a claude of its own. Every
 //! tool that asks "is this the human, a session or a machine" (agent-queue admission, agent-land's
 //! `--admin`, the notes writer, agent-ask, agent-hold) asks `agent-panel caller --json`, which
-//! calls [`derive`]. Epic ar-6688 P2 deleted the ten copies of this test that read
-//! `CLAUDE_CODE_ENTRYPOINT`, `AGENT_QUEUE_ITEM`, `AGENT_QUEUE_PULL` and the parent's argv.
+//! calls [`derive`]. It is the one reader of `CLAUDE_CODE_ENTRYPOINT`, `AGENT_QUEUE_ITEM`,
+//! `AGENT_QUEUE_PULL` and the parent's argv.
 //!
 //! The kinds, in the order they are decided:
 //! - a claude ancestor decides first. With a queue item (`AGENT_QUEUE_ITEM` in claude's own
@@ -37,9 +37,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::account::env_of;
 use crate::procmap::HARNESSES;
+use crate::settings::AGENT_ENV;
+
+/// The hub's web unit: its exit record's writer (`agent-web-exit`) and reader share this name.
+pub const AGENT_WEB_UNIT: &str = "agent-web.service";
 
 /// Units that carry the human's own action: agent-web's Start, Answer and Add buttons.
-pub const HUMAN_UNITS: &[&str] = &["agent-web.service"];
+pub const HUMAN_UNITS: &[&str] = &[AGENT_WEB_UNIT];
 
 /// The fleet tools whose children are a distinct kind of caller.
 const TOOLS: &[(&str, Kind)] = &[
@@ -122,6 +126,21 @@ fn stat_of(proc_root: &Path, pid: u32) -> Option<(String, u32)> {
     Some((comm, ppid))
 }
 
+/// The command names of `pid` and its ancestors under `proc_root`, nearest first, at most `hops`,
+/// ending with the first whose parent is init: the post-checkout record's chain
+/// (`shepherd::checkout`). Empty with no `/proc` (macOS).
+pub fn comm_chain(proc_root: &Path, mut pid: u32, hops: usize) -> Vec<String> {
+    let mut chain = Vec::new();
+    while let (true, Some((comm, ppid))) = (chain.len() < hops, stat_of(proc_root, pid)) {
+        chain.push(comm);
+        if ppid <= 1 {
+            break;
+        }
+        pid = ppid;
+    }
+    chain
+}
+
 fn argv_of(proc_root: &Path, pid: u32) -> Vec<String> {
     fs::read(proc_root.join(pid.to_string()).join("cmdline"))
         .unwrap_or_default()
@@ -131,15 +150,60 @@ fn argv_of(proc_root: &Path, pid: u32) -> Vec<String> {
         .collect()
 }
 
+/// The [`AGENT_ENV`] markers that carry no name (`1`): the CLI's name stands for the session.
+const MARKERS: &[(&str, &str)] = &[
+    ("CLAUDECODE", "claude"),
+    ("GEMINI_CLI", "gemini"),
+    ("OPENCODE", "opencode"),
+];
+
 /// The name a session's own record carries (a queue comment's author, a close's `cancelled_by:`):
-/// the calling session's id, else the item it works; empty at a terminal. It reads the caller's
+/// the first [`AGENT_ENV`] variable set, so the calling session's id, else the item it works, else a
+/// Codex thread, else the CLI a bare marker names; empty at a terminal. Every agent CLI counts, so a
+/// hand-started Codex, Gemini or opencode is no human (ar-11224). A bare `CLAUDECODE` counts too: the
+/// hub drops every AGENT_ENV variable from a click's command (ar-11240). It reads the caller's
 /// environment, so it names an author and never decides a [`Kind`].
 pub fn who() -> String {
-    ["CLAUDE_CODE_SESSION_ID", "AGENT_QUEUE_ITEM"]
+    who_in(|k| std::env::var(k).ok())
+}
+
+/// [`who`] over the environment `var` reads, so a caller can test it with no process environment.
+pub fn who_in(var: impl Fn(&str) -> Option<String>) -> String {
+    AGENT_ENV
         .iter()
-        .filter_map(|k| std::env::var(k).ok())
-        .find(|v| !v.is_empty())
+        .find_map(|k| {
+            let v = var(k).filter(|v| !v.is_empty())?;
+            Some(
+                MARKERS
+                    .iter()
+                    .find(|(m, _)| m == k)
+                    .map_or(v, |(_, n)| (*n).into()),
+            )
+        })
         .unwrap_or_default()
+}
+
+/// The one word a drop is stamped by (an ask's `closed_by:`, a notes line store's `## Dropped`
+/// stamp), for this process: [`stamp_of`] its derived caller and its `AGENTCTL_NAME`.
+pub fn stamp() -> String {
+    stamp_of(&current(), std::env::var("AGENTCTL_NAME").ok().as_deref())
+}
+
+/// The one word a drop is stamped by: `human` at a terminal with no agent ancestor, else the queue
+/// item the caller works, else `agent` under an agent CLI, else the runner's `runner` name
+/// (`AGENTCTL_NAME`, honoured only with no agent ancestor so a session never claims a runner's
+/// name), else its service unit, else `agent`.
+pub fn stamp_of(c: &Caller, runner: Option<&str>) -> String {
+    let named = |v: &str| Some(v.trim().to_string()).filter(|v| !v.is_empty());
+    match c.kind {
+        Kind::Human if !c.claude => "human".into(),
+        _ if !c.item.is_empty() => c.item.clone(),
+        _ if c.claude => "agent".into(),
+        _ => runner
+            .and_then(named)
+            .or_else(|| named(&c.unit))
+            .unwrap_or_else(|| "agent".into()),
+    }
 }
 
 /// The last `/` part of a path, as jq's `split("/") | last` (its null for "" compares and joins as
@@ -436,42 +500,48 @@ pub fn current() -> Caller {
 mod tests {
     use super::*;
 
-    struct Fx {
-        dir: tempdir::Dir,
+    #[test]
+    fn a_drop_is_stamped_human_item_runner_or_agent() {
+        let c = |kind, item: &str, claude, unit: &str| Caller {
+            kind,
+            item: item.into(),
+            session: String::new(),
+            claude,
+            headless: false,
+            tool: String::new(),
+            unit: unit.into(),
+            origin: String::new(),
+        };
+        let run = Some("inbox-triage");
+        let svc = "agentctl@inbox-triage.service";
+        assert_eq!(stamp_of(&c(Kind::Human, "", false, ""), run), "human");
+        // The human's own claude session is an agent, never the human.
+        assert_eq!(stamp_of(&c(Kind::Human, "", true, ""), None), "agent");
+        assert_eq!(stamp_of(&c(Kind::Session, "ar-1", true, ""), run), "ar-1");
+        assert_eq!(stamp_of(&c(Kind::Session, "", true, svc), run), "agent");
+        assert_eq!(
+            stamp_of(&c(Kind::Machine, "", false, svc), run),
+            "inbox-triage"
+        );
+        assert_eq!(stamp_of(&c(Kind::Machine, "", false, svc), Some(" ")), svc);
+        assert_eq!(stamp_of(&c(Kind::Unknown, "", false, ""), None), "agent");
     }
 
-    mod tempdir {
-        use std::path::{Path, PathBuf};
-        pub struct Dir(PathBuf);
-        impl Dir {
-            pub fn new(tag: &str) -> Dir {
-                let p = std::env::temp_dir().join(format!("caller-{tag}-{}", std::process::id()));
-                let _ = std::fs::remove_dir_all(&p);
-                std::fs::create_dir_all(&p).unwrap();
-                Dir(p)
-            }
-            pub fn path(&self) -> &Path {
-                &self.0
-            }
-        }
-        impl Drop for Dir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
+    struct Fx {
+        dir: crate::scratch::Scratch,
     }
 
     impl Fx {
         fn new(tag: &str) -> Fx {
             Fx {
-                dir: tempdir::Dir::new(tag),
+                dir: crate::scratch::Scratch::new(&format!("caller-{tag}")),
             }
         }
         fn proc(&self) -> PathBuf {
-            self.dir.path().join("proc")
+            self.dir.0.as_path().join("proc")
         }
         fn queue(&self) -> PathBuf {
-            crate::store::under(self.dir.path(), "queue")
+            crate::store::under(self.dir.0.as_path(), "queue")
         }
         /// One process: its comm, parent, argv, cgroup and environment.
         fn add(&self, pid: u32, comm: &str, ppid: u32, argv: &[&str], cgroup: &str, env: &[&str]) {
@@ -503,7 +573,7 @@ mod tests {
             derive(
                 &self.proc(),
                 start,
-                self.dir.path(),
+                self.dir.0.as_path(),
                 HUMAN_UNITS,
                 HOST_PID_NS,
             )
@@ -512,6 +582,48 @@ mod tests {
 
     const SCOPE: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/agent-x-1.scope";
     const SVC: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/agentctl@x.service";
+
+    fn who_with(env: &[(&str, &str)]) -> String {
+        who_in(|k| env.iter().find(|(n, _)| *n == k).map(|(_, v)| (*v).into()))
+    }
+
+    #[test]
+    fn who_reads_every_agent_cli_as_an_agent() {
+        assert_eq!(who_with(&[]), "", "a terminal is the human");
+        assert_eq!(
+            who_with(&[("OPENCODE", "")]),
+            "",
+            "an empty variable is unset"
+        );
+        for (var, val, name) in [
+            ("CODEX_THREAD_ID", "019b-thread", "019b-thread"),
+            ("GEMINI_CLI", "1", "gemini"),
+            ("OPENCODE", "1", "opencode"),
+            ("CLAUDECODE", "1", "claude"),
+        ] {
+            assert_eq!(who_with(&[(var, val)]), name, "{var}");
+        }
+        // A dispatched run keeps its item's name over its CLI's.
+        for var in ["CODEX_THREAD_ID", "GEMINI_CLI", "OPENCODE", "CLAUDECODE"] {
+            assert_eq!(
+                who_with(&[(var, "1"), ("AGENT_QUEUE_ITEM", "ar-1")]),
+                "ar-1",
+                "{var}"
+            );
+        }
+        assert_eq!(
+            who_with(&[
+                ("CLAUDECODE", "1"),
+                ("CLAUDE_CODE_SESSION_ID", "s-1"),
+                ("AGENT_QUEUE_ITEM", "ar-1")
+            ]),
+            "s-1"
+        );
+        // Every AGENT_ENV variable names some caller, so none reads as the human.
+        for var in AGENT_ENV {
+            assert_ne!(who_with(&[(var, "1")]), "", "{var}");
+        }
+    }
 
     #[test]
     fn a_terminal_with_no_claude_is_the_human() {
@@ -664,7 +776,7 @@ mod tests {
             &["AGENT_QUEUE_ITEM=ar-1"],
         );
         f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
-        let sd = f.dir.path().join(".claude").join("sessions");
+        let sd = f.dir.0.as_path().join(".claude").join("sessions");
         fs::create_dir_all(&sd).unwrap();
         fs::write(
             sd.join("5.json"),
@@ -1000,5 +1112,16 @@ mod tests {
     fn no_proc_is_unknown_never_the_environment() {
         let f = Fx::new("noproc");
         assert_eq!(f.run(11).kind, Kind::Unknown);
+    }
+
+    #[test]
+    fn comm_chain_stops_at_hops_at_init_and_at_an_unreadable_parent() {
+        let f = Fx::new("chain");
+        f.add(10, "systemd", 1, &["systemd"], SCOPE, &[]);
+        f.add(11, "zsh", 10, &["zsh"], SCOPE, &[]);
+        f.add(12, "git", 11, &["git"], SCOPE, &[]);
+        assert_eq!(comm_chain(&f.proc(), 12, 5), ["git", "zsh", "systemd"]);
+        assert_eq!(comm_chain(&f.proc(), 12, 2), ["git", "zsh"]);
+        assert!(comm_chain(&f.proc(), 99, 5).is_empty());
     }
 }

@@ -1,12 +1,12 @@
 //! Main read red from the merge queue's own runs in the case ledger (`cases`): `hub-cases
-//! red-main`, which agent-land's red-main gate asks before it enqueues a PR (ar-10273).
+//! red-main`, which agent-land's red-main gate asks before it enqueues a PR.
 //!
 //! With main red, every queue head fails in turn and each failure cancels and rebuilds the entries
 //! behind it (2026-12-17: two red mains made all 17 failed queue runs of the day). A test reads red
 //! when it failed on the queue runs of two different PRs built on one base sha, and clears when a
 //! later run on the base branch (a queue run, a push or the schedule) passed it, or when two later
 //! runs ran its file in its tier with no failure and no result of that name: the fix renamed,
-//! deleted or skipped it, so no run can ever pass it (2026-12-30: #7767 renamed the test it fixed,
+//! deleted or skipped it, so no run can ever pass it (2026-12-30: a fix renamed the test it fixed,
 //! and the old name held every PR). Two, as for a red: one run may have cut the test short. A red
 //! whose file the fix deleted or renamed clears on one later run of its tier that ran no file of that
 //! name, once git shows the base deleted or renamed it since the red's base sha (`Gone`): with no
@@ -118,24 +118,25 @@ pub fn gone_files(name_status: &str) -> BTreeSet<String> {
 /// The files the base `tip` (`origin/main`) deleted or renamed since `sha`, by git in the checkout
 /// `dir`; empty when git cannot say (a sha this clone lacks), so the red stays.
 pub fn gone_since(dir: &Path, tip: &str, sha: &str) -> BTreeSet<String> {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "diff",
-            "--name-status",
-            "-M",
-            "--diff-filter=DR",
-            sha,
-            tip,
-            "--",
-        ])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| gone_files(&String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or_default()
+    fleet_base::output(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "diff",
+                "--name-status",
+                "-M",
+                "--diff-filter=DR",
+                sha,
+                tip,
+                "--",
+            ])
+            .stderr(std::process::Stdio::null()),
+    )
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| gone_files(&String::from_utf8_lossy(&o.stdout)))
+    .unwrap_or_default()
 }
 
 /// One test's failures on one base sha: PR -> its first and last failing start.
@@ -635,20 +636,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("t")).unwrap();
         let git = |args: &[&str]| {
-            let o = std::process::Command::new("git")
-                .arg("-C")
-                .arg(&dir)
-                .args([
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "commit.gpgsign=false",
-                ])
-                .args(args)
-                .output()
-                .unwrap();
+            let o = fleet_base::output(
+                std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&dir)
+                    .args([
+                        "-c",
+                        "user.name=t",
+                        "-c",
+                        "user.email=t@t",
+                        "-c",
+                        "commit.gpgsign=false",
+                    ])
+                    .args(args),
+            )
+            .unwrap();
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
             String::from_utf8_lossy(&o.stdout).trim().to_string()
         };
@@ -680,17 +682,18 @@ mod tests {
         let dir = cases::repo_dir(&root, "o/r");
         std::fs::create_dir_all(&dir).unwrap();
         let text = format!("{}\n", kpi(6060, BASE, 100, "a.bats", "failed").to_line());
-        let gz = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(format!("gzip -c > '{}'", dir.join("1-1.tsv.gz").display()))
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut c| {
-                use std::io::Write;
-                c.stdin.take().unwrap().write_all(text.as_bytes())?;
-                c.wait()
-            })
-            .unwrap();
+        let gz = fleet_base::spawn(
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("gzip -c > '{}'", dir.join("1-1.tsv.gz").display()))
+                .stdin(std::process::Stdio::piped()),
+        )
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(text.as_bytes())?;
+            c.wait()
+        })
+        .unwrap();
         assert!(gz.success());
         let rows = recent_rows(&root, "o/r", WINDOW_HOURS).unwrap();
         assert_eq!(rows.len(), 1);

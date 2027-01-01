@@ -316,7 +316,7 @@ fn check_find(r: &mut Report, p: &Profile) {
 /// script; a checkout that has since moved or been deleted cannot be compared and passes.
 fn check_build(r: &mut Report) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = fleet_base::checkout::own_path() else {
         return;
     };
     let Some(built) = mtime(&exe) else {
@@ -507,7 +507,7 @@ fn check_phone(r: &mut Report, p: &Profile) {
 }
 
 fn check_sync(r: &mut Report) {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let log = Path::new(&home).join(".local/state/notes-sync/sync.log");
     if !log.exists() {
         r.add(
@@ -541,9 +541,11 @@ fn check_services(r: &mut Report) {
     }
     let units = ["git-sync-notes.timer", "notes-watch.service"];
     for unit in units {
-        let out = std::process::Command::new("systemctl")
-            .args(["--user", "is-active", unit])
-            .output();
+        let out = fleet_base::output(std::process::Command::new("systemctl").args([
+            "--user",
+            "is-active",
+            unit,
+        ]));
         match out {
             Ok(o) => {
                 let state = String::from_utf8_lossy(&o.stdout).trim().to_string();

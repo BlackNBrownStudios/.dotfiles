@@ -1,6 +1,6 @@
 //! The text side of agent-sms: the window a `--since` names, and the code a text holds.
 
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 
 /// A number right after a keyword; there two 3-digit groups split by one space or hyphen are one code.
 const KEYED: &str = "(^|[^a-z0-9])(code|pin|otp|passcode)s?([^a-z0-9][^0-9]{0,19})?([0-9]{4,8}|[0-9]{3}[ -][0-9]{3})([^0-9]|$)";

@@ -556,7 +556,7 @@ pub fn live_record(o: &Env, run: &Run) -> Result<Record, String> {
             }
         }
     }
-    // 30 a page, schedules-sync's JOBS_PAGE: GitHub 502s a 65-job attempt at 100 (ar-2940).
+    // 30 a page, schedules-sync's JOBS_PAGE: GitHub 502s a 65-job attempt at 100.
     let url = format!(
         "repos/{}/actions/runs/{}/attempts/{}/jobs?per_page=30",
         run.repo, run.id, run.attempt
@@ -743,21 +743,35 @@ fn first_line(s: &str) -> String {
     l.chars().take(MESSAGE_CHARS).collect()
 }
 
+fn declared_workflow<'a>(
+    o: &Env<'a>,
+    run: &Run,
+    kind: &str,
+    field: &str,
+    workflows: impl FnOnce(&Registry, &str) -> Vec<String>,
+) -> Result<&'a Registry, String> {
+    let reg = o
+        .registry
+        .ok_or_else(|| format!("no declared {kind}: there is no project map to say"))?;
+    if run.forge != "github" || !workflows(reg, &run.repo).contains(&run.path) {
+        return Err(format!(
+            "no declared {kind}: {} is not in {field} for {}",
+            timed_as(&run.workflow, &run.path),
+            run.repo
+        ));
+    }
+    Ok(reg)
+}
+
 fn tests(o: &Env, run: &Run) -> TestsPart {
     let note = |n: String| TestsPart {
         note: Shown::note(&n),
         ..Default::default()
     };
-    let Some(reg) = o.registry else {
-        return note("no declared tests: there is no project map to say".into());
+    let reg = match declared_workflow(o, run, "tests", "testWorkflows", Registry::test_workflows) {
+        Ok(reg) => reg,
+        Err(e) => return note(e),
     };
-    if run.forge != "github" || !reg.test_workflows(&run.repo).contains(&run.path) {
-        return note(format!(
-            "no declared tests: {} is not in testWorkflows for {}",
-            timed_as(&run.workflow, &run.path),
-            run.repo
-        ));
-    }
     if !run.done() {
         return note("the results arrive when the run ends".into());
     }
@@ -791,9 +805,46 @@ fn tests(o: &Env, run: &Run) -> TestsPart {
             ..Default::default()
         };
     }
+    test_failures(o, run, reg, &l, totals)
+}
+
+fn test_failures(
+    o: &Env,
+    run: &Run,
+    reg: &Registry,
+    l: &Loaded,
+    totals: junit::Totals,
+) -> TestsPart {
+    let (mut compared, before) = test_comparison(o, run, reg, totals.failed);
+    let mut failed = failed_tests(l, before.as_ref());
+    // Failed first, the new ones before the old, the quarantined last.
+    failed.sort_by_key(|f| (f.quarantined, !f.new));
+    let new = failed.iter().filter(|f| f.new).count();
+    if before.is_some() {
+        compared = format!("{compared} ({new} new)");
+    }
+    let more = failed.len().saturating_sub(FAILED_MAX);
+    failed.truncate(FAILED_MAX);
+    TestsPart {
+        says: Shown::note(&totals.says()),
+        totals: Some(totals),
+        failed,
+        more,
+        compared: Shown::note(&compared),
+        errors: l.errors.clone(),
+        ..Default::default()
+    }
+}
+
+fn test_comparison(
+    o: &Env,
+    run: &Run,
+    reg: &Registry,
+    failed: usize,
+) -> (String, Option<HashSet<String>>) {
     let mut compared = String::new();
     let mut before: Option<HashSet<String>> = None;
-    if totals.failed > 0 {
+    if failed > 0 {
         let base = o
             .builds
             .rows
@@ -834,6 +885,10 @@ fn tests(o: &Env, run: &Run) -> TestsPart {
             },
         }
     }
+    (compared, before)
+}
+
+fn failed_tests(l: &Loaded, before: Option<&HashSet<String>>) -> Vec<FailedTest> {
     let mut failed: Vec<FailedTest> = vec![];
     for s in &l.suites {
         for c in s
@@ -847,30 +902,12 @@ fn tests(o: &Env, run: &Run) -> TestsPart {
                 test: c.test.clone(),
                 message: Shown::note(&first_line(&c.failure_log)),
                 new: c.result == "failed"
-                    && before
-                        .as_ref()
-                        .is_some_and(|b| !b.contains(&identity(&s.tier, &s.suite, c))),
+                    && before.is_some_and(|b| !b.contains(&identity(&s.tier, &s.suite, c))),
                 quarantined: c.result == "quarantined",
             });
         }
     }
-    // Failed first, the new ones before the old, the quarantined last.
-    failed.sort_by_key(|f| (f.quarantined, !f.new));
-    let new = failed.iter().filter(|f| f.new).count();
-    if before.is_some() {
-        compared = format!("{compared} ({new} new)");
-    }
-    let more = failed.len().saturating_sub(FAILED_MAX);
-    failed.truncate(FAILED_MAX);
-    TestsPart {
-        says: Shown::note(&totals.says()),
-        totals: Some(totals),
-        failed,
-        more,
-        compared: Shown::note(&compared),
-        errors: l.errors.clone(),
-        ..Default::default()
-    }
+    failed
 }
 
 /// Where a run's artifact list is kept: `<epoch> final|open` on the first line, the JSON after it.
@@ -949,19 +986,58 @@ fn artifacts(o: &Env, run: &Run) -> Artifacts {
         note: Shown::note(&n),
         ..Default::default()
     };
-    let Some(reg) = o.registry else {
-        return note("no declared builds: there is no project map to say".into());
+    let reg = match declared_workflow(
+        o,
+        run,
+        "builds",
+        "buildWorkflows",
+        Registry::build_workflows,
+    ) {
+        Ok(reg) => reg,
+        Err(e) => return note(e),
     };
-    if run.forge != "github" || !reg.build_workflows(&run.repo).contains(&run.path) {
-        return note(format!(
-            "no declared builds: {} is not in buildWorkflows for {}",
-            timed_as(&run.workflow, &run.path),
-            run.repo
-        ));
-    }
     if !junit::safe_repo(&run.repo) {
         return note(format!("not a repository name: {}", run.repo));
     }
+    let (mut items, errors) = artifact_items(o, run, reg);
+    for a in &mut items {
+        let past = chrono::DateTime::parse_from_rfc3339(&a.expires)
+            .map(|t| t.timestamp() <= o.now)
+            .unwrap_or(false);
+        a.expired = a.expired || past;
+        a.size_text = Shown::note(&crate::host_now::bytes(a.size as f64));
+    }
+    items.sort_by(|a, b| (a.expired, &a.artifact).cmp(&(b.expired, &b.artifact)));
+    let live: Vec<&Artifact> = items.iter().filter(|a| !a.expired).collect();
+    let says = if items.is_empty() {
+        String::new()
+    } else if live.is_empty() {
+        format!("{} artifacts, all expired", items.len())
+    } else {
+        format!(
+            "{} artifacts, {} live",
+            items.len(),
+            crate::host_now::bytes(live.iter().map(|a| a.size).sum::<u64>() as f64)
+        )
+    };
+    let note = if items.is_empty() && errors.is_empty() {
+        if run.done() {
+            "the run uploaded no artifact, or its retention has dropped them".to_string()
+        } else {
+            "no artifact yet: they arrive as the jobs end".to_string()
+        }
+    } else {
+        String::new()
+    };
+    Artifacts {
+        note: Shown::note(&note),
+        says: Shown::note(&says),
+        items,
+        errors: crate::display::Shown::notes(errors),
+    }
+}
+
+fn artifact_items(o: &Env, run: &Run, reg: &Registry) -> (Vec<Artifact>, Vec<String>) {
     let file = artifact_file(o, run);
     let mut items: Vec<Artifact> = vec![];
     let mut errors: Vec<String> = vec![];
@@ -1005,41 +1081,7 @@ fn artifacts(o: &Env, run: &Run) -> Artifacts {
             }
         }
     }
-    for a in &mut items {
-        let past = chrono::DateTime::parse_from_rfc3339(&a.expires)
-            .map(|t| t.timestamp() <= o.now)
-            .unwrap_or(false);
-        a.expired = a.expired || past;
-        a.size_text = Shown::note(&crate::host_now::bytes(a.size as f64));
-    }
-    items.sort_by(|a, b| (a.expired, &a.artifact).cmp(&(b.expired, &b.artifact)));
-    let live: Vec<&Artifact> = items.iter().filter(|a| !a.expired).collect();
-    let says = if items.is_empty() {
-        String::new()
-    } else if live.is_empty() {
-        format!("{} artifacts, all expired", items.len())
-    } else {
-        format!(
-            "{} artifacts, {} live",
-            items.len(),
-            crate::host_now::bytes(live.iter().map(|a| a.size).sum::<u64>() as f64)
-        )
-    };
-    let note = if items.is_empty() && errors.is_empty() {
-        if run.done() {
-            "the run uploaded no artifact, or its retention has dropped them".to_string()
-        } else {
-            "no artifact yet: they arrive as the jobs end".to_string()
-        }
-    } else {
-        String::new()
-    };
-    Artifacts {
-        note: Shown::note(&note),
-        says: Shown::note(&says),
-        items,
-        errors: crate::display::Shown::notes(errors),
-    }
+    (items, errors)
 }
 
 fn run_hop(r: &Run) -> Hop {
@@ -1058,6 +1100,19 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
         },
         ..Default::default()
     };
+    upstream_chain(o, run, wf, &mut c);
+    let Some(rel) = &run.release else {
+        return c;
+    };
+    c.release = Some(Hop {
+        text: Shown::name(&format!("{} {}", rel.project, rel.tag)),
+        href: crate::release_page::link(&rel.project, &rel.tag).href(),
+    });
+    release_channels(o, &rel.project, &rel.tag, &mut c);
+    c
+}
+
+fn upstream_chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>, c: &mut Chain) {
     if run.event == "workflow_run" {
         match wf {
             Ok(w) if !w.upstream.is_empty() => {
@@ -1086,27 +1141,23 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
             Err(e) => c.note(&format!("upstream not read: {e}")),
         }
     }
-    let Some(rel) = &run.release else {
-        return c;
-    };
-    c.release = Some(Hop {
-        text: Shown::name(&format!("{} {}", rel.project, rel.tag)),
-        href: crate::release_page::link(&rel.project, &rel.tag).href(),
-    });
+}
+
+fn release_channels(o: &Env, project: &str, tag: &str, c: &mut Chain) {
     match crate::releases::snapshot(o.runner) {
         Err(e) => c.note(&format!("channels not read: {e}")),
         Ok(s) => {
             let channels: Vec<_> = s
                 .rows
                 .iter()
-                .filter(|r| r.project == rel.project)
+                .filter(|r| r.project == project)
                 .cloned()
                 .collect();
-            let line = s.releases.get(&rel.project);
-            match line.and_then(|l| l.tags.iter().find(|t| t.tag == rel.tag).map(|t| (l, t))) {
+            let line = s.releases.get(project);
+            match line.and_then(|l| l.tags.iter().find(|t| t.tag == tag).map(|t| (l, t))) {
                 None => c.note(&format!(
                     "channels: {} is not in {}'s tag history",
-                    rel.tag, rel.project
+                    tag, project
                 )),
                 Some((l, t)) => {
                     c.reached = crate::release_graph::reached(t, &l.tags, &channels)
@@ -1130,7 +1181,6 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
             }
         }
     }
-    c
 }
 
 /// The file of the workflow a run ran, at its sha, from the repo's clone.

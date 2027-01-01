@@ -1,32 +1,20 @@
 //! `notes projects --intake`: a paused project takes no new agent row but the person's own words,
 //! and one flip reopens it. Run as the real binary against a throwaway HOME.
 
+use agent_core::scratch::Scratch;
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
 
 #[path = "support/caller.rs"]
 mod caller;
 use caller::as_writer;
-#[path = "support/exec_stub.rs"]
-mod exec_stub;
 
-struct Home(PathBuf);
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+struct Home(Scratch);
 
 impl Home {
     /// A HOME holding one profile with one project, `demo`.
     fn new() -> Home {
-        // One dir per Home: the tests of this file share a process and run in parallel threads.
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("intake-pause-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = Scratch::new("intake-pause");
         let proj = root.join("notes/projects/current/demo");
         fs::create_dir_all(&proj).unwrap();
         fs::write(
@@ -56,14 +44,14 @@ impl Home {
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let stub = bin.join("project-stage-check");
-        exec_stub::write_exec(&stub, "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n");
+        agent_core::exec_stub::write_exec(&stub, "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n");
         Home(root)
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
         let mut c = Command::new(env!("CARGO_BIN_EXE_notes"));
         c.args(args)
-            .env("HOME", &self.0)
+            .env("HOME", self.0.as_os_str())
             .env("NOTES_CONFIG", self.0.join("config.toml"))
             .env("NOTES_PROFILE", "personal")
             .env("PROJECT_MAP_FILE", self.0.join("map.json"))
@@ -86,7 +74,7 @@ impl Home {
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("AGENTCTL_NAME");
         as_writer(&mut c, env);
-        c.output().unwrap()
+        fleet_base::output(&mut c).unwrap()
     }
 
     /// `ptask demo --owner agent add` of a ready row: its brief passes the agent rows' door, so only the

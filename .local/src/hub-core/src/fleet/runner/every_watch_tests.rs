@@ -1,25 +1,14 @@
-//! `every_watch`: the list Alerts' Watches draws, paused and quarantined included (Settings'
-//! Watches read it until 2026-12-18).
+//! `every_watch`: the list Alerts' Watches draws, paused and quarantined included.
 
 use super::*;
 
 const NOW: i64 = 1_800_000_000;
 
 /// A watches, state and quarantine tree under the system temp dir, removed on drop.
-struct Tree(PathBuf);
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+struct Tree(agent_core::scratch::Scratch);
 impl Tree {
     fn new(tag: &str) -> Tree {
-        let root = std::env::temp_dir().join(format!(
-            "hub-core-every-watch-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = agent_core::scratch::Scratch::new(&format!("hub-core-every-watch-{tag}"));
         for d in ["watches", "state", "quarantine"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }

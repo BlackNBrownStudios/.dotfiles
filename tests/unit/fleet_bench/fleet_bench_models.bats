@@ -19,7 +19,6 @@ bats_require_minimum_version 1.5.0
   red_item d done 'fix: another' -7200 -3600 - - failed night
   red_item e done 'fix: dropped' -7200 -3600 - - cancelled night
   red_item f done 'fix: no outcome row yet' -7200 -3600 o/r#9 sha9 ok night
-  for w in fine back; do parses "check(watch): $w tripped since 2026-11-01, expected: $w" check watch "$w tripped since 2026-11-01, expected: $w"; done
   # a and e ran in s1, b in s2, c and d in s3 (c after a fix-ci try); f's session has no outcome row
   jq -c '. + ({a: {sessions: "s1"}, e: {sessions: "s1"}, b: {sessions: "s2"}, c: {sessions: "s3", fix_tries: "1 abc"}, d: {sessions: "s3"}, f: {sessions: "s9"}}[.slug])' "$ITEMS" > "$ITEMS.new"
   mv "$ITEMS.new" "$ITEMS"
@@ -45,8 +44,7 @@ bats_require_minimum_version 1.5.0
   assert_output --partial "--since $(date -d "@$((T0 - 3 * 86400))" +%F)"
   refute_output --partial "--since $(date -d "@$((T0 - 7 * 86400))" +%F)"
   # an unreadable reds read leaves its column ?, never 0, and the rest still prints
-  printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/notes"
-  run "$SUBJECT" skills
+  TRIAGE_ITEMS_CMD=false run "$SUBJECT" skills
   assert_success
   assert_line '| fix-red | 2 | 1 | 1 (2/2) | 0 | 1 (2/2) | 0 (1 PRs) | 1 (1/1) | - | ? |'
   run "$SUBJECT" skills --days 0
@@ -59,7 +57,6 @@ bats_require_minimum_version 1.5.0
   export BENCH_DONE_ITEMS_CMD=items-stub
   watch fine OK -100 normal
   red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 o/r#1 sha1
-  parses 'check(watch): fine tripped since 2026-11-01, expected: fine' check watch 'fine tripped since 2026-11-01, expected: fine'
   red_item b done 'feat: a KPI claim' -7200 -3600 o/r#2 sha2 ok night
   red_item c done 'fix: a reverted fix' -7200 -3600 o/r#3 sha3 ok night
   red_item d done 'a phase' -7200 -3600 o/r#4 sha4 ok night
@@ -155,9 +152,8 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -c '[.landed, .rows[0].slug, .rows[0].source]' <<<"$output")" '[1,"i","unrecorded"]'
   # an unreadable reds read leaves the reds null, never 0, and the rest still scores
   # (the native reds read says why on stderr, kept apart so the JSON still parses)
-  printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/notes"
   bats_require_minimum_version 1.5.0
-  run --separate-stderr "$SUBJECT" landed --json
+  TRIAGE_ITEMS_CMD=false run --separate-stderr "$SUBJECT" landed --json
   assert_success
   [ -n "$stderr" ]
   assert_equal "$(jq -c '[.reds_read, (.by_target[] | select(.target == "red") | .reds_fixed)]' <<<"$output")" '[false,null]'
@@ -788,7 +784,7 @@ esac'
   # one models read covers both windows, the 30 days escaped looks back over and the 7 the rest counts (other readers, run beside it, log their own)
   grep -qx "$(date -d "@$((T0 - 30 * 86400))" +%F)" "$ITEMS.since"
   row() { jq -c ".models[] | select(.model == \"$1\" and .run_type == \"${2:-claude}\") | $3" <<<"$output"; }
-  assert_equal "$(row sonnet claude .)" '{"model":"sonnet","run_type":"claude","harnesses":["claude","claude-lazer","lazer-reserve"],"done":2,"canary":0,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":0,"fix_small":0,"runs":3,"approved":1,"rated":2,"redo":1,"redo_rate":0.5,"first_attempt_ok":1,"first_attempt_n":2,"first_attempt_rate":0.5,"first_attempt_ci":{"lo":0.09,"hi":0.91},"cost_usd":8,"work_usd":8,"priced":1,"cost_per_pr":8,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}'
+  assert_equal "$(row sonnet claude .)" '{"model":"sonnet","run_type":"claude","harnesses":["claude","claude-lazer","lazer-reserve"],"done":2,"canary":0,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":0,"fix_small":0,"runs":3,"approved":1,"rated":2,"redo":1,"redo_rate":0.5,"first_attempt_ok":1,"first_attempt_n":2,"first_attempt_rate":0.5,"first_attempt_ci":{"lo":0.09,"hi":0.91},"cost_usd":8,"work_usd":8,"priced":1,"cost_per_pr":8,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"ends":{},"tokens_per_item":null,"tokens_n":0,"errors_per_item":null,"errors_n":0,"tested_share":null,"tested_n":0,"tested_ci":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}'
   assert_equal "$(row opus claude '[.landed_rate, .cost_per_pr, .redo_rate]')" '[1,3,null]'
   assert_equal "$(row unrecorded claude '[.done, .landed, .priced, .cost_per_pr, .source]')" '[1,1,0,null,"-"]'
   run env BENCH_NOW=$T0 "$SUBJECT" models

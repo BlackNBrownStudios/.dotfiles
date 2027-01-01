@@ -285,7 +285,7 @@ pub struct Sources {
 /// Read state.json, the registry's night runners and their starts. The ledger's runs are the
 /// caller's, as each surface already holds them (agent-web's `builds::current`).
 pub fn sources(runner: &dyn Runner) -> Sources {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let mut s = Sources {
         at: crate::jobs::now(),
         off: chrono::Local::now().offset().local_minus_utc(),
@@ -516,7 +516,41 @@ fn one<'a>(
 ) -> Built<'a> {
     runs.sort_by(|a, b| b.started.cmp(&a.started).then(b.attempt.cmp(&a.attempt)));
     let crons: &[String] = f.wf.map_or(&[], |w| &w.crons);
-    let short = slug.rsplit('/').next().unwrap_or(slug);
+    let mut row = pipeline_row(slug, &f, &runs);
+    row.on = pipeline_triggers(&runs, crons);
+
+    let (missing_runner, scheduled, late) =
+        pipeline_schedule(s, slug, base, &f, &runs, step_end, &mut row);
+
+    let finished = pipeline_history(&runs, base, &mut row);
+
+    let when = |t: i64| schedules::local(t, s.off, "%m-%d %H:%M");
+    let held = f.night.is_some_and(|(w, _)| w == "held");
+    let (state, mut why) = standing(
+        &finished,
+        &Standing {
+            base,
+            off: held && crons.is_empty(),
+            late,
+            scheduled,
+            any_runs: !runs.is_empty(),
+        },
+        &when,
+    );
+    row.state = state.into();
+    if missing_runner {
+        why.push_str(", no night runner read");
+    }
+    row.why = Shown::note(&why);
+    Built {
+        row,
+        wf: f.wf,
+        title: f.night.map(|(_, t)| t.to_string()),
+        runs,
+    }
+}
+
+fn pipeline_row(slug: &str, f: &File, runs: &[&Run]) -> Pipeline {
     let mut row = Pipeline {
         forge: "github".into(),
         repo: slug.to_string(),
@@ -528,7 +562,7 @@ fn one<'a>(
     row.pipeline = Shown::name(&match (f.night, f.wf) {
         (Some((_, t)), _) => t.to_string(),
         (None, Some(w)) if !w.workflow.is_empty() => w.workflow.clone(),
-        _ => one_title(&runs).unwrap_or_else(|| {
+        _ => one_title(runs).unwrap_or_else(|| {
             agent_core::caller::base(f.path)
                 .trim_end_matches(".yml")
                 .trim_end_matches(".yaml")
@@ -536,9 +570,13 @@ fn one<'a>(
         }),
     });
 
+    row
+}
+
+fn pipeline_triggers(runs: &[&Run], crons: &[String]) -> String {
     // The trigger: what started its runs, most first, and `cron` for a schedule not yet run.
     let mut events: BTreeMap<&str, usize> = BTreeMap::new();
-    for r in &runs {
+    for r in runs {
         *events.entry(trigger_word(&r.event)).or_default() += 1;
     }
     let mut words: Vec<(&str, usize)> = events.into_iter().collect();
@@ -547,8 +585,20 @@ fn one<'a>(
     if !crons.is_empty() && !trigger.contains(&"cron") {
         trigger.push("cron");
     }
-    row.on = trigger.join(", ");
+    trigger.join(", ")
+}
 
+fn pipeline_schedule(
+    s: &Sources,
+    slug: &str,
+    base: &str,
+    f: &File,
+    runs: &[&Run],
+    step_end: Option<i64>,
+    row: &mut Pipeline,
+) -> (bool, bool, Option<i64>) {
+    let crons: &[String] = f.wf.map_or(&[], |w| &w.crons);
+    let short = slug.rsplit('/').next().unwrap_or(slug);
     // When it is due: a night member by its runner, anything else by its crons.
     let wide = f.night.is_some_and(|(w, _)| w == "wide");
     let on = wide || f.night.is_some_and(|(w, _)| w == "on");
@@ -574,22 +624,44 @@ fn one<'a>(
             .fired
             .filter(|_| from.is_some_and(|t| t <= s.at - LATE_SECS));
     } else if !crons.is_empty() {
-        row.schedule = crons
-            .iter()
-            .map(|c| schedules::cron_words(c, s.off))
-            .collect::<Vec<_>>()
-            .join("; ");
-        row.next = crons
-            .iter()
-            .filter_map(|c| schedules::cron_next(c, s.at))
-            .min();
-        row.next_row = format!("{short} / {}", f.wf.map_or("", |w| w.workflow.as_str()));
-        due = crons
-            .iter()
-            .filter_map(|c| schedules::cron_prev(c, s.at - LATE_SECS))
-            .max();
+        due = cron_schedule(
+            s,
+            crons,
+            &format!("{short} / {}", f.wf.map_or("", |w| w.workflow.as_str())),
+            row,
+        );
     }
 
+    let late = due.filter(|d| {
+        !runs
+            .iter()
+            .any(|r| r.started >= *d && r.event == meets && r.branch == base)
+    });
+    (
+        on && start.is_none(),
+        start.is_some() || !crons.is_empty(),
+        late,
+    )
+}
+
+fn cron_schedule(s: &Sources, crons: &[String], next_row: &str, row: &mut Pipeline) -> Option<i64> {
+    row.schedule = crons
+        .iter()
+        .map(|c| schedules::cron_words(c, s.off))
+        .collect::<Vec<_>>()
+        .join("; ");
+    row.next = crons
+        .iter()
+        .filter_map(|c| schedules::cron_next(c, s.at))
+        .min();
+    row.next_row = next_row.to_string();
+    crons
+        .iter()
+        .filter_map(|c| schedules::cron_prev(c, s.at - LATE_SECS))
+        .max()
+}
+
+fn pipeline_history<'a>(runs: &[&'a Run], base: &str, row: &mut Pipeline) -> Vec<&'a Run> {
     let t = builds::time_of(runs.iter().copied());
     let finished: Vec<&Run> = runs
         .iter()
@@ -611,36 +683,7 @@ fn one<'a>(
         row.last_result = r.result.clone().unwrap_or_default();
     }
 
-    let when = |t: i64| schedules::local(t, s.off, "%m-%d %H:%M");
-    let late = due.filter(|d| {
-        !runs
-            .iter()
-            .any(|r| r.started >= *d && r.event == meets && r.branch == base)
-    });
-    let scheduled = start.is_some() || !crons.is_empty();
-    let held = f.night.is_some_and(|(w, _)| w == "held");
-    let (state, mut why) = standing(
-        &finished,
-        &Standing {
-            base,
-            off: held && crons.is_empty(),
-            late,
-            scheduled,
-            any_runs: !runs.is_empty(),
-        },
-        &when,
-    );
-    row.state = state.into();
-    if on && start.is_none() {
-        why.push_str(", no night runner read");
-    }
-    row.why = Shown::note(&why);
-    Built {
-        row,
-        wf: f.wf,
-        title: f.night.map(|(_, t)| t.to_string()),
-        runs,
-    }
+    finished
 }
 
 /// What `standing` reads of a row besides its finished runs.
@@ -655,7 +698,7 @@ struct Standing<'a> {
 }
 
 /// A row's state and why, from its finished runs (newest first) and `Standing`. A red that failed
-/// only in setup (`Run::setup_only`, ar-8046) says nothing about the code, so the newest base run
+/// only in setup (`Run::setup_only`) says nothing about the code, so the newest base run
 /// before it decides a red, as the fleet crate's src/streaks.rs passes over it; but nothing has tested
 /// the code since, so a base run that is the newest and setup-only holds the row at amber, as a
 /// cancelled one does, and never at ok.
@@ -1273,17 +1316,6 @@ mod tests {
         // A real red newer than that green is red again.
         r.iter_mut().find(|r| r.id == 1).unwrap().setup_only = false;
         assert_eq!(row(&pipelines(&at, &r), "Tests (all)").state, "red");
-    }
-
-    /// This account's pipelines as JSON: `cargo test real_pipelines -- --ignored --nocapture`;
-    /// `SCHEDULES_STATE` and `PROJECT_MAP_FILE` point it at another state.json and registry.
-    #[test]
-    #[ignore = "reads this account's state and timers; a proof run by hand"]
-    fn real_pipelines() {
-        let b = builds::read(&builds::Paths::from_env(), None, crate::jobs::now());
-        let s = super::sources(&crate::session_actions::System);
-        let p = pipelines(&s, &b.rows);
-        println!("{}", serde_json::to_string(&p).unwrap());
     }
 
     #[test]

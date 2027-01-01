@@ -16,7 +16,7 @@ pub fn run(args: &[String]) -> i32 {
         FAULT
     };
     let wake = || -> Result<Wake, String> {
-        let local = crate::front::local()?;
+        let local = fleet_base::checkout::local()?;
         Ok(Wake::from_env(&agent_core::settings::checkout(&local)))
     };
     match a.as_slice() {
@@ -57,9 +57,9 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["bogus"]), crate::EX_USAGE);
-        assert_eq!(code(&["take", "restore"]), crate::EX_USAGE);
-        assert_eq!(code(&["room", "x"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["bogus"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["take", "restore"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["room", "x"]), fleet_base::EX_USAGE);
     }
 }

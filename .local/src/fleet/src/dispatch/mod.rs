@@ -109,7 +109,6 @@ mod take_epic;
 mod takeover;
 pub mod trainee;
 pub mod trainee_gate;
-pub mod trainee_pool;
 pub mod trainee_verbs;
 pub mod validate;
 pub mod verbs;
@@ -134,7 +133,32 @@ pub mod routing;
 pub mod snap;
 pub mod source_gate;
 
-use crate::json::Value;
+// The switch-over (P295, branch `port/dispatch-switch`): the parts of the last bash port and the base they share.
+mod boardreads;
+pub mod entry;
+pub mod kickcycle;
+pub mod kickhosts;
+pub mod kicklaunch;
+pub mod kickpace;
+pub mod kickprep;
+pub mod kickround;
+pub mod kickunpark;
+pub mod kickwake;
+pub mod pass;
+mod passentry;
+mod passreads;
+pub mod reap;
+mod reapepics;
+pub mod reaploop;
+mod reapplans;
+mod reconcile;
+pub mod restorepull;
+pub mod settle;
+mod settle_state;
+pub mod settle_tree;
+pub mod switch;
+
+use fleet_base::json::Value;
 
 /// A value as `$(jq -r ...)` hands it to bash: a string raw, anything else as compact JSON, with
 /// the trailing newlines command substitution strips.

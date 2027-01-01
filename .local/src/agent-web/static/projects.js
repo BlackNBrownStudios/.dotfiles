@@ -265,37 +265,50 @@ const pTimeline = (t) => pLines(t.notes.map(shownFull), "muted") + t.lines.map((
   return `<div class="ptl${l.level === "ok" ? "" : ` ${esc(l.level)}`}">${text}</div>`;
 }).join("") + older(t.older);
 
-// A project card's count line from a releases::Badge: its words link to the page that holds the fact
-// in full (the badge's `link`, a hub_core::links address), hued by its level.
-const badgeLine = (label, b) => (b ? `<div class="cline">${label}: ${b.link ? `<a class="${b.level === "ok" ? "" : b.level}" href="${esc(b.link)}">${esc(shownFull(b.says))}</a>` : esc(shownFull(b.says))}</div>` : "");
+// The opened project's figures and states are tiles (ui.md rule 8), each in one of these rows.
+const pTiles = (tiles) => (tiles.length ? `<div class="kb-tiles roomy">${tiles.join("")}</div>` : "");
+// A releases::Badge as a state tile: its level's word in its hue, what it says under it, opening
+// the page that holds the fact in full (the badge's `link`, a hub_core::links address).
+const badgeTile = (label, b) => (b ? tile(label, esc(TONE_WORD[b.level] || NO_DATA), "var(--c-other)", esc(shownFull(b.says)), b.link, PILL_LEVEL[b.level]) : "");
+// A version's open feature epics (projects::VersionEpics): points done of its total, its epics under.
+const versionTile = (v) => tile(esc(v.version), `${v.done_weight} of ${v.total_weight}`, "var(--c-other)", `points done, ${v.epics} open ${v.epics === 1 ? "epic" : "epics"}`);
+// The chain's counts (epics::Flow), one tile each in chain order.
+const P_FLOW = ["ideas", "briefs", "plans", "epics", "rows", "landed", "verified"];
+const flowTiles = (f) => (f ? P_FLOW.map((k) => tile(TILE_WORD[k], String(f[k]), "var(--c-other)")) : []);
+// The next stage's gate: checks met of its total, its line under it, opening Stage; amber while one
+// fails, green only once every check is met, grey otherwise (some unmet, or no gate: the top stage).
+const nextTile = (pg) => {
+  const g = pg.gate;
+  return tile(TILE_WORD.next_stage, g ? `${g.met} of ${g.total}` : "-", "var(--c-other)", esc(shownFull(pg.next_says)), hrefTo("project", pst.open + "/stage"), g && g.fail ? "warn" : g && g.met === g.total ? "ok" : "");
+};
+// How many PRs merged today; a missing record says it was not read.
+const mergedTile = (m) => tile(TILE_WORD.merged_today, m ? String(m.total) : esc(NOT_READ), "var(--c-other)");
 
 // The project's merged PRs today by local hour: its row of the day record's grid
 // (hub_core::boards::project_hours, served as page.merges_today), placed into the 24 hours as the
-// Log tab's byHour places the all-project grid. Null is no record for today yet.
+// Log tab's byHour places the all-project grid. Nothing merged, or no record yet, draws none.
 function pMerges(m) {
-  if (!m) return `<div class="cline muted">merged today: ${NOT_READ}</div>`;
-  if (!m.total) return `<div class="cline muted">merged today: nothing yet</div>`;
+  if (!m || !m.total) return "";
   const hh = (h) => String(h).padStart(2, "0");
   const cols = Array.from({ length: 24 }, (_, h) => {
     const n = m.counts[m.hours.indexOf(h)] || 0;
     return { key: "h" + h, label: h % 3 === 0 ? hh(h) : "", tip: `${hh(h)}:00 ${n} merged`, segs: [{ v: n, color: SLOTS[0] }] };
   });
-  return `<div class="cline">merged today: ${m.total}</div>${columns(cols, { height: 60 })}`;
+  return columns(cols, { height: 60 });
 }
 
-// The opened project's header: the card, its goal, one epics line per version, Flow, releases, checks, alerts and the next stage's
-// gate (a link to Stage), then the inner tab strip, the count on Overview being what needs the
-// human and on Stage the failing checks.
+// The opened project's header: the card, its goal, then tiles: merged today, releases, checks,
+// alerts, the next stage's gate (opening Stage) and one per version, the chain's counts, today's
+// merges by hour, then the inner tab strip, the count on Overview being what needs the human and
+// on Stage the failing checks.
 function pOpened(c) {
   let html = `<div class="kb-card qitem pcard">` + pTop(c, [c.state && statePill(c.state, c.state_level), cchip("", esc(c.stage || "no stage"))]) +
-    `<div class="pgoal">${shownFull(c.goal) ? esc(shownFull(c.goal)) : `<span class="muted">no goal set</span>`}</div>` +
-    (c.version_lines || []).map((v) => `<div class="cline">epics: ${esc(v)}</div>`).join("");
+    `<div class="pgoal">${shownFull(c.goal) ? esc(shownFull(c.goal)) : `<span class="muted">no goal set</span>`}</div>`;
   const got = pst.page[c.name], pg = got && got.data;
+  const states = pg ? [mergedTile(pg.merges_today), badgeTile(TILE_WORD.releases, pg.releases), badgeTile(TILE_WORD.checks, pg.checks), badgeTile(TILE_WORD.alerts, pg.alerts), nextTile(pg)] : [];
+  html += pTiles(states.concat((c.versions || []).map(versionTile)).filter(Boolean));
   if (pg) {
-    if (pg.flow_line) html += `<div class="cline">flow: ${esc(shownFull(pg.flow_line))}</div>`;
-    html += pMerges(pg.merges_today);
-    for (const [label, badge] of [["releases", pg.releases], ["checks", pg.checks], ["alerts", pg.alerts]]) html += badgeLine(label, badge);
-    html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(shownFull(pg.next_says))}</a></div>`;
+    html += pTiles(flowTiles(pg.flow)) + pMerges(pg.merges_today);
     if (pg.read_at) html += `<div class="cline muted">page read ${esc(stamp(pg.read_at))}</div>`;
     html += pActions(c, pg);
     html += errPanels(pg.errors);
@@ -484,10 +497,13 @@ function pDepartments(c) {
 // queue items. A part with nothing says so; a source that failed is named in `errors`.
 const pDocs = (id, title, kind, docs, none) => secHead(id, title, docs.length) +
   (docs.length ? pListSlot(kind) : `<div class="kb-card muted">${esc(none)}</div>`);
+// The release cadence as tiles: the days promised between cuts, the days measured, and the next
+// cut's date, amber once it is due.
 function pCadence(c) {
-  const m = c.measured_days == null ? "none measured yet" : `${c.measured_days} measured over ${c.cuts} cuts`;
-  return `<b>cadence</b> every ${c.target_days} days promised, ${m}` +
-    (c.due_on ? `, due ${esc(c.due_on)}${c.due ? ` <span class="warn">(due now)</span>` : ""}` : "");
+  const measured = c.measured_days != null;
+  return pTiles([tile(TILE_WORD.cadence, String(c.target_days), "var(--c-other)", "days promised"),
+    tile(TILE_WORD.measured, measured ? String(c.measured_days) : "-", "var(--c-other)", measured ? `days over ${c.cuts} cuts` : "none measured yet"),
+    c.due_on ? tile(TILE_WORD.due, esc(c.due_on), "var(--c-other)", c.due ? "due now" : "", "", c.due ? "warn" : "") : ""].filter(Boolean));
 }
 function pKnowledge(pg) {
   const s = pg.space;
@@ -495,7 +511,7 @@ function pKnowledge(pg) {
   const t = s.tracker, urls = t.urls.map((u) => `<a href="${esc(u)}">${esc(u)}</a>`).join(" ");
   let html = secHead("p-space-head", "Status", s.status.date || null) +
     `<div class="kb-card">${s.status.headline ? `<div class="pstat">${esc(shownFull(s.status.headline))}</div>` : `<div class="muted">No status line.</div>`}` +
-    `<div class="cline">${pCadence(s.cadence)}</div><div class="cline"><b>tracker</b> ${esc(t.system || "none")} ${urls}</div></div>`;
+    `${pCadence(s.cadence)}<div class="cline"><b>tracker</b> ${esc(t.system || "none")} ${urls}</div></div>`;
   const lab = [...s.lab.core, ...s.lab.docs], r = s.repo, a = s.agent;
   html += pDocs("p-space-docs", "Lab docs", "lab", lab, "No docs in the lab folder.");
   html += r ? pDocs("p-space-repo", "Repo docs", "repo", r.docs, "No docs/ in the repo.") + pDocs("p-space-adrs", "ADRs", "adrs", r.adrs, "No ADRs.")
@@ -510,7 +526,7 @@ function pKnowledge(pg) {
   const asks = withQuery(hrefTo("tab", "home"), new URLSearchParams({ nq: `kind:ask project:${s.project}` }));
   html += secHead("p-space-work", "Open asks and queue", s.asks.length + s.queue.length) +
     `<div class="kb-card">${s.asks.length ? `<a href="${esc(asks)}">${s.asks.length} open ask${s.asks.length === 1 ? "" : "s"} on Home's Needs you</a>` : `<div class="muted">No open asks.</div>`}</div>` +
-    `<div class="kb-card">${s.queue.length ? s.queue.map((i) => `<div><b>${esc(i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(shownFull(i.title))}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
+    `<div class="kb-card">${s.queue.length ? s.queue.map((i) => `<div><b>${tblLink(hrefTo("row", i.slug), i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(shownFull(i.title))}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
   return html + errPanels(s.errors);
 }
 
@@ -908,6 +924,9 @@ $("projects").addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("a")) return; // a link (a project's name, a Coverage cell) navigates by itself
+  // A Ladder project's row opens its Stage page, a Coverage row its product (page.js data-key).
+  const row = e.target.closest("#p-lstages tr[data-key], #p-cov tr[data-key]");
+  if (row) { pGo(row.dataset.key, row.closest("#p-lstages") ? "stage" : "overview", ""); return; }
   const sys = e.target.closest("[data-psys]");
   if (sys) { pSys(sys.dataset.psys); return; }
   const o = e.target.closest("[data-open]");
@@ -919,8 +938,7 @@ function pSys(id) {
   pInner("deliverables");
 }
 // On the list a row's project opens, a deliverable's at Deliverables searched to its epic. On a
-// project's Deliverables an epic's row opens Rows filtered to that epic's rows (tag of/<epic>). A
-// Ladder row opens its project's Stage page (data-inner).
+// project's Deliverables an epic's row opens Rows filtered to that epic's rows (tag of/<epic>).
 function pOpenAt(o) {
   const epic = o.dataset.epic;
   if (pst.open && epic) {
@@ -929,9 +947,9 @@ function pOpenAt(o) {
     refreshBoard();
     return;
   }
-  pGo(o.dataset.open, epic ? "deliverables" : o.dataset.inner || "overview", epic ? tblSet("", { q: epic }, "d") : "");
+  pGo(o.dataset.open, epic ? "deliverables" : "overview", epic ? tblSet("", { q: epic }, "d") : "");
 }
-for (const id of ["p-deliv", "p-cards", "p-pane", "p-lstages", "p-cov"]) $(id).addEventListener("keydown", (e) => {
+for (const id of ["p-deliv", "p-cards", "p-pane"]) $(id).addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   if (e.target.matches?.("tr[data-open]")) pOpenAt(e.target);
   else if (e.target.matches?.("tr[data-psys]")) pSys(e.target.dataset.psys);

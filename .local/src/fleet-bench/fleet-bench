@@ -195,7 +195,7 @@
 #                                plans, rows, items, PRs and step; no ETA
 #   fleet-bench queue [--json]   the agent queue over BENCH_QUEUE_DAYS: done by outcome, PRs, per
 #                                day, wait and time to PR, from `agent-queue stats`
-#   fleet-bench models [--by class,role,lane] [--json] landed rate (real work only; canaries in their own column), redo rate, first-attempt approval, escaped per landed (escape days, 30), cost, CI reds, first-pass
+#   fleet-bench models [--by class,role,lane,harness,account] [--json] landed rate (real work only; canaries in their own column), redo rate, first-attempt approval, escaped per landed (escape days, 30), cost, CI reds, first-pass
 #                                share and window points per PR by model over BENCH_QUEUE_DAYS: queue
 #                                model= joined to outcomes, model-lane runs, pr-ci.jsonl and sources;
 #                                --by class splits each pairing by the task class on its outcome rows,
@@ -225,10 +225,10 @@
 # State is ~/.agent/bench/*.jsonl. Every number is counted, never a model's grade.
 # Formulas, fields and outcomes: the fleet-bench skill.
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
-# BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/flow_verbs.rs), BENCH_NOTES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP,
+# BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD (the last two read by the native waits verb, fleet/src/bench/flow_verbs.rs), BENCH_NOTES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP,
 # BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CLAUDE_VERSION_CMD, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_BASH_LEFT_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
-# FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_LANE_LOG, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CLAUDE_VERSION_CMD, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_BASH_LEFT_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
+# FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
@@ -253,8 +253,6 @@ BENCH_BIN=$SPLIT_BIN
 
 # shellcheck source=../lib/stage-hold.sh
 . "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: the flow registry pipeline-read hands its stages
-# shellcheck source=../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-$BENCH_BIN/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=/dev/null
 . "$BENCH_BIN/../lib/main-state.sh"
 # shellcheck source=../lib/origin-repo.sh
@@ -296,7 +294,6 @@ TRIAGE_FIX_DAYS=7           # triage: the window a cause's fix items are counted
 : "${TRIAGE_FIX_TRIES:=2}"          # triage: fix items a cause gets in the window; past them one escalation, then it is spent
 : "${TRIAGE_ESCALATE_MODEL:=opus}"  # triage: the model the escalation item, a fix-red root-cause pass, is pinned to
 TRIAGE_CAUSE_BACKS=2        # triage: closes of a red's family it came back after in TRIAGE_FIX_DAYS make it a loop: one cause item, then spent with one ask; reds prints the loops
-: "${TRIAGE_ASK_CMD:=agent-ask}"   # triage: posts the one ask a spent cause gets, and cancels it once the cause leaves
 : "${TRIAGE_HELD_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-held}"   # triage: the ask of each cause that left the spent set, cause TAB ask id TAB epoch it left, kept TRIAGE_FIX_DAYS
 TRIAGE_ASK_HOLD_SEC=86400   # triage: a cause whose ask was cancelled (not by triage) is not asked again this long after the cancel (ar-6233)
 : "${REDS_DAYS:=7}"                 # reds: days of red fixes the report and its KPIs read
@@ -305,8 +302,6 @@ REDS_ETA_SAMPLES=5          # reds: merged fixes in the window before a fix in h
 : "${TRIAGE_ITEMS_CMD:=queue_view --state all}"   # triage: given --since <date>
 : "${TRIAGE_RED_CMD:=bench_red_items}"    # triage: given the epoch, the cc:red_now items that stayed red
 : "${TRIAGE_RED_SINCE_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since}"   # triage: when each cc:red_now item went red, item TAB first seen TAB gone (0 while listed), rewritten by each triage pass that files (not --dry-run) and read its reds
-: "${TRIAGE_NOTIFY_CMD:=agent-notify}"   # triage: pages a human route once, when its row lands
-: "${TRIAGE_PROMOTE_CMD:=fleet-dispatch promote}"   # triage: queue one board row as it stands
 TRIAGE_WATCH_AFTER=1800      # triage: seconds a watch must stay TRIP before it is a row and a red item: two dispatch passes, so its owner runs the hour it trips (human, 2026-11-10, ar-1531)
 TRIAGE_PROVES_MAX=86400     # triage: the latest a red fix's proves_at (agent-queue set) counts, after the item closed (ar-4215), TRIAGE_PROVES_DAYS when the close stamped its CronJob's next run beside it (proves_run, ar-10954); its cause is held TRIAGE_WATCH_AFTER past it
 TRIAGE_PROVES_DAYS=35       # triage, days back a closed fix still waiting on its CronJob's run is read, and the latest its proves_at counts: a monthly job's longest wait, with room for its run
@@ -349,7 +344,6 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 : "${BENCH_ALL_ITEMS_CMD:=queue_view --state all}"   # every item, done included: an epic's items and PRs
 DIR="${FLEET_BENCH_DIR:-$(store_dir bench --write)}" || exit 2
 FINDINGS="$DIR/findings.jsonl"
-EFFECT="$DIR/effect.jsonl"   # improve: claims (each with its baseline) and verdicts; append-only, fleet-bench the one writer
 RESPONSES="$DIR/responses.jsonl"   # what answered each finding: fleet-bench respond, and the shepherd's own (bench_store in the fleet crate)
 SHEPHERD_STORE="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}" || exit 2
 RUNDOWNS="$SHEPHERD_STORE/rundowns"   # the newest one is the last summary
@@ -372,23 +366,10 @@ def landed: .outcome == "landed";
 # sids: the session ids of an item; the models, skills, sources and matrix tables share it
 def sids: (.sessions // "") | split(" ") | map(select(. != ""));
 def rated: .outcome | IN("landed", "no-pr", "failed");
-# move($before; $after; $dir; $flat): improved or regressed when the value moved more than $flat
-# (relative) the way $dir says (-1 lower is better, 1 higher), flat inside that, - with no value.
-# src/bench/kpi.rs moved is the copy effect reads until improve is ported.
-def move($b; $a; $dir; $flat): if $b == null or $a == null or $dir == 0 then "-"
-  else (if $b == 0 then (if $a == 0 then 0 else ($a | if . > 0 then 1 else -1 end) end)
-        else ($a - $b) / ($b | fabs) end) as $rel
-  | if ($rel | fabs) <= $flat then "flat" elif $rel * $dir > 0 then "improved" else "regressed" end end;
-def key: "\(.repo)#\(.number)";
 # finished_since($t): a queue item finished at or after $t (the local day start agent-queue list --since reads from); one with no finished stamp is in every window
 def finished_since($t): .finished == null or (.finished | epoch) >= $t;
 # the "<project>:<id>" board row a queue item works: its row, else the board: it came from
 def rowkey: .row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"));
-# board rows -> the oldest open #requested agent row as {project, id, since, h}, ties by key so the
-# named row is stable; the one source of requested_unstarted_h and the row it names
-def oldest_request($t): [.[] | select(.owner == "agent" and .requested and .state == "open" and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))]
-  | sort_by([.since, .project, .id]) | first // empty
-  | {project, id, since, h: (($t - (.since + "T00:00:00Z" | fromdate)) / 3600 | floor)};
 def claimed: (.session_id // "") != "";
 def kind: sub("\\(.*"; "");
 # the ETA helpers (shown_eta, phase_s, basis_label, accuracy, pace_pick, phase_minutes) are
@@ -431,9 +412,9 @@ def kind: sub("\\(.*"; "");
 # chain_drift: pipeline_json's drift.
 # plans_unqueued: approved plans with open phases and no session, item, open row or filing record (crate::planlinks), at any age; each is named under the chain table with why its filing failed (dispatch's plans-unfiled/<plan name> note, bench/native/plan_links.rs).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
-# phase takes (planlinks::loose), of a plan with a `## Phases` section, the only kind a phase can be added to (ar-11056); the lines under the chain table name each as project:row. Each reconcile_plans pass files a `takes` phase for
-# every one of a plan no live session holds (reconcile_loose): those of a plan a live session holds, or whose transcript was written in the last hour, are left out
-# here (ar-12509); ? when the board, the chain event log or the queue cannot be read.
+# phase takes (planlinks::loose), of a plan with a `## Phases` section, the only kind a phase can be added to (ar-11056); the lines under the chain table name each as project:row. Each reconcile_plans pass adds a `takes` phase for
+# every one, a held plan's too (reconcile_loose, ar-12660), so one counted here is one it failed to take; ? when the board, the chain event log or the queue
+# cannot be read.
 # requested_unstarted_h: hours the oldest #requested agent row has sat open and unstarted.
 # ready_unstarted_h: hours the oldest row the last dispatch pass read as ready (row-state `ready`) has stayed ready while dispatch
 # had room to start it (`free` of the last room line), 0 with none, ? when either cannot be read or that line is older
@@ -460,7 +441,6 @@ def kind: sub("\\(.*"; "");
 # fleet-bench prs (src/bench/native/prs.rs) reads the open PRs, the Forgejo repos, the pushed branches and
 # each unread PR's mergeable natively; a test serves each through BENCH_PRS_CMD, BENCH_FORGEJO_CMD,
 # BENCH_BRANCHES_CMD and BENCH_MERGEABLE_CMD (unset or empty reads the real thing).
-: "${BENCH_PRS_QUERY:=is:pr is:open author:@me archived:false}"
 : "${BENCH_MERGEABLE_BUDGET_S:=30}"   # mechanism: prs starts no mergeable read past this many seconds (measured: one read's p99 0.7s)
 
 # A cleanup item merges itself at any hour behind the red-fix gate (policy.md), so nobody is there

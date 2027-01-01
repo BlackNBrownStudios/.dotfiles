@@ -17,8 +17,6 @@ set -uo pipefail
 
 # shellcheck source=../lib/store-apps.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-apps.sh"
-# shellcheck source=../lib/store-auth.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
 # shellcheck source=../lib/prom-textfile.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
 # shellcheck source=../lib/agent-proof.sh
@@ -157,11 +155,10 @@ parsed() {
 http_failed() { local d; d="$(store_api_error "$4")"; failed "$1" "$2" "HTTP $3${d:+: $d}"; }
 
 app_store() {
-  local name="App Store" basis=proceeds vendor code
+  local name="App Store" basis=proceeds code
   [ -n "$ASC_TOKEN" ] || { failed "$name" "$basis" "$ASC_WHY"; return; }
-  vendor="$(secret_field "$ASC_RAW" vendor_number)"
-  [ -n "$vendor" ] || { failed "$name" "$basis" "rbw entry $RBW_ASC has no vendor_number"; return; }
-  code="$(store_fetch "$ASC_API/salesReports?filter[frequency]=DAILY&filter[reportDate]=$DAY&filter[reportType]=SALES&filter[reportSubType]=SUMMARY&filter[vendorNumber]=$vendor&filter[version]=$ASC_REPORT_VERSION" "$ASC_TOKEN" "$TMP/asc.gz")" \
+  [ -n "$ASC_VENDOR" ] || { failed "$name" "$basis" "rbw entry $RBW_ASC has no vendor_number"; return; }
+  code="$(store_fetch "$ASC_API/salesReports?filter[frequency]=DAILY&filter[reportDate]=$DAY&filter[reportType]=SALES&filter[reportSubType]=SUMMARY&filter[vendorNumber]=$ASC_VENDOR&filter[version]=$ASC_REPORT_VERSION" "$ASC_TOKEN" "$TMP/asc.gz")" \
     || { failed "$name" "$basis" "sales report request failed"; return; }
   case "$code" in
     200) gzip -dc "$TMP/asc.gz" > "$TMP/asc.tsv" 2>/dev/null || { failed "$name" "$basis" "report is not gzip"; return; }
@@ -178,12 +175,11 @@ app_store() {
 }
 
 google_play() {
-  local name="Google Play" basis=charged bucket obj code
+  local name="Google Play" basis=charged obj code
   [ -n "$PLAY_TOKEN" ] || { failed "$name" "$basis" "$PLAY_WHY"; return; }
-  bucket="$(secret_field "$PLAY_RAW" bucket)"
-  [ -n "$bucket" ] || { failed "$name" "$basis" "rbw entry $RBW_PLAY has no bucket"; return; }
+  [ -n "$PLAY_BUCKET" ] || { failed "$name" "$basis" "rbw entry $RBW_PLAY has no bucket"; return; }
   obj="sales/salesreport_$(date -d "$DAY" +%Y%m).zip"
-  code="$(store_fetch "$GCS_API/b/$bucket/o/${obj//\//%2F}?alt=media" "$PLAY_TOKEN" "$TMP/play.zip")" \
+  code="$(store_fetch "$GCS_API/b/$PLAY_BUCKET/o/${obj//\//%2F}?alt=media" "$PLAY_TOKEN" "$TMP/play.zip")" \
     || { failed "$name" "$basis" "sales report request failed"; return; }
   case "$code" in
     200) unzip -p "$TMP/play.zip" > "$TMP/play.csv" 2>/dev/null || { failed "$name" "$basis" "report is not a zip"; return; }
@@ -198,16 +194,15 @@ google_play() {
 # Steam's days are Pacific time; DAY is the caller's local date. Steam does not tell a day with no
 # sales from a day not reported yet: an answer with no rows reads as no sales.
 steam() {
-  local name=Steam basis=net key hw=0 max code n=0
-  key="$(rbw_read "$RBW_STEAM")"
-  [ -n "$key" ] || { failed "$name" "$basis" "no rbw entry $RBW_STEAM"; return; }
-  [[ "$key" =~ ^[0-9A-Za-z]+$ ]] || { failed "$name" "$basis" "rbw entry $RBW_STEAM is not a bare Web API key"; return; }
+  local name=Steam basis=net hw=0 max code n=0
+  [ -n "$STEAM_KEY" ] || { failed "$name" "$basis" "$STEAM_WHY"; return; }
+  [[ "$STEAM_KEY" =~ ^[0-9A-Za-z]+$ ]] || { failed "$name" "$basis" "rbw entry $RBW_STEAM is not a bare Web API key"; return; }
   # One page per call: the next starts at the last one's max_id, until max_id stops moving or a
   # page has no rows.
   while :; do
     n=$((n + 1))
     [ "$n" -le "$STEAM_PAGES" ] || { failed "$name" "$basis" "more than $STEAM_PAGES pages of sales"; return; }
-    code="$(store_fetch "$STEAM_FIN_API/GetDetailedSales/v001/?key=$key&date=$DAY&highwatermark_id=$hw" "" "$TMP/steam.$n.json")" \
+    code="$(store_fetch "$STEAM_FIN_API/GetDetailedSales/v001/?key=$STEAM_KEY&date=$DAY&highwatermark_id=$hw" "" "$TMP/steam.$n.json")" \
       || { failed "$name" "$basis" "sales request failed"; return; }
     [ "$code" = 200 ] || { http_failed "$name" "$basis" "$code" "$TMP/steam.$n.json"; return; }
     jq -e '.response.results | length > 0' "$TMP/steam.$n.json" >/dev/null 2>&1 || break
@@ -220,15 +215,17 @@ steam() {
   parsed "$name" "$basis" steam "$TMP/steam.pages"
 }
 
-[ "$MODE" != publish ] || APPS="$(store_apps)" || die "could not read the store targets from $(project_map_file)"
+[ "$MODE" != publish ] || APPS="$(store_apps)" || die "could not read the store targets from $(agent-core project map-file)"
 
-if store_tokens play "$RBW_PLAY" "$GCS_SCOPE" asc "$RBW_ASC"; then
-  # The stores run side by side, each into its own file, so the wait is the slowest one.
-  app_store > "$TMP/asc.json" & google_play > "$TMP/play.json" & steam > "$TMP/steam.json" & wait
-  sources="$(cat "$TMP/asc.json" "$TMP/play.json" "$TMP/steam.json")"
-else
-  sources="$(failed "App Store" proceeds "$STORE_WHY"; failed "Google Play" charged "$STORE_WHY"; failed Steam net "$STORE_WHY")"
-fi
+# Every credential read once here, before the readers fork; a locked vault is each store's why.
+store_creds play "$RBW_PLAY" "$GCS_SCOPE" asc "$RBW_ASC" key "$RBW_STEAM"
+ASC_TOKEN="$(cred .asc.token)" ASC_WHY="$(cred_why asc)" ASC_VENDOR="$(cred .asc.entry.vendor_number)"
+PLAY_TOKEN="$(cred .play.token)" PLAY_WHY="$(cred_why play)" PLAY_BUCKET="$(cred .play.entry.bucket)"
+STEAM_KEY="$(cred .key.value)" STEAM_WHY="$(cred_why key)"
+CREDS=""
+# The stores run side by side, each into its own file, so the wait is the slowest one.
+app_store > "$TMP/asc.json" & google_play > "$TMP/play.json" & steam > "$TMP/steam.json" & wait
+sources="$(cat "$TMP/asc.json" "$TMP/play.json" "$TMP/steam.json")"
 # bounded: a number, flag or timestamp
 doc="$(jq -sc --arg d "$DAY" --argjson now "$(now_epoch)" '{date: $d, generated_epoch: $now, sources: .}' <<<"$sources")"
 

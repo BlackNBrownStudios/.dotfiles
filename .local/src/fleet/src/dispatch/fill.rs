@@ -18,10 +18,10 @@ use super::promote::{self, Rules};
 use super::sys;
 use super::{active, ledgers, snap, verbs};
 use crate::ask::sys::{run, Opt};
-use crate::call::{need, say, Call};
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
-use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
+use fleet_base::call::{need, say, Call};
+use fleet_base::json::{self, Value};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -627,7 +627,7 @@ impl Fill {
 
 /// EX_BUDGET: a budget stop, which is no failed fill.
 fn sys_budget() -> i32 {
-    crate::EX_TEMPFAIL
+    fleet_base::EX_TEMPFAIL
 }
 
 fn lines_of(rows: &[Value]) -> String {
@@ -674,7 +674,7 @@ fn row_tags(r: &Value) -> String {
 }
 
 /// The words a pass whose judge failed carries, with the judge's own reason.
-fn judge_failed(why: &str) -> String {
+pub(super) fn judge_failed(why: &str) -> String {
     let why = if why.is_empty() {
         "the open rows could not all be read: agentctl logs fleet-dispatch"
     } else {
@@ -764,15 +764,19 @@ fn reason_class(s: &str) -> String {
 /// is. starved reads it. 2026-12-08: 33 passes in a row held their fill from 04:54 while starts went
 /// on, so nothing paged and the queue drained to 5.
 fn held_record_op(c: &Call) -> Result<i32, String> {
+    fill_held_record(need(c, "--fresh")?);
+    Ok(0)
+}
+
+/// The fill-held record after a pass whose board read was `fresh` (FRESH_BOARD): the op's body, which the
+/// entry's run tail calls too (passentry.rs).
+pub(super) fn fill_held_record(fresh: &str) {
     let file = state_file("fill-held");
-    let prev = std::fs::read_to_string(&file).unwrap_or_default();
-    let Some(next) = held_next(
-        &prev,
-        need(c, "--fresh")?,
-        crate::clock::now(),
-        DISPATCH_STARVED_MIN,
-    ) else {
-        return Ok(0);
+    let Some(prev) = crate::store::read_or_set_aside(&file) else {
+        return;
+    };
+    let Some(next) = held_next(&prev, fresh, fleet_base::clock::now(), DISPATCH_STARVED_MIN) else {
+        return;
     };
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -783,7 +787,6 @@ fn held_record_op(c: &Call) -> Result<i32, String> {
             &format!("fill: could not write {}", file.display()),
         );
     }
-    Ok(0)
 }
 
 /// The record after a pass: `<passes> <first epoch> <last epoch>`. A run whose last pass is over
@@ -867,7 +870,7 @@ mod tests {
 
     #[test]
     fn blocked_reasons_group_as_the_shortfall_line_counts_them() {
-        let s = crate::test_util::Scratch::new("fill-why");
+        let s = fleet_base::test_util::Scratch::new("fill-why");
         let f = s.0.join("candidates.jsonl");
         let rows = [
             r#"{"project":"t","blocked":["waits on after/ar-1"]}"#,

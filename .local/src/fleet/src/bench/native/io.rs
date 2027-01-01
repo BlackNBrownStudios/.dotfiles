@@ -3,7 +3,7 @@
 //! `bench_store`).
 
 use crate::bench::{board, items, sources_read};
-use crate::clock;
+use fleet_base::clock;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,7 +15,7 @@ pub fn text(p: &Path) -> String {
 }
 
 /// One JSON line a value.
-pub fn json_lines(vs: &[crate::json::Value]) -> String {
+pub fn json_lines(vs: &[fleet_base::json::Value]) -> String {
     vs.iter().map(|v| v.to_json() + "\n").collect()
 }
 
@@ -25,11 +25,7 @@ pub fn now() -> i64 {
         .ok()
         .filter(|v| !v.is_empty())
         .and_then(|v| v.trim().parse().ok())
-        .unwrap_or_else(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64)
-        })
+        .unwrap_or_else(fleet_base::clock::now)
 }
 
 pub(super) use crate::bench::routes::say;
@@ -188,24 +184,8 @@ pub fn store_quiet(args: &[String], input: &[u8]) -> (i32, String) {
     run_store(args, input, Stdio::null())
 }
 
-/// What `argv` printed given `input` on stdin (a temp file, so no pipe can deadlock), None when it
-/// could not run or failed.
-pub fn pipe(argv: &[&str], input: &[u8]) -> Option<String> {
-    let t = Temp::new(input).ok()?;
-    let file = fs::File::open(&t.0).ok()?;
-    let out = crate::output(
-        Command::new(argv.first()?)
-            .args(&argv[1..])
-            .stdin(Stdio::from(file)),
-    )
-    .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
 fn run_store(args: &[String], input: &[u8], err: Stdio) -> (i32, String) {
-    let Ok(exe) = crate::front::own_exe() else {
+    let Ok(exe) = fleet_base::checkout::own_exe() else {
         return (127, String::new());
     };
     let Ok(stdin) = Temp::new(input).and_then(|t| {
@@ -216,7 +196,7 @@ fn run_store(args: &[String], input: &[u8], err: Stdio) -> (i32, String) {
         return (127, String::new());
     };
     let (_keep, file) = stdin;
-    match crate::output(
+    match fleet_base::output(
         Command::new(exe)
             .arg("store")
             .args(args)
@@ -234,7 +214,7 @@ fn run_store(args: &[String], input: &[u8], err: Stdio) -> (i32, String) {
 /// A command's stdout when it exits 0, its stdin and stderr closed.
 pub fn command_ok(argv: &[&str]) -> Option<String> {
     let (prog, args) = argv.split_first()?;
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(prog)
             .args(args)
             .stdin(Stdio::null())
@@ -251,7 +231,7 @@ pub fn command_any(argv: &[&str]) -> String {
     let Some((prog, args)) = argv.split_first() else {
         return String::new();
     };
-    crate::output(
+    fleet_base::output(
         Command::new(prog)
             .args(args)
             .stdin(Stdio::null())

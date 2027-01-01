@@ -152,7 +152,9 @@ STUB
 }
 
 # push_plan <outcome>... -- a docker stub whose Nth push answers the Nth outcome: ok, 503 (ghcr's
-# blob upload answer in run 48602282987), closed (the dropped upload in run 49039819659), pipe or denied.
+# blob upload answer in run 48602282987), closed (the dropped upload in run 49039819659), pipe, blob
+# (the manifest ghcr refused in run 52905677782), unknownblob (the stage push ghcr refused in run
+# 52995411775) or denied.
 push_plan() {
   export PUSH_PLAN="$SANDBOX/push.plan"
   printf '%s\n' "$@" >"$PUSH_PLAN"
@@ -166,6 +168,8 @@ case $(sed -n "${n}p" "$PUSH_PLAN") in
   503) echo 'unknown: failed to copy: unexpected status from PUT request to https://ghcr.io/v2/o/fleet-agent/blobs/upload/1: 503 '; exit 1 ;;
   closed) echo 'failed to copy: failed to do request: Put "https://ghcr.io/v2/o/fleet-agent/blobs/upload/1": write tcp 10.0.0.1:47664->172.0.0.1:443: use of closed network connection'; exit 1 ;;
   pipe) echo 'failed to copy: failed to do request: Put "https://ghcr.io/v2/o/fleet-agent/blobs/upload/1": write tcp 10.0.0.1:47664->172.0.0.1:443: write: broken pipe'; exit 1 ;;
+  blob) printf 'errors:\nmanifest blob unknown: blob unknown to registry\n'; exit 1 ;;
+  unknownblob) printf '3bacc473211b: Preparing\nunknown blob\n'; exit 1 ;;
   *) echo 'denied: installation does not exist'; exit 1 ;;
 esac
 STUB
@@ -200,6 +204,14 @@ push_retries() {
 
 @test "the image push retries an upload ghcr dropped: broken pipe (ar-9378)" {
   push_retries pipe
+}
+
+@test "the image push retries a manifest ghcr refused with blob unknown (ar-12711)" {
+  push_retries blob
+}
+
+@test "the image push retries a stage push ghcr refused with unknown blob (ar-12904)" {
+  push_retries unknownblob
 }
 
 @test "the image push fails at once on a denied push and never moves latest" {

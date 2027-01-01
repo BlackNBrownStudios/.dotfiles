@@ -479,6 +479,9 @@ summary > h2.sec { display: inline-flex; gap: var(--sp-2); align-items: baseline
 /* No floor of its own: a strip keeps its bars' minimum, so 64 cores never run over the percent. */
 .tbl .mp > .cores { flex: 1 1 auto; width: auto; }
 .tbl .mp > span:last-child { flex: none; }
+/* A metered fact on a phone card (TAKEN BY's share) stays on the facts' one line, after its label, its bar short. */
+.kb-rowcard:not(.tx) > [data-role=glance] .mp { display: inline-flex; vertical-align: middle; }
+.kb-rowcard:not(.tx) > [data-role=glance] .mp > .meter { flex: none; width: 3em; min-width: 0; }
 .cores { display: flex; gap: var(--sp-half); width: 100%; height: 16px; }
 .cores i { display: flex; align-items: flex-end; flex: 1 1 0; min-width: 2px; max-width: 12px; height: 100%; background: var(--line); border-radius: 1px; overflow: hidden; }
 .cores b { display: block; width: 100%; }
@@ -515,7 +518,7 @@ details.sec-d summary::-webkit-details-marker { display: none; }
 .trail a { text-decoration: none; }
 /* Jobs tab */
 .btn.sm, .btn.sm.primary { padding: var(--sp-half) var(--sp-2); font-size: var(--fs-sm); margin: 0 var(--sp-half) var(--sp-1) 0; }
-.tbl tr.jr, .tbl tr.wr, .tbl tr.prop { cursor: pointer; }
+.tbl tr.jr, .tbl tr.wr { cursor: pointer; }
 /* A row that can be dragged (table.js tblDragRow) and the line where a drop lands. */
 .tbl tr[data-drag] { cursor: grab; }
 .tbl tr.drop-above td { border-top: 2px solid var(--accent); }
@@ -537,7 +540,7 @@ details.sec-d summary::-webkit-details-marker { display: none; }
 .tbl tr.bopen > td { white-space: normal; padding: 0; }
 .bopen .kb-card { position: sticky; left: 0; max-width: min(100%, calc(100vw - 32px)); box-sizing: border-box; }
 .tbl tr.rc, .tbl tr.rh { cursor: pointer; }
-@media (min-width: 761px) { .tbl tr.jr:hover td, .tbl tr.wr:hover td, .tbl tr.prop:hover td, .tbl tr.rc:hover td, .tbl tr.rh:hover td, .tbl tr.click:hover td, .tbl tr.lnr:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); } }
+@media (min-width: 761px) { .tbl tr.jr:hover td, .tbl tr.wr:hover td, .tbl tr.rc:hover td, .tbl tr.rh:hover td, .tbl tr.click:hover td, .tbl tr.lnr:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); } }
 /* Any opened row is the accent tint: the one cue it has, so no row class is left out. */
 .tbl tr.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 /* An expanded table row: Schedules and Proposals. */
@@ -644,7 +647,9 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .tqbar { padding: 0 0 var(--sp-2); border: 0; background: none; }
   .tbl tr.allrow.kb-rowcard > td { border: 0; }
   .tbl tr.kb-rowcard > td.wrap { min-width: 0; }
+  /* A fact stays on one line: a dotted name's <wbr> (page.js dotted) breaks even under nowrap, so it is taken out. */
   .tbl tr.kb-rowcard:not(.tx) > td.wrap[data-role=glance] { white-space: nowrap; }
+  .tbl tr.kb-rowcard:not(.tx) > td.wrap[data-role=glance] wbr { display: none; }
   .tbl tr.sel.kb-rowcard > td:not([data-role=status]) { background: none; }
   /* A pill is the state's look, so a fact drawn as one is plain words; late and broken keep their hue. A fact's
      two-line cell runs on as one line. */

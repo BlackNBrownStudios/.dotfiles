@@ -4,9 +4,10 @@
 use super::floor;
 use super::learn;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use crate::json;
 use crate::store::text::oneline;
+use crate::text::cut_bytes;
 use agent_core::asks::Ask;
+use fleet_base::json;
 use std::path::{Path, PathBuf};
 
 /// The exit of a judge that did not run: its budget, or switched off (`agentctl-run`'s own).
@@ -127,7 +128,11 @@ pub fn verdict_text(env: &Env, a: &Ask) -> String {
 
 /// The verdict's keys, saved to `<file>.first` before a second judge pass replaces them.
 pub fn verdict_save(env: &Env, file: &Path) {
-    let _ = std::fs::write(first_of(file), verdict_text(env, &env.ask(file)));
+    let first = first_of(file);
+    agent_core::files::report_write(
+        &first,
+        std::fs::write(&first, verdict_text(env, &env.ask(file))),
+    );
 }
 
 /// Replace the ask's verdict with `saved`, lines as `verdict_text` writes them.
@@ -173,8 +178,8 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mem0 = env.ctx.s("AGENT_ASK_MEM0_CMD");
     let hits = if mem0.is_empty() {
-        sys::shared(
-            "lib/mem0.sh",
+        sys::mem0(
+            None,
             &["search", "-n", "3", "--", &q],
             &Opt {
                 env: &[("MEM0_TRIES", "1"), ("MEM0_TIMEOUT", "5")],
@@ -184,12 +189,13 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     } else {
         sys::run(&sys::with(mem0, &[&q]), &Opt::quiet())
     };
-    lines.extend(
-        hits.out
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|l| format!("- mem0: {}", l.rsplit('\t').next().unwrap_or(l))),
-    );
+    let floor = env.ctx.s("AGENT_ASK_MEM0_FLOOR");
+    match floor.trim().parse::<f64>() {
+        Ok(floor) => lines.extend(mem0_hits(&hits.out, floor)),
+        Err(_) => eprintln!(
+            "agent-ask: AGENT_ASK_MEM0_FLOOR '{floor}' is not a number; mem0 hits skipped"
+        ),
+    }
     let lf = format!(
         "{}/{}.md",
         env.ctx.s("AGENT_ASK_LESSONS_DIR"),
@@ -218,13 +224,16 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
         .join("\n")
 }
 
-/// The first `n` bytes of `s`, cut at a character.
-fn head(s: &str, n: usize) -> &str {
-    let mut end = n.min(s.len());
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
+/// The `- mem0: <text>` lines of `mem0 search` output (`id<TAB>score<TAB>text`) whose score is at
+/// or above `floor`; a line with no parseable score is dropped.
+fn mem0_hits(out: &str, floor: f64) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| {
+            let mut col = l.splitn(3, '\t');
+            let (_, score, text) = (col.next()?, col.next()?, col.next()?);
+            (score.trim().parse::<f64>().ok()? >= floor).then(|| format!("- mem0: {text}"))
+        })
+        .collect()
 }
 
 /// A verdict string as `jq -r` prints it.
@@ -283,7 +292,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
         Err(rc) => return rc,
     };
     let Some(verdict) = derive(&out) else {
-        let why = format!("the reply had no verdict: {}", head(&out, 200));
+        let why = format!("the reply had no verdict: {}", cut_bytes(&out, 200));
         record(env, &f, "error", "", &why, &cid, &[]);
         eprintln!("agent-ask: no judge verdict for {id}");
         return 1;
@@ -467,7 +476,7 @@ fn call_model(env: &Env, f: &Path, id: &str, prompt: &str, cid: &str) -> Result<
             f,
             "error",
             "",
-            &format!("call failed (exit {}): {}", r.code, head(&r.err, 200)),
+            &format!("call failed (exit {}): {}", r.code, cut_bytes(&r.err, 200)),
             cid,
             &[],
         );
@@ -547,19 +556,15 @@ fn given_of(ask: &Ask, call: &str) -> String {
     }
 }
 
-/// `judge_human_said`: how many lines of what the human already said the judge read, kept empty on
-/// a pass without them once an ask has been judged with them.
-fn said_kv(ask: &Ask, said_in: &str) -> Option<(&'static str, String)> {
-    if said_in.is_empty() && ask.get("judge_human_said").is_empty() {
+/// `judge_human_said`: how many lines of what the human already said the judge read. A pass with
+/// none (a mem0 search that failed or found nothing) writes nothing, so an earlier count stays and
+/// `judge` reads it to search again on the next pass.
+fn said_kv(said_in: &str) -> Option<(&'static str, String)> {
+    if said_in.is_empty() {
         return None;
     }
     let n = said_in.lines().filter(|l| l.starts_with("- ")).count();
-    let said = if said_in.is_empty() {
-        String::new()
-    } else {
-        format!("{n} lines")
-    };
-    Some(("judge_human_said", said))
+    Some(("judge_human_said", format!("{n} lines")))
 }
 
 /// An answer that is a person's act is no judge answer: the pick would record "answered" while
@@ -625,7 +630,7 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
     if !settled.is_empty() {
         kv.push(("judge_settled_by", oneline(&settled)));
     }
-    kv.extend(said_kv(ask, said_in));
+    kv.extend(said_kv(said_in));
     if approval {
         reason = format!("an approval is the human's by rule; scored for its level only: {reason}");
     }
@@ -650,9 +655,9 @@ fn guard_hold(
         .or_else(|| stale_wait(ask, given, met, reason).map(|h| ("grounded", h)))
 }
 
-/// The line fleet-triage's spent ask puts before the watch's own output (`triage_watch_now`).
+/// The line fleet-triage's spent ask puts before the watch's own output (asks.rs `watch_now`).
 const WATCH_NOW: &str = "What the watch says now:";
-/// What `triage_watch_now` prints for a red whose watch has no output to quote.
+/// What asks.rs `watch_now` prints for a red whose watch has no output to quote.
 const NO_OUTPUT: &str = "(no watch output)";
 
 /// A `wait` on a triage red rests on the watch's output now, never on the owner's note of a past
@@ -807,7 +812,7 @@ pub fn guarded(env: &Env, file: &Path, reason: &str) -> i32 {
         fm_drop(file, &["judge", "judge_reason", "judged_at"]);
     }
     let id = env.ask(file).get("id").to_string();
-    let exe = crate::front::own_exe()
+    let exe = fleet_base::checkout::own_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "agent-ask".into());
     let guard = env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT");
@@ -884,12 +889,6 @@ mod tests {
     fn open_reads_a_pending_line_anywhere() {
         assert!(open(&Ask::parse("id: a\nstatus: pending\n")));
         assert!(!open(&Ask::parse("id: a\nstatus: answered\n")));
-    }
-
-    #[test]
-    fn a_head_stops_at_a_character() {
-        assert_eq!(head("aé", 2), "a");
-        assert_eq!(head("abc", 9), "abc");
     }
 
     #[test]
@@ -1008,6 +1007,51 @@ mod tests {
         assert_eq!(
             first_of(Path::new("/a/b/x.md")),
             PathBuf::from("/a/b/x.md.first")
+        );
+    }
+
+    /// ar-13016: mem0 prints `id<TAB>score<TAB>text`; a hit under the floor, or with no score, is
+    /// not something the human already said.
+    #[test]
+    fn human_said_keeps_only_mem0_hits_at_or_above_the_floor() {
+        use fleet_base::test_util::{logging_stub, Scratch};
+        let s = Scratch::new("said-floor");
+        let mem0 = logging_stub(
+            &s.0,
+            0,
+            "id1\t0.42\tlow hit\nid2\t0.6\thigh hit\nid3\tno score\n",
+        );
+        let lessons = s.0.join("lessons").to_string_lossy().into_owned();
+        let env = Env::for_test(
+            s.0.join("asks"),
+            &[
+                ("AGENT_ASK_MEM0_CMD", &mem0),
+                ("AGENT_ASK_MEM0_FLOOR", "0.5"),
+                ("AGENT_ASK_LESSONS_DIR", &lessons),
+            ],
+        );
+        let ask = Ask::parse("project: p\nquestion: q\n");
+        assert_eq!(human_said(&env, &ask), "- mem0: high hit");
+        // NEGATIVE CONTROL: a floor under both scores passes both scored hits
+        let env = Env::for_test(
+            s.0.join("asks"),
+            &[
+                ("AGENT_ASK_MEM0_CMD", &mem0),
+                ("AGENT_ASK_MEM0_FLOOR", "0.4"),
+                ("AGENT_ASK_LESSONS_DIR", &lessons),
+            ],
+        );
+        assert_eq!(human_said(&env, &ask), "- mem0: low hit\n- mem0: high hit");
+    }
+
+    /// ar-13016: a later pass whose mem0 search failed or found nothing writes no
+    /// `judge_human_said`, so the earlier count stays and the next pass searches again.
+    #[test]
+    fn a_pass_with_nothing_said_keeps_the_earlier_judge_human_said() {
+        assert_eq!(said_kv(""), None);
+        assert_eq!(
+            said_kv("- mem0: a\n- lesson: b"),
+            Some(("judge_human_said", "2 lines".to_string()))
         );
     }
 }

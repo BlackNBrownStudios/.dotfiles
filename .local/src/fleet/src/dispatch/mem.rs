@@ -4,9 +4,10 @@
 
 use super::hosts::mem_figure;
 use crate::ask::sys::{run, Opt};
-use crate::clock;
+use crate::dispatch_conf::Conf;
 use crate::hosts::{lease_held, lease_tool};
 use agent_core::fmt::noun;
+use fleet_base::clock;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,21 +31,23 @@ pub(crate) struct Knobs {
 }
 
 impl Knobs {
-    /// From the environment place_store exports; a figure that is missing or no number refuses.
+    /// From the dispatch conf (its environment, live setting or conf line), so an op reads the same
+    /// figures whoever started it; a figure that is missing or no number refuses.
     pub fn load() -> Result<Knobs, String> {
-        let figure = |k: &str| {
-            let v = crate::env_set(k).unwrap_or_default();
+        let conf = Conf::load()?;
+        let number = |k: &str, v: String| {
             v.parse::<f64>()
                 .map(|_| v.clone())
                 .map_err(|_| format!("{k} is no number ({v:?})"))
         };
+        let figure = |k: &str| number(k, conf.need(k)?);
         let of = |k: &str| figure(k).map(|v| super::pace::num(&v));
         Ok(Knobs {
             floor_pct: figure("DISPATCH_HOST_MEM_MIN_PCT")?,
             burst_mib: of("DISPATCH_SLICE_BURST_MIB")?,
             young_mib: of("DISPATCH_YOUNG_SESSION_MIB")?,
-            settle_s: of("WAKE_SETTLE_MIN")? * 60.0,
-            max_load: figure("MAX_LOAD")?,
+            settle_s: super::pace::num(&number("WAKE_SETTLE_MIN", conf.wake_settle_min()?)?) * 60.0,
+            max_load: number("DISPATCH_MAX_LOAD", conf.max_load()?)?,
         })
     }
 }
@@ -176,15 +179,9 @@ fn section(
 /// 'agent-*.scope' -p Id,ActiveEnterTimestamp --timestamp=unix`, blank-line-separated blocks); a
 /// unit with no timestamp is left out.
 fn scope_starts(show: &str) -> HashMap<String, i64> {
-    show.split("\n\n")
-        .filter_map(|block| {
-            let get = |k: &str| super::load::show_field(block, k);
-            let at = get("ActiveEnterTimestamp")
-                .strip_prefix('@')?
-                .parse()
-                .ok()?;
-            Some((get("Id").to_string(), at)).filter(|(id, _)| !id.is_empty())
-        })
+    fleet_base::systemd::show_by_id(show)
+        .into_iter()
+        .filter_map(|(id, p)| Some((id, p.epoch("ActiveEnterTimestamp")?)))
         .collect()
 }
 
@@ -472,7 +469,7 @@ pub(crate) fn cpu_slots(load: f64, cores: f64, booked: f64, unseen: f64, k: &Kno
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn knobs() -> Knobs {
         Knobs {

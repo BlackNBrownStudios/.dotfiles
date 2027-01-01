@@ -187,14 +187,12 @@ mod tests {
     use std::fs;
 
     struct Sandbox {
-        root: PathBuf,
+        root: crate::scratch::Scratch,
     }
 
     impl Sandbox {
         fn new(tag: &str) -> Sandbox {
-            let root =
-                std::env::temp_dir().join(format!("agent-core-live-{tag}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&root);
+            let root = crate::scratch::Scratch::new(&format!("agent-core-live-{tag}"));
             fs::create_dir_all(root.join("home")).unwrap();
             fs::create_dir_all(root.join("proc")).unwrap();
             Sandbox { root }
@@ -223,12 +221,6 @@ mod tests {
             let f = d.join(name);
             fs::write(&f, body).unwrap();
             f
-        }
-    }
-
-    impl Drop for Sandbox {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.root);
         }
     }
 
@@ -325,10 +317,11 @@ mod tests {
         let s = Sandbox::new("unreadable");
         s.session(".claude", "10.json", r#"{"pid": 10, "sessionId": "aaa"}"#);
         let dir = s.home().join(".claude/sessions");
+        let was = fs::metadata(&dir).unwrap().permissions();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
         let listable = fs::read_dir(&dir).is_ok(); // root reads it anyway: nothing to prove there
         let got = rows_in(&s.home(), &s.proc());
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&dir, was).unwrap();
         if !listable {
             assert!(
                 got.is_err(),

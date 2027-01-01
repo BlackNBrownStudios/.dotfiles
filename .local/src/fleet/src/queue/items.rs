@@ -39,7 +39,7 @@
 //! no priority line reads high, add's default: a missing key there broke every read of the queue
 //! (ar-1399).
 //! `row` is the "<board>:<key>" of the sheet row the item closes on merge, the board being the
-//! item's project or the one its `board` key names (story.rs project_board): its `row:` (file_story,
+//! item's project or the one its `board` key names (story.rs `project_board`): its `row:` (file_story,
 //! link_row), else the board row it was promoted from (`from: board:`), else no key: an item whose
 //! story row was never filed writes `row:` empty, and "" as a row broke judge-eval (ar-1551). The
 //! one definition agent-land, fleet-dispatch and judge-eval read, whatever the item's origin.
@@ -52,6 +52,7 @@
 //!
 //! Exit: 0 done; 64 a call.
 
+use super::cli::QueueCall;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
@@ -65,10 +66,10 @@ use super::gatetag::Gate;
 use super::hold::{self, Eval};
 use super::owners::{self, skip_unslugged};
 use super::store::{self, ACTIVE};
-use crate::call::Call;
-use crate::clock;
-use crate::ere::word_char;
-use crate::json::Value;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::ere::word_char;
+use fleet_base::json::Value;
 use project_map::Registry;
 
 /// The ops, each with whether it reads the hold world, and its own flags.
@@ -111,7 +112,7 @@ impl Read1 {
     }
 }
 
-/// A header line's key and value, as fm_get reads one: the key up to the first colon (never empty),
+/// A header line's key and value, as the header reader reads one: the key up to the first colon (never empty),
 /// the value after it with its leading spaces dropped.
 fn hdr(line: &str) -> Option<(&str, &str)> {
     let i = line.find(':').filter(|&i| i > 0)?;
@@ -566,7 +567,7 @@ fn strip_stamp(b: &str) -> &str {
 /// A done name's slug without its trailing `-<digits>`.
 fn strip_count(b: &str) -> &str {
     match b.rfind('-') {
-        Some(i) if crate::ere::digits(&b[i + 1..]) => &b[..i],
+        Some(i) if fleet_base::ere::digits(&b[i + 1..]) => &b[..i],
         _ => b,
     }
 }
@@ -979,8 +980,8 @@ mod tests {
 
     #[test]
     fn a_queued_land_step_names_the_prs_it_awaits() {
-        let s = crate::test_util::Scratch::new("items-awaits");
-        crate::test_util::write(
+        let s = fleet_base::test_util::Scratch::new("items-awaits");
+        fleet_base::test_util::write(
             &s.0.join("done/2026-12-01/1-v.md"),
             "slug: v\ntags: validate\nreview_pr: o/r#7\nstatus: ok\n---\nt\n",
         );

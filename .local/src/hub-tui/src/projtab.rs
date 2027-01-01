@@ -929,6 +929,22 @@ pub fn open_lines(
     let prod = cov.and_then(|cv| cv.product(&key));
     let mut out = vec![head(c, p, w)];
     out.extend(bar_lines(c, p, w));
+    out.extend(fact_lines(c, page, p, w));
+    out.push(Line::raw(""));
+    out.extend(strip_lines(page, prod, pv, p, w));
+    out.push(Line::raw(""));
+    if pv.inner == ROWS {
+        return (out, None);
+    }
+    let (body, at) = inner_body(c, page, cov, feed, pv, &key, p, w);
+    let top = out.len();
+    out.extend(body);
+    (out, at.map(|a| a + top))
+}
+
+/// The goal, the epics and, once the page is read, its flow, releases, checks, alerts, next step and errors.
+fn fact_lines(c: &Card, page: Option<&Page>, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = Vec::new();
     let (goal, style) = if c.goal.is_empty() {
         ("no goal set", p.dim())
     } else {
@@ -939,58 +955,58 @@ pub fn open_lines(
         let words = projects::version_words(v);
         out.extend(wrapped("  epics    ", &words, Default::default(), p, w));
     }
-    if let Some(pg) = page {
-        if let Some(f) = &pg.flow_line {
-            out.extend(wrapped("  flow     ", f.full(), Default::default(), p, w));
-        }
-        if let Some(b) = &pg.releases {
+    let Some(pg) = page else {
+        return out;
+    };
+    if let Some(f) = &pg.flow {
+        let line = hub_core::epics::flow_line(f);
+        out.extend(wrapped("  flow     ", &line, Default::default(), p, w));
+    }
+    for (lead, band, opens) in [
+        ("  releases ", &pg.releases, "R"),
+        ("  checks   ", &pg.checks, "R"),
+        ("  alerts   ", &pg.alerts, "A"),
+    ] {
+        if let Some(b) = band {
             out.extend(wrapped(
-                "  releases ",
-                &format!("{} (R opens)", b.says.full()),
+                lead,
+                &format!("{} ({opens} opens)", b.says.full()),
                 crate::releases::alert(b.level, p),
                 p,
                 w,
             ));
-        }
-        if let Some(b) = &pg.checks {
-            out.extend(wrapped(
-                "  checks   ",
-                &format!("{} (R opens)", b.says.full()),
-                crate::releases::alert(b.level, p),
-                p,
-                w,
-            ));
-        }
-        if let Some(b) = &pg.alerts {
-            out.extend(wrapped(
-                "  alerts   ",
-                &format!("{} (A opens)", b.says.full()),
-                crate::releases::alert(b.level, p),
-                p,
-                w,
-            ));
-        }
-        let failing = pg.gate.as_ref().is_some_and(|g| g.fail > 0);
-        out.extend(wrapped(
-            "  next     ",
-            pg.next_says.full(),
-            warn_if(failing, p),
-            p,
-            w,
-        ));
-        for e in &pg.errors {
-            out.extend(wrapped("  ", e.full(), p.warn(), p, w));
         }
     }
-    out.push(Line::raw(""));
-    out.extend(innertabs::strip_flow(
+    let failing = pg.gate.as_ref().is_some_and(|g| g.fail > 0);
+    out.extend(wrapped(
+        "  next     ",
+        pg.next_says.full(),
+        warn_if(failing, p),
+        p,
+        w,
+    ));
+    for e in &pg.errors {
+        out.extend(wrapped("  ", e.full(), p.warn(), p, w));
+    }
+    out
+}
+
+/// The inner-tab strip, and under it the department strip when the page has one.
+fn strip_lines(
+    page: Option<&Page>,
+    prod: Option<&departments::Product>,
+    pv: &ProjView,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let mut out = innertabs::strip_flow(
         &pv.page_tabs(),
         pv.inner,
         |i| inner_count(page, prod, &pv.tabs, i.id),
         innertabs::HINT,
         p,
         w,
-    ));
+    );
     if let Some(d) = pv.dept() {
         out.extend(innertabs::strip_flow(
             &layout::project_depts(&pv.tabs),
@@ -1001,27 +1017,37 @@ pub fn open_lines(
             w,
         ));
     }
-    out.push(Line::raw(""));
-    if pv.inner == ROWS {
-        return (out, None);
-    }
-    if let Some(lines) = changelog::own_read(pv, cov, &key, p, w) {
-        out.extend(lines);
-        return (out, None);
+    out
+}
+
+/// The open inner tab's lines, and the line its selected row is on (relative to the first).
+#[allow(clippy::too_many_arguments)]
+fn inner_body(
+    c: &Card,
+    page: Option<&Page>,
+    cov: Option<&Coverage>,
+    feed: Option<&Feed>,
+    pv: &ProjView,
+    key: &str,
+    p: Palette,
+    w: usize,
+) -> (Vec<Line<'static>>, Option<usize>) {
+    if let Some(lines) = changelog::own_read(pv, cov, key, p, w) {
+        return (lines, None);
     }
     let Some(pg) = page else {
-        out.push(Line::styled("  reading the page...", p.dim()));
+        let mut out = vec![Line::styled("  reading the page...", p.dim())];
         // The note is the card's own, so it shows before the page is read.
         if pv.inner == OVERVIEW {
             out.extend(folded_note(c, p, w));
         }
         return (out, None);
     };
-    let top = out.len();
-    let (body, at) = match pv.inner {
+    let prod = cov.and_then(|cv| cv.product(key));
+    match pv.inner {
         OVERVIEW => {
             let (mut body, at) =
-                overview(c, pg, prod, dept_note(pv, cov, &key).as_deref(), pv, p, w);
+                overview(c, pg, prod, dept_note(pv, cov, key).as_deref(), pv, p, w);
             body.extend(folded_note(c, p, w));
             (body, at)
         }
@@ -1038,9 +1064,7 @@ pub fn open_lines(
         "stage" => (stage(pg, p, w), None),
         "knowledge" => (knowledge(pg, p, w), None),
         _ => (activity(c, pg, p, w), None),
-    };
-    out.extend(body);
-    (out, at.map(|a| a + top))
+    }
 }
 
 /// The Agent note folded to one line after a blank one: the card's last part, which Activity opens.
@@ -1229,15 +1253,7 @@ pub fn page(
     let (mut body, at) = if pv.sfocus {
         (sprints(pr, feed, p, w), None)
     } else if pv.lfocus {
-        let (mut l, lat) = crate::laddertab::page(ladder, pv, p, w);
-        let (mut c, cat) = crate::coveragetab::page(cov, pv, p, w);
-        let at = if pv.cfocus {
-            cat.map(|a| a + l.len())
-        } else {
-            lat
-        };
-        l.append(&mut c);
-        (l, at)
+        crate::laddertab::page(ladder, cov, pv, p, w)
     } else if pv.dfocus {
         let dl = dl.map(|r| r.as_ref().map_err(String::as_str));
         let hint = "  Enter opens the epic's project, Esc back";

@@ -138,6 +138,59 @@ fn after_deploy(text: &str) -> Option<&'static str> {
         .then_some("checks a merged change once it is live")
 }
 
+/// Why `text` asks to land a named pull request (`land PR #42`, `fix(x): land o/r#42 ...`), or
+/// `None`. An open PR with no live owner is owed work: kept in `improvements.md` it is read by
+/// nobody, and every PR behind it waits (2026-12-31: land-7829 went there and stranded #7731 and
+/// #7780; ar-12799). Only `land` as the first word after an optional `type(scope):`, followed by a
+/// PR reference, counts, so `land the branch` or prose about landing stays a nicety.
+fn land_pr(text: &str) -> Option<&'static str> {
+    let low = own_words(text);
+    let mut words = low
+        .strip_prefix("- [ ] ")
+        .unwrap_or(&low)
+        .split_whitespace();
+    let mut first = words.next()?;
+    // A conventional-commit type, scoped or not (`fix:`, `chore(ci):`).
+    if first.ends_with(':') {
+        first = words.next()?;
+    }
+    if first != "land" {
+        return None;
+    }
+    // Words that may stand between `land` and the reference: `land the open PR #42`.
+    const FILLER: [&str; 5] = ["the", "open", "green", "pr", "prs"];
+    let mut keyword = false;
+    for w in words {
+        let w = w.trim_matches(['(', ')', ',', '.', ':', ';']);
+        if FILLER.contains(&w) {
+            keyword |= w.starts_with("pr");
+            continue;
+        }
+        let pr = pr_ref(w) || (keyword && digits(w));
+        return pr.then_some("lands an open pull request");
+    }
+    None
+}
+
+/// Whether `w`, trailing punctuation aside, is all ASCII digits.
+fn digits(w: &str) -> bool {
+    let w = w.trim_end_matches([',', '.', ':', ';', ')']);
+    !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether `w` names a pull request: `#42`, `repo#42`, `owner/repo#42` or a `/pull/42` URL.
+fn pr_ref(w: &str) -> bool {
+    if let Some((_, n)) = w.split_once("/pull/") {
+        return digits(n.split(['/', '#', '?']).next().unwrap_or(""));
+    }
+    w.rsplit_once('#').is_some_and(|(repo, n)| {
+        digits(n)
+            && repo
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    })
+}
+
 /// `text` lower-cased without its slug tags: a slug tag is bookkeeping, so `#plan/agent-stuck-fix`
 /// names no fault and no stage (ar-10733). A bare topic tag (`#ci`, `#perf`) is the row's own word.
 fn own_words(text: &str) -> String {
@@ -159,12 +212,12 @@ fn has_phrase(words: &[&str], phrase: &str) -> bool {
 }
 
 /// Why `words` name a security fault or broken behaviour, which needs no number, or `None`. A row
-/// typed as new work ([`projects::NEW_WORK_TYPES`]) names no fault: `feat(sessions): a watch for
+/// typed as new work ([`md::NEW_WORK_TYPES`]) names no fault: `feat(sessions): a watch for
 /// stuck panes` is a feature, and the intake gate admits what this returns.
 fn fault_now(words: &[&str]) -> Option<&'static str> {
     if words
         .first()
-        .is_some_and(|w| projects::NEW_WORK_TYPES.contains(w))
+        .is_some_and(|w| md::NEW_WORK_TYPES.contains(w))
     {
         return None;
     }
@@ -267,11 +320,7 @@ fn append(dir: &Path, name: &str, file: &str, text: &str, day: &str) -> Result<b
     }
     let path = dir.join(file);
     // Only a missing file is empty: an unreadable one must not get a second header.
-    let have = match fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-    };
+    let have = md::read_or_empty(&path)?;
     let line = format!("- {text}");
     if have
         .lines()
@@ -365,12 +414,12 @@ pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
     save(p, log, &a.project, a.why.as_deref(), &text, line)
 }
 
-/// Why `text` (a row or a line, its bookkeeping tags ignored) is health work ([`health`]) or a
-/// merged PR's after-deploy check ([`after_deploy`]), or `None`: what `--check` answers, and what
+/// Why `text` (a row or a line, its bookkeeping tags ignored) is health work ([`health`]), a
+/// merged PR's after-deploy check ([`after_deploy`]) or an open PR to land ([`land_pr`]), or `None`: what `--check` answers, and what
 /// the intake gate (`gate.rs`) admits onto a gated board.
 pub(crate) fn health_of(text: &str) -> Option<&'static str> {
     let text = one_line(text);
-    if let Some(why) = after_deploy(&text) {
+    if let Some(why) = after_deploy(&text).or_else(|| land_pr(&text)) {
         return Some(why);
     }
     if alarm_row(&text) {
@@ -393,8 +442,16 @@ fn alarm_row(text: &str) -> bool {
 /// while `notes-gate-health` is on, a critical `#why/` reason while `notes-gate-why` is
 /// (`gate::evidenced`; ar-9020), or a verify gap while `notes-gate-verify-gap` is
 /// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`).
-/// A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
+/// A verify gap shelved leaves its epic landed with its verify spent (ar-6520). A line carrying the
+/// person's want (`gate::carried_want`, while `notes-gate-want` is on) is their ask, which the gate
+/// never refuses: shelved here it sat unread though the human had asked for it (ar-12979).
 fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'static str>> {
+    if std::iter::once(text)
+        .chain(line)
+        .any(|t| crate::gate::carried_want(t).is_some())
+    {
+        return Ok(Some("it carries the person's #want/, their ask"));
+    }
     if let Some(why) = admission::exempt(admission::GATE_HEALTH)
         .then(|| health_of(text))
         .flatten()
@@ -566,11 +623,7 @@ fn close(p: &Profile, log: &Logger, project: &str, text: &str, proof: &str) -> R
     let dir = projects::project_dir(p, project)?;
     let path = dir.join(IMPROVEMENTS);
     let _lock = md::lock_file(&p.state_dir.join("improvements.lock"))?;
-    let have = match fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-    };
+    let have = md::read_or_empty(&path)?;
     let i = match pick_line(&have, &text) {
         Ok(i) => i,
         Err(why) => {
@@ -623,15 +676,21 @@ fn remove_line(
 /// human's answer to ask EEjIa8: a cap, no age limit).
 // limit(size): bounds one file a person reads; no work waits on it
 const CAP: usize = 100;
-/// The tag of a line the human wants kept: the cap never closes one.
+/// The tag of a line the human wants kept: the cap never closes one. [`board_work`] refuses a new
+/// one, so only lines kept before it did carry it.
 const KEEP_TAG: &str = "#want/human";
 /// The proof an eviction is logged with.
 const EVICTED: &str = "note:evicted at cap";
 
-/// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`]
-/// through [`remove_line`]. Lines are appended in order, so the first is the oldest and the last
-/// is the one just written, which is never evicted: when every older line is kept, the file stays
-/// over the cap. The caller holds the improvements lock.
+/// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`] that is
+/// not board work ([`board_work`] on its stored words, what `--check` answers for them; a verify
+/// gap needs the `#from/` that [`one_line`] dropped, so that leg cannot fire here) through
+/// [`remove_line`]. A board-work
+/// line got here before the gate refused its kind: evicted, it is lost unfiled (2026-12-30: the cap
+/// closed 117 such lines across three projects, ar-12978), so it stays until it is filed and
+/// closed. Lines are appended in order, so the first is the oldest and the last is the one just
+/// written, which is never evicted: when every older line is kept, the file stays over the cap.
+/// The caller holds the improvements lock.
 fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
     loop {
         let have =
@@ -645,10 +704,18 @@ fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
             return Ok(());
         }
         // The last line is the one just written: it is never its own eviction.
-        let Some(&(i, _)) = lines[..lines.len() - 1].iter().find(|(_, l)| {
-            !l.split_whitespace()
+        let mut oldest = None;
+        for &(i, l) in &lines[..lines.len() - 1] {
+            if !l
+                .split_whitespace()
                 .any(|w| w.eq_ignore_ascii_case(KEEP_TAG))
-        }) else {
+                && board_work(p, &l[2..], None)?.is_none()
+            {
+                oldest = Some(i);
+                break;
+            }
+        }
+        let Some(i) = oldest else {
             return Ok(());
         };
         let words = remove_line(p, log, project, path, &have, i, EVICTED)?;
@@ -938,6 +1005,43 @@ mod tests {
     }
 
     #[test]
+    fn a_line_carrying_the_persons_want_is_refused_and_a_machine_want_is_kept() {
+        let (root, p, log) = project("want");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        // The gate never refuses the person's ask (admission row notes-gate-want), so a shelved one
+        // is their words lost (ar-12979): on the text, or on the session line it came from.
+        let text = "fix(notes): rename the sync flag #normal #why/fault";
+        for (t, line) in [
+            (format!("#want/human {text}"), None),
+            (format!("{text} #want/voice"), None),
+            (
+                text.to_string(),
+                Some(format!("#from/abc12345 #want/human {text}")),
+            ),
+        ] {
+            assert!(
+                board_work(&p, &t, line.as_deref()).unwrap().is_some(),
+                "{t}"
+            );
+        }
+        let want = format!("#from/abc12345 #want/human {text}");
+        assert_eq!(
+            save(&p, &log, "demo", None, &want, None).unwrap(),
+            HEALTH_EXIT
+        );
+        assert!(!f.exists(), "a refused want writes nothing");
+        // NEGATIVE CONTROLS: a machine channel (`outbox`, `ask`) is no ask, and no want is no ask.
+        for t in [
+            format!("#want/outbox {text}"),
+            format!("#want/ask {text}"),
+            text.to_string(),
+        ] {
+            assert_eq!(board_work(&p, &t, None).unwrap(), None, "{t}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_critical_reason_is_refused_and_a_plain_fault_is_kept() {
         let (root, p, _) = project("reason");
         // The gate admits each of these (gate::refusal_in), so a shelved one is lost work (ar-9020).
@@ -1002,6 +1106,64 @@ mod tests {
         ] {
             assert_eq!(health_of(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_line_that_lands_a_named_pr_is_board_work_and_other_land_lines_are_kept() {
+        for text in [
+            // land-7829 as its session wrote it (ar-12799), then the plain forms
+            "#agent #from/ar-12550 fix(agent-runtime): land BlackNBrownStudios/.dotfiles#7829 \
+             (ar-12678's fix: overlay gate refuses a #high #owner/agent",
+            "land PR #7829",
+            "chore(dotfiles): land pr 7829, it is green",
+            "- [ ] land #42: merge main first #normal #why/upkeep",
+            "land dotfiles#42",
+            "land https://github.com/o/r/pull/42",
+            "land PRs #41 and #42",
+            "fix: land #42",
+            "chore: land PR #42",
+            "land the PR #42",
+            "land the open PR #42",
+            "land (#42)",
+            "land https://github.com/o/r/pull/42#issuecomment-1",
+        ] {
+            assert_eq!(
+                health_of(text),
+                Some("lands an open pull request"),
+                "{text}"
+            );
+        }
+        // NEGATIVE CONTROLS: landing that names no PR, or a PR named past the first word.
+        for text in [
+            "land the committed branch forgejo-ops-worker-logs",
+            "chore(deploy): land the PRs the human approved: platform 1833",
+            "feat(ui): a landing page for #42",
+            "fix(land): the gate reads #42 wrong when main moves",
+            "land the page",
+            "land pr later",
+            "land the open branch 42",
+        ] {
+            assert_eq!(land_pr(&one_line(text)), None, "{text}");
+        }
+        // What inbox-triage's `notes improve` call does with the session's line: the land line is
+        // refused (exit 3, so triage files it as a row) and writes nothing; the branch is kept.
+        let (root, p, log) = project("land-pr");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        let land =
+            "#agent #from/ar-12550 fix(demo): land o/.dotfiles#7829, the gate fix #owner/agent";
+        assert_eq!(
+            save(&p, &log, "demo", None, land, None).unwrap(),
+            HEALTH_EXIT
+        );
+        assert!(!f.exists(), "a refused land line was written: {land}");
+        let branch = "#agent #from/ar-12552 chore(deploy): land the committed branch lobby-x";
+        assert_eq!(save(&p, &log, "demo", None, branch, None).unwrap(), 0);
+        let kept = fs::read_to_string(&f).unwrap();
+        assert!(
+            kept.contains("lobby-x") && !kept.contains("#7829"),
+            "{kept}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1176,8 +1338,13 @@ mod tests {
     fn the_101st_line_closes_the_oldest_line_but_a_human_want() {
         let (root, p, log) = project("cap");
         let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        // `notes improve` refuses a want (board_work), so the kept line is one written before it did.
         let want = "keep this one #want/human";
-        assert_eq!(save(&p, &log, "demo", None, want, None).unwrap(), 0);
+        assert_eq!(save(&p, &log, "demo", None, "seed", None).unwrap(), 0);
+        let seeded = fs::read_to_string(&f)
+            .unwrap()
+            .replace("- seed (", &format!("- {want} ("));
+        fs::write(&f, seeded).unwrap();
         for n in 1..=CAP {
             assert_eq!(
                 save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
@@ -1208,13 +1375,59 @@ mod tests {
     }
 
     #[test]
+    fn the_cap_never_closes_a_line_the_gate_calls_board_work() {
+        let (root, p, log) = project("cap-board");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
+        // Written before the gate refused its kind: `save` would refuse it now.
+        let board = "add a bats case for the parser";
+        let have = fs::read_to_string(&f).unwrap();
+        fs::write(
+            &f,
+            have.replace(
+                "- a nicety (",
+                &format!("- {board} (2026-11-25)\n- a nicety ("),
+            ),
+        )
+        .unwrap();
+        for n in 1..=CAP {
+            assert_eq!(
+                save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
+                0
+            );
+        }
+        let got = fs::read_to_string(&f).unwrap();
+        assert!(got.contains(&format!("- {board} (")), "{got}");
+        assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
+        // NEGATIVE CONTROL: the niceties around it are the ones the cap closed.
+        assert!(
+            !got.contains("- a nicety (")
+                && !got.contains("- nicety 1 (")
+                && got.contains("- nicety 2 ("),
+            "{got}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_new_line_past_a_full_file_of_human_wants_is_kept() {
         let (root, p, log) = project("cap-wants");
         let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
         for n in 1..=CAP {
-            let want = format!("want {n} #want/human");
-            assert_eq!(save(&p, &log, "demo", None, &want, None).unwrap(), 0);
+            assert_eq!(
+                save(&p, &log, "demo", None, &format!("want {n}"), None).unwrap(),
+                0
+            );
         }
+        // Lines kept before `notes improve` refused a want (board_work): it writes none today.
+        let mut have = fs::read_to_string(&f).unwrap();
+        for n in 1..=CAP {
+            have = have.replace(
+                &format!("- want {n} ("),
+                &format!("- want {n} #want/human ("),
+            );
+        }
+        fs::write(&f, have).unwrap();
         assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
         let got = fs::read_to_string(&f).unwrap();
         assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP + 1);

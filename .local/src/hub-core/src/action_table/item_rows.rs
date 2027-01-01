@@ -1,7 +1,7 @@
 //! The queue item verbs the Flow tab offers on a row, by its state (pipeline `actions`): an
 //! item back to its board row, cancelled, back to queued from review, reopened after a failed
 //! close, wired to the board row it works, and a hold on the repo its PR is in. `item-place` is
-//! no button: a queued row's drag in the shared table posts it (ar-8246).
+//! no button: a queued row's drag in the shared table posts it.
 
 use super::*;
 use crate::settings_live::HoldReq;
@@ -117,7 +117,15 @@ fn item_return() -> Def {
         params: ON_ITEM_WHY,
         cli: &["agent-queue return"],
         build: Build::Do(|_, a, _| {
-            Ok(vec![cmd(&[AQ, "return", &a["target"], "--why", &a["why"]])])
+            Ok(vec![cmd(&[
+                AQ,
+                "return",
+                &a["target"],
+                "--class",
+                "hand",
+                "--why",
+                &a["why"],
+            ])])
         }),
     }
 }
@@ -159,6 +167,8 @@ fn item_requeue() -> Def {
                 "move",
                 &a["target"],
                 "queued",
+                "--cause",
+                "hand",
                 "--if",
                 "review",
             ])])

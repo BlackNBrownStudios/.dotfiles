@@ -17,8 +17,8 @@ mod tests;
 
 pub use helpers::context_budget;
 
-use crate::json::Value;
 use agent_core::forge::remote::git;
+use fleet_base::json::Value;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -141,7 +141,7 @@ fn run(args: &[String]) -> R<i32> {
         return Ok(helpers::run(rest));
     }
     let a = parse(args)?;
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     let stages_doc = crate::var_or("STAGES_DOC", &format!("{home}/.local/src/docs/stages.md"));
     let systems_doc = crate::var_or("SYSTEMS_DOC", &format!("{home}/.local/src/docs/systems.md"));
     let doc = if a.systems || a.list {
@@ -189,7 +189,7 @@ impl Scratch {
             let p = std::env::temp_dir().join(format!(
                 "project-stage-check.{}.{}",
                 std::process::id(),
-                crate::clock::now_f64().to_bits()
+                fleet_base::clock::now_f64().to_bits()
             ));
             let _ = std::fs::create_dir_all(&p);
             p
@@ -210,12 +210,12 @@ impl Drop for Scratch {
 /// `notes path projects` of each notes profile this machine owns that is a directory here. A box
 /// pinned by `[hostname_map]` owns its one profile, any other every profile. None when `notes`
 /// cannot be run. A second copy of lab-roots.sh until notes owns one roots op (the outbox row from this item).
-fn lab_roots() -> Option<Vec<String>> {
+pub(crate) fn lab_roots() -> Option<Vec<String>> {
     if let Some(c) = crate::env_set("LAB_CURRENT") {
         return Some(vec![c]);
     }
     let notes = |args: &[&str]| {
-        crate::code_and_out(
+        fleet_base::code_and_out(
             Command::new("notes")
                 .args(args)
                 .stdin(Stdio::null())
@@ -357,7 +357,7 @@ fn repo_of(a: &Args, reg: Option<&Registry>) -> R<(String, bool)> {
         .and_then(|r| r.repo_path(&a.name).map(str::to_string))
         .unwrap_or_default();
     if let Some(rest) = repo.strip_prefix('~') {
-        repo = format!("{}{rest}", crate::var("HOME"));
+        repo = format!("{}{rest}", fleet_base::var("HOME"));
     }
     if a.list || a.file || repo.is_empty() || Path::new(&repo).is_dir() {
         return Ok((repo, false));
@@ -386,7 +386,7 @@ fn doc_sub_of(sub: &str, docs: &str) -> String {
 /// (release-state's store probes) in project-map `targets`, its own entry's, else its lab siblings'.
 /// None when the map cannot be read or a target is not the shape jq reads.
 fn ships_through_store(map: &Path, name: &str, lab_names: &[String]) -> Option<bool> {
-    let raw = crate::json::parse(&std::fs::read_to_string(map).ok()?)?;
+    let raw = fleet_base::json::parse(&std::fs::read_to_string(map).ok()?)?;
     let trackers = raw.get("trackers");
     let st = |n: &str| match trackers.and_then(|t| t.get(n)) {
         Some(t @ Value::Obj(_)) => match t.get("targets") {
@@ -444,7 +444,7 @@ fn doc_ref(a: &Args, repo: &str, mirror: bool) -> R<String> {
     if git(repo, &["remote", "get-url", &remote]).is_none() {
         return Ok(String::new());
     }
-    let branch = crate::var("MERGE_PROOF_BRANCH");
+    let branch = fleet_base::var("MERGE_PROOF_BRANCH");
     let got = agent_core::merge_proof::merge_proof_ref(repo, &remote, &branch).and_then(|r| {
         git(
             repo,
@@ -490,13 +490,13 @@ fn md_files(dir: &str) -> Vec<PathBuf> {
 }
 
 /// The stage ladder: LAB_STAGES, else `notes projects --stages` (lab-feed.sh `lab_stages`).
-fn ladder_text() -> String {
+pub(crate) fn ladder_text() -> String {
     crate::env_set("LAB_STAGES").unwrap_or_else(notes_stages)
 }
 
 /// `notes projects --stages`, its stderr dropped.
 fn notes_stages() -> String {
-    let (_, out) = crate::code_and_out(
+    let (_, out) = fleet_base::code_and_out(
         Command::new("notes")
             .args(["projects", "--stages"])
             .stdin(Stdio::null())
@@ -512,9 +512,9 @@ fn at_least(ladder: &[&str], stage: &str, floor: &str) -> bool {
 }
 
 /// lab-feed.sh `lab_front_page`: the lab's front page as notes names it; said and exit 2 when none.
-fn front_page(lab: &str) -> R<String> {
+pub(crate) fn front_page(lab: &str) -> R<String> {
     let dir = lab.strip_suffix('/').unwrap_or(lab);
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new("notes")
             .args(["projects", "--front-page", dir])
             .stdin(Stdio::null())
@@ -536,7 +536,7 @@ fn head_tag<'a>(page: &str, ladder: &[&'a str]) -> Option<&'a str> {
 
 /// `notes <args>`: stdin closed, stderr through; the exit code (127 when it cannot start) and stdout.
 fn notes_out(args: &[&str]) -> (i32, String) {
-    crate::code_and_out(
+    fleet_base::code_and_out(
         Command::new("notes")
             .args(args)
             .stdin(Stdio::null())
@@ -546,7 +546,7 @@ fn notes_out(args: &[&str]) -> (i32, String) {
 
 /// `notes <args> >/dev/null`: the exit code, 127 when it cannot start.
 fn notes_quiet(args: &[&str]) -> i32 {
-    crate::status(
+    fleet_base::status(
         Command::new("notes")
             .args(args)
             .stdin(Stdio::null())

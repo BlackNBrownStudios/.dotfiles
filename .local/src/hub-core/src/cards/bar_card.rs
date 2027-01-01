@@ -2,10 +2,11 @@
 
 use super::*;
 
-/// Append the composite after every source card, including Home's Needs you, is built.
+/// Every card a widget can name, in `ORDER`: the source cards, Home's two included, then the
+/// composite over them.
 pub fn with_bar(mut cards: Vec<Card>) -> Vec<Card> {
     cards.push(bar(&cards));
-    cards
+    ordered(cards)
 }
 
 /// The nine opening figures, in the desktop bar's status order.
@@ -13,8 +14,8 @@ pub fn strip(cards: &[Card]) -> Vec<Part> {
     [
         ("health", None),
         ("providers", None),
-        ("needs", None),
         ("flow", Some("Inbox")),
+        ("needs", None),
         ("projects", None),
         ("flow", Some("Up next")),
         ("flow", Some("Running")),

@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # project-map add: the one way a project enters the registry.
 #
-# notes, project-map-doctor and the anchor regen are stubbed; every call lands in calls.log.
+# notes and `project-map doctor` (the add's own child process) are stubbed; every call lands in calls.log. The anchor
+# regen runs in process (`sessions anchor`), so a test asserts the anchor it scaffolds.
 # The registry is a symlink, as stow makes it, so a write that replaced the link would show.
 
 setup() {
@@ -38,19 +39,17 @@ EOF
   cat > "$SANDBOX/bin/notes" <<'EOF'
 #!/usr/bin/env bash
 if [ "$1 $2" = "projects --stages" ]; then echo "draft dev alpha beta prod"; exit 0; fi
+# The anchor regen reads the new project's page; none here, so its Lab section says so.
+if [ "$1 $3" = "projects --json" ]; then exit 1; fi
 echo "notes $*" >> "$LOG"
 if [ "$1 $2" = "config --profiles" ]; then printf 'alpha\nbeta\n'; exit 0; fi
 exit "${NOTES_NEW_RC:-0}"
 EOF
-  cat > "$SANDBOX/bin/project-map-doctor" <<'EOF'
+  cat > "$SANDBOX/bin/project-map" <<'EOF'
 #!/usr/bin/env bash
+[ "$1 $2" = "doctor $PROJECT_MAP_FILE" ] || { echo "unexpected: project-map $*" >&2; exit 64; }
 echo "doctor" >> "$LOG"
 exit "${DOCTOR_RC:-0}"
-EOF
-  REGEN_ANCHOR="$SANDBOX/bin/regen-anchor"
-  cat > "$REGEN_ANCHOR" <<'EOF'
-#!/usr/bin/env bash
-echo "regen $*" >> "$LOG"
 EOF
   cat > "$SANDBOX/bin/project-stage-check" <<'EOF'
 #!/usr/bin/env bash
@@ -59,8 +58,7 @@ echo "stage-check $*" >> "$LOG"
 echo "FAIL a brief"
 exit "${STAGE_RC:-0}"
 EOF
-  chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/project-map-doctor" "$REGEN_ANCHOR" "$SANDBOX/bin/project-stage-check"
-  export REGEN_ANCHOR
+  chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/project-map" "$SANDBOX/bin/project-stage-check"
 }
 
 entry() { jq -c --arg n "$1" '.trackers[$n]' "$REAL_MAP"; }
@@ -77,15 +75,15 @@ refused() {
   assert_output 0
 }
 
-@test "an app inside a repo: entry written, lab scaffolded, anchor and doctor run, in order" {
+@test "an app inside a repo: entry written, lab scaffolded, anchor scaffolded, doctor run, in order" {
   run "$PM" add beta-app --type app --lab beta --repo mono --path apps/alpha/ --branch develop
   assert_success
   assert_equal "$(entry beta-app)" '{"repo":"mono","path":"apps/alpha","branch":"develop","lab":"beta","type":"app"}'
   [ -L "$MAP" ]
   run grep -v 'config --profiles' "$LOG"
   assert_output "notes --profile beta projects --new beta-app
-regen beta-app
 doctor"
+  [ -f "$HOME/.agent/anchors/beta-app.md" ]
 }
 
 @test "a whole repo: --repo-dir registers the checkout under paths with the name" {
@@ -226,9 +224,9 @@ EOF
   run grep -v 'config --profiles' "$LOG"
   assert_output "gen zeta in $REPO
 notes --profile beta projects --new zeta
-regen zeta
 doctor
 stage-check zeta --stage draft"
+  [ -f "$HOME/.agent/anchors/zeta.md" ]
 }
 
 @test "scaffold: a blocking stage gap is named, not an error; the entry stays" {

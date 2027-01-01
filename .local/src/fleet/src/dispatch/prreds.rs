@@ -1,15 +1,16 @@
 //! What own_parked_pr (parked.rs) reads of a red PR before it spends a fix-ci try on it: a red the runners
 //! caused, rerun once per head (infra_rerun, unstarted_cut), and a red its base shares while the item is
-//! stacked on the item fixing that base (stack_held, base_red_only). The rollup rules are agent-core's
-//! pr-ci; the gh reads beside the rollup are pr-ci.sh's, reached through forge-pr's ci-steps verb.
+//! stacked on the item fixing that base (stack_held, base_red_only). The rollup rules and the gh reads
+//! beside the rollup are pr_ci's, called in process.
 
 use super::key_text;
 use super::marks::set;
 use super::mergeask::short;
 use super::sys::{self, checkout, forge_pr, is_repo_ref, logline, pr_dir, split_ref};
 use crate::ask::sys::{run, Opt};
-use crate::json::{self, Value};
+use crate::pr_ci::{jobs as ci_jobs, Checks, Settings};
 use crate::queue::itemevent::chain_event;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// A dispatch event about the item's PR on the chain log, naming its board row (`--id`) as every
@@ -102,7 +103,7 @@ pub(super) fn infra_rerun(slug: &str, it: &Value, head: &str, runs: &str) -> Opt
 }
 
 /// unstarted_cut: own_parked_pr's second read of a FAIL: true when pr-ci infra reads the PR's checks as
-/// the runners' once each failed job carries its step count and pull verdict (forge-pr ci-steps). A job
+/// the runners' once each failed job carries its step count and pull verdict (pr_ci::jobs::steps). A job
 /// GitHub failed having run no step lost its runner before it began, and the rollup has no steps, so it
 /// read as a code red and spent a fix-ci try (ar-8164); so did a job whose only failure was the test image
 /// the registry did not serve (ar-8724). Read only while some red is a job and this head's one rerun is
@@ -127,28 +128,26 @@ pub(super) fn unstarted_cut(slug: &str, it: &Value, head: &str, jobs: &str) -> b
         &["view", &pr, &dir, "headRefOid,statusCheckRollup", "."],
         false,
     );
-    let same = view.ok()
-        && json::parse(&view.out).is_some_and(|v| v.at("headRefOid").as_str() == Some(head));
-    if !same {
+    let Some(view) = view
+        .ok()
+        .then(|| json::parse(&view.out))
+        .flatten()
+        .filter(|v| v.at("headRefOid").as_str() == Some(head))
+    else {
         return false;
-    }
-    let steps = run_in(&["forge-pr", "ci-steps", &repo], &dir, Some(&view.out));
-    // 0 infra, 1 a code red, anything else no verdict: ci-steps printed nothing.
-    match run(
-        &["agent-core", "pr-ci", "infra"],
-        &Opt {
-            stdin: Some(&steps.out),
-            ..Opt::quiet()
-        },
-    )
-    .code
-    {
-        0 => true,
-        1 => {
+    };
+    let conf = Settings::from_env();
+    // A read that fails is no verdict: nothing stamped.
+    let Some(stepped) = ci_jobs::steps(&dir, &repo, &view, &conf) else {
+        return false;
+    };
+    match Checks::read(&stepped, &conf).and_then(|c| c.infra()) {
+        Ok(true) => true,
+        Ok(false) => {
             set(slug, &[&format!("steps_read={head} {jobs}")]);
             false
         }
-        _ => false,
+        Err(_) => false,
     }
 }
 

@@ -451,30 +451,30 @@ EOS
 @test "triage: the spent reds of one family post on one blocker, and one red leaving keeps the ask its siblings share" {
   log_triage_setup
   source "$TRIAGE_SRC"
-  run red_family 'check(alert): ConvergenceDrift host1 firing' c1
+  run bench_store triage-red-family -- 'check(alert): ConvergenceDrift host1 firing' c1
   assert_output ConvergenceDrift
-  run red_family 'check(watch): links tripped since 2026-11-01, expected: x' c1
+  run bench_store triage-red-family -- 'check(watch): links tripped since 2026-11-01, expected: x' c1
   assert_output links
   # A watch with fault: is one family a fault (ar-7122): one runner's spent ask is not another's.
   watch runners TRIP -25200 high; printf "fault: '^([^:]+):'\n" >> "$TRIAGE_WATCHES/runners.yaml"
   printf 'TRIP exit 1 (want 0)\nalpha: FAILED\n' > "$TRIAGE_WATCH_STATE/runners.out"
-  run red_family 'check(watch): runners tripped since 2026-11-01, expected: x' c1
+  run bench_store triage-red-family -- 'check(watch): runners tripped since 2026-11-01, expected: x' c1
   assert_output runners:alpha
-  run red_family 'fix(logs): alpha error 0123abcd: error: x' c1
+  run bench_store triage-red-family -- 'fix(logs): alpha error 0123abcd: error: x' c1
   assert_output c1
   local h spent=''
   for h in 1 2 3 4 5; do
-    spent+="c$h"$'\t'"check(alert): ConvergenceDrift host$h firing"$'\t'"$(triage_spent_ask "c$h" "check(alert): ConvergenceDrift host$h firing" ar-$h '[]' sudo-workstation ar-9 'the play needs root')"$'\n'
+    spent+="c$h"$'\t'"check(alert): ConvergenceDrift host$h firing"$'\t'"$(bench_store triage-spent-ask --cause "c$h" --key "check(alert): ConvergenceDrift host$h firing" --slugs ar-$h --capability sudo-workstation --final ar-9 --found 'the play needs root' <<<'[]')"$'\n'
   done
   run grep -c '^post .* --blocker fleet-bench/triage:ConvergenceDrift --context Red "ConvergenceDrift host[1-5] firing"' "$ASKLOG"
   assert_output 5
   run triage_spent_write "$spent"   # run: its first read of a missing spent file returns 2 under bats' set -e
   # a recorded ask is kept on a pass that reads no human-only key (capabilities.md unreadable), and posts nothing
   : > "$ASKLOG"
-  run triage_spent_ask c1 'check(alert): ConvergenceDrift host1 firing' ar-1 '[]' '' ar-9 'the play needs root'
+  run bench_store triage-spent-ask --cause c1 --key 'check(alert): ConvergenceDrift host1 firing' --slugs ar-1 --capability '' --final ar-9 --found 'the play needs root' <<<'[]'
   assert_output Ask123
   # NEGATIVE CONTROL: no recorded ask and no human-only key asks no one
-  run triage_spent_ask c9 'check(alert): Other host9 firing' ar-1 '[]' '' ar-9 'cannot reproduce'
+  run bench_store triage-spent-ask --cause c9 --key 'check(alert): Other host9 firing' --slugs ar-1 --capability '' --final ar-9 --found 'cannot reproduce' <<<'[]'
   assert_output ''
   run grep -c '^post ' "$ASKLOG"
   assert_output 0
@@ -490,12 +490,12 @@ EOS
   # a post agent-ask routes to a sheet row (a physical step) keeps the routed ask's id (ar-8573)
   printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || exec ask-stub "$@"\necho "agent-ask post: no ask filed: an action is the human'"'"'s to do. Filed sheet row hc-1. Ask Phy123 stands for it while the row is open; work that needs it waits on that ask." >&2\nexit 2\n' > "$SANDBOX/bin/ask-route"
   chmod +x "$SANDBOX/bin/ask-route"
-  TRIAGE_ASK_CMD=ask-route run triage_spent_ask c6 'check(alert): DiskGone host6 firing' ar-6 '[]' physical ar-9 'the disk is unplugged'
+  TRIAGE_ASK_CMD=ask-route run bench_store triage-spent-ask --cause c6 --key 'check(alert): DiskGone host6 firing' --slugs ar-6 --capability physical --final ar-9 --found 'the disk is unplugged' <<<'[]'
   assert_output Phy123
   # a final item that names no human-only key asks no one
-  run triage_human_key 'retry-later bogus'
+  run bench_store triage-human-key -- 'retry-later bogus'
   assert_failure
-  run triage_human_key 'bogus physical'
+  run bench_store triage-human-key -- 'bogus physical'
   assert_output physical
 }
 
@@ -794,7 +794,6 @@ EOS
 @test "triage: a watch with row: fix(tests) files one fix(tests) row a trip, refreshes it, and files a new one on a re-trip" {
   triage_setup
   watch tests-x TRIP -25200 high
-  parses 'fix(tests): x' fix tests x
   echo 'row: fix(tests)  # the fix row a flip files' >> "$TRIAGE_WATCHES/tests-x.yaml"
   local day old oid
   day=$(date -d "@$((T0 - 25200))" +%F)
@@ -833,7 +832,6 @@ EOS
   echo 'row: Fix tests' >> "$TRIAGE_WATCHES/tests-y.yaml"
   # a prefix another row kind owns would be closed on that kind's signal: the plain row too
   watch tests-z TRIP -25200 high
-  parses 'fix(logs): x' fix logs x
   echo 'row: fix(logs)' >> "$TRIAGE_WATCHES/tests-z.yaml"
   run "$SUBJECT_TRIAGE" triage
   assert_success
@@ -844,7 +842,6 @@ EOS
 @test "triage: a row: watch still red with no readable since keeps its row; once it recovers the row closes" {
   triage_setup
   watch tests-x TRIP -25200 high
-  parses 'fix(tests): x' fix tests x
   echo 'row: fix(tests)' >> "$TRIAGE_WATCHES/tests-x.yaml"
   board_row ' ' "fix(tests): tests-x flipped red $(date -d "@$((T0 - 25200))" +%F), expected: tests-x is healthy."
   rm "$TRIAGE_WATCH_STATE/tests-x.since"
@@ -1103,6 +1100,47 @@ EOS
   assert_output --partial FAILED
 }
 
+# ar-12814: triage_act read a failed triage-filed, triage-human or triage-promote op (a bad TRIAGE_* setting) as 0 filed.
+@test "triage: a failed triage-filed, triage-human or triage-promote store op fails the pass and its outcome, naming the op" {
+  log_triage_setup
+  lock_route
+  local op log="$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
+  : > "$PLOG"
+  for op in triage-filed triage-human triage-promote; do
+    rm -f "$log"  # one pass's outcome lines only; the first pass makes its dir
+    # bench_store as core.sh defines it, failing the one op under test
+    FAIL_OP=$op run bash -c '. "$1"; bench_store() { [ "$1" != "$FAIL_OP" ] || exit 1; "$SPLIT_BIN/fleet-bench" store "$@"; }
+      scratch_open fleet-triage || exit 9; triage_main triage' _ "$TRIAGE_SRC"
+    assert_failure
+    assert_equal "${lines[-1]}" "fleet-bench: triage: $op failed (status 1)"
+    # the steps after it still run: a failed triage-filed files no row, so no red fix; triage-human's failure
+    # still files the row and queues its fix; triage-promote's still files the row
+    local want_row=1 want_fix=0
+    [ "$op" != triage-filed ] || want_row=0
+    [ "$op" != triage-human ] || want_fix=1
+    run grep -c 'fix(logs): alpha error' "$BOARD"
+    assert_output "$want_row"
+    run grep -c -- '--tags red cause:' "$PLOG"
+    assert_output "$want_fix"
+    : > "$PLOG"
+    sed -i '/fix(logs): alpha error/d' "$BOARD"
+    run outcome
+    assert_output FAILED
+    # one outcome a pass, FAILED with the op as its why: a WORKED or NOOP before it would reset the bad streak
+    # that pages (the review of #7950), and the why keeps it from reading as a failed_unexplained
+    run grep -c 'outcome=' "$log"
+    assert_output 1
+    run grep 'outcome=' "$log"
+    assert_output --partial "outcome=FAILED why: $op failed (status 1)"
+  done
+  # negative control: no op fails, the same pass files and queues
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial '1 queued as red fixes'
+  run outcome
+  refute_output --partial FAILED
+}
+
 # ar-6158: the board's daily cap turns a check row away with exit 6, which is a held row, not a failed one.
 @test "triage: a check row the board's daily cap refuses is said and left for the next pass, no failure" {
   log_triage_setup
@@ -1336,13 +1374,13 @@ NT
   mkdir -p "$TRIAGE_WATCH_STATE"
   printf 'Tests (all) failed\nrun 48724962381\t3 red\n' > "$TRIAGE_WATCH_STATE/alpha.out"
   : > "$ASKLOG"
-  run triage_spent_ask c1 'check(watch): alpha tripped since 2026-12-10' ar-1 '[]' sudo-workstation ar-9 'the schedule was paused'
+  run bench_store triage-spent-ask --cause c1 --key 'check(watch): alpha tripped since 2026-12-10' --slugs ar-1 --capability sudo-workstation --final ar-9 --found 'the schedule was paused' <<<'[]'
   assert_success
   run grep -c 'What the watch says now: Tests (all) failed run 48724962381 3 red' "$ASKLOG"
   assert_output 1
   # negative control: a watch with no output file says so
   rm "$TRIAGE_WATCH_STATE/alpha.out"; : > "$ASKLOG"
-  run triage_spent_ask c1 'check(watch): alpha tripped since 2026-12-10' ar-1 '[]' sudo-workstation ar-9 'the schedule was paused'
+  run bench_store triage-spent-ask --cause c1 --key 'check(watch): alpha tripped since 2026-12-10' --slugs ar-1 --capability sudo-workstation --final ar-9 --found 'the schedule was paused' <<<'[]'
   assert_success
   run grep -c 'What the watch says now: (no watch output)' "$ASKLOG"
   assert_output 1

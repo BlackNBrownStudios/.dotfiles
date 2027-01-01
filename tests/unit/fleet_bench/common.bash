@@ -72,7 +72,7 @@ setup() {
 }
 
 # project_of_target <target> -> the project fleet-sessions would write on that row: the tmux session
-# without its server, window and -agent-N. A fixture standing in for resolve_project_name, which
+# without its server, window and -agent-N. A fixture standing in for `agent-core project name`, which
 # the sessions' own tests cover; fleet-bench only reads the field.
 project_of_target() { local p="${1#*/}"; p="${p%%:*}"; printf '%s' "${p%-agent-*}"; }
 
@@ -122,7 +122,7 @@ kpi_setup() {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   export LEDGER_CONF_DIR="$SANDBOX/confs" LEDGER_SRC="$SANDBOX/src"
   export BENCH_NOW=$T0
-  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh" SO_LESSONS_DIR="$SANDBOX/lessons"
+  export SO_LESSONS_DIR="$SANDBOX/lessons"
   export BENCH_LESSONS_CMD="$REPO_ROOT/.local/bin/agentctl-session-outcomes lessons --cached --json"
   mkdir -p "$BENCH_OUTCOMES_DIR/game" "$BENCH_OUTCOMES_DIR/_runner" "$LEDGER_CONF_DIR" "$LEDGER_SRC"
   printf '%s\n' revert_rate_max=0.1 interrupts_per_day_max=0.2 ci_red_per_pr_max=5 > "$KPI_THRESHOLDS"
@@ -131,7 +131,6 @@ kpi_setup() {
   printf '#!/usr/bin/env bash\nB=%q; L=%q; S=%q\n' "$BOARD" "$NLOG" "$REPO_ROOT/tests/helpers/stubs/notes" > "$SANDBOX/bin/notes"
   cat >> "$SANDBOX/bin/notes" <<'NS'
 echo "$*" >> "$L"
-[ "$1 $2" != "row parse" ] || exec bash "$S" row parse   # the shared stub's row.parse lookup table (parses)
 if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
   H="$B.home"; [ "$2" = home-config ] || H="$B.$2"
   # an add with --cause writes its marker as the agent lane's does; drop, done and edit name a row by id or title prefix
@@ -194,6 +193,11 @@ case "$4" in
             !gone' "$B" > "$B.new" && mv "$B.new" "$B" ;;
   done) [ "$6" = --proof ] || exit 8
         [ ! -e "$B.done-fails" ] || exit 1
+        # $B.kids is `<row> <its open children>`: notes refuses that row's close unless --children says where they go
+        if read -r kr kc 2>/dev/null < "$B.kids" && [ "$kr" = "$5" ] && [[ " $* " != *" --children "* ]]; then
+          echo "Error: $5 has 1 open child row(s) ($kc); pass --children drop to close them with it, or --children <id> to move them under another row" >&2
+          exit 1
+        fi
         awk -F'\t' -v q="$5" '(q ~ /^[a-z]+-[0-9]+$/ ? index($4, "<!-- id:" q " ") : index($3, q) == 1) == 0' "$B" > "$B.new" && mv "$B.new" "$B" ;;
 esac
 NS
@@ -318,10 +322,6 @@ coverage_setup() {
   : > "$LEDGER_CONF_DIR/alpha.conf"
   printf '^check.watch.: standing tripped\talert\t-\tpages\t-\n^fix.runner.: ([a-z-]+) is\tagent\t-\tfix it\t-\n^fix.hold.: ([a-z0-9-]+) went red\tagent\t-\tfix it\t-\n' > "$TRIAGE_ROUTES"
 }
-
-# parses <text> <type> <area> <title>: what `notes row parse` answers for that text (a lookup
-# table, never the grammar: that lives in notes-cli alone)
-parses() { printf '%s\t%s\t%s\t%s\t1\n' "$@" >> "$NOTES_FIXTURE/row.parse"; }
 
 # ci <id> <conclusion> <sha> <offset>: one run of main, appended
 ci() {

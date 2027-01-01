@@ -16,12 +16,12 @@ fn each_item_row_runs_its_agent_queue_verb_after_a_confirm() {
         (
             "item-return",
             &[("target", "a-1"), ("why", "not now")],
-            "agent-queue return a-1 --why not now",
+            "agent-queue return a-1 --class hand --why not now",
         ),
         (
             "item-requeue",
             &[("target", "a-1")],
-            "agent-queue move a-1 queued --if review",
+            "agent-queue move a-1 queued --cause hand --if review",
         ),
         (
             "item-reopen",
@@ -268,7 +268,7 @@ impl Runner for AsSession {
     }
 }
 
-/// ar-11240: no `--by`, so agent-queue records the session, and no pane is typed the note, though
+/// No `--by`, so agent-queue records the session, and no pane is typed the note, though
 /// the item is running with a live session: a typed line reads as the human's words.
 #[test]
 fn a_sessions_comment_is_recorded_as_its_own_and_typed_into_no_pane() {

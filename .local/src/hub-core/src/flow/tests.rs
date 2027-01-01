@@ -280,7 +280,7 @@ pub(super) fn fresh() -> Rail {
     )
 }
 
-/// A fact as the old rail wrote it: the count again, the 24h in and out, or the drain.
+/// A fact that restates the node: the count again, the 24h in and out, or the drain.
 fn old_style(f: &str) -> bool {
     f.contains(" items") || f.contains("/-") || f.contains("drain") || f.contains("switch:")
 }
@@ -304,7 +304,7 @@ fn no_fact_repeats_the_count_or_the_in_and_out() {
         lines(&node_at(&r, "queued").facts),
         ["Age: p90 2.8d, oldest 3.8d, limit 12h00m"]
     );
-    // NEGATIVE CONTROL: the old rail's line trips the check.
+    // NEGATIVE CONTROL: a restated fact trips the check.
     assert!(old_style(
         "2 items, p90 2.8d, oldest 3.8d, bound 12h00m (5.7x), 24h +110/-220"
     ));
@@ -494,7 +494,7 @@ fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
     assert_eq!(link_at(&on, "dispatch").state, LinkState::On);
 }
 
-/// ar-7621: intake read `on` with no reason while inbox-triage stopped at its budget.
+/// Intake never reads `on` with no reason while inbox-triage is stopped at its budget.
 #[test]
 fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail() {
     let mut p = pipe(0.5);
@@ -793,7 +793,7 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     );
 }
 
-/// ar-10157: a red verdict line ("sat ready too long") headed the rail while the work piled up
+/// A red verdict line ("sat ready too long") must not head the rail while the work piles up
 /// elsewhere. A verdict line is said under its entry and a bound on its node; neither heads it.
 #[test]
 fn a_verdict_line_or_a_bound_is_said_on_its_entry_never_as_the_head() {
@@ -1225,7 +1225,7 @@ fn drain_is_added_against_finished_over_six_hours() {
 }
 
 /// Each problem with the homes the pipeline names for its states and arrows: a `table` that is no
-/// section of its layout tab, an action no action row is (plan can-we-do-a-frolicking-mitten P2).
+/// section of its layout tab, an action no action row is.
 fn home_problems(reg: &serde_json::Value) -> Vec<String> {
     let mut bad = Vec::new();
     let mut steps = Vec::new();
@@ -1298,7 +1298,7 @@ fn a_planted_table_and_action_that_exist_nowhere_are_reported() {
     assert_eq!(home_problems(&reg), vec!["arrows is no list of steps"]);
 }
 
-/// A rail whose dispatch stage carries `gates` (P4, plan i-want-the-cleaneast-flickering-wave), and
+/// A rail whose dispatch stage carries `gates`, and
 /// the facts it draws on `key`'s link.
 fn gate_facts(gates: Option<Vec<crate::pipeline::GateWait>>, key: &str) -> Vec<String> {
     let mut p = pipe(0.5);
@@ -1310,8 +1310,8 @@ fn gate_facts(gates: Option<Vec<crate::pipeline::GateWait>>, key: &str) -> Vec<S
     lines(&link_at(&build(Some(&queue()), Some(p), &stages()), key).facts)
 }
 
-/// P4: the dispatch link says how long each gate's ended waits took; what is held now is the
-/// pass's own count (ar-10156), so the snapshot's held column says nothing here.
+/// The dispatch link says how long each gate's ended waits took; what is held now is the
+/// pass's own count, so the snapshot's held column says nothing here.
 #[test]
 fn dispatch_says_how_long_each_gates_waits_took() {
     use crate::pipeline::GateWait;
@@ -1357,7 +1357,7 @@ fn dispatch_says_how_long_each_gates_waits_took() {
     }
 }
 
-/// P2 (no daily cap): the intake link says nothing about a cap, read or not.
+/// With no daily cap, the intake link says nothing about a cap, read or not.
 #[test]
 fn intake_says_nothing_about_a_daily_cap() {
     let facts = gate_facts(None, "intake");
@@ -1417,9 +1417,6 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
     use crate::tasks::{self, Row};
     let today = "2026-12-07";
     let (rows, items) = listed_tasks(today);
-    let mut counts = tasks::stage_counts(&rows, today);
-    // Done's list (217 closes on 2026-12-08) is not its count: the bar's 127 shipped is (ar-8396).
-    counts.insert("done".into(), 217);
     let q = shipped(
         Queue {
             items,
@@ -1427,25 +1424,51 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
         },
         0,
     );
-    let rail = Rail::build_counted(Some(&q), None, fed(), &stages(), 0, Some(&counts));
+    // The rail counts the queue's items alone; the list it opens also reads the feed.
+    let rail = Rail::build(Some(&q), None, fed(), &stages(), 0);
     let listed = |s: &str| {
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
     };
     assert_eq!(listed("backlog"), 2, "the human's row is no agent board");
     assert!(!rail.nodes.is_empty());
-    // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
+    // Each queue node reads its list; done, inbox and backlog read their one figure.
     for n in (rail.nodes.iter()).filter(|n| !SOURCED.contains(&n.key.as_str())) {
         assert_eq!(n.count, Some(listed(&n.key).to_string()), "{}", n.key);
     }
     let shipped_today = q.done_today(0).unwrap().shipped.to_string();
     assert_eq!(shipped_today, "1", "the fixture ships one item");
-    assert_eq!(
-        node_at(&rail, "done").count,
-        Some(shipped_today),
-        "the bar's shipped count, not the 217 its table lists"
-    );
-    // The control: with the queue unread, done says it does not know, never the list's 217.
-    let unread = Rail::build_counted(None, None, fed(), &stages(), 0, Some(&counts));
+    assert_eq!(node_at(&rail, "done").count, Some(shipped_today));
+    // The control: with the queue unread, done and the queue states say they do not know, never 0.
+    let unread = Rail::build(None, None, fed(), &stages(), 0);
     assert_eq!(node_at(&unread, "done").count, None);
+    let failed = Queue {
+        errors: vec![Shown::note(&format!("{LIST_FAILED}: down"))],
+        ..Queue::default()
+    };
+    let failed = Rail::build(Some(&failed), None, fed(), &stages(), 0);
+    for k in ["queued", "running", "review"] {
+        assert_eq!(node_at(&failed, k).count, None, "{k}");
+    }
+}
+
+/// Two live items on one board row are one task: the rail says 1 running, as agent-web's Flow
+/// table for running lists, where the queue's own per-item count says 2. The bar's chain,
+/// the hub and agent-web all count the same way.
+#[test]
+fn two_items_on_one_board_row_count_once_on_every_rail() {
+    let item = |slug: &str| Item {
+        slug: slug.into(),
+        state: State::Running,
+        project: "dotfiles".into(),
+        row_id: Some("dotfiles:ar-1".into()),
+        ..Item::default()
+    };
+    let q = Queue {
+        items: vec![item("a"), item("b")],
+        ..Queue::default()
+    };
+    assert_eq!(q.count(State::Running), 2, "the queue counts each item");
+    let rail = Rail::build(Some(&q), None, fed(), &stages(), 0);
+    assert_eq!(node_at(&rail, "running").count.as_deref(), Some("1"));
 }

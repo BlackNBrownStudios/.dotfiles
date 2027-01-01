@@ -32,7 +32,7 @@ pub(crate) fn file(
 ) -> Result<i32> {
     let typed = text.trim();
     let lane = writer.epic_lane(typed, lane);
-    refuse_carried_origin(typed)?;
+    refuse_carried_tags(typed)?;
     refuse_carried_cause(typed)?;
     // First, before a row is routed to the outbox, whose sweep would refuse it after the writer left.
     crate::split_phase::refuse_row_text(typed)?;
@@ -52,7 +52,7 @@ pub(crate) fn file(
     let inbox = writer.inboxes_row(text, &row_details);
     writer.refuse_direct(inbox, lane, text, (name, &proj_dir), systems)?;
     if lane == Lane::Agent && !projects::is_typed(text) {
-        bail!("'{text}' is not `type(area): title` (README \"The task row\"); the agent board takes typed rows only, so nothing was added");
+        bail!("'{text}' is not `type(area): title` (notes-cli docs/board.md, \"The task row\"); the agent board takes typed rows only, so nothing was added");
     }
     let path = ensure_task_sheet(&proj_dir, name)?;
     let content = fs::read_to_string(&path)?;
@@ -264,8 +264,8 @@ fn board_or_nothing(
 
 /// Send `d`'s row, stamped as `block`, to the outbox: a session's row is no row yet, and
 /// inbox-triage checks it there against the board. Only the writers `Writer` lets through file now;
-/// a `--want` rides on the outbox line and lets no automated writer past. A brief over the judge's
-/// limit is said here, since its writer is gone when triage files the row.
+/// a `--want` rides on the outbox line, and triage files it as that want (`gate::carried_want`). A
+/// brief over the judge's limit is said here, since its writer is gone when triage files the row.
 fn outboxed(
     p: &Profile,
     log: &Logger,

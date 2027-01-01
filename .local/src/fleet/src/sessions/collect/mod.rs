@@ -20,10 +20,10 @@ use super::health::Rules;
 use super::pass::Pass;
 use super::row::AskPass;
 use super::{facts, fills, git, gitfacts, rows};
-use crate::clock;
-use crate::json::{self, truthy_text, Value};
 use crate::queue;
 use crate::shepherd::marks::Ledger;
+use fleet_base::clock;
+use fleet_base::json::{self, truthy_text, Value};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -91,7 +91,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
     let now = clock::now();
     let src = prof.step("sources", Cpu::Process, || sources(cfg, now))?;
     write(p, "heavy", &facts::heavy_panes(cfg.assess))?;
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     match facts::pending_asks(Path::new(cfg.asks), now as u64) {
         Some(text) => write(p, "pending", &text)?,
         None => {
@@ -187,7 +187,7 @@ fn sources(cfg: &Cfg, now: i64) -> Result<Sources, String> {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let panel = panel_read(p, cfg.panel)?;
+    let panel = facts::vacated_lines(&panel_read(p, cfg.panel)?);
     write(p, "panel", &format!("{panel}\n"))?;
     write(p, "restored", &facts::restored_panes(&format!("{panel}\n")))?;
     let panel_rows = json::values(&panel);
@@ -216,7 +216,7 @@ fn queue_read(to: &Path, since: &str) -> bool {
 /// is a gap, `+`, like a worker's), so tick never logs a blink as a change; the rows it printed
 /// are kept.
 fn panel_read(p: &Pass, panel: &str) -> Result<String, String> {
-    let (rc, rows) = crate::code_and_out(
+    let (rc, rows) = fleet_base::code_and_out(
         Command::new(panel)
             .args(["list", "--json"])
             .stdin(Stdio::null())
@@ -515,7 +515,7 @@ fn main_rows(cfg: &Cfg, qblind: bool) -> Result<Vec<String>, String> {
 /// HEAD, its actor from the ledger dir's `checkout-moves.tsv` (rows.rs, ar-185).
 fn checkout_rows(cfg: &Cfg, off: &[String]) -> Vec<String> {
     let base = cfg.pass.base();
-    let moves = cfg.ledger.dir.join("checkout-moves.tsv");
+    let moves = cfg.ledger.dir.join(crate::shepherd::checkout::MOVES);
     off.iter()
         .map(|d| rows::Checkout::read(d, &base, &moves).line())
         .collect()
@@ -698,7 +698,7 @@ mod tests {
             islugs: "a",
             health: "GREEN",
         };
-        let wait = landing::pr_wait(&q.row("a"), &pr, "", &base);
+        let wait = landing::pr_wait(&q.row("a"), &pr, "", &base, std::path::Path::new("/none"));
         assert_eq!(wait, "failed validate-a-1");
     }
 
@@ -719,7 +719,7 @@ mod tests {
 
     #[test]
     fn a_row_that_panics_costs_its_own_row_and_keeps_its_last_cells() {
-        let dir = crate::test_util::Scratch::new("collect-guarded");
+        let dir = fleet_base::test_util::Scratch::new("collect-guarded");
         let cache = dir.0.to_string_lossy().into_owned();
         let p = crate::sessions::fills::tests::pass(&cache, "");
         let blind = dir.0.join("blind");

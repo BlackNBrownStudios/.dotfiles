@@ -14,7 +14,7 @@ use super::{admit, store, writers};
 use project_map::Registry;
 use std::path::Path;
 
-/// `trackers.<name>.<key>` as a non-empty string, the scalar project_field read.
+/// `trackers.<name>.<key>` as a non-empty string, the scalar `agent-core project field` read.
 fn field<'a>(reg: &'a Registry, name: &str, key: &str) -> Option<&'a str> {
     reg.tracker(name)?
         .get(key)
@@ -359,7 +359,7 @@ pub fn land_priority(dir: &Path, parent: &str, current: &str) -> Option<String> 
 mod tests {
     use super::super::writers::fixture::{done, item, world};
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     /// A map with a dotfiles repo owned by agent-runtime (code ar), a game sharing no checkout (code gm),
     /// and a Unity checkout.

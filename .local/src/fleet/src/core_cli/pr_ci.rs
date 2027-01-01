@@ -1,6 +1,5 @@
 //! `agent-core pr-ci <verb>`: a reading of the PR JSON on stdin (gh's fields, `statusCheckRollup`
-//! among them), for the bash that asks whether a PR is red. The rule is [`crate::pr_ci`];
-//! `pr_ci` in `.local/lib/pr-ci.sh` is the one bash call of it.
+//! among them), for a program that asks whether a PR is red. The rule is [`crate::pr_ci`].
 //!
 //! - `ci`: NONE, PENDING, FAIL or PASS
 //! - `red`: the red checks' job ids; `red-runs`: their run ids; `-` for none
@@ -11,10 +10,16 @@
 //! - `list`: stdin is a list of PRs; each with its `ci` added, as JSON
 //!
 //! Exit 2, printing nothing, when stdin is not that JSON: no verdict, never a red or a green.
+//!
+//! One more reads GitHub beside the rollup ([`crate::pr_ci::jobs`]); `<owner/repo>` may be gh's
+//! `{owner}/{repo}`, read in the cwd's checkout:
+//!
+//! - `steps <owner/repo>`: the PR JSON on stdin with each failed Actions job given `stepCount` and
+//!   `pullCut`, for `infra`; exit 2, printing nothing, when a read fails or decides the verdict
 
 use super::usage;
-use crate::json;
-use crate::pr_ci::{list_with_ci, state_line, Checks, Settings};
+use crate::pr_ci::{jobs, list_with_ci, state_line, Checks, Settings};
+use fleet_base::json;
 
 const VERBS: [&str; 8] = [
     "ci", "red", "red-runs", "red-list", "live", "infra", "line", "list",
@@ -23,7 +28,12 @@ const VERBS: [&str; 8] = [
 pub fn run(args: &[String]) -> i32 {
     let verb = match args {
         [v] if VERBS.contains(&v.as_str()) => v.as_str(),
-        _ => return usage(&format!("pr-ci: one verb of {}", VERBS.join(", "))),
+        [v, repo] if v == "steps" => return steps(repo, &crate::stdin()),
+        _ => {
+            let verbs = VERBS.join(", ");
+            let more = "or steps <owner/repo>";
+            return usage(&format!("pr-ci: one verb of {verbs}, {more}"));
+        }
     };
     match read(verb, &crate::stdin()) {
         Ok((out, code)) => {
@@ -34,6 +44,21 @@ pub fn run(args: &[String]) -> i32 {
         }
         Err(why) => {
             eprintln!("agent-core: pr-ci {verb}: {why}");
+            2
+        }
+    }
+}
+
+/// `steps`: the PR JSON in `text` with its failed jobs' facts, printed; 2, printing nothing, for no verdict.
+fn steps(repo: &str, text: &str) -> i32 {
+    let read = json::parse(text).and_then(|pr| jobs::steps("", repo, &pr, &Settings::from_env()));
+    match read {
+        Some(out) => {
+            println!("{}", out.to_json());
+            0
+        }
+        None => {
+            eprintln!("agent-core: pr-ci steps: no verdict (no PR JSON, or a job gh did not read)");
             2
         }
     }

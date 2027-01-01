@@ -92,11 +92,12 @@ label = "ubuntu-*"'
 
 @test "PR store: an open PR in GitHub's merge queue reads merge_queue true; a failed queue read keeps the last answer until STALE and the sync OK; no open PR asks nothing (ar-9157)" {
   prs_page o/game "$(gh_pr 8 open null feat-a)" "$(gh_pr 7 open null feat-b)" "$(gh_pr 5 closed 2025-11-06T05:00:00Z feat-c)"
-  echo '{"data":{"repository":{"mergeQueue":{"entries":{"nodes":[{"pullRequest":{"number":8}},{"pullRequest":{"number":5}}]}}}}}' > "$GHD/graphql-o_game"
+  echo '{"data":{"repository":{"mergeQueue":{"url":"https://github.com/o/game/queue/main","entries":{"nodes":[{"position":2,"state":"UNMERGEABLE","enqueuedAt":"2025-11-06T11:50:00Z","estimatedTimeToMerge":810,"pullRequest":{"number":5,"title":"five","url":"https://github.com/o/game/pull/5"}},{"position":1,"state":"AWAITING_CHECKS","enqueuedAt":"2025-11-06T11:40:00Z","estimatedTimeToMerge":641,"pullRequest":{"number":8,"title":"eight","url":"https://github.com/o/game/pull/8"}}]}}}}}' > "$GHD/graphql-o_game"
   run "$SUBJECT"
   assert_success
-  run jq -c '.repos["o/game"].merge_queue' "$PRS/sync.json"
-  assert_output '[5,8]'
+  # kept in merge order, not by number, with what the Flow tab draws
+  run jq -c '.repos["o/game"] | [.merge_queue_url, .merge_queue_entries[0], (.merge_queue_entries[1] | [.number, .state])]' "$PRS/sync.json"
+  assert_output '["https://github.com/o/game/queue/main",{"number":8,"title":"eight","url":"https://github.com/o/game/pull/8","position":1,"state":"AWAITING_CHECKS","enqueued_at":"2025-11-06T11:40:00Z","eta_s":641},[5,"UNMERGEABLE"]]'
   run "$SUBJECT" prs o/game
   assert_success
   assert_equal "$(jq -c 'map([.number, .merge_queue])' <<<"$output")" '[[8,true],[7,null],[5,null]]'
@@ -106,8 +107,8 @@ label = "ubuntu-*"'
   touch "$GHD/graphql-o_game.fail"
   run "$SUBJECT" sync-prs o/game
   assert_success
-  run jq -c '.repos["o/game"] | [.merge_queue, .error]' "$PRS/sync.json"
-  assert_output '[[5,8],null]'
+  run jq -c '.repos["o/game"] | [(.merge_queue_entries | map(.number)), .error]' "$PRS/sync.json"
+  assert_output '[[8,5],null]'
   run "$SUBJECT" prs o/game
   assert_equal "$(jq -c 'map(.merge_queue)' <<<"$output")" '[true,null,null]'
   # negative control: an answer past STALE reads as no queue
@@ -121,11 +122,33 @@ label = "ubuntu-*"'
   assert_success
   assert_output --partial 'merge queue of o/game'
   assert_output --partial 'Resource not accessible by integration'
+  # a repo with no merge queue keeps none of its keys, so no reader takes it for an empty queue
+  echo '{"data":{"repository":{"mergeQueue":null}}}' > "$GHD/graphql-o_game"
+  run "$SUBJECT" sync-prs o/game
+  assert_success
+  run jq -c '.repos["o/game"] | with_entries(select(.key | startswith("merge_queue")))' "$PRS/sync.json"
+  assert_output '{}'
   # a store with no open PR never asks for the queue
   prs_page o/empty "$(gh_pr 4 closed 2025-11-06T04:00:00Z feat-d)"
   : > "$GHD/calls"
   run "$SUBJECT" sync-prs o/empty
   assert_success
+  run grep -c '^graphql' "$GHD/calls"
+  assert_output 0
+}
+
+@test "PR store: once the last open PR closes, a known merge queue reads empty and fresh, never unread, and GitHub is not asked (#7957)" {
+  prs_page o/game "$(gh_pr 8 open null feat-a)"
+  echo '{"data":{"repository":{"mergeQueue":{"url":"https://github.com/o/game/queue/main","entries":{"nodes":[{"position":1,"state":"QUEUED","pullRequest":{"number":8}}]}}}}}' > "$GHD/graphql-o_game"
+  run "$SUBJECT"
+  assert_success
+  jq '.repos["o/game"].merge_queue_at = "2020-01-01T00:00:00Z"' "$PRS/sync.json" > "$PRS/sync.tmp" && mv "$PRS/sync.tmp" "$PRS/sync.json"
+  prs_page o/game "$(gh_pr 8 closed 2025-11-06T11:59:00Z feat-a)"
+  : > "$GHD/calls"
+  run "$SUBJECT" sync-prs o/game
+  assert_success
+  run jq -c '.repos["o/game"] | [.merge_queue_url, .merge_queue_entries, .merge_queue_at > "2025"]' "$PRS/sync.json"
+  assert_output '["https://github.com/o/game/queue/main",[],true]'
   run grep -c '^graphql' "$GHD/calls"
   assert_output 0
 }
@@ -362,6 +385,20 @@ label = "ubuntu-*"'
   run "$SUBJECT"
   assert_success
   assert_equal "$(jq -c '.repos | keys' "$PRS/sync.json")" '["o/game"]'
+}
+
+@test "PR store: a map with no Forgejo host reads its GitHub repos and keeps every Forgejo entry, named none None/ (ar-12844)" {
+  echo '["o/fj"]' > "$KD/forgejo_repos"
+  fj_page | fj_serve 1
+  "$SUBJECT"
+  assert_equal "$(jq -c '.repos | keys' "$PRS/sync.json")" '["fj.test/o/fj","o/empty","o/game"]'
+  jq 'del(.forges)' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  assert_output --partial 'no forges.forgejo host'
+  refute_output --partial 'left the list'
+  assert_equal "$(jq -c '.repos | keys' "$PRS/sync.json")" '["fj.test/o/fj","o/empty","o/game"]'
+  assert_equal "$(jq -r '.repos["o/game"].synced_at' "$PRS/sync.json")" 2025-11-06T12:10:00Z
 }
 
 @test "ledger sync: a pass drops the entry and error of a repo no longer on the list, and never prunes a forge whose list is empty" {

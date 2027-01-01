@@ -160,9 +160,7 @@ fn the_table_opens_exceptions_first_with_its_states_columns() {
         "columns in order: {header}"
     );
     let wide = text(&q, &all(), 260);
-    for c in [
-        "from", "wait", "row", "kind", "size", "acct", "mode", "plan", "session",
-    ] {
+    for c in ["from", "row", "kind", "size", "acct", "plan", "ci"] {
         let found = line(&wide, "in state").split_whitespace().any(|h| h == c);
         assert!(found, "a wide terminal has room for {c}: {wide}");
     }
@@ -212,9 +210,8 @@ fn ready_leads_with_its_start_order_and_holds_nothing_held() {
     assert_eq!(
         line(&s, "priority").split_whitespace().collect::<Vec<_>>(),
         [
-            "#", "title", "project", "priority", "state", "waiting", "on", "from", "waited",
-            "wait", "run", "pr", "row", "kind", "size", "acct", "mode", "plan", "session", "ci",
-            "lands"
+            "#", "title", "project", "priority", "state", "waiting", "on", "from", "waited", "run",
+            "pr", "row", "kind", "size", "acct", "plan", "ci", "lands"
         ]
     );
     let next = line(&s, "Next");
@@ -352,13 +349,13 @@ fn f_cycles_the_state_chip_and_the_sort_keys_reorder() {
         assert_eq!(slugs(&v, &q), slugs_in, "{chip}");
         assert_eq!(v.table.sel, 0, "a changed view starts at the top");
     }
-    // s sorts by the next column, S flips it: by `in` the longest-waiting row goes last.
+    // s sorts by the next column, S flips it: by `in` the longest-waiting row goes first.
     press(&mut v, &q, &[], 's');
-    assert_eq!(v.table.view.sort, "#");
+    assert_eq!(v.table.view.sort, "order");
     assert_eq!(
         slugs(&v, &q)[0],
         "next-up",
-        "by # the item that starts next comes first"
+        "by order the item that starts next comes first"
     );
     press(&mut v, &q, &[], 'x');
     assert!(v.table.is_default());
@@ -1096,6 +1093,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
         moves: vec![],
         question: None,
         said: vec![],
+        merge_queue: None,
     };
     v.follow(hub_core::flow::Pick::Node(&n));
     assert_eq!(v.gates_open, None);

@@ -4,10 +4,10 @@ use std::process::{Command, Stdio};
 
 use super::ctx::{cut, git, git_for, git_ok, piped, run, text, word, Ctx};
 use super::{fail, item, Gate};
-use crate::json::{self, Value};
 use crate::land::body;
 use crate::land::plumb::lastline;
 use agent_core::sheet_rows;
+use fleet_base::json::{self, Value};
 
 /// shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A repo whose CI
 /// runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config: copies) gets its
@@ -95,7 +95,21 @@ pub fn deploy_cmd(c: &Ctx) -> Gate {
     if n == 0 {
         return Ok(());
     }
-    let past = body::past_holds(&c.body, crate::clock::now());
+    let watch =
+        crate::triage_files::setting("TRIAGE_ALERT_WATCH", &crate::triage_files::process_env)
+            .unwrap_or_default();
+    let agg = body::alert_watch_steps(&c.body, &watch);
+    if !agg.is_empty() {
+        // gate: al-deploy-cmd-gate
+        return fail(
+            "deploy-cmd",
+            format!(
+                "\"After deploy: {}\" reads {watch}, the aggregate alert watch, which trips while any fleet=fix alert fires, so the step fails on any other alert's red and proves nothing about this change. A red alert item is proven on its own cause (agent-land sets its proves_at, triage reads that cause); a change to the watch's probe is proven by a step that runs the probe and tests its own output. Drop the line, then edit the PR body (gh pr edit <N> --body-file <file>; no new commit) and re-run agent-land",
+                agg.join("\"; \"After deploy: ")
+            ),
+        );
+    }
+    let past = body::past_holds(&c.body, fleet_base::clock::now());
     if !past.is_empty() {
         // gate: al-deploy-cmd-gate
         return fail(
@@ -113,7 +127,7 @@ pub fn deploy_cmd(c: &Ctx) -> Gate {
 /// The dotfiles repos whose docs skill-drift can score.
 pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 
-/// A dotfiles PR (a repo AGENT_LAND_DUPS_REPOS names) adds no line that restates another home's instruction, the pairs
+/// A dotfiles PR (a repo DUPS_REPOS names) adds no line that restates another home's instruction, the pairs
 /// fleet-bench's dup_pairs KPI counts against a bar of 0. Why: every chain-dup_pairs red since ar-6519 was a
 /// restated line an agent PR merged (#5594 wrote one line into five skills, private #429 one into release-coordinator),
 /// and the edit-time warning (agent-core context-guard) is advisory and saw one file at a time (ar-9115). skill-drift --dups
@@ -124,9 +138,8 @@ pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 /// would have scored 0 pairs.
 // gate: al-dups-gate
 pub fn dups(c: &Ctx) -> Gate {
-    let repos = crate::var_or("AGENT_LAND_DUPS_REPOS", DUPS_REPOS);
     let me = c.nwo().and_then(|r| r.rsplit('/').next()).unwrap_or("");
-    if me.is_empty() || !repos.split_whitespace().any(|r| r == me) {
+    if me.is_empty() || !DUPS_REPOS.split_whitespace().any(|r| r == me) {
         return Ok(());
     }
     let mb = git_for("dups", &["merge-base", "HEAD", &c.onto()])?;
@@ -315,7 +328,7 @@ fn on_base(onto: &str, rev: &str) -> Gate<bool> {
 mod tests {
     use super::*;
     use crate::land::gate::Stop;
-    use crate::test_util::calls::Script;
+    use fleet_base::test_util::calls::Script;
 
     /// ar-12004: a prose After deploy: line went in as a session item that took a slot; the gate refuses it before the
     /// checks, naming the word, and lets command lines, a fenced line and a placeholder through.
@@ -375,7 +388,7 @@ mod tests {
             s.on(&format!("--is-ancestor {rev} origin/main"), 1, "", "");
         }
         s.ok("git merge-base --is-ancestor", "")
-            .ok("forge-pr fetch", "");
+            .ok("agent-core forge fetch", "");
         s.ok(
             "git rev-list --first-parent --merges origin/main..HEAD",
             merges,
@@ -401,7 +414,7 @@ mod tests {
             &["aaaa1111^1", "cafe2222cafe2222^2"],
         );
         assert_eq!(got, Ok("--merge".into()));
-        assert_eq!(s.count("forge-pr fetch . 0 origin"), 1);
+        assert_eq!(s.count("agent-core forge fetch . 0 origin"), 1);
         assert_eq!(s.count("--is-ancestor cafe2222cafe2222^2"), 2);
         // NEGATIVE CONTROL: a merge-up of the base (second parent on it) squashes
         let (_, got) = method_of("cafe2222cafe2222\n", &[]);
@@ -415,7 +428,7 @@ mod tests {
         let off = ["aaaa1111^1", "bbbb2222^1", "bbbb2222^2"];
         let (s, got) = method_of("aaaa1111\nbbbb2222\n", &off);
         assert_eq!(got, Ok("--squash".into()));
-        assert_eq!(s.count("forge-pr"), 0);
+        assert_eq!(s.count("agent-core forge"), 0);
     }
 
     /// A landing that asked for a merge commit reads no merge: only a squash can drop a parent.

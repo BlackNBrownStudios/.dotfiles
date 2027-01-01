@@ -15,10 +15,8 @@
 # docs/operations/store-reviews.md, "Sentry issues".
 set -uo pipefail
 
-# shellcheck source=../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
-# shellcheck source=../lib/store-auth.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
+# shellcheck source=../lib/store-apps.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-apps.sh"   # store_fetch, store_creds
 # shellcheck source=../lib/fmt.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc
 # shellcheck source=../lib/prom-textfile.sh
@@ -66,12 +64,12 @@ NOW="$(now_epoch)"
 # slugs -> one {project, sentry} per line: every product's Sentry project slugs, each pair once.
 slugs() {
   local map
-  map="$(project_map_file)"
+  map="$(agent-core project map-file)"
   [ -f "$map" ] || die "no registry at $map"
-  project_machine_profile >/dev/null
-  jq -c --arg m "$PROJECT_MACHINE_PROFILE" --slurpfile reg "$map" "$PROJECT_VISIBLE_JQ"'
+  # the keys this machine lists: a client's project only on its work machine
+  jq -c --slurpfile keys <(agent-core project keys | jq -R .) '
     [(.trackers // {}) | to_entries[]
-     | select(.value | type == "object") | .key as $p | select($p | visible($m))
+     | select(.value | type == "object") | .key as $p | select($keys | index($p))
      | (.value.sentry // []) | arrays | .[] | strings | {project: $p, sentry: .}] | unique[]' "$map"
 }
 
@@ -131,18 +129,17 @@ slug_row() {
   row "$a" "" "$(jq -nc --slurpfile f <(printf '%s\n' "$first") --slurpfile u <(printf '%s\n' "$un") --argjson n "$nw" '{listed: true, first_event: $f[0], unresolved: $u[0], new: $n}')"
 }
 
-SLUGS="$(slugs)" || die "could not read the Sentry projects from $(project_map_file)"
-[ -n "$SENTRY_ORG" ] || SENTRY_ORG="$(jq -r '.sentry_org // empty' "$(project_map_file)" 2>/dev/null)"
-[ -z "$SLUGS" ] || [ -n "$SENTRY_ORG" ] || die "no sentry_org in $(project_map_file)"
+SLUGS="$(slugs)" || die "could not read the Sentry projects from $(agent-core project map-file)"
+[ -n "$SENTRY_ORG" ] || SENTRY_ORG="$(jq -r '.sentry_org // empty' "$(agent-core project map-file)" 2>/dev/null)"
+[ -z "$SLUGS" ] || [ -n "$SENTRY_ORG" ] || die "no sentry_org in $(agent-core project map-file)"
 # One token for the run; a locked vault or a missing entry is the error of every slug.
 TOKEN="" WHY=""
 if [ -n "$SLUGS" ]; then
-  if store_rbw_ready; then
-    TOKEN="$(rbw_read "$RBW_SENTRY" | tr -d '[:space:]')"
-    [ -n "$TOKEN" ] || WHY="no rbw entry $RBW_SENTRY"
-  else
-    WHY="$STORE_WHY"
-  fi
+  store_creds key "$RBW_SENTRY"
+  TOKEN="$(cred .key.value | tr -d '[:space:]')"
+  [ -n "$TOKEN" ] || WHY="$(cred_why key)"
+  [ -n "$TOKEN" ] || [ -n "$WHY" ] || WHY="no rbw entry $RBW_SENTRY"
+  CREDS=""
 fi
 
 i=0

@@ -967,8 +967,7 @@ OUT
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" add --project game --from board:level:lv-2 --slug sturdy "fix(x): y"
   assert_success
-  assert_output --partial "notes row parse failed, so sturdy is untyped"
-  [ -z "$(field "$(item queued sturdy)" type)" ]
+  [ "$(field "$(item queued sturdy)" type)" = fix ]
   # Its row (from: board:) is marked too; that write failing warns and the move stands (mark_row).
   run "$AQ" move sturdy running
   assert_success
@@ -982,7 +981,7 @@ OUT
 # The row is the task's record (ar-2927), against the real notes and a sandbox vault: an item's body
 # is its row's brief, so a return loses nothing, the next promote briefs the new item from the row,
 # and an edit rewrites the row first. NEGATIVE CONTROL: before ar-2927 the re-promoted body was the
-# row line alone. CI's notes bats job runs the notes the notes-bin job built, as NOTES_BIN (ci_gate.bats checks it is listed).
+# row line alone. CI's fast shards run the notes queue-bin built, as NOTES_BIN (ci_gate.bats checks it).
 @test "end to end: a returned item's brief comes back from its row on the next promote, and edit rewrites the row" {
   real_notes_game
   tail=$'goal: one record per task\n\n- a list\n  - nested\n\n```sh\n    echo hi\n```\n## Phases\n- [ ] P1 one'
