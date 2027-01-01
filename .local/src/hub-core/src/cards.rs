@@ -1101,15 +1101,15 @@ const BOARD_TITLE: &str = "Tasks";
 /// for and not started, then Now and Next not started; None is not a place to look, which a row held
 /// to a date or parked is not: it counts as open, and nobody can work on it yet.
 fn look_at(r: &crate::tasks::Row, today: &str) -> Option<Level> {
-    if r.held() || r.parked {
+    if r.held() || r.wire.parked {
         None
-    } else if r.due.as_deref().is_some_and(|d| d < today) {
+    } else if r.wire.due.as_deref().is_some_and(|d| d < today) {
         Some(Level::Red)
     } else if r.doing() {
         None
-    } else if r.requested {
+    } else if r.wire.requested {
         Some(Level::Warn)
-    } else if matches!(r.section_id.as_deref(), Some("now" | "next")) {
+    } else if matches!(r.wire.section.as_deref(), Some("now" | "next")) {
         Some(Level::Ok)
     } else {
         None
@@ -1179,14 +1179,15 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     c.list(
         head,
         look.into_iter().map(|(r, level)| {
-            let place = r.project.as_deref().unwrap_or(&r.profile);
-            let section = crate::tasks::section_title(r.section_id.as_deref()).to_lowercase();
+            let place = r.wire.project.as_deref().unwrap_or(&r.wire.profile);
+            let section = crate::tasks::section_title(r.wire.section.as_deref()).to_lowercase();
             let due = r
+                .wire
                 .due
                 .as_deref()
                 .map(|d| format!(", due {}", crate::text::short_day(d)))
                 .unwrap_or_default();
-            let link = match (&r.id, &r.project) {
+            let link = match (&r.wire.id, &r.wire.project) {
                 (Some(id), _) => Some(Link::to(crate::links::Kind::Row, id.clone())),
                 (None, Some(p)) => Some(Link::to(crate::links::Kind::Project, p.clone())),
                 _ => None,

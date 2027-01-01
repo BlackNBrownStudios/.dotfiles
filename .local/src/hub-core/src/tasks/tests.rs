@@ -5,8 +5,11 @@ use crate::table::Val;
 #[test]
 fn a_row_offers_the_actions_its_owner_and_state_take() {
     let row = |owner: &str, state: &str| Row {
-        owner: Some(owner.into()),
-        state: state.into(),
+        wire: board_feed::Row {
+            owner: Some(owner.into()),
+            state: state.into(),
+            ..Default::default()
+        },
         ..Row::default()
     };
     assert_eq!(
@@ -22,9 +25,10 @@ fn a_row_offers_the_actions_its_owner_and_state_take() {
         row("agent", "done").actions().is_empty(),
         "a closed row with no id cannot be named to reopen"
     );
-    let closed = |owner: &str| Row {
-        id: Some("ar-142".into()),
-        ..row(owner, "done")
+    let closed = |owner: &str| {
+        let mut r = row(owner, "done");
+        r.wire.id = Some("ar-142".into());
+        r
     };
     assert_eq!(
         closed("agent").actions(),
@@ -32,10 +36,9 @@ fn a_row_offers_the_actions_its_owner_and_state_take() {
         "a closed row only reopens"
     );
     assert_eq!(closed("human").actions(), ["reopen"]);
-    let queue_shaped = Row {
-        id: Some("ucp-819-hurt-grunts".into()),
-        ..row("agent", "done")
-    };
+    let mut queue_shaped = row("agent", "done");
+    queue_shaped.wire.id = Some("ucp-819-hurt-grunts".into());
+
     assert!(
         queue_shaped.actions().is_empty(),
         "no Reopen button for an id the write would refuse"
@@ -46,14 +49,20 @@ fn a_row_offers_the_actions_its_owner_and_state_take() {
 fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
     use crate::table::{Row as _, View};
     let held = Row {
-        owner: Some("agent".into()),
-        state: "open".into(),
-        held_until: Some("2026-12-01T02:00".into()),
+        wire: board_feed::Row {
+            owner: Some("agent".into()),
+            state: "open".into(),
+            held_until: Some("2026-12-01T02:00".into()),
+            ..Default::default()
+        },
         ..Row::default()
     };
     let open = Row {
-        owner: Some("agent".into()),
-        state: "open".into(),
+        wire: board_feed::Row {
+            owner: Some("agent".into()),
+            state: "open".into(),
+            ..Default::default()
+        },
         ..Row::default()
     };
     assert!(held.held() && !open.held());
@@ -74,7 +83,10 @@ fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
     );
     // A started or closed row is not held, whatever its tag says.
     let doing = Row {
-        state: "doing".into(),
+        wire: board_feed::Row {
+            state: "doing".into(),
+            ..held.wire
+        },
         ..held
     };
     assert!(!doing.held() && doing.held_words().is_none());
@@ -139,13 +151,16 @@ pub(super) fn w(owner: &str, verb: Verb) -> Write {
 
 fn rows() -> Feed {
     let row = |project: &str, priority: &str, text: &str| Row {
-        profile: "bnb".into(),
-        project: Some(project.into()),
-        owner: Some("agent".into()),
-        state: "open".into(),
-        priority: priority.into(),
-        row_text: text.into(),
-        raw_line: format!("- [ ] {text}"),
+        wire: board_feed::Row {
+            profile: "bnb".into(),
+            project: Some(project.into()),
+            owner: Some("agent".into()),
+            state: "open".into(),
+            priority: priority.into(),
+            text: text.into(),
+            raw: format!("- [ ] {text}"),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let mut f = Feed {
@@ -157,34 +172,34 @@ fn rows() -> Feed {
         ],
         ..Default::default()
     };
-    f.rows[1].tags = vec!["ai".into(), "size/m".into()];
-    f.rows[1].size = Some("m".into());
-    f.rows[1].state = "doing".into();
-    f.rows[2].size = Some("xl".into());
-    f.rows[3].size = Some("s".into());
-    f.rows[3].requested = true;
-    f.rows[3].filed = Some("2026-11-06".into());
+    f.rows[1].wire.tags = vec!["ai".into(), "size/m".into()];
+    f.rows[1].wire.size = Some("m".into());
+    f.rows[1].wire.state = "doing".into();
+    f.rows[2].wire.size = Some("xl".into());
+    f.rows[3].wire.size = Some("s".into());
+    f.rows[3].wire.requested = true;
+    f.rows[3].wire.filed = Some("2026-11-06".into());
     for (r, (section, rank)) in
         f.rows
             .iter_mut()
             .zip([("backlog", 1), ("now", 9), ("next", 1), ("next", 5)])
     {
-        r.section_id = Some(section.into());
-        r.rank = rank;
+        r.wire.section = Some(section.into());
+        r.wire.rank = rank;
     }
     f
 }
 
 fn texts<'a>(rows: &[&&'a Row]) -> Vec<&'a str> {
-    rows.iter().map(|r| r.row_text.as_str()).collect()
+    rows.iter().map(|r| r.wire.text.as_str()).collect()
 }
 
 #[test]
 fn a_row_shows_the_state_of_the_active_item_that_names_it() {
     let mut f = rows();
-    f.rows[0].id = Some("de-1".into());
-    f.rows[1].id = Some("de-2".into());
-    f.rows[2].id = Some("de-1".into());
+    f.rows[0].wire.id = Some("de-1".into());
+    f.rows[1].wire.id = Some("de-2".into());
+    f.rows[2].wire.id = Some("de-1".into());
     let item = |row: &str, state| crate::queue::Item {
         row_id: Some(row.into()),
         state,
@@ -202,9 +217,9 @@ fn a_row_shows_the_state_of_the_active_item_that_names_it() {
 #[test]
 fn a_row_worked_by_an_open_item_says_when_it_lands_over_its_forecast() {
     let mut f = rows();
-    f.rows[0].id = Some("de-1".into());
+    f.rows[0].wire.id = Some("de-1".into());
     f.rows[0].forecast = Some("2027-01-04".into());
-    f.rows[1].id = Some("de-2".into());
+    f.rows[1].wire.id = Some("de-2".into());
     f.rows[1].forecast = Some("2027-01-04".into());
     let item = |row: &str, lands: &str| crate::queue::Item {
         row_id: Some(row.into()),
@@ -371,7 +386,7 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
     let all: Vec<&str> = f
         .open_rows(None)
         .iter()
-        .map(|r| r.row_text.as_str())
+        .map(|r| r.wire.text.as_str())
         .collect();
     // Now before Next up before Backlog, then the feed's rank; a priority sort would put the
     // urgent "water" first.
@@ -380,14 +395,14 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
     assert!(f.open_rows(Some(("personal", "garden"))).is_empty());
     // A row in the Backlog section sorts after Board, whatever its rank.
     for (text, section) in [("water", "backlog"), ("tidy", "board")] {
-        let r = f.rows.iter_mut().find(|r| r.row_text == text).unwrap();
-        r.section_id = Some(section.into());
-        r.rank = 0;
+        let r = f.rows.iter_mut().find(|r| r.wire.text == text).unwrap();
+        r.wire.section = Some(section.into());
+        r.wire.rank = 0;
     }
     let all: Vec<&str> = f
         .open_rows(None)
         .iter()
-        .map(|r| r.row_text.as_str())
+        .map(|r| r.wire.text.as_str())
         .collect();
     assert_eq!(all, ["wire the bar #size/m", "ship", "tidy", "water"]);
     let labels = section_labels(&f.open_rows(None), false);
@@ -414,7 +429,7 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
         "a project's own line"
     );
     assert_eq!(f.agent_tiers(Some(("bnb", "garden"))), None);
-    f.rows[0].state = "done".into();
+    f.rows[0].wire.state = "done".into();
     assert_eq!(f.open_rows(None).len(), 3);
 }
 
@@ -438,7 +453,10 @@ fn the_rows_table_filters_on_any_tag_and_each_chip() {
     let closed: Vec<Row> = open
         .iter()
         .map(|r| Row {
-            state: "done".into(),
+            wire: board_feed::Row {
+                state: "done".into(),
+                ..r.wire.clone()
+            },
             ..(*r).clone()
         })
         .collect();
@@ -452,11 +470,14 @@ fn the_rows_table_filters_on_any_tag_and_each_chip() {
 #[test]
 fn closed_rows_run_by_the_day_they_closed_then_by_project() {
     let done = |project: &str, closed: Option<&str>| Row {
-        state: "done".into(),
-        section_id: Some("done".into()),
-        project: Some(project.into()),
-        closed: closed.map(Into::into),
-        row_text: project.into(),
+        wire: board_feed::Row {
+            state: "done".into(),
+            section: Some("done".into()),
+            project: Some(project.into()),
+            closed: closed.map(Into::into),
+            text: project.into(),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let f = Feed {
@@ -471,7 +492,7 @@ fn closed_rows_run_by_the_day_they_closed_then_by_project() {
     };
     let all = f.board_rows(None);
     let closed = &all[all.len() - 4..];
-    let names: Vec<&str> = closed.iter().map(|r| r.row_text.as_str()).collect();
+    let names: Vec<&str> = closed.iter().map(|r| r.wire.text.as_str()).collect();
     assert_eq!(names, ["arena", "demo", "garden", "old"]);
     assert_eq!(
         section_labels(closed, false),
@@ -490,7 +511,7 @@ fn priority_and_size_sort_by_rank_not_by_spelling() {
     let mut f = rows();
     // The weight notes gives each row's size: unsized 1, m 3, xl 21, s 1.
     for (r, w) in f.rows.iter_mut().zip([1, 3, 21, 1]) {
-        r.weight = w;
+        r.wire.weight = w;
     }
     let open = f.open_rows(None);
     let by = |col: &str, dir: &str| View::new::<Row>("", "tree", col, dir).apply(&open);
@@ -777,7 +798,12 @@ fn an_epics_rows_link_lists_what_its_count_says() {
     // whose rows each have a stage and whose default chip is every task.
     let listed: Vec<Row> = (rows.iter())
         .map(|r| Row {
-            stage: if r.state == "done" { "done" } else { "backlog" }.into(),
+            stage: if r.wire.state == "done" {
+                "done"
+            } else {
+                "backlog"
+            }
+            .into(),
             ..(*r).clone()
         })
         .collect();
@@ -786,8 +812,8 @@ fn an_epics_rows_link_lists_what_its_count_says() {
         let q = href.split_once("?q=").unwrap().1;
         let hit = View::new::<Row>(q, "", "", "").apply(&listed);
         Children {
-            open: hit.iter().filter(|r| r.state != "done").count(),
-            done: hit.iter().filter(|r| r.state == "done").count(),
+            open: hit.iter().filter(|r| r.wire.state != "done").count(),
+            done: hit.iter().filter(|r| r.wire.state == "done").count(),
         }
     };
     assert_eq!(
@@ -831,7 +857,7 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
         View::new::<Row>("", s, "", "")
             .apply(&rows)
             .iter()
-            .filter_map(|r| r.id.clone())
+            .filter_map(|r| r.wire.id.clone())
             .collect()
     };
     assert_eq!(on("epics"), ["ucp-1", "ucp-5", "ucp-7"]);
@@ -840,7 +866,7 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
         let mut got: Vec<_> = View::new::<Row>(q, s, "", "")
             .apply(&rows)
             .iter()
-            .filter_map(|r| Some((r.project.clone()?, r.id.clone()?)))
+            .filter_map(|r| Some((r.wire.project.clone()?, r.wire.id.clone()?)))
             .collect();
         got.sort();
         got
@@ -937,8 +963,8 @@ fn the_feed_parses_and_focus_rows_become_a_count() {
     // what the Filed today card reads
     assert_eq!(feed.day, "2026-11-04");
     assert_eq!(feed.projects[0].inbox, 2);
-    assert_eq!(feed.rows[0].id.as_deref(), Some("de-3"));
-    assert_eq!(feed.rows[0].filed.as_deref(), Some("2026-11-04"));
+    assert_eq!(feed.rows[0].wire.id.as_deref(), Some("de-3"));
+    assert_eq!(feed.rows[0].wire.filed.as_deref(), Some("2026-11-04"));
     assert_eq!(
         f.calls.borrow()[0],
         ["notes", "board", "--json", "--waiting"]
@@ -1341,7 +1367,7 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
         let mut ids: Vec<_> = View::new::<Row>(q, s, "", "")
             .apply(&rows)
             .iter()
-            .filter_map(|r| r.id.clone())
+            .filter_map(|r| r.wire.id.clone())
             .collect();
         ids.sort();
         ids
@@ -1375,7 +1401,7 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
 fn a_feed_rows_parked_field_is_read_and_defaults_off() {
     let on: Row = serde_json::from_str(r#"{"parked":true}"#).unwrap();
     let off: Row = serde_json::from_str("{}").unwrap();
-    assert!(on.parked && !off.parked);
+    assert!(on.wire.parked && !off.wire.parked);
 }
 
 // Who does a row is its `owner` (its `#owner/` tag, else the human's): the `mine` and
@@ -1397,7 +1423,7 @@ fn the_owner_decides_mine_and_open() {
         let mut ids: Vec<_> = View::new::<Row>(q, s, "", "")
             .apply(&rows)
             .iter()
-            .filter_map(|r| r.id.clone())
+            .filter_map(|r| r.wire.id.clone())
             .collect();
         ids.sort();
         ids
@@ -1453,7 +1479,7 @@ fn the_tree_chip_lists_each_projects_open_rows_epic_story_subtask() {
     let tree: Vec<(String, usize)> = view
         .apply(&rows)
         .iter()
-        .map(|r| (r.id.clone().unwrap(), r.depth))
+        .map(|r| (r.wire.id.clone().unwrap(), r.depth))
         .collect();
     let want = [
         ("ab-1", 0),
@@ -1480,7 +1506,7 @@ fn the_tree_chip_lists_each_projects_open_rows_epic_story_subtask() {
     let by_id: Vec<String> = View::new::<Row>("", "tree", "id", "asc")
         .apply(&rows)
         .iter()
-        .filter_map(|r| r.id.clone())
+        .filter_map(|r| r.wire.id.clone())
         .collect();
     assert_eq!(by_id[0], "ab-1");
     assert_eq!(by_id[1], "ar-1");
@@ -1489,7 +1515,7 @@ fn the_tree_chip_lists_each_projects_open_rows_epic_story_subtask() {
     let human: Vec<String> = View::new::<Row>("owner:human", "tree", "", "")
         .apply(&rows)
         .iter()
-        .filter_map(|r| r.id.clone())
+        .filter_map(|r| r.wire.id.clone())
         .collect();
     assert_eq!(human, ["ar-2", "ar-1", "ar-4"]);
 }

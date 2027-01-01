@@ -44,6 +44,7 @@ fn a_draft_project_is_not_queueable_unless_another_profile_has_it_past_draft() {
 
 use super::*;
 use crate::tasks::{Project, Row};
+use agent_core::board_feed;
 use serde_json::json;
 
 #[test]
@@ -849,9 +850,12 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
             ..Project::default()
         }],
         rows: vec![Row {
-            profile: "personal".into(),
-            project: Some("trader".into()),
-            requested: true,
+            wire: board_feed::Row {
+                profile: "personal".into(),
+                project: Some("trader".into()),
+                requested: true,
+                ..Default::default()
+            },
             ..Row::default()
         }],
         totals: Some(crate::tasks::Totals {
@@ -945,10 +949,13 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
         ..Queue::default()
     };
     let row = |state: &str, priority: &str| Row {
-        profile: "personal".into(),
-        project: Some("trader".into()),
-        state: state.into(),
-        priority: priority.into(),
+        wire: board_feed::Row {
+            profile: "personal".into(),
+            project: Some("trader".into()),
+            state: state.into(),
+            priority: priority.into(),
+            ..Default::default()
+        },
         ..Row::default()
     };
     let feed = Feed {
@@ -958,9 +965,10 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
             row("doing", "low"),
             row("open", ""),
             row("done", "high"),
-            Row {
-                version: Some("v0.1.0".into()),
-                ..row("doing", "high")
+            {
+                let mut r = row("doing", "high");
+                r.wire.version = Some("v0.1.0".into());
+                r
             },
         ],
         ..Feed::default()

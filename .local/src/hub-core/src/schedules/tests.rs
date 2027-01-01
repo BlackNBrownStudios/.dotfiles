@@ -1,5 +1,6 @@
 use super::*;
 use crate::table::View;
+use agent_core::board_feed;
 
 const PST: i32 = -8 * 3600;
 /// 2026-11-06 22:00 UTC, a Friday.
@@ -581,8 +582,11 @@ fn an_open_red_names_the_triage_and_the_route_fills_after() {
 #[test]
 fn a_nightly_hold_counts_its_queued_items_and_the_board_rows_due_that_night() {
     let row = |state: &str, tags: &[&str]| tasks::Row {
-        state: state.into(),
-        tags: tags.iter().map(|t| t.to_string()).collect(),
+        wire: board_feed::Row {
+            state: state.into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let f = tasks::Feed {

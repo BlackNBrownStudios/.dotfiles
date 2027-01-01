@@ -13,14 +13,18 @@ fn fixture_row(owner: &str, state: &str, ty: &str, gate: &str) -> Row {
         _ => "board",
     };
     Row {
-        owner: Some(owner.into()),
-        state: state.into(),
-        r#type: Some(ty.into()),
-        section_id: Some(section.into()),
-        held_until: (gate.starts_with("at/") && state != "done").then(|| "2099-12-31T00:00".into()),
-        parked: gate.starts_with("hold/row-") && state == "open",
-        // notes places a row its sheet marks doing with no record at all.
-        group: agent_core::board_count::place(state == "doing", "ar", "ar-1", None),
+        wire: board_feed::Row {
+            owner: Some(owner.into()),
+            state: state.into(),
+            r#type: Some(ty.into()),
+            section: Some(section.into()),
+            held_until: (gate.starts_with("at/") && state != "done")
+                .then(|| "2099-12-31T00:00".into()),
+            parked: gate.starts_with("hold/row-") && state == "open",
+            // notes places a row its sheet marks doing with no record at all.
+            group: agent_core::board_count::place(state == "doing", "ar", "ar-1", None),
+            ..Default::default()
+        },
         ..Row::default()
     }
 }
@@ -62,10 +66,13 @@ fn the_open_chip_matches_the_shared_agent_board_fixture() {
         );
         // A session is on it and the sheet still says open: running's, not the Board stage's.
         let begun = Row {
-            group: Some(RowGroup {
-                group: STARTED.into(),
-                ..RowGroup::default()
-            }),
+            wire: board_feed::Row {
+                group: Some(RowGroup {
+                    group: STARTED.into(),
+                    ..RowGroup::default()
+                }),
+                ..listed.wire
+            },
             ..listed
         };
         let still = View::new::<Row>(&q, "", "", "").apply(std::slice::from_ref(&begun));
@@ -78,23 +85,31 @@ fn the_open_chip_matches_the_shared_agent_board_fixture() {
 /// An open row no pass has placed.
 fn sheet_row(owner: &str) -> Row {
     Row {
-        owner: Some(owner.into()),
-        sheet: "/lab/ar/tasks.md".into(),
-        state: "open".into(),
+        wire: board_feed::Row {
+            owner: Some(owner.into()),
+            sheet: "/lab/ar/tasks.md".into(),
+            state: "open".into(),
+            ..Default::default()
+        },
         ..Row::default()
     }
 }
 
+/// `row` with its feed fields changed by `set`.
+fn with_wire(mut row: Row, set: impl FnOnce(&mut board_feed::Row)) -> Row {
+    set(&mut row.wire);
+    row
+}
+
 /// An open agent row dispatch put in `group`, for `reason` over `on`.
 fn grouped(group: &str, reason: &str, on: &str) -> Row {
-    Row {
-        group: Some(RowGroup {
+    with_wire(sheet_row("agent"), |w| {
+        w.group = Some(RowGroup {
             group: group.into(),
             reason: reason.into(),
             on: on.into(),
-        }),
-        ..sheet_row("agent")
-    }
+        });
+    })
 }
 
 #[test]
@@ -107,23 +122,19 @@ fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
         grouped(SCHEDULED, "date", "2026-12-31/0900"),
         grouped(STARTED, "", ""),
         // Held in its sheet's `## Waiting`: open work like the rest.
-        Row {
-            section_id: Some(WAITING.into()),
-            ..grouped(STUCK, "gate", "ask/ab12")
-        },
+        with_wire(grouped(STUCK, "gate", "ask/ab12"), |w| {
+            w.section = Some(WAITING.into());
+        }),
         // A group on a human's row, a closed row or an epic counts nowhere, as in the total.
-        Row {
-            owner: Some("human".into()),
-            ..grouped(PLANNED, "row", "ar-12")
-        },
-        Row {
-            state: "done".into(),
-            ..grouped(NEXT, "", "")
-        },
-        Row {
-            section_id: Some("epics".into()),
-            ..grouped(NEXT, "", "")
-        },
+        with_wire(grouped(PLANNED, "row", "ar-12"), |w| {
+            w.owner = Some("human".into());
+        }),
+        with_wire(grouped(NEXT, "", ""), |w| {
+            w.state = "done".into();
+        }),
+        with_wire(grouped(NEXT, "", ""), |w| {
+            w.section = Some("epics".into());
+        }),
         // Its project is off: on its own chip, and in no open count.
         grouped(OFF_BOARD, "off", ""),
     ];
@@ -173,10 +184,9 @@ fn a_group_dispatch_could_not_give_has_no_chip_and_says_why_but_a_true_0_shows()
     let mixed = [grouped(NEXT, "", ""), sheet_row("agent")];
     assert_eq!(chips(&mixed), 0, "counts that leave a row out");
     assert_eq!(chips(&[sheet_row("human")]), GROUPS.len());
-    let no_row = Row {
-        sheet: String::new(),
-        ..sheet_row("agent")
-    };
+    let mut no_row = sheet_row("agent");
+    no_row.wire.sheet = String::new();
+
     let begun = grouped(STARTED, "", "");
     assert_eq!(
         chips(&[begun, no_row]),
@@ -207,9 +217,10 @@ fn a_group_dispatch_could_not_give_has_no_chip_and_says_why_but_a_true_0_shows()
 #[test]
 fn a_row_in_waiting_is_in_open_when_an_agent_does_it_and_is_the_human_s_later_when_not() {
     use crate::table::View;
-    let waiting = |owner: &str| Row {
-        section_id: Some(WAITING.into()),
-        ..sheet_row(owner)
+    let waiting = |owner: &str| {
+        with_wire(sheet_row(owner), |w| {
+            w.section = Some(WAITING.into());
+        })
     };
     let rows = [
         waiting("agent"),
@@ -226,10 +237,13 @@ fn a_row_in_waiting_is_in_open_when_an_agent_does_it_and_is_the_human_s_later_wh
 #[test]
 fn a_split_row_names_each_open_row_under_it_and_what_that_waits_on() {
     let row = |id: &str, tags: &[&str], g: Row| Row {
-        id: Some(id.into()),
-        project: Some("binks".into()),
-        profile: "bnb".into(),
-        tags: tags.iter().map(|t| t.to_string()).collect(),
+        wire: board_feed::Row {
+            id: Some(id.into()),
+            project: Some("binks".into()),
+            profile: "bnb".into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            ..g.wire
+        },
         ..g
     };
     let mut f = Feed {
@@ -242,15 +256,13 @@ fn a_split_row_names_each_open_row_under_it_and_what_that_waits_on() {
             ),
             row("bk-316", &["of/AR-3014"], grouped(STARTED, "", "")),
             // a closed row under it is not where its work is
-            Row {
-                state: "done".into(),
-                ..row("bk-317", &["of/ar-3014"], grouped(NEXT, "", ""))
-            },
+            with_wire(row("bk-317", &["of/ar-3014"], grouped(NEXT, "", "")), |w| {
+                w.state = "done".into();
+            }),
             // another profile's row with the same parent id is not under it
-            Row {
-                profile: "home".into(),
-                ..row("hm-1", &["of/ar-3014"], grouped(NEXT, "", ""))
-            },
+            with_wire(row("hm-1", &["of/ar-3014"], grouped(NEXT, "", "")), |w| {
+                w.profile = "home".into();
+            }),
             // a row waiting on another row is no split, whatever hangs under it
             row("ar-9", &[], grouped(PLANNED, "row", "ar-12")),
             row("ar-10", &["of/ar-9"], grouped(NEXT, "", "")),

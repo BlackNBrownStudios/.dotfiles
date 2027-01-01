@@ -3,6 +3,7 @@
 //! newest only, an older record's open PR being stale. Every item claims its PRs, a live one too,
 //! so its open PR is not read as nobody's.
 
+use agent_core::board_feed;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -72,12 +73,39 @@ where
     let kind = title.kind.clone();
     let shown = title.shown();
     let time = |k: &str| v[k].as_str().and_then(|t| local(t, tz));
+    let base = if open {
+        Row {
+            wire: board_feed::Row {
+                state: "open".into(),
+                since: time("created_at"),
+                ..Default::default()
+            },
+            stage: "review".into(),
+            status: Some("open".into()),
+            ci: check_of(v),
+            ..Row::default()
+        }
+    } else {
+        Row {
+            wire: board_feed::Row {
+                state: "done".into(),
+                ..Default::default()
+            },
+            stage: "done".into(),
+            status: Some("ok".into()),
+            finished: time("merged_at"),
+            ..Row::default()
+        }
+    };
     let row = Row {
-        project: Some(boards::pr_project(v)),
-        owner: Some("agent".into()),
-        // The commit type its title led with, so `type:fix` finds tasks and PRs.
-        r#type: kind,
-        row_text: said.to_string(),
+        wire: board_feed::Row {
+            project: Some(boards::pr_project(v)),
+            owner: Some("agent".into()),
+            // The commit type its title led with, so `type:fix` finds tasks and PRs.
+            r#type: kind,
+            text: said.to_string(),
+            ..base.wire
+        },
         title: Shown::name(if shown.is_empty() {
             said.trim()
         } else {
@@ -85,24 +113,7 @@ where
         }),
         pr_ref: Some(format!("{repo}#{number}")),
         pr_url: Some(url.to_string()),
-        ..if open {
-            Row {
-                state: "open".into(),
-                stage: "review".into(),
-                status: Some("open".into()),
-                since: time("created_at"),
-                ci: check_of(v),
-                ..Row::default()
-            }
-        } else {
-            Row {
-                state: "done".into(),
-                stage: "done".into(),
-                status: Some("ok".into()),
-                finished: time("merged_at"),
-                ..Row::default()
-            }
-        }
+        ..base
     };
     Some(Pr {
         key,
@@ -142,7 +153,7 @@ fn claimed(word: &str, project: &str, by_number: &HashMap<&str, Vec<&Pr>>) -> Op
         return only(&|p| p.repo.trim_start_matches('.').eq_ignore_ascii_case(short));
     }
     let mine = |p: &Pr| {
-        let named = p.row.project.as_deref();
+        let named = p.row.wire.project.as_deref();
         named.is_some_and(|n| n.eq_ignore_ascii_case(project))
     };
     only(&mine).or_else(|| only(&|_| true))
@@ -275,7 +286,10 @@ mod tests {
         assert_eq!(g.rows.len(), 2);
         let r = &g.rows[1];
         assert_eq!(r.pr_ref.as_deref(), Some(".dotfiles#8"));
-        assert_eq!((r.title.full(), r.r#type.as_deref()), ("pr 8", Some("fix")));
+        assert_eq!(
+            (r.title.full(), r.wire.r#type.as_deref()),
+            ("pr 8", Some("fix"))
+        );
         assert_eq!(r.done_at(), Some("2026-11-08T09:30"));
         assert_eq!(
             g.reach.unwrap().full(),

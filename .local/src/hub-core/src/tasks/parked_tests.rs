@@ -4,8 +4,11 @@ use crate::table::Row as _;
 #[test]
 fn an_open_parked_row_reads_parked_and_a_started_one_stays_started() {
     let parked = |state: &str| Row {
-        parked: true,
-        state: state.into(),
+        wire: board_feed::Row {
+            parked: true,
+            state: state.into(),
+            ..Default::default()
+        },
         ..Row::default()
     };
     assert_eq!(

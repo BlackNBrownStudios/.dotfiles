@@ -83,25 +83,25 @@ impl crate::table::Row for Row {
         let text = |s: &str| Val::Text(s.to_string());
         let some = |s: Option<&str>| s.map_or(Val::None, text);
         match col {
-            "section" => some(self.section_id.as_deref()),
-            "priority" => text(&self.priority),
-            "project" => some(self.project.as_deref()),
+            "section" => some(self.wire.section.as_deref()),
+            "priority" => text(&self.wire.priority),
+            "project" => some(self.wire.project.as_deref()),
             "owner" => text(self.who()),
             "state" => text(self.state_word()),
-            "id" => some(self.id.as_deref()),
-            "version" => some(self.version.as_deref()),
-            "size" => some(self.size.as_deref()),
-            "tier" => self.tier.map_or(Val::None, |t| Val::Num(f64::from(t))),
-            "since" => some(self.since.as_deref()),
+            "id" => some(self.wire.id.as_deref()),
+            "version" => some(self.wire.version.as_deref()),
+            "size" => some(self.wire.size.as_deref()),
+            "tier" => self.wire.tier.map_or(Val::None, |t| Val::Num(f64::from(t))),
+            "since" => some(self.wire.since.as_deref()),
             "when" => Val::word(&self.when()),
-            "text" => text(&self.row_text),
+            "text" => text(&self.wire.text),
             "title" => text(self.title.full()),
-            "type" => some(self.r#type.as_deref()),
-            "area" => some(self.area.as_deref()),
+            "type" => some(self.wire.r#type.as_deref()),
+            "area" => some(self.wire.area.as_deref()),
             "epic" => some(self.epic.as_deref()),
-            "profile" => text(&self.profile),
-            "tag" if self.tags.is_empty() => Val::None,
-            "tag" => Val::Text(self.tags.join(" ")),
+            "profile" => text(&self.wire.profile),
+            "tag" if self.wire.tags.is_empty() => Val::None,
+            "tag" => Val::Text(self.wire.tags.join(" ")),
             "rows" => self.children.map_or(Val::None, |c| Val::Text(c.words())),
             "stage" if self.stage.is_empty() => Val::None,
             "stage" => text(&self.stage),
@@ -120,7 +120,7 @@ impl crate::table::Row for Row {
             "why" => some(self.why.as_ref().map(Shown::full)),
             "blocked" if self.blocked.is_empty() => Val::None,
             "blocked" => Val::Text(Shown::joined(&self.blocked, ", ")),
-            "closed" => some(self.closed.as_deref()),
+            "closed" => some(self.wire.closed.as_deref()),
             "answer" => some(self.answer.as_ref().map(Shown::full)),
             "plan" => some(self.plan.as_deref()),
             "cost" => self.cost.map_or(Val::None, Val::Num),
@@ -140,7 +140,7 @@ impl crate::table::Row for Row {
         if !self.stage.is_empty() {
             return !self.is_epic();
         }
-        self.who() == OWNERS[0] && self.state != "done" && !self.is_epic() && !self.held()
+        self.who() == OWNERS[0] && self.wire.state != "done" && !self.is_epic() && !self.held()
     }
 
     fn in_state(&self, s: &str) -> bool {
@@ -148,9 +148,9 @@ impl crate::table::Row for Row {
             OPEN_ROWS => self.unstarted(),
             "epics" => self.is_epic(),
             // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
-            TREE => self.state != "done",
+            TREE => self.wire.state != "done",
             // Every closed row, by day then project (`Feed::board_rows`), with its PR in WHEN.
-            "done" => self.state == "done",
+            "done" => self.wire.state == "done",
             group => self.in_group() == Some(group),
         }
     }
@@ -161,24 +161,24 @@ impl crate::table::Row for Row {
         // A queue item with no row, or an inbox line, is on no sheet and in no group.
         !GROUPS.contains(&chip)
             || !(rows.iter())
-                .any(|r| !r.sheet.is_empty() && r.on_agent_board() && r.group.is_none())
+                .any(|r| !r.wire.sheet.is_empty() && r.on_agent_board() && r.wire.group.is_none())
     }
 
     /// A bare word searches where the row lives, its whole line, so `#tag` still finds it, its
     /// title and tags (a queue item's own, which no line holds), and the slug of the item working
     /// it, so a slug names its item at any stage.
     fn text(&self) -> String {
-        let project = self.project.as_deref().unwrap_or_default();
-        let line = if self.raw_line.is_empty() {
-            &self.row_text
+        let project = self.wire.project.as_deref().unwrap_or_default();
+        let line = if self.wire.raw.is_empty() {
+            &self.wire.text
         } else {
-            &self.raw_line
+            &self.wire.raw
         };
         let slug = self.queue_item.as_deref().unwrap_or_default();
-        let (title, tags) = (self.title.full(), self.tags.join(" "));
+        let (title, tags) = (self.title.full(), self.wire.tags.join(" "));
         format!(
             "{}/{project}\n{line}\n{title}\n{tags}\n{slug}",
-            self.profile
+            self.wire.profile
         )
         .to_lowercase()
     }
@@ -189,10 +189,10 @@ impl crate::table::Row for Row {
         use crate::links::{Kind, Link};
         match col {
             "id" => self.task_key().map(|k| Link::to(Kind::Row, k)),
-            "epic" => self.parent.as_deref().map(|e| Link::to(Kind::Row, e)),
+            "epic" => self.wire.parent.as_deref().map(|e| Link::to(Kind::Row, e)),
             "rows" => self
                 .children
-                .and(self.id.as_deref())
+                .and(self.wire.id.as_deref())
                 .map(|id| Link::to(Kind::Children, id)),
             _ => None,
         }
@@ -200,7 +200,7 @@ impl crate::table::Row for Row {
 
     fn vals(&self, col: &str) -> Vec<Val> {
         if col == "tag" {
-            return self.tags.iter().cloned().map(Val::Text).collect();
+            return self.wire.tags.iter().cloned().map(Val::Text).collect();
         }
         vec![self.val(col)]
     }
@@ -215,22 +215,25 @@ impl crate::table::Row for Row {
             "when" => self
                 .forecast
                 .as_deref()
-                .or(self.closed.as_deref())
+                .or(self.wire.closed.as_deref())
                 .map_or(Val::None, |d| Val::Text(d.to_string())),
             // Ascending sorts low first: the reverse of the priority rank, most urgent first. An
             // epic with no open row (`empty`) ranks as `low`, as the notes feed ranks it.
-            "priority" => agent_core::priority::rank(&self.priority)
-                .or((self.priority == "empty").then_some(agent_core::priority::words().len() - 1))
+            "priority" => agent_core::priority::rank(&self.wire.priority)
+                .or((self.wire.priority == "empty")
+                    .then_some(agent_core::priority::words().len() - 1))
                 .map_or(Val::None, |i| {
                     Val::Num((agent_core::priority::words().len() - 1 - i) as f64)
                 }),
             // A sized row ranks by the weight the feed gives its size (notes-cli reads the tag),
             // so this keeps no size scale of its own; a row with no size ranks as none.
             "size" => self
+                .wire
                 .size
                 .as_ref()
-                .map_or(Val::None, |_| Val::Num(f64::from(self.weight))),
+                .map_or(Val::None, |_| Val::Num(f64::from(self.wire.weight))),
             "version" => self
+                .wire
                 .version
                 .as_deref()
                 .map_or(Val::None, |v| Val::Text(release_order(v))),

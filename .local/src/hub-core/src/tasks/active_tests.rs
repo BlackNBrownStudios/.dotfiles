@@ -10,10 +10,13 @@ fn the_active_preset_lists_every_in_progress_stage_and_counts_their_sum() {
     let feed = Feed {
         day: today.into(),
         rows: vec![Row {
-            project: Some("dotfiles".into()),
-            owner: Some("agent".into()),
-            state: "open".into(),
-            id: Some("ar-1".into()),
+            wire: board_feed::Row {
+                project: Some("dotfiles".into()),
+                owner: Some("agent".into()),
+                state: "open".into(),
+                id: Some("ar-1".into()),
+                ..Default::default()
+            },
             ..Row::default()
         }],
         ..Feed::default()
