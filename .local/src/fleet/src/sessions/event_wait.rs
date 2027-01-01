@@ -3,7 +3,8 @@
 
 /// True when argv `a` waits on an event outside the session: a `gh event listen`, a `journalctl`
 /// that follows, a `systemctl` start, restart, wait or `--wait` (it lives until the unit's job or the unit
-/// ends), or a `systemd-run`, which lives only while it waits on its unit (ar-13287).
+/// ends), or a `systemd-run` that waits on its unit, never a `--scope`, which only wraps a command
+/// (ar-13287).
 pub(super) fn event_wait(a: &[String]) -> bool {
     let Some((cmd, args)) = a.split_first() else {
         return false;
@@ -15,7 +16,10 @@ pub(super) fn event_wait(a: &[String]) -> bool {
         "systemctl" => args
             .iter()
             .any(|x| ["wait", "--wait", "start", "restart"].contains(&x.as_str())),
-        "systemd-run" => true,
+        "systemd-run" => {
+            let has = |o: &str| args.iter().any(|x| x == o);
+            !has("--scope") && ["--wait", "--pipe", "--pty"].into_iter().any(has)
+        }
         _ => false,
     }
 }
@@ -59,6 +63,8 @@ mod tests {
             "journalctl --file x",
             "systemctl status x.service",
             "systemctl list-units",
+            "systemd-run --user --scope cargo build --wait",
+            "systemd-run --user make",
             "grep journalctl -f notes",
             "vim journalctl -f",
             "sleep 60",
