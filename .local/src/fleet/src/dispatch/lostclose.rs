@@ -36,7 +36,7 @@ pub(super) fn close_lost_rows(grace: i64, orphan_hours: i64) {
         items: &Value::Arr(items),
         done: &Value::Arr(done),
         feed: &feed,
-        // a reopen stamps its row, which the rule reads
+        // notes' one reopen stamps the row (closing.rs unclose_now), which the rule reads
         reopens: &Value::Obj(vec![]),
         from: now - days * 86400,
         to: now - grace,
@@ -65,10 +65,9 @@ fn landings(rows: Vec<(String, &Value)>) -> Vec<Value> {
 }
 
 /// Whether the open row `line` reads as the work of the item: they share at least half the words of
-/// the shorter title. An item can name another row's id: two hosts gave one id to two rows, the merge
+/// the shorter title, and more than one word unless the titles are the same. An item can name another row's id: two hosts gave one id to two rows, the merge
 /// renumbered the item's own, and a landed telemetry fix named an open payments bug (pmp-639).
-/// measured: of 1280 landed items and their rows 1211 share every word, and random pairs share under a
-/// third at p99 (2027-01-01).
+/// measured: 1407 of 1441 landed items match their row so, and 20 of 10,000 random pairs (2027-01-01).
 pub(super) fn same_work(it: &Value, line: &str) -> bool {
     let subject = |s: &str| {
         let kind = Ere::new(r"^[a-z]+(\([^)]*\))?!?: *");
@@ -84,7 +83,7 @@ pub(super) fn same_work(it: &Value, line: &str) -> bool {
     };
     let (item, row) = (subject(&title), subject(line));
     let shared = item.iter().filter(|w| row.contains(w)).count();
-    shared > 0 && shared * 2 >= item.len().min(row.len())
+    shared * 2 >= item.len().min(row.len()) && (shared > 1 || shared == 1 && item == row)
 }
 
 #[cfg(test)]
@@ -137,6 +136,15 @@ mod tests {
         assert!(same_work(&it, "- [ ] fix(api): accept every dashboard tabs screen_viewed event #high <!-- id:pmp-640 -->"));
         // the row a renumber left on the item's old id (pmp-639): another bug, never closed by this item
         assert!(!same_work(&it, "- [ ] fix(payments): payment.ts processACH must charge a care request only once #size/m <!-- id:pmp-639 -->"));
+        // one word of a short title is no shared work
+        assert!(!same_work(
+            &item("fix crash"),
+            "- [ ] fix login redirect <!-- id:a-1 -->"
+        ));
+        assert!(same_work(
+            &item("fix(ui): crash"),
+            "- [ ] fix(ui): crash #high <!-- id:a-1 -->"
+        ));
         // one type and area are no shared work, and no words are no proof
         assert!(!same_work(
             &it,
