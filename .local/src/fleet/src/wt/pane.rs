@@ -1,6 +1,5 @@
 //! How `wt` reaches a session: the world a run goes to, going there, and the short command a new pane
-//! runs. Ported from worktree-rows.sh's wt_to_agent_world, wt_focus, wt_pane_cmd and cmd_run (P7c,
-//! ar-12271).
+//! runs.
 
 use super::run::Run;
 use super::state;

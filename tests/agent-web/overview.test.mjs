@@ -40,11 +40,11 @@ for (const f of [...page.matchAll(/static\/([a-z-]+\.js)/g)].map((m) => m[1]).fi
 const run = (src) => vm.runInContext(src, ctx);
 const settled = () => new Promise((r) => setImmediate(r));
 
-// A vitals row as hub_core::vitals sends it: a named question and its clauses as notes.
-const row = (question, tone, parts) => ({ question: { role: "title", text: question }, tone, parts: parts.map((text) => ({ role: "note", text })) });
-const vitals = (o = {}) => ({ head: { role: "sub", text: "1 of 2 off target" }, line: { role: "note", text: "1 of 2 off target: Outcome" }, all_ok: false, rows: [
-  row("Cost", "ok", ["$12.54 per merged item"]),
-  row("Outcome", "warn", ["Oldest request 340h, limit 72h", "12 unverified, limit 0"]),
+// A vital as hub_core::vitals tiles it: the question, the number that set its level, its words.
+const vtile = (label, value, tone, note) => ({ label: { role: "title", text: label }, value: { role: "note", text: value }, hue: "c-other", ...(tone ? { tone } : {}), sub: [{ text: { role: "note", text: note }, tone: "dim" }] });
+const vitals = (o = {}) => ({ head: { role: "sub", text: "1 of 2 off target" }, all_ok: false, tiles: [
+  vtile("Cost", "$12.54", "ok", "per merged item"),
+  vtile("Outcome", "340h", "warn", "oldest request, limit 72h; 12 unverified, limit 0"),
 ], ...o });
 const answer = (v, o = {}) => ({ vitals: v, grafana: "", ...o });
 const card = (tab, title, o = {}) => typedCard({ tab, title, big: "7", unit: "running", tone: "ok", bar: [], parts: [], lists: [], counted: "what was counted", error: null, link: "#" + tab, ...o });
@@ -119,27 +119,26 @@ test("a card whose read failed says NO DATA and why, never an all-clear", () => 
   assert.doesNotMatch(h, /kbig ok/);
 });
 
-test("the vitals lead the Agents section whole, the off rows open, before its cards", async () => {
+test("the vitals lead the Agents section, a tile a question, before its cards", async () => {
   const h = await draw(answer(vitals()));
   const a = h.indexOf('id="sec-agents"');
   assert.ok(a < h.indexOf("sec-vitals") && h.indexOf("sec-vitals") < h.indexOf('data-card="sessions"') && h.indexOf('data-card="sessions"') < h.indexOf('id="sec-ops"'), "under Agents, before its cards");
-  assert.match(h, /<details class="cfold" data-k="vitals" id="sec-vitals" open><summary><span class="warn">vitals: 1 of 2 off target<\/span><\/summary>/);
-  assert.match(h, /<div class="stline"><span class="cchip state ok">On target<\/span> <b>Cost<\/b> \$12.54 per merged item<\/div>/);
-  assert.match(h, /<div class="stline"><span class="cchip state warn">Off target<\/span> <b>Outcome<\/b> Oldest request 340h, limit 72h; 12 unverified, limit 0<\/div>/);
-  // NEGATIVE CONTROL: no link to the retired Agents root's vitals.
-  assert.doesNotMatch(h, /#agents\/vitals/);
+  assert.match(h, /<h3 class="sec warn" id="sec-vitals">Vitals <span class="n">1 of 2 off target<\/span><\/h3><div class="kb-tiles roomy">/);
+  assert.match(h, /<div class="kb-tile"[^>]* data-tone="ok"><span class="tl">Cost<\/span><span class="tv">\$12.54<\/span>/);
+  assert.match(h, /<div class="kb-tile"[^>]* data-tone="warn"><span class="tl">Outcome<\/span><span class="tv">340h<\/span><span class="ts1">.*oldest request, limit 72h; 12 unverified, limit 0/);
+  // NEGATIVE CONTROL: no figure in small text, and no link to the retired Agents root's vitals.
+  assert.doesNotMatch(h, /cline vital|data-k="vitals"|#agents\/vitals/);
 });
 
-test("an unread vital is dim, so it never looks like a healthy row", async () => {
-  const rows = [row("Cost", "neutral", ["? per merged item"])];
-  assert.match(await draw(answer(vitals({ rows }))), /<div class="stline"><span class="cchip state">No data<\/span> <b>Cost<\/b> \? per merged item<\/div>/);
+test("an unread vital is a grey tile saying no data, so it never looks like a healthy one", async () => {
+  const h = await draw(answer(vitals({ tiles: [vtile("Cost", "no data", "", "per merged item")] })));
+  assert.match(h, /<div class="kb-tile" style="--c:var\(--c-other\)"><span class="tl">Cost<\/span><span class="tv">no data<\/span>/);
 });
 
-test("vitals all on target are one green line, and the trend is one click away", async () => {
+test("vitals all on target keep their tiles under a plain head, and the trend is one click away", async () => {
   const h = await draw(answer(vitals({ head: { role: "sub", text: "2 of 2 on target" }, all_ok: true })));
-  assert.match(h, /<div class="cline" id="sec-vitals">vitals: 2 of 2 on target<\/div>/);
-  assert.doesNotMatch(h, /stline/, "green is one line (dashboards rule 4)");
-  assert.match(await draw(answer(vitals(), { grafana: "https://g" })), /<\/details><div class="cline"> <a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/, "the trend link sits beside the fold, never in its summary");
+  assert.match(h, /<h3 class="sec" id="sec-vitals">Vitals <span class="n">2 of 2 on target<\/span><\/h3><div class="kb-tiles roomy">/);
+  assert.match(await draw(answer(vitals(), { grafana: "https://g" })), /<div class="cline"><a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/);
 });
 
 test("no vitals read is said, never drawn as green", async () => {
@@ -169,7 +168,7 @@ test("a failed vitals read says so under Agents, and the vitals show with the se
   run('openingStates.kblab.data = null; openingStates.kblab.err = "prometheus: timeout"; drawOpening("kblab")');
   assert.match(box.innerHTML, /id="sec-agents">.*<div class="err" id="sec-vitals">vitals: prometheus: timeout<\/div>/);
   run('openingStates.kblab.err = null; drawOpening("kblab")');
-  assert.match(box.innerHTML, /<div class="cline muted" id="sec-vitals">vitals: reading\.\.\.<\/div>/);
+  assert.match(box.innerHTML, /<div class="empty" id="sec-vitals">Reading the vitals\.\.\.<\/div>/);
   run(`openingStates.kblab.data = ${JSON.stringify(answer(vitals()))}; openingStates.kblab.page = null; openingStates.kblab.pageErr = 'boom'; drawOpening("kblab")`);
   assert.match(box.innerHTML, /id="sec-vitals".*boom/, "the vitals stay up when the sections fail");
 });
@@ -196,14 +195,14 @@ test("the Directory reads under the URL's view, so a section pick is a link", as
 test("a host left out of the Directory is named, and an empty list says no data", async () => {
   const h = await draw(answer(vitals()), sections(), { ...directory(), skipped: [nm("Status")] });
   assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
-  assert.match(h, /Left out, no URL to open: Status/);
+  assert.match(h, /<div class="warn err">Left out, no URL to open: Status<\/div>/);
   assert.match(await draw(answer(vitals())), /id="sec-directory">Directory <span class="n">0<\/span><\/h2><\/div>.*<div class="empty">no data<\/div>/);
 });
 
 test("a hub-core site with no host in the list is named as not read", async () => {
   const h = await draw(answer(vitals()), sections(), { ...directory(), unlisted: [nm("Ops")] });
   assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
-  assert.match(h, /No host in the site list, [^:]+: Ops/);
+  assert.match(h, /<div class="warn err">No host in the site list, [^:]+: Ops<\/div>/);
 });
 
 test("a failed Directory read says why and keeps the last list", async () => {
@@ -225,10 +224,11 @@ for (const site of ["kblab", "agents", "ops"]) test(`${site} Home leads with nin
   assert.equal(h.includes('id="sec-vitals"'), site !== "ops");
   assert.ok(h.indexOf('class="kb-tiles kb-opening"') < h.indexOf('class="kgrid"'));
   if (site === "agents") assert.ok(h.indexOf('id="sec-vitals"') < h.indexOf('class="kgrid"'));
-  assert.equal((h.match(/class="kb-tile"/g) || []).length, 9);
+  const strip = h.slice(h.indexOf("kb-opening"), h.indexOf("</div>", h.indexOf("kb-opening")));
+  assert.equal((strip.match(/class="kb-tile"/g) || []).length, 9);
   assert.match(h, /data-tone="bad"/);
   assert.match(h, /href="#infra"/);
-  assert.deepEqual([...h.matchAll(/class="tl">([^<]*)/g)].map((m) => m[1]), STRIP.map((t) => t.label.text));
+  assert.deepEqual([...strip.matchAll(/class="tl">([^<]*)/g)].map((m) => m[1]), STRIP.map((t) => t.label.text));
   assert.ok(reads.includes(`/api/opening?site=${site}`));
   assert.equal(reads.some((p) => p.startsWith("/api/directory")), site === "kblab");
   assert.equal(reads.includes("/api/vitals"), site !== "ops");

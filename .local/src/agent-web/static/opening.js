@@ -56,22 +56,15 @@ function directoryHtml() {
   return `<div data-tbl=""><div id="dir-head">${dirHead()}</div>${tblBar("dir", t, "search, or section:public")}<div id="dir-body" class="tbl-body">${body}</div></div>`;
 }
 
-// A vital's state as its pill, by its tone: neutral is a row with no reading.
-const vitalPill = (tone) => (tone === "neutral" ? statePill(NO_DATA) : statePill(tone === "ok" ? "on target" : "off target", tone));
-// The vitals as one line: the tally (warn while any is off or unread), the Grafana trend, and the
-// off rows folded under it, open until the reader folds them (dashboards rules 3 and 4). The trend
-// link sits beside the fold, never in its summary, so following it does not toggle the fold.
-function vitalsLine(state) {
+// The vitals: the tally as the head (amber while any is off or unread), a tile a question, and the
+// Grafana trend under them.
+function vitalsHtml(state) {
   const d = state.data;
-  if (!d) return state.err ? errPanel(`vitals: ${state.err}`, { id: "sec-vitals" }) : `<div class="cline muted" id="sec-vitals">vitals: reading...</div>`;
+  if (!d) return state.err ? errPanel(`vitals: ${state.err}`, { id: "sec-vitals" }) : '<div class="empty" id="sec-vitals">Reading the vitals...</div>';
   const v = d.vitals;
   if (!v) return errPanel("vitals: Prometheus answered, but no vitals could be read from it.", { id: "sec-vitals" });
-  const graph = d.grafana ? ` <a class="glink" href="${esc(d.grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
-  if (v.all_ok) return `<div class="cline" id="sec-vitals">vitals: ${esc(shownFull(v.head))}${graph}</div>`;
-  const rows = v.rows.map((r) =>
-    stateLine(vitalPill(r.tone), `<b>${esc(shownFull(r.question))}</b> ${esc(r.parts.map(shownFull).join("; "))}`)).join("");
-  const sum = `<span class="warn">vitals: ${esc(shownFull(v.head))}</span>`;
-  return fold("cfold", sum, rows, { k: "vitals", id: "sec-vitals", open: secOpen(state.open, "vitals") }) + (graph ? `<div class="cline">${graph}</div>` : "");
+  const graph = d.grafana ? `<div class="cline"><a class="glink" href="${esc(d.grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a></div>` : "";
+  return secHead("vitals", "Vitals", shownFull(v.head), v.all_ok ? "" : "warn", "h3") + VIEW_PART.tiles(v) + graph;
 }
 
 // The cards of one section, or why there are none.
@@ -90,7 +83,7 @@ function sectionHtml(s, state, site) {
   const host = siteHost(s.site);
   const head = `<a class="seclink" href="${esc(siteHref(s.site))}">` +
     secHead(s.site, s.title, host ? `${host} ->` : null, worst(s.cards)) + "</a>";
-  return head + (site === "kblab" && s.site === "agents" ? vitalsLine(state) : "") + cardsOf(s);
+  return head + (site === "kblab" && s.site === "agents" ? vitalsHtml(state) : "") + cardsOf(s);
 }
 
 const openingPath = (site) => "/api/opening?site=" + encodeURIComponent(site);
@@ -107,7 +100,7 @@ function openingHtml(site, lead = "", tail = "") {
 
 function drawOpening(site) {
   const state = openingStates[site], d = state.page;
-  const vitals = site === "agents" || site === "kblab" && (!d || !d.sections.some((s) => s.site === "agents")) ? vitalsLine(state) : "";
+  const vitals = site === "agents" || site === "kblab" && (!d || !d.sections.some((s) => s.site === "agents")) ? vitalsHtml(state) : "";
   paint($(SITE_HOME[site]), openingHtml(site, vitals, site === "kblab" ? directoryHtml() : ""), state.open);
 }
 const renderOpening = (site) => { if (site !== "kblab" || !dirT.repaint()) drawOpening(site); };
