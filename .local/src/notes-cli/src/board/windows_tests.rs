@@ -75,7 +75,7 @@ fn a_focus_project_or_a_running_lock_shows_sprints() {
 
 /// `.windows` lists every project's open window, sprint or not, and never a queued one:
 /// release-cut cuts the open window on its due day either way. Why: the playground lost
-/// `#prio/focus`, dropped out of `.sprints`, and its v0.5.7 window went uncut (ar-6978).
+/// `#prio/focus`, dropped out of `.sprints`, and its v0.5.7 window went uncut.
 #[test]
 fn the_open_window_is_listed_for_the_cut_focus_or_not() {
     // (sprints, windows) as the feed lists them: versions, whether the window holds rows, and

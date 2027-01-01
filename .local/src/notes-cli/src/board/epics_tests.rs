@@ -2,7 +2,7 @@ use super::tests::sheet;
 use super::*;
 
 // `notes board --json --epics` reads the open epic rows alone, each the same row the whole feed
-// gives it, ranked by its children whatever their owner (ar-9144).
+// gives it, ranked by its children whatever their owner.
 #[test]
 fn the_epics_read_gives_the_feeds_epic_rows() {
     let dir = sheet(

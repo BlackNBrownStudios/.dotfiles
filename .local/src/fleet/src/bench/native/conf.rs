@@ -119,6 +119,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "BENCH_SCORECARD_DIR",
         "$HOME/.notes/lab/projects/current/agent-runtime/docs/bench",
     ),
+    // + a project: each project's name, profile and dir, all the epics page needs of it
+    ("BENCH_PROJECT_DIRS_CMD", "notes projects --dirs --json"),
     // the sample verb (sample_run.rs). Given <state file> <now>: the live session rows, or status 1
     // and why the document is stale or missing; not a --write pass of its own (ar-6797)
     ("BENCH_SESSIONS_CMD", "agent-core state rows"),

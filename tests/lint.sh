@@ -664,7 +664,7 @@ rule_built_copy() {
 # RULE 22: a tool's Rust builds no git command of its own. agent_core::forge::remote::git_cmd (and git, git_via,
 # git_result over it) is the one git client, and agent_core::git_fixture the one a test's throwaway repo uses; about 80
 # hand-built `Command::new("git")` calls with their own private helpers grew in fleet, hub-core and notes-cli before
-# (P9 and P11 of epic ar-12361). project-map keeps its one test helper, since agent-core depends on it. An argv a
+# (P9 and P11 of epic ar-12361). An argv a
 # fleet runner runs (`["git", "-C", dir, ...]` under timeout or creds) is the runner's words, not a built command. The
 # planted lines are the controls.
 rule_raw_git() {
@@ -679,7 +679,7 @@ rule_raw_git() {
   fi
   [ "$rc" -eq 0 ] || return
   rg_hits=$(git grep -nE "$rg_re" -- '*.rs' ':!.local/src/agent-core/src/forge/remote.rs' \
-    ':!.local/src/agent-core/src/git_fixture.rs' ':!.local/src/project-map/src/lib.rs') || rg_rc=$?
+    ':!.local/src/agent-core/src/git_fixture.rs') || rg_rc=$?
   # git grep exits 1 for no match; above that the scan itself failed, which is no pass.
   if [ "$rg_rc" -gt 1 ]; then
     echo "house-rules: FAILED - the raw-git scan did not run cleanly (git grep status $rg_rc)" >&2
