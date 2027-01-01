@@ -9,13 +9,14 @@ name = "agent-web"
 path = "src/main.rs"
 
 [dependencies]
-agent-core = { path = "../agent-core" }
+agent-core = { path = "../agent-core", features = ["day"] }
 hub-core = { path = "../hub-core" }
 # This binary's own path (fleet_base::checkout::own_path), and a test's program run through fleet_base::status.
 fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 axum = "0.8"
 notify = "8"
 qrcodegen = "1.8"

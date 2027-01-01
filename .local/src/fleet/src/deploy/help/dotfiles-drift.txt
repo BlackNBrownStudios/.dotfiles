@@ -13,7 +13,7 @@ sentinel daemon had been executing June code for six weeks. A link that already
 resolves is never replaced unattended, so the newer version could not attach on
 its own.
 
-Three checks, each a distinct failure mode:
+Four checks, each a distinct failure mode:
 
   BEHIND  the repo is checked out below origin/main, so merged work is not in
           the working tree that ~/ points at.
@@ -25,6 +25,9 @@ Three checks, each a distinct failure mode:
   LINK    a tracked file under a stow root has no ~/ counterpart, has one that
           dangles ("stow has not run"), or is served by a plain copy that
           resolves fine and silently stops following merges.
+  HELPER  the git config either repo reads names a credential helper that is
+          gone, so each plain fetch or push of that clone fails. The tools that
+          carry their own credentials keep working, so nothing else shows it.
 
 Symlinks are skipped throughout. git stores them as mode 120000 blobs holding
 the link TARGET, so diffing that against a resolved file always reports a

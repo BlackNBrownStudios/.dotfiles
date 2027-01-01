@@ -42,7 +42,7 @@ pub(crate) fn rollup_title(target: &str) -> String {
 
 /// Say `msg` as this tool's error and give exit 2.
 fn die(msg: &str) -> i32 {
-    crate::die("project-stage-check", msg)
+    crate::die("project-stage-check", 2, msg)
 }
 
 fn usage(code: i32) -> i32 {

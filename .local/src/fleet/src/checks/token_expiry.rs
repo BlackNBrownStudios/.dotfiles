@@ -184,13 +184,12 @@ fn renew_file(local: Option<&Path>) -> PathBuf {
 
 /// `rbw unlocked`, its output dropped.
 fn unlocked() -> bool {
-    fleet_base::status(
+    fleet_base::succeeds(
         Command::new("rbw")
             .arg("unlocked")
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
     )
-    .is_ok_and(|s| s.success())
 }
 
 /// `rbw list --fields id,name 2>&1`: its stdout and stderr in one stream, as `$(... 2>&1)` read it;

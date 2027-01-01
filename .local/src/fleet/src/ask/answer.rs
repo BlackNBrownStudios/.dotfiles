@@ -486,7 +486,7 @@ pub(crate) fn setting(env: &Env, id: &str, words: &[String], board: bool) -> Res
     }
     // As the bash ran it: stdin inherited and stdout on stderr live, so a prompt or a slow change
     // shows as it happens.
-    if fleet_base::status(run.stdout(std::io::stderr())).is_ok_and(|s| s.success()) {
+    if fleet_base::succeeds(run.stdout(std::io::stderr())) {
         return Ok(());
     }
     Err(format!("{refused} (above)"))

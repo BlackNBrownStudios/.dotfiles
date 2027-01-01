@@ -12,6 +12,7 @@
 //! If none exist, a built-in `personal` default is used so the tool works out of the box.
 //! Either way, `profiles.toml` beside it adds the profiles every machine shares (`merge_shared`).
 
+use agent_core::day::{self, Day};
 use agent_core::paths::expand_home;
 use agent_core::session::home;
 use anyhow::{anyhow, Context, Result};
@@ -201,16 +202,16 @@ impl ReleaseShape {
 
     /// The days between cuts for `project` on `today`: its own `[release.windows]` length while
     /// that is set (at least a day, and not past its `until`), else its stage's [`cadence`].
-    pub fn cadence_for(&self, project: &str, stage: &str, today: chrono::NaiveDate) -> i64 {
+    pub fn cadence_for(&self, project: &str, stage: &str, today: Day) -> i64 {
         self.windows
             .get(&project.to_lowercase())
             .filter(|w| w.days >= 1)
             .filter(|w| {
                 // An `until` that is not YYYY-MM-DD counts as expired: a typo must not leave a
                 // short window running for good.
-                w.until.as_deref().is_none_or(|u| {
-                    chrono::NaiveDate::parse_from_str(u, "%Y-%m-%d").is_ok_and(|u| today <= u)
-                })
+                w.until
+                    .as_deref()
+                    .is_none_or(|u| day::parse(u).is_some_and(|u| today <= u))
             })
             .map_or_else(|| self.cadence(stage), |w| w.days)
     }

@@ -88,10 +88,15 @@ pub(super) fn chain(args: &[String]) -> i32 {
             };
             io::out(&kpi::table(&kpis, days));
             if key.is_empty() {
-                notes(t, &cache)
-            } else {
-                0
+                return notes(t, &cache);
             }
+            if key == "merged_open_rows" {
+                let note = chain_links::merged_open_note(t, &cache);
+                if let Some(line) = notes::merged_open(note.as_deref()) {
+                    io::out(&(line + "\n"));
+                }
+            }
+            0
         }
     }
 }
@@ -212,12 +217,14 @@ fn notes(t: i64, cache: &Cache) -> i32 {
         io::out(&(note + "\n"));
     }
     let orphans = chain_links::orphan_note(t, cache);
+    let merged_open = chain_links::merged_open_note(t, cache);
     let value = |text: &str| json::parse(text.trim());
     let landed = landed_note(cache);
     let (unqueued, loose) = super::plan_links::plan_notes(cache);
     let (days, lead_days) = (conf::get("CHAIN_DAYS"), conf::get("BENCH_LEAD_DAYS"));
     let n = notes::Notes {
         orphans: orphans.as_deref(),
+        merged_open: merged_open.as_deref(),
         oldest: value(&oldest_requested(t, cache)),
         links: super::board_links::links_value(t, cache),
         plans_unqueued: &unqueued,

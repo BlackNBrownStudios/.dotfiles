@@ -107,9 +107,13 @@ fn calls_of(confs: &[(String, Result<Agent, String>)]) -> HashMap<String, (Strin
     if !any {
         return HashMap::new();
     }
-    std::fs::read_to_string(crate::calls::path())
-        .map(|t| call_last(&t))
-        .unwrap_or_default()
+    let (text, why) = crate::rotated::text(&crate::calls::path());
+    if let Some(why) = why {
+        eprintln!(
+            "agentctl list: the call log does not read whole, so a call's LAST may be old: {why}"
+        );
+    }
+    call_last(&text)
 }
 
 /// The LAST column: "<verdict> <age>", or "-" with none. A call agent's comes from its last call (a

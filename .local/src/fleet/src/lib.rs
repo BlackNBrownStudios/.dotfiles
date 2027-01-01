@@ -64,6 +64,7 @@ pub mod lease;
 pub mod lessons;
 pub mod links_rules;
 pub mod live_sessions;
+pub mod lost_closes;
 pub mod lost_runner;
 pub mod machine;
 pub mod machine_mode_cli;
@@ -99,6 +100,7 @@ pub mod requeue;
 pub mod research;
 pub mod retired;
 pub mod rgs;
+pub mod rotated;
 pub mod row_tags;
 pub mod run;
 pub mod runners_hold;
@@ -145,10 +147,11 @@ pub mod wt;
 /// resets within the hour, so one hour covers any back-off. day-log's nightly reads and every deploy-step step use it.
 pub const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 
-/// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
-pub(crate) fn die(tool: &str, msg: &str) -> i32 {
+/// The bash `die` of a front: TOOL's message on stderr, then the exit code the caller returns (2 is a usage or
+/// config error).
+pub(crate) fn die(tool: &str, code: i32, msg: &str) -> i32 {
     eprintln!("{tool}: {msg}");
-    2
+    code
 }
 
 /// The checkout of the repo that owns a project, in the project map (`agent-core project repo-path`): the

@@ -20,6 +20,7 @@ mod rules;
 
 use std::path::{Path, PathBuf};
 
+use super::autopull::DEPLOY_SECS;
 use super::usage;
 
 /// Every path the sync reads or writes.
@@ -40,11 +41,13 @@ pub(crate) struct Paths {
     agy_settings: PathBuf,
     agy_mcp: PathBuf,
     claude_src: PathBuf,
+    /// Seconds each child (the splice, rulesync, codex) may run before it is killed.
+    pub(crate) child_secs: u64,
 }
 
 impl Paths {
     /// The paths from `var`, each unset one its default under `$HOME` and `$DOTFILES`.
-    fn from(var: &dyn Fn(&str) -> Option<String>) -> Paths {
+    pub(crate) fn from(var: &dyn Fn(&str) -> Option<String>) -> Paths {
         let home = PathBuf::from(var("HOME").unwrap_or_default());
         let path = |k: &str, default: PathBuf| var(k).map(PathBuf::from).unwrap_or(default);
         let public = path("DOTFILES", home.join(".dotfiles"));
@@ -66,6 +69,7 @@ impl Paths {
             ),
             agy_mcp: path("AGY_MCP_PATH", gemini_home.join("config/mcp_config.json")),
             claude_src: path("CLAUDE_SRC", home.join(".claude")),
+            child_secs: DEPLOY_SECS,
             codex_dir,
             claude_home,
             gemini_home,
@@ -251,12 +255,13 @@ fn tree(dir: &Path) -> Tree {
 
 /// Write `body` to `path`, or to the file a link there points at: the AGENTS.md and opencode.json
 /// opencode reads are stow links into the private checkout, and the write is meant for that file.
+/// Owner-only, as every file the sync writes that can hold an MCP token is.
 fn write_through(path: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> {
     let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    agent_core::files::replace(&target, body)
+    agent_core::files::replace_private(&target, body.as_ref())
 }
 
 pub fn run(args: &[String]) -> i32 {

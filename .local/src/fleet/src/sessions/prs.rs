@@ -12,7 +12,7 @@ fn lines_of(key: &str, ext: &str) -> Option<Vec<String>> {
     Some(text.lines().map(str::to_string).collect())
 }
 
-/// The PR store row (of `rows`: `branch number state ci head red` each, newest first) of the PR
+/// The PR store row (of `rows`: `branch number state ci head red draft base` each, newest first) of the PR
 /// numbered in `own` (proof::own_prs) whose head is `head` or holds it, an open one before a
 /// finished one, else of the first PR whose head is `head`, whatever its branch: a slot branch is
 /// reused and its work can go out on another branch (pr_of_head). A head this clone lacks holds

@@ -22,7 +22,7 @@ pub fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
     }
 }
 
-/// One `prs_for` row: `branch number state ci head red draft`, tab-separated (draft: `true` for a
+/// One `prs_for` row: `branch number state ci head red draft base`, tab-separated (draft: `true` for a
 /// draft PR, else `false` or empty).
 fn row(pr: &Value) -> Result<String, String> {
     let dash = Value::Str("-".into());
@@ -35,6 +35,7 @@ fn row(pr: &Value) -> Result<String, String> {
         pr.or("head_sha", &dash),
         pr.at("red"),
         pr.at("draft"),
+        pr.at("base"),
     ];
     let cells: Result<Vec<String>, String> = cells.iter().map(|c| json::tsv_cell(c)).collect();
     Ok(cells?.join("\t"))
@@ -186,16 +187,16 @@ mod tests {
         let s = Scratch::new("prs-fill");
         let k = s.0.join("k").display().to_string();
         let list = r#"[
-          {"branch":"c","number":30,"state":"OPEN","ci":"PASS","head_sha":"h30","red":"","draft":true},
+          {"branch":"c","number":30,"state":"OPEN","ci":"PASS","head_sha":"h30","red":"","draft":true,"base":"a"},
           {"branch":"a","number":9,"state":"OPEN","ci":null,"red":"j1","draft":false,"merge_queue":true},
           {"number":7,"state":"OPEN"},
           {"branch":"b","number":5,"state":"MERGED","base":"main"}
         ]"#;
         let (rows, bad) = fill(&k, list).unwrap();
-        assert_eq!(rows[0], "c\t30\tOPEN\tPASS\th30\t\ttrue");
-        assert_eq!(rows[1], "a\t9\tOPEN\t\t-\tj1\tfalse");
+        assert_eq!(rows[0], "c\t30\tOPEN\tPASS\th30\t\ttrue\ta");
+        assert_eq!(rows[1], "a\t9\tOPEN\t\t-\tj1\tfalse\t");
         assert_eq!(
-            rows[2], "-\t7\tOPEN\t\t-\t\t",
+            rows[2], "-\t7\tOPEN\t\t-\t\t\t",
             "a missing branch and head read -"
         );
         assert!(bad.is_empty());

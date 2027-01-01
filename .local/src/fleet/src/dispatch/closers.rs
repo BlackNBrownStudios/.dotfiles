@@ -14,6 +14,7 @@
 //! A row neither can settle goes to stuck.rs reap_stuck (`tell`), which times it and files the ask about it.
 
 use super::ladder::harness_launcher;
+use super::lostclose::same_work;
 use super::op::{item, lines, text_out, verdict, Ops};
 use super::stuck::reap_stuck;
 use super::sys::{self, TOOL};
@@ -198,6 +199,7 @@ fn first_word(it: &Value, key: &str) -> String {
 /// agent-land closed it, or closed the item before its PR merged (land_orphan). Closed only on the
 /// merge proof of the item's `merged:` commit in the checkout of the repo its PR names; with no
 /// proof the row is left as it is and the reason handed to reap_stuck, so a false close never happens.
+/// So is an unstarted row that reads as other work ([`same_work`]).
 pub(super) fn close_row(slug: &str, it: &Value, open: bool) -> Did {
     if verbs::held("land") {
         return Did::Nothing;
@@ -214,6 +216,13 @@ pub(super) fn close_row(slug: &str, it: &Value, open: bool) -> Did {
         return Did::Nothing;
     }
     let pr = first_word(it, "pr");
+    if !started(&line) && !same_work(it, &line) {
+        let (p, key) = (&row.project, &row.key);
+        return Did::Stuck {
+            reason: format!("queue item {slug}: {p} row {key} left open, it reads as other work than the item"),
+            title: format!("chore(board): {p} row {key} reads as other work than queue item {slug}, which landed {pr}; point the item at its own row (agent-queue rehome), or close the row with that proof"),
+        };
+    }
     let oid = merged_commit(slug, it);
     let proof = match proven(&pr, &sys::pr_dir(&pr, &row.project), &oid) {
         Ok(p) => p,

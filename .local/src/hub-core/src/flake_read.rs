@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
 use crate::releases::Level;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 /// A `flake.json` older than this has stopped being refreshed: the score runs after every
 /// `schedules-sync`, about every 10 minutes, so 36 h is a day and a half of misses.
@@ -90,6 +90,8 @@ impl Row for Entry {
     const STATES: &'static [&'static str] =
         &["flagged", "flaky", "broken", "thin", "stable", "all"];
     const FACETS: &'static [&'static str] = &["verdict", "cause"];
+    const KEY: &'static [&'static str] = &["case"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("fails", Sum::Count), ("flips", Sum::Count)];
     const LEAD: &'static str = "case";
     const GLANCE: &'static [&'static str] = &["verdict", "fails", "cause"];
     const STATUS: &'static str = "verdict";

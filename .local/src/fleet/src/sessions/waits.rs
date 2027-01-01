@@ -5,6 +5,7 @@
 //! gate's process, so these read `ps` and /proc; a row's processes come in from
 //! probes::session_procs (the pass's /proc snapshot, or a worker's wait).
 
+use super::event_wait::event_wait;
 use super::tasks::{bash_command, open_tasks};
 use crate::text::records;
 use agent_core::cmd::stdout_of;
@@ -112,7 +113,8 @@ fn split_tab(line: &str) -> (&str, &str) {
 /// running in the session's checkout or below its claude), or with `wait` the procs its worker
 /// read for the row (wp_wait's `.procs`, each `[pid, cwd, args]`). Not read: a claude (its argv
 /// carries a dispatch prompt naming agent-land), and a shell's `-c` line, which holds unevaluated
-/// command text (git's `-c` sets configuration on a real git process, so a git_checkout stays).
+/// command text (git's `-c` sets configuration on a real git process, so a git_checkout stays). A
+/// marked run stays whatever it runs: its own argv names it, and its command is often a `bash -c` (ar-13449).
 pub fn wait_procs(procs: &str, wait: &str) -> Vec<(String, String)> {
     let worker: Vec<String> = match (!wait.is_empty()).then(|| json::parse(wait)).flatten() {
         Some(w) => w
@@ -132,7 +134,10 @@ pub fn wait_procs(procs: &str, wait: &str) -> Vec<(String, String)> {
         .iter()
         .map(|l| split_tab(l))
         .filter(|(_, cmd)| {
-            !cmd.is_empty() && !is_claude(cmd) && (!cmd.contains(" -c ") || git_checkout(cmd))
+            marked_run(cmd)
+                || (!cmd.is_empty()
+                    && !is_claude(cmd)
+                    && (!cmd.contains(" -c ") || git_checkout(cmd)))
         })
         .map(|(p, c)| (p.to_string(), c.to_string()))
         .collect()
@@ -315,10 +320,10 @@ fn watched(pid: &str, line: &str, g: &str, re: &Ere, top: Option<&str>) -> bool 
 
 /// `hung` when a process under claude `root` is a `tail --pid=N` whose N is one of its own
 /// ancestors below the claude (or itself, when bash exec-ed tail in its place), `wait` when one
-/// waits on any other pid but the claude's or is a `gh event listen`, else nothing. In the hung
+/// waits on any other pid but the claude's or is an `event_wait`, else nothing. In the hung
 /// case the parent waits for tail and tail for the parent, so nothing moves (2026-11-09 agent-51
-/// sat 100m in one). A tail on another pid, or gh's wait on a PR's state change, is the event wait
-/// the rules ask for over a sleep loop (ar-5664). Not checked: that the parent is blocked on the
+/// sat 100m in one). A tail on another pid, or an `event_wait`, is the event wait the rules ask for
+/// over a sleep loop (ar-5664). Not checked: that the parent is blocked on the
 /// tail. No event names a deadlock, so this reads one `ps`.
 pub fn self_wait(root: &str) -> Option<&'static str> {
     if root.is_empty()
@@ -370,19 +375,13 @@ fn under(up: &HashMap<String, String>, p: &str, root: &str) -> bool {
 }
 
 /// For process `p` with argv `a` under `root`: `Some(true)` for a tail on itself or an ancestor
-/// below the claude, `Some(false)` for an event wait (a tail on another pid, a gh event listen),
+/// below the claude, `Some(false)` for an event wait (a tail on another pid, an `event_wait`),
 /// `None` for any other process.
 fn tail_wait(up: &HashMap<String, String>, p: &str, a: &[String], root: &str) -> Option<bool> {
-    let cmd = a.first()?;
-    if Ere::new("(^|/)gh$").is_match(cmd) {
-        // past a global flag: gh -R o/r event listen
-        return a
-            .windows(2)
-            .skip(1)
-            .any(|w| w[0] == "event" && w[1] == "listen")
-            .then_some(false);
+    if event_wait(a) {
+        return Some(false);
     }
-    if !Ere::new("(^|/)tail$").is_match(cmd) {
+    if !Ere::new("(^|/)tail$").is_match(a.first()?) {
         return None;
     }
     let mut ev = None;
@@ -480,6 +479,11 @@ mod tests {
         let got = wait_procs(procs, "");
         let pids: Vec<&str> = got.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(pids, ["4", "5"]);
+        // ar-13449: the marked run stays, the shell it runs does not
+        let marked = "1\tfleet-sessions gate-run 14h bash -c gh event listen; x \n2\ttimeout 14h bash -c gh event listen; x \n";
+        let got = wait_procs(marked, "");
+        assert_eq!(got.len(), 1);
+        assert_eq!(live_wait(&got, GATES, "/no/conf"), Some("marked"));
         let w = r#"{"procs":[[9,"/w","make test"],"bad",[10,"/w","claude x"]]}"#;
         assert_eq!(
             wait_procs("1\tmake test\n", w),
@@ -790,6 +794,11 @@ mod tests {
         );
         assert_eq!(
             tail_wait(&up, "12", &a("gh event listen"), "5"),
+            Some(false)
+        );
+        // ar-13287: a shell following a unit's journal is a wait, not an unclassed shell
+        assert_eq!(
+            tail_wait(&up, "12", &a("journalctl --user -u x -f"), "5"),
             Some(false)
         );
         assert_eq!(tail_wait(&up, "12", &a("gh pr view 3"), "5"), None);

@@ -293,7 +293,7 @@ fn write(o: &Opts, map: &Path, c: &Checked, cut: &mut Cut) -> i32 {
     if !o.lab.is_empty() {
         let mut n = Command::new("notes");
         n.args(["--profile", &o.lab, "projects", "--new", name]);
-        if !fleet_base::status(&mut n).is_ok_and(|s| s.success()) {
+        if !fleet_base::succeeds(&mut n) {
             agent_core::files::report_write(map, std::fs::write(map, &c.text));
             eprintln!(
                 "project-map: notes could not scaffold {name}; the registry is back as it was"
@@ -313,7 +313,7 @@ fn write(o: &Opts, map: &Path, c: &Checked, cut: &mut Cut) -> i32 {
     if crate::sandbox::on_path("project-map") {
         let mut d = Command::new("project-map");
         d.arg("doctor").arg(map);
-        if !fleet_base::status(&mut d).is_ok_and(|s| s.success()) {
+        if !fleet_base::succeeds(&mut d) {
             eprintln!("project-map: the doctor failed (the entry stays); fix what it names");
             return 1;
         }
