@@ -29,7 +29,7 @@ fn filed(s: &Scratch, sid: &str, ids: &[&str]) {
 fn found(s: &Scratch, wrong: &[&str]) -> Check {
     Check {
         plans: vec![s.0.join("plan.md").display().to_string()],
-        old_goal: false,
+        stale: Vec::new(),
         wrong: wrong.iter().map(|f| f.to_string()).collect(),
     }
 }
@@ -112,21 +112,45 @@ fn a_held_stop_plan_mode_an_unattended_session_and_an_unread_board_leave_it_unto
 fn an_old_goal_is_rewritten_here_and_not_told() {
     let s = Scratch::new("placed-refresh");
     let sc = attended();
-    sc.ok("agent-queue plan-refresh", "rewrote row ar-7\n");
+    sc.ok("timeout 60 agent-queue plan-refresh", "rewrote row ar-7\n");
     filed(&s, "sid-1", &["ar-7"]);
     let reads = Cell::new(0);
     let check = |_: &[String]| {
         reads.set(reads.get() + 1);
         let mut c = found(&s, if reads.get() == 1 { &[FAULT] } else { &[] });
-        c.old_goal = reads.get() == 1;
+        let plan = c.plans[0].clone();
+        c.plans.push(s.0.join("other.md").display().to_string());
+        if reads.get() == 1 {
+            c.stale.push(plan);
+        }
         Ok(c)
     };
     assert!(step(&mut stop_at(&s.0, ""), &check).is_none());
     assert_eq!(reads.get(), 2);
     let plan = s.0.join("plan.md");
     assert_eq!(
+        sc.count("agent-queue plan-refresh"),
+        1,
+        "a plan with no old goal is left alone"
+    );
+    assert_eq!(
         sc.count(&format!("agent-queue plan-refresh {}", plan.display())),
         1
+    );
+}
+
+#[test]
+fn a_fault_whose_mark_cannot_be_written_does_not_block() {
+    let s = Scratch::new("placed-unmarked");
+    let _sc = attended();
+    filed(&s, "sid-1", &["ar-7"]);
+    write(&s.0.join("placed"), "a file where the marks' dir goes");
+    let bad = |_: &[String]| Ok(found(&s, &[FAULT]));
+    assert!(step(&mut stop_at(&s.0, ""), &bad).is_none());
+    fs::remove_file(s.0.join("placed")).unwrap();
+    assert!(
+        step(&mut stop_at(&s.0, ""), &bad).is_some(),
+        "told once it can be marked"
     );
 }
 

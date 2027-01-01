@@ -273,7 +273,7 @@ fn a_stop_check_reads_the_plans_behind_what_was_filed_and_each_fault_once() {
     let got = check(&w, &names(&["ar-1", "ar-gone"]), &no_gates);
     assert_eq!(got.plans, [planf.as_str()]);
     assert_eq!(got.wrong, [""; 0], "a name nothing holds is no fault");
-    assert!(!got.old_goal);
+    assert_eq!(got.stale, [""; 0]);
 
     let mut r1 = row("ar-1", &[], filed(&planf, 0));
     r1.put("unready", Value::Arr(vec![Value::Str("no size".into())]));
@@ -289,5 +289,6 @@ fn a_stop_check_reads_the_plans_behind_what_was_filed_and_each_fault_once() {
         .replace("the parser <", "the new parser <");
     std::fs::write(&planf, edited).unwrap();
     let w = World::new(Some(&clean), &s.0);
-    assert!(check(&w, &names(&["ar-1"]), &no_gates).old_goal);
+    let got = check(&w, &names(&["ar-1"]), &no_gates);
+    assert_eq!(got.stale, [planf.as_str()]);
 }

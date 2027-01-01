@@ -1,12 +1,16 @@
 //! placed: a session that filed work, or whose plan behind that work changed its phases, since its last Stop has
 //! it checked as `kblab item where` checks it. A row whose goal its plan line no longer says is rewritten
 //! here (`agent-queue plan-refresh`); each fault left blocks once. The mark `<state>/placed/<sid>` holds
-//! what was checked and told, so a Stop with nothing new reads no board.
+//! what was checked and told, so a Stop with nothing new reads no board: a row edited by hand later is read
+//! again only with the session's next filing or a changed phase.
 
 use super::{prune, Stop, Verdict, DAY};
 use crate::queue::whereis::{self, plan_digest, Check};
 use std::fs;
 use std::process::{Command, Stdio};
+
+/// How long one plan's `plan-refresh` may run; cut, its old goal is told as a fault instead.
+const REFRESH_SECS: &str = "60"; // limit(fact): no p99 yet; one plan took 1.0s on an idle machine, 2027-01-01
 
 /// What the last check saw: how many tasks were filed, each plan behind them with its digest, and the
 /// faults that stood, each already told.
@@ -98,7 +102,9 @@ fn step(stop: &mut Stop, check: &dyn Fn(&[String]) -> Result<Check, String>) -> 
     };
     let wrote = fs::create_dir_all(&stop.at.placed).and_then(|()| fs::write(&file, mark.text()));
     if let Err(e) = wrote {
+        // Untold, since a block with no mark would come back on every Stop.
         stop.note(&format!("placed: cannot write {}: {e}", file.display()));
+        return None;
     }
     prune(&stop.at.placed, |_| true, DAY * 30);
     verdict
@@ -111,15 +117,20 @@ fn mended(
     check: &dyn Fn(&[String]) -> Result<Check, String>,
 ) -> Result<Check, String> {
     let got = check(names)?;
-    if !got.old_goal {
+    if got.stale.is_empty() {
         return Ok(got);
     }
-    for p in &got.plans {
+    for p in &got.stale {
         // A program of its own: its report goes to stdout, where this hook prints only its verdict.
-        let mut c = Command::new("agent-queue");
-        c.args(["plan-refresh", p]);
+        let mut c = Command::new("timeout");
+        c.args([REFRESH_SECS, "agent-queue", "plan-refresh", p]);
         match fleet_base::output(c.stdin(Stdio::null())) {
             Ok(o) => {
+                if o.status.code() == Some(124) {
+                    stop.note(&format!(
+                        "placed: plan-refresh {p}: cut after {REFRESH_SECS}s"
+                    ));
+                }
                 for s in [&o.stdout, &o.stderr] {
                     let said = String::from_utf8_lossy(s);
                     if !said.trim().is_empty() {

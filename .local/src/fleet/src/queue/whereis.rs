@@ -29,9 +29,6 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: agent-queue where [<plan.md>|<row id>|<slug>]...";
 
-/// How the fault of a row whose goal its plan line no longer says opens, the one `plan-refresh` mends.
-const OLD_GOAL: &str = "its goal is an old plan line";
-
 /// The state and why of each gate tag, by tag: the gate engine in the verb, a table in tests.
 pub(super) type Gates<'a> = &'a dyn Fn(Vec<String>) -> Vec<(String, (State, String))>;
 
@@ -46,6 +43,8 @@ pub(super) struct Task {
     pub wrong: Vec<String>,
     /// The gate tags of its open row, read once every task is known (one board read for their states).
     gates: Vec<String>,
+    /// The plan whose line its row's goal no longer says, which `plan-refresh` mends.
+    stale_in: Option<String>,
 }
 
 /// Every task asked about, and the faults that belong to no one task (an unreadable board, a name
@@ -337,6 +336,9 @@ impl<'a> World<'a> {
         }
         let row = id.as_deref().and_then(|id| self.rows.get(id));
         if let Some(r) = row.filter(|r| item.is_none() && r.str_at("state") == "open") {
+            if planrefresh::stale_goal(r.at("details"), it).is_some() {
+                t.stale_in = Some(v.planf.to_string());
+            }
             t.wrong.extend(line_faults(r, it, v.epic.as_deref()));
             t.wrong.extend(after_faults(r, it, ids));
         }
@@ -444,7 +446,7 @@ fn line_faults(r: &Value, it: &Row, epic: Option<&str>) -> Vec<String> {
     let mut w = Vec::new();
     if let Some((was, want)) = planrefresh::stale_goal(r.at("details"), it) {
         w.push(format!(
-            "{OLD_GOAL}: the row says \"{was}\", the plan says \"{want}\" (agent-queue plan-refresh rewrites it)"
+            "its goal is an old plan line: the row says \"{was}\", the plan says \"{want}\" (agent-queue plan-refresh rewrites it)"
         ));
     }
     let want = it.size.strip_prefix("size/").unwrap_or(&it.size);
@@ -631,8 +633,8 @@ pub(crate) fn plan_digest(planf: &str) -> String {
 pub(crate) struct Check {
     /// The plans behind them, by realpath.
     pub(crate) plans: Vec<String>,
-    /// Whether a row carries a goal its plan line no longer says, which `plan-refresh` rewrites.
-    pub(crate) old_goal: bool,
+    /// The plans among them with a row whose goal its line no longer says, which `plan-refresh` rewrites.
+    pub(crate) stale: Vec<String>,
     /// One line per fault: `<id> <title>: <fault>`.
     pub(crate) wrong: Vec<String>,
 }
@@ -678,8 +680,9 @@ fn check(w: &World, names: &[String], gates: Gates) -> Check {
             wrong.push(f);
         }
     }
+    let is_stale = |p: &&String| open().any(|t| t.stale_in.as_ref() == Some(*p));
     Check {
-        old_goal: open().any(|t| t.wrong.iter().any(|f| f.starts_with(OLD_GOAL))),
+        stale: plans.iter().filter(is_stale).cloned().collect(),
         plans,
         wrong,
     }
