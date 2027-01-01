@@ -217,6 +217,8 @@ mod tests {
             .starts_with("it lands on h/o/dot"));
         // The forge is not asked for an item a word already ties to the same holder.
         let ties = l.ties(&v(r#"{"project":"dot","title":"kubectl get pods"}"#));
+        let why = l.why(&ties, "hp").unwrap();
+        assert!(why.starts_with("it needs the cluster login"), "{why}");
         assert_eq!((ties.causes, ties.grant.as_str()), (vec![CLUSTER], ""));
         // NEGATIVE CONTROL: a repo the bot may push to ties nothing.
         assert!(l.ties(&v(r#"{"project":"app"}"#)).causes.is_empty());
