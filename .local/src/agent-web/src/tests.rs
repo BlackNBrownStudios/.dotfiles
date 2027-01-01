@@ -140,33 +140,6 @@ fn home_table<'a>(out: &'a serde_json::Value, id: &str) -> &'a serde_json::Value
 }
 
 #[test]
-fn a_view_on_home_leaves_the_decisions_whole() {
-    let state = serde_json::json!({
-        "sessions": [
-            {"bucket": "NEEDS", "target": "hub/a:1", "project": "a", "idle_min": 9},
-            {"bucket": "NEEDS", "target": "hub/b:1", "project": "b", "idle_min": 1},
-        ],
-    });
-    let mut home = hub_core::home::build(Some(&state), None, None, None, hub_core::jobs::now());
-    home.decisions = home.needs.split_off(1);
-    let q = HomeQuery {
-        q: "project:zzz".into(),
-        ..Default::default()
-    };
-    let out = serde_json::to_value(home_shown(home, &q)).unwrap();
-    assert_eq!(out["needs"].as_array().unwrap().len(), 0);
-    assert_eq!(
-        out["decisions"].as_array().unwrap().len(),
-        1,
-        "a search on Needs you does not narrow the Decide fold"
-    );
-    assert_eq!(
-        home_table(&out, "decide")["rows"].as_array().unwrap().len(),
-        1
-    );
-}
-
-#[test]
 fn a_view_on_home_narrows_the_needs_it_sends_and_nothing_else() {
     let state = serde_json::json!({
         "sessions": [
@@ -489,7 +462,7 @@ fn classifies_watched_paths() {
         Some(r#"{"kind":"watch"}"#)
     );
     assert_eq!(
-        classify(&boards::shepherd_dir().join("watch.log")).as_deref(),
+        classify(&boards::watch_log().dir().join("live-razer.log")).as_deref(),
         Some(r#"{"kind":"watch"}"#)
     );
     // A new stages.json is Projects' Ladder; its .tmp and the filer's log beside it are not.
@@ -773,7 +746,7 @@ mod phone_routes {
             for (name, body) in scripts {
                 agent_core::exec_stub::write_exec(&dir.join(name), &format!("#!/bin/sh\n{body}"));
             }
-            std::env::set_var("AGENT_AUDIT_LOG", dir.join("audit.jsonl"));
+            agent_core::audit::log_to(dir.join("audit.jsonl"));
             dir
         })
     }

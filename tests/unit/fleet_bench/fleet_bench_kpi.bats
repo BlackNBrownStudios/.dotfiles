@@ -121,7 +121,7 @@ bats_require_minimum_version 1.5.0
 # ask_row <id> <status> <created epoch> <answered epoch|""> <answered_by> <closed epoch|""> [TZ] [closed_reason] [answer_note] [judge_level] [kind] [audit_of] [batch_taken]: one agent-ask list --all line
 ask_row() {
   local st; st() { [ -n "$1" ] && TZ="${2:-UTC}" date -d "@$1" +%Y-%m-%dT%H:%M:%S%z; }
-  printf '%s\tgame\tdefault\t%s\t%s\tq?\ta|b\t\t%s\t\ta\t%s\ts\t%s\t%s\t\t\t%s\t\t\t\t\t\t%s\t\t\t\t\t\t\t\t\t%s\t%s\tfalse\t%s\n' \
+  printf '%s\tgame\tdefault\t%s\t%s\tq?\ta|b\t\t%s\t\ta\t%s\ts\t%s\t%s\t\t\t%s\t\t\t\t\t\t%s\t\t\t\t\t\t\t\t\t%s\t%s\t%s\n' \
     "$1" "$2" "${11:-choice}" "$(st "$4" "$7")" "$(st "$3" "$7")" "$(st "$6" "$7")" "${8:-}" "$5" "${9:-}" "${12:-}" "${10:-}" "${13:-}" >> "$ASKSALL"
 }
 

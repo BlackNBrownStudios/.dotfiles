@@ -368,44 +368,8 @@ fn a_machine_mode_is_one_the_modes_file_lists_or_auto() {
 }
 
 #[test]
-fn a_watch_pause_names_a_watch_in_the_opposite_state() {
-    let w = [
-        Watch {
-            watch: "live".into(),
-            ..Watch::default()
-        },
-        Watch {
-            watch: "off".into(),
-            paused: true,
-            ..Watch::default()
-        },
-    ];
-    let req = |n: &str, p: bool| WatchReq {
-        watch: n.into(),
-        paused: p,
-    };
-    assert_eq!(
-        watch_argv(&w, &req("live", true)).unwrap(),
-        ["watch-companion-loop", "pause", "live"]
-    );
-    assert_eq!(
-        watch_argv(&w, &req("off", false)).unwrap(),
-        ["watch-companion-loop", "resume", "off"]
-    );
-    assert!(watch_argv(&w, &req("live", false))
-        .unwrap_err()
-        .contains("already"));
-    assert!(watch_argv(&w, &req("off", true))
-        .unwrap_err()
-        .contains("already"));
-    assert!(watch_argv(&w, &req("../x", true))
-        .unwrap_err()
-        .contains("not a watch"));
-}
-
-#[test]
 fn a_request_with_a_field_it_does_not_know_is_refused() {
-    assert!(serde_json::from_str::<WatchReq>(r#"{"name":"a","paused":true}"#).is_ok());
+    assert!(serde_json::from_str::<QuarantineReq>(r#"{"name":"a","hours":4,"why":"x"}"#).is_ok());
     assert!(serde_json::from_str::<QuarantineReq>(
         r#"{"name":"a","hours":4,"why":"x","owner":"y"}"#
     )

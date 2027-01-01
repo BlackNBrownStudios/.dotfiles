@@ -85,7 +85,7 @@ On 2026-11-19, 25 of 44 open asks needed no human. The closers below handle thos
 
 ## An ask with a check is answered once the check passes
 
-[Check commands and machine waits](checks.md) covers filing proof, automatic settlement, the human-only exceptions, and how Needs you and the board show a wait.
+[Check commands and machine waits](checks.md) covers the machine waits `post` refuses, filing proof, automatic settlement and the human-only exceptions.
 
 ## Verbs
 
@@ -244,7 +244,7 @@ Scores come only from `judge-eval` (every judge lane against its ground truth, p
 
 ## The daily Decisions batch
 
-A pending question, gate or approval the judge levelled below critical, a cut (`judge_rule: takes-away`) included (it scores an approval's level only and never answers it; `batch --take` leaves an approval or a cut for its card, ar-12410) (`judge_level` self, repo or fleet), and a plan approval, no longer page and leave the briefing's Needs you. They list once a day under `## Decisions` in `briefing.md` (hub-core `briefing.rs`, `decisions`), each with its recommendation picked: `<ask> (project, age, ask <id>) -> <recommend>`. Everything else stays in Needs you and pages: a critical ask and any ask with no level (an approval the judge could not or may not level, such as one at the human floor), since nothing proves it can wait a day.
+A pending question, gate or approval the judge levelled below critical, a cut (`judge_rule: takes-away`) included (it scores an approval's level only and never answers it; `batch --take` leaves an approval or a cut for its card, ar-12410) (`judge_level` self, repo or fleet), and a plan approval, can wait a day: each is a row of Needs you, ranked last (hub-core `Need::can_wait`), and never pages. The briefing's Needs you ends in the one-reply line while the batch holds an ask it would answer. Everything else pages: a critical ask and any ask with no level (an approval the judge could not or may not level, such as one at the human floor), since nothing proves it can wait a day.
 
 `agentctl-briefing` runs `agent-ask batch` before its reader, once a day. The pass parks nothing: an ask stays in each day's batch until it is answered or closed, and only the human's Park button (or `expire`'s idle park) takes it off. It keeps today's batch in `AGENT_ASK_BATCH` (`~/.local/state/agent-ask/batch`, `<day> <id> <project> <recommend> <question>` a row). A second call the same day prints the same batch. `agent-ask batch --take` is the one reply: it answers each ask of the batch still pending with its recommendation, as the human; one with no recommendation stays for its card, one judged again since the cut that no longer belongs in the batch stays pending, and a session running it answers as an agent, so what only the human may answer stays pending. `[pager.needs]` pages only an ask outside the batch that holds a session or a queue item, at most `max_buzz_day` (2) a day.
 

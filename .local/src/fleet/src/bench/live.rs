@@ -51,7 +51,7 @@ fn ask(line: &str) -> Option<Ask> {
         chat: or(23).starts_with("in session") || or(14).contains("replied in session"),
         // Taken in the daily batch's sitting (`agent-ask batch --take` stamps batch_taken): one pick
         // of many, no one-at-a-time touch. A batched ask answered alone, relayed or by name, is one.
-        batched: !or(35).is_empty(),
+        batched: !or(34).is_empty(),
     })
 }
 
@@ -237,7 +237,7 @@ mod tests {
                 "human",
                 kind,
             );
-            (f[33], f[34], f[35]) = (level, "false", taken);
+            (f[33], f[34]) = (level, taken);
             f.join("\t")
         };
         let touches = |rows: &[String]| {

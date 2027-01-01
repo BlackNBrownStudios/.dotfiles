@@ -567,6 +567,7 @@ pub fn live_record(o: &Env, run: &Run) -> Result<Record, String> {
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    // lossy: a cache; the next read asks GitHub again (stderr is the TUI's screen).
     let _ = std::fs::write(
         &file,
         format!("{} {}\n{body}", o.now, if fin { "final" } else { "open" }),
@@ -1065,6 +1066,7 @@ fn artifact_items(o: &Env, run: &Run, reg: &Registry) -> (Vec<Artifact>, Vec<Str
             if errors.is_empty() {
                 if let (Some(dir), Ok(body)) = (file.parent(), serde_json::to_string(&items)) {
                     let _ = std::fs::create_dir_all(dir);
+                    // lossy: a cache, as above.
                     let _ = std::fs::write(
                         &file,
                         format!(

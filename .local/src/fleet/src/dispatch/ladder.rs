@@ -1,14 +1,10 @@
 //! What the ladder reads and says with no program of its own: the line a headless run's replay shows, a direct run's PR body, the provider holds and a harness's
 //! lane-sandbox run dir. The verbs run-result and provider-holds are native (src/bin/fleet-dispatch.rs); the ladder glue the pass still calls
 //! (provider_hold_scan) stays bash.
-//!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! ladder-counts --harness H < items  how many of the items are trainee or direct runs on harness H (trainee.sh)
 
-use super::op::{text_out, Ops};
-use super::runnow::slurp;
+use super::op::text_out;
 use super::sys::{self, TOOL};
-use fleet_base::call::{emit, need, say};
+use fleet_base::call::{emit, say};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
@@ -149,12 +145,6 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
     }
     Ok(n)
 }
-
-pub(crate) const OPS: &Ops = &[("ladder-counts", &["--harness"], 0, |c| {
-    let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
-    emit(n.to_string());
-    Ok(0)
-})];
 
 /// harness_launcher: the wrapper that runs harness `h`, its `launcher` in the harness map at `path`
 /// when jq reads one as true, else `h` itself (no map, no entry, a map that is no JSON).

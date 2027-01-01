@@ -336,6 +336,16 @@ fn route(
     Ok((cmd, Some((row.str_at("dest").to_string(), opts))))
 }
 
+/// `cmd` on `worker`, looked up in `roster` as [`put`] looks it up, ended after `secs`; its exit code.
+pub fn run_on(worker: &str, cmd: Vec<String>, roster: &str, secs: u64) -> i32 {
+    let roster = fleet_base::json::values(roster);
+    let e = Env {
+        deadline: secs,
+        ..Env::from_env()
+    };
+    run_in(worker, cmd, &e, Some(&roster))
+}
+
 /// The worker side of [`put`]: stdin to `<root>/<path>.tmp`, renamed over `<root>/<path>` only when it
 /// holds something, then each stale path under the same root removed.
 const PUT_SH: &str = r#"r=${XDG_STATE_HOME:-$HOME/.local/state}; f=$r/$1; shift

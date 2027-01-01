@@ -1,5 +1,5 @@
-//! Every automated row goes through ingest (the human, 2026-11-30): the old direct filers wait in
-//! the outbox, the intake runners file by their unit, a keyed proposal is written once, and a red
+//! Every automated row goes through ingest: a runner that is no intake runner waits in the
+//! outbox, the intake runners file by their unit, a keyed proposal is written once, and a red
 //! that says ingest itself is broken files from a runner's own shell.
 
 use super::{add_as, ids, ok, outbox, Home};
@@ -80,7 +80,7 @@ fn a_keyed_proposal_is_written_to_the_outbox_once() {
 
 #[test]
 fn a_red_that_says_ingest_is_stuck_waits_in_the_outbox_like_any_runner_row() {
-    // The ingest bypass went in ar-8168: no watch red files past the outbox.
+    // No watch red files past the outbox.
     let h = Home::new("ingest-red");
     let key = "check(watch): intake-stuck tripped since";
     let out = add_as(
