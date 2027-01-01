@@ -19,6 +19,7 @@ use crate::ask::sys::{run, Opt};
 use crate::dispatch_constants::{
     DISPATCH_TWIN_CHARS, DISPATCH_TWIN_DAYS, DISPATCH_TWIN_MIN, DISPATCH_TWIN_TOP,
 };
+use agent_core::md;
 use agent_core::sheet_rows::is_row_id;
 use fleet_base::call::say;
 use fleet_base::json::{self, Value};
@@ -467,7 +468,7 @@ fn work(rows: &str) -> String {
         .collect();
     let rows = json::values(rows);
     // Each row's text, then each item's title (else its task's first line), as the titles the row
-    // grammar's home, `notes row parse`, reads out of them: no type, area, hashtag or stamp.
+    // grammar's home, `agent_core::md`, reads out of them: no type, area, hashtag or stamp.
     let flat = |s: String| s.replace(['\r', '\n', '\t'], " ");
     let texts: Vec<String> = rows
         .iter()
@@ -485,19 +486,7 @@ fn work(rows: &str) -> String {
             })
         }))
         .collect();
-    let parsed = sys::read(&["notes", "row", "parse"], Some(&(texts.join("\n") + "\n")));
-    if !parsed.ok() {
-        say(
-            sys::TOOL,
-            "judge: notes row parse failed, so no row is shown the work near it",
-        );
-        return String::new();
-    }
-    let titles: Vec<String> = parsed
-        .out
-        .split('\n')
-        .map(|l| l.split('\t').nth(2).unwrap_or("").to_string())
-        .collect();
+    let titles: Vec<String> = texts.iter().map(|t| md::row_title_field(t)).collect();
     near(&rows, &items, &titles)
 }
 

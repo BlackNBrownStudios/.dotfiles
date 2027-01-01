@@ -593,14 +593,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".reap");
         let _mine = std::fs::File::create(&path).unwrap();
-        // A parallel test's fork holds every open fd until it execs (#8064's CI: "14992 dispatch::locks
-        // (parent <this test binary>)"), so the read is checked for this process only, entry by entry.
-        let me = |out: &str| {
-            let pid = format!("{} ", std::process::id());
-            out.split("; ").any(|e| e.starts_with(&pid))
-        };
+        // Another test thread's fork holds this process's fds until it execs, so a holder list may name that child
+        // too (ar-12346 CI): the assertions read this process's line and the sh child's, never the whole list.
+        let me = std::process::id();
+        let names = |out: &str, head: &str| out.split("; ").any(|l| l.starts_with(head));
         let out = file_holders(&path);
-        assert!(!me(&out), "this process is never named: {out}");
+        assert!(
+            !names(&out, &format!("{me} ")),
+            "this process is never named: {out}"
+        );
         // The child says it holds the file before the read, and holds it until its stdin closes.
         let mut child = fleet_base::spawn(
             std::process::Command::new("sh")
@@ -619,8 +620,7 @@ mod tests {
         .unwrap();
         assert_eq!(said, "held\n");
         let out = file_holders(&path);
-        let held = format!("{} sh (parent {} ", child.id(), std::process::id());
-        let named = out.split("; ").any(|e| e.starts_with(&held)) && !me(&out);
+        let named = names(&out, &format!("{} sh (parent {me} ", child.id()));
         drop(child.stdin.take());
         child.wait().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
