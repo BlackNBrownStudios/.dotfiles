@@ -1282,7 +1282,7 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
             ],
         );
         let s = script();
-        s.ok("runs?branch=", &answer);
+        s.ok("runs?branch=", &answer).ok("runs/31/artifacts", "");
         s.ok("tests.yml/dispatches", "");
         no_ci(&s);
         let t = short(&base);
@@ -1363,7 +1363,8 @@ fn a_port_tip_whose_dispatched_run_is_building_or_failed_is_named_and_none_is_st
         let mut f = Fx::new("ov-port-run");
         let tip = onto_port(&mut f);
         let s = script();
-        s.ok("runs?branch=", &tip_runs(&[run]));
+        s.ok("runs?branch=", &tip_runs(&[run]))
+            .ok("runs/31/artifacts", "");
         port_runs(&s, &tip);
         let remedy = remedy.replace("{t}", short(&tip));
         assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));

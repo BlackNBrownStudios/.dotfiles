@@ -385,11 +385,11 @@ impl Land {
     fn merge(&mut self) -> Gate {
         // The queue wait is one op, so wait_handoff cannot run on its polls: the op exits 6 at --handoff, still queued.
         // A refused handoff is tried once, so the second run has no --handoff: queued already, it waits for the merge, a
-        // removal or the cap, reading its entry from the first run's --since. A --partial landing waits on: handed off,
-        // its PR would merge with partial: unset (mark_partial), and reap would close the item (ar-11411).
+        // removal or the cap, reading its entry from the first run's --since.
         let since = fleet_base::clock::now_f64() as i64;
         let r = loop {
-            let handoff = (!self.c.partial && self.handoff_armed())
+            let handoff = self
+                .handoff_armed()
                 .then(|| self.waited())
                 .transpose()?
                 .map(|w| self.k.handoff_after as i64 - w as i64);

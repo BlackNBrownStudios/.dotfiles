@@ -623,7 +623,10 @@ impl<'a> Trees<'a> {
         };
         match newest {
             Some((id, status, _)) if status != "completed" => {
-                building();
+                // One that kept its build already fits nothing here, and its end brings no other.
+                if !kept_bin(repo, &id) {
+                    building();
+                }
                 format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green")
             }
             Some((id, _, conclusion)) if conclusion == "success" => format!("tests.yml run {id} on {branch} built its tip {tip} green but left no fleet-bin that fits: `gh run rerun {id} -R {repo}`, then re-run agent-land once it is green"),
@@ -724,10 +727,12 @@ fn newest_run(
     gh(&["api", &runs]).and_then(|out| tip_run(&out))
 }
 
-/// Whether the tests.yml run on the base branch's tip SHA ended, whatever its conclusion: the gate's next run reads that.
+/// Whether the tests.yml run on the base branch's tip SHA kept its fleet-bin, which its first job uploads long before the
+/// run ends, or ended, whatever its conclusion: the gate's next run reads which.
 pub fn tip_built(c: &Ctx, sha: &str) -> Result<bool, String> {
-    let run = newest_run(&Conf::from_env(c).repo, &c.base, sha)?;
-    Ok(run.is_some_and(|(_, status, _)| status == "completed"))
+    let repo = Conf::from_env(c).repo;
+    let run = newest_run(&repo, &c.base, sha)?;
+    Ok(run.is_some_and(|(id, status, _)| status == "completed" || kept_bin(&repo, &id)))
 }
 
 /// The newest run in OUT (the runs API's answer, newest first) that is not a pull request's, as (id, status,
@@ -813,16 +818,19 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
     Ok(runs
         .lines()
         .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-        .find(|id| {
-            gh(&[
-                "api",
-                &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
-                "--jq",
-                ".artifacts[] | select(.expired | not) | .id",
-            ])
-            .is_ok_and(|a| !a.trim().is_empty())
-        })
+        .find(|id| kept_bin(repo, id))
         .map(str::to_string))
+}
+
+/// Whether tests.yml run ID kept an unexpired `fleet-bin` artifact; a failed read is no.
+fn kept_bin(repo: &str, id: &str) -> bool {
+    gh(&[
+        "api",
+        &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
+        "--jq",
+        ".artifacts[] | select(.expired | not) | .id",
+    ])
+    .is_ok_and(|a| !a.trim().is_empty())
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private

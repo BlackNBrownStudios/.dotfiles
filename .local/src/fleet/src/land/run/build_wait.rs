@@ -32,7 +32,7 @@ impl Land {
         }
     }
 
-    /// Wait until the run on TIP ended, the base moved on to a tip with a build of its own, or DEADLINE.
+    /// Wait until the run on TIP kept its build or ended, the base moved on to a tip with a build of its own, or DEADLINE.
     fn tip_wait(&mut self, tip: &str, deadline: u64) -> Gate {
         while self.secs() < deadline {
             self.wait_handoff("base build")?;
@@ -70,6 +70,8 @@ mod tests {
     const TIP: &str = "aaaaaaaaaaaaaaaa";
     const RUNS: &str = "tests.yml/runs?branch=main&head_sha=aaaaaaaaaaaaaaaa";
 
+    const KEPT: &str = "runs/31/artifacts";
+
     fn run(status: &str) -> String {
         format!(
             r#"{{"workflow_runs":[{{"id":31,"event":"merge_group","status":"{status}","conclusion":null}}]}}"#
@@ -94,11 +96,39 @@ mod tests {
         s.ok("agent-core forge fetch", "")
             .ok("git rev-parse origin/main", TIP)
             .ok(RUNS, &run("in_progress"))
-            .ok(RUNS, &run("completed"));
+            .ok(RUNS, &run("completed"))
+            .ok(KEPT, "");
         let ran = Cell::new(0);
         assert_eq!(scripted(&s, "").gate_built(passes_at(2, &ran)), Ok(()));
         // The gate clones two trees, so a read of a run still going never runs it.
         assert_eq!((ran.get(), s.count(RUNS)), (2, 2));
+    }
+
+    #[test]
+    fn a_run_that_kept_its_build_is_not_waited_out() {
+        // The job that uploads fleet-bin ends long before the run's suites do.
+        let s = checkout();
+        s.ok("agent-core forge fetch", "")
+            .ok("git rev-parse origin/main", TIP)
+            .ok(RUNS, &run("in_progress"))
+            .ok(KEPT, "")
+            .ok(KEPT, "5");
+        let ran = Cell::new(0);
+        assert_eq!(scripted(&s, "").gate_built(passes_at(2, &ran)), Ok(()));
+        assert_eq!((ran.get(), s.count(RUNS), s.count(KEPT)), (2, 2, 2));
+    }
+
+    #[test]
+    fn a_partial_or_failing_landing_is_not_armed_to_hand_off() {
+        let s = checkout();
+        s.env("AGENT_QUEUE_ITEM", "ship");
+        let mut l = scripted(&s, "");
+        (l.c.item, l.k.handoff_after) = ("ship".into(), 1);
+        assert!(l.handoff_armed());
+        l.c.partial = true;
+        assert!(!l.handoff_armed());
+        (l.c.partial, l.c.verdict) = (false, "fail".into());
+        assert!(!l.handoff_armed());
     }
 
     #[test]

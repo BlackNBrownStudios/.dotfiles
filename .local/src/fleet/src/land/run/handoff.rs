@@ -38,11 +38,15 @@ fn store() -> Option<std::path::PathBuf> {
 
 impl Land {
     /// This landing may hand its item off: the item's own session (no dry run), HANDOFF_AFTER on, not tried yet, no outage wait.
+    /// A --partial or `--verdict fail` landing waits on: the run that takes a handed-off PR has neither flag, so it would
+    /// merge with partial: unset (mark_partial) and reap would close the item (ar-11411).
     pub(super) fn handoff_armed(&self) -> bool {
         self.k.handoff_after > 0
             && !self.handoff_off
             && self.c.own_run()
             && self.outage.open.is_empty()
+            && !self.c.partial
+            && self.c.verdict != "fail"
     }
 
     /// Hand the item off and exit once this landing has waited past `handoff_after` on WHAT (its checks, or its merge
