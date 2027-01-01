@@ -136,13 +136,12 @@ fn changed_files_match_the_cut_inputs() {
 fn the_prepare_row_is_one_the_agent_board_takes() {
     let [text, goal, check] = prepare_row(
         "game v1.2.0",
-        "v1.2.0",
         "develop",
-        "api/package.json",
-        "main is at 1.1.9",
+        "main lacks g-2",
+        "main has the commits of g-2",
     );
     let typed = agent_core::md::row_type_area(&format!("- [ ] {text}"));
     assert_eq!(typed, Some(("run".into(), "release".into())), "{text}");
     assert!(goal.starts_with("goal: main holds game v1.2.0"), "{goal}");
-    assert_eq!(check, "check: api/package.json on main reads 1.2.0");
+    assert_eq!(check, "check: main has the commits of g-2");
 }

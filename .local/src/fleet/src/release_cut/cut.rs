@@ -19,11 +19,11 @@ const SHA_LEN: usize = 10; // mechanism: the log lines' sha width, which tests r
 /// The agent row that asks for a release PR from BR: its title and its brief's `goal:` and `check:`.
 /// The agent board refuses a title that is not `type(area): title` and parks a row with no brief
 /// (notes-cli docs/board.md, "The task row").
-pub(super) fn prepare_row(nv: &str, ver: &str, br: &str, file: &str, reason: &str) -> [String; 3] {
+pub(super) fn prepare_row(nv: &str, br: &str, reason: &str, check: &str) -> [String; 3] {
     [
         format!("run(release): prepare {nv}: open and land its release PR from {br} to {OWNER_BRANCH}, up to the owner's ship command; {reason} #size/s"),
         format!("goal: {OWNER_BRANCH} holds {nv}, so release-cut can cut it"),
-        format!("check: {file} on {OWNER_BRANCH} reads {}", crate::text::unprefix(ver, 'v')),
+        format!("check: {check}"),
     ]
 }
 
@@ -405,8 +405,8 @@ impl Cut {
         }
     }
 
-    /// A row on the project's sheet; else notes' exit and the line that says why. 0 filed, 4 waits in the outbox for
-    /// inbox-triage, 3 an open twin holds it: each means the row exists.
+    /// A row on the project's sheet; else notes' exit and the line that says why. 0 filed, 4 waits in the
+    /// outbox for inbox-triage, 3 an open twin holds it: each means the row exists.
     fn cut_row(&self, cause: &str, text: &str, flags: &[&str]) -> Result<(), String> {
         let mut args = vec![
             "notes",
@@ -511,11 +511,11 @@ impl Cut {
         true
     }
 
-    /// The cut waits on a release PR to OWNER_BRANCH, for REASON. No dispatch and no fail: said and
+    /// The cut waits on a release PR to OWNER_BRANCH, for REASON, until CHECK is true. No dispatch and no fail: said and
     /// named in the outcome every pass, and filed once per REASON as an agent row, since nothing else
     /// asks for that PR. A cut sent before the hold is forgotten: its failure is no news, and its sha
     /// can be cut again.
-    fn hold(&mut self, reason: &str, why: &str) {
+    fn hold(&mut self, reason: &str, check: &str, why: &str) {
         let (nv, name, ver, br) = (
             self.nv(),
             self.name.clone(),
@@ -531,8 +531,7 @@ impl Cut {
         if self.dry || held.is_some_and(|h| trim(&h) == reason) {
             return;
         }
-        let file = json::text_at(&self.cfg, "version_file");
-        let [text, goal, check] = prepare_row(&nv, &ver, &br, &file, reason);
+        let [text, goal, check] = prepare_row(&nv, &br, reason, check);
         if let Err(e) = self.cut_row(
             &format!("release-cut:prepare:{name}@{ver}"),
             &text,
@@ -594,7 +593,8 @@ impl Cut {
             if sort_v(h, v).then_with(|| h.cmp(v)) == Ordering::Greater {
                 self.fail(&format!("{nv}: {OWNER_BRANCH} is already at {h}, past the open version, so it can never be cut ({why})"));
             } else {
-                self.hold(&format!("{OWNER_BRANCH} is at {h}"), why);
+                let check = format!("{file} on {OWNER_BRANCH} reads {v}");
+                self.hold(&format!("{OWNER_BRANCH} is at {h}"), &check, why);
             }
             return false;
         }
@@ -610,7 +610,8 @@ impl Cut {
         }
         let lacks = lacking(&self.need, &self.unpromoted);
         if !lacks.is_empty() {
-            self.hold(&format!("{OWNER_BRANCH} lacks{lacks}"), why);
+            let check = format!("{OWNER_BRANCH} has the commits of{lacks}");
+            self.hold(&format!("{OWNER_BRANCH} lacks{lacks}"), &check, why);
             return false;
         } else if !self.dry {
             self.rm(&format!("unpromoted/{}@{}", self.name, self.ver));

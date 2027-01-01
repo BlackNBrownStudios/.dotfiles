@@ -492,6 +492,8 @@ develop_owner() {
   run "$BIN"
   assert_success
   assert_output --partial 'game v1.2.0: ready to cut, but main lacks g-2: filed the row'
+  # Main already reads v1.2.0 here, so the row's check names the commits, not the version.
+  grep -qF -- '--detail check: main has the commits of g-2 --origin' "$F/ptask"
   board - g-1:open g-5:done:urgent:bbb2222:i
   echo '{"status":"ahead"}' > "$F/compare"
   run "$BIN"
