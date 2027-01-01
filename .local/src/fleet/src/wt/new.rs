@@ -328,7 +328,9 @@ fn remote(run: &Run, host: &str, dir: &str, pin: &str) -> Result<(), String> {
 /// panel_ensure_session, plus the one thing it cannot do: a session for `name` rooted in `dir`,
 /// running the run's command (through its staged file) when one is set. True when it exists after.
 pub fn ensure_session(run: &Run, name: &str, dir: &str) -> bool {
-    if ok(state::tmux(run, None).args(["has-session", "-t", format!("={name}").as_str()])) {
+    // Through `output`, the call seam a test scripts.
+    let asked = |c: &mut Command| fleet_base::output(c).is_ok_and(|o| o.status.success());
+    if asked(state::tmux(run, None).args(["has-session", "-t", format!("={name}").as_str()])) {
         return true;
     }
     let Ok((cmd, file)) = staged(&run.new_cmd) else {
@@ -339,7 +341,7 @@ pub fn ensure_session(run: &Run, name: &str, dir: &str) -> bool {
     if !cmd.is_empty() {
         c.arg(&cmd);
     }
-    if ok(&mut c) {
+    if asked(&mut c) {
         return true;
     }
     if !file.is_empty() {

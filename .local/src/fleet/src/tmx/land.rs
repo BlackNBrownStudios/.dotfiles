@@ -818,6 +818,7 @@ mod tests {
         let worker = format!("{}@lab", crate::hosts::this_host());
         s.env("TMUX_SERVERS_DIR", "/nonexistent")
             .ok("attach -t =w", "")
+            .ok("tmux -L hub new-session -A -d -s hub", "")
             .ok("tmux -L hub list-sessions", "notes\n")
             .ok("has-session -t =notes", "")
             .ok("select-window -t notes:2", "")

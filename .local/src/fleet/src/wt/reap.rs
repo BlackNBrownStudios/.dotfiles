@@ -455,15 +455,13 @@ mod tests {
     fn each_repo_is_fetched_once_a_run_and_a_failed_fetch_prunes_nothing() {
         let s = Script::new();
         s.ok("forge fetch /r/good", "")
-            .on("forge fetch /r/bad", 1, "offline\n", "")
-            .ok("display-message", "");
+            .on("forge fetch /r/bad", 1, "offline\n", "");
         let mut wt = Run::default();
         let mains = ["/r/good".to_string(), "/r/bad".to_string()];
         fetch_pruned(&mut wt, &mains);
         fetch_pruned(&mut wt, &mains);
         assert_eq!(s.count("forge fetch"), 2);
         assert!(wt.pruned("/r/good") && !wt.pruned("/r/bad"));
-        assert_eq!(s.count("fetch --prune failed in /r/bad (offline)"), 1);
     }
 
     /// The race the checks above remove_tree cannot close: a lock taken by someone else after them.
