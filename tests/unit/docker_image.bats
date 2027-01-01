@@ -223,7 +223,7 @@ FAKE
   assert_failure
 }
 
-# The rust job's pod books 4 cores (LINUX_RUNNER_RUST): every crate's run gates 4 at once with 1
+# The rust job's runner has 4 cores: every crate's run gates 4 at once with 1
 # rustc each, a pick of fewer units gives each its share, and a 1-CPU pod gates one (ar-9048). Two
 # members of one workspace are one unit: they share its target/ (tests/rust.sh --units, ar-10965).
 @test "on CI the crate gate runs as many units at once as the pod books CPUs, at most the picked ones" {
