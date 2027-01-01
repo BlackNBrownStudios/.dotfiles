@@ -128,6 +128,11 @@ cost() { "$AU" fleet-cost --json | jq -c "$1 | walk(if type == \"number\" then .
   run cost '[.by_runner.shepherd.usd, .by_runner.dream.measured, .by_account["claude-bnb"].measured, .by_origin.interactive.measured]'
   assert_success
   assert_output '[4,10,10,2]'
+  # a rotation takes the call out of the live log, and the session keeps its runner and account
+  gzip -c "$AGENTCTL_STATE_DIR/calls.jsonl" > "$AGENTCTL_STATE_DIR/calls.jsonl.1.gz"
+  : > "$AGENTCTL_STATE_DIR/calls.jsonl"
+  run cost '[.by_runner.dream.measured, .by_account["claude-bnb"].measured]'
+  assert_output '[10,10]'
 }
 
 @test "billed sessions costing more than their transcripts sets the helper line on the unbilled ones, with its range" {

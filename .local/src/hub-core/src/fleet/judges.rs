@@ -182,6 +182,7 @@ impl Row for AskVerdict {
         &["when", "project", "type", "said", "question", "why", "you"];
     const STATES: &'static [&'static str] = &ASK_FILTERS;
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["when", "question"];
     const LEAD: &'static str = "question";
     const GLANCE: &'static [&'static str] = &["said", "why", "you"];
     const STATUS: &'static str = "said";

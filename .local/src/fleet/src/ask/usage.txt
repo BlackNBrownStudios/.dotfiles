@@ -146,6 +146,7 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       something still holds back to pending (agent-ask-due.service,
                                       which fleet-state.service starts each pass)
   agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it
+                                      was posted, each whose PRs all merged or closed since it
                                       was posted, each today or tonight ask once its day is over
                                       (DATED_HOURS), and each audit older than AUDIT_HOURS or on a
                                       row whose item landed since it was posted, and each ask whose

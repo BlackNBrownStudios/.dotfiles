@@ -85,6 +85,7 @@ impl Row for Provider {
     const COLUMNS: &'static [&'static str] = &["provider", "state", "incident"];
     const STATES: &'static [&'static str] = &["all", "incident", "unreachable"];
     const FACETS: &'static [&'static str] = &["state"];
+    const KEY: &'static [&'static str] = &["provider"];
     const LEAD: &'static str = "provider";
     const GLANCE: &'static [&'static str] = &["state"];
     const STATUS: &'static str = "state";

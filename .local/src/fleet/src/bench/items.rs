@@ -2,6 +2,7 @@
 //! item: its session ids, the PRs it names, and what the outcome rows of its sessions say of
 //! those PRs. The one home of those rules.
 
+pub use crate::lost_closes::landed;
 use crate::queue;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
@@ -37,11 +38,6 @@ pub fn sids(item: &Value) -> Vec<&str> {
         .split(' ')
         .filter(|s| !s.is_empty())
         .collect()
-}
-
-/// `.outcome == "landed"`, the outcome agent-queue stamps on a done item.
-pub fn landed(item: &Value) -> bool {
-    item.at("outcome").as_str() == Some("landed")
 }
 
 /// What a landed rate is over: `.outcome | IN("landed", "no-pr", "failed")`.
@@ -107,7 +103,7 @@ fn pr_at(b: &[u8], i: usize) -> Option<(usize, &[u8], &[u8])> {
 
 /// A PR key (`owner/repo#N`) under one canonical slug: its repo lowercased, then mapped by
 /// `moved` (ci_moved: lowercase old slug -> the slug GitHub answers) and lowercased, so a PR
-/// recorded under two slugs of a moved repo is one key (kpi.sh's `canon`, ar-9451).
+/// recorded under two slugs of a moved repo is one key (ar-9451).
 pub fn canon(key: &str, moved: &Value) -> String {
     let (repo, rest) = key.split_at(key.find('#').unwrap_or(key.len()));
     let repo = repo.to_lowercase();

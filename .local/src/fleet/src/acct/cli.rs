@@ -295,8 +295,7 @@ pub fn run(args: &[String]) -> i32 {
 
 /// A verb missing its argument: exit 1, as bash's `${1:?usage: ...}` did.
 fn need(usage: &str) -> i32 {
-    eprintln!("usage: {usage}");
-    1
+    crate::die("usage", 1, usage)
 }
 
 fn rows_json(rows: Vec<Value>) -> String {
