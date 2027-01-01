@@ -48,9 +48,8 @@ pub fn group_of(reason: &str) -> &'static str {
     match reason {
         "" | QUEUED => NEXT,
         UNSORTED => UNSORTED,
-        "row" | "pr" | "file" | "area" | "child" | "plan" | "hold" | "nightly" | "outbox" => {
-            PLANNED
-        }
+        "row" | "pr" | "file" | "area" | "child" | "plan" | "hold" | "nightly" | "outbox"
+        | MACHINE => PLANNED,
         "date" => SCHEDULED,
         "ask" | "secret" | "held" | "signoff" | "yours" | "project" => ON_HUMAN,
         "off" => OFF_BOARD,
@@ -68,6 +67,10 @@ pub fn unstarted(state: &str, group: Option<&RowGroup>) -> bool {
 pub const DEAD_GATE: &str = "gate";
 /// The reason of a row the queue holds and no session has started.
 pub const QUEUED: &str = "queued";
+/// The reason of a row behind an ask its check answers (`asks::Ask::machine_wait`).
+pub const MACHINE: &str = "machine";
+/// The reason of one whose check is late (`asks::Ask::check_late`).
+pub const MACHINE_STUCK: &str = "machine-stuck";
 
 /// One row's group as dispatch wrote it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -102,6 +105,8 @@ impl RowGroup {
 pub fn says(reason: &str) -> &str {
     match reason {
         "ask" => "waiting on your answer",
+        MACHINE => "waiting for its check to pass",
+        MACHINE_STUCK => "its check has waited past completed waits' p99",
         "secret" => "waiting on a secret from you",
         "hold" => "under a hold",
         "held" => "held until you release it",
@@ -223,8 +228,8 @@ pub fn row_key(project: &str, id: &str) -> (String, String) {
 }
 
 /// The one group an open agent row is in: the record's, save that a row its sheet marks `doing` is
-/// [`STARTED`], which a pass may not have seen yet, unless its item is only [`QUEUED`]. A row the
-/// record does not hold is [`UNSORTED`]. None with no record to ask, save for a `doing` row.
+/// [`STARTED`], which a pass may not have seen yet, unless its item is only [`QUEUED`] or behind a
+/// machine's check. A row the record does not hold is [`UNSORTED`]. None with no record to ask, save for a `doing` row.
 pub fn place(doing: bool, project: &str, id: &str, record: Option<&ByRow>) -> Option<RowGroup> {
     let of = |group: &str, reason: &str| RowGroup {
         group: group.into(),
@@ -233,7 +238,11 @@ pub fn place(doing: bool, project: &str, id: &str, record: Option<&ByRow>) -> Op
     };
     let said = record.map(|by| by.get(&row_key(project, id)).copied());
     match said {
-        Some(Some(g)) if !doing || g.reason == QUEUED => Some(g.clone()),
+        Some(Some(g))
+            if !doing || matches!(g.reason.as_str(), QUEUED | MACHINE | MACHINE_STUCK) =>
+        {
+            Some(g.clone())
+        }
         _ if doing => Some(of(STARTED, "")),
         Some(_) => Some(of(UNSORTED, UNSORTED)),
         None => None,
@@ -512,6 +521,19 @@ mod tests {
             })
             .collect();
         counted(&rows, Ok(record.as_of))
+    }
+
+    #[test]
+    fn a_doing_row_whose_item_is_behind_a_check_is_not_started() {
+        for (reason, group) in [(MACHINE, PLANNED), (MACHINE_STUCK, STUCK), ("row", STARTED)] {
+            let said = RowGroup {
+                group: group_of(reason).into(),
+                reason: reason.into(),
+                on: "x".into(),
+            };
+            let by = HashMap::from([(row_key("demo", "dm-1"), &said)]);
+            assert_eq!(place(true, "demo", "dm-1", Some(&by)).unwrap().group, group);
+        }
     }
 
     #[test]

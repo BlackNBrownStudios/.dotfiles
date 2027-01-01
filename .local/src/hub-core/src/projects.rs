@@ -1020,7 +1020,9 @@ fn unlinked(project: &str, title: &str) -> Shown {
 /// Whether `r` is a row DOING and HOT count: one OPEN counts, the open version's in the human and
 /// agent lanes (nothing aimed at a later release), not yet done, none in Waiting.
 fn in_open(r: &crate::tasks::Row, c: &Card) -> bool {
-    r.state != "done" && !r.in_waiting() && (r.version.is_none() || r.version == c.version)
+    r.wire.state != "done"
+        && !r.in_waiting()
+        && (r.wire.version.is_none() || r.wire.version == c.version)
 }
 
 /// The cards, in flight first (running, then waiting), then by closes in 7 days, then name.
@@ -1078,16 +1080,16 @@ fn add_feed(cards: &mut [Card], f: &Feed) {
         }
     }
     for r in &f.rows {
-        let Some(p) = r.project.as_deref() else {
+        let Some(p) = r.wire.project.as_deref() else {
             continue;
         };
         let Some(c) = cards
             .iter_mut()
-            .find(|c| c.project == p && c.profile == r.profile)
+            .find(|c| c.project == p && c.profile == r.wire.profile)
         else {
             continue;
         };
-        c.requested += usize::from(r.requested);
+        c.requested += usize::from(r.wire.requested);
         if in_open(r, c) {
             c.doing += usize::from(r.doing());
             c.hot += usize::from(r.hot());

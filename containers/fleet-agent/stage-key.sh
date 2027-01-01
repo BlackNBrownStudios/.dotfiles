@@ -62,3 +62,4 @@ case ${1:-} in
   *) echo "usage: stage-key.sh os|base|tools" >&2; exit 2 ;;
 esac
 { echo "$1"; echo "$text"; git ls-files -s -- "${paths[@]}"; } | sha256sum | cut -c1-16
+# Rust or bash: Bash: not agent system (CI and the worker image's build: a job or image-stage step, like the installer, that reads no agent store) | carried by: stays | system: none
