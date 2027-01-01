@@ -80,6 +80,18 @@ fn merged_bases(vals: &[Value]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// `number \t workflow file`, a line per red workflow of each open PR (the store's `red_workflows`).
+fn red_workflows(vals: &[Value]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for pr in vals.iter().flat_map(open) {
+        for wf in pr.at("red_workflows").items() {
+            let (n, wf) = (json::tsv_cell(pr.at("number"))?, json::tsv_cell(wf)?);
+            out.push(format!("{n}\t{wf}"));
+        }
+    }
+    Ok(out)
+}
+
 /// Write `<key>.<ext>` with `lines`; on an error, an empty file and `what` to name unreadable.
 fn land(
     key: &str,
@@ -96,7 +108,7 @@ fn land(
 }
 
 /// The rows of a repo's PR list (`text`, the store's JSON), with its files written beside `key`:
-/// mq and bases. Err when the list is not the store's (then nothing is written); Ok carries the rows and the
+/// mq, bases and redwf. Err when the list is not the store's (then nothing is written); Ok carries the rows and the
 /// files it could not read, by the name `fills::store_fill` reports them.
 pub fn fill(key: &str, text: &str) -> Result<(Vec<String>, Vec<&'static str>), String> {
     let vals = values(text)?;
@@ -110,6 +122,7 @@ pub fn fill(key: &str, text: &str) -> Result<(Vec<String>, Vec<&'static str>), S
     let mq = numbers(&vals, |p| Ok(p.at("merge_queue") == &Value::Bool(true)));
     bad.extend(land(key, "mq", mq, "merge queue"));
     bad.extend(land(key, "bases", merged_bases(&vals), "bases"));
+    bad.extend(land(key, "redwf", red_workflows(&vals), "red workflows"));
     Ok((rows, bad))
 }
 
@@ -188,9 +201,9 @@ mod tests {
         let k = s.0.join("k").display().to_string();
         let list = r#"[
           {"branch":"c","number":30,"state":"OPEN","ci":"PASS","head_sha":"h30","red":"","draft":true,"base":"a"},
-          {"branch":"a","number":9,"state":"OPEN","ci":null,"red":"j1","draft":false,"merge_queue":true},
+          {"branch":"a","number":9,"state":"OPEN","ci":null,"red":"j1","draft":false,"merge_queue":true,"red_workflows":["a.yml","b.yml"]},
           {"number":7,"state":"OPEN"},
-          {"branch":"b","number":5,"state":"MERGED","base":"main"}
+          {"branch":"b","number":5,"state":"MERGED","base":"main","red_workflows":["c.yml"]}
         ]"#;
         let (rows, bad) = fill(&k, list).unwrap();
         assert_eq!(rows[0], "c\t30\tOPEN\tPASS\th30\t\ttrue\ta");
@@ -202,6 +215,7 @@ mod tests {
         assert!(bad.is_empty());
         assert_eq!(read(&s, "mq"), "9\n");
         assert_eq!(read(&s, "bases"), "5\tmain\n", "merged PRs only");
+        assert_eq!(read(&s, "redwf"), "9\ta.yml\n9\tb.yml\n", "open PRs only");
     }
 
     #[test]

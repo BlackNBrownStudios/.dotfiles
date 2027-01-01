@@ -5,8 +5,8 @@
 
 use super::sys::{self, fm_drop, fm_set, Env};
 use super::{
-    answer, board, check, consent, delay, err, floor, judge, learn, list, relay, route, session,
-    Say,
+    answer, board, check, consent, delay, err, floor, judge, learn, list, prs, relay, route,
+    session, Say,
 };
 use crate::child::{self, Opt};
 use crate::store::set;
@@ -728,6 +728,8 @@ fn dated_word(question: &str) -> Option<String> {
 /// on, `<project> <id> <action> <reason>`; with `dry` it only prints them.
 ///   - A question that names a board row the human answered an ask on after it was posted is
 ///     cancelled as a duplicate of that answer, when no live session waits on it.
+///   - An ask whose question names only PRs that have all merged or closed, the last after it was
+///     posted, is cancelled as moot, a live session's too, once that session is told so.
 ///   - An audit whose row's queue item landed after it was posted is cancelled as moot.
 ///   - An ask whose task row was dropped, with no hand-off and no open row gated on it, is
 ///     cancelled as moot, the drop's words its evidence.
@@ -767,25 +769,17 @@ pub fn expire(env: &Env, dry: bool) -> Out {
         let queue = env.queue();
         let unheld = queue.read && !queue.waits(&id);
         let free = unheld && ask.get("check").is_empty();
-        let mut moot = if free && !parked {
-            rules.moot(env, &ask, born)
-        } else if unheld {
-            Moot {
-                dropped: rules.dropped(env, &ask),
-                ..Moot::default()
-            }
-        } else {
-            Moot::default()
-        };
-        if moot.any() && any_session(env, &ask) {
-            moot = Moot::default();
-        }
+        let moot = rules.standing(env, &ask, born, (unheld, free && !parked));
         if parked && !moot.any() {
             continue;
         }
+        let prs_done = moot.prs.is_some();
         let Some((act, why)) = rules.action(env, &ask, moot, (born, now), free) else {
             continue;
         };
+        if prs_done && !dry && !super::deliver::tell_withdrawn(env, &ask, &why) {
+            continue;
+        }
         out += &format!("{}\t{id}\t{act}\t{why}\n", ask.get("project"));
         if dry {
             continue;
@@ -809,11 +803,12 @@ fn any_session(env: &Env, a: &Ask) -> bool {
         .any(|s| session::alive(s).unwrap_or(true))
 }
 
-/// What makes a pending ask moot: a board row the human answered since (`row`, ask id, said), an
-/// audit whose row landed (`row`, pr), the row its task works dropped (`row`, the drop's words), or
+/// What makes a pending ask moot: every PR it names done (how each ended), a board row the human
+/// answered since (`row`, ask id, said), an audit whose row landed (`row`, pr), the row its task works dropped (`row`, the drop's words), or
 /// the day its question named passing (the word).
 #[derive(Default)]
 struct Moot {
+    prs: Option<String>,
     row: Option<(String, String, String)>,
     landed: Option<(String, String)>,
     dropped: Option<(String, String)>,
@@ -822,10 +817,17 @@ struct Moot {
 
 impl Moot {
     fn any(&self) -> bool {
-        self.row.is_some()
+        self.prs.is_some()
+            || self.row.is_some()
             || self.landed.is_some()
             || self.dropped.is_some()
             || self.dated.is_some()
+    }
+
+    /// Whether a live session that waits on the ask keeps it open. Not once its PRs are all done: an
+    /// idle session stays alive for days, so it is told the ask is withdrawn instead (ar-12903).
+    fn session_keeps(&self) -> bool {
+        self.any() && self.prs.is_none()
     }
 }
 
@@ -836,6 +838,7 @@ struct Expiry {
     dated_h: i64,
     codes: Vec<String>,
     answers: HashMap<String, (i64, String, String)>,
+    prs: prs::Store,
     landed_rows: HashMap<String, Option<(i64, String)>>,
     /// Each task row read this pass: the drop's words when it is dropped with no hand-off.
     dropped_rows: HashMap<String, Option<String>>,
@@ -881,6 +884,7 @@ impl Expiry {
             dated_h: n(&conf[2]),
             codes,
             answers,
+            prs: prs::Store::default(),
             landed_rows: HashMap::new(),
             dropped_rows: HashMap::new(),
             open_gates: None,
@@ -888,10 +892,37 @@ impl Expiry {
         })
     }
 
+    /// What makes the ask moot with no live session that keeps it. `(unheld, all)`: an unheld ask has
+    /// at least the dropped-row rule, and `all` the rest.
+    fn standing(&mut self, env: &Env, ask: &Ask, born: i64, (unheld, all): (bool, bool)) -> Moot {
+        let moot = if all {
+            self.moot(env, ask, born)
+        } else if unheld {
+            Moot {
+                dropped: self.dropped(env, ask),
+                ..Moot::default()
+            }
+        } else {
+            Moot::default()
+        };
+        if moot.session_keeps() && any_session(env, ask) {
+            return Moot::default();
+        }
+        moot
+    }
+
     /// Why a free ask no one needs is moot, if it is.
     fn moot(&mut self, env: &Env, ask: &Ask, born: i64) -> Moot {
         let mut m = Moot::default();
         let question = ask.get("question");
+        // A resume command of its own is work the answer starts.
+        let own_resume = !(ask.get("resume").is_empty() || ask.get("resume") == self.reopen);
+        if !own_resume {
+            m.prs = self.prs.settled(question, ask.get("repo"), born);
+        }
+        if m.prs.is_some() {
+            return m;
+        }
         let named = if self.codes.is_empty() {
             None
         } else {
@@ -924,8 +955,7 @@ impl Expiry {
             return m;
         }
         m.dropped = self.dropped(env, ask);
-        if m.dropped.is_none() && (ask.get("resume").is_empty() || ask.get("resume") == self.reopen)
-        {
+        if m.dropped.is_none() && !own_resume {
             let now = env.now();
             m.dated = dated_due(question, born, self.dated_h)
                 .filter(|(_, due)| now >= *due)
@@ -1043,8 +1073,11 @@ impl Expiry {
     }
 }
 
-/// Why an ask is moot, when the sheet row or the landed work it asked about already settled it.
+/// Why an ask is moot, when the PRs it names, the sheet row or the landed work it asked about already settled it.
 fn moot_reason(moot: Moot, born: i64) -> Option<String> {
+    if let Some(ends) = moot.prs {
+        return Some(format!("moot: {ends} after this was asked"));
+    }
     if let Some((r, aid, said)) = moot.row {
         return Some(format!(
             "duplicate of {aid}: the human answered \"{said}\" on row {r} after this was asked"
@@ -1299,162 +1332,5 @@ fn batch_cut(env: &Env, today: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn codes() -> Vec<String> {
-        vec!["ar".into(), "hc".into()]
-    }
-
-    #[test]
-    fn a_question_names_one_row_as_a_whole_word() {
-        let named = |t: &str| row_named(&codes(), t);
-        assert_eq!(named("is ar-8089 done?"), Some("ar-8089".into()));
-        assert_eq!(named("(hc-820)"), Some("hc-820".into()));
-        assert_eq!(named("ar-5 and ar-5 again"), Some("ar-5".into()));
-        assert_eq!(named("ar-5 and ar-6"), None);
-        assert_eq!(named("nothing here"), None);
-        assert_eq!(named("bar-5"), None);
-        assert_eq!(named("ar-5x"), None);
-        assert_eq!(named("ar-5-b"), None);
-        assert_eq!(named("ar-5x ar-6"), Some("ar-6".into()));
-    }
-
-    #[test]
-    fn a_batch_line_with_no_tab_prints_whole_as_cut_does() {
-        let text = "2026-12-09\tab1\tp\trec\tq\ntabless\n2026-12-09\t\tp\n";
-        assert_eq!(ids_of(text), vec!["ab1", "tabless"]);
-        assert_eq!(rows_of(text), "ab1\tp\trec\tq\ntabless\n\tp\n");
-    }
-
-    #[test]
-    fn a_dated_question_names_its_word() {
-        assert_eq!(dated_word("Keys for today?"), Some("today".into()));
-        assert_eq!(dated_word("today's keys"), Some("today".into()));
-        assert_eq!(dated_word("Ship todays build"), Some("today".into()));
-        assert_eq!(dated_word("this evening, ok?"), Some("this evening".into()));
-        assert_eq!(dated_word("a holiday"), None);
-        assert_eq!(dated_word("todayish"), None);
-    }
-
-    #[test]
-    fn a_live_wait_0_verdict_left_pending_is_picked_and_nothing_else() {
-        let cell = |level: &str, wait| delay::Cell {
-            rule: "t".into(),
-            level: level.into(),
-            wait,
-        };
-        let cells = delay::Live {
-            delay: vec![cell("repo", 0), cell("fleet", 30)],
-            ..delay::Live::default()
-        };
-        let ask = |extra: &str| {
-            Ask::parse(&format!(
-                "status: pending\njudge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\n{extra}"
-            ))
-        };
-        assert!(left_live(&cells, &ask("")));
-        assert!(live_untried(&cells, &ask("")));
-        // One try an ask: once stamped, the pass leaves it with the human.
-        assert!(!live_untried(
-            &cells,
-            &ask("judge_live_retried: 2026-12-10T10:00:00-0800\n")
-        ));
-        assert!(!left_live(&cells, &Ask::parse("status: pending\njudge: take-recommend\njudge_rule: t\njudge_level: fleet\nrecommend: a\n")));
-        assert!(!left_live(
-            &cells,
-            &ask("assume_at: 2026-12-09T10:00:00-0800\n")
-        ));
-        assert!(!left_live(&cells, &ask("judge_human_only: true\n")));
-        assert!(!left_live(&cells, &Ask::parse("status: answered\njudge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\n")));
-        assert!(!left_live(
-            &cells,
-            &Ask::parse(
-                "status: pending\njudge: human\njudge_rule: t\njudge_level: repo\nrecommend: a\n"
-            )
-        ));
-    }
-
-    #[test]
-    fn park_days_falls_back_to_normal_then_seven() {
-        assert_eq!(park_days("high=2 normal=5", "high"), "2");
-        assert_eq!(park_days("high=2 normal=5", "low"), "5");
-        assert_eq!(park_days("high=2", "low"), "7");
-        assert_eq!(park_days("", ""), "7");
-    }
-
-    /// An env over a scratch store holding pending ask `id` in `demo`, PARK_DAYS from `conf`.
-    fn park_env(s: &fleet_base::test_util::Scratch, conf: &str) -> Env {
-        use fleet_base::test_util::{logging_stub, write};
-        write(
-            &s.0.join("asks/demo/A1.md"),
-            "id: A1\nproject: demo\nstatus: pending\nquestion: go?\n",
-        );
-        write(
-            &s.0.join("asks/demo/D1.md"),
-            "id: D1\nproject: demo\nstatus: answered\nquestion: done?\n",
-        );
-        write(&s.0.join("park.conf"), conf);
-        let (conf, queue) = (s.0.join("park.conf"), logging_stub(&s.0, 0, ""));
-        Env::for_test(
-            s.0.join("asks"),
-            &[
-                ("AGENT_ASK_PARK_CONF", conf.to_str().unwrap()),
-                ("AGENT_ASK_QUEUE_CMD", &queue),
-            ],
-        )
-    }
-
-    #[test]
-    fn park_conf_reads_the_file_then_the_environment_then_the_default() {
-        let s = fleet_base::test_util::Scratch::new("park-conf");
-        let env = park_env(&s, "PARK_DAYS=\"high=3 low=9\" # days\nIDLE_DAYS=\n");
-        let got = park_conf(
-            &env,
-            &[("PARK_DAYS", ""), ("IDLE_DAYS", "3"), ("P9_NONE", "x")],
-        );
-        assert_eq!(got, ["high=3 low=9", "3", "x"]);
-        std::fs::remove_file(s.0.join("park.conf")).unwrap();
-        assert_eq!(park_conf(&env, &[("IDLE_DAYS", "3")]), ["3"]);
-    }
-
-    #[test]
-    fn park_with_parks_a_pending_ask_for_its_park_days_and_refuses_the_rest() {
-        let s = fleet_base::test_util::Scratch::new("park");
-        let env = park_env(&s, "PARK_DAYS=\"normal=3\"\n");
-        let said = |id: &str, env: &Env| {
-            let mut lines = Vec::new();
-            let rc = park_with(env, id, &mut |l| lines.push(l));
-            (rc, lines.join("\n"))
-        };
-        // A park drops a judge arm: an arm would answer the ask while the human is away.
-        fm_set(
-            &s.0.join("asks/demo/A1.md"),
-            &[
-                ("assume_answer", "fix"),
-                ("assume_at", "2099-01-01T00:00:00-0800"),
-            ],
-        );
-        let (rc, _) = said("A1", &env);
-        assert_eq!(rc, 0);
-        let parked = Ask::parse(&std::fs::read_to_string(s.0.join("asks/demo/A1.md")).unwrap());
-        assert!(parked.parked(env.now() as u64));
-        assert_eq!(parked.get("status"), "pending");
-        assert!(parked.get("assume_answer").is_empty() && parked.get("assume_at").is_empty());
-        let days =
-            (clock::epoch_of(parked.get("parked_until")).unwrap() - env.now() + DAY / 2) / DAY;
-        assert_eq!(days, 3);
-        let (rc, said_out) = said("D1", &env);
-        assert_eq!(rc, 1);
-        assert!(said_out.contains("only a pending ask parks"), "{said_out}");
-        assert_eq!(said("NOPE", &env).0, 1);
-        let s2 = fleet_base::test_util::Scratch::new("park-bad");
-        let bad = park_env(&s2, "PARK_DAYS=\"normal=abc\"\n");
-        let (rc, said_out) = said("A1", &bad);
-        assert_eq!(rc, 2);
-        assert!(
-            said_out.contains("not a whole number of days"),
-            "{said_out}"
-        );
-    }
-}
+#[path = "due_tests.rs"]
+mod tests;
