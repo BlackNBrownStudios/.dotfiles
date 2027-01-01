@@ -24,8 +24,10 @@ const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
 /// The tests.yml artifact the gate reads: agent-core and the git ids it was built from, and no other program. Why: it
-/// read both out of `fleet-bin`, every fleet program, which outgrew the guard below as programs were added (ar-13238).
+/// read both out of `fleet-bin`, every fleet program, which outgrew the guard on the download as programs were added (ar-13238).
 const CORE_BIN: &str = "agent-core";
+/// How many green base-branch runs the gate reads for a fit, each a download of `CORE_BIN`.
+const BRANCH_RUNS: usize = 5; // mechanism: bounds the gate's added wait
 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
 pub const REPO: &str = "BlackNBrownStudios/.dotfiles";
@@ -497,7 +499,7 @@ impl<'a> Trees<'a> {
     /// The agent-core a tests.yml run on REV, the base tip or the PR's head built (queue-bin's `agent-core` artifact) from
     /// the inputs REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and
     /// each must be REV's (`same_inputs`), so a CI build of other inputs is never taken. Every run is tried in that order
-    /// and the first that fits is taken; with none, a landed tree behind a base tip whose own build fit takes the head's
+    /// and the first that fits is taken, then the green runs on the base branch (`main_runs`, ar-13170); with none, a landed tree behind a base tip whose own build fit takes the head's
     /// run (`behind`). Why: the overlay gate waited 5 to 34 minutes for the host's build slot after
     /// green checks (#6887, #7164) to build what CI had built (ar-11875); and the landed tree `merged` writes has no run
     /// of its own, the head's run built the head with an older base, so it missed on the first input the base had moved
@@ -533,6 +535,7 @@ impl<'a> Trees<'a> {
                 cut(rev)
             ));
         }
+        self.main_runs(&mut ids, &mut whys);
         let mut stand_in = None;
         for id in &ids {
             match self.fit(rev, id) {
@@ -551,6 +554,30 @@ impl<'a> Trees<'a> {
         }
     }
 
+    /// Adds the green base-branch runs to IDS after the tip's and head's own: the tip's run is often cancelled by the next
+    /// push, and an earlier one fits whenever the tree has the same inputs (ar-13170). A run whose artifacts could not be
+    /// read is said in WHYS and the others still count.
+    fn main_runs(&self, ids: &mut Vec<String>, whys: &mut Vec<String>) {
+        match branch_runs(self.conf, &self.c.base) {
+            Ok(runs) => {
+                for id in runs {
+                    if ids.contains(&id) {
+                        continue;
+                    }
+                    match kept_bin(&self.conf.repo, &id) {
+                        Ok(true) => ids.push(id),
+                        Ok(false) => {}
+                        Err(e) => whys.push(format!("reading run {id}'s artifacts: {e}")),
+                    }
+                }
+            }
+            Err(e) => whys.push(format!(
+                "reading the tests.yml runs on {}: {e}",
+                self.c.base
+            )),
+        }
+    }
+
     /// Run ID's agent-core when its fleet-bin.ids are REV's inputs; Err says why not, with the build when it fetched and
     /// runs here but was built from other inputs (the head's may stand in, `behind`).
     fn fit(&self, rev: &str, id: &str) -> Result<PathBuf, (String, Option<PathBuf>)> {
@@ -566,7 +593,8 @@ impl<'a> Trees<'a> {
         Ok(core)
     }
 
-    /// Whether REV is the head merged with a base tip whose own CI build fit (`base_fit`), so the head's run may stand
+    /// Whether REV is the head merged with a base tip whose CI build fit (`base_fit`: the tip's own run, or an earlier
+    /// base run of the same inputs, `main_runs`), so the head's run may stand
     /// for it. Why: a PR run builds the head merged with the main of its moment, and an input both sides touch (the one
     /// `.local/src/fleet` tree) gets a new id in each merge-up, so on a main that keeps touching fleet the merge-up was
     /// stale again by the time CI built it and #7854 failed 3 runs (ar-12798). What that build lacks is main's newer
@@ -803,6 +831,12 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The ids in OUT, gh's one-id-a-line answer.
+fn run_ids(out: &str) -> impl Iterator<Item = &str> {
+    out.lines()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The newest tests.yml run on SHA that kept an unexpired `CORE_BIN` artifact, None when none did; Err when the runs
 /// or a run's artifacts could not be read.
 fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
@@ -813,15 +847,38 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
         "--jq",
         ".workflow_runs[].id",
     ])?;
-    for id in runs
-        .lines()
-        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-    {
+    for id in run_ids(&runs) {
         if kept_bin(repo, id)? {
             return Ok(Some(id.to_string()));
         }
     }
     Ok(None)
+}
+
+/// The newest green tests.yml runs that built a commit of BRANCH, up to `BRANCH_RUNS`, whether or not
+/// each kept its `CORE_BIN`: the queue's merge_group runs (head_branch `gh-readonly-queue/BRANCH/...`, tests.yml has no push trigger)
+/// and a schedule or dispatch run on BRANCH itself, never a pull request's. Why: a tip's own build is cancelled by the
+/// next push while main moves faster than tests.yml finishes (3 tips in a row on 2026-12-31, ar-13170), yet the build of
+/// an earlier main commit fits the tip whenever they share every input, which `fit` reads, so it is not guessed here.
+fn branch_runs(conf: &Conf, branch: &str) -> Result<Vec<String>, String> {
+    if !branch
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        return Err(format!("the base {branch:?} is not a plain branch name"));
+    }
+    let repo = &conf.repo;
+    let keep = format!(
+        r#"[.workflow_runs[] | select(.head_branch == "{branch}" or (.head_branch | startswith("gh-readonly-queue/{branch}/"))) | .id][:{BRANCH_RUNS}][]"#
+    );
+    let runs = gh(&[
+        "api",
+        &format!("repos/{repo}/actions/workflows/tests.yml/runs?status=success&per_page=40"),
+        "--jq",
+        &keep,
+    ])?;
+    let found = run_ids(&runs).map(str::to_string).collect();
+    Ok(found)
 }
 
 /// Whether tests.yml run ID kept an unexpired `CORE_BIN` artifact. Err on a failed read: read as no, an App budget that
@@ -1055,6 +1112,8 @@ mod ready;
 mod flow;
 #[cfg(test)]
 mod limited;
+#[cfg(test)]
+mod main_run;
 
 #[cfg(test)]
 mod tests {
