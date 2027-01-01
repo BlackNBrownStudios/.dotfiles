@@ -1049,7 +1049,8 @@ jobs:
           names=$(.github/actions/fleet-bin/fleet-bin.sh fronts | sed 's#.*/##' | xargs)
           echo "::warning::queue-bin-base did not copy: $names (built: ${{ steps.build.outputs.built || steps.build.outcome }}, match ${{ steps.match.outcome }})"
       # Keyed by the run, so a --failed rerun reads it. measured: 36 saves of the 45 MB fronts, p50 3 s, max 15 s;
-      # the registry keeps a copy 3 days past its push (home-config apps/ci-registry).
+      # the registry keeps a copy 1 day past its last push or pull (home-config apps/ci-registry), so a later
+      # rerun is a whole one.
       - name: Save the base's front binaries
         id: save
         if: steps.match.outcome == 'success' && steps.match.outputs.paths != ''
