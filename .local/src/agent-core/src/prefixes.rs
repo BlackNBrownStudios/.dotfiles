@@ -29,7 +29,11 @@ struct Tables {
 /// `var`'s file when it names one (unreadable reads as empty), else the compiled-in table; with
 /// where it came from, for the message that names a table with no entries.
 fn source(var: &str, embedded: &str, default_src: &str) -> (String, String) {
-    match std::env::var(var).ok().filter(|p| !p.is_empty()) {
+    source_at(std::env::var(var).ok(), embedded, default_src)
+}
+
+fn source_at(path: Option<String>, embedded: &str, default_src: &str) -> (String, String) {
+    match path.filter(|p| !p.is_empty()) {
         Some(path) => (std::fs::read_to_string(&path).unwrap_or_default(), path),
         None => (embedded.to_string(), default_src.to_string()),
     }
@@ -194,21 +198,19 @@ mod tests {
 
     #[test]
     fn a_table_with_no_entries_is_an_error_not_the_human() {
-        // The tables are read once per process, so the override files are read through `source`.
+        // The tables are read once per process, so the override files are read through `source_at`.
         let dir = std::env::temp_dir().join(format!("prefixes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let none = dir.join("none.conf");
-        std::env::set_var("PREFIXES_TEST_TABLE", &none);
-        let (text, src) = source("PREFIXES_TEST_TABLE", "task kept\n", "default");
+        let named = || Some(none.to_str().unwrap().to_string());
+        let (text, src) = source_at(named(), "task kept\n", "default");
         assert_eq!((text.as_str(), src.as_str()), ("", none.to_str().unwrap()));
         std::fs::write(&none, "# only a comment\n\n").unwrap();
-        assert_eq!(
-            conf_lines(&source("PREFIXES_TEST_TABLE", "", "").0).count(),
-            0
-        );
-        std::env::remove_var("PREFIXES_TEST_TABLE");
-        let (text, src) = source("PREFIXES_TEST_TABLE", "task kept\n", "default");
-        assert_eq!((text.as_str(), src.as_str()), ("task kept\n", "default"));
+        assert_eq!(conf_lines(&source_at(named(), "", "").0).count(), 0);
+        for unset in [None, Some(String::new())] {
+            let (text, src) = source_at(unset, "task kept\n", "default");
+            assert_eq!((text.as_str(), src.as_str()), ("task kept\n", "default"));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
