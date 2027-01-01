@@ -180,7 +180,7 @@ capped() {
 warming() {
   local rc=0 out
   [ -x "$AGENT_CORE" ] || { log "${2##*/} ${*:3}: skipped, agent-core is not built yet"; return 0; }
-  out=$(DOTFILES_AUTOPULL_BUILD_DIR="$BUILD_DIR" "$AGENT_CORE" build run --wait 0 --need light --quiet --cap "$1" ${BUILD_JOBS:+--jobs "$BUILD_JOBS"} -- "${@:2}" 2>&1 7>&- 6>&-) || rc=$?
+  out=$(DOTFILES_AUTOPULL_BUILD_DIR="$BUILD_DIR" "$AGENT_CORE" build run --wait 0 --need light --quiet ${BUILD_FIRST_HELD:+--first} --cap "$1" ${BUILD_JOBS:+--jobs "$BUILD_JOBS"} -- "${@:2}" 2>&1 7>&- 6>&-) || rc=$?
   case $rc in
     75 | 76) log "${2##*/} ${*:3}: skipped, $(build_why "$rc")" ;;
     *) printf '%s' "$out${out:+$'\n'}" && return "$rc" ;;
