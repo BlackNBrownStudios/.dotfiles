@@ -387,7 +387,7 @@ build_at() {
   BUILT='' CI_TOOK=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   # What to build comes from agent-core's bins group, so one without it (gone, broken, from before it) is replaced first
-  left=$AFTER_SECS front_ready bins || true
+  left=$AFTER_SECS front_ready bins || { announce "~: no agent-core here can list or run a build and building it failed, the builds not rebuilt; report in ${LOG/#"$HOME"/\~}"; return 0; }
   crates=$(rust_crates "$rev" "$2")
   [ "$2" != staged ] || pkgs=$("$AGENT_CORE" bins member-pkgs "${REPOS[0]}" "$rev" <<<"$crates")
   mapfile -t todo <<<"$crates"

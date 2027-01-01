@@ -9,10 +9,7 @@
 # front_up -> agent-core can run a build: it is there, starts, and has the build group (`build why` reads nothing).
 # With `bins` it must also have the bins group, which lists the builds (rust_crates): an agent-core from before it
 # can run a build and still cannot say what to build.
-front_up() {
-  "$AGENT_CORE" build why 75 >/dev/null 2>&1 || return
-  [ "${1:-}" != bins ] || "$AGENT_CORE" bins crate-links "${REPOS[0]}" >/dev/null 2>&1
-}
+front_up() { "$AGENT_CORE" build why 75 >/dev/null 2>&1 && { [ "${1:-}" != bins ] || "$AGENT_CORE" bins crate-links "${REPOS[0]}" >/dev/null 2>&1; }; }
 
 # front_ready -> 0 when AGENT_CORE (build_at's local) can run build_at's builds: the one in place, else the build tree's (an
 # earlier round's, or CI's), else one built there now at build_at's rev with no turn and no cap, as fleet-bootstrap builds

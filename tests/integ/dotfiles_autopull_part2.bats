@@ -605,7 +605,7 @@ STUB
   touch "$SANDBOX/cargo.fail"
   run "$PULL" --after-round
   assert_success
-  assert_line --partial 'building it failed, agent-core not rebuilt'
+  assert_line --partial 'building it failed, the builds not rebuilt'
   assert_equal "$(grep -c -- '--bin agent-core in' "$NOTES_FIXTURE/calls.log")" 1
   rm "$SANDBOX/cargo.fail"
   run "$PULL" --now "$PUB"
