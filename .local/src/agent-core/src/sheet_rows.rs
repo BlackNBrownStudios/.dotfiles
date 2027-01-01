@@ -191,9 +191,16 @@ pub fn row_id(line: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The value of the first `<key>value` token in a row's trailing marker (`key` ends in `:`); a bare
-/// `id:` with no value is no token, so `<!-- id: by:me id:ar-5 -->` reads `ar-5`.
+/// The value of the first `<key>value` token in a row's trailing marker (`key` ends in `:`).
 pub fn marker_token<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let t = line.trim_end().strip_suffix("-->")?;
+    t[t.rfind("<!--")? + 4..]
+        .split_whitespace()
+        .find_map(|tok| tok.strip_prefix(key))
+}
+
+/// [`marker_token`] past a bare key: `<!-- id: by:me id:ar-5 -->` reads `ar-5` for `id:`.
+pub fn marker_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let t = line.trim_end().strip_suffix("-->")?;
     t[t.rfind("<!--")? + 4..]
         .split_whitespace()
