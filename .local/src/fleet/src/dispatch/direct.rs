@@ -210,8 +210,7 @@ struct Run<'a> {
 impl Run<'_> {
     /// direct_back: the row back on claude, the note saying why (agent-queue move reads the running
     /// -> queued step as a redo on the run, which model-lane counts), and the worktree back at its
-    /// base so wt reaps it; its `direct:` or `trainee:` stays, so no ladder run takes it again (row_why), and
-    /// its approval stamps go (review_fix, trainee_run), as a trainee reject's do.
+    /// base so wt reaps it; its `direct:` or `trainee:` stays, so no ladder run takes it again (row_why).
     fn back(&self, why: &str) -> i32 {
         let note = format!("note=direct run {} did not land: {why}", self.drc);
         let sent = sys::queue_quiet(sys::queue(&[
@@ -220,8 +219,6 @@ impl Run<'_> {
             "agent=claude",
             "model=",
             "routed=",
-            "review_fix=",
-            "trainee_run=",
             &note,
         ])) == 0
             && sys::queue_quiet(sys::queue(&[
