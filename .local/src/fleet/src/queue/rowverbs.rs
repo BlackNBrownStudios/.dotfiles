@@ -121,7 +121,7 @@ fn place_clear(s: &Setting, slug: &str) -> i32 {
         if let Err(e) = write_header(&f, &[], &["pos"]) {
             return die(format!("{}: {e}", f.display()));
         }
-        item_set(s, &f, "pos cleared");
+        item_set(&f, "pos cleared");
     }
     println!("{slug} -> no place");
     0
@@ -138,7 +138,7 @@ fn place_write(s: &Setting, slug: &str, plan: &[(String, usize)]) -> Result<Stri
             continue;
         };
         set_header(&f, &[("pos", &pos.to_string())])?;
-        item_set(s, &f, &format!("pos={pos}"));
+        item_set(&f, &format!("pos={pos}"));
     }
     let f = find(s, slug, false)?.unwrap_or_default();
     Ok(hold::head(&f.to_string_lossy(), "pos"))
@@ -286,7 +286,7 @@ fn edit_write(s: &Setting, n: &dyn Notes, slug: &str, task: &str) -> Result<(), 
         with_task(&String::from_utf8_lossy(b), task).into_bytes()
     })
     .map_err(|_| die(format!("cannot write in {}", parent(&f))))?;
-    item_set(s, &f, &format!("task rewritten, was: {was}"));
+    item_set(&f, &format!("task rewritten, was: {was}"));
     drop(lock);
     Ok(())
 }
@@ -430,7 +430,7 @@ pub fn rehome(args: &[String]) -> i32 {
             if let Err(rc) = set_header(&f, &kv) {
                 return rc;
             }
-            item_set(s, &f, &format!("row={new_row} ({moved})"));
+            item_set(&f, &format!("row={new_row} ({moved})"));
             println!("{slug}: row {new_row}");
         }
         0

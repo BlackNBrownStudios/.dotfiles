@@ -158,7 +158,7 @@ fn claim_locked(
         println!("{slug}: {sid} already claimed");
     } else {
         add_session(&f, sid)?;
-        event(s, "item-claimed", &f, "", sid);
+        event("item-claimed", &f, "", sid);
         println!("{slug}: claimed by {sid}");
     }
     if !own {
@@ -326,7 +326,7 @@ fn requeue_locked(
     let want = requeue_tags(&tags, res, cls);
     if want != tags {
         write(&f, &[pair("tags", &want)], &[])?;
-        item_set(s, &f, &format!("tags={want}"));
+        item_set(&f, &format!("tags={want}"));
     }
     let run = store::field(&f, "lane_run");
     write(&f, &[], &["lane_run"])?;
@@ -351,7 +351,7 @@ fn requeue_locked(
             }
             let drop: &[&str] = if tags.is_empty() { &["tags"] } else { &[] };
             write(&f, &pairs, drop)?;
-            item_set(s, &f, &format!("tags={tags}"));
+            item_set(&f, &format!("tags={tags}"));
             Err(1)
         }
     }
@@ -624,7 +624,7 @@ fn handoff_stamps(
     } else {
         format!(", from {sv}")
     };
-    item_set(s, f, &format!("handoff {n} of {max}: {}{from}", h.note));
+    item_set(f, &format!("handoff {n} of {max}: {}{from}", h.note));
     Ok(())
 }
 

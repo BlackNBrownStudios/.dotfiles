@@ -47,7 +47,7 @@ pub(super) fn find(s: &Setting, slug: &str, any: bool) -> Result<Option<PathBuf>
 }
 
 /// item_event item-set: the chain record of a write to the item, with the --why it names.
-pub(super) fn item_set(s: &Setting, f: &Path, why: &str) {
+pub(super) fn item_set(f: &Path, why: &str) {
     let aq_by = env("AGENT_QUEUE_BY");
     itemevent::record(&Event {
         action: "item-set",
@@ -230,7 +230,7 @@ pub fn comment(args: &[String]) -> i32 {
     let line = format!("{} {by}: {text}", clock::utc_z(clock::now()));
     synced(|s| match comment_write(s, &slug, &line) {
         Ok(f) => {
-            item_set(s, &f, &format!("comment by {by}"));
+            item_set(&f, &format!("comment by {by}"));
             println!("{slug}: commented");
             0
         }
@@ -302,7 +302,7 @@ fn bump_write(s: &Setting, slug: &str, prio: &str) -> Result<PathBuf, i32> {
     let _lock = exclusive(s)?;
     let f = find(s, slug, false)?.ok_or_else(|| die(format!("nothing active with slug {slug}")))?;
     set_header(&f, &[("priority", prio)])?;
-    item_set(s, &f, &format!("priority={prio}"));
+    item_set(&f, &format!("priority={prio}"));
     Ok(f)
 }
 

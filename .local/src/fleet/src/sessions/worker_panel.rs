@@ -133,6 +133,19 @@ fn base(dir: &str) -> String {
     merge_proof_ref(dir, &remote::name_remote(dir), "").unwrap_or_default()
 }
 
+/// The branch HEAD tracks, without its remote's name; empty when it tracks none.
+fn upstream(dir: &str) -> String {
+    let args = [
+        "rev-parse",
+        "--abbrev-ref",
+        "--symbolic-full-name",
+        "@{upstream}",
+    ];
+    let full = remote::git(dir, &args).unwrap_or_default();
+    full.split_once('/')
+        .map_or(full.clone(), |(_, b)| b.to_string())
+}
+
 fn git(dir: &str, edited: &str) -> Value {
     if dir.is_empty() || !Path::new(dir).is_dir() {
         return Value::obj(vec![("in", json::text("gone"))]);
@@ -152,13 +165,6 @@ fn git(dir: &str, edited: &str) -> Value {
         }
     };
     let w = work::work(dir, &base_ref, sup_base, edited, false, AHEAD_PATHS_MAX);
-    let upstream = read(&[
-        "rev-parse",
-        "--abbrev-ref",
-        "--symbolic-full-name",
-        "@{upstream}",
-    ]);
-    let upstream = upstream.split_once('/').map_or(&*upstream, |(_, b)| b);
     let main = remote::main_checkout(dir).unwrap_or_default();
     let num = |t: String| t.parse::<f64>().ok();
     let based = remote::git_result(dir, &["merge-base", "HEAD", &base_ref]).is_ok();
@@ -178,7 +184,7 @@ fn git(dir: &str, edited: &str) -> Value {
             "head",
             Value::Str(read(&["rev-parse", "-q", "--verify", "HEAD"])),
         ),
-        ("upstream", json::text(upstream)),
+        ("upstream", json::text(&upstream(dir))),
         (
             "unpushed",
             Value::Num(
@@ -235,7 +241,7 @@ fn wait(cwd: &str, pid: &str, target: &str, panel: &str, snap: &probes::Snap) ->
                 ]))
             })
             .collect();
-        let now = fleet_base::clock::now().unwrap_or_default();
+        let now = fleet_base::clock::now();
         let logs = conf::ENV.value("FLEET_GATE_LOGS");
         log_min = probes::gate_log_min(&waits::toplevel(cwd), &logs, &[], now);
     }

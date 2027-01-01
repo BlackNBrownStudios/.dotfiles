@@ -13,7 +13,7 @@ use super::moveverbs::world;
 use super::reads::setting;
 use super::setverbs::exclusive;
 use super::writers::dispatch_held;
-use super::{gate, itemevent, store};
+use super::{gate, store};
 use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

@@ -429,7 +429,7 @@ pub(super) struct Moved {
     end: String,
 }
 
-pub(super) fn event(s: &Setting, action: &str, f: &Path, to: &str, why: &str) {
+pub(super) fn event(action: &str, f: &Path, to: &str, why: &str) {
     itemevent::record(&Event {
         action,
         file: &f.to_string_lossy(),
@@ -525,7 +525,7 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
     let day = clock::local_day(clock::now());
     let dest = store::move_to(&s.dir, &f, &m.to, &day)
         .map_err(|e| die(format!("could not move {fs}: {e}")))?;
-    event(s, "item-moved", &dest, &m.to, &moved_said(&from, m, &why));
+    event("item-moved", &dest, &m.to, &moved_said(&from, m, &why));
     Ok(Some(Moved {
         from,
         dest,
