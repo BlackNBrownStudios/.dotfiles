@@ -845,6 +845,25 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_whose_model_only_names_a_twin_joins_it_and_does_not_fail() {
+        let (mut p, dir) = stubbed(0, "");
+        twin_board(&mut p);
+        p.prompt = dir.join("prompt.md");
+        std::fs::write(&p.prompt, "plan {{text}}\n").unwrap();
+        let model = dir.join("model");
+        let said = format!("INBOX-PLAN-START\n{}\nINBOX-PLAN-END", bare("sc-8"));
+        let body = format!("#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n{said}\nEOF\n");
+        agent_core::exec_stub::write_exec(&model, &body);
+        p.cmd = vec![model.display().to_string()];
+        let line = row("#agent #from/sc-1 fix(web): the version label is stale #owner/agent");
+        assert_eq!(p.plan_row(&line), 0);
+        assert_eq!(p.n, Counts::default(), "no refusal, no failure");
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        assert!(calls.contains("file --dup sc-8"), "{calls}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_persons_or_a_held_line_stays_in_the_inbox_declined_not_failed() {
         let (mut p, dir) = stubbed(0, "");
         twin_board(&mut p);
