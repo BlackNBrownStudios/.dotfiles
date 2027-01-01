@@ -188,21 +188,23 @@ fn settle_of(
         return Some((b'x', proof.clone(), why));
     }
     let gone = |id: &&str| of(id) == Some(&Close::Dropped);
-    let settled = || stands_on(p).iter().all(|id| of(id).is_some());
-    let (what, id, whose) = if let Some(id) = row.filter(gone) {
-        ("row", id, "its row")
-    } else if !settled() {
+    let (what, id, why) = if let Some(id) = row.filter(gone) {
+        ("row", id, format!("its row {id} was dropped"))
+    } else if stands_on(p).iter().any(|id| of(id).is_none()) {
         return None;
     } else if let Some(id) = takes.iter().map(String::as_str).find(gone) {
-        ("row", id, "the row it takes,")
+        ("row", id, format!("the row it takes, {id}, was dropped"))
     } else if let Some(id) = epic.filter(gone) {
-        ("epic", id, "the plan's epic")
+        ("epic", id, format!("the plan's epic {id} was dropped"))
     } else {
-        ("row", named?, "the row filed for it,")
+        let id = named?;
+        (
+            "row",
+            id,
+            format!("the row filed for it, {id}, was dropped"),
+        )
     };
     let note = format!("dropped: {what} {id}");
-    let comma = if whose.ends_with(',') { "," } else { "" };
-    let why = format!("{whose} {id}{comma} was dropped");
     (!p.str_at("name").contains(&format!("({note})"))).then_some((b'-', note, why))
 }
 

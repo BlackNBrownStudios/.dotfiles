@@ -4,9 +4,8 @@
 //! vectorized-pondering-turtle's P5 and P6 were filed by hand and dropped, no mark was on either line, and
 //! auto:plans filed both phases again 25 days later (ar-13216).
 
-use crate::planlinks::{by_id, CARRY_FLAGS};
-use crate::plans;
-use agent_core::names::basename;
+use crate::planlinks::{by_id, in_word, names_word, CARRY_FLAGS};
+use crate::plans::{self, slug};
 use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
@@ -40,11 +39,14 @@ impl Closed {
         let (mut ids, mut bare) = (Vec::new(), Vec::new());
         for (plan, text) in plans {
             let list = plans::phase_list_text(text);
-            let open = || list.iter().filter(|p| p.str_at("state") == "open");
-            if open().next().is_some() {
+            let mut open = list
+                .iter()
+                .filter(|p| p.str_at("state") == "open")
+                .peekable();
+            if open.peek().is_some() {
                 ids.extend(plans::epic_id(text));
             }
-            for p in open() {
+            for p in open {
                 let own = stands_on(p);
                 if own.is_empty() {
                     let label = plans::phase_label(p.str_at("name"));
@@ -55,9 +57,10 @@ impl Closed {
         }
         ids.sort();
         ids.dedup();
-        let rows = match ids.is_empty() {
-            true => HashMap::new(),
-            false => closes(&json::parse(&board(&by_id(&ids))?)?),
+        let rows = if ids.is_empty() {
+            HashMap::new()
+        } else {
+            closes(&json::parse(&board(&by_id(&ids))?)?)
         };
         let named = named(bare, board)?;
         Some(Closed { rows, named })
@@ -80,11 +83,6 @@ pub(super) fn stands_on(p: &Value) -> Vec<String> {
     let mut ids = plans::phase_takes(p.str_at("name"));
     ids.extend(p.at("row").as_str().map(str::to_string));
     ids
-}
-
-fn slug(plan: &str) -> &str {
-    let name = basename(plan);
-    name.strip_suffix(".md").unwrap_or(name)
 }
 
 /// The dropped row for each `(slug, label)` of `bare` that has one and no row open or done beside it: work
@@ -167,17 +165,8 @@ fn is_kind(s: &str) -> bool {
         && (word.len() == s.len() || s.ends_with(')'))
 }
 
-fn in_word(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-'
-}
-
 fn names_plan(line: &str, slug: &str) -> bool {
-    [format!("/{slug}.md"), format!("plan {slug}")]
-        .iter()
-        .any(|n| {
-            line.match_indices(n.as_str())
-                .any(|(i, _)| !line[i + n.len()..].starts_with(in_word))
-        })
+    names_word(line, &format!("/{slug}.md")) || names_word(line, &format!("plan {slug}"))
 }
 
 /// The rows of a `notes board --json --id` feed that closed, by id. A dropped row reads closed though the
@@ -203,18 +192,13 @@ fn closes(board: &Value) -> HashMap<String, Close> {
                 .iter()
                 .filter_map(Value::as_str)
                 .collect();
-            let close = if prs.is_empty() {
-                Close::Done {
-                    proof: format!("no PR: row {id}"),
-                    word: r.str_at("marker").contains(" item:"),
-                }
+            let (proof, word) = if prs.is_empty() {
+                let word = r.str_at("marker").contains(" item:");
+                (format!("no PR: row {id}"), word)
             } else {
-                Close::Done {
-                    proof: prs.join(", "),
-                    word: false,
-                }
+                (prs.join(", "), false)
             };
-            (id, close)
+            (id, Close::Done { proof, word })
         })
         .collect()
 }
