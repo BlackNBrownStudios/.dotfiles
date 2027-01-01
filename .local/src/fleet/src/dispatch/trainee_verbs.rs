@@ -121,9 +121,8 @@ fn file_outcome(id: &str, it: &Value, outcome: &str, why: &str, cause: &str) -> 
     run(&log, &Opt::silent()).ok() && run(&words, &Opt::silent()).ok()
 }
 
-/// The row back on the normal queue on claude, the note saying why. The reject is the trainee run's
-/// rating, so its approval record goes (review_fix, trainee_run): the row Claude lands next is no
-/// approved diff, and its close rates no trainee run ok (agent-queue move, trainee_outcome; ar-11913).
+/// The row back on the normal queue on claude, the note saying why. Its review_fix goes, which
+/// fleet-bench counts as an approved diff: the one Claude lands next is not that diff.
 /// A provider end also stamps ladder_provider_end:, which outlives the end_reason: the next start clears:
 /// provider_hold_scan holds the trainee's source from it, even once a kick has started the row on claude
 /// before any pass read it queued (ar-10063 restarted 3 minutes after its end and held nothing, ar-11966).
@@ -138,7 +137,6 @@ fn requeue(slug: &str, note: &str, cause: &str, end: &str) -> bool {
         "pin=",
         "routed=",
         "review_fix=",
-        "trainee_run=",
         &note,
     ];
     if end == PROVIDER_END {

@@ -1,5 +1,6 @@
 //! `fleet-bench rules`: the register's rows measured against this machine, and what is wrong with them.
-//! `--new` and `--changed` are gate_rows.rs and rules_changed.rs, `--gates` is rules_gates.rs.
+//! `--new` and `--changed` are gate_rows.rs and rules_changed.rs, `--gates` is rules_gates.rs,
+//! `--dropped` is rules_dropped.rs.
 //! The verb's plain and `--json` reads are kept answers (kept_run.rs).
 //!
 //! The rule register: one JSON row per rule, its kind, the number it rests on, a confidence and a
@@ -36,7 +37,7 @@
 //! fails when the `review` rows outnumber RULES_PROSE_BASELINE (`review=N`), which may only shrink: a new
 //! rule row names a check, or it is one more prose-only row and the count has to be argued for.
 
-use super::{conf, gate_rows, io, rules_changed, rules_gates};
+use super::{conf, gate_rows, io, rules_changed, rules_dropped, rules_gates};
 use crate::bench::{board, rules, rules_source};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
@@ -358,6 +359,7 @@ pub(super) fn verb(args: &[String]) -> i32 {
         None | Some("--json" | "--live") => super::kept_run::kept("rules", args),
         Some(m @ ("--check" | "--scenarios")) => read(m),
         Some("--new") => gate_rows::new_rows(&args[1..]),
+        Some("--dropped") => rules_dropped::verb(),
         Some("--gates") => rules_gates::verb(args.get(1).map_or("", String::as_str)),
         Some("--changed") => match args.get(1).filter(|s| !s.is_empty()) {
             Some(since) => rules_changed::verb(since),

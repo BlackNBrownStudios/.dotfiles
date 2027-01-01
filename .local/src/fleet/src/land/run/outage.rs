@@ -47,7 +47,7 @@ impl Land {
                 }
                 let m = (self.secs() - self.outage.t0.unwrap_or_default()) / 60;
                 let was = std::mem::take(&mut self.outage.open);
-                println!("outage: over ({was}), after {m}m; the head still has no checks, so CI is re-triggered");
+                println!("outage: over ({was}), after {m}m; the head still has no checks");
                 w.tries = 0;
                 return self.outage_retrigger().map(|()| true);
             }
@@ -70,8 +70,14 @@ impl Land {
     }
 
     /// GitHub never replays a pull_request event it dropped in an outage, so the head gets a new one: the merge-up push
-    /// when the base moved in a way its rules merge up for, else a close and reopen of the PR.
+    /// when the base moved in a way its rules merge up for, else a close and reopen of the PR. `--checks-only` writes
+    /// nothing, so it stops here instead.
     fn outage_retrigger(&mut self) -> Gate {
+        if self.c.checks_only {
+            let pr = &self.c.pr;
+            // gate: none
+            return fail("checks", format!("outage: over, and GitHub dropped the event that starts the head's CI; --checks-only re-triggers nothing: a push to #{pr}, or its landing (agent-land {pr}), starts the run"));
+        }
         if self.catch_up(Up::Before)? {
             println!("outage: the merge-up push starts the head's run");
             return Ok(());
