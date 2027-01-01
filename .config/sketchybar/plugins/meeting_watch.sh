@@ -98,3 +98,4 @@ case "$MODE" in
   NORMAL) [ "$LAST" != "NORMAL" ] && sketchybar --animate sin 30 --bar color="$BAR_COLOR" ;;
 esac
 echo "$MODE" > "$MODE_FILE"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

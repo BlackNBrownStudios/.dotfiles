@@ -87,3 +87,4 @@ if [[ -z "$choice" ]]; then
 fi
 
 apply "$choice"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -208,7 +208,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       gcc libc6-dev libevent-dev libncurses-dev bison pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
-# Rust at tests/rust-toolchain, with clippy and rustfmt: the rust job, queue-bin's notes build
+# Rust at tests/rust-toolchain, with clippy, rustfmt and the macOS std (rust.sh MAC_CHECK): the rust job, queue-bin's notes build
 # and the ui tier's agent-panel build. rustup-init is pinned by version and sha256. Before tmux, so
 # a TMUX_REF sweep reuses this layer. World-writable, like the official rust image, because the
 # container runs as the host's UID; tests/docker.sh points CARGO_HOME at /work/.cargo-ci, so the
@@ -224,7 +224,7 @@ RUN : "${RUST_TOOLCHAIN:?build through tests/docker.sh, which passes tests/rust-
     && curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${t}-unknown-linux-gnu/rustup-init" \
     && echo "$sha  /tmp/rustup-init" | sha256sum -c - \
     && chmod +x /tmp/rustup-init \
-    && HOME=/root /tmp/rustup-init -y -q --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN" -c clippy,rustfmt \
+    && HOME=/root /tmp/rustup-init -y -q --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN" -c clippy,rustfmt -t aarch64-apple-darwin \
     && rm /tmp/rustup-init \
     && chmod -R a+w "$RUSTUP_HOME" "$CARGO_HOME" \
     && cargo --version && cargo clippy --version && cargo fmt --version

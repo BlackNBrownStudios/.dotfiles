@@ -6,7 +6,8 @@
 //! Routed: run list|view|download, pr list|view with --json, pr checks|diff, issue list|view with
 //! --json, workflow list|view, release list|view|download, and `gh api` GETs under repos/<owner>/,
 //! when the repo's owner is known (-R, GH_REPO, the api path, or a lone github.com origin). Not
-//! routed: writes, @me, --watch, graphql, a caller that set GH_TOKEN, or no App configured.
+//! routed: writes, @me, --watch, graphql, a caller that set GH_TOKEN, no App configured, or a path
+//! the App holds no permission for ([`APP_UNREADABLE`]).
 //! A read the App's token is refused for (a permission gap: 401, 403, not accessible) reruns on the user's.
 //! A read the App's budget refuses never does by default: the human's 5000/h is not the App's overflow (it
 //! drained that bucket on 2026-12-08 PST). The App's reset goes in GH_CALLS_DIR/app-spent-<owner>-<core|graphql>
@@ -76,6 +77,11 @@ const RATE_ERR: &str = "API rate limit (already )?exceeded|secondary rate limit|
 const PRIMARY_ERR: &str = "API rate limit (already )?exceeded";
 /// A refused App token: uninstalled, revoked, a missing permission.
 const DENIED_ERR: &str = "HTTP 40[13]|Bad credentials|not accessible by integration";
+/// `gh api` paths the App holds no permission for (self-hosted runners need Administration), so they go
+/// on the user's token at once. Routed, every one was refused (user:app-denied), and while the App backed
+/// off it waited and exited 75 for a budget it never spends: mac-mini's runner read in the ansible play
+/// sat 29 minutes and failed the run (hc-2568, 2026-12-31).
+const APP_UNREADABLE: &[&str] = &["actions/runners"];
 /// The programs whose reads spend the reserve: a gate, a merge, the night. A read with one of them
 /// anywhere above it (through timeout, bash -c or xargs) goes through; every other read waits. A list
 /// of who waits let each new script spend the reserve: ci-cost.py took it to 14 on 2026-11-17.
@@ -256,9 +262,11 @@ fn owner_of(r: &str) -> Option<String> {
 /// set-default` names another: gh would pick a different repo otherwise.
 fn origin_owner() -> Option<String> {
     let (rc, cfg) = fleet_base::code_and_out(
-        Command::new("git")
-            .args(["config", "--get-regexp", r"^remote\..*\.(url|gh-resolved)$"])
-            .stderr(Stdio::null()),
+        agent_core::forge::remote::git_cmd(
+            "",
+            &["config", "--get-regexp", r"^remote\..*\.(url|gh-resolved)$"],
+        )
+        .stderr(Stdio::null()),
     );
     if rc != 0 {
         return None;
@@ -389,6 +397,13 @@ fn api_repo(n: &Named) -> Option<String> {
         return None;
     }
     let path = n.path.strip_prefix('/').unwrap_or(&n.path);
+    let bare = path.split('?').next().unwrap_or("");
+    if APP_UNREADABLE
+        .iter()
+        .any(|u| bare.ends_with(u) || bare.contains(&format!("{u}/")))
+    {
+        return None;
+    }
     if path.starts_with("repos/{owner}/") || path.starts_with("repos/:owner/") {
         // gh fills these from GH_REPO, else the directory
         Some(n.repo.clone())
@@ -1421,6 +1436,18 @@ mod tests {
             Some("acme")
         );
         assert_eq!(route_owner(&v("api repos/acme/x/runs -f a=b")), None);
+        assert_eq!(
+            route_owner(&v("api repos/acme/x/actions/runners?name=mac-mini-mac")),
+            None
+        );
+        assert_eq!(
+            route_owner(&v("api repos/acme/x/actions/runners/7/labels")),
+            None
+        );
+        assert_eq!(
+            route_owner(&v("api repos/acme/x/actions/runs")).as_deref(),
+            Some("acme")
+        );
         assert_eq!(
             route_owner(&v("pr checks https://github.com/acme/x/pull/5")).as_deref(),
             Some("acme")

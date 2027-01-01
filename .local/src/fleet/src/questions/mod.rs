@@ -992,14 +992,21 @@ fn pick() -> i32 {
             return fail(format!("{}: {e}", f.display()));
         }
     }
-    std::env::set_var("QUESTIONS_STATE", &state);
-    std::env::set_var("QUESTIONS_PARKED", &parked);
-    let st = State::from_env();
+    let st = State {
+        file: Some(state.clone()),
+        parked: Some(parked.clone()),
+        ..State::from_env()
+    };
     st.rows_build();
     let saved = st.rows_saved();
     let args = fzf_args(&st, &saved, layout);
     let mut cmd = Command::new("fzf");
-    cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::null());
+    // fzf's key bindings run this program again, which reads the panel's state files from these.
+    cmd.args(&args)
+        .env("QUESTIONS_STATE", &state)
+        .env("QUESTIONS_PARKED", &parked)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null());
     let rc = match fleet_base::spawn(&mut cmd) {
         Ok(mut child) => {
             if let Some(mut w) = child.stdin.take() {

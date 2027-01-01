@@ -26,8 +26,6 @@
 //!   `<reader>: <keys>` line a source, and `--past` says the live and counted KPIs were not read.
 //! - `kpi-trend <rows> <churn> --at EPOCH --days N`: one compact row a day, each ending in the
 //!   churn KPIs as of that day's end.
-//! - `kpi-effect <rows> --at EPOCH --compare EPOCH --days N --now EPOCH --flat X --ref TEXT
-//!   [--text]`: effect's JSON, compact, or with `--text` its table.
 //!
 //! The finding ops print one compact JSON value a line, as `jq -c`.
 //!
@@ -40,7 +38,6 @@
 //!   comms, judge, owners and unrecorded are what those readers printed, asks `agent-ask list --all`'s
 //!   lines, calls calls.jsonl, pool the 7d then the 28d VictoriaMetrics answer (nothing with no pool knob),
 //!   room the dispatch room log close_to_start_p90_s counts with the queue (native/close.rs).
-//! - The models report's ops (`models-json`, `unrecorded-kpi`, `mode-annotate`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
@@ -58,32 +55,23 @@
 //!   requests, as text or, with `--json`, compact. `--items` holds the live then the done items,
 //!   `--state` the fleet state document (none: no sessions), `--etas` the cell of each target.
 //!
-//! The flow ops read the session samples (`--rows`, a file of progress rows, as progress_cat
+//! The flow op reads the session samples (`--rows`, a file of progress rows, as progress_cat
 //! prints them):
 //!
 //! - `flow --rows FILE --from EPOCH --to EPOCH [--hourly] [--text]`: phases in against phases out
 //!   over the window, compact JSON (`hourly` only with `--hourly`), or with `--text` flow's lines.
-//! - `pipeline-json --now EPOCH --factory-dir DIR --profile P --intake-dir DIR
-//!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
-//!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
-//!   [--holder HOST]`: the pipeline snapshot, compact, over the reads its caller
-//!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
-//!   when the stage registry cannot be read.
 
-mod band2;
 mod bash_fns;
-use super::{board, churn, flow, kpi, live, native, pipeline, progress, queue, routes, sample};
+use super::{board, churn, flow, kpi, live, native, progress, queue, routes, sample};
 use crate::queue::requests;
 use fleet_base::call::Call;
 use fleet_base::json;
 use std::io::{Read, Write};
 use std::path::Path;
 
-mod chain;
 mod events_cmd;
 mod findings_cmd;
 mod leadops;
-mod models_cmd;
 mod report;
 mod sources_cmd;
 
@@ -133,12 +121,6 @@ pub(super) fn stdin_value() -> Result<json::Value, Fail> {
 /// Every JSON value on stdin, failing on one that does not parse.
 pub(super) fn stdin_values() -> Result<Vec<json::Value>, Fail> {
     board::values_in(&text_of(None)?, "stdin").map_err(Fail::Read)
-}
-
-fn real(c: &Call, flag: &str) -> Result<f64, String> {
-    need(c, flag)?
-        .parse()
-        .map_err(|_| format!("{}: {flag} is a number", c.op))
 }
 
 pub(super) fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
@@ -236,12 +218,12 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
             }
         }
         _ if findings_cmd::op(c)? => {}
-        _ if sample_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
+        _ if sample_op(c)? || bash_fns::op(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "churn" | "inflow" => return events_cmd::op(c),
         "sources-brief" | "sizes" => return sources_cmd::op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? || links_op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -346,34 +328,6 @@ fn kpi_json(c: &Call) -> Result<(), Fail> {
     print(&(kpi::report(&rows, t, &g).to_pretty() + "\n"))
 }
 
-/// kpi-effect: one KPI before and after a reference time, as JSON or, with `--text`, a line.
-fn kpi_effect(c: &Call) -> Result<(), Fail> {
-    let known = [
-        "--at",
-        "--compare",
-        "--days",
-        "--now",
-        "--flat",
-        "--ref",
-        "--text",
-    ];
-    let rows = kpi_rows(c, &known)?;
-    let e = kpi::Effect {
-        reference: need(c, "--ref")?.into(),
-        at: whole(c, "--at")?,
-        compare: whole(c, "--compare")?,
-        days: whole(c, "--days")?,
-        now: whole(c, "--now")?,
-        flat: real(c, "--flat")?,
-    };
-    let r = e.report(&rows);
-    let text = match c.flag("--text") {
-        Some(_) => kpi::effect_text(&r),
-        None => r.to_json() + "\n",
-    };
-    print(&text)
-}
-
 /// A file's text, or `None` when its `--no-` switch says its reader failed.
 pub(super) fn text_flag(c: &Call, flag: &str) -> Result<Option<String>, Fail> {
     if c.flag(&format!("--no-{}", &flag[2..])).is_some() {
@@ -442,7 +396,6 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
             print(&out)
         }
         "kpi-live" => kpi_live(c),
-        "kpi-effect" => kpi_effect(c),
         op => Err(Fail::Usage(format!("no op {op}"))),
     }
 }
@@ -523,14 +476,21 @@ fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result
     })
 }
 
-/// The flow ops (flow.rs), pipeline-json (pipeline/) and the lead-time and wants ops (cli/leadops.rs); false for an op that is none of them.
+/// The flow op (flow.rs) and oldest-requested (cli/leadops.rs); false for an op that is neither.
 fn flow_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "flow" => flow_cmd(c)?,
-        "pipeline-json" => pipeline_cmd(c)?,
         _ => return leadops::op(c),
     }
     Ok(true)
+}
+
+/// `landed-epics`, links_rules.rs's store door; false for any other op.
+fn links_op(c: &Call) -> Result<bool, Fail> {
+    match crate::links_rules::op(c) {
+        Some(answer) => answer.map(|_| true).map_err(Fail::Read),
+        None => Ok(false),
+    }
 }
 
 /// flow: what came in and went out between --from and --to over the samples in --rows.
@@ -543,46 +503,6 @@ fn flow_cmd(c: &Call) -> Result<(), Fail> {
         f.retain(|(k, _)| k != "hourly");
     }
     render(c, &json::Value::Obj(f), flow::flow_text)
-}
-
-/// pipeline-json: the pipeline snapshot over the sources its caller gathered.
-fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
-    const OPTIONAL: [&str; 12] = [
-        "--ingest",
-        "--conf-dir",
-        "--stopped",
-        "--items",
-        "--done",
-        "--feed",
-        "--record",
-        "--verdicts",
-        "--headroom",
-        "--passes",
-        "--holder",
-        "--intake-dir",
-    ];
-    let required = ["--now", "--factory-dir", "--profile", "--intake-tail"];
-    flags_only(c, &[&OPTIONAL[..], &required].concat())?;
-    let path = |f: &str| c.flag(f).map(Path::new);
-    let src = pipeline::Sources {
-        t: whole(c, "--now")?,
-        factory: Path::new(need(c, "--factory-dir")?),
-        profile: need(c, "--profile")?,
-        ingest: path("--ingest"),
-        conf_dir: path("--conf-dir"),
-        intake_dir: c.flag("--intake-dir"),
-        intake_tail: whole(c, "--intake-tail")?,
-        stopped: path("--stopped"),
-        items: path("--items"),
-        done: path("--done"),
-        feed: path("--feed"),
-        record: path("--record"),
-        verdicts: path("--verdicts"),
-        headroom: path("--headroom"),
-        passes: path("--passes"),
-        holder: c.flag("--holder").unwrap_or(""),
-    };
-    print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
 const SWITCHES: [&str; 16] = [
@@ -608,7 +528,7 @@ pub fn run(args: &[String]) -> i32 {
     match Call::parse(args, &SWITCHES).map_err(Fail::Usage).and_then(
         |c| match super::native::answer(&c) {
             Some(code) => Ok(code),
-            None => models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)),
+            None => dispatch(&c),
         },
     ) {
         Ok(code) => code,
@@ -702,7 +622,7 @@ mod tests {
     }
 
     #[test]
-    fn kpi_trend_and_effect_read_their_rows_and_refuse_a_flag_they_do_not_know() {
+    fn kpi_trend_reads_its_rows_and_refuses_a_flag_it_does_not_know() {
         let (_s, e, b) = kpi_scratch("bench-cli-kpi-trend");
         let call = |op: &str, o: &str, more: &[&str]| kpi_call(op, o, &e, more);
         let window = [
@@ -718,16 +638,6 @@ mod tests {
         assert_eq!(call("kpi-trend", &b, &window), 1, "not JSON");
         let extra = ["--at", "1", "--days", "2", "--live", "{}"];
         assert_eq!(call("kpi-trend", &e, &extra), EX_USAGE);
-        let mut more = vec!["--at", "1765000000", "--compare", "1763790400"];
-        more.extend(["--days", "14", "--now", "1765000000", "--flat", "0.1"]);
-        more.extend(["--ref", "x", "--text"]);
-        assert_eq!(call("kpi-effect", &e, &more), 0);
-        more[9] = "lots";
-        assert_eq!(
-            call("kpi-effect", &e, &more),
-            EX_USAGE,
-            "--flat is a number"
-        );
     }
 
     #[test]
