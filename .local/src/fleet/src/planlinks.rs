@@ -439,12 +439,17 @@ fn row_names(plan: &str, rows: &[String]) -> bool {
         .any(|l| line_names(l, slug))
 }
 
-/// Every open phase of `plan` carries the id of a row in `ids`. A phase that closes out a row filed
-/// before the plan is held by that row, whose text names no plan; reap ticks the phase when it closes.
+/// Every open phase of `plan` has a row in `ids`, its own or one it takes. A phase that closes out a row
+/// filed before the plan is held by that row, whose text names no plan; reap ticks the phase when it
+/// closes.
 fn phases_rowed(plan: &str, ids: &HashSet<String>) -> bool {
     let phases = plans::phases(plan, true);
     let mut open = phases.iter().filter(|p| p.state == "open").peekable();
-    open.peek().is_some() && open.all(|p| p.row.as_ref().is_some_and(|r| ids.contains(r)))
+    let held = |p: &plans::Phase| {
+        p.row.iter().any(|r| ids.contains(r))
+            || plans::phase_takes(&p.name).iter().any(|r| ids.contains(r))
+    };
+    open.peek().is_some() && open.all(held)
 }
 
 /// A filing record in `filed` covers every phase of `plan` open now.
@@ -522,8 +527,8 @@ fn work(plan: &str) -> Option<Work> {
 }
 
 /// plans_unqueued's plans, oldest approval first: each approved plan with work ([`work`]) that no live
-/// task, open row (later and waiting ones too: one that names the plan, or one its open phases carry
-/// the ids of, [`phases_rowed`]) or live session owns, named with why. A filing record
+/// task, open row (later and waiting ones too: one that names the plan, or the rows its
+/// open phases carry or take, [`phases_rowed`]) or live session owns, named with why. A filing record
 /// owns nothing here, as [`carried`] lets it for reconcile_plans: its task may be long gone
 /// ([`FILED_ONCE`]). A session holds a plan unless it has two or more open phases and none carries a
 /// row id ([`window_why`]), and a plan with no checklist counts once its session ended ([`BARE`]). The
@@ -1264,6 +1269,10 @@ mod tests {
         assert_eq!(counted(plan, &format!(r#"{{"rows":[{open}]}}"#)), 0);
         assert_eq!(counted(plan, &on("waiting", &open)), 0);
         assert_eq!(counted(plan, &on("later", &open)), 0);
+        // a phase with no row of its own is held by the row it takes
+        let takes = plan.replace(" <!-- row:ar-93 -->", "");
+        assert_eq!(counted(&takes, &on("waiting", &open)), 0);
+        assert_eq!(counted(&takes, NO_ROWS), 1);
         // NEGATIVE CONTROL: no such row, another row, and a second open phase with no row
         assert_eq!(counted(plan, NO_ROWS), 1);
         assert_eq!(counted(plan, &on("waiting", &row("ar-9", ""))), 1);
