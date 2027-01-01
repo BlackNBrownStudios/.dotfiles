@@ -69,7 +69,6 @@ input .local/src/clippy.toml
 input .local/src/docs/capabilities.md
 input .local/src/docs/stages.md
 input .local/src/fleet-bench
-input .local/src/fleet-triage
 input .local/src/hub-tui/src
 input .local/src/schedules-sync/schedules_sync/config.py
 input .local/src/tmux
