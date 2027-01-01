@@ -195,7 +195,7 @@ fn verdicts_count_by_window() {
             r#"{"project":"p","key":"k","verdict":"skip","tier":null,"clear":null,"at":"2025-11-03T11:30:00-08:00"}"#.to_string(),
         ]
         .join("\n");
-    let d = verdicts(&text, false, T);
+    let d = verdicts(&[(text.clone(), false)], T);
     assert_eq!(
         d.counts_24h,
         BTreeMap::from([("failed".into(), 1), ("skip".into(), 2)])
@@ -220,23 +220,35 @@ fn verdicts_count_by_window() {
         "a record with no owner reads as empty, not a failed line"
     );
     let held = r#"{"project":"p","owner":"human","key":"k","verdict":"skip","rule":"hold","at":"2025-11-03T11:40:00-08:00","exit":"hold"}"#;
-    let d2 = verdicts(held, false, T);
+    let d2 = verdicts(&[(held.to_string(), false)], T);
     assert_eq!(
         d2.recent[0].owner, "human",
         "an old record's `exit` stamp is ignored"
     );
     assert!(
-        !verdicts(&text, true, T).partial,
+        !verdicts(&[(text.clone(), true)], T).partial,
         "the cut tail still reaches past the week"
     );
     assert!(
         verdicts(
-            &text.lines().skip(2).collect::<Vec<_>>().join("\n"),
-            true,
+            &[(text.lines().skip(2).collect::<Vec<_>>().join("\n"), true)],
             T
         )
         .partial
     );
+}
+
+#[test]
+fn the_partial_flag_is_judged_per_machine() {
+    let v = |at: &str| format!(r#"{{"project":"p","key":"k","verdict":"skip","at":"{at}"}}"#);
+    // A cut busy host inside the week is partial though a quiet host or the adopted tail reaches past it;
+    // only the old adopted tail being cut is not.
+    let (old, recent) = (
+        v("2025-10-20T12:00:00-08:00"),
+        v("2025-11-03T01:00:00-08:00"),
+    );
+    assert!(verdicts(&[(recent.clone(), true), (old.clone(), false)], T).partial);
+    assert!(!verdicts(&[(recent, false), (old, true)], T).partial);
 }
 
 #[test]
