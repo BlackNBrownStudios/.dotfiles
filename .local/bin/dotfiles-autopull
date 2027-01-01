@@ -136,7 +136,7 @@ AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
 # three libs this script sourced. These are its calls, and the pass's own state around them.
 
 # built_key <dir> <target dir> -> the file build_crate stamps the last build of <dir> in: one per member or crate, since
-# members share a target dir, so dropping one (ci_bins) leaves the others' builds current.
+# members share a target dir, so dropping one (`bins ci-place`) leaves the others' builds current.
 built_key() { printf '%s/built-key.%s\n' "$2" "${1##*/}"; }
 
 CI_STATE=''     # what `bins ci-place` knows of the rev it last asked about (opaque: its miss, its open run)
@@ -168,7 +168,7 @@ ci_or_kept() {
 # so attach_rust runs no cargo on the old head while CI builds the new one; the pass ci_wake requests when the run ends asks again.
 ci_waits() {
   local act msg waited wake=''
-  IFS=$'\t' read -r act msg waited < <("$AGENT_CORE" bins ci-hold "${REPOS[0]}" "$1" "$2" "$3" "$4" "$BUILD_TREE/failed") || return 1
+  IFS=$'\t' read -r act msg waited < <("$AGENT_CORE" bins ci-hold "${REPOS[0]}" "$1" "$2" "$3" "$4" "$BUILD_TREE/failed" "$CI_STATE") || return 1
   case $act in
     broke) announce "$msg" ;;
     hold)
@@ -217,7 +217,7 @@ staged_round() {
 
 # keep_failed -> this round's failed builds ($BUILD_TREE/failed) appended to DOTFILES_AUTOPULL_FAILED_OUT, the
 # file of the --build that started it, while the round still holds its lock: a pass's pass_start and the next
-# after round delete the shared record, so build_named read it gone and linked an older binary (hc-2333 review).
+# after round delete the shared record, so `bins build-named` read it gone and linked an older binary (hc-2333 review).
 keep_failed() {
   [ -z "${DOTFILES_AUTOPULL_FAILED_OUT:-}" ] || cat "$BUILD_TREE/failed" >>"$DOTFILES_AUTOPULL_FAILED_OUT" 2>/dev/null || :
 }
@@ -636,7 +636,7 @@ restart_built() { "$AGENT_CORE" bins live-paths "${REPOS[0]}" | steps restart; }
 # ($CACHE_DIR/after-served), so the running one goes round once more and builds the head this pass moved
 # to; no request waits on the lock, and one whose build compiles a crate no process runs while a served crate is stale
 # stops that build, so the next round goes now (served_preempt). A missing or failing flock runs the round here.
-# --build runs its own rounds (after_named) and serves no request.
+# --build runs its own rounds (`bins build-named`) and serves no request.
 after_build() {
   local f="$CACHE_DIR/after-asked" served="$CACHE_DIR/after-served" started asked rc
   mkdir -p "$CACHE_DIR" 2>/dev/null

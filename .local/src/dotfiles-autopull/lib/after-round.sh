@@ -13,7 +13,7 @@
 # pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
 # the build a fleet change needs instead of cutting it at the pass's budget and starting it over. A build
 # the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again. A round that put
-# a binary in place runs the agentctl reload a pass skips while a front has none (the timers step). 77: a build gave way (after_named).
+# a binary in place runs the agentctl reload a pass skips while a front has none (the timers step). 77: a build gave way (`bins build-named`).
 after_round() {
   local BUILT='' REBUILT='' YIELDED='' BUILD_TREE="$BUILD_DIR/after"
   git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1 || return 0

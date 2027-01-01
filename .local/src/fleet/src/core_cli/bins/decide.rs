@@ -6,8 +6,10 @@
 //! empty for a hand-made crate, which CI never builds): `installed` (CI's build is in <into>, the stamp now says it is the
 //! build at <key>), `kept` (this machine compiles nothing, or cannot have CI's build: the binary on disk stays), `wait`
 //! (CI is still making it: the bash requests the pass that installs it) or `cargo` (build it here); exit 1 when it cannot
-//! say. `ci-hold <checkout> <name> <branch> <head> <up> <failed file>`: `broke` (<up> builds nowhere) or `hold` (the
-//! checkout stays on its old head until CI's build of <up> is installable), else exit 1.
+//! say. `ci-hold <checkout> <name> <branch> <head> <up> <failed file> [<state>]`: `broke` (<up> builds nowhere) or `hold`
+//! (the checkout stays on its old head until CI's build of <up> is installable), else exit 1. <state> is the one
+//! `ci-place` last handed back, so the two verbs of a pass agree on what CI was doing at the rev (no run open when the
+//! build was placed stays no run; an open run stays the hold's reason).
 
 use super::ci::{
     broke_names, broke_run, build_of, compiles_here, has, install_into, open_run, serves, Miss,
@@ -148,8 +150,10 @@ fn member_bins(checkout: &str, rev: &str) -> Vec<String> {
 }
 
 fn hold(a: &[&str]) -> i32 {
-    let [checkout, name, branch, head, up, failed_file] = a else {
-        return usage("bins ci-hold <checkout> <name> <branch> <head> <up> <failed file>");
+    let [checkout, name, branch, head, up, failed_file, rest @ ..] = a else {
+        return usage(
+            "bins ci-hold <checkout> <name> <branch> <head> <up> <failed file> [<state>]",
+        );
     };
     if !serves() {
         return 1;
@@ -168,7 +172,7 @@ fn hold(a: &[&str]) -> i32 {
         }
     }
     let bins: Vec<&str> = members.iter().flat_map(|b| b.split(' ')).collect();
-    let mut st = State::decode("", up);
+    let mut st = State::decode(rest.first().copied().unwrap_or(""), up);
     let why = match usable(checkout, up, &bins, &mut st) {
         Ok(_) => return 1,
         Err((_, why)) => why,
@@ -194,6 +198,28 @@ pub(super) fn run(verb: &str, a: &[&str]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_state_from_ci_place_keeps_its_answer_for_the_hold() {
+        let placed = State {
+            rev: "abc".into(),
+            missed: None,
+            running: Some(None),
+        };
+        // no run open when the build was placed: the hold does not ask gh again (`building` returns the cached None)
+        let mut st = State::decode(&placed.encode(), "abc");
+        assert_eq!(st.running, Some(None));
+        assert_eq!(building("/nonexistent", "abc", &mut st), None);
+        let placed = State {
+            running: Some(Some("CI's run 7 is still building it".into())),
+            ..placed
+        };
+        let mut st = State::decode(&placed.encode(), "abc");
+        assert_eq!(
+            building("/nonexistent", "abc", &mut st).as_deref(),
+            Some("CI's run 7 is still building it")
+        );
+    }
 
     #[test]
     fn a_state_round_trips_and_is_dropped_for_another_rev() {

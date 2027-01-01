@@ -4,7 +4,7 @@
 #   ~/.config/dotfiles/machine.env   DOTFILES_ROLE=work
 #                                    CLAUDE_ORG="<work org name, as /status shows it>"
 #                                    DOTFILES_COMPILE=no   (dotfiles-autopull installs CI's binaries here and never runs
-#                                                          cargo; x86_64 Linux only: compiles_here,
+#                                                          cargo; x86_64 Linux only: `compiles_here` in
 #                                                          agent-core bins)
 #
 # No file, or any other role, is a personal machine: everything deploys as before. A work machine

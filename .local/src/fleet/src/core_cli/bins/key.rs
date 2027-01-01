@@ -8,20 +8,25 @@ use crate::deploy::git;
 /// The one list, in the repo.
 const PATHS_FILE: &str = "tests/deploy-key-paths.txt";
 
-/// The paths of `rows` (`<class> <path>`), in order; comments and blank lines skipped.
-fn paths_of(rows: &str) -> Vec<String> {
+/// The paths of the `rows` (`<class> <path>`) whose class is in `classes`, in order; comments and blank lines skipped.
+fn paths_of(rows: &str, classes: &[&str]) -> Vec<String> {
     rows.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .filter_map(|l| l.split_whitespace().nth(1))
-        .map(str::to_string)
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            let class = f.next()?;
+            classes
+                .contains(&class)
+                .then(|| f.next().map(str::to_string))?
+        })
         .collect()
 }
 
-/// The paths of `rev`, None when it has no such list.
-fn paths_at(checkout: &str, rev: &str) -> Option<Vec<String>> {
+/// The paths of `rev` in `classes`, None when it has no such list.
+fn paths_at(checkout: &str, rev: &str, classes: &[&str]) -> Option<Vec<String>> {
     let rows = git(checkout, &["show", &format!("{rev}:{PATHS_FILE}")])?;
-    Some(paths_of(&String::from_utf8_lossy(&rows)))
+    Some(paths_of(&String::from_utf8_lossy(&rows), classes))
 }
 
 /// What names the machine kind in a key.
@@ -59,14 +64,15 @@ fn key_of(checkout: &str, rev: &str, paths: &[String], deploy: bool) -> String {
 /// The name of the deploy build of `rev` for this kind of machine (the CI artifact is deploy-bin-<key>); None
 /// when `rev` has no list of paths.
 pub(super) fn deploy_key(checkout: &str, rev: &str) -> Option<String> {
-    let paths = paths_at(checkout, rev)?;
+    let paths = paths_at(checkout, rev, &["crate", "input", "build"])?;
     Some(key_of(checkout, rev, &paths, true))
 }
 
-/// What decides whether a crate has anything to compile at `rev`: the toolchain and every file the build reads. A
+/// What decides whether a crate has anything to compile at `rev`: the toolchain and every file the build reads (the
+/// crate and input rows, not the build rows, which say how CI makes its artifact and change nothing cargo compiles). A
 /// `rev` without the list is its own key.
 pub(super) fn build_key(checkout: &str, rev: &str) -> String {
-    match paths_at(checkout, rev) {
+    match paths_at(checkout, rev, &["crate", "input"]) {
         Some(paths) => key_of(checkout, rev, &paths, false),
         None => rev.to_string(),
     }
@@ -97,12 +103,21 @@ mod tests {
     fn rows_give_their_paths_in_order_and_skip_comments() {
         let rows = "# why\n\ncrate .local/src/a\ninput  x/y.conf\n  # more\nbuild .github/workflows/main-bins.yml\n";
         assert_eq!(
-            paths_of(rows),
+            paths_of(rows, &["crate", "input", "build"]),
             [
                 ".local/src/a",
                 "x/y.conf",
                 ".github/workflows/main-bins.yml"
             ]
+        );
+    }
+
+    #[test]
+    fn the_build_key_reads_no_build_rows() {
+        let rows = "crate .local/src/a\ninput x/y.conf\nbuild .github/workflows/main-bins.yml\nbuild tests/Dockerfile\n";
+        assert_eq!(
+            paths_of(rows, &["crate", "input"]),
+            [".local/src/a", "x/y.conf"]
         );
     }
 
