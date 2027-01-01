@@ -22,6 +22,7 @@ pub mod brief;
 pub mod briefops;
 pub mod cancel;
 pub mod cancelverbs;
+pub mod cistate;
 pub mod cli;
 pub mod close;
 pub mod closerows;

@@ -3,7 +3,7 @@
 use super::*;
 use crate::agent_sheet::Lane;
 use crate::cli::{DomainCmd, KnowledgeCmd, PtaskCmd, RowCmd, TagArgs};
-use crate::project_tasks::Pick;
+use crate::project_tasks::{Pick, RowEdit};
 use agent_core::cli::Logger;
 use anyhow::bail;
 use config::Profile;
@@ -25,7 +25,7 @@ pub(super) fn row_cmd(sub: &RowCmd) -> Result<()> {
     let mut out = std::io::stdout().lock();
     match sub {
         RowCmd::Parse => {
-            each_stdin_line(|line| writeln!(out, "{}", projects::row_parse_tsv(line)))?
+            each_stdin_line(|line| writeln!(out, "{}", crate::md::row_parse_tsv(line)))?
         }
         RowCmd::Id => each_stdin_line(|line| match md::row_id(line) {
             Some(id) => writeln!(out, "{id}"),
@@ -34,7 +34,7 @@ pub(super) fn row_cmd(sub: &RowCmd) -> Result<()> {
         RowCmd::Types => writeln!(
             out,
             "{}",
-            projects::filer_types().collect::<Vec<_>>().join(" ")
+            crate::md::filer_types().collect::<Vec<_>>().join(" ")
         )?,
     }
     Ok(())
@@ -86,7 +86,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             gate,
             retired,
         } => {
-            let gate = gate.as_deref().map(knowledge_gate::load).transpose()?;
+            let gate = knowledge_gate::or_pass(gate.as_deref(), &file)?;
             let gone = knowledge_retired::load(retired.as_deref())?;
             knowledge::apply(prof, log, &file, started, dry_run, gate.as_ref(), &gone)?;
             0
@@ -197,14 +197,10 @@ pub(super) fn ptask_close(
             children,
             query,
         } => project_tasks::done(
-            prof,
-            log,
-            name,
-            &pick(&query)?,
+            RowEdit::new(prof, log, name, &pick(&query)?, lane),
             proof.as_deref(),
             unverified.as_deref(),
             on.as_deref(),
-            lane,
             children.as_ref(),
         ),
         PtaskCmd::Drop {
@@ -213,32 +209,19 @@ pub(super) fn ptask_close(
             children,
             query,
         } => project_tasks::drop(
-            prof,
-            log,
-            name,
-            &pick(&query)?,
+            RowEdit::new(prof, log, name, &pick(&query)?, lane),
             why.as_deref(),
             dup.as_deref(),
-            lane,
             children.as_ref(),
         ),
         _ => bail!("ptask_close takes done and drop only"),
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 /// `ptask tag`: its `--add` tags plus `--why`'s reason and priority, then the retag.
-pub(super) fn ptask_tag(
-    prof: &config::Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    t: TagArgs,
-    lane: Lane,
-    writer: &project_tasks::Writer,
-) -> Result<i32> {
+pub(super) fn ptask_tag(e: RowEdit, t: TagArgs, writer: &project_tasks::Writer) -> Result<i32> {
     let add = reasons::tag_adds(t.add, t.why.as_deref())?;
-    project_tasks::tag(prof, log, name, pick, &add, &t.remove, lane, writer)
+    project_tasks::tag(e, &add, &t.remove, writer)
 }
 
 /// All of stdin as text, for the commands that take their body there.
@@ -294,7 +277,17 @@ pub(super) fn ptask_add(
     let r = add_row(&add, owner)?.expect("ptask_add takes the add verb only");
     let (to, want) = (r.to.as_deref(), r.want.as_deref());
     project_tasks::add(
-        prof, log, name, &r.text, &r.detail, to, want, lane, &r.writer,
+        prof,
+        log,
+        &project_tasks::intake::Intake {
+            name,
+            text: &r.text,
+            details: &r.detail,
+            to,
+            want,
+            lane,
+            writer: &r.writer,
+        },
     )
 }
 
@@ -332,38 +325,23 @@ pub(super) fn ptask_decision(
 }
 
 /// `notes ptask <name> move <query> (--to vX.Y.Z | --project <dest> [--to vX.Y.Z] [--children drop|ID])`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn ptask_move(
-    prof: &config::Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     to: Option<String>,
     project: Option<String>,
-    lane: Lane,
     writer: &project_tasks::Writer,
     children: Option<&project_tasks::Children>,
 ) -> Result<i32> {
     match (project, to) {
         (Some(dest), to) => {
-            let rc = project_tasks::move_to_project(
-                prof,
-                log,
-                name,
-                &dest,
-                pick,
-                to.as_deref(),
-                lane,
-                writer,
-                children,
-            )?;
+            let rc = project_tasks::move_to_project(e, &dest, to.as_deref(), writer, children)?;
             if rc == 0 {
                 lab_refresh::kick();
             }
             Ok(rc)
         }
         // clap's `required_unless_present` guarantees --to here.
-        (None, Some(to)) => project_tasks::move_task(prof, log, name, pick, &to, lane, writer),
+        (None, Some(to)) => project_tasks::move_task(e, &to, writer),
         (None, None) => unreachable!("clap requires --to without --project"),
     }
 }

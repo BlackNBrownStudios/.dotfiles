@@ -38,7 +38,7 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 2] = ["fleet-bench", "fleet-triage"];
+const TOOLS: [&str; 1] = ["fleet-bench"];
 
 /// Embeds each `(variable, name)` of the bash lib `lib` as FLEET_<name>, as the lib sets it with none of them in the
 /// environment, so that file stays their one home. A lib that leaves one empty fails the build.
@@ -67,8 +67,9 @@ fn bash_vals(lib: &Path, vals: &[(&str, &str)]) {
     }
 }
 
-/// board-keys.sh's watch, row-key and shape EREs (board_keys.rs).
-const BOARD_KEYS: [(&str, &str); 5] = [
+/// board-keys.sh's board, and its watch, row-key and shape EREs (board_keys.rs).
+const BOARD_KEYS: [(&str, &str); 6] = [
+    ("KPI_BOARD", "KPI_BOARD"),
     ("WATCH_KEY_ERE", "WATCH_KEY_ERE"),
     ("WATCH_ROW_RESERVED_ERE", "WATCH_ROW_RESERVED_ERE"),
     ("BOARD_KEY_ERE", "BOARD_KEY_ERE"),

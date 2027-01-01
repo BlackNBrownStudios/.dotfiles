@@ -92,6 +92,12 @@ impl Env {
     }
 }
 
+/// The directory session `id` started in: its live registry entry's cwd, else its transcript's.
+/// Empty when neither is known. A shell's own cwd is not it: a session's Bash runs from a scratchpad.
+pub(crate) fn start_dir(id: &str) -> String {
+    Env::new().map_or_else(|_| String::new(), |env| reg::session_cwd(&env, id))
+}
+
 /// The Stop hook's regen-anchor step and `project-map add`: refresh `project`'s anchor in process.
 pub(crate) fn regen_anchor(project: &str) -> Result<String, String> {
     anchor::regen(project_map::Registry::load().as_ref(), project, false)

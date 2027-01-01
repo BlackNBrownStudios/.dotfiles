@@ -41,8 +41,9 @@ the git branch on every prompt, so a name-based marker never survives.
   `x` clear, `l` list. It is a native one-shot key table, so one key and you
   are back to normal.
 - Status bar shows `*` for important and `+` for pinned.
-- `Prefix+w` is the window chooser with a tag column; `Prefix+C-w` filters to
-  tagged windows only.
+- `Prefix+w` is the window chooser with a tag column, then each session's stage and labels
+  (`../fleet/docs/fleet-state.md`, "Labels and stages on screen"); `Prefix+C-w` filters to tagged or
+  labelled windows only.
 - `tmux-tags pick` is an fzf picker over **every** window where you tag the row **under
   the cursor**: `C-i` important, `C-p` pinned, `C-a` agent, `C-x` clear, `Enter`
   jumps. The list reloads in place so the tag column updates as you go.
@@ -94,7 +95,7 @@ Each world owns a socket, so one `tmux kill-server` takes out exactly one world.
 
 | Keys / command | What |
 |---|---|
-| `Prefix+w` | **the sessions of the current world** - choose-tree, unchanged |
+| `Prefix+w` | **the sessions of the current world** - choose-tree |
 | `Prefix+P` | **every world as a tree**: opens collapsed to the worlds; Enter goes to a world, session or window, Tab folds or unfolds a world (also bare `tmx`) |
 | `Prefix+C-h` | **the other world**: hub goes to lab, anywhere else goes to hub, back on the window you left (`tmx toggle`) |
 | `Prefix+N` | **the hub notes as you left them**, on whatever note was open (`tmx page hub`) |
@@ -226,8 +227,7 @@ fails with "can't find pane", which silently no-ops every startup command.
 renames, moves or kills - so it is both the boot path and the repair path.
 
 `Prefix+w` needs no configuration to respect this: `choose-tree` is server-scoped
-by construction and can only ever list the sessions of the server its client is
-attached to. That is the entire mechanism behind "completely different lists".
+by construction, listing only the sessions of its client's server.
 
 Reaching outside the current world is not lost, it just moves keys: `Prefix+f`
 (`sessionizer.sh`) sees every repo and worktree on the machine, whatever world

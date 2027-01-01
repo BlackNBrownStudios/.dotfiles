@@ -38,11 +38,23 @@ claude() {
     if [ "${DOTFILES_ROLE:-}" = work ] || _claude_subcommand "${1:-}"; then
         _claude_launch --allow-dangerously-skip-permissions "$@"
     elif [ -n "${CLAUDE_CONFIG_DIR:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+        set -- --allow-dangerously-skip-permissions "$@"
+        _claude_hand_start "$@" && set -- --settings "$HOME/.config/claude/hand-settings.json" "$@"
         CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-$(claude-acct token "$CLAUDE_CONFIG_DIR")}" \
-            _claude_launch --allow-dangerously-skip-permissions "$@"
+            _claude_launch "$@"
     else
         claude-acct run --allow-dangerously-skip-permissions "$@"
     fi
+}
+
+# _claude_hand_start [claude args] -> 0 when they open a session for the human, which runs on the hand
+# settings; 1 for a headless run or a caller's own --settings. The rule of `claude-acct run`
+# (is_hand_start, acct/launch.rs).
+_claude_hand_start() {
+    local a
+    for a in "$@"; do
+        case "$a" in -p | --print | --settings | --settings=*) return 1 ;; esac
+    done
 }
 
 # _claude_subcommand <first arg> -> 0 when it is one of `claude --help`'s commands, which act on the

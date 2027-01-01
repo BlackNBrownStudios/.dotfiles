@@ -16,8 +16,8 @@
 use super::new::{ok, to_stderr};
 use super::reap;
 use super::recycle::warn;
+use agent_core::forge::remote::git_cmd;
 use fleet_base::json::{self, Value};
-use std::process::Command;
 
 /// `wt hook <create|remove>`.
 pub fn run(args: &[&str]) -> i32 {
@@ -67,7 +67,7 @@ fn create(p: &Value) -> i32 {
     if let Some(dir) = std::path::Path::new(&path).parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let mut add: Vec<&str> = vec!["-C", cwd, "worktree", "add"];
+    let mut add: Vec<&str> = vec!["worktree", "add"];
     let local = format!("refs/heads/{branch}");
     let at = path.as_str();
     if p.at("detach").truthy() || branch.is_empty() {
@@ -77,7 +77,7 @@ fn create(p: &Value) -> i32 {
     } else {
         add.extend(["-b", branch, at, "HEAD"]);
     }
-    if !ok(to_stderr(Command::new("git").args(&add))) {
+    if !ok(to_stderr(&mut git_cmd(cwd, &add))) {
         eprintln!("wt hook create: git worktree add failed for {path}");
         return 1;
     }

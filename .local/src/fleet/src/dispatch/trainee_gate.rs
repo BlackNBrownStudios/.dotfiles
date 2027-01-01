@@ -314,11 +314,8 @@ impl Gate {
 
     /// Parse the types of many row texts at once, so a pass over the board asks notes once.
     pub(crate) fn know_kinds(&self, texts: &[&str]) {
-        let Some(kinds) = row_kinds(texts) else {
-            return;
-        };
         let mut c = self.cache();
-        for (t, k) in texts.iter().zip(kinds) {
+        for (t, k) in texts.iter().zip(row_kinds(texts)) {
             c.kinds.insert(t.to_string(), k);
         }
     }
@@ -734,10 +731,11 @@ mod tests {
             &["add", "-A"],
             &["commit", "-qm", "base"],
         ] {
-            let mut git = std::process::Command::new("git");
-            git.args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(["-c", "commit.gpgsign=false"])
-                .args(a);
+            let mut git = agent_core::forge::remote::git_cmd(
+                &r,
+                &["-c", "user.name=t", "-c", "user.email=t@t"],
+            );
+            git.args(["-c", "commit.gpgsign=false"]).args(a);
             let ok = fleet_base::status(&mut git).is_ok_and(|s| s.success());
             assert!(ok, "git {a:?}");
         }

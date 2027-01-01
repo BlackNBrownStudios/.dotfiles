@@ -28,12 +28,7 @@ pub mod slots;
 pub mod state;
 
 use std::io::Write;
-use std::process::{Command, Stdio};
-
-/// One git call in `dir`: its stdout without the trailing newline, None when it fails.
-pub(crate) fn git(dir: &str, args: &[&str]) -> Option<String> {
-    agent_core::forge::remote::git(dir, args)
-}
+use std::process::Stdio;
 
 /// One git call in `dir` whose answer is its exit status alone.
 pub(crate) fn git_ok(dir: &str, args: &[&str]) -> bool {
@@ -48,8 +43,8 @@ pub(crate) fn git_fed(
     input: &str,
     env: &[(&str, &str)],
 ) -> Option<String> {
-    let mut c = Command::new("git");
-    c.arg("-C").arg(dir).args(args).envs(env.iter().copied());
+    let mut c = agent_core::forge::remote::git_cmd(dir, args);
+    c.envs(env.iter().copied());
     c.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -71,13 +66,11 @@ pub(crate) fn git_fed(
 pub(crate) mod fixture {
     //! Throwaway repos for the unit tests: a bare origin and a clone that pushed one commit.
     use std::path::{Path, PathBuf};
-    use std::process::Command;
 
     pub use fleet_base::test_util::Scratch;
 
     pub fn run(dir: &Path, args: &[&str]) -> String {
-        let mut c = Command::new("git");
-        c.arg("-C").arg(dir).args(args);
+        let mut c = agent_core::forge::remote::git_cmd(dir, args);
         for k in ["GIT_AUTHOR", "GIT_COMMITTER"] {
             c.env(format!("{k}_NAME"), "t")
                 .env(format!("{k}_EMAIL"), "t@example.com");
