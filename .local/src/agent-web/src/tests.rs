@@ -458,9 +458,29 @@ fn the_chain_record_is_outbox_and_costs() {
 }
 
 #[test]
-fn classifies_watched_paths() {
+fn every_part_of_an_actions_ledger_is_an_actions_event() {
     // Sets AGENT_AUDIT_LOG once, so another test cannot move the audit log between two reads here.
     phone_routes::stubs();
+    for p in [
+        boards::shepherd_dir().join("log.md"),
+        boards::shepherd_dir().join("log.d/live-box.md"),
+        PathBuf::from("/h/.local/state/agent-notify/log"),
+        hub_core::audit::path(),
+        hub_core::audit::path()
+            .with_extension("d")
+            .join("live-box.jsonl"),
+    ] {
+        assert_eq!(
+            classify(&p).as_deref(),
+            Some(r#"{"kind":"actions"}"#),
+            "{}",
+            p.display()
+        );
+    }
+}
+
+#[test]
+fn classifies_watched_paths() {
     let queue = hub_core::queue::store_dir();
     assert_eq!(
         classify(Path::new("/h/.claude/sessions/123.json")).as_deref(),
@@ -579,22 +599,6 @@ fn classifies_watched_paths() {
     }
     assert_eq!(classify(Path::new("/h/.agent/shepherd/.skipped")), None);
     assert_eq!(classify(Path::new("/h/.agent/shepherd/.due.tmp")), None);
-    for p in [
-        boards::shepherd_dir().join("log.md"),
-        boards::shepherd_dir().join("log.d/live-box.md"),
-        PathBuf::from("/h/.local/state/agent-notify/log"),
-        hub_core::audit::path(),
-        hub_core::audit::path()
-            .with_extension("d")
-            .join("live-box.jsonl"),
-    ] {
-        assert_eq!(
-            classify(&p).as_deref(),
-            Some(r#"{"kind":"actions"}"#),
-            "{}",
-            p.display()
-        );
-    }
     assert_eq!(
         classify(Path::new("/h/.local/state/agent-notify/log.delivery")),
         None

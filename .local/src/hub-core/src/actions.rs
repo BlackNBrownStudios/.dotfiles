@@ -461,6 +461,12 @@ fn shepherd_verb(s: &str) -> &'static str {
     }
 }
 
+/// The year of an entry in `month`: the one nearest its heading's. The heading may be another machine's
+/// (each has its own segments), so a December entry may be under a January one as well as the reverse.
+fn entry_year(month: u32, head: NaiveDate) -> i32 {
+    head.year() + i32::from(month + 6 < head.month()) - i32::from(month > head.month() + 6)
+}
+
 /// `fleet-shepherd`'s `log.md`: `## YYYY-MM-DD HH:MM UTC <what>` headings give the year, and each
 /// entry is `- HH:MM UTC MM-DD: <text>`. An entry in another shape under a dated heading is a
 /// reject; prose and indented lines between entries belong to the entry above.
@@ -498,10 +504,7 @@ pub fn parse_shepherd(text: &str) -> (Vec<Action>, Vec<Reject>) {
             continue;
         };
         let month: u32 = md.get(..2).and_then(|m| m.parse().ok()).unwrap_or(0);
-        // The year nearest the heading's. It may be another machine's (each has its own segments), so an
-        // entry is as likely a December one under a January heading as the other way round.
-        let year =
-            head.year() + i32::from(month + 6 < head.month()) - i32::from(month > head.month() + 6);
+        let year = entry_year(month, head);
         let Ok(t) = NaiveDateTime::parse_from_str(&format!("{year}-{md} {hm}"), "%Y-%m-%d %H:%M")
         else {
             reject(&mut rejects);
