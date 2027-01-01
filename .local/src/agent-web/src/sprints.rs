@@ -19,6 +19,7 @@ use hub_core::session_actions::System;
 use hub_core::table::Keys;
 use hub_core::tasks::{self, Feed};
 use hub_core::{project_sprints, sprint_page};
+use jiff::civil::DateTime;
 use serde_json::{json, Value};
 
 use crate::cache::ReadCache;
@@ -49,7 +50,7 @@ fn scope_of(q: &Q) -> Result<&str, (StatusCode, String)> {
 /// The windows in scope at `now`, soonest cut first, as the `sw` view of them, with the column
 /// heads of every table the Sprints and Sprint tabs draw (the windows', Past's, Last score's, and
 /// By area across sprints' area column).
-fn shown(f: &Feed, scope: Option<(&str, &str)>, now: chrono::NaiveDateTime, q: &Q) -> Value {
+fn shown(f: &Feed, scope: Option<(&str, &str)>, now: DateTime, q: &Q) -> Value {
     let rows = f.sprint_rows(scope, now);
     let (kept, table) = Keys::of(q, "sw").cut(&rows, page_rows("sprints/windows"));
     json!({
@@ -102,7 +103,7 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Json<
     let f = feed(&s)
         .await
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
-    let now = chrono::Local::now().naive_local();
+    let now = jiff::ZonedDateTime::now().datetime();
     let one = scope.split_once('/');
     let mut out = shown(&f, one, now, &q);
     if let Some((profile, project)) = one {
@@ -156,7 +157,7 @@ pub async fn across(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Js
     let (profile, project) = (profile.to_string(), project.to_string());
     let f = feed(&s).await;
     let read = move || {
-        let now = chrono::Local::now().naive_local();
+        let now = jiff::ZonedDateTime::now().datetime();
         let (open, note) = match f {
             Ok(f) => (sprint_page::open_windows(&f, &profile, &project, now), None),
             Err(e) => (Vec::new(), Some(e)),
@@ -214,7 +215,7 @@ pub async fn page(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Json
     let v = version.clone();
     let read = move || {
         // The open and queued windows are the feed's: they are the neighbours a scored history lacks.
-        let now = chrono::Local::now().naive_local();
+        let now = jiff::ZonedDateTime::now().datetime();
         let (windows, note): (Vec<String>, _) = match f {
             Ok(f) => {
                 let rows = f.sprint_rows(Some((&profile, &project)), now);
@@ -262,11 +263,8 @@ mod tests {
             .collect()
     }
 
-    fn at(day: u32) -> chrono::NaiveDateTime {
-        chrono::NaiveDate::from_ymd_opt(2026, 1, day)
-            .unwrap()
-            .and_hms_opt(9, 0, 0)
-            .unwrap()
+    fn at(day: i8) -> DateTime {
+        DateTime::constant(2026, 1, day, 9, 0, 0, 0)
     }
 
     #[test]
