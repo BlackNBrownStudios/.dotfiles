@@ -136,4 +136,4 @@ printf '  %s\n' "${missing[@]}"
   echo "post-merge: theme render failed; run it by hand" >&2
   exit 0
 }
-# Rust or bash: Bash: not agent system (reloads units, bars and theme files after a pull on every machine, the work Mac included; its Codex lines go with ar-13005) | carried by: stays | system: none
+# Rust or bash: Bash: not agent system (reloads units, bars and theme files after a pull on every machine, the work Mac included) | carried by: stays | system: none
