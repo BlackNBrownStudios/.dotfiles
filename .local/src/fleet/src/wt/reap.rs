@@ -1,5 +1,4 @@
-//! `wt reap` and `wt revive <path>`, with the fetch both lean on. Ported from worktree-reap.sh and
-//! worktree-fetch.sh (P8, ar-11692): [`reap`] removes one tree only when its work is safe and nobody
+//! `wt reap` and `wt revive <path>`, with the fetch both lean on: [`reap`] removes one tree only when its work is safe and nobody
 //! is in it, [`revive`] puts a reaped one back, and [`work_reason_fetched`] asks whether a tree holds
 //! work after one `fetch --prune` of its repo, so a branch deleted on the remote reads as landed.
 //!

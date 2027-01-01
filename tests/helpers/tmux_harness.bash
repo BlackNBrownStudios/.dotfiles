@@ -99,6 +99,16 @@ tmux_start() {
 # then silently drive the fake stub and every screen would come back empty.
 _tm() { "${SANDBOX:?}/bin/tmux" "$@"; }
 
+# bind_cmd <key>: the command of that key in the `list-keys -T <table>` listing on stdin, nothing when
+# the table has no such bind. A test lists the whole table and picks here, never `list-keys -T <table>
+# <key>`: tmux 3.7b shows a listing of exactly one bind as a status message and leaves stdout empty
+# (its cmd-list-keys.c, `n == 1`; gone in 3.8). tests/lint.sh rule 26 holds it.
+bind_cmd() {
+  KEY="$1" awk 'match($0, /^bind-key +(-r +)?-T +[^ ]+ +[^ ]+ +/) {
+    n = split(substr($0, 1, RLENGTH), f, / +/)
+    if (f[n - 1] == ENVIRON["KEY"]) print substr($0, RLENGTH + 1) }'
+}
+
 # tmux_stop -- kill the server and assert it actually died. tmux's own suite treats a
 # surviving server as a test failure, and a leaked server poisons the next test.
 tmux_stop() {
