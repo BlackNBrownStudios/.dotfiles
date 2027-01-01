@@ -92,5 +92,5 @@ A worker item records `factory_stage`, `factory_root` and `factory_head`. The ro
 | A handoff reports a live item with incomplete metadata | Repeat the handoff for that head; it repairs the child and parent pointers without another run |
 | A stage reached `max_runs` | Inspect its attempts in the root and child items. Answer the approval ask with `continue` only to authorize one further attempt |
 | A worker closed without `factory_output` | Complete it through `stage-finish` with its declared output; land refuses an unrecorded result |
-| `queue item X does not start: ...`, or a round lists it with no route | The definition, or the role its stage's worker names, does not load or cannot be enforced; the line names the fault. Fix it and run `kblab factory check`; the item stays queued |
+| `queue item X does not start: ...`, or a round lists it with no route | The role its stage's worker names does not load or cannot be enforced, or on a hand start the definition does not load; the line names the fault. Fix it and run `kblab factory check`; the item stays queued. In a pass, a definition that does not load holds every start first (`held (agent-hold dispatch) by stage-registry`) |
 | A definition puts `prompt: review` on another stage | Give that stage an `item` or `plan` prompt; the review prompt requires the review stage's commit-status proof |

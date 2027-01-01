@@ -12,7 +12,7 @@
 use super::op::{item, Ops};
 use super::source_gate::Sources;
 use super::sys::{self, TOOL};
-use super::{key_text, launch, ready};
+use super::{key_text, launch, ready, stage_worker};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
 use crate::core_cli::telemetry::{self, Sourced};
@@ -294,7 +294,6 @@ pub(super) fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Laun
         (resume.to_string(), resume_mode(resume, of("--mode")))
     };
     let (sbx_env, sbx_flags) = lane_sandbox(cwd, host)?;
-    let denied = super::stage_worker::denied(it);
     // AGENT_QUEUE_SID names this run's own id, which the item claims only once the pane is open and
     // the round pushes later: the Stop hooks read the item with show --sid, so a copy not naming it is
     // an older run's (ar-9389).
@@ -302,7 +301,7 @@ pub(super) fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Laun
     if !slug.is_empty() {
         cmd = format!("AGENT_QUEUE_ITEM={} AGENT_QUEUE_SID={} ", q(&slug), q(&sid));
         // Ahead of the next flag: it takes a list, so a brief after it would join it.
-        flags += &denied_flag(&dropped_tools(it, tel.as_ref()), &denied);
+        flags += &denied_flag(&dropped_tools(it, tel.as_ref()), &stage_worker::denied(it));
     }
     cmd += &prefix(tel.as_ref(), cwd, &slug);
     cmd += &model_pin(it, resume, Conf::load).map_err(|why| refuse(EX_CONFIG, &why))?;
