@@ -130,13 +130,13 @@ fn left_here(row: &mut Value, dirty: usize, ahead: usize) {
 /// How many of the `ahead` files off the default branch the open PR `found` (its store row) does not hold:
 /// the fewest off its head, read from the store's oid and from `remote`'s branch of it, which a push from
 /// here moves first. A PR handed to another item leaves the holder's row with no blocker, and its pushed
-/// files read as work left here (ar-13453: dotfiles#7964). A head this clone lacks says nothing, so all stay.
+/// files read as work left here (ar-13453: dotfiles#7964). A head this clone lacks or cannot compare says nothing, so all stay.
 fn beyond_pr(dir: &str, ahead: usize, remote: &str, found: &str) -> usize {
     let pushed = format!("refs/remotes/{remote}/{}", fleet_base::field(found, 0));
     [fleet_base::field(found, 4), &pushed]
         .into_iter()
         .filter(|head| gitfacts::has_commit(dir, head))
-        .map(|head| checkout_work::ahead_paths(dir, head).len())
+        .filter_map(|head| checkout_work::ahead_proven(dir, head))
         .fold(ahead, usize::min)
 }
 
@@ -408,6 +408,12 @@ mod tests {
         assert!(left(&head).is_empty());
         // negative control: a PR head this clone lacks, and no ref of its branch, hides nothing
         assert_eq!(left(unknown), off(2));
+        // nor does a head that shares no history with HEAD, or an unrelated PR's
+        let orphan = git(dir, &["commit-tree", "HEAD^{tree}", "-m", "o"]);
+        assert_eq!(left(&orphan), off(2));
+        let tree = format!("{base}^{{tree}}");
+        let other = git(dir, &["commit-tree", &tree, "-p", &base, "-m", "o"]);
+        assert_eq!(left(&other), off(2));
         // a push from here moves the remote's ref before the store reads it
         git(dir, &["update-ref", "refs/remotes/origin/feat/x", &head]);
         assert!(left(unknown).is_empty());
