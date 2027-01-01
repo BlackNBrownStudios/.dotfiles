@@ -121,7 +121,7 @@ for j in ("fast", "queue-bin", "queue-bin-base"):
         if (saves or any(w in does for w in ("test-files", "cargo build", "upload-artifact"))) and "timeout-minutes" in s and not s.get("continue-on-error"):
             # the runner names no step when the cut lands inside a composite action (CompositeActionHandler.cs)
             print("The action has timed out." if s.get("uses", "").startswith("./") else "The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
-  assert_equal "$(wc -l <<<"$lines")" 6   # queue-bin's notes build and uploads: its fronts build has the job's guard, hosted (ar-11145)
+  assert_equal "$(wc -l <<<"$lines")" 7   # queue-bin's notes build and its three uploads: its fronts build has the job's guard, hosted (ar-11145)
   # grep -E is POSIX ERE, as agent-core's regexec reads it
   while IFS= read -r line; do
     grep -Eq -- "$ere" <<<"$line" || fail "not a cut: $line"
