@@ -42,15 +42,7 @@ fn a_build_an_earlier_gate_kept_on_this_host_is_neither_asked_about_nor_download
     let mut f = Fx::new("ov-ci-kept");
     core_head(&f);
     let s = script();
-    // Older than the artifact list, so the gate asks about run 11 by itself (ar-13150).
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    no_ci(&s);
-    s.effect("run download 11 ", move |args| {
-        artifact(args.last().unwrap(), &fleet);
-    });
+    ci_build_off_the_list(&f, &s);
     f.passed();
     let (read, got) = ("runs/11/artifacts", "run download 11 ");
     assert_eq!((s.count(read), s.count(got)), (1, 1));
