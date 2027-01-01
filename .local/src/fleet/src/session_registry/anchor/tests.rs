@@ -132,3 +132,17 @@ fn rotation_counts_only_the_decisions_log() {
     let text = "## Other\n- **a**\n- **b**\n- **c**\n## Decisions log\n- **d1**\n";
     assert!(rotate::split(text, 1, "l").is_none());
 }
+
+#[test]
+fn a_sidecar_that_cannot_be_read_stops_the_rotation() {
+    let d = fleet_base::test_util::Scratch::new("rotate-unread");
+    let (anchor, sidecar) = (d.0.join("p.md"), d.0.join("p.decisions.md"));
+    // more entries than any keep count the environment of the test sets
+    let log: String = (1..=40).map(|i| format!("- **d{i}** why\n")).collect();
+    let text = format!("# p\n## Decisions log\n{log}");
+    std::fs::write(&anchor, &text).unwrap();
+    std::fs::write(&sidecar, b"# p\n\n- **old** \xff\n").unwrap();
+    assert!(rotate::run(&anchor, "p").is_err());
+    assert_eq!(std::fs::read_to_string(&anchor).unwrap(), text);
+    assert_eq!(std::fs::read(&sidecar).unwrap(), b"# p\n\n- **old** \xff\n");
+}

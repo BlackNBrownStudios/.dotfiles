@@ -582,7 +582,7 @@ PY
   if command -v flock >/dev/null; then [ -e "$RUSTUP_HOME/dotfiles-install.lock" ]; fi
 }
 
-@test "tests/rust.sh refuses a clippy sort_by hit, and a raw program start or fs::rename under the inherited workspace clippy.toml, naming the crate; passes a move marked as one, and agent-core's file bans the rename alone" {
+@test "tests/rust.sh refuses a clippy sort_by hit, and a raw program start, fs::rename or environment write under the inherited workspace clippy.toml, naming the crate; passes a marked move or write, and agent-core's file bans the rename and the writes alone" {
   have_toolchain || skip "the pinned rust toolchain is not installed here; the rust job runs tests/rust.sh itself"
   realrepo
   gate() { run --separate-stderr bash -c "cd '$W' && RUST_TESTS=0 tests/rust.sh .local/src/neg"; }
@@ -604,8 +604,23 @@ PY
   printf '#[allow(clippy::disallowed_methods, reason = "a move")]\nfn main() {\n    let _ = std::fs::rename("a", "b");\n}\n' >"$W/.local/src/neg/src/main.rs"
   gate
   assert_success
-  # agent-core's file, which the crates under fleet-base link to: the rename still fails, a program start passes.
+  # An environment write (ar-13093) fails under either file, by its own ban, and passes with an allow.
+  env_writes() {
+    local call
+    for call in 'set_var("K", "v")' 'remove_var("K")'; do
+      printf 'fn main() {\n    std::env::%s;\n}\n' "$call" >"$W/.local/src/neg/src/main.rs"
+      gate
+      assert_failure
+      [[ "$output$stderr" == *"disallowed method \`std::env::${call%%(*}\`"* ]] || fail "$output$stderr"
+      printf 'fn main() {\n    #[allow(clippy::disallowed_methods, reason = "no thread yet")]\n    std::env::%s;\n}\n' "$call" >"$W/.local/src/neg/src/main.rs"
+      gate
+      assert_success
+    done
+  }
+  env_writes
+  # agent-core's file, which the crates under fleet-base link to: the rename and the writes still fail, a program start passes.
   cp "$REPO/.local/src/agent-core/clippy.toml" "$W/.local/src/neg/clippy.toml"
+  env_writes
   printf 'fn main() {\n    let _ = std::fs::rename("a.tmp", "a");\n}\n' >"$W/.local/src/neg/src/main.rs"
   gate
   assert_failure

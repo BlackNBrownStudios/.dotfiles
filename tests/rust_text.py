@@ -1,14 +1,23 @@
-"""The one Rust text scanner the tree's Python lints share, read by tests/lint-dead-code.py (callers of a pub fn) and
-tests/lint-layers.py (imports between the fleet tools): Rust with its comments and literals blanked, so a name in a
+"""The one Rust text scanner the tree's Python lints share, read by tests/lint-dead-code.py (callers of a pub fn),
+tests/lint-layers.py (imports between the fleet tools) and tests/lint-lost-io.py (file reads and writes whose failure is
+dropped), among others: Rust with its comments and literals blanked, so a name in a
 comment or a string is neither code nor an import. Block comments nest, as Rust's do. A lint reads one file several
 times (its imports, its spawns, its test modules), so each text is scanned once per process and its result kept."""
 import functools
+import os
 import re
 
+ROOT = '.local/src'  # where the tree's Rust lives, from the repo root
 RAW = re.compile(r'b?r(#*)"')
 # Every place a span can start; the bytes between two of them are code, skipped in C, not one at a time (ar-12203).
 OPENS = re.compile(r'//|/\*|b?r#*"|"|\'')
 NOT_NL = re.compile(r'[^\n]')
+CFG = re.compile(r'#\s*\[\s*cfg\s*\(([^\]]*)\)\s*\]')
+BRACE = re.compile(r"[{}]")
+TEST_MOD = re.compile(r'\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
+INLINE_MOD = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{')
+# A file whose inner attribute gates it on test is test code from its first line.
+FILE_TEST = re.compile(r'^\s*#!\[\s*cfg\s*\((?:any\s*\()?\s*test\b', re.M)
 
 
 @functools.cache
@@ -90,3 +99,48 @@ def rust_strings(text):
             m = re.match(r'b?r?(#*)"(.*)"\1$', text[start:end], re.S)
             if m:
                 yield start, m.group(2)
+
+
+def blank(text, a, b):
+    """text with [a, b) turned to spaces, its newlines kept, so every offset and line stays where it was."""
+    return text[:a] + NOT_NL.sub(' ', text[a:b]) + text[b:]
+
+
+def strip_test_items(code, words):
+    """code and words with each item gated on test blanked, and the names of the module files such an item
+    declares. Spans are found in code, where no brace hides in a string, and blanked in both."""
+    mods = []
+    pos = 0
+    while m := CFG.search(code, pos):
+        inner = m.group(1)
+        if not re.search(r'\btest\b', inner) or re.search(r'\bnot\s*\(\s*test\b', inner):
+            pos = m.end()
+            continue
+        i = m.end()
+        semi, brace = code.find(";", i), code.find("{", i)
+        if brace < 0 or 0 <= semi < brace:
+            end = len(code) if semi < 0 else semi + 1
+            if mm := TEST_MOD.search(code, i, end):
+                mods.append(mm.group(1))
+        else:
+            depth, end = 0, len(code)
+            for br in BRACE.finditer(code, brace):  # brace to brace, not byte to byte (ar-12203)
+                depth += 1 if br.group() == "{" else -1
+                if depth == 0:
+                    end = br.start()
+                    break
+            end += 1
+            # An inline gated module's `mod x;` lines load <module>/x, test code too (fleet-base's test_util).
+            if mb := INLINE_MOD.match(code, i, brace + 1):
+                mods += [f"{mb.group(1)}/{n}" for n in TEST_MOD.findall(code, brace, end)]
+        code, words = blank(code, m.start(), end), blank(words, m.start(), end)
+        pos = m.start()
+    return code, words, mods
+
+
+def test_module_paths(rel, mods):
+    """The files and dirs a test-gated `mod name;` in rel loads, by Rust's module path rule."""
+    d, base = os.path.split(rel)
+    if base not in ("lib.rs", "main.rs", "mod.rs"):
+        d = os.path.join(d, base[:-3])
+    return [os.path.join(d, name) for name in mods]

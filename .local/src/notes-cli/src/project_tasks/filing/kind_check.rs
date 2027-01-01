@@ -46,7 +46,7 @@ pub(super) fn self_filed_refusal(
 /// deploy or marketing work, in the row or in the line, is refused whatever reason it gives:
 /// health work (`health`) lifts it no more than a critical `#why/`. Triage's blocker of a row its
 /// item was returned on passes the kind check: refusing it leaves that row gated on a follow-up
-/// that never files (ar-9162).
+/// that never files.
 pub(super) fn followup_row_refusal(
     dest: &Path,
     canon: &str,

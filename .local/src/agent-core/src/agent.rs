@@ -558,6 +558,7 @@ pub struct ListRow<'a> {
     pub context_tokens: u64,
     pub context_window: Option<u64>,
     pub cwd: &'a str,
+    pub dialog: &'static str,
     pub doing: String,
     pub edited_files: Vec<String>,
     pub harness: &'static str,
@@ -613,6 +614,7 @@ fn list_row(a: &Agent, info: transcript::FleetInfo, mtime: u64) -> ListRow<'_> {
         context_tokens: info.context_tokens,
         context_window: context_window(&account::proc_root(), a.pid, &info.model),
         cwd: &a.cwd,
+        dialog: info.dialog,
         doing: info.doing,
         edited_files: info.edited_files,
         harness: if a.harness.is_empty() {
@@ -1124,6 +1126,7 @@ mod tests {
                 "context_tokens",
                 "context_window",
                 "cwd",
+                "dialog",
                 "doing",
                 "edited_files",
                 "harness",
