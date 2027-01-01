@@ -36,8 +36,9 @@ const LAUNCH_PREFIX: &str = "claude-acct scope env -u CLAUDECODE -u CLAUDE_PID -
 const LAUNCH_VARS: &[&str] = &["ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_ARTIFACT"];
 
 /// The collector's name on the home router's DNS, which the guard looks up and the endpoint names. Never
-/// the bare `hp-victus`: Tailscale's MagicDNS answers that with the tailnet address, so the guard read
-/// away at home (ar-13412), and an endpoint by that name still reaches the collector from away.
+/// the bare `hp-victus`: Tailscale's MagicDNS answers that with the tailnet address, at home and away
+/// alike, so the guard read away at home (ar-13412). By this name a session started at home stops
+/// exporting once its machine leaves, which is the intent: content is exported on the home LAN only.
 const COLLECTOR: &str = "hp-victus.lan";
 
 /// The telemetry exports, set only where the LAN guard passed, each with its value; the export
@@ -156,8 +157,8 @@ pub(crate) fn computed(get: &dyn Fn(&str) -> Option<String>, lan: bool) -> Compu
 /// the home LAN the resolver blocks about 8s on the name, which would stall every shell and runner, hence
 /// the cut; a cut lookup is asked once more, since one stalled lookup kept a queue session dark for its
 /// whole 98 minutes (ar-11353). An answer counts only when it holds the home address: a resolver on
-/// another network can answer the name too (ar-12654). The tailnet address never counts: it answers away
-/// from home as well. No address configured: false, with no lookup.
+/// another network can answer the name too (ar-12654). CC_OTLP_ADDR must never be the tailnet
+/// address, which answers away from home as well. Any line of the answer counts. No address configured: false, with no lookup.
 fn home_answers(home: &Path) -> bool {
     let text = std::fs::read_to_string(home.join(".config/command-center/env")).unwrap_or_default();
     let addr = agent_core::conf::kv(&text, &["CC_OTLP_ADDR"], &home.to_string_lossy())
@@ -438,7 +439,14 @@ mod tests {
                 "100.67.175.8    STREAM hp-victus.example.ts.net\n",
                 "10.0.0.9"
             ),
-            "the tailnet address answers away from home too"
+            "the tailnet address is not the home one"
+        );
+        assert!(
+            answers(
+                "172.17.0.1      STREAM hp-victus.lan\n10.0.0.9        STREAM\n",
+                "10.0.0.9"
+            ),
+            "any line counts, not only the first"
         );
         assert!(!answers(
             "10.0.0.98       STREAM hp-victus.example\n",
