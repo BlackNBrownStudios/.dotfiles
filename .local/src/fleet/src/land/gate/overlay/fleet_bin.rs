@@ -11,6 +11,8 @@ use super::{gh_in, Conf};
 
 /// The directory under the gate's cache. Not `overlay*`, which the gate's sweep takes.
 pub(super) const DIR: &str = "fleet-bin";
+/// Stable host lock, kept outside the expiring run entries.
+const DOWNLOAD_LOCK: &str = "download.lock";
 /// What a gate reads of the artifact: the rest is not kept.
 const FILES: [&str; 2] = ["agent-core", "fleet-bin.ids"];
 /// How long a build no gate has asked for stays.
@@ -28,7 +30,7 @@ pub(super) fn kept(root: &Path, id: &str) -> Option<PathBuf> {
 }
 
 /// Run ID's build, downloaded through SCRATCH, this gate's own dir, when the host keeps none. One gate downloads it
-/// while the others wait.
+/// while the others wait. Different runs share one host download lock; cached runs need neither download nor host lock.
 pub(super) fn fetch(conf: &Conf, scratch: &Path, id: &str) -> Result<PathBuf, String> {
     if let Some(dir) = kept(&conf.root, id) {
         return Ok(dir);
@@ -40,7 +42,12 @@ pub(super) fn fetch(conf: &Conf, scratch: &Path, id: &str) -> Result<PathBuf, St
     if let Some(dir) = kept(&conf.root, id) {
         return Ok(dir);
     }
-    let got = download(conf, scratch, id)?;
+    let host = agent_core::files::flock(&conf.root.join(DIR).join(DOWNLOAD_LOCK))
+        .map_err(|e| format!("locking the host fleet-bin download: {e}"))?;
+    let got = download(conf, scratch, id);
+    host.unlock()
+        .map_err(|e| format!("unlocking the host fleet-bin download: {e}"))?;
+    let got = got?;
     #[allow(
         clippy::disallowed_methods,
         reason = "moves a whole downloaded build into the kept ones, so no gate sees half of one"
@@ -99,6 +106,10 @@ pub(super) fn sweep(root: &Path) {
         .flatten()
         .flatten()
     {
+        // Never unlink the host lock: a waiter must lock the same inode as a new gate.
+        if e.file_name() == DOWNLOAD_LOCK {
+            continue;
+        }
         let used = e.metadata().and_then(|m| m.modified()).ok();
         if used.is_some_and(|t| t.elapsed().is_ok_and(|age| age > KEEP)) {
             let _ = std::fs::remove_dir_all(e.path()).or_else(|_| std::fs::remove_file(e.path()));
@@ -121,8 +132,17 @@ mod tests {
                 .and_then(|f| f.set_modified(old))
                 .expect("an old build");
         }
+        let lock = agent_core::files::flock(&root.join(DIR).join(DOWNLOAD_LOCK)).unwrap();
+        lock.set_modified(SystemTime::now() - KEEP - Duration::from_secs(60))
+            .unwrap();
         assert_eq!(kept(&root, "11"), Some(place(&root, "11")));
         sweep(&root);
+        let other = std::fs::File::open(root.join(DIR).join(DOWNLOAD_LOCK)).unwrap();
+        assert!(matches!(
+            other.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        lock.unlock().unwrap();
         assert!(place(&root, "11").is_dir());
         assert_eq!(kept(&root, "12"), None);
         std::fs::remove_dir_all(&root).expect("the temp dir goes");

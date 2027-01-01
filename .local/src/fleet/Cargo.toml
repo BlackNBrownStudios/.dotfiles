@@ -354,6 +354,11 @@ path = "src/bin/agent-agy.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "store-sync"
+path = "src/bin/store-sync.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-request"
 path = "src/bin/agent-request.rs"
 required-features = ["front"]
@@ -444,4 +449,19 @@ required-features = ["front"]
 [[bin]]
 name = "tmux-close"
 path = "src/bin/tmux-close.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "forgejo-token"
+path = "src/bin/forgejo-token.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "rgs"
+path = "src/bin/rgs.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "rbw-put"
+path = "src/bin/rbw-put.rs"
 required-features = ["front"]
