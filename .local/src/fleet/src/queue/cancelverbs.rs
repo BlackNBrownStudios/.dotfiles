@@ -312,7 +312,7 @@ pub fn drop_evidence(args: &[String]) -> i32 {
             Ok(w) => w,
             Err(rc) => return rc,
         };
-        let mut ev = Eval::new(&w);
+        let ev = Eval::new(&w);
         for r in refs {
             if ev.pr_state(&r) == "MERGED" {
                 let _ = writeln!(out, "done-by {r}");
@@ -643,7 +643,7 @@ pub(super) fn unlanded(w: &World, words: &str) -> Vec<(String, String)> {
     // sort -uf: one of each ref, case folded.
     refs.sort_by_key(|r| r.to_ascii_lowercase());
     refs.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    let mut ev = Eval::new(w);
+    let ev = Eval::new(w);
     refs.into_iter()
         .map(|r| (r.to_string(), ev.pr_state_now(r)))
         .filter(|(_, st)| st != "MERGED" && st != "CLOSED")

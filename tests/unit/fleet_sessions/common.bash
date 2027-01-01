@@ -471,3 +471,8 @@ result_line() {   # <ts> <result text> <toolUseResult json>
   # bounded: a test fixture value
   jq -nc --arg ts "$1" --arg c "$2" --argjson r "$3" '{type: "user", timestamp: $ts, toolUseResult: $r, message: {content: [{type: "tool_result", tool_use_id: "t", content: $c}]}}'
 }
+
+# Every line of the shepherd's watch.log, from each machine's segments; nothing when no change was logged.
+watch_log() {
+  cat "$FLEET_SHEPHERD_DIR"/watch.d/*.log 2>/dev/null
+}

@@ -23,6 +23,7 @@ pub(super) mod redgreen;
 mod resource;
 mod review;
 
+pub(super) use prcache::{gate_pr, Asks};
 pub use resource::resource_held;
 
 /// after_status of a board row that was dropped or is gone; no item closes with this status.
