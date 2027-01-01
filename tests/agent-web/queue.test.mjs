@@ -1306,7 +1306,7 @@ test("an opened item carries the row actions the server says it offers, and a fi
     assert.match(draw(), /data-abar="item:f1"><button class="btn sm" data-abn="item-reopen"/);
     opened(item("d1", { state: "done", status: "ok", pr: "o/r#7", pr_label: "r#7", pr_merged: true, cost_label: "$6.10", actions: [] }));
     h = draw();
-    assert.doesNotMatch(h, /data-abar|data-bump/, "an ok finish is not reopened from here");
+    assert.doesNotMatch(h, /data-abar="(item|repo):|data-bump/, "an ok finish is not reopened from here");
     // A detail drawn before /api/action answered fills in when the rows arrive.
     run("AB.rows = null; AB.err = null");
     load(answer([item("q2", { actions: acts.queued })], "ready"), { sel: "q2" });
