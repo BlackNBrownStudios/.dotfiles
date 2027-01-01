@@ -571,13 +571,12 @@ fn a_tag_names_the_note_it_freezes_and_a_skipped_tag_gets_an_empty_one() {
             &p,
             &log,
             "demo",
-            None,
-            false,
-            true,
-            Some(next),
-            false,
-            Some(tag),
-            None,
+            &ReleaseOpts {
+                carry: true,
+                next_at: Some(next),
+                tag: Some(tag),
+                ..Default::default()
+            },
         )
     };
 
@@ -610,13 +609,10 @@ fn a_tag_names_the_note_it_freezes_and_a_skipped_tag_gets_an_empty_one() {
             &p,
             &log,
             "demo",
-            None,
-            false,
-            false,
-            None,
-            false,
-            Some(tag),
-            None,
+            &ReleaseOpts {
+                tag: Some(tag),
+                ..Default::default()
+            },
         )
     };
 
@@ -644,13 +640,13 @@ fn a_tag_names_the_note_it_freezes_and_a_skipped_tag_gets_an_empty_one() {
         &p,
         &log,
         "demo",
-        None,
-        false,
-        true,
-        Some("v1.19.5"),
-        true,
-        Some("v1.19.2"),
-        None,
+        &ReleaseOpts {
+            carry: true,
+            next_at: Some("v1.19.5"),
+            renumber: true,
+            tag: Some("v1.19.2"),
+            ..Default::default()
+        }
     )
     .is_err());
 }
@@ -702,13 +698,13 @@ fn a_tag_freezes_each_row_under_the_first_tag_containing_its_commit() {
         &p,
         &log,
         "demo",
-        None,
-        false,
-        true,
-        Some("v1.1.1"),
-        false,
-        Some("v1.1.0"),
-        Some(&family),
+        &ReleaseOpts {
+            carry: true,
+            next_at: Some("v1.1.1"),
+            tag: Some("v1.1.0"),
+            family: Some(&family),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -799,13 +795,13 @@ fn a_tag_sorts_the_rows_already_in_the_versions_agent_note() {
         &p,
         &log,
         "demo",
-        None,
-        false,
-        true,
-        Some("v1.1.1"),
-        false,
-        Some("v1.1.0"),
-        Some(&family),
+        &ReleaseOpts {
+            carry: true,
+            next_at: Some("v1.1.1"),
+            tag: Some("v1.1.0"),
+            family: Some(&family),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -854,13 +850,10 @@ fn a_release_note_lists_the_prs_of_both_owners_closed_rows() {
         &p,
         &log,
         "demo",
-        Some(Bump::Patch),
-        false,
-        false,
-        None,
-        false,
-        None,
-        None,
+        &ReleaseOpts {
+            level: Some(Bump::Patch),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -900,13 +893,11 @@ fn a_carry_release_carries_the_agents_tagged_open_rows() {
         &p,
         &log,
         "demo",
-        Some(Bump::Minor),
-        false,
-        true,
-        None,
-        false,
-        None,
-        None,
+        &ReleaseOpts {
+            level: Some(Bump::Minor),
+            carry: true,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -980,13 +971,10 @@ fn a_release_freezes_the_sheet_rows_that_rolled_off() {
         &p,
         &log,
         "demo",
-        Some(Bump::Patch),
-        false,
-        false,
-        None,
-        false,
-        None,
-        None,
+        &ReleaseOpts {
+            level: Some(Bump::Patch),
+            ..Default::default()
+        },
     )
     .unwrap();
 

@@ -235,6 +235,21 @@ struct AddRow {
     writer: project_tasks::Writer,
 }
 
+impl AddRow {
+    /// The row as the intake takes it, aimed at `name`'s sheet on `lane`.
+    fn intake<'a>(&'a self, name: &'a str, lane: Lane) -> project_tasks::intake::Intake<'a> {
+        project_tasks::intake::Intake {
+            name,
+            text: &self.text,
+            details: &self.detail,
+            to: self.to.as_deref(),
+            want: self.want.as_deref(),
+            lane,
+            writer: &self.writer,
+        }
+    }
+}
+
 fn add_row(add: &PtaskCmd, owner: Option<Lane>) -> Result<Option<AddRow>> {
     let PtaskCmd::Add {
         to,
@@ -275,20 +290,7 @@ pub(super) fn ptask_add(
     add: PtaskCmd,
 ) -> Result<i32> {
     let r = add_row(&add, owner)?.expect("ptask_add takes the add verb only");
-    let (to, want) = (r.to.as_deref(), r.want.as_deref());
-    project_tasks::add(
-        prof,
-        log,
-        &project_tasks::intake::Intake {
-            name,
-            text: &r.text,
-            details: &r.detail,
-            to,
-            want,
-            lane,
-            writer: &r.writer,
-        },
-    )
+    project_tasks::add(prof, log, &r.intake(name, lane))
 }
 
 /// An add of a human-lane `decide(` row by an automated writer is an ask (`project_tasks::decision`):
@@ -309,19 +311,7 @@ pub(super) fn ptask_decision(
     else {
         return Ok(None);
     };
-    let (to, want) = (r.to.as_deref(), r.want.as_deref());
-    let ask = project_tasks::ask_if_decision;
-    ask(
-        project_tasks::ASK_RUNNER,
-        log,
-        name,
-        &r.text,
-        &r.detail,
-        to,
-        want,
-        lane,
-        &r.writer,
-    )
+    project_tasks::ask_if_decision(project_tasks::ASK_RUNNER, log, &r.intake(name, lane))
 }
 
 /// `notes ptask <name> move <query> (--to vX.Y.Z | --project <dest> [--to vX.Y.Z] [--children drop|ID])`.

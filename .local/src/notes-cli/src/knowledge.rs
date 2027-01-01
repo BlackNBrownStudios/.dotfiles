@@ -746,13 +746,16 @@ pub fn apply(
     let mut compiled = Compiled::new(&batch);
     // Domains first, so a page in the same batch can land in a domain it registers.
     let mut reg = registry::load(p)?;
-    let mut changes = apply_domains(
+    let run = BatchRun {
         p,
         log,
-        batch.ops.iter().filter(|o| o.op == "domain"),
-        &mut reg,
         date,
         dry_run,
+    };
+    let mut changes = apply_domains(
+        &run,
+        batch.ops.iter().filter(|o| o.op == "domain"),
+        &mut reg,
         &mut out,
         &mut compiled,
     )?;
@@ -958,17 +961,22 @@ fn reasons(batch: &Batch) -> BTreeMap<&str, &str> {
         .collect()
 }
 
+/// Where a batch's ops are applied: the vault and its log, the batch's date, and whether the run
+/// only shows what it would write.
+struct BatchRun<'a> {
+    p: &'a Profile,
+    log: &'a Logger,
+    date: NaiveDate,
+    dry_run: bool,
+}
+
 /// Register each domain op the registry accepts, and return its Changes lines. A vault with no
 /// registry refuses every one: the first domain turns the registry rules on for every page, so
 /// a person makes it. The sources a domain op cites are recorded in `c` like a page op's.
-#[allow(clippy::too_many_arguments)]
 fn apply_domains<'a>(
-    p: &Profile,
-    log: &Logger,
+    run: &BatchRun,
     ops: impl Iterator<Item = &'a Op>,
     reg: &mut Option<registry::Registry>,
-    date: NaiveDate,
-    dry_run: bool,
     out: &mut Outcome,
     c: &mut Compiled,
 ) -> Result<Vec<String>> {
@@ -1005,8 +1013,8 @@ fn apply_domains<'a>(
             d.is,
             cites(&op.sources)
         ));
-        if !dry_run {
-            registry::add(p, log, d.clone(), date)?;
+        if !run.dry_run {
+            registry::add(run.p, run.log, d.clone(), run.date)?;
         }
         if let Some(r) = reg.as_mut() {
             r.domain.push(d);

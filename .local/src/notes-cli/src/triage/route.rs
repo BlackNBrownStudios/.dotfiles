@@ -455,7 +455,7 @@ impl Pass {
                 p.left(from, text, w);
             }
         };
-        self.route_skip(from, &line.raw, text, how, &a.class, why, &mut leave);
+        self.route_skip(&line, how, &a.class, why, &mut leave);
     }
 
     /// A file or dup verdict: the rows checked and filed (on the line's project, or the outbox

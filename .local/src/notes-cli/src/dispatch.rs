@@ -747,13 +747,15 @@ fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()>
                 prof,
                 log,
                 &n,
-                level,
-                a.force,
-                a.carry,
-                a.next.as_deref(),
-                a.renumber,
-                a.tag.as_deref(),
-                family.as_ref(),
+                &projects::ReleaseOpts {
+                    level,
+                    force: a.force,
+                    carry: a.carry,
+                    next_at: a.next.as_deref(),
+                    renumber: a.renumber,
+                    tag: a.tag.as_deref(),
+                    family: family.as_ref(),
+                },
             )?;
             lab_refresh::kick();
         }
