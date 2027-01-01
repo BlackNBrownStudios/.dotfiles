@@ -385,8 +385,13 @@ fn tests(t: &TestsPart) -> Section {
 
 /// The staged graph as a table: a row per job, its stage on the first row of each, the row keyed
 /// by the job's id so a click opens its log.
-fn stages(s: &Stages) -> Vec<Part> {
-    let mut parts = crate::home_view::errors(std::slice::from_ref(&s.note)).parts;
+pub(super) fn stages(s: &Stages) -> Vec<Part> {
+    let mut parts = vec![];
+    if !s.note.is_empty() {
+        parts.push(Part::Tiles {
+            tiles: vec![Tile::figure("Stages", "Unknown", Tone::Warn).noted(s.note.full())],
+        });
+    }
     let mut rows = vec![];
     for col in &s.columns {
         for (i, j) in col.jobs.iter().enumerate() {

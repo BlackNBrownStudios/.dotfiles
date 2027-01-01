@@ -261,7 +261,9 @@ fn subs(n: &Node) -> Vec<Part> {
         .map(|s| {
             if s.hot {
                 Part::Tiles {
-                    tiles: vec![Tile::figure("State", "Blocked", Tone::Warn).noted(s.text.full())],
+                    tiles: vec![
+                        Tile::figure("State", "Needs action", Tone::Warn).noted(s.text.full())
+                    ],
                 }
             } else {
                 Part::line(s.text.full(), Tone::Plain)

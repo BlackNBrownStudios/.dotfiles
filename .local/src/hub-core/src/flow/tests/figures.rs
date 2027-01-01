@@ -147,3 +147,26 @@ fn a_state_lists_the_moves_that_leave_it_and_a_stale_snapshot_says_how_old() {
         |p| !matches!(p, Part::Tiles { tiles } if tiles.iter().any(|t| t.label.full() == "Snapshot age"))
     ));
 }
+
+#[test]
+fn a_subline_past_its_bound_needs_action_and_is_never_called_blocked() {
+    let mut p = pipe(0.5);
+    counted(&mut p);
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
+    (i.in_24h, i.out_24h, i.score) = (Some(800), Some(48), Some(1.2));
+    let r = build(Some(&queue()), Some(p), &stages());
+    let parts = head(&r, Pick::Node(node_at(&r, "inbox")));
+    let hot = parts.iter().find_map(|p| match p {
+        Part::Tiles { tiles } => tiles.iter().find(|t| {
+            t.sub
+                .iter()
+                .any(|r| r.text.full() == "past bound, +752 in 24h")
+        }),
+        _ => None,
+    });
+    let hot = hot.expect("the subline is a tile");
+    assert_eq!(
+        (hot.label.full(), hot.value.full(), hot.tone),
+        ("State", "Needs action", Tone::Warn)
+    );
+}
