@@ -9,21 +9,7 @@ fn edit_text_keeps_the_parent_and_refuses_another() {
     );
     let one = Pick::Id("sc-1".into());
     let w = Writer::of(None, None, None, None, &[], false);
-    let go = |text: &str| {
-        retext(
-            &v.p,
-            &v.log,
-            "scratch",
-            &one,
-            Some(text),
-            None,
-            &[],
-            false,
-            None,
-            Lane::Human,
-            &w,
-        )
-    };
+    let go = |text: &str| retext(v.row(&one), Some(text), None, &[], false, None, &w);
     // nc-108: the same link retyped lands once
     go("fix(ui): the menu blinks #of/sc-9").unwrap();
     let sheet = v.read();
@@ -47,58 +33,29 @@ fn row_writes_leave_a_record_with_id_words_and_lane() {
     let one = Pick::Id("sc-1".into());
     let new = Some("fix(ui): the menu blinks #high");
     retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
+        v.row(&one),
         new,
         None,
         &[],
         false,
         None,
-        Lane::Human,
         &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
     let details = ["seen on the pause screen".to_string()];
     retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
+        v.row(&one),
         None,
         None,
         &details,
         false,
         None,
-        Lane::Human,
         &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
-    done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
-        Some("pr:7"),
-        None,
-        None,
-        Lane::Human,
-        None,
-    )
-    .unwrap();
+    done(v.row(&one), Some("pr:7"), None, None, None).unwrap();
     let two = Pick::Id("sc-2".into());
-    drop(
-        &v.p,
-        &v.log,
-        "scratch",
-        &two,
-        Some("stale"),
-        None,
-        Lane::Human,
-        None,
-    )
-    .unwrap();
+    drop(v.row(&two), Some("stale"), None, None).unwrap();
     let ev = crate::ingest::all(&v.p);
     let got: Vec<(&str, Option<&str>, &str)> = ev
         .iter()
@@ -177,18 +134,7 @@ fn a_rolled_off_sheet_row_reopens_from_the_agent_note() {
     let sheet = v.root.join("projects/scratch/README.md");
     let note = v.root.join("projects/scratch/agent/versions/v0.1.0.md");
     let one = Pick::Id("sc-1".into());
-    done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
-        Some("pr:7"),
-        None,
-        Some("2026-10-03"),
-        Lane::Human,
-        None,
-    )
-    .unwrap();
+    done(v.row(&one), Some("pr:7"), None, Some("2026-10-03"), None).unwrap();
     let n = fs::read_to_string(&note).unwrap();
     assert!(
         n.contains(&format!("## {SHEET_DONE_ROWS}\n- [x] feat(ui): one")),
@@ -221,17 +167,7 @@ fn done_takes_the_close_day_and_refuses_a_future_one() {
     let sheet = v.root.join("projects/scratch/README.md");
     let close = |id: &str, proof: &str, on: Option<&str>| {
         let pick = Pick::Id(id.into());
-        done(
-            &v.p,
-            &v.log,
-            "scratch",
-            &pick,
-            Some(proof),
-            None,
-            on,
-            Lane::Human,
-            None,
-        )
+        done(v.row(&pick), Some(proof), None, on, None)
     };
     let today = done_token(chrono::Local::now().date_naive());
     close("sc-1", "pr:7", Some("2026-10-03")).unwrap();
@@ -271,16 +207,12 @@ fn edit_and_drop_reach_a_row_aimed_at_a_later_release() {
     );
     let edited = |pick: Pick, text: Option<&str>, details: &[String]| {
         retext(
-            &v.p,
-            &v.log,
-            "scratch",
-            &pick,
+            v.row(&pick),
             text,
             None,
             details,
             false,
             None,
-            Lane::Human,
             &Writer::of(None, None, None, None, &[], false),
         )
         .unwrap()
@@ -309,17 +241,7 @@ fn edit_and_drop_reach_a_row_aimed_at_a_later_release() {
         v.read()
     );
     assert_eq!(
-        drop(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::Id("sc-2".into()),
-            Some("moot"),
-            None,
-            Lane::Human,
-            None,
-        )
-        .unwrap(),
+        drop(v.row(&Pick::Id("sc-2".into())), Some("moot"), None, None).unwrap(),
         0
     );
     let sheet = v.read();
@@ -349,32 +271,17 @@ fn an_edit_refuses_a_retired_priority_word() {
         );
     let w = Writer::human();
     let id = |i: &str| Pick::Id(i.to_string());
-    let tag_as = |pick: &Pick, t: &str| {
-        tag(
-            &v.p,
-            &v.log,
-            "scratch",
-            pick,
-            &[t.to_string()],
-            &[],
-            Lane::Human,
-            &w,
-        )
-    };
+    let tag_as = |pick: &Pick, t: &str| tag(v.row(pick), &[t.to_string()], &[], &w);
     let before = v.read();
     let e = tag_as(&id("sc-1"), "p1").expect_err("refused").to_string();
     assert!(e.contains("#p1 is not a priority"), "{e}");
     let e = retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &id("sc-1"),
+        v.row(&id("sc-1")),
         Some("fix(a): clean row #medium"),
         None,
         &[],
         false,
         None,
-        Lane::Human,
         &w,
     )
     .expect_err("refused")
@@ -385,16 +292,12 @@ fn an_edit_refuses_a_retired_priority_word() {
     // With a systems list the refusal comes before the standing epic is filed: a missing
     // systems binary would fail later, so this error proves nothing reached it.
     let e = retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &id("sc-1"),
+        v.row(&id("sc-1")),
         Some("fix(a): clean row #p3"),
         None,
         &[],
         false,
         Some("/nonexistent/systems"),
-        Lane::Human,
         &w,
     )
     .expect_err("refused")
@@ -418,19 +321,7 @@ fn a_new_row_and_an_edit_refuse_a_retired_tag() {
     let row = "- [ ] fix(a): clean row #low <!-- id:sc-1 -->\n";
     let v = vault("retired-tag", "", row);
     let (w, before) = (Writer::human(), v.read());
-    let file = |text: &str| {
-        add(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Human,
-            &w,
-        )
-    };
+    let file = |text: &str| add(&v.p, &v.log, &scratch_add(text, Lane::Human, &w));
     for tag in ["worker/fleet", "worker/requested"] {
         let e = file(&format!("fix(b): new row #{tag}")).expect_err("refused");
         let e = e.to_string();
@@ -438,16 +329,7 @@ fn a_new_row_and_an_edit_refuse_a_retired_tag() {
     }
     let pick = Pick::Id("sc-1".into());
     let add_tag = ["worker/fleet".to_string()];
-    let e = tag(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
-        &add_tag,
-        &[],
-        Lane::Human,
-        &w,
-    );
+    let e = tag(v.row(&pick), &add_tag, &[], &w);
     let e = e.expect_err("refused").to_string();
     assert!(e.contains("#worker/fleet is retired"), "{e}");
     assert_eq!(v.read(), before, "a refusal writes nothing");
@@ -462,25 +344,13 @@ fn a_raw_add_waits_in_the_inbox_and_a_typed_one_goes_to_tasks() {
     add(
         &v.p,
         &v.log,
-        "scratch",
-        "the gun sound is off",
-        &[],
-        None,
-        None,
-        Lane::Human,
-        &Writer::human(),
+        &scratch_add("the gun sound is off", Lane::Human, &Writer::human()),
     )
     .unwrap();
     add(
         &v.p,
         &v.log,
-        "scratch",
-        "fix(audio): gun sound",
-        &[],
-        None,
-        None,
-        Lane::Human,
-        &Writer::human(),
+        &scratch_add("fix(audio): gun sound", Lane::Human, &Writer::human()),
     )
     .unwrap();
     let s = v.read();
@@ -677,13 +547,10 @@ fn a_frozen_window_takes_an_add_next_time_unless_the_row_says_interrupt() {
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            want,
-            Lane::Human,
-            w,
+            &intake::Intake {
+                want,
+                ..scratch_add(text, Lane::Human, w)
+            },
             None,
         )
         .unwrap()
@@ -760,49 +627,17 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
             "{e}"
         );
     };
-    let mv = |pick: &Pick, w: &Writer| {
-        move_task(&v.p, &v.log, "scratch", pick, "v0.1.1", Lane::Human, w)
-    };
+    let mv = |pick: &Pick, w: &Writer| move_task(v.row(pick), "v0.1.1", w);
     refused(mv(&held, &item));
     refused(mv(&held, &session));
-    refused(step(&v.p, &v.log, "scratch", &held, 1, Lane::Human, &item));
+    refused(step(v.row(&held), 1, &item));
     let urgent = ["urgent".to_string()];
     let high = ["high".to_string()];
-    refused(tag(
-        &v.p,
-        &v.log,
-        "scratch",
-        &held,
-        &high,
-        &urgent,
-        Lane::Human,
-        &session,
-    ));
-    refused(tag(
-        &v.p,
-        &v.log,
-        "scratch",
-        &held,
-        &[],
-        &urgent,
-        Lane::Human,
-        &item,
-    ));
+    refused(tag(v.row(&held), &high, &urgent, &session));
+    refused(tag(v.row(&held), &[], &urgent, &item));
     let words = |t: &str, w: &Writer| {
         let t = Some(t);
-        retext(
-            &v.p,
-            &v.log,
-            "scratch",
-            &held,
-            t,
-            None,
-            &[],
-            false,
-            None,
-            Lane::Human,
-            w,
-        )
+        retext(v.row(&held), t, None, &[], false, None, w)
     };
     refused(words("fix(a): committed row #v0.1.1", &session));
     assert_eq!(v.read(), before, "a refusal writes nothing");
@@ -810,20 +645,7 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
     assert_eq!(words("fix(a): the committed row", &item).unwrap(), 0);
     // A tag that leaves the priority alone, and a row the window does not hold, pass.
     let size = ["size/s".to_string()];
-    assert_eq!(
-        tag(
-            &v.p,
-            &v.log,
-            "scratch",
-            &held,
-            &size,
-            &[],
-            Lane::Human,
-            &item
-        )
-        .unwrap(),
-        0
-    );
+    assert_eq!(tag(v.row(&held), &size, &[], &item).unwrap(), 0);
     assert_eq!(mv(&id("sc-2"), &item).unwrap(), 0);
     // A relock replaces a snapshot, so only a person takes one; an empty version queues.
     assert!(crate::window::refuse_relock(&dir, open, &item).is_err());
@@ -871,24 +693,18 @@ fn only_a_person_moves_a_row_out_of_a_queued_sprint() {
             "{e}"
         );
     };
-    let mv = |pick: &Pick, to: &str, w: &Writer| {
-        move_task(&v.p, &v.log, "scratch", pick, to, Lane::Human, w)
-    };
+    let mv = |pick: &Pick, to: &str, w: &Writer| move_task(v.row(pick), to, w);
     refused(mv(&held, "v0.1.2", &item));
     refused(mv(&held, "v0.1.0", &item));
-    refused(step(&v.p, &v.log, "scratch", &held, 1, Lane::Human, &item));
-    refused(step(&v.p, &v.log, "scratch", &held, -1, Lane::Human, &item));
+    refused(step(v.row(&held), 1, &item));
+    refused(step(v.row(&held), -1, &item));
     let words = retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &held,
+        v.row(&held),
         Some("fix(a): queued row #v0.1.2"),
         None,
         &[],
         false,
         None,
-        Lane::Human,
         &item,
     );
     refused(words);
@@ -900,17 +716,7 @@ fn only_a_person_moves_a_row_out_of_a_queued_sprint() {
         "# other\nVersion: v0.1.0\n\n## Tasks\n",
     )
     .unwrap();
-    refused(move_to_project(
-        &v.p,
-        &v.log,
-        "scratch",
-        "other",
-        &held,
-        None,
-        Lane::Human,
-        &item,
-        None,
-    ));
+    refused(move_to_project(v.row(&held), "other", None, &item, None));
     assert_eq!(v.read(), before, "a refusal writes nothing");
     // A row tagged for the queued version but not in its snapshot moves.
     assert_eq!(mv(&id("sc-2"), "v0.1.2", &item).unwrap(), 0);
@@ -1121,33 +927,12 @@ fn tag_at(v: &Vault, add: &[&str], remove: &[&str]) -> Result<i32> {
     let s = |v: &[&str]| v.iter().map(|t| t.to_string()).collect::<Vec<_>>();
     let w = Writer::human();
     let one = Pick::Id("sc-1".into());
-    tag(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
-        &s(add),
-        &s(remove),
-        Lane::Human,
-        &w,
-    )
+    tag(v.row(&one), &s(add), &s(remove), &w)
 }
 
 fn edit_at(v: &Vault, text: Option<&str>, append: Option<&str>) -> Result<i32> {
     let (w, one) = (Writer::human(), Pick::Id("sc-1".into()));
-    retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
-        text,
-        append,
-        &[],
-        false,
-        None,
-        Lane::Human,
-        &w,
-    )
+    retext(v.row(&one), text, append, &[], false, None, &w)
 }
 
 #[test]
@@ -1156,24 +941,13 @@ fn a_new_row_with_an_at_gate_no_reader_holds_on_is_refused() {
     let before = v.read();
     let text = "fix(a): wait a week #at/2026-12-31";
     let w = Writer::human();
-    let added = intake::file(
-        &v.p,
-        &v.log,
-        "scratch",
-        text,
-        &[],
-        None,
-        None,
-        Lane::Human,
-        &w,
-        None,
-    );
+    let added = intake::file(&v.p, &v.log, &scratch_add(text, Lane::Human, &w), None);
     names_the_hour_form(added.expect_err("add refused"));
     // `file --as` and every other new row pass through new_rows.
     let dir = v.root.join("projects/scratch");
     let texts = [text.to_string()];
     names_the_hour_form(
-        new_rows(&v.p, "scratch", &dir, &texts, None, None, &[], &[]).expect_err("filed"),
+        new_rows(&v.p, "scratch", &dir, &NewRows::of(&texts, None)).expect_err("filed"),
     );
     assert_eq!(v.read(), before, "a refused write wrote nothing");
 }
@@ -1245,23 +1019,19 @@ fn an_edit_refuses_a_line_break_and_writes_nothing() {
         refused(edit_at(&v, None, Some(text)));
         // The detail is written before the row, so the refusal comes before both.
         refused(retext(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::Id("sc-1".into()),
+            v.row(&Pick::Id("sc-1".into())),
             Some(text),
             None,
             &["goal: a".to_string()],
             false,
             None,
-            Lane::Human,
             &Writer::human(),
         ));
     }
     // `file --as` builds its rows here; `add` and `split` have moved later lines to the details.
     let dir = v.root.join("projects/scratch");
     let texts = ["fix(a): one\ntwo".to_string()];
-    let filed = new_rows(&v.p, "scratch", &dir, &texts, None, None, &[], &[]);
+    let filed = new_rows(&v.p, "scratch", &dir, &NewRows::of(&texts, None));
     refused(filed.map(|_| 0));
     // The guard every row edit runs refuses it as well, whatever verb built the line.
     assert!(refuse_row_edit("- [ ] fix(a): one", "- [ ] fix(a): one\ntwo").is_err());

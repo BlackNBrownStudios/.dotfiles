@@ -50,12 +50,12 @@ What kind of work a row is comes from its type prefix (`fix(area):`). `~/.config
 
 ## The decision sheet
 
-Every agent row only the human can decide (a route `sheet` move, held failed runs, an ask answered another way) is one line ` - <id> (<rec>): <why>` on its board's one open sheet: an approval ask whose question opens `Decision sheet:` (`agent-ask line` appends to the open one). The row is gated `#ask/<sheet>/line`, which no answer clears. An ask answered with a `hold`, `later` or `keep` option is a decision already, so its row joins no sheet: it stays with agents, gated `#at/<today + DISPATCH_HELD_DAYS>/0900`, or drops when the human's picked option reads as a skip (reconcile.rs `held`, ar-13135).
+Every agent row only the human can decide (a route `sheet` move, held failed runs, an ask the judge answered another way) is one line ` - <id> (<rec>): <why>` on its board's one open sheet: an approval ask whose question opens `Decision sheet:` (`agent-ask line` appends to the open one). The row is gated `#ask/<sheet>/line`, which no answer clears.
 
 - Options are `recs`, `start-all` and `sheet-all`, never drop. The human may name rows first (`gm-4 sheet, gm-9 start, rest recs`); only a per-row `<id> drop` drops one.
 - Reap settles each line (`settle_sheet_line`): start retags the row `#ask/<sheet>`, which the answer clears, so it is gated work; sheet moves it to the human lane, keeping its `capability:` or taking the key the answer names (`gm-4 sheet physical`). A line notes refuses for want of a capability key joins the next sheet as a `(key)` line that only its own `<id> sheet <key>` or `<id> start` settles.
 - A line the answer does not decide, and every line of a cancelled sheet, joins the next sheet.
-- Another `#ask/` gate answered with another option: the human's skip drops the row; any other answer, or a skip from anyone else, puts it on the sheet. A cancelled ask closes a row whose done item's PR merged, else is posed again once (`settle_answered_gates`).
+- Another `#ask/` gate answered with another option (reconcile.rs `other_verdict`): the human's answer is a decision, so it never asks again. Only how it opens decides. Their hold (`later`, `wait`, "not yet"), a no, or anything but the yes on an approval gates the row `#at/<today + DISPATCH_HELD_DAYS>/0900`; their skip drops it; any other retags it `#ask/<id>`, which the answer clears, so an agent starts it. An `answered:` line on the row sends that agent to the whole answer, to do only what it says: drop work it turned down, date again work it defers. The judge's or an agent's answer holds the row on a hold option, else puts it on the sheet. A cancelled ask closes a row whose done item's PR merged, else is posed again once (`settle_answered_gates`).
 
 ## Stage switches
 

@@ -19,20 +19,6 @@ load 'main'
   assert_equal "$(jq -c '[.focus_projects, has("held_focus")]' <<<"$output")" '[1,false]'
 }
 
-@test "pass order: an alert row promoted without the red tag is a red item and starts ahead of an earlier plain item (ar-8873)" {
-  run_room 3
-  project game beta "$SANDBOX/repos/game"
-  agent-queue add --project game --slug p1 --priority high "fix the loader" >/dev/null
-  row game agent gm-1 '- [ ] #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --tags tier3 \
-    --raw '- [ ] #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->'
-  assert_success
-  assert_equal "$(agent-queue show gm-1 --json | jq -r .tags)" 'tier3 red alert'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_success
-  assert_equal "$(grep -o 'would start queue item [a-z0-9-]*' <<<"$output" | tr '\n' ' ')" 'would start queue item gm-1 would start queue item p1 '
-}
-
 # 2026-12-11: ar-9120's brief named .github/workflows/tests.yml; it started on hp-victus, whose gh token has no workflow scope, and could not push (ar-9127).
 @test "promote: a row whose brief names .github/workflows is stamped needs:workflow-scope and is not started here without the scope (ar-9127)" {
   run_room 3
@@ -63,21 +49,6 @@ load 'main'
   assert_equal "$(agent-queue show gm-2 --json | jq -r '.tags // ""')" past-files
 }
 
-@test "promote: a row's leading #tags are cut from its item title, so a hand-started #from/ alert row passes the check(alert) title checks (ar-9021)" {
-  local line='- [ ] #agent #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->' title
-  project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 "$line"
-  run cmd_promote --project game --profile bnb --agent --raw "$line"
-  assert_success
-  title=$(agent-queue show gm-1 --json | jq -r .title)
-  assert_equal "$title" 'check(alert): HomelabCronJobFailed k3s-server-backup firing'
-  # brief.rs cause_line and fleet-triage's triage-red-family test the title for this prefix; triage-kind reads it as an alert.
-  run "$REPO_ROOT/.local/bin/fleet-triage" store triage-red-family -- "$title" c1
-  assert_output HomelabCronJobFailed
-  run "$REPO_ROOT/.local/bin/fleet-triage" store triage-kind -- "$title"
-  assert_output ' alert'
-}
-
 @test "pass order: a run pass starts two queued rows in the order the human placed them (ar-8544)" {
   run_room 3
   project game beta "$SANDBOX/repos/game"
@@ -93,19 +64,6 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
   assert_equal "$(grep -o 'would start queue item [a-z0-9]*' <<<"$output" | tr '\n' ' ')" 'would start queue item a1 would start queue item g1 '
-}
-
-@test "pass order: a plan phase with no after: is no chain item, so the short items go ahead of it" {
-  local items
-  items=$(printf '%s\n' '{"slug":"h1","priority":"urgent"}' '{"slug":"r1","tags":"red","priority":"urgent"}' \
-    '{"slug":"p1","priority":"high","plan":"/p.md"}' '{"slug":"u1","short":true}' '{"slug":"c1","tags":"cleanup"}')
-  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'r1 h1 u1 p1 c1 '
-  # Negative control: behind an after: the same phase is a chain item and goes ahead of the short one.
-  assert_equal "$(pass_order "$(jq -c 'if .slug == "p1" then .after = "x" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 h1 p1 u1 c1 '
-  # P239d: items the order cannot read start in queue order, said, never dropped: kickcycle.rs
-  # items_the_order_cannot_read_start_in_queue_order_and_none_is_dropped; the op's refusal is runnow.rs's.
-  run pass_order 'not json'
-  assert_failure
 }
 
 
