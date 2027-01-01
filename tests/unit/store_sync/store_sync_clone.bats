@@ -1381,7 +1381,7 @@ EOF
   assert_output --partial "ERROR: could not commit ."
   assert_equal "$(cat "$SANDBOX/adds")" 3
   # sync.log says why, in git's words: a held lock and a full disk read differently.
-  assert_equal "$(grep -cF "ERROR: nothing staged: fatal: unable to stat 'queue/gone.md'" "$SANDBOX/a/.sync/sync.log")" 1
+  assert_equal "$(grep -cF "ERROR: staging failed: fatal: unable to stat 'queue/gone.md'" "$SANDBOX/a/.sync/sync.log")" 1
 }
 
 @test "a held or young index.lock stays, and the commit it blocks fails the unit with 3" {
@@ -1470,6 +1470,11 @@ EOF
   local src="$SANDBOX/src"
   git init -q -b master "$src"
   git -C "$src" commit -q --allow-empty -m src
+  # One a past sync committed, as a checkout made while the add walks would be.
+  git -C "$src" worktree add -q "$SANDBOX/a/plans/old"
+  git -C "$SANDBOX/a" add plans/old 2>/dev/null
+  git -C "$SANDBOX/a" commit -q -m 'a past sync'
+  grep -q '^160000' <<<"$(git -C "$SANDBOX/a" ls-files -s plans/old)" || fail "the fixture committed no gitlink"
   git -C "$src" worktree add -q "$SANDBOX/a/plans/wt"
   [ -f "$SANDBOX/a/plans/wt/.git" ] || fail "the fixture is not a gitfile checkout"
   echo 'state: done' > "$SANDBOX/a/queue/item.md"
@@ -1479,7 +1484,10 @@ EOF
   assert_output --partial "plans/wt is a nested git checkout, left out of the store"
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
   [ -z "$(git -C "$ORIGIN" ls-tree -r master | awk '$1 == "160000"')" ] || fail "a gitlink reached origin: $(git -C "$ORIGIN" ls-tree -r master)"
-  assert_equal "$(git -C "$SANDBOX/a" status --porcelain)" "?? plans/wt/"
+  assert_output --partial "plans/old is a nested git checkout, left out of the store"
+  [ -f "$SANDBOX/a/plans/old/.git" ] || fail "the sync removed the checkout itself"
+  git -C "$src" worktree remove --force "$SANDBOX/a/plans/old"
+  assert_equal "$(git -C "$SANDBOX/a" status --porcelain -uall)" "?? plans/wt/"
   # Once the checkout is gone, real files at its path sync: nothing of the guard outlives it.
   git -C "$src" worktree remove --force "$SANDBOX/a/plans/wt"
   mkdir -p "$SANDBOX/a/plans/wt"

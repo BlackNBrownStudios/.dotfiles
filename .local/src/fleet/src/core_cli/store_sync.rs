@@ -32,13 +32,7 @@ pub fn run(args: &[String]) -> i32 {
             return EX_DIE;
         }
     };
-    let mods = [
-        drivers::run,
-        settle::run,
-        feed::run,
-        renumber::run,
-        stage::run,
-    ];
+    let mods = [drivers::run, settle::run, feed::run, renumber::run];
     if let Some(rc) = mods.iter().find_map(|f| f(&ctx, verb, rest)) {
         return rc;
     }
@@ -57,6 +51,7 @@ pub fn run(args: &[String]) -> i32 {
             let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
             print_lines(twins::conflict_twins(&ctx, rf, tree, &paths))
         }
+        ("stage", _) => stage::run(&ctx, rest),
         _ => usage(
             "store-sync: ready | stage PATH... | merge-<driver> B O T P | keep-ours THEIRS PATH [KEYS] | settle-twins REF BASE MERGED MSG | conflict-twins REF TREE PATH...",
         ),
