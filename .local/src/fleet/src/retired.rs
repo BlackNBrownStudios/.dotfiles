@@ -189,9 +189,7 @@ pub fn main(_args: &[String]) -> i32 {
         return fail(&format!("{hc} has no main or master tracking a remote"));
     };
     // A ref last fetched long ago lags the forge; refresh it the way a roster read does.
-    if let Ok(t) = hosts::Cfg::from_env().timing {
-        hosts::fresh(&hc, &rf, &t);
-    }
+    hosts::fresh(&hc, &rf, &hosts::TIMING);
     let aliases_path: PathBuf = match fleet_base::env_set("KNOWLEDGE_RETIRED_ALIASES") {
         Some(p) => p.into(),
         None => match fleet_base::checkout::local() {

@@ -27,9 +27,9 @@ use fleet_store::hosts;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-const NO_ANSWER: i32 = 255; // mechanism: the exit fleet_host_run gives for a worker that did not answer
+const NO_ANSWER: i32 = 255; // mechanism: the exit fleet-host-run gives for a worker that did not answer
 const LOST: &str = "1"; // mechanism: the answer of a worker that is lost
-const OFF_ROSTER: &str = "is not in "; // mechanism: what fleet_host_run says of a worker off the roster
+const OFF_ROSTER: &str = "is not in "; // mechanism: what fleet-host-run says of a worker off the roster
 
 pub(crate) const OPS: &Ops = &[
     ("session-live", &[], 3, |c| {

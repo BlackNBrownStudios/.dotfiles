@@ -8,9 +8,9 @@
 //! kicklaunch.rs has a twin that says it cannot watch (hc-2515, ar-13239).
 #![cfg(target_os = "linux")]
 
-use super::kickwake::mtime;
 use crate::procs::ppid_of;
 use fleet_base::signals::{poll, PollFd};
+use fleet_store::wake_signal::mtime;
 use std::ffi::{c_char, CString, OsStr};
 use std::fs::File;
 use std::io::{self, Read};

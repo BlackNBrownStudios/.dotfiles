@@ -185,7 +185,7 @@ fn reap_pass(head: &Head) -> Result<Pass, String> {
             PathBuf::from,
         ),
         panes: sys::dir().join("panes"),
-        panel_secs: fleet_store::hosts::panel_secs(),
+        panel_secs: fleet_store::hosts::PANEL_SECS.into(),
         reap_grace: secs("DISPATCH_REAP_GRACE")?,
         reap_confirm: secs("DISPATCH_REAP_CONFIRM")?,
         profiles: if faults.is_empty() {

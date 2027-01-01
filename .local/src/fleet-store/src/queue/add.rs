@@ -157,13 +157,6 @@ impl Setting {
         }
     }
 
-    /// The program an item event runs for its dispatch wake (item_event's --wake-lib).
-    pub(super) fn wake_lib(&self) -> String {
-        self.lib(super::itemevent::WAKE_LIB)
-            .to_string_lossy()
-            .into_owned()
-    }
-
     /// A tool beside this binary (`.local/bin/<name>`).
     pub(super) fn tool(&self, name: &str) -> PathBuf {
         self.bin.join(name)
@@ -924,7 +917,6 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ),
         ("--sid", x.sid.clone()),
         ("--aq-by", x.aq_by.clone()),
-        ("--wake-lib", s.wake_lib()),
     ];
     v.into_iter()
         .flat_map(|(k, x)| [k.to_string(), x])

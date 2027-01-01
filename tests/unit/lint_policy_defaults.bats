@@ -325,6 +325,27 @@ start() {
   assert_success
 }
 
+@test "start path: the Rust ssh layer is held to it: an unmeasured or short const fails, text or number; a cadence and a test const pass" {
+  local d="$D/.local/src/fleet/src"
+  mkdir -p "$d"
+  rs() { printf '%s\n' "$1" >"$d/host_ssh.rs"; python3 "$LINT" --registry "$REG" --start-baseline "$D/empty" "$d/host_ssh.rs"; }
+  run rs 'const SSH_SECS: &str = "5"; // mechanism: the default'
+  assert_failure 1
+  assert_output --partial "host_ssh.rs:1: SSH_SECS"
+  run rs 'pub const FETCH_SECS: u64 = 20; // mechanism: read as it is'
+  assert_failure 1
+  assert_output --partial "no measured: marker"
+  run rs $'// measured: 66 handshakes, p99 4s\nconst SSH_SECS: &str = "5";'
+  assert_failure 1
+  assert_output --partial "under twice its measured p99 4s"
+  run rs $'// measured: 66 handshakes, p99 1.60s\nconst SSH_SECS: &str = "5";'
+  assert_success
+  run rs 'const ROSTER_RETRY_SECS: u64 = 60; // mechanism: one retry a minute'
+  assert_success
+  run rs $'#[cfg(test)]\nmod tests {\n    const WAIT_SECS: u64 = 1;\n}'
+  assert_success
+}
+
 @test "start path: a limit under twice its measured p99, a literal timeout and a bare setting row fail; 0 is no limit" {
   run start short ': "${START_S:=90}"   # measured: 452 starts, p99 67s'
   assert_failure 1

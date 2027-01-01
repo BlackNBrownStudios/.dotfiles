@@ -114,13 +114,13 @@ fn launch(
 }
 
 fn roster(output: std::io::Result<Output>) -> Result<Vec<String>, String> {
-    let o = output.map_err(|e| format!("fleet_peers failed: {e}"))?;
+    let o = output.map_err(|e| format!("the peer list failed: {e}"))?;
     if o.status.code() == Some(124) {
-        return Err(format!("fleet_peers did not finish in {PEER_BASE}s"));
+        return Err(format!("the peer list did not finish in {PEER_BASE}s"));
     }
     if !o.status.success() {
         return Err(format!(
-            "fleet_peers failed: {}",
+            "the peer list failed: {}",
             String::from_utf8_lossy(&o.stderr)
                 .trim()
                 .chars()

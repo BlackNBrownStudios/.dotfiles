@@ -247,7 +247,7 @@ fn land_remote(target: &str, host: &str, srv: &str, mode: &str, a: &Arrive) -> i
     if !matches!(mode, "last" | "root" | "page") {
         cmd.extend(["-t".to_string(), format!("={mode}")]);
     }
-    let mut rc = match host_ssh::argv(host, cmd, &ssh_env(true)) {
+    let mut rc = match host_ssh::argv(host, cmd, &ssh_env(true), None) {
         Ok(v) => tm::tty(&mut command_of(&v)),
         Err(rc) => rc,
     };
@@ -291,7 +291,7 @@ fn land_remote(target: &str, host: &str, srv: &str, mode: &str, a: &Arrive) -> i
 /// The request a world key on `host` recorded under `tok`, when it is one this machine runs.
 fn taken_request(host: &str, tok: &str) -> Vec<String> {
     let take = ["tmx", "hop-take", tok].map(String::from).to_vec();
-    let Ok(v) = host_ssh::argv(host, take, &ssh_env(false)) else {
+    let Ok(v) = host_ssh::argv(host, take, &ssh_env(false), None) else {
         return Vec::new();
     };
     let req = tm::lines_of(command_of(&v).stdin(Stdio::null()));
@@ -664,7 +664,7 @@ pub fn ssh(host: &str) -> i32 {
     let cmd = ["sh", "-c", "exec \"${SHELL:-sh}\" -l"]
         .map(String::from)
         .to_vec();
-    match host_ssh::argv(host, cmd, &ssh_env(true)) {
+    match host_ssh::argv(host, cmd, &ssh_env(true), None) {
         Ok(v) => tm::tty(&mut command_of(&v)),
         Err(rc) => rc,
     }

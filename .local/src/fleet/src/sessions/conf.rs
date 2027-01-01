@@ -169,7 +169,7 @@ impl Conf {
             assess: which("fleet-assess").map_or_else(|| bin("fleet-assess"), text),
             main_cache: ENV.value("MAIN_CACHE"),
             worktrees: crate::checkout_work::worktrees(),
-            panel_secs: fleet_store::hosts::panel_secs(),
+            panel_secs: fleet_store::hosts::PANEL_SECS.into(),
             map: ENV.value("SO_PROJECT_MAP"),
             gated_re: fleet_store::planlinks::BOARD_GATED_RE.into(),
             edit_re: agent_core::transcript::edit_tools_re(),
@@ -357,34 +357,6 @@ mod tests {
             whole(k, &ENV.of(k).unwrap()).unwrap();
         }
         assert!(ENV.of("NOTES_DIR").unwrap().ends_with("/.notes"));
-    }
-
-    /// The line a bash lib sets `key` by, under .local/lib, with this default in it.
-    #[test]
-    fn a_default_a_shared_lib_sets_too_is_that_libs() {
-        const HOSTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/fleet-hosts.sh");
-        const PANEL: &str = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../lib/fleet-worker-panel.sh"
-        );
-        let cache = agent_core::paths::cache_home();
-        let text = std::fs::read_to_string(PANEL).unwrap();
-        let logs = ENV.of("FLEET_GATE_LOGS").unwrap();
-        let want = format!(": \"${{FLEET_GATE_LOGS:={logs}}}\"")
-            .replace(&*cache.to_string_lossy(), "${XDG_CACHE_HOME:-$HOME/.cache}");
-        assert!(
-            text.lines().any(|l| l == want),
-            "{PANEL} has no line {want}"
-        );
-        let want = format!(
-            "_FH_PANEL_SECS={}",
-            fleet_store::hosts::default_of("_FH_PANEL_SECS").unwrap()
-        );
-        let text = std::fs::read_to_string(HOSTS).unwrap();
-        assert!(
-            text.lines().any(|l| l == want),
-            "{HOSTS} has no line {want}"
-        );
     }
 
     #[test]

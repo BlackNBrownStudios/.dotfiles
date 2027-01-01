@@ -65,7 +65,7 @@ pub const EX_PLACED: i32 = 9; // mechanism: the exit contract agent-queue add's 
 
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
-pub(super) const FLAGS: [&str; 41] = [
+pub(super) const FLAGS: [&str; 40] = [
     "--map",
     "--project",
     "--mode",
@@ -106,7 +106,6 @@ pub(super) const FLAGS: [&str; 41] = [
     "--admission-log",
     "--sid",
     "--aq-by",
-    "--wake-lib",
 ];
 
 /// How a step ends the add: with an exit it has said, a failure the caller reports, or the row's returned
@@ -849,7 +848,6 @@ impl Add<'_> {
             why: "",
             by: "",
             aq_by: self.f("--aq-by"),
-            wake_lib: self.f("--wake-lib"),
         });
         if self.under_way {
             self.log("under-way")?;

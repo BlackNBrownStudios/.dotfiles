@@ -6,7 +6,7 @@
 //! (`off_default_checkouts`).
 //!
 //! The dirty paths and the unlanded-file count are [`crate::checkout_work`]'s, the rule a fleet
-//! worker's panel reads too (`agent-core checkout work`). The superproject's base, which the count
+//! worker's panel reads too (`agent-core hosts worker-panel`). The superproject's base, which the count
 //! reads for a submodule, is this pass's (`pass_base`: its fetch, then the default base).
 
 use super::git::{self, git_ok, NO_LAZY_FETCH};
@@ -354,7 +354,7 @@ fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
 
 /// git `args` in `dir` with `input` on stdin and no lazy fetch: its stdout, None when it would
 /// not start or exited non-zero.
-fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
+pub(crate) fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
     let mut child = fleet_base::spawn(
         git_cmd(dir, args)
             .env("GIT_NO_LAZY_FETCH", "1")
@@ -580,7 +580,7 @@ pub fn worker_clone(dir: &str, url: &str) -> Option<String> {
     (here == url || url_repo(&here) == url_repo(url)).then(|| dir.to_string())
 }
 
-/// The cells of a worker's `git` read (fleet-worker-panel.sh): host, in, origin, branch, head,
+/// The cells of a worker's `git` read (worker_panel.rs): host, in, origin, branch, head,
 /// upstream, unpushed, ahead, based (1/0), then each dirty path. None for a row that is not
 /// the JSON the lib writes, which jq read as no fields.
 fn worker_cells(row: &str) -> Option<Vec<String>> {
@@ -641,7 +641,7 @@ fn worker_head_in_pr(p: &Pass, clone: &str, head: &str, pr: &Pr, unpushed: i64) 
 }
 
 /// `git_facts`' line for a session on a fleet worker, from the `git` the worker read
-/// (fleet-worker-panel.sh) in its `row`, its PR looked up in `clone`'s PR store (`-` for none) by
+/// (worker_panel.rs) in its `row`, its PR looked up in `clone`'s PR store (`-` for none) by
 /// its head and branch as `pr_of_head` does; a checkout with no commit has no PR. HEAD is in the PR
 /// as git_facts reads it when this clone has HEAD (it was pushed); a HEAD only the worker has is in
 /// it unless it carries commits no remote holds. behind, conflicts and fork are not read on a
@@ -1077,7 +1077,7 @@ mod tests {
         assert_eq!(pr_holding_head(&p, &s.dir, &s.shas[0]), None);
     }
 
-    /// A worker's `git` read as fleet-worker-panel.sh's wp_git writes it, on branch feat/x.
+    /// A worker's `git` read as worker_panel.rs writes it, on branch feat/x.
     fn worker_row(main: &str, origin: &str, head: &str, unpushed: u32) -> String {
         format!(
             r#"{{"host":"w1","git":{{"in":1,"main":"{main}","origin":"{origin}","branch":"feat/x","head":"{head}","upstream":"feat/x","unpushed":{unpushed},"ahead":2,"dirty":[]}}}}"#

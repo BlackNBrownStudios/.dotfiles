@@ -84,7 +84,7 @@ The `item` driver's full order, including requeues, two moves to one state and t
 | ERROR | a conflict, an unjoined clone, or origin did not take HEAD |
 | JOIN | a join |
 
-`store-sync-age` (`.local/src/fleet/src/checks/store_sync_age.rs`, the `store-sync-fresh` watch) reads only the newest COMPLETE line, red past 30 minutes. It reads the `.sync/conflict` file, and any file in `.sync/lost/`, as red at once. `--peers` asks each joined worker the same over ssh and counts the store's commits: over 10,000 in 24 h with more than 416 in the last hour is red. `--notes` judges the notes store too.
+`store-sync-age` (`.local/src/fleet/src/checks/store_sync_age.rs`, the `store-sync-fresh` watch) reads only the newest COMPLETE line, red past 30 minutes. It reads the `.sync/conflict` file, and any file in `.sync/lost/`, as red at once. `--peers` asks each joined worker the same over ssh and counts the store's commits: over 10,000 in 24 h with more than 416 in the last hour is red. It also adds up, per file, the size of each version over the segment cap (`seglog.cap_bytes`): a file that stored over 2 GiB in 24 h and is still at that rate in the last hour is red by name (`.local/src/fleet/src/checks/store_churn.rs`). `--notes` judges the notes store too.
 
 ## The notes store
 

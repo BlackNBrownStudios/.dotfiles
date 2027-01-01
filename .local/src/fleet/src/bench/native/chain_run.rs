@@ -272,7 +272,7 @@ fn reds(r: &Run) -> String {
 }
 
 /// doctor_fail, copy_stock_over, fn_over_cap and dup_pairs: the doctor's last run and the last stock
-/// scan (a file that cannot be read reads `?`), and BENCH_DUPS_CMD run now (one that fails reads `?`).
+/// scan (a file that cannot be read or dated, or is past its age bound, reads `?`), and BENCH_DUPS_CMD run now (one that fails reads `?`).
 fn local(r: &Run) -> String {
     let lossy = |p: String| crate::outcomes::read(Path::new(&p)).ok();
     let (doctor, stock) = (lossy(conf::doctor_last()), lossy(conf::stock_last()));
@@ -280,6 +280,7 @@ fn local(r: &Run) -> String {
     chain_local::local_figures(&chain_local::Local {
         t: r.t,
         doctor: doctor.as_deref(),
+        doctor_max_s: conf::BENCH_DOCTOR_MAX_AGE_H * 3600,
         dups: dups.as_deref(),
         stock: stock.as_deref(),
         stock_max_s: conf::BENCH_STOCK_MAX_AGE_H * 3600,

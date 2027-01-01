@@ -45,7 +45,7 @@ pub struct Pass {
     pub parked_dir: PathBuf,
     /// PANES: the pane records, live and lost, restore reads (restoring).
     pub panes: PathBuf,
-    /// _FH_PANEL_SECS: the bound on asking a worker for its Claudes (host_item_gone).
+    /// hosts.rs `PANEL_SECS`: the bound on asking a worker for its Claudes (host_item_gone).
     pub panel_secs: String,
     /// DISPATCH_REAP_GRACE and DISPATCH_REAP_CONFIRM, in seconds; None is the compiled constant.
     pub reap_grace: Option<i64>,

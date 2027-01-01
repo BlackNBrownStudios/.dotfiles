@@ -168,11 +168,15 @@ else
   # The build's stderr streams to the log as before and is kept to match the fault on. A retry
   # keeps the layers already built, and is a warning on the run's summary, so a registry that
   # keeps failing is seen, not absorbed.
+  # TEST_IMAGE_BASE=<stage>=docker-image://<ref> (the test-image action) takes that Dockerfile stage
+  # from a built image, so the stages up to it are not built again.
+  base_args=()
+  [ -z "${TEST_IMAGE_BASE:-}" ] || base_args=(--build-context "$TEST_IMAGE_BASE")
   build_tries=3
   build_transient='502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out|TLS handshake timeout|i/o timeout|connection reset by peer'
   for attempt in $(seq "$build_tries"); do
     rc=0
-    build_err=$("$DOCKER" build --pull \
+    build_err=$("$DOCKER" build --pull "${base_args[@]}" \
       --build-arg "TMUX_REF=$TMUX_REF" \
       --build-arg "TMUX_STOCK=$TMUX_STOCK" \
       --build-arg "FZF_REF=$FZF_REF" \

@@ -83,11 +83,13 @@ pub fn kv_overlay(keys: &str, over: &str, base: &str) -> String {
     out
 }
 
-/// What chain_local reads: the last notes doctor run's text (none when it cannot be read), the dups
-/// command's answer (none when it failed), and the last stock scan's text with its age bound.
+/// What chain_local reads: the last notes doctor run's text (none when it cannot be read) with its
+/// age bound, the dups command's answer (none when it failed), and the last stock scan's text with its
+/// age bound.
 pub struct Local<'a> {
     pub t: i64,
     pub doctor: Option<&'a str>,
+    pub doctor_max_s: i64,
     pub dups: Option<&'a str>,
     pub stock: Option<&'a str>,
     pub stock_max_s: i64,
@@ -113,24 +115,27 @@ fn dup_pairs(text: Option<&str>) -> String {
     }
 }
 
+/// A nightly result's text while it is current: its first line, `# scanned <epoch> ...`, is no older
+/// than `max_s`. None for one not read, with no such line, or past the bound. The line dates it, never
+/// the file's mtime: the store syncs by git, which sets the mtime when the file lands (ar-13035).
+fn current(t: i64, text: Option<&str>, max_s: i64) -> Option<&str> {
+    let text = text?;
+    let rest = records(text).next()?.strip_prefix("# scanned ")?;
+    let (n, _) = rest.split_once(' ')?;
+    let at = n
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| n.parse::<i64>().ok())??;
+    (t - at <= max_s).then_some(text)
+}
+
 /// The stock lines: the over-copy count and the summed over-cap functions of a scan no older than
 /// its bound, both `?` for a scan with no stamp or a stale one; `fn_over_cap` `?` too for a night
 /// from before shape-grow printed it.
 fn stock_lines(t: i64, text: Option<&str>, max_s: i64) -> String {
-    let at = text.and_then(|s| {
-        let first = records(s).next()?;
-        let rest = first.strip_prefix("# scanned ")?;
-        let (n, _) = rest.split_once(' ')?;
-        n.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| n.parse::<i64>().ok())?
-    });
-    let (Some(text), Some(at)) = (text, at) else {
+    let Some(text) = current(t, text, max_s) else {
         return "copy_stock_over=?\nfn_over_cap=?\n".into();
     };
-    if t - at > max_s {
-        return "copy_stock_over=?\nfn_over_cap=?\n".into();
-    }
     let over = records(text).filter(|l| l.starts_with("over ")).count();
     let mut caps = None;
     for l in records(text) {
@@ -199,11 +204,10 @@ pub fn doctor_fails(doctor: &str) -> Vec<&str> {
         .collect()
 }
 
-/// chain_local's lines: doctor_fail from the doctor's last text (`?` when it cannot be read),
+/// chain_local's lines: doctor_fail from the doctor's last text (`?` when it is not current),
 /// then the rest.
 pub fn local_figures(l: &Local) -> String {
-    let fails = l
-        .doctor
+    let fails = current(l.t, l.doctor, l.doctor_max_s)
         .map_or("?".into(), |d| doctor_fails(d).len().to_string());
     format!(
         "doctor_fail={fails}\ndup_pairs={}\n{}",
@@ -319,6 +323,7 @@ mod tests {
         let all = local_figures(&Local {
             t: 10_000,
             doctor: None,
+            doctor_max_s: 3_600,
             dups,
             stock,
             stock_max_s: 3_600,
@@ -339,16 +344,25 @@ mod tests {
                 "FAILED g"
             ]
         );
-        let l = |doctor| Local {
-            t: 0,
-            doctor,
-            dups: None,
-            stock: None,
-            stock_max_s: 0,
+        let fail = |doctor: Option<String>| {
+            let all = local_figures(&Local {
+                t: 10_000,
+                doctor: doctor.as_deref(),
+                doctor_max_s: 3_600,
+                dups: None,
+                stock: None,
+                stock_max_s: 0,
+            });
+            all.lines().next().unwrap().to_string()
         };
-        assert!(local_figures(&l(Some(doc))).starts_with("doctor_fail=4\ndup_pairs="));
-        assert!(local_figures(&l(Some(""))).starts_with("doctor_fail=0\n"));
-        assert!(local_figures(&l(None)).starts_with("doctor_fail=?\n"));
+        let at = |epoch: i64, body: &str| Some(format!("# scanned {epoch} night 1 on h\n{body}"));
+        assert_eq!(fail(at(9_000, doc)), "doctor_fail=4");
+        assert_eq!(fail(at(9_000, "")), "doctor_fail=0");
+        // at its bound it still reads; past it, undated or unread it is ?, never an old count
+        assert_eq!(fail(at(6_400, doc)), "doctor_fail=4");
+        assert_eq!(fail(at(6_399, doc)), "doctor_fail=?");
+        assert_eq!(fail(Some(doc.into())), "doctor_fail=?");
+        assert_eq!(fail(None), "doctor_fail=?");
     }
 
     #[test]

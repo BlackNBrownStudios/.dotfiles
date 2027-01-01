@@ -148,7 +148,7 @@ fn host_name(h: &str) -> bool {
 fn peer_calls(every: &[String]) -> (Value, Vec<Value>) {
     let (mut read, mut unread, mut calls) = (Vec::new(), Vec::new(), Vec::new());
     let lanes = every.join(" ");
-    // The roster: JUDGE_EVAL_PEERS (a command with its words, a test's stub), else fleet_peers.
+    // The roster: JUDGE_EVAL_PEERS (a command with its words, a test's stub), else `hosts::peers`.
     let hosts = match fleet_base::env_set("JUDGE_EVAL_PEERS") {
         _ if every.is_empty() => Ok(Vec::new()),
         Some(v) => {

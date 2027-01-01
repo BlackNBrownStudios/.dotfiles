@@ -412,13 +412,12 @@ impl St {
         let threads = PathBuf::from(sys::or_home("DISPATCH_CODEX_SESSIONS", ".codex/sessions"));
         let proc =
             PathBuf::from(fleet_base::env_set("DISPATCH_PROC").unwrap_or_else(|| "/proc".into()));
-        let host_secs = fleet_store::hosts::panel_secs();
         let runs = Runs {
             harnesses: &harnesses,
             run_types: &run_types,
             threads: &threads,
             proc: &proc,
-            host_secs: &host_secs,
+            host_secs: fleet_store::hosts::PANEL_SECS,
         };
         let asked = Asked {
             resume: &a.resume,

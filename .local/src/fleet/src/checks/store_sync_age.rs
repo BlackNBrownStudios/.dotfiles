@@ -8,7 +8,7 @@
 //! line prints `unreadable: ...`, which the Sentinel companion reads as "could not check". A merge
 //! conflict with origin (the `conflict` file beside the log) is stuck, exit 1, whatever the COMPLETE
 //! line says, and so is a losing side store-sync kept in lost/ beside it. --peers also asks each
-//! worker that joined the store (fleet_peers) about its own, so the watch sees a stuck worker; one
+//! worker that joined the store about its own, so the watch sees a stuck worker; one
 //! that does not answer is fleet-liveness's. Every red line under --peers names its host,
 //! `store sync red on <host>: ...`, this one's too: the probe runs on the fleet-lease holder,
 //! which may be a worker (ar-10911). --notes also judges this machine's notes store
@@ -25,15 +25,17 @@
 //! (ar-7271).
 //! --peers also counts the agent store's commits over the last day, every host's, in the clone the log
 //! belongs to: over DAY_COMMITS, and still running at that rate in the last hour, is red. They grew from a
-//! coordination sync per write to 18,779 a day on 2026-12-31 with no red (ar-13273).
+//! coordination sync per write to 18,779 a day on 2026-12-31 with no red (ar-13273). In the same clone it
+//! names each file whose whole versions are what fills the store (`store_churn`).
 //!
 //! A worker runs this by name over ssh (`fleet-host-run <worker> store-sync-age ...`), so its flags,
 //! lines and exit codes are an interface every machine's copy shares.
 
+use super::store_churn;
 use crate::deploy::classify::strip_last;
 use agent_core::forge::remote::git_cmd;
 use fleet_store::hosts;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const ME: &str = "store-sync-age";
@@ -102,41 +104,55 @@ fn now() -> i64 {
         .unwrap_or_else(fleet_base::clock::now)
 }
 
-/// Leads the lines with a red when the clone `log` belongs to takes too many commits; whether it did. A log outside a
-/// clone's `.sync` has none to count, and a count git refuses is said, not red: the age verdict is this probe's job.
-fn add_commit_rate(log: &str, out: &mut Vec<String>) -> bool {
-    let sync = dirname(log);
-    let store = Path::new(&sync).parent().filter(|s| {
-        Path::new(&sync).file_name().is_some_and(|n| n == ".sync") && s.join(".git").exists()
-    });
-    let Some(store) = store else { return false };
-    let since = |secs: i64| {
-        let after = format!("--since=@{}", now() - secs);
-        let mut c = git_cmd(store, &["rev-list", "--count", &after, "HEAD"]);
-        c.stdin(Stdio::null()).stderr(Stdio::null());
-        let (code, n) = fleet_base::code_and_out(&mut c);
-        n.trim().parse::<i64>().ok().filter(|_| code == 0)
-    };
-    let day = since(86_400);
-    // The hour is counted only when the day asks for it.
-    let hour = match day {
-        Some(d) if d <= DAY_COMMITS => return false,
-        _ => since(3_600),
-    };
-    let (Some(day), Some(hour)) = (day, hour) else {
-        out.push("store sync commits: git could not count them".into());
+/// The clone whose `.sync` holds `log`; a log outside one has no commits to judge.
+fn clone_of(log: &str) -> Option<PathBuf> {
+    let sync = PathBuf::from(dirname(log));
+    let store = sync.parent()?;
+    (sync.file_name()? == ".sync" && store.join(".git").exists()).then(|| store.to_path_buf())
+}
+
+/// Leads the lines with a red for each fault in the commits of the clone `log` belongs to, too many of them or a big
+/// file stored whole by many; whether there was one. What git could not read is said, not red: the age verdict is
+/// this probe's job.
+fn add_commit_faults(log: &str, out: &mut Vec<String>) -> bool {
+    let Some(store) = clone_of(log) else {
         return false;
     };
-    if !too_many(day, hour) {
+    let mut reds = Vec::new();
+    for found in [commit_rate(&store), store_churn::red_line(&store, now())] {
+        match found {
+            Ok(red) => reds.extend(red.map(|l| own_host(l, false))),
+            Err(why) => out.push(why),
+        }
+    }
+    if reds.is_empty() {
         return false;
     }
     // The companion reads any `unreadable:` line as could-not-check, which would hide this red.
     for l in out.iter_mut().filter(|l| l.starts_with("unreadable:")) {
         *l = format!("agent store: {l}");
     }
-    let line = format!("store sync commits: {day} in 24 h (limit {DAY_COMMITS}) and {hour} in the last hour; what makes them: agent-queue docs/troubleshooting.md");
-    out.insert(0, own_host(line, false));
+    out.splice(0..0, reds);
     true
+}
+
+/// The red line on too many commits in `store`; Err is the line for a git that could not count them.
+fn commit_rate(store: &Path) -> Result<Option<String>, String> {
+    let since = |secs: i64| {
+        let after = format!("--since=@{}", now() - secs);
+        let mut c = git_cmd(store, &["rev-list", "--count", &after, "HEAD"]);
+        c.stdin(Stdio::null()).stderr(Stdio::null());
+        let (code, n) = fleet_base::code_and_out(&mut c);
+        let n = n.trim().parse::<i64>().ok().filter(|_| code == 0);
+        n.ok_or_else(|| "store sync commits: git could not count them".to_string())
+    };
+    let day = since(86_400)?;
+    // The hour is counted only when the day asks for it.
+    if day <= DAY_COMMITS {
+        return Ok(None);
+    }
+    let hour = since(3_600)?;
+    Ok(too_many(day, hour).then(|| format!("store sync commits: {day} in 24 h (limit {DAY_COMMITS}) and {hour} in the last hour; what makes them: agent-queue docs/troubleshooting.md")))
 }
 
 /// Over the day's limit, and the last hour still at that rate: a day already fixed clears within the hour.
@@ -196,8 +212,8 @@ pub fn cli(args: &[String]) -> i32 {
         (Vec::new(), 0)
     } else {
         let (mut out, rc) = agent_verdict(&o, &home);
-        let many = o.peers && add_commit_rate(&o.log, &mut out);
-        (out, if many { 1 } else { rc })
+        let red = o.peers && add_commit_faults(&o.log, &mut out);
+        (out, if red { 1 } else { rc })
     };
     if !(o.notes && !notes_skip) {
         crate::core_cli::print_lines(out);

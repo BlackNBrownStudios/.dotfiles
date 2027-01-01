@@ -7,7 +7,6 @@ use super::super::collect::text_of;
 use super::super::tick::{self, Doc};
 use super::{json_rows, print_lines, publish, unreadable, Cfg, Eta};
 use crate::ask::list;
-use crate::ask::sys;
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
 use crate::live_sessions;
 use crate::stopped_line;
@@ -182,7 +181,7 @@ fn live_count(doc: &Value) -> Option<usize> {
 }
 
 fn wake(was: usize, now: usize) {
-    sys::dispatch_wake(&format!("fleet-sessions: live sessions {was} -> {now}"));
+    fleet_store::wake_signal::wake(&format!("fleet-sessions: live sessions {was} -> {now}"));
 }
 
 #[cfg(test)]

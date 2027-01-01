@@ -27,7 +27,7 @@ use super::roundnext::next as round_next;
 use super::roundtail::{beside, round_push, say_ended, Beside, RoundTail};
 use super::startrows::no_route_list;
 use super::switch::{item_state, Pass};
-use super::{key_text, kickwake, runnow, sys};
+use super::{key_text, runnow, sys};
 use fleet_base::call::say;
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -727,7 +727,7 @@ fn serve_wait(
         if !next.iter().any(|n| n == "wake") || running.iter().all(|l| l.child.is_none()) {
             continue;
         }
-        served = kickwake::mtime(&wake);
+        served = fleet_store::wake_signal::mtime(&wake);
         // start_items' room (this round's caller) was read before the serve's starts, so they come off it.
         let started = pass.run.started;
         let rc = kick_serve(pass, &unfinished(running, later))?;

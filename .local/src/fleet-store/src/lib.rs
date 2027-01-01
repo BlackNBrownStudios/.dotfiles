@@ -22,6 +22,7 @@ pub mod requeue;
 pub mod row_tags;
 pub mod stage_hold;
 pub mod store;
+pub mod wake_signal;
 
 /// The project map's path, its variables read through [`fleet_base::var`], so a test's scripted variables reach it.
 pub fn map_path() -> std::path::PathBuf {

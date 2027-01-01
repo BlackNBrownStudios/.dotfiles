@@ -6,7 +6,6 @@
 # deletes a file may leave its line: rule 6 fails a new file at a listed path the base has no file for.
 .local/bin/agent-web-record
 .local/bin/dotfiles-autopull
-.local/bin/fleet-host-panel
 .local/bin/fleet-host-run
 .local/bin/termux-bins
 .local/bin/termux-fleet-onboard
@@ -19,17 +18,12 @@
 .local/lib/caller.sh
 .local/lib/capabilities.sh
 .local/lib/chain-event.sh
-.local/lib/claude-end.sh
 .local/lib/cpu-temp.sh
 .local/lib/crate-links.sh
-.local/lib/dispatch-wake.sh
 .local/lib/dotfiles-repos.sh
 .local/lib/end-reasons.sh
 .local/lib/exit-codes.sh
-.local/lib/fan-out.sh
-.local/lib/fleet-hosts.sh
 .local/lib/fleet-kubeconfig.sh
-.local/lib/fleet-worker-panel.sh
 .local/lib/fmt.sh
 .local/lib/frontmatter.sh
 .local/lib/gh-budget.sh

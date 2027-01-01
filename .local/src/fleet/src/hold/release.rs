@@ -154,7 +154,7 @@ fn released(ctx: &Ctx, resource: &str, reason: &str, note: &str) {
     // off the holder).
     crate::ask::sys::dispatch_release_wake(&format!("agent-hold release {resource}"));
     if fleet_store::store::shared(&ctx.root) {
-        crate::ask::sys::dispatch_lib("release-holder", "");
+        fleet_store::wake_signal::release_holder();
     }
     notify(&["clear", "-i", &format!("hold:{resource}")]);
     notify(&[
