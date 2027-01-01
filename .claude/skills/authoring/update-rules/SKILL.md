@@ -60,14 +60,14 @@ If the user just says "add this rule" without specifying scope, **ask** before e
 
 ~/.dotfiles/                                               # PUBLIC - machinery, no rule content
 ├── .claude/skills/update-rules/SKILL.md                   # this file
-└── .config/codex/sync-ai-global-config.sh                 # the fan-out
+└── .local/src/fleet/src/core_cli/ai_sync/                 # the fan-out: agent-core ai-sync run
 ```
 
-The sync script reads `$RULESYNC_ROOT` (default `~/.config/rulesync-global`, the stow symlink to the private tree), stages a copy, and runs `rulesync generate`.
+The sync (`agent-core ai-sync run`) reads `$RULESYNC_ROOT` (default `~/.config/rulesync-global`, the stow symlink to the private tree), stages a copy, and runs `rulesync generate`.
 
 What it writes, and what it explicitly does NOT:
 
-- Writes, under the script's own `$CODEX_HOME` (default `~/.codex`) and `$GEMINI_HOME` (default `~/.gemini`): `$CODEX_HOME/AGENTS.md`, `$CODEX_HOME/config.toml` (managed block only), `$GEMINI_HOME/GEMINI.md` and `$GEMINI_HOME/settings.json` (only when rulesync emits Gemini output; otherwise the script prints "Gemini: skipped"), for agy `$GEMINI_HOME/config/rules/fleet.md`, `$GEMINI_HOME/config/skills.json` (the Claude skill corpus by path) and `$GEMINI_HOME/config/mcp_config.json`, plus `~/.config/opencode/AGENTS.md` and `~/.config/opencode/opencode.json`. The script's closing echo block is the full list. These files exist only once the sync has run on that host, whether or not the CLI is installed: to inspect output without touching a live home, point `CODEX_HOME` and `GEMINI_HOME` at a scratch dir.
+- Writes, under its own `$CODEX_HOME` (default `~/.codex`) and `$GEMINI_HOME` (default `~/.gemini`): `$CODEX_HOME/AGENTS.md`, `$CODEX_HOME/config.toml` (managed block only), `$GEMINI_HOME/GEMINI.md` and `$GEMINI_HOME/settings.json` (only when rulesync emits Gemini output; otherwise it prints "Gemini: skipped"), for agy `$GEMINI_HOME/config/rules/fleet.md`, `$GEMINI_HOME/config/skills.json` (the Claude skill corpus by path) and `$GEMINI_HOME/config/mcp_config.json`, plus `~/.config/opencode/AGENTS.md` and `~/.config/opencode/opencode.json`. Its closing summary lines are the full list. These files exist only once the sync has run on that host, whether or not the CLI is installed: to inspect output without touching a live home, point `CODEX_HOME` and `GEMINI_HOME` at a scratch dir.
 - `~/.config/opencode/` is stowed from `~/.dotfiles-private`, so the opencode output is tracked: commit it in the PR that changes the rule. From a worktree, point the sync at it: `RULESYNC_ROOT=<wt>/.config/rulesync-global OPENCODE_HOME=<wt>/.config/opencode`. Why: left uncommitted from 2026-09-25 to 2026-11-02, it sat stale in git and dirty in the main checkout.
 - Does NOT write: `~/.claude/CLAUDE.md` (a symlink into `~/.dotfiles-private/.claude/`; editing the private file IS the deploy) or any Claude MCP config.
 - `CLAUDE.md` is the one source of the shared sections: never copy one into `overview.md`, add a marker (`tests/unit/rules_shared_block.bats`). From a worktree also set `RULES_CLAUDE_MD=<wt>/.claude/CLAUDE.md`, and commit the regenerated opencode `AGENTS.md` with any change to a shared section: the private pre-commit runs `splice-shared-rules.py --check` on the staged files and blocks the commit until it does.
@@ -75,10 +75,12 @@ What it writes, and what it explicitly does NOT:
 ## Running the sync
 
 ```bash
-~/.dotfiles/.config/codex/sync-ai-global-config.sh
+agent-core ai-sync run
 ```
 
-`rulesync` may not be on PATH. The script resolves it itself, in order: `$RULESYNC_BIN` (only when set and executable, else it falls through silently) -> `command -v rulesync` -> the installer's default, `.rulesync/bin/rulesync` in the home directory (absent until the install one-liner the script prints has run; with none of the three the script exits 1). If you invoke rulesync directly (a dry run, say), use the full path or export `RULESYNC_BIN` - a bare `rulesync` fails with "command not found" when it is not on PATH.
+`agent-core autopull` runs the same sync after a pull that moved one of its inputs, so a merged rule change reaches every tool on every host without a hand run. A hand run from a worktree runs the installed binary: build the branch's `agent-core` first to try an unmerged change to the sync itself.
+
+`rulesync` may not be on PATH. The sync resolves it itself, in order: `$RULESYNC_BIN` (only when set and executable, else it falls through silently) -> `command -v rulesync` -> the installer's default, `.rulesync/bin/rulesync` in the home directory (absent until the install one-liner the sync prints has run; with none of the three a hand run exits 1 and autopull's run skips the rules part). If you invoke rulesync directly (a dry run, say), use the full path or export `RULESYNC_BIN` - a bare `rulesync` fails with "command not found" when it is not on PATH.
 
 If `~/.config/rulesync-global` is absent (a public-only machine with no private overlay), the script prints a notice and skips rather than failing.
 
@@ -149,7 +151,7 @@ diff -u ~/.dotfiles-private/AGENTS.md \
         ~/.dotfiles-private/.config/rulesync-global/.rulesync/rules/overview.md
 
 # Are the generated files stale relative to the source?
-~/.dotfiles/.config/codex/sync-ai-global-config.sh
+agent-core ai-sync run
 git -C ~/.codex diff --stat; git -C ~/.gemini diff --stat
 ```
 
