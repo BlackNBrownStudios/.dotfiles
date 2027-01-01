@@ -135,12 +135,7 @@ fn run_cmd(o: &Opts) -> i32 {
         };
         return exec(&capped(host.argv(&turn, o.jobs, &cmd)));
     }
-    let quiet = o.quiet;
-    let turn = match build::take(&host, &o.ask(build::TEST_NEED_MB), Ticket::Own, &mut |l| {
-        if !quiet {
-            eprintln!("{l}");
-        }
-    }) {
+    let turn = match build::take(&host, &o.ask(build::TEST_NEED_MB), Ticket::Own, &mut say(o)) {
         Ok(t) => t,
         Err(rc) => {
             if !quiet {
@@ -171,6 +166,16 @@ fn run_cmd(o: &Opts) -> i32 {
     code
 }
 
+/// Each waiting line of a turn on stderr, none with --quiet.
+fn say(o: &Opts) -> impl FnMut(&str) {
+    let quiet = o.quiet;
+    move |l| {
+        if !quiet {
+            eprintln!("{l}");
+        }
+    }
+}
+
 /// Replace this process with argv; 127 when it cannot.
 fn exec(argv: &[OsString]) -> i32 {
     let Some(mut c) = build::command(argv) else {
@@ -182,13 +187,13 @@ fn exec(argv: &[OsString]) -> i32 {
 }
 
 fn turn(o: &Opts, dot: &str) -> i32 {
-    let (host, quiet) = (Host::from_env(), o.quiet);
     let ticket = Ticket::Fd(o.fd.unwrap_or(-1), dot.into());
-    match build::take(&host, &o.ask(build::NEED_MB), ticket, &mut |l| {
-        if !quiet {
-            eprintln!("{l}");
-        }
-    }) {
+    match build::take(
+        &Host::from_env(),
+        &o.ask(build::NEED_MB),
+        ticket,
+        &mut say(o),
+    ) {
         Ok(t) => {
             println!("{}", t.ticket.display());
             0

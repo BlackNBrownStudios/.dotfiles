@@ -152,10 +152,10 @@ fn jobs_are_half_the_cpus_capped_by_the_memory_budget_and_never_0() {
 
 #[test]
 fn an_allowed_cpus_list_counts_its_cpus() {
-    assert_eq!(cpu_count("2-3,8"), 3);
-    assert_eq!(cpu_count("2-11,18-27"), 20);
-    assert_eq!(cpu_count("0"), 1);
-    assert_eq!(cpu_count(""), 0);
+    assert_eq!(crate::node::cpuset_len("2-3,8"), Some(3));
+    assert_eq!(crate::node::cpuset_len("2-11,18-27"), Some(20));
+    assert_eq!(crate::node::cpuset_len("0"), Some(1));
+    assert_eq!(crate::node::cpuset_len(""), None);
 }
 
 #[test]

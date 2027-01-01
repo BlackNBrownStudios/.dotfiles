@@ -250,10 +250,7 @@ impl Host {
             self.cpus_override.clone()
         };
         // bounded: one cpu list such as 2-3 or 2-11,18-27; anything else is none
-        let ok = c.starts_with(|ch: char| ch.is_ascii_digit())
-            && c.chars()
-                .all(|ch| ch.is_ascii_digit() || matches!(ch, ',' | ' ' | '-'));
-        if ok {
+        if crate::node::cpuset_len(&c).is_some() {
             c
         } else {
             String::new()
@@ -264,11 +261,9 @@ impl Host {
     /// [`Host::cpus`] when that holds fewer.
     pub fn ncpus(&self) -> u64 {
         let n = nproc();
-        let c = cpu_count(&self.cpus());
-        if c >= 1 && (c as u64) < n {
-            c as u64
-        } else {
-            n
+        match crate::node::cpuset_len(&self.cpus()) {
+            Some(c) if c >= 1 && c < n => c,
+            _ => n,
         }
     }
 
@@ -408,10 +403,7 @@ fn words(w: &[&str]) -> Vec<OsString> {
 
 /// A whole number of digits alone, as bash's `^[0-9]+$` takes it.
 fn digits(s: &str) -> Option<u64> {
-    let s = s.trim();
-    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
+    crate::node::digits(s.trim())
 }
 
 /// The first line of a file holding a whole number.
@@ -467,18 +459,6 @@ fn meminfo_kb(p: &Path, key: &str) -> Option<u64> {
     let text = fs::read_to_string(p).ok()?;
     let line = text.lines().find(|l| l.split(':').next() == Some(key))?;
     digits(line.split_whitespace().nth(1)?)
-}
-
-/// The CPUs an AllowedCPUs list names: `2-3,8` is 3.
-fn cpu_count(list: &str) -> i64 {
-    list.split([',', ' '])
-        .filter(|t| !t.is_empty())
-        .map(|t| match t.split('-').collect::<Vec<_>>().as_slice() {
-            [one] => i64::from(!one.is_empty()),
-            [a, b] => b.parse::<i64>().unwrap_or(0) - a.parse::<i64>().unwrap_or(0) + 1,
-            _ => 0,
-        })
-        .sum()
 }
 
 /// nproc, else getconf's count of online CPUs (macOS), else 2.
