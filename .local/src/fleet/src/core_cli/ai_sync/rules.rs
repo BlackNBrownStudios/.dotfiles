@@ -382,7 +382,7 @@ fn replace_json(path: &Path, v: &Value) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    agent_core::files::replace(path, format!("{}\n", v.to_pretty()))
+    agent_core::files::replace_private(path, format!("{}\n", v.to_pretty()).as_bytes())
         .map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
