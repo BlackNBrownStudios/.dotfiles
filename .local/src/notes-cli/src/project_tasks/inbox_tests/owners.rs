@@ -1,4 +1,4 @@
-//! The board door's owner check (ar-9810): a machine filing that names its cause or PR is refused
+//! The board door's owner check: a machine filing that names its cause or PR is refused
 //! (exit 3) while a live queue item owns either, and files when none does or the queue cannot say.
 
 use super::*;

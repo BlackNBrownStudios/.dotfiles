@@ -25,7 +25,8 @@ idle_fixture() {
   kpi_setup
   mkdir -p "$SANDBOX/lab/game" "$FLEET_BENCH_DIR"
   printf 'epic_idle_h_max=24\n' >> "$KPI_THRESHOLDS"
-  export BENCH_PROJECTS_CMD=projects-stub BENCH_ROADMAP_CMD=roadmap-stub BENCH_ALL_ITEMS_CMD=all-items-stub BENCH_BOARD_CMD=board-stub
+  # BENCH_PROJECTS_CMD (every sheet counted) stays false: the epics page asks only where the projects are
+  export BENCH_PROJECT_DIRS_CMD=projects-stub BENCH_ROADMAP_CMD=roadmap-stub BENCH_ALL_ITEMS_CMD=all-items-stub BENCH_BOARD_CMD=board-stub
   jq -cn --arg d "$SANDBOX/lab/game" '[{name: "game", profile: "lab", dir: $d}]' > "$SANDBOX/projects.json"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/projects.json" > "$SANDBOX/bin/projects-stub"
   printf '#!/usr/bin/env bash\n[ "$1 $2" = "game --json" ] && cat "%s"\n' "$SANDBOX/roadmap.json" > "$SANDBOX/bin/roadmap-stub"

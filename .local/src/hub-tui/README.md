@@ -20,7 +20,7 @@ hub --once                       print Overview, Home, Alerts and Infra as plain
 hub --once --tab 'projects NAME' print one project's opened card over its rows, what Enter shows (the tmux Prefix p preview)
 hub conversation ID --limit N    print a page of what an ended session said, from the log its harness kept on this machine (`hub_core::conversation`), or null; agent-web asks it of the other machines
 hub board --json                 print every sheet's head line and per-row hints (queue state, forecast day, epic rollup) as JSON, each `text` a `hub_core::display::Shown` (`{role, text, full}`, `hub ui-text` grades it), with the annotated rows; nvim draws them as virtual text on a README.md sheet
-hub releases page APP VERSION --json   one release in numbers (`hub_core::release_page::report`): totals, then each cut's times, runs and channels; exit 2 when not found
+hub releases page APP VERSION --json   one release in numbers (`hub_core::release_page::report`): totals, each cut's times, runs, jobs and channels; exit 2 when not found
 hub releases versions APP [--json]     those totals, one line a version, newest first
 hub transcript PATH --uses       the models that answered and the skills it called, counted, as JSON ({skills, models}); the session page runs it on that host for its Model and Skills parts; exit 3 when the file is gone
 hub cards --json                 the status cards as the Tilecast widget document agent-web serves at /widget.json, read cold; a reader of the cards' whole numbers (agent-mqtt-publish, hub-figure) takes agent-web's `/widget.json?figures=true`, which answers from kept reads
@@ -58,7 +58,7 @@ A new tab or section follows `../docs/dashboards.md`; the tabs, their inner tabs
 
 Prometheus has no push, so its pages re-read every 60s (`PROM_REFRESH`). Everything else re-reads when its file is written (inotify, and an open is not a write):
 
-- Alerts on a watch's `.state`, Sessions on the agentctl ledger and the shepherd's files, Log on the day log, the fleet state and `watch.log`, Reports' Rundowns on the shepherd's rundowns, Home on `~/.agent/proposals/`.
+- Alerts on a watch's `.state`, Sessions on the agentctl ledger and the shepherd's files, Log on the day log, the fleet state and `~/.agent/shepherd/watch.d/`, Reports' Rundowns on the shepherd's rundowns, Home on `~/.agent/proposals/`.
 - Infra's Jobs on the agentctl state dir and each job dir in it, never below, since a job keeps its own tree there, and on the Unity ledger.
 - Flow and Home's strip on any `.md` under the queue dir, at most one `agent-queue list` per `MEMO_SECS` however many writes came in. `r` and the hub's own actions read the store at once.
 

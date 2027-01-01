@@ -135,7 +135,7 @@ fn edit_first_ticks_only_the_matching_task() {
 
 #[test]
 fn an_epic_never_closes_on_a_pr_alone() {
-    // NEGATIVE CONTROL: before this, `ptask done <epic> --proof pr:1` closed it as done.
+    // NEGATIVE CONTROL: the same proof closes a plain row; an epic needs more.
     let epic = "- [ ] epic(ui): one page <!-- id:ar-1 -->";
     for landed in ["pr:1", "pr:1 pr:2", "https://github.com/a/b/pull/7"] {
         assert!(check_epic_proof(epic, landed).is_err(), "{landed}");
@@ -420,8 +420,8 @@ fn a_text_edit_keeps_the_rows_gate_tags_as_cased_and_drops_its_other_words_tags(
 
 #[test]
 fn a_text_edit_keeps_the_rows_reason_unless_it_types_a_reason_or_a_priority() {
-    // ar-6525: fleet-bench refreshes a red's row with `edit --text`, which kept the priority and
-    // dropped its #why/, so the row counted as a prio_default again after every refresh.
+    // fleet-bench refreshes a red's row with `edit --text`, which keeps the priority, so
+    // it keeps its #why/ too: without one the row counts as a prio_default.
     let old = "check(watch): x tripped #size/s #why/fault";
     assert_eq!(
         carry_sizing(old, "check(watch): x tripped again"),
@@ -438,8 +438,7 @@ fn a_text_edit_keeps_the_rows_reason_unless_it_types_a_reason_or_a_priority() {
         "check(watch): x #high #size/s",
         "a typed priority takes no reason from the old row"
     );
-    // A retext that types the row's own priority keeps its reason (ar-2363 lost #why/firing-alert
-    // to a verify session's `--text ... #high`, 2026-11-30).
+    // A retext that types the row's own priority keeps its reason.
     let high = "check(watch): x tripped #size/s #why/firing-alert #high";
     assert_eq!(
         carry_sizing(high, "check(watch): x #high"),
@@ -460,7 +459,7 @@ fn a_text_edit_keeps_the_rows_reason_unless_it_types_a_reason_or_a_priority() {
 
 #[test]
 fn a_text_edit_keeps_the_rows_owner_unless_it_types_one() {
-    // ar-10181: on a one-sheet board the #owner/ tag is the row's lane, and fleet-triage's
+    // On a one-sheet board the #owner/ tag is the row's lane, and fleet-triage's
     // `--owner agent edit --text` of a red's row dropped it, so the row read as the human lane:
     // reds_unfixed lost its owner row and triage's next agent-lane edit failed.
     let old = "check(watch): x tripped #size/s #owner/agent <!-- id:ar-1 -->";
@@ -755,7 +754,7 @@ fn a_same_project_move_keeps_the_row_in_place() {
 }
 
 // `start` sets and `unstart` clears; neither flips a row already where it was asked to
-// be (lesson 2748: a toggle run twice undid the first start).
+// be: a toggle run twice would undo the first start.
 #[test]
 fn start_sets_and_never_toggles() {
     let (out, _) = md::edit_first_in_section(

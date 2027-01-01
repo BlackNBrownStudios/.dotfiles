@@ -22,7 +22,7 @@ What the machinery and the sessions did. Inner tabs:
 - Work: every project's finished agent tasks, and beside them the PRs no task claims (`hub_core::worklog::page`).
 - Day: the day's tiles, sessions, merges by hour and timeline, from `~/.agent/daylog/<date>.json`, which `day-log.timer` writes, then HISTORY, the recorded days.
 - Actions: the last 24h of what the machinery did, each Sentinel trip followed by where triage sent it (`hub_core::actions::page`).
-- Changes: the last day of `~/.agent/shepherd/watch.log`, newest first, with sync- and tree-only lines hidden (`hub_core::changes::feed`).
+- Changes: the last day of the shepherd log in `~/.agent/shepherd/watch.d/`, newest first, with sync- and tree-only lines hidden (`hub_core::changes::feed`).
 
 ## Costs
 
