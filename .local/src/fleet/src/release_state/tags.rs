@@ -97,7 +97,7 @@ pub fn fetch(repo: &str, args: &[&str]) -> bool {
     c.args(["-C", repo, "fetch", "-q"])
         .args(args)
         .stdout(Stdio::null());
-    fleet_base::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut c)
 }
 
 /// The non-empty lines of `text`.

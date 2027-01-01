@@ -559,6 +559,7 @@ mod tests {
             from: from.into(),
             to: to.into(),
             text: text.into(),
+            key: Some(agent_core::lines::fold_line(text)),
             ..Default::default()
         }
     }
@@ -862,12 +863,7 @@ mod tests {
     /// A line of tags alone has no words to key on, so it keys on its text: two such lines are two.
     #[test]
     fn a_line_of_tags_alone_is_its_own_subject() {
-        let key = |t: &str| {
-            line_key(&Event {
-                text: t.into(),
-                ..Default::default()
-            })
-        };
+        let key = |t: &str| line_key(&ev("10:00", "added", "outbox", "", t));
         assert_eq!(key("#agent #high"), Key::Line("#agent #high".into()));
         assert_ne!(key("#agent"), key("#p:ar #high"));
         assert_eq!(key("#agent fix it"), key("fix it #high"));

@@ -473,13 +473,13 @@ mod tests {
     /// The chain event log: the waybar line captured from the focus box at 10:00, the agent-runtime
     /// line routed at 09:00 and left by triage at 11:00 under the cap.
     const LOG: &str = concat!(
-        r#"{"ts":"2026-11-30T10:00:00-08:00","action":"added","from":"focus","text":"fix waybar chip","by":"human"}"#,
+        r#"{"ts":"2026-11-30T10:00:00-08:00","action":"added","from":"focus","text":"fix waybar chip","key":"fix waybar chip","by":"human"}"#,
         "\n",
-        r#"{"ts":"2026-11-30T09:00:00-08:00","action":"added","from":"outbox","text":"P6 intake review","by":"human"}"#,
+        r#"{"ts":"2026-11-30T09:00:00-08:00","action":"added","from":"outbox","text":"P6 intake review","key":"p6 intake review","by":"human"}"#,
         "\n",
-        r#"{"ts":"2026-11-30T11:00:00-08:00","action":"left","from":"agent-runtime","text":"P6 intake review","why":"daily cap","by":"inbox-triage"}"#,
+        r#"{"ts":"2026-11-30T11:00:00-08:00","action":"left","from":"agent-runtime","text":"P6 intake review","key":"p6 intake review","why":"daily cap","by":"inbox-triage"}"#,
         "\n",
-        r#"{"ts":"2026-11-30T08:00:00-08:00","action":"filed","from":"outbox","to":"game","lane":"human","text":"jump","id":"ga-7","by":"inbox-triage"}"#,
+        r#"{"ts":"2026-11-30T08:00:00-08:00","action":"filed","from":"outbox","to":"game","lane":"human","text":"jump","key":"jump","id":"ga-7","by":"inbox-triage"}"#,
         "\n",
     );
 

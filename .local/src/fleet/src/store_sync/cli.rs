@@ -81,7 +81,7 @@ fn gc(run: &Run, args: &[String]) -> R<i32> {
     c.args(["-c", &at, "-c", "gc.autoDetach=false"])
         .args(GC_BOUNDS)
         .args(["gc", "--auto", "--quiet"]);
-    if !fleet_base::status(&mut c).is_ok_and(|s| s.success()) {
+    if !fleet_base::succeeds(&mut c) {
         eprintln!("store-sync: git gc failed in {store}");
         return Ok(1);
     }

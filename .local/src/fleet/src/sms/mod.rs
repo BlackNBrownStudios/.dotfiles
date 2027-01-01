@@ -26,8 +26,7 @@ struct Args {
 }
 
 fn die(msg: &str, code: i32) -> i32 {
-    eprintln!("{TOOL}: {msg}");
-    code
+    crate::die(TOOL, code, msg)
 }
 
 /// The flags, or Err the exit code once it is said (0 for --help).
