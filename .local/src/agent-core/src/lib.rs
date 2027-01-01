@@ -37,6 +37,7 @@ pub mod forge;
 #[cfg(any(test, feature = "git_fixture"))]
 pub mod git_fixture;
 pub mod heap;
+pub mod host;
 pub mod launch_ready;
 pub mod lines;
 pub mod live;

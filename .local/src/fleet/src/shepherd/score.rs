@@ -118,7 +118,8 @@ fn verdict(ctx: &Ctx, id: &str, tp: Option<&Path>) -> String {
     let calls = tp.map(tool_log).unwrap_or_default();
     agent_core::files::report_write(&log, std::fs::write(&log, calls));
     let mark = ctx.ledger.join(format!(".proof-{id}"));
-    let watch = Watch::restore(&mark).unwrap_or_else(|| Watch::new(&[ctx.ledger.join("log.md")]));
+    let watch = Watch::restore(&mark)
+        .unwrap_or_else(|| Watch::new(&[super::ledger::live_log(&ctx.ledger)]));
     let stall = "^tool:ExitPlanMode$|would you like me to proceed";
     let (word, _) = watch.verdict(Some(&log), "0", stall, &Env::from_env());
     let _ = std::fs::remove_file(&log);

@@ -418,7 +418,7 @@ pub fn launch_pass(
         return false;
     }
     let proof_mark = ctx.ledger.join(format!(".proof-{id}"));
-    let log = ctx.ledger.join("log.md");
+    let log = super::ledger::live_log(&ctx.ledger);
     let _ = crate::proof::Watch::new(&[&log]).mark(&proof_mark);
     if !ensure_session(ctx) {
         return false;

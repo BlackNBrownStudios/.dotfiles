@@ -48,6 +48,11 @@ event-catalogue/*.json merge=lease
 shepherd/*.jsonl merge=union
 shepherd/*.log merge=union
 shepherd/log.md merge=union
+# The segments of log.md and of the month's lesson deliveries (agent_core::seglog). A machine writes only its own; the
+# adopted one is the old one-file log, which two machines may each move there from copies a few lines apart. The
+# audit log's are covered by the tracked `*.jsonl merge=union`.
+shepherd/log.d/*.md merge=union
+lessons/_delivered/*/*.tsv merge=union
 shepherd/orders.md merge=lesson
 
 # A day's wind-down note (ar-4023): the tracked `merge=union` line folded two machines' wrap-ups into one. A peer
@@ -84,6 +89,7 @@ watches/* merge=text
 shepherd/*.log store-sync=bulk
 shepherd/*.jsonl store-sync=bulk
 shepherd/log.md store-sync=bulk
+shepherd/log.d/*.md store-sync=bulk
 shepherd/watch.state store-sync=bulk
 sessions/index.tsv store-sync=bulk
 sessions/*/sessions.jsonl store-sync=bulk
@@ -93,11 +99,13 @@ dispatch/log.md store-sync=bulk
 prs/*.jsonl store-sync=bulk
 prs/sync.json store-sync=bulk
 audit/*.jsonl store-sync=bulk
+audit/actions.d/*.jsonl store-sync=bulk
 bench/*.jsonl store-sync=bulk
 bench/progress.d/* store-sync=bulk
 bench/chain.*.tsv store-sync=bulk
 outcomes/**/*.jsonl store-sync=bulk
 lessons/_delivered/*.tsv store-sync=bulk
+lessons/_delivered/*/*.tsv store-sync=bulk
 telemetry/*.jsonl store-sync=bulk
 daylog/*.json store-sync=bulk
 anchors/*.md store-sync=bulk

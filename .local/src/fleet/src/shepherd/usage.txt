@@ -89,7 +89,8 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          that holds the lease when another live one does. lease, skip, log and
                          fleet-sessions mark and escalate refuse the same way
   fleet-shepherd log [--heading] <text>
-                         append to the rundown ($LEDGER/log.md) stamped with the clock's
+                         append to the rundown ($LEDGER/log.md, kept as one segment
+                         per machine in log.d/) stamped with the clock's
                          time: a `## <date time> <text>` heading, or a `- <time>: <text>` line
   fleet-shepherd log - < lines
                          one `- <time>: <line>` per stdin line, so a pass logs its moves

@@ -56,6 +56,19 @@ impl Log {
         })
     }
 
+    /// The directory the segments are in, for a file watcher.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Whether `p` is a file this log is read from.
+    pub fn is_part(&self, p: &Path) -> bool {
+        p == self.single
+            || p.parent() == Some(self.dir.as_path())
+                && p.file_name()
+                    .is_some_and(|n| self.is_segment(&n.to_string_lossy()))
+    }
+
     /// `text` added to `host`'s live segment as whole lines (a missing last newline is added),
     /// sealing the segment first when it holds `cap` bytes or more. The log's directory is made when
     /// missing; the store directory it sits in is the caller's to make.
@@ -120,7 +133,7 @@ impl Log {
     }
 
     /// `host`'s live segment; an error for a host that cannot be part of a file name.
-    fn live(&self, host: &str) -> Result<PathBuf> {
+    pub fn live(&self, host: &str) -> Result<PathBuf> {
         if host.is_empty() || host.contains('/') {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -146,16 +159,20 @@ impl Log {
 
     /// The segments' file names, sealed ones by stamp, then the live ones.
     fn segments(&self) -> Result<Vec<String>> {
-        let dot_ext = format!(".{}", self.ext);
         let mut names = Vec::new();
         for entry in fs::read_dir(&self.dir)? {
             let name = entry?.file_name().to_string_lossy().into_owned();
-            if name.ends_with(&dot_ext) && !name.starts_with('.') {
+            if self.is_segment(&name) {
                 names.push(name);
             }
         }
         names.sort();
         Ok(names)
+    }
+
+    fn is_segment(&self, name: &str) -> bool {
+        let stem = name.strip_suffix(&self.ext);
+        stem.is_some_and(|s| s.ends_with('.')) && !name.starts_with('.')
     }
 
     fn lock_to_write(&self) -> Result<File> {

@@ -117,7 +117,7 @@ aged() {
   "$SH" run
   "$SH" run
   run cat "$HOME/pages"
-  assert_output '-p normal -t shepherd -r file:'"$FLEET_SHEPHERD_DIR"'/log.md fleet settled: 1 need you; rundown in '"$FLEET_SHEPHERD_DIR"'/log.md'
+  assert_output '-p normal -t shepherd -r file:'"$SHLOG"' fleet settled: 1 need you; rundown in '"$SHLOG"''
   [ "$(wc -l < "$HOME/pages")" -eq 1 ] || { cat "$HOME/pages"; false; }
   # work coming back is the Sessions card's Working part rising, which hub-core counts
   doc "[$(row a WORKING false false)]"
@@ -483,7 +483,7 @@ aged() {
     assert_failure 3
   done
   [ ! -e "$FLEET_SHEPHERD_DIR/sid-9" ]
-  [ ! -e "$FLEET_SHEPHERD_DIR/log.md" ]
+  [ ! -e "$SHLOG" ]
   [ ! -s "$FLEET_SHEPHERD_DIR/.skipped" ]
   assert_equal "$(cat "$FLEET_SHEPHERD_DIR/.lease")" "$lease"
   # the holder acts, and so does a shell outside claude
@@ -509,7 +509,7 @@ aged() {
   "$SH" run
   local id; id="$(pass_id)"
   live "$id" idle
-  echo "- 10:00 UTC 11-04: nudged a" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- 10:00 UTC 11-04: nudged a" >> "$SHLOG"
   run "$SH" run
   assert_success
   assert_output --partial "WORKED pass ${id:0:8}: 1 due"
@@ -521,7 +521,7 @@ aged() {
   assert_failure
   assert_equal "$(outcome)" STALLED
   id="$(pass_id)"
-  echo "- 10:30 UTC 11-04: nudged a" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- 10:30 UTC 11-04: nudged a" >> "$SHLOG"
   used "$id" ExitPlanMode
   run "$SH" run
   assert_failure
@@ -529,19 +529,19 @@ aged() {
   # A pass that logged its move and reported a session's plan waiting on the human did work: the
   # plan phrases describe the session, not the pass (ar-646, pass 5416cf0e).
   id="$(pass_id)"
-  echo "- 11:00 UTC 11-04: escalated a" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- 11:00 UTC 11-04: escalated a" >> "$SHLOG"
   said "$id" assistant "$(date +%s)" "Escalated: hub/dotfiles:1, plan awaiting your approval. The plan above is ready for your approval."
   run "$SH" run
   assert_success
   # A report line that is only the tool's name is prose, not the call.
   id="$(pass_id)"
-  echo "- 11:30 UTC 11-04: escalated a" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- 11:30 UTC 11-04: escalated a" >> "$SHLOG"
   said "$id" assistant "$(date +%s)" $'The session is stuck at:\nExitPlanMode'
   run "$SH" run
   assert_success
   # A report quoting another session's ask is not the pass asking: only its last text block is.
   id="$(pass_id)"
-  echo "- 11:45 UTC 11-04: nudged a" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- 11:45 UTC 11-04: nudged a" >> "$SHLOG"
   said "$id" assistant "$(date +%s)" 'hub/dotfiles:2 sits on "Would you like me to proceed?"'
   said "$id" assistant "$(date +%s)" "Nudged hub/dotfiles:2."
   run "$SH" run
@@ -552,7 +552,7 @@ aged() {
   run "$SH" run
   assert_failure
   id="$(pass_id)"
-  echo "- 12:00 UTC 11-04: nudged a" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- 12:00 UTC 11-04: nudged a" >> "$SHLOG"
   said "$id" assistant "$(date +%s)" "I drafted a change to the brief. Would you like me to proceed?"
   run "$SH" run
   assert_failure
@@ -587,7 +587,7 @@ aged() {
   assert_output --partial "the human is talking to pass ${id:0:8} (idle, 10m): no new pass"
   assert_equal "$(pass_id)" "$id"
   # Negative control: idle past the limit, it is replaced in its own pane, never a new window.
-  echo '- told the human why agent-47 waits' >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo '- told the human why agent-47 waits' >> "$SHLOG"
   aged 31
   run "$SH" run
   assert_success
@@ -611,7 +611,7 @@ aged() {
   refute_output --partial 'swept the fleet'
   # The next pass nobody talked to hands nothing on, and the handover file goes with its pass.
   live "$new" idle 'hub:@3.%5'
-  echo '- answered the human' >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo '- answered the human' >> "$SHLOG"
   run "$SH" run
   assert_success
   run prompt
@@ -784,7 +784,7 @@ aged() {
   doc "[$(row a STALLED false false)]"
   "$SH" run
   local first; first="$(pass_id)"
-  echo "- moved" >> "$FLEET_SHEPHERD_DIR/log.md"
+  echo "- moved" >> "$SHLOG"
   "$SH" run
   local id; id="$(pass_id)"
   run "$SH" passes
@@ -803,24 +803,24 @@ aged() {
 }
 
 @test "log - writes one stamped line per stdin line, in one call" {
-  echo "earlier" > "$FLEET_SHEPHERD_DIR/log.md"
+  echo "earlier" > "$SHLOG"
   run "$SH" log - <<<$'nudged a\n\nskipped b: waits on CI'
   assert_success
-  run cat "$FLEET_SHEPHERD_DIR/log.md"
+  run cat "$SHLOG"
   assert_line --index 1 --regexp '^- [0-9]{2}:[0-9]{2} UTC [0-9-]+: nudged a$'
   assert_line --index 2 --regexp ': skipped b: waits on CI$'
-  [ "$(wc -l < "$FLEET_SHEPHERD_DIR/log.md")" -eq 3 ]
+  [ "$(wc -l < "$SHLOG")" -eq 3 ]
 }
 
 @test "log stamps each entry with the clock's time and appends to the rundown" {
   # 2026-10-28: a model-typed ledger carried "00:55 UTC 10-29" at a real 23:44 UTC 10-28.
   export FLEET_SHEPHERD_NOW=1793231040 # 2026-10-28 23:44 UTC
-  echo "earlier pass" > "$FLEET_SHEPHERD_DIR/log.md"
+  echo "earlier pass" > "$SHLOG"
   run "$SH" log --heading shepherd
   assert_success
   run "$SH" log "GO agent-25: one run of its class"
   assert_success
-  run cat "$FLEET_SHEPHERD_DIR/log.md"
+  run cat "$SHLOG"
   assert_output "earlier pass
 
 ## 2026-10-28 23:44 UTC shepherd
@@ -832,7 +832,7 @@ aged() {
   assert_failure
   run "$SH" log --heading
   assert_failure
-  [ ! -e "$FLEET_SHEPHERD_DIR/log.md" ]
+  [ ! -e "$SHLOG" ]
 }
 
 @test "log --rundown keeps each rundown as its own record and points at it from the log" {
@@ -858,7 +858,7 @@ Finished since Mon 19:05:
 - nothing
 
 agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
-  run cat "$FLEET_SHEPHERD_DIR/log.md"
+  run cat "$SHLOG"
   assert_output "- 19:05 UTC 11-03: rundown: what is agent-48 doing (rundowns/2026-11-03T1905Z.md)
 - 19:05 UTC 11-03: rundown: fleet at 19:05 (rundowns/2026-11-03T1905Z-2.md)"
 }
@@ -878,7 +878,7 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   assert_failure
   run "$SH" log --rundown "a title" <<< "   "
   assert_failure
-  [ ! -e "$FLEET_SHEPHERD_DIR/log.md" ]
+  [ ! -e "$SHLOG" ]
   [ -z "$(ls -A "$FLEET_SHEPHERD_DIR/rundowns" 2>/dev/null)" ]
 }
 
@@ -946,7 +946,7 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   "$SH" log "nudged a: done, wind down"
   "$SH" log "escalated b: 2 asks"
   "$SH" log "skipped: c: still gating"
-  printf -- '- %s: nudged old\n' "$(date -u -d '30 hours ago' '+%H:%M UTC %m-%d')" >> "$FLEET_SHEPHERD_DIR/log.md"
+  printf -- '- %s: nudged old\n' "$(date -u -d '30 hours ago' '+%H:%M UTC %m-%d')" >> "$SHLOG"
   printf '%s\tp1\tWORKED\tx\n' "$(date -u -d '10 minutes ago' '+%F %H:%M')" > "$FLEET_SHEPHERD_DIR/passes.tsv"
   run "$SH" stats
   assert_success
