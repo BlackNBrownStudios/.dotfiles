@@ -67,18 +67,6 @@ load 'common'
   assert_output ''
 }
 
-@test "due nudges a STALLED or held row typed a close that no longer holds, and leaves one still due to close_sample (ar-13404)" {
-  held='{"close_sent":true,"close":{"verdict":"keep","left":"its item s is running here"}}'
-  doc "[$(crow 1 STALLED keep '{"close_sent":true}'), $(crow 2 STALLED now '{"close_sent":true}'), $(crow 3 DONE keep "$held"),
-        $(crow 4 STALLED keep '{"close_sent":true,"nudged":true}')]"
-  run "$SH" due
-  assert_success
-  assert_line 'nudge STALLED: lab/1:1 [%1] STALLED f-1'
-  assert_line 'nudge DONE: lab/3:1 [%3] DONE f-3'
-  refute_output --partial 'lab/2:1'
-  refute_output --partial 'lab/4:1'
-}
-
 @test "due escalates no NEEDS row on its own pending ask: the asks board holds it, the shepherd cannot clear it (ar-2763)" {
   doc "[$(row a NEEDS false false | jq -c '. + {own_asks: 1, activity: "idle", idle_min: 5, reason: "1 pending ask(s)"}'),
         $(row b NEEDS false false | jq -c '. + {own_asks: 2, activity: "busy", reason: "2 pending ask(s), carrying on"}'),

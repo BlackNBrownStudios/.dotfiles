@@ -389,6 +389,28 @@ mod tests {
         );
     }
 
+    /// ar-13404: a STALLED session typed a close hours earlier was never nudged, so never taken over.
+    #[test]
+    fn a_typed_close_holds_a_nudge_only_while_it_is_due() {
+        let d = Doc {
+            doc: Value::Null,
+            fin: vec!["DONE".into()],
+        };
+        let due = |r: &str| sighted_or_held(&d, &fleet_base::json::parse(r).unwrap());
+        assert!(due(
+            r#"{"bucket":"STALLED","close_sent":true,"close":{"verdict":"keep"}}"#
+        ));
+        assert!(due(
+            r#"{"bucket":"DONE","close_sent":true,"close":{"verdict":"keep","left":"its item"}}"#
+        ));
+        assert!(!due(
+            r#"{"bucket":"STALLED","close_sent":true,"close":{"verdict":"now"}}"#
+        ));
+        assert!(!due(
+            r#"{"bucket":"DONE","close_sent":true,"close":{"verdict":"now","left":"its item"}}"#
+        ));
+    }
+
     #[test]
     fn nudged_at_is_the_newest_nudge_for_the_session() {
         let ledger = "{\"kind\":\"nudge\",\"sid\":\"a\",\"at\":\"2026-12-01T10:00:00Z\"}\nnot json\n{\"kind\":\"nudge\",\"sid\":\"a\",\"at\":\"2026-12-01T12:00:00Z\"}\n{\"kind\":\"nudge\",\"sid\":\"a\",\"at\":\"2026-12-01T11:00:00Z\"}\n{\"kind\":\"say\",\"sid\":\"a\",\"at\":\"2026-12-02T00:00:00Z\"}";
