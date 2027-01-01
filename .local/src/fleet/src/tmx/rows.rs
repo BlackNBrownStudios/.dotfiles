@@ -416,15 +416,18 @@ fn host_rows() -> String {
         .collect()
 }
 
+/// The scratch of the picker this verb runs under, as [`pick_fzf`] gave it.
 fn pick_dir() -> Option<std::path::PathBuf> {
     crate::env_set("TMX_PICK_DIR").map(Into::into)
 }
 
-/// tree-rows [query]: the picker's rows folded; a query shows every world unfolded.
+/// tree-rows [query]: [`tree_rows_in`] the picker that runs this verb.
 pub fn tree_rows(query: &str) -> String {
-    let Some(dir) = pick_dir() else {
-        return String::new();
-    };
+    pick_dir().map_or_else(String::new, |dir| tree_rows_in(&dir, query))
+}
+
+/// The rows of the picker whose scratch is `dir`, folded; a query shows every world unfolded.
+fn tree_rows_in(dir: &std::path::Path, query: &str) -> String {
     let open: HashSet<String> = std::fs::read_to_string(dir.join("open"))
         .unwrap_or_default()
         .lines()
@@ -536,19 +539,24 @@ pub fn pick() -> i32 {
         return die("no tmux servers are running");
     }
     let q = agent_core::conf::shell_quote(&tm::own());
-    std::env::set_var("TMX_PICK_DIR", &dir);
+    let choice = tm::fed(&mut pick_fzf(&dir, &q), &tree_rows_in(&dir, ""));
+    // Before the hop: enter may exec tmux.
+    let _ = std::fs::remove_dir_all(&dir);
+    go_row(&choice)
+}
+
+/// The picker's fzf over the scratch `dir`, which the verbs its keys run read as `$TMX_PICK_DIR`.
+fn pick_fzf(dir: &std::path::Path, q: &str) -> std::process::Command {
     let mut c = tm::fzf(
         "4",
         "worlds > ",
         "Enter/click: go there . Tab/right-click: fold or unfold a world . Esc: cancel",
     );
-    for b in pick_binds(&q) {
+    for b in pick_binds(q) {
         c.args(["--bind", &b]);
     }
-    let choice = tm::fed(&mut c, &tree_rows(""));
-    // Before the hop: enter may exec tmux.
-    let _ = std::fs::remove_dir_all(&dir);
-    go_row(&choice)
+    c.env("TMX_PICK_DIR", dir);
+    c
 }
 
 /// The picker's keys: Enter and a click go, Tab and a right-click fold, a search reloads; `q` is
@@ -704,6 +712,25 @@ mod tests {
         tree_fold("STRANDED");
         assert!(tree_rows("q").contains("- STRANDED  1  x\tSTRANDED\nhub\tz\t\t  z  stranded\t\n"));
         assert_eq!(tree_enter("hub"), "accept\n");
+    }
+
+    #[test]
+    fn the_pickers_scratch_is_an_argument_here_and_a_variable_of_its_fzf() {
+        let (_s, d) = (Script::new(), Scratch::new("trd"));
+        std::fs::write(d.0.join("rows"), "hub\t\t\thub  1 session\nhub\ta\t\t  a\n").unwrap();
+        std::fs::write(d.0.join("open"), "hub\n").unwrap();
+        assert_eq!(tree_rows(""), "", "no picker runs this verb");
+        assert_eq!(
+            tree_rows_in(&d.0, ""),
+            "hub\t\t\t- hub  1 session\thub\nhub\ta\t\t  a\t\n"
+        );
+        let c = pick_fzf(&d.0, "/t");
+        let env: Vec<_> = c.get_envs().collect();
+        assert_eq!(
+            env,
+            [("TMX_PICK_DIR".as_ref(), Some(d.0.as_os_str()))],
+            "fzf alone carries it"
+        );
     }
 
     #[test]

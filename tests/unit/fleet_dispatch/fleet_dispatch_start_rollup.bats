@@ -23,10 +23,11 @@ stacked_pair() {
 # --- rollup ---------------------------------------------------------------------------
 
 # reject <harness> <model> <why> [days ago] -- one lane trainee run in model-lane's log that a review sent back;
-# its id is its line number, since the log folds a run's copies by id
+# its id is the count of rows before it in the file and every segment, since the log folds a run's copies by id
 reject() {
+  local log="${DISPATCH_LANE_RUNS%.jsonl}"
   jq -nc --arg h "$1" --arg m "$2" --arg w "$3" --arg t "$(date -u -d "${4:-0} days ago" +%FT%T+00:00)" \
-    --arg n "$(wc -l < "$DISPATCH_LANE_RUNS")" '{id: ("r" + $n), ts: $t, lane: "trainee", ran: $m, harness: $h, outcome: "redo", why: $w, item: "ar-x"}' >> "$DISPATCH_LANE_RUNS"
+    --arg n "$(cat "$log".jsonl "$log".d/*.jsonl 2>/dev/null | wc -l)" '{id: ("r" + $n), ts: $t, lane: "trainee", ran: $m, harness: $h, outcome: "redo", why: $w, item: "ar-x"}' >> "$DISPATCH_LANE_RUNS"
 }
 
 rollup_setup() {
@@ -293,6 +294,13 @@ lane_event() {
   for i in 1 2 3; do
     jq -nc --arg t "$(date -u +%FT%T+00:00)" '{ts: $t, lane: "trainee", ran: "minimax", harness: "nim", outcome: "failed"}' >> "$DISPATCH_LANE_RUNS"
   done
+  # The log is segments: two sealed ones and a live one, each pair's rows over two of them.
+  local seg="${DISPATCH_LANE_RUNS%.jsonl}.d"
+  mkdir -p "$seg"
+  sed -n 1,2p "$DISPATCH_LANE_RUNS" > "$seg/0000000000-adopted.jsonl"
+  sed -n 3,5p "$DISPATCH_LANE_RUNS" > "$seg/0000000001-ctl.jsonl"
+  sed -n '6,$p' "$DISPATCH_LANE_RUNS" > "$seg/live-razer.jsonl"
+  rm "$DISPATCH_LANE_RUNS"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output --partial 'filed: fix(trainee): nim:glm runs keep stopping with no diff or marker (3 since'
