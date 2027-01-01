@@ -215,7 +215,7 @@ impl Log {
 
     /// Each file's tail, newest file first, tagged with its writer, and whether each writer's walk left
     /// lines out. The one-file path is writer `""`.
-    fn walk(&self, max: u64) -> Result<(Vec<(String, Vec<u8>)>, HashMap<String, bool>)> {
+    fn walk(&self, max: u64) -> Result<Walk> {
         // Shared, so no seal renames a file between the listing and its read.
         let _lock = match self.lock(Mode::Shared) {
             Err(e) if e.kind() == ErrorKind::NotFound => match tail(&self.single, max) {
@@ -376,6 +376,9 @@ impl Log {
 fn seal(file: &Path, to: &Path) -> Result<()> {
     fs::rename(file, to)
 }
+
+/// Each file's tail, newest first, tagged with its writer, and which writers' walks were cut.
+type Walk = (Vec<(String, Vec<u8>)>, HashMap<String, bool>);
 
 /// `part` after `out`, a line break between when `out` ends without one.
 fn join(out: &mut Vec<u8>, part: &[u8]) {
