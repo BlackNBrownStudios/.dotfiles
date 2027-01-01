@@ -74,45 +74,37 @@ fn read_out(cmd: &mut Command) -> Option<String> {
     })
 }
 
-pub fn main(args: &[String]) -> i32 {
-    if let Some(src) = crate::env_set("RBW_PUT_SRC") {
-        return edit(&src, args);
-    }
-    let [folder, name] = args else {
-        return usage();
-    };
-    if std::io::stdin().is_terminal() {
-        return usage();
-    }
+/// stdin whole, and its line 1 (the secret), which must not be empty.
+fn read_entry() -> Result<(Vec<u8>, String), String> {
     let mut body = Vec::new();
-    if let Err(e) = std::io::stdin().read_to_end(&mut body) {
-        return fail(&format!("read stdin: {e}"));
-    }
+    std::io::stdin()
+        .read_to_end(&mut body)
+        .map_err(|e| format!("read stdin: {e}"))?;
     let first = body.split(|b| *b == b'\n').next().unwrap_or(&[]);
     let secret = String::from_utf8_lossy(first).into_owned();
     if secret.is_empty() {
-        return fail("line 1 (the secret) is empty");
+        return Err("line 1 (the secret) is empty".into());
     }
+    Ok((body, secret))
+}
 
-    let Some(listing) = read_out(Command::new("rbw").args(["list", "--fields", "folder,name"]))
-    else {
-        return fail("rbw list failed; is the vault unlocked?");
-    };
+/// Err when the vault cannot be listed or already holds folder/name.
+fn refuse_existing(folder: &str, name: &str) -> Result<(), String> {
+    let listing = read_out(Command::new("rbw").args(["list", "--fields", "folder,name"]))
+        .ok_or("rbw list failed; is the vault unlocked?")?;
     let entry = format!("{folder}\t{name}");
     if listing.lines().any(|l| l == entry) {
-        return fail(&format!(
+        return Err(format!(
             "{folder}/{name} already exists; rbw edit it instead"
         ));
     }
+    Ok(())
+}
 
-    let src = match Private::new(&body) {
-        Ok(s) => s,
-        Err(e) => return fail(&format!("temp file: {e}")),
-    };
-    let me = match std::env::current_exe() {
-        Ok(p) => p,
-        Err(e) => return fail(&format!("cannot find this binary: {e}")),
-    };
+/// `rbw add` under script(1), this binary as its editor writing body into the entry, then `rbw sync`.
+fn add(folder: &str, name: &str, body: &[u8]) -> Result<(), String> {
+    let src = Private::new(body).map_err(|e| format!("temp file: {e}"))?;
+    let me = std::env::current_exe().map_err(|e| format!("cannot find this binary: {e}"))?;
     let add = format!(
         "rbw add --folder {} {}",
         shell_quote(folder),
@@ -126,21 +118,46 @@ pub fn main(args: &[String]) -> i32 {
             .env("VISUAL", &me),
     );
     if rc != 0 {
-        return fail(&format!("rbw add failed: {out}"));
+        return Err(format!("rbw add failed: {out}"));
     }
-    if fleet_base::status(Command::new("rbw").arg("sync").stdin(Stdio::null()))
-        .map_or(true, |s| !s.success())
+    if !fleet_base::status(Command::new("rbw").arg("sync").stdin(Stdio::null()))
+        .is_ok_and(|s| s.success())
     {
-        return fail(&format!(
+        return Err(format!(
             "{folder}/{name} added but rbw sync failed; run rbw sync"
         ));
     }
+    Ok(())
+}
+
+fn put(folder: &str, name: &str) -> Result<(), String> {
+    let (body, secret) = read_entry()?;
+    refuse_existing(folder, name)?;
+    add(folder, name, &body)?;
     let back = read_out(Command::new("rbw").args(["get", "--folder", folder, name]));
-    if back.as_deref() != Some(secret.trim_end_matches('\n')) {
-        return fail(&format!(
+    if back.as_deref() != Some(secret.as_str()) {
+        return Err(format!(
             "read-back of {folder}/{name} differs from stdin line 1"
         ));
     }
-    println!("rbw-put: saved {folder}/{name}");
-    0
+    Ok(())
+}
+
+pub fn main(args: &[String]) -> i32 {
+    if let Some(src) = crate::env_set("RBW_PUT_SRC") {
+        return edit(&src, args);
+    }
+    let [folder, name] = args else {
+        return usage();
+    };
+    if std::io::stdin().is_terminal() {
+        return usage();
+    }
+    match put(folder, name) {
+        Ok(()) => {
+            println!("rbw-put: saved {folder}/{name}");
+            0
+        }
+        Err(e) => fail(&e),
+    }
 }
