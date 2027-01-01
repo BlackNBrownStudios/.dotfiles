@@ -20,7 +20,7 @@ hub --once                       print Overview, Home, Alerts and Infra as plain
 hub --once --tab 'projects NAME' print one project's opened card over its rows, what Enter shows (the tmux Prefix p preview)
 hub conversation ID --limit N    print a page of what an ended session said, from the log its harness kept on this machine (`hub_core::conversation`), or null; agent-web asks it of the other machines
 hub board --json                 print every sheet's head line and per-row hints (queue state, forecast day, epic rollup) as JSON, each `text` a `hub_core::display::Shown` (`{role, text, full}`, `hub ui-text` grades it), with the annotated rows; nvim draws them as virtual text on a README.md sheet
-hub releases page APP VERSION --json   one release in numbers (`hub_core::release_page::report`): totals, then each cut's times, runs and channels; exit 2 when not found
+hub releases page APP VERSION --json   one release in numbers (`hub_core::release_page::report`): totals, then each cut's times, runs, their jobs with runner and wait, and channels; exit 2 when not found
 hub releases versions APP [--json]     those totals, one line a version, newest first
 hub transcript PATH --uses       the models that answered and the skills it called, counted, as JSON ({skills, models}); the session page runs it on that host for its Model and Skills parts; exit 3 when the file is gone
 hub cards --json                 the status cards as the Tilecast widget document agent-web serves at /widget.json, read cold; a reader of the cards' whole numbers (agent-mqtt-publish, hub-figure) takes agent-web's `/widget.json?figures=true`, which answers from kept reads
