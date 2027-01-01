@@ -48,7 +48,7 @@ ci_has() {
 CI_GH_OUT=''
 CI_GH_WHY=''
 ci_gh() {
-  local held="$BUILD_DIR/ci-gh-held" until='' why='' err now rc=0 clock='(spent|backing off) until ([0-9:]+)'
+  local held="$BUILD_DIR/ci-gh-held" until='' why='' err now rc=0 clock='(spent|backing off) until ([0-9]{2}:[0-9]{2}(:[0-9]{2})?)'
   CI_GH_OUT='' CI_GH_WHY=''
   now=$(date +%s)
   if read -r until why 2>/dev/null <"$held" && [[ "$until" =~ ^[0-9]+$ ]] && [ "$now" -lt "$until" ]; then
