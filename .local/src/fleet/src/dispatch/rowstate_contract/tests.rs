@@ -123,7 +123,7 @@ fn each_row_carries_its_group_and_a_date_is_it_only_when_nothing_else_is_left() 
             "gm-4 planned plan ",
             "gm-5 planned area gm-1",
             "gm-6 stuck unlisted ",
-            "gm-7 human signoff ",
+            "gm-7 planned signoff ",
             "of-1 off off ",
         ]
     );
@@ -195,7 +195,7 @@ fn a_row_held_in_waiting_has_its_group_and_is_in_no_other_part_of_the_report() {
         read,
         [
             "gm-2 stuck ask/k1",
-            "gm-3 human k2",
+            "gm-3 planned k2",
             "gm-4 next ",
             "gm-5 stuck after/gm-8",
         ]
@@ -247,7 +247,7 @@ fn a_row_of_an_off_or_draft_project_is_off_on_the_board_and_in_waiting_until_its
     assert_eq!(
         read(&f),
         [
-            "ba-1 human",
+            "ba-1 planned",
             "dr-1 off",
             "dr-2 off",
             "dr-3 planned",
@@ -328,17 +328,33 @@ fn a_row_gated_on_one_with_no_live_owner_is_unowned_and_a_cycle_too() {
 
 #[test]
 fn a_gate_on_a_dropped_row_comes_off_and_one_with_a_fix_of_its_own_stays() {
+    // the words of gate.rs item_line for an item with no row: a failed one can run again (ar-12084)
+    let cancelled = format!("after lead{ITEM_CANCELLED}so it never closes ok");
     let gates = [
+        ["after/lead", "dead", cancelled.as_str()],
+        [
+            "after/broke",
+            "dead",
+            "after broke: that item closed failed; queue it again",
+        ],
         ["after/gm-8", "dead", "after/gm-8: no board row has that id"],
         ["after/2026-13-01", "dead", "no such date"],
     ];
-    let f = facts(&["gm-1", "gm-2"], &gates);
+    let f = facts(&["gm-1", "gm-2", "gm-3", "gm-4"], &gates);
     let rows = [
         row("gm-1", r#","tags":["after/gm-8"],"size":"L""#),
         row("gm-2", r#","tags":["after/2026-13-01"]"#),
+        row("gm-3", r#","tags":["after/lead"]"#),
+        row("gm-4", r#","tags":["after/broke"]"#),
     ];
     let read = read(&f, &rows.join(","));
-    assert_eq!(read, ["gm-1 waits false ungate", "gm-2 waits false "]);
+    let moved = [
+        "gm-1 waits false ungate",
+        "gm-2 waits false ",
+        "gm-3 waits false ungate",
+        "gm-4 waits false ",
+    ];
+    assert_eq!(read, moved);
 }
 
 /// `key state owner live: why` of each row, sorted; a row with a move has it in brackets.

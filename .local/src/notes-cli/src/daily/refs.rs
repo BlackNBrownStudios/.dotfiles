@@ -1,6 +1,7 @@
 //! briefing, refs and the footer
 
 use super::*;
+use agent_core::day::{self, Day};
 
 /// The morning briefing's file stem under a day's refs dir. Written by `agentctl-briefing`.
 pub(super) const BRIEFING: &str = "briefing";
@@ -48,8 +49,8 @@ pub(super) fn morning_items() -> usize {
 /// top `morning_items()` "Needs you" items (its headline is the line under the title,
 /// `briefing_line`), YESTERDAY's day log headline (today's log is a partial day until it
 /// ends), then what the knowledge engine compiled since the last note listed it.
-pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: NaiveDate) -> String {
-    let today_s = today.format("%Y-%m-%d").to_string();
+pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: Day) -> String {
+    let today_s = day::text(today);
     let (briefing, link) = briefing(p, &today_s);
     let mut s = String::from("## Morning\n");
     // The outbox is cross-org like the board, so linked against the vault, and made when
@@ -69,11 +70,7 @@ pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: Naive
     }
     // Yesterday's day log, as one line: its first sentence is the count of what merged. Today's
     // log is the partial day since midnight, so the briefing's "Yesterday N PRs" would disagree.
-    let yesterday = today
-        .pred_opt()
-        .unwrap_or(today)
-        .format("%Y-%m-%d")
-        .to_string();
+    let yesterday = day::text(day::add(today, -1));
     let (shipped, link) = refs_note(p, &yesterday, SHIPPED);
     match fs::read_to_string(shipped) {
         Ok(text) => {
@@ -179,8 +176,8 @@ pub(super) fn set_title_line(content: &str, line: Option<&str>) -> String {
 
 /// Render `## Morning` into the note, below Notes and Focus. Rewritten only when it changes, which
 /// in practice is when the briefing or a knowledge log lands after the note was created.
-pub(super) fn refresh_morning(p: &Profile, note: &Path, today: NaiveDate) -> Result<()> {
-    let today_s = today.format("%Y-%m-%d").to_string();
+pub(super) fn refresh_morning(p: &Profile, note: &Path, today: Day) -> Result<()> {
+    let today_s = day::text(today);
     let prev_note = latest_prev(&p.daily, &today_s)?.and_then(|f| fs::read_to_string(f).ok());
     let block = morning_section(p, prev_note.as_deref(), today);
     let content = fs::read_to_string(note)?;
@@ -205,11 +202,11 @@ pub(super) fn refresh_morning(p: &Profile, note: &Path, today: NaiveDate) -> Res
 /// (idempotent). The briefing writer calls this after it lands, so a note created before the
 /// briefing stops saying "not written yet".
 pub fn link_refs(p: &Profile, log: &Logger) -> Result<()> {
-    link_refs_on(p, log, Local::now().date_naive())
+    link_refs_on(p, log, day::today())
 }
 
-pub(super) fn link_refs_on(p: &Profile, log: &Logger, day: NaiveDate) -> Result<()> {
-    let note = p.daily.join(format!("{}.md", day.format("%Y-%m-%d")));
+pub(super) fn link_refs_on(p: &Profile, log: &Logger, day: Day) -> Result<()> {
+    let note = p.daily.join(format!("{}.md", day::text(day)));
     if !note.exists() {
         return Ok(());
     }
@@ -226,9 +223,9 @@ pub(super) fn link_refs_on(p: &Profile, log: &Logger, day: NaiveDate) -> Result<
 /// today's partial one is reached through the index). Lines the old per-file
 /// linker wrote for that day are replaced by the link; anything else under `## Refs` is the
 /// human's and stays.
-pub(crate) fn link_day_refs(p: &Profile, log: &Logger, day: NaiveDate) -> Result<()> {
+pub(crate) fn link_day_refs(p: &Profile, log: &Logger, day: Day) -> Result<()> {
     let entries = crate::report::rebuild_index(p, day)?;
-    let note = p.daily.join(format!("{}.md", day.format("%Y-%m-%d")));
+    let note = p.daily.join(format!("{}.md", day::text(day)));
     if !note.exists() {
         return Ok(());
     }
@@ -246,13 +243,8 @@ pub(crate) fn link_day_refs(p: &Profile, log: &Logger, day: NaiveDate) -> Result
 /// `content` with its `## Refs` holding `- [[<index>]]` (when given) in place of the links an
 /// older `link-refs` wrote for that day: a bare `- [[<refs_rel>/<day>/<stem>]]` each, or the
 /// index link itself. A link with an alias, or to another day, is the human's and stays.
-pub(super) fn refs_section(
-    content: &str,
-    refs_rel: &str,
-    day: NaiveDate,
-    index: Option<&str>,
-) -> String {
-    let prefix = format!("- [[{refs_rel}/{}/", day.format("%Y-%m-%d"));
+pub(super) fn refs_section(content: &str, refs_rel: &str, day: Day, index: Option<&str>) -> String {
+    let prefix = format!("- [[{refs_rel}/{}/", day::text(day));
     let archived = format!("- [[{refs_rel}/{}/", crate::report::ARCHIVE);
     let link = index.map(|t| format!("- [[{t}]]"));
     let generated = |l: &str| {
@@ -262,11 +254,7 @@ pub(super) fn refs_section(
         };
         let ours = l.strip_prefix(&prefix).is_some_and(bare);
         let old_index = l.starts_with(&archived)
-            && l.ends_with(&format!(
-                "/{}/{}]]",
-                day.format("%Y-%m-%d"),
-                crate::report::INDEX
-            ));
+            && l.ends_with(&format!("/{}/{}]]", day::text(day), crate::report::INDEX));
         ours || old_index
     };
     let lines: Vec<&str> = content.lines().collect();

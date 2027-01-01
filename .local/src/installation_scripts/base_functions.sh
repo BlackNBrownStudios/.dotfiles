@@ -488,21 +488,24 @@ LOCAL_RUST_TOOLS_LIST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local-rust-
 export LOCAL_RUST_TOOLS_LIST
 local_rust_tools() { cat "$LOCAL_RUST_TOOLS_LIST"; }
 
-# build_tool <name> <build dir> <binary>: its release build, in its turn and its own scope (build-scope.sh).
+# build_tool <name> <build dir> <binary>: its release build, in its turn and its own scope (`agent-core build run`).
 # The binary is the crate's own name, which a link of another name (agent-web-exit -> fleet-checks) does not
 # share, so a link is built by what it points at. A failure is said and returned; rc 76 when no room came for
 # it, and then no later tool is worth a wait of its own.
 build_tool() {
     local rc=0
     log_info "Building $1 (cargo build --release --bin $3)..."
-    (cd "$2" && build_run '' '' '' cargo build --release --bin "$3") || rc=$?
+    (cd "$2" && "$(installer_agent_core)" build run --need release -- cargo build --release --bin "$3") || rc=$?
     case $rc in
         0) ;;
-        76) log_warn "$(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s: $1 and the tools after it not built; re-run with memory free." ;;
+        76) log_warn "$("$(installer_agent_core)" build why "$rc") past its wait: $1 and the tools after it not built; re-run with memory free." ;;
         *) log_warn "$1 build failed; existing binary (if any) left in place." ;;
     esac
     return "$rc"
 }
+
+# installer_agent_core -> the agent-core build_tool runs each build through; DOTFILES_AGENT_CORE names another (tests).
+installer_agent_core() { echo "${DOTFILES_AGENT_CORE:-$HOME/.dotfiles/.local/bin/agent-core}"; }
 
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
@@ -543,24 +546,25 @@ build_local_rust_tools() {
     )
     [[ ${#names[@]} -gt 0 ]] || return 0
 
-    local by_autopull=''
+    # core: with no .git, the agent-core each build runs through (`agent-core build run`, as dotfiles-autopull's do: its own
+    # memory-capped scope, so a build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1,
+    # ar-10035), in its turn among the host's builds (ar-10550)). fleet-bootstrap builds it, which on such a tree stops
+    # there, at the first tool that needs a build, so prebuilt tools are linked with no cargo run. 'no' (not built, or
+    # no room came) builds no later tool and still links the prebuilt ones.
+    local by_autopull='' core=''
     if [[ -d "$HOME/.dotfiles/.git" ]]; then
         by_autopull=1
         bash "$HOME/.dotfiles/.local/bin/dotfiles-autopull" --build "${names[@]}" ||
             log_warn "dotfiles-autopull --build did not end every build; existing binaries (if any) left in place."
-    else
-        # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
-        # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and
-        # in its turn among the host's builds (ar-10550).
-        # shellcheck source=../../lib/build-scope.sh
-        . "$HOME/.dotfiles/.local/lib/build-scope.sh"
     fi
 
     local i
     for i in "${!names[@]}"; do
         name=${names[i]} bin=${bins[i]}
         if [[ -z "$by_autopull" ]] && ! [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
-            build_tool "$name" "${dirs[i]}" "${bin##*/}" || { [[ $? -ne 76 ]] || return 0; continue; }
+            [[ -n "$core" ]] || { bootstrap_fleet "$HOME/.dotfiles" agent-core; core=$(installer_agent_core); [[ -x "$core" ]] || { log_warn "agent-core is not built, so no local Rust tool is; run fleet-bootstrap once the build is fixed."; core=no; }; }
+            [[ "$core" != no ]] || continue
+            build_tool "$name" "${dirs[i]}" "${bin##*/}" || { [[ $? -ne 76 ]] || core=no; continue; }
         elif [[ ! -x "$bin" ]]; then
             log_warn "$name has no build; dotfiles-autopull's next pass tries it again."
             continue

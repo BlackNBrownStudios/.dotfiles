@@ -138,8 +138,11 @@ mod tests {
             "scheduled 2   failing 1   stale 0   never ran 0   off 0   no purpose 1"
         );
         assert!(text(&top[1]).ends_with("2 of 2"), "{:?}", text(&top[1]));
-        assert_eq!(text(&top[2]), "CI not read");
-        assert_eq!(text(&top[3]), "unread: k8s: prometheus down");
+        assert_eq!(text(&top[2]), "CI read CI not read");
+        assert_eq!(
+            text(&top[3]),
+            "Schedule sources not read unread: k8s: prometheus down"
+        );
     }
 
     #[test]
