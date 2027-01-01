@@ -228,8 +228,7 @@ fn publish(dir: &std::path::Path) -> i32 {
     {
         return crate::die(TOOL, 2, &format!("cannot write {}: {e}", f.display()));
     }
-    let pushed = fleet_base::status(Command::new("store-sync").args(["--now", "--bg"]));
-    if !pushed.is_ok_and(|s| s.success()) {
+    if !fleet_base::succeeds(Command::new("store-sync").args(["--now", "--bg"])) {
         eprintln!(
             "{TOOL}: store-sync did not start, so {} reaches the other machines on its next sync",
             f.display()

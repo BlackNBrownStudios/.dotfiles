@@ -29,12 +29,14 @@ STDOUT = re.compile(r'\bfn\s+stdout_of\b')
 HOME = re.compile(r'env\s*::\s*var(?:_os)?\s*\(\s*"HOME"\s*\)\s*\.\s*unwrap_or_default')
 STATUS = re.compile(r'\b(?:fleet_base\s*::\s*|crate\s*::\s*)?(?<![.\w])status\s*\(')
 SUCCESS = re.compile(r'\s*\.\s*is_ok_and\s*\(\s*\|\s*(\w+)\s*\|\s*\1\s*\.\s*success\s*\(\s*\)\s*\)')
+HELD = re.compile(r'\blet\s+(\w+)\s*(?::[^=;]+)?=\s*\Z')
 DIE = re.compile(r'\bfn\s+\w+\s*\([^)]*\)\s*->\s*i32\s*\{\s*eprintln!\s*\(\s*"(?:[^"{}]+|\{\w+\}): \{\w+\}"\s*,?\s*\)\s*;'
                  r'\s*\w+\s*\}')
 
 
 class Succeeds:
-    """A `status(..)` call, its parentheses balanced, read at once by `.is_ok_and(|s| s.success())`."""
+    """A `status(..)` call, its parentheses balanced, read only by `.is_ok_and(|s| s.success())`: at once, or through the
+    `let` that holds it when that is the name's one use in its block."""
 
     @staticmethod
     def finditer(code):
@@ -43,8 +45,23 @@ class Succeeds:
             while depth and i < len(code):
                 depth += {'(': 1, ')': -1}.get(code[i], 0)
                 i += 1
-            if not depth and SUCCESS.match(code, i):
+            if depth:
+                continue
+            held = HELD.search(code[max(0, m.start() - 200):m.start()])
+            if SUCCESS.match(code, i) or held and Succeeds.one_read(code, i, held[1]):
                 yield m
+
+    @staticmethod
+    def one_read(code, i, name):
+        """The `let` ends at `i`, and the rest of its block names `name` once, to read its success."""
+        if not re.compile(r'\s*;').match(code, i):
+            return False
+        depth, end = 1, i
+        while depth and end < len(code):
+            depth += {'{': 1, '}': -1}.get(code[end], 0)
+            end += 1
+        uses = list(re.compile(rf'(?<![.\w]){name}\b').finditer(code, i, end))
+        return len(uses) == 1 and bool(SUCCESS.match(code, uses[0].end()))
 
 
 # rule name, pattern, the files that may hold it, what to say
@@ -85,12 +102,16 @@ def run_controls():
         'stdout_of': 'fn stdout_of(c: &mut Command) -> Option<String> { None }\n',
         'home': 'fn h() -> String { std::env::var("HOME").unwrap_or_default() }\n',
         'succeeds': 'fn s(c: &mut Command) -> bool {\n    fleet_base::status(c.arg(f(")")))\n        .is_ok_and(|s| s.success())\n}\n',
+        'succeeds, held by a let': 'fn s(c: &mut Command) -> i32 {\n    let ok = fleet_base::status(c.arg("x"));\n'
+                                   '    if !ok.is_ok_and(|s| s.success()) {\n        return 1;\n    }\n    0\n}\n',
         'die': 'fn fail(msg: &str) -> i32 {\n    eprintln!("tool: {msg}");\n    1\n}\n',
     }
     clean = ('// SystemTime::now().duration_since(UNIX_EPOCH) in a comment\n'
              'fn f(t: std::time::SystemTime) { t.duration_since(std::time::UNIX_EPOCH).ok(); }\n'
              '// std::env::var("HOME").unwrap_or_default()\n'
              'fn g(c: &mut Command) -> bool { fleet_base::status(c).inspect_err(|_| note()).is_ok_and(|s| s.success()) }\n'
+             'fn h(c: &mut Command) -> i32 { let st = status(c); if st.as_ref().is_ok_and(|s| s.success()) { 0 } else { rc(st) } }\n'
+             'fn k(c: &mut Command) -> i32 { let st = status(c); note(&st); i32::from(st.is_ok_and(|s| s.success())) }\n'
              'fn die(msg: &str) -> i32 { crate::die("tool", 1, msg) }\n')
     bad = []
     with tempfile.TemporaryDirectory() as d:

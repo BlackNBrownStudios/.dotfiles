@@ -1474,11 +1474,8 @@ fn another_fetch_in_the_private_checkout_after_the_gates_own_leaves_the_gate_rea
         let private = private.clone();
         move |args: &[String]| {
             // The gate's own fetch, `timeout SECS git -C DIR fetch ...`, then the other landing's.
-            let own = fleet_base::status(std::process::Command::new("timeout").args(args));
-            assert!(
-                own.is_ok_and(|st| st.success()),
-                "the gate's fetch: {args:?}"
-            );
+            let own = fleet_base::succeeds(std::process::Command::new("timeout").args(args));
+            assert!(own, "the gate's fetch: {args:?}");
             g(&private, &["fetch", "-q", "origin", after]);
         }
     };

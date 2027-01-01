@@ -305,13 +305,12 @@ impl Plan {
             return 0;
         }
         let unit = format!("agentctl@{NAME}.service");
-        let ok = fleet_base::status(Command::new("systemctl").args([
+        if fleet_base::succeeds(Command::new("systemctl").args([
             "--user",
             "start",
             "--no-block",
             &unit,
-        ]));
-        if ok.is_ok_and(|s| s.success()) {
+        ])) {
             return 0;
         }
         self.say(&format!("could not start {NAME}"));
