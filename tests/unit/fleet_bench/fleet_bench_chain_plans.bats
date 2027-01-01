@@ -134,12 +134,12 @@ bats_require_minimum_version 1.5.0
 }
 
 # loose_fixture -- chain_fixture plus a ledger plan with one phase still open (a plan whose phases all landed claims no row of its epic, ar-6541), with epic ar-9, a board feed of two open rows
-# (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty chain event log
+# (approved an hour ago, past the two reconcile passes a loose row is given; an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty chain event log
 loose_fixture() {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"
   printf '# Plan\n\nepic: ar-9\n\n## Phases\n\n- [x] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n- [ ] P4 later\n' > "$SANDBOX/done.md"
-  jq -nc --arg p "$SANDBOX/done.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  jq -nc --arg p "$SANDBOX/done.md" --argjson e "$(( $(date +%s) - 3600 ))" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.orig"
   printf '#!/usr/bin/env bash\n[ "$1" != log ] || { [ ! -e %q ] || exit 2; cat %q 2>/dev/null; exit 0; }\nexec %q "$@"\n' \
@@ -165,6 +165,19 @@ loose_fixture() {
   assert_success
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 0
+}
+
+@test "chain: plan_rows_loose counts a row only once reconcile_plans had two passes to take it (ar-13276)" {
+  loose_fixture
+  jq -nc --arg t "$(date -Is -d '2 minutes ago')" '{ts: $t, action: "filed", lane: "agent", id: "ar-91", text: "fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_success
+  # NEGATIVE CONTROL: the same row an hour old is one the passes failed to take
+  jq -nc --arg t "$(date -Is -d '1 hour ago')" '{ts: $t, action: "filed", lane: "agent", id: "ar-91", text: "fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_failure 1
+  assert_output 'plan_rows_loose 1 (max 0)'
 }
 
 @test "chain: plan_rows_loose counts no row of the epic of a plan whose phases all landed (ar-6541)" {

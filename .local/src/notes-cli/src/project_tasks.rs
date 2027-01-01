@@ -21,11 +21,17 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod row_edit;
+pub(crate) use row_edit::*;
+
 mod settle;
 pub use settle::*;
 
 mod filing;
 pub use filing::*;
+
+mod new_rows;
+use new_rows::*;
 
 mod continues;
 use continues::*;
@@ -534,30 +540,8 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
 ///
 /// Every add goes through [`intake::file`], the one writer of a board row (ar-7422): see there for
 /// who files now, who waits in the outbox, and the checks each meets.
-#[allow(clippy::too_many_arguments)]
-pub fn add(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    text: &str,
-    details: &[String],
-    to: Option<&str>,
-    want: Option<&str>,
-    lane: Lane,
-    writer: &Writer,
-) -> Result<i32> {
-    intake::file(
-        p,
-        log,
-        name,
-        text,
-        details,
-        to,
-        want,
-        lane,
-        writer,
-        Some(crate::standing::SYSTEMS_BIN),
-    )
+pub fn add(p: &Profile, log: &Logger, row: &intake::Intake) -> Result<i32> {
+    intake::file(p, log, row, Some(crate::standing::SYSTEMS_BIN))
 }
 
 #[cfg(test)]

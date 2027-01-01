@@ -535,6 +535,8 @@ SH
     '[1000,"razer-laptop","state",[["a",null,"lab/a:1"],["b","state","state@hub/b:3"],["c","asus","asus@lab/c:1"]]]'
   [ ! -e "$got.tmp" ]
   [ ! -e "$XDG_STATE_HOME/fleet/holder-state.json" ]
+  # Then the worker marks its own tmux windows: only it can reach them.
+  grep -qF "'fleet-sessions' 'store' 'windows'" "$SANDBOX/ssh.log"
   # A worker the pass could not read gets nothing.
   rm -f "$SANDBOX/ssh.log"
   jq -c '.silent = [{host: "razer-laptop", why: "x"}]' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"

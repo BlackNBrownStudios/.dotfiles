@@ -39,6 +39,7 @@ fi
 while [ \$# -gt 1 ]; do case "\$1" in -i) inc=1 ;; -H) shift; inm="\${1#If-None-Match: }" ;; esac; shift; done
 echo "\$1\${inm:+ (conditional)}" >> "$GHD/calls"
 r="\$(echo "\$1" | cut -d/ -f2-3 | tr / _)"
+[ -s "$GHD/defer" ] && { cat "$GHD/defer" >&2; exit 75; }
 [ -e "$GHD/defer" ] && { echo "gh: 528 REST calls left, under the 1000 kept for gates and merges; schedules-sync waits for the reset at 21:00" >&2; exit 75; }
 [ -e "$GHD/fail-\$r" ] && { [ -s "$GHD/fail-\$r" ] && cat "$GHD/fail-\$r" >&2 || echo "HTTP 502" >&2; exit 1; }
 f="$GHD/\$(echo "\$1" | tr '/?&=' '____')"
@@ -60,11 +61,13 @@ EOF
   # $FJD/<url without https:// as above>: its code is 200 for a file, else 404, or what <file>.code
   # holds; a POST that asks a step's log (a "step" in its body) is served <file>.logs when it exists.
   # An API path with <file>.forbid holding N > 0 is refused N more times as the bouncer refuses (a
-  # plain-text 403 "Forbidden"); <file>.403 is Forgejo's own JSON 403, served every time.
+  # plain-text 403 "Forbidden"); with $FJD/down no call gets an answer, as from a host that is off;
+  # <file>.403 is Forgejo's own JSON 403, served every time.
   cat > "$SANDBOX/bin/curl-stub" <<EOF
 #!/usr/bin/env bash
 url="\${@: -1}"
 echo "argv: \$* | stdin: \$(cat)" >> "$FJD/calls"
+[ -f "$FJD/down" ] && { echo "curl: (28) Connection timed out after 30001 milliseconds" >&2; exit 28; }
 case " \$* " in *" -w "*)
   f="$FJD/\$(echo "\${url#https://}" | tr '/?&=' '____')"
   case "\$*" in *'"step"'*) [ -f "\$f.logs" ] && f="\$f.logs" ;; esac

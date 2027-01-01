@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 use crate::land::gate::ctx::{exit_why, run};
 use crate::land::plumb::lastline;
+use fleet_base::clock;
 
 /// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit, and the refusal names it.
 /// measured: the whole `fleet-bin` of run 53059022648 took about 144s (workstation, 2026-12-31, ar-6520) and is 227M
@@ -19,29 +20,38 @@ pub(super) fn gh(args: &[&str]) -> Result<String, String> {
 /// [`gh`] with its temp files in TMP when given, a dir the caller removes.
 pub(super) fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
-    if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
-        return if r.rc == 0 {
-            Ok(r.out)
-        } else {
-            Err(lastline(&format!("{}{}", r.out, r.err)).to_string())
+    let (rc, out, err) =
+        match fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
+            Some(r) => (r.rc, r.out, r.err),
+            None => run(gh_cmd(tmp, args).stdin(Stdio::null())),
         };
+    #[cfg(not(test))]
+    let (rc, out, err) = run(gh_cmd(tmp, args).stdin(Stdio::null()));
+    if rc == 0 {
+        return Ok(out);
     }
-    match run(gh_cmd(tmp, args).stdin(Stdio::null())) {
-        (0, out, _) => Ok(out),
-        (rc, out, err) => Err(gh_why(rc, &out, &err)),
-    }
+    Err(gh_why(rc, &out, &err, crate::gh_wrap::limited_until))
 }
 
 /// Why a guarded gh call that exited RC failed: a cut one names the guard, then the last line gh said, since the guard
-/// and not that line ended it (ar-13238).
-fn gh_why(rc: i32, out: &str, err: &str) -> String {
+/// and not that line ended it (ar-13238). One cut with no word, while the wrapper marks a GitHub rate limit (LIMITED, read
+/// only then), is held until that reset (ar-13251).
+fn gh_why(rc: i32, out: &str, err: &str, limited: impl FnOnce() -> Option<i64>) -> String {
     if rc != 124 {
         return exit_why(rc, out, err);
     }
     let cut = format!("still running at its {CI_TIMEOUT}s guard, which ended it (exit 124)");
-    match lastline(err).trim() {
-        "" => cut,
-        said => format!("{cut}; gh last said: {said}"),
+    let said = lastline(err).trim();
+    if !said.is_empty() {
+        return format!("{cut}; gh last said: {said}");
+    }
+    match out.trim().is_empty().then(limited).flatten() {
+        Some(reset) => format!(
+            "{cut}, while GitHub is marked rate limited until {} (in {} min), which its wait likely ran into; re-run agent-land after it, or at once if that passes",
+            clock::local_clock(reset),
+            (reset - clock::now() + 59) / 60
+        ),
+        None => cut,
     }
 }
 
@@ -80,11 +90,16 @@ mod tests {
     fn a_gh_call_the_guard_cut_names_the_guard_and_gh_s_last_line_and_any_other_failure_its_own() {
         // ar-13238: three downloads the guard cut read as a gh that hung with no reason.
         let cut = "still running at its 120s guard, which ended it (exit 124)";
-        assert_eq!(gh_why(124, "", ""), cut);
+        assert_eq!(gh_why(124, "", "", || None), cut);
+        let reset = clock::now() + 1800;
+        let held = gh_why(124, "", "", || Some(reset));
+        assert!(held.starts_with(&format!(
+            "{cut}, while GitHub is marked rate limited until "
+        )));
         assert_eq!(
-            gh_why(124, "", "gh: this read waits 9s\n"),
+            gh_why(124, "", "gh: this read waits 9s\n", || Some(reset)),
             format!("{cut}; gh last said: gh: this read waits 9s")
         );
-        assert_eq!(gh_why(1, "", "HTTP 502\n"), "HTTP 502");
+        assert_eq!(gh_why(1, "", "HTTP 502\n", || Some(reset)), "HTTP 502");
     }
 }
