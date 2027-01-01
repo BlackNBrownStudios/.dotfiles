@@ -68,6 +68,7 @@ pub mod intake_dropped;
 pub mod intake_review;
 pub mod intake_trace;
 pub mod item_history;
+pub mod job_archive;
 pub mod jobpods;
 pub mod jobs;
 pub mod jsonl;

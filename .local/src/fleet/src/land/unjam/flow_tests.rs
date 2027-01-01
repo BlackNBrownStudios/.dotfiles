@@ -100,8 +100,8 @@ struct Repo {
     /// Each PR's own commits (one JSON object a line) and the files it changes, when not the plain default.
     commits: Vec<(&'static str, &'static str)>,
     files: Vec<(&'static str, &'static str)>,
-    /// Each read in order of the suite's runs on a PR's head, newest run first, or "404" in a repo without it; else its
-    /// own run alone, green.
+    /// Each read in order of the suite's runs on a PR's head, newest run first, or "404" in a repo without it; else a
+    /// full run and its own, both green.
     runs: Vec<(&'static str, Vec<Runs>)>,
     /// Each PR's queue entry reads in order: whether it is in the queue.
     queued: Vec<(&'static str, Vec<bool>)>,
@@ -150,7 +150,7 @@ impl Repo {
         );
         let needle = format!("workflows/tests.yml/runs?head_sha=head{n}&");
         let reads = self.runs.iter().find(|(m, _)| *m == n);
-        for list in reads.map_or(&vec![&[OWN] as Runs], |(_, l)| l) {
+        for list in reads.map_or(&vec![&[FULL, OWN] as Runs], |(_, l)| l) {
             match *list {
                 ["404"] => s.on(&needle, 1, "", "gh: Not Found (HTTP 404)\n"),
                 ["unread"] => s.ok(&needle, ""),
@@ -321,6 +321,9 @@ fn no_yes_no_change_an_n_and_a_closed_stdin() {
         assert_eq!(unjam(&["7"]), 1, "{answer:?}");
         assert!(said(&s, "nothing was changed"));
         assert_eq!(s.count("tty Merge #7 now?"), 1);
+        // the price comes before the question, and reads the front build no second time
+        assert!(says(&s, "A forced merge restarts every build in flight"));
+        assert_eq!(s.count("check-runs"), 1);
         assert!(steps(&s).is_empty());
     }
 }
@@ -448,6 +451,7 @@ fn no_yes_a_pending_ask_a_judges_yes_a_hold_and_a_yes_at_an_older_head_merge_not
         asks.hold(&s, force_ask);
         assert_eq!(unjam(&["7"]), 1, "{force_ask} {state}");
         assert!(says(&s, says_), "{force_ask} {state}: {:?}", s.said());
+        assert!(says(&s, "A forced merge restarts every build in flight"));
         assert_eq!(
             s.count("agent-ask post"),
             usize::from(posts),
@@ -455,10 +459,9 @@ fn no_yes_a_pending_ask_a_judges_yes_a_hold_and_a_yes_at_an_older_head_merge_not
         );
         if posts {
             assert_eq!(s.count("agent-queue set x force_ask=B2 head7"), 1);
-            assert!(s
-                .log()
-                .iter()
-                .any(|l| l.contains("Merge PR o/r#7 at head7 now, past the queue?")));
+            assert!(s.log().iter().any(|l| l
+                .contains("Merge PR o/r#7 at head7 now, past the queue?")
+                && l.contains("A forced merge restarts every build in flight")));
         }
         assert!(steps(&s).is_empty(), "{force_ask} {state}");
         // the first look's read alone: the bypass is never read again, let alone opened
@@ -514,6 +517,8 @@ fn an_agent_names_one_pr_with_an_item_and_never_empties_the_bypass_list() {
     let s = r.script();
     assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
     assert!(says(&s, "an agent forces one PR a run, on the human's yes on its force ask; a batch is the human's, from their own terminal: kblab land unjam 7 --anyway 8 --repo o/r"), "{:?}", s.said());
+    // an agent hands the price over with the command
+    assert!(says(&s, "A forced merge restarts every build in flight"));
     assert_eq!(unjam(&["--close"]), 1);
     assert!(says(&s, "an agent never empties the bypass list"));
     assert_eq!(unjam(&["9"]), 1);
@@ -683,10 +688,7 @@ fn a_green_pr_that_changes_ci_needs_a_full_run_on_its_head_or_anyway() {
     {
         let s = ci_change(&[&[OWN]]);
         assert_eq!(unjam(&["8"]), 1);
-        assert!(says(
-            &s,
-            "#8 pr 8: skipped, it changes CI (.github/workflows/main-bins.yml) and no full run passed on its head"
-        ));
+        assert!(says(&s, "#8 pr 8: skipped, no full run passed on its head"));
         assert!(steps(&s).is_empty());
     }
     {
@@ -695,6 +697,37 @@ fn a_green_pr_that_changes_ci_needs_a_full_run_on_its_head_or_anyway() {
         assert_eq!(steps(&s), MERGED);
     }
     let s = ci_change(&[&[FULL, OWN]]);
+    assert_eq!(unjam(&["8"]), 0);
+    assert_eq!(steps(&s), MERGED);
+}
+
+/// The merge skips the queue's full test for every PR, not only one that changes CI: a docs-only PR green on the set a
+/// PR runs waits for a full run on its exact head, or --anyway.
+#[test]
+fn a_green_pr_that_changes_no_ci_needs_a_full_run_on_its_head_or_anyway() {
+    let plain = |reads: Runs| {
+        let mut r = Repo::new();
+        r.runs = vec![("8", vec![reads])];
+        r.script()
+    };
+    {
+        let s = plain(&[OWN]);
+        assert_eq!(unjam(&["8"]), 1);
+        assert!(says(&s, "#8 pr 8: skipped, no full run passed on its head"));
+        assert!(says(&s, "(to merge it all the same: --anyway 8)"));
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = plain(&[FULL_RED, OWN]);
+        assert_eq!(unjam(&["8"]), 1);
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = plain(&[OWN]);
+        assert_eq!(unjam(&["--anyway", "8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+    let s = plain(&[FULL, OWN]);
     assert_eq!(unjam(&["8"]), 0);
     assert_eq!(steps(&s), MERGED);
 }

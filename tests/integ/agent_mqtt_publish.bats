@@ -20,9 +20,10 @@ setup() {
   : > "$PUBLOG"
   cat > "$SANDBOX/bin/mosquitto_pub" <<'EOF'
 #!/usr/bin/env bash
+# The payload comes on stdin (-s), or -n for the empty message that deletes a retained topic.
 t="" m=""
 while [ $# -gt 0 ]; do
-  case "$1" in -h) printf '%s\n' "$2" >> "$NOTES_FIXTURE/mqtt.hosts"; shift 2 ;; -t) t="$2"; shift 2 ;; -m) m="$2"; shift 2 ;; *) shift ;; esac
+  case "$1" in -h) printf '%s\n' "$2" >> "$NOTES_FIXTURE/mqtt.hosts"; shift 2 ;; -t) t="$2"; shift 2 ;; -s) m="$(cat)"; shift ;; *) shift ;; esac
 done
 [ -n "${MQTT_STUB_FAIL:-}" ] && exit 1
 # MQTT_STUB_MISSES=N: the first N calls fail, then the broker answers.
@@ -974,6 +975,16 @@ seed_projects() {
   [ "$(jq -r .as_of <<< "$(payload agents/testhost/summary/projects)")" -ge "$as_of" ]
 }
 
+# ar-13053: the payload went as `-m <payload>`, and Linux refuses one argument of 128 KiB or more, so
+# a 150 KB projects document failed the exec before it connected and the bar lost its board counts.
+@test "projects: a document over 128 KiB is sent whole, on stdin" {
+  jq -nc '{cards:[range(3000) | {name:"web-\(.)", note:"padding for a document past the argv limit"}], board_epics:12, errors:[]}' > "$NOTES_FIXTURE/projects.json"
+  (( $(wc -c < "$NOTES_FIXTURE/projects.json") > 131072 ))
+  run "$PUB" --full --quiet
+  assert_success
+  assert_equal "$(jq -r '.cards | length' <<< "$(payload agents/testhost/summary/projects)")" 3000
+}
+
 @test "projects: a diff run retracts a sent document older than EXPIRE_AFTER instead of reading hub" {
   seed_projects
   "$PUB" --full --quiet
@@ -1044,4 +1055,42 @@ STUB
   grep -qx 'Authorization: Bearer {{key:trim}}' "$NOTES_FIXTURE/curl.args"
   # Negative control: the key is never in argv.
   run ! grep -q k3y "$NOTES_FIXTURE/curl.args"
+}
+
+@test "projects: the minute bar tick refreshes a new dispatch record and keeps the sorted Next count" {
+  seed_bar
+  seed_projects
+  export FLEET_DISPATCH_STATE="$NOTES_FIXTURE/dispatch"
+  mkdir -p "$FLEET_DISPATCH_STATE"
+  record="$FLEET_DISPATCH_STATE/row-state.json"
+  echo '{"rows":[],"waiting":[]}' > "$record"
+  touch -d @100 "$record"
+  jq '.board = {sorted: {as_of: 100, next: 21}}' "$NOTES_FIXTURE/projects.json" > "$NOTES_FIXTURE/first.json"
+  mv "$NOTES_FIXTURE/first.json" "$NOTES_FIXTURE/projects.json"
+  "$PUB" --full --quiet
+  : > "$PUBLOG"
+  run "$PUB" --bar --quiet
+  assert_success
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
+  [ -z "$(payload agents/testhost/summary/projects)" ]
+
+  # The accepted send is newer than the record, but carries an older row count.
+  touch -d @200 "$record"
+  jq '.board.sorted = {as_of: 200, next: 9, unsorted: 2}' "$NOTES_FIXTURE/projects.json" > "$NOTES_FIXTURE/new.json"
+  mv "$NOTES_FIXTURE/new.json" "$NOTES_FIXTURE/projects.json"
+  run "$PUB" --bar --quiet
+  assert_success
+  p="$(payload agents/testhost/summary/projects)"
+  assert_equal "$(jq -r '.board.sorted | [.as_of, .next, .unsorted] | @tsv' <<< "$p")" $'200\t9\t2'
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+  : > "$PUBLOG"
+  run "$PUB" --bar --quiet
+  assert_success
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+  [ -z "$(payload agents/testhost/summary/projects)" ]
+
+  touch -d @300 "$record"
+  FLEET_LEASE_RC=1 run "$PUB" --bar --quiet
+  assert_success
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
 }

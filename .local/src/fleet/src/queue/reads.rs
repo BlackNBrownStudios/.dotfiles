@@ -281,7 +281,7 @@ pub fn mine(args: &[String]) -> i32 {
     let sid = if o.only {
         o.sid.clone()
     } else {
-        std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default()
+        fleet_base::var("CLAUDE_CODE_SESSION_ID")
     };
     match mine_pick(&s, &o, &sid) {
         Ok(slug) => {

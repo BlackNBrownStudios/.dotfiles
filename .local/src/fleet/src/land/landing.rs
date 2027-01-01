@@ -17,7 +17,7 @@ fn entry() -> Result<PathBuf, String> {
 }
 
 /// Land PR `pr` for item `slug` once checks that ran are green (`--ran-checks`), with no review; what
-/// the landing says is shown as it goes. Its exit is agent-land's: 0 landed, 5 waits on a second agent.
+/// the landing says is shown as it goes. Its exit is agent-land's: 0 landed, 5 waits on a second agent, 6 left to dispatch.
 pub fn land(pr: &str, slug: &str) -> i32 {
     let entry = match entry() {
         Ok(e) => e,

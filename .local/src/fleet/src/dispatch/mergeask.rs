@@ -152,8 +152,8 @@ const FORCE_OPTS: &str = "approve=an agent merges the PR now, past the merge que
 /// force_ask: the approval ask for an agent's forced merge of PR `pr` at `head` past the merge queue
 /// (land/unjam/yes.rs), posted to the asks under `root` and recorded as the item's force_ask, apart from
 /// the lander's merge_ask, so a yes to one never answers the other. `lacks` is what the PR lacks at that
-/// head, which a yes lets past. The force ask it replaces, at an older head, is cancelled. Err says why
-/// no ask was recorded.
+/// head, which a yes lets past, and `cost` what forcing it throws away. The force ask it replaces, at an
+/// older head, is cancelled. Err says why no ask was recorded.
 pub(crate) fn force_ask(
     root: &std::path::Path,
     slug: &str,
@@ -161,6 +161,7 @@ pub(crate) fn force_ask(
     pr: &str,
     head: &str,
     lacks: &str,
+    cost: &str,
 ) -> Result<String, String> {
     let h = short(head);
     let lacking = if lacks.is_empty() {
@@ -169,7 +170,7 @@ pub(crate) fn force_ask(
         lacks.to_string()
     };
     let title = key_text(it, "title");
-    let context = format!("PR {pr} = the pull request of queue item {slug} ({title}), at head {h}. Approve lets an agent merge it now, past the merge queue: it skips the test against the latest base, so a bad one breaks the base for every PR behind it. At this head it lacks {lacking}. A new push asks again.");
+    let context = format!("PR {pr} = the pull request of queue item {slug} ({title}), at head {h}. Approve lets an agent merge it now, past the merge queue. {cost} At this head it lacks {lacking}. A new push asks again.");
     let map = super::sys::map_path();
     let id = ask_post(&Post {
         kind: "approval",

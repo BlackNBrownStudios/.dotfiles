@@ -1,7 +1,7 @@
 //! An agent's forced merge (ar-13048): it runs on the human's yes on the PR's force ask at its head (the
 //! item's `force_ask`, read by merge_approved_in, dispatch/brief.rs), never on a judge's or another
 //! agent's answer, nor on the yes to the lander's merge ask, which approves a merge in its turn. With no
-//! yes it posts that ask, saying what the PR lacks, and merges nothing. The human's own terminal keeps
+//! yes it posts that ask, saying what the PR lacks and what the merge costs, and merges nothing. The human's own terminal keeps
 //! its y/N and its batches.
 
 use std::path::PathBuf;
@@ -20,10 +20,10 @@ fn ask_root() -> PathBuf {
     }
 }
 
-/// The id of the ask the human approved for PR F at its head. Err says why it is not merged now: no
+/// The id of the ask the human approved for PR F at its head; a new ask says COST, what forcing it throws away. Err says why it is not merged now: no
 /// item to tie a yes to, an ask still waiting, an answer that is no human approve, or the ask just posted.
 // gate: al-unjam-yes
-pub(super) fn human_yes(f: &Facts, repo: &str) -> Result<String, String> {
+pub(super) fn human_yes(f: &Facts, repo: &str, cost: &str) -> Result<String, String> {
     let n = &f.n;
     if f.item.is_empty() {
         return Err(format!("#{n} names no queue item (no Item: line in its body), so no ask can hold the human's yes for it: give it one, or the human runs this from their own terminal"));
@@ -58,7 +58,7 @@ pub(super) fn human_yes(f: &Facts, repo: &str) -> Result<String, String> {
         }
     }
     let pr = format!("{repo}#{n}");
-    let id = force_ask(&root, &f.item, &it, &pr, &f.head, &f.lacks.join(", "))
+    let id = force_ask(&root, &f.item, &it, &pr, &f.head, &f.lacks.join(", "), cost)
         .map_err(|why| format!("#{n} was not asked about: {why}"))?;
     Err(format!("#{n} needs the human's yes first: asked them in ask {id}. Run this again once they approve it; a new push asks again"))
 }
