@@ -81,6 +81,32 @@ allowed() { assert_success; assert_output ''; }
   done
 }
 
+@test "platform's deploy.sh is denied in every form that pushes the release tags (ar-13487)" {
+  local c
+  for c in 'scripts/release/deploy.sh ship' 'scripts/release/deploy.sh ship all' './scripts/release/deploy.sh ship web' \
+           'bash scripts/release/deploy.sh ship all' 'cd scripts/release && ./deploy.sh ship all' \
+           'timeout 600 scripts/release/deploy.sh ship all' 'scripts/release/deploy.sh ship all --prepare' \
+           'scripts/release/deploy.sh ship all # --dry-run' 'scripts/release/deploy.sh ship all; echo --dry-run' \
+           'scripts/release/deploy.sh all minor' 'scripts/release/deploy.sh web patch --resume' 'scripts/release/deploy.sh'; do
+    run at "$T/game" "$c"
+    denied
+    assert_output --partial '--prepare'
+  done
+  # run from its own directory the command holds no other word the prefilter looks for
+  run at "$T/game/scripts/release" './deploy.sh ship all'
+  denied
+}
+
+@test "platform's deploy.sh still prepares and previews a release, and another deploy.sh is not read" {
+  local c
+  for c in 'scripts/release/deploy.sh all minor --prepare' 'bash scripts/release/deploy.sh web patch --supersede --prepare' \
+           'scripts/release/deploy.sh all minor --dry-run' 'scripts/release/deploy.sh ship all --dry-run' \
+           'scripts/deploy.sh ship' 'cat scripts/release/deploy.sh' 'rg ship scripts/release/deploy.sh'; do
+    run at "$T/game" "$c"
+    allowed
+  done
+}
+
 @test "an API dispatch of a cut or release workflow, or one named by id, is denied; an ordinary one passes (ar-4040)" {
   local c
   # a cut has no allowed form, whatever spelling of the file GitHub may resolve
