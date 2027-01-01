@@ -41,7 +41,7 @@ Every outbox write shares `.outbox.lock`. A session's follow-up (`#p:` and `#fro
 - **Agent board:** a row must be `type(area): title`, or nothing is added. It must also pass the ready door (typed, a brief, size S or M, no `#plan`) or the verb exits 4 and the line goes to the Inbox.
 - **Twins:** an open row with the same words, or the same `type(area)` and 80% of its title words with the same names (a series ordinal like `pass 9` is a name), exits 3 and names it. So does a row the human dropped, unless the human files it again. `--key <prefix>` narrows twins to the same prefix.
 - `--owner <human|agent>` writes `#owner/`. `--want <channel>` (outbox, focus, voice, request, ask, meeting, human) marks a human's want: `#requested` on an agent row, and the channel on the ingest event.
-- A `decide(area): title` row from an automated writer is posted with `kblab ask add` instead (detail lines `options:`, `recommend:`, `why:`, `context:`); a refused post fails the add.
+- A `decide(area): title` row from an automated writer is posted with `kblab ask add` instead (detail lines `options:`, `recommend:` or `no-recommend: taste|knowledge`, `why:`, `context:`); a refused post fails the add.
 - An `epic(<system>):` from a self-filing writer must name a system id from `project-stage-check <p> --list`.
 
 ### Who writes at once
