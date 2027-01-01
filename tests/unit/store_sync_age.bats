@@ -182,6 +182,35 @@ STUB
   assert_output $'razer\nvictus'
 }
 
+# commits_at <clone> <count> <when>: <count> empty commits dated <when>, on one line of history.
+commits_at() {
+  local at n
+  at=$(date -d "$3" +%s)
+  for ((n = 0; n < $2; n++)); do
+    printf 'commit refs/heads/master\ncommitter t <t@example.invalid> %s +0000\ndata 1\nx\n' "$at"
+    [ "$n" -gt 0 ] || ! git -C "$1" rev-parse -q --verify refs/heads/master >/dev/null || printf 'from refs/heads/master^0\n'
+  done | git -C "$1" fast-import --quiet
+}
+
+@test "--peers: a day of too many store commits is red while it lasts, and a quiet last hour clears it (ar-13273)" {
+  peers_setup
+  local store="$BATS_TEST_TMPDIR/store"
+  git init -q -b master "$store"
+  mkdir -p "$store/.sync"
+  cp "$LOG" "$store/.sync/sync.log"
+  commits_at "$store" 10001 '2026-11-17 08:00:00'
+  run "$BIN" --peers "$store/.sync/sync.log"
+  assert_success
+  commits_at "$store" 500 '2026-11-17 11:30:00'
+  run "$BIN" --peers "$store/.sync/sync.log"
+  assert_failure 1
+  assert_line --index 0 "store sync red on home: store sync commits: 10501 in 24 h (limit 10000) and 500 in the last hour; what makes them: QUEUE.md, Troubleshooting"
+  assert_line --index 1 --partial "store sync current"
+  # Dispatch's own read of the store asks about origin alone.
+  run "$BIN" --origin "$store/.sync/sync.log"
+  assert_success
+}
+
 @test "--peers: a worker stuck in a conflict turns the check red, and leads the output" {
   peers_setup
   : > "$BATS_TEST_TMPDIR/home-razer/.agent/.sync/conflict"
@@ -257,8 +286,22 @@ STUB
   : > "$BATS_TEST_TMPDIR/conflict"
   run "$BIN" --peers "$LOG"
   assert_failure 1
-  assert_line --index 0 --regexp '^store sync stuck: '
+  assert_line --index 0 --regexp '^store sync red on home: store sync stuck: '
   refute_line --regexp '^unreadable: '
+}
+
+# ar-10911: the probe runs on the fleet-lease holder, a worker when the lease is pinned there, so a red line
+# about its own stores names the host as a worker's line does.
+@test "--peers: this host's own conflict names the host, as a worker's does" {
+  peers_setup
+  : > "$BATS_TEST_TMPDIR/conflict"
+  run "$BIN" --peers "$LOG"
+  assert_failure 1
+  assert_line --index 0 --regexp '^store sync red on home: store sync stuck: a merge conflict'
+  # Negative control: without --peers the line is about this host alone and stays bare.
+  run "$BIN" "$LOG"
+  assert_failure 1
+  assert_output --regexp '^store sync stuck: '
 }
 
 # --notes: the notes store's sync.log (store-sync --store notes, outside the vault) is judged too.
@@ -353,6 +396,15 @@ peer_notes_setup() {
   assert_failure 1
   assert_line --index 0 --regexp '^store sync red on razer-laptop: notes store sync stuck: a merge conflict'
   refute_output --partial "hp-victus"
+}
+
+@test "--peers --notes: this host's own notes conflict names the host (ar-10911)" {
+  peer_notes_setup
+  : > "$BATS_TEST_TMPDIR/notes-sync/conflict"
+  run "$BIN" --peers --notes "$LOG"
+  assert_failure 1
+  assert_line --regexp '^store sync red on home: notes store sync stuck: a merge conflict'
+  assert_line --index 0 --partial "store sync current"
 }
 
 @test "--peers --notes: a worker's stale notes store is red beside a current agent store" {

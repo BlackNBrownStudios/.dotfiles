@@ -10,8 +10,7 @@
 //! are the other P237 modules', through kickcycle.rs.
 
 use super::kickcycle::{item_skip, place_store, remote_open, runnable_held, start_items};
-use super::lease::Lease;
-use super::pace::{acct_pick, Pick};
+use super::pace::{acct_pick, gate_id, has_tag, Pick};
 use super::switch::{host_free, Pass};
 use super::{active, feed, gate as gates, live, load, marks, snap, sys};
 use crate::machine::Machine;
@@ -332,7 +331,7 @@ pub fn held_mark(pass: &mut Pass) -> Result<i32, String> {
         return Ok(0);
     };
     // A map that cannot be read hides nothing, as project_visible.
-    let reg = project_map::Registry::load();
+    let reg = project_map::Registry::from_path(&crate::map_path());
     let runner = crate::release_state::facts::quiet;
     let mut machine = Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
     for line in held.lines().take_while(|l| !l.is_empty()) {
@@ -439,11 +438,49 @@ pub(crate) fn sync_sprint_tags(pass: &mut Pass) {
 /// gate, with the floor `set` turns on, as the bash's `HUMAN_PASS=1 gate` in `$(...)`: the floor flag is
 /// put back after (gate puts back the account state itself).
 fn gate_with(pass: &mut Pass, set: fn(&mut Pass)) -> Result<String, String> {
-    let kept = (pass.run.human_pass, pass.pace.short_pass);
+    let kept = (
+        pass.run.human_pass,
+        pass.run.review_pass,
+        pass.pace.short_pass,
+    );
     set(pass);
     let why = gate(pass);
-    (pass.run.human_pass, pass.pace.short_pass) = kept;
+    (
+        pass.run.human_pass,
+        pass.run.review_pass,
+        pass.pace.short_pass,
+    ) = kept;
     why
+}
+
+/// review_floor_start <item json lines> <room> <why> -- start the validate items among them past the
+/// dispatch stage's hold; the hold stands. A runners hold, a restore walk, account room, load and memory hold
+/// them as any start. FLOOR_SHUT when <why> is no such hold, none is queued or another gate holds.
+pub(crate) fn review_floor_start(
+    pass: &mut Pass,
+    items: &str,
+    room: &str,
+    why: &str,
+) -> Result<i32, String> {
+    if gate_id(why) != "hold" {
+        return Ok(FLOOR_SHUT);
+    }
+    let reviews: Vec<Value> = json::values(items)
+        .into_iter()
+        .filter(|it| has_tag(it, "validate"))
+        .collect();
+    if reviews.is_empty() || !gate_with(pass, |p| p.run.review_pass = true)?.is_empty() {
+        return Ok(FLOOR_SHUT);
+    }
+    say(
+        "fleet-dispatch",
+        &format!("{why}; the validate items start past the dispatch hold"),
+    );
+    let ordered = super::kickcycle::pass_order(pass, &reviews);
+    pass.run.review_pass = true;
+    let rc = start_items(pass, &ordered, room);
+    pass.run.review_pass = false;
+    rc
 }
 
 /// human_floor_start <item json lines> <room> <why> -- start the human's urgent items and fresh asks among
@@ -661,25 +698,6 @@ pub fn cluster_words() -> String {
     crate::shepherd::infra::infra_now().unwrap_or_default()
 }
 
-/// lease_why <item json> <host, empty for here> -> why that machine cannot start the item for the lease it
-/// needs (lease.rs: the tools lease holder for the cluster login, a fleet-client-only host, a repo the forge
-/// bot cannot push to), or nothing when it can.
-#[expect(
-    dead_code,
-    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
-)]
-pub(crate) fn lease_why(item: &str, host: &str) -> String {
-    let read = || {
-        let it = match item.trim() {
-            "" => Value::Null,
-            text => json::parse(text).ok_or("lease-why: the item is no JSON value")?,
-        };
-        let l = Lease::load();
-        Ok(l.why(&l.ties(&it), host).unwrap_or_default())
-    };
-    held_on("lease-why", read())
-}
-
 /// workflow_scope_why <item json> <host, empty for here> -> why that machine cannot push the item's workflow
 /// change, or nothing (route.rs). Most items name no such tag, so one is not asked about.
 pub fn workflow_scope_why(pass: &mut Pass, item: &str, host: &str) -> String {
@@ -735,7 +753,7 @@ pub fn gate(pass: &mut Pass) -> Result<String, String> {
 }
 
 fn gate_verdict(pass: &mut Pass) -> Result<String, String> {
-    let held = gates::hold_why();
+    let held = gates::hold_why(pass.run.review_pass);
     if !held.is_empty() {
         return Ok(held);
     }
@@ -767,7 +785,7 @@ mod tests {
             held_on("load-why", Err("store load-why exited 64".into())),
             "held: store load-why failed, so this gate cannot be read"
         );
-        assert_eq!(held_on("lease-why", Ok(String::new())), "");
+        assert_eq!(held_on("load-why", Ok(String::new())), "");
         assert_eq!(held_on("machine-why", Ok("load 9".into())), "load 9");
     }
 

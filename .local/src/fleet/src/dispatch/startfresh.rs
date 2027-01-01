@@ -83,7 +83,7 @@ fn sandboxed_with(src: &super::source_gate::Sources, h: &str, read: impl FnOnce(
         if r.code == 0
             && fleet_base::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_)))
         {
-            std::env::set_var("TRAINEE_CONF", &r.out);
+            fleet_base::exported::set("TRAINEE_CONF", &r.out);
         }
     }
     sandboxed
@@ -514,20 +514,13 @@ impl St {
         let (srv, sess, host, h) = (&a.server, &a.session, &a.host, &a.harness);
         let trn = self.trainee();
         let size = super::lanepick::size_of(&self.it);
-        // The machine the run is on, for `host:`: the worker it was placed on, else this machine when the
-        // roster lists it. A start here that recorded none read as the next lease holder's own run once
-        // the lease moved (32 reaps in 7 days looked on the wrong machine).
-        let here = env("FLEET_HOST");
-        let listed = !here.is_empty()
-            && crate::hosts::roster()
-                .iter()
-                .any(|e| key_text(e, "name") == here);
-        let run_on = if !host.is_empty() {
-            host.clone()
-        } else if listed {
-            here
+        // The machine the run is on, for `host:`: the worker it was placed on, else this machine
+        // (hosts::start_host). FLEET_HOST alone missed a holder whose dispatch ran without it, and its
+        // items' returns from another machine killed that machine's same-named sessions (ar-13004).
+        let run_on = if host.is_empty() {
+            crate::hosts::start_host()
         } else {
-            String::new()
+            host.clone()
         };
         let mut fields = vec![
             format!("session={srv}:{sess}"),
@@ -621,7 +614,7 @@ fn worker_sync(host: &str) -> Ran {
 
 /// The worker's store pulls, then reads each item running, each miss said: a close there before its
 /// next sync conflicts. A hand start pulls once for its item, a pass's round once a worker for all of
-/// its starts there (queue.sh round_pull).
+/// its starts there (roundtail.rs round_pull).
 pub(super) fn worker_pull(host: &str, items: &[&str]) {
     if !worker_sync(host).ok() {
         let all = items.join(" ");
@@ -640,7 +633,7 @@ pub(super) fn worker_pull(host: &str, items: &[&str]) {
     }
 }
 
-/// A pass's round's two halves of the worker sync (queue.sh round_push, round_pull): one push for all
+/// A pass's round's two halves of the worker sync (roundtail.rs round_push, round_pull): one push for all
 /// its worker starts, then one pull a worker. A push that did not confirm exits 1.
 pub(crate) const OPS: &Ops = &[
     ("store-push", &[], 0, |_| Ok(i32::from(!store_push()))),

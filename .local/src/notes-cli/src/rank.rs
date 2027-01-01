@@ -261,7 +261,7 @@ pub(crate) fn aimed(line: &str, today: NaiveDate, aim: Option<&Aim>) -> Rank {
     };
     let prio = md::priority_index(line).unwrap_or(md::DEFAULT_PRIORITY) as u8;
     let head = line.split("<!--").next().unwrap_or(line);
-    let is_fault = projects::row_type_area(line).is_some_and(|(ty, _)| ty == FAULT_TYPE)
+    let is_fault = md::row_type_area(line).is_some_and(|(ty, _)| ty == FAULT_TYPE)
         || head.split_whitespace().any(|t| FAULT_WHYS.contains(&t));
     let fault = u8::from(!is_fault);
     let req = u8::from(!head.split_whitespace().any(|t| t == REQUESTED));

@@ -19,7 +19,7 @@ fn batch_take() -> Def {
     Def {
         name: "batch-take",
         label: "Take all picks",
-        describe: "answer each ask of today's Decisions with its recommendation",
+        describe: "answer each ask of today's batch with its recommendation",
         danger: false,
         confirm: Confirm::Once,
         on: Record::Briefing,

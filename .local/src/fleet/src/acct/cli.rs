@@ -135,6 +135,8 @@ pub struct Env {
     /// Where the slack comes from ([`Env::limits`]).
     limit_src: String,
     rate_ttl: i64,
+    /// The age in seconds past which the fleet state document is stale.
+    fleet_stale: i64,
 }
 
 impl Env {
@@ -182,6 +184,7 @@ impl Env {
             local: local.to_path_buf(),
             pace: v,
             limit_src,
+            fleet_stale: agent_core::fleet_state::stale_or_all(crate::core_cli::state::stale_secs()),
             rate_ttl,
         })
     }
@@ -203,6 +206,8 @@ impl Env {
             slack: self.pace("pace.PACE_SLACK_PCT").into(),
             reserve: self.pace("pace.RESERVE_PCT").into(),
             rate_ttl: self.rate_ttl,
+            fleet_state: agent_core::vocab::fleet_state_file(),
+            fleet_stale: self.fleet_stale,
         }
     }
 
@@ -363,6 +368,9 @@ fn textfile(env: &Env, given: &str) -> i32 {
         return 1;
     };
     let fleet = usage::fleet(&rows, env.probe.now);
+    if let Some(why) = fleet.at("count_gap").as_str() {
+        eprintln!("claude-acct: textfile: no working cost published: {why}");
+    }
     let body = textfile::textfile(&rows, &fleet);
     match replace_mode(
         &Path::new(&dir).join("claude_acct.prom"),
@@ -400,11 +408,11 @@ fn routing(home: &Path) -> (Value, String) {
         None => {
             let hc = env_set("HOME_CONFIG")
                 .map_or_else(|| home.join("dev/home/home-config"), PathBuf::from);
-            let mut git = Command::new("git");
-            git.arg("-C")
-                .arg(&hc)
-                .args(["show", "@{upstream}:apps/litellm/config.yaml"])
-                .stderr(Stdio::null());
+            let mut git = agent_core::forge::remote::git_cmd(
+                &hc,
+                &["show", "@{upstream}:apps/litellm/config.yaml"],
+            );
+            git.stderr(Stdio::null());
             let y = super::accounts::stdout_utf8(&mut git).unwrap_or_default();
             (
                 format!("{} @{{upstream}}:apps/litellm/config.yaml", hc.display()),

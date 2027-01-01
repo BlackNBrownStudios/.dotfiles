@@ -39,6 +39,7 @@ fi
 while [ \$# -gt 1 ]; do case "\$1" in -i) inc=1 ;; -H) shift; inm="\${1#If-None-Match: }" ;; esac; shift; done
 echo "\$1\${inm:+ (conditional)}" >> "$GHD/calls"
 r="\$(echo "\$1" | cut -d/ -f2-3 | tr / _)"
+[ -s "$GHD/defer" ] && { cat "$GHD/defer" >&2; exit 75; }
 [ -e "$GHD/defer" ] && { echo "gh: 528 REST calls left, under the 1000 kept for gates and merges; schedules-sync waits for the reset at 21:00" >&2; exit 75; }
 [ -e "$GHD/fail-\$r" ] && { [ -s "$GHD/fail-\$r" ] && cat "$GHD/fail-\$r" >&2 || echo "HTTP 502" >&2; exit 1; }
 f="$GHD/\$(echo "\$1" | tr '/?&=' '____')"
@@ -60,11 +61,13 @@ EOF
   # $FJD/<url without https:// as above>: its code is 200 for a file, else 404, or what <file>.code
   # holds; a POST that asks a step's log (a "step" in its body) is served <file>.logs when it exists.
   # An API path with <file>.forbid holding N > 0 is refused N more times as the bouncer refuses (a
-  # plain-text 403 "Forbidden"); <file>.403 is Forgejo's own JSON 403, served every time.
+  # plain-text 403 "Forbidden"); with $FJD/down no call gets an answer, as from a host that is off;
+  # <file>.403 is Forgejo's own JSON 403, served every time.
   cat > "$SANDBOX/bin/curl-stub" <<EOF
 #!/usr/bin/env bash
 url="\${@: -1}"
 echo "argv: \$* | stdin: \$(cat)" >> "$FJD/calls"
+[ -f "$FJD/down" ] && { echo "curl: (28) Connection timed out after 30001 milliseconds" >&2; exit 28; }
 case " \$* " in *" -w "*)
   f="$FJD/\$(echo "\${url#https://}" | tr '/?&=' '____')"
   case "\$*" in *'"step"'*) [ -f "\$f.logs" ] && f="\$f.logs" ;; esac
@@ -227,3 +230,39 @@ JOB='{"id":7,"name":"Feed fail","conclusion":"failure","runner_name":"hp-victus-
 
 # rules <toml>: the rule file a pass reads, in place of the repo's own
 rules() { printf '%s\n' "$1" > "$SANDBOX/classes.toml"; export SCHEDULES_RUN_CLASSES="$SANDBOX/classes.toml"; }
+
+# ---- the job archive's memory (ar-9664) ----
+
+# seed_archive <n>: a job archive of n complete records of 6 jobs with 20 steps each, 2,000 of them about 20 MB:
+# the shape of the live archive, where steps are most of the bytes
+seed_archive() {
+  mkdir -p "$(dirname "$JOBS")"
+  python3 -I - "$1" > "$JOBS" <<'PY'
+import json, sys
+step = lambda i: {"number": i, "name": f"Run step {i}", "conclusion": "success", "started_at": "2025-11-06T09:00:00Z", "completed_at": "2025-11-06T09:01:00Z"}
+job = lambda i: {"id": i, "name": f"job {i}", "conclusion": "success", "runner_name": "r1", "labels": ["self-hosted"], "created_at": "2025-11-06T09:00:00Z",
+                 "started_at": "2025-11-06T09:00:00Z", "completed_at": "2025-11-06T09:20:00Z", "url": f"https://gh/j/{i}", "steps": [step(s) for s in range(20)]}
+for r in range(int(sys.argv[1])):
+    print(json.dumps({"forge": "github", "repo": "o/game", "run_id": 1000 + r, "attempt": 1, "created_at": "2025-11-06T09:00:00Z", "source": "github",
+                      "complete": True, "fetched_at": "2025-11-06T09:30:00Z", "jobs": [job(j) for j in range(6)]}, separators=(",", ":")))
+PY
+}
+
+# peak_kb <command>...: the most memory it held
+peak_kb() {
+  python3 -I -c 'import resource, subprocess, sys; subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL, check=True); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$@"
+}
+
+# holds_archive_packed <command>...: fails unless its peak memory over an archive of 2,000 records is less than half
+# the archive's size above its peak over one record (a parsed archive takes 3x its size). Leaves the 2,000 in $JOBS.
+holds_archive_packed() {
+  local base full size_kb
+  seed_archive 1
+  base=$(peak_kb "$@")
+  seed_archive 2000
+  size_kb=$(( $(stat -c %s "$JOBS") / 1024 ))
+  [ "$size_kb" -gt 15000 ] || return 1
+  full=$(peak_kb "$@")
+  echo "archive ${size_kb} KB, peak ${base} -> ${full} KB" >&3
+  [ $(( full - base )) -lt $(( size_kb / 2 )) ]
+}

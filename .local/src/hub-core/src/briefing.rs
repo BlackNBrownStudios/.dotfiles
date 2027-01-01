@@ -1,5 +1,5 @@
 //! The briefing, two documents from one read. The overview (`markdown`, `hub briefing --md`) is
-//! the human's: headline, Needs you, the daily Decisions, what landed yesterday (products before
+//! the human's: headline, Needs you, what landed yesterday (products before
 //! fleet tooling), one line per project that moved, builds and releases, overnight, money, and one
 //! line to the second document. The agent briefing
 //! (`agents_markdown`, `--agents-md`) is the long form: Needs you, one
@@ -13,7 +13,7 @@
 //! said in the headline's next line, never left to read as an all-clear (comms-standard).
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::{Local, TimeZone};
 use serde::Serialize;
@@ -40,9 +40,11 @@ use shipped::*;
 /// Needs you holds at most this many items; past it, one less and a "more" line
 /// (`channels.toml [channel.briefing]`).
 pub const NEEDS_SHOWN: usize = 5;
-/// Decisions names at most this many, then a "more" line, then the one-reply line
-/// (`channels.toml [channel.briefing]` caps the section at 8).
-pub const DECISIONS_SHOWN: usize = 6;
+/// The one reply that answers today's batch with its picks. An approval or a cut is left for its
+/// card, and `need_line` says to answer it by name. agent-web draws the Take all
+/// picks button under the section that holds it (`static/focus.js`).
+pub const TAKE_ALL: &str =
+    "Reply once: Take all picks (Briefing, agent-web); approvals and cuts need their own answer.";
 /// How long one line of Landed, Builds, Overnight and Money may be (the same channel's cap). A
 /// Needs you item takes the `next` role's cap instead.
 pub const ITEM_MAX: usize = 160;
@@ -119,9 +121,6 @@ pub struct Briefing {
     pub overview: Shown,
     /// One `next` per line of Needs you.
     pub needs: Vec<Shown>,
-    /// The daily batch: each ask below critical (an approval too) and each plan approval, with its pick, then the
-    /// one-reply line. Empty when none waits. The overview only (`markdown`).
-    pub decisions: Vec<Shown>,
     /// Overview sections, one note per markdown bullet body.
     pub landed: Vec<Shown>,
     /// One line per project that merged, went red or shipped (`by_project`, not `projects`: the
@@ -243,15 +242,27 @@ fn need_line(n: &Need, now: i64) -> String {
                     .map(|r| format!("recommend {}", cap(r.full(), 12))),
             );
             meta.push(format!("ask {}", n.id));
+            // One that can wait but that Take all picks skips.
+            let by_name = n.can_wait() && n.ask.as_ref().is_some_and(|a| !a.bulk_takes());
+            let lead = if by_name {
+                "Answer by name"
+            } else {
+                "Answer this ask"
+            };
             next_line(
-                &format!("Answer this ask: {text}"),
+                &format!("{lead}: {text}"),
                 &format!(" ({})", meta.join(", ")),
             )
         }
         Kind::Session => {
+            let lead = if n.need == home::NeedKind::Plan {
+                "Approve the plan"
+            } else {
+                "Unblock"
+            };
             let tail = id_tail(n).trim_end_matches(')').to_string();
             let waited = waited.map_or_else(String::new, |w| format!(", {w}"));
-            next_line(&format!("Unblock: {text}"), &format!("{tail}{waited})"))
+            next_line(&format!("{lead}: {text}"), &format!("{tail}{waited})"))
         }
         Kind::Sheet => next_line(&format!("Do: {text}"), &id_tail(n)),
         _ => next_line(text, ""),
@@ -287,20 +298,17 @@ fn group_line(kind: Kind, rows: &[&Need]) -> String {
     next_line(&format!("{lead}; top: {}", top.text), &id_tail(top))
 }
 
-/// Needs you: Home.s ranking folded by kind, in the order each kind first ranks. Home holds only
-/// what the human owns (`Kind::owner`), so every row folds; the headline count is Home.s
-/// `waiting().count`, not the number of folded lines.
-pub fn needs(rows: &[Need], now: i64) -> Vec<String> {
-    let rows: Vec<&Need> = rows.iter().collect();
+/// Rows folded by kind, in the order each kind first ranks.
+fn folded(rows: &[&Need], now: i64) -> Vec<String> {
     let mut order: Vec<Kind> = vec![];
     let mut by: BTreeMap<Kind, Vec<&Need>> = BTreeMap::new();
-    for r in &rows {
+    for r in rows {
         if !by.contains_key(&r.kind) {
             order.push(r.kind);
         }
         by.entry(r.kind).or_default().push(r);
     }
-    let mut lines: Vec<String> = order
+    order
         .iter()
         .flat_map(|k| {
             let g = &by[k];
@@ -311,71 +319,42 @@ pub fn needs(rows: &[Need], now: i64) -> Vec<String> {
                 vec![group_line(*k, g)]
             }
         })
-        .collect();
-    if lines.len() > NEEDS_SHOWN {
-        let more = lines.len() - (NEEDS_SHOWN - 1);
-        lines.truncate(NEEDS_SHOWN - 1);
+        .collect()
+}
+
+/// Needs you: Home.s rows that cannot wait, folded by kind; then those that can (`Need::can_wait`),
+/// each on its own line while there is room; then the one reply, when Take all picks would answer
+/// one (`Need::takeable`). Home holds only what the human owns (`Kind::owner`), so every row
+/// counts; the headline count is Home.s `waiting().count`, not the number of lines.
+pub fn needs(rows: &[Need], now: i64) -> Vec<String> {
+    let (later, first): (Vec<&Need>, Vec<&Need>) = rows.iter().partition(|n| n.can_wait());
+    let reply = rows.iter().any(Need::takeable);
+    let shown = NEEDS_SHOWN - usize::from(reply);
+    let mut lines = folded(&first, now);
+    let cap = shown - usize::from(!later.is_empty());
+    if lines.len() > cap {
+        let more = lines.len() - (cap - 1);
+        lines.truncate(cap - 1);
         lines.push(format!(
             "{more} more on Home: run hub needs, or open the Home tab."
         ));
     }
-    lines
-}
-
-/// A decision's recommended option as its line states the pick, cut to fit.
-fn pick(n: &Need) -> Option<String> {
-    n.recommend
-        .as_ref()
-        .filter(|r| !r.is_empty())
-        .map(|r| cap(r.full(), 40))
-}
-
-/// One Decisions line: the pick first, then the question and where it is answered. One Take all
-/// picks skips (`Ask::bulk_takes`) says to answer it by name.
-fn decision_line(n: &Need, now: i64) -> String {
-    let text = n.text.full().trim_end_matches('.');
-    if n.kind == Kind::Session {
-        let tail = format!(" (session {})", cap(home::tmux_name(&n.id), 30));
-        return next_line(&format!("Approve the plan: {text}"), &tail);
-    }
-    let mut meta: Vec<String> = vec![];
-    meta.extend((!n.project.is_empty()).then(|| n.project.clone()));
-    meta.extend(n.since.map(|s| age(now - s)));
-    meta.push(format!("ask {}", n.id));
-    let tail = format!(" ({})", meta.join(", "));
-    let by_name = n.ask.as_ref().is_some_and(|a| !a.bulk_takes());
-    match pick(n) {
-        Some(r) if by_name => next_line(&format!("Answer by name ({r} picked): {text}"), &tail),
-        Some(r) => next_line(&format!("Take {r} on: {text}"), &tail),
-        None => next_line(&format!("No pick; choose on: {text}"), &tail),
-    }
-}
-
-/// Decisions: what waits on the human and can wait a day (`Need::is_decision`: an ask the judge
-/// levelled below critical, an approval included, or a plan approval), in Home's rank order, one line each with its pick,
-/// then the line that answers them all. `agent-ask batch` (agentctl-briefing)
-/// parks, once per ask, what the last batch listed and nobody answered; back from that park, an
-/// ask is listed here each day until it is answered or closed.
-pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
-    let rows: Vec<&Need> = rows.iter().filter(|n| n.is_decision()).collect();
-    if rows.is_empty() {
-        return vec![];
-    }
-    let mut lines: Vec<String> = rows
-        .iter()
-        .take(DECISIONS_SHOWN)
-        .map(|n| decision_line(n, now))
-        .collect();
-    if rows.len() > DECISIONS_SHOWN {
+    let room = shown - lines.len();
+    let named = if later.len() > room {
+        room - 1
+    } else {
+        later.len()
+    };
+    lines.extend(later[..named].iter().map(|n| need_line(n, now)));
+    if later.len() > named {
         lines.push(format!(
-            "{} more decisions: hub needs --json lists them under decisions.",
-            rows.len() - DECISIONS_SHOWN
+            "{} more that can wait: run hub needs, or open the Home tab.",
+            later.len() - named
         ));
     }
-    lines.push(
-        "Reply once: Take all picks (Briefing, agent-web); the rest park once, then return daily."
-            .into(),
-    );
+    if reply {
+        lines.push(TAKE_ALL.into());
+    }
     lines
 }
 
@@ -895,23 +874,18 @@ fn agents_line(areas: &[Area]) -> String {
 }
 
 /// "As of Tue 06:50: 4 things need you.", the sentence both documents open with and
-/// notes-cli's Morning block reads. It is the one count of Home's rows, and says how many of them
-/// are the day's Decisions (`d`), listed in a section of their own.
-fn as_of(i: &Inputs, n: usize, d: usize) -> String {
+/// notes-cli's Morning block reads. `n` is the one count of Home's rows.
+fn as_of(i: &Inputs, n: usize) -> String {
     let needs = match n {
         0 => "nothing needs you".to_string(),
         1 => "1 thing needs you".to_string(),
         n => format!("{n} things need you"),
     };
-    let decided = match d {
-        0 => String::new(),
-        d => format!(", plus {d} daily decisions"),
-    };
-    format!("As of {}: {needs}{decided}.", When::day_clock(i.now).text())
+    format!("As of {}: {needs}.", When::day_clock(i.now).text())
 }
 
-fn headline(i: &Inputs, n: usize, d: usize) -> String {
-    let mut s = as_of(i, n, d);
+fn headline(i: &Inputs, n: usize) -> String {
+    let mut s = as_of(i, n);
     if let Some((rec, avg)) = yesterday_and_avg(i, spent) {
         let row = crate::boards::day_row("", rec);
         s += &format!(
@@ -931,20 +905,8 @@ fn headline(i: &Inputs, n: usize, d: usize) -> String {
 }
 
 pub fn build(i: &Inputs) -> Briefing {
-    // Home lists the day's decisions apart from Needs you (`Home.decisions`); the count is what
-    // needs the human now, as Home's, and the decisions are named after it.
-    let rows: Vec<Need> = i
-        .home
-        .needs
-        .iter()
-        .chain(&i.home.decisions)
-        .cloned()
-        .collect();
-    let d = rows.iter().filter(|r| r.is_decision()).count();
-    let waits: Vec<Need> = rows.iter().filter(|r| !r.is_decision()).cloned().collect();
-    let n = waits.len();
-    let needs = needs(&waits, i.now);
-    let decisions = decisions(&rows, i.now);
+    let n = i.home.waiting().count;
+    let needs = needs(&i.home.needs, i.now);
     let areas = vec![
         infra(i),
         sessions(i),
@@ -958,13 +920,12 @@ pub fn build(i: &Inputs) -> Briefing {
     Briefing {
         at: i.now,
         since: i.since,
-        headline: crate::display::Shown::note(&headline(i, n, d)),
+        headline: crate::display::Shown::note(&headline(i, n)),
         overview: Shown::note(&match summary {
-            Some(s) => format!("{} {s}", as_of(i, n, d)),
-            None => as_of(i, n, d),
+            Some(s) => format!("{} {s}", as_of(i, n)),
+            None => as_of(i, n),
         }),
         needs: shown(&needs, Shown::next),
-        decisions: shown(&decisions, Shown::next),
         landed: shown(&landed, Shown::note),
         by_project: shown(&projects(i), Shown::note),
         builds: shown(&builds(i), Shown::note),
@@ -991,17 +952,6 @@ impl Briefing {
         s
     }
 
-    fn decisions_md(&self) -> String {
-        let mut s = String::from("\n## Decisions\n\n");
-        if self.decisions.is_empty() {
-            s += "- nothing\n";
-        }
-        for d in &self.decisions {
-            s += &format!("- {}\n", d.full());
-        }
-        s
-    }
-
     fn needs_md(&self) -> String {
         let mut s = String::from("## Needs you\n\n");
         if self.needs.is_empty() {
@@ -1013,13 +963,12 @@ impl Briefing {
         s
     }
 
-    /// The file `agentctl-briefing` writes as `briefing.md`: headline, Needs you, Decisions, Landed
+    /// The file `agentctl-briefing` writes as `briefing.md`: headline, Needs you, Landed
     /// yesterday, Projects, Builds and releases, Overnight, Money, then one line to the agent briefing.
     /// notes-cli's Morning block reads the `As of ` line and the `- ` items under Needs you.
     pub fn markdown(&self) -> String {
         let mut s = self.top("Briefing", self.overview.full(), "the agents briefing");
         s += &self.needs_md();
-        s += &self.decisions_md();
         for (title, lines) in [
             ("Landed yesterday", &self.landed),
             ("Projects", &self.by_project),
@@ -1041,7 +990,6 @@ impl Briefing {
     pub fn agents_markdown(&self) -> String {
         let mut s = self.top("Agent briefing", self.headline.full(), "Details");
         s += &self.needs_md();
-        s += &self.decisions_md();
         s += "\n## Areas\n\n";
         for a in &self.areas {
             let line = format!("{}: {}, {}", a.name, a.level.word(), a.line.full());
@@ -1269,18 +1217,10 @@ pub fn issues(md: &str) -> Vec<String> {
 /// personal one: the roots are tried in that order and the first link kept. Read from the
 /// directories' listings.
 fn drill_links(home: &Path) -> BTreeMap<String, String> {
-    let list = |dir: PathBuf| -> Vec<String> {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect()
-    };
     let notes = home.join(".notes");
     let mut out = BTreeMap::new();
     for root in ["lab/projects/current", "lab/bnb/projects/current"] {
-        for p in list(notes.join(root)) {
+        for p in agent_core::files::names(&notes.join(root)) {
             if !out.contains_key(&p) && notes.join(root).join(&p).join("summary.md").is_file() {
                 out.insert(p.clone(), format!("[[{root}/{p}/summary]]"));
             }

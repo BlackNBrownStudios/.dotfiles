@@ -320,7 +320,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
     if text.is_empty() {
         bail!("nothing to add (provide the item's text)");
     }
-    crate::project_tasks::refuse_carried_origin(text)?;
+    crate::project_tasks::refuse_carried_tags(text)?;
     crate::project_tasks::refuse_carried_cause(text)?;
     crate::split_phase::refuse_row_text(text)?;
     crate::projects::refuse_retired_tag("", text)?;
@@ -789,13 +789,15 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
         let rc = project_tasks::intake::file(
             p,
             log,
-            &w.project,
-            &w.text,
-            &l.details,
-            None,
-            w.want.as_deref(),
-            w.lane,
-            &writer,
+            &project_tasks::intake::Intake {
+                name: &w.project,
+                text: &w.text,
+                details: &l.details,
+                to: None,
+                want: w.want.as_deref(),
+                lane: w.lane,
+                writer: &writer,
+            },
             Some(crate::standing::SYSTEMS_BIN),
         );
         match rc

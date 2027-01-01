@@ -33,7 +33,7 @@ The agent runtime itself: the machinery that takes a piece of agent work from in
 - Budgets: each automated call carries a per-call cap, a per-day cap and a calls-per-hour cap, checked from `calls.jsonl` before the call (`.local/src/fleet/src/budget.rs`). Over one, the run is BLOCKED and exits 75.
 - Work queue: `agent-queue` is the one intake and the only writer of the store under `~/.agent/queue/`, one file per item, state is the directory.
 - Dispatch: `fleet-dispatch run` starts queue items as interactive sessions behind the account, idle and rate gates, and tops the queue up from board rows a judge picks.
-- Sessions: `fleet-sessions` computes each session's bucket and writes the state document every view renders (`fleet-states.md`). `fleet-shepherd` nudges stalled ones.
+- Sessions: `fleet-sessions` computes each session's bucket and writes the state document every view renders (schema: `.local/src/fleet/docs/fleet-state.md`; words: `.local/src/docs/fleet-states.md`). `fleet-shepherd` nudges stalled ones.
 - Asks: `agent-ask` is the two-way queue a headless agent uses to ask the human a question and read the answer.
 - Landing: `agent-land <pr>` waits for checks, squash-merges the validated head, records the PR on the queue item and closes its board row.
 - GitHub budget: the `gh` wrapper sends read-only calls out on a GitHub App's installation token (`gh-app`), so they stop spending the one REST budget every account shares, and logs every call to `~/.local/state/gh-calls/` (`operations/github-app.md`).

@@ -32,10 +32,10 @@ job_add() {
 
 # job_run_line <outcome> <started epoch>: a finished run in the ledger agentctl writes.
 job_run_line() {
-  . "$HOME/.local/lib/agent-proof.sh"
-  mkdir -p "$(proof_state_dir)"
+  local sd="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"
+  mkdir -p "$sd"
   printf '{"name":"game-build","invocation":"x","started":%s,"finished":%s,"result":"success","exit":"0","outcome":"%s","out":[0,0],"err":[0,0]}\n' \
-    "$2" "$(($2 + 5))" "$1" >> "$(proof_state_dir)/runs.jsonl"
+    "$2" "$(($2 + 5))" "$1" >> "$sd/runs.jsonl"
 }
 
 # job_running <slug> <seconds ago>: the item as dispatch's start left it, started that long ago.
@@ -197,7 +197,7 @@ reap_jobs_once() { agent-queue list --json --state active | dispatch_store reap-
   job_fixture
   echo 'JOB_FAIL="session"' >> "$SANDBOX/agents/game-build.conf"
   . "$HOME/.local/lib/agent-proof.sh"
-  local d; d=$(proof_state_dir); mkdir -p "$d/game-build"
+  local d="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"; mkdir -p "$d/game-build"
   printf 'an earlier run\n' > "$d/game-build.stdout.log"
   printf 'step one ran\n' >> "$d/game-build.stdout.log"
   printf 'boom: exit 3\n' > "$d/game-build.stderr.log"
@@ -230,7 +230,7 @@ reap_jobs_once() { agent-queue list --json --state active | dispatch_store reap-
   echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
   job_add owned; job_running owned 600
   job_run_line FAILED "$(date -d '-300 seconds' +%s)"
-  mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
+  mkdir -p "${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/game-build"   # where fail_filed goes
   stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
   reap_jobs_once
   assert_called "filed owned-fix for a session"
@@ -243,11 +243,11 @@ reap_jobs_once() { agent-queue list --json --state active | dispatch_store reap-
   job_add first; job_running first 600
   job_run_line FAILED "$(date -d '-300 seconds' +%s)"
   job_run_line FAILED "$(date -d '-100 seconds' +%s)"
-  mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
+  mkdir -p "${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/game-build"   # where fail_filed goes
   stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
   reap_jobs_once
   assert_called "filed first-fix for a session"
-  [ -s "$(proof_state_dir)/game-build/fail_filed" ] || fail "the filing was not recorded, so this proves nothing"
+  [ -s "${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/game-build/fail_filed" ] || fail "the filing was not recorded, so this proves nothing"
   assert_not_called "reset-failed"
 }
 

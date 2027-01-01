@@ -43,9 +43,11 @@ fn the_tags_since_a_day_are_those_created_on_it_or_after_lowest_first() {
     let s = Scratch::new("wave-roll-since");
     let repo = s.0.to_string_lossy().into_owned();
     let git = |date: &str, args: &[&str]| {
-        let mut c = Command::new("git");
-        c.args(["-C", &repo, "-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
+        let mut c = agent_core::forge::remote::git_cmd(
+            &repo,
+            &["-c", "user.name=t", "-c", "user.email=t@t"],
+        );
+        c.args(args)
             .env("GIT_COMMITTER_DATE", date)
             .env("GIT_AUTHOR_DATE", date);
         assert!(fleet_base::status(&mut c).unwrap().success());

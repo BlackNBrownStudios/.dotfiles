@@ -43,7 +43,7 @@ current/<name>/
 
 ### improvements.md
 
-`notes improve <project> [--why <why>] -- "<text>"` appends one line; a repeat adds nothing. It refuses with exit 3 what the intake gate admits as health work (QUEUE.md "Admission"); `--check` asks without writing. A line becomes work with `ptask <name> --owner agent add`. A line leaves only through `notes improve <name> --close "<text>" --proof <pr:owner/repo#N | row:<id> | commit:<sha> | note:<why stale>>`, which removes the one matching line. Past 100 lines a write closes the oldest line not tagged `#want/human` with `note:evicted at cap`.
+`notes improve <project> [--why <why>] -- "<text>"` appends one line; a repeat adds nothing. It refuses with exit 3 what the intake gate admits as health work (QUEUE.md "Admission"); `--check` asks without writing. A line becomes work with `ptask <name> --owner agent add`. A line leaves only through `notes improve <name> --close "<text>" --proof <pr:owner/repo#N | row:<id> | commit:<sha> | note:<why stale>>`, which removes the one matching line. Past 100 lines a write closes the oldest line without a human `#want/` tag with `note:evicted at cap`; when `--check` would refuse that line (board work or a plan file), it goes to the outbox as an `#agent` follow-up first and closes with `note:to the outbox at cap, board work (<why>)`.
 
 ### The Docs list
 
@@ -113,7 +113,7 @@ After creating, staging, releasing or archiving a project, moving rows between p
 ### The JSON readers
 
 - `--roadmap` prints one line per version, `version state open done open_weight done_weight unsized_open` (scripts read the first two columns). `--json` adds shipped versions and, per version, its goal, leaf rows, epics and closed epics with proof.
-- `--stats` is TSV, what the projects popup reads. `--stats --json` adds each project's dir, version, goal, `progress` (open and done rows and weight, unsized rows, weight filed and closed in 7 and 28 days, `by_kind` by row type), `epics`, `weights`, the STATUS line, and when a `Target:` is set `target_version`, `target_on`, `target_work` and `target_backlog`. It also emits `window` and `last_window`. `regen-anchor.sh` and the hub Projects tab read it.
+- `--stats` is TSV, what the projects popup reads. `--stats --json` adds each project's dir, version, goal, `progress` (open and done rows and weight, unsized rows, weight filed and closed in 7 and 28 days, `by_kind` by row type), `epics`, `weights`, the STATUS line, and when a `Target:` is set `target_version`, `target_on`, `target_work` and `target_backlog`. It also emits `window` and `last_window`. The hub Projects tab reads it.
 - `--sprints --version vX.Y.Z --json` gives the window head, live counts, the frozen `score` once cut, and one row per committed row and interrupt with its `outcome` (delivered, open, carried, dropped).
 - `projects <name> --json` is the data behind the Knowledge tab (`hub_core::space`): the `--stats` fields, `waves`, `cadence`, `registry`, `tracker`, `lab`, `repo` (null with no clone), `agent` and `knowledge`. Lists are not capped. Open asks and queue items are joined by hub-core.
 

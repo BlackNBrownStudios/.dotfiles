@@ -1,4 +1,4 @@
-//! Needs you counts every open ask once: Question, Decide or Parked.
+//! Needs you counts every open ask once: Question or Parked.
 use super::*;
 use serde_json::json;
 
@@ -10,14 +10,14 @@ fn every_pending_ask_is_in_exactly_one_needs_you_part() {
         {"id": "q2", "project": "repo", "question": "Critical?", "kind": "question",
          "judge_level": "critical", "created": 1},
         {"id": "q3", "project": "repo", "question": "Approve?", "kind": "approval", "created": 1},
-        // the day's decisions; d2 is one back from a park (`parked_until` empty again)
+        // levelled below critical, so they can wait; d2 is one back from a park (`parked_until` empty again)
         {"id": "d1", "project": "repo", "question": "Fleet level?", "kind": "question",
          "judge_level": "fleet", "created": 1},
         {"id": "d2", "project": "repo", "question": "Back from park?", "kind": "question",
          "judge_level": "repo", "parked_until": "", "created": 1},
-        // a review sample is no wait at all
         {"id": "d3", "project": "repo", "question": "Approve a low-level change?", "kind": "approval",
          "judge_level": "self", "created": 1},
+        // an audit is no wait at all
         {"id": "x1", "project": "repo", "question": "Audit", "kind": "question",
          "judge_level": "fleet", "audit_of": "d1", "created": 1},
     ]);
@@ -35,13 +35,12 @@ fn every_pending_ask_is_in_exactly_one_needs_you_part() {
     };
     assert_eq!(
         ids(&h.needs),
-        ["q1", "q2", "q3"],
-        "an unlevelled approval stays Question"
+        ["d1", "d2", "d3", "q1", "q2", "q3"],
+        "every pending ask, whatever its level"
     );
-    assert_eq!(
-        ids(&h.decisions),
-        ["d1", "d2", "d3"],
-        "a levelled approval is a decision"
+    assert!(
+        h.needs[..3].iter().all(|n| !n.can_wait()) && h.needs[3..].iter().all(Need::can_wait),
+        "the ones that can wait come last"
     );
     assert_eq!(
         h.parked.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
@@ -50,18 +49,13 @@ fn every_pending_ask_is_in_exactly_one_needs_you_part() {
     );
     assert_eq!(h.parked_next().as_deref(), Some("Dec 9"));
     let parts = h.parts();
-    assert!(
-        parts.contains(&(DECIDE, 3)) && parts.contains(&(PARKED, 2)),
-        "{parts:?}"
-    );
-    let in_parts =
-        h.split().iter().map(|(_, n)| n).sum::<usize>() + h.decisions.len() + h.parked.len();
+    assert!(parts.contains(&(PARKED, 2)), "{parts:?}");
+    let in_parts = h.split().iter().map(|(_, n)| n).sum::<usize>() + h.parked.len();
     assert_eq!(in_parts, open, "{parts:?}");
-    // The headline stays what needs the human now: neither decisions nor parked page.
-    assert_eq!(h.waiting().count, 3);
+    // The headline is every open ask but the parked ones.
+    assert_eq!(h.waiting().count, 6);
     let v = serde_json::to_value(&h).unwrap();
     assert_eq!(v["parked"].as_array().map(Vec::len), Some(2), "{v}");
-    assert_eq!(v["decisions"].as_array().map(Vec::len), Some(3), "{v}");
 }
 
 #[test]

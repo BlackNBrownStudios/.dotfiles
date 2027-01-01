@@ -9,7 +9,9 @@
 //! conflict with origin (the `conflict` file beside the log) is stuck, exit 1, whatever the COMPLETE
 //! line says, and so is a losing side store-sync kept in lost/ beside it. --peers also asks each
 //! worker that joined the store (fleet_peers) about its own, so the watch sees a stuck worker; one
-//! that does not answer is fleet-liveness's. --notes also judges this machine's notes store
+//! that does not answer is fleet-liveness's. Every red line under --peers names its host,
+//! `store sync red on <host>: ...`, this one's too: the probe runs on the fleet-lease holder,
+//! which may be a worker (ar-10911). --notes also judges this machine's notes store
 //! (store-sync --store notes keeps its log outside the vault) the same way: on 2026-11-20 a
 //! zero-byte object stopped every notes sync for a day while this read ~/.agent only. With --peers it
 //! asks each worker for its notes store too: razer-laptop's notes sat in a merge conflict from
@@ -21,12 +23,16 @@
 //! --origin asks only whether this store reaches origin, so a lost side (the sync goes on) is not
 //! red: fleet-dispatch reads it before placing on a worker and before counting a worker miss
 //! (ar-7271).
+//! --peers also counts the agent store's commits over the last day, every host's, in the clone the log
+//! belongs to: over DAY_COMMITS, and still running at that rate in the last hour, is red. They grew from a
+//! coordination sync per write to 18,779 a day on 2026-12-31 with no red (ar-13273).
 //!
 //! A worker runs this by name over ssh (`fleet-host-run <worker> store-sync-age ...`), so its flags,
 //! lines and exit codes are an interface every machine's copy shares.
 
 use crate::deploy::classify::strip_last;
 use crate::hosts;
+use agent_core::forge::remote::git_cmd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -37,6 +43,11 @@ const MAX_MIN: &str = "30";
 const WHY_BYTES: usize = 200;
 /// mechanism: the bash tool's usage exit, which callers and the bats tests read (not EX_USAGE's 64).
 const USAGE: i32 = 2;
+
+/// The day's store commits above which the syncs' pace is broken: about 5,500 when 2026-12-31 is replayed at one
+/// background sync a minute per host, 8,300 with both hosts never idle.
+/// mechanism: a fault line, not an operator choice; measured: 18,779 in 24 h on 2026-12-31 with them unpaced.
+const DAY_COMMITS: i64 = 10_000;
 
 struct Opts {
     max_min: String,
@@ -84,12 +95,62 @@ fn parse_opts(args: &[String], home: &str) -> Result<Opts, i32> {
     Ok(o)
 }
 
+/// The clock, which a test fixes.
+fn now() -> i64 {
+    crate::env_set("STORE_SYNC_NOW")
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or_else(fleet_base::clock::now)
+}
+
+/// Leads the lines with a red when the clone `log` belongs to takes too many commits; whether it did. A log outside a
+/// clone's `.sync` has none to count, and a count git refuses is said, not red: the age verdict is this probe's job.
+fn add_commit_rate(log: &str, out: &mut Vec<String>) -> bool {
+    let sync = dirname(log);
+    let store = Path::new(&sync).parent().filter(|s| {
+        Path::new(&sync).file_name().is_some_and(|n| n == ".sync") && s.join(".git").exists()
+    });
+    let Some(store) = store else { return false };
+    let since = |secs: i64| {
+        let after = format!("--since=@{}", now() - secs);
+        let mut c = git_cmd(store, &["rev-list", "--count", &after, "HEAD"]);
+        c.stdin(Stdio::null()).stderr(Stdio::null());
+        let (code, n) = fleet_base::code_and_out(&mut c);
+        n.trim().parse::<i64>().ok().filter(|_| code == 0)
+    };
+    let day = since(86_400);
+    // The hour is counted only when the day asks for it.
+    let hour = match day {
+        Some(d) if d <= DAY_COMMITS => return false,
+        _ => since(3_600),
+    };
+    let (Some(day), Some(hour)) = (day, hour) else {
+        out.push("store sync commits: git could not count them".into());
+        return false;
+    };
+    if !too_many(day, hour) {
+        return false;
+    }
+    // The companion reads any `unreadable:` line as could-not-check, which would hide this red.
+    for l in out.iter_mut().filter(|l| l.starts_with("unreadable:")) {
+        *l = format!("agent store: {l}");
+    }
+    let line = format!("store sync commits: {day} in 24 h (limit {DAY_COMMITS}) and {hour} in the last hour; what makes them: QUEUE.md, Troubleshooting");
+    out.insert(0, own_host(line, false));
+    true
+}
+
+/// Over the day's limit, and the last hour still at that rate: a day already fixed clears within the hour.
+fn too_many(day: i64, hour: i64) -> bool {
+    day > DAY_COMMITS && hour > DAY_COMMITS / 24
+}
+
 /// Appends the notes store's line after the agent store's lines; returns the combined exit code.
 fn add_notes_line(o: &Opts, home: &str, out: &mut Vec<String>, rc: i32) -> i32 {
     // A real red on one side must not hide behind the other side's unreadable line (the
     // companion reads any `unreadable:` line as could-not-check), so that line is labelled with
     // its store.
-    let (mut nline, nok) = local_age(o, &o.notes_log, "notes ", home);
+    let (nline, nok) = local_age(o, &o.notes_log, "notes ", home);
+    let mut nline = if o.peers { own_host(nline, nok) } else { nline };
     if !nok && !nline.starts_with("unreadable:") {
         *out = std::mem::take(out)
             .into_iter()
@@ -134,7 +195,9 @@ pub fn cli(args: &[String]) -> i32 {
     let (mut out, rc) = if agent_skip {
         (Vec::new(), 0)
     } else {
-        agent_verdict(&o, &home)
+        let (mut out, rc) = agent_verdict(&o, &home);
+        let many = o.peers && add_commit_rate(&o.log, &mut out);
+        (out, if many { 1 } else { rc })
     };
     if !(o.notes && !notes_skip) {
         crate::core_cli::print_lines(out);
@@ -284,9 +347,7 @@ fn local_age(o: &Opts, log: &str, what: &str, home: &str) -> (String, bool) {
             false,
         );
     };
-    let now = crate::env_set("STORE_SYNC_NOW")
-        .and_then(|n| n.trim().parse().ok())
-        .unwrap_or_else(fleet_base::clock::now);
+    let now = now();
     let age_min = (now - then) / 60;
     if age_min < 0 {
         return (
@@ -315,6 +376,21 @@ fn lost_files(dir: &str) -> Vec<String> {
 }
 
 /// Asks each joined worker for its verdict: (red lines, names that did not answer).
+/// How a red line names the host it is about, here and for each worker (`ask_peers`).
+const RED_ON: &str = "store sync red on ";
+
+/// With --peers, a red line about this host names it as a worker's does: the probe runs on the
+/// fleet-lease holder, which may be a worker, so a bare line read as the workstation's. On 2026-12-31
+/// razer-laptop held the lease and its own conflicts came out unnamed (ar-10911). A could-not-check
+/// line stays bare, since the companion reads `unreadable:` only at a line's start.
+fn own_host(line: String, ok: bool) -> String {
+    if ok || line.starts_with("unreadable:") {
+        line
+    } else {
+        format!("{RED_ON}{}: {line}", hosts::this_host())
+    }
+}
+
 fn ask_peers(o: &Opts, roster: &str) -> (Vec<String>, Vec<String>) {
     let peers = hosts::but(&fleet_base::json::values(roster), &hosts::this_host());
     let host_run = hosts::host_run();
@@ -351,11 +427,12 @@ fn ask_peers(o: &Opts, roster: &str) -> (Vec<String>, Vec<String>) {
 
 /// The agent store's lines, here and with --peers on every joined worker; its exit code.
 fn agent_verdict(o: &Opts, home: &str) -> (Vec<String>, i32) {
-    let (mut mine, ok) = local_age(o, &o.log, "", home);
+    let (mine, ok) = local_age(o, &o.log, "", home);
     let mut rc = i32::from(!ok);
     if !o.peers {
         return (vec![mine], rc);
     }
+    let mut mine = own_host(mine, ok);
     let roster = hosts::roster_text();
     if roster.trim_end_matches('\n').is_empty() {
         // No roster (no home-config checkout, no inventory, no group) checks no worker: say so
@@ -371,11 +448,8 @@ fn agent_verdict(o: &Opts, home: &str) -> (Vec<String>, i32) {
         return (vec![mine, format!("also: {why}")], rc);
     }
     let (red, quiet) = ask_peers(o, &roster);
-    let mut lines: Vec<String> = red
-        .iter()
-        .map(|r| format!("store sync red on {r}"))
-        .collect();
-    if !red.is_empty() {
+    let mut lines: Vec<String> = red.iter().map(|r| format!("{RED_ON}{r}")).collect();
+    if !red.is_empty() && !mine.starts_with(RED_ON) {
         // The Sentinel companion reads any line starting `unreadable:` as "could not check", which
         // would hide the red peer behind this machine's own unreadable log.
         mine = format!("this machine: {mine}");
@@ -439,6 +513,13 @@ mod tests {
         assert_eq!(stamp, Some("2026-11-17 10:00:00"));
         assert_eq!(why, Some("[2026-11-17 11:00:00] [h] ERROR: d"));
         assert_eq!(newest("nothing here\n"), (None, None));
+    }
+
+    #[test]
+    fn a_days_commits_are_red_only_over_the_limit_and_still_running() {
+        assert!(too_many(18_779, 900));
+        assert!(!too_many(18_779, 300), "fixed: the last hour is quiet");
+        assert!(!too_many(8_300, 900), "one busy hour");
     }
 
     #[test]

@@ -14,6 +14,7 @@ use super::owners::{self, Ask};
 use super::plan::{self, Group};
 use super::planepic;
 use super::planfile;
+use super::planheld;
 use super::planhold::{base, word_in};
 use super::planseq;
 use super::plantakes::{self, Rank, Waits};
@@ -157,15 +158,22 @@ pub(super) fn groups(planf: &str) -> R<(Vec<plan::Phase>, Vec<Group>)> {
 
 /// [`groups`] over the plan's phases as `vals` lists them.
 fn groups_of(planf: &str, vals: Vec<Value>) -> R<(Vec<plan::Phase>, Vec<Group>)> {
-    let seq = std::fs::read_to_string(planf)
+    checklist(&vals, sequential(planf)?).map_err(|e| unreadable(planf, &e))
+}
+
+/// Whether `planf` declares its phases a sequence, or the refusal.
+fn sequential(planf: &str) -> R<bool> {
+    std::fs::read_to_string(planf)
         .map_err(|e| e.to_string())
         .and_then(|t| planseq::declares_sequence(&t))
-        .map_err(|e| addops::die(format!("--plan {planf}: {e}")))?;
-    checklist(&vals, seq).map_err(|e| {
-        addops::die(format!(
-            "--plan {planf}: could not read its Phases checklist: {e}"
-        ))
-    })
+        .map_err(|e| addops::die(format!("--plan {planf}: {e}")))
+}
+
+/// The refusal for a Phases checklist that does not read.
+fn unreadable(planf: &str, e: &str) -> i32 {
+    addops::die(format!(
+        "--plan {planf}: could not read its Phases checklist: {e}"
+    ))
 }
 
 /// The phases `vals` lists and their groups, or why add --plan refuses the checklist (a marker,
@@ -174,6 +182,13 @@ pub fn checklist(
     vals: &[Value],
     sequential: bool,
 ) -> Result<(Vec<plan::Phase>, Vec<Group>), String> {
+    let list = phases_of(vals, sequential)?;
+    let gs = plan::groups(&list)?;
+    Ok((list, gs))
+}
+
+/// The phases `vals` lists, read and chained as [`checklist`] reads them before it cuts their groups.
+fn phases_of(vals: &[Value], sequential: bool) -> Result<Vec<plan::Phase>, String> {
     let mut list = plan::phases(&Value::Arr(vals.to_vec()).to_json())?;
     // A line kept on its board row leaves its gate tags to the row (ar-11450).
     let refused = list
@@ -186,13 +201,26 @@ pub fn checklist(
     if sequential {
         planseq::sequence(&mut list);
     }
-    let gs = plan::groups(&list)?;
-    Ok((list, gs))
+    Ok(list)
 }
 
+/// An open phase set aside by [`items`], and the deferred (or set-aside) phase it waits on.
+pub(super) type Aside = (plan::Label, plan::Label);
+
 /// The items `planf` gives as it reads now, for a caller that needs their words: their slugs carry no prefix.
-pub(super) fn items(planf: &str) -> R<Vec<Row>> {
-    item_lines("", planf, &groups(planf)?.1)
+/// An open phase that waits on a deferred one, which `add --plan` refuses the whole plan for, is set aside
+/// here instead, so the rest still read; each one comes back with the phase it waits on (ar-12980).
+pub(super) fn items(planf: &str) -> R<(Vec<Row>, Vec<Aside>)> {
+    let mut list = phases_of(&plans::phase_list(planf), sequential(planf)?)
+        .map_err(|e| unreadable(planf, &e))?;
+    let aside = plan::deferred_waits(&list).map_err(|e| unreadable(planf, &e))?;
+    for p in &mut list {
+        if plan::n_label(&p.n).is_some_and(|n| aside.iter().any(|(a, _)| *a == n)) {
+            p.state = "deferred".into();
+        }
+    }
+    let gs = plan::groups(&list).map_err(|e| unreadable(planf, &e))?;
+    Ok((item_lines("", planf, &gs)?, aside))
 }
 
 fn item_lines(prefix: &str, planf: &str, gs: &[Group]) -> R<Vec<Row>> {
@@ -300,6 +328,10 @@ impl<'a> Run<'a> {
             },
             &planf,
         );
+        // a board row's own add is not kept: dispatch promotes the row again
+        if gated == Err(admit::EX_HELD) && !self.a.dry && self.plan_row.is_empty() {
+            planheld::hold(self.a, &planf, &self.project);
+        }
         self.epic_held = match gated {
             Ok(()) => false,
             Err(admit::EX_HELD) if !self.a.keep.is_empty() && !self.a.dry => true,
@@ -654,15 +686,13 @@ impl<'a> Run<'a> {
             ("AQ_ITEM_TAKES", &ph.takes),
         ];
         for (k, v) in vars {
-            // SAFETY: the plan add is single-threaded; the children read these after the call starts.
-            unsafe { std::env::set_var(k, v) };
+            fleet_base::exported::set(k, v);
         }
     }
 
     pub(super) fn clear_phase_env() {
         for k in add::PHASE_ENV {
-            // SAFETY: as set_phase_env.
-            unsafe { std::env::remove_var(k) };
+            fleet_base::exported::unset(k);
         }
     }
 
@@ -987,7 +1017,7 @@ impl<'a> Run<'a> {
         }
         let c = add::call("add-run", &add::world_args(self.s), vec![]).map_err(addops::die)?;
         let w = cli::hold_world(&c).map_err(addops::die)?;
-        if let Some(m) = writers::dispatch_held(&w, &self.added.join(" ")) {
+        if let Some(m) = writers::dispatch_held(&w, &self.added.join(" "), false) {
             println!("{m}");
             return Ok(());
         }
@@ -1060,7 +1090,10 @@ mod tests {
         }
         let (prio, tags) = plantakes::phase_hold("normal", &r.size, &r.at);
         let gate = super::super::tags::board_tag(&r.at, None).unwrap_or_default();
-        let n = Fake::new(&[("propose", 0, title), ("--owner agent add", 0, "row ar-9")]);
+        let n = Fake::new(&[
+            ("propose", 0, title),
+            ("--owner agent add", 0, "<!-- id:ar-9 -->"),
+        ]);
         let task = r.task();
         let f = Filing {
             project: "dotfiles",
