@@ -966,8 +966,7 @@ OUT
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" add --project game --from board:level:lv-2 --slug sturdy "fix(x): y"
   assert_success
-  assert_output --partial "notes row parse failed, so sturdy is untyped"
-  [ -z "$(field "$(item queued sturdy)" type)" ]
+  [ "$(field "$(item queued sturdy)" type)" = fix ]
   # Its row (from: board:) is marked too; that write failing warns and the move stands (mark_row).
   run "$AQ" move sturdy running
   assert_success
