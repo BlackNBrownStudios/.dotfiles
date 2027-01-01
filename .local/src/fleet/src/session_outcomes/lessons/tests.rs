@@ -120,19 +120,19 @@ fn a_transcript_that_will_not_read_counts_in_neither_window_count() {
 }
 
 #[test]
-fn a_registry_value_that_is_not_an_object_is_skipped_not_fatal() {
+fn a_registry_line_that_is_no_row_is_skipped_and_a_project_that_does_not_read_is_fatal() {
     let dir = Scratch::new("lessons-registry");
-    let rows = "{\"session_id\":\"a\",\"updated\":1}\n[1]\n{\"session_id\":\"b\",\"updated\":2}\n";
+    let rows = "{\"session_id\":\"a\",\"updated\":1}\n[1]\n{\"session_id\":\n{\"session_id\":\"b\",\"updated\":2}\n";
     write(&dir.0.join("p/sessions.jsonl"), rows);
     let got = effect::registry(&dir.0).unwrap();
     let ids: Vec<&str> = got.iter().map(|r| r.str_at("session_id")).collect();
     assert_eq!(ids, ["a", "b"]);
-    write(
-        &dir.0.join("p/sessions.jsonl"),
-        "{\"session_id\":\"a\"}\n{\"session_id\":\n",
-    );
-    let torn = effect::registry(&dir.0).unwrap_err();
-    assert!(torn.ends_with("line 2: not JSON"), "{torn}");
+    // A link to itself fails to open for root too, which a mode of 000 does not.
+    let bad = dir.0.join("q/sessions.jsonl");
+    std::fs::create_dir_all(dir.0.join("q")).unwrap();
+    std::os::unix::fs::symlink(&bad, &bad).unwrap();
+    let unread = effect::registry(&dir.0).unwrap_err();
+    assert!(unread.contains("q/sessions.jsonl"), "{unread}");
 }
 
 /// A corpus of one lesson in proj.md, and its cached 3-day windows for `project`.

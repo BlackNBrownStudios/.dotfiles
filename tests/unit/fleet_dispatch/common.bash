@@ -191,18 +191,17 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_PROJECT_MAP="$DISPATCH_PROJECT_MAP" AGENT_QUEUE_START=0
   # Fixtures seed the queue as dispatch's pull would; a test of the board-only rule unsets it.
   export AGENT_CALLER_FAKE='{"kind":"dispatch"}'
-  # The launch env as stow deploys it, off the LAN (getent fails), so a start reads its defaults
+  # The launch env off the LAN (getent fails), so a start reads its defaults
   # (dropped_tools) and adds no telemetry unless a test stubs getent to answer the home address (stub_on_lan).
-  mkdir -p "$HOME/.config/shared-hooks" "$HOME/.config/command-center"
+  mkdir -p "$HOME/.config/command-center"
   echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
-  ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
   # The map a start reads when no test points DISPATCH_HARNESSES elsewhere: claude's ready, as the real map states it.
   mkdir -p "$HOME/.config/agentctl"
   jq -n "{harnesses: {claude: {ready: $READY_TUI}}}" > "$HOME/.config/agentctl/harnesses.json"
   stub getent 'exit 2'
   stubs_close
   unset CLAUDE_AUTO_DROP_TOOLS
-  # The prefix every launch line starts with (agent-core telemetry launch-env, tested in claude_telemetry.bats).
+  # The prefix every launch line starts with (agent-core telemetry launch-env).
   LAUNCH_ENV=$("$REPO_ROOT/.local/bin/agent-core" telemetry launch-env "$PWD" 2>/dev/null)
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
@@ -262,7 +261,7 @@ $2"; else stub_bin "$1" "$2"; fi
   agent-ask) export AGENT_ASK="$SANDBOX/bin/agent-ask" ;;
   esac
 }
-# stub_on_lan: getent answers hp-victus with the home address in setup's command-center env, so the launch env exports telemetry.
+# stub_on_lan: getent answers hp-victus.lan with the home address in setup's command-center env, so the launch env exports telemetry.
 stub_on_lan() { stub getent "echo '10.0.0.9        STREAM hp-victus.lan'"; }
 # stub_pr_files '<body>' -- gh's PR files read (`gh api repos/<owner/repo>/pulls/<N>/files ...`, which agent-core forge's
 # `files` runs in process) runs <body> ($1 the repo, $2 the number); every other gh call gets the stub's canned answers.
@@ -652,10 +651,6 @@ plan_fixture() {
 board_workers() {
   echo '{"board": {"max_tier": 2}}' > "$DISPATCH_WORKERS"
 }
-
-# c_area <key> <feed rank>: a candidate on project game
-# bounded: a test fixture value
-c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", owner: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
 
 # task_item <slug> <session> <state> <project> <task text> -- a queue item whose task text names paths.
 # worktree_changing <name> <file>... -- a git worktree under $HOME/.worktrees that differs from its origin in those files, as its PR will list them.
@@ -1315,32 +1310,6 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 
 # --- fleet workers -----------------------------------------------------------------------
 
-# both_listed <state's fleet_harnesses> <razer-laptop's> <harness-ready line> [state's host vars] -- after worker(): list
-# both machines in fleet_workers, so this one's row (FLEET_HOST) has a harness column, read by its own probe here: kit
-# claude, codex and srt, and harness-ready answering <line>. The other's probe is worker()'s ssh answer.
-both_listed() {
-  cat > "$FLEET_INVENTORY" <<EOF
-all:
-  children:
-    desktops:
-      hosts:
-        state: {${4:-}}
-    laptops:
-      hosts:
-        razer-laptop: {ansible_host: 192.0.2.26, ansible_user: kb}
-    fleet_workers:
-      vars:
-        fleet_place: true
-        fleet_repos:
-          - dest: "$SANDBOX/repos/game"
-            repo: game
-      hosts:
-        state: {fleet_harnesses: $1}
-        razer-laptop: {fleet_harnesses: $2}
-EOF
-  stub fleet-dispatch "case \$1 in kit) echo claude codex srt ;; harness-ready) echo '$3' ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
-}
-
 # worker <load cores ready mem% [conflict [notes]]> [place] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
@@ -1463,6 +1432,3 @@ provider_hold_why() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fle
 # trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests,
 # and with a harness, a ladder slot open on it (`store trainee-why`, trainee_gate.rs).
 trainee_why() { trainee_load; route_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
-
-# gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
-gateway_up() { echo '{"status":"healthy","db":"connected"}' > "$NOTES_FIXTURE/gateway"; }

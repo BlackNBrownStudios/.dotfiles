@@ -14,7 +14,7 @@
 #
 #   gh.queue                  present => answers the merge queue read (api graphql isInMergeQueue) ahead of gh.script:
 #                             true or false, fail for a read that fails (HTTP 502), dropped for a PR out of it after
-#                             two failed runs at its head, or by-hand for one the person kb took out
+#                             two failed runs at its head (the run list and a run's jobs answer too), or by-hand for one the person kb took out
 #
 # A repo with no fixture returns `[]`, which is the real gh's answer for "no open PRs" --
 # so "this repo has none" and "this repo is not set up" stay distinguishable in a test.
@@ -62,6 +62,20 @@ if [ -f "$_dir/gh.queue" ] && [[ "$*" == *isInMergeQueue* ]]; then
   esac
   printf '{"data":{"repository":{"pullRequest":{"id":"PR_q","state":"OPEN","isInMergeQueue":%s,"baseRefName":"main","timelineItems":{"nodes":[%s]}},"object":{"committedDate":"2026-01-01T00:00:00Z"}}}}\n' "$_q" "$_out"
   exit 0
+fi
+# The dropped PR's merge_group runs, one per removal, each with a job that failed past checkout: a red of its code.
+if [ "$(cat "$_dir/gh.queue" 2>/dev/null)" = dropped ]; then
+  case "$*" in
+  'run list '*'--event merge_group'*)
+    _pr=gh-readonly-queue/main/pr-12
+    printf '[{"databaseId":902,"headBranch":"%s-b","conclusion":"failure","createdAt":"2026-01-02T23:00:00Z"},{"databaseId":901,"headBranch":"%s-a","conclusion":"failure","createdAt":"2026-01-01T23:00:00Z"}]\n' "$_pr" "$_pr"
+    exit 0
+    ;;
+  'run view 90'[12]' '*'--json jobs'*)
+    echo '[{"name":"unit","conclusion":"failure","steps":[{"name":"Run actions/checkout@v4","conclusion":"success"},{"name":"Run tests","conclusion":"failure"}]}]'
+    exit 0
+    ;;
+  esac
 fi
 # $FIX is not set yet: a body is the test's own code, and a test may have a FIX of its own.
 if [ -f "$_dir/gh.script" ]; then

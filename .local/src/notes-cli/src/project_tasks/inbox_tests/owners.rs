@@ -1,4 +1,4 @@
-//! The board door's owner check (ar-9810): a machine filing that names its cause or PR is refused
+//! The board door's owner check: a machine filing that names its cause or PR is refused
 //! (exit 3) while a live queue item owns either, and files when none does or the queue cannot say.
 
 use super::*;
@@ -40,13 +40,10 @@ fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
     intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        text,
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        w,
+        &intake::Intake {
+            details: &brief(),
+            ..scratch_add(text, Lane::Agent, w)
+        },
         None,
     )
     .unwrap()

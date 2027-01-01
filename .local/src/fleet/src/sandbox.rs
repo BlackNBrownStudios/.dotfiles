@@ -156,7 +156,7 @@ pub fn record_refusal(agent: &str, role: &str, harness: &str, why: &str) {
             .collect(),
     )
     .to_json();
-    let _ = crate::calls::append_locked(&path, &line);
+    agent_core::files::report_write(&path, crate::calls::append_locked(&path, &line));
 }
 
 /// The git dirs of a checkout: a sandbox must write some of them and never others.

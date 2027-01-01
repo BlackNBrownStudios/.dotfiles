@@ -145,20 +145,6 @@ pub const ROUTES: &[Route] = &[
     route("PUT", "/api/outbox", |_| "outbox.saved".into(), &[], &[]),
     route(
         "POST",
-        "/api/alerts/watch",
-        |f| {
-            if f.get("paused") == Some(&Value::Bool(false)) {
-                "watch.resumed"
-            } else {
-                "watch.paused"
-            }
-            .into()
-        },
-        &["name"],
-        &["paused"],
-    ),
-    route(
-        "POST",
         "/api/alerts/quarantine",
         |_| "watch.quarantined".into(),
         &["name"],

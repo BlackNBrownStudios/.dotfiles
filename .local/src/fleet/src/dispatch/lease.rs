@@ -1,18 +1,12 @@
 //! Which items only the tools lease holder may start (pace.sh): it has the cluster login, the fleet ssh
 //! aliases and the human's forge token.
-//!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), each reading the item on stdin
-//! and its settings from what route_store exports (trainee.sh):
-//! lease-why --host H  why machine H (empty: here) cannot start the item, nothing when it can
 
-use super::op::{item, line, Ops};
 use super::pace::{cluster_login, has_tag, words_name};
 use super::stack::cut_dir;
 use super::trainee_gate::repo_path;
 use super::{grants, key_text, sys};
 use crate::dispatch_constants::setting;
 use crate::hosts::lease_holder;
-use fleet_base::call::need;
 use fleet_base::json::Value;
 
 const CLUSTER: &str = "cluster login";
@@ -163,11 +157,6 @@ impl Lease {
     }
 }
 
-pub(crate) const OPS: &Ops = &[("lease-why", &["--host"], 0, |c| {
-    let (l, host) = (Lease::load(), need(c, "--host")?);
-    Ok(line(l.why(&l.ties(&item(c)?), host)))
-})];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,6 +201,24 @@ mod tests {
     }
 
     #[test]
+    fn the_default_ssh_words_name_work_on_the_mini_or_an_emulator_not_ci_work_about_one() {
+        let w = crate::dispatch_constants::SETTINGS
+            .iter()
+            .find(|(k, _)| *k == "DISPATCH_FLEET_SSH_WORDS")
+            .unwrap()
+            .1;
+        let names = |t: &str| fleet_ssh(&v(&format!(r#"{{"title":"{t}","task":null}}"#)), w);
+        for t in [
+            "Grep the Mac mini accelerator log",
+            "Walk the sign-in flow on the Android Emulator",
+        ] {
+            assert!(names(t), "{t}");
+        }
+        // NEGATIVE CONTROL: a CI fix that boots no emulator of ours
+        assert!(!names("Android emulator SDK download fails on the runner, so the emulator job never boots the emulator"));
+    }
+
+    #[test]
     fn a_repo_the_forge_bot_cannot_push_to_ties_its_item_to_the_tools_holder() {
         let l = Lease {
             map: v(r#"{"paths":{"/r/dot":"dot"}}"#),
@@ -228,6 +235,8 @@ mod tests {
             .starts_with("it lands on h/o/dot"));
         // The forge is not asked for an item a word already ties to the same holder.
         let ties = l.ties(&v(r#"{"project":"dot","title":"kubectl get pods"}"#));
+        let why = l.why(&ties, "hp").unwrap();
+        assert!(why.starts_with("it needs the cluster login"), "{why}");
         assert_eq!((ties.causes, ties.grant.as_str()), (vec![CLUSTER], ""));
         // NEGATIVE CONTROL: a repo the bot may push to ties nothing.
         assert!(l.ties(&v(r#"{"project":"app"}"#)).causes.is_empty());

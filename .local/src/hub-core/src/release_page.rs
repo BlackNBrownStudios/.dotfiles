@@ -10,6 +10,8 @@
 //! is the app page's (`links::Kind::App`) with the version after a slash, so one link resolver
 //! serves both: `#releases/apps/dodginballs/0.5.3`.
 
+pub mod report;
+
 use std::collections::HashMap;
 
 use crate::builds::{Run, RunKey};
@@ -19,7 +21,7 @@ use crate::links::{Kind, Link};
 use crate::pipeline::dated;
 use crate::release_graph::{Reached, Shipment};
 use crate::releases::{App, Level};
-use crate::run_detail::{took_text, ts, Record};
+use crate::run_detail::{took_text, ts, Job, Record};
 use crate::run_page::{job_boxes, StageJob};
 
 /// The version a tag or version string is a cut of: `v0.5.3-dodginballs5` and `0.5.3` are both
@@ -148,7 +150,9 @@ pub struct Timing {
     pub wait_text: Shown,
     /// The attempt of its newest run: above 1 means it was re-run.
     pub attempts: u32,
-    /// `took` minus the older cut's, `+2m10`, `-45s`, `same`; `-` when either has no time.
+    /// `took` minus the older cut's, seconds; none when either has no time.
+    pub vs: Option<i64>,
+    /// `vs` as `+2m10`, `-45s`, `same`, `-`.
     pub vs_text: Shown,
 }
 
@@ -171,7 +175,8 @@ pub struct Cut {
     /// First start to last end over all its runs, seconds; none while any run is live or it has none.
     pub wall: Option<i64>,
     pub wall_text: Shown,
-    /// `wall` against the nearest older cut's that has runs, the previous version's after this one's.
+    /// `wall` minus the nearest older cut's that has runs, the previous version's after this one's.
+    pub wall_vs: Option<i64>,
     pub wall_vs_text: Shown,
     /// Runner wait summed over its runs' jobs, seconds; what the table sorts `wait` by.
     pub wait: Option<i64>,
@@ -237,30 +242,39 @@ fn is_cut(r: &Run) -> bool {
     crate::release_graph::cut_version(&r.workflow).is_some()
 }
 
-/// The newest attempt of each run joined to `tag` of `project`, oldest start first. Every cut
-/// run of the tag is one cut: a retry stands for the failed one before it, as an attempt does.
-pub(crate) fn runs_of<'a>(runs: &'a [Run], project: &str, tag: &str) -> Vec<&'a Run> {
-    // Keyed by forge, repo and run id (0 for every cut run), ranked by attempt or a cut's start.
-    type Newest<'r> = HashMap<(&'r str, &'r str, u64), ((i64, u64), &'r Run)>;
-    let mut newest: Newest = HashMap::new();
+/// The newest attempt of every run joined to `tag` of `project`, oldest start first in stage order.
+fn every_run_of<'a>(runs: &'a [Run], project: &str, tag: &str) -> Vec<&'a Run> {
+    let mut newest: HashMap<(&str, &str, u64), &Run> = HashMap::new();
     for r in runs.iter().filter(|r| {
         r.release
             .as_ref()
             .is_some_and(|x| x.project == project && x.tag == tag)
     }) {
-        let (id, rank) = if is_cut(r) {
-            (0, (r.started, r.id))
-        } else {
-            (r.id, (i64::from(r.attempt), 0))
-        };
-        let e = newest.entry((&r.forge, &r.repo, id)).or_insert((rank, r));
-        if rank > e.0 {
-            *e = (rank, r);
+        let e = newest.entry((&r.forge, &r.repo, r.id)).or_insert(r);
+        if r.attempt > e.attempt {
+            *e = r;
         }
     }
-    let mut out: Vec<&Run> = newest.into_values().map(|(_, r)| r).collect();
+    let mut out: Vec<&Run> = newest.into_values().collect();
     out.sort_by_key(|r| (depth(r), r.started, r.id));
     out
+}
+
+/// [`every_run_of`] with the tag's cut runs as one, the newest in each repo: a retry stands for
+/// the failed one before it, as an attempt does.
+pub(crate) fn runs_of<'a>(runs: &'a [Run], project: &str, tag: &str) -> Vec<&'a Run> {
+    let all = every_run_of(runs, project, tag);
+    let retried = |i: usize, r: &Run| {
+        is_cut(r)
+            && all[i + 1..]
+                .iter()
+                .any(|x| is_cut(x) && (&x.forge, &x.repo) == (&r.forge, &r.repo))
+    };
+    all.iter()
+        .enumerate()
+        .filter(|(i, r)| !retried(*i, r))
+        .map(|(_, r)| *r)
+        .collect()
 }
 
 /// The tag of `want` a cut run names but the app does not hold, as a cut: the cut failed or
@@ -306,13 +320,13 @@ fn shown_of<'a>(cuts: &[&'a Shipment], version: &str) -> Option<&'a Shipment> {
     own.or(cuts.first()).copied()
 }
 
-/// The run ids a page of `version` can draw: what the caller reads from the job archive.
+/// The run ids a page or [`report`] of `version` can draw: what the caller reads from the job archive.
 pub fn run_keys(app: &App, runs: &[Run], version: &str) -> Vec<RunKey> {
     let mut gap = None;
     cuts_drawn(app, runs, version, &mut gap)
         .1
         .into_iter()
-        .flat_map(|s| runs_of(runs, &app.project, &s.tag))
+        .flat_map(|s| every_run_of(runs, &app.project, &s.tag))
         .map(Run::key)
         .collect()
 }
@@ -398,18 +412,21 @@ fn took_of(r: &Run) -> Option<i64> {
     r.done().then_some(r.took).flatten()
 }
 
-/// Each archived job's runner wait, its `created_at` to `started_at`, longest first. The run's
-/// own `created_at` to `run_started_at` is no wait: GitHub sets the two equal. A re-run attempt's
-/// record gives every job the attempt's `created_at`, but a job carried over from an older attempt
-/// keeps its old `started_at`, before that: it has no wait in this attempt, nor has a job not started.
+/// A job's runner wait, its `created_at` to `started_at`. The run's own `created_at` to
+/// `run_started_at` is no wait: GitHub sets the two equal. A re-run attempt's record gives every job
+/// the attempt's `created_at`, but a job carried over from an older attempt keeps its old
+/// `started_at`, before that: it has no wait in this attempt, nor has a job not started.
+fn job_wait(j: &Job) -> Option<i64> {
+    let d = ts(&j.started_at)? - ts(&j.created_at)?;
+    (d >= 0).then_some(d)
+}
+
+/// Each archived job's runner wait, longest first.
 fn job_waits(rec: &Record) -> Vec<(&str, i64)> {
     let mut w: Vec<(&str, i64)> = rec
         .jobs
         .iter()
-        .filter_map(|j| {
-            let d = ts(&j.started_at)? - ts(&j.created_at)?;
-            (d >= 0).then_some((j.job.as_str(), d))
-        })
+        .filter_map(|j| Some((j.job.as_str(), job_wait(j)?)))
         .collect();
     w.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     w
@@ -459,6 +476,11 @@ fn began_of(r: &Run) -> i64 {
     }
 }
 
+/// When a cut's first run began; none with no run.
+fn start_of(rs: &[&Run]) -> Option<i64> {
+    rs.iter().map(|r| began_of(r)).min()
+}
+
 /// First start to last end of a cut's runs; none while any is live, or with no run.
 fn wall_of(rs: &[&Run]) -> Option<i64> {
     if rs.is_empty() || !rs.iter().all(|r| r.done()) {
@@ -468,18 +490,20 @@ fn wall_of(rs: &[&Run]) -> Option<i64> {
         .iter()
         .filter_map(|r| r.ended_at.as_deref().and_then(crate::fleet::ts))
         .max()?;
-    let start = rs.iter().map(|r| began_of(r)).min()?;
-    Some((end - start).max(0))
+    Some((end - start_of(rs)?).max(0))
 }
 
-/// `now` against `before`, signed: `+2m10`, `-45s`, `same`; `-` when either is unknown.
-fn vs_text(now: Option<i64>, before: Option<i64>) -> String {
-    let (Some(a), Some(b)) = (now, before) else {
-        return "-".into();
-    };
-    match a - b {
-        0 => "same".into(),
-        d => format!(
+/// `now` minus `before`; none when either is unknown.
+fn vs(now: Option<i64>, before: Option<i64>) -> Option<i64> {
+    Some(now? - before?)
+}
+
+/// A difference signed: `+2m10`, `-45s`, `same`; `-` when unknown.
+fn vs_text(d: Option<i64>) -> String {
+    match d {
+        None => "-".into(),
+        Some(0) => "same".into(),
+        Some(d) => format!(
             "{}{}",
             if d > 0 { "+" } else { "-" },
             took_text(Some(d.abs()))
@@ -501,13 +525,15 @@ fn timed(
             let took = r.and_then(took_of);
             let wait = r.and_then(|r| wait_of(r, records));
             let before = older.iter().find_map(|o| newest_of(o, w)).and_then(took_of);
+            let vs = vs(took, before);
             Timing {
                 took,
                 took_text: Shown::note(&took_text(took)),
                 wait,
                 wait_text: Shown::note(&took_text(wait)),
                 attempts: r.map_or(0, |r| r.attempt),
-                vs_text: Shown::note(&vs_text(took, before)),
+                vs,
+                vs_text: Shown::note(&vs_text(vs)),
             }
         })
         .collect()
@@ -546,6 +572,7 @@ fn cut_rows(
                 .iter()
                 .find(|o| !o.is_empty())
                 .and_then(|o| wall_of(o));
+            let wall_vs = vs(wall, wall_before);
             let wait = wait_sum(rs, records);
             Cut {
                 app: project.to_string(),
@@ -558,7 +585,8 @@ fn cut_rows(
                 times: timed(rs, workflows, &older, records),
                 wall,
                 wall_text: Shown::note(&took_text(wall)),
-                wall_vs_text: Shown::note(&vs_text(wall, wall_before)),
+                wall_vs,
+                wall_vs_text: Shown::note(&vs_text(wall_vs)),
                 wait,
                 wait_text: Shown::note(&took_text(wait)),
                 reached_text: s.reached_text.clone(),

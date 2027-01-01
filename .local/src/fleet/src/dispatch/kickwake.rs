@@ -17,13 +17,15 @@ use super::pass::{
 };
 use super::restorepull::fill_day;
 use super::switch::{host_free, load_gates, Pass};
-use super::{roundnext, runnow, sys, verbs};
+use super::{runnow, sys, verbs};
 use crate::ask::sys::{run, Opt};
-use agent_core::files::{flock_polled, Mode};
+use agent_core::files::{flock_polled, report_write, Mode};
 use fleet_base::call::say;
+use fleet_base::clock::local_iso;
 use fleet_base::json::Value;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// KICK_WAIT_S's default: the longest a timed pass waits out a kick's hold (pass_wait). A kick's reads take about
@@ -71,7 +73,17 @@ fn invocation() -> String {
 
 /// dispatch_wake_mtime: the `.wake` mtime a read notes and compares, empty when it has none.
 fn wake_mtime(dir: &Path) -> String {
-    roundnext::mtime(&dir.join(".wake"))
+    mtime(&dir.join(".wake"))
+}
+
+/// The file's mtime as `stat -c %y` prints it (dispatch-wake.sh dispatch_wake_mtime), empty for none.
+pub(super) fn mtime(file: &Path) -> String {
+    let Ok(m) = file.metadata() else {
+        return String::new();
+    };
+    let at = local_iso(m.mtime());
+    let (day, clock, zone) = (&at[..10], &at[11..19], &at[19..]);
+    format!("{day} {clock}.{:09} {zone}", m.mtime_nsec())
 }
 
 /// The wake's words, `<epoch> <why>` (dispatch_wake), its first line cut to WAKE_WORDS.
@@ -87,9 +99,13 @@ fn wake_words(dir: &Path) -> String {
         .collect()
 }
 
-/// .wake-read <INVOCATION_ID> <seen>: this run's note of the wake it read; a failed write notes nothing.
+/// .wake-read <INVOCATION_ID> <seen>: this run's note of the wake it read; a failed write is said, and notes nothing.
 fn wake_note(dir: &Path, seen: &str) {
-    let _ = std::fs::write(dir.join(".wake-read"), format!("{} {seen}\n", invocation()));
+    let note = dir.join(".wake-read");
+    report_write(
+        &note,
+        std::fs::write(&note, format!("{} {seen}\n", invocation())),
+    );
 }
 
 /// dispatch_wake_unread <dir> <id>: true when `.wake` moved after the read `.wake-read` notes, that note run `id`'s.
@@ -172,7 +188,10 @@ pub fn pass_waiting(pass: &Pass) -> bool {
 /// timeout, so no thread is left to take the lock later (flock_polled); bash closed the fd.
 pub fn pass_wait(pass: &Pass, f: File) -> Option<File> {
     let mark = pass.dir.join(".pass-wait");
-    let _ = std::fs::write(&mark, format!("{}\n", std::process::id()));
+    report_write(
+        &mark,
+        std::fs::write(&mark, format!("{}\n", std::process::id())),
+    );
     let held = flock_polled(f, Mode::Exclusive, kick_wait_s())
         .ok()
         .flatten();
@@ -369,7 +388,8 @@ pub(crate) fn cmd_kick(pass: &mut Pass) -> Result<i32, String> {
     }
     // The mark tells a timed pass the lock is a kick's, held for seconds: it waits (cmd_run).
     if locked {
-        let _ = std::fs::write(pass.dir.join(".kick"), "");
+        let kick = pass.dir.join(".kick");
+        report_write(&kick, std::fs::write(&kick, ""));
     }
     // An Err ends the rounds, not the kick: `.kick` goes and the outcome settles FAILED, or a timed pass
     // waits on a stale mark and the unit reads STALLED.
@@ -391,6 +411,10 @@ pub(crate) fn cmd_kick(pass: &mut Pass) -> Result<i32, String> {
             return Err(e);
         }
     };
+    // Past the locks: the next kick or pass may start beside the last rounds' pushes and pulls.
+    if pass.tails.wait() {
+        pass_mark(pass, "round tails")?;
+    }
     steps_said(pass);
     Ok(rc)
 }
@@ -762,6 +786,20 @@ mod tests {
 
     fn dir(tag: &str) -> Scratch {
         Scratch::new(&format!("kickwake-{tag}"))
+    }
+
+    #[test]
+    fn the_mtime_reads_as_stat_prints_it() {
+        let d = dir("stat");
+        let w = d.join(".wake");
+        assert_eq!(mtime(&w), "");
+        fs::write(&w, "x").unwrap();
+        let mut stat = std::process::Command::new("stat");
+        let stat = fleet_base::output(stat.args(["-c", "%y"]).arg(&w)).unwrap();
+        assert_eq!(
+            mtime(&w),
+            String::from_utf8(stat.stdout).unwrap().trim_end()
+        );
     }
 
     #[test]

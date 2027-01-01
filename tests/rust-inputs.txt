@@ -60,17 +60,15 @@
 .local/src/hub-core    .local/src/hub-tui/src/
 .local/src/hub-core    .local/src/docs/stages.md
 .local/src/hub-core    tests/agent-web/tilecast-schema.sh
+.local/src/hub-core    tests/agent-web/tilecast.rev
 .local/src/hub-core    .config/areas/groups
 .local/src/hub-core    .config/spend-work/classes
-.local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/lib/end-reasons.conf
 .local/src/fleet       tests/fixtures/fix-human-stamp.tsv
 .local/src/fleet       tests/fixtures/human-merges-pr.tsv
 .local/src/fleet       .local/lib/chain-kpis.conf
 .local/src/fleet       .local/lib/board-keys.sh
-.local/src/fleet       .local/lib/triage-routes.sh
 .local/src/fleet       .local/lib/fleet-hosts.sh
-.local/src/fleet       .local/lib/main-state.sh
 .local/src/fleet       .local/lib/fleet-worker-panel.sh
 .local/src/fleet       .local/lib/dotfiles-repos.sh
 .local/src/fleet       tests/fixtures/ci-failures-kubelet-exec/
@@ -107,6 +105,7 @@
 .local/src/fleet       .stow-local-ignore
 .local/src/fleet       .config/inbox-triage/rules/priority-reasons.tsv
 .local/src/fleet       .config/fleet-dispatch/run-types.json
+.local/src/fleet       .config/fleet-dispatch/kinds.json
 .local/src/hub-core    .local/src/Cargo.toml
 .local/src/hub-core    .local/src/Cargo.lock
 .local/src/hub-tui     .local/src/Cargo.toml

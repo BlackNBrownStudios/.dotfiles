@@ -305,7 +305,7 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
         )?;
     }
     if !a.running {
-        let mut e = Eval::new(w);
+        let e = Eval::new(w);
         out.under_way = admit::land_step(a.caller_item, a.title, a.line, a.pr, |r| e.pr_state(r));
     }
     if !a.running && (!a.held.is_empty() || !a.pull || !a.from.starts_with("board:")) {
@@ -636,8 +636,11 @@ mod tests {
         assert!(got.held_board, "the human's add waits on dep: {got:?}");
         assert!(got.gates.split(' ').any(|g| g == "after/ar-7"), "{got:?}");
         a.after = "rowless";
-        let e = admit(&w, &a, || unreachable!()).unwrap_err();
-        assert!(e.starts_with("cannot hold new on the board"), "{e}");
+        let got = admit(&w, &a, || unreachable!("no land step")).unwrap();
+        assert_eq!(
+            (got.held_board, got.gates.as_str()),
+            (true, "after/rowless")
+        );
         // NEGATIVE CONTROL: a job keeps its hold in queued/ (no row carries --run), dispatch's own add
         // is the reap's, and an add that can start now is queued.
         (a.after, a.mode) = ("dep", "job");

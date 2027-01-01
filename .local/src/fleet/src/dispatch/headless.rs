@@ -13,8 +13,8 @@ use super::key_text;
 use super::marks::set;
 use super::mergeask::short;
 use super::op::{item, text_out, Ops};
+use super::stage::plan_land_args;
 use super::sys::{forge_pr, is_repo_ref, logline, pr_dir, split_ref};
-use super::validate::plan_land_args;
 use crate::ask::sys::{run, Opt};
 use fleet_base::json::Value;
 
@@ -135,7 +135,8 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
 /// head, with no call: a spent start again, a run that ended here, another host's run started again once
 /// already or not yet, or a start (fresh, or a failed start's try again). A start that failed left the
 /// stamp as it was, so its stamp names no run. A stamp with no host word names no other host. One that says
-/// `queue` ended when its PR entered the merge queue, so no host has a run of it to ask about.
+/// `queue` ended when its PR entered the merge queue, so no host has a run of it to ask about. One held on a red
+/// base did nothing yet, whatever stopped a run before it: it starts (redhold.rs held it while the base read red).
 #[derive(Debug, PartialEq)]
 enum Class<'a> {
     Spent,
@@ -145,12 +146,31 @@ enum Class<'a> {
     Start,
 }
 
+/// The item's landing ended leaving its PR to dispatch (agent-land run/handoff.rs): in a merge queue (`<head> <host>
+/// queue`) or held on a red base (`<head> <host> red <base>`).
+pub(super) fn left_to_dispatch(it: &Value) -> bool {
+    matches!(
+        key_text(it, "headless_land").split(' ').nth(2),
+        Some("queue" | "red")
+    )
+}
+
+/// The base whose red ended the landing of HEAD before it merged anything, None for any other end or head.
+pub(super) fn held_on<'a>(stamp: &'a str, head: &str) -> Option<&'a str> {
+    let mut words = stamp.split(' ');
+    let here = words.next() == Some(head) && words.nth(1) == Some("red");
+    words.next().filter(|base| here && !base.is_empty())
+}
+
 /// The landing ended by putting its PR in the merge queue (`<head> <host> queue`, agent-land run/handoff.rs).
 fn queued(stamp: &str) -> bool {
     stamp.split(' ').nth(2) == Some("queue")
 }
 
 fn class<'a>(stamp: &'a str, head: &str, host: &str, was: &Stop) -> Class<'a> {
+    if held_on(stamp, head).is_some() {
+        return Class::Start;
+    }
     if was.spent() {
         return Class::Spent;
     }
@@ -459,8 +479,8 @@ fn plan_words(args: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        class, headless_land, invocation, land_args, one_repo_ref, plan_words, said, Class, Held,
-        Land, Stop,
+        class, headless_land, held_on, invocation, land_args, left_to_dispatch, one_repo_ref,
+        plan_words, said, Class, Held, Land, Stop,
     };
     use fleet_base::json::Value;
 
@@ -525,6 +545,45 @@ mod tests {
             assert!(!at(v).spent(), "{v}");
         }
         assert!(!at("ended abc1234 why").failed() && !at("start def5678").failed());
+    }
+
+    #[test]
+    fn a_landing_left_to_dispatch_is_named_by_how_it_ended() {
+        let left = |stamp: &str| {
+            left_to_dispatch(&Value::obj(vec![(
+                "headless_land",
+                Value::Str(stamp.into()),
+            )]))
+        };
+        assert!(left("abc host queue") && left("abc host red main"));
+        assert!(!left("abc host") && !left(""));
+        assert_eq!(held_on("abc host red main", "abc"), Some("main"));
+        // NEGATIVE CONTROLS: a fix pushed since, a queue's end, a run's stamp, one that names no base
+        for stamp in [
+            "old host red main",
+            "abc host queue",
+            "abc host",
+            "abc host red",
+            "",
+        ] {
+            assert_eq!(held_on(stamp, "abc"), None, "{stamp}");
+        }
+    }
+
+    /// The base is green again: the held PR lands headless, whatever stopped an earlier run of its head.
+    #[test]
+    fn a_landing_a_red_base_ended_starts_again_on_any_host() {
+        for stop in ["", "ended abc why", "start abc again", "elsewhere abc"] {
+            let was = Stop::of(
+                &Value::obj(vec![("land_stop", Value::Str(stop.into()))]),
+                "abc",
+            );
+            assert_eq!(
+                class("abc far red main", "abc", "me", &was),
+                Class::Start,
+                "{stop}"
+            );
+        }
     }
 
     #[test]

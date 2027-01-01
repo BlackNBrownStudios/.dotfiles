@@ -84,8 +84,7 @@ fn with_board(mut c: Card, board: Option<&BoardCount>) -> Card {
     c = c
         .part("Next", s.next, Level::Ok)
         .part("Planned", s.planned, Level::Ok)
-        .part("Scheduled", s.scheduled, Level::Ok)
-        .part("On you", s.human, Level::Ok);
+        .part("Scheduled", s.scheduled, Level::Ok);
     if s.stuck > 0 {
         c = c.part("Stuck", s.stuck, Level::Warn);
     }

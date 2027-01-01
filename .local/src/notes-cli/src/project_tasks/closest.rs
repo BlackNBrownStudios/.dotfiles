@@ -3,8 +3,8 @@
 //! A session's follow-up is a paragraph; the row triage files for it is a title of about eight
 //! words, with the paragraph kept under it. Scored title against title ([`share`]), a paragraph
 //! never reaches [`MIN_SIMILAR`] of the row it repeats, so triage was shown no candidate for 288 of
-//! the 313 follow-ups it filed on 2026-12-20 to 12-22 and filed one fault up to seven times
-//! (ar-11563). So a row's own lines are read too, and a word counts by how few rows hold it. The
+//! the 313 follow-ups it filed on 2026-12-20 to 12-22 and filed one fault up to seven times.
+//! So a row's own lines are read too, and a word counts by how few rows hold it. The
 //! floor is the same [`MIN_SIMILAR`]: of 40 follow-ups of those days whose twin was open when they
 //! were filed it lists the twin for 36 (2 by title alone), and the median line is shown 1 row.
 
