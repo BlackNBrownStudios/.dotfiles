@@ -246,7 +246,7 @@ fn cmd_ptask(
     name: &str,
     owner: Option<Lane>,
     exact: bool,
-    sub: Option<PtaskCmd>,
+    mut sub: Option<PtaskCmd>,
 ) -> Result<i32> {
     let name = project_map::canonical(name);
     let lane = owner.unwrap_or(Lane::Human);
@@ -259,7 +259,7 @@ fn cmd_ptask(
         }
     };
     // A choice is an ask: posted before the lock, which the ask's own `notes ptask add` may take.
-    if let Some(rc) = crate::ptask_decision(log, &name, lane, owner, &sub)? {
+    if let Some(rc) = crate::ptask_decision(prof, log, &name, lane, owner, exact, &mut sub)? {
         return Ok(rc);
     }
     let _lock = write_lock(prof, &sub)?;
@@ -379,6 +379,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
                 details: detail,
             },
         },
+        gated: ctx.writer.is_automated(),
     };
     project_tasks::file(ctx.prof, ctx.log, ctx.name, &inbox_pick(ctx, &query)?, &how)
 }
@@ -491,6 +492,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         ids,
         later,
         waiting,
+        dropped,
         epics,
         weigh: _,
     } = cmd
@@ -501,6 +503,8 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         board::print_version(&v, &projects, json)
     } else if !ids.is_empty() {
         board::print_ids(&ids)
+    } else if dropped {
+        board::print_dropped()
     } else if epics {
         board::print_epics()
     } else if json {

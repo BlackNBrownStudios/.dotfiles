@@ -164,7 +164,7 @@ fn last(out: &str) -> &str {
         .unwrap_or("")
 }
 
-/// reconcile_plans ticks the phases each orphan's taken rows already closed, then files, every pass and with
+/// reconcile_plans settles the phases whose rows other work closed or the human dropped, then files, every pass and with
 /// no daily cap, the loose rows (reconcile_loose) and then each orphan of every approved plan, of any age, that
 /// no session holds, the newest first. plan-approved files a chain at approval, so the orphans that reach this
 /// are a plan approved in a session the hook could not file from. An add the epic gate held is run again first
@@ -570,7 +570,7 @@ mod tests {
             "x\nagent-queue: --plan /p/o.md: could not read its Phases checklist: no  Phases #3\n";
         assert_eq!(refusal(out).as_deref(), Some("no  Phases 3"));
         assert_eq!(
-            refusal("agent-queue: cannot hold orphan-p3 on the board"),
+            refusal("agent-queue: game has no board row to file this on"),
             None
         );
     }

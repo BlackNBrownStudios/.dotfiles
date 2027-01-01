@@ -19,12 +19,9 @@ pub struct Row {
 }
 
 impl Row {
-    /// The id that opens its marker (`<!-- id:<id>`), None for a row with none.
-    pub fn id(&self) -> Option<&str> {
-        let at = self.raw.find("<!-- id:")? + "<!-- id:".len();
-        let id = &self.raw[at..];
-        let id = &id[..id.find(' ').unwrap_or(id.len())];
-        (!id.is_empty()).then_some(id)
+    /// Its row id, None for a row with none.
+    pub fn id(&self) -> Option<String> {
+        agent_core::sheet_rows::row_id(&self.raw)
     }
 
     /// Whether it is being done (`- [/]`).
@@ -132,7 +129,7 @@ pub fn key_rows<'a>(board: &'a [Row], key: &str, members: &str) -> Vec<&'a Row> 
     board
         .iter()
         .filter(|r| r.origin == WRITER)
-        .filter(|r| r.id().is_some_and(|id| ids.iter().any(|i| i == id)))
+        .filter(|r| r.id().is_some_and(|id| ids.contains(&id)))
         .collect()
 }
 
@@ -273,7 +270,7 @@ pub fn twins(board: &[Row], keys: &[&str], members: &str) -> Vec<Twin> {
         for r in key_rows(board, k, members) {
             let Some(id) = r.id() else { continue };
             let t = Twin {
-                id: id.to_string(),
+                id,
                 doing: r.started(),
                 text: r.text.clone(),
             };
@@ -317,21 +314,7 @@ pub fn named_row(err: &str) -> Option<String> {
         .filter(|l| {
             l.starts_with("already open on ") || l.starts_with("near-duplicate of an open row on ")
         })
-        .find_map(|l| {
-            // sed's greedy `.*<!-- ([^>]* )?id:`: the last marker that names an id, and its last id
-            l.rmatch_indices("<!-- ").find_map(|(at, _)| {
-                let marker = &l[at + 5..];
-                let marker = &marker[..marker.find('>').unwrap_or(marker.len())];
-                marker
-                    .rmatch_indices("id:")
-                    .find(|(i, _)| *i == 0 || marker.as_bytes()[i - 1] == b' ')
-                    .map(|(i, _)| {
-                        let v = &marker[i + 3..];
-                        v[..v.find(' ').unwrap_or(v.len())].to_string()
-                    })
-                    .filter(|v| !v.is_empty())
-            })
-        })
+        .find_map(agent_core::sheet_rows::row_id)
 }
 
 /// Whether a line of `rows` carries `id` in a marker (`<!-- ([^>]* )?id:<id> `).

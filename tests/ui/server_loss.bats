@@ -28,7 +28,6 @@ setup() {
   echo "desk $MDIR" > "$TMUX_SERVERS_DIR/$SRV.conf"
   ln -sf "$REPO_ROOT/.local/bin/tmx" "$SANDBOX/bin/tmx"
   printf '#!/usr/bin/env bash\necho "agent-notify $*" >> "$HOME/pages"\n' > "$SANDBOX/bin/agent-notify"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/claude-acct"
   printf '#!/usr/bin/env bash\ncat "$HOME"/panel.* 2>/dev/null\nexit 0\n' > "$SANDBOX/bin/agent-panel"
   cat > "$SANDBOX/bin/claude" <<'FAKE'
 #!/usr/bin/env bash

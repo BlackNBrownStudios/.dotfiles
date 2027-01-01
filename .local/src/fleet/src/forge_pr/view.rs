@@ -35,6 +35,39 @@ pub(super) fn view(sys: &Sys, r: &str, checkout: &str, fields: &str, jq: &str) -
     }
 }
 
+/// How many checks of a PR `gh pr list` reads; `gh pr view` pages through them all.
+const LIST_CHECKS: usize = 100; // mechanism: the page size gh's own query asks for
+
+/// open: the open PRs of a GitHub REPO with FIELDS, a JSON object a line, in one gh call, so a caller with many
+/// PRs of one repo spends one request and not one each (the App's secondary limit, ar-13061).
+/// A PR with LIST_CHECKS checks or more is left out: the list cut its rollup there, and a red past the cut would
+/// read green. 1 for a repo that lands on Forgejo and for a list gh could not read, its reason on stderr.
+pub(super) fn open(sys: &Sys, repo: &str, checkout: &str, fields: &str) -> Ran {
+    if ref_forgejo(sys, &format!("{repo}#0"), checkout) != Err(1) {
+        return Ran::none(1);
+    }
+    let fields = format!("number,{fields}");
+    let pick =
+        format!(".[] | select((.statusCheckRollup // []) | length < {LIST_CHECKS}) | tojson");
+    let r = sys.run_in(
+        None,
+        &[
+            "gh", "pr", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", &fields,
+            "-q", &pick,
+        ],
+        None,
+        &[],
+    );
+    match r.ok() {
+        true => r,
+        false => Ran {
+            code: 1,
+            out: String::new(),
+            ..r
+        },
+    }
+}
+
 fn named(fields: &str, f: &str) -> bool {
     fields.split(',').any(|x| x == f)
 }
