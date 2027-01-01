@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn gitlinks_are_the_entries_of_mode_160000() {
-        let out = b"100644 aa 0\tqueue/160000 x.md\0160000 bb 0\tplans/w t\0";
+        let out = b"100644 aa 0\tqueue/160000 x.md\x00160000 bb 0\tplans/w t\0";
         assert_eq!(super::gitlinks(out), vec!["plans/w t"]);
     }
 }
