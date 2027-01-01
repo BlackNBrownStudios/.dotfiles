@@ -11,6 +11,7 @@ h3.sec { font-size: var(--fs-md); font-weight: 600; margin-top: var(--sp-4); }
 
 /* An error block (errPanel); empty, it keeps a line's height as a live region. */
 .err { color: var(--wait); font-size: var(--fs-sm); min-height: 1em; }
+.err.warn { color: var(--busy); }
 
 /* A fold (fold with class cfold): a quiet summary, spaced from its body while open. */
 details.cfold { margin: var(--sp-2) 0; }
