@@ -513,9 +513,8 @@ mod tests {
         for line in ["b1", "b2", "b3"] {
             l.append("razer", line, 1).unwrap();
         }
-        assert_eq!(
-            l.tail_cut(100).unwrap().1,
-            false,
+        assert!(
+            !l.tail_cut(100).unwrap().1,
             "nothing was left out when every line fits"
         );
         let (text, cut) = l.tail_cut(6).unwrap();
