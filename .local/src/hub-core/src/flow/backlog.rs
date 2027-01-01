@@ -187,6 +187,7 @@ fn cells(r: &Row) -> Vec<Cell> {
 mod tests {
     use super::*;
     use crate::table::Row as _;
+    use agent_core::board_feed;
 
     /// The table's columns are the task rows' own, so the web's search and sort keys name them.
     #[test]
