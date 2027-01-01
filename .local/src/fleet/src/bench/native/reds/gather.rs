@@ -157,6 +157,7 @@ fn board_rows(cache: &Cache) -> Result<Vec<String>, ()> {
 /// may be missing from live (a fix can read fixed while its red is not gone) and a miss its board
 /// row owns reads unowned. Err, after saying why, when the queue or the titles cannot be read.
 pub fn reds_json(cache: &Cache, now: i64, days: i64) -> Result<(Vec<Value>, bool), ()> {
+    hold::keep_days(days);
     let fail = |e: String| io::say(&format!("reds: {e}"));
     let items = queue_items(cache, now, days).map_err(|_| {
         io::say(&format!(

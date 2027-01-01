@@ -52,7 +52,7 @@ pub fn main(_args: &[String]) -> i32 {
     let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
     let cwd = s("cwd");
     let text = plans::read(plan).unwrap_or_default();
-    let reg = Registry::load();
+    let reg = Registry::from_path(&crate::map_path());
     let project = reg
         .as_ref()
         .and_then(|r| plan_project(&text, r, &run))

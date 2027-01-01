@@ -527,7 +527,10 @@ fn epics(r: &Run) -> String {
 fn reds(r: &Run) -> String {
     match conf::whole("REDS_DAYS") {
         Ok(days) => super::reds::gather::counts(r.cache, r.t, r.fix, days),
-        Err(_) => "reds_unfixed=?\nred_fix_min_p50=?\n".into(),
+        Err(e) => {
+            io::say(&format!("reds: {e}"));
+            "reds_unfixed=?\nred_fix_min_p50=?\n".into()
+        }
     }
 }
 

@@ -343,7 +343,7 @@ pub(super) const PHASE_ENV: [&str; 4] = [
 /// set one is a spoof or a stale export; it is said, never silent, and removed so no notes call this
 /// add makes sees a claimed one.
 fn drop_phase_env() {
-    if std::env::var_os("AQ_ITEM_PLAN").is_some_and(|v| !v.is_empty()) {
+    if !fleet_base::var("AQ_ITEM_PLAN").is_empty() {
         eprintln!(
             "agent-queue: AQ_ITEM_PLAN ignored: only add --plan sets a plan context; this add files as a plain add"
         );

@@ -542,7 +542,7 @@ impl<'a> Pass<'a> {
     ) -> Result<Pass<'a>, String> {
         // Unset is no empty list: a walk without the human-merge list would hold nothing.
         for hold in ["DISPATCH_T3_SKIP", "DISPATCH_CLEANUP_NOT"] {
-            if std::env::var_os(hold).is_none() {
+            if fleet_base::exported::var_os(hold).is_none() {
                 return Err(format!("walk: {hold} is unset"));
             }
         }
