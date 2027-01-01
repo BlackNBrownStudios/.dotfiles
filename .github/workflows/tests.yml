@@ -17,7 +17,7 @@ name: shell tests
 on:
   # No push trigger: main's full suite is the schedule, every three hours (ci.md); a push run per merge was 12%
   # of runner-hours (ar-7175). A cache key change runs cold until then: dispatch on main to warm it.
-  # main-fronts.yml dispatches it when a merge around the queue left no fronts on main (ar-11871).
+  # main-fronts.yml dispatches it with fronts-only when a merge around the queue left no fronts on main (ar-11871).
   pull_request:
     types: [opened, synchronize, reopened]
   # The merge queue runs every test on main plus the entries ahead, all hosted, so a stopped home cluster never
@@ -28,11 +28,19 @@ on:
     - cron: '17 4 * * *'                    # 04:17 UTC: the full suite plus the drift sweep (SWEEP below)
     - cron: '17 1,7,10,13,16,19,22 * * *'   # the full suite at the other three-hour marks
   workflow_dispatch:
+    inputs:
+      # Builds and saves main's fleet fronts and runs no suite: image, queue-bin and queue-bin-save alone, in a
+      # group of its own commit, so a newer main no longer replaces it while pending (ar-13118).
+      fronts-only:
+        type: boolean
+        default: false
 
 # Never cancel a run on main (a full suite) or a queue run. The event and cron are in the group so a manual or
 # late run cannot replace the pending 04:17 sweep; group-alive and queue-guard stop a dropped queue group's run.
+# A fronts-only run is grouped by its commit: in the one manual group each newer main replaced the pending run
+# behind a 45-minute sweep, 5 in a row on 2026-12-31, and private PRs found no fronts (ar-13118).
 concurrency:
-  group: shell-tests-${{ github.ref }}-${{ github.event_name }}${{ github.event.schedule }}
+  group: shell-tests-${{ github.ref }}-${{ github.event_name }}${{ github.event.schedule }}${{ inputs.fronts-only && format('-fronts-{0}', github.sha) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}
 
 # A container job falls back to sh, where dash read `files=$(<file)` as empty and every shard ran no test, green (ar-6186).
@@ -179,7 +187,7 @@ jobs:
       fail-before-base-cached: ${{ steps.core.outputs.cache-hit == 'true' && vars.CI_REGISTRY != '' && secrets.CI_REGISTRY_PASSWORD != '' }}
     # The one place a drift sweep is decided: the 04:17 schedule run and a manual run.
     env:
-      SWEEP: ${{ github.event.schedule == '17 4 * * *' || github.event_name == 'workflow_dispatch' }}
+      SWEEP: ${{ github.event.schedule == '17 4 * * *' || (github.event_name == 'workflow_dispatch' && !inputs.fronts-only) }}
     steps:
       # The run's one image week: a consumer that read its own clock pulled last week's tag past Monday 00:00 UTC (ar-10929).
       - id: week
@@ -401,7 +409,7 @@ jobs:
   fast:
     name: fast tier (${{ matrix.shard }})
     needs: [image, queue-bin]
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' }}
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && !inputs.fronts-only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 17   # the shard step's own 10-minute guard, plus the setup and the upload
     env:
@@ -412,7 +420,7 @@ jobs:
       # A PR's run and main's full run name every red.
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["unit 1/2", "unit 2/2", "integ 1/1"]' || '["unit 1/24", "unit 2/24", "unit 3/24", "unit 4/24", "unit 5/24", "unit 6/24", "unit 7/24", "unit 8/24", "unit 9/24", "unit 10/24", "unit 11/24", "unit 12/24", "unit 13/24", "unit 14/24", "unit 15/24", "unit 16/24", "unit 17/24", "unit 18/24", "unit 19/24", "unit 20/24", "unit 21/24", "unit 22/24", "unit 23/24", "unit 24/24", "integ 1/6", "integ 2/6", "integ 3/6", "integ 4/6", "integ 5/6", "integ 6/6"]') }}
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["unit 1/2", "unit 2/2", "integ 1/1"]' || '["unit 1/9", "unit 2/9", "unit 3/9", "unit 4/9", "unit 5/9", "unit 6/9", "unit 7/9", "unit 8/9", "unit 9/9", "integ 1/4", "integ 2/4", "integ 3/4", "integ 4/4"]') }}
     steps:
       - &group-alive
         name: The merge group is still in the queue
@@ -489,7 +497,7 @@ jobs:
   ui:
     name: ui tier (tmux ${{ matrix.tmux }}, container)
     needs: [image, queue-bin]
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' && !inputs.fronts-only }}
     runs-on: &job-pod ${{ fromJSON(needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || (github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"')) }}
     # One ref per matrix tmux (the image job's ui-images); '' runs the job on the runner itself,
     # where tests/docker.sh runs the tier in a container (a fork, no registry).
@@ -645,15 +653,18 @@ jobs:
           msg="bats results not drawn: checkout ${{ steps.checkout.outcome }}, download ${{ steps.junit.outcome }}, naming ${{ steps.tiers.outcome }}, reporter ${{ steps.draw.outcome }}"
           echo "::warning::$msg"
           echo "$msg" >>"$GITHUB_STEP_SUMMARY"
-      # A pull request saves no fronts and runs no ui tier; a merge queue run saves no fronts; fail-before runs when the image job says so.
+      # A pull request saves no fronts and runs no ui tier; a merge queue run saves no fronts; a fronts-only run
+      # runs no suite; fail-before runs when the image job says so.
       - name: Every gating job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
+          FRONTS_ONLY: ${{ inputs.fronts-only }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           idle='[]'
           [ "$GITHUB_EVENT_NAME" != pull_request ] || idle='["queue-bin-save", "ui"]'
           [ "$GITHUB_EVENT_NAME" != merge_group ] || idle='["queue-bin-save"]'
+          [ "$FRONTS_ONLY" != true ] || idle='["fast", "ui", "rust", "skills", "lint"]'
           jq -e --argjson idle "$idle" '(if .image.outputs["fail-before"] == "true" then $idle else $idle + ["fail-before"] end) as $idle
             | length > 0 and all(to_entries[]; .value.result == (if .key | IN($idle[]) then "skipped" else "success" end))' <<<"$NEEDS"
 
@@ -662,7 +673,7 @@ jobs:
   rust:
     name: rust crates (${{ matrix.part }})
     needs: image
-    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    if: ${{ !cancelled() && needs.image.result == 'success' && !inputs.fronts-only }}
     strategy:
       fail-fast: false
       matrix:
@@ -735,7 +746,8 @@ jobs:
         env:
           SKIP: ${{ matrix.part == 'tests' && 'CLIPPY=0' || matrix.part == 'lint' && 'RUST_TESTS=0' || '' }}
           PER_CRATE: ${{ github.event_name != 'pull_request' && matrix.part != 'tests' && 'CLIPPY_PER_CRATE=1' || '' }}
-        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"} ${PER_CRATE:+"$PER_CRATE"}
+          MAC: ${{ matrix.part != 'tests' && 'MAC_CHECK=1' || '' }}  # the macOS type check (tests/rust.sh, ar-13239)
+        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"} ${PER_CRATE:+"$PER_CRATE"} ${MAC:+"$MAC"}
       # The pre-push hook's cases that build a crate need the toolchain the fast image lacks. About 30 s.
       - name: Pre-push hook cases that need the toolchain
         if: matrix.part != 'tests'
@@ -749,12 +761,17 @@ jobs:
           packages=$(tests/rust.sh --packages .local/src/agent-web "${crates[@]}")
           tests/docker.sh --run env GATE_PACKAGES="$packages" \
             node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
+      # The next step's pinned archive: Forgejo is asked only on a miss (a moved pin, an evicted entry) (ar-13227).
+      - name: Tilecast archive
+        if: matrix.part != 'lint'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tests/.tilecast
+          key: tilecast-${{ hashFiles('tests/agent-web/tilecast.rev') }}
       # /widget.json's document (hub_core::widget_doc) checked against the Tilecast format's schema
-      # at the commit the script pins, with that repo's own checker. About 10 s.
+      # at the commit tests/agent-web/tilecast.rev pins, with that repo's own checker. About 10 s.
       - name: Tilecast schema
         if: matrix.part != 'lint'
-        env:
-          TILECAST_READ_TOKEN: ${{ secrets.TILECAST_READ_TOKEN }}
         run: |
           mapfile -t crates <"$RUNNER_TEMP/crates"
           packages=$(tests/rust.sh --packages .local/src/hub-core "${crates[@]}")
@@ -865,15 +882,24 @@ jobs:
           overwrite: true
           retention-days: 14
 
-  # queue-bin's fronts into the LAN registry for fail-before and the private repo's jobs, on the schedule and a
+  # queue-bin's fronts and notes into the LAN registry for fail-before and the private repo's jobs, on the schedule and a
   # manual run (main-fronts.yml copies a queue run's after the merge). Each step has its own limit inside the
-  # job's (ci_tier_uploads.bats). measured: 1008 restores p99 21 s, 222 pool downloads p99 33 s, 131 saves p99 14 s.
+  # job's (ci_tier_uploads.bats). measured: 1008 restores p99 21 s, 131 saves p99 14 s; 93 home-pool fleet-bin
+  # downloads under load (250 runs, 2026-12-31) p50 113 s, p99 204 s, max 223 s (ar-13079).
   queue-bin-save:
-    name: fleet fronts in the registry
+    name: ${{ matrix.set }} in the registry
     needs: queue-bin
     if: ${{ !cancelled() && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
     runs-on: *pool
-    timeout-minutes: 10
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {set: fronts, name: fleet-bin, artifact: fleet-bin, path: .local/src/target/release}
+          - {set: notes, name: notes-bin, artifact: test-bin, path: .local/src/target/debug}
+    env:
+      FLEET_BIN_SET: ${{ matrix.set }}   # what fleet-bin.sh's key and fronts name
     steps:
       - *group-alive
       # Text only, capped and run once more, as in image (ar-10713); the key reads git ids, which blob:none keeps.
@@ -901,23 +927,37 @@ jobs:
         timeout-minutes: 1
         uses: ./.github/actions/cargo-cache
         with:
-          name: fleet-bin
+          name: ${{ matrix.name }}
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # Two steps, each with its own limit: a composite's steps take none, so one 2-minute limit covered both of
+      # queue-bin's tries and a 113 s first pull left the retry 4 ms (runs 53048927395, 53049308996).
       - name: Download the front binaries
         id: fronts
         if: steps.bin.outputs.cache-hit != 'true'
-        timeout-minutes: 2
+        timeout-minutes: 4
+        continue-on-error: true
         uses: ./.github/actions/queue-bin
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
+      - name: Download the front binaries again after a stalled pull
+        id: fronts-again
+        if: steps.bin.outputs.cache-hit != 'true' && steps.fronts.outcome != 'success'
+        timeout-minutes: 4
+        uses: ./.github/actions/queue-bin
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
       - name: Save the front binaries
-        if: steps.fronts.outcome == 'success'
+        if: steps.fronts.outcome == 'success' || steps.fronts-again.outcome == 'success'
         timeout-minutes: 2
         uses: ./.github/actions/cargo-cache
         with:
           mode: save
-          name: fleet-bin
+          name: ${{ matrix.name }}
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
@@ -1026,7 +1066,7 @@ jobs:
   skills:
     name: skill lint (frontmatter + house rules)
     needs: [queue-guard, queue-bin]
-    if: *queue-clear
+    if: ${{ !cancelled() && needs.queue-guard.result != 'failure' && !inputs.fronts-only }}
     uses: ./.github/workflows/skill-lint.yml
     with:
       fronts: artifact
@@ -1035,7 +1075,7 @@ jobs:
   lint:
     name: shellcheck + house rules
     needs: image
-    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    if: ${{ !cancelled() && needs.image.result == 'success' && !inputs.fronts-only }}
     # Hosted, for its 4 cores: lint.sh runs one job a core, and a light pool pod books 1 (tests/cpus.sh).
     runs-on: ubuntu-24.04
     timeout-minutes: 15

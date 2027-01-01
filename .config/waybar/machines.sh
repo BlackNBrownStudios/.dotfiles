@@ -110,3 +110,4 @@ case "${1:-min}" in
     full) render full ;;
     *)    render min ;;
 esac
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views

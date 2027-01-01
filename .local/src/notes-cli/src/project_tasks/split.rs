@@ -225,7 +225,7 @@ fn with_line(content: &str, n: usize, line: &str) -> String {
 fn child_of(typed: &str, parent: &str, id: &str, shared: &[String]) -> Result<Child> {
     let (line, more) = typed.trim().split_once('\n').unwrap_or((typed.trim(), ""));
     let mut text = without_tags(
-        &without_origin(&md::without_agent_tag(line.trim())),
+        &without_carried_tags(&md::without_agent_tag(line.trim())),
         "from/",
     );
     if !projects::is_typed(&text) {
@@ -355,7 +355,7 @@ fn child_block(
 ) -> Result<Vec<String>> {
     let texts: Vec<String> = children.iter().map(|c| c.text.clone()).collect();
     let cur = version_in(dir, content);
-    let rows = new_rows(p, name, dir, &texts, None, cur, &[], &[])?;
+    let rows = new_rows(p, name, dir, &NewRows::of(&texts, cur))?;
     let mut block = Vec::new();
     for (row, child) in rows.into_iter().zip(children) {
         block.push(row);

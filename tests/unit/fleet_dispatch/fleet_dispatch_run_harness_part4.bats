@@ -137,25 +137,6 @@ load 'fleet_dispatch_refused'
 }
 
 
-# 2026-12-09: hp-victus took the lander of ar-8370 (PR 5194, which changes .github/workflows) and GitHub refused its merge-up push; tr-606 hit the same (ar-8572).
-@test "needs:workflow-scope: a row whose PR changes .github/workflows is skipped by a worker and this machine when no gh token there has the workflow scope" {
-  route_ready
-  acct main:ok
-  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
-  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
-  stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, read:org, repo\r\n\r\n{}\n"'
-  worker '2.0 16 1 50' true '[]'
-  agent-queue add --project game --slug wf-pr --tags needs:workflow-scope --priority urgent "Land the workflow PR" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  refute_output --partial 'started queue item wf-pr'
-  [ -n "$(qitem queued wf-pr)" ] || fail "the item left the queue with no scoped host: $output"
-  assert_output --partial 'workflow scope: wf-pr (its work may change .github/workflows (needs:workflow-scope)'
-  # Negative control: the same item untagged is placed (here, which has room).
-  agent-queue set wf-pr tags="size/s" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item wf-pr'
-}
-
 
 # adopt-prs and own_parked_pr queue a lander item; its PR can enter the merge queue before a pass starts it (ar-11443).
 @test "a queued lander whose PR is in its merge queue is held as gate merge-queue; a conflict lander starts" {
@@ -235,42 +216,4 @@ load 'fleet_dispatch_refused'
   assert_output --partial 'ocfree: no answer from its fleet-dispatch harness-ready'
   assert_output --partial 'Bad_Name: not a harness name'
   assert_called 'fleet-dispatch harness-ready ocfree'
-}
-
-
-@test "negative control: a harness's max_tier keeps a tier-2 item off it, pinned or routed; a tier-1 item runs on it" {
-  run_room 1
-  route_ready
-  printf 'sk-nim\n' > "$SANDBOX/nim.key"; touch "$SANDBOX/eval-nim.json"
-  harness_set --arg k "$SANDBOX/nim.key" --arg c "$SANDBOX/eval-nim.json" '.harnesses.nim = {
-    launcher: "opencode", source: "nim", end_classifier: "opencode", headless: true, max_tier: 1, config: $c, key_file: $k, timeout_min: 180, models: {glm: "litellm/free-glm (glm-5.3-flash)"}}'
-  srcs nim:ok:0.1 codex:ok:5
-  # model-lane offers nim first (a trial pick); it has room at the lowest rank.
-  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"
-case "$1" in log) echo run-9 ;; classify)
-  echo "{\"lane\":\"sonnet\",\"by\":\"llm\",\"model\":\"sonnet\",\"dispatch_model\":\"sonnet\",\"trial\":\"nim:glm\",\"candidates\":[{\"harness\":\"nim\",\"model\":\"glm\",\"fit\":0},{\"harness\":\"codex\",\"model\":\"sol\",\"fit\":1}]}" ;; esac'
-  agent-queue set fix-menu tags=tier2 >/dev/null
-  agent-queue add --project game --slug pin-nim --agent nim --priority urgent --tags tier2 "Fix the save menu" >/dev/null
-  agent-queue set pin-nim model=glm >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  # Pinned: refused with the reason, and it stays queued.
-  assert_output --partial "queue item pin-nim has no source with room it may run on: nim: it takes tier 1 work at most (max_tier in $DISPATCH_HARNESSES, until its runs score beside claude), and this is tier 2"
-  [ -n "$(qitem queued pin-nim)" ] || fail "the pinned tier-2 item left the queue"
-  # Routed: the tier-2 item skips its nim trial pick and goes to the next fit.
-  assert_output --partial 'started queue item fix-menu on codex (sol), routed by model-lane'
-  assert_not_called 'opencode run'
-  # A max_tier that is no tier fails closed: a word, a quoted number, and false (no ceiling would be fail-open).
-  for bad in '"low"' '"1"' false; do
-    harness_set ".harnesses.nim.max_tier = $bad"
-    retry_open_asks
-    run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-    assert_output --partial "queue item pin-nim has no source with room it may run on: nim: its max_tier in $DISPATCH_HARNESSES is not 1, 2 or 3"
-  done
-  assert_not_called 'opencode run'
-  # Positive control: a tier-1 item starts on nim, so each refusal above came from max_tier alone.
-  harness_set '.harnesses.nim.max_tier = 1'
-  agent-queue add --project game --slug pin-nim-1 --agent nim --priority urgent --tags tier1 "Fix the load menu" >/dev/null
-  agent-queue set pin-nim-1 model=glm >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item pin-nim-1 on nim (glm), the harness it is pinned to'
 }

@@ -30,6 +30,7 @@ use super::{
     admission, admit, brief, hold, owners, planscan, store, story, tags, waitpath, writers,
 };
 use agent_core::admission::Table;
+use agent_core::md;
 use fleet_base::call::Call;
 use fleet_base::clock;
 use project_map::Registry;
@@ -195,27 +196,12 @@ fn owners_shared(c: &Call, dir: &Path, q: &Checks) -> Step<()> {
     }
 }
 
-/// add_row_type: the conventional-commit type, area and title of the add's first line (`notes row
-/// parse`), all empty but the title when it does not parse.
-fn row_type(n: &dyn story::Notes, line: &str, slug: &str) -> (String, String, String) {
-    let (rc, out) = n.call(
-        "",
-        &["row", "parse"],
-        &story::Extra {
-            stdin: Some(line),
-            ..Default::default()
-        },
-    );
-    if rc != 0 || out.is_empty() {
-        eprintln!("agent-queue: notes row parse failed, so {slug} is untyped (an old notes? notes-bootstrap --build-only)");
-        return (String::new(), String::new(), line.to_string());
-    }
-    let f: Vec<&str> = first_line(&out).split('\t').collect();
-    let at = |i: usize| f.get(i).copied().unwrap_or("").to_string();
-    if at(3) == "1" {
-        (at(0), at(1), at(2))
-    } else {
-        (String::new(), String::new(), line.to_string())
+/// add_row_type: the conventional-commit type, area and title of the add's first line (the row
+/// grammar, `agent_core::md`), all empty but the title when it does not parse.
+fn row_type(line: &str) -> (String, String, String) {
+    match md::row_type_area(line) {
+        Some((ty, area)) => (ty, area, md::row_title(line)),
+        None => (String::new(), String::new(), line.to_string()),
     }
 }
 
@@ -906,7 +892,7 @@ impl Add<'_> {
         };
         warned.iter().for_each(|l| eprintln!("{l}"));
         // A row filed before this add takes the --priority the human's own add named, since the order
-        // reads the row (storyprio::row_prios). A session's add leaves a linked row as it is: every session names
+        // reads the row (storyprio::RowsRead). A session's add leaves a linked row as it is: every session names
         // a priority (ar-2943), and its "low" would demote the human's #urgent row.
         if self.has_story() && self.priority_given && !on(self.c, "--in-session") {
             if let Some(l) = storyprio::row_prio_write(self.n, path, &self.priority) {
@@ -1015,7 +1001,7 @@ impl<'a> Add<'a> {
             "" => &text,
             t => t,
         });
-        let (ctype, carea, ctitle) = row_type(n, line, &r.slug);
+        let (ctype, carea, ctitle) = row_type(line);
         Ok(Add {
             c,
             dir,

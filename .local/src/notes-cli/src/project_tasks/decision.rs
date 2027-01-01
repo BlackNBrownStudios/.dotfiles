@@ -22,7 +22,7 @@ const DEFAULT_OPTIONS: &str = "yes=go ahead|no=leave it as it is";
 
 /// Whether `text` is a `decide(area): title` row.
 fn is_decision(text: &str) -> bool {
-    projects::row_type_area(text).is_some_and(|(t, _)| t == "decide")
+    crate::md::row_type_area(text).is_some_and(|(t, _)| t == "decide")
 }
 
 /// Whether this add is posted as an ask: a `decide(` row, on the human lane, from an automated
@@ -51,7 +51,7 @@ fn post_args(name: &str, text: &str, details: &[String]) -> Result<Vec<String>> 
         words.pop();
     }
     let bare = words.join(" ");
-    let (_, _, title) = projects::row_prefix(&bare)
+    let (_, _, title) = crate::md::row_prefix(&bare)
         .with_context(|| format!("'{text}' is not `decide(area): title`"))?;
     let title = title.trim().trim_end_matches(['.', ':', '?']);
     let question = format!("{title}?");
@@ -134,7 +134,7 @@ pub(crate) fn ask_if_decision(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project_tasks::inbox_tests::vault;
+    use crate::project_tasks::inbox_tests::{scratch_add, vault};
 
     /// A stub `agent-ask`: one argument a line into `<root>/args`, then `out` and the exit code.
     fn stub(root: &Path, out: &str, code: i32) -> PathBuf {
@@ -327,13 +327,7 @@ mod tests {
         let e = intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            "decide(ui): rename it?",
-            &[],
-            None,
-            None,
-            Lane::Human,
-            &agent,
+            &scratch_add("decide(ui): rename it?", Lane::Human, &agent),
             None,
         )
         .unwrap_err();

@@ -1,4 +1,4 @@
-//! fleet-sessions' state document (`$FLEET_STATE_FILE`, schema in `docs/fleet-states.md`) as one
+//! fleet-sessions' state document (`$FLEET_STATE_FILE`, schema in `.local/src/fleet/docs/fleet-state.md`) as one
 //! type, so a reader names what it needs of the document and none re-parses it by key. A session
 //! row stays a `serde_json::Value`: each surface reads its own columns of it, and the schema owns
 //! their names. A missing or unreadable file is `None`; a document without a part gives the

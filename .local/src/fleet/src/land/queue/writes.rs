@@ -1,12 +1,12 @@
-//! The merge queue writes on scripted gh: dequeue, disarm, a failed review's drop (drop_failed) and the queue_stall
-//! stamp. These were agent_land_merge_queue.bats cases.
+//! The merge queue writes on scripted gh: dequeue, disarm, and a failed review's drop
+//! (drop_failed). These were agent_land_merge_queue.bats cases.
 
-use super::waits::{answer, HEAD};
+use super::enqueue::answer;
 use super::*;
 use fleet_base::test_util::calls::Script;
 
 /// The entry read (ENTRY_QUERY) a dequeue, a disarm and a drop make.
-const ENTRY: &str = "id state isInMergeQueue";
+const ENTRY: &str = "id state mergeable isInMergeQueue";
 const DEQUEUE_WRITE: &str = "-f id=PR_kw42 -f query=mutation($id: ID!) { dequeuePullRequest";
 const DISARM_WRITE: &str =
     "-f id=PR_kw42 -f query=mutation($id: ID!) { disablePullRequestAutoMerge";
@@ -170,57 +170,4 @@ fn negative_control_a_failed_review_of_a_pr_neither_queued_nor_armed_writes_noth
     let (s, note) = drop_of(&[FREE], 0);
     assert_eq!(note, None);
     assert_eq!(s.count("mutation"), 0);
-}
-
-/// ar-11415: a timed-out wait's stamp of ITEM with TRIES.
-fn stamp(item: &str, tries: u32) -> Result<(), String> {
-    let s = Stamp {
-        item,
-        busy: 75,
-        tries,
-    };
-    write_stamp(&s, HEAD)
-}
-
-#[test]
-fn a_stall_stamp_sets_the_items_queue_stall_to_its_head() {
-    let s = Script::new();
-    s.ok("agent-queue set", "");
-    assert_eq!(stamp("ship", 1), Ok(()));
-    assert_eq!(
-        s.log(),
-        [format!("agent-queue set ship queue_stall={HEAD}")]
-    );
-}
-
-#[test]
-fn a_stamp_that_fails_says_why_and_a_busy_store_is_tried_up_to_tries() {
-    let s = Script::new();
-    s.on("agent-queue set", 1, "", "agent-queue: no item nosuch\n");
-    assert_eq!(
-        stamp("nosuch", 3),
-        Err("agent-queue set exited 1: agent-queue: no item nosuch".into())
-    );
-    assert_eq!(s.count("agent-queue set"), 1);
-    let s = Script::new();
-    s.on("agent-queue set", 75, "", "store locked\n");
-    assert_eq!(
-        stamp("ship", 2),
-        Err("agent-queue set exited 75: store locked".into())
-    );
-    assert_eq!(s.count("agent-queue set"), 2);
-}
-
-#[test]
-fn negative_control_no_item_stamps_nothing() {
-    let s = Script::new();
-    stall_stamp(
-        &Stamp {
-            item: "",
-            busy: 75,
-            tries: 1,
-        },
-        HEAD,
-    );
-    assert!(s.log().is_empty());
 }

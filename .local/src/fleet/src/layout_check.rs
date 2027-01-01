@@ -213,7 +213,6 @@ fn check_repo(repo: &str, rev: Option<&str>) -> Result<Vec<String>, i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     fn rows(table: &str) -> Vec<String> {
         layout_rows(&format!("# A\n\n## Layout\n\n| Path | What |\n|---|---|\n{table}\n## Next\n| `ignored/` | x |\n"))
@@ -295,8 +294,7 @@ mod tests {
         std::fs::write(dir.join("unlisted/x"), "").unwrap();
         let d = dir.to_str().unwrap();
         for args in [vec!["init", "-q"], vec!["add", "-A"]] {
-            let mut cmd = Command::new("git");
-            cmd.arg("-C").arg(d).args(args);
+            let mut cmd = agent_core::forge::remote::git_cmd(d, &args);
             assert!(fleet_base::output(&mut cmd).unwrap().status.success());
         }
         let found = check_repo(d, None);

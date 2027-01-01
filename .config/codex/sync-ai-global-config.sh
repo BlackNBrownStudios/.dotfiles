@@ -400,3 +400,4 @@ fi
 # Mirror Claude agents + commands into OpenCode (skills/rules are read natively
 # by OpenCode from ~/.claude; agents/commands have no compat path).
 "$PUB/.config/codex/sync-opencode-claude-assets.sh"
+# Rust or bash: Rust: the AI config sync renders our rules, skills, hooks and agents into each CLI's home | carried by: ar-13005 (moth P18) | system: notes

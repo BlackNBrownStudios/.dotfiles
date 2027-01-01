@@ -279,6 +279,21 @@ EOF
   assert_output "$(printf '# Session wrap-up - one\n\n# Session wrap-up - two')"
 }
 
+@test "note from a scratchpad files under the project the session started in, not _unscoped (ar-13107)" {
+  # The session's Bash runs from a scratchpad; its own start dir (the live registry's cwd) names the project.
+  mkdir -p "$HOME/realproj" "$HOME/scratchpad" "$HOME/.claude/sessions"
+  export PROJECT_MAP_FILE="$BATS_TEST_TMPDIR/project-map.json"
+  jq -n --arg d "$HOME/realproj" '{paths: {($d): "realproj"}}' > "$PROJECT_MAP_FILE"
+  sleep 30 3>&- & local pid=$!
+  printf '{"pid":%s,"sessionId":"%s","cwd":"%s"}' "$pid" "$SID_A" "$HOME/realproj" > "$HOME/.claude/sessions/$pid.json"
+  printf '# Session wrap-up\n' > "$BATS_TEST_TMPDIR/a.md"
+  cd "$HOME/scratchpad"
+  CLAUDE_CODE_SESSION_ID="$SID_A" run "$WIND_DOWN" note "$BATS_TEST_TMPDIR/a.md"
+  kill "$pid" 2>/dev/null || true
+  assert_success
+  assert_output --regexp "^$HOME/\.agent/sessions/realproj/[0-9-]+-wind-down\.md$"
+}
+
 @test "note with no draft, or an empty one, refuses and writes nothing" {
   : > "$BATS_TEST_TMPDIR/empty.md"
   run "$WIND_DOWN" note "$BATS_TEST_TMPDIR/empty.md"

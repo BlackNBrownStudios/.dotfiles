@@ -23,11 +23,17 @@
 # newest first-parent commit that has them (FRONTS_BACK), the tools as they stood a few merges earlier,
 # as if the job had started then. A merge base, which must stay put, a checkout off main, and a main one no
 # walk served wait for the key (FRONTS_TRIES).
+# Env FLEET_BIN_SET=notes does all of this for the notes CLI instead, the debug build the bats cases run (queue-bin's
+# test-bin): its own key, as notes-cli builds from more than the fronts do. Unset is the fronts.
 # Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, the image job's fail-before-base and base-key) and action.yml beside this.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-REL=.local/src/target/release
+case "${FLEET_BIN_SET:-fronts}" in
+  fronts) NAME=fleet-bin CRATE=.local/src/fleet REL=.local/src/target/release ;;
+  notes) NAME=notes-bin CRATE=.local/src/notes-cli REL=.local/src/target/debug ;;
+  *) echo "fleet-bin: no set named $FLEET_BIN_SET (fronts, notes)" >&2; exit 2 ;;
+esac
 # A fetch of main's newest commit can come before main-fronts.yml has saved it: that run took p50 85 s, p99 263 s
 # from created to done (93 green runs to 2026-12-31), one that finds no queue run first builds them in a run of
 # its own, one that fails saves nothing, and the callers have 5 minutes. So a main checkout does not wait: it walks
@@ -41,13 +47,13 @@ FRONTS_BACK=20
 FRONTS_EVERY_S=10
 FRONTS_TRIES=16
 
-# inputs [rev]: what the fronts build from at rev (default HEAD), one path a line, sorted: the build settings, the fleet
+# inputs [rev]: what the set builds from at rev (default HEAD), one path a line, sorted: the build settings, its
 # crate and each crate it takes by path at any depth, and each path tests/rust-inputs.txt lists for those crates. That file
 # is the one list of a crate's outside inputs (integ/tree_scans.bats holds it to the sources), so nothing is listed here
 # by hand. It is an input itself: a row it gains moves the key, and agent-land's overlay gate (fleet-bin.ids) sees the
 # list change. Read from git at rev, like front_paths: the jobs that call this have no cargo.
 inputs() {
-  local rev=${1:-HEAD} todo=(.local/src/fleet) crates=() c d toml list
+  local rev=${1:-HEAD} todo=("$CRATE") crates=() c d toml list
   list=$(git show "$rev:tests/rust-inputs.txt") || { echo "fleet-bin: tests/rust-inputs.txt is not in $rev" >&2; return 1; }
   while [ ${#todo[@]} -gt 0 ]; do
     c=${todo[0]}
@@ -73,6 +79,7 @@ inputs() {
 # .github/actions, so the file is not on disk there (a blob:none clone fetches the one blob).
 front_paths() {
   local names toml
+  [ "$NAME" = fleet-bin ] || { echo "$REL/notes"; return; }
   toml=$(git -C "$here" show HEAD:.local/src/fleet/Cargo.toml) || { echo "fleet-bin: the fleet crate's Cargo.toml is not in HEAD" >&2; return 1; }
   names=$(sed -n '/^\[\[bin\]\]$/,/^name = /s/^name = "\(.*\)"$/\1/p' <<<"$toml" | LC_ALL=C sort)
   [ -n "$names" ] || { echo "fleet-bin: no [[bin]] name read from the fleet crate's Cargo.toml" >&2; return 1; }
@@ -98,7 +105,7 @@ fronts_ids() {
 fronts_key() {
   local ids
   ids=$(fronts_ids "$1") || return 1
-  echo "fleet-bin-$(printf '%s\n' "$ids" | sha256sum | cut -c1-32)"
+  echo "$NAME-$(printf '%s\n' "$ids" | sha256sum | cut -c1-32)"
 }
 
 # base_key <rev>: rev's own script over rev's own inputs, as queue-bin-save keyed rev when it ran.
@@ -116,7 +123,7 @@ base_key() {
 restore() {
   : >"$3"
   local rc=0
-  CACHE_NAME=fleet-bin CACHE_DIR=$1 KEY=$2 RESTORE_KEYS='' GITHUB_OUTPUT=$3 "$here/../cargo-cache/cargo-cache.sh" restore || rc=$?
+  CACHE_NAME=$NAME CACHE_DIR=$1 KEY=$2 RESTORE_KEYS='' GITHUB_OUTPUT=$3 "$here/../cargo-cache/cargo-cache.sh" restore || rc=$?
   [ "$rc" -eq 0 ] || { echo "cache-miss=cargo-cache.sh restore exited $rc" >>"$3"; return 2; }
   ! grep -qx cache-hit=true "$3" || return 0
   ! grep -q '^cache-miss=' "$3" || return 2
@@ -204,3 +211,4 @@ case "${1-}" in
     exit 2
     ;;
 esac
+# Rust or bash: Bash: not agent system (CI and the worker image's build: a job or image-stage step, like the installer, that reads no agent store) | carried by: stays | system: none
