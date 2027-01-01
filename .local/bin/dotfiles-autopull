@@ -353,7 +353,7 @@ NOTES_TARGET="${REPOS[0]}/.local/src/target/release/notes"
 # A failing `bins crates` (no agent-core, or one older than the verb) is logged, never read as "nothing to build".
 rust_crates() {
   local out
-  out=$("$AGENT_CORE" bins crates "${REPOS[0]}" "$@" 2>>"$LOG") || { out="see the lines above it in the log"; log_report "agent-core bins crates: cannot list the builds" 1 "$out"; return 1; }
+  out=$("$AGENT_CORE" bins crates "${REPOS[0]}" "$@" 2>&1) || { log_report "agent-core bins crates: cannot list the builds" 1 "$out"; return 1; }
   if [ "${2:-}" = after ]; then served_first <<<"$out"; else printf '%s\n' "$out"; fi
 }
 
