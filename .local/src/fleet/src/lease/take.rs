@@ -2,6 +2,7 @@
 //! new one by a push without force, and take it (origin decides while it answers, backup follows).
 
 use super::{Lease, TTL_S};
+use agent_core::forge::remote::git_cmd;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -42,16 +43,18 @@ pub(super) fn ok(cmd: &mut Command) -> bool {
 impl Lease {
     /// git in the lease cache, with no hooks and this machine as the committer.
     fn lgit(&self) -> Command {
-        let mut g = Command::new("git");
-        g.arg("-C").arg(&self.ldir).args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "user.name=fleet-lease",
-            "-c",
-            &format!("user.email=fleet-lease@{}", self.me),
-        ]);
-        g
+        let email = format!("user.email=fleet-lease@{}", self.me);
+        git_cmd(
+            &self.ldir,
+            &[
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "user.name=fleet-lease",
+                "-c",
+                &email,
+            ],
+        )
     }
 
     /// git for `remote` as store-remote.sh's `net` runs it, sharing store-sync's connection.
@@ -69,10 +72,7 @@ impl Lease {
         if !u.is_empty() {
             return Some(u.clone());
         }
-        let mut g = Command::new("git");
-        g.arg("-C")
-            .arg(&self.store)
-            .args(["remote", "get-url", remote]);
+        let mut g = git_cmd(&self.store, &["remote", "get-url", remote]);
         out(&mut g, None).filter(|u| !u.is_empty())
     }
 
@@ -87,8 +87,7 @@ impl Lease {
             return false;
         };
         if !self.ldir.is_dir() {
-            let mut init = Command::new("git");
-            if !ok(init.args(["init", "-q", "--bare"]).arg(&self.ldir)) {
+            if !ok(git_cmd("", &["init", "-q", "--bare"]).arg(&self.ldir)) {
                 return false;
             }
         }
