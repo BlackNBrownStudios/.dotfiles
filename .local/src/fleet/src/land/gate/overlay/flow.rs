@@ -495,17 +495,17 @@ fn a_head_that_deletes_a_tools_own_script_a_private_conf_still_runs_is_refused()
     // ar-13437: #8108 deleted .local/src/claude-recall/warm.sh while recall-warm.conf ran it, and each run exited 127.
     let mut f = Fx::new("ov-calls-src");
     f.private_main("a\nb\n");
-    f.private_main_has(CONF, "COMMAND=\"$HOME/.local/src/recall/warm.sh\"\n");
+    f.private_main_has(CONF, "COMMAND=\"$HOME/.local/src/recall/tool\"\n");
     // Another tool's script of the same name is no call of this one.
     f.private_main_has(
         ".local/bin/other",
-        "#!/bin/sh\n\"$HOME/.local/src/other/warm.sh\"\n",
+        "#!/bin/sh\n\"$HOME/.local/src/other/tool\"\n",
     );
-    f.head_deletes(".local/src/recall/warm.sh", TOOL);
+    f.head_deletes(".local/src/recall/tool", TOOL);
     let why = f.refused();
     assert!(
         why.contains(&format!(
-            "calls: private {CONF} runs .local/src/recall/warm.sh"
+            "calls: private {CONF} runs .local/src/recall/tool"
         )),
         "{why}"
     );
