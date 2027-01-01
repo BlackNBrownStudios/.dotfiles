@@ -457,6 +457,36 @@ fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refuse
 }
 
 #[test]
+fn a_head_that_deletes_a_lib_a_private_script_still_sources_is_refused() {
+    // ar-13155: #8026 deleted .local/lib/forge-pr.sh while the private watch-companion-loop sourced it.
+    let mut f = Fx::new("ov-calls-lib");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        ".local/bin/caller",
+        "#!/usr/bin/env bash\n( . \"$HOME/.local/lib/tool\" || exit 1; tool_view )\n",
+    );
+    // Its review: the private model-lane, a Python script, runs bash that sources a lib by its path.
+    f.private_main_has(
+        ".claude/skills/lane/lane",
+        "#!/usr/bin/env python3\nrun([\"bash\", \"-c\", '. \"$HOME/.local/lib/tool\" && tool_view'])\n",
+    );
+    // A bare name in Python is data, not a call.
+    f.private_main_has(
+        ".local/bin/names",
+        "#!/usr/bin/env python3\nNAMES = [\"tool\"]\n",
+    );
+    f.head_deletes(".local/lib/tool", TOOL);
+    let why = f.refused();
+    for caller in [".local/bin/caller", ".claude/skills/lane/lane"] {
+        assert!(
+            why.contains(&format!("calls: private {caller} runs .local/lib/tool")),
+            "{why}"
+        );
+    }
+    assert!(!why.contains("private .local/bin/names"), "{why}");
+}
+
+#[test]
 fn the_same_deletion_lands_once_the_private_half_is_on_main() {
     let mut f = Fx::new("ov-calls-landed");
     f.private_main("a\nb\n");
