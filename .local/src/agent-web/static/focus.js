@@ -72,8 +72,8 @@ function seed(k, open) { if (!(k in fcs.open)) fcs.open[k] = open; }
 
 const outboxOpen = () => st.arg === "outbox";
 
-// The Decisions' one reply, the control the briefing's line names (hub_core::action_table
-// `batch-take`): each ask of today's batch answered with its pick; one with no pick stays for its card.
+// The one reply under Needs you, the control the briefing's line names (hub_core::briefing TAKE_ALL,
+// action_table `batch-take`): each ask that can wait answered with its pick; one with no pick stays for its card.
 function takeAll() {
   const t = fcs.take || {};
   const said = t.err ? errPanel(t.err) : t.out ? `<div class="muted">${esc(t.out)}</div>` : "";
@@ -84,7 +84,7 @@ async function takePicks() {
   if (mutating("focus:take")) return;
   const t = fcs.take = {};
   renderFocus();
-  const r = await mutate({ action: "batch-take", pending: "focus:take", ask: "Answer each ask of today's Decisions with its pick? Open asks park at the next batch.", say: (m) => { t.err = m; } });
+  const r = await mutate({ action: "batch-take", pending: "focus:take", ask: "Answer each ask that can wait with its pick?", say: (m) => { t.err = m; } });
   if (!r && !t.err) { fcs.take = null; return renderFocus(); }
   if (r) t.out = r.output || "Took each pick.";
   await refreshFocus();
@@ -95,7 +95,7 @@ function briefFold() {
   const b = fcs.data.brief;
   if (!b || !b.note.exists) return "";
   seed("brief", true);
-  const body = b.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true }) + (shownFull(s.title) === "Decisions" ? takeAll() : "")).join("");
+  const body = b.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true }) + (s.markdown.includes("Take all picks") ? takeAll() : "")).join("");
   return cfold("brief", `<b>Briefing</b> <a class="muted" href="${focusHref(b.note.target)}">open</a>`, `<div class="md">${body}</div>`, fcs.open);
 }
 

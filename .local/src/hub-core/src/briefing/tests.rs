@@ -338,7 +338,7 @@ fn need(kind: Kind, id: &str, text: &str) -> Need {
     }
 }
 
-/// An ask record the judge levelled, for a row that is a decision when the level is below critical.
+/// An ask record the judge levelled, for a row that can wait when the level is below critical.
 fn levelled(level: &str) -> crate::boards::Ask {
     crate::boards::Ask {
         kind: "question".into(),
@@ -348,7 +348,7 @@ fn levelled(level: &str) -> crate::boards::Ask {
 }
 
 #[test]
-fn needs_fold_by_kind_in_rank_order() {
+fn asks_take_the_room_left_and_every_other_kind_folds() {
     let mut rows: Vec<Need> = (0..9)
         .map(|k| need(Kind::Ask, &format!("ask{k}A"), &format!("Question {k}?")))
         .collect();
@@ -363,9 +363,20 @@ fn needs_fold_by_kind_in_rank_order() {
     assert_eq!(
         lines,
         [
-            "Answer 9 asks, 1 holding up a session; top: Question 0? (ask ask0A).",
+            "Answer this ask: Question 0? (p, 9h, recommend a, ask ask0A).",
+            "Answer this ask: Question 1? (p, 9h, ask ask1A).",
+            "Answer this ask: Question 2? (p, 9h, ask ask2A).",
+            "6 more asks on Home: run hub needs, or open the Home tab.",
             "dream stopped at its budget: $10.",
         ]
+    );
+    // With four other lines there is room for one ask line, so the asks fold into it.
+    rows.extend((0..3).map(|k| need(Kind::Janitor, &format!("j{k}"), "A volume is full.")));
+    let lines = needs(&rows, NOW);
+    assert_eq!(lines.len(), NEEDS_SHOWN, "{lines:?}");
+    assert_eq!(
+        lines[0],
+        "Answer 9 asks, 1 holding up a session; top: Question 0? (ask ask0A)."
     );
 }
 
@@ -435,7 +446,7 @@ fn the_briefing_fixture_passes_its_lint() {
     let mut batched = need(Kind::Ask, "qRsTuV", "Which repo takes the guard?");
     batched.recommend = Some(Shown::note("dotfiles"));
     batched.ask = Some(levelled("repo"));
-    let mut plan = need(Kind::Session, "lab/dotfiles:4", "Plan: one Decisions batch");
+    let mut plan = need(Kind::Session, "lab/dotfiles:4", "Plan: one batch");
     plan.need = home::NeedKind::Plan;
     i.home.needs = vec![
         ask,
@@ -502,138 +513,76 @@ fn fulls(v: &[Shown]) -> Vec<&str> {
     v.iter().map(Shown::full).collect()
 }
 
+/// What can wait is listed under Needs you and counted with the rest, and the one reply shows only
+/// while it would answer something.
 #[test]
-fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_you() {
+fn what_can_wait_is_listed_and_counted_with_the_one_reply_under_it() {
     let mut i = green();
-    let ask = |id: &str, text: &str, level: &str, pick: Option<&str>| {
+    let ask = |id: &str, text: &str, level: &str, kind: &str| {
         let mut n = need(Kind::Ask, id, text);
-        n.ask = Some(levelled(level));
-        n.recommend = pick.map(Shown::note);
+        n.ask = Some(crate::boards::Ask {
+            kind: kind.into(),
+            ..levelled(level)
+        });
+        n.recommend = Some(Shown::note("yes"));
         n
     };
     let mut plan = need(Kind::Session, "lab/dotfiles:4", "Plan: one batch");
     plan.need = home::NeedKind::Plan;
     i.home.needs = vec![
-        ask("crit01", "Send the release post?", "critical", Some("send")),
-        ask(
-            "bat001",
-            "Which repo takes the guard?",
-            "repo",
-            Some("dotfiles"),
-        ),
-        ask("bat002", "Rename the lane?", "fleet", None),
+        ask("crit01", "Send the release post?", "critical", "question"),
+        ask("bat001", "Which repo takes the guard?", "repo", "question"),
         plan,
-        need(Kind::Ask, "ar-1", "Pick the cap"),
     ];
     let b = build(&i);
-    let waits = fulls(&b.needs).join("\n");
-    assert!(waits.contains("crit01"), "{waits}");
-    assert!(
-        !waits.contains("bat00") && !waits.contains("Plan: one batch"),
-        "{waits}"
+    let lines = fulls(&b.needs);
+    assert_eq!(
+        lines,
+        [
+            "Answer this ask: Send the release post? (p, 9h, recommend yes, ask crit01).",
+            "Answer this ask: Which repo takes the guard? (p, 9h, recommend yes, ask bat001).",
+            "Approve the plan: Plan: one batch (session dotfiles, 9h).",
+            TAKE_ALL,
+        ]
     );
-    let d = fulls(&b.decisions);
-    assert_eq!(d.len(), 4, "{d:?}");
-    assert!(
-        d[0].starts_with("Take dotfiles on: Which repo takes the guard?"),
-        "{d:?}"
-    );
-    assert!(d[0].contains("ask bat001"), "{d:?}");
-    assert!(
-        d[1].starts_with("No pick; choose on: Rename the lane?"),
-        "{d:?}"
-    );
-    assert!(
-        d[2].starts_with("Approve the plan: Plan: one batch"),
-        "{d:?}"
-    );
-    assert!(d[3].starts_with("Reply once: Take all picks"), "{d:?}");
-    // The count is what needs the human now, as Home's; the day's decisions are named after it.
-    assert!(
-        b.overview.full().starts_with(&format!(
-            "As of {}: 2 things need you, plus 3 daily decisions.",
-            When::day_clock(i.now).text()
-        )),
-        "{}",
-        b.overview
-    );
-    let md = b.markdown();
-    assert!(md.contains("## Decisions\n\n- Take dotfiles on:"), "{md}");
-    for l in &b.decisions {
+    let said = b.overview.full();
+    assert!(said.contains(": 3 things need you."), "{said}");
+    for md in [b.markdown(), b.agents_markdown()] {
+        assert!(!md.contains("## Decisions"), "{md}");
+    }
+    for l in &b.needs {
         let f = grader::grade(&["--channel", "ui", "--role", "next"], l.text());
         assert!(f.is_empty(), "{l}: {f:?}");
     }
-    // Negative control: with nothing batched the section says so and no reply line shows.
-    i.home.needs.retain(|n| !n.is_decision());
+    // Negative control: Take all skips a critical ask, an approval and a cut, so no reply line.
+    let mut cut = ask("cut001", "Cut the CI slots?", "fleet", "question");
+    cut.ask.as_mut().unwrap().judge_rule = "takes-away".into();
+    i.home.needs = vec![
+        ask("crit01", "Send the release post?", "critical", "question"),
+        ask("app001", "Merge it?", "fleet", "approval"),
+        cut,
+    ];
     let b = build(&i);
-    assert!(b.decisions.is_empty());
-    assert!(b.markdown().contains("## Decisions\n\n- nothing\n"));
+    assert!(!fulls(&b.needs).contains(&TAKE_ALL), "{:?}", b.needs);
 }
 
-/// A cut is a decision, but Take all picks skips it, so its line says to answer it
-/// by name; an approval says so too, and a plain pick still reads Take.
+/// A long list stays inside both channels' caps, the reply line included.
 #[test]
-fn a_decision_take_all_skips_says_to_answer_it_by_name() {
-    let line = |rule: &str, kind: &str| {
-        let mut n = need(Kind::Ask, "cut001", "Cut the CI slots?");
-        n.ask = Some(crate::boards::Ask {
-            judge_rule: rule.into(),
-            kind: kind.into(),
-            ..levelled("fleet")
-        });
-        n.recommend = Some(Shown::note("yes"));
-        let d = decisions(&[n], NOW);
-        assert_eq!(d.len(), 2, "{d:?}");
-        let f = grader::grade(&["--channel", "ui", "--role", "next"], &d[0]);
-        assert!(f.is_empty(), "{}: {f:?}", d[0]);
-        d[0].clone()
-    };
-    let cut = line("takes-away", "question");
-    assert!(
-        cut.starts_with("Answer by name (yes picked): Cut the CI slots?"),
-        "{cut}"
-    );
-    assert!(line("gate", "approval").starts_with("Answer by name (yes picked):"));
-    assert!(line("fleet-scope", "question").starts_with("Take yes on:"));
-}
-
-#[test]
-fn a_long_batch_names_six_then_counts_the_rest_inside_the_section_cap() {
-    let rows: Vec<Need> = (0..9)
-        .map(|k| {
-            let mut n = need(Kind::Ask, &format!("bat{k:03}"), &format!("Question {k}?"));
-            n.ask = Some(levelled("self"));
-            n
-        })
-        .collect();
-    let lines = decisions(&rows, NOW);
-    assert_eq!(lines.len(), DECISIONS_SHOWN + 2, "{lines:?}");
-    assert!(
-        lines[DECISIONS_SHOWN].starts_with("3 more decisions: hub needs --json"),
-        "{lines:?}"
-    );
-    assert!(lines.last().unwrap().starts_with("Reply once"));
-    assert!(
-        decisions(&[need(Kind::Ask, "a", "Q?")], NOW).is_empty(),
-        "an unlevelled ask is not a decision"
-    );
-}
-
-/// A full Decisions section, the asks then the more and reply lines, passes the channel's caps.
-#[test]
-fn a_full_decisions_section_fits_the_channel_caps() {
+fn a_long_needs_list_fits_the_channel_caps() {
     let mut i = green();
-    i.home.decisions = (0..9)
+    i.home.needs = (0..56)
         .map(|k| {
             let mut n = need(Kind::Ask, &format!("bat{k:03}"), &format!("Question {k}?"));
             n.ask = Some(levelled("self"));
+            n.recommend = Some(Shown::note("yes"));
             n
         })
         .collect();
     let b = build(&i);
-    let d = fulls(&b.decisions);
-    assert_eq!(d.len(), DECISIONS_SHOWN + 2, "{d:?}");
-    assert!(d[DECISIONS_SHOWN + 1].starts_with("Reply once"), "{d:?}");
+    let d = fulls(&b.needs);
+    assert_eq!(d.len(), NEEDS_SHOWN, "{d:?}");
+    assert!(d[3].starts_with("53 more asks on Home"), "{d:?}");
+    assert_eq!(d[4], TAKE_ALL);
     for (channel, md) in [
         ("briefing", b.markdown()),
         ("briefing-agents", b.agents_markdown()),
@@ -1172,7 +1121,6 @@ fn the_overview_holds_its_sections_in_order_and_the_agents_document_keeps_the_ar
     let order = [
         "As of ",
         "## Needs you",
-        "## Decisions",
         "## Landed yesterday",
         "## Projects",
         "## Builds and releases",
@@ -1193,7 +1141,7 @@ fn the_overview_holds_its_sections_in_order_and_the_agents_document_keeps_the_ar
     assert!(a.contains("## Areas") && a.contains("## Details"), "{a}");
     assert!(!a.contains("## Landed yesterday"), "{a}");
     // both documents open with the sentence the Morning block reads
-    assert!(md.contains(&as_of(&i, 0, 0)) && a.contains(&as_of(&i, 0, 0)));
+    assert!(md.contains(&as_of(&i, 0)) && a.contains(&as_of(&i, 0)));
 }
 
 #[test]
