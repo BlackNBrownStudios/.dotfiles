@@ -369,7 +369,7 @@ fn inbox_block(
     Ok(block)
 }
 
-/// The door (QUEUE.md "Board contract") for `d`'s stamped `block`: an agent-lane row that is not
+/// The door (agent-queue/docs/board.md "Board contract") for `d`'s stamped `block`: an agent-lane row that is not
 /// ready ([`unready`]) waits in the project's `## Inbox` as the writer typed it, with `#agent` so
 /// a filing puts it on the board once it is shaped, its `--to` as a version tag and its details
 /// under it. The why goes to stderr and to a `refused` intake event, and the exit is
@@ -385,7 +385,7 @@ fn inbox_unready(p: &Profile, log: &Logger, d: &Draft, block: &[String]) -> Resu
     let held = inbox_block(p, log, &d.proj_dir, &d.row, line, d.to, &note)?;
     record_refusal(p, name, &held[0], &why);
     eprintln!(
-        "not ready for the agent board ({why}), so it waits in {name}'s Inbox (QUEUE.md \"Board contract\")"
+        "not ready for the agent board ({why}), so it waits in {name}'s Inbox (agent-queue/docs/board.md \"Board contract\")"
     );
     warn_long(open_rows(block));
     Ok(Some(EXIT_INBOXED))

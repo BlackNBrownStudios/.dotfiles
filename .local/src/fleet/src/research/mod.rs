@@ -3,7 +3,7 @@
 //! The roster (`RESEARCH_FACETS`, JSON) lists the facets of the stack worth a deep look: a repo, the
 //! paths inside it, the lenses to use and the board its findings go to. Each night the stalest facet,
 //! weighted by recent churn, becomes one agent-queue add (`from: research:<id>`) that runs `/rigor
-//! /stack-review research`. A script may not queue (QUEUE.md "Admission"), so the add files a board
+//! /stack-review research`. A script may not queue (agent-queue/docs/admission.md "Admission"), so the add files a board
 //! row that fleet-dispatch promotes and starts when an account has room. While a research item is
 //! still queued, running or in review, or a picked row has started on its board, nothing new is
 //! filed. A picked row still open holds only its own facet, and the next stalest facet is filed
@@ -256,7 +256,7 @@ fn held_row(out: &str) -> Option<String> {
 
 /// Queue the facet's research item as research-<id> (a slug cut from the task text is the same 40
 /// characters for every facet in one checkout). Ok("") when queued; Ok(row) when the board took it
-/// (exit 5, QUEUE.md "Admission"), its `<board>:<id>` from the `held` line, which in_flight
+/// (exit 5, agent-queue/docs/admission.md "Admission"), its `<board>:<id>` from the `held` line, which in_flight
 /// watches (open, it holds this facet; started, the lane), because the item dispatch promotes it to
 /// carries the row's slug; or `-` when the add printed no row (the outbox took it, and inbox-triage
 /// files it). --repeat: a facet picked again reuses its slug, whose last item finished ok; this pick

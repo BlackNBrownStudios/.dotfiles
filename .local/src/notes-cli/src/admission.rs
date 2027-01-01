@@ -1,4 +1,4 @@
-//! The notes rows of the admission table (`admission.json`, QUEUE.md "Admission"): the ids the code
+//! The notes rows of the admission table (`admission.json`, agent-queue/docs/admission.md "Admission"): the ids the code
 //! names at the place it would skip a check (the constants below), and the table every check reads,
 //! loaded once. The table type and its one reader are agent-core's
 //! [`admission`](agent_core::admission), which the fleet crate's `src/queue/admission.rs` reads

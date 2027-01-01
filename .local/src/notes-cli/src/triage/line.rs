@@ -14,9 +14,9 @@ use std::process::Command;
 pub(super) const SESSION_RE: &str = "(^|[[:space:]])#from/[^[:space:]]";
 /// An outbox line answering a row by id: `<id>: <words>`.
 pub(super) const ID_LINE_RE: &str = "^([a-z][a-z0-9]*-[0-9]+):[[:space:]]";
-/// `notes ptask file`: the intake gate refused the row (QUEUE.md "Admission").
+/// `notes ptask file`: the intake gate refused the row (agent-queue/docs/admission.md "Admission").
 pub(super) const GATE_RC: i32 = fleet::board_keys::NOTES_ADD_GATED; // mechanism: the exit notes documents
-/// `notes ptask file`: the board's door refused a row not ready (QUEUE.md "Board contract").
+/// `notes ptask file`: the board's door refused a row not ready (agent-queue/docs/board.md "Board contract").
 pub(super) const DOOR_RC: i32 = fleet::board_keys::NOTES_ADD_OUTBOX; // mechanism: the exit notes documents
 /// The most "which project?" asks one sweep posts (`INBOX_ASK_PROJECT_MAX` sets another); provisional, revisit when a paste leaves lines over it.
 const ASK_PROJECT_MAX: u32 = 5; // limit(order): the human answers a few asks a sweep; the rest wait their turn unrecorded

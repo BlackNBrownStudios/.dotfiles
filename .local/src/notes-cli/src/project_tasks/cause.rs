@@ -136,7 +136,7 @@ impl Writer {
         Ok(self.with_cause(Some(Cause { id, origin })))
     }
 
-    /// The cause door (QUEUE.md "Admission"): a machine writer that names itself by a vouched
+    /// The cause door (agent-queue/docs/admission.md "Admission"): a machine writer that names itself by a vouched
     /// `--origin` files a fault, so its row carries `--cause`, by which intake twins it, the queue's
     /// owner check refuses it and its writer retires it. One that names none is refused, so a
     /// writer nobody listed is caught too. A person, a session's unvouched origin and the origins
@@ -154,7 +154,7 @@ impl Writer {
             }
             bail!("admission row {id} is off, and --origin {o} files a row another record owns only while it is on, so nothing was added");
         }
-        bail!("--origin {o} files a machine row, and a machine row carries --cause <id> (QUEUE.md \"Admission\"): intake twins it, the queue's owner check refuses it and `ptask retire` closes it by that cause, so nothing was added");
+        bail!("--origin {o} files a machine row, and a machine row carries --cause <id> (agent-queue/docs/admission.md \"Admission\"): intake twins it, the queue's owner check refuses it and `ptask retire` closes it by that cause, so nothing was added");
     }
 
     /// This writer carrying `cause` as it was stamped already (an outbox line's marker).

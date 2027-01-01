@@ -1,6 +1,6 @@
 //! The Inbox lines that need shaping before any board takes them (plan P280): each size L or `#plan`
 //! line of a project's `## Inbox` gets a one-phase plan and its queue item in the pass that sees it,
-//! whatever the board's intake (QUEUE.md "Inbox"). The item's session plans the line in S or M phases,
+//! whatever the board's intake (agent-queue/docs/board.md "Inbox"). The item's session plans the line in S or M phases,
 //! queues that plan and takes the line off the Inbox. Whoever files the line first (inbox-plan, once
 //! intake runs, or this item's session) takes it off; the other finds it gone and files nothing.
 //!
@@ -79,7 +79,7 @@ impl Line {
         format!(
             r##"# Shape the {p} Inbox line: {head}
 
-fleet-dispatch filed this (inbox_plan_items, plan mighty-dawn P17): the line below waits in the {p} `## Inbox` as {why}, so the board door refuses it as one row (QUEUE.md "Board contract", shaping). The intake hold does not stop this item.
+fleet-dispatch filed this (inbox_plan_items, plan mighty-dawn P17): the line below waits in the {p} `## Inbox` as {why}, so the board door refuses it as one row (agent-queue/docs/board.md "Board contract", shaping). The intake hold does not stop this item.
 
 Line: {text}
 

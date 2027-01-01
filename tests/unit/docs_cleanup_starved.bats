@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agentctl-docs-cleanup queues its pass where the queue lets it start (high, tagged cleanup), and a
 # pass that sat queued past STARVED_DAYS (agentctl-docs-cleanup) is a failure, not another quiet NOOP night.
-# A pass the add filed as a board row (exit 5, QUEUE.md "Admission"), or sent to the outbox and never filed or started, left that long is starved the same way. agent-queue, notes and skill-drift are stubs; the stub queue records what it was asked to add.
+# A pass the add filed as a board row (exit 5, agent-queue/docs/admission.md "Admission"), or sent to the outbox and never filed or started, left that long is starved the same way. agent-queue, notes and skill-drift are stubs; the stub queue records what it was asked to add.
 # Each drifted area is its own pass, add and row line (ar-5138): the stub baseline drifts in docs alone unless SKILLS_JSON adds a skills finding.
 
 setup() {
@@ -36,7 +36,7 @@ case "$1" in
        fi
        if [ "$rc" = 5 ]; then
          n=$(cat "$ROW_SEQ" 2>/dev/null || echo 9); echo $((n + 1)) > "$ROW_SEQ"
-         echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
+         echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (agent-queue/docs/admission.md \"Admission\")" >&2
          if [ -n "${INBOXED:-}" ]; then echo "inboxed $7 -> inbox"; elif [ -z "${NOHELD:-}" ]; then echo "held $7 -> agent-runtime:${ROW_ID:-ar-$n}"; fi
        fi
        exit "$rc" ;;

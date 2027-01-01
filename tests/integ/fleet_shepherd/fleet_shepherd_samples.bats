@@ -127,7 +127,7 @@ esac'
   stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
   list) if [ -n "${STUB_ACTIVE:-}" ]; then printf "%s\n" "$STUB_ACTIVE"; else echo "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"x\"}"; fi ;;
-  add) echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
+  add) echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (agent-queue/docs/admission.md \"Admission\")" >&2
        echo "held shared-red-FooTests.Bar -> unity-core-playground:ucp-77"
        exit 5 ;;
 esac'
@@ -163,7 +163,7 @@ esac'
   stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
   list) echo "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"x\"}" ;;
-  add) echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
+  add) echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (agent-queue/docs/admission.md \"Admission\")" >&2
        echo "agent-queue: a session'"'"'s follow-up is no board row: it is in the outbox, and inbox-triage files it or joins its twin" >&2
        echo "inboxed shared-red-FooTests.Bar -> inbox"
        exit 5 ;;

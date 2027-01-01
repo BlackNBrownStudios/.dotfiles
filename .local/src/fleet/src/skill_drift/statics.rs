@@ -498,7 +498,7 @@ impl Ctx {
                 "ADMIT",
                 label,
                 &format!("{}:{start}", basename(f)),
-                &format!("{hit}: it exits 5 and queues nothing (QUEUE.md \"Admission\")"),
+                &format!("{hit}: it exits 5 and queues nothing (agent-queue/docs/admission.md \"Admission\")"),
             );
         }
     }

@@ -21,7 +21,7 @@
 //! Its output goes to stdout, which the agentctl run ledger keeps, and to `$INBOX/<slug>.log`, each run's less its
 //! diff lines ([`DropDiff`]): a --check --diff prints a templated secret (ar-12082). WORKED when the step exits 0;
 //! FAILED when a run exits non-zero, the checkout lacks the merge or does not fast-forward, or the item, its step or
-//! the tools host cannot be read. reap_jobs closes the item on that word (QUEUE.md "Job items").
+//! the tools host cannot be read. reap_jobs closes the item on that word (agent-queue/docs/jobs.md "Job items").
 
 use crate::host_ssh;
 use crate::hosts;

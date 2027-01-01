@@ -1,7 +1,7 @@
 //! Intake is new wants only. The project `## Inbox` (the human's lines) and the outbox (a
 //! session's follow-ups and improvements) are its one front door.
 //!
-//! The evidence gate (QUEUE.md "Admission"): on a gated project (`intake_gated` in the notes
+//! The evidence gate (agent-queue/docs/admission.md "Admission"): on a gated project (`intake_gated` in the notes
 //! config, every board by default) a session's row enters the board only as critical work (an
 //! evidenced fault), a plan phase or the person's ask. The write carries the person's want
 //! (`--want` on a human channel; `ask` and `outbox` are the fleet's own and are no ask), or the row
@@ -119,7 +119,7 @@ fn refusal_in(
         None => "it names no reason".into(),
     };
     Some(format!(
-        "{project} {GATE_MARK} at urgent or high (critical work), a plan phase or the person's ask (QUEUE.md \"Admission\"), and {why}: give the reason that names its evidence (--why {}), file a phase with `agent-queue add --plan`, pass the person's ask with --want, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added",
+        "{project} {GATE_MARK} at urgent or high (critical work), a plan phase or the person's ask (agent-queue/docs/admission.md \"Admission\"), and {why}: give the reason that names its evidence (--why {}), file a phase with `agent-queue add --plan`, pass the person's ask with --want, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added",
         admitting.join("|")
     ))
 }

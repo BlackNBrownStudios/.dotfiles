@@ -1,4 +1,4 @@
-//! The admission table: every intake exemption (`admission.json`, QUEUE.md "Admission"). Each row
+//! The admission table: every intake exemption (`admission.json`, agent-queue/docs/admission.md "Admission"). Each row
 //! of its `exemptions` has an id, the layer that applies it, who, its trigger, what it skips, why
 //! and its owner. The code names a row by id at the place it would skip a check (notes-cli's
 //! `admission.rs` names the notes rows, the fleet crate's `queue/admission.rs` the queue's) and

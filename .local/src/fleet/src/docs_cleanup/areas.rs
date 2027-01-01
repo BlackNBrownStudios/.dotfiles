@@ -334,7 +334,7 @@ fn tilde(dir: &std::path::Path) -> String {
     }
 }
 
-/// An automated filer: the add files a board row and exits 5 (QUEUE.md "Admission"); exit 0 is a
+/// An automated filer: the add files a board row and exits 5 (agent-queue/docs/admission.md "Admission"); exit 0 is a
 /// pulled run (a dispatch caller), queued under the slug. High plus `cleanup` is where the queue
 /// orders the fleet's own housekeeping (agent-queue's order, item-list --order); a row the add files
 /// keeps the priority, not the tag, and an open twin row it lands on takes both, with this brief
@@ -362,7 +362,7 @@ fn add(a: &str, slug: &str, task: &str, t: &mut Tally) {
     match ran.rc {
         0 => t.filed.push(format!("queued {slug}")),
         5 => held_line(a, slug, out, t),
-        // Exit 6 is the board's intake gate or the board's own refusal (QUEUE.md "Admission"), told
+        // Exit 6 is the board's intake gate or the board's own refusal (agent-queue/docs/admission.md "Admission"), told
         // apart by the gate's notes-cli gate.rs wording. The gate says the board takes a session's
         // row only as an evidenced fault: that is the human's standing policy since 11-29
         // ("docs-cleanup passes included"), which a pass with no #why/ reason can never clear, so it

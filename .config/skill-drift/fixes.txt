@@ -19,7 +19,7 @@
   ARGSUB     -> write `${1}` in shell and `$(1)` in awk; money in words ("5 dollars")
   GHWATCH    -> `gh-run-wait <run-id>`, or agent-land for a PR you land
   ADMIT      -> show the form that queues (--running), or say it files a
-                board row and exits 5 (QUEUE.md "Admission")
+                board row and exits 5 (agent-queue/docs/admission.md "Admission")
   KNOB       -> state the number the conf or default holds, or name the knob with no number
   LINEREF    -> point at the line the code moved to, or drop the line number
   WORDS      -> a retired word: say the word the finding names. An entry point that does not exist: fix

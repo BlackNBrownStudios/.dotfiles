@@ -1,5 +1,5 @@
 //! Who may add to the queue (`pull_ok`): the queue's rows of the admission table
-//! (`admission.json`, QUEUE.md "Admission"), named by id at the place an add would skip the board.
+//! (`admission.json`, agent-queue/docs/admission.md "Admission"), named by id at the place an add would skip the board.
 //! The table type and its one reader are agent-core's [`admission`](agent_core::admission), which
 //! notes-cli reads too; this module holds only the queue's row ids and the signal each answers to.
 

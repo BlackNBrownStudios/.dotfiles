@@ -134,7 +134,7 @@ STUB
   assert_output "$(printf 'host\tmac-studio\tleft the inventory')"
 }
 
-# gate_queue: an agent-queue whose board's intake gate refuses a runner's row, which is no critical work (QUEUE.md "Admission");
+# gate_queue: an agent-queue whose board's intake gate refuses a runner's row, which is no critical work (agent-queue/docs/admission.md "Admission");
 # ADD_ARGS records the add's arguments.
 gate_queue() {
   cat > "$BIN/agent-queue" <<'STUB'

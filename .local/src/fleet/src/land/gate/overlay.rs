@@ -1,5 +1,5 @@
 //! A public dotfiles PR waits for the private row it needs (hc-1859). The private queue doc job runs this repo's main
-//! against private main, so a public PR that adds what only a private row satisfies (an admission id, a QUEUE.md-checked
+//! against private main, so a public PR that adds what only a private row satisfies (an admission id, a runner-conf
 //! fact, a settings or flow row) turns private main red from its merge until that row lands. Why: 13716a44 went red
 //! between public #4298, which named aq-pull-plan, and private #92, its row (2026-12-01).
 

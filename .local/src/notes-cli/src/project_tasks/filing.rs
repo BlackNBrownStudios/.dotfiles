@@ -1052,7 +1052,7 @@ enum Step {
     Relink(Vec<String>),
     /// The intake gate refused the rows, for this reason.
     Gated(String),
-    /// The door refused them (QUEUE.md "Board contract"): the line stays in the Inbox, for this reason.
+    /// The door refused them (agent-queue/docs/board.md "Board contract"): the line stays in the Inbox, for this reason.
     Unready(String),
 }
 
@@ -1076,7 +1076,7 @@ fn build_rows(
     }
     let block = rows_block(p, dest, &texts, to, cur, &spec.details, how.want.is_some())?;
     let block = stamp_first_row(block, Cause::of(&line.raw).as_ref());
-    // The door (QUEUE.md "Board contract"): the line stays in the Inbox until its rows are ready.
+    // The door (agent-queue/docs/board.md "Board contract"): the line stays in the Inbox until its rows are ready.
     if let Some((row, why)) = unready_block(dest.lane, &block) {
         let row = md::task_text(&row);
         return Ok(Step::Unready(format!(

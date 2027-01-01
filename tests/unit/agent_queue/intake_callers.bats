@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# The negative controls of tests/helpers/intake_callers.pl, the lint behind QUEUE.md "Doors":
-# each builds its own tree, so it runs here, where queue_doc.bats (which scans the real trees against
-# the private overlay's QUEUE.md) skips.
+# The negative controls of tests/helpers/intake_callers.pl, the lint behind agent-queue/docs/doors.md "Doors":
+# each builds its own tree. queue_doc.bats scans this repo's real tree, queue_doc_overlay.bats the private one.
 
 setup() {
   load '../../vendor/bats-support/load'
