@@ -13,7 +13,7 @@
 #          binaries are built on that base and run on it), every crate dir under .local/src (one with a
 #          Cargo.toml; crates path-depend on one another), every file outside a crate that a crate embeds or
 #          reads (tests/rust-inputs.txt, which integ/tree_scans.bats keeps whole; test fixtures are no input),
-#          the installer's build functions, build-scope.sh, crate-links.sh and the crate_links in .local/bin,
+#          the installer's build functions, fleet-bootstrap (it builds agent-core, which builds the rest), crate-links.sh and the crate_links in .local/bin,
 #          and collect-tools.sh.
 # The Containerfile enters a key as its stage text without comments or blank lines, so an edit to the final
 # `image` stage, an entrypoint line or a comment moves neither key.
@@ -49,7 +49,7 @@ case ${1:-} in
   tools)
     text=$(stage_text base-in tools-build tools; "$self" base)
     paths=(containers/fleet-agent/collect-tools.sh "$src/installation_scripts/base_functions.sh"
-      .local/lib/build-scope.sh .local/lib/crate-links.sh .local/lib/say.sh "$src/Cargo.toml" "$src/Cargo.lock")
+      .local/bin/fleet-bootstrap .local/lib/crate-links.sh .local/lib/say.sh "$src/Cargo.toml" "$src/Cargo.lock")
     for toml in "$src"/*/Cargo.toml; do paths+=("${toml%/Cargo.toml}"); done
     # what a crate embeds from outside its directory (a test fixture is read by its tests only)
     while read -r _ p _; do

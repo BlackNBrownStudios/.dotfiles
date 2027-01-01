@@ -12,7 +12,7 @@
 
 use super::line::{is_session, post_ask};
 use super::model::clean;
-use super::{now, run_cmd, Pass};
+use super::{now, run_cmd, Line, Pass};
 use std::collections::{BTreeMap, HashSet};
 use std::process::Command;
 
@@ -167,19 +167,17 @@ impl Pass {
     /// Route's skip verdict: a session's follow-up that asks for no work leaves; a vague line of
     /// the human's own waits for the sweep's one ask; any other stays (`leave`). False when a
     /// drop failed.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn route_skip(
         &mut self,
-        from: &str,
-        raw: &str,
-        text: &str,
+        line: &Line,
         how: &str,
         class: &str,
         why: &str,
         leave: &mut dyn FnMut(&mut Pass, &str),
     ) -> bool {
+        let (from, text) = (line.from.as_str(), line.text.as_str());
         if is_session(text) {
-            return self.drop_session(from, raw, text, how);
+            return self.drop_session(from, &line.raw, text, how);
         }
         if class == "vague" {
             if !self.vague.iter().any(|(f, t, _)| f == from && t == text) {

@@ -6,6 +6,7 @@
 //! Logins are never copied here (Auth-State Safety): the human pushes each token.
 
 mod cpu;
+pub(crate) use cpu::cpuset_len;
 mod drill;
 mod needs;
 mod peers;
@@ -144,11 +145,6 @@ pub(crate) fn digits(s: &str) -> Option<u64> {
 pub(crate) fn md_hm(t: i64) -> String {
     let m = fleet_base::clock::local_minute(t);
     [&m[5..10], &m[11..16]].join(" ")
-}
-
-/// `id -u`.
-pub(crate) fn uid() -> String {
-    go(&["id", "-u"], 0, false, &[]).out.trim().to_string()
 }
 
 /// A path as `printf %q` writes it for a shell.
