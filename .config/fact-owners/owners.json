@@ -183,7 +183,7 @@
     },
     {
       "fact": "What a `key: value` header says, and how a key is written: the first value up to the `---` line, and one atomic rewrite under flock that replaces a key in place or appends it",
-      "writer": "`.local/src/fleet/src/store/set.rs:rewrite` (agent-queue items, agent-ask asks and agent-hold holds call it)",
+      "writer": "`.local/src/fleet/src/store/set.rs:set_fields` (agent-queue items, agent-ask asks and agent-hold holds write through its file)",
       "home": "the item, ask or hold file's header",
       "copy": "`^(header_set|set_field|write_fields)\\(\\)` (a second header rewrite)",
       "lock": "`locked`",

@@ -14,11 +14,6 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-/// The exclusive lock on `<dir>/.lock` held until the returned file drops. Blocks until it is free.
-fn lock_dir(dir: &Path) -> io::Result<File> {
-    agent_core::files::flock(&dir.join(".lock"))
-}
-
 /// Run `f` holding the lock of `file`'s project (`.lock` beside it), so a check and the write it
 /// decides are one step. `held`: the caller already holds it (a second flock would wait on itself).
 pub fn locked<T>(file: &Path, held: bool, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
@@ -26,7 +21,11 @@ pub fn locked<T>(file: &Path, held: bool, f: impl FnOnce() -> io::Result<T>) -> 
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let _lock = if held { None } else { Some(lock_dir(dir)?) };
+    let _lock = if held {
+        None
+    } else {
+        Some(agent_core::files::flock(&dir.join(".lock"))?)
+    };
     f()
 }
 

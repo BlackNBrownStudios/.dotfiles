@@ -115,7 +115,7 @@ writer() {
   stage
   run "$CHECK" check --paths --root "$R"
   assert_failure
-  assert_output --partial "2 files spell a ~/.agent path, pinned 1: resolve the store with store_dir"
+  assert_output --partial '2 files spell a ~/.agent path, pinned 1: resolve the store with `agent-core store dir`'
   assert_output --partial "store_dir (.local/lib/agent_store.py)"
   git -C "$R" rm -q --cached .local/bin/new-reader .local/bin/agent-hold
   run "$CHECK" check --paths --root "$R"
