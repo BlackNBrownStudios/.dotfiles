@@ -371,7 +371,7 @@ fn budget_leads_with_the_month_then_what_needs_a_look_then_the_bills_within_80_c
         "{screen}"
     );
     assert!(
-        lines[needs + 1].contains("github unread: gh: no answer"),
+        lines[needs].contains("github unread: gh: no answer"),
         "{screen}"
     );
     assert!(
@@ -395,7 +395,7 @@ fn budget_leads_with_the_month_then_what_needs_a_look_then_the_bills_within_80_c
     // negative control: three hours old says stale and needs a look for it
     let stale = screen_of(&with_budget(3 * 3600), &on("budget"), 80);
     assert!(
-        stale.contains("stale, as of") && stale.contains("Needs a look 2"),
+        stale.contains("Budget snapshot Stale As of") && stale.contains("Needs a look 2"),
         "{stale}"
     );
 }
