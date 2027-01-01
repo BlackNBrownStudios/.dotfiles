@@ -909,7 +909,7 @@ pub(crate) enum PtaskCmd {
     /// priority, and its owner (#owner/) unless --text types one; a #c or #of/ tag typed in
     /// --text is dropped when the row has one; any other tag is what --text types
     Edit {
-        /// The task's new text
+        /// The task's new text, one line (a line break is refused, in --append too)
         #[arg(
             long,
             conflicts_with = "append",
