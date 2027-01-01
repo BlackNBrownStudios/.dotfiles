@@ -85,9 +85,7 @@ pub(crate) fn queue() -> Queue {
 /// merge, all finished at `at`: shipped 1 and checks 1, against the 280 runs `recent.done_24h`
 /// counts, so a read of the rolling count fails every assert on the done node.
 pub(crate) fn shipped(mut q: Queue, at: i64) -> Queue {
-    let stamp = chrono::DateTime::from_timestamp(at, 0)
-        .unwrap()
-        .to_rfc3339();
+    let stamp = fleet_base::clock::utc_iso(at);
     let run = |slug: &str, status: &str, outcome: Option<&str>| {
         crate::queue::fixture::item(slug, State::Done)
             .status(status)
@@ -1053,9 +1051,7 @@ fn on_a_pr_says_why_its_items_wait() {
 fn up_next_says_its_held_part_and_running_its_stuck_part() {
     let mut q = queue();
     q.items[0].started = Some("2026-11-06T10:00:00Z".into());
-    let now = chrono::DateTime::parse_from_rfc3339("2026-11-06T12:00:00Z")
-        .unwrap()
-        .timestamp();
+    let now = crate::fleet::ts("2026-11-06T12:00:00Z").unwrap();
     let at_rest = Rail::build(Some(&q), None, fed(), &stages(), now);
     assert!(node_at(&at_rest, "running").subs.is_empty());
     q.sessions = Some(std::collections::HashMap::from([(

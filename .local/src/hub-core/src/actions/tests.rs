@@ -509,6 +509,19 @@ not json"#;
 }
 
 #[test]
+fn a_failed_run_rotated_out_of_the_live_ledger_is_still_an_action() {
+    let d = dir("rotated");
+    let p = paths(&d);
+    let run = r#"{"name":"dream","invocation":"x","started":90,"finished":100,"result":"exit-code","exit":"1","outcome":"FAILED","out":[0,0],"err":[0,0]}"#;
+    std::fs::write(&p.runs, "").unwrap();
+    std::fs::write(d.join("runs.jsonl.1"), format!("{run}\n")).unwrap();
+    let w = window(&p, 50, &[]);
+    assert_eq!(verbs(&w.actions), ["failed"], "{:?}", w.errors);
+    assert!(window(&p, 200, &[]).actions.is_empty());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
 fn the_shepherd_log_reads_every_machines_segments_and_the_old_file() {
     let d = dir("segments");
     let p = paths(&d);

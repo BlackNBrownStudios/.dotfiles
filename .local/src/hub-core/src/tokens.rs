@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use crate::costs::{Snapshot, ToolDay, STALE_SECS};
 use crate::display::Shown;
-use crate::table::{Keys, Row, Summary, Val};
+use crate::table::{Keys, Row, Sum, Summary, Val};
 
 /// Calendar days the week view sums, the newest snapshot's day the last.
 const WEEK_DAYS: usize = 7;
@@ -66,6 +66,8 @@ impl Row for LfTool {
     const COLUMNS: &'static [&'static str] = &["tool", "calls", "p50", "p95", "total"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["tool"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("calls", Sum::Count), ("total", Sum::Secs)];
     const LEAD: &'static str = "tool";
     const GLANCE: &'static [&'static str] = &["calls", "p95", "total"];
 
@@ -256,6 +258,13 @@ impl Row for Share {
         &["tool", "calls", "output", "share", "carried", "time", "avg"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["tool"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("calls", Sum::Count),
+        ("output", Sum::Count),
+        ("carried", Sum::Tokens),
+        ("time", Sum::Ms),
+    ];
     const LEAD: &'static str = "tool";
     const GLANCE: &'static [&'static str] = &["calls", "output", "share"];
 

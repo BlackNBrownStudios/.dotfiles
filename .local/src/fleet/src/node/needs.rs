@@ -154,7 +154,8 @@ fn image_behind(c: &Ctx) -> Option<String> {
 }
 
 /// One line per stowed dotfiles checkout below origin/main, fetched first (a failed fetch reads the last
-/// one). dotfiles-drift owns the comparison, including the grace a merge gets while its pull is in flight.
+/// one), and per git config that names a credential helper that is gone. dotfiles-drift owns both checks,
+/// including the grace a merge gets while its pull is in flight.
 fn behind(c: &Ctx) -> Vec<String> {
     let mut v: Vec<String> = image_behind(c).into_iter().collect();
     for repo in [&c.public, &c.private] {
@@ -183,6 +184,12 @@ fn behind(c: &Ctx) -> Vec<String> {
             };
             v.push(format!(
                 "{p} is behind origin/main ({}): dotfiles-autopull --now {p}",
+                f.at("detail").text()
+            ));
+        } else if f.at("type").text() == "HELPER" {
+            v.push(format!(
+                "{}: {}, so plain git there has no login: dotfiles-drift gives the fix",
+                f.at("path").text(),
                 f.at("detail").text()
             ));
         }

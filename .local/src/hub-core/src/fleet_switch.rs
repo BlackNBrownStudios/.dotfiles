@@ -111,7 +111,7 @@ impl FleetSwitch {
 
     /// This machine's holds, now.
     pub fn now() -> FleetSwitch {
-        FleetSwitch::read(&holds::dir(), chrono::Utc::now().timestamp())
+        FleetSwitch::read(&holds::dir(), agent_core::now())
     }
 
     /// The word a card shows, and its level: a deliberate pause is neutral, never a fault.

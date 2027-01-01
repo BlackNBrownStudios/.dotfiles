@@ -399,7 +399,7 @@ impl Boards {
             .as_ref()
             .or(rec.as_ref())
             .filter(|r| r["date"].as_str() == Some(today.as_str()))
-            .map(|r| hub_core::boards::merges_by_hour(r, &chrono::Local));
+            .map(|r| hub_core::boards::merges_by_hour(r, &jiff::tz::TimeZone::system()));
         Boards {
             watch: boards::watch(&f.state, &f.watch_log(), &actions::System),
             days: boards::days(&f.daylog),

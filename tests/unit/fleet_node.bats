@@ -310,6 +310,21 @@ lease_keys_all() {
   assert_success
 }
 
+@test "a dotfiles checkout whose git config names a gone credential helper is not ready, and names it" {
+  lease_ready_all
+  git init -q --bare "$SANDBOX/dot.git"
+  git clone -q "$SANDBOX/dot.git" "$DOTFILES" 2>/dev/null
+  git -C "$DOTFILES" -c user.email=t@t -c user.name=t commit -q --allow-empty -m one
+  git -C "$DOTFILES" push -q origin HEAD:main
+  git -C "$DOTFILES" config credential.https://git.example.helper "!'$SANDBOX/gone-helper' get"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "credential.https://git.example.helper names $SANDBOX/gone-helper, which is not there"
+  git -C "$DOTFILES" config --unset credential.https://git.example.helper
+  run "$FLEET_NODE" ready
+  assert_success
+}
+
 @test "a fleet-agent image older than its pin's cadence is not ready, and names the pin bump" {
   # An image peer's dotfiles has no .git (the image's snapshot), so its age is how far behind it is.
   lease_ready_all

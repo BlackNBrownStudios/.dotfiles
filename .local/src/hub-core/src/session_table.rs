@@ -205,6 +205,7 @@ impl Row for SessionRow {
     const FACETS: &'static [&'static str] = &[
         "bucket", "project", "by", "acct", "harness", "model", "close", "machine",
     ];
+    const KEY: &'static [&'static str] = &["session", "machine"];
     const LEAD: &'static str = "task";
     const GLANCE: &'static [&'static str] = &["bucket", "project", "idle"];
     const STATUS: &'static str = "bucket";
@@ -359,16 +360,7 @@ fn ended_argv() -> Vec<String> {
 
 /// Local midnight `ENDED_DAYS - 1` days before the day of `now`: where the table's window starts.
 fn window_start(now: i64) -> i64 {
-    use chrono::{Local, TimeZone};
-    let day = Local
-        .timestamp_opt(now, 0)
-        .single()
-        .map(|t| t.date_naive() - chrono::Days::new(u64::from(ENDED_DAYS) - 1));
-    // Noon of that day, which every zone has, so its midnight is `local_day_start`'s to find.
-    let noon = day
-        .and_then(|d| d.and_hms_opt(12, 0, 0))
-        .and_then(|t| Local.from_local_datetime(&t).earliest());
-    crate::text::local_day_start(noon.map_or(now, |t| t.timestamp()))
+    crate::text::local_day_start_back(now, i64::from(ENDED_DAYS) - 1)
 }
 
 /// The `ended` rows that ended at or after `since`: the command reads rolling days, the table
@@ -406,7 +398,7 @@ pub fn feed(runner: &dyn Runner, registry: &Path) -> Feed {
 /// The sessions that ended in the window (`agentctl-session-outcomes ended`), a read of its own
 /// so a caller that holds the queue read already runs it beside its other reads.
 pub fn ended(runner: &dyn Runner) -> Result<Vec<Ended>, String> {
-    let since = window_start(chrono::Local::now().timestamp());
+    let since = window_start(agent_core::now());
     runner.run(&ended_argv()).map(|o| ended_since(&o, since))
 }
 
@@ -435,7 +427,7 @@ pub fn feed_from(
     Feed {
         items,
         ended,
-        midnight: crate::text::local_day_start(chrono::Local::now().timestamp()),
+        midnight: crate::text::local_day_start(agent_core::now()),
         cost,
         errors: crate::display::Shown::notes(errors),
     }
@@ -684,6 +676,7 @@ mod tests {
     use crate::queue::fixture::parsed;
     use crate::table::View;
     use agent_core::account::GATEWAY;
+    use agent_core::day;
     use serde_json::json;
 
     fn done(slug: &str, sid: &str, finished: &str) -> Item {
@@ -1201,13 +1194,12 @@ mod tests {
 
     #[test]
     fn the_window_starts_at_midnight_six_days_back() {
-        use chrono::{Local, TimeZone};
-        let now = chrono::Local::now().timestamp();
+        let now = agent_core::now();
         let start = window_start(now);
         assert_eq!(crate::text::local_day_start(start), start, "a midnight");
-        let day = |t| Local.timestamp_opt(t, 0).single().unwrap().date_naive();
+        let day = |t| day::parse(&fleet_base::clock::local_day(t)).unwrap();
         assert_eq!(
-            (day(now) - day(start)).num_days(),
+            day::between(day(start), day(now)),
             i64::from(ENDED_DAYS) - 1
         );
         let since = ended_since(
@@ -1336,7 +1328,7 @@ mod tests {
         struct R;
         impl Runner for R {
             fn run(&self, argv: &[String]) -> Result<String, String> {
-                let now = chrono::Local::now().timestamp();
+                let now = agent_core::now();
                 Ok(match argv[0].as_str() {
                     "agent-queue" => String::new(),
                     _ => [

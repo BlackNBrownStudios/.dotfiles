@@ -578,7 +578,7 @@ fn a_cancelled_chip_lists_cancels_and_the_state_hover_says_who_and_why() {
         )),
         ..Default::default()
     };
-    let rows = q.rows(chrono::Utc::now());
+    let rows = q.rows(agent_core::now());
     assert_eq!(
         flow(&rows, "", "cancelled", ""),
         ["b", "a"],
