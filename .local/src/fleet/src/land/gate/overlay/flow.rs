@@ -1094,7 +1094,7 @@ fn a_download_stopped_at_its_guard_is_refused_saying_so() {
     s.on("run download 11 ", 124, "", "");
     let why = f.refused();
     assert!(
-        why.contains("downloading its fleet-bin: gh was stopped at its 120 s guard"),
+        why.contains("downloading its fleet-bin: gh was stopped at its 300 s guard"),
         "{why}"
     );
 }
@@ -1113,7 +1113,10 @@ fn the_download_command_sets_gh_s_tmpdir_to_the_dir_given() {
             Some(std::ffi::OsStr::new("/c/agent-land/overlay.9/tmp.11"))
         )]
     );
-    assert_eq!(gh_cmd(None, &["api", "x"]).get_envs().count(), 0);
+    assert_eq!(cmd.get_args().next().unwrap(), DOWNLOAD_TIMEOUT);
+    let read = gh_cmd(None, &["api", "x"]);
+    assert_eq!(read.get_envs().count(), 0);
+    assert_eq!(read.get_args().next().unwrap(), CI_TIMEOUT);
 }
 
 #[test]

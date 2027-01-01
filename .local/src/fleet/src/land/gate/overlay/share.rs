@@ -1,11 +1,12 @@
 //! One download of a run's fleet-bin a host, shared by every gate on it. Each gate fetched its own copy: on 2026-12-31
-//! six ran at once over one 11 MB/s link, three of them for the same run, so each 217M artifact neared the guard
-//! (`CI_TIMEOUT`) and #8072 and #8075 were refused four times with green checks. Now one gate downloads at a time and
-//! the next that wants that run links what it left.
+//! six ran at once over one 11 MB/s link, three of them for the same run, so each 217M artifact neared its guard and
+//! #8072 and #8075 were refused with green checks. Now one gate downloads at a time and the next that wants that run
+//! links what it left.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-use super::gh_in;
+use super::{gh_in, stopped, Conf, DOWNLOAD_TIMEOUT};
 
 /// What the gate reads of the artifact: the program and the git ids of the inputs it was built from.
 pub const CORE: &str = "agent-core";
@@ -18,25 +19,53 @@ fn dir(root: &Path) -> PathBuf {
     root.join("fleet-bin")
 }
 
-/// Puts run ID's agent-core and ids in GOT: linked from the host's copy, else by FETCH, which fills GOT and says why
-/// when what it got is no use, so only a build that runs here is shared. The lock is held across FETCH, which bounds
-/// itself, and the kernel drops it with a killed gate.
+/// Puts run ID's agent-core and ids in GOT: linked from the host's copy when that passes CHECK, which reads GOT, else by
+/// FETCH, which fills GOT, and shared once CHECK passes. So a broken copy is replaced by the next gate, and a gate whose
+/// run is here never waits. The lock is held across FETCH, which bounds itself, and the kernel drops it with a killed
+/// gate. A gate that waited through a download stopped at its guard takes that answer: on a stalled link each gate in
+/// the line would else spend the guard again.
 pub fn take(
-    root: &Path,
+    conf: &Conf,
     id: &str,
     got: &Path,
+    check: impl Fn() -> Result<(), String>,
     fetch: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    let dir = dir(root);
+    let dir = dir(&conf.root);
     let at = |e: std::io::Error| format!("sharing its fleet-bin in {}: {e}", dir.display());
-    std::fs::create_dir_all(&dir).map_err(at)?;
-    let held = std::fs::File::create(dir.join("lock")).map_err(at)?;
-    held.lock().map_err(at)?;
     let ours = dir.join(id);
-    if ours.join(IDS).is_file() {
-        return link(&ours, got).map_err(at);
+    let here = || ours.join(IDS).is_file() && link(&ours, got).is_ok() && check().is_ok();
+    if here() {
+        return Ok(());
     }
-    fetch()?;
+    std::fs::create_dir_all(&dir).map_err(at)?;
+    let lock = std::fs::File::create(dir.join("lock")).map_err(at)?;
+    let asked = SystemTime::now();
+    if lock.try_lock().is_err() {
+        conf.say(format!(
+            "overlay: another landing is downloading a CI build, so run {id}'s waits for it"
+        ));
+        lock.lock().map_err(at)?;
+    }
+    if here() {
+        return Ok(());
+    }
+    let stop = dir.join("stopped");
+    if stop
+        .metadata()
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t >= asked)
+    {
+        let why = std::fs::read_to_string(&stop).map_err(at)?;
+        return Err(format!("waited for another landing's download: {why}"));
+    }
+    let done = fetch().and_then(|()| check());
+    if let Err(why) = &done {
+        if why.contains(&stopped(DOWNLOAD_TIMEOUT)) {
+            std::fs::write(&stop, why).map_err(at)?;
+        }
+    }
+    done?;
     link(got, &ours).map_err(at)?;
     prune(&dir).map_err(at)
 }
@@ -98,8 +127,17 @@ pub fn download(repo: &str, id: &str, got: &Path, tmp: &Path) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
+    use super::super::flow::conf;
     use super::*;
     use fleet_base::test_util::Scratch;
+    use std::time::Duration;
+
+    /// A gate's conf under S, and the dir it takes run 11 in.
+    fn gate(s: &Scratch, n: u32) -> (Conf, PathBuf) {
+        let root = s.0.join("root");
+        let got = root.join(format!("overlay.{n}/ci.11"));
+        (conf("", "", root), got)
+    }
 
     /// A download that leaves a build in GOT.
     fn build(got: &Path) -> Result<(), String> {
@@ -109,65 +147,114 @@ mod tests {
         Ok(())
     }
 
+    /// GOT holds a whole build.
+    fn whole(got: &Path) -> Result<(), String> {
+        match std::fs::read_to_string(got.join(CORE)) {
+            Ok(core) if core == "core" => Ok(()),
+            other => Err(format!("a broken build: {other:?}")),
+        }
+    }
+
     #[test]
-    fn a_second_gate_takes_the_first_ones_download_and_keeps_it_when_the_shared_copy_goes() {
+    fn a_second_gate_takes_the_first_ones_download_with_no_wait_and_keeps_it_when_the_shared_copy_goes(
+    ) {
         let s = Scratch::new("share-once");
-        let root = s.0.join("root");
-        let (a, b) = (root.join("overlay.1/ci.11"), root.join("overlay.2/ci.11"));
-        take(&root, "11", &a, || build(&a)).unwrap();
-        take(&root, "11", &b, || panic!("run 11 was downloaded twice")).unwrap();
-        std::fs::remove_dir_all(dir(&root)).unwrap();
-        assert_eq!(std::fs::read_to_string(b.join(CORE)).unwrap(), "core");
-        assert_eq!(std::fs::read_to_string(b.join(IDS)).unwrap(), "ids");
+        let ((c, a), (_, b)) = (gate(&s, 1), gate(&s, 2));
+        take(&c, "11", &a, || whole(&a), || build(&a)).unwrap();
+        // Another gate downloads some other run meanwhile; a take that asked for the lock would hang here.
+        let busy = std::fs::File::open(dir(&c.root).join("lock")).unwrap();
+        busy.lock().unwrap();
+        take(&c, "11", &b, || whole(&b), || panic!("downloaded twice")).unwrap();
+        std::fs::remove_dir_all(dir(&c.root)).unwrap();
+        assert_eq!(whole(&b), Ok(()));
+        assert!(b.join(IDS).is_file());
     }
 
     #[test]
     fn one_gate_downloads_at_a_time() {
         let s = Scratch::new("share-lock");
-        let root = s.0.join("root");
-        let got = root.join("overlay.1/ci.11");
-        let other = || std::fs::File::open(dir(&root).join("lock")).unwrap();
-        take(&root, "11", &got, || {
-            assert!(
-                other().try_lock().is_err(),
-                "another gate could download now"
-            );
+        let (c, got) = gate(&s, 1);
+        let other = || std::fs::File::open(dir(&c.root).join("lock")).unwrap();
+        let fetch = || {
+            assert!(other().try_lock().is_err(), "another could download now");
             build(&got)
-        })
-        .unwrap();
+        };
+        take(&c, "11", &got, || whole(&got), fetch).unwrap();
         assert!(other().try_lock().is_ok(), "the lock outlived the download");
     }
 
     #[test]
-    fn a_download_that_failed_is_not_shared() {
+    fn a_broken_shared_copy_is_downloaded_again_and_replaced() {
+        let s = Scratch::new("share-broken");
+        let (c, got) = gate(&s, 1);
+        let ours = dir(&c.root).join("11");
+        for core in [Some(""), None] {
+            let _ = std::fs::remove_dir_all(&ours);
+            build(&ours).unwrap();
+            match core {
+                Some(text) => std::fs::write(ours.join(CORE), text).unwrap(),
+                None => std::fs::remove_file(ours.join(CORE)).unwrap(),
+            }
+            take(&c, "11", &got, || whole(&got), || build(&got)).unwrap();
+            assert_eq!(whole(&ours), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_build_that_fails_its_check_is_not_shared() {
         let s = Scratch::new("share-failed");
-        let root = s.0.join("root");
-        let got = root.join("overlay.1/ci.11");
-        let why = take(&root, "11", &got, || {
-            build(&got)?;
-            Err("built on another arch".into())
-        });
-        assert_eq!(why, Err("built on another arch".to_string()));
-        assert!(!dir(&root).join("11").exists());
-        take(&root, "11", &got, || build(&got)).unwrap();
-        assert!(dir(&root).join("11").join(IDS).is_file());
+        let (c, got) = gate(&s, 1);
+        let why = take(
+            &c,
+            "11",
+            &got,
+            || Err("another arch".into()),
+            || build(&got),
+        );
+        assert_eq!(why, Err("another arch".to_string()));
+        assert!(!dir(&c.root).join("11").exists());
+    }
+
+    #[test]
+    fn a_gate_that_waited_through_a_stopped_download_takes_its_answer_and_a_later_one_tries_again()
+    {
+        let s = Scratch::new("share-stopped");
+        let (c, got) = gate(&s, 1);
+        let stop = dir(&c.root).join("stopped");
+        let why = take(
+            &c,
+            "11",
+            &got,
+            || whole(&got),
+            || Err(stopped(DOWNLOAD_TIMEOUT)),
+        );
+        assert_eq!(why, Err(stopped(DOWNLOAD_TIMEOUT)));
+        let stamp = |t: SystemTime| {
+            let f = std::fs::File::options().write(true).open(&stop).unwrap();
+            f.set_modified(t).unwrap();
+        };
+        // Stopped after this gate asked, as it is for one that waited.
+        stamp(SystemTime::now() + Duration::from_secs(600));
+        let why = take(&c, "11", &got, || whole(&got), || panic!("tried again"));
+        assert!(why.unwrap_err().contains(&stopped(DOWNLOAD_TIMEOUT)));
+        stamp(SystemTime::now() - Duration::from_secs(600));
+        take(&c, "11", &got, || whole(&got), || build(&got)).unwrap();
     }
 
     #[test]
     fn only_the_newest_runs_stay() {
         let s = Scratch::new("share-prune");
-        let root = s.0.join("root");
+        let (c, got) = gate(&s, 1);
         for n in 0..KEEP + 2 {
-            let run = dir(&root).join(n.to_string());
+            let run = dir(&c.root).join(n.to_string());
             std::fs::create_dir_all(&run).unwrap();
-            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(n as u64);
+            let at = SystemTime::UNIX_EPOCH + Duration::from_secs(n as u64);
             std::fs::File::open(&run).unwrap().set_modified(at).unwrap();
         }
-        let got = root.join("overlay.1/ci.new");
-        take(&root, "new", &got, || build(&got)).unwrap();
-        let has = |id: &str| dir(&root).join(id).is_dir();
+        take(&c, "new", &got, || whole(&got), || build(&got)).unwrap();
+        let has = |id: &str| dir(&c.root).join(id).is_dir();
         assert!(!has("2") && has("3") && has("new"));
-        let runs = std::fs::read_dir(dir(&root)).unwrap().flatten();
+        let runs = std::fs::read_dir(dir(&c.root)).unwrap().flatten();
         assert_eq!(runs.filter(|e| e.path().is_dir()).count(), KEEP);
     }
 }
