@@ -503,13 +503,16 @@ impl<'a> Trees<'a> {
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
         let (mut shas, mut ids, mut whys) = (Vec::new(), Vec::new(), Vec::new());
         let mut head_run = None;
-        for sha in [rev, self.base.as_str(), self.c.head.as_str()] {
+        let wanted = [rev, self.base.as_str(), self.c.head.as_str()];
+        let runs = ci_runs(self.conf, &wanted);
+        for sha in wanted {
             if shas.contains(&sha) {
                 continue;
             }
             shas.push(sha);
-            match ci_run(self.conf, sha) {
+            match runs.as_ref().map(|r| r.get(sha)) {
                 Ok(Some(id)) => {
+                    let id = id.clone();
                     if sha == self.c.head {
                         head_run = Some(id.clone());
                     }
@@ -519,7 +522,10 @@ impl<'a> Trees<'a> {
                 }
                 Ok(None) => {}
                 // A failed read is said as such, never as a run CI did not make.
-                Err(e) => whys.push(format!("reading the tests.yml runs on {}: {e}", cut(sha))),
+                Err(e) => whys.push(format!(
+                    "reading the fleet-bin artifacts for {}: {e}",
+                    cut(sha)
+                )),
             }
         }
         if ids.is_empty() {
@@ -774,30 +780,38 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact, None when none did; Err when the runs
-/// could not be read.
-fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
+/// The newest run that kept an unexpired `fleet-bin` artifact, for each of SHAS that has one, from ONE read of the
+/// repo's artifact list (newest first, up to [`ARTIFACT_PAGES`] pages, stopping once every sha is found); Err when the
+/// list could not be read. Why: the runs list plus one artifacts read per run made 1+N App reads per sha, 2285 a day
+/// (ar-13150); the artifact names its run's head sha, so one list answers all three shas.
+fn ci_runs(conf: &Conf, shas: &[&str]) -> Result<HashMap<String, String>, String> {
     let repo = &conf.repo;
-    let runs = gh(&[
-        "api",
-        &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
-        "--jq",
-        ".workflow_runs[].id",
-    ])?;
-    Ok(runs
-        .lines()
-        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-        .find(|id| {
-            gh(&[
-                "api",
-                &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
-                "--jq",
-                ".artifacts[] | select(.expired | not) | .id",
-            ])
-            .is_ok_and(|a| !a.trim().is_empty())
-        })
-        .map(str::to_string))
+    let mut found: HashMap<String, String> = HashMap::new();
+    for page in 1..=ARTIFACT_PAGES {
+        let rows = gh(&[
+            "api",
+            &format!("repos/{repo}/actions/artifacts?name=fleet-bin&per_page=100&page={page}"),
+            "--jq",
+            r#".artifacts[] | select(.expired | not) | "\(.workflow_run.head_sha) \(.workflow_run.id)""#,
+        ])?;
+        let mut n = 0;
+        for (sha, id) in rows.lines().filter_map(|l| l.split_once(' ')) {
+            n += 1;
+            if shas.contains(&sha) && id.bytes().all(|b| b.is_ascii_digit()) {
+                found
+                    .entry(sha.to_string())
+                    .or_insert_with(|| id.to_string());
+            }
+        }
+        if n < 100 || shas.iter().all(|s| found.contains_key(*s)) {
+            break;
+        }
+    }
+    Ok(found)
 }
+
+/// Pages of the artifact list `ci_runs` reads at most, 100 artifacts each.
+const ARTIFACT_PAGES: u32 = 3;
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
 /// main, with each private caller of a `.local/bin` command the tree adds or deletes that the pair lacks (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked

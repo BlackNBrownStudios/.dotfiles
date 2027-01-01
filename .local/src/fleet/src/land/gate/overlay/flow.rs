@@ -1008,11 +1008,23 @@ fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
 
 /// tests.yml run ID on SHA kept a fleet-bin artifact built from FLEET, the git id of `.local/src/fleet`.
 fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
-    s.ok(&format!("runs?head_sha={sha}"), id);
-    s.ok(&format!("runs/{id}/artifacts"), "5");
-    s.effect(&format!("run download {id} "), move |args| {
-        artifact(args.last().unwrap(), &fleet);
-    });
+    ci_runs_on(s, &[(sha, id, fleet)]);
+}
+
+/// [`ci_run_on`] for each of RUNS (sha, run id, fleet id), newest first: the repo's ONE artifact list names them all
+/// (ar-13150), and no per-run artifacts read is scripted, so one made would panic.
+fn ci_runs_on(s: &Script, runs: &[(&str, &str, String)]) {
+    let rows: Vec<String> = runs
+        .iter()
+        .map(|(sha, id, _)| format!("{sha} {id}"))
+        .collect();
+    s.ok("actions/artifacts?name=fleet-bin", &rows.join("\n"));
+    for (_, id, fleet) in runs {
+        let fleet = fleet.clone();
+        s.effect(&format!("run download {id} "), move |args| {
+            artifact(args.last().unwrap(), &fleet);
+        });
+    }
 }
 
 /// A fleet-bin artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
@@ -1043,6 +1055,8 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
         "{said}"
     );
     assert_eq!(s.count("run download 11 -R o/r -n fleet-bin -D "), 1);
+    assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
+    assert_eq!(s.count("runs?head_sha="), 0);
 }
 
 #[test]
@@ -1053,8 +1067,7 @@ fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_onc
     let s = script();
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
+    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
     s.ok("actions/workflows/tests.yml", "");
     let root = f.root();
     let staged = Rc::new(RefCell::new(None));
@@ -1130,8 +1143,10 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     let head = g(&public, &["rev-parse", "HEAD"]);
     let fleet = g(&public, &["rev-parse", "origin/main:.local/src/fleet"]);
     let s = script();
-    ci_run_on(&s, &base, "12", fleet);
-    ci_run_on(&s, &head, "11", "0".repeat(40));
+    ci_runs_on(
+        &s,
+        &[(&base[..], "12", fleet), (&head[..], "11", "0".repeat(40))],
+    );
     s.ok("actions/workflows/tests.yml", "");
     let said = f.passed();
     assert!(said.contains("is behind origin/main"), "{said}");
@@ -1143,6 +1158,10 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     );
     assert!(!said.contains("builds here"), "{said}");
     assert_eq!(s.count("run download 11 "), 0);
+    // ar-13150: one artifact list names the run of the merged tree, the base tip and the head: no runs list, no per-run read
+    assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
+    assert_eq!(s.count("runs?head_sha="), 0);
+    assert_eq!(s.count("/runs/"), 0);
 }
 
 /// The head adds `.local/src/fleet/head.rs` and main, moved on since, adds `main.rs` beside it, so the fleet tree of
@@ -1187,8 +1206,10 @@ fn a_head_behind_a_main_that_moved_fleet_again_lands_on_the_heads_run_when_the_b
     let mut f = Fx::new("ov-ci-stale");
     let (base_fleet, head_fleet, base, head) = both_touch_fleet(&f);
     let s = script();
-    ci_run_on(&s, &base, "12", base_fleet);
-    ci_run_on(&s, &head, "11", head_fleet);
+    ci_runs_on(
+        &s,
+        &[(&base[..], "12", base_fleet), (&head[..], "11", head_fleet)],
+    );
     s.ok("actions/workflows/tests.yml", "");
     let said = f.passed();
     assert!(said.contains("is behind origin/main"), "{said}");
@@ -1401,8 +1422,7 @@ fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_mai
         g(&f.public, &["rev-parse", "HEAD"]),
         g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]),
     );
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
+    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
     let (private, push) = (f.private.clone(), format!("{landed}:refs/heads/main"));
     s.effect("run download 11 ", move |args| {
         artifact(args.last().unwrap(), &fleet);
