@@ -158,8 +158,7 @@ fn build(store: &Path, file: &Path) {
 }
 
 fn bad(msg: &str) -> i32 {
-    eprintln!("sessions plans: {msg}");
-    2
+    crate::die("sessions plans", 2, msg)
 }
 
 /// `plans`' options: days (digits), n (above 0), brief, the topic; Err the exit of a bad call.

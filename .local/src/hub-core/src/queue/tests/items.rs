@@ -484,14 +484,14 @@ fn candidates_type_the_snapshot_lines_in_rank_order() {
     assert!(e.contains("next dispatch pass"), "no file yet: {e}");
     std::fs::write(&f, SUGGEST).unwrap();
     let c = candidates_here(&f).unwrap();
-    let now = chrono::Local::now();
+    let now = agent_core::now();
     assert_eq!(
         c.as_of(now).len(),
         5,
         "stamped HH:MM today: {}",
         c.as_of(now)
     );
-    let day = now + chrono::Duration::days(1);
+    let day = now + 86_400;
     assert!(
         c.as_of(day).contains(' '),
         "worded when served, so a kept parse names the day once it is old: {}",
@@ -515,12 +515,7 @@ fn candidates_type_the_snapshot_lines_in_rank_order() {
 
 #[test]
 fn as_of_names_the_day_once_it_is_not_today() {
-    use chrono::TimeZone;
-    let at = |d, h| {
-        chrono::Local
-            .with_ymd_and_hms(2026, 11, d, h, 7, 0)
-            .unwrap()
-    };
+    let at = |d: u32, h: u32| clock::local_epoch(&format!("2026-11-{d:02}T{h:02}:07:00")).unwrap();
     assert_eq!(as_of(at(9, 8), at(9, 9)), "08:07");
     assert_eq!(as_of(at(8, 23), at(9, 9)), "Nov 8 23:07");
 }

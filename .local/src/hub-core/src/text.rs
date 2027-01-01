@@ -7,6 +7,9 @@
 
 use std::sync::OnceLock;
 
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
+
 /// The longest title a view shows, in chars.
 pub const TITLE_MAX: usize = 100;
 
@@ -398,25 +401,41 @@ pub fn short_day(d: &str) -> &str {
 
 /// Unix seconds at the local midnight that starts the day holding `now`.
 pub fn local_day_start(now: i64) -> i64 {
-    use chrono::{Local, TimeZone};
-    Local
-        .timestamp_opt(now, 0)
-        .single()
-        .and_then(|t| t.date_naive().and_hms_opt(0, 0, 0))
-        // A DST change that skips midnight starts the day at the first time that exists.
-        .and_then(|d| {
-            (0..3).find_map(|h| {
-                Local
-                    .from_local_datetime(&(d + chrono::Duration::hours(h)))
-                    .earliest()
-            })
-        })
-        .map_or(now, |t| t.timestamp())
+    local_day_start_back(now, 0)
+}
+
+/// Unix seconds at the start of the local day `back` days before the one holding `now`.
+pub fn local_day_start_back(now: i64, back: i64) -> i64 {
+    day_start(now, back, TimeZone::system())
+}
+
+/// [`local_day_start_back`] in `tz`. A clock change that skips midnight starts the day at the first
+/// time that exists.
+fn day_start(now: i64, back: i64, tz: TimeZone) -> i64 {
+    Timestamp::from_second(now)
+        .and_then(|t| t.to_zoned_datetime(tz).checked_sub(back.days()))
+        .and_then(|t| t.start_of_day())
+        .map_or(now, |t| t.timestamp().as_second())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_day_starts_at_its_first_moment_across_a_clock_change() {
+        let la = || TimeZone::posix("PST8PDT,M3.2.0,M11.1.0").unwrap();
+        // 2026-11-01 is 25 hours: midnight PDT is 07:00Z and its last second is 07:59:59Z next day.
+        let start = 1_793_516_400;
+        assert_eq!(day_start(start, 0, la()), start);
+        assert_eq!(day_start(start + 25 * 3600 - 1, 0, la()), start);
+        assert_eq!(day_start(start + 25 * 3600, 0, la()), start + 25 * 3600);
+        assert_eq!(day_start(start + 25 * 3600, 1, la()), start, "a day back");
+        // A zone whose clocks go from 00:00 to 01:00 starts that day at 01:00. 2026-03-08 05:00Z.
+        let skips = TimeZone::posix("EST5EDT,M3.2.0/0,M11.1.0/1").unwrap();
+        let first = 1_772_946_000;
+        assert_eq!(day_start(first + 7200, 0, skips), first);
+    }
 
     #[test]
     fn cap_fits_its_max_with_the_ellipsis() {

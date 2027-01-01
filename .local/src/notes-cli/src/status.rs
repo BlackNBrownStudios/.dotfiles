@@ -11,7 +11,7 @@
 //! Two traps. `daily::remove_section` and `daily::insert_before_footer` are `pub(crate)` and
 //! look applicable; both are wrong, because a page has a bare `---` as frontmatter AND above
 //! its footer, so [`render`] rebuilds the whole file. And the bytes must be a function of the
-//! SOURCE, never `Local::now()`: the page is compared before writing, so a wall-clock stamp
+//! SOURCE, never the clock: the page is compared before writing, so a wall-clock stamp
 //! would defeat that. Today's date is the one exception, costing one write per page per day.
 
 use crate::config;

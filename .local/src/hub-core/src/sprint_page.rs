@@ -5,6 +5,7 @@
 //! row's group from `crate::areas` and the rollup, so agent-web and the hub TUI say the same
 //! numbers and nothing is tallied a second time on a surface.
 
+use jiff::civil::DateTime;
 use serde::{Deserialize, Serialize};
 
 use crate::areas::Areas;
@@ -267,12 +268,7 @@ pub fn across(pages: &[Page], profile: &str, project: &str) -> Across {
 
 /// The project's open windows in the board feed: the column a scored history lacks (a queued
 /// window has no row done yet, so it has none).
-pub fn open_windows(
-    f: &Feed,
-    profile: &str,
-    project: &str,
-    now: chrono::NaiveDateTime,
-) -> Vec<String> {
+pub fn open_windows(f: &Feed, profile: &str, project: &str, now: DateTime) -> Vec<String> {
     f.sprint_rows(Some((profile, project)), now)
         .into_iter()
         .filter(|r| !r.queued)

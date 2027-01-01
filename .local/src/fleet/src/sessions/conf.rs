@@ -55,12 +55,17 @@ pub struct LedgerPaths {
     pub dir: PathBuf,
     closed: PathBuf,
     nudges: PathBuf,
-    labels: PathBuf,
+    pub(super) labels: PathBuf,
     takeovers: String,
 }
 
 impl LedgerPaths {
-    fn under(dir: PathBuf) -> LedgerPaths {
+    /// $FLEET_SHEPHERD_DIR, else the shepherd store.
+    pub fn here() -> LedgerPaths {
+        LedgerPaths::under(store::env_dir("FLEET_SHEPHERD_DIR", "shepherd"))
+    }
+
+    pub(super) fn under(dir: PathBuf) -> LedgerPaths {
         LedgerPaths {
             closed: dir.join(".closed"),
             nudges: dir.join("nudges.jsonl"),
@@ -142,7 +147,7 @@ impl Conf {
         let bin = |name: &str| text(local.join("bin").join(name));
         Ok(Conf {
             state: agent_core::vocab::fleet_state_file(),
-            ledger: LedgerPaths::under(store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")),
+            ledger: LedgerPaths::here(),
             order: vocab::BUCKET_ORDER.join(" "),
             finished: vocab::BUCKET_FINISHED.join(" "),
             progress: vocab::BUCKET_IN_PROGRESS.join(" "),

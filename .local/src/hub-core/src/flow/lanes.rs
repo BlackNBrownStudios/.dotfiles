@@ -133,8 +133,8 @@ pub fn read(queue: &Queue, p: Result<Option<&Pipeline>, &str>) -> Result<Option<
 /// Whether an item queued at `queued` (RFC 3339) was in the queue when the record was read at
 /// `as_of`; unknown either way counts as not, so a missing time never reads as a writer fault.
 fn before(queued: Option<&str>, as_of: Option<i64>) -> bool {
-    let at = queued.and_then(|q| chrono::DateTime::parse_from_rfc3339(q.trim()).ok());
-    matches!((at, as_of), (Some(t), Some(a)) if t.timestamp() <= a)
+    let at = queued.and_then(|q| crate::fleet::ts(q.trim()));
+    matches!((at, as_of), (Some(t), Some(a)) if t <= a)
 }
 
 /// The lanes table: its URL prefix and its id.

@@ -10,10 +10,9 @@
 //! key, so the same line added twice counts once. A line whose key triage later files or joins to
 //! a row (a `filed` or `dup` with an id, to or from the project) arrives as that event under the
 //! row's id instead, and one dropped from the outbox (a triage verdict or a page edit) or from
-//! the project's Inbox intake moved it to (the gate's verdict) never arrived. A closer joins by its
-//! stamped key or its own words folded, so a key stamped with a marker's words still joins. The key is the join
-//! notes-cli steps.rs moves a line by: the event's key, else its text folded by agent_core
-//! `lines::fold_line` (a `filed` event logs no key).
+//! the project's Inbox intake moved it to (the gate's verdict) never arrived. The key is the
+//! join notes-cli steps.rs moves a line by: the one notes-cli ingest.rs stamps on every intake event as it writes it.
+//! An outbox line with no key is no line, and is skipped.
 //!
 //! Each event also keeps `session`, the session whose follow-up its line is (churn's followups):
 //! an `added` line's own writer when a Claude session wrote it (the record's `session_id`), and a
@@ -25,7 +24,6 @@
 //! started (dispatch startrun.rs `started`), which close_to_start_p90_s counts as starts (ar-12677).
 
 use super::churn::session_id;
-use agent_core::lines::fold_line;
 use fleet_base::json::{self, set, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -72,17 +70,15 @@ pub(super) fn parse(text: &str, project: &str) -> Vec<Value> {
         .filter_map(json::parse)
         .filter(|v| matches!(v, Value::Obj(_)))
         .collect();
-    // A closer leaves its line by its stamped key and by its own words folded: a key stamped
-    // before fold_line cut marker comments (ar-10349) kept a cause marker's words.
-    let left: HashSet<String> = (ev.iter())
+    let left: HashSet<&str> = (ev.iter())
         .filter(|v| left_outbox(v, project))
-        .flat_map(|v| [line_key(v), fold_line(v.at("text").as_str().unwrap_or(""))])
+        .filter_map(line_key)
         .collect();
-    let authors: HashMap<String, Value> = (ev.iter())
+    let authors: HashMap<&str, Value> = (ev.iter())
         .filter(|v| {
             v.at("action").as_str() == Some("added") && v.at("from").as_str() == Some("outbox")
         })
-        .filter_map(|v| Some((line_key(v), author(v)?)))
+        .filter_map(|v| Some((line_key(v)?, author(v)?)))
         .collect();
     (ev.iter())
         .filter_map(|v| kept(v, project, &left))
@@ -106,10 +102,10 @@ fn author(v: &Value) -> Option<Value> {
 }
 
 /// The session whose follow-up the event's line is (see the module header); null for none.
-fn session(v: &Value, authors: &HashMap<String, Value>) -> Value {
+fn session(v: &Value, authors: &HashMap<&str, Value>) -> Value {
     match v.at("action").as_str() {
         Some("added") => author(v),
-        Some("filed") => authors.get(&line_key(v)).cloned(),
+        Some("filed") => line_key(v).and_then(|k| authors.get(k)).cloned(),
         _ => None,
     }
     .unwrap_or(Value::Null)
@@ -129,15 +125,15 @@ pub(super) fn origin_tag(v: &Value) -> bool {
 fn kept<'a>(
     v: &'a Value,
     project: &str,
-    left: &HashSet<String>,
+    left: &HashSet<&str>,
 ) -> Option<(&'a Value, Option<String>)> {
     let is = |k: &str, want: &str| v.at(k).as_str() == Some(want);
     let (action, has_id) = (v.at("action").as_str(), set(v.at("id")));
     let keep = match action {
         Some("added") if is("from", "outbox") => {
-            let key = line_key(v);
+            let key = line_key(v)?;
             let ours = tag_project(v).as_deref() == Some(project) && tag_agent(v);
-            return (ours && !left.contains(&key)).then(|| (v, Some(format!("{LINE_ID}{key}"))));
+            return (ours && !left.contains(key)).then(|| (v, Some(format!("{LINE_ID}{key}"))));
         }
         Some("filed") => ours(v, project) && has_id && is("lane", "agent"),
         _ => is("from", project) && has_id && (is("lane", "agent") || action == Some("settled")),
@@ -188,12 +184,9 @@ fn tag_agent(v: &Value) -> bool {
     words(v).any(|w| w.eq_ignore_ascii_case("#agent"))
 }
 
-/// The line's key: the event's key, else its text folded.
-fn line_key(v: &Value) -> String {
-    match v.at("key").as_str() {
-        Some(k) if !k.is_empty() => k.to_string(),
-        _ => fold_line(v.at("text").as_str().unwrap_or("")),
-    }
+/// The line's stamped key; `None` for an event with none.
+fn line_key(v: &Value) -> Option<&str> {
+    v.at("key").as_str().filter(|k| !k.is_empty())
 }
 
 /// `id_num`: the number at the end of a row id (`ar-12` is 12), `None` when it has none.
@@ -302,7 +295,7 @@ mod tests {
             out("#p:agent-runtime run(x): a human-lane ask", Some("b")),
             out("#agent fix(x): after the marker <!-- #p:agent-runtime -->", Some("c")),
             out("#agent #p:agent-runtime fix(x): filed by triage #size/s", Some("fix x filed by triage")),
-            r##"{"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-50","text":"#agent #p:agent-runtime fix(x): filed by triage #size/s"}"##.into(),
+            r##"{"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-50","text":"#agent #p:agent-runtime fix(x): filed by triage #size/s","key":"fix x filed by triage"}"##.into(),
             out("#agent #p:agent-runtime fix(x): turned away", Some("fix x turned away")),
             r#"{"action":"dropped","from":"outbox","to":"","lane":"","key":"fix x turned away"}"#.into(),
             out("#agent #p:agent-runtime fix(x): gate turned away", Some("fix x gate")),
@@ -311,7 +304,7 @@ mod tests {
             out("#agent #p:agent-runtime fix(x): another's gate", Some("fix x theirs")),
             r#"{"action":"dropped","from":"home-config","to":"","lane":"","key":"fix x theirs","stage":"intake"}"#.into(),
             out("#agent #p:agent-runtime check(watch): w tripped since 2026-12-18", Some("check watch w tripped since 2026 12 18")),
-            r##"{"action":"filed","from":"agent-runtime","to":"agent-runtime","lane":"agent","id":"ar-60","text":"#agent check(watch): w tripped since 2026-12-18 #normal <!-- cause:w origin:fleet-bench -->","key":"check watch w tripped since 2026 12 18 cause w origin fleet bench"}"##.into(),
+            r##"{"action":"filed","from":"agent-runtime","to":"agent-runtime","lane":"agent","id":"ar-60","text":"#agent check(watch): w tripped since 2026-12-18 #normal <!-- cause:w origin:fleet-bench -->","key":"check watch w tripped since 2026 12 18"}"##.into(),
             out("#agent #p:agent-runtime fix(x): first keyless", Some("")),
             out("#agent #p:agent-runtime fix(x): second keyless", None),
         ]
@@ -328,9 +321,8 @@ mod tests {
                 "ar-50",
                 "line:fix x theirs",
                 "ar-60",
-                "line:fix x first keyless",
-                "line:fix x second keyless",
-            ]
+            ],
+            "a line with no key is skipped"
         );
     }
 
@@ -370,13 +362,14 @@ mod tests {
         } else {
             ("", "")
         };
+        let key = agent_core::lines::fold_line(text);
         let sid = if sid.is_empty() {
             String::new()
         } else {
             format!(r#","session_id":"{sid}""#)
         };
         format!(
-            r##"{{"action":"{a}","from":"outbox","to":"{to}","lane":"{lane}","id":"{id}","text":"#agent #p:agent-runtime {text}","by":"{by}"{sid}}}"##
+            r##"{{"action":"{a}","from":"outbox","to":"{to}","lane":"{lane}","id":"{id}","text":"#agent #p:agent-runtime {text}","key":"{key}","by":"{by}"{sid}}}"##
         )
     }
 

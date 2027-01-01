@@ -19,6 +19,7 @@
 //! that runs a pass, ticks, and writes and publishes what it built (driver). The verbs (verbs) read
 //! their settings once (conf), answer close --self from the pushed document (held) where a pass would be
 //! blind or slow, and serve `store <op>` (cli): the pass's child and the single reads the tests call.
+//! gone_coordinators is the coordinator-gone watch's probe.
 //! empty_wakes is the Stop hook step (`sessions stop`) that stops a session re-arming an empty Monitor.
 
 pub mod board;
@@ -35,6 +36,7 @@ pub mod facts;
 pub mod fills;
 pub mod git;
 pub mod gitfacts;
+mod gone_coordinators;
 pub mod handed;
 pub mod handoffs;
 pub mod health;
