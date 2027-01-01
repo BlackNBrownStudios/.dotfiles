@@ -365,6 +365,17 @@ pub struct FalseRed {
     pub rate: f64,
 }
 
+/// One false-red gate run and the classes that went red in it, as `tier/class` (a bats file as
+/// `tier/report/<file>`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FalseRedRun {
+    pub run: u64,
+    pub attempt: u32,
+    /// When it started, unix seconds.
+    pub at: i64,
+    pub classes: Vec<String>,
+}
+
 /// The false-red rate over the policy window ending at the score's `generated_at`, against the
 /// policy's budget.
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -379,6 +390,8 @@ pub struct FalseRedWindow {
     pub counts: FalseRed,
     /// The rate is over the budget, with at least one gate run counted.
     pub over: bool,
+    /// The runs `counts.false_red` counts, oldest first.
+    pub false_red_runs: Vec<FalseRedRun>,
 }
 
 #[derive(Debug, Serialize)]
@@ -563,32 +576,31 @@ impl Scorer {
         }
     }
 
-    /// The false-red count over the gate runs started at or after `since`: a red run is false when
-    /// each class that went red in it passed in a later run of the same commit, one started once
-    /// the red run's failed cases had begun.
-    fn false_red(&self, since: i64) -> FalseRed {
+    /// The false-red count over the gate runs started at or after `since`, and the false reds,
+    /// oldest first: a red run is false when each class that went red in it passed in a later run
+    /// of the same commit, one started once the red run's failed cases had begun.
+    fn false_red(&self, since: i64) -> (FalseRed, Vec<&GateRun>) {
         let mut by_sha: HashMap<u32, Vec<&GateRun>> = HashMap::new();
         for g in self.gate.iter().filter(|g| g.at >= since) {
             by_sha.entry(g.sha).or_default().push(g);
         }
-        let mut false_red = 0;
+        let mut found: Vec<&GateRun> = vec![];
         for runs in by_sha.values_mut() {
             runs.sort_by_key(|g| (g.at, g.run));
-            false_red += runs
-                .iter()
-                .enumerate()
-                .filter(|(i, g)| {
-                    !g.red.is_empty()
-                        && g.red.iter().zip(&g.seen).all(|(c, seen)| {
-                            runs[i + 1..].iter().any(|later| {
-                                later.at >= *seen && later.ran.contains(c) && !later.red.contains(c)
-                            })
+            let is_false = |(i, g): &(usize, &&GateRun)| {
+                !g.red.is_empty()
+                    && g.red.iter().zip(&g.seen).all(|(c, seen)| {
+                        runs[i + 1..].iter().any(|later| {
+                            later.at >= *seen && later.ran.contains(c) && !later.red.contains(c)
                         })
-                })
-                .count() as u64;
+                    })
+            };
+            found.extend(runs.iter().enumerate().filter(is_false).map(|(_, g)| *g));
         }
+        found.sort_by_key(|g| (g.at, g.run));
+        let false_red = found.len() as u64;
         let runs = by_sha.values().map(|v| v.len() as u64).sum::<u64>();
-        FalseRed {
+        let counts = FalseRed {
             runs,
             false_red,
             rate: if runs == 0 {
@@ -596,6 +608,20 @@ impl Scorer {
             } else {
                 false_red as f64 / runs as f64
             },
+        };
+        (counts, found)
+    }
+
+    fn false_red_run(&self, g: &GateRun) -> FalseRedRun {
+        FalseRedRun {
+            run: g.run.0,
+            attempt: g.run.1,
+            at: g.at,
+            classes: g
+                .red
+                .iter()
+                .map(|c| self.strings[*c as usize].clone())
+                .collect(),
         }
     }
 
@@ -607,7 +633,7 @@ impl Scorer {
             Some(p) => p.display().to_string(),
             None => "default".to_string(),
         };
-        let false_red = self.false_red(i64::MIN);
+        let (false_red, _) = self.false_red(i64::MIN);
         let days = causes
             .and_then(|c| c.false_red_days)
             .unwrap_or(DEFAULT_FALSE_RED_DAYS);
@@ -615,7 +641,7 @@ impl Scorer {
             .and_then(|c| c.false_red_budget)
             .unwrap_or(DEFAULT_FALSE_RED_BUDGET);
         let from = now - days * 86_400;
-        let counts = self.false_red(from);
+        let (counts, found) = self.false_red(from);
         let false_red_window = FalseRedWindow {
             days,
             from,
@@ -626,6 +652,7 @@ impl Scorer {
             },
             over: counts.runs > 0 && counts.rate > budget,
             counts,
+            false_red_runs: found.into_iter().map(|g| self.false_red_run(g)).collect(),
         };
         let mut out = BTreeMap::new();
         let mut classes: BTreeMap<String, ClassScore> = BTreeMap::new();
@@ -1361,6 +1388,13 @@ mod tests {
         assert_eq!((w.days, w.counts.runs, w.counts.false_red), (7, 3, 1));
         assert_eq!((w.budget, w.budget_from.as_str()), (0.005, "default"));
         assert!(w.over, "1 of 3 is over 0.5%");
+        // the window names its false red and the class that went red in it, not the old one
+        let named: Vec<_> = w
+            .false_red_runs
+            .iter()
+            .map(|r| (r.run as i64, r.at, r.classes.join(",")))
+            .collect();
+        assert_eq!(named, [(9 * day, 9 * day, "/C".to_string())]);
         // negative control: no gate run in the window is never over
         let s = Scorer::new(Opts::default()).finish("o/r", None, 10 * day);
         assert!(!s.false_red_window.over);
