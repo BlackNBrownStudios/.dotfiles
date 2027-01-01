@@ -4,8 +4,8 @@
 use crate::config::Profile;
 use crate::summarize::build_summary;
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::{Context, Result};
-use chrono::{Datelike, Local, NaiveDate};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -22,7 +22,7 @@ pub fn run(
     } else if backfill {
         months_with_notes(&p.daily)?
     } else {
-        vec![previous_month(Local::now().date_naive())]
+        vec![previous_month(day::today())]
     };
 
     if months.is_empty() {
@@ -160,16 +160,20 @@ fn free_dest(src: &Path, dest: &Path) -> Result<Option<std::path::PathBuf>> {
 }
 
 fn parse_month(s: &str) -> Result<(i32, u32)> {
-    let date = NaiveDate::parse_from_str(&format!("{s}-01"), "%Y-%m-%d")
+    let date = day::parse(&format!("{s}-01"))
         .with_context(|| format!("invalid --month '{s}' (want YYYY-MM)"))?;
-    Ok((date.year(), date.month()))
+    Ok(month_of(date))
 }
 
-fn previous_month(d: NaiveDate) -> (i32, u32) {
-    if d.month() == 1 {
-        (d.year() - 1, 12)
-    } else {
-        (d.year(), d.month() - 1)
+fn month_of(d: Day) -> (i32, u32) {
+    let (year, month, _) = day::parts(d);
+    (year, month)
+}
+
+fn previous_month(d: Day) -> (i32, u32) {
+    match month_of(d) {
+        (year, 1) => (year - 1, 12),
+        (year, month) => (year, month - 1),
     }
 }
 
@@ -179,14 +183,13 @@ fn months_with_notes(daily: &Path) -> Result<Vec<(i32, u32)>> {
         for entry in fs::read_dir(daily)? {
             let path = entry?.path();
             if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                if let Ok(date) = NaiveDate::parse_from_str(stem, "%Y-%m-%d") {
-                    set.insert((date.year(), date.month()));
+                if let Some(date) = day::parse(stem) {
+                    set.insert(month_of(date));
                 }
             }
         }
     }
-    let today = Local::now().date_naive();
-    set.remove(&(today.year(), today.month())); // never archive the current month
+    set.remove(&month_of(day::today())); // never archive the current month
     Ok(set.into_iter().collect())
 }
 
@@ -196,14 +199,8 @@ mod tests {
 
     #[test]
     fn previous_month_wraps_year() {
-        assert_eq!(
-            previous_month(NaiveDate::from_ymd_opt(2026, 1, 15).unwrap()),
-            (2025, 12)
-        );
-        assert_eq!(
-            previous_month(NaiveDate::from_ymd_opt(2026, 6, 3).unwrap()),
-            (2026, 5)
-        );
+        assert_eq!(previous_month(day::new(2026, 1, 15).unwrap()), (2025, 12));
+        assert_eq!(previous_month(day::new(2026, 6, 3).unwrap()), (2026, 5));
     }
 
     #[test]

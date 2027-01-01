@@ -17,7 +17,7 @@
 
 use super::conf;
 use super::io::Cache;
-use crate::bench::chain::rowkey;
+use crate::lost_closes::rowkey;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};

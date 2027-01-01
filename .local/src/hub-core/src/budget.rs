@@ -203,6 +203,7 @@ impl Row for Bill {
         &["bill", "group", "kind", "cap", "spent", "month", "note"];
     const STATES: &'static [&'static str] = &["all", "ok", "over", "unread", "unpriced"];
     const FACETS: &'static [&'static str] = &["group", "kind"];
+    const KEY: &'static [&'static str] = &["kind", "bill"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "bill";
     const GLANCE: &'static [&'static str] = &["spent", "month"];
