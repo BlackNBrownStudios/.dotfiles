@@ -681,16 +681,29 @@ fn gh_in(tmp: &Path, args: &[&str]) -> Result<String, String> {
     gh_with(Some(("TMPDIR", tmp.as_os_str())), args)
 }
 
+/// [`gh`] with ENV set for it when given. A call `timeout` cut with no word, while the wrapper marks a GitHub rate
+/// limit, fails as held until that reset, never as a timeout (ar-13251).
 fn gh_with(env: Option<(&str, &OsStr)>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
-    if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
-        return if r.rc == 0 {
-            Ok(r.out)
-        } else {
-            Err(lastline(&format!("{}{}", r.out, r.err)).to_string())
+    let (rc, out, err) =
+        match fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
+            Some(r) => (r.rc, r.out, r.err),
+            None => super::ctx::run(gh_cmd(env, args).stdin(std::process::Stdio::null())),
         };
+    #[cfg(not(test))]
+    let (rc, out, err) = super::ctx::run(gh_cmd(env, args).stdin(std::process::Stdio::null()));
+    if rc == 0 {
+        return Ok(out);
     }
-    super::ctx::out_or_why(&mut gh_cmd(env, args))
+    let silent = rc == 124 && format!("{out}{err}").trim().is_empty();
+    match silent.then(crate::gh_wrap::limited_until).flatten() {
+        Some(reset) => Err(format!(
+            "it timed out (exit 124) and printed nothing, while GitHub is marked rate limited until {} (in {} min), which its wait likely ran into; re-run agent-land after it, or at once if that passes",
+            fleet_base::clock::local_clock(reset),
+            (reset - fleet_base::clock::now() + 59) / 60
+        )),
+        None => Err(super::ctx::exit_why(rc, &out, &err)),
+    }
 }
 
 /// The guarded `gh ARGS` command, with ENV set for it when given.
@@ -1046,6 +1059,8 @@ mod ready;
 
 #[cfg(test)]
 mod flow;
+#[cfg(test)]
+mod limited;
 
 #[cfg(test)]
 mod tests {

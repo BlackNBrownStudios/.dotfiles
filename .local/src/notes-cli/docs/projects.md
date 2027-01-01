@@ -43,7 +43,7 @@ current/<name>/
 
 ### improvements.md
 
-`notes improve <project> [--why <why>] -- "<text>"` appends one line; a repeat adds nothing. It refuses with exit 3 what the intake gate admits as health work (QUEUE.md "Admission"); `--check` asks without writing. A line becomes work with `ptask <name> --owner agent add`. A line leaves only through `notes improve <name> --close "<text>" --proof <pr:owner/repo#N | row:<id> | commit:<sha> | note:<why stale>>`, which removes the one matching line. Past 100 lines a write closes the oldest line not tagged `#want/human` with `note:evicted at cap`.
+`notes improve <project> [--why <why>] -- "<text>"` appends one line; a repeat adds nothing. It refuses with exit 3 what the intake gate admits as health work (QUEUE.md "Admission"); `--check` asks without writing. A line becomes work with `ptask <name> --owner agent add`. A line leaves only through `notes improve <name> --close "<text>" --proof <pr:owner/repo#N | row:<id> | commit:<sha> | note:<why stale>>`, which removes the one matching line. Past 100 lines a write closes the oldest line without a human `#want/` tag with `note:evicted at cap`; when `--check` would refuse that line (board work or a plan file), it goes to the outbox as an `#agent` follow-up first and closes with `note:to the outbox at cap, board work (<why>)`.
 
 ### The Docs list
 
