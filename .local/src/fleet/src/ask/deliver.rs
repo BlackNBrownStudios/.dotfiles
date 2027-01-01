@@ -225,7 +225,7 @@ fn carried_by(env: &Env, id: &str, answer: &str) -> Option<String> {
 /// (dispatch_wake), behind every gate a pass holds a start to (room, load, run units), not at the
 /// timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
 fn start_held() {
-    sys::dispatch_wake("agent-ask answer released held items");
+    crate::wake_signal::wake("agent-ask answer released held items");
 }
 
 /// An ask from a live attended session is answered in that session too, so a board answer and a typed

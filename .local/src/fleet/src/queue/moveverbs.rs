@@ -437,7 +437,6 @@ pub(super) fn event(s: &Setting, action: &str, f: &Path, to: &str, why: &str) {
         why,
         by: "",
         aq_by: &env("AGENT_QUEUE_BY"),
-        wake_lib: &s.wake_lib(),
     });
 }
 

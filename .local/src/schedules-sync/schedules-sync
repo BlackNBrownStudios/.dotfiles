@@ -149,7 +149,7 @@ that the read missed and the open list lacks is read alone, and a 404 (deleted o
 error per repo are in that sync.json; a pass that read the list drops the entry of a repo no longer on it
 (retired, archived), which a reader would otherwise report as stale forever. A sync that sees a PR it held OPEN read
 MERGED or CLOSED, or a run that finished in the pass leave an open PR's head FAIL, wakes a fleet-dispatch kick once
-(dispatch_wake pr-event, .local/lib/dispatch-wake.sh), which resumes a session parked on that PR. No reader stores a PR fact of its own:
+(agent-core dispatch-wake, pr-event), which resumes a session parked on that PR. No reader stores a PR fact of its own:
 run -> PR is a join against this store, so the ledger's runs carry no PR list.
 
 `class` is the run's class (gate, full, release, store, checks, perf, maintenance, or

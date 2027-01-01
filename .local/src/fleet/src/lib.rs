@@ -130,6 +130,7 @@ pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
 pub mod voice;
+pub mod wake_signal;
 pub mod wave_roll;
 pub mod web_check;
 pub mod wind_down;

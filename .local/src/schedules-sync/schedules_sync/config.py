@@ -121,4 +121,4 @@ NIGHT_TIMEOUT = timedelta(hours=12)
 WIDE_START = timedelta(minutes=30)
 PRS_ONLY = "prs-only"  # a tracker with prsOnly: the PR store reads the repo, nothing else does
 LIB_DIR = os.path.join(BIN_DIR, "..", "lib")  # .local/lib: the shared shell and Python helpers
-WAKE_LIB = os.path.join(LIB_DIR, "dispatch-wake.sh")
+AGENT_CORE = os.path.join(BIN_DIR, "agent-core")

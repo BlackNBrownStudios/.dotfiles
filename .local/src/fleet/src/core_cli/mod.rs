@@ -14,6 +14,7 @@ mod checkout;
 mod compact;
 mod conf;
 mod context_guard;
+mod dispatch_wake;
 mod factory;
 mod fleet_pulse;
 mod forge;
@@ -43,7 +44,7 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: ai-sync, audit, autopull, blind, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, fleet-pulse, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: ai-sync, audit, autopull, blind, budget, calls, capabilities, checkout, compact, conf, context-guard, dispatch-wake, factory, fleet-pulse, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -76,6 +77,7 @@ pub fn run(args: &[String]) -> i32 {
         "compact" => compact::run(rest),
         "conf" => conf::run(rest),
         "context-guard" => context_guard::run(rest),
+        "dispatch-wake" => dispatch_wake::run(rest),
         "factory" => factory::run(rest),
         "fleet-pulse" => fleet_pulse::run(rest),
         "git-release" => git_release::run(rest),
@@ -118,6 +120,12 @@ mod tests {
     fn a_bad_call_is_the_usage_error_before_any_read() {
         assert_eq!(code(&[]), EX_USAGE);
         assert_eq!(code(&["bogus"]), EX_USAGE);
+        assert_eq!(code(&["dispatch-wake"]), EX_USAGE);
+        assert_eq!(code(&["dispatch-wake", "wake"]), EX_USAGE);
+        assert_eq!(
+            code(&["dispatch-wake", "worker", "hp", "x", "why"]),
+            EX_USAGE
+        );
         assert_eq!(code(&["hosts"]), EX_USAGE);
         assert_eq!(code(&["hosts", "ref"]), EX_USAGE);
         assert_eq!(code(&["pr-ci"]), EX_USAGE);

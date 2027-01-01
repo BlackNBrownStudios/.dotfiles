@@ -90,7 +90,7 @@ pub(super) fn ask(s: &Setting, ask: &Ask) -> Result<(), i32> {
     }
     let (_, text) = ask.parts();
     let why = format!("asked: {}", text.trim_end().replace('\t', " "));
-    itemevent::wake(&s.wake_lib(), "wake", &why);
+    crate::wake_signal::wake(&why);
     Ok(())
 }
 

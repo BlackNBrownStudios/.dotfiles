@@ -49,7 +49,6 @@ pub(super) fn find(s: &Setting, slug: &str, any: bool) -> Result<Option<PathBuf>
 /// item_event item-set: the chain record of a write to the item, with the --why it names.
 pub(super) fn item_set(s: &Setting, f: &Path, why: &str) {
     let aq_by = env("AGENT_QUEUE_BY");
-    let wake = s.wake_lib();
     itemevent::record(&Event {
         action: "item-set",
         file: &f.to_string_lossy(),
@@ -57,7 +56,6 @@ pub(super) fn item_set(s: &Setting, f: &Path, why: &str) {
         why,
         by: "",
         aq_by: &aq_by,
-        wake_lib: &wake,
     });
 }
 

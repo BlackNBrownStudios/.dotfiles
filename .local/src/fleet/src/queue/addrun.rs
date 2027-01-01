@@ -102,7 +102,6 @@ pub(super) const FLAGS: [&str; 41] = [
     "--admission-log",
     "--sid",
     "--aq-by",
-    "--wake-lib",
 ];
 
 /// How a step ends the add: with an exit it has said, a failure the caller reports, or the row's returned
@@ -845,7 +844,6 @@ impl Add<'_> {
             why: "",
             by: "",
             aq_by: self.f("--aq-by"),
-            wake_lib: self.f("--wake-lib"),
         });
         if self.under_way {
             self.log("under-way")?;
