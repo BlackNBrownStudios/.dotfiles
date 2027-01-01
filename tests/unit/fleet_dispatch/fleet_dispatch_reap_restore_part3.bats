@@ -56,7 +56,7 @@ load 'common'
   ! grep -q gm-8 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "un-started row still tracked"
 }
 
-@test "reap: an orphan whose newest item closed ok with no PR is closed on that item past the reap grace; a first sighting, a reopen since, or a log it cannot read, leaves it to the timer (ar-6517)" {
+@test "reap: an orphan whose newest item closed ok with no PR is closed on that item past the reap grace; a first sighting, a reopen since, or a board it cannot read, leaves it to the timer (ar-6517)" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-7 '- [/] fix y <!-- id:gm-7 -->'
   agent-queue add --project game --from board:game:gm-7 --slug gm-7 "fix y" >/dev/null
@@ -69,18 +69,19 @@ load 'common'
   assert_success
   refute_output --partial 'settled game: gm-7'
   : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-7 1
-  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '+1 min' -Iseconds)" > "$NOTES_FIXTURE/log.jsonl"
+  # the row's marker carries the reopened: stamp notes ptask reopen writes in the shared store (ar-13032)
+  sed -i "s/<!-- id:gm-7 -->/<!-- id:gm-7 reopened:$(date -u -d '+1 min' +%Y-%m-%dT%H:%M:%SZ) -->/" "$NOTES_FIXTURE/rows.game.agent"
   run cmd_reap
   assert_success
   refute_output --partial 'settled game: gm-7'
-  touch "$NOTES_FIXTURE/log.fail"
+  echo 'notes: the record is locked' > "$NOTES_FIXTURE/board.id.fail"
   run cmd_reap
   assert_success
   refute_output --partial 'settled game: gm-7'
   grep -qF -- '- [/] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "a reopened or unread row was closed"
   # a reopen before the item finished is that item's own work: the close it lost is made now
-  rm "$NOTES_FIXTURE/log.fail"
-  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '-1 day' -Iseconds)" > "$NOTES_FIXTURE/log.jsonl"
+  rm "$NOTES_FIXTURE/board.id.fail"
+  sed -i -E "s/reopened:[^ ]+/reopened:$(date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)/" "$NOTES_FIXTURE/rows.game.agent"
   run cmd_reap
   assert_success
   assert_output --partial 'settled game: gm-7 (closed)'
@@ -97,7 +98,6 @@ load 'common'
   agent-queue move gm-5 done --status ok >/dev/null 2>&1
   # as a move before this fix left it, or one on a worker whose notes did not sync
   printf 'gm-5\t- [/] fix parent <!-- id:gm-5 run:1130 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
-  : > "$NOTES_FIXTURE/log.jsonl"   # read, no reopen
   : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-5 1
   run cmd_reap
   assert_success
