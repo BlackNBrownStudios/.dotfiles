@@ -166,16 +166,15 @@ fn groups(agents: &[Agent], sort: Sort) -> Vec<(String, Vec<&Agent>)> {
     groups
 }
 
-/// One agent's row text after its target: status, mode and ask markers, age, target, tags, summary.
+/// One agent's row text after its target: status and ask markers, age, target, mode, stage, tags, summary.
 fn row_text(a: &Agent, sort: Sort, now: u64, flat: bool, vocab: &Vocab) -> String {
     let g = colorize(a.glyph);
-    // Mode (plan, manual) and pending-ask markers, each in its own column, blank
-    // otherwise, so targets stay aligned.
     let mode = match a.mode {
-        Mode::Plan => format!("{MAGENTA}P{RESET}"),
-        Mode::Manual => format!("{WHITE}M{RESET}"),
-        Mode::Other => " ".to_string(),
+        Mode::Plan => format!(" {MAGENTA}PLAN{RESET}"),
+        Mode::Manual => format!(" {WHITE}MANUAL{RESET}"),
+        Mode::Other => String::new(),
     };
+    // The pending-ask marker keeps its column when blank, so targets stay aligned.
     let ask = if a.ask.is_some() {
         format!("{BLUE}A{RESET}")
     } else {
@@ -200,14 +199,15 @@ fn row_text(a: &Agent, sort: Sort, now: u64, flat: bool, vocab: &Vocab) -> Strin
     } else {
         format!(" {ORANGE}[{}]{RESET}", a.tags.replace(' ', ","))
     };
-    let tags = format!("{}{tags}{}", stage(&a.stage, vocab), labels(&a.labels));
+    let tags = format!(
+        "{mode}{}{tags}{}",
+        stage(&a.stage, vocab),
+        labels(&a.labels)
+    );
     if a.summary.is_empty() {
-        format!(" {g} {mode}{ask} {open} {target}{tags}")
+        format!(" {g} {ask} {open} {target}{tags}")
     } else {
-        format!(
-            " {g} {mode}{ask} {open} {target}{tags} {DIM}{}{RESET}",
-            a.summary
-        )
+        format!(" {g} {ask} {open} {target}{tags} {DIM}{}{RESET}", a.summary)
     }
 }
 
@@ -486,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn marks_pending_ask_beside_plan_and_manual_mode() {
+    fn marks_a_pending_ask_and_spells_out_plan_and_manual_mode() {
         let agents = [
             agent("s:1", '✓', Mode::Other, true),
             agent("s:2", '✓', Mode::Other, false),
@@ -495,16 +495,14 @@ mod tests {
         ];
         let (rows, _) = build(&agents, Sort::default(), 0);
         let a = format!("{BLUE}A{RESET}");
-        let p = format!("{MAGENTA}P{RESET}");
         let o = format!("{DIM}   {RESET}"); // no start time: a blank open column
-        assert!(row(&rows, "s:1").contains(&format!("  {a} {o} s:1")));
+        assert!(row(&rows, "s:1").contains(&format!(" {a} {o} s:1")));
         // Negative control: no pending ask (answered, cancelled or none) -> no mark,
         // and the blank column keeps the target aligned.
         assert!(!row(&rows, "s:2").contains(&a));
-        assert!(row(&rows, "s:2").contains(&format!("    {o} s:2")));
-        assert!(row(&rows, "s:3").contains(&format!("{p}{a} {o} s:3")));
-        // Manual mode takes the same column as plan mode, in its own letter.
-        assert!(row(&rows, "s:4").contains(&format!("{WHITE}M{RESET}  {o} s:4")));
+        assert!(row(&rows, "s:2").ends_with(&format!("   {o} s:2")));
+        assert!(row(&rows, "s:3").ends_with(&format!(" {a} {o} s:3 {MAGENTA}PLAN{RESET}")));
+        assert!(row(&rows, "s:4").ends_with(&format!("{o} s:4 {WHITE}MANUAL{RESET}")));
     }
 
     #[test]

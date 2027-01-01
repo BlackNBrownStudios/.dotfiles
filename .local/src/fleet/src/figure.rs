@@ -3,7 +3,7 @@
 //! `hub-figure [--fresh] [NAME]`. NAME is a figure of a card, as hub-core's `widget_doc::figures`
 //! names it. needs_* is Home's Needs you card, read from `hub needs --json`: needs_headline (the
 //! default, every row Home lists as waiting on the human), needs_only_you, needs_sessions,
-//! needs_question, needs_blocked, needs_to_do, needs_your_turn, needs_decide and needs_parked. A
+//! needs_question, needs_blocked, needs_to_do, needs_your_turn and needs_parked. A
 //! kind with no rows reads 0 (the card leaves a zero kind out). Any other name is read from
 //! agent-web's `/widget.json?figures=true`, the cards over the reads it keeps (about 0.1s; a cold
 //! `hub cards` took 28s to 58s at load 45, ar-7576), opened with the widget key on the fleet lease

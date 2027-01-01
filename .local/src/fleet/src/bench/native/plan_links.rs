@@ -7,7 +7,7 @@ use agent_core::names::basename;
 use fleet_base::call::strs;
 use fleet_base::clock;
 use fleet_base::json::Value;
-use fleet_store::planlinks::{self, Feeds, Plans, Unfiled};
+use fleet_store::planlinks::{self, Feeds, Unfiled};
 use std::collections::HashSet;
 
 /// The plan reads through the run's cache; `board` is the command that lists the board, to which a
@@ -53,18 +53,14 @@ fn unfiled(cache: &Cache) -> Option<Vec<Unfiled>> {
     })
 }
 
-/// The loose rows of every approved plan, held by a session or not: reconcile_plans takes a held
-/// plan's rows too (ar-12660), so one it could not take shows here.
+/// The stuck loose rows of every approved plan, held by a session or not: reconcile_plans takes a held
+/// plan's rows too (ar-12660), so one it had time to take and did not shows here ([`planlinks::stuck`]).
 fn loose(cache: &Cache) -> Option<Vec<Value>> {
     let reads = Reads {
         cache,
         board: strs(&planlinks::BOARD_ARGV),
     };
-    planlinks::loose(
-        Plans::Approved(&planlinks::approvals()),
-        &reads,
-        &conf::home(),
-    )
+    planlinks::stuck(&planlinks::approvals(), &reads, &conf::home(), clock::now())
 }
 
 /// The chain count's two lines. plans_unqueued counts a plan of any age, so a plan nothing carries

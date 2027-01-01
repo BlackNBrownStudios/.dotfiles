@@ -434,6 +434,8 @@ impl Land {
                 "{pr_ref} (merge {}) left this step for once its change is live: {step}\n",
                 json::head(&self.oid, 12)
             );
+            // the branch it merged into, which may not be the one the checkout tracks (deploy_step LIVE_BASE)
+            body += &format!("{}{}\n", crate::deploy_step::BASE, self.c.base);
             body += "deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge and the merge's after-merge items and the steps above it in the body closed ok, before any other rollout: a step that needs one waits on it in its own command. ";
             body += "Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.";
             if ssh_quote(&step) {

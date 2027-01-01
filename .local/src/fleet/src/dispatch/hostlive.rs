@@ -82,16 +82,18 @@ pub(super) fn live_mark(slug: &str, answer: &str, here: Option<(&str, &str)>) {
     }
 }
 
-/// host_claude_live: whether a Claude process for one of `ids` runs on that fleet worker, its exit: 0
-/// one does, 1 the worker answers and none does, any other when it cannot tell (255 ssh, 124 past the
-/// `secs` bound, 2 a registry agent-core cannot list, 3 a worker with no /proc (macOS), where `agent-core
-/// live alive` would read every Claude as gone, 127 a worker whose fleet build lacks agent-core, 64 one
-/// whose agent-core predates the live verbs).
-pub(super) fn host_claude_live(host: &str, ids: &[&str], secs: &str) -> i32 {
-    let probe = "[ -r /proc/self/stat ] || exit 3; exec agent-core live alive \"$@\"";
-    let mut words = vec!["timeout", secs, "bash", "-c", probe, "host-claude-live"];
-    words.extend(ids);
-    on_host(host, &words, &Opt::quiet()).code
+/// The Claude sessions that run on that fleet worker, or the exit that says it cannot tell: 255 ssh, 124
+/// past the `secs` bound, 2 a registry agent-core cannot list, 3 a worker with no /proc (macOS), where
+/// `agent-core live ids` would list no Claude, 127 a worker whose fleet build lacks agent-core, 64 one
+/// whose agent-core predates the live verbs.
+pub(super) fn host_claudes(host: &str, secs: &str) -> Result<Vec<String>, i32> {
+    let probe = "[ -r /proc/self/stat ] || exit 3; exec agent-core live ids";
+    let words = ["timeout", secs, "bash", "-c", probe, "host-claudes"];
+    let r = on_host(host, &words, &Opt::quiet());
+    match r.code {
+        0 => Ok(r.out.lines().map(str::to_string).collect()),
+        rc => Err(rc),
+    }
 }
 
 /// `words` on that fleet worker over the one ssh path, or here when `host` is empty.
