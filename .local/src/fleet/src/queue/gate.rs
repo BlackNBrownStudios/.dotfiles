@@ -681,7 +681,7 @@ impl<'a> Taken<'a> {
     /// The gates of the row `k` that are not clear, in its tag order, past the tags `skip` names: a
     /// held `hold/<res>` the hold grants the row is clear. None when its tags could not be read.
     pub fn held(&mut self, k: &str, skip: &dyn Fn(&str) -> bool) -> Option<Vec<Line>> {
-        let Taken { g, rows } = self;
+        let Taken { g, rows, .. } = self;
         let row = rows.get(k)?.as_ref()?;
         let mut out = Vec::new();
         for t in row.tags.iter().filter(|t| !skip(bare(t))) {
