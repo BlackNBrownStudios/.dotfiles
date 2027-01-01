@@ -43,7 +43,7 @@ load 'common'
   run on a gc
   assert_success
   # The config pack-objects itself read, not the words on store-sync's command line.
-  local sid; sid=$(jq -r 'select(.event == "start" and (.argv | index("pack-objects"))) | .sid' "$SANDBOX/trace" | head -1)
+  local sid; sid=$(jq -rn 'first(inputs | select(.event == "start" and (.argv | index("pack-objects"))) | .sid)' "$SANDBOX/trace")
   [ -n "$sid" ] || fail "gc started no pack-objects"
   run jq -r --arg sid "$sid" 'select(.event == "def_param" and .sid == $sid) | "\(.param | ascii_downcase)=\(.value)"' "$SANDBOX/trace"
   assert_line "pack.threads=2"
