@@ -489,10 +489,9 @@ fn read_burn_card(c: &mut Costs, paths: &Paths, now: i64) {
 /// `tokens` (the tab's two token folds). A file that fails is named in `errors`.
 fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
     let mut errors = vec![];
-    match std::fs::read_to_string(&paths.calls) {
-        Ok(text) => c.calls = calls(&text, now - longest()),
-        Err(e) => errors.push(format!("{}: {e}", paths.calls.display())),
-    }
+    let (text, unread) = crate::fleet::calls_since(&paths.calls, now - longest());
+    c.calls = calls(&text, now - longest());
+    errors.extend(unread);
     c.snapshots = snapshots(&paths.tokens, (longest() / DAY) as usize, &mut errors);
     c.errors.extend(Shown::notes(errors));
     c.tokens = crate::tokens::from_snapshots(&c.snapshots, now);

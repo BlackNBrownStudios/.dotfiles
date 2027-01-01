@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 use agent_core::seglog::Log;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone};
+use fleet_tools::rotated;
 use serde::Serialize;
 
 use crate::display::{Notes, Shown};
@@ -362,7 +363,8 @@ fn segments(p: &Path, read: impl Fn(&Path) -> std::io::Result<String>) -> Result
 
 /// Every action and reject at or after `since`, none dropped: what `hub actions --records` streams.
 pub fn window(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
-    let mut errors = vec![];
+    let (runs, unread) = rotated::runs(&paths.runs, since as f64);
+    let mut errors: Vec<String> = unread.into_iter().collect();
     let mut said = |r: Result<String, String>| {
         r.unwrap_or_else(|e| {
             errors.push(e);
@@ -372,7 +374,7 @@ pub fn window(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
     let (shepherd, notify, runs, ingest, audit) = (
         said(segments(&paths.shepherd_log, |p| Log::at(p)?.read())),
         said(read_or_empty(&paths.notify_log)),
-        said(read_or_empty(&paths.runs)),
+        runs,
         said(read_or_empty(&paths.ingest)),
         said(segments(&paths.audit, crate::audit::read_at)),
     );
