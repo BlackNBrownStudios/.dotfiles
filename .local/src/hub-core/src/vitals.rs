@@ -614,6 +614,7 @@ mod tests {
             question: Shown::name("Cost"),
             level: Level::Nodata,
             parts: vec![],
+            lead: Lead::default(),
         };
         let v = serde_json::to_value(&r).unwrap();
         assert_eq!(
