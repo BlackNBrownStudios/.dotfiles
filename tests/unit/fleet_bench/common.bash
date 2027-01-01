@@ -46,7 +46,6 @@ setup() {
   # What a test sources: $SUBJECT is the Rust front, which a shell cannot source.
   SUBJECT_SRC="$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
   SUBJECT_TRIAGE="$REPO_ROOT/.local/bin/fleet-triage"
-  TRIAGE_SRC="$REPO_ROOT/.local/src/fleet-triage/fleet-triage"
   T0=1793160000
   # agent-queue stats, canned: records --since and every argument, and serves $QSTATS when it exists, else fails
   export BENCH_QUEUE_STATS_CMD=qstats-stub QSTATS="$SANDBOX/qstats.json"
@@ -70,6 +69,21 @@ setup() {
   printf '#!/usr/bin/env bash\ncat "%s" 2>/dev/null; exit 0\n' "$ASKSALL" > "$SANDBOX/bin/asks-all-stub"
   chmod +x "$SANDBOX/bin/asks-all-stub"
 }
+
+# board_up <rows>: files rows (key TAB text TAB priority) as a triage pass does: board-upsert, then its upsert-report;
+# leaves the pass's state in UPSERT_STATE and returns board-upsert's status (1 board unreadable, 2 lock held).
+board_up() {
+  local rc=0
+  UPSERT_STATE=$("$SUBJECT_TRIAGE" store board-upsert <<<"$1") || rc=$?
+  [ "$rc" != 0 ] || "$SUBJECT_TRIAGE" store upsert-report --rows "$1" <<<"$UPSERT_STATE"
+  return "$rc"
+}
+
+# triage_spent_write <spent> [routed rows]: records a pass's spent causes and its held asks (needs bench_store: source "$SUBJECT_SRC").
+triage_spent_write() { bench_store triage-spent-write --spent "$1" <<<"${2:-}"; }
+
+# upsert_why <key> <priority>: the priority reason a triage row takes.
+upsert_why() { "$SUBJECT_TRIAGE" store upsert-why -- "$1" "$2"; }
 
 # project_of_target <target> -> the project fleet-sessions would write on that row: the tmux session
 # without its server, window and -agent-N. A fixture standing in for `agent-core project name`, which

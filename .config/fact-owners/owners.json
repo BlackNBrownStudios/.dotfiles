@@ -390,7 +390,7 @@
     },
     {
       "fact": "`size-tag`: A row's size, `#size/s`, `m`, `l` or `xl`",
-      "writer": "`.local/lib/row-tags.sh:row_size_set`",
+      "writer": "`.local/src/fleet/src/row_tags.rs:size`",
       "home": "the row's `#size/` tag",
       "copy": "`\\*['\"]?#size/['\"]?\\*|#size\\\\/\\[a-z\\]|#size/\\(|size/\\[sml\\]|\"xs\", *\"s\", *\"m\"` (a second read of the tag: a glob, a capture, which in the shepherd is case-sensitive and drops `xl`, or a size word list of its own, hub-core's with an `xs` the writer lacks)",
       "lock": "-",
@@ -426,7 +426,7 @@
     },
     {
       "fact": "`agentctl-state`: Where the agentctl runners keep their state: `$AGENTCTL_STATE_DIR` (agentctl@.service exports it), else `~/.local/state/agentctl`",
-      "writer": "`.local/lib/agent-proof.sh:proof_state_dir` (agentctl, fleet-view, agent-mqtt-publish and fleet-bench spell the same one-name default)",
+      "writer": "`.local/src/fleet/src/proof.rs:from_env` (agentctl, fleet-view, agent-mqtt-publish and fleet-bench spell the same one-name default)",
       "home": "`$AGENTCTL_STATE_DIR`",
       "copy": "`AGENTCTL_STATE([^_]|$)` (a read of the retired second name: a reader that honours it looks in another dir than the writer)",
       "lock": "-",

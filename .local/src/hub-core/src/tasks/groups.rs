@@ -122,7 +122,7 @@ fn recount(f: &mut Feed) {
 mod tests {
     use super::*;
     use crate::projects::Projects;
-    use agent_core::board_count::{NEXT, ON_HUMAN, STARTED, STUCK};
+    use agent_core::board_count::{ON_HUMAN, STARTED, STUCK, UNSORTED};
     use serde_json::json;
     use std::cell::RefCell;
 
@@ -222,7 +222,7 @@ mod tests {
         let board = f.totals.unwrap().board.unwrap();
         assert_eq!(
             board.words().as_deref(),
-            Some("1 next, 0 planned, 0 scheduled, 1 human, 1 stuck, 1 started")
+            Some("0 next, 0 planned, 0 scheduled, 1 human, 1 stuck, 1 unsorted, 1 started")
         );
         assert_eq!((board.open, board.why), (3, None), "ar-3 is started");
         let groups: Vec<_> = (f.rows.iter())
@@ -230,7 +230,13 @@ mod tests {
             .collect();
         assert_eq!(
             groups,
-            [Some(ON_HUMAN), Some(NEXT), Some(STARTED), None, Some(STUCK)]
+            [
+                Some(ON_HUMAN),
+                Some(UNSORTED),
+                Some(STARTED),
+                None,
+                Some(STUCK)
+            ]
         );
     }
 
