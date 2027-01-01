@@ -514,20 +514,13 @@ impl St {
         let (srv, sess, host, h) = (&a.server, &a.session, &a.host, &a.harness);
         let trn = self.trainee();
         let size = super::lanepick::size_of(&self.it);
-        // The machine the run is on, for `host:`: the worker it was placed on, else this machine when the
-        // roster lists it. A start here that recorded none read as the next lease holder's own run once
-        // the lease moved (32 reaps in 7 days looked on the wrong machine).
-        let here = env("FLEET_HOST");
-        let listed = !here.is_empty()
-            && crate::hosts::roster()
-                .iter()
-                .any(|e| key_text(e, "name") == here);
-        let run_on = if !host.is_empty() {
-            host.clone()
-        } else if listed {
-            here
+        // The machine the run is on, for `host:`: the worker it was placed on, else this machine
+        // (hosts::start_host). FLEET_HOST alone missed a holder whose dispatch ran without it, and its
+        // items' returns from another machine killed that machine's same-named sessions (ar-13004).
+        let run_on = if host.is_empty() {
+            crate::hosts::start_host()
         } else {
-            String::new()
+            host.clone()
         };
         let mut fields = vec![
             format!("session={srv}:{sess}"),
