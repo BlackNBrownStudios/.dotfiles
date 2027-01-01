@@ -26,7 +26,8 @@ const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
 /// read both out of `fleet-bin`, every fleet program, which outgrew the guard below as programs were added (ar-13238).
 const CORE_BIN: &str = "agent-core";
 /// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit, and the refusal names it.
-/// @@MEASURED@@
+/// measured: the whole `fleet-bin` of run 53059022648 took about 144s (workstation, 2026-12-31, ar-6520) and is 227M
+/// zipped in run 53076552208; agent-core alone is 3.7M gzipped.
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung call
 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
@@ -601,7 +602,7 @@ impl<'a> Trees<'a> {
     /// comes once a head behind its base merges it.
     fn remedy(&self, rev: &str) -> String {
         if rev != self.base {
-            return format!("re-run agent-land once tests.yml has built the head and, for a head behind {}, its tip", self.c.onto());
+            return format!("re-run agent-land once tests.yml has built the head and, for a head behind {0}, its tip; a head whose green run kept no build needs {0} merged in", self.c.onto());
         }
         self.base_run()
     }
