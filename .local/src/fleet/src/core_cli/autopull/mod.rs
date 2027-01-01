@@ -30,7 +30,6 @@ mod restart;
 mod served;
 mod units;
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -123,29 +122,6 @@ fn capped(secs: u64, prog: &str, args: &[&str]) -> Command {
         c.args(args);
         c
     }
-}
-
-/// Run `cmd` with stdin closed, stdout and stderr merged as `2>&1` reads them: its exit as bash reads
-/// it (127 when it could not start) and its output, trailing newlines trimmed as `$(...)` trims them.
-fn merged(cmd: &mut Command) -> (i32, String) {
-    let Ok((mut r, w)) = std::io::pipe() else {
-        return (127, String::new());
-    };
-    let Ok(w2) = w.try_clone() else {
-        return (127, String::new());
-    };
-    cmd.stdin(Stdio::null()).stdout(w).stderr(w2);
-    let child = fleet_base::spawn(cmd);
-    // The writers go with the command, so the read below ends when the child and its children exit.
-    *cmd = Command::new("true");
-    let Ok(mut child) = child else {
-        return (127, String::new());
-    };
-    let mut buf = Vec::new();
-    let _ = r.read_to_end(&mut buf);
-    let rc = child.wait().map(crate::rc_of).unwrap_or(1);
-    let out = String::from_utf8_lossy(&buf);
-    (rc, out.trim_end_matches('\n').to_string())
 }
 
 /// Run `cmd` with stdin closed and stderr dropped: whether it exited 0, and its stdout.
@@ -243,19 +219,6 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn merged_keeps_both_streams_and_the_exit() {
-        let (rc, out) = merged(Command::new("sh").args(["-c", "echo out; echo err >&2; exit 3"]));
-        assert_eq!(rc, 3);
-        assert!(out.contains("out") && out.contains("err"), "{out}");
-        assert!(!out.ends_with('\n'));
-    }
-
-    #[test]
-    fn merged_reads_a_missing_program_as_127() {
-        assert_eq!(merged(&mut Command::new("/nonexistent/prog")).0, 127);
-    }
 
     #[test]
     fn a_bad_call_is_the_usage_error() {

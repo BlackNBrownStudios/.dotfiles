@@ -15,7 +15,7 @@
 //! ctl-hel1 "could not read Username"). So the scan asks the configured helpers once per Forgejo host
 //! (the hosts `fleet-forge hosts` names): where they answer (the workstation's `store`) a fetch runs
 //! as configured; where they do not, a fetch from that host resets them and answers from
-//! forgejo-token alone (git-credential-forgejo), so `store` never saves a copy of the token in
+//! the Forgejo token alone (`fleet-forge credential`), so `store` never saves a copy of the token in
 //! ~/.git-credentials. A host that list does not name never gets the token.
 
 use super::{bench, Night, TOOL};
@@ -204,12 +204,12 @@ impl Fetch<'_> {
             return Vec::new();
         }
         let key = format!("credential.https://{host}.helper");
-        let helper = self.n.here.join("git-credential-forgejo");
+        let helper = self.n.here.join("fleet-forge");
         vec![
             "-c".into(),
             format!("{key}="),
             "-c".into(),
-            format!("{key}={}", helper.display()),
+            format!("{key}={} credential", helper.display()),
         ]
     }
 }

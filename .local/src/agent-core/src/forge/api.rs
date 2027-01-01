@@ -6,7 +6,6 @@
 use crate::truthy;
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -14,6 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::remote::Hosts;
+use super::token::Sources;
 use super::{repo_host, repo_path, PAGE};
 
 /// Tries of a call the proxy refuses (a plain-text 403) when `SO_FORGEJO_GATE_TRIES` does not name
@@ -118,17 +118,9 @@ impl Net for Curl {
 }
 
 /// May the token go to `repo`'s host, and which token: `have` (a token the caller already read)
-/// when it is not empty, else what `bin` (forgejo-token) prints, asked with
-/// `rbw` and `entry` as its rbw seams. rc 2: the host is not listed, nothing is read. rc 1: no
-/// token, and why (forgejo-token's reason names every source it tried).
-pub fn auth(
-    repo: &str,
-    hosts: &Hosts,
-    have: &str,
-    bin: &Path,
-    rbw: &str,
-    entry: &str,
-) -> Result<String, Fail> {
+/// when it is not empty, else the one `src` reads. rc 2: the host is not listed, nothing is read.
+/// rc 1: no token, and why (the reason names every source tried).
+pub fn auth(repo: &str, hosts: &Hosts, have: &str, src: &Sources) -> Result<String, Fail> {
     let host = repo_host(repo);
     if !hosts.listed(host) {
         return Err(Fail::new(
@@ -139,32 +131,8 @@ pub fn auth(
     if !have.is_empty() {
         return Ok(have.to_string());
     }
-    if !crate::paths::executable(bin) {
-        return Err(Fail::new(
-            1,
-            format!("no token: {} is missing, {repo} unread", bin.display()),
-        ));
-    }
-    let out = Command::new(bin)
-        .env("FORGEJO_TOKEN_RBW", rbw)
-        .env("FORGEJO_TOKEN_ENTRY", entry)
-        .stdin(Stdio::null())
-        .output();
-    let (ok, said) = match out {
-        // On success forgejo-token prints only the token, on a failure only its reason.
-        Ok(o) => {
-            let mut all = o.stdout;
-            all.extend_from_slice(&o.stderr);
-            let said = String::from_utf8_lossy(crate::trim_newlines(&all)).into_owned();
-            (o.status.success(), said)
-        }
-        Err(e) => (false, format!("{}: {e}", bin.display())),
-    };
-    if ok && !said.is_empty() {
-        return Ok(said);
-    }
-    let why = said.strip_prefix("forgejo-token: ").unwrap_or(&said);
-    Err(Fail::new(1, format!("{why}, {repo} unread")))
+    src.read()
+        .map_err(|why| Fail::new(1, format!("{why}, {repo} unread")))
 }
 
 /// The proxy's refusal: curl's HTTP-error exit with the bare body `Forbidden`. Forgejo's own errors
@@ -1037,8 +1005,13 @@ mod tests {
     #[test]
     fn auth_refuses_an_unlisted_host_and_takes_a_token_already_read() {
         let hosts = Hosts("git.example.test".into());
-        let none = Path::new("/nonexistent/forgejo-token");
-        let f = auth("other.test/o/r", &hosts, "tok", none, "rbw", "e").unwrap_err();
+        let none = Sources {
+            env: String::new(),
+            file: "/nonexistent/token".into(),
+            rbw: "false".into(),
+            entry: "e".into(),
+        };
+        let f = auth("other.test/o/r", &hosts, "tok", &none).unwrap_err();
         assert_eq!(
             f,
             Fail::new(
@@ -1046,14 +1019,9 @@ mod tests {
                 "other.test is not in SO_FORGEJO_HOSTS, other.test/o/r unread"
             )
         );
-        assert_eq!(auth(REPO, &hosts, "tok", none, "rbw", "e").unwrap(), "tok");
-        let f = auth(REPO, &hosts, "", none, "rbw", "e").unwrap_err();
-        assert_eq!(
-            f,
-            Fail::new(
-                1,
-                format!("no token: {} is missing, {REPO} unread", none.display())
-            )
-        );
+        assert_eq!(auth(REPO, &hosts, "tok", &none).unwrap(), "tok");
+        let f = auth(REPO, &hosts, "", &none).unwrap_err();
+        assert_eq!(f.rc, 1);
+        assert!(f.err.ends_with(&format!("rbw e unread, {REPO} unread")), "{}", f.err);
     }
 }
