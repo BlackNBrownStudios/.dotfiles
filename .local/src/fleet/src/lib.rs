@@ -425,6 +425,7 @@ mod tests {
     #[test]
     fn prune_deletes_only_the_old_files_it_is_told_to() {
         use super::{prune, DAY};
+        use fleet_base::test_util::{write, Scratch};
         use std::fs::File;
         use std::time::SystemTime;
         let s = Scratch::new("prune");

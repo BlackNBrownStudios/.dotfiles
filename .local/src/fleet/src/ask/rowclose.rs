@@ -4,7 +4,7 @@
 //! first once that check passes, so the human never ticks a row whose step is already done.
 
 use super::due::all_files;
-use super::sys::{self, Env};
+use super::sys::Env;
 use super::{answer, check, delay, named};
 use crate::child::{self, Opt};
 use agent_core::asks::{Ask, Scope};
