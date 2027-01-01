@@ -73,7 +73,8 @@ fn kept(dir: &Path) -> (Option<Left>, i64, String) {
 pub(crate) fn user_left(real: &str, dir: &Path, stale_s: i64) -> Option<Left> {
     let (left, at, etag) = kept(dir);
     let t = now_f64() as i64;
-    if t - at < stale_s {
+    // one stamped ahead of the clock is stale too: the clock was set back since
+    if (0..stale_s).contains(&(t - at)) {
         return left;
     }
     // lossy: with no directory the lock fails too, and the old reading stands.
@@ -157,6 +158,11 @@ mod tests {
         assert_eq!(s.count("api -i"), 1);
         assert_eq!(left(0), Some(1392));
         assert_eq!(s.count("If-None-Match"), 1);
+        drop(s);
+        let s = Script::new();
+        s.clock(1_798_770_000)
+            .ok("api -i", &reply("200 OK", "core", 1391));
+        assert_eq!(left(30), Some(1391), "a reading from ahead of the clock");
         drop(s);
         // NEGATIVE CONTROL: a reply with no headers is no reading, and the ETag outlives it
         let s = Script::new();
