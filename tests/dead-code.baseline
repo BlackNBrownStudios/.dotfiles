@@ -4,13 +4,7 @@
 sh-fn stow_link  # ar-12985: test oracle only since first-link.sh went: dotfiles_deploy.bats builds its fixtures with it and deploy/tests.rs holds stow.rs equal to it
 sh-fn caller_pull  # ar-8003: the admission parity gate (agent_queue_admission.bats) compares it with the Rust port
 sh-fn dispatch_events_mark  # private: .config/systemd/user/agentctl@fleet-dispatch-events.service.d/rewake.conf, its ExecStartPre
-sh-fn lab_feed_fields  # private: .claude/skills/memory/lab-status/regen-project-index.sh
-sh-fn lab_head_tag  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 sh-fn watch_uncovered  # private: .local/src/watch-companion-loop/quarantine.sh
-sh-fn mem0_key  # private: .local/bin/agentctl-dream and agentctl-nightly-sync, until they run `mem0 run` (ar-12993)
-sh-fn proof_changed  # private: .local/bin/agentctl-project-index and agentctl-lab-sync
-sh-fn proof_report  # private: .local/bin/agentctl-briefing, agentctl-docker-gc, agentctl-cache-scratch-scan and comms-run.sh
-sh-fn proof_watch  # private: .local/bin/agentctl-nightly-sync, agentctl-project-index and agentctl-lab-sync
 bin rbw-put  # private: the vendor-accounts and store-console skills
 bin mercury-auth-probe  # run by hand: why an app's api pod cannot authenticate to Mercury
 bin sysz  # run by hand: the fzf picker for systemd units (it left `.bin/`, whose alias and abbr named it)

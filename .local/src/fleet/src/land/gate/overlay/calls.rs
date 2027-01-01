@@ -138,8 +138,7 @@ fn is_doc(rel: &str) -> bool {
             .any(|d| matches!(d, "tests" | "docs" | "target" | "node_modules"))
 }
 
-/// Whether the file REL holding TEXT is a Python script: a `.py` name, or python on its `#!` line. The private
-/// model-lane runs bash that sources `$HOME/.local/lib/agent-proof.sh` (ar-13155 review).
+/// Whether the file REL holding TEXT is a Python script: a `.py` name, or python on its `#!` line.
 fn python(rel: &str, text: &str) -> bool {
     let first = text.lines().next().unwrap_or_default();
     rel.ends_with(".py") || first.starts_with("#!") && first.contains("python")

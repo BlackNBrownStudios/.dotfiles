@@ -52,12 +52,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 set -- "${args[@]+"${args[@]}"}"
-# shellcheck source=../lib/agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"   # store_root, notes_root
+# The build beside this file, so a worktree runs its own; on the phone, which builds no Rust, the one termux-bins put
+# in ~/.local/bin (docs/phone.md).
+AGENT_CORE="$(dirname "$(realpath "$0")")/agent-core"
+[ -x "$AGENT_CORE" ] || [ ! -d /data/data/com.termux ] || AGENT_CORE="$HOME/.local/bin/agent-core"
 # What differs between the two stores is only here.
 case "$STORE_NAME" in
   agent)
-    STORE="$(store_root)"
+    STORE="${AGENT_STORE_DIR:-$("$AGENT_CORE" store root)}" || die "no agent-core at $AGENT_CORE (on the phone: termux-bins agent-core, docs/phone.md)"
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
@@ -67,7 +69,7 @@ case "$STORE_NAME" in
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
   notes)
-    STORE="$(notes_root)"
+    STORE="${NOTES_DIR:-$HOME/.notes}"
     # No conf: the remotes are the clone's own, set by notes-sync-bootstrap.sh.
     CONF=""
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_notes_sync}"
@@ -180,20 +182,16 @@ usage() { awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' 
 # NO_DETACHED_EXPIRE (store-remote.sh): that maintenance expires no reflog outside the sync lock.
 g() { git -C "$STORE" "${NO_DETACHED_EXPIRE[@]}" "$@" 8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-; }
 # rs <verb> ARGS...: this engine's rules in Rust (`agent-core store-sync`, the fleet crate's store_sync): every merge driver,
-# the lease and close settles, the queue twins and requeues of a merge, the pull feed and the renumber follow. The build
-# beside this file, so a worktree runs its own; on the phone, which builds no Rust, the one termux-bins put in
-# ~/.local/bin (docs/phone.md). It gets this run's store and log, and none of the lock fds, as g.
+# the lease and close settles, the queue twins and requeues of a merge, the pull feed and the renumber follow. It gets this run's store and log, and none of the lock fds, as g.
 rs() {
-  local b; b="$(dirname "$(realpath "$0")")/agent-core"
-  [ -x "$b" ] || [ ! -d /data/data/com.termux ] || b="$HOME/.local/bin/agent-core"
-  if [ ! -x "$b" ]; then
+  if [ ! -x "$AGENT_CORE" ]; then
     # Loud, on stderr: a verb's stdout is its answer (settle-lease, settle-closes), and git reads a driver's 127 as a conflict.
-    QUIET=1 log "ERROR: no agent-core at $b, so store-sync $1 cannot run (on the phone: termux-bins agent-core, docs/phone.md)"
-    echo "store-sync: no agent-core at $b (store-sync $1)" >&2
+    QUIET=1 log "ERROR: no agent-core at $AGENT_CORE, so store-sync $1 cannot run (on the phone: termux-bins agent-core, docs/phone.md)"
+    echo "store-sync: no agent-core at $AGENT_CORE (store-sync $1)" >&2
     return 127
   fi
   STORE="$STORE" STORE_NAME="$STORE_NAME" SYNC_DIR="$SYNC_DIR" HOST_TAG="$HOST_TAG" \
-    "$b" store-sync "$@" 8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-
+    "$AGENT_CORE" store-sync "$@" 8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-
 }
 # Point origin and backup at the conf's URLs; a URL the conf leaves empty keeps the clone's own.
 apply_remotes() {

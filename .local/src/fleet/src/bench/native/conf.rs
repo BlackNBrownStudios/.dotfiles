@@ -374,7 +374,7 @@ pub fn room_log() -> String {
     })
 }
 
-/// The intake runner's agent-proof state: its hold and activity.log (pipeline/ingest.rs `intake`).
+/// The intake runner's `agent-core proof` state: its hold and activity.log (pipeline/ingest.rs `intake`).
 pub fn intake_dir() -> String {
     env_or("BENCH_INTAKE_DIR", || agentctl_state("inbox-triage"))
 }

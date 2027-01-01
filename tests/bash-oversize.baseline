@@ -26,13 +26,10 @@
 .local/bin/skill-deploy
 .local/bin/skill-drift
 .local/bin/store-sync
-.local/lib/agent-store.sh
 .local/lib/board-keys.sh
 .local/lib/dispatch-wake.sh
 .local/lib/fleet-hosts.sh
 .local/lib/fleet-worker-panel.sh
-.local/lib/lab-feed.sh
-.local/lib/md-splice.sh
 .local/lib/origin-repo.sh
 .local/src/fleet-bench/fleet-bench
 .local/src/fleet-bench/lib/core.sh

@@ -91,7 +91,7 @@ impl Env {
         self.state_dir.join(name).join(file)
     }
 
-    /// The runner's verdict file, written by proof_report.
+    /// The runner's verdict file, written by `agent-core proof`.
     pub(crate) fn outcome_file(&self, name: &str) -> PathBuf {
         self.state(name, "last-outcome")
     }

@@ -408,8 +408,8 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   "$AGENTCTL_BIN" report --name probe --lifecycle start
   "$AGENTCTL_BIN" report --name probe --lifecycle stop
   assert_equal "$(cat "$d/bad_streak")" 2
-  # Negative control: a pass the runner reported (proof_report WORKED) ends the streak.
-  AGENTCTL_STATE_DIR="$AGENTCTL_STATE_DIR" bash -c '. "$1"; proof_report probe WORKED' _ "$REPO_ROOT/.local/lib/agent-proof.sh"
+  # Negative control: a pass the runner reported (`agent-core proof report`, WORKED) ends the streak.
+  AGENTCTL_STATE_DIR="$AGENTCTL_STATE_DIR" "$REPO_ROOT/.local/bin/agent-core" proof report probe WORKED ""
   assert [ ! -e "$d/bad_streak" ]
 }
 

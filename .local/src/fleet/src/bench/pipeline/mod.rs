@@ -25,12 +25,12 @@
 //! Each step also carries score (its measure over its bound), verdict (stopped, over at 1 or more,
 //! near at 0.8 or more, ok; "-" with no bound or no measure, never ok), why (the top 3 reasons as
 //! {reason, n}, counted from the step's own record; always a list, [] when nothing is tallied or the record is unreadable, because hub-core reads it as a Vec and a null fails the whole snapshot) and clears (what ends a stop, in the words of the
-//! gate that holds; dispatch only). The intake stage reads its runner's agent-proof state (BENCH_INTAKE_DIR): it is stopped
+//! gate that holds; dispatch only). The intake stage reads its runner's proof state (BENCH_INTAKE_DIR): it is stopped
 //! while the runner's standing hold stands, measures the minutes it has stood against INTAKE_STOPPED_MAX_MIN (snapshot.rs), and its why is
 //! how the runner's passes ended over 24h. The measure is the age p90 against step_age_bound there (inbox, running and
 //! review; queue-starved watches the queued step; an empty step measures 0), and for the dispatch stage the minutes the runner's hold has stood
 //! (`fleet-dispatch stopped`, which reads the live hold; none is 0) against DISPATCH_STARVED_MIN. Dispatch is stopped when
-//! `fleet-dispatch stopped` says so: any start, a floor one too, ends the hold (agent-proof.sh, ar-4387). headline names the worst step, stopped first (the largest score of them first),
+//! `fleet-dispatch stopped` says so: any start, a floor one too, ends the hold (fleet's proof.rs, ar-4387). headline names the worst step, stopped first (the largest score of them first),
 //! then the largest score past 1, a state or a stage, in one sentence (its step is that id); null while none is. The bottleneck is the step
 //! whose age p90 is furthest past its bound, null while every step is inside it. A source that cannot
 //! be read leaves its numbers null. doors_24h, out_24h, loops and exits count the ingest record's 24h (pipeline/ingest.rs `flow`; loops and

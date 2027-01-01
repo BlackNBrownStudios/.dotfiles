@@ -245,8 +245,6 @@ BENCH_BIN=$SPLIT_BIN
 # shellcheck source=../lib/scratch.sh
 . "$BENCH_BIN/../lib/scratch.sh"   # SCRATCH: the command's temp files, gone however it ends
 . "$BENCH_BIN/../lib/dotfiles-repos.sh"
-# shellcheck source=../lib/agent-store.sh
-. "$BENCH_BIN/../lib/agent-store.sh"   # store_dir: each store a default below reads
 
 # shellcheck source=../lib/fmt.sh
 . "$BENCH_BIN/../lib/fmt.sh"   # JQ_EPOCH, the epoch def JQ_LIB opens with
@@ -269,7 +267,7 @@ BENCH_BIN=$SPLIT_BIN
 : "${BENCH_ASKS_ALL_CMD:=agent-ask list --all}"   # every ask, for the ask KPIs
 BENCH_WINDOW_H=24            # what the headline and sessions cover, and review's first window
 : "${BENCH_SCORECARD_DIR:=$HOME/.notes/lab/projects/current/agent-runtime/docs/bench}"   # where asks writes asks.md (native/asks.rs)
-BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
+BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$("$BENCH_BIN/agent-core" store dir outcomes)}" || exit 2
 : "${BENCH_QUEUE_DAYS:=7}"           # what the queue line and queue --json cover
 : "${BENCH_LESSONS_CMD:=agentctl-session-outcomes lessons --cached --json}"   # each lesson with a sig: did it hold; retro adds --seen
 BENCH_SIZES_DAYS=28          # the done items fleet-bench sizes calibrates on
@@ -287,7 +285,7 @@ case "${BASH_SOURCE[0]}:${1-}:${2-}" in
   *) triage_settings=$(bench_store triage-settings) || { echo "fleet-bench: the fleet build gave no triage settings; build it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit 2; }
      eval "$triage_settings"; unset triage_settings ;;
 esac
-TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: each watch's manifest, for its severity and what
+TRIAGE_WATCHES="${TRIAGE_WATCHES:-$("$BENCH_BIN/agent-core" store dir watches)}" || exit 2   # triage: each watch's manifest, for its severity and what
 : "${TRIAGE_ERR_RE:=error|fatal|traceback|failed|argument list too long|command not found|no such file|: line [0-9]+: }"   # triage: a stderr line that may be an error (case-blind); bash prints an exec failure as "<script>: line N: <cmd>: <why>" with none of the first four words (ar-9897)
 : "${TRIAGE_INFO_RE:=^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )}"   # triage: an error-looking stderr line that is info, never a row (case-blind): a start count that repeats the launch failure said on its own line, inbox-triage echoing a fleet-bench row it left (a refusal of any other row stays an error), git naming the commit it reset to, a bash warning the script ran past
 TRIAGE_FIX_DAYS=7           # triage: the window a cause's fix items are counted in
@@ -312,7 +310,7 @@ BENCH_GUARD_SEEN=3          # retro: dream sweeps that found a lesson again (its
 : "${BENCH_ROOM_CMD:=claude-acct room}"   # retro: exit 0 when a Claude account has room, or with --source <name>, when that source has
 : "${BENCH_HOLDS_CMD:=timeout 30 fleet-dispatch provider-holds}"   # sources: {source: why} for each source a provider refusal holds (the ledger's one reader)
 : "${BENCH_CALLS:=${AGENTCTL_CALLS:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/calls.jsonl}}"   # one row per agent call (fleet/src/calls.rs)
-BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # the nightly token-usage snapshots: the token KPIs' days
+BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$("$BENCH_BIN/agent-core" store dir token-usage)}" || exit 2  # the nightly token-usage snapshots: the token KPIs' days
 : "${BENCH_COMMS_CMD:=comms-lint}"                 # the newest nightly comms snapshot: `line` and `kpi --json`
 : "${BENCH_ITEMS_CMD:=queue_view --state active}"   # the queue's items: work already asked for
 : "${BENCH_VITALS:=you=human_answered_per_day,buzzes_per_day outcome=requested_unstarted_h,landed_unverified quality=rework_candidate_7d,first_pass_share cost=cost_per_merged_item}"   # the front page: question=kpi,kpi in order; every view reads this list. Only what the human acts on: flow lives in the FLOW strip, trust in kpi --check
@@ -323,7 +321,7 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 # (one list, so the two share one read) and the models report's (native/models_in.rs), with the fields a run-type's item_match reads.
 DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
 DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
-BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
+BENCH_LANE_LOG="${BENCH_LANE_LOG:-$("$BENCH_BIN/agent-core" store dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
 : "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by   # set-by: a hand run or a test names another window
 : "${BENCH_DOCTOR_PROJECTS_CMD:=notes doctor --projects}"   # one `<profile>/<project>: <finding>` line each, read by board (about 0.2 s)
 : "${BENCH_CHURN_MERGES_CMD:=git -C $PUB log origin/main --first-parent --since=60.days.ago --format=%cd --date=format-local:%Y-%m-%d}"   # one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
@@ -342,10 +340,10 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 : "${BENCH_RUNS_TSV:=${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv}"
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=queue_view --state all}"   # every item, done included: an epic's items and PRs
-DIR="${FLEET_BENCH_DIR:-$(store_dir bench --write)}" || exit 2
+DIR="${FLEET_BENCH_DIR:-$("$BENCH_BIN/agent-core" store dir bench --write "${BASH_SOURCE[0]}")}" || exit 2
 FINDINGS="$DIR/findings.jsonl"
 RESPONSES="$DIR/responses.jsonl"   # what answered each finding: fleet-bench respond, and the shepherd's own (bench_store in the fleet crate)
-SHEPHERD_STORE="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}" || exit 2
+SHEPHERD_STORE="${FLEET_SHEPHERD_DIR:-$("$BENCH_BIN/agent-core" store dir shepherd)}" || exit 2
 RUNDOWNS="$SHEPHERD_STORE/rundowns"   # the newest one is the last summary
 NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under its own name
 SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say

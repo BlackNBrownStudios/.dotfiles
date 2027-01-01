@@ -2,15 +2,6 @@
 # fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the bench_read wrapper, bench_store (the binary's readers), outcome and CI window readers, kv_json, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# agent-proof.sh owns the agentctl state dir and the last-outcome contract.
-proof_lib() {
-  local lib="${BENCH_LIB_DIR:-$HOME/.local/lib}/agent-proof.sh"
-  # shellcheck source=/dev/null
-  [ -f "$lib" ] && . "$lib"
-}
-
-report_outcome() { proof_lib && proof_outcome "$NAME" "$@"; }
-
 now() { printf '%s' "${BENCH_NOW:-$(date +%s)}"; }
 
 # with_reads <cmd...>: run the command inside one read cache (BENCH_READ_CACHE), removed after it,

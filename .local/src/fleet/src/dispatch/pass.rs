@@ -114,7 +114,7 @@ fn settle_as(pass: &mut Pass, outcome: &str, why: &str, keep: bool) -> Result<i3
     Ok(0)
 }
 
-/// A pass that did no work and did not fail: NOOP, or a verdict of agent-proof.sh's wait class.
+/// A pass that did no work and did not fail: NOOP, or a verdict of the wait class.
 fn idle(outcome: &str) -> bool {
     outcome == "NOOP" || agent_core::verdicts::is_wait(outcome)
 }

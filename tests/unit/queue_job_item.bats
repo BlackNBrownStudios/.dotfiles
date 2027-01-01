@@ -196,7 +196,6 @@ reap_jobs_once() { agent-queue list --json --state active | dispatch_store reap-
 @test "reap: a failed job of a JOB_FAIL=session runner files one session item with its run's output, once" {
   job_fixture
   echo 'JOB_FAIL="session"' >> "$SANDBOX/agents/game-build.conf"
-  . "$HOME/.local/lib/agent-proof.sh"
   local d="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"; mkdir -p "$d/game-build"
   printf 'an earlier run\n' > "$d/game-build.stdout.log"
   printf 'step one ran\n' >> "$d/game-build.stdout.log"

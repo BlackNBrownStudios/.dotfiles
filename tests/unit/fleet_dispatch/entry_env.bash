@@ -32,11 +32,11 @@ fd_entry_env() {
   ITEM_SKIPS=$st/item-skips.tsv PASS_HELD=$st/pass-held.tsv HOSTS_SNAP=$st/hosts.json TRAINEE_DRY=$st/trainee-dry
   PROVIDER_ENDS=$st/provider-ends.tsv
   NOTES_INGEST=${DISPATCH_NOTES_INGEST:-$HOME/.local/state/notes/ingest.jsonl}
-  LANE_RUNS=${DISPATCH_LANE_RUNS:-$(store_dir model-lane)/runs.jsonl}
+  LANE_RUNS=${DISPATCH_LANE_RUNS:-$("$REPO_ROOT/.local/bin/agent-core" store dir model-lane)/runs.jsonl}
   HARNESSES=${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}
   CODEX_SESSIONS=${DISPATCH_CODEX_SESSIONS:-$HOME/.codex/sessions}
   MATRIX=${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}
-  PLAN_LEDGER=${PLAN_LEDGER:-$(store_dir plans)/approved.jsonl}
+  PLAN_LEDGER=${PLAN_LEDGER:-$("$REPO_ROOT/.local/bin/agent-core" store dir plans)/approved.jsonl}
 }
 
 # The store door (fleet src/dispatch/cli.rs): one op per call. The conf's tuning goes in its environment (walk_env), as
@@ -67,7 +67,7 @@ end_store() {
     --codex-jq "${DISPATCH_CODEX_ROLLOUT_JQ:-$HOME/.local/lib/codex-rollout.jq}" \
     --oc-db "${DISPATCH_OPENCODE_DB:-$HOME/.local/share/opencode/opencode.db}" \
     --oc-jq "${DISPATCH_OPENCODE_SESSION_JQ:-$HOME/.local/lib/opencode-session.jq}" \
-    --agy-runs "${DISPATCH_AGY_RUNS:-$(store_dir agy)/runs}" --agy-jq "${DISPATCH_AGY_RESULT_JQ:-$HOME/.local/lib/agy-result.jq}" \
+    --agy-runs "${DISPATCH_AGY_RUNS:-$("$REPO_ROOT/.local/bin/agent-core" store dir agy)/runs}" --agy-jq "${DISPATCH_AGY_RESULT_JQ:-$HOME/.local/lib/agy-result.jq}" \
     --me "${FLEET_HOST:-}"
 }
 item_end() { end_store item-end <<<"$1"; }
@@ -152,7 +152,7 @@ promote() {
 # live_held <dispatch|other> -> live.rs's held runs over the active items' sessions, as a pass reads them (kickpace.rs live_held).
 live_held() {
   dispatch_store active-items --scratch "${SCRATCH:-}" </dev/null | dispatch_store item-sessions --me "${FLEET_HOST:-}" 2>/dev/null |
-    dispatch_store live-held --runner "$1" --parked "${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" --profiles ok \
+    dispatch_store live-held --runner "$1" --parked "${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$("$REPO_ROOT/.local/bin/agent-core" store dir parked)}}" --profiles ok \
       --run-types "${DISPATCH_RUN_TYPES:-$REPO_ROOT/.config/fleet-dispatch/run-types.json}" --harnesses "$HARNESSES" --file "$FLEET_STATE_FILE" --since 0 --snap ''
   return 0
 }

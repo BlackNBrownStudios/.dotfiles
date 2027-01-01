@@ -17,7 +17,7 @@ const DEFAULT_CALL_USD: &str = "2"; // tuning: a conf sets its own per-call cap
 /// is unlikely to hit, while each conf's BUDGET_CALL_USD still bounds a runaway call.
 const DEFAULT_DAY_USD: &str = "1000"; // tuning: ar-4732
 const DEFAULT_CALLS_HOUR: &str = "120"; // tuning: ar-4732
-/// The reason a budget stop holds its name with (agent-proof's held_why); a call let through ends it.
+/// The reason a budget stop holds its name with (proof.rs's held_why); a call let through ends it.
 const HELD_WHY: &str = "at its budget cap";
 
 /// Whom a call is budgeted under ([`crate::calls::name`], empty for a hand run) and the caps its

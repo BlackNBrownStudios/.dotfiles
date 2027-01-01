@@ -4,7 +4,7 @@
 //! [`store_write_dir!`](crate::store_write_dir)) gives a path to write only to that writer. A
 //! literal name goes through [`path`], [`env_dir`] or [`under`], which need no `Result`: the
 //! registry is built in, and `agent-store-check --names` fails CI on a name passed to them that it
-//! lacks. The shell side is `.local/lib/agent-store.sh`; `agent-store-check` counts the files still
+//! lacks. A shell asks `agent-core store`; `agent-store-check` counts the files still
 //! spelling a store path by hand.
 
 use std::path::{Path, PathBuf};

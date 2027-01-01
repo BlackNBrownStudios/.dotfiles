@@ -401,7 +401,7 @@ tok_fixture() {
   printf "NAME=delta\nSCHEDULE=''\n" > "$LEDGER_CONF_DIR/delta.conf"
   for n in alpha beta gamma delta gone; do mkdir -p "$AGENTCTL_STATE_DIR/$n"; done
   printf STALLED > "$AGENTCTL_STATE_DIR/delta/last-outcome"    # like wave: on, never scheduled
-  printf STALLED > "$AGENTCTL_STATE_DIR/alpha/last-outcome"    # no newline, like proof_report
+  printf STALLED > "$AGENTCTL_STATE_DIR/alpha/last-outcome"    # no newline, like agent-core proof
   printf FAILED > "$AGENTCTL_STATE_DIR/beta/last-outcome"
   printf WORKED > "$AGENTCTL_STATE_DIR/gamma/last-outcome"
   printf FAILED > "$AGENTCTL_STATE_DIR/gone/last-outcome"

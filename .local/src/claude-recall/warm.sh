@@ -5,16 +5,17 @@
 # grew, so the first stats read after an idle stretch fills at most 15 minutes of growth (ar-10360).
 # Run by hand (no AGENTCTL_NAME) it records nothing; its exit is claude-recall's.
 set -uo pipefail
-# shellcheck source=../../lib/agent-proof.sh
-. "$HOME/.local/lib/agent-proof.sh" || { echo "warm.sh: agent-proof.sh not found; cannot publish an outcome" >&2; exit 1; }
+here=$(dirname "$(readlink -f "$0")")
+AGENT_CORE="$here/../../bin/agent-core"
+outcome() { "$AGENT_CORE" proof runner-outcome "$@"; }
 
 io=()
 command -v ionice >/dev/null 2>&1 && io=(ionice -c 3)
-if err=$(nice -n 19 "${io[@]}" "$(dirname "$(readlink -f "$0")")/claude-recall" stats --warm 2>&1); then
-  proof_runner_outcome WORKED "claude-recall stats event cache current"
+if err=$(nice -n 19 "${io[@]}" "$here/claude-recall" stats --warm 2>&1); then
+  outcome WORKED "claude-recall stats event cache current"
 else
   rc=$?
-  proof_runner_outcome FAILED "claude-recall stats --warm exit $rc: ${err:-no output}"
+  outcome FAILED "claude-recall stats --warm exit $rc: ${err:-no output}"
   exit "$rc"
 fi
 # Rust or bash: Rust: the recall-warm runner records its outcome from claude-recall's exit; the private recall-warm.conf that names it moves in a paired private PR | carried by: bash-glue-after-ports | system: notes
