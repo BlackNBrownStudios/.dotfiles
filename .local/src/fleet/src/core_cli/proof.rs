@@ -6,7 +6,6 @@
 //! - `changed WATCH`: exit 0 when a watched file changed since that watch text, 1 when not
 //! - `verdict LOG RC WATCH`: print the verdict word; exit 1 on FAILED and STALLED
 //!   (both also take the watch as two arguments, T0 and the rest, for agent-proof.sh)
-//! - `reasons [WHY...]`: the reasons as one line, no newline
 //! - `report NAME VERDICT DETAIL [WHY...]`, `outcome NAME VERDICT WORDS [WHY...]`
 //! - `runner-outcome VERDICT WORDS [WHY...]`: `outcome` for the runner this pass runs as
 //!   (`$AGENTCTL_NAME`); nothing outside agentctl. For a tool also run by hand: under agentctl a pass
@@ -63,10 +62,6 @@ pub fn run(args: &[String]) -> i32 {
         ("changed", [text]) => exit(watch_text(text).changed()),
         ("verdict", [log, rc, t0, pre]) => verdict(log, rc, watch(t0, pre)),
         ("verdict", [log, rc, text]) => verdict(log, rc, watch_text(text)),
-        ("reasons", _) => {
-            print!("{}", proof::reasons(rest));
-            0
-        }
         ("report", [name, verdict, detail, ..]) => {
             proof::report(&env(), name, verdict, detail, &whys(3));
             0

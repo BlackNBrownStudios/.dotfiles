@@ -353,7 +353,7 @@ impl Table {
             return Some(format!("{name} has no wt, or a store that is not a peer clone (store-sync join), or an agent-core that cannot name it"));
         }
         if field(4).unwrap_or("0") != "0" {
-            return Some(format!("{name}: its store is in a merge conflict with origin (.sync/conflict in its store), so a session's queue writes cannot reach origin: resolve it there (QUEUE.md, Troubleshooting)"));
+            return Some(format!("{name}: its store is in a merge conflict with origin (.sync/conflict in its store), so a session's queue writes cannot reach origin: resolve it there (agent-queue docs/troubleshooting.md)"));
         }
         if field(5).unwrap_or("1") != "1" {
             return Some(format!("{name} has no ~/.notes clone, so its notes and board commands fail: clone the vault there (notes-sync-bootstrap.sh, NOTES_SYNC_SETUP.md)"));

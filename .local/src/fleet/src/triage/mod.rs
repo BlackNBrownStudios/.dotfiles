@@ -14,8 +14,7 @@
 //! - `triage-spent-write --spent <lines>`: records the pass's spent causes and its held asks.
 //! - `triage-spent-ask --cause <c> --key <k> [--slugs --capability --final --found --closes
 //!   --route]`: given the items on stdin, the spent cause's ask, or none.
-//! - `triage-red-family -- <key> <cause>`, `triage-human-key -- <keys>` (exit 1 for none),
-//!   `triage-kind -- <key>`.
+//! - `triage-red-family -- <key> <cause>`, `triage-human-key -- <keys>` (exit 1 for none).
 //!
 //! A pass's causes, rows and red fixes run in process (pass.rs calls promote_run.rs), over the one
 //! log read the pass made.

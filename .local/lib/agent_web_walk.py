@@ -175,7 +175,7 @@ class Record:
         # Set before the add, so a signal during it still runs undo, which looks for the item.
         self.added = True
         # With no Claude session id the item records no `sessions:`, so session outcomes never join the caller's
-        # session (its cost, its items) to this throwaway, as settle.sh and plan.sh add for another's work.
+        # session (its cost, its items) to this throwaway.
         rc, out, err = self.run(["env", "-u", "CLAUDE_CODE_SESSION_ID", "agent-queue", "add", "--project", WALK_PROJECT,
                                  "--priority", WALK_FROM, *how,
                                  "--slug", self.slug, "--title", title,

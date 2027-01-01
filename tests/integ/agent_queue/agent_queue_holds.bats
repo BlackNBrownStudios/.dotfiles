@@ -695,7 +695,7 @@ EOF
   [ "$(st rbw/infra/y)" = "pending|rbw infra/y (not in rbw yet)|rbw:infra/y" ]
   [ "$(st at/1100)" = "clear||at:11:00" ]
   [ "$(st at/1300)" = "pending|at 13:00|at:13:00" ]
-  [[ "$(st at/2599)" == dead"|"*"a time tag is at/HHMM"* ]]
+  [[ "$(st at/2599)" == dead"|"*"is in neither gate form"* ]]
   [ "$(st at/2026-01-02/0900)" = "clear||at:2026-01-02T09:00" ]
   [[ "$(st ask/a1/a)" == "pending|ask a1=a (pending)|ask:a1=a" ]]
   # A judge's answer releases the gate like the human's.

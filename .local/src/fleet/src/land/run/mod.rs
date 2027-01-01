@@ -117,6 +117,22 @@ struct Got {
 }
 
 impl Got {
+    fn of(r: Result<Vec<u8>, pr::GhFail>) -> Got {
+        let text = |b: &[u8]| String::from_utf8_lossy(b).trim_end_matches('\n').into();
+        match r {
+            Ok(out) => Got {
+                ok: true,
+                out: text(&out),
+                err: String::new(),
+            },
+            Err(f) => Got {
+                ok: false,
+                out: text(&f.out),
+                err: f.err,
+            },
+        }
+    }
+
     /// Both streams, stdout first.
     fn both(&self) -> String {
         format!("{}{}", self.out, self.err)
@@ -262,20 +278,13 @@ impl Land {
     }
 
     fn gh(&self, args: &[&str]) -> Got {
-        match pr::gh(&fleet_base::call::strs(args), None, &self.c.as_pr()) {
-            Ok(out) => Got {
-                ok: true,
-                out: String::from_utf8_lossy(&out).trim_end_matches('\n').into(),
-                err: String::new(),
-            },
-            Err(f) => Got {
-                ok: false,
-                out: String::from_utf8_lossy(&f.out)
-                    .trim_end_matches('\n')
-                    .into(),
-                err: f.err,
-            },
-        }
+        Got::of(pr::gh(&fleet_base::call::strs(args), None, &self.c.as_pr()))
+    }
+
+    /// [`Land::gh`], taking another process's answer up to SECS seconds old.
+    fn gh_aged(&self, args: &[&str], secs: u64) -> Got {
+        let args = fleet_base::call::strs(args);
+        Got::of(pr::gh_aged(&args, &self.c.as_pr(), secs))
     }
 
     /// `gh HEAD.. [-R REPO] TAIL..`.

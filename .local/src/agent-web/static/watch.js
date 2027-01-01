@@ -97,7 +97,7 @@ function overviewFolds() {
     const ended = lanes.length - lanes.filter((l) => !l.gone).length;
     const age = state.generated_at ? Math.round((now - new Date(state.generated_at).getTime()) / 60e3) : null;
     // The state's age is a fact in the lanes' bar; a source it could not read is a warn line.
-    const unread = (state.unreadable || []).length ? `<div class="cline warn">${NOT_READ}: ${esc(state.unreadable.join(", "))}</div>` : "";
+    const unread = (state.unreadable || []).length ? errPanel(`${NOT_READ}: ${state.unreadable.join(", ")}`) : "";
     // The unread warn stays outside the shut fold, so it is seen.
     html += unread + ovFold("lanes", `Last ${Math.round((until - t0) / 3600e3)}h`, `<div class="ovbar">${legend(BUCKETS.map((b) => [b, bucketColor(b)]))}<label class="tog"><input type="checkbox" data-ended${wst.ended ? " checked" : ""}> ended sessions (${ended})</label>` +
       `<span class="muted"><b>state</b> ${age == null ? "?" : dur(age) + " old"}</span></div>` +
