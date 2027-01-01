@@ -254,30 +254,67 @@ pub fn ssh_out(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> Option<S
 
 /// Runs `call` unless `dest` is marked wedged this run, and marks it when the call ran past the deadline.
 fn guarded(dest: &str, e: &Env, call: impl FnOnce() -> i32) -> i32 {
-    let mark = e.wedged_dir.as_ref().map(|d| d.join(dest));
-    if e.deadline > 0 && mark.as_ref().is_some_and(|m| m.exists()) {
-        eprintln!(
-            "fleet-hosts: {dest} skipped: a call to it ran past {}s earlier in this run",
-            e.deadline
-        );
-        return hosts::SSH_LOST;
-    }
+    let guard = match Guard::enter(dest, e) {
+        Ok(g) => g,
+        Err(rc) => return rc,
+    };
     let start = Instant::now();
     let rc = call();
-    // timeout's 124 (137 after -k) is also what a worker's own `timeout`, or its OOM killer, exits with. No
-    // call outlives the deadline without ours firing, so one that ran at least that long is ours.
-    if e.deadline > 0
-        && (rc == 124 || rc == 137)
-        && start.elapsed() >= Duration::from_secs(e.deadline)
-    {
-        eprintln!("fleet-hosts: {dest} did not finish in {}s", e.deadline);
-        if let (Some(m), Some(d)) = (mark, e.wedged_dir.as_ref()) {
-            let wrote = std::fs::create_dir_all(d).and_then(|()| std::fs::write(&m, ""));
+    guard.leave(rc, start.elapsed())
+}
+
+/// The wedge guard of one call to a worker, for a caller that runs the call itself ([`guarded_argv`]).
+/// Dropped without [`Guard::leave`], a wedged host goes unmarked and the next call waits for it again.
+#[must_use]
+pub struct Guard {
+    dest: String,
+    /// 0: no deadline, so nothing to mark.
+    deadline: u64,
+    mark: Option<PathBuf>,
+}
+
+impl Guard {
+    /// The guard of a call to `dest`, or the exit of one skipped since `dest` is marked wedged this run.
+    fn enter(dest: &str, e: &Env) -> Result<Guard, i32> {
+        let mark = e.wedged_dir.as_ref().map(|d| d.join(dest));
+        if e.deadline > 0 && mark.as_ref().is_some_and(|m| m.exists()) {
+            eprintln!(
+                "fleet-hosts: {dest} skipped: a call to it ran past {}s earlier in this run",
+                e.deadline
+            );
+            return Err(hosts::SSH_LOST);
+        }
+        Ok(Guard {
+            dest: dest.to_string(),
+            deadline: e.deadline,
+            mark,
+        })
+    }
+
+    /// The exit of a call that ended with `rc` after `took`: one past the deadline reads as a host that
+    /// did not answer, and marks it.
+    pub fn leave(self, rc: i32, took: Duration) -> i32 {
+        // timeout's 124 (137 after -k) is also what a worker's own `timeout`, or its OOM killer, exits with. No
+        // call outlives the deadline without ours firing, so one that ran at least that long is ours.
+        if self.deadline == 0
+            || !matches!(rc, 124 | 137)
+            || took < Duration::from_secs(self.deadline)
+        {
+            return rc;
+        }
+        eprintln!(
+            "fleet-hosts: {} did not finish in {}s",
+            self.dest, self.deadline
+        );
+        if let Some(m) = self.mark {
+            let wrote = m
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&m, ""));
             agent_core::files::report_write(&m, wrote);
         }
-        return hosts::SSH_LOST;
+        hosts::SSH_LOST
     }
-    rc
 }
 
 /// `fleet-host-run`'s verbs: a worker and its command.
@@ -305,8 +342,8 @@ fn run_in(worker: &str, cmd: Vec<String>, e: &Env, roster: Option<&[Value]>) -> 
     }
 }
 
-/// The argv [`run`] starts for `worker`: for a caller that runs it itself (tmx attaches over it, and
-/// reads a reply back). The exit when there is none to start. `roster` as [`run_in`] reads it.
+/// The argv [`run`] starts for `worker`: for a caller that runs it itself under a bound of its own (tmx
+/// attaches over it, and reads a reply back); one under the run's deadline takes [`guarded_argv`]. The exit when there is none to start. `roster` as [`run_in`] reads it.
 pub fn argv(
     worker: &str,
     cmd: Vec<String>,
@@ -316,6 +353,30 @@ pub fn argv(
     Ok(match route(worker, cmd, roster)? {
         (cmd, None) => here_argv(&cmd, e),
         (cmd, Some((dest, opts))) => ssh_argv(&dest, &opts, &cmd, e),
+    })
+}
+
+/// [`argv`] with the call's [`Guard`], for a caller that captures the output itself under the run's
+/// deadline; the exit when there is none to start, a host marked wedged this run included.
+pub fn guarded_argv(
+    worker: &str,
+    cmd: Vec<String>,
+    e: &Env,
+    roster: Option<&[Value]>,
+) -> Result<(Vec<String>, Guard), i32> {
+    Ok(match route(worker, cmd, roster)? {
+        (cmd, None) => {
+            let here = Guard {
+                dest: worker.to_string(),
+                deadline: 0,
+                mark: None,
+            };
+            (here_argv(&cmd, e), here)
+        }
+        (cmd, Some((dest, opts))) => {
+            let guard = Guard::enter(&dest, e)?;
+            (ssh_argv(&dest, &opts, &cmd, e), guard)
+        }
     })
 }
 

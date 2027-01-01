@@ -1,6 +1,6 @@
 //! The worker rows of a pass: every fleet worker's panel rows, read in one walk of the roster
 //! (FLEET_HOSTS_JSON when the caller holds it, else `hosts::list`), less this machine
-//! (FLEET_HOST). Each peer's ssh call (`worker_rows::argv`) starts at once and each is read in
+//! (FLEET_HOST). Each peer's ssh call (`worker_rows::call`) starts at once and each is read in
 //! roster order. A peer's exit code decides its
 //! rows: 0 hands them on; 3 hands them on too and marks the pass blind (`agent-panel@<host>` in
 //! CACHE/unreadable, `+` in CACHE/blind); any other drops them and writes `{host, why}` to
@@ -25,6 +25,7 @@
 //! in `silent`, which a reader asks itself.
 
 use super::append;
+use crate::host_ssh::Guard;
 use crate::hosts;
 use crate::worker_rows::{self, GAP};
 use fleet_base::json::Value;
@@ -92,8 +93,9 @@ pub(super) fn walk(
     Ok(cpu)
 }
 
-/// A started peer: its read, and the thread draining its rows to (rows, wall time).
-type Peer<'s> = (Child, ScopedJoinHandle<'s, (Vec<u8>, Duration)>);
+/// A started peer: its read, the thread draining its rows to (rows, wall time), and the guard its exit
+/// goes through.
+type Peer<'s> = (Child, ScopedJoinHandle<'s, (Vec<u8>, Duration)>, Guard);
 
 /// The call to `name`, found in the roster the caller holds, started. Its rows drain on a thread of
 /// their own, so a full pipe never holds one peer while an earlier one is read; the read ends when
@@ -104,8 +106,7 @@ fn start<'s>(
     secs: &str,
     roster: &[Value],
 ) -> Result<Peer<'s>, String> {
-    let argv = worker_rows::argv(name, secs, roster)
-        .map_err(|rc| format!("could not be called (exit {rc})"))?;
+    let (argv, guard) = worker_rows::call(name, secs, roster).map_err(|rc| why(rc, secs))?;
     let t0 = Instant::now();
     let mut ch = fleet_base::spawn(
         Command::new(&argv[0])
@@ -123,13 +124,13 @@ fn start<'s>(
         }
         (buf, t0.elapsed())
     });
-    Ok((ch, reader))
+    Ok((ch, reader, guard))
 }
 
 /// One peer's exit code and rows, once it ends, its CPU added to `cpu` and, with `prof` set, its
 /// `prof` line written.
 fn reap(peer: Peer<'_>, name: &str, cpu: &mut u64, prof: Option<&Path>) -> (i32, String) {
-    let (ch, reader) = peer;
+    let (ch, reader, guard) = peer;
     let (buf, wall) = reader.join().unwrap_or_default();
     let (rc, used) = wait_cpu(&ch).map_or((127, 0), |(st, used)| {
         (
@@ -137,6 +138,8 @@ fn reap(peer: Peer<'_>, name: &str, cpu: &mut u64, prof: Option<&Path>) -> (i32,
             used,
         )
     });
+    // Its own wall time: the walk reads peers in turn, so the time until this read counts the others' too.
+    let rc = guard.leave(rc, wall);
     if let Some(p) = prof {
         profile(p, name, wall.as_millis(), used);
     }

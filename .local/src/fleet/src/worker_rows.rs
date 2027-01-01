@@ -1,25 +1,28 @@
-//! A fleet worker's agent-panel rows, as the machine that asks reads them: [`argv`] is the one call to
+//! A fleet worker's agent-panel rows, as the machine that asks reads them: [`call`] is the one call to
 //! a worker, [`named`] its rows under the worker's name, and [`row_of`] the one row of a session on
 //! whichever worker it is live. What a row holds, and the worker's side, is `sessions/worker_panel.rs`.
 //! The call needs agent-core on the worker at a build that has `hosts worker-panel`: an older one
 //! reads as a worker that did not answer, until its next pull.
 
-use crate::{host_ssh, hosts, rc_of};
+use crate::host_ssh::{self, Guard};
+use crate::{hosts, rc_of};
 use fleet_base::json::{self, Value};
 use std::process::{Command, Stdio};
+use std::time::Instant;
 
 /// The exit code agent-panel's read gives for a read with a gap: its rows still print.
 pub const GAP: i32 = 3; // mechanism: agent-panel's exit code, its README's contract
 
-/// The call that reads `worker`'s rows, for the caller to start: `Err` is the exit when `roster` has
-/// no such worker. It ends after `secs` on the worker, as exit 124.
-pub fn argv(worker: &str, secs: &str, roster: &[Value]) -> Result<Vec<String>, i32> {
+/// The call that reads `worker`'s rows, for the caller to start, and the guard its exit goes through:
+/// `Err` is the exit when `roster` has no such worker or it is marked wedged this run. It ends after
+/// `secs` on the worker, as exit 124.
+pub fn call(worker: &str, secs: &str, roster: &[Value]) -> Result<(Vec<String>, Guard), i32> {
     let logs = crate::env_set("FLEET_GATE_LOGS").map(|l| format!("FLEET_GATE_LOGS={l}"));
     let cmd = logs
         .into_iter()
         .chain(["timeout", secs, "agent-core", "hosts", "worker-panel"].map(String::from))
         .collect();
-    host_ssh::argv(worker, cmd, &host_ssh::Env::from_env(), Some(roster))
+    host_ssh::guarded_argv(worker, cmd, &host_ssh::Env::from_env(), Some(roster))
 }
 
 /// The rows in `text` under `worker`'s name: `host`, and the target as
@@ -39,17 +42,19 @@ pub fn named(worker: &str, text: &str) -> Vec<Value> {
 
 /// `worker`'s rows, none when it did not answer.
 fn rows(worker: &str, secs: &str, roster: &[Value]) -> Vec<Value> {
-    let Ok(argv) = argv(worker, secs, roster) else {
+    let Ok((argv, guard)) = call(worker, secs, roster) else {
         return Vec::new();
     };
     let mut c = Command::new(&argv[0]);
     c.args(&argv[1..])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    match fleet_base::output(&mut c) {
-        Ok(o) if matches!(rc_of(o.status), 0 | GAP) => {
-            named(worker, &String::from_utf8_lossy(&o.stdout))
-        }
+    let start = Instant::now();
+    let Ok(o) = fleet_base::output(&mut c) else {
+        return Vec::new();
+    };
+    match guard.leave(rc_of(o.status), start.elapsed()) {
+        0 | GAP => named(worker, &String::from_utf8_lossy(&o.stdout)),
         _ => Vec::new(),
     }
 }

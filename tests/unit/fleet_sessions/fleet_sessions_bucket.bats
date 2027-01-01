@@ -72,6 +72,20 @@ SH
   assert_equal "$(jq -r '.silent[0].why' "$SANDBOX/state.json")" 'ran agent-panel, which exited 127'
 }
 
+@test "end to end: a panel read past the ssh deadline marks its worker, and the run's next pass skips it (ar-646)" {
+  landed_fixture
+  worker_ssh
+  # The stub's sleep is the hang of a worker out of memory; the deadline is what ends it.
+  printf '#!/usr/bin/env bash\necho "$*" >> %q\nexec sleep 5\n' "$SANDBOX/ssh.log" > "$SANDBOX/bin/ssh"
+  export FLEET_SSH_DEADLINE=1 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged" FLEET_STATE_FILE="$SANDBOX/state.json"
+  for _ in first second; do
+    run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+    assert_equal "$(jq -c .silent "$SANDBOX/state.json")" '[{"host":"razer-laptop","why":"did not answer"}]'
+    compgen -G "$FLEET_SSH_WEDGED_DIR/*192.0.2.26" >/dev/null || fail "a panel read past its deadline left no wedge mark"
+    assert_equal "$(grep -c worker-panel "$SANDBOX/ssh.log")" 1
+  done
+}
+
 @test "end to end: the workers' panels are read at once, each read timed, their rows in roster order (ar-8456)" {
   landed_fixture
   worker_ssh
