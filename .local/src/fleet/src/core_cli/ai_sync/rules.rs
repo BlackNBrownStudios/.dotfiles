@@ -304,14 +304,15 @@ fn summary(p: &Paths, here: Here, gemini: bool, denies: &str, s: &mut Said) {
 fn opencode_dirty(p: &Paths, s: &mut Said) {
     use agent_core::forge::remote::git;
     // -C the home itself, not the resolved root, so the pathspec stays inside what git sees.
-    let dir = p.opencode_home.to_string_lossy();
-    let Some(repo) = git(&dir, &["rev-parse", "--show-toplevel"]).filter(|r| !r.is_empty()) else {
+    let dir = &p.opencode_home;
+    let Some(repo) = git(dir, &["rev-parse", "--show-toplevel"]).filter(|r| !r.is_empty()) else {
         return;
     };
-    let dirty = git(&dir, &["status", "--porcelain", "--", "AGENTS.md"]).unwrap_or_default();
+    let dirty = git(dir, &["status", "--porcelain", "--", "AGENTS.md"]).unwrap_or_default();
     if !dirty.trim().is_empty() {
         s.err(format!(
-            "note: {dir}/AGENTS.md changed and left {repo} dirty."
+            "note: {}/AGENTS.md changed and left {repo} dirty.",
+            dir.display()
         ));
         s.err("  Land it there (dotfiles-land) before anything tries to fast-forward its main -");
         s.err("  agent-land cannot otherwise.");
