@@ -555,6 +555,50 @@ fn a_skip_moves_its_row_by_rule_and_only_a_person_s_act_is_a_sheet_row() {
 }
 
 #[test]
+fn a_human_rules_skip_goes_to_the_sheet_by_the_person_it_names_and_a_class_to_an_ask() {
+    // the skip's rule, capability and agent-only mark, and its row's move, recommendation and capability
+    let cases = [
+        (
+            ("auth", "physical", false),
+            ["sheet", "sheet, capability: physical", "physical"],
+        ),
+        (("auth", "", false), ["shape", "", ""]),
+        (("auth", "", true), ["shape", "", ""]),
+        // a decision class, and a label that is neither key nor class
+        (("auth", "taste", false), ["shape", "ask", "taste"]),
+        (
+            ("auth", "prod-write", false),
+            ["shape", "ask", "prod-write"],
+        ),
+        // a compliance skip needs no key, unless the judge read it as agent work (ar-10102)
+        (("compliance", "", false), ["sheet", "start", ""]),
+        (("compliance", "", true), ["shape", "", ""]),
+    ];
+    for ((rule, capability, agent_only), want) in cases {
+        let mut f = facts(&["gm-1"], &[]);
+        let skip = Skip {
+            rule: rule.into(),
+            capability: capability.into(),
+            agent_only,
+            fits: true,
+            reason: None,
+            call: "c1".into(),
+        };
+        let judged = Judged {
+            line: "*".into(),
+            dsig: "*".into(),
+            skip: Some(skip),
+        };
+        f.judged.insert(("game".into(), "gm-1".into()), judged);
+        let board = json::parse(&format!(r#"{{"rows":[{}]}}"#, row("gm-1", ""))).unwrap();
+        let report = Contract::new(&f, &board).report();
+        let got = &report.at("rows").items()[0];
+        let got = ["move", "rec", "cap"].map(|k| field(got, k).to_string());
+        assert_eq!(got, want, "{rule} {capability:?} {agent_only}");
+    }
+}
+
+#[test]
 fn a_sheet_line_recommends_the_human_sheet_only_with_a_capability_key() {
     assert_eq!(sheet("w", "auth", "").said("rec"), Some("start"));
     let keyed = sheet("w", "auth", "physical");
