@@ -48,18 +48,6 @@ A read that fails on a rate limit (`GH_RATE_ERR`: `API rate limit exceeded`, `se
 
 Every step deploy-step runs sets `GH_APP_WAIT_UNTIL` an hour ahead (fleet `deploy_step.rs` IN_DIR), inside that runner's 4h `MAX_RUNTIME` cap: a step has no session, and an App back-off of minutes failed one into a session (2026-12-30).
 
-The hour the budget ran out (2026-11-13 05:35Z to 06:35Z, 4,651 calls, all on the user token because the App was off):
-
-| Caller | Calls | What |
-|---|---|---|
-| playground gate pollers (deleted in unity-core-playground#4156) | 2,021 | `test.yml` runs per branch 409, `pulls/N` 387, issue events 410, runs lists 167 |
-| `schedules-sync` | 628 | run reads for the Builds section, already conditional (ETag) |
-| `ci-failures.py` | 336 | annotations, jobs and logs of finished runs |
-| `fleet-sessions` | 300 | 287 of them `repo view` for the default branch, now kept an hour |
-| `gh-run-wait` | 202 | one `run view` a minute per waiting session |
-
-The gate pollers were the largest; unity-core-playground#4156 deleted them, and its PRs now land through `kblab land merge` on the Unity tests check.
-
 The reserve has held since it landed (2026-11-13 19:04Z): on 2026-11-14 the budget dipped under it once (03Z, 58 deferred reads) and no night logged a 403. The day still spent 3,000 to 5,100 an hour, so it runs close. The top callers on the user token that day:
 
 | Caller | Calls/day | What | Owner |
