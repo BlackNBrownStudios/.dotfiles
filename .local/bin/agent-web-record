@@ -42,4 +42,4 @@ patch=$(printf '{"subsets":[{"addresses":[{"ip":"%s"}],"ports":[{"name":"http","
 k -n "$NS" patch endpoints "$NAME" --type=merge -p "$patch" >/dev/null ||
   { say "the patch of endpoints $NS/$NAME to $ip was refused"; exit 1; }
 say "the agents Endpoints now reach agent-web at $ip:$PORT (was ${now:-none})"
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: views
+# Rust or bash: Rust: an agent-web verb; the private agent-web.service that runs it moves in a paired private PR | carried by: bash-glue-after-ports | system: views

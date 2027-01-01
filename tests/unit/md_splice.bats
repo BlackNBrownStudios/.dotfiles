@@ -73,7 +73,7 @@ EOF
 }
 
 @test "md_splice: identical content is NOT written (mtime and git stay stable)" {
-  # The guard regen-lab-feed.sh and regen-anchor.sh both lacked.
+  # The guard regen-lab-feed.sh and the anchor regen both lacked.
   seed
   # Backdate the file so a rewrite would move its mtime even at 1-second granularity.
   touch -d '1 minute ago' "$FILE"

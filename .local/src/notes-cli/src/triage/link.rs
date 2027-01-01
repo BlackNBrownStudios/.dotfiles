@@ -120,7 +120,7 @@ pub(super) fn printed_id(out: &str) -> Option<String> {
 /// does not start with its `type(area):` keeps its text (the area cannot be swapped in place).
 fn retarget(raw: &str, pick_sys: &str, systems: &[System]) -> (String, String) {
     let text = row_text(raw);
-    let parsed = crate::projects::row_parse_tsv(&text);
+    let parsed = crate::md::row_parse_tsv(&text);
     let mut cols = parsed.split('\t');
     let ty = cols.next().unwrap_or("-");
     let area = cols.next().filter(|a| *a != "-").unwrap_or("");

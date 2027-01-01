@@ -68,7 +68,7 @@ const NO_REASON: &str = "closed failed with no reason given";
 /// PR open") is not one.
 const NO_PR: &str = r"\(no PR\b|[-,;] no PR\b|\bno PR[:)]|\bboard only\b";
 /// The title a verify item and its story row lead with (dispatch reapepics.rs reconcile_epics).
-const VERIFY_TITLE: &str = "check(epics): verify ";
+pub(crate) const VERIFY_TITLE: &str = "check(epics): verify ";
 
 pub(crate) fn run(c: &Call) -> Result<i32, String> {
     op(c, &setverbs::who())

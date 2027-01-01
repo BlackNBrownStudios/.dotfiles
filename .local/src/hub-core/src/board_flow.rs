@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// How many days the flow sums, ending today and counting today's live record: the window the
-/// human reads growth over (2026-11-24). The one constant to change.
+/// human reads growth over. The one constant to change.
 pub const DAYS: i64 = 7;
 
 /// Board points over the window.

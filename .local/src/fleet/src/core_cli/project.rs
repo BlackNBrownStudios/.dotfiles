@@ -13,7 +13,7 @@
 //! - `for-path [PATH]`: the project PATH (default the cwd) belongs to
 //! - `repo-name P`, `repo-path P`: P's repo key (else P) and its checkout path
 //! - `field P KEY`: a scalar of P's tracker; `inherited P KEY`: that, else the one value its projects share
-//! - `lab-names REPO`: REPO and every project whose repo it is
+//! - `lab-names REPO`: REPO and every project whose repo it is, mapped ones only (nothing for an unmapped REPO)
 //! - `all-keys`: every project key; `keys`: those this machine lists; `anchor-keys`: those with a directory
 //! - `dir-key KEY`: the key a session in KEY's directory resolves to (its repo for a pathless key)
 //! - `known NAME`: exit 0 when NAME is a key, 1 when not, 2 with no registry
@@ -64,7 +64,14 @@ fn answer(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<Vec<Strin
         ("repo-path", [p]) => some(reg.and_then(|r| r.repo_path(p)).map(str::to_string)),
         ("field", [p, k]) => full(reg.map(|r| r.field(p, k))),
         ("inherited", [p, k]) => full(reg.map(|r| r.inherited(p, k))),
-        ("lab-names", [repo]) => reg.map_or_else(|| vec![repo.to_string()], |r| r.lab_names(repo)),
+        ("lab-names", [repo]) => reg.map_or_else(
+            || vec![repo.to_string()],
+            |r| {
+                let mut names = r.lab_names(repo);
+                names.retain(|n| r.tracker(n).is_some());
+                names
+            },
+        ),
         ("all-keys", []) => reg.map(Registry::keys).unwrap_or_default(),
         ("dir-key", [k]) => vec![reg
             .and_then(|r| r.pathless_repo(k))
@@ -102,10 +109,7 @@ fn machine_exits(reg: Option<&Registry>, r: &Registry, verb: &str, args: &[&str]
         }
         ("machine-profile", []) => say(vec![machine().profile()]),
         ("keys", []) => say(visible_keys(reg)),
-        ("anchor-keys", []) => say(visible_keys(reg)
-            .into_iter()
-            .filter(|k| r.pathless_repo(k).is_none())
-            .collect()),
+        ("anchor-keys", []) => say(anchor_keys(reg)),
         _ => return None,
     })
 }
@@ -172,6 +176,15 @@ fn visible_keys(reg: Option<&Registry>) -> Vec<String> {
     let Some(r) = reg else { return Vec::new() };
     let mut m = machine();
     r.keys().into_iter().filter(|k| m.sees(r, k)).collect()
+}
+
+/// The [`visible_keys`] that have an anchor: a key with a `repo` and no `path` has none of its own.
+pub(crate) fn anchor_keys(reg: Option<&Registry>) -> Vec<String> {
+    let Some(r) = reg else { return Vec::new() };
+    visible_keys(reg)
+        .into_iter()
+        .filter(|k| r.pathless_repo(k).is_none())
+        .collect()
 }
 
 /// The name index as one JSON object, `{}` with no registry.

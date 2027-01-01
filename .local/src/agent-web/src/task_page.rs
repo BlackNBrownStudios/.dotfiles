@@ -64,7 +64,22 @@ async fn page(Query(q): Query<Q>) -> ApiResult<Json<serde_json::Value>> {
 
 #[cfg(test)]
 mod tests {
-    use super::key_ok;
+    use super::{key_ok, TaskPage, PAGE};
+
+    #[tokio::test]
+    async fn a_board_write_invalidates_the_task_read_even_when_the_command_fails() {
+        let key = "test-board-write".to_string();
+        let page = || async { Ok::<_, String>(TaskPage::default()) };
+        PAGE.get(key.clone(), page()).await.unwrap();
+        // The action handler clears Board after a command failure as well as after success.
+        crate::board::clear();
+        let (read, before_write) = crate::cache::stamped(PAGE.get(key, page())).await;
+        read.unwrap();
+        assert!(
+            before_write,
+            "the kept task page must refresh after a board write"
+        );
+    }
 
     #[test]
     fn a_key_is_a_row_id_or_a_slug_and_nothing_else() {
