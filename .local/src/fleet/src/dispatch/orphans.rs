@@ -443,21 +443,27 @@ mod tests {
             r#"{"rows":[
             {"project":"p","owner":"agent","state":"doing","id":"a-1","text":"x"},
             {"project":"p","owner":"agent","state":"open","id":"a-2","text":"x"},
-            {"project":"p","owner":"agent","state":"doing","id":"a-3","text":"x"},
+            {"project":"p","owner":"agent","state":"doing","id":"a-3","text":"fix(core): slots #tier/3 #size/m"},
+            {"project":"p","owner":"agent","state":"doing","id":null,"text":"plan pp","details":["Run the open phases of the approved plan /plans/pp.md in order"]},
             {"project":"p","owner":"agent","state":"doing","text":"Legacy Fix","profile":"bnb"},
             {"project":"p","owner":"human","state":"doing","id":"h-1","raw":"- [/] x <!-- id:h-1 run:1700 -->"},
             {"project":"p","owner":"human","state":"doing","id":"h-2","raw":"- [/] run:1 x <!-- id:h-2 -->"},
             {"project":"p","owner":"human","state":"doing","id":"h-3"},
-            {"project":"p","owner":"human","state":"doing","id":"h-4","automation":false,"raw":"- [/] x <!-- run:1700 -->"}]}"#,
+            {"project":"p","owner":"human","state":"doing","id":"h-4","automation":false,"raw":"- [/] x <!-- run:1700 -->"},
+            {"project":"p","owner":"human","state":"doing","id":"h-5","raw":"- [/] x <!-- id:h-5 run:1700 -->"}]}"#,
         )
         .unwrap();
-        let owners = all(r#"{"slug":"s","row":"p:a-3"}"#);
+        let owners = all(
+            r#"{"slug":"s","row":"p:a-3"}{"slug":"pp-p1","plan":"/plans/pp.md"}{"slug":"h","owner":"human","row":"p:h-5"}"#,
+        );
         let rows = orphans(&board, &owners);
         let keys: Vec<_> = rows
             .iter()
             .map(|r| (r.profile.as_str(), r.key.as_str()))
             .collect();
         assert_eq!(keys, [("", "a-1"), ("bnb", "legacy fix"), ("", "h-1")]);
+        // NEGATIVE CONTROL: with no live item, the rows they held are orphans too.
+        assert_eq!(orphans(&board, &[]).len(), 6);
     }
 
     #[test]
@@ -490,8 +496,8 @@ mod tests {
         assert_eq!(landed.len(), 2);
     }
 
-    /// land_orphan's verdict for a done item on `o/r#4` whose forge view exits `rc` and reads `line`.
-    fn verdict(s: &Script, rc: i32, line: &str, open: bool, more: &str) -> Land {
+    /// land_orphan's verdict for a done item on `o/r#4`, with no PR of it read open, whose forge view exits `rc` and reads `line`.
+    fn verdict(s: &Script, rc: i32, line: &str, more: &str) -> Land {
         s.ok("agent-core forge dir", "/tmp")
             .on("agent-core forge view", rc, "{}", "")
             .ok("agent-core pr-ci line", line)
@@ -500,33 +506,18 @@ mod tests {
             .ok("agent-hold", "")
             .ok("logger", "");
         let it = format!(r#"{{"slug":"t","pr":"o/r#4"{more}}}"#);
-        land_orphan("t", &json::parse(&it).unwrap(), open)
-    }
-
-    #[test]
-    fn a_done_items_pr_holds_its_row_until_it_merges_and_one_the_forge_lacks_holds_nothing() {
-        let case = |rc, line: &str, open, more: &str| verdict(&Script::new(), rc, line, open, more);
-        assert_eq!(case(0, "OPEN -", false, ""), Land::Held);
-        assert_eq!(case(0, "OPEN -", true, ""), Land::No);
-        assert_eq!(
-            case(0, "OPEN -", true, r#","outcome":"landed""#),
-            Land::Held
-        );
-        assert_eq!(case(0, "CLOSED -", false, ""), Land::No);
-        assert_eq!(case(3, "", false, ""), Land::No);
-        // NEGATIVE CONTROL: a forge that did not answer is no missing PR, so the row waits for the next pass
-        assert_eq!(case(1, "", false, ""), Land::Unread);
+        land_orphan("t", &json::parse(&it).unwrap(), false)
     }
 
     #[test]
     fn a_merge_read_for_an_orphan_is_recorded_once_and_a_recorded_one_reads_no_forge() {
         let s = Script::new();
-        assert_eq!(verdict(&s, 0, "MERGED abc1234", false, ""), Land::Held);
+        assert_eq!(verdict(&s, 0, "MERGED abc1234", ""), Land::Held);
         assert_eq!(s.count("agent-queue set t merged=abc1234"), 1);
         drop(s);
         let s = Script::new();
         let more = r#","merged":"abc1234""#;
-        assert_eq!(verdict(&s, 1, "", false, more), Land::Held);
+        assert_eq!(verdict(&s, 1, "", more), Land::Held);
         assert_eq!(s.count("forge view"), 0, "{:?}", s.log());
         assert_eq!(s.count("agent-queue set"), 0);
     }
@@ -566,5 +557,29 @@ mod tests {
         let s = Script::new();
         assert!(!settle(&s, 1));
         assert_eq!(s.count("unstart"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn an_open_pr_holds_its_row_and_a_closed_or_missing_one_does_not() {
+        let land = |view: i32, line: &str, outcome: &str, open: bool| {
+            let s = fleet_base::test_util::calls::Script::new();
+            s.on("agent-core forge view", view, "{}", "")
+                .ok("agent-core forge dir", "")
+                .ok("agent-core pr-ci line", line);
+            let it = json::parse(&format!(
+                r#"{{"slug":"fix","project":"p","row":"p:a-1","pr":"o/r#12","outcome":"{outcome}"}}"#
+            ))
+            .unwrap();
+            land_orphan("fix", &it, open)
+        };
+        assert_eq!(land(0, "OPEN -\n", "landed", false), Land::Held);
+        assert_eq!(land(0, "OPEN -\n", "landed", true), Land::Held);
+        // A failed run's PR left open is nobody's.
+        assert_eq!(land(0, "OPEN -\n", "failed", true), Land::No);
+        // NEGATIVE CONTROL: closed unmerged or unknown to its forge holds nothing, and a forge that does not
+        // answer decides nothing.
+        assert_eq!(land(0, "CLOSED -\n", "landed", false), Land::No);
+        assert_eq!(land(3, "", "landed", false), Land::No);
+        assert_eq!(land(1, "", "landed", false), Land::Unread);
     }
 }

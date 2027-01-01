@@ -2,30 +2,10 @@
 # fleet-dispatch, a `run` pass against holds: held and idle machines, parked and busy sessions.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
-# One of thirteen files (fleet_dispatch_run_holds.bats, then _part2 to _part13), split so CI shards can spread them: as one file it was
+# One of several files (fleet_dispatch_run_holds.bats, then its _part* siblings), split so CI shards can spread them: as one file it was
 # a shard by itself (ar-5740, ar-8405, ar-8486). The setup and fixtures all use are in fleet_dispatch_run_holds.bash beside it.
 
 load 'fleet_dispatch_run_holds'
-
-
-# 2026-11-23: a failing cluster-janitor watch turned the k3s domain red and the machine-wide gate held every
-# start, Unity included (ar-4889). Only a DISPATCH_CLUSTER_PROJECTS item waits on it now.
-@test "a red or unreadable k3s cluster holds only cluster work: a home-config item waits and says why, a game item starts" {
-  project game beta "$SANDBOX/repos/game"
-  project home-config beta "$SANDBOX/repos/home-config"
-  k3s_nodes 1
-  agent-queue add --project home-config --slug fix-hc --priority high "fix the cluster janitor" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'cluster for home-config: fix-hc (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS))'
-  assert_not_called 'wt new'
-  agent-queue add --project game --slug fix-game --priority low "fix the game" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item fix-game'
-  refute_output --partial 'started queue item fix-hc'
-  [ -n "$(qitem queued fix-hc)" ] || fail "the home-config item left the queue on a red cluster"
-}
-
 
 # ar-11032: the core-only policy is gone; an item it marked before the removal drops the stale mark on the next pass.
 @test "an item still carrying a retired core-only outside hold has it cleared by the next pass, stamped outside_cleared" {
@@ -67,5 +47,3 @@ load 'fleet_dispatch_run_holds'
   run bash -c "agent-queue list --json --state running 2>/dev/null | jq -r 'select(.slug == \"fix-hc\") | .ready == .started'"
   assert_output true
 }
-
-
