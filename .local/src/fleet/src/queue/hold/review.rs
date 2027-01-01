@@ -4,7 +4,7 @@
 use super::{has_word, head, Eval};
 use crate::queue::admit::pr_list;
 use crate::queue::{gate, owners, store};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl Eval<'_> {
     /// The add under way works these PRs (its --pr, and those its headline lands), so a review of one never holds it (unmerged_review).
@@ -13,14 +13,19 @@ impl Eval<'_> {
         self
     }
 
+    /// The item of `slug`: its active file, else its latest done one.
+    pub(in crate::queue) fn item_of(&mut self, slug: &str) -> Option<PathBuf> {
+        let live = self.active_of(slug).pop();
+        live.or_else(|| self.done_of(slug))
+    }
+
     /// unmerged_review: when `slug` is a validate item, the PR it reviews and that PR's state, unless it
     /// merged. A review closes ok on either verdict, so its close alone lets nothing after it start: a fail
     /// leaves the PR open (ar-11105). None when `own` or `owning` lists the PR: its own work never waits on
     /// its own merge.
     pub(crate) fn unmerged_review(&mut self, slug: &str, own: &str) -> Option<(String, String)> {
         let r = self.memo(&format!("review:{slug}"), |e| {
-            let live = e.active_of(slug).pop();
-            live.or_else(|| e.done_of(slug))
+            e.item_of(slug)
                 .map(|f| store::reviewed_pr(&f))
                 .unwrap_or_default()
         });
