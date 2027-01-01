@@ -360,7 +360,8 @@ rerun_item() {
   # a gate the answer releases and a human-sheet row are left alone
   grep -q '^- \[ \] feat(game): still waits .*#ask/hold1/a' <<<"$rows"
   grep -q '^- \[ \] feat(game): the human' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"
-  grep -q 'put game row gm-1 on decision sheet sheet1: ' "$FLEET_DISPATCH_JOURNAL"
+  grep -q 'held game row gm-1 on #at/' "$FLEET_DISPATCH_JOURNAL"
+  grep -q 'took #ask/mint1/a off game row gm-6: the human answered "b: mint a new key" to ask mint1' "$FLEET_DISPATCH_JOURNAL"
   grep -q 'dropped game row gm-2' "$FLEET_DISPATCH_JOURNAL"
   # settled once: the next reap finds no dead gate to act on
   : > "$NOTES_FIXTURE/calls.log"
@@ -974,26 +975,26 @@ ended_on_row() {
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
 }
 
-@test "reap settle: a row the sheet will not gate keeps its dead gate, and the next reap puts it on the sheet" {
+@test "reap settle: a row the sheet will not gate keeps its dead gate, and the next reap puts it on the sheet; one the human answered waits the same way and joins none" {
   settle_fixture
-  row game agent gm-1 "- [ ] feat(game): held by a person $T #ask/hold1/b <!-- id:gm-1 -->"
+  row game agent gm-1 "- [ ] feat(game): judge answered $T #ask/judge1/a <!-- id:gm-1 -->"
   row game agent gm-2 "- [ ] feat(game): fresh key $T #ask/mint1/a <!-- id:gm-2 -->"
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-real"
   stub notes '[[ " $* " == *" tag "* ]] && exit 1; exec notes-real "$@"'
   run dispatch_store answered-gates </dev/null
   assert_success
-  assert_output --partial 'game row gm-1 did not join its board'"'"'s decision sheet (the human answered'
-  assert_output --partial 'game row gm-2 did not join its board'"'"'s decision sheet (the human answered'
-  # both rows keep their gate; each new sheet no row took is cancelled, never left open with no line gated on it
-  grep -q $'\t- \\[ \\] .*#ask/hold1/b <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent"
+  assert_output --partial 'game row gm-1 did not join its board'"'"'s decision sheet (the judge answered'
+  assert_output --partial 'could not take #ask/mint1/a off game row gm-2 (the human answered'
+  # both rows keep their gate; the new sheet no row took is cancelled, never left open with no line gated on it
+  grep -q $'\t- \\[ \\] .*#ask/judge1/a <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent"
   grep -q $'\t- \\[ \\] .*#ask/mint1/a <!-- id:gm-2 -->' "$NOTES_FIXTURE/rows.game.agent"
   grep -q '^status: cancelled' "$HOME/.agent/asks/game/sheet1.md"
-  grep -q '^status: cancelled' "$HOME/.agent/asks/game/sheet2.md"
+  [ ! -e "$HOME/.agent/asks/game/sheet2.md" ] || fail "the human's answer posted a sheet"
   mv "$SANDBOX/bin/notes-real" "$SANDBOX/bin/notes"
   run dispatch_store answered-gates </dev/null
   assert_success
-  grep -q '#ask/sheet3/line <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent"
-  grep -q '#ask/sheet3/line <!-- id:gm-2 -->' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q '#ask/sheet2/line <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent"
+  ! grep -q '#ask/.*id:gm-2 ' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
   ! grep -q '^agent-hold ' "$NOTES_FIXTURE/calls.log" || fail "settle set a hold"
 }
 
