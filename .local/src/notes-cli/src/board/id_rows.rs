@@ -139,7 +139,7 @@ mod tests {
     use super::*;
     use crate::agent_sheet::Lane;
     use crate::project_tasks::inbox_tests::{row_of, vault};
-    use crate::project_tasks::{drop, Pick, RowEdit};
+    use crate::project_tasks::{drop, Pick};
 
     // ar-5747: a chain of dup closes longer than `agent-queue gate` follows reads dead there, so a
     // dup into its far end is refused; one hop shorter is followed to the open row and closes.
@@ -151,12 +151,7 @@ mod tests {
         let v = vault("dup-hops", "", &sheet);
         let close = |id: &str, dup: &str| {
             let pick = Pick::Id(id.into());
-            drop(
-                RowEdit::new(&v.p, &v.log, "scratch", &pick, Lane::Human),
-                None,
-                Some(dup),
-                None,
-            )
+            drop(v.row(&pick), None, Some(dup), None)
         };
         for n in (2..=5).rev() {
             assert_eq!(
@@ -187,12 +182,7 @@ mod tests {
         );
         let close = |id: &str, why: Option<&str>, dup: Option<&str>| {
             let pick = Pick::Id(id.into());
-            drop(
-                RowEdit::new(&v.p, &v.log, "scratch", &pick, Lane::Human),
-                why,
-                dup,
-                None,
-            )
+            drop(v.row(&pick), why, dup, None)
         };
         assert_eq!(close("sc-1", Some("stale"), None).unwrap(), 0);
         let err = close("sc-2", None, Some("sc-1")).unwrap_err().to_string();

@@ -33,6 +33,13 @@ struct PtaskCtx<'a> {
     writer: &'a project_tasks::Writer,
 }
 
+impl PtaskCtx<'_> {
+    /// The edit of the row `pick` names on this sheet.
+    fn row<'b>(&'b self, pick: &'b Pick) -> RowEdit<'b> {
+        RowEdit::new(self.prof, self.log, self.name, pick, self.lane)
+    }
+}
+
 /// Run one parsed command against the resolved profile and return its exit code.
 pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
     Ok(match cmd {
@@ -312,7 +319,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             children,
             query,
         } => ptask_move(
-            RowEdit::new(prof, log, name, &pick(&query)?, lane),
+            ctx.row(&pick(&query)?),
             to,
             project,
             writer,
@@ -322,18 +329,10 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             ptask_close(prof, log, name, pick, cmd, lane)
         }
         cmd @ PtaskCmd::Reopen { .. } => ptask_reopen(prof, log, name, cmd, lane),
-        PtaskCmd::Unfile { why, query } => {
-            project_tasks::unfile(RowEdit::new(prof, log, name, &pick(&query)?, lane), &why)
-        }
-        PtaskCmd::Start { query } => {
-            project_tasks::start(RowEdit::new(prof, log, name, &pick(&query)?, lane))
-        }
-        PtaskCmd::Run { query } => {
-            project_tasks::run(RowEdit::new(prof, log, name, &pick(&query)?, lane))
-        }
-        PtaskCmd::Unstart { query } => {
-            project_tasks::unstart(RowEdit::new(prof, log, name, &pick(&query)?, lane))
-        }
+        PtaskCmd::Unfile { why, query } => project_tasks::unfile(ctx.row(&pick(&query)?), &why),
+        PtaskCmd::Start { query } => project_tasks::start(ctx.row(&pick(&query)?)),
+        PtaskCmd::Run { query } => project_tasks::run(ctx.row(&pick(&query)?)),
+        PtaskCmd::Unstart { query } => project_tasks::unstart(ctx.row(&pick(&query)?)),
         PtaskCmd::Inbox { json, sub } => cmd_ptask_inbox(ctx, json, sub),
         PtaskCmd::Split(a) => project_tasks::split(prof, log, name, &a, lane),
         PtaskCmd::Propose { text } => {
@@ -341,21 +340,9 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             Ok(0)
         }
         PtaskCmd::Similar(a) => project_tasks::similar_rows(prof, name, &a),
-        PtaskCmd::Tag(t) => ptask_tag(
-            RowEdit::new(prof, log, name, &pick(&t.query)?, lane),
-            t,
-            writer,
-        ),
-        PtaskCmd::Promote { query } => project_tasks::step(
-            RowEdit::new(prof, log, name, &pick(&query)?, lane),
-            -1,
-            writer,
-        ),
-        PtaskCmd::Demote { query } => project_tasks::step(
-            RowEdit::new(prof, log, name, &pick(&query)?, lane),
-            1,
-            writer,
-        ),
+        PtaskCmd::Tag(t) => ptask_tag(ctx.row(&pick(&t.query)?), t, writer),
+        PtaskCmd::Promote { query } => project_tasks::step(ctx.row(&pick(&query)?), -1, writer),
+        PtaskCmd::Demote { query } => project_tasks::step(ctx.row(&pick(&query)?), 1, writer),
         PtaskCmd::Sweep { dry_run } => project_tasks::sweep(prof, log, name, dry_run, lane),
         // File, Edit, Owner, Retire, Release, Wait, Show and Dropped: their own route in `cmd_ptask`.
         _ => unreachable!("routed by cmd_ptask"),
@@ -446,21 +433,12 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     if let (Some(id), Some(origin)) = (cause, origin) {
         let by = project_tasks::Writer::from_env(Some(&origin));
         let pick = (ctx.pick)(&query)?;
-        return project_tasks::stamp_cause(
-            RowEdit::new(ctx.prof, ctx.log, ctx.name, &pick, ctx.lane),
-            &id,
-            &origin,
-            by,
-        );
+        return project_tasks::stamp_cause(ctx.row(&pick), &id, &origin, by);
     }
     match brief {
-        Some(b) => project_tasks::rebrief(
-            RowEdit::new(ctx.prof, ctx.log, ctx.name, &(ctx.pick)(&query)?, ctx.lane),
-            &b,
-            allow_unbriefed,
-        ),
+        Some(b) => project_tasks::rebrief(ctx.row(&(ctx.pick)(&query)?), &b, allow_unbriefed),
         None => project_tasks::retext(
-            RowEdit::new(ctx.prof, ctx.log, ctx.name, &(ctx.pick)(&query)?, ctx.lane),
+            ctx.row(&(ctx.pick)(&query)?),
             text.as_deref(),
             append.as_deref(),
             &detail,

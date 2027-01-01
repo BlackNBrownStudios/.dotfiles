@@ -101,11 +101,7 @@ pub fn move_to_project(
     children: Option<&Children>,
 ) -> Result<i32> {
     let RowEdit {
-        p,
-        log,
-        name: src,
-        pick,
-        lane,
+        p, log, name: src, ..
     } = e;
     let src_dir = projects::project_dir(p, src)?;
     let dest_dir = projects::project_dir(p, dest)?;
@@ -113,15 +109,15 @@ pub fn move_to_project(
         bail!("'{src}' has no task sheet yet - nothing to move");
     };
     let Some(dest_sheet) = task_sheet(&dest_dir) else {
-        let flag = lane.flag();
+        let flag = e.lane.flag();
         bail!("'{dest}' has no task sheet with a `## Tasks` to move into - add one with `notes ptask {dest}{flag} add \"...\"`");
     };
     // A move writes a row on DEST as an add would, so it is refused an epic on the board too,
     // and it takes the row out of SRC's open sprint.
     let src_content = fs::read_to_string(&src_sheet)?;
-    if let Some(row) = find_open(&src_content, pick) {
+    if let Some(row) = find_open(&src_content, e.pick) {
         let brief = brief_of(&src_content, &row);
-        door(p, dest, lane, &row, &brief, &format!("moved to {dest}"))?;
+        door(p, dest, e.lane, &row, &brief, &format!("moved to {dest}"))?;
         let what = format!("moving to {dest}");
         let src_proj = projects::project_dir(p, src)?;
         crate::window::refuse_held(
@@ -135,7 +131,7 @@ pub fn move_to_project(
     }
     let held = row_ids(&projects::project_dir(p, dest)?);
     // Every refusal of the move itself comes before a child is written.
-    let lifted = || plan_move(&src_sheet, &dest_sheet, pick, to, &held);
+    let lifted = || plan_move(&src_sheet, &dest_sheet, e.pick, to, &held);
     let mut moved = lifted()?;
     if moved.is_some() {
         settle_left_children(e, dest, children)?;
@@ -143,7 +139,7 @@ pub fn move_to_project(
         moved = lifted()?;
     }
     let Some(moved) = moved else {
-        eprintln!("no open task matches '{pick}' in {src}");
+        eprintln!("no open task matches '{}' in {src}", e.pick);
         return Ok(1);
     };
     transfer(&src_sheet, &dest_sheet, &moved)?;
@@ -157,7 +153,7 @@ pub fn move_to_project(
     );
     crate::ingest::record(
         p,
-        &crate::ingest::Event::row("rehomed", src, dest, lane.name(), &moved.line),
+        &crate::ingest::Event::row("rehomed", src, dest, e.lane.name(), &moved.line),
     );
     println!("moved {}\n  {src} -> {dest}", moved.line.trim());
     if let Some(id) = md::row_id(&moved.line) {
@@ -165,7 +161,7 @@ pub fn move_to_project(
         if org.is_none() {
             eprintln!("note: {dest} resolves to no configured profile, so a queue item's profile: is left as it was");
         }
-        rehome_items(REHOME_BIN, &id, src, dest, org.as_deref(), lane);
+        rehome_items(REHOME_BIN, &id, src, dest, org.as_deref(), e.lane);
     }
     if let Some(id) = &moved.unlinked {
         // Kept in the journal log, so a child moved ahead of its epic can be linked again.

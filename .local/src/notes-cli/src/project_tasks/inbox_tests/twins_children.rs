@@ -410,7 +410,7 @@ fn a_was_rewrite_keeps_the_old_words_tags_and_stamps_and_refuses_untyped_or_unch
     let pick = Pick::new("sc-4", false).unwrap();
     let edit = |t: &str| {
         retext(
-            RowEdit::new(&v.p, &v.log, "scratch", &pick, Lane::Human),
+            v.row(&pick),
             Some(t),
             None,
             &[],
@@ -459,13 +459,7 @@ fn a_text_edit_of_a_gated_row_keeps_its_ask_gate() {
         "- [ ] check(watch): x tripped #size/s #c1119 #high #ask/dU3Ev0/a/b <!-- id:sc-7 -->\n",
     );
     let rc = retext(
-        RowEdit::new(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::new("sc-7", false).unwrap(),
-            Lane::Human,
-        ),
+        v.row(&Pick::new("sc-7", false).unwrap()),
         Some("check(watch): x tripped, why: y #size/s"),
         None,
         &[],
@@ -499,7 +493,7 @@ fn a_was_rewrite_over_80_chars_is_cut_at_a_word_with_the_whole_title_on_a_full_l
     assert!(title.chars().count() > projects::TITLE_MAX);
     let long = format!("fix(ui): {title} #size/s");
     let rc = retext(
-        RowEdit::new(&v.p, &v.log, "scratch", &pick, Lane::Human),
+        v.row(&pick),
         Some(&long),
         None,
         &[],
@@ -551,13 +545,13 @@ fn a_was_rewrite_title_that_fits_is_left_alone() {
 fn start_and_unstart_leave_a_row_already_there_unchanged() {
     let v = vault("setonly", "", "- [ ] fix(ui): flicker <!-- id:sc-1 -->\n");
     let one = Pick::Id("sc-1".into());
-    start(RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human)).unwrap();
+    start(v.row(&one)).unwrap();
     let once = v.read();
     assert!(once.contains("- [/] fix(ui): flicker"), "{once}");
-    start(RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human)).unwrap();
+    start(v.row(&one)).unwrap();
     assert_eq!(v.read(), once, "a second start is a no-op, not an unstart");
-    unstart(RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human)).unwrap();
-    unstart(RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human)).unwrap();
+    unstart(v.row(&one)).unwrap();
+    unstart(v.row(&one)).unwrap();
     assert!(v.read().contains("- [ ] fix(ui): flicker"), "{}", v.read());
     let ev: Vec<String> = crate::ingest::all(&v.p)
         .into_iter()
@@ -573,7 +567,7 @@ fn run_marks_a_started_row_and_start_unstart_and_done_clear_it() {
     let v = vault("runmark", "", "- [ ] fix(ui): flicker <!-- id:sc-1 -->\n");
     let one = Pick::Id("sc-1".into());
     let today = chrono::Local::now().format("%m%d").to_string();
-    run(RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human)).unwrap();
+    run(v.row(&one)).unwrap();
     let ran = v.read();
     assert!(
         ran.contains(&format!(
@@ -582,9 +576,9 @@ fn run_marks_a_started_row_and_start_unstart_and_done_clear_it() {
         "{ran}"
     );
     assert!(ran.find("### Now") < ran.find("fix(ui): flicker"), "{ran}");
-    run(RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human)).unwrap();
+    run(v.row(&one)).unwrap();
     assert_eq!(v.read(), ran, "a second run is a no-op");
-    start(RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human)).unwrap();
+    start(v.row(&one)).unwrap();
     let queued = v.read();
     assert!(
         queued.contains("- [/] fix(ui): flicker <!-- id:sc-1 -->"),
@@ -594,14 +588,14 @@ fn run_marks_a_started_row_and_start_unstart_and_done_clear_it() {
         queued.contains("### Next up") && !queued.contains("### Now"),
         "{queued}"
     );
-    run(RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human)).unwrap();
-    unstart(RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human)).unwrap();
+    run(v.row(&one)).unwrap();
+    unstart(v.row(&one)).unwrap();
     assert!(
         v.read().contains("- [ ] fix(ui): flicker <!-- id:sc-1 -->"),
         "{}",
         v.read()
     );
-    run(RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human)).unwrap();
+    run(v.row(&one)).unwrap();
     assert_eq!(
         closed("- [/] a <!-- id:sc-1 run:1109 -->"),
         "- [x] a <!-- id:sc-1 -->"
@@ -675,14 +669,7 @@ fn ambiguous_words_are_refused_with_every_id() {
 fn a_dup_moves_its_open_children_onto_the_kept_row_and_refuses_a_loop() {
     let v = vault("dup-kids", "", TREE);
     let one = Pick::Id("sc-1".into());
-    let go = |dup: &str, kids: Option<&Children>| {
-        drop(
-            RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human),
-            None,
-            Some(dup),
-            kids,
-        )
-    };
+    let go = |dup: &str, kids: Option<&Children>| drop(v.row(&one), None, Some(dup), kids);
     let before = v.read();
     let err = go("sc-3", None).unwrap_err().to_string();
     assert!(err.contains("sc-1 -> sc-2 -> sc-3"), "{err}");
@@ -717,15 +704,7 @@ fn a_move_to_another_project_settles_the_children_it_leaves() {
     fs::write(other.join("README.md"), "# other\nVersion: v0.1.0\n").unwrap();
     let two = Pick::Id("sc-2".into());
     let writer = Writer::of(None, None, None, None, &[], false);
-    let mv = |kids: Option<&Children>| {
-        move_to_project(
-            RowEdit::new(&v.p, &v.log, "scratch", &two, Lane::Human),
-            "other",
-            None,
-            &writer,
-            kids,
-        )
-    };
+    let mv = |kids: Option<&Children>| move_to_project(v.row(&two), "other", None, &writer, kids);
     let onto = Children::Onto("sc-4".into());
     let before = v.read();
     let err = mv(Some(&onto)).unwrap_err().to_string();
@@ -773,15 +752,7 @@ fn a_move_to_another_project_settles_the_children_it_leaves() {
 fn a_close_over_open_children_names_both_flags_and_drop_closes_every_one() {
     let v = vault("done-kids", "", TREE);
     let one = Pick::Id("sc-1".into());
-    let go = |kids: Option<&Children>| {
-        done(
-            RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human),
-            Some("pr:7"),
-            None,
-            None,
-            kids,
-        )
-    };
+    let go = |kids: Option<&Children>| done(v.row(&one), Some("pr:7"), None, None, kids);
     let before = v.read();
     let err = go(None).unwrap_err().to_string();
     assert!(
@@ -805,13 +776,7 @@ fn a_drop_moves_its_children_where_children_names() {
     let onto = Children::parse("SC-4").unwrap();
     assert!(Children::parse("later").is_err());
     assert_eq!(
-        drop(
-            RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human),
-            Some("superseded"),
-            None,
-            Some(&onto)
-        )
-        .unwrap(),
+        drop(v.row(&one), Some("superseded"), None, Some(&onto)).unwrap(),
         0
     );
     assert!(row_of(&v, "sc-1").contains("dropped: superseded"));
@@ -833,25 +798,8 @@ fn a_parent_closes_itself_when_its_last_open_child_closes() {
              - [ ] fix(ui): menu fades #high #of/sc-6 <!-- id:sc-7 -->\n",
     );
     let id = |i: &str| Pick::Id(i.to_string());
-    let close = |i: &str| {
-        done(
-            RowEdit::new(&v.p, &v.log, "scratch", &id(i), Lane::Human),
-            Some("pr:7"),
-            None,
-            None,
-            None,
-        )
-        .unwrap()
-    };
-    let cut = |i: &str| {
-        drop(
-            RowEdit::new(&v.p, &v.log, "scratch", &id(i), Lane::Human),
-            Some("moot"),
-            None,
-            None,
-        )
-        .unwrap()
-    };
+    let close = |i: &str| done(v.row(&id(i)), Some("pr:7"), None, None, None).unwrap();
+    let cut = |i: &str| drop(v.row(&id(i)), Some("moot"), None, None).unwrap();
     close("sc-2");
     assert!(
         row_of(&v, "sc-1").starts_with("- [ ]"),
@@ -898,14 +846,7 @@ fn a_child_closed_by_id_closes_only_its_spent_parent() {
             Pick::Id(q.to_string()),
             "an id-shaped query is an id pick"
         );
-        done(
-            RowEdit::new(&v.p, &v.log, "scratch", &pick, Lane::Human),
-            Some("pr:7"),
-            None,
-            None,
-            None,
-        )
-        .unwrap()
+        done(v.row(&pick), Some("pr:7"), None, None, None).unwrap()
     };
     let open = |ids: &[&str]| {
         for id in ids {
@@ -951,13 +892,7 @@ fn a_parent_with_work_of_its_own_stays_open_when_its_last_child_closes() {
     );
     for kid in ["sc-2", "sc-4", "sc-6", "sc-8", "sc-10"] {
         done(
-            RowEdit::new(
-                &v.p,
-                &v.log,
-                "scratch",
-                &Pick::Id(kid.to_string()),
-                Lane::Human,
-            ),
+            v.row(&Pick::Id(kid.to_string())),
             Some("pr:7"),
             None,
             None,
@@ -999,13 +934,7 @@ fn a_reds_row_outlives_its_split_rows_and_closes_when_the_red_clears() {
     );
     for kid in ["sc-2", "sc-6", "sc-8", "sc-10"] {
         done(
-            RowEdit::new(
-                &v.p,
-                &v.log,
-                "scratch",
-                &Pick::Id(kid.to_string()),
-                Lane::Human,
-            ),
+            v.row(&Pick::Id(kid.to_string())),
             Some("pr:7"),
             None,
             None,
@@ -1055,14 +984,7 @@ fn a_close_reaches_open_grandchildren_and_leaves_a_running_child_to_its_session(
              - [/] fix(ui): menu sound #high #of/sc-1 <!-- id:sc-4 run:menu-sound -->\n",
     );
     let one = Pick::Id("sc-1".into());
-    let go = |kids: Option<&Children>| {
-        drop(
-            RowEdit::new(&v.p, &v.log, "scratch", &one, Lane::Human),
-            Some("moot"),
-            None,
-            kids,
-        )
-    };
+    let go = |kids: Option<&Children>| drop(v.row(&one), Some("moot"), None, kids);
     let before = v.read();
     let err = go(None).unwrap_err().to_string();
     assert!(err.contains("sc-3"), "{err}");
@@ -1083,13 +1005,7 @@ fn a_close_leaves_a_child_a_queued_item_holds_to_its_session() {
     );
     let before = v.read();
     let err = drop(
-        RowEdit::new(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::Id("sc-1".into()),
-            Lane::Human,
-        ),
+        v.row(&Pick::Id("sc-1".into())),
         Some("moot"),
         None,
         Some(&Children::Close),
@@ -1109,14 +1025,7 @@ fn a_parent_of_an_unverified_child_closes_unverified() {
              - [ ] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 -->\n",
     );
     let two = Pick::Id("sc-2".into());
-    done(
-        RowEdit::new(&v.p, &v.log, "scratch", &two, Lane::Human),
-        None,
-        Some("no artifact"),
-        None,
-        None,
-    )
-    .unwrap();
+    done(v.row(&two), None, Some("no artifact"), None, None).unwrap();
     let parent = row_of(&v, "sc-1");
     assert!(parent.starts_with("- [x]"), "{parent}");
     assert!(
@@ -1135,19 +1044,7 @@ fn stub_queue(v: &Vault, script: &str) {
 }
 
 fn cut(v: &Vault, id: &str, why: Option<&str>, dup: Option<&str>) {
-    drop(
-        RowEdit::new(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::Id(id.to_string()),
-            Lane::Human,
-        ),
-        why,
-        dup,
-        None,
-    )
-    .unwrap();
+    drop(v.row(&Pick::Id(id.to_string())), why, dup, None).unwrap();
     assert!(row_of(v, id).starts_with("- [x]"));
 }
 
@@ -1234,18 +1131,7 @@ fn kid_elsewhere(tag: &str) -> (Vault, std::path::PathBuf) {
 }
 
 fn drop_moot(v: &Vault, i: &str, kids: Option<&Children>) -> Result<i32> {
-    drop(
-        RowEdit::new(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::Id(i.to_string()),
-            Lane::Human,
-        ),
-        Some("moot"),
-        None,
-        kids,
-    )
+    drop(v.row(&Pick::Id(i.to_string())), Some("moot"), None, kids)
 }
 
 #[test]
@@ -1253,13 +1139,7 @@ fn a_child_in_another_project_holds_its_parent_open() {
     let (v, _other) = kid_elsewhere("kid-elsewhere");
     let id = |i: &str| Pick::Id(i.to_string());
     // sc-1's last child here closes, and ot-1 keeps it open.
-    let code = done(
-        RowEdit::new(&v.p, &v.log, "scratch", &id("sc-2"), Lane::Human),
-        Some("pr:7"),
-        None,
-        None,
-        None,
-    );
+    let code = done(v.row(&id("sc-2")), Some("pr:7"), None, None, None);
     assert_eq!(code.unwrap(), 0);
     assert!(row_of(&v, "sc-1").starts_with("- [ ]"), "{}", v.read());
 
@@ -1277,12 +1157,9 @@ fn a_child_in_another_project_holds_its_parent_open() {
             "{kids:?}: {err}"
         );
     }
-    let err = unfile(
-        RowEdit::new(&v.p, &v.log, "scratch", &id("sc-1"), Lane::Human),
-        "shape it",
-    )
-    .unwrap_err()
-    .to_string();
+    let err = unfile(v.row(&id("sc-1")), "shape it")
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("ot-1 at other human line 5"), "{err}");
     // ot-2 sits under sc-5, which `--children drop` would close with sc-4.
     let err = drop_moot(&v, "sc-4", Some(&Children::Close))
@@ -1318,13 +1195,7 @@ fn a_closed_or_moved_row_elsewhere_holds_nothing_open() {
     assert!(row_of(&v, "sc-2").contains("dropped: moot"));
     // A move keeps sc-5 open under its id, so ot-2 under it does not refuse the move.
     let writer = Writer::of(None, None, None, None, &[], false);
-    let moved = move_to_project(
-        RowEdit::new(&v.p, &v.log, "scratch", &id("sc-5"), Lane::Human),
-        "other",
-        None,
-        &writer,
-        None,
-    );
+    let moved = move_to_project(v.row(&id("sc-5")), "other", None, &writer, None);
     assert_eq!(moved.unwrap(), 0, "{}", v.read());
     assert!(fs::read_to_string(other.join("README.md"))
         .unwrap()
