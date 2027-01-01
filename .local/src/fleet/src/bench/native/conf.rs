@@ -273,7 +273,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_GATES_CMD", "gate-guard"),
     // the judge lanes scored against their ground truth: `kpi --json`
     ("BENCH_JUDGE_CMD", "judge-eval"),
-    // the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out
+    // the Owners rows' counts: `count --json` is {owner_debt, unowned}, the one place they are worked out
     ("BENCH_OWNERS_CMD", "fact-owners"),
     // a kept read older than FRESH_S, up to this, is still the answer while one refresh runs behind;
     // past it the read runs now; 0 keeps nothing (tests)
