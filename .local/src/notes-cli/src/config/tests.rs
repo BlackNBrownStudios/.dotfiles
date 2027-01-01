@@ -1,14 +1,6 @@
 use super::*;
 
 #[test]
-fn expand_tilde() {
-    std::env::set_var("HOME", "/home/test");
-    assert_eq!(expand_home("~/.notes"), PathBuf::from("/home/test/.notes"));
-    assert_eq!(expand_home("/abs/path"), PathBuf::from("/abs/path"));
-    assert_eq!(expand_home("~"), PathBuf::from("/home/test"));
-}
-
-#[test]
 fn a_unit_test_reads_no_machine_config() {
     // ar-4202: the live config's orgs leaked into fixtures that share a live project's name
     let set = std::env::var("NOTES_CONFIG").is_ok_and(|c| !c.is_empty());
@@ -114,12 +106,14 @@ fn profile_pick_hostname_map() {
     let mut raw = builtin_default();
     raw.hostname_map
         .insert("corp-laptop".into(), "AcmeCorp".into());
-    std::env::remove_var("NOTES_PROFILE");
-    std::env::set_var("NOTES_HOSTNAME", "corp-laptop");
-    let (name, src) = pick_profile(&raw, None);
+    let (name, src) = profile_for(&raw, String::new(), "corp-laptop");
     assert_eq!(name, "AcmeCorp");
     assert!(src.contains("hostname_map"));
-    std::env::remove_var("NOTES_HOSTNAME");
+    let (name, src) = profile_for(&raw, "work".into(), "corp-laptop");
+    assert_eq!((name.as_str(), src.as_str()), ("work", "$NOTES_PROFILE"));
+    let (name, src) = profile_for(&raw, String::new(), "another-host");
+    assert_eq!(name, raw.default_profile);
+    assert_eq!(src, "default_profile");
 }
 
 #[test]

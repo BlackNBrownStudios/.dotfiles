@@ -187,6 +187,91 @@ mod tests {
         assert!(!holds(r#"{"slug":"q","state":"queued","hold":null}"#));
     }
 
+    /// The slugs of `rows` (slug, fields) that hold, each marked `mark` at a fixed hour and started before.
+    fn held(mark: Mark, rows: &[(&str, &str)], closed: &[&str]) -> Vec<String> {
+        let at = clock::from_utc_iso("2026-12-01T00:00:00Z").unwrap();
+        let marks = Marks(
+            rows.iter()
+                .map(|(s, _)| (s.to_string(), (mark, at)))
+                .collect(),
+        );
+        let closed: HashSet<String> = closed.iter().map(|r| r.to_string()).collect();
+        rows.iter()
+            .filter(|(slug, f)| {
+                let it = item(&format!(r#"{{"slug":"{slug}","state":"review",{f}}}"#));
+                marks.holds(&it, &closed, &HashSet::new())
+            })
+            .map(|(slug, _)| slug.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_red_in_review_for_its_watch_alone_frees_its_files_once_every_pr_merged() {
+        let rows = [
+            ("gone", r#""pr":"o/g#12 o/c#3","merged":"aaa bbb""#),
+            ("half", r#""pr":"o/g#13 o/c#4","merged":"ccc""#),
+            ("partial", r#""pr":"o/g#14","merged":"ddd","partial":"yes""#),
+            ("nopr", r#""pr":"","merged":"""#),
+        ];
+        assert_eq!(held(Mark::Watch, &rows, &[]), ["half", "partial", "nopr"]);
+        // the marker of another wait frees none of them (ar-8064)
+        assert_eq!(held(Mark::Land, &rows[..1], &[]), ["gone"]);
+    }
+
+    #[test]
+    fn a_parked_partial_frees_its_files_once_every_pr_landed_or_closed() {
+        let rows = [
+            // ucp-4319's shape: refs in another case, one landed PR still in open_pr (ar-9022)
+            (
+                "landed",
+                r#""partial":"yes","pr":"o/c#3 o/g#12","open_pr":"o/g#12","landed_by":"s=O/C#3 s=o/g#12""#,
+            ),
+            (
+                "rest",
+                r#""partial":"yes","pr":"o/c#4 O/G#13","landed_by":"s=o/c#4""#,
+            ),
+            (
+                "open",
+                r#""partial":"yes","pr":"o/g#14","open_pr":"o/g#15","landed_by":"s=o/g#14""#,
+            ),
+            ("nopr", r#""partial":"yes","pr":"""#),
+            ("whole", r#""pr":"o/g#20","landed_by":"s=o/g#20""#),
+        ];
+        assert_eq!(
+            held(Mark::Land, &rows, &[]),
+            ["rest", "open", "nopr", "whole"]
+        );
+        // a rest closed unmerged is settled too (ar-9835)
+        assert_eq!(
+            held(Mark::Land, &rows, &["o/g#13"]),
+            ["open", "nopr", "whole"]
+        );
+        assert_eq!(held(Mark::Watch, &rows[..1], &[]), ["landed"]);
+    }
+
+    #[test]
+    fn a_stuck_marker_is_read_by_its_title_line() {
+        let dir = std::env::temp_dir().join(format!("holding-marks-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("stuck")).unwrap();
+        for (slug, title) in [
+            ("w", format!("{WATCH_TITLE} o/r#1")),
+            ("l", format!("{LAND_TITLE} o/r#1")),
+            (
+                "other",
+                "chore(review): reap has not read agent-ask".to_string(),
+            ),
+        ] {
+            std::fs::write(dir.join("stuck").join(slug), format!("1 0\n{title}\n")).unwrap();
+        }
+        let marks = Marks::load(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let on = |slug: &str, m: Mark| marks.on(&item(&format!(r#"{{"slug":"{slug}"}}"#)), m);
+        assert!(on("w", Mark::Watch) && !on("w", Mark::Land));
+        assert!(on("l", Mark::Land) && !on("l", Mark::Watch));
+        assert!(!on("other", Mark::Watch) && !on("other", Mark::Land));
+        assert_eq!(marks.0.len(), 2);
+    }
+
     #[test]
     fn an_item_in_review_on_a_pending_ask_holds_no_file_and_an_answered_one_does() {
         let root = std::env::temp_dir().join(format!("locks-asks-{}", std::process::id()));
