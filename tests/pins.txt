@@ -64,8 +64,6 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 .local/src/hub-tui/src/app.rs  unit/hub_kept_views_mod.bats
 .local/src/hub-tui/src/app/tests.rs  unit/hub_kept_views_mod.bats !unit/lint_policy_defaults.bats !unit/shape_grow.bats
 # Why, for each line below: two or more PRs broke the test by their own change and only the merge queue showed it, 2026-12-29 to 12-31 (ar-13158).
-# Fleet source that starts to read a path outside the crates, not yet in fleet-bin.sh inputs (#7345, #7415, #7493).
-.local/src/fleet/  unit/ci_front_inputs.bats
 # The landing's exact call order and its checks step (#7221, #7793).
 .local/src/fleet/src/land/run/  unit/agent_land/agent_land_body_shape.bats
 # The overlay gate's exits and lines (#7282, #7706).
