@@ -180,6 +180,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("RULES_REGISTER", "$HOME/.config/agentctl/rules.jsonl"),
     // the clauses dropped from the register, each with its verdict (rules --dropped)
     ("RULES_DROPPED", "$HOME/.config/agentctl/rules-dropped.jsonl"),
+    // what ~ is in a dropped clause's source: CI links its two checkouts under one directory
+    ("RULES_DROPPED_HOME", "$HOME"),
+    // the register a PR started from, for --check to find the review rows it removes; empty for none
+    ("RULES_BASE_REGISTER", ""),
     // review=N: the most rule rows that may name no check but review; lower it when rows gain one
     ("RULES_PROSE_BASELINE", "$HOME/.config/agentctl/rules-prose-baseline"),
     // seconds one rule's measure may run
