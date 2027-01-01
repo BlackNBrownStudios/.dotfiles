@@ -29,9 +29,9 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REL=.local/src/target/release
 # A fetch of main's newest commit can come before main-fronts.yml has saved it: that run took p50 85 s, p99 263 s
-# from created to done (93 green runs to 2026-12-31), one that fails or whose dispatched tests.yml run is replaced
-# saves nothing, and the callers have 5 minutes. So a main checkout does not wait: it walks back at most FRONTS_BACK
-# first-parent commits to the newest key the registry holds. measured: main took 534 merges in the 48 h to
+# from created to done (93 green runs to 2026-12-31), one that finds no queue run first builds them in a run of
+# its own, one that fails saves nothing, and the callers have 5 minutes. So a main checkout does not wait: it walks
+# back at most FRONTS_BACK first-parent commits to the newest key the registry holds. measured: main took 534 merges in the 48 h to
 # 2026-12-31 (about 11 an hour), so 20 is over an hour of merges; the registry keeps the 3 newest keys and any
 # pulled in 7 days (cargo-cache.sh), so a key further back is gone anyway.
 FRONTS_BACK=20
