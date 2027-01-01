@@ -28,7 +28,7 @@ A session asks the human only for what it can neither do nor decide itself. This
 
 - An action (run, click, sign in, label, merge, re-run): `~/.local/src/docs/capabilities.md` decides. Do every action outside its human-only table yourself. An ask for one inside it carries a `capability: <key>` line in `--context`.
 - A decision (taste, a private fact, an approval, anything external): post it. The judge's policy (`policy.md`, "The answer judge" below) decides which ones it answers and which wait for the human.
-- A wait on a machine (a hold, a PR to merge, a CI run) is not a question. Give it to the queue or the landing: `post` refuses a `resume` or `retry` gate whose check reads one, and names where the wait goes.
+- A wait on a machine (a hold, a PR to merge, a CI run) is not a question. Give it to the queue or the landing: `post` refuses a `resume` or `retry` gate that waits on one, and names where the wait goes. When only the human can end the wait (a label, a pause of theirs), ask them for that act.
 - A plan phase another PR already landed is not a cancel and needs no ask: tick its box with that PR and stop, and the queue closes the item (`landed_by_other`). Cancelling work the human asked for does need one: an ask with a `cancel` or `drop` option, answered so (`agent-queue` `cancel_guard`, contract.md).
 - To ask, ask in the conversation and run `agent-ask post` in the same turn, then end the turn on the card it prints ("One record" above). The flags and the rules `post` checks: "A question is one line" below and the `fleet-asks` skill.
 

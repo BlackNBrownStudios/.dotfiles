@@ -476,6 +476,25 @@ fn check_recommend(options: &str, recommend: &str, why: &str) -> Res<()> {
     Ok(())
 }
 
+/// A gate that only waits on a machine is refused, with a check or without one (`heldwait`).
+fn machine_wait(p: &Post) -> Res<()> {
+    let wait = heldwait::Wait {
+        kind: &p.kind,
+        options: &p.options,
+        question: &p.question,
+        context: &p.context,
+        blocker: &p.blocker,
+        check: &p.check,
+    };
+    match wait.belongs() {
+        Some(home) => no(
+            &format!("agent-ask post: this asks the human nothing, it waits on a machine. That wait is {home}. If only the human can end it, ask them for that act."),
+            EX_BAD_CALL,
+        ),
+        None => Ok(()),
+    }
+}
+
 /// `--check`: a command whose pass settles the ask. A gh-login ask gets the login check unasked.
 /// It is one line, only on a question or gate, and must fail now.
 fn post_check(env: &Env, p: &mut Post) -> Res<()> {
@@ -497,12 +516,6 @@ fn post_check(env: &Env, p: &mut Post) -> Res<()> {
     }
     if p.kind == "approval" || !p.audit_of.is_empty() {
         return no("agent-ask post: --check settles a question or gate; an approval and an audit are the human's own review", EX_BAD_CALL);
-    }
-    if let Some(home) = heldwait::belongs(&p.kind, &p.options, &p.check) {
-        return no(
-            &format!("agent-ask post: this asks the human nothing, it waits on a machine. That wait is {home}."),
-            EX_BAD_CALL,
-        );
     }
     let host = env.ctx.s("FLEET_HOST");
     if check::passes(env, host, &p.check) {
@@ -1094,6 +1107,7 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
         p.options = "approve|hold".into();
     }
     check_recommend(&p.options, &p.recommend, &p.why)?;
+    machine_wait(&p)?;
     post_check(env, &mut p)?;
     sets_check(&mut p)?;
     if scope_question(&p) {
