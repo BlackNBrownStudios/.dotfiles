@@ -4,7 +4,6 @@
 
 use super::sys::{self, Opt};
 use crate::schedules;
-use agent_core::project_map;
 use fleet_base::{clock, json};
 use std::collections::HashMap;
 
