@@ -51,7 +51,7 @@ pub struct Row {
     #[serde(flatten)]
     pub wire: board_feed::Row,
     pub worker: Option<String>,
-    /// What a board leads the row with, a few words (`row_title`); set by [`feed`].
+    /// What a board leads the row with, a few words of `wire.text` (`row_title`); set by [`feed`].
     #[serde(deserialize_with = "crate::display::read::name")]
     pub title: Shown,
     /// What the title leaves out of the text (`row_title`); set by [`feed`].

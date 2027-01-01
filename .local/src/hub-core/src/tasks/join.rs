@@ -127,12 +127,8 @@ fn put_item(r: &mut Row, i: &Item) {
 
 /// A closed row's item is attached for its facts only; a live item also sets the stage.
 fn join_row(mut r: Row, by: &HashMap<(String, String), &Item>) -> Row {
-    r.stage = if r.wire.state == "done" {
-        "done"
-    } else {
-        "backlog"
-    }
-    .into();
+    let done = r.wire.state == "done";
+    r.stage = if done { "done" } else { "backlog" }.into();
     let key = match (r.wire.project.as_deref(), r.wire.id.as_deref()) {
         (Some(p), Some(id)) => row_key(p, id),
         _ => return r,
