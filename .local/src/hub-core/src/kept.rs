@@ -58,7 +58,7 @@ pub fn read_with<T: Kept>(runner: &dyn Runner, path: &Path, now: i64) -> T {
 
 /// Write `v` whole or not at all: a reader never sees half a file, and two writers in one process
 /// (agent-web's refresh beside a request) each write their own temp file.
-fn store<T: Serialize>(path: &Path, v: &T) {
+pub(crate) fn store<T: Serialize>(path: &Path, v: &T) {
     let (Ok(body), Some(dir)) = (serde_json::to_string(v), path.parent()) else {
         return;
     };

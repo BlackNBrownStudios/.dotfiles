@@ -4,6 +4,7 @@
 use super::covered;
 use super::promote::{skip, Row, Rules};
 use super::sys;
+use super::walkload::Kinds;
 use crate::links_rules::gated_rows;
 use crate::planlinks::{self, BOARD_GATED_RE};
 use crate::queue::owners::Item;
@@ -26,22 +27,8 @@ pub(super) fn take_epic(r: &Row, rules: &Rules, repeat: bool) -> Option<String> 
     let Some(board) = json::parse(&read.out).filter(|_| read.ok()) else {
         return no(": notes board --json failed, so its leaves cannot be read");
     };
-    let leaves: Vec<&Value> = board
-        .at("rows")
-        .items()
-        .iter()
-        .filter(|l| {
-            field(l, "project") == project
-                && field(l, "parent") == id
-                && *l.at("id") != Value::Null
-                && field(l, "state") != "done"
-        })
-        .collect();
-    let decide: Vec<&str> = leaves
-        .iter()
-        .filter(|l| field(l, "type") == "decide")
-        .map(|l| field(l, "id"))
-        .collect();
+    let leaves = open_leaves(&board, project, id);
+    let decide = decides(&leaves);
     if !decide.is_empty() {
         return no(&format!(
             " waits on the human: open decide row {}",
@@ -56,6 +43,30 @@ pub(super) fn take_epic(r: &Row, rules: &Rules, repeat: bool) -> Option<String> 
             plans.join(" ")
         )),
     }
+}
+
+/// The rows under epic `id` on `project`'s boards that are not done.
+fn open_leaves<'a>(board: &'a Value, project: &str, id: &str) -> Vec<&'a Value> {
+    board
+        .at("rows")
+        .items()
+        .iter()
+        .filter(|l| {
+            field(l, "project") == project
+                && field(l, "parent") == id
+                && *l.at("id") != Value::Null
+                && field(l, "state") != "done"
+        })
+        .collect()
+}
+
+/// The `decide(` leaves, which only the human closes.
+fn decides<'a>(leaves: &[&'a Value]) -> Vec<&'a str> {
+    leaves
+        .iter()
+        .filter(|l| field(l, "type") == "decide")
+        .map(|l| field(l, "id"))
+        .collect()
 }
 
 enum Chains {
@@ -108,6 +119,31 @@ fn queue_chain(project: &str, id: &str, f: &str) -> bool {
     took
 }
 
+/// Where each plan of an epic stands: in flight and waiting by file name, to queue by path.
+#[derive(Debug, Default, PartialEq)]
+struct Standing<'a> {
+    flight: Vec<String>,
+    queue: Vec<&'a str>,
+    wait: Vec<String>,
+}
+
+/// An item that names the plan has it in flight; else an approved one no session holds (`orphans`) is to
+/// queue, and any other waits on the human.
+fn standing<'a>(plans: &'a [String], items: &[Item], orphans: &[Value]) -> Standing<'a> {
+    let mut s = Standing::default();
+    for f in plans {
+        let name = base(f).to_string();
+        if items.iter().any(|i| i.names_plan(f)) {
+            s.flight.push(name);
+        } else if orphans.iter().any(|o| base(field(o, "plan")) == name) {
+            s.queue.push(f);
+        } else {
+            s.wait.push(name);
+        }
+    }
+    s
+}
+
 /// What became of the epic's plans (`plans_of`). One whose chain is in the queue, or a
 /// phase of which waits on its board row, is in flight; one the human approved whose session is gone is queued as
 /// its chain; any other (not approved, or its own session still holds it) holds the epic for the human.
@@ -131,17 +167,11 @@ fn chains(project: &str, id: &str, board: &Value) -> Chains {
         .chain(&gated_rows(board, BOARD_GATED_RE))
         .map(Item::from_json)
         .collect();
-    let (mut flight, mut queue, mut wait) = (Vec::new(), Vec::new(), Vec::new());
-    for f in &plans {
-        let name = base(f).to_string();
-        if items.iter().any(|i| i.names_plan(f)) {
-            flight.push(name);
-        } else if orphans.iter().any(|o| base(field(o, "plan")) == name) {
-            queue.push(f);
-        } else {
-            wait.push(name);
-        }
-    }
+    let Standing {
+        mut flight,
+        queue,
+        wait,
+    } = standing(&plans, &items, &orphans);
     if !wait.is_empty() {
         return no(&format!(" waits on the human: its plan {} has no approval on record (agent-queue plan-approved), or the session that approved it is still live", wait.join(" ")));
     }
@@ -179,29 +209,37 @@ fn may_dispatch(r: &Row, rules: &Rules) -> Option<()> {
     Some(())
 }
 
-/// The leaves on the board. The human's own Start (`repeat`) tags each open s or m one whose kind dispatches
-/// #requested, so the promote ranks them first; an l or xl leaf is named as needing a plan.
-fn leaves_on(r: &Row, rules: &Rules, leaves: &[&Value], repeat: bool) -> Option<String> {
-    let (project, id) = (r.project.as_str(), r.key.as_str());
-    let no = |why: &str| skip(project, &format!("epic {id}{why}"));
-    let story = |l: &&&Value| {
-        field(l, "owner") == "agent" && !agent_core::rows::is_epic(Some(field(l, "type")))
-    };
-    if !leaves.iter().any(|l| story(&l)) {
-        return no(" has nothing to take: no story on the agent board and no plan (lifecycle.md, Writing an epic's stories)");
-    }
-    may_dispatch(r, rules)?;
+/// A leaf dispatch can take: on the agent board, and no epic.
+fn story(l: &Value) -> bool {
+    field(l, "owner") == "agent" && !agent_core::rows::is_epic(Some(field(l, "type")))
+}
+
+/// The ids of the open stories not yet #requested: those sized l or xl, then those whose kind dispatches.
+fn by_size<'a>(leaves: &[&'a Value], kinds: &Kinds) -> (Vec<&'a str>, Vec<&'a str>) {
     let (mut big, mut taggable) = (Vec::new(), Vec::new());
-    for l in leaves.iter().filter(story) {
+    for l in leaves.iter().filter(|l| story(l)) {
         if field(l, "state") != "open" || *l.at("requested") == Value::Bool(true) {
             continue;
         }
         match field(l, "size").to_ascii_lowercase().as_str() {
             "l" | "xl" => big.push(field(l, "id")),
-            _ if rules.kinds.off(field(l, "type")) => {}
+            _ if kinds.off(field(l, "type")) => {}
             _ => taggable.push(field(l, "id")),
         }
     }
+    (big, taggable)
+}
+
+/// The leaves on the board. The human's own Start (`repeat`) tags each open s or m one whose kind dispatches
+/// #requested, so the promote ranks them first; an l or xl leaf is named as needing a plan.
+fn leaves_on(r: &Row, rules: &Rules, leaves: &[&Value], repeat: bool) -> Option<String> {
+    let (project, id) = (r.project.as_str(), r.key.as_str());
+    let no = |why: &str| skip(project, &format!("epic {id}{why}"));
+    if !leaves.iter().any(|l| story(l)) {
+        return no(" has nothing to take: no story on the agent board and no plan (lifecycle.md, Writing an epic's stories)");
+    }
+    may_dispatch(r, rules)?;
+    let (big, taggable) = by_size(leaves, &rules.kinds);
     let mut took =
         format!("took {project} epic {id}: its stories dispatch leaf by leaf from the board");
     if repeat {
@@ -229,4 +267,72 @@ fn leaves_on(r: &Row, rules: &Rules, leaves: &[&Value], repeat: bool) -> Option<
         took.push_str(&format!("; {} need a plan (size l or xl)", big.join(" ")));
     }
     Some(took)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(t: &str) -> Value {
+        json::parse(t).unwrap()
+    }
+
+    #[test]
+    fn an_epics_open_leaves_are_its_own_rows_not_done_and_a_decide_among_them_is_named() {
+        let board = v(r#"{"rows":[
+            {"id":"a-1","project":"p","parent":"e-1","state":"open","type":"feat"},
+            {"id":"a-2","project":"p","parent":"e-1","state":"open","type":"decide"},
+            {"id":"a-3","project":"p","parent":"e-1","state":"done","type":"decide"},
+            {"id":"a-4","project":"q","parent":"e-1","state":"open","type":"decide"},
+            {"id":"a-5","project":"p","parent":"e-2","state":"open","type":"decide"},
+            {"id":null,"project":"p","parent":"e-1","state":"open","type":"decide"}]}"#);
+        let leaves = open_leaves(&board, "p", "e-1");
+        let ids: Vec<&str> = leaves.iter().map(|l| field(l, "id")).collect();
+        assert_eq!(ids, ["a-1", "a-2"]);
+        assert_eq!(decides(&leaves), ["a-2"]);
+    }
+
+    #[test]
+    fn a_plan_in_flight_is_left_an_approved_orphan_queues_and_any_other_waits() {
+        let plans: Vec<String> = ["fly", "row", "gone", "held"]
+            .iter()
+            .map(|n| format!("/plans/{n}.md"))
+            .collect();
+        let items = [
+            v(r#"{"slug":"fly-p2","plan":"/plans/fly.md"}"#),
+            v(r#"{"slug":"r","task":"Phase 2 of the plan /plans/row.md"}"#),
+        ]
+        .map(|i| Item::from_json(&i));
+        // a plan both in flight and approved with its session gone is never queued twice
+        let orphans = [
+            v(r#"{"plan":"/plans/gone.md"}"#),
+            v(r#"{"plan":"/plans/fly.md"}"#),
+        ];
+        assert_eq!(
+            standing(&plans, &items, &orphans),
+            Standing {
+                flight: vec!["fly.md".into(), "row.md".into()],
+                queue: vec!["/plans/gone.md"],
+                wait: vec!["held.md".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn a_start_tags_the_small_open_stories_and_names_the_big_ones() {
+        let rows = [
+            r#"{"id":"s-1","owner":"agent","state":"open","type":"feat","size":"S"}"#,
+            r#"{"id":"s-2","owner":"agent","state":"open","type":"feat"}"#,
+            r#"{"id":"big","owner":"agent","state":"open","type":"feat","size":"XL"}"#,
+            r#"{"id":"off","owner":"agent","state":"open","type":"content","size":"S"}"#,
+            r#"{"id":"said","owner":"agent","state":"open","type":"feat","requested":true}"#,
+            r#"{"id":"run","owner":"agent","state":"running","type":"feat"}"#,
+            r#"{"id":"mine","owner":"human","state":"open","type":"feat"}"#,
+            r#"{"id":"sub","owner":"agent","state":"open","type":"epic"}"#,
+        ]
+        .map(v);
+        let leaves: Vec<&Value> = rows.iter().collect();
+        let kinds = Kinds::parse(r#"{"content":{"enabled":false}}"#).unwrap();
+        assert_eq!(by_size(&leaves, &kinds), (vec!["big"], vec!["s-1", "s-2"]));
+    }
 }

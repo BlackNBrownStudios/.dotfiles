@@ -653,10 +653,6 @@ board_workers() {
   echo '{"board": {"max_tier": 2}}' > "$DISPATCH_WORKERS"
 }
 
-# c_area <key> <feed rank>: a candidate on project game
-# bounded: a test fixture value
-c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", owner: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
-
 # task_item <slug> <session> <state> <project> <task text> -- a queue item whose task text names paths.
 # worktree_changing <name> <file>... -- a git worktree under $HOME/.worktrees that differs from its origin in those files, as its PR will list them.
 task_item() { started_item "$1" "${2:-}" '' '' '' "${3:-queued}" "${4:-agent-runtime}"; sed -i "\$s|.*|$5|" "$AGENT_QUEUE_DIR/${3:-queued}"/*-"$1".md; }
