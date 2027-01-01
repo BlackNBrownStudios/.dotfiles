@@ -3,11 +3,12 @@
 //! is in it, [`revive`] puts a reaped one back, and [`work_reason_fetched`] asks whether a tree holds
 //! work after one `fetch --prune` of its repo, so a branch deleted on the remote reads as landed.
 //!
-//! The fetch record lives in this process's environment (`WT_FETCHED_REPOS`, `WT_PRUNED_REPOS`,
-//! newline lists): [`super::merged::landed`] reads the second, and `gc` fetches each repo once.
+//! The run keeps the fetch record ([`Run::fetched`]): `gc` fetches each repo once, and
+//! [`super::merged::landed`] asks it which fetches worked.
 
 use super::new::{cause, creds, fetch_cmd, hold, local_tool, to_stderr, Held};
 use super::recycle::warn;
+use super::run::Run;
 use super::state::{self, Work};
 use super::{repo, rows, slots};
 use agent_core::forge::remote::{git, git_cmd, is_linked_checkout, main_checkout};
@@ -42,50 +43,38 @@ pub(super) fn pwd() -> String {
     crate::env_set("PWD").unwrap_or_else(|| ".".into())
 }
 
-fn listed(var: &str, main: &str) -> bool {
-    fleet_base::var(var).lines().any(|l| l == main)
-}
-
-fn add_to(var: &str, main: &str) {
-    let v = fleet_base::var(var);
-    std::env::set_var(
-        var,
-        if v.is_empty() {
-            main.to_string()
-        } else {
-            format!("{v}\n{main}")
-        },
-    );
-}
-
 /// `fetch --all --prune` each of `mains` once per run, over this host's credentials. A failed one
-/// warns and stays out of `WT_PRUNED_REPOS`, so its pushed-branch trees stay held this run.
-pub(super) fn fetch_pruned(mains: &[String]) {
+/// warns and does not count as [`Run::pruned`], so its pushed-branch trees stay held this run.
+pub(super) fn fetch_pruned(run: &mut Run, mains: &[String]) {
     for main in mains {
-        if listed("WT_FETCHED_REPOS", main) {
+        if run.fetched.contains_key(main) {
             continue;
         }
-        add_to("WT_FETCHED_REPOS", main);
         let mut c = fetch_cmd(main, FETCH_TIMEOUT, &["--all", "--prune"]);
-        match fleet_base::output(c.stderr(Stdio::inherit())) {
-            Ok(o) if o.status.success() => add_to("WT_PRUNED_REPOS", main),
-            r => warn(&format!(
-                "fetch --prune failed in {main}{}; its pushed-branch trees stay held this run",
-                cause(r)
-            )),
+        let r = fleet_base::output(c.stderr(Stdio::inherit()));
+        let worked = r.as_ref().is_ok_and(|o| o.status.success());
+        run.fetched.insert(main.clone(), worked);
+        if !worked {
+            warn(
+                run,
+                &format!(
+                    "fetch --prune failed in {main}{}; its pushed-branch trees stay held this run",
+                    cause(r)
+                ),
+            );
         }
     }
 }
 
 /// [`state::work_reason`], asked again after a fetch of the tree's repo when it holds work and that
 /// repo was not fetched this run.
-pub(super) fn work_reason_fetched(path: &str) -> Work {
-    let w = state::work_reason(path);
+pub(super) fn work_reason_fetched(run: &mut Run, path: &str) -> Work {
+    let w = state::work_reason(run, path);
     if let Work::Held(_) = w {
         if let Some(main) = main_checkout(path).map(|m| m.display().to_string()) {
-            if !listed("WT_FETCHED_REPOS", &main) {
-                fetch_pruned(&[main]);
-                return state::work_reason(path);
+            if !run.fetched.contains_key(&main) {
+                fetch_pruned(run, &[main]);
+                return state::work_reason(run, path);
             }
         }
     }
@@ -94,8 +83,10 @@ pub(super) fn work_reason_fetched(path: &str) -> Work {
 
 /// After a session kill: a tree with no session and no pane left gets its programs (exe inside it)
 /// SIGTERMed, then every process in it awaited, so the reap does not judge a tree still emptying.
-fn settle(path: &str) {
-    if state::session_server(&state::session_name(path)).is_some() || state::pane_inside(path) {
+fn settle(run: &Run, path: &str) {
+    if state::session_server(run, &state::session_name(path)).is_some()
+        || state::pane_inside(run, path)
+    {
         return;
     }
     let exe = repo::pids_inside(path, "exe");
@@ -116,23 +107,23 @@ fn settle(path: &str) {
 }
 
 /// `reap [--after-kill] [<path>]`: print what [`reap_tree`] did, or warn why not (rc 1).
-pub fn reap(args: &[&str]) -> i32 {
+pub fn reap(run: &mut Run, args: &[&str]) -> i32 {
     let (after_kill, rest) = match args.split_first() {
         Some((&"--after-kill", rest)) => (true, rest),
         _ => (false, args),
     };
     let arg = rest.first().map_or_else(pwd, |a| a.to_string());
     let Some(path) = realpath(&arg) else {
-        warn(&format!("no such path: {arg}"));
+        warn(run, &format!("no such path: {arg}"));
         return 1;
     };
-    match reap_tree(&path, after_kill) {
+    match reap_tree(run, &path, after_kill) {
         Ok(line) => {
             println!("{line}");
             0
         }
         Err(m) => {
-            warn(&m);
+            warn(run, &m);
             1
         }
     }
@@ -140,18 +131,18 @@ pub fn reap(args: &[&str]) -> i32 {
 
 /// Remove the tree at `path` (absolute) when its work is safe and nobody is in it, holding its slot
 /// so no `wt new` recycles it meanwhile: the line saying what went, else why it was kept.
-pub(super) fn reap_tree(path: &str, after_kill: bool) -> Result<String, String> {
+pub(super) fn reap_tree(run: &mut Run, path: &str, after_kill: bool) -> Result<String, String> {
     let name = name_of(path);
-    if !slots::slot_take(&name) {
+    if !slots::slot_take(&name, &run.pid) {
         return Err(format!("kept {name}: a wt new is preparing it"));
     }
-    let _claim = Held(slots::claim_path(&name));
+    let _claim = Held::by(run, slots::claim_path(&name));
     if after_kill {
-        settle(path);
+        settle(run, path);
     }
-    let reason = match work_reason_fetched(path) {
+    let reason = match work_reason_fetched(run, path) {
         Work::Held(r) | Work::NotATree(r) => Some(r),
-        Work::Safe => state::occupied_reason(path),
+        Work::Safe => state::occupied_reason(run, path),
     };
     if let Some(r) = reason {
         return Err(format!("kept {name}: {r}"));
@@ -170,7 +161,7 @@ pub(super) fn reap_tree(path: &str, after_kill: bool) -> Result<String, String> 
         .map(|m| m.display().to_string())
         .ok_or_else(|| format!("cannot resolve the repo for {path}"))?;
     let branch = git(path, &["branch", "--show-current"]).unwrap_or_default();
-    remove_tree(&main, path)?;
+    remove_tree(run, &main, path)?;
     if branch.is_empty() || branch == "(detached)" {
         return Ok(format!("reaped {name}"));
     }
@@ -186,7 +177,7 @@ pub(super) fn reap_tree(path: &str, after_kill: bool) -> Result<String, String> 
 /// `git worktree remove`, after taking wt's own lock off. Git checks the tree itself, so a file
 /// written or a lock taken since the checks above makes it refuse, and the hold goes back on. A tree
 /// with an initialised submodule is refused outright, so a clean one is removed with --force.
-fn remove_tree(main: &str, path: &str) -> Result<(), String> {
+fn remove_tree(run: &Run, main: &str, path: &str) -> Result<(), String> {
     if state::foreign_lock(path).is_none() {
         let _ = super::git_ok(main, &["worktree", "unlock", path]);
     }
@@ -218,7 +209,7 @@ fn remove_tree(main: &str, path: &str) -> Result<(), String> {
     if out.is_empty() {
         return Ok(());
     }
-    hold(path);
+    hold(run, path);
     Err(format!("git worktree remove refused {path}: {out}"))
 }
 
@@ -238,12 +229,12 @@ pub(super) fn repo_of_name(name: &str) -> Option<String> {
 }
 
 /// The `wt new` lock of `repo`, held until it drops, or the refusal.
-pub(super) fn repo_lock(repo: &str) -> Result<Held, String> {
+pub(super) fn repo_lock(run: &Run, repo: &str) -> Result<Held, String> {
     let lock = slots::repo_lock_path(repo);
-    if !slots::lock(&lock) {
+    if !slots::lock(&lock, &run.pid) {
         return Err(format!("already preparing a worktree for {repo}"));
     }
-    Ok(Held(lock))
+    Ok(Held::by(run, lock))
 }
 
 /// `git worktree add` in `main` over this host's credentials, its output on stderr.
@@ -258,7 +249,7 @@ pub(super) fn add_tree(main: &str, path: &str, args: &[&str]) -> Result<(), Stri
 }
 
 /// `revive <path> [--branch <b>]` and `revive <file.bundle>`.
-pub fn revive(args: &[&str]) -> i32 {
+pub fn revive(run: &Run, args: &[&str]) -> i32 {
     match parse_revive(args).and_then(|(path, branch)| {
         if path.ends_with(".bundle") {
             if !Path::new(&path).is_file() {
@@ -269,16 +260,16 @@ pub fn revive(args: &[&str]) -> i32 {
                     "--branch does not apply to a bundle: it revives on its own branch".into(),
                 );
             }
-            return super::archive::revive_bundle(&realpath(&path).unwrap_or(path));
+            return super::archive::revive_bundle(run, &realpath(&path).unwrap_or(path));
         }
-        revive_tree(&path, &branch)
+        revive_tree(run, &path, &branch)
     }) {
         Ok(line) => {
             println!("{line}");
             0
         }
         Err(m) => {
-            warn(&m);
+            warn(run, &m);
             1
         }
     }
@@ -303,7 +294,7 @@ fn parse_revive(args: &[&str]) -> Result<(String, String), String> {
 /// Put a reaped tree back at `path`, directly under the root, so a conversation that ran there can
 /// resume: on `branch` when it is still here, on the trunk remote or on origin, else on a new branch
 /// off the trunk. A path or session name another tree holds now is refused.
-fn revive_tree(path: &str, branch: &str) -> Result<String, String> {
+fn revive_tree(run: &Run, path: &str, branch: &str) -> Result<String, String> {
     let root = rows::root();
     // A path inside a tree means that tree.
     let path = match path.strip_prefix(&format!("{root}/")) {
@@ -330,18 +321,18 @@ fn revive_tree(path: &str, branch: &str) -> Result<String, String> {
             "not a worktree path: {path} is not directly under {root}"
         ));
     }
-    if state::session_server(&name).is_some() {
+    if state::session_server(run, &name).is_some() {
         return Err(format!("{name} is taken: a live session holds the name"));
     }
     let main =
         repo_of_name(&name).ok_or_else(|| format!("no repo cuts worktrees named like {name}"))?;
     let repo = state::session_name(&main);
-    let _lock = repo_lock(&repo)?;
-    if slots::slot_claimed(&name) {
+    let _lock = repo_lock(run, &repo)?;
+    if slots::slot_claimed(&name, &run.pid) {
         return Err(format!("{name} is taken: a wt new is preparing it"));
     }
     let remote = repo::trunk_remote(&main);
-    refresh(&main, &path, &remote);
+    refresh(run, &main, &path, &remote);
     let def = repo::default_branch(&main)
         .ok_or_else(|| format!("cannot resolve the default branch of {main}"))?;
     if branch == def {
@@ -350,18 +341,18 @@ fn revive_tree(path: &str, branch: &str) -> Result<String, String> {
     std::fs::create_dir_all(&root).map_err(|_| format!("cannot create {root}"))?;
     let branch = revive_add(&main, &path, &branch, &remote, &def)?;
     repo::heal_submodule_urls(&path);
-    hold(&path);
+    hold(run, &path);
     Ok(format!("revived {name} on {branch}"))
 }
 
 /// Fetch the trunk remote (a failure only warns), and clear wt's own lock and stale entries off `path`.
-fn refresh(main: &str, path: &str, remote: &str) {
+fn refresh(run: &Run, main: &str, path: &str, remote: &str) {
     let r = fleet_base::output(fetch_cmd(main, "0", &[remote]).stderr(Stdio::inherit()));
     if !r.as_ref().is_ok_and(|o| o.status.success()) {
-        warn(&format!(
-            "fetch failed{}; reviving off the local refs",
-            cause(r)
-        ));
+        warn(
+            run,
+            &format!("fetch failed{}; reviving off the local refs", cause(r)),
+        );
     }
     if lock_of(main, path).is_some_and(|r| state::is_wt_hold(&r)) {
         let _ = super::git_ok(main, &["worktree", "unlock", path]);
@@ -425,6 +416,7 @@ pub(super) fn tool_word(rel: &str) -> String {
 mod tests {
     use super::super::fixture::{repo, run, Scratch};
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn realpath_takes_a_missing_last_part_and_refuses_a_missing_parent() {
@@ -457,6 +449,20 @@ mod tests {
         assert!(!state::is_wt_hold(&lock_of(m, w).unwrap()));
     }
 
+    /// The run alone remembers a fetch: one try a repo, and a failed one never reads as pruned.
+    #[test]
+    fn each_repo_is_fetched_once_a_run_and_a_failed_fetch_prunes_nothing() {
+        let s = Script::new();
+        s.ok("forge fetch /r/good", "")
+            .on("forge fetch /r/bad", 1, "offline\n", "");
+        let mut wt = Run::default();
+        let mains = ["/r/good".to_string(), "/r/bad".to_string()];
+        fetch_pruned(&mut wt, &mains);
+        fetch_pruned(&mut wt, &mains);
+        assert_eq!(s.count("forge fetch"), 2);
+        assert!(wt.pruned("/r/good") && !wt.pruned("/r/bad"));
+    }
+
     /// The race the checks above remove_tree cannot close: a lock taken by someone else after them.
     /// Git refuses, so the tree stays, and wt's hold is not put over the foreign lock.
     #[test]
@@ -476,7 +482,7 @@ mod tests {
                 w,
             ],
         );
-        let e = remove_tree(m, w).unwrap_err();
+        let e = remove_tree(&Run::default(), m, w).unwrap_err();
         assert!(e.contains("git worktree remove refused"), "{e}");
         assert!(wt.is_dir());
         assert_eq!(
@@ -493,13 +499,13 @@ mod tests {
         let wt = tmp.0.join("main-agent-1");
         let (m, w) = (main.to_str().unwrap(), wt.to_str().unwrap());
         run(&main, &["worktree", "add", "--quiet", "-b", "b1", w]);
-        hold(w);
+        hold(&Run::default(), w);
         std::fs::write(wt.join("late.txt"), "work").unwrap();
-        let e = remove_tree(m, w).unwrap_err();
+        let e = remove_tree(&Run::default(), m, w).unwrap_err();
         assert!(e.contains("git worktree remove refused"), "{e}");
         assert!(lock_of(m, w).is_some_and(|r| state::is_wt_hold(&r)));
         std::fs::remove_file(wt.join("late.txt")).unwrap();
-        remove_tree(m, w).unwrap();
+        remove_tree(&Run::default(), m, w).unwrap();
         assert!(!wt.exists());
     }
 }

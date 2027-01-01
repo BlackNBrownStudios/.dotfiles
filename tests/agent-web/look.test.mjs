@@ -124,6 +124,21 @@ test("a state word is a pill with a dot, never hand-hued text (rule 4)", () => {
   assert.equal(hits.length, 0, `draw it with statePill(word, level) from ui.js:\n${hits.join("\n")}`);
 });
 
+// What writes class names: agent-web's scripts and pages and the kit's own scripts. Comments do not count.
+const WRITERS = [...JS.map((f) => `agent-web/static/${f}`), "agent-web/src/index.html", "web-kit/kb-ui.js", "web-kit/kb-shell.js"]
+  .map((f) => readFileSync(new URL(f, root), "utf8").replace(/(^|\s)\/\/.*$/gm, "")).join("\n");
+// Classes built from a word the hub sends: a Needs you card's kind (`k-${k}`) and a session's status (`dot ${status}`).
+const SENT = /^(k-\w+|shell)$/;
+const unwritten = (css, text) => [...new Set(css.flatMap(([, sel]) => [...sel.matchAll(/\.([A-Za-z_][\w-]*)/g)].map((m) => m[1])))]
+  .filter((c) => !SENT.test(c) && !new RegExp(`(?<![\\w-])${c}(?![\\w-])`).test(text));
+
+test("every class app.css styles is one a script or page writes", () => {
+  const css = ALL.filter(([s]) => s === "agent-web/static/app.css");
+  assert.ok(css.length > 300, `read ${css.length} rules`);
+  assert.deepEqual(unwritten(css, WRITERS), [], "delete the rule with the markup it styled");
+  // NEGATIVE CONTROL: a class only a longer name or nothing carries is found, one a script writes is not.
+  assert.deepEqual(unwritten([["", ".gone .kept", ""]], 'class="kept gone-by"'), ["gone"]);
+});
 
 test("the shared opening figures use nine columns on a desk and three on a phone", () => {
   const css = readFileSync(new URL("web-kit/components.css", root), "utf8");

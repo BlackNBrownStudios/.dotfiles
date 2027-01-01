@@ -489,7 +489,7 @@ fn a_torn_line_is_a_reject_dated_by_the_event_before_it() {
     let ev = Event::new("filed", "outbox", "nc", "a row");
     record(&p, &ev);
     let day = &ev.ts[..10];
-    let torn = format!("{{\"ts\":\"{day}T23:59:00-08:00\",\"action\":\"fi");
+    let torn = format!("{{\"ts\":\"{}\",\"action\":\"fi", ev.ts);
     let mut f = fs::OpenOptions::new().append(true).open(path(&p)).unwrap();
     writeln!(f, "{torn}").unwrap();
     let (events, rejects) = read_since(&p, 1);
