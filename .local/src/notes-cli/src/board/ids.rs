@@ -320,7 +320,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
     }
     feed.tiers = totals_tiers(&feed.totals);
     feed.inbox = waiting_of(&feed.projects);
-    let now = Local::now().naive_local();
+    let now = jiff::ZonedDateTime::now().datetime();
     feed.sprints = sprint_lines(&feed.projects, (&feed.rows, &feed.done), now);
     feed.windows = (feed.projects.iter())
         .filter_map(|fp| open_window(fp, (&feed.rows, &feed.done), now))

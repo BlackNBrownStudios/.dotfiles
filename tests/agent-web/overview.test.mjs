@@ -35,7 +35,7 @@ const ctx = vm.createContext({
   fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path.startsWith("/api/opening") ? { strip: STRIP, sections: secsNow } : path.startsWith("/api/directory") ? dirNow : {}) }; },
 });
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
-const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "cards.js", "opening.js", "page.js"]);
+const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "select.js", "cards.js", "opening.js", "page.js"]);
 for (const f of [...page.matchAll(/static\/([a-z-]+\.js)/g)].map((m) => m[1]).filter((f) => scripts.has(f))) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), ctx);
 const run = (src) => vm.runInContext(src, ctx);
 const settled = () => new Promise((r) => setImmediate(r));
@@ -195,14 +195,14 @@ test("the Directory reads under the URL's view, so a section pick is a link", as
 test("a host left out of the Directory is named, and an empty list says no data", async () => {
   const h = await draw(answer(vitals()), sections(), { ...directory(), skipped: [nm("Status")] });
   assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
-  assert.match(h, /<div class="err">Left out, no URL to open: Status<\/div>/);
+  assert.match(h, /<div class="warn err">Left out, no URL to open: Status<\/div>/);
   assert.match(await draw(answer(vitals())), /id="sec-directory">Directory <span class="n">0<\/span><\/h2><\/div>.*<div class="empty">no data<\/div>/);
 });
 
 test("a hub-core site with no host in the list is named as not read", async () => {
   const h = await draw(answer(vitals()), sections(), { ...directory(), unlisted: [nm("Ops")] });
   assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
-  assert.match(h, /<div class="err">No host in the site list, [^:]+: Ops<\/div>/);
+  assert.match(h, /<div class="warn err">No host in the site list, [^:]+: Ops<\/div>/);
 });
 
 test("a failed Directory read says why and keeps the last list", async () => {

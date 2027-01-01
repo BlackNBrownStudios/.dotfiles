@@ -48,9 +48,9 @@ fn items() -> Result<String, String> {
 fn log() -> Result<String, String> {
     let ev = |ts: &str, json: &str| format!(r#"{{"ts":"2026-12-29T{ts}-08:00",{json}}}"#);
     Ok([
-        ev("10:00:00", r##""action":"added","from":"outbox","text":"#agent #p:agent-runtime the door will not shut","by":"ar-1","stage":"intake""##),
-        ev("10:00:30", r##""action":"moved","from":"outbox","to":"agent-runtime","text":"#agent the door will not shut","why":"#p: tag","by":"inbox-triage","stage":"intake""##),
-        ev("10:00:31", r##""action":"filed","from":"agent-runtime","to":"agent-runtime","lane":"agent","text":"#agent the door will not shut","id":"ar-7","why":"model: a fault","by":"inbox-triage","stage":"intake""##),
+        ev("10:00:00", r##""action":"added","from":"outbox","text":"#agent #p:agent-runtime the door will not shut","key":"the door will not shut","by":"ar-1","stage":"intake""##),
+        ev("10:00:30", r##""action":"moved","from":"outbox","to":"agent-runtime","text":"#agent the door will not shut","key":"the door will not shut","why":"#p: tag","by":"inbox-triage","stage":"intake""##),
+        ev("10:00:31", r##""action":"filed","from":"agent-runtime","to":"agent-runtime","lane":"agent","text":"#agent the door will not shut","key":"the door will not shut","id":"ar-7","why":"model: a fault","by":"inbox-triage","stage":"intake""##),
     ]
     .join("\n"))
 }

@@ -61,8 +61,7 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 fn fail(msg: &str) -> i32 {
-    eprintln!("termux-lease: {msg}");
-    1
+    crate::die("termux-lease", 1, msg)
 }
 
 fn hosts_file() -> PathBuf {

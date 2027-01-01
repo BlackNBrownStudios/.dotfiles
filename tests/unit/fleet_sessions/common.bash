@@ -44,7 +44,8 @@ case "$1" in
       head_sha: .[4], red: (.[5] // "-"), merged_at: (.[6] // "" | if . == "" then null else . end), title: .[7],
       labels: (.[8] // "" | split(",") | map(select(. != ""))),
       items: (.[9] // "" | split(",") | map(select(. != "")))} + (if (.[10] // "") != "" then {merge_queue: true} else {} end)
-      + (if (.[11] // "") != "" then {updated_at: .[11]} else {} end)]' "$f" ;;
+      + (if (.[11] // "") != "" then {updated_at: .[11]} else {} end)
+      + {red_workflows: (.[12] // "" | split(",") | map(select(. != "")))}]' "$f" ;;
   sync-prs)
     [ "$2" != --wait ] || set -- "$1" "${@:3}"
     [ ! -e "$LEDGER_DIR/SYNC_FAIL" ] || { echo "$2: forge unreachable" >&2; exit 1; }
@@ -369,11 +370,12 @@ explain_state() {
           {repo: "o/two", number: 8, state: null, merged_at: null}]}]}' > "$FLEET_STATE_FILE"
 }
 
-# open_pr <ci> [<red job ids>]: the PR store holds one OPEN PR, #9, for feat/x at the worktree's HEAD,
+# open_pr <ci> [<red job ids>] [<red workflow files, comma list>]: the PR store holds one OPEN PR, #9, for feat/x at the worktree's HEAD,
 # its CI <ci> (the store's reading of the head's runs). Gate runs are the ledger's (see ledger); a
 # job's steps query answers $SANDBOX/job_<id>.json (see job).
 open_pr() {
-  printf 'feat/x\t9\tOPEN\t%s\t%s\t%s\n' "$1" "$(git -C "$SANDBOX/wt" rev-parse HEAD)" "${2:--}" > "$LEDGER_DIR/prs.tsv"
+  printf 'feat/x\t9\tOPEN\t%s\t%s\t%s%s\n' "$1" "$(git -C "$SANDBOX/wt" rev-parse HEAD)" "${2:--}" \
+    "${3:+$'\t\t\t\t\t\t\t'$3}" > "$LEDGER_DIR/prs.tsv"
   gh_script <<GH
 case "\$1 \${2:-}" in "api "*/actions/jobs/*) jq -r "\${@: -1}" "$SANDBOX/job_\${2##*/}.json"; exit ;; esac
 exit 1

@@ -73,7 +73,7 @@ pub(super) fn home_shown(mut home: Home, q: &HomeQuery) -> HomeShown {
         .collect();
     if !moved.is_empty() {
         rows.extend(moved);
-        table.links = table::links(&rows);
+        table.beside(&rows);
     }
     let props = proposals::rows(&home, &q.proposals, now);
     let page = [
@@ -151,7 +151,7 @@ pub(super) async fn directory(
             let view =
                 View::new::<hub_core::sites::DirHost>(key("q"), key("s"), key("sort"), key("dir"));
             let (rows, mut table) = view.summary(&d.rows);
-            table.links = table::links(&rows);
+            table.beside(&rows);
             Ok(Json(serde_json::json!({
                 "rows": rows,
                 "skipped": d.skipped,

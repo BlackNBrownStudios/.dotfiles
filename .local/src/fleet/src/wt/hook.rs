@@ -13,7 +13,7 @@
 //! Remove reaps the tree in process ([`reap::reap_tree`], the only code that removes a worktree): a
 //! dirty, unlanded or occupied tree is refused, exit 1 with the reason, and waits for the nightly gc.
 
-use super::new::{ok, to_stderr};
+use super::new::to_stderr;
 use super::reap;
 use super::recycle::warn;
 use super::run::Run;
@@ -78,7 +78,7 @@ fn create(p: &Value) -> i32 {
     } else {
         add.extend(["-b", branch, at, "HEAD"]);
     }
-    if !ok(to_stderr(&mut git_cmd(cwd, &add))) {
+    if !fleet_base::succeeds(to_stderr(&mut git_cmd(cwd, &add))) {
         eprintln!("wt hook create: git worktree add failed for {path}");
         return 1;
     }

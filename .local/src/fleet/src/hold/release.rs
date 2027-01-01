@@ -118,13 +118,12 @@ fn restore_units(lowered: &str, say: &dyn Fn(String)) -> String {
     let mut failed: Vec<&str> = Vec::new();
     for unit in lowered.split([',', ' ', '\t']).filter(|u| !u.is_empty()) {
         // An empty CPUWeight= drops the runtime setting. A pane closed since has no scope left.
-        let restored = fleet_base::status(&mut systemctl(&[
+        let restored = fleet_base::succeeds(&mut systemctl(&[
             "set-property",
             "--runtime",
             unit,
             "CPUWeight=",
-        ]))
-        .is_ok_and(|s| s.success());
+        ]));
         if restored {
             say(format!("restored: {unit}"));
             continue;
