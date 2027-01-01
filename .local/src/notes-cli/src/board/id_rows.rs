@@ -137,7 +137,6 @@ fn refuse_dup_into_dead_work(p: &Profile, dup: Option<&str>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent_sheet::Lane;
     use crate::project_tasks::inbox_tests::{row_of, vault};
     use crate::project_tasks::{drop, Pick};
 
