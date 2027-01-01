@@ -29,8 +29,8 @@ const DIR_COLS = { system: ["system"], section: ["section"], host: ["host"] };
 function dirHead() {
   const d = dirT.data;
   const err = dirT.err ? errPanel(dirT.err + (d ? ", showing the last read" : "")) : "";
-  const left = d && d.skipped.length ? `<div class="cline warn">Left out, no URL to open: ${esc(d.skipped.map(shownFull).join(", "))}</div>` : "";
-  const unlisted = d && d.unlisted.length ? `<div class="cline warn">No host in the site list, ${NOT_READ}: ${esc(d.unlisted.map(shownFull).join(", "))}</div>` : "";
+  const left = d && d.skipped.length ? errPanel(`Left out, no URL to open: ${d.skipped.map(shownFull).join(", ")}`) : "";
+  const unlisted = d && d.unlisted.length ? errPanel(`No host in the site list, ${NOT_READ}: ${d.unlisted.map(shownFull).join(", ")}`) : "";
   return secHead("directory", "Directory", d ? d.table.total : null, left || unlisted ? "warn" : "") + err + left + unlisted;
 }
 
@@ -61,9 +61,9 @@ function directoryHtml() {
 // link sits beside the fold, never in its summary, so following it does not toggle the fold.
 function vitalsLine(state) {
   const d = state.data;
-  if (!d) return state.err ? `<div class="cline warn" id="sec-vitals">vitals: ${esc(state.err)}</div>` : `<div class="cline muted" id="sec-vitals">vitals: reading...</div>`;
+  if (!d) return state.err ? errPanel(`vitals: ${state.err}`, { id: "sec-vitals" }) : `<div class="cline muted" id="sec-vitals">vitals: reading...</div>`;
   const v = d.vitals;
-  if (!v) return `<div class="cline warn" id="sec-vitals">vitals: Prometheus answered, but no vitals could be read from it.</div>`;
+  if (!v) return errPanel("vitals: Prometheus answered, but no vitals could be read from it.", { id: "sec-vitals" });
   const graph = d.grafana ? ` <a class="glink" href="${esc(d.grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
   if (v.all_ok) return `<div class="cline" id="sec-vitals">vitals: ${esc(shownFull(v.head))}${graph}</div>`;
   const rows = v.rows.map((r) => { const c = levelClass(r.tone);

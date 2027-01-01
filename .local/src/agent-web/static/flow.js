@@ -166,7 +166,7 @@ function railWalk(r) {
 // The rail's head (hub-core `worst`): where work stops or piles up, in its tone.
 function railHeadLine(r) {
   const h = r?.head;
-  return h ? `<div class="cline ${toneClass(h.tone)}">${esc(shownFull(h.text))}</div>` : "";
+  return h ? `<div class="cline">${esc(shownFull(h.text))}</div>` : "";
 }
 
 // The rail alone, on both inner tabs (picking an entry is how either moves between stages); its
