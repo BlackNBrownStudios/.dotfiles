@@ -336,10 +336,16 @@ impl Asks {
         Asks(fleet_base::test_util::Scratch::new("unjam-yes"))
     }
 
-    /// Ask ID, its STATE lines after its question.
+    /// Ask ID, the force ask for #7 at head7, its STATE lines after its question.
     fn ask(&self, id: &str, state: &str) {
-        let body =
-            format!("id: {id}\nkind: approval\nquestion: Merge?\noptions: approve|hold\n{state}");
+        self.ask_of(id, "Merge PR o/r#7 at head7 now, past the queue?", state);
+    }
+
+    /// Ask ID asking QUESTION.
+    fn ask_of(&self, id: &str, question: &str, state: &str) {
+        let body = format!(
+            "id: {id}\nkind: approval\nquestion: {question}\noptions: approve|hold\n{state}"
+        );
         fleet_base::test_util::write(&self.0 .0.join(format!("agent-runtime/{id}.md")), &body);
     }
 
@@ -486,6 +492,27 @@ fn a_yes_to_the_landers_merge_ask_at_this_head_forces_nothing_and_that_ask_is_ke
     assert_eq!(s.count("merge_ask="), 0);
     assert_eq!(s.count("agent-ask drop"), 0);
     assert!(steps(&s).is_empty());
+}
+
+/// A session can set its item's force_ask to any ask's id, so the human's yes to another question, or to forcing
+/// another PR, is no yes to force this one: it posts the force ask.
+#[test]
+fn a_yes_to_another_question_recorded_as_the_force_ask_forces_nothing() {
+    for question in [
+        "Merge PR o/r#7 at head7?",
+        "Merge PR o/r#8 at head7 now, past the queue?",
+    ] {
+        let mut r = Repo::new();
+        r.caller = AGENT;
+        let s = r.script();
+        let asks = Asks::new();
+        asks.ask_of("M1", question, APPROVED);
+        asks.hold(&s, "M1 head7");
+        assert_eq!(unjam(&["7"]), 1, "{question}: {:?}", s.said());
+        assert!(says(&s, "asked them in ask B2"), "{:?}", s.said());
+        assert_eq!(s.count("agent-ask post"), 1);
+        assert!(steps(&s).is_empty(), "{question}");
+    }
 }
 
 #[test]

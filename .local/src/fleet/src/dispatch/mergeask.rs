@@ -149,6 +149,12 @@ fn post(slug: &str, it: &Value, pr: &str, h: &str) -> Option<String> {
 /// The choice a forced merge's ask offers; merge_approved reads approve alone as the go.
 const FORCE_OPTS: &str = "approve=an agent merges the PR now, past the merge queue, at this head|hold=it waits its turn in the queue";
 
+/// force_question: what the force ask for PR `pr` at `head` asks. Only an ask with these words holds a yes to
+/// force it: the item's force_ask is a field any session can set to another ask's id.
+pub(crate) fn force_question(pr: &str, head: &str) -> String {
+    format!("Merge PR {pr} at {} now, past the queue?", short(head))
+}
+
 /// force_ask: the approval ask for an agent's forced merge of PR `pr` at `head` past the merge queue
 /// (land/unjam/yes.rs), posted to the asks under `root` and recorded as the item's force_ask, apart from
 /// the lander's merge_ask, so a yes to one never answers the other. `lacks` is what the PR lacks at that
@@ -180,7 +186,7 @@ pub(crate) fn force_ask(
         recommend: "approve",
         why: "an agent asked to merge it past the queue; approve only if you want it in now",
         context: &context,
-        question: &format!("Merge PR {pr} at {h} now, past the queue?"),
+        question: &force_question(pr, head),
         ..Post::to(root, &map)
     })
     .map_err(|why| format!("no ask took it ({why})"))?;

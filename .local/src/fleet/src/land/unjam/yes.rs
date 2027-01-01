@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use super::Facts;
 use crate::dispatch::brief::merge_approved_in;
-use crate::dispatch::mergeask::force_ask;
+use crate::dispatch::mergeask::{force_ask, force_question};
 use crate::dispatch::{key_text, sys};
 use crate::queue::asks;
 
@@ -30,13 +30,17 @@ pub(super) fn human_yes(f: &Facts, repo: &str, cost: &str) -> Result<String, Str
     }
     let it = sys::show(&f.item).ok_or(format!("queue item {} was not read", f.item))?;
     let root = ask_root();
-    if let Some(id) = merge_approved_in(&root, &it, "force_ask", &f.head) {
-        return Ok(id);
-    }
+    let pr = format!("{repo}#{n}");
     let ask = key_text(&it, "force_ask");
     let mut w = ask.split_whitespace();
     if let (Some(id), Some(at)) = (w.next(), w.next()) {
-        let read = asks::read(&root, id).filter(|_| at == f.head);
+        let asked = force_question(&pr, &f.head);
+        let read = asks::read(&root, id).filter(|a| at == f.head && a.get("question") == asked);
+        if read.is_some() {
+            if let Some(id) = merge_approved_in(&root, &it, "force_ask", &f.head) {
+                return Ok(id);
+            }
+        }
         match read.as_ref().map(|a| a.get("status")) {
             Some("pending") => {
                 return Err(format!(
@@ -57,7 +61,6 @@ pub(super) fn human_yes(f: &Facts, repo: &str, cost: &str) -> Result<String, Str
             _ => {}
         }
     }
-    let pr = format!("{repo}#{n}");
     let id = force_ask(&root, &f.item, &it, &pr, &f.head, &f.lacks.join(", "), cost)
         .map_err(|why| format!("#{n} was not asked about: {why}"))?;
     Err(format!("#{n} needs the human's yes first: asked them in ask {id}. Run this again once they approve it; a new push asks again"))
