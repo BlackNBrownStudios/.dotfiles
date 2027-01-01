@@ -290,7 +290,9 @@ mod tests {
 
     #[test]
     fn a_marker_value_skips_a_bare_key_and_a_marker_token_keeps_it() {
-        let v = |l: &str| marker_value(l, "id:");
+        fn v(l: &str) -> Option<&str> {
+            marker_value(l, "id:")
+        }
         assert_eq!(v("- [ ] x <!-- id: by:me id:ar-5 -->"), Some("ar-5"));
         assert_eq!(v("- [ ] x <!-- by:me id:ab-3 at:now -->"), Some("ab-3"));
         assert_eq!(
