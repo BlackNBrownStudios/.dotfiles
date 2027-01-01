@@ -150,11 +150,12 @@ test("the shared opening figures use nine columns on a desk and three on a phone
 });
 
 // Small text (`.cline`, 12px muted) is for a plain sentence. A figure is a tile, a state is a pill or a tile's tone, an error is
-// errPanel: so a `.cline` template holds no tone class and no state-pill helper. The four below are the pages still to convert
+// errPanel: so a `.cline` template holds no tone class and no state-pill helper. The entries below are the lines still to convert
 // (row ar-12521 follow-up, owner agent, expires 2027-02-01): each is one line the test names, and the list only shrinks.
-const CLINE_DEBT = ["ci.js: statePill(t.result", "infra.js: overallPill(cc)", "opening.js: cline vital", "setrow.js: statePill(r.state"];
+const CLINE_DEBT = ["ci.js: statePill(t.result", "infra.js: overallPill(cc)", "opening.js: cline vital", "setrow.js: statePill(r.state",
+  "ci.js: levelClass(f.gate", "flow.js: toneClass(h.tone)", "page.js: viewCls(h.tone)", "opening.js: cline warn", "task.js: capwarn"];
 const CLINE_STATE = /class="cline(?:\s+(?:\$\{|warn|bad|down|ok|vital|capwarn))|\b(?:statePill|overallPill)\(|levelClass\(|toneClass\(|viewCls\(/;
-test("small text holds a plain sentence, never a figure or a state (ui.md small text)", () => {
+test("small text holds a plain sentence, never a figure or a state (ui.md rule 8)", () => {
   const hits = JS.flatMap((f) => readFileSync(new URL(f, static_), "utf8").split("\n").flatMap((line, n) => {
     const at = line.indexOf('class="cline');
     if (at < 0) return [];

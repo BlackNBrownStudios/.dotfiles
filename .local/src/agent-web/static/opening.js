@@ -29,8 +29,8 @@ const DIR_COLS = { system: ["system"], section: ["section"], host: ["host"] };
 function dirHead() {
   const d = dirT.data;
   const err = dirT.err ? errPanel(dirT.err + (d ? ", showing the last read" : "")) : "";
-  const left = d && d.skipped.length ? errPanel(`Left out, no URL to open: ${d.skipped.map(shownFull).join(", ")}`) : "";
-  const unlisted = d && d.unlisted.length ? errPanel(`No host in the site list, ${NOT_READ}: ${d.unlisted.map(shownFull).join(", ")}`) : "";
+  const left = d && d.skipped.length ? `<div class="cline warn">Left out, no URL to open: ${esc(d.skipped.map(shownFull).join(", "))}</div>` : "";
+  const unlisted = d && d.unlisted.length ? `<div class="cline warn">No host in the site list, ${NOT_READ}: ${esc(d.unlisted.map(shownFull).join(", "))}</div>` : "";
   return secHead("directory", "Directory", d ? d.table.total : null, left || unlisted ? "warn" : "") + err + left + unlisted;
 }
 

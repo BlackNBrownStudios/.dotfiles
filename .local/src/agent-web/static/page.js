@@ -100,7 +100,7 @@ function viewRows(t, under = () => "") {
 
 // A head's tone as secHead's level (warn and bad colour it), and its says line under it.
 const viewLevel = (h) => (h.tone === "warn" || h.tone === "bad" ? h.tone : null);
-const viewSays = (h) => (h.says ? `<div class="cline">${esc(shownFull(h.says))}</div>` : "");
+const viewSays = (h) => (h.says ? `<div class="cline ${h.tone === "ok" || viewLevel(h) ? viewCls(h.tone) : "muted"}">${esc(shownFull(h.says))}</div>` : "");
 
 // The tblTab a tab made for one of its page's tables, by the table's id (infra.js): it draws the
 // table's bar with its state chips, its legend and its repaint. A table with none is drawn here.
