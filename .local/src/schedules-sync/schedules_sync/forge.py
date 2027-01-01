@@ -12,7 +12,7 @@ import time
 from .base import GhDeferred, GhError, GhShared
 from .config import (
     CURL,
-    FJ_GATED,
+    FJ_DOWN,
     FJ_GATE_TRIES,
     FJ_GATE_WAIT,
     FORGEJO_ENTRY,
@@ -138,33 +138,55 @@ def fj_token():
     return FJ_TOKEN[0]
 
 
+def fj_up(host):
+    """Whether Forgejo's own health page answers, its database included: any HTTP answer under 500."""
+    try:
+        p = subprocess.run([CURL, "-sS", "-o", "/dev/null", "--max-time", "10", "-w", "\n%{http_code}",
+                            f"https://{host}/api/healthz"], capture_output=True, text=True, timeout=GH_CALL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return False
+    return p.returncode == 0 and not p.stdout.strip().startswith("5")
+
+
+def fj_down(host, why, detail):
+    """The GhShared of a host no read of this pass can get an answer from, kept for the reads after it.
+    `why` holds nothing that differs by read or pass, so the row that shows it stays one fact."""
+    FJ_DOWN[host] = why
+    return GhShared(why, detail, kind="forge")
+
+
 def fj(host, path):
     """GET https://<host>/api/v1/<path> as JSON; the token goes in on curl's stdin, never argv. A
-    refusal by the proxy in front (FJ_GATE_TRIES) is sent again."""
+    refusal by the proxy in front (FJ_GATE_TRIES) is sent again. A failed read is the repo's own
+    (GhError) only while the host is up; a host that is down is asked once a pass (FJ_DOWN)."""
+    if host in FJ_DOWN:
+        raise GhShared(FJ_DOWN[host], f"forgejo {path}: not asked: {FJ_DOWN[host]}", kind="forge")
     tok = fj_token()
     conf = f'header = "Authorization: token {tok}"\n' if tok else ""
-    wait, tries = FJ_GATE_WAIT, 1 if FJ_GATED else FJ_GATE_TRIES
+    wait = FJ_GATE_WAIT
     no_tok = "" if tok else f" ({FJ_TOKEN[1]})"
-    for t in range(1, tries + 1):
+    for t in range(1, FJ_GATE_TRIES + 1):
         try:
             p = subprocess.run([CURL, "-sS", "--fail-with-body", "-K", "-", "--max-time", "30",
                                 f"https://{host}/api/v1/{path}"],
                                input=conf, capture_output=True, text=True, timeout=GH_CALL_TIMEOUT_S)
         except subprocess.TimeoutExpired:
-            raise GhError(f"forgejo {path}: no answer in {GH_CALL_TIMEOUT_S}s")
-        if p.returncode != 22 or p.stdout.strip() != "Forbidden":
+            why = f"no answer in {GH_CALL_TIMEOUT_S}s"
             break
-        if t == tries:
-            FJ_GATED.append(path)
-            raise GhError(f"forgejo {path}: the proxy in front of Forgejo refused it {t} time(s) with a"
+        if p.returncode == 0:
+            try:
+                return json.loads(p.stdout)
+            except ValueError:
+                pass
+        if p.returncode != 22 or p.stdout.strip() != "Forbidden":
+            why = (p.stderr or p.stdout).strip()[:200]
+            break
+        if t == FJ_GATE_TRIES:
+            raise fj_down(host, f"the proxy in front of Forgejo at {host} refuses this machine",
+                          f"forgejo {path}: the proxy in front of Forgejo refused it {t} time(s) with a"
                           ' plain-text 403 "Forbidden", not Forgejo\'s (the CrowdSec bouncer: a banned IP,'
                           " or a stale decision sync)" + no_tok)
         time.sleep(wait)
         wait *= 2
-    if p.returncode == 0:
-        try:
-            return json.loads(p.stdout)
-        except ValueError:
-            pass
-    why = (p.stderr or p.stdout).strip()[:200]
-    raise GhError(f"forgejo {path}: {why}" + no_tok)
+    failed = f"forgejo {path}: {why}" + no_tok
+    raise GhError(failed) if fj_up(host) else fj_down(host, f"Forgejo at {host} does not answer", failed)
