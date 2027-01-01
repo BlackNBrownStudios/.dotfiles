@@ -13,7 +13,7 @@ The top-level keys, in the order `state_doc` writes them (pinned by `state_doc_w
 | `schema` | 2; bumped when a field changes meaning or is removed |
 | `generated_epoch` | when the pass that wrote it started (epoch seconds) |
 | `generated_at` | the same, ISO 8601 UTC |
-| `host` | the machine that wrote it (`FLEET_HOST`, `this_host` in `fleet/src/hosts.rs`), where a session whose `host` is null runs; null when unset |
+| `host` | the machine that wrote it (`FLEET_HOST`, `this_host` in `fleet-store/src/hosts.rs`), where a session whose `host` is null runs; null when unset |
 | `vocab` | `{buckets[], finished[], in_progress[], idle_min}`: the one bucket order (what needs the human first), the buckets whose work is done, the ones at work, and the idle line (`FLEET_IDLE_MIN`) a reader compares a session's `idle_min` to, so no reader keeps its own list |
 | `unreadable[]` | sources this pass could not read (agent-panel, a PR store, agent-ask, a run ledger, fleet-bench eta, the overdue rule); facts from them are missing, not false |
 | `silent[]` | `{host, why}`: a worker this pass could not read, whose sessions are missing |
@@ -72,7 +72,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 
 `blind` is set when a source its row reads failed this pass (the PR store, the run ledger, agent-queue, gh); the source is named in `unreadable`. Its bucket is still computed, so a session whose PR the store could not read reads STALLED. fleet-bench counts a blind STALLED sample as BLIND, never as stalled session-hours, and the shepherd neither nudges nor takes over a blind STALLED row.
 
-`by` is `dispatch`, `resume`, `ask` or `hand`, or null for the shepherd's own pass. It is the queue item's `origin` through `derive_by` (`fleet/src/queue/items.rs`), the one map, which `kblab item list --json` also puts on each item; `hand` also covers a session with no item or an item that names no origin. A session whose item went back to the queue reads the item's `last_by`. No reader maps an origin itself.
+`by` is `dispatch`, `resume`, `ask` or `hand`, or null for the shepherd's own pass. It is the queue item's `origin` through `derive_by` (`fleet-store/src/queue/items.rs`), the one map, which `kblab item list --json` also puts on each item; `hand` also covers a session with no item or an item that names no origin. A session whose item went back to the queue reads the item's `last_by`. No reader maps an origin itself.
 
 `overdue` is `{phase, name, age_min, expected_min, limit_min, escalate_min, basis, plan_target}`: a phase that has worked twice its fleet-bench estimate and at least `FLEET_OVERDUE_MIN` (60) minutes of work time, on the session running it. The rule, its age and its exceptions (a queued phase, a landing wait, no base yet) are in the doc comment of `overdue` in `sessions/tick.rs`. No reader compares an ETA to a clock of its own. A runner job's overdue (hub Fleet) is a different rule.
 
@@ -82,7 +82,7 @@ Every run fact (`main[]`, `activity_line`) comes from the run ledger `~/.local/s
 
 A worker's row has the target `<host>@<server>/<session>:<window>`, so no local session matches it. Its git facts and its wait facts are read on the worker in the same ssh call as its agent-panel rows (`agent-core hosts worker-panel`, `fleet/src/sessions/worker_panel.rs`), so a gate it runs reads WORKING by the same rules as a local one. Its PR comes from this machine's PR store through the clone here. `behind`, `conflicts` and its plan phases are not read on a worker. A row whose worker sent no git facts, or whose repo has no clone here, is in `unreadable`; a worker that does not answer drops its rows and is named in `silent`, never read as gone.
 
-The same read is published beside the document as `worker-panel.json` (`{at, ttl, rows, silent}`, `panel_doc` in `fleet/src/hosts.rs`, each row without `wait`), the one read of the workers' sessions each minute; agent-web looks a worker's session up there and uses ssh only to act on one. A snapshot past its ttl reads as stale, never as an empty answer.
+The same read is published beside the document as `worker-panel.json` (`{at, ttl, rows, silent}`, `panel_doc` in `fleet-store/src/hosts.rs`, each row without `wait`), the one read of the workers' sessions each minute; agent-web looks a worker's session up there and uses ssh only to act on one. A snapshot past its ttl reads as stale, never as an empty answer.
 
 ## Readers
 
