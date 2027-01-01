@@ -308,17 +308,6 @@ fn unit_reset_why(unit: &str, load: &str, transient: &str) -> Option<&'static st
     }
 }
 
-/// failed_units' lines, `<unit> TAB <Result> TAB <LoadState> TAB <Transient>`, as
-/// (unit, Result or `unknown`, LoadState, Transient); a line with no unit is none.
-fn units(text: &str) -> impl Iterator<Item = (&str, &str, &str, &str)> {
-    text.lines().filter_map(|l| {
-        let mut f = l.splitn(4, '\t');
-        let u = f.next().filter(|u| !u.is_empty())?;
-        let res = f.next().filter(|r| !r.is_empty()).unwrap_or("unknown");
-        Some((u, res, f.next().unwrap_or(""), f.next().unwrap_or("")))
-    })
-}
-
 /// The runner a unit runs, `agentctl@<r>.service` or `agentctl-missed@<r>.service`, when it is one.
 fn unit_runner(unit: &str) -> Option<&str> {
     let rest = unit
@@ -332,7 +321,7 @@ fn unit_runner(unit: &str) -> Option<&str> {
 /// A runner's unit names its runner's row as its fault (triage_route's 4th column): one fault, one
 /// row (ar-9770 filed gc's unit beside ar-9771, gc's runner).
 pub fn unit_rows(failed: &str, gone: &BTreeSet<&str>) -> String {
-    units(failed)
+    crate::failed_units::lines(failed)
         .filter(|(u, ..)| !gone.contains(u))
         .map(|(u, res, load, trans)| {
             let why = unit_reset_why(u, load, trans).map_or(String::new(), |w| format!(", {w}"));
@@ -345,7 +334,7 @@ pub fn unit_rows(failed: &str, gone: &BTreeSet<&str>) -> String {
 /// triage-reset-gone's units (promote_run.rs): `<unit> TAB <Result> TAB <why>` for each failed unit with nothing
 /// left to fix but its failed state.
 pub fn units_gone(failed: &str) -> String {
-    units(failed)
+    crate::failed_units::lines(failed)
         .filter_map(|(u, res, load, trans)| {
             unit_reset_why(u, load, trans).map(|w| format!("{u}\t{res}\t{w}\n"))
         })

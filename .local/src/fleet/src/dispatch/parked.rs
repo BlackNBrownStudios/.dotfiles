@@ -663,4 +663,34 @@ mod tests {
         assert!(!repo_ref("o/g/x#12"));
         assert!(!repo_ref("o/game#x"));
     }
+
+    #[test]
+    fn a_green_or_conflicting_pr_is_the_landers_unless_a_human_or_keeper_holds_it() {
+        let plain = fleet_base::json::parse(r#"{"tags":"","pr_owner":"fix"}"#).unwrap();
+        let legal = fleet_base::json::parse(r#"{"tags":"legal-pr","pr_owner":"fix"}"#).unwrap();
+        let of = |mergeable: &str, ci: &str, it: &Value, keeper: bool| {
+            owner_of(mergeable, ci, it, keeper).map(|o| (o.owner, o.verb, o.color, o.cause))
+        };
+        let conflict = "in conflict with its base";
+        for it in [&plain, &legal] {
+            assert_eq!(
+                of("MERGEABLE", "FAIL", it, false),
+                Some(("fix", "fix-ci", "red", "fix-ci"))
+            );
+            // human_merges_pr then bars this lander for a PR the human merges (its own table).
+            assert_eq!(
+                of("MERGEABLE", "PASS", it, false),
+                Some(("land", "land", "green", "land"))
+            );
+            assert_eq!(of("MERGEABLE", "PENDING", it, false), None);
+        }
+        let fix = Some(("fix", "fix-ci", conflict, "conflict"));
+        assert_eq!(of("CONFLICTING", "PASS", &legal, false), fix);
+        assert_eq!(of("CONFLICTING", "PASS", &plain, true), fix);
+        // NEGATIVE CONTROL: any other conflict is a lander's.
+        assert_eq!(
+            of("CONFLICTING", "PASS", &plain, false),
+            Some(("land", "land", conflict, "conflict"))
+        );
+    }
 }
