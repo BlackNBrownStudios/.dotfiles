@@ -6,7 +6,8 @@
 //! Forgejo client (the fleet crate's `fleet-forge` is its CLI), [`merge_proof`], a repo's default
 //! branch read offline, [`heap`], the malloc arena cap
 //! the long-running views set before their first thread, and (feature `cli`) [`cli`], the
-//! logger and SIGPIPE reset the one-shot CLIs share. Its verbs a bash tool calls (the live
+//! logger and SIGPIPE reset the one-shot CLIs share, and (feature `md`) [`md`], the board row and
+//! task-line grammar notes-cli writes and fleet reads. Its verbs a bash tool calls (the live
 //! sessions, a transcript, the state document's freshness) are the fleet crate's `agent-core` bin.
 // The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
@@ -40,6 +41,8 @@ pub mod launch_ready;
 pub mod lines;
 pub mod live;
 pub mod machine_mode;
+#[cfg(feature = "md")]
+pub mod md;
 pub mod merge_proof;
 pub mod names;
 pub mod parked;

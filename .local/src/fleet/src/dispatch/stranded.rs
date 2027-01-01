@@ -7,24 +7,22 @@ use super::promote::Row;
 use super::promote_tags::words_of;
 use super::sys;
 use crate::queue::itemevent::chain_event;
+use agent_core::md;
 use fleet_base::ere::Ere;
 
-/// The PR a row titled "land or close stranded PR <owner>/<repo>#<N>" names; the title is `notes row parse`'s,
-/// the grammar's home.
+/// The PR a row titled "land or close stranded PR <owner>/<repo>#<N>" names; the title is the row grammar's
+/// (`agent_core::md`).
 fn stranded_pr(line: &str) -> Option<String> {
     if !line.contains("land or close stranded PR ") {
         return None;
     }
     let words = words_of(line).replace('\n', " ");
-    let parsed = sys::read(&["notes", "row", "parse"], Some(&format!("{words}\n"))).out;
-    let f: Vec<&str> = parsed.split('\t').collect();
-    let [_, _, title, "1"] = f[..] else {
-        return None;
-    };
+    md::row_type_area(&words)?;
+    let title = md::row_title(&words);
     let pr = Ere::new(
         "^land or close stranded PR ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)[[:space:]]*$",
     )
-    .group(title, 1);
+    .group(&title, 1);
     (!pr.is_empty()).then_some(pr)
 }
 

@@ -5,7 +5,7 @@ use super::*;
 /// The priority levels, most-urgent first: `(bare-word, #hashtag, lane-heading)`. The SINGLE
 /// source of truth, shared by tag detection here, the Focus lane sweep, and the nvim mirror
 /// (markdown.lua LANES / PRIORITIES).
-pub(crate) const PRIORITIES: [(&str, &str, &str); 4] = [
+pub const PRIORITIES: [(&str, &str, &str); 4] = [
     ("urgent", "#urgent", "### Urgent"),
     ("high", "#high", "### High"),
     ("normal", "#normal", "### Normal"),
@@ -15,17 +15,17 @@ pub(crate) const PRIORITIES: [(&str, &str, &str); 4] = [
 /// A Focus task set aside until its `#due` follow-up: `(#hashtag, lane heading)`. A state, not a
 /// priority, so a parked task keeps its priority tag and goes back to that lane when it comes
 /// due (`daily::follow_up`). Mirrored by markdown.lua (PARKED).
-pub(crate) const PARKED: (&str, &str) = ("#parked", "### Parked");
+pub const PARKED: (&str, &str) = ("#parked", "### Parked");
 
 /// Does `line` carry the [`PARKED`] tag (any case)?
-pub(crate) fn is_parked(line: &str) -> bool {
+pub fn is_parked(line: &str) -> bool {
     find_hashtags(line)
         .iter()
         .any(|t| t.eq_ignore_ascii_case(&PARKED.0[1..]))
 }
 
 /// `line` without its [`PARKED`] tag, in any case.
-pub(crate) fn unpark(line: &str) -> String {
+pub fn unpark(line: &str) -> String {
     cut_tags(line, |t| t.eq_ignore_ascii_case(&PARKED.0[1..])).0
 }
 
@@ -35,12 +35,12 @@ pub(crate) fn unpark(line: &str) -> String {
 /// sweep floated it ABOVE `### Urgent` - so a task nobody had thought about outranked one
 /// explicitly marked urgent. Normal is the default for real work (`~/.local/src/docs/priority.md`),
 /// so an untagged row ranks after `#high` and before `#low` (upkeep, cleanup or FYI).
-pub(crate) const DEFAULT_PRIORITY: usize = 2; // #normal
+pub const DEFAULT_PRIORITY: usize = 2; // mechanism: #normal, how the grammar reads an untagged row (priority.md)
 
 /// The level of a task in `## Focus` that nobody placed in a lane: a line typed or pasted
 /// above the lanes, a row added without a tag. Low, not [`DEFAULT_PRIORITY`], because a line
 /// turned into a task was never ranked, so it must not sit among the ones that were.
-pub(crate) const FOCUS_DEFAULT_PRIORITY: usize = 3; // #low
+pub const FOCUS_DEFAULT_PRIORITY: usize = 3; // mechanism: #low, how an unplaced Focus line reads (priority.md)
 
 /// The default priority hashtag (`"#normal"`).
 pub fn default_priority() -> &'static str {
@@ -141,12 +141,12 @@ pub fn task_priority(line: &str) -> Option<&'static str> {
 }
 
 /// `line`'s priority tag as an index into [`PRIORITIES`], or None when it has none.
-pub(crate) fn priority_index(line: &str) -> Option<usize> {
+pub fn priority_index(line: &str) -> Option<usize> {
     task_priority(line).and_then(|t| PRIORITIES.iter().position(|(_, hash, _)| *hash == t))
 }
 
 /// A row's priority as its bare word (`urgent`, `high`, `normal`, `low`): its tag, else the default.
-pub(crate) fn priority_word(line: &str) -> &'static str {
+pub fn priority_word(line: &str) -> &'static str {
     let tag = task_priority(line).unwrap_or(default_priority());
     PRIORITIES
         .iter()
@@ -234,7 +234,7 @@ pub fn before_marker(text: &str) -> &str {
     }
 }
 
-pub use agent_core::lines::without_comments;
+pub use crate::lines::without_comments;
 
 /// Core text of a task line AS THE HUMAN TYPED IT: checkbox, HTML markers, created, due, done,
 /// priority and release tags and a legacy trailing day-count stripped, case preserved.
@@ -357,7 +357,7 @@ pub fn retext_task(line: &str, text: &str) -> String {
 /// The `#owner/` tag goes too: a row is the same row whoever owns it, so an owner flip or an
 /// intake line stamped `#owner/agent` still twins the row it repeats.
 pub fn task_key(line: &str) -> String {
-    let owner = agent_core::rows::OWNER;
+    let owner = crate::rows::OWNER;
     let (text, _) = cut_tags(&task_text(line), |t| {
         t.get(..owner.len())
             .is_some_and(|p| p.eq_ignore_ascii_case(owner))
@@ -388,7 +388,7 @@ pub fn insert_under_heading(content: &str, heading: &str, new_lines: &[String]) 
     }
 }
 
-pub use agent_core::sheet_rows::{is_row_id, marker_token, row_id};
+pub use crate::sheet_rows::{is_row_id, marker_token, row_id};
 
 /// `line` with every `<key>value` token taken out of its trailing marker (a `key` ending in `:`;
 /// any other `key` is one whole token, so `ask` never takes `ask-x`), and the

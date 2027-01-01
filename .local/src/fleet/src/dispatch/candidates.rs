@@ -706,12 +706,7 @@ impl<'a> Pass<'a> {
         let text = lane_rows(p, lane);
         let rows = open_rows(&text, p.draft);
         let texts: Vec<&str> = rows.iter().map(|r| r.2).collect();
-        // A board whose kinds did not read starts nothing: a switched-off kind would start otherwise.
-        let Some(kinds) = row_kinds(&texts) else {
-            let why = format!("no {lane} row of {} starts this pass", p.b.project);
-            say(sys::TOOL, &why);
-            return;
-        };
+        let kinds = row_kinds(&texts);
         let cleanup = var("DISPATCH_CLEANUP_PROJECTS")
             .split_whitespace()
             .any(|c| c == p.b.project);
