@@ -17,7 +17,7 @@ front = []
 
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
-agent-core = { path = "../agent-core" }
+agent-core = { path = "../agent-core", features = ["md"] }
 # JSON, EREs, clock, hashes, running a program: everything here that holds no fleet fact.
 fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
@@ -25,6 +25,8 @@ project-map = { path = "../project-map" }
 yaml-rust2 = { version = "0.13", default-features = false }
 
 [dev-dependencies]
+# The throwaway git repo a test builds (agent_core::git_fixture).
+agent-core = { path = "../agent-core", features = ["fixtures"] }
 fleet-base = { path = "../fleet-base", features = ["fixtures"] }
 
 [[bin]]

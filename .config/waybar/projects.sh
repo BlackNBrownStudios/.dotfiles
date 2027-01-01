@@ -137,6 +137,7 @@ boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
       def why($g): $s.reasons // [] | .[] | select(.group == $g) | sub(.n; .says);
     "<tt>" + ([
       line("next"; $s.next),
+      (select(($s.unsorted // 0) > 0) | line("unsorted"; $s.unsorted)),
       line("planned"; $s.planned),
       why("planned"),
       ((($s.ends_on_you // 0) - ($s.human // 0)) | select(. > 0) | sub(.; "of these end at a row that waits on you")),
@@ -191,3 +192,4 @@ fi
 class="$needs_class"
 ((errors == 0)) || class=warn
 emit "$text" "$needsblock"$'\n\n'"$boardblock"$'\n\n'"$head"$'\n\n'"<tt>$body</tt>${openrows:+$'\n\n<b>Open rows</b>\n'"$openrows"}" "$class"
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views

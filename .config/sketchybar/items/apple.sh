@@ -7,3 +7,4 @@ sketchybar --add item apple.logo left \
                             background.drawing=off \
                             icon.padding_left=10 \
                             icon.padding_right=10
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -952,7 +952,7 @@ impl Held {
         for gate in rows
             .iter()
             .filter(|r| !r.doing())
-            .flat_map(|r| &r.tags)
+            .flat_map(|r| &r.wire.tags)
             .filter_map(|t| t.strip_prefix("nightly/"))
         {
             let (repo, day) = gate.split_once('/').unwrap_or((gate, ""));
