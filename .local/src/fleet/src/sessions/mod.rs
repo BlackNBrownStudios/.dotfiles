@@ -30,6 +30,7 @@ pub mod collect;
 pub mod conf;
 pub mod driver;
 pub mod empty_wakes;
+mod event_wait;
 pub mod facts;
 pub mod fills;
 pub mod git;

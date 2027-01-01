@@ -11,6 +11,7 @@
 //! from the action, not the event's `stage` field, which older events lack.
 
 use crate::ingest::Event;
+use agent_core::day;
 use chrono::{DateTime, Duration, FixedOffset};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -458,8 +459,7 @@ pub fn parse_when(s: &str) -> Result<DateTime<FixedOffset>, String> {
     if let Ok(t) = DateTime::parse_from_rfc3339(s) {
         return Ok(t);
     }
-    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .ok()
+    day::parse(s)
         .and_then(|d| d.and_hms_opt(0, 0, 0))
         .and_then(|t| t.and_local_timezone(chrono::Local).earliest())
         .map(|t| t.fixed_offset())

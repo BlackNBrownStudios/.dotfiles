@@ -33,8 +33,8 @@ use crate::sheet::{self, V};
 use agent_core::board_feed::tiers;
 use agent_core::board_feed::{self, ProfileTotal, Totals};
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::{Context, Result};
-use chrono::Local;
 use std::fs;
 use std::path::PathBuf;
 
@@ -131,7 +131,7 @@ fn lane_tasks(dir: &std::path::Path, lane: Lane) -> Option<(String, Vec<String>)
 fn counts(open: &[String], lane: Lane, name: &str, dir: &std::path::Path) -> String {
     match lane {
         Lane::Human => format!("{} open", open.len()),
-        Lane::Agent => feed_for_dir("", name, dir, chrono::Local::now().date_naive())
+        Lane::Agent => feed_for_dir("", name, dir, day::today())
             .0
             .wire
             .tiers
@@ -142,7 +142,7 @@ fn counts(open: &[String], lane: Lane, name: &str, dir: &std::path::Path) -> Str
 /// The feed totals of `p`'s projects in [`tiers`]'s words: what `notes doctor` and each
 /// profile's heading on `agent-board.md` show. Counted by dispatch's groups, as the feed is, so Open is the bar's.
 pub(crate) fn agent_tiers(p: &config::Profile) -> String {
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let (mut projects, mut rows) = (Vec::new(), Vec::new());
     for (name, summary) in daily::discover_project_dirs(p) {
         let Some(dir) = summary.parent() else {
@@ -166,7 +166,7 @@ pub(crate) const URGENT_AGE_DAYS: i64 = 3; // mechanism: urgent is work for now,
 /// neither has no age and is not counted old). An epic is not counted: its priority
 /// is derived from its children, which are counted themselves. Ordered by project name; empty
 /// when every board is clear.
-fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
+fn urgent_findings(rows: &[FeedRow], today: Day) -> Vec<String> {
     let mut by_board: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
     for r in rows {
         if r.wire.owner.as_deref() != Some("agent")
@@ -180,8 +180,8 @@ fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
             .wire
             .since
             .as_deref()
-            .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-            .is_some_and(|d| (today - d).num_days() > URGENT_AGE_DAYS);
+            .and_then(day::parse)
+            .is_some_and(|d| day::between(d, today) > URGENT_AGE_DAYS);
         let e = by_board
             .entry(r.wire.project.as_deref().unwrap_or("?"))
             .or_default();
@@ -197,7 +197,7 @@ fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
 
 /// [`urgent_findings`] over every project of `p`, for `notes doctor`.
 pub(crate) fn agent_urgent_findings(p: &config::Profile) -> Vec<String> {
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let mut rows = Vec::new();
     for (name, summary) in daily::discover_project_dirs(p) {
         let Some(dir) = summary.parent() else {
@@ -357,7 +357,7 @@ fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf
 
 /// The front matter, title and blurb a lane's board opens with.
 fn board_head(lane: Lane) -> String {
-    let today = Local::now().date_naive().format("%Y-%m-%d");
+    let today = day::text(day::today());
     let (id, title, blurb) = match lane {
         Lane::Human => (
             "board",
@@ -685,14 +685,14 @@ fn cut_of<'a>(
             && at.date() > frame.opened
             && frame
                 .due
-                .is_none_or(|d| (at.date() - d).num_days() <= CUT_SLACK_DAYS))
+                .is_none_or(|d| day::between(d, at.date()) <= CUT_SLACK_DAYS))
         .then_some((r, at))
     };
     rows.iter()
         .chain(done)
         .filter_map(found)
         .min_by_key(|(_, at)| {
-            let off = frame.due.map_or(0, |d| (at.date() - d).num_days().abs());
+            let off = frame.due.map_or(0, |d| day::between(d, at.date()).abs());
             (off, *at)
         })
         .map(|(r, at)| Cut {
@@ -797,7 +797,7 @@ fn feed_sprint(
                 .to_string(),
             carried: frame.carried,
             line,
-            opened: frame.opened.to_string(),
+            opened: day::text(frame.opened),
             locked: frame.locked.map(moment),
             queued: frame.queued,
             start: frame.start.map(moment),
@@ -894,11 +894,6 @@ fn sheet_section(line: &str) -> &'static str {
     }
 }
 
-/// A day as the feed writes it.
-fn ymd(d: chrono::NaiveDate) -> String {
-    d.format("%Y-%m-%d").to_string()
-}
-
 /// The feed row for one open task `line`: its [`wire_row`] plus the CLI's own fields. `untriaged`
 /// is set when the line has no priority tag. `tags` are the hashtags no other field already
 /// carries: not the priority, tier, requested, size, release tag or created tag (`since`).
@@ -906,7 +901,7 @@ fn feed_row(
     o: &Origin,
     (line_no, line): (usize, &str),
     details: Vec<String>,
-    today: chrono::NaiveDate,
+    today: Day,
 ) -> FeedRow {
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
     let cased = md::find_hashtags_cased(head);
@@ -944,7 +939,7 @@ fn feed_row(
         prio_why: crate::reasons::slug_of(line),
         lifted: None,
         fault: rank.fault == 0,
-        release_due: o.aim.and_then(|a| a.due_of(line)).map(ymd),
+        release_due: o.aim.and_then(|a| a.due_of(line)).map(day::text),
     }
 }
 
@@ -956,7 +951,7 @@ fn wire_row(
     (line_no, line): (usize, &str),
     (tier, requested, tags): (Option<u8>, bool, Vec<String>),
     rank: u64,
-    today: chrono::NaiveDate,
+    today: Day,
 ) -> board_feed::Row {
     let (ty, area) = md::row_type_area(line).unzip();
     board_feed::Row {
@@ -978,17 +973,17 @@ fn wire_row(
         text: md::task_text(line),
         tags,
         marker: md::marker_of(line),
-        since: md::find_since(line, today).map(ymd),
+        since: md::find_since(line, today).map(day::text),
         filed: project_tasks::filed_on(line),
         sheet: o.sheet.display().to_string(),
         line: line_no,
         raw: line.trim_end().to_string(),
         section: o.sheet_row.then(|| sheet_section(line).to_string()),
         rank,
-        due: md::find_due(line, today).map(ymd),
+        due: md::find_due(line, today).map(day::text),
         parent: crate::epics::parent_of(line),
         weight: crate::projects::size_weight(line),
-        closed: project_tasks::done_on(line).map(ymd),
+        closed: project_tasks::done_on(line).map(day::text),
         prs: md::pr_refs(line),
         dup: md::marker_token(line, "dup:")
             .filter(|d| md::is_row_id(d))
@@ -1003,7 +998,7 @@ fn epic_ranked(
     mut row: FeedRow,
     line: &str,
     tree: &crate::epics::Index,
-    today: chrono::NaiveDate,
+    today: Day,
     aim: Option<&crate::rank::Aim>,
 ) -> FeedRow {
     // An epic with no id can have no `#of/<id>` rows under it, so it is empty.
@@ -1033,7 +1028,7 @@ struct LiftOut {
 fn lifted(
     mut row: FeedRow,
     lifts: &crate::rank::Lifts,
-    today: chrono::NaiveDate,
+    today: Day,
     aim: Option<&crate::rank::Aim>,
 ) -> FeedRow {
     let Some(l) = row.wire.id.as_deref().and_then(|id| lifts.get(id)) else {
@@ -1068,7 +1063,7 @@ fn open_rows_for_dir(
     profile: &str,
     project: &str,
     dir: &std::path::Path,
-    today: chrono::NaiveDate,
+    today: Day,
     epics_only: bool,
 ) -> OpenRows {
     let mut out = OpenRows::default();
@@ -1119,7 +1114,7 @@ fn feed_for_dir(
     profile: &str,
     project: &str,
     dir: &std::path::Path,
-    today: chrono::NaiveDate,
+    today: Day,
 ) -> (FeedProject, Vec<FeedRow>) {
     let OpenRows {
         rows,
@@ -1174,12 +1169,7 @@ fn window_rows(dir: &std::path::Path, version: Option<&str>) -> Option<crate::wi
 /// The weight the agent rows of project `dir` closed with a PR in the last `days` days: its
 /// shipped throughput, which sizes the agent board's budget. A close with no PR (a stage-check
 /// auto-close) is not counted.
-pub(crate) fn shipped_weight(
-    project: &str,
-    dir: &std::path::Path,
-    today: chrono::NaiveDate,
-    days: i64,
-) -> u32 {
+pub(crate) fn shipped_weight(project: &str, dir: &std::path::Path, today: Day, days: i64) -> u32 {
     done_for_dir("", project, dir, today, Closed::Last(days))
         .iter()
         .filter(|r| r.wire.owner.as_deref() == Some("agent") && !r.wire.prs.is_empty())
@@ -1210,12 +1200,12 @@ enum Closed {
 
 impl Closed {
     /// Does this read keep the closed row `line`?
-    fn keeps(self, line: &str, today: chrono::NaiveDate) -> bool {
+    fn keeps(self, line: &str, today: Day) -> bool {
         match self {
             Closed::Sheet | Closed::Rolled => true,
             Closed::SheetEpics => crate::epics::is_epic(line),
             Closed::Last(n) => project_tasks::done_on(line)
-                .is_some_and(|d| (0..n).contains(&(today - d).num_days())),
+                .is_some_and(|d| (0..n).contains(&day::between(d, today))),
         }
     }
 }
@@ -1236,7 +1226,7 @@ fn done_for_dir(
     profile: &str,
     project: &str,
     dir: &std::path::Path,
-    today: chrono::NaiveDate,
+    today: Day,
     days: Closed,
 ) -> Vec<FeedRow> {
     let mut rows = DoneRows {
@@ -1257,7 +1247,7 @@ fn done_for_dir(
 
 /// The closed rows [`done_for_dir`] has collected so far, and the window that keeps one.
 struct DoneRows {
-    today: chrono::NaiveDate,
+    today: Day,
     days: Closed,
     out: Vec<FeedRow>,
 }

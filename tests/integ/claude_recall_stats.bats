@@ -302,20 +302,21 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
   [ "$(stat -c %Y "$cache")" = "$stamp" ]
 }
 
-@test "warm.sh, the recall-warm runner: warms the cache and declares WORKED; a failed warm is FAILED with its reason (ar-10360)" {
-  local warm="$REPO_ROOT/.local/src/claude-recall/warm.sh" state="$AGENTCTL_STATE_DIR/recall-warm/last-outcome"
-  AGENTCTL_NAME=recall-warm run "$warm"
+@test "agent-core proof run, the recall-warm runner: warms the cache and declares WORKED; a failed warm is FAILED with its reason (ar-10360)" {
+  local state="$AGENTCTL_STATE_DIR/recall-warm/last-outcome"
+  AGENTCTL_NAME=recall-warm run "$REPO_ROOT/.local/bin/agent-core" proof run "$RECALL" stats --warm
   assert_success
   [ -s "$CLAUDE_RECALL_CACHE"/stats-*.json ]
   run cat "$state"
   assert_output --partial WORKED
   rm "$CLAUDE_RECALL_CACHE"/stats-*.json && chmod 500 "$CLAUDE_RECALL_CACHE"
-  AGENTCTL_NAME=recall-warm run "$warm"
+  AGENTCTL_NAME=recall-warm run "$REPO_ROOT/.local/bin/agent-core" proof run "$RECALL" stats --warm
   chmod 700 "$CLAUDE_RECALL_CACHE"
   assert_failure 1
   run cat "$state"
   assert_output FAILED
   run tail -n 1 "$AGENTCTL_STATE_DIR/recall-warm/activity.log"
   assert_output --partial 'outcome=FAILED'
+  assert_output --partial 'stats --warm exit 1:'
   assert_output --partial 'cache not written'
 }

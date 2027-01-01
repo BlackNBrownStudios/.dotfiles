@@ -53,3 +53,72 @@ fn a_build_an_earlier_gate_kept_on_this_host_is_neither_asked_about_nor_download
     f.passed();
     assert_eq!((s.count(read), s.count(got)), (1, 1));
 }
+
+#[test]
+fn different_runs_hold_one_host_lock_through_their_downloads() {
+    use std::sync::{Arc, Barrier};
+
+    let s = Scratch::new("ov-download-host");
+    let start = Arc::new(Barrier::new(3));
+    std::thread::scope(|scope| {
+        for id in ["11", "12", "13"] {
+            let root = s.0.clone();
+            let start = Arc::clone(&start);
+            scope.spawn(move || {
+                let calls = script();
+                let check = root.clone();
+                calls.effect(&format!("run download {id} "), move |args| {
+                    let other =
+                        std::fs::File::open(check.join(fleet_bin::DIR).join("download.lock"))
+                            .expect("a host lock before downloading");
+                    assert!(matches!(
+                        other.try_lock(),
+                        Err(std::fs::TryLockError::WouldBlock)
+                    ));
+                    artifact(args.last().unwrap(), "fleet");
+                });
+                let c = conf("", "", root.clone());
+                let scratch = root.join(format!("gate.{id}"));
+                start.wait();
+                let got = fleet_bin::fetch(&c, &scratch, id).unwrap();
+                assert!(got.join("agent-core").is_file());
+                assert!(got.join("fleet-bin.ids").is_file());
+                assert_eq!(calls.count("run download"), 1);
+            });
+        }
+    });
+}
+
+#[test]
+fn a_cached_run_does_not_wait_for_another_runs_download() {
+    let s = Scratch::new("ov-download-hit");
+    let c = conf("", "", s.0.clone());
+    let kept = s.0.join(fleet_bin::DIR).join("11");
+    artifact(kept.to_str().unwrap(), "fleet");
+    let held = agent_core::files::flock(&s.0.join(fleet_bin::DIR).join("download.lock")).unwrap();
+    let calls = script();
+    assert_eq!(fleet_bin::fetch(&c, &s.0.join("gate"), "11"), Ok(kept));
+    assert_eq!(calls.count("run download"), 0);
+    held.unlock().unwrap();
+}
+
+#[test]
+fn a_failed_download_releases_the_host_lock_and_another_run_can_download() {
+    let s = Scratch::new("ov-download-failed");
+    let c = conf("", "", s.0.clone());
+    let calls = script();
+    calls.on("run download 11 ", 1, "", "download failed");
+    let got = fleet_bin::fetch(&c, &s.0.join("gate.11"), "11");
+    assert!(got.unwrap_err().contains("download failed"));
+    assert!(!s.0.join(fleet_bin::DIR).join("11").exists());
+    let other = std::fs::File::open(s.0.join(fleet_bin::DIR).join("download.lock")).unwrap();
+    other
+        .try_lock()
+        .expect("a failed download releases the lock");
+    other.unlock().unwrap();
+    calls.effect("run download 12 ", |args| {
+        artifact(args.last().unwrap(), "fleet");
+    });
+    let got = fleet_bin::fetch(&c, &s.0.join("gate.12"), "12").unwrap();
+    assert!(got.join("agent-core").is_file());
+}

@@ -259,3 +259,26 @@ both feed the save"
   run save_retry "$BATS_TEST_TMPDIR/one.yml" queue-bin-save
   assert_output 'pulls 1'
 }
+
+# restore_limit <wf> <job>: whether the fronts' restore gives up as a miss before its step's limit fails the job
+restore_limit() {
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"]
+step = next(s for s in steps if s.get("name") == "Restore the front binaries")
+secs = int(step["with"].get("restore-secs") or 0)
+# 5 s more is how long cargo-cache.sh gives a tar to end before it kills it.
+print("a miss first" if 0 < secs and secs + 5 < step["timeout-minutes"] * 60 else "the step limit first")' "$1" "$2"
+}
+
+@test "a slow restore of the fronts is a miss that goes on to the download, in both registry copies (ar-10108)" {
+  local wf
+  for wf in "$WF:queue-bin-save" "${WF%/*}/main-fronts.yml:save"; do
+    run restore_limit "${wf%:*}" "${wf##*:}"
+    assert_success
+    assert_output 'a miss first'
+  done
+  # Negative control: a restore with no limit of its own is named.
+  grep -v '^          restore-secs: ' "$WF" >"$BATS_TEST_TMPDIR/none.yml"
+  run restore_limit "$BATS_TEST_TMPDIR/none.yml" queue-bin-save
+  assert_output 'the step limit first'
+}
