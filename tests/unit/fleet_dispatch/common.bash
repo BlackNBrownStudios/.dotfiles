@@ -329,17 +329,6 @@ case "${args[0]}" in
         else echo "$d/summary.md"; fi ;;
       *) cat "$F/projects" 2>/dev/null ;;
     esac ;;
-  row)   # `row id`: the id of a line ending in an `<!-- id:<id> -->` marker, as the shared stub reads it; this stub's
-    # adds print none, so a filed row has no id and is not linked. Read as `row parse`, every add linked one made-up
-    # row, and two items on it are refused (story_owner, ar-8037).
-    [ "${args[1]:-}" != id ] || { sed -nE 's/.*<!--(.* )?id:([a-z0-9]+-[0-9]+)( [^>]*)?-->[[:space:]]*$/\2/p'; exit 0; }
-    # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json.
-    # A last line with no newline is a line too, as notes-cli reads it (add-run sends one bare).
-    while IFS= read -r l || [ -n "$l" ]; do
-      t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l"); a=$(sed -nE 's/^(- \[.\] )?[a-z]+\(([a-z0-9-]+)\):.*/\2/p' <<<"$l")
-      if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t%s\t%s\t1\n' "$t" "$a" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"
-      else printf -- '-\t-\t%s\t0\n' "$l"; fi
-    done ;;
   board)
     [[ " ${args[*]} " != *" --id "* ]] || [ ! -f "$F/board.id.fail" ] || { cat "$F/board.id.fail" >&2; exit 1; }
     # A fixture with board.sprints (one JSON array of the feed's `sprints`) adds them to the feed; without one it is [], as the real feed always carries it.
@@ -680,12 +669,12 @@ worktree_changing() {
   for f in "$@"; do mkdir -p "$wt/${f%/*}"; echo x > "$wt/$f"; done
 }
 
-# kinds_match <kinds.json> -- its keys are notes-cli's ROW_TYPES, no more and no fewer, and every
+# kinds_match <kinds.json> -- its keys are agent-core's ROW_TYPES, no more and no fewer, and every
 # entry carries the fields dispatch and shepherd read
 kinds_match() {
   local types keys
-  types=$(sed -n '/const ROW_TYPES/,/];/p' "$REPO_ROOT/.local/src/notes-cli/src/projects/shape.rs" | grep -oE '"[a-z]+"' | tr -d '"' | sort)
-  [ -n "$types" ] || { echo "no ROW_TYPES read from projects/shape.rs"; return 1; }
+  types=$(sed -n '/const ROW_TYPES/,/];/p' "$REPO_ROOT/.local/src/agent-core/src/md/grammar.rs" | grep -oE '"[a-z]+"' | tr -d '"' | sort)
+  [ -n "$types" ] || { echo "no ROW_TYPES read from agent-core md/grammar.rs"; return 1; }
   keys=$(jq -r 'keys[]' "$1" | sort)
   [ "$types" = "$keys" ] || { echo "kinds.json keys differ from ROW_TYPES:"; diff <(echo "$types") <(echo "$keys"); return 1; }
   jq -e 'to_entries | all(.value | (.rank | type) == "number" and (.entry | type) == "string"

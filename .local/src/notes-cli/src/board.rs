@@ -950,7 +950,7 @@ fn wire_row(
     rank: u64,
     today: chrono::NaiveDate,
 ) -> board_feed::Row {
-    let (ty, area) = crate::projects::row_type_area(line).unzip();
+    let (ty, area) = md::row_type_area(line).unzip();
     board_feed::Row {
         profile: o.profile.to_string(),
         project: o.project.map(str::to_string),
