@@ -157,6 +157,7 @@ Its source is the chain event log `<state_dir>/ingest.jsonl`, one event per move
 `notes log` shows today's verb writes, one line each: action, id, board, lane, writer, words, reason. Filters: `--day`, `--days N`, `--project`, `--id`, `--action`, `--by`, `--item <slug>`, `--json`. The writer is `AGENT_QUEUE_ITEM`, else the session's first 8 characters, else `AGENTCTL_NAME`, else `human`.
 
 - `--trace <words> [--json]` follows one line through the whole record, oldest first; nothing matched exits 1, or with `--json` prints nothing and exits 0.
+- Day filters use the reader's local date, including imported events stamped in UTC or another host's timezone. If an evening event has tomorrow's UTC date, read it with today's local `--day`.
 - It reads `ingest.jsonl` plus the other hosts' ledgers under `~/.agent/intake/<host>/`.
 - Each event has a `stage`: `intake`, `backlog`, and the chain stages `promote`, `queue`, `dispatch` and `land` that shell writers add with `notes ingest record --stage`. The pairs are the factory definition's pipeline (`$AGENT_FACTORY_DIR`, else `~/.config/agentctl/factory`, `src/stages.rs`); any other is refused with exit 2.
 - Chain events carry `item`, `session_id`, `pr` and `sha`, so `--item <slug>` reads one item from intake to merge. Intake events carry `key`, the folded words (`agent_core::lines::fold_line`).

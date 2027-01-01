@@ -110,22 +110,10 @@ impl Judge {
         if let Some(d) = self.file.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let (mut rc, mut fails) = (0, 0);
-        for batch in cands.chunks(BATCH) {
+        calls(cands.chunks(BATCH), nowait, |batch| {
             let text: String = batch.iter().map(|r| format!("{}\n", r.to_json())).collect();
-            let brc = self.batch(&text);
-            if brc == EX_BUDGET {
-                return brc;
-            }
-            if brc != 0 {
-                rc = brc;
-            }
-            fails = if brc != 0 { fails + 1 } else { 0 };
-            if nowait || fails >= 2 {
-                break;
-            }
-        }
-        rc
+            self.batch(&text)
+        })
     }
 
     /// judge_batch: one call for `rows`, and the one retry for those the reply left out.
@@ -351,21 +339,15 @@ impl Judge {
             }) else {
                 continue;
             };
-            let size = key_text(&v, "size");
+            let Some(tag) = size_tag(row, &v) else {
+                continue;
+            };
             let (p, lane, key) = (
                 key_text(&v, "project"),
                 key_text(&v, "owner"),
                 key_text(&v, "key"),
             );
-            if !key_text(row, "row_size").is_empty()
-                || key_text(&v, "verdict") == "error"
-                || !matches!(size.as_str(), "S" | "M" | "L")
-                || !is_row_id(&key)
-            {
-                continue;
-            }
             let prof = key_text(row, "profile");
-            let tag = format!("size/{}", size.to_ascii_lowercase());
             let mut w = vec!["notes"];
             if !prof.is_empty() {
                 w.extend(["--profile", &prof]);
@@ -615,6 +597,37 @@ pub(super) fn judge_rows(rows: &str, nowait: bool) -> (i32, String) {
     }
 }
 
+/// One `one` per batch, at most one under `nowait`. A budget stop ends them at once, and so do two failed
+/// calls in a row, a judge that is down; the exit is the last failed batch's.
+fn calls<T>(batches: impl Iterator<Item = T>, nowait: bool, mut one: impl FnMut(T) -> i32) -> i32 {
+    let (mut rc, mut fails) = (0, 0);
+    for batch in batches {
+        let brc = one(batch);
+        if brc == EX_BUDGET {
+            return brc;
+        }
+        if brc != 0 {
+            rc = brc;
+        }
+        fails = if brc != 0 { fails + 1 } else { 0 };
+        if nowait || fails >= 2 {
+            break;
+        }
+    }
+    rc
+}
+
+/// The size tag verdict `v` puts on `row`: none on a row with a size or no id, or from a verdict that
+/// is an error or names no size.
+fn size_tag(row: &Value, v: &Value) -> Option<String> {
+    let size = key_text(v, "size");
+    (key_text(row, "row_size").is_empty()
+        && key_text(v, "verdict") != "error"
+        && matches!(size.as_str(), "S" | "M" | "L")
+        && is_row_id(&key_text(v, "key")))
+    .then(|| format!("size/{}", size.to_ascii_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -694,5 +707,40 @@ mod tests {
             prompt_row(&r),
             r#"{"project":"p","stage":"beta","owner":"agent","key":"k","text":"t","tier":1,"size":"s"}"#
         );
+    }
+
+    #[test]
+    fn two_failed_calls_in_a_row_or_a_budget_stop_end_the_judge_calls() {
+        let run = |codes: &[i32], nowait: bool| {
+            let mut made = 0;
+            let rc = calls(codes.iter(), nowait, |c| {
+                made += 1;
+                *c
+            });
+            (rc, made)
+        };
+        assert_eq!(run(&[0, 0, 0], false), (0, 3));
+        assert_eq!(run(&[1, 1, 0], false), (1, 2));
+        // a good call between two failed ones clears the count, and the failure is still the exit
+        assert_eq!(run(&[1, 0, 1, 0], false), (1, 4));
+        assert_eq!(run(&[0, EX_BUDGET, 0], false), (EX_BUDGET, 2));
+        assert_eq!(run(&[0, 0], true), (0, 1));
+    }
+
+    #[test]
+    fn a_verdict_sizes_only_a_row_with_an_id_and_no_size() {
+        let row = j(r#"{"key":"ar-1"}"#);
+        let v = j(r#"{"key":"ar-1","verdict":"dispatch","size":"M"}"#);
+        assert_eq!(size_tag(&row, &v).as_deref(), Some("size/m"));
+        let sized = j(r#"{"key":"ar-1","row_size":"S"}"#);
+        assert_eq!(size_tag(&sized, &v), None);
+        for v in [
+            r#"{"key":"ar-1","verdict":"error","size":"M"}"#,
+            r#"{"key":"ar-1","verdict":"dispatch","size":"XL"}"#,
+            r#"{"key":"ar-1","verdict":"dispatch"}"#,
+            r#"{"key":"a row with no id","verdict":"dispatch","size":"M"}"#,
+        ] {
+            assert_eq!(size_tag(&row, &j(v)), None, "{v}");
+        }
     }
 }
