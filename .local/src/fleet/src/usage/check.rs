@@ -37,6 +37,5 @@ impl Prom {
 }
 
 pub(super) fn unread(reason: &str) -> i32 {
-    eprintln!("unreadable: {reason}");
-    2
+    crate::die("unreadable", 2, reason)
 }

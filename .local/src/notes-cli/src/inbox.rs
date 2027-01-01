@@ -18,8 +18,8 @@ use crate::project_tasks::{self, Pick};
 use crate::sheet::{self, InboxLine};
 use crate::{line_store, md};
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::{bail, Context, Result};
-use chrono::{Local, NaiveDate};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -31,18 +31,18 @@ const ARCHIVE_DIR: &str = "_archive";
 struct Item {
     path: PathBuf,
     /// Date parsed from the filename prefix, if any.
-    date: Option<NaiveDate>,
+    date: Option<Day>,
     age_days: i64,
     title: String,
 }
 
 /// Parse a leading `YYYY-MM-DD` date from a filename stem (the rest is free text:
 /// `2026-06-16`, `2026-06-16-analysis`, `2026-01-16_ghee-sheets_plan`).
-fn parse_date_prefix(stem: &str) -> Option<NaiveDate> {
+fn parse_date_prefix(stem: &str) -> Option<Day> {
     if stem.len() < 10 {
         return None;
     }
-    NaiveDate::parse_from_str(&stem[..10], "%Y-%m-%d").ok()
+    day::parse(&stem[..10])
 }
 
 /// A markdown horizontal rule (`---`, `***`, `___`, `- - -`) — never a title.
@@ -103,7 +103,7 @@ fn truncate(s: &str) -> String {
 
 /// Files in the captures folder top level that count as captures: `*.md`, excluding the
 /// archive subdir and dotfiles. Returns items sorted oldest-first (triage order).
-fn scan(dir: &Path, today: NaiveDate) -> Result<Vec<Item>> {
+fn scan(dir: &Path, today: Day) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     if !dir.is_dir() {
         return Ok(items);
@@ -123,7 +123,7 @@ fn scan(dir: &Path, today: NaiveDate) -> Result<Vec<Item>> {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         let date = parse_date_prefix(stem);
         let age_days = match date {
-            Some(d) => (today - d).num_days().max(0),
+            Some(d) => day::between(d, today).max(0),
             None => mtime_age_days(&path, today),
         };
         let content = fs::read_to_string(&path).unwrap_or_default();
@@ -140,18 +140,18 @@ fn scan(dir: &Path, today: NaiveDate) -> Result<Vec<Item>> {
 }
 
 /// Age in whole days from a file's mtime to `today` (fallback for undated files).
-fn mtime_age_days(path: &Path, today: NaiveDate) -> i64 {
+fn mtime_age_days(path: &Path, today: Day) -> i64 {
     let modified = match path.metadata().and_then(|m| m.modified()) {
         Ok(m) => m,
         Err(_) => return 0,
     };
-    let dt: chrono::DateTime<Local> = modified.into();
-    (today - dt.date_naive()).num_days().max(0)
+    jiff::Timestamp::try_from(modified)
+        .map_or(0, |at| day::between(crate::moment::day(at), today).max(0))
 }
 
 /// `notes inbox` / `notes inbox list` — the triage view.
 pub fn list(p: &Profile, _log: &Logger) -> Result<()> {
-    let today = Local::now().date_naive();
+    let today = day::today();
     let items = scan(&p.captures, today)?;
 
     if items.is_empty() {
@@ -213,15 +213,15 @@ pub(crate) fn append(p: &Profile, body: &str) -> Result<PathBuf> {
     fs::create_dir_all(&p.captures)
         .with_context(|| format!("creating captures dir {}", p.captures.display()))?;
     let _lock = lock(p)?;
-    let now = Local::now();
-    let date = now.date_naive().format("%Y-%m-%d").to_string();
+    let now = jiff::ZonedDateTime::now().datetime();
+    let date = day::text(day::of(now));
     let file = p.captures.join(format!("{date}.md"));
     let text = if file.exists() {
         fs::read_to_string(&file)?
     } else {
         format!("# Captures - {date}\n")
     };
-    let line = format!("- {} {}", now.format("%H:%M"), body);
+    let line = format!("- {} {}", now.strftime("%H:%M"), body);
     md::write_atomic(
         &file,
         &sheet::put_in(&text, sheet::LEAD, &[String::new(), line]),
@@ -243,7 +243,7 @@ fn lock(p: &Profile) -> Result<md::FileLock> {
 /// The capture files the line verbs look through, oldest first, each with its text.
 pub(crate) fn files(p: &Profile) -> Result<Vec<(PathBuf, String)>> {
     let mut out = Vec::new();
-    for i in scan(&p.captures, Local::now().date_naive())? {
+    for i in scan(&p.captures, day::today())? {
         let content = fs::read_to_string(&i.path)?;
         out.push((i.path, content));
     }
@@ -373,7 +373,7 @@ pub fn archive(
     if selectors != 1 {
         bail!("pick exactly one: a filename, --stale, or --before <YYYY-MM-DD>");
     }
-    let today = Local::now().date_naive();
+    let today = day::today();
     let archive_dir = p.captures.join(ARCHIVE_DIR);
 
     let to_move: Vec<PathBuf> = if let Some(name) = target {
@@ -391,7 +391,7 @@ pub fn archive(
         }
         vec![candidate]
     } else if let Some(date_str) = before {
-        let cutoff = NaiveDate::parse_from_str(date_str, "%Y-%m-%d")
+        let cutoff = day::parse(date_str)
             .with_context(|| format!("--before wants YYYY-MM-DD, got '{date_str}'"))?;
         scan(&p.captures, today)?
             .into_iter()
@@ -431,7 +431,7 @@ pub fn archive(
 
 /// Count of pending (non-archived) captures and how many are stale — for `doctor`.
 pub fn backlog_counts(p: &Profile) -> (usize, usize) {
-    let today = Local::now().date_naive();
+    let today = day::today();
     match scan(&p.captures, today) {
         Ok(items) => {
             let stale = items.iter().filter(|i| i.age_days >= STALE_DAYS).count();
@@ -447,17 +447,14 @@ mod tests {
 
     #[test]
     fn date_prefix_parses_known_shapes() {
-        assert_eq!(
-            parse_date_prefix("2026-06-16"),
-            NaiveDate::from_ymd_opt(2026, 6, 16)
-        );
+        assert_eq!(parse_date_prefix("2026-06-16"), day::new(2026, 6, 16));
         assert_eq!(
             parse_date_prefix("2026-06-16-analysis"),
-            NaiveDate::from_ymd_opt(2026, 6, 16)
+            day::new(2026, 6, 16)
         );
         assert_eq!(
             parse_date_prefix("2026-01-16_ghee-sheets_plan"),
-            NaiveDate::from_ymd_opt(2026, 1, 16)
+            day::new(2026, 1, 16)
         );
         assert!(parse_date_prefix("notes").is_none());
         assert!(parse_date_prefix("system-h").is_none());
@@ -514,7 +511,7 @@ mod tests {
         let file = append(&p, "first").unwrap();
         append(&p, "second").unwrap();
         let text = fs::read_to_string(&file).unwrap();
-        let date = Local::now().format("%Y-%m-%d").to_string();
+        let date = day::text(day::today());
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 5, "{text}");
         assert_eq!(

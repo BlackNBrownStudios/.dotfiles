@@ -248,7 +248,7 @@ impl Run {
     fn gi_ok(&self, idx: &Path, args: &[&str]) -> bool {
         let mut c = self.gi(idx);
         c.args(args).stdout(Stdio::null()).stderr(Stdio::null());
-        fleet_base::status(&mut c).is_ok_and(|s| s.success())
+        fleet_base::succeeds(&mut c)
     }
 
     fn gi_out(&self, idx: &Path, args: &[&str]) -> Option<String> {
@@ -330,7 +330,7 @@ impl Run {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
-            fleet_base::status(&mut c).is_ok_and(|s| s.success())
+            fleet_base::succeeds(&mut c)
         })
     }
 

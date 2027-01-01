@@ -93,8 +93,6 @@ docker exec "${user_ctl[@]}" --failed --no-legend --plain | sed 's/^/smoke: fail
 docker exec -u kblack0610 "$run" test -e /home/kblack0610/.agent/.sync/no-lease ||
   { echo "smoke: a fresh container has no no-lease marker, so its fleet-lease.timer may take the lease" >&2; exit 1; }
 
-# shellcheck source=../.local/lib/fleet-hosts.sh
-. "$repo/.local/lib/fleet-hosts.sh"
 # sq <args...> -> each argument in POSIX single quotes, space-separated, which sh, bash and zsh
 # all read back literally. Not bash's %q: it leaves a leading = bare, which zsh expands to a
 # command's path, so `has-session -t =<name>` exited 1 on a zsh worker and reap read every session
@@ -105,7 +103,7 @@ sq() {
   printf '%s' "$out"
 }
 # The node's login shell is zsh, so each argument goes over single-quoted (sq); the runner has no agent-core,
-# so this is plain ssh and not agent-core hosts ssh.
+# so this is plain ssh and not fleet-host-run.
 on_node() {
   ssh -n kblack0610@127.0.0.1 -p "$port" -i "$work/key" -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \

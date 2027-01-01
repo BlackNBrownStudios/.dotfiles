@@ -140,9 +140,8 @@ pub(super) fn walk(input: &str, board: &str) -> Result<Vec<Value>, ()> {
 
 /// "verdict[: reason]" of the last agent line in VERDICTS of each of `wanted`.
 fn last_verdicts(wanted: &HashSet<&Id>) -> HashMap<Id, String> {
-    let text = std::fs::read(var("VERDICTS")).unwrap_or_default();
-    String::from_utf8_lossy(&text)
-        .lines()
+    let text = crate::dispatch_conf::verdicts_read(Path::new(&var("VERDICTS"))).unwrap_or_default();
+    text.lines()
         .filter_map(json::parse)
         .filter(|v| field(v, "owner") == "agent")
         .filter_map(|v| {

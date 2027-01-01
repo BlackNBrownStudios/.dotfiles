@@ -208,16 +208,16 @@ fn a_green_pr_that_conflicts_with_the_default_branch_is_stalled_whatever_the_sta
     let r = conf();
     assert_eq!(
         b(&r, "shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x yes"),
-        "STALLED PR #1092 conflicts with the default branch"
+        "STALLED PR #1092 conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "busy 0 0 1 0 1 2 0 1099 OPEN PASS 1 - - - yes"),
-        "STALLED PR #1099 conflicts with the default branch"
+        "STALLED PR #1099 conflicts with its base branch"
     );
     // an ask still outranks the bucket, but names the conflict so the PR is nudged too (ar-12104)
     assert_eq!(
         b(&r, "busy 0 1 0 0 1 0 0 1099 OPEN PASS 1 - - - yes"),
-        "NEEDS 1 pending ask(s), PR #1099 conflicts with the default branch"
+        "NEEDS 1 pending ask(s), PR #1099 conflicts with its base branch"
     );
     // unknown or clean sync, or a conflict with no open PR, changes nothing
     assert_eq!(
@@ -518,32 +518,32 @@ fn a_conflict_on_a_red_or_running_pr_stays_in_its_other_bucket_named_in_the_reas
     let r = conf();
     assert_eq!(
         b(&r, "idle 0 0 0 30 1 0 0 1092 OPEN FAIL 1 - 1/3 x yes"),
-        "STALLED PR #1092 CI red, conflicts with the default branch"
+        "STALLED PR #1092 CI red, conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "idle 0 0 0 30 1 0 0 1092 OPEN PENDING 1 - 1/3 x yes"),
-        "WORKING PR #1092 CI running, conflicts with the default branch"
+        "WORKING PR #1092 CI running, conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "busy 0 0 0 0 1 0 0 1092 OPEN FAIL 1 - 1/3 x yes"),
-        "WORKING busy, conflicts with the default branch"
+        "WORKING busy, conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "shell 0 0 0 5 1 0 0 1092 OPEN PENDING 1 - 1/3 x yes"),
-        "WORKING shell, conflicts with the default branch"
+        "WORKING shell, conflicts with its base branch"
     );
     // no checks: ready once the session is idle past FLEET_IDLE_MIN, not before
     assert_eq!(
         b(&r, "busy 0 0 0 0 1 0 0 1092 OPEN NONE 1 - 1/3 x yes"),
-        "WORKING busy, conflicts with the default branch"
+        "WORKING busy, conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "idle 0 0 0 19 1 0 0 1092 OPEN NONE 1 - 1/3 x yes"),
-        "WORKING idle 19m, conflicts with the default branch"
+        "WORKING idle 19m, conflicts with its base branch"
     );
     assert_eq!(
         b(&r, "idle 0 0 0 20 1 0 0 1092 OPEN NONE 1 - 1/3 x yes"),
-        "STALLED PR #1092 conflicts with the default branch"
+        "STALLED PR #1092 conflicts with its base branch"
     );
 }
 
@@ -933,7 +933,7 @@ fn a_background_shell_waits_fleet_shell_stale_min_only_on_a_gate_a_test_or_a_sub
         "STALLED 2 dirty file(s), no PR, background shell is not a gate or test"
     );
     // negative controls: real waits, unknown class (an older agent-panel) and under FLEET_IDLE_MIN
-    for job in ["gate", "test", "agent", "human", "-"] {
+    for job in ["gate", "test", "wait", "agent", "human", "-"] {
         assert_eq!(
             b(
                 &r,
@@ -1106,6 +1106,45 @@ fn self_wait_reads_a_tail_pid_on_another_process_as_an_event_wait_and_the_row_st
         b(&r, "shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs"),
         "LANDED PR #875 merged, tree clean, next phase: x, background shell is not a gate or test"
     );
+}
+
+#[test]
+fn a_gate_run_of_a_bash_c_event_wait_idle_past_the_stale_limit_is_a_gate_not_stalled() {
+    // ar-13449: unity-core-agent-1 on PR #1418, 2027-01-01. The `-c` in the gate-run's argv hid its mark, so the row
+    // read by its `gh event listen` child and shepherd nudged it. Shepherd nudges a STALLED row, never a WORKING one.
+    use super::super::{row, waits};
+    let marked = "7\tfleet-sessions gate-run 14h bash -c gh event listen; x \n";
+    let below = "8\ttimeout 14h bash -c gh event listen; x \n9\tgh event listen \n";
+    let bucket = |procs: &str, class: &str| {
+        let procs = waits::wait_procs(procs, "");
+        let job = row::row_waits(
+            &row::WaitRow {
+                plan: false,
+                status: "shell",
+                doing: "-",
+                local: true,
+                me: false,
+                listed: false,
+                ojob: class,
+            },
+            || waits::live_wait(&procs, "agent-land", "/no/conf"),
+            || None,
+            || Some("wait"),
+        )
+        .ojob;
+        b(
+            &conf(),
+            &format!("shell 0 0 0 400 1 0 0 1418 OPEN PASS 1 - 2/3 x - {job}"),
+        )
+    };
+    for class in ["jobs", "none", "gate", "test", "build"] {
+        let got = bucket(&format!("{marked}{below}"), class);
+        assert_eq!(got, "WORKING shell", "{class}");
+    }
+    // negative control: the same wait with no mark goes stale
+    let got = bucket(below, "jobs");
+    assert!(got.starts_with("STALLED "), "{got}");
+    has(got, "background shell idle over 120m");
 }
 
 mod items;

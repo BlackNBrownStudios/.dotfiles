@@ -29,6 +29,7 @@ impl Row for Line {
         &["text", "from", "profile", "owner", "day", "why", "by"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["from", "profile", "owner", "by"];
+    const KEY: &'static [&'static str] = &["from", "text", "profile", "day"];
     const LEAD: &'static str = "text";
     const GLANCE: &'static [&'static str] = &["from", "day", "why"];
 

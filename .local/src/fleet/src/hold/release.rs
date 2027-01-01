@@ -118,13 +118,12 @@ fn restore_units(lowered: &str, say: &dyn Fn(String)) -> String {
     let mut failed: Vec<&str> = Vec::new();
     for unit in lowered.split([',', ' ', '\t']).filter(|u| !u.is_empty()) {
         // An empty CPUWeight= drops the runtime setting. A pane closed since has no scope left.
-        let restored = fleet_base::status(&mut systemctl(&[
+        let restored = fleet_base::succeeds(&mut systemctl(&[
             "set-property",
             "--runtime",
             unit,
             "CPUWeight=",
-        ]))
-        .is_ok_and(|s| s.success());
+        ]));
         if restored {
             say(format!("restored: {unit}"));
             continue;
@@ -155,7 +154,7 @@ fn released(ctx: &Ctx, resource: &str, reason: &str, note: &str) {
     // off the holder).
     crate::ask::sys::dispatch_release_wake(&format!("agent-hold release {resource}"));
     if crate::store::shared(&ctx.root) {
-        crate::ask::sys::dispatch_lib("release-holder", "");
+        crate::wake_signal::release_holder();
     }
     notify(&["clear", "-i", &format!("hold:{resource}")]);
     notify(&[

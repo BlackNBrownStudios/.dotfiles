@@ -32,8 +32,7 @@ fn conf() -> Conf {
 }
 
 fn fail(msg: &str) -> i32 {
-    eprintln!("tmx scratch: {msg}");
-    1
+    crate::die("tmx scratch", 1, msg)
 }
 
 /// open [dir]: attach the scratch (made in `dir` when new); once it closes on a send, go there.

@@ -132,7 +132,7 @@ pub fn prs_prefetch(p: &Pass) {
 }
 
 /// Fill the pass cache `key` (prs_key) of `dir`'s PRs and its files beside it: one TSV line per PR
-/// ("branch, number, state, ci, head_oid, red job ids", newest first) of the repo the checkout
+/// ("branch, number, state, ci, head_oid, red job ids, draft, base", newest first) of the repo the checkout
 /// lands on (remote::checkout_store_key: a Forgejo host's or a Forgejo-canonical clone's
 /// host/owner/repo, ar-2786, ar-2587). A failed read marks the row blind.
 pub fn prs_fill(p: &Pass, dir: &str, key: &str) {

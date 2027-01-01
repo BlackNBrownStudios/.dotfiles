@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use agent_core::paths::executable;
 use fleet_base::json::{self, Value};
 
+use super::super::autopull::capped;
 use super::{tree, write_through, Paths, Said};
 
 /// The script that splices the global CLAUDE.md's shared sections into the staged overview; the
@@ -77,8 +78,9 @@ fn stage_copy(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Run `cmd`, its output lines into `s` as stderr lines; whether it exited 0.
-fn ran(cmd: &mut Command, s: &mut Said) -> bool {
+/// Run `cmd`, its output lines into `s` as stderr lines; its exit as bash reads it
+/// (127 when it could not start, 124 when [`capped`] ended it).
+fn ran(cmd: &mut Command, s: &mut Said) -> i32 {
     cmd.stdin(Stdio::null());
     match fleet_base::output(cmd) {
         Ok(o) => {
@@ -88,11 +90,11 @@ fn ran(cmd: &mut Command, s: &mut Said) -> bool {
             {
                 s.err(l.to_string());
             }
-            o.status.success()
+            crate::rc_of(o.status)
         }
         Err(e) => {
             s.err(format!("{:?}: {e}", cmd.get_program()));
-            false
+            127
         }
     }
 }
@@ -115,22 +117,31 @@ fn staged(p: &Paths, bin: &Path, stage: &Path, here: Here, s: &mut Said) {
         ));
     }
     // The shared sections live only in the global CLAUDE.md: overview.md names them with markers.
-    let mut splice = Command::new("python3");
-    splice
-        .arg(p.codex_dir.join(SPLICE))
-        .arg(&overview)
-        .arg(&p.rules_claude_md);
-    if !ran(&mut splice, s) {
-        return s.fail(format!("rules: {SPLICE} failed; nothing written"));
-    }
-    let mut gen = Command::new(bin);
-    gen.current_dir(stage)
-        .args(["generate", "--targets", "codexcli,geminicli,opencode"])
-        .args(["--features", "rules,mcp"])
-        .stdout(Stdio::null());
-    if !ran(&mut gen, s) {
+    let args = [&p.codex_dir.join(SPLICE), &overview, &p.rules_claude_md];
+    let args = args.map(|a| a.to_string_lossy());
+    let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+    let rc = ran(&mut capped(p.child_secs, "python3", &args), s);
+    if rc != 0 {
         return s.fail(format!(
-            "rules: {} generate failed; nothing written",
+            "rules: {SPLICE} failed (exit {rc}); nothing written"
+        ));
+    }
+    let mut gen = capped(
+        p.child_secs,
+        &bin.to_string_lossy(),
+        &[
+            "generate",
+            "--targets",
+            "codexcli,geminicli,opencode",
+            "--features",
+            "rules,mcp",
+        ],
+    );
+    gen.current_dir(stage).stdout(Stdio::null());
+    let rc = ran(&mut gen, s);
+    if rc != 0 {
+        return s.fail(format!(
+            "rules: {} generate failed (exit {rc}); nothing written",
             bin.display()
         ));
     }
@@ -207,7 +218,9 @@ fn write(p: &Paths, stage: &Path, here: Here, s: &mut Said) {
     // Claude's CLAUDE.md is a stow link and its MCP servers live in each repo's .mcp.json: never here.
     if here.codex {
         put(&p.codex_home.join("AGENTS.md"), &agents, s);
-        codex_config(p, stage, s);
+        if let Err(e) = codex_config(p, stage) {
+            s.fail(e);
+        }
     }
     let denies = if here.gemini {
         gemini_and_agy(p, stage, &agents, gemini, s)
@@ -343,11 +356,7 @@ fn opencode_dirty(p: &Paths, s: &mut Said) {
 
 /// A file's JSON object: `{}` when it is missing or blank.
 fn read_obj(path: &Path) -> Result<Value, String> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Obj(vec![])),
-        Err(e) => return Err(format!("{}: unreadable ({e})", path.display())),
-    };
+    let text = read_text(path)?;
     if text.trim().is_empty() {
         return Ok(Value::Obj(vec![]));
     }
@@ -373,7 +382,7 @@ fn replace_json(path: &Path, v: &Value) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    agent_core::files::replace(path, format!("{}\n", v.to_pretty()))
+    agent_core::files::replace_private(path, format!("{}\n", v.to_pretty()).as_bytes())
         .map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
@@ -596,34 +605,23 @@ pub(super) fn merge_config(current: &str, owned: &str, rulesync_toml: &str) -> S
     out.join("\n") + "\n"
 }
 
-fn codex_config(p: &Paths, stage: &Path, s: &mut Said) {
+/// A file's text, empty only when it is missing: any other failed read is the error, or the write after
+/// it would drop what the human has there.
+fn read_text(path: &Path) -> Result<String, String> {
+    agent_core::files::read_or_empty(path)
+        .map_err(|e| format!("{}: unreadable ({e})", path.display()))
+}
+
+fn codex_config(p: &Paths, stage: &Path) -> Result<(), String> {
     let path = p.codex_home.join("config.toml");
-    let staged = stage.join(".codex/config.toml");
-    // Only a file that is not there is empty: any other failed read would write the human's part away.
-    let read = |f: &Path| match std::fs::read_to_string(f) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!(
-            "{}: unreadable ({e}); {} left as it is",
-            f.display(),
-            path.display()
-        )),
-        r => Ok(r.unwrap_or_default()),
-    };
-    let merged = read(&path).and_then(|current| {
-        Ok(merge_config(
-            &current,
-            &read(&p.codex_owned_toml)?,
-            &read(&staged)?,
-        ))
-    });
-    let merged = match merged {
-        Ok(m) => m,
-        Err(e) => return s.fail(e),
-    };
+    let current = read_text(&path)?;
+    let owned = read_text(&p.codex_owned_toml)?;
+    let rs = read_text(&stage.join(".codex/config.toml"))?;
     let _ = std::fs::create_dir_all(&p.codex_home);
     // Private: an MCP server's env can hold a token.
-    if let Err(e) = agent_core::files::replace_private(&path, merged.as_bytes()) {
-        s.fail(format!("could not write {}: {e}", path.display()));
-    }
+    let merged = merge_config(&current, &owned, &rs);
+    agent_core::files::replace_private(&path, merged.as_bytes())
+        .map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
 /// Gemini's mcpServers replaced whole from the stage, so a removed server goes.
@@ -679,7 +677,7 @@ fn agy_mcp(path: &Path, stage: &Path, s: &mut Said) -> Result<(), String> {
     let managed = path.with_extension("managed");
     let shared = read_obj(stage)?.at("mcpServers").clone();
     let names: Vec<&str> = shared.entries().iter().map(|(n, _)| n.as_str()).collect();
-    let was = std::fs::read_to_string(&managed).unwrap_or_default();
+    let was = read_text(&managed)?;
     let was: Vec<&str> = was.split_whitespace().collect();
     let mut cur = read_obj(path)?;
     let mut servers: Vec<(String, Value)> = cur

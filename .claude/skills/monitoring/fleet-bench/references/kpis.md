@@ -47,14 +47,14 @@ Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresho
 | `owner_debt`, `unowned` | from `fact-owners count --json`: copies of an owned fact still to remove, and owned files with no Owners row (`unowned_max=0`) |
 | `untracked_merged_prs` | PRs merged in `CHAIN_DAYS` (7) that no queue item's `pr` names |
 | `board_orphan_started` | started agent rows no active item owns (`row_owned` in `links_rules.rs`), counted only once seen orphaned for `DISPATCH_REAP_GRACE`; `?` while a store sync is behind. One reader (`started` in `orphans.rs`) gives the count kpi, chain and ledger print and the line under the chain table naming the rows |
-| `merged_open_rows` | items done with a merge whose row is still open and was not reopened; a parent kept open by its children and epics are left out |
+| `merged_open_rows` | items done with a merge whose row is still open and was not reopened; a parent kept open by its children and epics are left out; `chain` and `chain --kpi merged_open_rows` name each row and its item, and the next reap closes it |
 | `orphan_request_rows` | open rows whose `#of/` parent is no open row, or that a merged item named as its subject while it worked another row |
 | `ownerless_running` | running items with no session, less a review item with an active validate item |
 | `next_up_blocked` | open agent rows whose latest dispatch verdict is a `DISPATCH_PLAN_RULES` skip over 24h old |
 | `ready_unstarted_h` | while dispatch has room, the hours the oldest `ready` row has stayed ready (sightings in `chain.ready.tsv`); 0 with no room |
 | `done_inline_old` | closed rows past the Done window the nightly sweep has not rolled into `versions/` after its grace |
 | `prio_default` | open rows with no priority tag or no `#why/`, filed before the last priority pass started: rows the pass missed. `prio-defaults` lists them by filer |
-| `reds_unfixed` | merged red fixes whose red is still or again red (`reds`); bound 0, its watch routes to fix-red |
+| `reds_unfixed` | merged red fixes whose red is still or again red (`reds`) and that nothing owns (`reds --json` `owner`: a later item, a board row, `triage`, `watch`, or `proving` until its `proves_at` plus patience); bound 0, its watch routes to fix-red |
 | `request_to_live_h` | p50 hours from a human request queued to live (merged, or the first release tag holding it), over `BENCH_LEAD_DAYS` (28) |
 | `landed_unverified` | open epics whose every leaf is done, waiting on proof of the outcome; standing epics left out |
 | `epic_idle_h` | the most hours an open, unlanded epic with no running item has gone without a move |

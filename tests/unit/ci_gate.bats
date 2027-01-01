@@ -331,7 +331,7 @@ EOF
   assert_line 'lint: RUST_TESTS=0 MAC_CHECK=1'
 }
 
-@test "every tests.yml job but the hosted queue-bin, fast and lint runs where the one &pool or &job-pod anchor says" {
+@test "every tests.yml job but the hosted queue-bin, fast, lint and rust runs where the one &pool or &job-pod anchor says" {
   run runs_on "$WF"
   assert_success
   [[ "$output" == *"&pool "* ]] || fail "no job defines the &pool anchor: $output"
@@ -488,8 +488,8 @@ image_faults() {
   sed "/^  queue-bin-base:\$/,/^  [a-z]/ s/^      image: .*/      image: debian:trixie-slim/" "$WF" >"$BATS_TEST_TMPDIR/foreign.yml"
   run image_faults "$BATS_TEST_TMPDIR/foreign.yml"
   assert_output 'queue-bin-base: no job container from the image job'
-  # A job on a set of its own is held to it too: rust loading the image on its dind pod again.
-  sed '/^  rust:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/dind.yml"
+  # rust loads the image itself only because it is GitHub-hosted too: back on a pod, it is named (ar-10888).
+  sed '/^  rust:$/,/^  [a-z]/ s/^    runs-on: .*/    runs-on: *pool/' "$WF" >"$BATS_TEST_TMPDIR/dind.yml"
   run image_faults "$BATS_TEST_TMPDIR/dind.yml"
   assert_output 'rust: no job container from the image job'
   # queue-bin loads the image itself only because it is GitHub-hosted: moved to a pod, it is named.
@@ -1388,7 +1388,7 @@ print(*sorted(k for k in kinds if "${{" not in k), "")' "$WF")
   assert_output 0
   run grep -cE '^ +credentials: &registry-login$' "$WF"
   assert_output 1
-  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin-base, ui, rust, fail-before) on the anchor"
+  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin-base, ui, fail-before) on the anchor"
   # An empty password is "Unexpected value" at template time; the fallback keeps it non-empty.
   run grep -cE '^ +password: ' "$WF"
   assert_output 1
