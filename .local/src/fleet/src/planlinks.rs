@@ -9,6 +9,7 @@ use crate::links_rules::LEAD;
 use crate::plans;
 use crate::queue::owners::Item;
 use agent_core::names::basename;
+use fleet_base::clock::stamp_epoch;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, text_at, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -805,6 +806,64 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
     Some(untaken(found))
 }
 
+/// Minutes a row may stay loose before it counts as one reconcile_plans failed to take: two passes of its
+/// 15-minute timer. measured: 138 of 141 takes of 2026-12-25 to 31 came within 20 min of the row's last
+/// event, and the other three after 7 h or more (ar-13276)
+pub const TAKE_MIN: i64 = 30; // mechanism: two passes of fleet-dispatch's timer
+
+/// The events that put a row on the board or hand it back with no item, so can make it loose. A bookkeeping
+/// event (an edit, a tag, a skip) is not one: a repeated one would keep a stuck row young forever.
+const OPENED: [&str; 6] = [
+    "added",
+    "filed",
+    "reopened",
+    "released",
+    "unstarted",
+    "item-cancelled",
+];
+
+/// When each row was last opened, from the chain event log ([`OPENED`]).
+fn opened_at(log: &str) -> Option<HashMap<String, i64>> {
+    let mut out: HashMap<String, i64> = HashMap::new();
+    for event in json::stream(log) {
+        let (e, _) = event.ok()?;
+        if !e.at("action").as_str().is_some_and(|a| OPENED.contains(&a)) {
+            continue;
+        }
+        if let Some(t) = stamp_epoch(&text_at(&e, "ts")) {
+            let at = out.entry(text_at(&e, "id")).or_insert(t);
+            *at = t.max(*at);
+        }
+    }
+    Some(out)
+}
+
+/// The loose rows of the approved plans that reconcile_plans had time to take and did not: [`loose`] less
+/// each row opened, or whose plan was approved, under [`TAKE_MIN`] before `now`, which its next pass takes.
+/// A row with no opening event in the log is older than the log, so it counts.
+pub fn stuck(l: &Ledger, f: &dyn Feeds, home: &str, now: i64) -> Option<Vec<Value>> {
+    let rows = loose(Plans::Approved(l), f, home)?;
+    if rows.is_empty() {
+        return Some(rows);
+    }
+    let opened = opened_at(&f.log()?)?;
+    let approved: HashMap<String, i64> = by_plan(l.entries()?)
+        .into_iter()
+        .filter_map(newest)
+        .map(|e| (text_at(&e, "plan"), epoch_field(&e) as i64))
+        .collect();
+    let since = |r: &Value| {
+        let row = opened.get(&text_at(r, "row"));
+        let plan = approved.get(&text_at(r, "plan"));
+        row.max(plan).copied().unwrap_or(0)
+    };
+    Some(
+        rows.into_iter()
+            .filter(|r| now - since(r) >= TAKE_MIN * 60)
+            .collect(),
+    )
+}
+
 /// The files plans_loose reads; None when the ledger cannot be read.
 fn plan_files(which: Plans) -> Option<Vec<String>> {
     Some(match which {
@@ -1111,6 +1170,38 @@ mod tests {
         // a row its `rows:` line names is owned, so the older plan is not handed it
         write(Path::new(&*bare), "# B\n\nepic: ar-9\nrows: ar-91\n");
         assert!(claimed_by(&both).is_empty());
+    }
+
+    #[test]
+    fn a_loose_row_is_stuck_only_once_two_reconcile_passes_could_have_taken_it() {
+        let s = Scratch::new("planlinks-stuck");
+        let plan = s.0.join("p.md");
+        write(&plan, PLAN);
+        let plan = plan.to_string_lossy().into_owned();
+        let opened = stamp_epoch("2026-12-31T20:29:41.027435128-08:00").unwrap();
+        let f = Fake {
+            log: r#"{"ts":"2026-12-31T12:00:00-08:00","action":"added","lane":"agent","id":"ar-91"}
+{"ts":"2026-12-31T20:29:41.027435128-08:00","action":"released","lane":"agent","id":"ar-91"}
+{"ts":"2026-12-31T21:30:00-08:00","action":"skipped","lane":"agent","id":"ar-91"}"#,
+            ..fake(&format!(r#"{{"rows":[{}]}}"#, row("ar-91", "")))
+        };
+        let count = |f: &Fake, approved: i64, now: i64| {
+            let l = ledger(&s, &[entry(approved, &plan, "a")]);
+            stuck(&l, f, "/h", now).map(|r| r.len())
+        };
+        let grace = TAKE_MIN * 60;
+        // the 2026-12-31 20:31 trip: a row two minutes old, which the next pass takes (ar-13276)
+        assert_eq!(count(&f, 1, opened + 121), Some(0));
+        // NEGATIVE CONTROL: still loose after two passes it counts, and a later skip does not make it young
+        assert_eq!(count(&f, 1, opened + grace), Some(1));
+        // an old row turns loose when a plan naming its epic is approved
+        assert_eq!(count(&f, opened + grace, opened + grace + 60), Some(0));
+        // a row the log no longer holds is old
+        let forgot = Fake {
+            log: "",
+            ..fake(&f.board)
+        };
+        assert_eq!(count(&forgot, 1, opened), Some(1));
     }
 
     #[test]
