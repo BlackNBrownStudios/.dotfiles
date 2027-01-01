@@ -527,8 +527,8 @@ fn work(plan: &str) -> Option<Work> {
 }
 
 /// plans_unqueued's plans, oldest approval first: each approved plan with work ([`work`]) that no live
-/// task, open row (later and waiting ones too: one that names the plan, or the rows its
-/// open phases carry or take, [`phases_rowed`]) or live session owns, named with why. A filing record
+/// task, open row (later and waiting ones too: one that names the plan, or, once it was
+/// filed, the rows its open phases carry or take, [`phases_rowed`]) or live session owns, named with why. A filing record
 /// owns nothing here, as [`carried`] lets it for reconcile_plans: its task may be long gone
 /// ([`FILED_ONCE`]). A session holds a plan unless it has two or more open phases and none carries a
 /// row id ([`window_why`]), and a plan with no checklist counts once its session ended ([`BARE`]). The
@@ -573,7 +573,8 @@ pub fn unfiled(
         .into_iter()
         .filter(|(e, _)| {
             let plan = text_at(e, "plan");
-            !row_names(&plan, &rows) && !phases_rowed(&plan, &ids)
+            let held = was_filed(&plan, filed) && phases_rowed(&plan, &ids);
+            !row_names(&plan, &rows) && !held
         })
         .map(|(e, why)| {
             let plan = text_at(&e, "plan");
@@ -1262,8 +1263,10 @@ mod tests {
         let s = Scratch::new("planlinks-phase-row");
         let plan = "# T\n\n## Phases\n\n- [x] P1 one\n\
                     - [ ] P2 close out ar-93 (takes ar-93) <!-- row:ar-93 -->\n";
-        let counted =
-            |text: &str, board: &str| count(&s, &[("t.md", text, "gone")], &fake(board), "").len();
+        let filed = format!("{}\t2,3\n", s.0.join("t.md").to_string_lossy());
+        let counted = |text: &str, board: &str| {
+            count(&s, &[("t.md", text, "gone")], &fake(board), &filed).len()
+        };
         let on = |key: &str, r: &str| format!(r#"{{"rows":[],"{key}":[{r}]}}"#);
         let open = row("ar-93", "");
         assert_eq!(counted(plan, &format!(r#"{{"rows":[{open}]}}"#)), 0);
@@ -1278,6 +1281,10 @@ mod tests {
         assert_eq!(counted(plan, &on("waiting", &row("ar-9", ""))), 1);
         let more = format!("{plan}- [ ] P3 three\n");
         assert_eq!(counted(&more, &on("waiting", &open)), 1);
+        // and a plan never filed: reconcile_plans still has to file it
+        let waiting = on("waiting", &open);
+        let got = count(&s, &[("t.md", plan, "gone")], &fake(&waiting), "");
+        assert_eq!(got, [("t.md".to_string(), NOT_TRIED.to_string())]);
     }
 
     #[test]
