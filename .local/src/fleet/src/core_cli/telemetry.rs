@@ -76,7 +76,7 @@ fn telemetry_vars() -> Vec<&'static str> {
 const AUTO_DROP_TOOLS: &str = "Workflow,ScheduleWakeup,Artifact";
 
 /// Whether `v` is a comma list of tool names, the only CLAUDE_AUTO_DROP_TOOLS that reaches a command line.
-fn tool_list(v: &str) -> bool {
+pub(crate) fn tool_list(v: &str) -> bool {
     v.split(',')
         .all(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
 }

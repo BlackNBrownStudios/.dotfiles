@@ -89,11 +89,6 @@ fn pass_account(ctx: &Ctx) -> String {
     sys::tool(acct::TOOL.call(&["pick"])).out
 }
 
-fn tool_list(v: &str) -> bool {
-    v.split(',')
-        .all(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-}
-
 /// Every `.md` under `dir`, following links as `find -L` does, as `a/b` for `a/b.md`.
 fn md_files(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -142,7 +137,7 @@ fn deployed() -> Vec<String> {
 fn lean_flags(ctx: &Ctx) -> String {
     let mut f = String::new();
     if let Some(t) = env_set("PASS_TOOLS") {
-        if tool_list(&t) {
+        if telemetry::tool_list(&t) {
             f += &format!(" --tools {}", shell_quote(&t));
         } else {
             let n = &ctx.name;
@@ -461,10 +456,10 @@ mod tests {
 
     #[test]
     fn a_tool_list_is_comma_separated_words() {
-        assert!(tool_list("Bash,Read,Skill"));
-        assert!(tool_list("mcp_x"));
-        assert!(!tool_list("Bash, Read"));
-        assert!(!tool_list("Bash,,Read"));
-        assert!(!tool_list(""));
+        assert!(telemetry::tool_list("Bash,Read,Skill"));
+        assert!(telemetry::tool_list("mcp_x"));
+        assert!(!telemetry::tool_list("Bash, Read"));
+        assert!(!telemetry::tool_list("Bash,,Read"));
+        assert!(!telemetry::tool_list(""));
     }
 }
