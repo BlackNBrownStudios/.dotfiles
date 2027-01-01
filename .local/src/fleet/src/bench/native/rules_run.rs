@@ -35,7 +35,8 @@
 //! rule row names none), bad (not that grammar) or dead (the path, or the test name in it, is not there), and
 //! it is judged wherever the row's source is: a gate that skipped the rows it had no source for passed 13 dead ones (ar-13464). --check fails a missing, bad or dead one, and
 //! fails when the `review` rows outnumber RULES_PROSE_BASELINE (`review=N`), which may only shrink: a new
-//! rule row names a check, or it is one more prose-only row and the count has to be argued for.
+//! rule row names a check, or it is one more prose-only row and the count has to be argued for. It fails too on a
+//! clause that left the register with no settled verdict (rules_dropped.rs).
 
 use super::{conf, gate_rows, io, rules_changed, rules_dropped, rules_gates};
 use crate::bench::{board, rules, rules_source};
@@ -321,8 +322,8 @@ pub(super) fn read(mode: &str) -> i32 {
         true => board::values(Path::new(&file)),
         false => Ok(Vec::new()),
     };
-    let states = match register.and_then(|r| states(&r)) {
-        Ok(s) => s,
+    let (register, states) = match register.and_then(|r| states(&r).map(|s| (r, s))) {
+        Ok(read) => read,
         Err(e) => return said(&e, "sources"),
     };
     // only the summary and --check print the problems, so only they run the lessons read
@@ -330,13 +331,17 @@ pub(super) fn read(mode: &str) -> i32 {
         "--json" | "--scenarios" => Vec::new(),
         _ => lesson_problems(),
     };
-    let problems = match problems(&states, lessons) {
+    let mut problems = match problems(&states, lessons) {
         Ok(p) => p,
         Err(e) => return said(&e, "problems"),
     };
     match mode {
         "--json" => io::out(&(Value::Arr(states).to_pretty() + "\n")),
         "--check" => {
+            match rules_dropped::problems(&register) {
+                Ok(lines) => problems.extend(lines),
+                Err(e) => return said(&e, "dropped clauses"),
+            }
             print(&problems);
             return i32::from(!problems.is_empty());
         }
