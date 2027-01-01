@@ -23,7 +23,7 @@ pub const TREE: &str = "tree";
 pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
-use agent_core::board_count::unstarted;
+use agent_core::board_count::{unstarted, ASK};
 use agent_core::board_feed;
 
 pub use agent_core::board_count::RowGroup;
@@ -149,6 +149,10 @@ pub struct Row {
     pub start: Option<Shown>,
     #[serde(skip_deserializing)]
     pub answer: Option<Shown>,
+    /// Set on a row of Home's Needs you list ([`needs::rows`]), which is on the `human` chip alone
+    /// and is answered on Home; None on every task.
+    #[serde(skip)]
+    pub need: Option<needs::Waits>,
 }
 
 /// A feed row with nothing added to it yet.
@@ -185,6 +189,7 @@ pub fn section_title(section: Option<&str>) -> &'static str {
         Some("backlog") => "BACKLOG",
         Some(WAITING) => "WAITING",
         Some("done") => "DONE",
+        Some(needs::SECTION) => "NEEDS YOU",
         _ => "OTHER",
     }
 }
@@ -235,7 +240,11 @@ impl Row {
     /// and a row with no id takes none. An open row takes done and drop, and can also be started
     /// (when `open`, not yet doing, and not [`Row::held`]), moved a release, edited,
     /// re-prioritised and re-tagged. An open human row with an id can be sent to the AI lane.
+    /// A need's row takes none: it is answered where it links.
     pub fn actions(&self) -> Vec<&'static str> {
+        if self.need.is_some() {
+            return Vec::new();
+        }
         if self.wire.state == "done" {
             return if self.wire.id.as_deref().is_some_and(is_row_id) {
                 vec![ACTION_REOPEN]
@@ -268,6 +277,9 @@ impl Row {
     /// on fewer rows than the board does.
     pub fn when_with(&self, forecast: Option<&str>) -> String {
         use crate::text::short_day;
+        if let Some(n) = &self.need {
+            return n.words.full().into();
+        }
         let words: Vec<String> = if self.wire.state == "done" {
             let prs =
                 (!self.wire.prs.is_empty()).then(|| format!("pr {}", self.wire.prs.join(" ")));
@@ -313,8 +325,11 @@ impl Row {
 
     /// The key the task's page (`links::Kind::Row`, `task_page::read`) opens it by: the row's
     /// id, else the slug of the queue item that works it; an empty value counts as none. None for
-    /// a row with neither.
+    /// a row with neither, and for a need's row, which has no task page.
     pub fn task_key(&self) -> Option<&str> {
+        if self.need.is_some() {
+            return None;
+        }
         fn set(v: &Option<String>) -> Option<&str> {
             v.as_deref().filter(|s| !s.is_empty())
         }
@@ -383,10 +398,19 @@ impl Row {
         Some(format!("{words}: {}", under.join("; ")))
     }
 
-    /// The STATE cell: an agent row's group, `held` or `parked` for an open row in none, else the
+    /// The asks an agent row waits on, none when it waits on anything else.
+    pub fn asks(&self) -> impl Iterator<Item = &str> {
+        let on = (self.in_group().and(self.wire.group.as_ref()))
+            .filter(|g| g.reason == ASK)
+            .map_or("", |g| &g.on);
+        on.split(", ").filter(|id| !id.is_empty())
+    }
+
+    /// The STATE cell: a need's chip, an agent row's group, `held` or `parked` for an open row in none, else the
     /// sheet's state.
     pub fn state_word(&self) -> &str {
         match self.in_group() {
+            _ if self.need.is_some() => needs::ON_YOU,
             Some(group) => group,
             None if self.held() => "held",
             None if self.wire.parked && self.wire.state == "open" => "parked",
@@ -407,8 +431,11 @@ impl Row {
 
     /// The task's key, the one every view and its page open it by: the board row's id, else its
     /// queue item's slug, else an inbox line's own (`<project or outbox>:<raw line>`, so one line
-    /// waiting in two inboxes is two tasks).
+    /// waiting in two inboxes is two tasks). A need's row keeps its key on Home.
     pub fn key(&self) -> String {
+        if let Some(n) = &self.need {
+            return n.key.clone();
+        }
         match self.task_key() {
             Some(key) => key.to_string(),
             None => format!(
@@ -493,6 +520,7 @@ pub use join::{
     all, candidate_row, finished, preset, queue_counts, queue_row, stage_counts, stage_of,
     with_queue, Sources, ACTIVE, LABELS, PRESET_STAGES, SOURCED,
 };
+pub mod needs;
 mod sprints;
 pub use sprints::*;
 #[cfg(test)]

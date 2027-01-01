@@ -1,6 +1,6 @@
 //! The launch half of a pass's starts (P237c, branch `port/dispatch-switch`): lib/queue.sh's start_items and
 //! start_round_run, with what they call (start_item_launch, round_wait, start_round_one, start_item_done,
-//! launch_note, launch_trusted, round_slot_hold, round_steps_say, round_push, round_pull, start_failed_end),
+//! launch_note, launch_trusted, round_slot_hold, start_failed_end; a round's pushes, pulls and steps line: roundtail.rs),
 //! over kickround.rs's `Round`; lib/hosts.sh's slot_full pair and lib/core.sh's item_pinned, which only they
 //! and start_item_prep call.
 //!
@@ -22,9 +22,12 @@ use super::kickround::{
 };
 use super::pass::{room_flush, room_pick_back, settle};
 use super::restorepull::{start_words, walk_env};
+#[cfg(target_os = "linux")]
+use super::roundnext::next as round_next;
+use super::roundtail::{beside, round_push, say_ended, Beside, RoundTail};
 use super::startrows::no_route_list;
 use super::switch::{item_state, Pass};
-use super::{key_text, roundnext, runnow, startfresh, sys};
+use super::{key_text, kickwake, runnow, sys};
 use fleet_base::call::say;
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -32,7 +35,6 @@ use std::fs::File;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::thread::JoinHandle;
 use std::time::Instant;
 
 /// DISPATCH_LAUNCH_TRUST_S: how old the last launch on a host may be and still let a pass's first wave take its
@@ -40,16 +42,13 @@ use std::time::Instant;
 /// Twice the p99, so nearly every kick has a last wave to judge by, and a wave older than this is none.
 const LAUNCH_TRUST_S: i64 = 21_600; // mechanism: the age of a record; measured: razer round-steps.jsonl 2026-12-12 to 12-19, gaps between start rounds p50 288s p90 1387s p99 9056s
 
-/// ROUND_STEPS_KEEP: the round-steps lines kept, trimmed to this once it is 100 over.
-const ROUND_STEPS_KEEP: usize = 2000; // mechanism: rounds of 2 or more starts only, a day or more of them, a file of some 600 KB
-
 /// DISPATCH_LAUNCH_FAIL_RUN's default: launches failed in a row, none started between, that end a pass.
 const FAIL_RUN: i64 = 3; // mechanism: the bash's default, a fault every start hits stops at one wave
 
 /// The exit a launch that could not run reads as, as a shell's for a command it could not start.
 const EX_NO_RUN: i32 = 127; // mechanism: the shell's exit for a command that did not run
 
-fn fail_run() -> i64 {
+pub(super) fn fail_run() -> i64 {
     crate::env_set("DISPATCH_LAUNCH_FAIL_RUN")
         .and_then(|v| v.parse().ok())
         .unwrap_or(FAIL_RUN)
@@ -59,12 +58,6 @@ fn fail_run() -> i64 {
 /// machine; local, as a kick starts here.
 fn launch_last() -> String {
     format!("{}/launch-last", sys::state())
-}
-
-/// ROUND_STEPS_LOG: one line a round of 2 or more starts, which `stats --kick` reads; local, not in the synced
-/// store, since a kick writes one every round.
-fn round_steps_log() -> PathBuf {
-    PathBuf::from(format!("{}/round-steps.jsonl", sys::state()))
 }
 
 /// The fields of `Round` that are one start_items call's own (its and round_picks' `local`s): swapped out
@@ -84,8 +77,11 @@ fn swap_locals(a: &mut Round, b: &mut Round) {
     swap(&mut a.usage, &mut b.usage);
     swap(&mut a.yielded, &mut b.yielded);
     swap(&mut a.picks, &mut b.picks);
+    swap(&mut a.early, &mut b.early);
+    swap(&mut a.early_dir, &mut b.early_dir);
     swap(&mut a.fails, &mut b.fails);
     swap(&mut a.rd_pick, &mut b.rd_pick);
+    swap(&mut a.read_at, &mut b.read_at);
 }
 
 /// The items less those whose slug is one of the space-separated `slugs`.
@@ -117,6 +113,7 @@ pub fn start_items(pass: &mut Pass, items: &str, room: &str) -> Result<i32, Stri
     let mut outer = Round::default();
     swap_locals(&mut pass.round, &mut outer);
     (pass.round.items, pass.round.room) = (items, room);
+    pass.round.read_at = Some(Instant::now()); // no later than this the items were read, so a push begun after carries them
     let rc = items_run(pass);
     swap_locals(&mut pass.round, &mut outer);
     rc
@@ -247,8 +244,8 @@ fn taken_why(taken: i64, live: i64, late: i64, slot: i64) -> String {
 }
 
 /// One launch of a wave: its child while it runs, then its exit, its seconds and the cause it gave.
-struct Launch {
-    i: usize,
+pub(super) struct Launch {
+    pub(super) i: usize,
     child: Option<Child>,
     begun: Instant,
     rc: i32,
@@ -262,7 +259,7 @@ impl Launch {
     }
 
     /// Reap the child, its exit as a shell reads one (128 + the signal that ended it).
-    fn reap(&mut self) {
+    pub(super) fn reap(&mut self) {
         let Some(mut child) = self.child.take() else {
             return;
         };
@@ -281,14 +278,13 @@ struct Wave {
     rs: BTreeMap<&'static str, u64>,
     mark: Instant,
     pull: BTreeMap<String, Vec<String>>,
-    pull_secs: BTreeMap<String, u64>,
     bad: HashSet<String>,
     done: HashMap<usize, Launch>,
     served: Option<String>,
     serve: bool,
     stop: bool,
     /// The push before the round's launches while it runs (push_wait).
-    push: Option<JoinHandle<()>>,
+    push: Option<Beside>,
 }
 
 impl Wave {
@@ -301,7 +297,7 @@ impl Wave {
 }
 
 /// A scratch directory of the round's own, under the command's scratch dir (or the temp dir).
-fn round_dir(pass: &Pass, tag: &str) -> std::io::Result<PathBuf> {
+pub(super) fn round_dir(pass: &Pass, tag: &str) -> std::io::Result<PathBuf> {
     let base = if pass.pace.scratch.is_empty() {
         std::env::temp_dir()
     } else {
@@ -325,11 +321,14 @@ fn live_picks(r: &Round) -> impl Iterator<Item = (usize, &RoundPick)> {
 /// on worked within LAUNCH_TRUST_S (launch_trusted, ar-10363). Between waves the gate and kick_yields are read
 /// again, and a stop gives the picks not launched back (their units) and drops them. rc 1 when
 /// DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between. The store syncs of its worker
-/// starts are the round's, one push each side of the launches (round_push) and one pull a worker after
-/// (round_pull): a sync a start cost about 7 s each, one after another (ar-8363, ar-9668). The push before runs
-/// beside the local launches, which go first; a worker pick waits on it (push_wait, ar-12689).
+/// starts are the round's, one push each side of the launches and one pull a worker after: a sync a start cost
+/// about 7 s each, one after another (ar-8363, ar-9668). The push before runs beside the local launches, which go
+/// first; a worker pick waits on it (push_wait, ar-12689). A local pick's launch begins as the pick is placed
+/// (kickearly.rs, ar-12890) and joins the first wave. The push after and the pulls run beside the next round
+/// (roundtail.rs, ar-13229).
 fn start_round_run(pass: &mut Pass) -> Result<i32, String> {
-    let dir = match round_dir(pass, "round") {
+    let early = pass.round.early_dir.take().map(Ok);
+    let dir = match early.unwrap_or_else(|| round_dir(pass, "round")) {
         Ok(d) => d,
         Err(_) => {
             say(sys::TOOL, "start: no temp dir for the round's launches");
@@ -343,7 +342,6 @@ fn start_round_run(pass: &mut Pass) -> Result<i32, String> {
         rs: BTreeMap::new(),
         mark: Instant::now(),
         pull: BTreeMap::new(),
-        pull_secs: BTreeMap::new(),
         bad: HashSet::new(),
         done: HashMap::new(),
         served: None,
@@ -367,8 +365,8 @@ fn local_first(r: &Round) -> Vec<usize> {
 }
 
 /// The store push that carries the round's worker picks, started beside its launches; none for a dry run or a
-/// round with no worker pick.
-fn push_beside(pass: &Pass) -> Option<JoinHandle<()>> {
+/// round with no worker pick. A push this process began since the items were read, an earlier round's, serves.
+fn push_beside(pass: &Pass) -> Option<Beside> {
     let pre: Vec<String> = live_picks(&pass.round)
         .filter(|(_, p)| !p.host.is_empty())
         .map(|(_, p)| p.slug.clone())
@@ -376,8 +374,14 @@ fn push_beside(pass: &Pass) -> Option<JoinHandle<()>> {
     if pass.dry || pre.is_empty() {
         return None;
     }
-    Some(std::thread::spawn(move || {
+    let (sync, since) = (
+        pass.tails.sync.clone(),
+        pass.round.read_at.unwrap_or_else(Instant::now),
+    );
+    Some(beside(move || {
         round_push(
+            &sync,
+            since,
             "before their panes",
             &pre.join(" "),
             "each session reads its item once a sync carries it",
@@ -385,19 +389,42 @@ fn push_beside(pass: &Pass) -> Option<JoinHandle<()>> {
     }))
 }
 
+/// The picks of the next wave: the launches already running (launch_early), then as many of `todo` as the
+/// wave holds, launched now.
+fn begin_wave(
+    pass: &mut Pass,
+    w: &mut Wave,
+    running: &mut Vec<Launch>,
+    todo: &mut Vec<usize>,
+    fail_run: i64,
+) -> Result<Vec<usize>, String> {
+    let untrusted = pass.run.started == 0 && !launch_trusted(pass);
+    let left = todo.len() + running.len();
+    let wave = wave_size(left, untrusted, pass.round.fails, fail_run);
+    let mut now: Vec<usize> = running.iter().map(|l| l.i).collect();
+    let take = wave.saturating_sub(now.len()).min(todo.len());
+    let fresh: Vec<usize> = todo.drain(..take).collect();
+    now.extend(&fresh);
+    if !fresh.is_empty() {
+        running.extend(launch_wave(pass, &w.dir, &fresh, &mut w.push)?);
+    }
+    Ok(now)
+}
+
 fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
     w.push = push_beside(pass);
     w.mark("push_before");
     let fail_run = fail_run();
+    // The launches begun as their picks were placed (launch_early) open the first wave: local picks, in pick
+    // order, no more than that wave holds, so they are the head of local_first's list.
+    let mut running = std::mem::take(&mut pass.round.early);
     let mut todo = local_first(&pass.round);
+    todo.retain(|i| running.iter().all(|l| l.i != *i));
     let mut post: Vec<String> = Vec::new();
-    while !todo.is_empty() {
-        let untrusted = pass.run.started == 0 && !launch_trusted(pass);
-        let wave = wave_size(todo.len(), untrusted, pass.round.fails, fail_run);
-        let now: Vec<usize> = todo.drain(..wave).collect();
-        let mut running = launch_wave(pass, &w.dir, &now, &mut w.push)?;
+    while !todo.is_empty() || !running.is_empty() {
+        let now = begin_wave(pass, w, &mut running, &mut todo, fail_run)?;
         round_wait(pass, w, &mut running, &todo)?;
-        w.done.extend(running.into_iter().map(|l| (l.i, l)));
+        w.done.extend(running.drain(..).map(|l| (l.i, l)));
         w.mark("launches");
         finish_wave(pass, w, &now, fail_run, &mut post)?;
         w.mark("finish");
@@ -419,20 +446,32 @@ fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
     }
     give_back(pass, &todo);
     push_wait(&mut w.push);
-    if !w.pull.is_empty() {
-        round_push(
-            "after their starts",
-            &post.join(" "),
-            "its worker's pull below reads each one",
-        );
-    }
-    w.mark("push_after");
-    w.pull_secs = round_pull(&w.pull);
-    w.mark("pull");
+    w.mark("finish");
     if !pass.dry {
-        round_steps_say(pass, w);
+        let tail = round_tail(pass, w, post);
+        pass.tails.start(tail);
     }
     Ok(i32::from(w.stop))
+}
+
+/// What is left of a round once its launches are finished (roundtail.rs), which runs beside the next round.
+fn round_tail(pass: &Pass, w: &mut Wave, post: Vec<String>) -> RoundTail {
+    let launches = live_picks(&pass.round)
+        .filter_map(|(i, p)| {
+            let host = if p.host.is_empty() { "local" } else { &p.host };
+            let l = w.done.get(&i)?;
+            Some((p.slug.clone(), host.to_owned(), l.secs))
+        })
+        .collect();
+    RoundTail {
+        since: Instant::now(),
+        post,
+        pull: std::mem::take(&mut w.pull),
+        launches,
+        pick: pass.round.rd_pick,
+        phases: std::mem::take(&mut w.rs),
+        nested: pass.round.kick_serving,
+    }
 }
 
 /// Finish a wave's launches in pick order (start_round_one), each worker start noted for the round's push
@@ -478,7 +517,7 @@ fn give_back(pass: &mut Pass, todo: &[usize]) {
 /// How many of the `left` picks the next wave launches: all of them, unless the pass has started nothing on
 /// hosts it cannot trust yet or launches are failing, when no more than the failures `fail_run` has left (one
 /// at the least).
-fn wave_size(left: usize, untrusted: bool, fails: i64, fail_run: i64) -> usize {
+pub(super) fn wave_size(left: usize, untrusted: bool, fails: i64, fail_run: i64) -> usize {
     if !untrusted && fails == 0 {
         return left;
     }
@@ -487,7 +526,7 @@ fn wave_size(left: usize, untrusted: bool, fails: i64, fail_run: i64) -> usize {
 }
 
 /// A finished launch's stdout and stderr, replayed in pick order as the bash's `cat` did.
-fn replay(dir: &Path, i: usize) {
+pub(super) fn replay(dir: &Path, i: usize) {
     let out = std::fs::read_to_string(dir.join(format!("{i}.out"))).unwrap_or_default();
     fleet_base::call::put(&out);
     let err = std::fs::read_to_string(dir.join(format!("{i}.err"))).unwrap_or_default();
@@ -502,7 +541,7 @@ fn launch_wave(
     pass: &mut Pass,
     dir: &Path,
     wave: &[usize],
-    push: &mut Option<JoinHandle<()>>,
+    push: &mut Option<Beside>,
 ) -> Result<Vec<Launch>, String> {
     fleet_base::signals::stop_if_caught(); // a step edge for a TERM (passentry.rs guarded): no wave launches after one
     let (table, env) = place_input(pass);
@@ -525,7 +564,7 @@ fn launch_wave(
 /// command) as a child beside the wave's others: its stdout and stderr go to <dir>/<i>.out and .err for
 /// start_round_run to replay in pick order. A dry run launches nothing and reads as started. START_PULL leaves
 /// the worker's store pull to the round, once a worker for all its starts.
-fn start_item_launch(
+pub(super) fn start_item_launch(
     pass: &Pass,
     i: usize,
     dir: &Path,
@@ -633,6 +672,13 @@ fn round_wait(
     rc
 }
 
+/// roundnext.rs `next` off Linux, which has no pidfd or inotify: it cannot watch, so serve_wait ends the watching
+/// and the round waits for its launches.
+#[cfg(not(target_os = "linux"))]
+fn round_next(_: i32, _: &[i32], _: &Path, _: &str) -> std::io::Result<Vec<String>> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// The round's picks not finished yet (start_round_run's todo): the wave's, its exit once reaped, and the later
 /// waves', which wait for theirs.
 fn unfinished(running: &[Launch], later: &[usize]) -> Vec<Unfinished> {
@@ -666,7 +712,7 @@ fn serve_wait(
         if pids.is_empty() {
             break;
         }
-        let next = roundnext::next(me, &pids, &wake, &served).unwrap_or_default();
+        let next = round_next(me, &pids, &wake, &served).unwrap_or_default();
         if next.is_empty() {
             w.serve = false;
             let at = wake.display();
@@ -681,7 +727,7 @@ fn serve_wait(
         if !next.iter().any(|n| n == "wake") || running.iter().all(|l| l.child.is_none()) {
             continue;
         }
-        served = roundnext::mtime(&wake);
+        served = kickwake::mtime(&wake);
         // start_items' room (this round's caller) was read before the serve's starts, so they come off it.
         let started = pass.run.started;
         let rc = kick_serve(pass, &unfinished(running, later))?;
@@ -962,227 +1008,24 @@ pub fn slot_full(pass: &mut Pass, host: &str, dir: &str) -> Result<i32, String> 
 }
 
 /// lib/core.sh:402 `item_pinned` <item json> -- rc 0 when the item names a harness other than claude (or
-/// claude-cloud) that no route recorded (`routed:`): pinned by hand, so a requeue keeps it.
+/// claude-cloud) that no route recorded (`routed:`): pinned by hand, so a requeue keeps it. One its
+/// worker names (stage_worker.rs) other than claude counts too: model-lane picks for neither.
 pub fn item_pinned(_pass: &mut Pass, item: &str) -> Result<i32, String> {
     let it = json::parse(item.trim()).unwrap_or(Value::Null);
-    let agent = match key_text(&it, "agent") {
-        a if a.is_empty() => "claude".to_owned(),
-        a => a,
+    let worker = super::stage_worker::harness(&it);
+    let pinned = if worker.is_empty() {
+        super::routing::own_harness(&it)
+    } else {
+        worker != "claude"
     };
-    let pinned = agent != "claude" && agent != "claude-cloud" && agent != key_text(&it, "routed");
     Ok(i32::from(!pinned))
 }
 
-/// lib/queue.sh:474 `round_push` <when> <slugs> <then> -- the one store push of a round's worker starts on its
-/// side <when> of their launches, saying its seconds, and when it did not confirm, that origin may not hold
-/// them and <then>.
-fn round_push(when: &str, slugs: &str, then: &str) {
-    let t = Instant::now();
-    let ok = startfresh::store_push();
-    let s = t.elapsed().as_secs();
-    let line = if ok {
-        format!("start: store push for {slugs} {when}: {s}s")
-    } else {
-        format!("start: store push for {slugs} {when} did not confirm (exit or timeout) in {s}s, so origin may not hold them yet; {then}")
-    };
-    say(sys::TOOL, &line);
-}
-
-/// Wait for the round's push before its launches (waves), once.
-fn push_wait(push: &mut Option<JoinHandle<()>>) {
+/// Wait for the round's push before its launches (waves), once, and say what it said.
+fn push_wait(push: &mut Option<Beside>) {
     if let Some(running) = push.take() {
-        let _ = running.join();
+        say_ended(&running.join().unwrap_or_default());
     }
-}
-
-/// lib/queue.sh:483 `round_pull` -- each worker a round's starts went to pulls its store once for all of them,
-/// the workers at once, each saying its seconds; answers them by host for the round's steps line.
-fn round_pull(pull: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, u64> {
-    std::thread::scope(|s| {
-        let pulls: Vec<_> = pull
-            .iter()
-            .map(|(host, slugs)| {
-                s.spawn(move || {
-                    let t = Instant::now();
-                    let items: Vec<&str> = slugs.iter().map(String::as_str).collect();
-                    startfresh::worker_pull(host, &items);
-                    let secs = t.elapsed().as_secs();
-                    let line = format!(
-                        "start: store pull on {host} for {}: {secs}s",
-                        items.join(" ")
-                    );
-                    say(sys::TOOL, &line);
-                    (host.clone(), secs)
-                })
-            })
-            .collect();
-        pulls.into_iter().filter_map(|h| h.join().ok()).collect()
-    })
-}
-
-/// What one round's steps line and record read: its picks' launches and pulls, and its phase seconds.
-struct Steps<'a> {
-    /// The round's starts: (slug, host or `local`, launch seconds), in pick order.
-    launches: Vec<(&'a str, &'a str, u64)>,
-    pulls: &'a BTreeMap<String, u64>,
-    pick: u64,
-    rs: &'a BTreeMap<&'static str, u64>,
-}
-
-impl Steps<'_> {
-    fn phase(&self, p: &str) -> u64 {
-        self.rs.get(p).copied().unwrap_or(0)
-    }
-
-    fn total(&self) -> u64 {
-        let phases = ["push_before", "launches", "finish", "push_after", "pull"];
-        self.pick + phases.iter().map(|p| self.phase(p)).sum::<u64>()
-    }
-
-    /// The slowest launch, the first of a tie.
-    fn slowest(&self) -> Option<(&str, &str, u64)> {
-        self.launches
-            .iter()
-            .copied()
-            .reduce(|a, b| if b.2 > a.2 { b } else { a })
-    }
-
-    /// Each host's slowest launch.
-    fn by_host(&self) -> BTreeMap<&str, u64> {
-        let mut hl: BTreeMap<&str, u64> = BTreeMap::new();
-        for &(_, h, s) in &self.launches {
-            let e = hl.entry(h).or_insert(s);
-            *e = (*e).max(s);
-        }
-        hl
-    }
-
-    /// The `round steps:` line, as `kick steps:` is a kick's.
-    fn line(&self) -> String {
-        let mut line = format!(
-            "{} starts, pick {}s, push before {}s, launches {}s",
-            self.launches.len(),
-            self.pick,
-            self.phase("push_before"),
-            self.phase("launches")
-        );
-        if let Some((slug, host, _)) = self.slowest() {
-            line += &format!(" (slowest {slug} on {host})");
-        }
-        line += &format!(
-            ", finish {}s, push after {}s, pull {}s",
-            self.phase("finish"),
-            self.phase("push_after"),
-            self.phase("pull")
-        );
-        if let Some((h, _)) = self
-            .pulls
-            .iter()
-            .reduce(|a, b| if b.1 > a.1 { b } else { a })
-        {
-            line += &format!(" (slowest {h})");
-        }
-        line += &format!("; {}s in all", self.total());
-        let by: Vec<String> = self
-            .by_host()
-            .iter()
-            .map(|(h, s)| format!("launch {h} {s}s"))
-            .chain(self.pulls.iter().map(|(h, s)| format!("pull {h} {s}s")))
-            .collect();
-        if !by.is_empty() {
-            line += &format!("; by host: {}", by.join(", "));
-        }
-        line
-    }
-
-    /// The record `stats --kick` reads: {ts, starts, secs, phases, nested, launch, pull, slowest}.
-    fn record(&self, ts: &str, nested: bool) -> Value {
-        let n = |s: u64| Value::Num(s as f64);
-        let hosts =
-            |m: Vec<(&str, u64)>| Value::obj(m.into_iter().map(|(h, s)| (h, n(s))).collect());
-        let phases = ["push_before", "launches", "finish", "push_after", "pull"];
-        let mut ph = vec![("pick", n(self.pick))];
-        ph.extend(phases.iter().map(|p| (*p, n(self.phase(p)))));
-        let (si, sh, ss) = self.slowest().unwrap_or(("", "", 0));
-        Value::obj(vec![
-            ("ts", Value::Str(ts.to_owned())),
-            ("starts", n(self.launches.len() as u64)),
-            ("secs", n(self.total())),
-            ("phases", Value::obj(ph)),
-            ("nested", Value::Bool(nested)),
-            ("launch", hosts(self.by_host().into_iter().collect())),
-            (
-                "pull",
-                hosts(self.pulls.iter().map(|(h, s)| (h.as_str(), *s)).collect()),
-            ),
-            (
-                "slowest",
-                Value::obj(vec![
-                    ("item", Value::Str(si.to_owned())),
-                    ("host", Value::Str(sh.to_owned())),
-                    ("secs", n(ss)),
-                ]),
-            ),
-        ])
-    }
-}
-
-/// lib/queue.sh:366 `round_steps_say` -- one `round steps:` line for the round just run: its starts, each phase's
-/// seconds, the slowest launch with its item and host, the slowest worker pull, and each host's slowest launch and
-/// pull (ar-9010). Rounds of 2 or more starts are kept in ROUND_STEPS_LOG for `stats --kick`, a serve's flagged
-/// nested: its seconds are also inside the outer round's launches.
-fn round_steps_say(pass: &Pass, w: &Wave) {
-    let launches = live_picks(&pass.round)
-        .filter_map(|(i, p)| {
-            let host = if p.host.is_empty() { "local" } else { &p.host };
-            w.done.get(&i).map(|l| (p.slug.as_str(), host, l.secs))
-        })
-        .collect();
-    let steps = Steps {
-        launches,
-        pulls: &w.pull_secs,
-        pick: pass.round.rd_pick,
-        rs: &w.rs,
-    };
-    say(sys::TOOL, &format!("round steps: {}", steps.line()));
-    if steps.launches.len() >= 2 {
-        let ts = fleet_base::clock::local_iso(fleet_base::clock::now());
-        let line = steps.record(&ts, pass.round.kick_serving).to_json();
-        round_steps_record(&round_steps_log(), &line);
-    }
-}
-
-/// lib/queue.sh:401 `round_steps_record` -- append the round's line, cut to ROUND_STEPS_KEEP lines once it is 100
-/// over; a failed write is no failure of the round.
-fn round_steps_record(log: &Path, line: &str) {
-    use std::io::Write;
-    let appended = log
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| {
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(log)?;
-            writeln!(f, "{line}")
-        });
-    if appended.is_err() {
-        let at = log.display();
-        say(
-            sys::TOOL,
-            &format!("round steps: cannot append to {at}, so stats --kick will not see this round"),
-        );
-        return;
-    }
-    let Ok(text) = std::fs::read_to_string(log) else {
-        return;
-    };
-    let lines: Vec<&str> = text.lines().collect();
-    if lines.len() <= ROUND_STEPS_KEEP + 100 {
-        return;
-    }
-    let kept = lines[lines.len() - ROUND_STEPS_KEEP..].join("\n") + "\n";
-    let _ = super::headroom::write_file(&log.to_string_lossy(), &kept);
 }
 
 /// lib/queue.sh:520 `start_failed_end` <rc> -- the rc a pass or kick ends with: one that went on past failed
@@ -1325,61 +1168,6 @@ mod tests {
         assert_eq!(rc(&mut pass, r#"{"agent":"claude-cloud"}"#), 1);
         assert_eq!(rc(&mut pass, r#"{}"#), 1);
         assert_eq!(rc(&mut pass, r#"{"agent":"codex","routed":"codex"}"#), 1);
-    }
-
-    #[test]
-    fn the_steps_line_names_the_slowest_launch_and_pull_and_each_host() {
-        let rs: BTreeMap<&'static str, u64> = [
-            ("push_before", 2),
-            ("launches", 30),
-            ("finish", 1),
-            ("push_after", 3),
-            ("pull", 9),
-        ]
-        .into_iter()
-        .collect();
-        let pulls: BTreeMap<String, u64> = [("w1".to_string(), 9)].into_iter().collect();
-        let steps = Steps {
-            launches: vec![("a", "local", 12), ("b", "w1", 30), ("c", "w1", 20)],
-            pulls: &pulls,
-            pick: 5,
-            rs: &rs,
-        };
-        assert_eq!(
-            steps.line(),
-            "3 starts, pick 5s, push before 2s, launches 30s (slowest b on w1), finish 1s, push after 3s, pull 9s (slowest w1); 50s in all; by host: launch local 12s, launch w1 30s, pull w1 9s"
-        );
-        let rec = steps.record("2026-12-30T10:00:00+00:00", false).to_json();
-        assert!(rec.starts_with(r#"{"ts":"2026-12-30T10:00:00+00:00","starts":3,"secs":50,"phases":{"pick":5,"push_before":2"#), "{rec}");
-        assert!(rec.contains(r#""launch":{"local":12,"w1":30},"pull":{"w1":9},"slowest":{"item":"b","host":"w1","secs":30}"#), "{rec}");
-        // NEGATIVE CONTROL: a round with no pull names no slowest pull
-        let none = BTreeMap::new();
-        let bare = Steps {
-            pulls: &none,
-            ..steps
-        };
-        assert!(!bare.line().contains("(slowest w1)"));
-    }
-
-    #[test]
-    fn the_steps_log_is_cut_to_its_keep_once_it_is_100_over() {
-        let dir = std::env::temp_dir().join(format!("kicklaunch-steps-{}", std::process::id()));
-        let log = dir.join("round-steps.jsonl");
-        let _ = std::fs::remove_dir_all(&dir);
-        for k in 0..=ROUND_STEPS_KEEP + 100 {
-            round_steps_record(&log, &format!("{{\"k\":{k}}}"));
-        }
-        let text = std::fs::read_to_string(&log).unwrap();
-        assert_eq!(text.lines().count(), ROUND_STEPS_KEEP);
-        assert_eq!(
-            text.lines().last().unwrap(),
-            format!("{{\"k\":{}}}", ROUND_STEPS_KEEP + 100)
-        );
-        // NEGATIVE CONTROL: a log under the mark keeps every line
-        let short = dir.join("short.jsonl");
-        round_steps_record(&short, "{}");
-        assert_eq!(std::fs::read_to_string(&short).unwrap(), "{}\n");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

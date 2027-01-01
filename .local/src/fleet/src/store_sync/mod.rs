@@ -1,6 +1,6 @@
 //! store-sync's rules that read and write git objects, for the bash engine (`.local/bin/store-sync`), which calls
 //! them through `agent-core store-sync` (its `rs`): the ask and hold merge drivers ([`merge_ask`], [`merge_hold`]), the lost-copy
-//! last resort of every driver ([`keep_ours`]), and the queue twins and requeues a merge settles ([`twins`]).
+//! last resort of every driver ([`keep_ours`]), how often a background sync commits ([`pace`]), and the queue twins and requeues a merge settles ([`twins`]).
 //!
 //! The engine passes its state in the environment: STORE (the clone), SYNC_DIR (its `.sync`, where `sync.log`
 //! and `lost/` live), HOST_TAG (the log's host) and STORE_NAME (`agent` or `notes`). Its lock fds are closed for this process (`rs`), so a git here holds none of them.
@@ -11,12 +11,14 @@ pub mod merge_ask;
 pub mod merge_hold;
 pub mod merge_item;
 pub mod merge_plan;
+pub mod pace;
 pub mod renumber;
 pub mod settle;
 pub mod twins;
 
 use crate::hold::text::field_of as field;
 use agent_core::forge::remote::git_cmd;
+use agent_core::scratch::RunDir;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -94,18 +96,11 @@ impl Ctx {
             .collect()
     }
 
-    /// A temp path inside the clone's git dir, removed when dropped: a name only (`mk_dir` false, for an index
-    /// read-tree writes), or a fresh directory.
-    fn scratch(&self, mk_dir: bool) -> Option<Scratch> {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static N: AtomicUsize = AtomicUsize::new(0);
+    /// A temp dir inside the clone's git dir, removed when dropped (an index read-tree writes goes in it as
+    /// a file of its own).
+    fn scratch(&self) -> Option<RunDir> {
         let dir = self.text(&["rev-parse", "--absolute-git-dir"], None)?;
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let p = PathBuf::from(dir).join(format!("store-sync-rs.{}.{n}", std::process::id()));
-        if mk_dir {
-            std::fs::create_dir(&p).ok()?;
-        }
-        Some(Scratch(p))
+        RunDir::under(Path::new(&dir), "store-sync-rs").ok()
     }
 
     /// A line in sync.log as the engine's `log` writes it (`[date] [host] msg`); `loud` also prints it on
@@ -120,21 +115,12 @@ impl Ctx {
             .append(true)
             .open(self.sync_dir.join("sync.log"))
         {
+            // lossy: one log line; a loud one is on stderr too.
             let _ = writeln!(f, "[{at}] [{}] {msg}", self.host);
         }
         if loud {
             eprintln!("{msg}");
         }
-    }
-}
-
-/// A temp path removed on drop, file or directory.
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-        let _ = std::fs::remove_file(&self.0);
     }
 }
 

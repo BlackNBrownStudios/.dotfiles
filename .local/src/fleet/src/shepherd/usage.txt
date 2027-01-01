@@ -80,8 +80,8 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          only after GHOST_AGE_H; else it is logged as would-cancel (dry run).
                          Every run calls it first; exit 1 when the exporter is unreadable
   fleet-shepherd post-checkout <old> <new> <flag>
-                         git's post-checkout hook (.githooks/post-checkout links here, and a call by that
-                         name runs it): a branch checkout that leaves ~/.dotfiles off its default branch
+                         git's post-checkout hook (.githooks/post-checkout runs the deployed checkout's
+                         build of it): a branch checkout that leaves ~/.dotfiles off its default branch
                          appends who moved it to $LEDGER/checkout-moves.tsv, the CHECKOUT row's actor
   fleet-shepherd lease   record that this session is the shepherd pass running now and tag its
                          tmux pane @shepherd; every pass calls it first (fleet-lead, pass step 0)
@@ -89,7 +89,8 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          that holds the lease when another live one does. lease, skip, log and
                          fleet-sessions mark and escalate refuse the same way
   fleet-shepherd log [--heading] <text>
-                         append to the rundown ($LEDGER/log.md) stamped with the clock's
+                         append to the rundown ($LEDGER/log.md, kept as one segment
+                         per machine in log.d/) stamped with the clock's
                          time: a `## <date time> <text>` heading, or a `- <time>: <text>` line
   fleet-shepherd log - < lines
                          one `- <time>: <line>` per stdin line, so a pass logs its moves

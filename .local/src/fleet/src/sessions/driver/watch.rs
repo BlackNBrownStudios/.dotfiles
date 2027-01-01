@@ -4,7 +4,9 @@
 
 use super::super::tick;
 use super::{lease_held, now};
+use crate::hosts::this_host;
 use crate::shepherd::marks::{self, Ledger};
+use agent_core::seglog;
 use std::path::Path;
 
 /// The sweep a tick makes once it holds `watch.lock` and the lease, under this minute's stamp: a
@@ -82,14 +84,14 @@ fn log(l: &Ledger, prev: &str, cur: &str, stamp: &str) {
     if moved.is_empty() {
         return;
     }
-    if let Err(e) = agent_core::files::append(&l.dir.join("watch.log"), &moved) {
+    if let Err(e) = seglog::watch_log(l.dir).append(&this_host(), &moved, seglog::cap_bytes()) {
         eprintln!("fleet-sessions: watch.log: {e}");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::section;
+    use super::{section, this_host};
     use crate::shepherd::marks::Ledger;
     use fleet_base::test_util::Scratch;
     use std::cell::Cell;
@@ -117,6 +119,13 @@ mod tests {
         }
     }
 
+    /// What the ledger's watch.log holds; empty when nothing was logged.
+    fn logged(l: &Ledger) -> String {
+        agent_core::seglog::watch_log(l.dir)
+            .read()
+            .unwrap_or_default()
+    }
+
     #[test]
     fn a_first_tick_only_records_the_cells_and_prunes_nothing() {
         let s = Scratch::new("tick-first");
@@ -129,7 +138,7 @@ mod tests {
             std::fs::read_to_string(l.dir.join("watch.state")).unwrap(),
             line("a", "t:1", "WORKING")
         );
-        assert!(!l.dir.join("watch.log").exists() && !pruned.get());
+        assert!(logged(&l).is_empty() && !pruned.get());
     }
 
     #[test]
@@ -145,7 +154,7 @@ mod tests {
             pruned.set(true)
         })
         .unwrap();
-        let log = std::fs::read_to_string(l.dir.join("watch.log")).unwrap();
+        let log = logged(&l);
         assert!(log.starts_with("2026-12-21 08:00  t:1"), "{log:?}");
         assert!(pruned.get());
         assert_eq!(
@@ -154,10 +163,11 @@ mod tests {
         );
         // a second tick with nothing moved logs nothing more
         section(&l, &cur, &blind, "2026-12-21 08:01", |_| ()).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(l.dir.join("watch.log")).unwrap(),
-            log
-        );
+        assert_eq!(logged(&l), log);
+        // it is this machine's live segment, and the one shared file is not written
+        let live = format!("watch.d/live-{}.log", this_host());
+        assert_eq!(std::fs::read_to_string(l.dir.join(live)).unwrap(), log);
+        assert!(!l.dir.join("watch.log").exists());
     }
 
     #[test]
@@ -173,7 +183,7 @@ mod tests {
         std::fs::write(&cur, line("a", "t:1", "NEEDS") + &line("b", "t:2", "NEEDS")).unwrap();
         std::fs::write(&blind, "a\n").unwrap();
         section(&l, &cur, &blind, "now", |_| ()).unwrap();
-        let log = std::fs::read_to_string(l.dir.join("watch.log")).unwrap();
+        let log = logged(&l);
         assert!(log.contains("t:2") && !log.contains("t:1"), "{log:?}");
         assert_eq!(
             std::fs::read_to_string(l.dir.join("watch.state")).unwrap(),
@@ -188,7 +198,7 @@ mod tests {
         .unwrap();
         std::fs::write(&blind2, "").unwrap();
         section(&l, &cur2, &blind2, "later", |_| ()).unwrap();
-        let log = std::fs::read_to_string(l.dir.join("watch.log")).unwrap();
+        let log = logged(&l);
         assert!(log.contains("later  t:1"), "{log:?}");
     }
 }

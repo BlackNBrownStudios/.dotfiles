@@ -96,10 +96,6 @@ impl Reads for Real<'_> {
         self.ledger.escalated(sid, fact)
     }
 
-    fn closed(&self, sid: &str) -> bool {
-        self.ledger.closed.join(sid).exists()
-    }
-
     fn labels(&self, sid: &str) -> String {
         self.ledger.labels_of(sid)
     }

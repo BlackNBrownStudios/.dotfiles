@@ -19,8 +19,9 @@
 //!   taken, with an `unreadable:` line (Sentinel reads it UNKNOWN, not a trip).
 //!
 //! Env: AGENT_WEB_DEPLOY_CHECK_CONF (the conf), AGENT_WEB_SHOT (the agent-web-shot to run, default
-//! this checkout's), AGENT_AUDIT_LOG (the audit log, default actions.jsonl in the audit store).
+//! this checkout's), AGENT_AUDIT_LOG (the audit log's one-file path, default actions.jsonl in the audit store).
 
+use agent_core::scratch::RunDir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -168,19 +169,8 @@ fn shot(local: Option<&Path>, budget: u64, secs: Option<u64>, tmp: &Path) -> Sho
 }
 
 /// A temp dir of the check's own under /tmp, removed when dropped.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(prefix: &str) -> Option<TempDir> {
-        let p = PathBuf::from(format!("/tmp/{prefix}.{}", std::process::id()));
-        std::fs::create_dir(&p).ok().map(|()| TempDir(p))
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn temp_dir(prefix: &str) -> Option<RunDir> {
+    RunDir::under(Path::new("/tmp"), prefix).ok()
 }
 
 pub mod deploy {
@@ -259,7 +249,7 @@ pub mod deploy {
 
     pub fn run(_args: &[String]) -> i32 {
         let local = fleet_base::checkout::local().ok();
-        let Some(tmp) = TempDir::new("agent-web-deploy-check") else {
+        let Some(tmp) = temp_dir("agent-web-deploy-check") else {
             return die("cannot make a temp dir in /tmp");
         };
         let conf = conf_path(local.as_deref());
@@ -280,7 +270,7 @@ pub mod deploy {
         }
         let (mut rc, mut summary) = (0, Vec::new());
         for (name, budget) in [("cold", cold), ("warm", warm)] {
-            let s = shot(local.as_deref(), budget, None, &tmp.0);
+            let s = shot(local.as_deref(), budget, None, &tmp);
             if !s.out.is_empty() {
                 println!("{}", s.out);
             }
@@ -324,14 +314,6 @@ pub mod seat {
         Ok(out)
     }
 
-    fn audit_log() -> Option<PathBuf> {
-        env_set("AGENT_AUDIT_LOG").map(PathBuf::from).or_else(|| {
-            agent_core::store::dir("audit")
-                .ok()
-                .map(|d| d.join("actions.jsonl"))
-        })
-    }
-
     fn tabs(local: Option<&Path>, unread: &mut Vec<String>, reasons: &mut Vec<String>) {
         let conf = conf_path(local);
         let Some(warm) = std::fs::read_to_string(&conf)
@@ -341,11 +323,11 @@ pub mod seat {
             unread.push(format!("no numeric WARM_MS in {}", conf.display()));
             return;
         };
-        let Some(tmp) = TempDir::new("agent-web-seat") else {
+        let Some(tmp) = temp_dir("agent-web-seat") else {
             unread.push("cannot make a temp dir in /tmp".into());
             return;
         };
-        let s = shot(local, warm, Some(SHOT_SECS), &tmp.0);
+        let s = shot(local, warm, Some(SHOT_SECS), &tmp);
         let n = s.timed_count();
         if s.rc == 0 && n > 0 {
             println!("tabs: {n} under {warm} ms, slowest {}", s.slowest);
@@ -360,10 +342,11 @@ pub mod seat {
     }
 
     fn commands(now: i64, unread: &mut Vec<String>, reasons: &mut Vec<String>) {
-        let log = audit_log();
-        let Some(text) = log.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) else {
-            let shown = log.map_or_else(|| "actions.jsonl".into(), |p| p.display().to_string());
-            unread.push(format!("no audit log at {shown}"));
+        let Ok(text) = agent_core::audit::read() else {
+            unread.push(format!(
+                "no audit log at {}",
+                agent_core::audit::path().display()
+            ));
             return;
         };
         let mut since = now - SEAT_HOURS * 3600;
@@ -380,7 +363,7 @@ pub mod seat {
         let Ok(failed) = failed(&text, since) else {
             unread.push(format!(
                 "{} is not one JSON entry a line",
-                log.unwrap().display()
+                agent_core::audit::path().display()
             ));
             return;
         };

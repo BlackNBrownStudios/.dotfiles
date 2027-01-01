@@ -102,7 +102,6 @@ pub fn cause_key(c: &str) -> Option<String> {
 /// "id TAB key" for each open or started row fleet-bench filed with a cause, from `notes ptask
 /// <board> --owner agent list --all`'s rows; the key is read off the cause, whatever the title says.
 fn rowed(rows: &str) -> Vec<String> {
-    let id = Ere::new("<!-- id:([a-z]+-[0-9]+)");
     let comment = Ere::new("<!--.*-->");
     let open = Ere::new(r"^- \[[ /]\]");
     let (cause_re, origin_re) = (
@@ -119,10 +118,11 @@ fn rowed(rows: &str) -> Vec<String> {
                     .map(|t| t[t.find(':').unwrap_or(0) + 1..].to_string())
             };
             let (cause, origin) = (token(&cause_re)?, token(&origin_re)?);
-            if !open.is_match(raw) || origin != "fleet-bench" || !id.is_match(raw) {
+            if !open.is_match(raw) || origin != "fleet-bench" {
                 return None;
             }
-            Some(format!("{}\t{}", id.group(raw, 1), cause_key(&cause)?))
+            let id = agent_core::sheet_rows::row_id(raw)?;
+            Some(format!("{id}\t{}", cause_key(&cause)?))
         })
         .collect()
 }
@@ -191,7 +191,7 @@ pub fn reds_json(cache: &Cache, now: i64, days: i64) -> Result<(Vec<Value>, bool
         }
         _ => String::new(),
     };
-    let moved = hold::ci_moved(&ledger_runs);
+    let moved = hold::reds_moved(&ledger_runs, &ledger, &items);
     let lines = |t: &str| -> Vec<String> {
         t.lines()
             .filter(|l| !l.is_empty())
@@ -337,7 +337,7 @@ fn reds_flag(
 
 /// Runs a scoring op, then prints its JSON or its table op's text.
 fn score(args: Vec<String>, json: bool, table: &str) -> i32 {
-    let (rc, j) = io::store(&args, b"");
+    let (rc, j) = crate::bench::cli::answer(&args, b"", false);
     if rc != 0 {
         return rc;
     }
@@ -345,7 +345,7 @@ fn score(args: Vec<String>, json: bool, table: &str) -> i32 {
         io::out(&j);
         return 0;
     }
-    let (rc, text) = io::store(&[table.into()], j.as_bytes());
+    let (rc, text) = crate::bench::cli::answer(&[table.into()], j.as_bytes(), false);
     io::out(&text);
     rc
 }
@@ -550,6 +550,11 @@ mod tests {
         ]
         .join("\n");
         assert_eq!(rowed(&rows), vec!["ar-12\tfix(runner): a b".to_string()]);
+        // NEGATIVE CONTROL: a token that only opens like a row id is none, so its row is not read
+        for id in ["abcdef-1", "ar-12x"] {
+            let odd = row(" ", "fleet-bench").replace("id:ar-12 ", &format!("id:{id} "));
+            assert_eq!(rowed(&odd), Vec::<String>::new(), "{id}");
+        }
     }
 
     #[test]

@@ -21,6 +21,10 @@
 # the image it runs now; one with none, or with a report for an older tag, is named on an
 # `unreadable` line. Bare Pods and Jobs are left out: they come and go faster than a scan.
 #
+# A workload whose pods changed under PENDING_S ago is named `pending` instead: its first scan is
+# still queued, or was lost and waits for home-config's hourly cluster-janitor rescan. Without this
+# every deploy near a probe read as a broken scanner (ar-12000).
+#
 # Lowering the bound by hand from one reading is how it went wrong: a report expires every 24h and
 # is rescanned two at a time, so for minutes at a stretch an image counts 0, and on 2026-11-29 a
 # bound of 173 was set from a 169 read through a grep that hid frigate's unreadable line. Its reset
@@ -32,12 +36,17 @@
 #   trivy-criticals [--context <kube context>] [--max <n>]
 #   trivy-criticals [--context <kube context>] --ratchet <watch manifest>
 # Prints one line per image with a fixable critical, most first, one `unreadable  <ns>/<kind>/<name>
-# <image>` line per workload container with no current report, then the totals. With any
-# unreadable, a last `unreadable: ` line says the count is short.
+# <image>` (or `pending  ...`) line per workload container with no current report, then the totals.
+# With any unreadable, a last `unreadable: ` line says the count is short.
 # Exit: 0 at or under --max (any count, without it), 1 above it (a short count above the bound is
 # still above it), 2 a workload has no current report or the reports could not be read; exit 2
-# comes before 0 with or without --max. --ratchet exits the same, and lowers the bound only on 0.
+# comes before 0 with or without --max. A pending workload alone exits 0. --ratchet exits the same,
+# but 2 on a pending one too, and lowers the bound only on 0.
 set -uo pipefail
+
+# One repair cycle of the rescan: 45m settle + up to 60m to its next hourly run + the scan itself.
+# measured: 30 first scans on 2027-01-01 took a median of 8 min and at most 76.
+PENDING_S=7200
 
 ctx="" max="" ratchet=""
 while [ $# -gt 0 ]; do
@@ -71,9 +80,9 @@ unreadable() { echo "Trivy vulnerability reports on $ctx could not be read"; exi
 k() { kubectl --context "$ctx" --request-timeout=60s get "$@" -o json; }
 # --slurpfile, not --argjson: the workload list is megabytes, past one argument's size limit
 if ! reports="$(k vulnerabilityreports -A)" \
-   || ! workloads="$(k replicasets,statefulsets,daemonsets,cronjobs -A)" \
+   || ! workloads="$(k replicasets,statefulsets,daemonsets,cronjobs -A --show-managed-fields)" \
    || ! operator="$(k deployment -n trivy-system trivy-operator)" \
-   || ! out="$(jq -r --slurpfile w <(printf '%s' "$workloads") --slurpfile op <(printf '%s' "$operator") '
+   || ! out="$(jq -r --arg pending "$PENDING_S" --slurpfile w <(printf '%s' "$workloads") --slurpfile op <(printf '%s' "$operator") '
       # an operator with no exclude list set as a plain value would read as excluding nothing; an
       # empty target list (all namespaces) has no value at all
       def nslist($n; $need): [$op[0].spec.template.spec.containers[].env[]? | select(.name == $n) | .value]
@@ -93,10 +102,15 @@ if ! reports="$(k vulnerabilityreports -A)" \
       # the tag of a report: a digest-pinned image gets one of <repo>:<tag>, so it is what follows the
       # last colon; matching and counting both read it here, so one image is never two names
       def tagof: .artifact.tag // "" | split(":") | last // "";
+      # when its pods last changed: a ReplicaSet never changes its template, the other kinds are edited
+      # in place, so theirs is the last write that was not a status update
+      def rolled: (if .kind == "ReplicaSet" then .metadata.creationTimestamp
+                   else [.metadata.managedFields[]? | select(.subresource == null) | .time // empty] | max end)
+        | if . then fromdate else 0 end;
       nslist("OPERATOR_EXCLUDE_NAMESPACES"; true) as $skip | nslist("OPERATOR_TARGET_NAMESPACES"; false) as $only
       | [$w[0].items[] | select(.kind == "ReplicaSet" and (.spec.replicas // 0) == 0)
          | .metadata.namespace + "/" + .metadata.name] as $idle
-      | [ $w[0].items[] | .kind as $k | .metadata as $m
+      | [ $w[0].items[] | .kind as $k | .metadata as $m | (now - rolled < ($pending | tonumber)) as $fresh
           | select(any($skip[]; glob($m.namespace)) | not)
           | select(($only | length) == 0 or any($only[]; glob($m.namespace)))
           | select(if $k == "ReplicaSet" then (.spec.replicas // 0) > 0
@@ -106,7 +120,7 @@ if ! reports="$(k vulnerabilityreports -A)" \
                    else false end)
           | (if $k == "CronJob" then .spec.jobTemplate.spec.template.spec else .spec.template.spec end) as $s
           | (($s.initContainers // []) + ($s.containers // []))[]
-          | {key: "\($k)/\($m.namespace)/\($m.name)/\(.name)", show: "\($m.namespace)/\($k)/\($m.name)", image}
+          | {key: "\($k)/\($m.namespace)/\($m.name)/\(.name)", show: "\($m.namespace)/\($k)/\($m.name)", image, $fresh}
         ] as $want
       | (reduce (.items[] | (.metadata.labels // {}) as $l
            | {key: "\($l["trivy-operator.resource.kind"])/\($l["trivy-operator.resource.namespace"])/\($l["trivy-operator.resource.name"])/\($l["trivy-operator.container.name"])",
@@ -134,17 +148,18 @@ if ! reports="$(k vulnerabilityreports -A)" \
       | group_by([.img, .id]) | map({img: .[0].img, fix: any(.[]; .fix)})
       | (map(select(.fix)) | group_by(.img) | map({img: .[0].img, n: length}) | sort_by(-.n, .img)) as $per
       | ($per[] | "\(.n)\t\(.img)"),
-        ($missing[] | "MISSING\t\(.show)\t\(.image)"),
-        "TOTAL\t\($per | map(.n) | add // 0)\t\($per | length)\t\(map(select(.fix | not)) | length)\t\($missing | length)"
+        ($missing[] | "\(if .fresh then "PENDING" else "MISSING" end)\t\(.show)\t\(.image)"),
+        "TOTAL\t\($per | map(.n) | add // 0)\t\($per | length)\t\(map(select(.fix | not)) | length)\t\($missing | map(select(.fresh | not)) | length)\t\($missing | map(select(.fresh)) | length)"
     ' <<<"$reports")"; then
   unreadable
 fi
 
-total="" images="" nofix="" missing=""
-while IFS=$'\t' read -r n a b c d; do
+total="" images="" nofix="" missing="" pending=""
+while IFS=$'\t' read -r n a b c d e; do
   case "$n" in
-    TOTAL) total="$a" images="$b" nofix="$c" missing="$d" ;;
+    TOTAL) total="$a" images="$b" nofix="$c" missing="$d" pending="$e" ;;
     MISSING) printf 'unreadable  %s  %s\n' "$a" "$b" ;;
+    PENDING) printf 'pending  %s  %s\n' "$a" "$b" ;;
     *) printf '%4d fixable  %s\n' "$n" "$a" ;;
   esac
 done <<<"$out"
@@ -164,6 +179,10 @@ if [ "$missing" -ne 0 ]; then
   exit 2
 fi
 if [ -n "$ratchet" ]; then
+  if [ "$pending" -ne 0 ]; then
+    echo "ratchet: $pending workloads just rolled and wait for a scan, so the bound stays $max; run it again once they have reports"
+    exit 2
+  fi
   if [ "$total" -lt "$max" ]; then
     # written back with cat, not sed -i, so a symlinked or hard-linked manifest stays linked
     new="$(sed -E "s/($bound_re)$max\$/\1$total/" "$ratchet")" && printf '%s\n' "$new" > "$ratchet" \

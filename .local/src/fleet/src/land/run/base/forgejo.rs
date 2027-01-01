@@ -4,9 +4,10 @@
 //! were agent_land_forgejo.bats cases.
 
 use super::super::tests::{scripted, FJ_CHECKS as READ, HEAD};
-use super::super::{Gate, Land, Stop, EX_CONFLICT};
+use super::super::{Gate, Land, EX_CONFLICT};
 use super::catchup::{ABORT, BEHIND, LOOSE, PUSH};
 use super::Up;
+use crate::land::gate::Stop;
 use fleet_base::test_util::calls::Script;
 
 const GREEN: &str =
