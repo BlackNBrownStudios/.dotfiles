@@ -400,6 +400,16 @@ def sync_opts(argv):
     return {"fill_since": fill, **pr_writes(not local)}
 
 
+def print_jobs(argv):
+    """The `jobs` verb: its JSON written a piece at a time, or why not on stderr -> exit code."""
+    rc, out = jobs(argv)
+    if rc:
+        print(out, file=sys.stderr)
+    else:
+        sys.stdout.writelines(out)
+    return rc
+
+
 def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)
@@ -430,12 +440,7 @@ def main(argv):
             print(why, file=sys.stderr)
         return rc
     if argv and argv[0] == "jobs":
-        rc, out = jobs(argv[1:])
-        if rc == 0:
-            sys.stdout.writelines(out)
-        else:
-            print(out, file=sys.stderr)
-        return rc
+        return print_jobs(argv[1:])
     if argv and argv[0] == "sync-prs":
         rc, out = sync_prs_cmd(argv[1:], now())
         if out:

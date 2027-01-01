@@ -765,7 +765,7 @@ fn a_hosts_pass_is_its_slots_last_jobs_before_the_cut_counted_by_verdict() {
         record(2, true, first),
     ]
     .join("\n");
-    let archive = Held::new(&text);
+    let archive = Held::new(text);
     let got = pass_by_runner(&archive, None, NOW, 4).unwrap();
     assert_eq!(
         got.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -820,14 +820,17 @@ fn a_hosts_pass_is_its_slots_last_jobs_before_the_cut_counted_by_verdict() {
         "arc-org-light-runner"
     );
     assert_eq!(slots_of("deskslim-2-light-12345"), "deskslim-2-light");
-    // A broken line mid-archive fails the read; a torn last line is a write in progress.
-    let broken = format!("{text}\nnot json\n{}", record(3, true, vec![]));
-    let broken = Held::new(broken);
+}
+
+#[test]
+fn a_hosts_pass_fails_on_a_broken_line_mid_archive_and_not_on_a_torn_last_one() {
+    let (one, two) = (record(1, true, vec![]), record(2, true, vec![]));
+    let broken = Held::new(format!("{one}\nnot json\n{two}"));
     assert_eq!(
         pass_by_runner(&broken, None, NOW, 4).unwrap_err(),
         format!("{}: job archive lines that do not parse: 1", *broken)
     );
-    let torn = Held::new(format!("{text}\n{{\"forge\""));
+    let torn = Held::new(format!("{one}\n{{\"forge\""));
     assert!(pass_by_runner(&torn, None, NOW, 4).is_ok());
 }
 
