@@ -1,6 +1,6 @@
 //! ar-13251: a fleet-bin download `timeout` cut while GitHub is rate limited holds the land with the reset.
 
-use super::flow::{core_head, g, put, script, Fx};
+use super::flow::{core_head, cut_download, put, script, Fx};
 
 #[test]
 fn a_fleet_bin_download_cut_by_the_guard_while_github_is_rate_limited_holds_with_the_reset_not_a_timeout(
@@ -18,12 +18,7 @@ fn a_fleet_bin_download_cut_by_the_guard_while_github_is_rate_limited_holds_with
     );
     let s = script();
     s.env("GH_CALLS_DIR", &calls);
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.on("run download 11 ", 124, "", "");
-    s.ok("actions/workflows/tests.yml", "");
-    let why = f.refused();
+    let why = cut_download(&mut f, &s);
     let until = fleet_base::clock::local_clock(reset);
     assert!(
         why.contains(&format!("GitHub is marked rate limited until {until}")),

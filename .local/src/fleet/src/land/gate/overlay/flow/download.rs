@@ -13,12 +13,7 @@ fn a_download_the_guard_cut_is_refused_naming_the_limit_never_with_an_empty_erro
         "GH_CALLS_DIR",
         &f.s.0.join("gh-calls").display().to_string(),
     );
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.on("run download 11 ", 124, "", "");
-    s.ok("actions/workflows/tests.yml", "");
-    let why = f.refused();
+    let why = cut_download(&mut f, &s);
     assert!(
         why.contains(&format!("run 11: downloading its fleet-bin: cut by the overlay gate's {CI_TIMEOUT} s limit on a gh call")),
         "{why}"

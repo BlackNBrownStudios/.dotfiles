@@ -952,6 +952,16 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
     g(public, &["commit", "-qm", "the suite runs agent-core"]);
 }
 
+/// The refusal of F's head when the guard cuts the download of its CI run 11 with no word.
+pub(super) fn cut_download(f: &mut Fx, s: &Script) -> String {
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    s.on("run download 11 ", 124, "", "");
+    s.ok("actions/workflows/tests.yml", "");
+    f.refused()
+}
+
 /// No tests.yml run on any sha: GitHub's empty list.
 fn no_ci(s: &Script) {
     s.ok("actions/workflows/tests.yml", "");
