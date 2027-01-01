@@ -523,6 +523,16 @@ def size_controls(put, commit, against, run, code):
     return checks
 
 
+def regrown_cases(put, commit, against, dsh):
+    """self_test's controls on rule 2 for a tool with no bash at the base; it leaves the tool with some, committed."""
+    checks = []
+    put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(10)))
+    checks.append(("a fix that gives a tool with no bash at the base some fails", against("--title", "fix(dispatch): x") == 1))
+    checks.append(("so it does with no title", against() == 1))
+    commit("a tool with bash")
+    return checks
+
+
 def self_test():
     """The negative controls, in a scratch repo, each against its last commit: a planted bridge and
     store-op call, a count over its base, a site re-added after a shrink and a second store-op call on a
@@ -625,10 +635,7 @@ def self_test():
         def code(n, name="f"):
             return "".join(f"fn {name}{i}() {{}}\n" for i in range(n))
 
-        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(10)))
-        checks.append(("a fix that gives a tool with no bash at the base some fails", against("--title", "fix(dispatch): x") == 1))
-        checks.append(("so it does with no title", against() == 1))
-        commit("a tool with bash")
+        checks += regrown_cases(put, commit, against, dsh)
         put(drs, code(12))
         rc, out = run("--base", "HEAD")
         checks.append(("no ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
