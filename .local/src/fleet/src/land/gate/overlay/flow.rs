@@ -252,7 +252,7 @@ impl Fx {
     }
 
     /// The gate passed; what it said.
-    fn passed(&mut self) -> String {
+    pub(super) fn passed(&mut self) -> String {
         let (got, said) = self.land();
         assert_eq!(got, Ok(()), "said: {said:?}");
         said.join("\n")
