@@ -39,6 +39,7 @@ mod printonce;
 mod projtab;
 mod proptab;
 mod queuetab;
+mod releasecmd;
 mod releases;
 mod reportstab;
 mod schedules;
@@ -79,6 +80,8 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub board --json
        hub transcript PATH --uses
        hub releases --json | check
+       hub releases page APP VERSION --json
+       hub releases versions APP [--json]
        hub quarantine soon
        hub tabs
   TAB     a tab id (`hub tabs` lists them), or a retired name (hub_core::layout::RETIRED)
@@ -172,6 +175,15 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           one line per place the stores disagree: a PR an item or a tag names that the PR store
           lacks, a bare pr:N on a project with no one repo, a deploy naming a run the runs ledger
           lacks. Exits 1 when it prints a line or a store could not be read
+  releases page APP VERSION --json
+          one version's release in numbers, as {errors, release} (hub_core::release_page::report):
+          its totals (wall, first_live, runner wait; runs, failed, cancelled, reruns, resends),
+          then each cut with every workflow's runs and the channels it reached. Seconds and unix
+          times, null when unknown. VERSION is 0.5.3 or one cut's tag. Exits 2 when the app or the
+          version is not found, 1 when a source could not be read
+  releases versions APP [--json]
+          those totals, one line a version, newest first; --json as {errors, versions}. Exits as
+          page does
   quarantine soon
           each owner row whose quarantine entries end within hub_core::quarantine::SOON_DAYS
           of today and have not ended, soonest first, as repo<TAB>row<TAB>entries<TAB>ends<TAB>
@@ -200,7 +212,7 @@ const VERBS: [(&str, Verb); 15] = [
     ("needs", needs),
     ("ui-text", ui_text),
     ("providers", providers),
-    ("releases", releases_cmd),
+    ("releases", releasecmd::run),
     ("quarantine", quarantine_cmd),
     ("transcript", transcript_cmd),
 ];
@@ -773,62 +785,6 @@ fn phone(args: Vec<String>) -> i32 {
     );
     println!("{}", serde_json::to_string(&phone).unwrap_or_default());
     0
-}
-
-/// `hub releases --json`: the Releases tab's read, joined to the queue. `hub releases check`:
-/// one line per place the stores disagree. Either exits 1 when a source could not be read; check
-/// also exits 1 when a line is printed.
-fn releases_cmd(args: Vec<String>) -> i32 {
-    let sys = hub_core::session_actions::System;
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        ["--json"] => {
-            let (items, queue_error) = hub_core::actions::queue_items();
-            // One release-state read for the releases and the runs' join.
-            let snapshot = hub_core::releases::snapshot(&sys);
-            let mut r = hub_core::releases::from(&snapshot, &items);
-            let groups = r.check_groups();
-            r.with_checks(&hub_core::app_status::badges(
-                &sys,
-                &groups,
-                hub_core::jobs::now(),
-            ));
-            let join = hub_core::builds::Join {
-                snapshot,
-                items: &items,
-            };
-            let paths = hub_core::builds::Paths::from_env();
-            let b = hub_core::builds::read(&paths, Some(join), hub_core::jobs::now());
-            r.with_builds(&b.rows);
-            r.errors.extend(
-                b.errors
-                    .iter()
-                    .map(|e| hub_core::display::Shown::note(&format!("build runs: {}", e.full()))),
-            );
-            r.errors
-                .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
-            match serde_json::to_string(&r) {
-                Ok(s) => println!("{s}"),
-                Err(e) => die(&format!("hub releases --json: {e}")),
-            }
-            i32::from(!r.errors.is_empty())
-        }
-        ["check"] => {
-            let (problems, errors) = hub_core::release_graph::audit(&sys, hub_core::jobs::now());
-            for p in &problems {
-                println!("{p}");
-            }
-            for e in &errors {
-                eprintln!("hub releases check: {e}");
-            }
-            i32::from(!problems.is_empty() || !errors.is_empty())
-        }
-        _ => die(USAGE),
-    }
 }
 
 /// `hub quarantine soon`: each owner row whose entries end within `SOON_DAYS`, one TSV line each.
