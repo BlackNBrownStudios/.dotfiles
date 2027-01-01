@@ -53,6 +53,7 @@ impl crate::table::Row for SprintRow {
     /// Open and queued split a project's Sprint windows into two lists.
     const STATES: &'static [&'static str] = &["all", "open", "queued", "late"];
     const FACETS: &'static [&'static str] = &["project", "build"];
+    const KEY: &'static [&'static str] = &["project", "version"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["left", "done", "finish"];

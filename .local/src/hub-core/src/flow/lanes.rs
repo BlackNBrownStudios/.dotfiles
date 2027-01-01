@@ -49,6 +49,7 @@ impl Row for LaneRow {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["project", "step"];
+    const KEY: &'static [&'static str] = &["project", "title"];
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["step", "here"];
     const STATUS: &'static str = "step";

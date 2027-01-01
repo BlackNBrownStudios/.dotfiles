@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::Worker;
 use crate::display::Shown;
 use crate::links::{Kind, Link};
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 /// `OVERSEES=` values: every live session, or only the ones the dispatcher started.
 const ALL_SESSIONS: &str = "sessions";
@@ -60,6 +60,8 @@ impl Row for Who {
         "stalled",
     ];
     const FACETS: &'static [&'static str] = &["kind", "state"];
+    const KEY: &'static [&'static str] = &["kind", "who"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("cost", Sum::Usd)];
     const LEAD: &'static str = "doing";
     const GLANCE: &'static [&'static str] = &["who", "state", "for"];
     const STATUS: &'static str = "state";

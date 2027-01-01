@@ -449,6 +449,7 @@ impl crate::table::Row for Need {
         "Stopped",
     ];
     const FACETS: &'static [&'static str] = &["project"];
+    const KEY: &'static [&'static str] = &["kind", "project", "what"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["kind", "project", "waited"];

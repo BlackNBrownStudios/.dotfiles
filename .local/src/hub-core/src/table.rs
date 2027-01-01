@@ -21,8 +21,10 @@ use serde::{Deserialize, Serialize};
 use crate::links::Link;
 
 mod phone;
+mod picks;
 pub(crate) use phone::phone_table;
 pub use phone::{phone_tables, role_of, PhoneTable};
+pub use picks::{picks, Pick, Picks, Sum, SumCol};
 
 /// A row's value in one column: what `key:value` matches and what the sort orders.
 #[derive(Debug, Clone, PartialEq)]
@@ -119,6 +121,12 @@ pub trait Row {
     const STATES: &'static [&'static str];
     /// The columns whose values the web offers as dropdowns, each value a `key:value` term.
     const FACETS: &'static [&'static str];
+    /// The columns that together name one row and do not change while it is the same row: what a
+    /// selection holds it by ([`Row::pick_key`]). Never a state, an age or a figure.
+    const KEY: &'static [&'static str];
+    /// The columns a selection's subtotal adds, each with what its number is. Only a column whose
+    /// rows add up: never a share, an average, a percentile, a rank or a time of day.
+    const SUMS: &'static [(&'static str, Sum)] = &[];
     /// A chip no row is under is left out, unless it is the one in force: for a table with
     /// more kinds than usually have a row.
     const HIDE_EMPTY: bool = false;
@@ -142,6 +150,15 @@ pub trait Row {
     const CHIP_ORDER: &'static [(&'static str, &'static str)] = &[];
 
     fn val(&self, col: &str) -> Val;
+    /// The row's name in a selection: its [`Row::KEY`] cells. A row with an id of its own that is
+    /// not always set says here what stands in for it.
+    fn pick_key(&self) -> String {
+        Self::KEY
+            .iter()
+            .map(|c| self.val(c).shown().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
     /// Whether the row is under the chip `state`, one of `STATES` past the first.
     fn in_state(&self, state: &str) -> bool;
     /// Whether `chip` can be counted over `rows`, the table's rows before any query: a chip whose
@@ -201,6 +218,8 @@ impl<T: Row> Row for &T {
     const COLUMNS: &'static [&'static str] = T::COLUMNS;
     const STATES: &'static [&'static str] = T::STATES;
     const FACETS: &'static [&'static str] = T::FACETS;
+    const KEY: &'static [&'static str] = T::KEY;
+    const SUMS: &'static [(&'static str, Sum)] = T::SUMS;
     const HIDE_EMPTY: bool = T::HIDE_EMPTY;
     const PIN: &'static str = T::PIN;
     const LEAD: &'static str = T::LEAD;
@@ -211,6 +230,9 @@ impl<T: Row> Row for &T {
 
     fn val(&self, col: &str) -> Val {
         (*self).val(col)
+    }
+    fn pick_key(&self) -> String {
+        (*self).pick_key()
     }
     fn in_state(&self, state: &str) -> bool {
         (*self).in_state(state)
@@ -468,9 +490,12 @@ pub struct Summary {
     pub facets: Vec<Facet>,
     /// Row i of the rows sent beside it: each column that names a record and that record's href
     /// ([`links`]). Absent when no row links anything. A surface that reshapes the rows after the
-    /// view sends `links` of what it reshaped to.
+    /// view calls [`Summary::beside`] with what it reshaped to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<BTreeMap<Cow<'static, str>, String>>,
+    /// Row i's key and figures ([`picks`]), from which the web selects rows and adds them up.
+    #[serde(default, skip_serializing_if = "Picks::is_empty")]
+    pub picks: Picks,
     /// `Row::LEGEND` as one line ([`legend`]); absent when the table has none.
     #[serde(
         default,
@@ -490,6 +515,20 @@ impl Summary {
             true => self.total.to_string(),
             false => format!("{} of {}", self.shown, self.total),
         }
+    }
+
+    /// Lays what is sent row by row beside `rows`, the rows a surface really sends, in its order.
+    pub fn beside<R: Row>(&mut self, rows: &[&R]) {
+        self.links = links(rows);
+        self.picks = picks(rows);
+    }
+
+    /// [`page`] for rows already worded as cells: keeps page `at` of `per` of them, with what is
+    /// laid beside them.
+    pub fn cut<T>(&mut self, cells: &mut Vec<T>, at: usize, per: usize) {
+        self.pager = page_of(cells, at, per);
+        page_of(&mut self.links, at, per);
+        page_of(&mut self.picks.rows, at, per);
     }
 }
 
@@ -531,10 +570,10 @@ pub fn place(roster: &[(&str, &str)], name: &str) -> usize {
 }
 
 /// Keeps page `page` (from 1; past the last reads the last) of `per` rows of a view and lays the
-/// summary's links beside them. A view that fits on one page is left whole and unpaged.
+/// summary's links and picks beside them. A view that fits on one page is left whole and unpaged.
 pub fn page<R: Row>(rows: &mut Vec<&R>, table: &mut Summary, page: usize, per: usize) {
     if let Some(p) = page_of(rows, page, per) {
-        table.links = links(rows);
+        table.beside(rows);
         table.pager = Some(p);
     }
 }
@@ -937,6 +976,7 @@ impl View {
             columns,
             facets: self.facets(rows),
             links: links(&shown),
+            picks: picks(&shown),
             legend: legend::<R>().map(|l| crate::display::Shown::note_kept(&l)),
             pager: None,
         };
@@ -966,6 +1006,8 @@ mod tests {
         const COLUMNS: &'static [&'static str] = &["name", "project", "kind", "n"];
         const STATES: &'static [&'static str] = &["all", "live", "off"];
         const FACETS: &'static [&'static str] = &["project", "kind"];
+        const KEY: &'static [&'static str] = &["name"];
+        const SUMS: &'static [(&'static str, Sum)] = &[("n", Sum::Count)];
         fn val(&self, col: &str) -> Val {
             match col {
                 "name" => Val::Text(self.name.into()),
@@ -1019,6 +1061,61 @@ mod tests {
         let (_, t) = View::default().summary(&rows());
         assert!(t.links.is_empty());
         assert!(serde_json::to_value(&t).unwrap().get("links").is_none());
+    }
+
+    #[test]
+    fn picks_name_each_row_sent_and_carry_its_figures() {
+        let all = rows();
+        let (mut shown, mut t) = View::default().summary(&all);
+        let of = |rows: &[&T]| {
+            rows.iter()
+                .map(|r| Pick {
+                    key: r.name.to_string(),
+                    n: vec![r.n],
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(t.picks.rows, of(&shown));
+        assert_eq!(t.picks.sums[0].key, "n");
+        page(&mut shown, &mut t, 2, 3);
+        assert_eq!(t.picks.rows, of(&shown), "a page sends its own rows' picks");
+    }
+
+    #[test]
+    fn no_rows_send_no_picks_and_the_summary_reads_back_whole() {
+        let (_, t) = View::default().summary::<T>(&[]);
+        assert!(t.picks.sums.is_empty(), "no figure without a row to add");
+        crate::assert_reads_back(&t);
+    }
+
+    #[test]
+    fn a_long_key_is_sent_short_and_still_tells_its_row_apart() {
+        let long = |name: &'static str| T {
+            name,
+            ..rows().remove(0)
+        };
+        let all = [
+            long("a line of text as long as an alert, one"),
+            long("a line of text as long as an alert, two"),
+            long("short"),
+        ];
+        let p = picks(&all.iter().collect::<Vec<_>>());
+        let keys: Vec<_> = p.rows.iter().map(|r| r.key.as_str()).collect();
+        assert_eq!((keys[0].len(), keys[1].len(), keys[2]), (12, 12, "short"));
+        assert_ne!(keys[0], keys[1]);
+        assert_eq!(
+            p,
+            picks(&all.iter().collect::<Vec<_>>()),
+            "the same on every read"
+        );
+    }
+
+    #[test]
+    fn two_rows_of_one_key_are_two_picks() {
+        let all: Vec<T> = rows().into_iter().chain(rows()).collect();
+        let p = picks(&all.iter().collect::<Vec<_>>());
+        let keys: std::collections::BTreeSet<_> = p.rows.iter().map(|r| &r.key).collect();
+        assert_eq!(keys.len(), all.len());
     }
 
     #[test]

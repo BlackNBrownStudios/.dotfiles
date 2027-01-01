@@ -13,7 +13,7 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::project_sprints::{self, Past};
 use crate::session_actions::Runner;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 use crate::tasks::Feed;
 
 /// One row of the window with its outcome, as notes-cli prints it, plus its group.
@@ -508,6 +508,8 @@ impl Row for SprintRow {
     ];
     const STATES: &'static [&'static str] = &["all", "delivered", "carried", "open", "dropped"];
     const FACETS: &'static [&'static str] = &["group", "scope", "outcome", "type", "interrupt"];
+    const KEY: &'static [&'static str] = &["id", "title"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("pts", Sum::Count)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["outcome", "pts"];
@@ -547,6 +549,13 @@ impl Row for AreaLine {
         &["group", "rows", "delivered", "pending", "dropped", "pts"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["group"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("rows", Sum::Count),
+        ("delivered", Sum::Count),
+        ("pending", Sum::Count),
+        ("dropped", Sum::Count),
+    ];
     const LEAD: &'static str = "group";
     const GLANCE: &'static [&'static str] = &["rows", "delivered", "pts"];
 
@@ -580,6 +589,7 @@ impl Row for AcrossLine {
     const COLUMNS: &'static [&'static str] = &["group"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["group"];
     const LEAD: &'static str = "group";
 
     fn val(&self, col: &str) -> Val {

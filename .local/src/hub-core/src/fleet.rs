@@ -22,6 +22,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use fleet_tools::rotated;
 use serde::Serialize;
 
 use agent_core::conf::{assignments, kv, langfuse_sessions, secret};
@@ -207,6 +208,13 @@ pub(crate) fn tail(p: &Path, max: u64) -> Result<(String, bool), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((String::new(), false)),
         Err(e) => Err(format!("{}: {e}", p.display())),
     }
+}
+
+/// The call log's lines since `since` and, when they are not all of them, why: a missing log is one reason.
+pub(crate) fn calls_since(log: &Path, since: i64) -> (String, Option<String>) {
+    let (text, why) = rotated::calls(log, since);
+    let gone = || (!log.exists()).then(|| format!("{}: not found", log.display()));
+    (text, why.or_else(gone))
 }
 
 #[cfg(test)]
