@@ -844,7 +844,7 @@ impl<'a> Pass<'a> {
             return String::new();
         }
         let task = with_brief(&row_task(row.text), &x.brief);
-        let tags = row_item_tags("", row.text, &task);
+        let tags = row_item_tags(project, "", row.text, &task);
         let wait = self.locks.wait(&Work {
             project,
             id: row.key,
