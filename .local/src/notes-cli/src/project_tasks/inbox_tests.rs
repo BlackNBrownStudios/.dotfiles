@@ -97,10 +97,11 @@ fn rows(texts: &[&str]) -> Filing {
             to: None,
             details: Vec::new(),
         },
+        gated: false,
     }
 }
 
-/// The 2026-11-25 02:23 pair (ar-5824): two focus passes one session (ar-5604) split its plan
+/// The 2026-11-25 02:23 pair: two focus passes one session split its plan
 /// phase into. Their titles differ only in the group word, and `CI` is under 3 letters, so the
 /// CI title's words are all the notes title's (7 of 8, 87%).
 const SIBLINGS: &str = "## Tasks\n\

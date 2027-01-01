@@ -1,7 +1,6 @@
 //! The release gate on `done --proof`: a row tagged `#security` or `#prod-data` closes only on
-//! proof that a release tag carries its merge commit. Merged is not shipped: bnb-platform #1264
-//! (admin self-signup) merged and its row was ticked while prod still ran v1.14.0, with
-//! `git tag --contains <sha>` empty (lesson bfbef480, 2026-09-16).
+//! proof that a release tag carries its merge commit. Merged is not shipped: prod runs the last
+//! tag, so a fix no tag holds is not live.
 
 use super::*;
 use agent_core::forge::remote::git;
@@ -213,7 +212,7 @@ mod tests {
 
     #[test]
     fn a_security_row_merged_but_in_no_tag_is_refused_and_names_the_missing_tag() {
-        // NEGATIVE CONTROL: before this, `done --proof pr:1264` closed it while no tag held it.
+        // NEGATIVE CONTROL: `done --proof pr:1264` names a real merge, and no tag holds it.
         let dir = repo("untagged", &["init", "block admin role on signup (#1264)"]);
         let head = sha(&dir, "HEAD");
         for stamp in [

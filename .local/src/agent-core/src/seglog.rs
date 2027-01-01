@@ -6,16 +6,18 @@
 //!
 //! [`Log::read`] is the one read path: the one-file path first when it is still there (a peer on
 //! older code writes it, and a log not yet moved has nothing else), then the sealed segments by the
-//! time they were sealed, then the live files. Lines are in order within a machine, not across
-//! machines: a reader that needs one order sorts by the line's own stamp.
+//! time they were sealed, then the live files; [`Log::tail`] is its end. Lines are in order within a
+//! machine, not across machines: a reader that needs one order sorts by the line's own stamp
+//! ([`by_stamp`]).
 //!
 //! Shell and Python reach it as `agent-core seglog` (fleet's `core_cli/seglog.rs`).
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
-use crate::files::Mode;
+use crate::files::{tail, Mode};
 
 const LIVE: &str = "live-";
 
@@ -30,6 +32,23 @@ pub fn cap_bytes() -> u64 {
     crate::store::registry()["seglog"]["cap_bytes"]
         .as_u64()
         .expect("stores.json has seglog.cap_bytes (the_registry_has_a_cap)")
+}
+
+/// The shepherd's stage-change log under its ledger directory: what `fleet-sessions tick` writes and the
+/// boards, day-log and `fleet-sessions stages` read.
+pub fn watch_log(shepherd: &Path) -> Log {
+    Log::at(&shepherd.join("watch.log")).expect("watch.log is a <name>.<ext> path")
+}
+
+/// How wide the stamp a watch.log line starts with is, `YYYY-MM-DD HH:MM`.
+pub const WATCH_STAMP: usize = 16; // mechanism: the format the tick stamps its lines in
+
+/// `lines` in the order of the stamp each starts with, `width` bytes wide; lines of one stamp keep the
+/// order they came in, which within a machine is the order they were written.
+pub fn by_stamp<'a>(lines: impl Iterator<Item = &'a str>, width: usize) -> Vec<&'a str> {
+    let mut lines: Vec<&str> = lines.collect();
+    lines.sort_by_key(|l| l.get(..width).unwrap_or(l));
+    lines
 }
 
 /// One log, named by its one-file path.
@@ -56,10 +75,60 @@ impl Log {
         })
     }
 
+    /// The directory the segments are in, for a file watcher.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Whether `p` is a file this log is read from.
+    pub fn is_part(&self, p: &Path) -> bool {
+        p == self.single
+            || p.parent() == Some(self.dir.as_path())
+                && p.file_name()
+                    .is_some_and(|n| self.is_segment(&n.to_string_lossy()))
+    }
+
+    /// Whether the log is there, as its one-file path or as segments.
+    pub fn exists(&self) -> Result<bool> {
+        let is = |p: &Path, kind: fn(&fs::Metadata) -> bool| match fs::metadata(p) {
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                Ok(false)
+            }
+            found => found.map(|m| kind(&m)),
+        };
+        Ok(is(&self.single, fs::Metadata::is_file)? || is(&self.dir, fs::Metadata::is_dir)?)
+    }
+
     /// `text` added to `host`'s live segment as whole lines (a missing last newline is added),
     /// sealing the segment first when it holds `cap` bytes or more. The log's directory is made when
     /// missing; the store directory it sits in is the caller's to make.
     pub fn append(&self, host: &str, text: impl AsRef<[u8]>, cap: u64) -> Result<()> {
+        self.append_with(host, text, cap, None)
+    }
+
+    /// [`Log::append`], where the live segment is passed through `fold` as it is sealed, so the sealed
+    /// segment holds what `fold` keeps of it. A log of rows that replace one another folds each
+    /// segment to the row that answers; `fold` must drop only a line that a line kept in the same
+    /// segment replaces, since no other segment is looked at. The folded text is written whole
+    /// under the sealed name before the live file goes, so a crash in between repeats lines and
+    /// loses none.
+    pub fn append_folded(
+        &self,
+        host: &str,
+        text: impl AsRef<[u8]>,
+        cap: u64,
+        fold: impl Fn(&str) -> String,
+    ) -> Result<()> {
+        self.append_with(host, text, cap, Some(&fold))
+    }
+
+    fn append_with(
+        &self,
+        host: &str,
+        text: impl AsRef<[u8]>,
+        cap: u64,
+        fold: Option<&dyn Fn(&str) -> String>,
+    ) -> Result<()> {
         let text = text.as_ref();
         if text.is_empty() {
             return Ok(());
@@ -67,34 +136,76 @@ impl Log {
         let live = self.live(host)?;
         let _lock = self.lock_to_write()?;
         if fs::metadata(&live).is_ok_and(|m| m.len() >= cap) {
-            seal(&live, &self.next_sealed(host)?)?;
+            let to = self.next_sealed(host)?;
+            let Some(fold) = fold else {
+                seal(&live, &to)?;
+                return self.add(&live, text);
+            };
+            let whole = fs::read(&live)?;
+            let text_in = text_of(whole.clone());
+            let folded = fold(&text_in);
+            if folded == text_in {
+                seal(&live, &to)?;
+            } else {
+                crate::files::replace(&to, folded)?;
+                fs::remove_file(&live)?;
+            }
         }
+        self.add(&live, text)
+    }
+
+    fn add(&self, live: &Path, text: &[u8]) -> Result<()> {
         let nl: &[u8] = if text.ends_with(b"\n") { b"" } else { b"\n" };
-        crate::files::append(&live, [text, nl].concat())
+        crate::files::append(live, [text, nl].concat())
     }
 
     /// Every line of the log, on every machine, in the order the module doc gives. `NotFound` when
     /// neither the one-file path nor the segments are there. A byte that is not UTF-8 reads as U+FFFD,
     /// so one torn line never hides the rest of the log.
     pub fn read(&self) -> Result<String> {
+        self.tail(u64::MAX)
+    }
+
+    /// As [`Log::read`], but only the last `max` bytes of each machine's lines (and of the one-file path,
+    /// and of the adopted segment), from a line's start: no machine's newest lines are crowded out by
+    /// another's, and a reader of the log's end opens no older segment.
+    pub fn tail(&self, max: u64) -> Result<String> {
         // Shared, so no seal renames a file between the listing and its read.
         let _lock = match self.lock(Mode::Shared) {
-            Err(e) if e.kind() == ErrorKind::NotFound => match fs::read(&self.single) {
+            Err(e) if e.kind() == ErrorKind::NotFound => match tail(&self.single, max) {
                 // Both gone: adopted between the two looks, or no log at all, which this lock says.
                 Err(e) if e.kind() == ErrorKind::NotFound => self.lock(Mode::Shared)?,
-                whole => return whole.map(text_of),
+                whole => return whole.map(|(text, _)| text_of(text)),
             },
             lock => lock?,
         };
-        let mut out = match fs::read(&self.single) {
-            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-            whole => whole?,
-        };
-        for name in self.segments()? {
+        let mut left: HashMap<String, u64> = HashMap::new();
+        let mut parts = Vec::new();
+        for name in self.segments()?.iter().rev() {
+            // `live-<host>.<ext>` and `<epoch secs>-<host>.<ext>`: one writer's.
+            let writer = name.split_once('-').map_or(name.as_str(), |(_, w)| w);
+            let left = left.entry(writer.to_string()).or_insert(max);
+            if *left > 0 {
+                let (part, cut) = tail(&self.dir.join(name), *left)?;
+                // One that was cut ends this writer's walk, so no older line follows a gap.
+                *left = if cut {
+                    0
+                } else {
+                    left.saturating_sub(part.len() as u64)
+                };
+                parts.push(part);
+            }
+        }
+        match tail(&self.single, max) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            part => parts.push(part?.0),
+        }
+        let mut out = Vec::new();
+        for part in parts.iter().rev() {
             if !out.is_empty() && !out.ends_with(b"\n") {
                 out.push(b'\n');
             }
-            out.extend(fs::read(self.dir.join(name))?);
+            out.extend_from_slice(part);
         }
         Ok(text_of(out))
     }
@@ -120,7 +231,7 @@ impl Log {
     }
 
     /// `host`'s live segment; an error for a host that cannot be part of a file name.
-    fn live(&self, host: &str) -> Result<PathBuf> {
+    pub fn live(&self, host: &str) -> Result<PathBuf> {
         if host.is_empty() || host.contains('/') {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -146,16 +257,20 @@ impl Log {
 
     /// The segments' file names, sealed ones by stamp, then the live ones.
     fn segments(&self) -> Result<Vec<String>> {
-        let dot_ext = format!(".{}", self.ext);
         let mut names = Vec::new();
         for entry in fs::read_dir(&self.dir)? {
             let name = entry?.file_name().to_string_lossy().into_owned();
-            if name.ends_with(&dot_ext) && !name.starts_with('.') {
+            if self.is_segment(&name) {
                 names.push(name);
             }
         }
         names.sort();
         Ok(names)
+    }
+
+    fn is_segment(&self, name: &str) -> bool {
+        let stem = name.strip_suffix(&self.ext);
+        stem.is_some_and(|s| s.ends_with('.')) && !name.starts_with('.')
     }
 
     fn lock_to_write(&self) -> Result<File> {
@@ -208,8 +323,10 @@ mod tests {
     fn a_live_segment_at_the_cap_is_sealed_and_never_written_again() {
         let d = Scratch::new("seglog-seal");
         let l = log(&d);
+        assert!(!l.exists().unwrap());
         l.append("razer", "one\n", 4).unwrap();
         assert_eq!(l.segments().unwrap(), ["live-razer.log"]);
+        assert!(l.exists().unwrap());
         l.append("razer", "two", 4).unwrap();
         let names = l.segments().unwrap();
         assert_eq!(names.len(), 2, "{names:?}");
@@ -219,6 +336,24 @@ mod tests {
         l.append("razer", "three\n", 99).unwrap();
         assert_eq!(fs::read_to_string(&sealed).unwrap(), "one\n");
         assert_eq!(l.read().unwrap(), "one\ntwo\nthree\n");
+    }
+
+    #[test]
+    fn a_sealed_segment_holds_what_the_fold_keeps_of_the_live_one() {
+        let d = Scratch::new("seglog-fold");
+        let l = log(&d);
+        let last_two = |whole: &str| {
+            let lines: Vec<&str> = whole.lines().collect();
+            lines[lines.len().saturating_sub(2)..]
+                .iter()
+                .map(|x| format!("{x}\n"))
+                .collect()
+        };
+        l.append_folded("razer", "a\nb\nc\n", 1, last_two).unwrap();
+        assert_eq!(l.read().unwrap(), "a\nb\nc\n");
+        l.append_folded("razer", "d", 1, last_two).unwrap();
+        assert_eq!(l.read().unwrap(), "b\nc\nd\n");
+        assert_eq!(l.segments().unwrap().len(), 2);
     }
 
     #[test]
@@ -244,6 +379,50 @@ mod tests {
         l.append("ctl", "c1", 1).unwrap();
         fs::write(d.join("watch.d/.live-x.log"), "not a segment\n").unwrap();
         assert_eq!(l.read().unwrap(), "old\ntorn\nr1\nc1\nr2\n");
+    }
+
+    #[test]
+    fn a_tail_keeps_each_machines_last_whole_lines() {
+        let d = Scratch::new("seglog-tail");
+        let l = log(&d);
+        fs::write(d.join("watch.log"), "old1\nold2\n").unwrap();
+        assert_eq!(l.tail(5).unwrap(), "old2\n", "not moved yet");
+        for line in ["r1", "r2", "r3"] {
+            l.append("razer", line, 1).unwrap();
+        }
+        l.append("ctl", "c1", 1).unwrap();
+        assert_eq!(l.tail(3).unwrap(), "c1\nr3\n");
+        // Two whole lines fit, across the live segment and a sealed one.
+        assert_eq!(l.tail(6).unwrap(), "old2\nr2\nc1\nr3\n");
+        // The cut falls inside r2, which is left out whole.
+        assert_eq!(l.tail(5).unwrap(), "old2\nc1\nr3\n");
+        assert_eq!(l.tail(u64::MAX).unwrap(), l.read().unwrap());
+    }
+
+    #[test]
+    fn the_files_a_log_is_read_from_are_its_parts_and_no_others() {
+        let d = Scratch::new("seglog-part");
+        let l = watch_log(&d.0);
+        for p in ["watch.log", "watch.d/live-razer.log", "watch.d/1-razer.log"] {
+            assert!(l.is_part(&d.join(p)), "{p}");
+        }
+        for p in [
+            "log.md",
+            "watch.d/.live-x.log",
+            "watch.d/x.tmp",
+            "live-a.log",
+        ] {
+            assert!(!l.is_part(&d.join(p)), "{p}");
+        }
+    }
+
+    #[test]
+    fn by_stamp_orders_machines_lines_and_keeps_one_stamps_order() {
+        let all = "08:02 a2\n08:02 a1\n08:01 b1\n08:02 b2\n08";
+        assert_eq!(
+            by_stamp(all.lines(), 5),
+            ["08", "08:01 b1", "08:02 a2", "08:02 a1", "08:02 b2"]
+        );
     }
 
     #[test]

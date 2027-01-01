@@ -328,17 +328,33 @@ fn a_row_gated_on_one_with_no_live_owner_is_unowned_and_a_cycle_too() {
 
 #[test]
 fn a_gate_on_a_dropped_row_comes_off_and_one_with_a_fix_of_its_own_stays() {
+    // the words of gate.rs item_line for an item with no row: a failed one can run again (ar-12084)
+    let cancelled = format!("after lead{ITEM_CANCELLED}so it never closes ok");
     let gates = [
+        ["after/lead", "dead", cancelled.as_str()],
+        [
+            "after/broke",
+            "dead",
+            "after broke: that item closed failed; queue it again",
+        ],
         ["after/gm-8", "dead", "after/gm-8: no board row has that id"],
         ["after/2026-13-01", "dead", "no such date"],
     ];
-    let f = facts(&["gm-1", "gm-2"], &gates);
+    let f = facts(&["gm-1", "gm-2", "gm-3", "gm-4"], &gates);
     let rows = [
         row("gm-1", r#","tags":["after/gm-8"],"size":"L""#),
         row("gm-2", r#","tags":["after/2026-13-01"]"#),
+        row("gm-3", r#","tags":["after/lead"]"#),
+        row("gm-4", r#","tags":["after/broke"]"#),
     ];
     let read = read(&f, &rows.join(","));
-    assert_eq!(read, ["gm-1 waits false ungate", "gm-2 waits false "]);
+    let moved = [
+        "gm-1 waits false ungate",
+        "gm-2 waits false ",
+        "gm-3 waits false ungate",
+        "gm-4 waits false ",
+    ];
+    assert_eq!(read, moved);
 }
 
 /// `key state owner live: why` of each row, sorted; a row with a move has it in brackets.
@@ -536,6 +552,50 @@ fn a_skip_moves_its_row_by_rule_and_only_a_person_s_act_is_a_sheet_row() {
             "gm-7 human false sheet",
         ]
     );
+}
+
+#[test]
+fn a_human_rules_skip_goes_to_the_sheet_by_the_person_it_names_and_a_class_to_an_ask() {
+    // the skip's rule, capability and agent-only mark, and its row's move, recommendation and capability
+    let cases = [
+        (
+            ("auth", "physical", false),
+            ["sheet", "sheet, capability: physical", "physical"],
+        ),
+        (("auth", "", false), ["shape", "", ""]),
+        (("auth", "", true), ["shape", "", ""]),
+        // a decision class, and a label that is neither key nor class
+        (("auth", "taste", false), ["shape", "ask", "taste"]),
+        (
+            ("auth", "prod-write", false),
+            ["shape", "ask", "prod-write"],
+        ),
+        // a compliance skip needs no key, unless the judge read it as agent work (ar-10102)
+        (("compliance", "", false), ["sheet", "start", ""]),
+        (("compliance", "", true), ["shape", "", ""]),
+    ];
+    for ((rule, capability, agent_only), want) in cases {
+        let mut f = facts(&["gm-1"], &[]);
+        let skip = Skip {
+            rule: rule.into(),
+            capability: capability.into(),
+            agent_only,
+            fits: true,
+            reason: None,
+            call: "c1".into(),
+        };
+        let judged = Judged {
+            line: "*".into(),
+            dsig: "*".into(),
+            skip: Some(skip),
+        };
+        f.judged.insert(("game".into(), "gm-1".into()), judged);
+        let board = json::parse(&format!(r#"{{"rows":[{}]}}"#, row("gm-1", ""))).unwrap();
+        let report = Contract::new(&f, &board).report();
+        let got = &report.at("rows").items()[0];
+        let got = ["move", "rec", "cap"].map(|k| field(got, k).to_string());
+        assert_eq!(got, want, "{rule} {capability:?} {agent_only}");
+    }
 }
 
 #[test]

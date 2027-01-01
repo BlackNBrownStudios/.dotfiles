@@ -151,6 +151,7 @@ fn compare(c: &Ctx, top: &str, path: &str, head: &str, base: &str) -> Option<Pin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git as sh;
     use fleet_base::test_util::Scratch;
 
     #[test]
@@ -161,20 +162,12 @@ mod tests {
         assert!(pins("").is_empty());
     }
 
-    fn sh(dir: &str, args: &[&str]) -> String {
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        let mut all = vec!["-C", dir];
-        all.extend(id);
-        all.extend(args);
-        git(&all).unwrap()
-    }
-
     #[test]
     fn a_pin_is_back_apart_or_unread_against_the_bases() {
         let s = Scratch::new("gate-pin");
         let top = s.0.to_string_lossy().to_string();
         let sub = format!("{top}/sub");
-        git(&["init", "-q", "-b", "main", &sub]).unwrap();
+        sh(&top, &["init", "-q", "-b", "main", &sub]);
         let commit = |m: &str| {
             sh(&sub, &["commit", "-q", "--allow-empty", "-m", m]);
             sh(&sub, &["rev-parse", "HEAD"])
@@ -263,14 +256,14 @@ mod tests {
 
     #[test]
     fn a_branch_behind_mains_pin_or_one_moving_it_forward_passes_8166() {
-        use fleet_base::test_util::sub::{git, Sub};
+        use fleet_base::test_util::sub::Sub;
         let x = Sub::new("pin-behind");
         assert_eq!(failed(pins_back(&x, "", false)), "");
         // forward past main's pin, to a commit the checkout has not fetched yet
         let x = Sub::new("pin-forward");
-        git(&x.work, &["commit", "-q", "--allow-empty", "-m", "c3"]);
-        git(&x.work, &["push", "-q", "origin", "main"]);
-        let c3 = git(&x.work, &["rev-parse", "HEAD"]);
+        sh(&x.work, &["commit", "-q", "--allow-empty", "-m", "c3"]);
+        sh(&x.work, &["push", "-q", "origin", "main"]);
+        let c3 = sh(&x.work, &["rev-parse", "HEAD"]);
         x.at("", &["merge", "-q", "--no-edit", "main"]);
         x.at(
             "",

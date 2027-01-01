@@ -91,8 +91,8 @@ pub(super) fn find_open(content: &str, pick: &Pick) -> Option<String> {
 ///
 /// The row's open children (`#of/<its id>`) stay on SRC, where no row may name a parent on
 /// DEST, so they are settled first as `drop` settles them: refused, unless `children` moves
-/// them under a row of SRC or drops them. Left alone, one closed on DEST (ucp-2590, dup-closed
-/// after its move) strands them under a closed parent no close of DEST can see (ar-6522).
+/// them under a row of SRC or drops them. Left alone, one closed on DEST strands them under a
+/// closed parent no close of DEST can see.
 pub fn move_to_project(
     e: RowEdit,
     dest: &str,
@@ -178,7 +178,7 @@ pub fn move_to_project(
 /// exit). The row stays where it is and keeps its id, tags and children. It is not intake or a
 /// sprint change: the row is already filed and stays in its release, so the per-project pause, a
 /// frozen sprint and the twin check do not apply; the agent's ready door does, and to the human
-/// an automated writer's move needs a capability key ([`human_door`], else exit `agent_core::capabilities::NO_KEY_EXIT`). An active queue
+/// an automated writer's move needs a capability key ([`move_door`], else exit `agent_core::capabilities::NO_KEY_EXIT`). An active queue
 /// item on the row is re-pointed to its new owner (`agent-queue rehome --owner`).
 pub fn set_owner(
     p: &Profile,
@@ -210,7 +210,7 @@ pub fn set_owner(
     let brief = [brief_of(&content, &row), details.to_vec()].concat();
     door(p, name, to, &row, &brief, "given to the agent")?;
     if to == Lane::Human {
-        if let Some(refused) = human_door(writer, &row, &brief)? {
+        if let Some(refused) = move_door(writer, &row, &brief)? {
             eprintln!("{refused}");
             return Ok(agent_core::capabilities::NO_KEY_EXIT);
         }
@@ -285,7 +285,7 @@ pub(super) const REHOME_BIN: &str = "agent-queue";
 
 /// Run `agent-queue rehome <id> --from <src> --board <dest> --owner <owner> [--profile <org>]` after a move:
 /// the row keeps its id, so an active queue item working it still names the board it left, and
-/// its close, mark and un-start acted there (ar-5938). The move already landed, so a run that
+/// its close, mark and un-start acted there. The move already landed, so a run that
 /// fails only says so, with the command to run by hand.
 pub(super) fn rehome_items(
     bin: &str,
@@ -580,10 +580,9 @@ pub(super) fn close_day(on: Option<&str>) -> Result<chrono::NaiveDate> {
 
 /// `notes ptask <name> reopen <id> --why "<why>"` - undo a false close: the closed row with that
 /// id goes back to todo (`[ ]`), and what `done` or `drop` stamped on its marker comes off, so a
-/// proof that was never its work stops reading as delivery (2026-11-07: ucp-1207 kept pr:652,
-/// another repo's PR, after agent-land closed it from the wrong session). A row already archived
-/// into its version note moves back onto its sheet. The why goes to the log, and the row's marker
-/// takes a `reopened:<UTC second>` token ([`reopened_token`]). An id names one row on the sheet
+/// proof that was never its work stops reading as delivery. A row already archived into its
+/// version note moves back onto its sheet. The why goes to the log, and the row's marker takes a
+/// `reopened:<UTC second>` token ([`reopened_token`]). An id names one row on the sheet
 /// (`next_id` never reuses one), whoever owns it.
 pub fn reopen(
     p: &Profile,
@@ -655,9 +654,8 @@ pub fn reopen(
 }
 
 /// Take the `#at/` gates off the open row `id`, for a [`reopen`] of a row whose cause is back
-/// (`--drop-hold`). A date set for the last trip says nothing about this one, and dispatch starts no
-/// row before it (ucp-4844: a release with no server sat two days under one). `#after/` and `#ask/`
-/// stay: each clears on its own event.
+/// (`--drop-hold`). A date set for the last trip says nothing about this one, and dispatch starts
+/// no row before it. `#after/` and `#ask/` stay: each clears on its own event.
 pub fn drop_holds(p: &Profile, log: &Logger, name: &str, id: &str, why: &str) -> Result<()> {
     let held =
         |l: &str| md::row_id(l).as_deref() == Some(id) && crate::at_gate::tags(l).next().is_some();
@@ -669,8 +667,7 @@ pub fn drop_holds(p: &Profile, log: &Logger, name: &str, id: &str, why: &str) ->
 /// section: the note, its text without the row, and the row reopened with its detail lines.
 /// Its owner is its `#owner/` tag, else the section's, which an untagged agent row takes as
 /// `#owner/agent`: archived before the boards merged, it carried none, so it reopened as the
-/// human's, where fleet-triage's read of the agent's rows missed it and every pass failed its add
-/// (ar-10266).
+/// human's, where fleet-triage's read of the agent's rows missed it and every pass failed its add.
 /// Err when the board's [`door`] refuses the reopened row.
 fn archived(
     p: &Profile,
@@ -707,10 +704,9 @@ fn archived(
 }
 
 /// A reopened `row` whose `#of/` parent closed while it was closed would sit open under a closed
-/// row, which no step moves (the orphan_request_rows KPI): ar-6522, ucp-3293 reopened under
-/// ucp-196, dropped as split in the meantime. It moves under the nearest open row above that
-/// parent, or loses the tag when none is open. Another project's parent is judged in that
-/// project's tree ([`crate::epics::Parents`]); one no project holds is left as written.
+/// row, which no step moves (the orphan_request_rows KPI). It moves under the nearest open row
+/// above that parent, or loses the tag when none is open. Another project's parent is judged in
+/// that project's tree ([`crate::epics::Parents`]); one no project holds is left as written.
 /// [`settle_parent`] after a reopen already written: a failure only warns, since the reopen held.
 pub(super) fn settle_parent_or_warn(p: &Profile, log: &Logger, name: &str, row: &str) {
     if let Err(e) = settle_parent(p, log, name, row) {
@@ -774,8 +770,8 @@ fn unclose_now(line: &str) -> String {
 
 /// The marker token a reopen stamps: when, to the UTC second. The row carries it in the shared
 /// store, so a host that did not reopen it can tell a reopen from a close a landing lost: the
-/// `reopened` event is only in the record of the host that wrote it (fleet-bench merged_open_rows,
-/// ar-6521: the workstation reopened ar-4272, and razer-laptop's count read a lost close).
+/// `reopened` event is only in the record of the host that wrote it (fleet-bench
+/// merged_open_rows).
 pub(crate) fn reopened_token(at: chrono::DateTime<chrono::Utc>) -> String {
     format!("reopened:{}", at.format("%Y-%m-%dT%H:%M:%SZ"))
 }
@@ -846,8 +842,7 @@ pub fn tag(e: RowEdit, add: &[String], remove: &[String], writer: &Writer) -> Re
 }
 
 /// Refuse an `#after/` in `add` naming the row `pick` finds: a row gated on itself never starts, and
-/// neither does any row gated on it. Why: ar-12333 got `#after/ar-12333` and held every row behind
-/// it (ar-12444).
+/// neither does any row gated on it.
 fn refuse_self_gate(p: &Profile, name: &str, pick: &Pick, add: &[String]) -> Result<()> {
     let Some(id) = picked_row(p, name, pick)?.and_then(|(_, l)| md::row_id(&l)) else {
         return Ok(());
@@ -862,7 +857,7 @@ fn refuse_self_gate(p: &Profile, name: &str, pick: &Pick, add: &[String]) -> Res
 /// `line` moved under each move's open row, or unlinked when none is open, and off the closed
 /// parent should it carry that link already, unless the open row is `line` itself: a row tagged
 /// under its own closed child would name itself. Why: tagging a row with the closed parent it
-/// already named kept both links (ar-6522).
+/// already named kept both links.
 fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
     moves.iter().fold(line.to_string(), |l, m| match &m.onto {
         Some(q) if md::row_id(&l).as_deref() == Some(q.as_str()) => l,
@@ -909,8 +904,7 @@ pub(crate) fn tag_token(t: &str) -> Result<String> {
 
 /// `line` with `remove` dropped and `add` added. A row has one size and one priority, so
 /// adding a `#size/<s>` or a `#urgent`/`#high`/`#normal`/`#low` replaces the one it had. It has one
-/// created stamp too, its origin day, so an added `#cMMDD` lands only on a row with none:
-/// `--add c1105` on a `#c1104` row gave nc-71 both (nc-83).
+/// created stamp too, its origin day, so an added `#cMMDD` lands only on a row with none.
 pub(crate) fn retag(line: &str, add: &[String], remove: &[String]) -> String {
     let stamped = md::split_created(line).1.is_some();
     let add: Vec<&String> = add

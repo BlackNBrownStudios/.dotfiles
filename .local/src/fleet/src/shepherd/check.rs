@@ -192,8 +192,7 @@ mod tests {
         assert_eq!(skip_op(&c, &w(&["finding: x 7m", "waits\ton CI"])), 0);
         let row = sys::slurp(&c.ledger.join(".skipped"));
         assert!(row.starts_with("finding: x Nm\twaits on CI\t"), "{row}");
-        assert!(
-            sys::slurp(&c.ledger.join("log.md")).contains("skipped: finding: x Nm: waits on CI")
-        );
+        assert!(super::super::ledger::log_text(&c.ledger)
+            .contains("skipped: finding: x Nm: waits on CI"));
     }
 }

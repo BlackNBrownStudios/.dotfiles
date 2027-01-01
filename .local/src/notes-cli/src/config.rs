@@ -8,7 +8,7 @@
 //!
 //! Config file is read from (first that exists):
 //!   `$NOTES_CONFIG`, `~/.config/notes/config.toml`, `~/.dotfiles/.config/notes/config.toml`.
-//! A unit-test build reads `$NOTES_CONFIG` alone (`config_paths`, ar-4202).
+//! A unit-test build reads `$NOTES_CONFIG` alone (`config_paths`).
 //! If none exist, a built-in `personal` default is used so the tool works out of the box.
 //! Either way, `profiles.toml` beside it adds the profiles every machine shares (`merge_shared`).
 
@@ -92,7 +92,7 @@ pub struct ProjectType {
 }
 
 /// `[sheet]`: the sizes of a project sheet's `## Tasks` sections (`project_sweep`). Every key
-/// is optional; the defaults are the human's 2026-11-09 choice.
+/// is optional; the defaults are the human's choice.
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq)]
 #[serde(default)]
 pub struct SheetShape {
@@ -106,7 +106,7 @@ pub struct SheetShape {
     pub agent_board_floor: usize,
     /// Hours into a day before a row that left the Done window at midnight counts as old
     /// ([`crate::project_sweep::swept_day`]): only the nightly sweep (project-index, 04:30) rolls
-    /// it, so until then it is not a fault (ar-9049).
+    /// it, so until then it is not a fault.
     pub sweep_grace_hours: i64,
 }
 
@@ -130,9 +130,8 @@ pub fn sheet_shape() -> SheetShape {
 /// The entry of `intake_gated` that gates every board.
 pub const GATED_ALL: &str = "*";
 
-/// The projects a fresh install gates: every board. The human, 2026-12-08: "what i dont want is any
-/// non critical work going into inbox, should all go to improvements" (agent-runtime alone before,
-/// plan cozy-kahn 2026-11-24, while the other boards took 550 rows on 2026-12-07).
+/// The projects a fresh install gates: every board, since work that is not critical goes to
+/// improvements.
 const GATED: [&str; 1] = [GATED_ALL];
 
 /// `intake_gated`: the projects whose board takes a session's row only as an evidenced fault, a
@@ -150,7 +149,7 @@ pub fn gated_in(gated: &[String], project: &str) -> bool {
 }
 
 /// `[release]`: a project's release cadence by stage (`stages.md`, "Versions"). The defaults
-/// are the human's 2026-11-09 choice: weekly from draft to beta, every two weeks at prod.
+/// are the human's choice: weekly from draft to beta, every two weeks at prod.
 #[derive(Debug, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct ReleaseShape {
@@ -564,10 +563,8 @@ pub struct Profile {
     pub knowledge: PathBuf,
     pub projects: Option<PathBuf>,
     /// Hand-curated cross-project index (`lab/projects/index.md`). The daily note links
-    /// it from the footer (`Projects: [[…]]`); it used to also copy the index's
-    /// `## Current` lane into a `## Current Projects` block, which was the same
-    /// destination rendered twice. Derived as the `index.md` sibling of the `projects`
-    /// dir's parent; None when `projects` is unset.
+    /// it from the footer (`Projects: [[...]]`) and copies none of it. Derived as the
+    /// `index.md` sibling of the `projects` dir's parent; None when `projects` is unset.
     pub project_index: Option<PathBuf>,
     /// The vault root — same value for every org, so a note can address something outside its
     /// own org. `wikilink(&p.vault, target)` is the cross-org form; `wikilink(&p.root, target)`
@@ -626,7 +623,7 @@ pub struct Comms {
 
 /// The kernel's hostname, cut at the first dot like `hostname -s`. Read by gethostname(2), not
 /// the `hostname` binary: razer-laptop has none and no $HOSTNAME outside zsh, so it wrote no
-/// intake ledger (ar-7608).
+/// intake ledger.
 #[cfg(unix)]
 pub(crate) fn system_hostname() -> String {
     let mut buf = [0u8; 256];
@@ -662,7 +659,7 @@ fn config_paths() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = env_config().into_iter().collect();
     // A unit test reads $NOTES_CONFIG alone, as CI does: with this machine's config, a fixture
     // project named like a live one (`binks`) resolved across the live orgs, and the test ran
-    // `migrate` on the live copy (ar-4202).
+    // `migrate` on the live copy.
     if cfg!(test) {
         return v;
     }
@@ -750,7 +747,7 @@ fn first_config(paths: &[PathBuf]) -> Result<Option<(PathBuf, String)>> {
 /// The profile tables every machine shares. notes-bootstrap links `~/.config/notes/profiles.toml`
 /// to the private overlay's `.config/notes/profiles.toml`, the one tracked copy of the org and job
 /// profiles, so a fleet worker resolves the same roots and flags as the workstation; `config.toml`
-/// keeps what is machine-local (ar-6354).
+/// keeps what is machine-local.
 const SHARED_PROFILES: &str = "profiles.toml";
 
 /// `raw` plus the shared profiles, read beside a `$NOTES_CONFIG` file (a sandbox brings its own),

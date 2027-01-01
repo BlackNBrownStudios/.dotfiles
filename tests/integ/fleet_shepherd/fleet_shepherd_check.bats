@@ -866,7 +866,7 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
   assert_output ''
   run cut -f2 "$FLEET_SHEPHERD_DIR/.skipped"
   assert_output 'the human is on it in chat'
-  run tail -1 "$FLEET_SHEPHERD_DIR/log.md"
+  run tail -1 "$SHLOG"
   assert_output --partial 'skipped: nudge STALLED: a f-a: the human is on it in chat'
   doc "[]"; "$SH" check || true        # no longer due: the skip is spent
   doc "[$(row a STALLED false false)]"
@@ -892,7 +892,7 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
   [ ! -s "$FLEET_SHEPHERD_DIR/.skipped" ]
   [ ! -s "$FLEET_SHEPHERD_DIR/.paged" ]
   [ ! -e "$HOME/pages" ] || ! grep -q unhandled "$HOME/pages"
-  run grep 'skip expired after 4h: nudge STALLED: a f-a (was: regate once the pool fix lands)' "$FLEET_SHEPHERD_DIR/log.md"
+  run grep 'skip expired after 4h: nudge STALLED: a f-a (was: regate once the pool fix lands)' "$SHLOG"
   assert_success
 }
 
@@ -915,7 +915,7 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
   assert_failure 2
   assert_output --partial "nearest due: 'nudge STALLED: a f-a'"
   [ ! -s "$FLEET_SHEPHERD_DIR/.skipped" ]
-  if grep -qs skipped "$FLEET_SHEPHERD_DIR/log.md"; then false; fi
+  if grep -qs skipped "$SHLOG"; then false; fi
   # Negative control: the line as check printed it is accepted and stays out of the next check.
   run "$SH" skip 'nudge STALLED: a f-a' 'the human has it'
   assert_success

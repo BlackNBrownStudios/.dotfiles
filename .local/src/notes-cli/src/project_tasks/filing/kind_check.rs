@@ -19,6 +19,11 @@ impl Writer {
             && admission::exempt(admission::GATE_SHARED_RED)
             && crate::gate::shared_red(row)
     }
+
+    /// Whether a session, queue item or runner writes: what the human sheet's door holds.
+    pub(crate) fn is_automated(&self) -> bool {
+        self.automated
+    }
 }
 
 /// The refusal of a row `writer` files itself while triage is off: the kind check first, then the
@@ -46,7 +51,7 @@ pub(super) fn self_filed_refusal(
 /// deploy or marketing work, in the row or in the line, is refused whatever reason it gives:
 /// health work (`health`) lifts it no more than a critical `#why/`. Triage's blocker of a row its
 /// item was returned on passes the kind check: refusing it leaves that row gated on a follow-up
-/// that never files (ar-9162).
+/// that never files.
 pub(super) fn followup_row_refusal(
     dest: &Path,
     canon: &str,
