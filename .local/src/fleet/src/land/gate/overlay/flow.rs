@@ -10,6 +10,8 @@ use fleet_base::test_util::calls::Script;
 use fleet_base::test_util::Scratch;
 use std::rc::Rc;
 
+mod download;
+
 /// A gate's conf with every default and no override: its checkout DIR, the private checkout PRIVATE, its clones under
 /// ROOT, the public repo o/r, and a search that finds no private PR.
 pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
@@ -24,6 +26,7 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         search: Box::new(|_, _| Ok(None)),
         queued: Box::new(|_| Ok(false)),
         said: RefCell::default(),
+        building: RefCell::default(),
     }
 }
 
@@ -86,6 +89,8 @@ struct Fx {
     owners: Rc<RefCell<Vec<String>>>,
     repo: String,
     tweak: fn(&mut Conf),
+    /// The base tip the gate last refused on while a run builds it.
+    building: Option<String>,
 }
 
 /// A bare repo at TOP/NAME.git, cloned to TOP/NAME with FILE holding BODY pushed as main; the clone's path.
@@ -163,6 +168,7 @@ impl Fx {
             owners: Rc::default(),
             repo: "o/r".into(),
             tweak: |_| {},
+            building: None,
         }
     }
 
@@ -235,6 +241,7 @@ impl Fx {
         });
         (self.tweak)(&mut conf);
         let got = checked(&self.c, &conf);
+        self.building = conf.building.take();
         (got, conf.said())
     }
 
@@ -455,6 +462,36 @@ fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refuse
             "{why}"
         );
     }
+}
+
+#[test]
+fn a_head_that_deletes_a_lib_a_private_script_still_sources_is_refused() {
+    // ar-13155: #8026 deleted .local/lib/forge-pr.sh while the private watch-companion-loop sourced it.
+    let mut f = Fx::new("ov-calls-lib");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        ".local/bin/caller",
+        "#!/usr/bin/env bash\n( . \"$HOME/.local/lib/tool\" || exit 1; tool_view )\n",
+    );
+    // Its review: the private model-lane, a Python script, runs bash that sources a lib by its path.
+    f.private_main_has(
+        ".claude/skills/lane/lane",
+        "#!/usr/bin/env python3\nrun([\"bash\", \"-c\", '. \"$HOME/.local/lib/tool\" && tool_view'])\n",
+    );
+    // A bare name in Python is data, not a call.
+    f.private_main_has(
+        ".local/bin/names",
+        "#!/usr/bin/env python3\nNAMES = [\"tool\"]\n",
+    );
+    f.head_deletes(".local/lib/tool", TOOL);
+    let why = f.refused();
+    for caller in [".local/bin/caller", ".claude/skills/lane/lane"] {
+        assert!(
+            why.contains(&format!("calls: private {caller} runs .local/lib/tool")),
+            "{why}"
+        );
+    }
+    assert!(!why.contains("private .local/bin/names"), "{why}");
 }
 
 #[test]
@@ -1047,84 +1084,6 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
 }
 
 #[test]
-fn a_download_the_guard_cut_is_refused_naming_the_limit_never_with_an_empty_error() {
-    // ar-13078: #7955 was refused 3 times with "downloading its fleet-bin: " and nothing after it.
-    let mut f = Fx::new("ov-ci-cut");
-    core_head(&f);
-    let s = script();
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.on("run download 11 ", 124, "", "");
-    s.ok("actions/workflows/tests.yml", "");
-    let why = f.refused();
-    assert!(
-        why.contains(&format!("run 11: downloading its fleet-bin: cut by the overlay gate's {DOWNLOAD_TIMEOUT} s limit on a gh call")),
-        "{why}"
-    );
-    assert!(f.clones_gone());
-}
-
-#[test]
-fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_once_the_gate_ends() {
-    // ar-13054: gh left gh-artifact.*.zip in the tmpfs /tmp, 6.6G of them, and #8020 failed with ENOSPC
-    let mut f = Fx::new("ov-ci-tmp");
-    core_head(&f);
-    let s = script();
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.ok("actions/workflows/tests.yml", "");
-    let root = f.root();
-    let staged = Rc::new(RefCell::new(None));
-    let seen = Rc::clone(&staged);
-    s.effect("run download 11 ", move |args| {
-        let d = args.last().unwrap();
-        let tmp = root
-            .join(format!("overlay.{}", std::process::id()))
-            .join("tmp.11");
-        assert!(tmp.is_dir(), "no per-run tmp dir {} for gh", tmp.display());
-        assert!(
-            tmp.starts_with(&root),
-            "{} is not under the cache {}",
-            tmp.display(),
-            root.display()
-        );
-        let zip = tmp.join("gh-artifact.123.zip");
-        put(&zip.display().to_string(), "zip");
-        *seen.borrow_mut() = Some(zip);
-        artifact(d, &fleet);
-    });
-    f.passed();
-    let zip = staged.borrow().clone().expect("the download ran");
-    assert!(!zip.exists(), "{} outlived the gate", zip.display());
-    assert!(f.clones_gone());
-}
-
-#[test]
-fn a_short_download_is_never_kept_for_the_next_landing() {
-    // ar-13078 review: gh can exit 0 with fleet-bin.ids and no agent-core (ar-12659); kept, it would refuse every
-    // landing of its run for a day.
-    let mut f = Fx::new("ov-ci-short");
-    core_head(&f);
-    let s = script();
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.effect("run download 11 ", |args| {
-        let ids = format!("{}\n", std::env::consts::ARCH);
-        put(&format!("{}/fleet-bin.ids", args.last().unwrap()), &ids);
-    });
-    s.ok("actions/workflows/tests.yml", "");
-    let why = f.refused();
-    assert!(why.contains("run 11: its agent-core: "), "{why}");
-    f.refused();
-    assert_eq!(s.count("run download 11 "), 2);
-    assert!(!f.root().join(cibin::DIR).join("11").exists());
-}
-
-#[test]
 fn a_ci_build_of_other_inputs_is_never_taken_the_gate_refuses_saying_why() {
     // ar-11875, ar-12458
     let mut f = Fx::new("ov-ci-other");
@@ -1304,7 +1263,7 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
             ],
         );
         let s = script();
-        s.ok("runs?branch=", &answer);
+        s.ok("runs?branch=", &answer).ok("runs/31/artifacts", "");
         s.ok("tests.yml/dispatches", "");
         no_ci(&s);
         let t = short(&base);
@@ -1313,6 +1272,9 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
             remedy.replace("{t}", t)
         );
         assert_eq!(f.refused(), want);
+        // The landing waits on a run that builds the tip, and on no run that ended.
+        let waits = remedy == started || remedy.contains("is building");
+        assert_eq!(f.building, waits.then(|| base.clone()));
         assert_eq!(
             s.count("api -X POST repos/o/r/actions/workflows/tests.yml/dispatches -f ref=main"),
             usize::from(remedy == started)
@@ -1382,7 +1344,8 @@ fn a_port_tip_whose_dispatched_run_is_building_or_failed_is_named_and_none_is_st
         let mut f = Fx::new("ov-port-run");
         let tip = onto_port(&mut f);
         let s = script();
-        s.ok("runs?branch=", &tip_runs(&[run]));
+        s.ok("runs?branch=", &tip_runs(&[run]))
+            .ok("runs/31/artifacts", "");
         port_runs(&s, &tip);
         let remedy = remedy.replace("{t}", short(&tip));
         assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));

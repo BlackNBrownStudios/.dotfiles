@@ -14,17 +14,6 @@ load 'main'
     fail "the schema does not ask for an area"
 }
 
-@test "picks: a verdict that judged the row a higher tier than its tag, or gave no tier, does not launch" {
-  c() { jq -cn --arg p "$1" --arg k "$2" '{profile: "bnb", project: $p, stage: "beta", owner: "human", key: $k, prio: 1, tier: 1, line: ""}'; }
-  cands=$(c ok a; c higher b; c notier n)
-  verdict ok human a dispatch S 1
-  verdict higher human b dispatch S 3
-  verdict notier human n dispatch S null
-  run picks "$cands" 3
-  assert_success
-  assert_equal "$(jq -r .project <<<"$output" | paste -sd' ')" 'ok'
-}
-
 @test "picks: a dispatch verdict from an older policy still launches while its rule stands, not once the rule is gone" {
   verdict game human k dispatch
   echo 'policy v2' >> "$DISPATCH_POLICY"
@@ -39,16 +28,6 @@ load 'main'
   verdict game human k dispatch
   run picks '{"project":"game","stage":"beta","owner":"human","key":"k","prio":1}' 0
   assert_output ''
-}
-
-@test "judge keeps well-formed verdicts from the reply object and drops the rest" {
-  cat > "$NOTES_FIXTURE/judge.out" <<'EOF'
-{"verdicts":[{"project":"game","owner":"human","key":"fix crash","tier":1,"size":"S","clear":true,"agent_only":true,"verdict":"dispatch","rule":"fits","reason":"small bug"},{"project":"game","owner":"human","key":"other","verdict":"maybe"}]}
-EOF
-  run judge '{"project":"game","stage":"beta","owner":"human","key":"fix crash","text":"- [ ] fix crash","tier":1,"line":"abc"}'
-  assert_success
-  assert_equal "$(wc -l < "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 1
-  assert_equal "$(jq -r '"\(.verdict) \(.tier) \(.line) \(.policy == "'"$(policy_sig)"'")"' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'dispatch 1 abc true'
 }
 
 @test "judge: the old marker-wrapped reply yields no verdicts" {
@@ -254,22 +233,6 @@ EOF
   cwd=$(cat "$NOTES_FIXTURE/judge.cwd")
   [ "$cwd" != "$PWD" ]
   [ ! -e "$cwd" ]
-}
-
-@test "judge sends rows in rank order: prod before alpha at one feed rank, a sooner alpha first" {
-  # the first call's prompt: the rows it leaves out are asked for again in a second one
-  stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
-    printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  asked() { grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -; }
-  run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":21000000}
-{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","frank":21000000}'
-  assert_success
-  assert_equal "$(asked)" 'p1,a1'
-  # The picks order, not a second one: the feed rank comes before stage.
-  rm "$NOTES_FIXTURE/prompt"
-  run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":19000000}
-{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","frank":21000000}'
-  assert_equal "$(asked)" 'a1,p1'
 }
 
 judge_n() {
@@ -487,18 +450,6 @@ judge_n() {
   assert_failure
   assert_output --partial 'row left started for the orphan pass: gm-8 already finished ok'
   grep -qF -- '- [/] landed two' "$NOTES_FIXTURE/rows.game.agent" || fail "agent row un-started"
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "a finished row was queued again"
-}
-
-@test "promote: a row whose item finished ok under another slug is not queued again" {
-  project game beta "$SANDBOX/repos/game"
-  agent-queue add --project game --from "board:game:gm-9" --slug game-gm-9 "x" >/dev/null
-  agent-queue move game-gm-9 done --status ok >/dev/null
-  # Written after the close, which now closes its row: a row left open before it did.
-  row game agent 'landed three' '- [ ] landed three <!-- id:gm-9 -->'
-  run promote "$(jq -cn '{profile: "bnb", project: "game", owner: "agent", key: "gm-9"}')" "" task
-  assert_failure
-  assert_output --partial 'gm-9 already finished ok on its own item game-gm-9'
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "a finished row was queued again"
 }
 

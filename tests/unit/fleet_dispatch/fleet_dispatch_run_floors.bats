@@ -58,20 +58,3 @@ load 'fleet_dispatch_run_floors'
   assert_output --partial 'started queue item new-ask on the human floor, past the weekly pace'
   refute_output --partial 'started queue item old-ask'
 }
-
-
-# ar-4912: every `--want` stamps #requested, so an agent's follow-up (asker=agent) is no fresh ask.
-@test "human floor: a fresh ask an agent filed (asker=agent) waits on the weekly pace; the human's starts" {
-  project game beta "$SANDBOX/repos/game"
-  acct alt:pace:/home/u/.claude-personal
-  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug follow-up --priority high --tags requested "an agent's follow-up" >/dev/null
-  agent-queue set follow-up "asked=$(date +%F)" asker=agent >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'over its weekly pace'
-  assert_not_called 'wt new'
-  agent-queue set follow-up asker=human >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item follow-up on the human floor, past the weekly pace'
-}

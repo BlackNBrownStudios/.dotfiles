@@ -72,6 +72,8 @@ INFRA = [
     (r"error sending request: Post \"https?://[^\s\"/]+:10250/exec/", "kubelet exec failed (container hook)"),
     # The job container was gone from its pod when a step's exec reached the kubelet: dotfiles job 163750429854 (ar-12680).
     (r"unable to upgrade connection: container not found \(\"job\"\)", "job container gone from its pod (container hook)"),
+    # The container hook got no connection to the kube API (the k3s service address): dotfiles job 141995487422 (ar-13017).
+    (r"connect ECONNREFUSED 10\.43\.0\.1:443\b", "kube API refused (container hook)"),
 ]
 # Steps that are red until something else finishes, by design (unity-core-playground's Checks fails
 # "Merge gate line" until the PR body names a green gate for its tree): the [pending] steps of the run

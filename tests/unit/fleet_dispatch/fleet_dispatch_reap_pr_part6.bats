@@ -146,7 +146,7 @@ load 'fleet_dispatch_reap_pr'
   assert_output 1
 }
 
-# ar-11665: a PR parked in the merge queue gets one headless agent-land at its head (merge_queue_parked); that try failed,
+# ar-11665: a PR got its one headless agent-land at its head; that try failed,
 # the queue merged the PR later, and reap closed the item with its After deploy: and after-merge steps never filed.
 @test "reap: a queue-merged item whose headless agent-land failed is recorded at the merge, held if that fails too, and closes done once not handed off" {
   local h1=1111111111111111111111111111111111111111 host
