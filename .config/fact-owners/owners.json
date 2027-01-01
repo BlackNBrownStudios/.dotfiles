@@ -16,7 +16,7 @@
       "home": "the line under the plan's title",
       "copy": "`Superseded by` (a second superseded-plan test), a reader that tests `plans::superseded` ahead of `plan_phases` to skip a plan with a checklist (only a plan with none needs it)",
       "lock": "-",
-      "pinned": "`sessions anchor: Active plans skips a ticked, landed, superseded or stub-of-done plan`, `plans_orphaned skips a superseded plan: its open phases are another plan's now`",
+      "pinned": "`sessions anchor: Active plans skips a ticked, landed, superseded or stub-of-done plan`, `a_superseded_plan_has_no_open_phase`, `a_plan_on_a_waiting_row_or_with_its_open_phase_dropped_is_not_counted`",
       "debt": "-"
     },
     {
