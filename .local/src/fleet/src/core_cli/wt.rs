@@ -7,7 +7,7 @@
 //! - `dirty-count <path>`: the count of uncommitted work; 1 and git's first error line when status fails
 //! - `srt-masks`: srt's mask names
 //! - `landed <path> <base>`, `in-merged-pr <dir> <branch> <rev>`, `merged-pr-heads <dir> <branch>`
-//! - `scan-warm <file> [<main>...]`: read the PR store once into the scan file `WT_SCAN_FILE` names
+//! - `scan-warm <file> [<main>...]`: write what one scan reads of the PR store to a file, to time or look at
 //! - `submodule-list <path>` (`<name> TAB <path>`), `submodule-worktrees <path>` (the first; 1: none),
 //!   `heal-submodule-urls <path>`
 //! - `pids-inside <path> [exe]`: pids whose cwd (or executable) is the path or below
@@ -24,6 +24,7 @@
 use super::{print_lines, usage};
 use crate::wt::merged::{self, Scan};
 use crate::wt::repo::{self, Masks};
+use crate::wt::run::Run;
 use crate::wt::state::{self, Work};
 use crate::wt::{new, pane, recycle, rows, slots};
 
@@ -55,6 +56,7 @@ const USAGE: &str =
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    let run = Run::verb();
     match a.as_slice() {
         ["trunk-remote", r] => print_lines([repo::trunk_remote(r)]),
         ["default-branch", r] => one(repo::default_branch(r)),
@@ -82,34 +84,41 @@ pub fn run(args: &[String]) -> i32 {
         }
         ["pids-inside", p] => print_lines(repo::pids_inside(p, "cwd")),
         ["pids-inside", p, "exe"] => print_lines(repo::pids_inside(p, "exe")),
-        ["landed", p, base] => yes(merged::landed(p, base, &Scan::from_env())),
-        ["in-merged-pr", d, b, rev] => yes(merged::in_merged_pr(d, b, rev, &Scan::from_env())),
-        ["merged-pr-heads", d, b] => print_lines(merged::merged_pr_heads(d, b, &Scan::from_env())),
-        ["scan-warm", file, mains @ ..] => {
-            let mains: Vec<String> = mains.iter().map(|m| m.to_string()).collect();
-            match merged::warm(file, &mains) {
-                Ok(()) => 0,
-                Err(e) => {
-                    eprintln!("agent-core wt scan-warm: {file}: {e}");
-                    1
-                }
-            }
-        }
-        _ => new_verb(&a)
-            .or_else(|| state_verb(&a))
-            .or_else(|| rows_verb(&a))
+        ["landed", p, base] => yes(merged::landed(&run, p, base)),
+        ["in-merged-pr", d, b, rev] => yes(merged::in_merged_pr(d, b, rev, &run.scan)),
+        ["merged-pr-heads", d, b] => print_lines(merged::merged_pr_heads(d, b, &run.scan)),
+        ["scan-warm", file, mains @ ..] => scan_warm(file, mains),
+        _ => new_verb(&run, &a)
+            .or_else(|| state_verb(&run, &a))
+            .or_else(|| rows_verb(&run, &a))
             .unwrap_or_else(|| usage(USAGE)),
+    }
+}
+
+/// What one scan of `mains` reads of the PR store, written to `file`; no file when the store gave nothing.
+fn scan_warm(file: &str, mains: &[&str]) -> i32 {
+    let mains: Vec<String> = mains.iter().map(|m| m.to_string()).collect();
+    let scan = Scan::read(&mains);
+    if !scan.read {
+        return 0;
+    }
+    match std::fs::write(file, scan.lines().join("\n") + "\n") {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("agent-core wt scan-warm: {file}: {e}");
+            1
+        }
     }
 }
 
 /// The `wt/new.rs` verbs (P7d): `wt new` and the halves of it a pane, reap and archive call. None for
 /// any other verb, which `run` answers.
-fn new_verb(a: &[&str]) -> Option<i32> {
+fn new_verb(run: &Run, a: &[&str]) -> Option<i32> {
     Some(match a {
-        ["prepare", m, p, n, k] => yes(new::prepare(m, p, n, k, "")),
-        ["prepare", m, p, n, k, pin] => yes(new::prepare(m, p, n, k, pin)),
+        ["prepare", m, p, n, k] => yes(new::prepare(run, m, p, n, k, "")),
+        ["prepare", m, p, n, k, pin] => yes(new::prepare(run, m, p, n, k, pin)),
         ["hold", p] => {
-            new::hold(p);
+            new::hold(run, p);
             0
         }
         _ => return None,
@@ -118,10 +127,10 @@ fn new_verb(a: &[&str]) -> Option<i32> {
 
 /// The `wt/state.rs` verbs (P7b): a tree's tmux state and the reasons it is held, occupied or
 /// reapable. None for any other verb, which `run` answers.
-fn state_verb(a: &[&str]) -> Option<i32> {
+fn state_verb(run: &Run, a: &[&str]) -> Option<i32> {
     Some(match a {
-        ["live-sessions"] => print_lines(state::live_sessions()),
-        ["work-reason", p] => match state::work_reason(p) {
+        ["live-sessions"] => print_lines(state::live_sessions(run)),
+        ["work-reason", p] => match state::work_reason(run, p) {
             Work::Safe => 0,
             Work::Held(r) => {
                 print_lines([r]);
@@ -132,16 +141,16 @@ fn state_verb(a: &[&str]) -> Option<i32> {
                 2
             }
         },
-        ["occupied-reason", p] => reason(state::occupied_reason(p)),
-        ["reap-reason", p] => reason(state::reap_reason(p)),
-        ["idle-prompt", p] => one(state::idle_prompt(p).map(|(srv, pids)| {
+        ["occupied-reason", p] => reason(state::occupied_reason(run, p)),
+        ["reap-reason", p] => reason(state::reap_reason(run, p)),
+        ["idle-prompt", p] => one(state::idle_prompt(run, p).map(|(srv, pids)| {
             std::iter::once(srv)
                 .chain(pids)
                 .collect::<Vec<_>>()
                 .join(" ")
         })),
         ["state", p] => {
-            let (word, why) = state::state(p);
+            let (word, why) = state::state(run, p);
             print_lines([format!("{word}\t{why}")])
         }
         ["gc-states"] => print_lines([state::GC_STATES.join(" ")]),
@@ -150,28 +159,30 @@ fn state_verb(a: &[&str]) -> Option<i32> {
 }
 
 /// The `wt/rows.rs`, `slots.rs`, `recycle.rs` and `pane.rs` verbs (P7c). None for any other verb.
-fn rows_verb(a: &[&str]) -> Option<i32> {
+fn rows_verb(run: &Run, a: &[&str]) -> Option<i32> {
     Some(match a {
         ["worktrees-of", m] => print_lines(
             rows::worktrees_of(m)
                 .into_iter()
                 .map(|(p, b)| format!("{p}\t{b}")),
         ),
-        ["slot-candidates", r, m] => {
-            print_lines(slots::candidates(r, m).into_iter().map(|n| n.to_string()))
-        }
+        ["slot-candidates", r, m] => print_lines(
+            slots::candidates(run, r, m)
+                .into_iter()
+                .map(|n| n.to_string()),
+        ),
         ["next-slot", r, m, rest @ ..] => {
             let cands: Vec<u64> = match rest {
                 ["--", given @ ..] => given.iter().filter_map(|c| c.parse().ok()).collect(),
-                _ => slots::candidates(r, m),
+                _ => slots::candidates(run, r, m),
             };
-            let (n, recycle) = slots::next_slot(r, m, &cands);
+            let (n, recycle) = slots::next_slot(run, r, m, &cands);
             print_lines([format!(
                 "{n}\t{}",
                 if recycle { "recycle" } else { "fresh" }
             )])
         }
-        ["recycle", p, n, base] => recycle::run(p, n, base),
+        ["recycle", p, n, base] => recycle::run(run, p, n, base),
         ["run", f] => pane::run_file(f),
         _ => return None,
     })

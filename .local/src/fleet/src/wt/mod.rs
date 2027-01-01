@@ -4,10 +4,10 @@
 //! tree's tmux state and why it holds work, is occupied or may be
 //! reaped ([`state`]), with the queue's claim on it ([`claim`]); the picker's
 //! rows ([`rows`]), slots and locks ([`slots`]), recycling a tree ([`recycle`]) and reaching a
-//! session ([`pane`]); `wt new` itself ([`new`]);
-//! reap and revive ([`reap`]), archive bundles
-//! ([`archive`]), done and gc ([`done`]) and the `wt` binary's verbs and picker ([`cli`]). The bats
-//! reach the plumbing as `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
+//! session ([`pane`]); `wt new` itself ([`new`]); reap and revive ([`reap`]), archive bundles
+//! ([`archive`]), done and gc ([`done`]) and the `wt` binary's verbs and picker ([`cli`]). What a run
+//! carries between them is one value ([`run::Run`]). The bats reach the plumbing as
+//! `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
 
 pub mod archive;
 pub mod claim;
@@ -22,6 +22,7 @@ pub mod reap;
 pub mod recycle;
 pub mod repo;
 pub mod rows;
+pub mod run;
 pub mod slots;
 pub mod state;
 

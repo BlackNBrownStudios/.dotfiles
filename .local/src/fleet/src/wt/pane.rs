@@ -1,6 +1,7 @@
 //! How `wt` reaches a session: the world a run goes to, going there, and the short command a new pane
 //! runs.
 
+use super::run::Run;
 use super::state;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -14,36 +15,36 @@ const CMD_FILE_STALE: Duration = Duration::from_secs(24 * 60 * 60);
 /// The server this run's sessions go to: the agent world (`@agents`, lab), from whichever world the
 /// key was pressed in, or from no tmux at all. Every worktree session lives there, the human's and the
 /// dispatched ones alike, and only main checkouts sit in hub. A `session` already live on some server
-/// stays there. None when `WT_SERVER` is already set (an explicit --server wins), or the world is the
+/// stays there. None when the run has a server already (an explicit --server wins), or the world is the
 /// one this run is on.
-pub fn agent_world(session: &str) -> Option<String> {
-    if crate::env_set("WT_SERVER").is_some() {
+pub fn agent_world(run: &Run, session: &str) -> Option<String> {
+    if run.server.is_some() {
         return None;
     }
     let world = if session.is_empty() {
         None
     } else {
-        state::session_server(session)
+        state::session_server(run, session)
     }
     .unwrap_or_else(crate::tmx::worlds::agents);
     (!world.is_empty() && world != state::current_server()).then_some(world)
 }
 
 /// Go to `session`. `switch-client` cannot cross servers, so a client inside tmux on another server
-/// than `WT_SERVER` goes through `tmx`, which owns the hop.
-pub fn focus(session: &str) -> i32 {
-    let server = crate::env_set("WT_SERVER");
-    let in_tmux = crate::env_set("TMUX").is_some();
-    if in_tmux
-        && server
-            .as_ref()
-            .is_some_and(|s| *s != state::current_server())
-    {
-        return crate::tmx::land::goto(&server.unwrap_or_default(), session);
+/// than the run's goes through `tmx`, which owns the hop.
+pub fn focus(run: &Run, session: &str) -> i32 {
+    if let Some(s) = run.server.as_ref().filter(|_| run.in_tmux) {
+        if *s != state::current_server() {
+            return crate::tmx::land::goto(s, session);
+        }
     }
-    let verb = if in_tmux { "switch-client" } else { "attach" };
+    let verb = if run.in_tmux {
+        "switch-client"
+    } else {
+        "attach"
+    };
     // An attach needs the terminal: state::tmux's null stdin made tmux refuse it ("not a terminal").
-    let mut c = state::tmux(None);
+    let mut c = state::tmux(run, None);
     c.args([verb, "-t", session])
         .stdin(Stdio::inherit())
         .stderr(Stdio::inherit());

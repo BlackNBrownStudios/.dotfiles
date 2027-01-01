@@ -28,9 +28,8 @@ const TIER_UNREAD: &str = "3"; // mechanism: fails toward the review
 const CONFLICTED: i32 = 3; // mechanism: as queue.rs CONFLICT
 /// A signal's exit is this and its number.
 const BY_SIGNAL: i32 = 128; // mechanism: the shell's convention
-/// `https://github.com/` for each way a remote names GitHub over ssh: a dispatched session has no ssh-agent key, and
-/// git asks gh for the token over HTTPS.
-/// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
+/// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set: in the process's own
+/// environment, as the gits that gh, the forge tools and a repo's own scripts start read it too. A landing has one thread.
 fn git_config(pairs: &[(&str, &str)]) {
     let n = crate::git_creds::caller_count();
     for (key, value) in config_env(n, pairs) {
@@ -254,6 +253,7 @@ impl Land {
     fn on_forge(&mut self) -> Gate {
         self.find_forge()?;
         if self.c.fj.is_empty() {
+            // For every git the landing starts, as git_config: a prompt would wait on a terminal nobody reads.
             std::env::set_var("GIT_TERMINAL_PROMPT", "0");
         }
         git_config(&forge_config(&self.c.fj));
