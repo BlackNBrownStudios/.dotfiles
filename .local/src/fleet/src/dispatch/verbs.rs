@@ -125,19 +125,10 @@ pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
         say("fleet-dispatch", &e);
         EX_CONFIG
     };
-    // No log (or no log name, as the bats' /dev/null) is no verdicts; any other fault is not.
-    let text = match verdicts_read(&file.unwrap_or_else(verdicts_file)) {
-        Ok(t) => t,
-        Err(e)
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
-            ) =>
-        {
-            return Ok(Vec::new())
-        }
-        Err(e) => return Err(refuse(format!("the verdicts could not be read: {e}"))),
-    };
+    let text = verdicts_read(&file.unwrap_or_else(verdicts_file)).map_err(refuse)?;
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
     let cut = Some((fleet_base::clock::now() - DISPATCH_SKIP_TTL_HOURS * 3600) as f64);
     super::records::latest_verdicts(&text, tries, cut).map_err(|e| {
