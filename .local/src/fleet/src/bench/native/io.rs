@@ -1,7 +1,7 @@
 //! What the native verbs share: a run's read cache, the clock, `say`, and a store op run in this process.
 
-use crate::bench::stream::{self, Errs};
 use crate::bench::{board, items, sources_read};
+use crate::stream::{self, Errs};
 use fleet_base::clock;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -58,8 +58,8 @@ fn unique(tag: &str) -> PathBuf {
     ))
 }
 
-/// One run's read cache: `$BENCH_READ_CACHE` when a caller holds one open, else a directory of
-/// this run's own, removed when it ends.
+/// One run's read cache: a directory of this run's own, removed when it ends, or a caller's
+/// ([`Cache::at`]).
 pub struct Cache {
     pub dir: PathBuf,
     own: bool,
@@ -69,13 +69,6 @@ pub struct Cache {
 
 impl Cache {
     pub fn open() -> Result<Cache, String> {
-        if let Some(d) = std::env::var_os("BENCH_READ_CACHE").filter(|v| !v.is_empty()) {
-            return Ok(Cache {
-                dir: PathBuf::from(d),
-                own: false,
-                share: None,
-            });
-        }
         let dir = unique("reads");
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -228,4 +221,4 @@ pub fn s(x: impl ToString) -> String {
     x.to_string()
 }
 
-pub(crate) use crate::bench::stream::out_text as out;
+pub(crate) use crate::stream::out_text as out;

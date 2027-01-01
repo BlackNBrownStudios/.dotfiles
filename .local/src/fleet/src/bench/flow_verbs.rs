@@ -3,7 +3,8 @@
 
 use super::native::{conf, now, time_arg};
 use super::routes::say;
-use super::{board, flow, progress, stream, waits};
+use super::{board, flow, progress, waits};
+use crate::stream;
 use fleet_base::clock;
 use fleet_base::json::Value;
 use std::process::{Command, Stdio};

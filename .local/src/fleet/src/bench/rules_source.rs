@@ -51,13 +51,13 @@ fn tip(top: &Path) -> Option<String> {
         [one] => one,
         _ => {
             let all = names.join(", ");
-            crate::bench::stream::err_line(&format!("fleet-bench rules: {at} has the remotes {all} and none is origin, so its working tree is read"));
+            crate::stream::err_line(&format!("fleet-bench rules: {at} has the remotes {all} and none is origin, so its working tree is read"));
             return None;
         }
     };
     let head = format!("refs/remotes/{remote}/HEAD");
     if git(top, &["rev-parse", "-q", "--verify", &head]).is_none() {
-        crate::bench::stream::err_line(&format!("fleet-bench rules: {at} has {remote} but no {remote}/HEAD, so its working tree is read; git -C {at} remote set-head {remote} -a fixes it"));
+        crate::stream::err_line(&format!("fleet-bench rules: {at} has {remote} but no {remote}/HEAD, so its working tree is read; git -C {at} remote set-head {remote} -a fixes it"));
         return None;
     }
     Some(format!("{remote}/HEAD"))

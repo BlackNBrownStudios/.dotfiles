@@ -46,7 +46,7 @@ pub fn answer(c: &Call) -> Option<i32> {
             code
         }
         Err(e) => {
-            crate::bench::stream::err_line(&format!("fleet-bench: store: {e}"));
+            crate::stream::err_line(&format!("fleet-bench: store: {e}"));
             1
         }
     })

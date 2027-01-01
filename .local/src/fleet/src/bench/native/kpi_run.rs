@@ -180,7 +180,7 @@ fn json_of(t: i64, counts: &str, live: &str, past: bool) -> Option<Value> {
     }
 }
 
-/// The KPI object as of `t`, read through BENCH_READ_CACHE when it is set; None when it cannot be
+/// The KPI object as of `t`, read through a cache of its own; None when it cannot be
 /// read. fleet-triage's improve and retro verbs call it in process.
 pub fn kpi_now(t: i64) -> Option<Value> {
     let cache = Cache::open().ok()?;

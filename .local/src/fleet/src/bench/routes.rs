@@ -28,13 +28,15 @@ pub(crate) fn is_ifs(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }
 
-/// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1; under a test script, a line `Script::said` reads.
+/// fleet-bench's `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1; under a test script, a line `Script::said` reads.
 pub(super) fn say(msg: &str) {
     #[cfg(test)]
     if fleet_base::test_util::calls::said(msg) {
         return;
     }
-    super::stream::say(msg);
+    if std::env::var("SAY_QUIET").as_deref() != Ok("1") {
+        crate::stream::err_line(&format!("fleet-bench: {msg}"));
+    }
 }
 
 /// A file's lines as awk and grep read them (a last line with no newline included); a missing or

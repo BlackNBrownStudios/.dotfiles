@@ -76,7 +76,7 @@ pub(super) fn die(why: impl std::fmt::Display) -> i32 {
 
 /// A line `agent-queue: <why>` on stderr, or kept for hub-core when the verb runs in its process (hub.rs).
 pub(super) fn note(why: impl std::fmt::Display) {
-    super::hub::said(format!("agent-queue: {why}"));
+    crate::stream::err_line(&format!("agent-queue: {why}"));
 }
 
 /// The reason list notes reads: NOTES_PRIORITY_REASONS, else ~/.config/inbox-triage/rules/priority-reasons.tsv.

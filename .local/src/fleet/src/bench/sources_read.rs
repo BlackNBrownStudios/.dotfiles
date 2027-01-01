@@ -28,7 +28,7 @@ pub struct Reads<'a> {
     pub vm: Option<&'a str>,
     pub harnesses: &'a Path,
     pub outcomes_dir: &'a Path,
-    /// BENCH_READ_CACHE, when the run has one.
+    /// The run's read cache directory, when it has one.
     pub cache: Option<&'a Path>,
 }
 

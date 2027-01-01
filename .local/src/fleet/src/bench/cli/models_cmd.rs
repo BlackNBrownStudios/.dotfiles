@@ -122,7 +122,7 @@ fn runners(c: &Call, by: &str, now: i64, days: &Value) -> (Option<i64>, Vec<Valu
     }
     let (calls, why) = calls::made(Path::new(c.flag("--calls").unwrap_or("")));
     if let Some(why) = why {
-        crate::bench::stream::err_line(&format!("models: the call ledger is partial: {why}"));
+        crate::stream::err_line(&format!("models: the call ledger is partial: {why}"));
     }
     (Some(models::window_start(now, days)), calls)
 }

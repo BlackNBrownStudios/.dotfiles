@@ -288,7 +288,7 @@ fn churn_args(args: &[String]) -> Result<(String, bool, &'static str), i32> {
             "--days" => match it.next() {
                 Some(n) => days = n.clone(),
                 None => {
-                    crate::bench::stream::err_line("fleet-bench: --days needs a number");
+                    crate::stream::err_line("fleet-bench: --days needs a number");
                     return Err(1);
                 }
             },
@@ -387,7 +387,7 @@ fn inflow_args(args: &[String]) -> Result<(String, String, bool), i32> {
         match a.as_str() {
             "--project" | "--days" => {
                 let Some(v) = it.next() else {
-                    crate::bench::stream::err_line(&format!("fleet-bench: {a} needs a value"));
+                    crate::stream::err_line(&format!("fleet-bench: {a} needs a value"));
                     return Err(1);
                 };
                 if a == "--project" {

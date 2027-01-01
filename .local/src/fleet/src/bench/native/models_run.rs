@@ -605,7 +605,7 @@ pub(super) fn kpi_rows() -> Option<KpiRows> {
     let ci = ci_path()
         .and_then(|p| Temp::new(ci_claimed(&p).as_bytes()))
         .ok()?;
-    let tokens = conf::tokens_dir().ok()?;
+    let tokens = agent_core::store::dir("token-usage").ok()?;
     let args = vec![
         "--outcomes".into(),
         outcomes.arg(),

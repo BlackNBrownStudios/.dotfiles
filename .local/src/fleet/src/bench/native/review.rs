@@ -123,7 +123,7 @@ impl Forgejo {
                 1
             }
         })?;
-        crate::bench::stream::err(&err);
+        crate::stream::err(&err);
         let line = agent_core::forge::api::json_line(&pr).map_err(crate::forge::fail)?;
         json::parse(&line).ok_or(1)
     }
@@ -142,11 +142,11 @@ impl Pass<'_> {
         let r#ref = format!("{repo}#{n}");
         let sys = crate::forge_pr::Sys::over(crate::map_path());
         let dir = crate::forge_pr::call(&["dir", &r#ref], &sys);
-        crate::bench::stream::err(&dir.err);
+        crate::stream::err(&dir.err);
         let fields = "headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit";
         let dir = dir.out.trim_end_matches('\n');
         let r = crate::forge_pr::call(&["view", &r#ref, dir, fields, "."], &sys);
-        crate::bench::stream::err(&r.err);
+        crate::stream::err(&r.err);
         if !r.ok() {
             return Err(1);
         }
@@ -177,7 +177,7 @@ impl Pass<'_> {
             Err(NoMove::Stayed)
         };
         if moved.is_err() {
-            crate::bench::stream::err(&first.err);
+            crate::stream::err(&first.err);
         }
         match moved {
             Err(NoMove::Unread) => return Err(1),

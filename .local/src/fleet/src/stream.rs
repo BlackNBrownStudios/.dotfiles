@@ -1,6 +1,6 @@
-//! Where fleet-bench reads its stdin and writes its stdout and stderr: the process's own, or, inside
+//! Where a verb reads its stdin and writes its stdout and stderr: the process's own, or, inside
 //! [`run`], this thread's kept ones. So a store op a verb needs, and a verb hub-core answers
-//! (hub.rs), runs here with its output in hand and no fleet-bench is started for it.
+//! (bench/hub.rs, queue/hub.rs), runs here with its output in hand and no program is started for it.
 //!
 //! The capture is this thread's alone. `crate::kept` points the whole process's descriptors at files, which
 //! hub-core's threads and the gathering threads of one verb cannot share.
@@ -142,13 +142,6 @@ pub fn err_line(line: &str) {
     err(&format!("{line}\n"));
 }
 
-/// fleet-bench's `say`: `fleet-bench: <msg>` on stderr, nothing under SAY_QUIET=1.
-pub fn say(msg: &str) {
-    if std::env::var("SAY_QUIET").as_deref() != Ok("1") {
-        err_line(&format!("fleet-bench: {msg}"));
-    }
-}
-
 /// The whole of stdin.
 pub fn input() -> io::Result<Vec<u8>> {
     let kept = HERE.with(|h| h.borrow_mut().kept.as_mut().map(|(i, _)| std::mem::take(i)));
@@ -238,7 +231,7 @@ mod tests {
             for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
                 if p.is_dir() {
                     dirs.push(p);
-                } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("stream.rs") {
+                } else if p.extension().is_some_and(|x| x == "rs") {
                     let text = std::fs::read_to_string(&p).unwrap();
                     found.extend(
                         text.lines()

@@ -5,13 +5,14 @@
 //! `HEALTH_MANIFEST_CMD` and `BENCH_NOW`.
 
 use super::flow_verbs::{flow_verb, waits_verb};
-use super::{findings, findings_text, flow, routes, stream, watch};
+use super::{findings, findings_text, flow, routes, watch};
 use crate::bench_store::{
     bench_dir, findings::limits, is_response, now, respond, RESPONSE_ACTIONS,
 };
 pub(crate) use crate::bench_store::{findings::kpi_limits_at, stored};
 use crate::env_set;
 use crate::front::Verb;
+use crate::stream;
 use fleet_base::json::Value;
 use std::path::Path;
 
@@ -29,7 +30,7 @@ pub const VERBS: [(&str, Verb); 6] = [
 pub const LOOP_WINDOW_S: i64 = 7 * 86400; // mechanism: the loop_dark KPI is defined over 7 days, not an operator choice
 
 fn fail(e: &str) -> i32 {
-    stream::say(e);
+    routes::say(e);
     1
 }
 
@@ -68,7 +69,7 @@ fn findings_verb(args: &[String]) -> i32 {
         }
     };
     match &stale {
-        Some(s) if json => stream::say(&format!("findings: {s}")),
+        Some(s) if json => routes::say(&format!("findings: {s}")),
         Some(s) => stream::out_line(&format!("findings: {s}")),
         None => {}
     }

@@ -21,7 +21,7 @@ pub struct Reads<'a> {
     pub projects_cmd: &'a str,
     /// BENCH_ROADMAP_CMD, run as `<cmd> <project> --json`.
     pub roadmap_cmd: &'a str,
-    /// BENCH_READ_CACHE, when the run has one.
+    /// The run's read cache directory, when it has one.
     pub cache: Option<&'a Path>,
     pub project: Option<&'a str>,
 }
@@ -52,9 +52,7 @@ pub fn read(r: &Reads) -> Result<Vec<Value>, String> {
     for ((name, profile, dir), rm) in rows.into_iter().zip(rms) {
         match rm {
             Some(rm) => out.push(project(name, profile, dir, rm)),
-            None => crate::bench::stream::err_line(&format!(
-                "fleet-bench: epics: no roadmap for {name}"
-            )),
+            None => crate::stream::err_line(&format!("fleet-bench: epics: no roadmap for {name}")),
         }
     }
     if out.is_empty() {

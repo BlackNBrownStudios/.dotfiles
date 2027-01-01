@@ -38,7 +38,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
         Ok(rc)
     })();
     Some(result.unwrap_or_else(|e| {
-        crate::bench::stream::err_line(&format!("fleet-bench: store: {e}"));
+        crate::stream::err_line(&format!("fleet-bench: store: {e}"));
         1
     }))
 }
@@ -503,7 +503,7 @@ fn gated(feed: &str, gated_re: &str) -> String {
 fn board(r: &Run) -> String {
     match super::board_links::links_value(r.t, r.cache) {
         Some(bl) => crate::bench::chain_local::board_kv(&bl).unwrap_or_else(|e| {
-            crate::bench::stream::err_line(&format!("chain: the board counts: {e}"));
+            crate::stream::err_line(&format!("chain: the board counts: {e}"));
             String::new()
         }),
         None => BOARD_KEYS.iter().map(|k| format!("{k}=?\n")).collect(),
@@ -776,7 +776,7 @@ fn stopped_read() -> Option<String> {
     if rc <= 1 {
         return Some(out);
     }
-    crate::bench::stream::err_line(&format!(
+    crate::stream::err_line(&format!(
         "fleet-bench: BENCH_STOPPED_CMD ({cmd}) answered {rc}, no stopped read"
     ));
     None

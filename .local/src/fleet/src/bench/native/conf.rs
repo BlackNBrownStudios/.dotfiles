@@ -316,10 +316,9 @@ pub const FIXED: &[(&str, &str)] = &[
     ("BENCH_KEPT_WAIT_S", "300"),
     // the verbs answered through kept, which kept-step refreshes, plain and --json
     ("BENCH_KEPT_VERBS", "kpi ledger rules"),
+    // .local/lib/board-keys.sh's, which the build embeds
+    ("KPI_BOARD", crate::board_keys::KPI_BOARD),
 ];
-
-/// The setting the reds read whose `: "${KEY:=default}"` line is `.local/lib/board-keys.sh`'s.
-pub const LIB_DEFAULTS: &[(&str, &str)] = &[("KPI_BOARD", crate::board_keys::KPI_BOARD)];
 
 /// How old a chain count `chain --kpi` reuses: under the chain-<key> watches' 1h interval.
 // limit(fact): a count older than this is taken again, ahead of the watch's next hour
@@ -468,7 +467,6 @@ pub fn get(key: &str) -> String {
     }
     DEFAULTS
         .iter()
-        .chain(LIB_DEFAULTS)
         .find(|(k, _)| *k == key)
         .map(|(_, d)| *d)
         .map(|d| {
@@ -547,14 +545,6 @@ pub(super) fn lane_voids() -> String {
         .to_string()
 }
 
-/// `BENCH_TOKENS_DIR`: the nightly token-usage snapshots.
-pub(super) fn tokens_dir() -> Result<PathBuf, String> {
-    match std::env::var_os("BENCH_TOKENS_DIR").filter(|v| !v.is_empty()) {
-        Some(d) => Ok(PathBuf::from(d)),
-        None => agent_core::store::dir("token-usage").map_err(|e| e.to_string()),
-    }
-}
-
 /// `BENCH_CLASSES`: the file fleet-dispatch reads (`DISPATCH_CLASSES`); its idle_pool.pools are the
 /// pools pool_busy_share reads.
 pub fn classes() -> String {
@@ -576,22 +566,6 @@ pub fn outcomes_dir() -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The defaults a bash lib sets too, `: "${KEY:=default}"` there.
-    #[test]
-    fn the_lib_defaults_are_the_bash_libs() {
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let lib = std::fs::read_to_string(crate_dir.join("../../lib/board-keys.sh")).unwrap();
-        for (key, default) in LIB_DEFAULTS {
-            let head = format!(": \"${{{key}:=");
-            let found: Vec<_> = lib
-                .lines()
-                .filter_map(|l| l.strip_prefix(&head)?.split_once("}\""))
-                .map(|(v, _)| v)
-                .collect();
-            assert_eq!(found, [*default], "{key}: one lib line, with this default");
-        }
-    }
 
     #[test]
     fn the_fixed_values_have_no_switch() {

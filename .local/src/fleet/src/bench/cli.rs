@@ -1,5 +1,5 @@
-//! `fleet-bench store <op> ...`: the reads of this crate's stores that the fleet's other tools, the
-//! bash libs and the bats ask for. Not a user verb. A call the op does not know exits EX_USAGE; a store the
+//! `fleet-bench store <op> ...`: the reads of this crate's stores that sentinel-watch.sh,
+//! sentinel-manifest and the bats ask for. Not a user verb. A call the op does not know exits EX_USAGE; a store the
 //! op cannot read exits 1 with nothing printed, as the jq it replaced failed.
 //!
 //! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
@@ -70,10 +70,9 @@
 
 mod band2;
 mod bash_fns;
-use super::{
-    board, churn, flow, kpi, live, native, pipeline, progress, queue, routes, sample, stream,
-};
+use super::{board, churn, flow, kpi, live, native, pipeline, progress, queue, routes, sample};
 use crate::queue::requests;
+use crate::stream;
 use fleet_base::call::Call;
 use fleet_base::json;
 use std::path::Path;
@@ -91,7 +90,7 @@ pub use fleet_base::call::EX_USAGE;
 pub(super) enum Fail {
     Usage(String),
     Read(String),
-    /// A test op's false: exit 1, saying nothing (sentinel-watch.sh's predicates).
+    /// A test op's false: exit 1, saying nothing.
     No,
 }
 

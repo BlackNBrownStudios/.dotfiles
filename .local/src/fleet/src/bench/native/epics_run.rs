@@ -10,8 +10,9 @@
 use super::io::{self, Cache};
 use super::{conf, reads, review};
 use crate::bench::epic_idle::Ask;
-use crate::bench::{board, epic_idle, epic_projects, epics, epics_view, stream};
+use crate::bench::{board, epic_idle, epic_projects, epics, epics_view};
 use crate::queue::{epicplans, story::Real};
+use crate::stream;
 use fleet_base::call::Call;
 use fleet_base::json::Value;
 use std::collections::HashMap;
@@ -179,7 +180,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
             0
         }
         false => {
-            crate::bench::stream::err_line(&format!("fleet-bench: store: {e}"));
+            crate::stream::err_line(&format!("fleet-bench: store: {e}"));
             1
         }
     }))

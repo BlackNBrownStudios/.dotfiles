@@ -537,7 +537,7 @@ item() {
 }
 
 # caused <text> <id>: the marker body of a row: its id, and on a keyed text (leading #tags cut, as
-# board_key_rows cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
+# the keyed-row read cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
 # pass's key, which has no trailing space: the native runner rows write `fix(runner): <name> is`)
 caused() {
   (
