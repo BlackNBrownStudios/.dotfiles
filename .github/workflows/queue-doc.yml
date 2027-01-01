@@ -32,8 +32,8 @@ jobs:
   queue-doc:
     name: queue doc
     runs-on: ${{ fromJSON((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) }}
-    # measured: p90 75 s over 13 runs before the job had agent-core (2026-12-19), plus its registry restore, p99 21 s and max 53 s
-    # over 1008 (queue-bin-save's note in tests.yml), after a wait of up to 150 s for a tree main-fronts.yml is still saving
+    # measured: p90 75 s over 13 runs before the job had agent-core (2026-12-19), plus a wait of up to 150 s for a tree
+    # main-fronts.yml is still saving, plus its registry restore (times: cargo-cache.sh's header), which leaves that one 75 s
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

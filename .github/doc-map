@@ -21,6 +21,7 @@
 # The fleet lease and the store sync: their design docs beside the queue's code.
 .local/src/fleet/src/lease/* .local/src/agent-queue/docs/lease.md
 .local/bin/store-sync .local/src/agent-queue/docs/store.md
+.local/src/fleet/src/store_sync/* .local/src/agent-queue/docs/store.md
 # The queue's design docs, each beside the code that decides what it says.
 .local/src/fleet/src/queue/admit.rs .local/src/agent-queue/docs/admission.md
 .local/src/fleet/src/queue/order.rs .local/src/agent-queue/docs/order.md
