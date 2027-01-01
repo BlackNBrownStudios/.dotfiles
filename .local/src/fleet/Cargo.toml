@@ -444,3 +444,8 @@ required-features = ["front"]
 name = "forgejo-token"
 path = "src/bin/forgejo-token.rs"
 required-features = ["front"]
+
+[[bin]]
+name = "rgs"
+path = "src/bin/rgs.rs"
+required-features = ["front"]

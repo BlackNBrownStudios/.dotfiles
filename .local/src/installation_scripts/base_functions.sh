@@ -828,7 +828,8 @@ link_submodules() {
 bootstrap_fleet() {
     [ -x "$1/.local/bin/$2" ] || [ -n "${FLEET_BOOTSTRAP_TRIED:-}" ] && return 0
     FLEET_BOOTSTRAP_TRIED=1
-    [ "$(machine-role 2>/dev/null)" != work ] || return 0
+    # shellcheck source=../../lib/machine-role.sh
+    (. "$1/.local/lib/machine-role.sh" && ! is_work_machine) || return 0
     "$1/.local/bin/fleet-bootstrap" "$1" || log_warn "fleet-bootstrap failed; run it again once the build is fixed"
 }
 

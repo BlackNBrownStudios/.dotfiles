@@ -20,14 +20,14 @@ A work machine carries only a clean core of this repo: shell, editor, terminal, 
 |---|---|
 | `work-deploy` | the deployer, in macOS's own bash 3.2: pulls, links the manifest, removes the links of dropped rows. Each interactive `.zshrc` start runs it with `--apply --quiet` in the background, which tries a pull at most every 6h and appends what it reports (changes, conflicts, a failed pull) to `~/.cache/work-deploy.log` |
 | `dotfiles-deploy`, `skill-deploy` | Rust fronts of the fleet crate, not built there; a build of either refuses to run (exit 2) and names `work-deploy` |
-| `dotfiles-autopull`, `machine-role`, `rgs` | not linked; `dotfiles-autopull` run from the checkout hands over to the deployer |
+| `dotfiles-autopull`, `rgs` | not linked; `dotfiles-autopull` run from the checkout hands over to the deployer |
 | `cl` | plain `claude` in plan mode on the one logged-in account, bypass in the Shift+Tab cycle; no `claude-acct`, no Lazer |
 | Claude hooks | `~/.claude/settings.json` is `.claude/settings.json`, this repo's project file, so the same file applies when Claude works in `~/.dotfiles`: it runs large-read-guard and failed-output-note only, and the manifest links those two hooks and `hooklib.py`. The fleet file (`.claude/fleet/settings.json`), its Stop coordinator and the other hooks stay off |
 | tmux | `~/.tmux.conf` is `work-machine/tmux.conf`: it sources the shared `.tmux.conf` and unbinds every key and hook that calls a fleet tool (`tmx`, `wt`, `tmux-tags`, the fleet panels), so a bare `tmux` starts the default server and no key errors |
 | `/one-shot`, `/go`, `/wind-down`, `tmx`, `wt` | not linked |
 | `claude`, `cl` | refuse to start when logged in to another organization, naming both; `auth`, `mcp`, `update`, `doctor` and `--version` always run |
 
-The role is read from `~/.config/dotfiles/machine.env` by `.local/lib/machine-role.sh` (scripts) and `.ai-rc` (the shell). No file means a personal machine, and nothing changes.
+The role is read from `~/.config/dotfiles/machine.env` by `.local/lib/machine-role.sh` (scripts), `.ai-rc` (the shell) and the deploy fronts (`fleet/src/deploy`). No file means a personal machine, and nothing changes.
 
 ## A new job
 

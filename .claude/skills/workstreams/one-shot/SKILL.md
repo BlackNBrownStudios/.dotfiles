@@ -28,7 +28,7 @@ Not for a pile of tasks (`fleet-queue`), a release (the system cuts it; `release
 
 ## Steps
 
-On a work machine (`machine-role` prints `work`), the steps that use the fleet run as `references/job-mode.md` says; read it first.
+On a work machine (`~/.config/dotfiles/machine.env` sets `DOTFILES_ROLE=work`), the steps that use the fleet run as `references/job-mode.md` says; read it first.
 
 1. **Posture.** Follow the `go` skill (`~/.claude/skills/go/SKILL.md`) in standing mode for the whole run: decide every reversible fork yourself, log each non-obvious one as `assumed: <X> because <Y>`, and stop only at its hard-stop boundary. Do not enter plan mode and wait: only a row held for review (a plan item `notes inbox-plan` started) waits on approval, then keeps its approved plan file. Otherwise write a short plan to `~/.claude/plans/<slug>.md`, however small the task, ending in a `## Phases` checklist (one `- [ ] <task>` line for a one-step task), and proceed. Why: `fleet-sessions` and wind-down's step 0 read that file; with none the row reads CHAT and the session can never close itself.
 

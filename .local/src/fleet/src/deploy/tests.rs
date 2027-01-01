@@ -512,3 +512,14 @@ fn the_bootstrap_stow_link_answers_as_stow_rs_does() {
     }
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn the_role_is_the_dotfiles_role_a_machine_env_sets_quoted_or_not() {
+    assert_eq!(
+        super::role("DOTFILES_ROLE=work\nCLAUDE_ORG=\"Work Org\"\n"),
+        "work"
+    );
+    assert_eq!(super::role("# a comment\nDOTFILES_ROLE=\"work\"\n"), "work");
+    assert_eq!(super::role("CLAUDE_ORG=x\n"), "");
+    assert_eq!(super::role("DOTFILES_ROLE=personal\n"), "personal");
+}
