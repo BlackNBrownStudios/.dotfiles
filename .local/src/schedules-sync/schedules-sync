@@ -64,7 +64,8 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           lines name, once each in body order), revert (what it says it reverts, or null),
                           and merge_queue true on an OPEN PR in its repo's GitHub merge queue at the last good read (by GraphQL while the store holds an open PR; an answer past STALE reads as no queue).
                           --since keeps PRs updated at or after T; --checks adds ci (NONE,
-                          PENDING, FAIL, PASS) and red (failed job ids) on the head commit from
+                          PENDING, FAIL, PASS), red (failed job ids) and red_workflows (failed
+                          runs' workflow files) on the head commit from
                           the run ledger and job archive, each read once for every repo asked;
                           --by-repo prints an object, each repo's store name -> its PRs. The one reader of the store:
                           fleet-sessions, session-outcomes, day-log, fleet-bench, agent-core project timeline,
