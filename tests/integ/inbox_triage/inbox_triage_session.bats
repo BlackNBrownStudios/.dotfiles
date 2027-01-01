@@ -385,7 +385,9 @@ propose() {
   answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "not critical"}'
   run "$TRIAGE"
   assert_success
-  grep -q 'verify sc-7' "$HOME/.notes/outbox.md" && fail "the verify line is still in the outbox"
+  # a dropped outbox line moves under ## Dropped, as an Inbox line does
+  run awk '/^## /{f=($0=="## Outbox")} f' "$HOME/.notes/outbox.md"
+  refute_output --partial 'verify sc-7'
   run inbox
   refute_output --partial 'verify sc-'
   run tasks
