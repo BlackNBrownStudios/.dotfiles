@@ -381,6 +381,10 @@ mod tests {
                 "load N.N over N",
             ),
             ("budget: out (until 09:00)", "budget"),
+            (
+                "at 6 run units held, none free (this machine's memory room 0), starting nothing",
+                "at N run units held, none free, starting nothing",
+            ),
             ("no account has room", "no account has room"),
             ("", ""),
         ] {
