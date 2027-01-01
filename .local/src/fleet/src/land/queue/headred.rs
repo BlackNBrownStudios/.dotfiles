@@ -5,7 +5,7 @@
 //! three times each at a head the queue had removed, which made most of the day's 55 failed queue runs (ar-12031).
 //! A removal counts when it came after the head reached the forge: its first check suite's createdAt (the push), else
 //! its committedDate. One removal whose merge_group runs (one per workflow) failed or timed out no job, so only
-//! cancelled ones or jobs that never got past checkout or its retry (a GitHub fetch stall, ar-12081: #7345 run 52595474957, job
+//! cancelled ones or jobs that never got past checkout (a GitHub fetch stall, ar-12081: #7345 run 52595474957, job
 //! 162749126405), both the runner's fault, and no `fast` shard `fail-fast` cut beside such a stall, gets one more enqueue, as a PR's infra red gets one rerun per head. A read that fails holds nothing, with a line.
 
 use super::{gh_text, github_pr, graphql_vars, lastline, pull};
@@ -286,8 +286,7 @@ fn reds_since_push(ans: &Value) -> Option<(String, Vec<String>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{code_red_jobs, stopped_at_checkout};
-    use fleet_base::json;
+    use super::code_red_jobs;
 
     /// A job as `gh run view --json jobs` lists it: NAME, its CONCLUSION, and the first step that did not succeed.
     fn job(name: &str, concl: &str, step: &str) -> String {
@@ -299,6 +298,34 @@ mod tests {
     fn reds(jobs: &[&String]) -> String {
         let list: Vec<&str> = jobs.iter().map(|j| j.as_str()).collect();
         code_red_jobs(&format!("[{}]", list.join(","))).unwrap()
+    }
+
+    /// Run 53107612711 (#8060): the first checkout is continue-on-error, so it reads success, and the retry is the red.
+    #[test]
+    fn a_stall_in_the_retry_checkout_is_stopped_at_checkout_ar_13385() {
+        let after_checkout = |name: &str, step: &str| {
+            format!(
+                r#"{{"name":"{name}","conclusion":"failure","steps":[{{"name":"Run actions/checkout@v4","conclusion":"success"}},{{"name":"{step}","conclusion":"failure"}},{{"name":"Upload JUnit","conclusion":"success"}}]}}"#
+            )
+        };
+        let stopped = |step: &str| {
+            super::stopped_at_checkout(
+                &fleet_base::json::parse(&after_checkout("lint", step)).unwrap(),
+            )
+        };
+        let retry = "Check out again after a stalled checkout";
+        assert!(stopped(retry));
+        // skill-lint.yml's name for the same retry.
+        assert!(stopped("Check out again after a failed checkout"));
+        // Negative controls: a PR's own bad submodule pin fails the first, and the code the second.
+        assert!(!stopped("Check out the muxpoon submodule for the ui tier"));
+        assert!(!stopped("Fast tier shard"));
+
+        let stall = after_checkout("fast tier (unit 1/9)", retry);
+        assert_eq!(reds(&[&stall]), "");
+        // The shard cut beside it still counts, as beside a first-checkout stall.
+        let cut = job("fast tier (unit 5/9)", "cancelled", "Fast tier shard");
+        assert_eq!(reds(&[&stall, &cut]), "fast tier (unit 5/9)");
     }
 
     #[test]
@@ -320,30 +347,5 @@ mod tests {
         assert_eq!(reds(&[&rust_stall, &cut]), "");
         let red = job("fast tier (unit 5/24)", "failure", "Run the shard");
         assert_eq!(reds(&[&red, &cut]), "fast tier (unit 5/24)");
-    }
-
-    /// Run 53107612711 (#8060): the first checkout is continue-on-error, so it reads success, and the retry is the red.
-    #[test]
-    fn a_stall_in_the_retry_checkout_is_stopped_at_checkout_ar_13385() {
-        let after_checkout = |name: &str, step: &str| {
-            format!(
-                r#"{{"name":"{name}","conclusion":"failure","steps":[{{"name":"Run actions/checkout@v4","conclusion":"success"}},{{"name":"{step}","conclusion":"failure"}},{{"name":"Upload JUnit","conclusion":"success"}}]}}"#
-            )
-        };
-        let stopped =
-            |step: &str| stopped_at_checkout(&json::parse(&after_checkout("lint", step)).unwrap());
-        let retry = "Check out again after a stalled checkout";
-        assert!(stopped(retry));
-        // skill-lint.yml's name for the same retry.
-        assert!(stopped("Check out again after a failed checkout"));
-        // Negative controls: a PR's own bad submodule pin fails the first, and the code the second.
-        assert!(!stopped("Check out the muxpoon submodule for the ui tier"));
-        assert!(!stopped("Fast tier shard"));
-
-        let stall = after_checkout("fast tier (unit 1/9)", retry);
-        assert_eq!(reds(&[&stall]), "");
-        // The shard cut beside it still counts, as beside a first-checkout stall.
-        let cut = job("fast tier (unit 5/9)", "cancelled", "Fast tier shard");
-        assert_eq!(reds(&[&stall, &cut]), "fast tier (unit 5/9)");
     }
 }
