@@ -1,11 +1,14 @@
-//! Shared markdown + task-line helpers. These are the historically fragile bits
-//! (section extraction, day-count stamping) so they carry unit tests.
+//! The board row and task-line grammar, with the markdown helpers around it: notes-cli writes rows
+//! with it and fleet reads them in process. These are the historically fragile bits
+//! (section extraction, day-count stamping, `type(area): title`) so they carry unit tests.
 
 use anyhow::{Context, Result};
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use std::path::Path;
 
+mod grammar;
 mod rows;
+pub use grammar::*;
 pub use rows::*;
 
 /// An open task matching `query` (already lower-cased) by normalised text: the one predicate
@@ -15,9 +18,10 @@ pub fn is_match(line: &str, query: &str) -> bool {
     is_open_task(line) && task_key(line).contains(query)
 }
 
-/// A `YYYY-MM-DD` test date; panics on any other text.
-#[cfg(test)]
-pub(crate) fn date(s: &str) -> NaiveDate {
+/// A `YYYY-MM-DD` test date; panics on any other text. A dependent crate's tests read it through
+/// the `fixtures` feature.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn date(s: &str) -> NaiveDate {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
 }
 
@@ -48,7 +52,7 @@ pub fn fnv1a(s: &str) -> String {
     format!("{h:016x}")
 }
 
-/// Atomically write `contents` to `path` through `agent_core::files::replace`: a sibling temp
+/// Atomically write `contents` to `path` through `crate::files::replace`: a sibling temp
 /// of its own, then `rename` over the target. The rename is atomic on POSIX, so a concurrent reader (a
 /// daily note open in Nvim, the session preflight, another `notes` run) never observes a
 /// half-written file - it sees either the old bytes or the new ones, never a torn mix.
@@ -56,27 +60,27 @@ pub fn fnv1a(s: &str) -> String {
 /// This is the CLI half of the "don't clobber my open buffer" fix: the editor half is
 /// `autoread` + the `checktime` autocmd, which reloads the buffer once the new bytes land.
 pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
-    agent_core::files::replace(path, contents)
+    crate::files::replace(path, contents)
         .with_context(|| format!("atomically writing {}", path.display()))
 }
 
-/// The file's text, empty only when there is no file ([`agent_core::files::read_or_empty`]); the
+/// The file's text, empty only when there is no file ([`crate::files::read_or_empty`]); the
 /// error names the path.
 pub fn read_or_empty(path: &Path) -> Result<String> {
-    agent_core::files::read_or_empty(path).with_context(|| format!("reading {}", path.display()))
+    crate::files::read_or_empty(path).with_context(|| format!("reading {}", path.display()))
 }
 
 /// An exclusive `flock` on a lock file, released when dropped (the descriptor closes).
-pub(crate) struct FileLock(#[allow(dead_code)] std::fs::File);
+pub struct FileLock(#[allow(dead_code)] std::fs::File);
 
 /// Take an exclusive `flock` on `path`, creating it and its directory, waiting for any holder.
 /// The read-modify-write writers (`notes outbox`, `notes ptask`) hold one around each change,
 /// so two writers never interleave a read and a write and lose one of the two.
-pub(crate) fn lock_file(path: &Path) -> Result<FileLock> {
+pub fn lock_file(path: &Path) -> Result<FileLock> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    agent_core::files::flock(path)
+    crate::files::flock(path)
         .map(FileLock)
         .with_context(|| format!("locking {}", path.display()))
 }
@@ -90,8 +94,8 @@ pub(crate) fn lock_file(path: &Path) -> Result<FileLock> {
 /// into this note's Focus overnight, and `summarize` would fold them into the append-only
 /// continuous log permanently. Both read through `capture`, so both are fixed here rather
 /// than at each call site.
-pub use agent_core::lines::ROLLUP_START;
-use agent_core::rows::{for_each_tag, scan_start};
+pub use crate::lines::ROLLUP_START;
+use crate::rows::{for_each_tag, scan_start};
 
 /// The daily note's active-task section, which the focus verbs edit.
 pub const FOCUS: &str = "Focus";
@@ -145,7 +149,7 @@ pub fn is_footer_rule(lines: &[&str], i: usize) -> bool {
 /// Capture the raw lines of the authored region under `## heading`. Returns `None` if the
 /// heading is absent, `Some(vec)` (possibly empty) otherwise. Thin wrapper over
 /// [`section_span`]; see it for the boundary rule.
-pub(crate) fn capture<'a>(content: &'a str, heading: &str) -> Option<Vec<&'a str>> {
+pub fn capture<'a>(content: &'a str, heading: &str) -> Option<Vec<&'a str>> {
     let lines: Vec<&str> = content.lines().collect();
     let span = section_span(&lines, heading)?;
     Some(lines[span].to_vec())
@@ -322,7 +326,7 @@ pub fn comment_marker(line: &str, name: &str) -> Option<String> {
 /// and swallow the rest of the line, so it is neutralised rather than trusted.
 pub fn add_marker(line: &str, token: &str) -> String {
     let token = token.replace("-->", "--&gt;");
-    let token = agent_core::lines::one_line(&token);
+    let token = crate::lines::one_line(&token);
     if token.is_empty() {
         return line.to_string();
     }
@@ -402,7 +406,7 @@ pub fn add_tag(line: &str, tag: &str) -> String {
 
 /// [`add_tag`] for a caller that knows the line has no such tag: the word may still be there,
 /// quoted in a code span.
-pub(crate) fn append_tag(line: &str, tag: &str) -> String {
+pub fn append_tag(line: &str, tag: &str) -> String {
     let trimmed = line.trim_end();
     match (trimmed.rfind("<!--"), trimmed.ends_with("-->")) {
         (Some(i), true) => format!("{} {tag} {}", trimmed[..i].trim_end(), &trimmed[i..]),
@@ -575,7 +579,7 @@ const LONG_FMT: &str = "%y%m%d";
 
 /// How far from today a date is still written month-day only. The nearest-occurrence read is
 /// exact within half a year; the margin keeps a line that sits uncarried for weeks reading right.
-const SHORT_SPAN_DAYS: i64 = 150;
+const SHORT_SPAN_DAYS: i64 = 150; // mechanism: how a month-day date reads back, no operator choice
 
 /// The digits a date tag carries for `date`: `MMDD` near `today`, else `YYMMDD`.
 fn date_digits(date: NaiveDate, today: NaiveDate) -> String {
@@ -813,17 +817,37 @@ pub fn version_tag(line: &str) -> Option<String> {
 /// What a tag is for: `Task` tags are row state the system reads (the row grammar in notes-cli
 /// docs/board.md, "The task row"), `Topic` tags say what something is about. One `#` syntax, so the kind comes
 /// from the name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TagKind {
     Topic,
     Task,
+}
+
+impl TagKind {
+    /// Each kind's word, in order: what `notes tags --kind` takes.
+    pub const WORDS: [&'static str; 2] = ["topic", "task"];
+}
+
+impl std::str::FromStr for TagKind {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<TagKind, String> {
+        match s {
+            "topic" => Ok(TagKind::Topic),
+            "task" => Ok(TagKind::Task),
+            _ => Err(format!(
+                "a tag kind is one of {}, not '{s}'",
+                TagKind::WORDS.join(", ")
+            )),
+        }
+    }
 }
 
 /// The kind of `tag` (bare, lower-case, no `#`). `p` is `#p:<project>`: the tag charset stops at `:`.
 pub fn tag_kind(tag: &str) -> TagKind {
     let task = PRIORITIES.iter().any(|(t, _, _)| *t == tag)
         || matches!(tag, "requested" | "agent" | "p")
-        || ["size/", "why/", agent_core::rows::OWNER]
+        || ["size/", "why/", crate::rows::OWNER]
             .iter()
             .any(|p| tag.starts_with(p))
         || looks_like_tier(tag)
@@ -893,7 +917,7 @@ pub fn project_tag(line: &str) -> Option<String> {
 }
 
 /// The project a single `#p:<name>` word names, trailing punctuation off.
-pub(crate) fn project_tag_word(w: &str) -> Option<String> {
+pub fn project_tag_word(w: &str) -> Option<String> {
     let rest = w.get(..3).filter(|p| p.eq_ignore_ascii_case("#p:"))?;
     let name = w[rest.len()..].trim_end_matches(['.', ',', ';', ':', '-']);
     (!name.is_empty()).then(|| name.to_lowercase())

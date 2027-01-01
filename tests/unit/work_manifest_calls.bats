@@ -43,6 +43,18 @@ off_tools() {
   [ -z "$bad" ] || fail "linked files call tools the work-machine manifest does not list:"$'\n'"$bad"
 }
 
+@test "no linked hook tells the agent to run a tool the manifest does not list" {
+  local f t bad=""
+  # A one-line docstring names a tool for the reader of the code, not for the agent.
+  for f in $(grep -oE '^\.claude/hooks/[A-Za-z0-9_-]+\.py$' work-machine/manifest); do
+    for t in $(off_tools); do
+      hits="$(grep -nE "\`$t[ \`]" "$f" | grep -v '"""' || true)"
+      [ -z "$hits" ] || bad+="[$t] $f:$hits"$'\n'
+    done
+  done
+  [ -z "$bad" ] || fail "linked hooks name tools the work-machine manifest does not list:"$'\n'"$bad"
+}
+
 @test "the manifest lists no fleet tool, skill or the wind-down hook" {
   run grep -nE '\.local/bin/(tmx|wt|tmux-tags)$|skills/.*/(one-shot|go|wind-down)( |$)|tmux-servers' work-machine/manifest
   assert_failure

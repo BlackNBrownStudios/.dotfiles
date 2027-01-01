@@ -1200,7 +1200,6 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
 @test "a plan phase after a live item with an open PR waits for it to close ok, a check or build phase alike; closed failed it is a dead hold (ar-10426)" {
   stack_gh
   printf '# P\n' > "$SANDBOX/p.md"
-  printf '%s\t%s\t%s\t%s\t1\n' 'check(game): measure live' check game 'measure live' >> "$NOTES_FIXTURE/row.parse"
   "$AQ" add --project game --slug base --running "a"
   legacy second "after: base" --project game "Phase 2 of the plan $SANDBOX/p.md: b"
   legacy chk "after: base" --project game --title "check(game): measure live" "Phase 3 of the plan $SANDBOX/p.md: measure live"

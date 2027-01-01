@@ -12,7 +12,7 @@ use super::promote_tags::{
     add_tag, at_tag, bake_days, hashtags, push_tag, row_item_tags, row_task, title_of, with_brief,
 };
 use super::rowfacts::{cleanup_of, sprint_rows, Holds};
-use super::walkload::{self, row_kinds, Kinds};
+use super::walkload::{self, Kinds, RowHead};
 use super::{adopt, feed, key_text, startrows, stranded, sys, take_epic, verbs, walk};
 use crate::ask::sys::{run, Opt};
 use crate::dispatch_conf::Conf;
@@ -974,9 +974,7 @@ fn promote(r: &Row, ask: &Ask, rules: &Rules) -> Option<Took> {
         return None;
     }
     let cleared = past_gates(r, &line, ask)?;
-    let Some(kind) = row_kinds(&[&line]).and_then(|k| k.into_iter().next()) else {
-        return skip(project, &format!("{key}: its kind could not be read"));
-    };
+    let kind = RowHead::of(&line).kind;
     if agent_core::rows::is_epic(Some(kind.as_str())) {
         let said = take_epic::take_epic(r, rules, ask.repeat)?;
         cleared.untag(r, key, &format!("take {key}: taken"));

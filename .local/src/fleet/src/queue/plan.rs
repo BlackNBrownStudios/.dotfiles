@@ -740,6 +740,28 @@ fn line_check<'a>(
     Ok(())
 }
 
+/// The open numbered phases of `list` that wait on a deferred phase, each with the phase it waits on: by an
+/// (after) or a chain link on a deferred phase, or by an (after), chain link or (with) on another phase of
+/// this list. [`groups`] refuses a plan with any; plan-refresh reads the plan with them set aside (ar-12980).
+pub fn deferred_waits(list: &[Phase]) -> Result<Vec<(Label, Label)>, String> {
+    let lines = lines_of(list)?;
+    let byn = |k: Label| lines.iter().find(|l| n_label(&l.p.n) == Some(k));
+    let mut out: Vec<(Label, Label)> = Vec::new();
+    loop {
+        let aside = |k: Label| out.iter().any(|(n, _)| *n == k);
+        let deferred = |k: Label| byn(k).is_some_and(|t| t.p.state == "deferred");
+        let next = lines.iter().find_map(|l| {
+            let n = n_label(&l.p.n).filter(|&n| l.p.state == "open" && !aside(n))?;
+            let after = l.after.iter().copied().find(|&k| deferred(k) || aside(k));
+            after.or(l.with.filter(|&k| aside(k))).map(|k| (n, k))
+        });
+        let Some(x) = next else {
+            return Ok(out);
+        };
+        out.push(x);
+    }
+}
+
 /// The open numbered lines in the order their items are cut: checklist order, except that a line
 /// comes after every open line its (after) or (with) names, wherever that line sits, since a plan's
 /// lines need not be in number order (ar-10699). A circle of waits is the error, naming it.
@@ -1161,6 +1183,27 @@ mod tests {
             e,
             "phase 2: a (with 1) line takes the wait of phase 1's item; mark that line"
         );
+    }
+
+    #[test]
+    fn deferred_waits_names_each_phase_that_waits_on_a_deferred_one_through_any_link() {
+        let ph = list(&[
+            ("deferred", "P1 later"),
+            ("open", "P2 next (after 1; needs x)"),
+            ("open", "P3 apart"),
+            ("open", "P4 then (after 2; needs y)"),
+            ("open", "P5 beside (with 4)"),
+            ("open", "P6 last (after 3; needs z)"),
+        ]);
+        let got: Vec<(u64, u64)> = deferred_waits(&ph)
+            .unwrap()
+            .iter()
+            .map(|(n, k)| (n.n, k.n))
+            .collect();
+        assert_eq!(got, vec![(2, 1), (4, 2), (5, 4)]);
+        // NEGATIVE CONTROL: no deferred phase, none set aside.
+        let open = list(&[("open", "P1 one"), ("open", "P2 two (after 1; needs x)")]);
+        assert!(deferred_waits(&open).unwrap().is_empty());
     }
 
     #[test]
