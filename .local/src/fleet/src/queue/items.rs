@@ -61,7 +61,6 @@ use std::path::{Path, PathBuf};
 
 use super::addops::map;
 use super::addsteps::weight_of;
-use super::board::Board;
 use super::cli::hold_world;
 use super::gate;
 use super::gatetag::Gate;
@@ -677,7 +676,7 @@ fn derived(
     act: &[Read1],
     old: &[Read1],
     mut want: HashSet<String>,
-    taken: Option<(Vec<String>, Option<Board>)>,
+    taken: Option<gate::BoardRead>,
 ) -> Result<Vec<Value>, String> {
     let mut fin: HashMap<String, String> = HashMap::new();
     for r in old {
@@ -695,7 +694,7 @@ fn derived(
         w = hold_world(c)?;
         let e = Eval::new(&w).cache_rbw();
         eval = Some(match taken {
-            Some((keys, b)) => e.with_taken(keys, b),
+            Some(read) => e.with_taken(gate::Taken::of_read(&w, read)),
             None => e,
         });
     }

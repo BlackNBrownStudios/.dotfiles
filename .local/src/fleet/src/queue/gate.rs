@@ -575,7 +575,12 @@ pub struct Taken<'a> {
     /// Each row asked for: its tags and grant names when open, empty when it is closed or no board
     /// row has that id, None when the board could not be read.
     rows: HashMap<String, Option<TakenRow>>,
+    /// A board read made before any row was asked for (of_read), taken in on the first ask.
+    ahead: Option<BoardRead>,
 }
+
+/// The row keys a board read asked for and its board, none when it failed.
+pub(super) type BoardRead = (Vec<String>, Option<Board>);
 
 #[derive(Default)]
 struct TakenRow {
@@ -588,6 +593,7 @@ impl<'a> Taken<'a> {
         Taken {
             g: Engine::new(w),
             rows: HashMap::new(),
+            ahead: None,
         }
     }
 
@@ -598,15 +604,19 @@ impl<'a> Taken<'a> {
         t
     }
 
-    /// The rows `keys` as a listing already read them: `b` is that read, none when it failed.
-    pub fn of_read(w: &'a World, keys: &[String], b: Option<&Board>) -> Self {
-        let mut t = Taken::empty(w);
-        t.fill(keys, b);
-        t
+    /// The rows of a read already made. Their gates are prepared only once an item asks.
+    pub(super) fn of_read(w: &'a World, read: BoardRead) -> Self {
+        Taken {
+            ahead: Some(read),
+            ..Taken::empty(w)
+        }
     }
 
     /// Reads each row of `keys` not asked for yet; a row whose read failed is not asked again.
     fn read(&mut self, keys: &[String]) {
+        if let Some((asked, b)) = self.ahead.take() {
+            self.fill(&asked, b.as_ref());
+        }
         let miss: Vec<String> = keys
             .iter()
             .filter(|k| !self.rows.contains_key(*k))
@@ -960,6 +970,31 @@ mod tests {
     }
 
     // A held hold/ gate waits, unless the hold grants it to the row's epic, as promote reads it.
+    #[test]
+    fn a_read_made_ahead_answers_for_its_rows() {
+        use crate::queue::writers::fixture::world;
+        let s = fleet_base::test_util::Scratch::new("gate-ahead");
+        let w = world(&s);
+        let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let b = board::parse(
+            r#"{"rows":[{"id":"ar-1","state":"open","tags":["at/2099-01-02/0900"]},
+                {"id":"ar-2","state":"open","tags":[]}]}"#,
+        );
+        let mut t = Taken::of_read(&w, (keys(&["ar-1", "ar-2", "ar-3"]), b));
+        let (why, dead) = t.wait(&keys(&["ar-1"]), &[]).unwrap();
+        assert!(!dead, "{why}");
+        assert!(
+            why.starts_with("takes ar-1, whose gate #at/2099-01-02/0900 waits"),
+            "{why}"
+        );
+        // No gate, and a row the board does not have: neither is asked for again.
+        assert_eq!(t.wait(&keys(&["ar-2", "ar-3"]), &[]), None);
+        // A failed read keeps its rows waiting.
+        let mut t = Taken::of_read(&w, (keys(&["ar-1"]), None));
+        let (why, _) = t.wait(&keys(&["ar-1"]), &[]).unwrap();
+        assert!(why.contains("cannot be read"), "{why}");
+    }
+
     #[test]
     fn a_taken_rows_hold_gate_clears_when_the_hold_grants_it_to_the_row() {
         use crate::queue::writers::fixture::script;

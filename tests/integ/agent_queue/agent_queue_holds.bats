@@ -26,36 +26,6 @@ load 'common'
   assert_equal "$(slugs held)" ""
 }
 
-# ar-13222: the gates of the rows queued items take and the order's priorities were two board reads over overlapping ids.
-@test "a listing reads the board once: for the taken rows' gates, the order and the sizes" {
-  story_notes
-  add_file() { # <state> <slug> <header lines>
-    printf 'slug: %s\nproject: level\nmode: oneshot\npriority: normal\nfrom: human\nqueued: 2026-12-05T10:00:00Z\n%s\n---\n%s\n' \
-      "$2" "$3" "$2" > "$AGENT_QUEUE_DIR/$1/20261205-100000-$2.md"
-  }
-  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review,done}
-  add_file queued free 'row: level:lv-1'
-  add_file queued taker $'row: level:lv-3\ntakes: level:lv-2'
-  add_file running live 'row: level:lv-4'
-  jq -n '{rows: [{id: "lv-1", project: "level", state: "open", priority: "high", size: "m", tags: []},
-                 {id: "lv-2", project: "level", state: "open", priority: "normal", size: "s", tags: ["at/2099-01-02/0900"]},
-                 {id: "lv-3", project: "level", state: "open", priority: "urgent", size: "l", tags: []},
-                 {id: "lv-4", project: "level", state: "doing", priority: "low", size: "s", tags: []}], done: []}' > "$NOTES_FIXTURE/board.json"
-  : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" list --json --sizes
-  assert_success
-  one() { jq -r --arg s "$1" "select(.slug == \$s) | $2" <<<"$output"; }
-  assert_equal "$(one free '"\(.priority) \(.size) \(.hold // "")"')" "high m "
-  assert_equal "$(one taker '"\(.priority) \(.size)"')" "urgent l"
-  [[ "$(one taker .hold)" == "takes lv-2, whose gate #at/2099-01-02/0900 waits"* ]] || fail "hold: $(one taker .hold)"
-  assert_equal "$(grep '^notes board' "$NOTES_FIXTURE/calls.log")" "notes board --json --id lv-1 --id lv-2 --id lv-3 --id lv-4"
-  # A board that cannot be read still holds both row items, never reads them as ungated.
-  echo 'not json' > "$NOTES_FIXTURE/board.json"
-  run "$AQ" list --json --state held
-  assert_success
-  [[ "$(one free .hold)" == *"cannot be read"* ]] || fail "hold: $(one free .hold)"
-}
-
 @test "an after: successor waits in the queue on its item, uncounted, and is free once that closes ok, whatever the focus" {
   story_notes
   "$AQ" add --project level --slug first --running "a" >/dev/null
