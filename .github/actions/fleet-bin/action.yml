@@ -15,6 +15,10 @@ inputs:
   fronts:
     description: the fronts to check after the restore, space separated (fleet-bench, agent-queue, ...)
     required: true
+  set:
+    description: "fronts, or notes: the notes CLI's debug build, left in .local/src/target/debug (its fronts input is notes)"
+    required: false
+    default: fronts
   registry:
     description: host:port of the LAN registry (the caller's vars.CI_REGISTRY)
     required: true
@@ -34,6 +38,7 @@ runs:
         FRONTS: ${{ inputs.fronts }}
         REGISTRY: ${{ inputs.registry }}
         PASSWORD: ${{ inputs.registry-password }}
+        FLEET_BIN_SET: ${{ inputs.set }}
         FLEET_BIN_MERGE_BASE: ${{ inputs.merge-base }}
       run: |
         [ -n "$REGISTRY" ] && [ -n "$PASSWORD" ] || { echo "::error::fleet-bin: registry and registry-password are empty: the caller passes vars.CI_REGISTRY and secrets.CI_REGISTRY_PASSWORD"; exit 1; }

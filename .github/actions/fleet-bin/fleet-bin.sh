@@ -19,11 +19,17 @@
 # under it on the schedule and a manual run, and main-fronts.yml on each merge, a minute or so after the
 # commit is on main, so a fetch waits for a missing key (FRONTS_TRIES). It takes the exact key or fails:
 # a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
+# Env FLEET_BIN_SET=notes does all of this for the notes CLI instead, the debug build the bats cases run (queue-bin's
+# test-bin): its own key, as notes-cli builds from more than the fronts do. Unset is the fronts.
 # Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, the image job's fail-before-base and base-key) and action.yml beside this.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-REL=.local/src/target/release
+case "${FLEET_BIN_SET:-fronts}" in
+  fronts) NAME=fleet-bin CRATE=.local/src/fleet REL=.local/src/target/release ;;
+  notes) NAME=notes-bin CRATE=.local/src/notes-cli REL=.local/src/target/debug ;;
+  *) echo "fleet-bin: no set named $FLEET_BIN_SET (fronts, notes)" >&2; exit 2 ;;
+esac
 # A fetch of main's newest commit can come before main-fronts.yml has saved it. The registry sends no event when a tag
 # lands and this job may be on another forge, so the fetch asks again: one loop, one cadence.
 # measured: over 25 merge queue runs to 2026-12-28 the save job took at most 95 s from created to done (its p99), so
@@ -31,13 +37,13 @@ REL=.local/src/target/release
 FRONTS_EVERY_S=10
 FRONTS_TRIES=16
 
-# inputs [rev]: what the fronts build from at rev (default HEAD), one path a line, sorted: the build settings, the fleet
+# inputs [rev]: what the set builds from at rev (default HEAD), one path a line, sorted: the build settings, its
 # crate and each crate it takes by path at any depth, and each path tests/rust-inputs.txt lists for those crates. That file
 # is the one list of a crate's outside inputs (integ/tree_scans.bats holds it to the sources), so nothing is listed here
 # by hand. It is an input itself: a row it gains moves the key, and agent-land's overlay gate (fleet-bin.ids) sees the
 # list change. Read from git at rev, like front_paths: the jobs that call this have no cargo.
 inputs() {
-  local rev=${1:-HEAD} todo=(.local/src/fleet) crates=() c d toml list
+  local rev=${1:-HEAD} todo=("$CRATE") crates=() c d toml list
   list=$(git show "$rev:tests/rust-inputs.txt") || { echo "fleet-bin: tests/rust-inputs.txt is not in $rev" >&2; return 1; }
   while [ ${#todo[@]} -gt 0 ]; do
     c=${todo[0]}
@@ -63,6 +69,7 @@ inputs() {
 # .github/actions, so the file is not on disk there (a blob:none clone fetches the one blob).
 front_paths() {
   local names toml
+  [ "$NAME" = fleet-bin ] || { echo "$REL/notes"; return; }
   toml=$(git -C "$here" show HEAD:.local/src/fleet/Cargo.toml) || { echo "fleet-bin: the fleet crate's Cargo.toml is not in HEAD" >&2; return 1; }
   names=$(sed -n '/^\[\[bin\]\]$/,/^name = /s/^name = "\(.*\)"$/\1/p' <<<"$toml" | LC_ALL=C sort)
   [ -n "$names" ] || { echo "fleet-bin: no [[bin]] name read from the fleet crate's Cargo.toml" >&2; return 1; }
@@ -88,7 +95,7 @@ fronts_ids() {
 fronts_key() {
   local ids
   ids=$(fronts_ids "$1") || return 1
-  echo "fleet-bin-$(printf '%s\n' "$ids" | sha256sum | cut -c1-32)"
+  echo "$NAME-$(printf '%s\n' "$ids" | sha256sum | cut -c1-32)"
 }
 
 # base_key <rev>: rev's own script over rev's own inputs, as queue-bin-save keyed rev when it ran.
@@ -110,7 +117,7 @@ fetch_fronts() {
   out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")
   for ((try = 1; try <= FRONTS_TRIES; try++)); do
     [ "$try" -eq 1 ] || sleep "$FRONTS_EVERY_S"
-    CACHE_NAME=fleet-bin CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" restore
+    CACHE_NAME=$NAME CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" restore
     # Found, or a registry that failed: only a key not there yet is worth another look.
     ! grep -qE '^cache-(hit=true$|miss=)' "$out" || break
   done

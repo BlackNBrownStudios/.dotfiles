@@ -1,5 +1,5 @@
 name: main's fleet fronts
-# Copies the fleet fronts of a merged queue run into the home LAN registry, where fail-before and the
+# Copies the fleet fronts and the notes CLI of a merged queue run into the home LAN registry, where fail-before and the
 # private repo's jobs (.github/actions/fleet-bin) read them. A merge queue run is all GitHub-hosted and
 # cannot reach the registry, and no merge may wait on a home runner (ar-1304), so the copy runs here,
 # after the merge. The queue moves main to the commit its run tested, so that run is found by the commit.
@@ -17,11 +17,19 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: 20
 jobs:
   save:
-    name: fleet fronts in the registry
+    name: ${{ matrix.set }} in the registry
     if: vars.LINUX_RUNNER_LIGHT != ''
     runs-on: ${{ fromJSON(vars.LINUX_RUNNER_LIGHT) }}
     # The step limits (checkout 2, restore 1, two pulls 4 each, save 2) end inside it.
     timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {set: fronts, name: fleet-bin, artifact: fleet-bin, path: .local/src/target/release}
+          - {set: notes, name: notes-bin, artifact: test-bin, path: .local/src/target/debug}
+    env:
+      FLEET_BIN_SET: ${{ matrix.set }}   # what fleet-bin.sh's key and fronts name
     steps:
       # The actions alone: the key reads git ids, which blob:none keeps.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -41,7 +49,7 @@ jobs:
         timeout-minutes: 1
         uses: ./.github/actions/cargo-cache
         with:
-          name: fleet-bin
+          name: ${{ matrix.name }}
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
@@ -59,7 +67,8 @@ jobs:
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?event=merge_group&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].id // empty')
           echo "id=$id" >>"$GITHUB_OUTPUT"
       - name: Start a tests run on main to save the fronts
-        if: steps.bin.outputs.cache-hit != 'true' && steps.run.outputs.id == ''
+        # One leg starts it: notes builds from all the fronts do and more, so its copy is missing whenever theirs is.
+        if: steps.bin.outputs.cache-hit != 'true' && steps.run.outputs.id == '' && matrix.set == 'notes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -74,6 +83,8 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/queue-bin
         with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ github.token }}
       - name: Download the front binaries again after a stalled pull
@@ -82,6 +93,8 @@ jobs:
         timeout-minutes: 4
         uses: ./.github/actions/queue-bin
         with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ github.token }}
       - name: Save the front binaries
@@ -90,7 +103,7 @@ jobs:
         uses: ./.github/actions/cargo-cache
         with:
           mode: save
-          name: fleet-bin
+          name: ${{ matrix.name }}
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}

@@ -188,6 +188,41 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   assert_equal "$(grep -c x "$n")" 3
 }
 
+@test "the notes set has a key, a path and a registry copy of its own (ar-13176)" {
+  local before
+  mkdir -p "$REPO/.local/src/notes-cli" "$REPO/.local/src/target/debug" "$BATS_TEST_TMPDIR/actions/fleet-bin" "$BATS_TEST_TMPDIR/actions/cargo-cache"
+  printf '[package]\nname = "notes"\n\n[dependencies]\nfleet = { path = "../fleet", default-features = false }\n' >"$REPO/.local/src/notes-cli/Cargo.toml"
+  commit notes
+  before=$(key)
+  export FLEET_BIN_SET=notes
+  run inputs
+  assert_line .local/src/notes-cli
+  assert_line .local/src/fleet
+  assert_line .local/src/agent-core
+  run key
+  assert_output --regexp '^notes-bin-[0-9a-f]{32}$'
+  run "$SUBJECT" fronts
+  assert_output .local/src/target/debug/notes
+  # A notes edit moves its key and leaves the fronts' alone.
+  local own=$(key)
+  echo '# edit' >>"$REPO/.local/src/notes-cli/Cargo.toml"
+  commit edit
+  assert_not_equal "$(key)" "$own"
+  assert_equal "$(FLEET_BIN_SET=fronts key)" "$before"
+  # The fetch asks for that copy, and runs the binary it left.
+  cp "$SUBJECT" "$BATS_TEST_TMPDIR/actions/fleet-bin/"
+  printf '#!/bin/sh\necho "asked $CACHE_NAME $KEY"\necho cache-hit=true >>"$GITHUB_OUTPUT"\n' >"$BATS_TEST_TMPDIR/actions/cargo-cache/cargo-cache.sh"
+  printf '#!/bin/sh\necho notes 1\n' >"$REPO/.local/src/target/debug/notes"
+  chmod +x "$BATS_TEST_TMPDIR/actions/cargo-cache/cargo-cache.sh" "$REPO/.local/src/target/debug/notes"
+  export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR"
+  run "$BATS_TEST_TMPDIR/actions/fleet-bin/fleet-bin.sh" fetch "$REPO" notes
+  assert_success
+  assert_line "asked notes-bin $(key)"
+  assert_line 'notes 1'
+  FLEET_BIN_SET=nope run "$SUBJECT" key
+  assert_failure 2
+}
+
 @test "fetch from a registry it cannot reach names the runner and the cause, and a bad call is a usage error" {
   export REGISTRY=127.0.0.1:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" RUNNER_NAME=seat-1
   run "$SUBJECT" fetch "$REPO" fleet-bench
@@ -236,6 +271,8 @@ main_fronts_ok() {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/main-fronts.yml"
   run main_fronts_ok "$wf"
   assert_success
+  # One leg starts it, so a miss of both sets starts one run.
+  grep -qF "steps.run.outputs.id == '' && matrix.set == 'notes'" "$wf"
   # The run it starts stores them: queue-bin-save saves on a manual run.
   grep -qE '^  workflow_dispatch:' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
   # Negative controls: no dispatch, and a dispatch on every miss, queue run or not.
