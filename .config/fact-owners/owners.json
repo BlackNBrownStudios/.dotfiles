@@ -399,9 +399,9 @@
     },
     {
       "fact": "`row-area`: A row's scope, the `(area)` of its `type(area):` title (`fix(ci)` is ci), which is a session's role: `--roadmap --json` prints it as `area` and `agentctl-session-outcomes` stamps it on a session's outcome row as `system`",
-      "writer": "`.local/src/notes-cli/src/projects/shape.rs:row_type_area`",
+      "writer": "`.local/src/agent-core/src/md/grammar.rs:row_type_area`",
       "home": "the row's `type(area):` prefix",
-      "copy": "`\\\\\\(\\(\\[a-z-\\]\\+\\)\\\\\\)` (a second parse of the prefix: a capture group over the area word, outside notes-cli's grammar)",
+      "copy": "`\\\\\\(\\(\\[a-z-\\]\\+\\)\\\\\\)` (a second parse of the prefix: a capture group over the area word, outside agent-core's grammar)",
       "lock": "-",
       "pinned": "`the_roadmap_json_carries_the_rows_the_join_needs`; `system: the area of the item's roadmap row goes on its session's row; a row with no area, a row off the roadmap and no item leave it null, and a re-observation keeps it`",
       "debt": "-"
