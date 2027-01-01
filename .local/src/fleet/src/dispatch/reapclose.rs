@@ -136,6 +136,25 @@ impl<'a> From<&'a str> for Proof<'a> {
     }
 }
 
+impl Proof<'_> {
+    /// The queue's close ok of the item on this proof: its exit and what it said.
+    fn close(&self, dir: &Path, slug: &str, it: &Value, st: &str, wait: &str) -> (i32, String) {
+        let mut why = self.what.replace('\n', " ");
+        let mut w = vec![slug, "done", "--status", "ok", "--if", st];
+        if self.end.is_empty() {
+            why.insert_str(0, "reaped: ");
+        } else {
+            w.extend(["--end", self.end]);
+        }
+        w.extend(["--why", &why]);
+        let close = reap_move(&w)
+            .env("RED_CAUSES_FILE", &red_causes(dir, it))
+            .env("SENTINEL_LOCK_WAIT", wait);
+        let r = close.run();
+        (r.rc, r.err)
+    }
+}
+
 /// What reap_close_ok came to: the item closed, or not (it stays, said why), or its close found a lock busy.
 pub(super) enum Shut {
     Closed,
@@ -167,23 +186,12 @@ pub(super) fn reap_close_ok<'a>(
     proof: impl Into<Proof<'a>>,
     wait: &str,
 ) -> (Shut, Option<String>) {
-    let Proof { what, end } = proof.into();
+    let proof = proof.into();
+    let what = proof.what;
     let (rc, out) = if st == "review" && watch_wait(dir, slug) && held_for_watch(dir, slug, it) {
         (EX_WATCH_OPEN, String::new())
     } else {
-        let mut why = what.replace('\n', " ");
-        let mut w = vec![slug, "done", "--status", "ok", "--if", st];
-        if end.is_empty() {
-            why.insert_str(0, "reaped: ");
-        } else {
-            w.extend(["--end", end]);
-        }
-        w.extend(["--why", &why]);
-        let close = reap_move(&w)
-            .env("RED_CAUSES_FILE", &red_causes(dir, it))
-            .env("SENTINEL_LOCK_WAIT", wait);
-        let r = close.run();
-        (r.rc, r.err)
+        proof.close(dir, slug, it, st, wait)
     };
     match rc {
         0 => {
