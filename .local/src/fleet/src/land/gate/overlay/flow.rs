@@ -950,7 +950,7 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
 }
 
 /// No tests.yml run on any sha: GitHub's empty list.
-fn no_ci(s: &Script) {
+pub(super) fn no_ci(s: &Script) {
     s.ok("actions/workflows/tests.yml", "");
 }
 
@@ -1043,24 +1043,6 @@ fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not
     );
     assert!(why.contains("nothing touched: re-run agent-land"), "{why}");
     assert!(!why.contains("no tests.yml run on"), "{why}");
-}
-
-#[test]
-fn an_artifact_read_that_fails_is_said_as_the_failed_read_never_as_a_build_ci_did_not_keep() {
-    // ar-13238: with the App's budget spent, a failed artifact read was taken as "kept no build".
-    let mut f = Fx::new("ov-ci-budget");
-    core_head(&f);
-    let s = script();
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let spent = "gh: the GitHub App's budget for o is rate limited, backing off until 21:10:08";
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.on("runs/11/artifacts", 75, "", spent);
-    no_ci(&s);
-    let why = f.refused();
-    let want = format!("reading the tests.yml runs on {}: {spent}", short(&head));
-    assert!(why.contains(&want), "{why}");
-    assert!(!why.contains("no tests.yml run on"), "{why}");
-    assert_eq!(s.count("run download"), 0);
 }
 
 /// gh finds tests.yml run 11 on the head, whose agent-core artifact holds an agent-core and the git ids of the inputs it
