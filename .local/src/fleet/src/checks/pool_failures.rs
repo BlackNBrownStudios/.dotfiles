@@ -55,7 +55,7 @@ pub fn cli(args: &[String]) -> i32 {
                 }
                 0
             }
-            _ => crate::die(TOOL, "usage: pool-test-failures cases <artifact dir>"),
+            _ => crate::die(TOOL, 2, "usage: pool-test-failures cases <artifact dir>"),
         },
         Some("drop") => drop_ledger(),
         _ => {
@@ -359,6 +359,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     if checkout.is_empty() || !Path::new(&checkout).is_dir() {
         return Err(crate::die(
             TOOL,
+            2,
             &format!("no checkout of {project} in project-map.json"),
         ));
     }
@@ -367,6 +368,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     if store.is_empty() {
         return Err(crate::die(
             TOOL,
+            2,
             &format!("{project} declares no artifactStore in project-map.json"),
         ));
     }
@@ -374,6 +376,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     if repo.is_empty() {
         return Err(crate::die(
             TOOL,
+            2,
             &format!("{project} has an artifactStore but no github slug in project-map.json"),
         ));
     }
@@ -381,6 +384,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     if !Path::new(&store_cmd).is_file() {
         return Err(crate::die(
             TOOL,
+            2,
             &format!("artifact lister {store_cmd} is missing"),
         ));
     }
@@ -455,7 +459,7 @@ fn sync() -> i32 {
     let ledger = ledger();
     let seen = beside(&ledger, "pool-runs.seen");
     let Some(scratch) = Scratch::open(TOOL) else {
-        return crate::die(TOOL, "cannot make a scratch dir");
+        return crate::die(TOOL, 2, "cannot make a scratch dir");
     };
     let (checkout, store_cmd, repo) = match target(&project) {
         Ok(t) => t,
@@ -466,7 +470,13 @@ fn sync() -> i32 {
     }
     let lock = match File::create(with_suffix(&seen, ".lock")) {
         Ok(f) => f,
-        Err(e) => return crate::die(TOOL, &format!("cannot open {}.lock: {e}", seen.display())),
+        Err(e) => {
+            return crate::die(
+                TOOL,
+                2,
+                &format!("cannot open {}.lock: {e}", seen.display()),
+            )
+        }
     };
     if lock.try_lock().is_err() {
         return 0; // another sync is reading the same runs

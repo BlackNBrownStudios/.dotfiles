@@ -220,9 +220,7 @@ pub(crate) async fn verdict() -> hub_core::queue_verdict::Verdict {
 
 /// `verdict` as its cache keeps it, for a view kept on its identity (the cards).
 pub(crate) async fn kept_verdict() -> Arc<hub_core::queue_verdict::Verdict> {
-    let read = crate::cache::off(|| {
-        hub_core::queue_verdict::Verdict::read(chrono::Utc::now().timestamp())
-    });
+    let read = crate::cache::off(|| hub_core::queue_verdict::Verdict::read(agent_core::now()));
     match VERDICT.get_if((), read, |v| v.error.is_none()).await {
         Ok(v) => v,
         Err(e) => Arc::new(hub_core::queue_verdict::Verdict {
@@ -257,7 +255,7 @@ pub fn routes() -> Router<Shared> {
 /// only), whether it is stuck (`state_word`, `stuck`; why is the qt table's title cell, flow::items) and the cells its task row holds (`tasks::queue_row`, what a filter on them matches):
 /// `waits_for`, `source`, `row_id`, `ci` (a review row's PR as the PR store has it, else its own session's PR CI state) and `ci_tone` (its hue,
 /// `vocab::tone`).
-pub(crate) fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
+pub(crate) fn row_view(r: &QueueRow, now: i64) -> serde_json::Value {
     let mut v = item_view(r.item, now);
     if let Some(n) = r.start {
         v["start"] = n.into();
@@ -288,7 +286,7 @@ pub(crate) fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serd
 /// label and link, `pr_merged` (the merge was recorded), `unproven`, `links` (what it names, each
 /// to its page: `Item::links`), its `timing` now
 /// (`Item::timing`), so the page does no duration math, and its `timeline`.
-fn item_view(i: &Item, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
+fn item_view(i: &Item, now: i64) -> serde_json::Value {
     let mut v = serde_json::to_value(i).unwrap_or_default();
     v["timing"] = serde_json::to_value(i.timing(now)).unwrap_or_default();
     v["timeline"] = serde_json::to_value(i.timeline()).unwrap_or_default();
@@ -407,7 +405,7 @@ pub(crate) async fn shown(slug: String) -> Option<serde_json::Value> {
     }
     let item = crate::cache::off(move || hub_queue::show(&System, &slug)).await;
     let item = item.ok()?.ok()?;
-    Some(item_view(&item, chrono::Utc::now()))
+    Some(item_view(&item, agent_core::now()))
 }
 
 /// The projects a task may be queued for: the names in project-map.json, which is also what
@@ -519,7 +517,7 @@ mod tests {
             r#"{"slug":"c","state":"queued","agent":"codex","model":"sol","task":"t"}"#,
             "\n",
         ));
-        let [a, b, c] = [0, 1, 2].map(|n| item_view(&items[n], chrono::Utc::now()));
+        let [a, b, c] = [0, 1, 2].map(|n| item_view(&items[n], agent_core::now()));
         assert_eq!(
             (a["cost"].as_f64(), a["cost_label"].as_str()),
             (Some(6.1), Some("$6.10"))
@@ -547,7 +545,7 @@ mod tests {
         let items = hub_queue::parse(
             r#"{"slug":"a","state":"done","queued":"2026-11-06T09:00:00Z","started":"2026-11-06T09:14:00Z","merged":"abc123","task":"t"}"#,
         );
-        let v = item_view(&items[0], chrono::Utc::now());
+        let v = item_view(&items[0], agent_core::now());
         assert_eq!(v["timeline"][1]["step"], "started");
         assert_eq!(v["timeline"][1]["gap_min"], 14);
         assert_eq!(v["timeline"][2]["sha"], "abc123");

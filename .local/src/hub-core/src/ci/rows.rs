@@ -40,6 +40,7 @@ impl Row for Slot {
     ];
     const STATES: &'static [&'static str] = &["all", "busy", "late"];
     const FACETS: &'static [&'static str] = &["host", "pool"];
+    const KEY: &'static [&'static str] = &["host", "slot"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "host";
     const GLANCE: &'static [&'static str] = &["state", "ran", "job"];
@@ -92,6 +93,7 @@ impl Row for Queued {
         &["job", "pool", "ref", "n", "wait", "needs", "can", "starts"];
     const STATES: &'static [&'static str] = &["all", "stuck", "free"];
     const FACETS: &'static [&'static str] = &["pool", "needs", "can"];
+    const KEY: &'static [&'static str] = &["job", "ref", "pool"];
     const LEAD: &'static str = "job";
     const GLANCE: &'static [&'static str] = &["wait", "can"];
     const LEGEND: &'static [(&'static str, &'static str)] = crate::vocab::CI;
