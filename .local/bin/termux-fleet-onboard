@@ -55,8 +55,8 @@ ok "packages ready"
 # --- fleet check-in -----------------------------------------------------------
 # The phone runs no fleet binary: its check-in is `curl -K <config>` from cron, and the config is written
 # on the workstation, which holds the token and knows the gatus keys (it probes before it writes).
-say "fleet check-in: on the workstation run"
-printf '    agent-core fleet-pulse enroll --os termux --name <phone> --group %s --out phone-curl.conf\n' "$GROUP" >&2
+say "fleet check-in:"
+printf '  on the workstation run: agent-core fleet-pulse enroll --os termux --name <phone> --group %s --out phone-curl.conf\n' "$GROUP" >&2
 printf '  copy phone-curl.conf to ~/.config/fleet-pulse/curl.conf here (chmod 600), then paste the lines it printed.\n' >&2
 
 # --- optional: sshd over the tailnet ---------------------------------------

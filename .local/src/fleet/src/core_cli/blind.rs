@@ -419,9 +419,9 @@ mod tests {
                 "{live}"
             );
         }
-        transcript(&home, "var", &["cat $HOME/.dotfiles/x"]);
+        transcript(&home, "var", &["cat $HOME/live/x"]);
         assert_eq!(
-            audit(&home, "var", &["~/.dotfiles"]).unwrap().0,
+            audit(&home, "var", &["~/live"]).unwrap().0,
             1,
             "the $HOME spelling too"
         );
