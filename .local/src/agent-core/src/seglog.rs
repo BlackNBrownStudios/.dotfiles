@@ -134,7 +134,11 @@ impl Log {
             if *left > 0 {
                 let (part, cut) = tail(&self.dir.join(name), *left)?;
                 // One that was cut ends this writer's walk, so no older line follows a gap.
-                *left = if cut { 0 } else { *left - part.len() as u64 };
+                *left = if cut {
+                    0
+                } else {
+                    left.saturating_sub(part.len() as u64)
+                };
                 parts.push(part);
             }
         }
