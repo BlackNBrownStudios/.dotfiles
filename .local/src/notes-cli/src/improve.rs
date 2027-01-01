@@ -443,8 +443,16 @@ fn alarm_row(text: &str) -> bool {
 /// while `notes-gate-health` is on, a critical `#why/` reason while `notes-gate-why` is
 /// (`gate::evidenced`; ar-9020), or a verify gap while `notes-gate-verify-gap` is
 /// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`).
-/// A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
+/// A verify gap shelved leaves its epic landed with its verify spent (ar-6520). A line carrying the
+/// person's want (`gate::carried_want`, while `notes-gate-want` is on) is their ask, which the gate
+/// never refuses: shelved here it sat unread though the human had asked for it (ar-12979).
 fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'static str>> {
+    if std::iter::once(text)
+        .chain(line)
+        .any(|t| crate::gate::carried_want(t).is_some())
+    {
+        return Ok(Some("it carries the person's #want/, their ask"));
+    }
     if let Some(why) = admission::exempt(admission::GATE_HEALTH)
         .then(|| health_of(text))
         .flatten()
@@ -669,7 +677,8 @@ fn remove_line(
 /// human's answer to ask EEjIa8: a cap, no age limit).
 // limit(size): bounds one file a person reads; no work waits on it
 const CAP: usize = 100;
-/// The tag of a line the human wants kept: the cap never closes one.
+/// The tag of a line the human wants kept: the cap never closes one. [`board_work`] refuses a new
+/// one, so only lines kept before it did carry it.
 const KEEP_TAG: &str = "#want/human";
 /// The proof an eviction is logged with.
 const EVICTED: &str = "note:evicted at cap";
@@ -1004,6 +1013,43 @@ mod tests {
         // NEGATIVE CONTROL: another row that names an alarm is judged by its words.
         let fix = "fix(triage): check(watch): intake-stuck is broken";
         assert_eq!(health_of(fix), Some("fixes broken behaviour"));
+    }
+
+    #[test]
+    fn a_line_carrying_the_persons_want_is_refused_and_a_machine_want_is_kept() {
+        let (root, p, log) = project("want");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        // The gate never refuses the person's ask (admission row notes-gate-want), so a shelved one
+        // is their words lost (ar-12979): on the text, or on the session line it came from.
+        let text = "fix(notes): rename the sync flag #normal #why/fault";
+        for (t, line) in [
+            (format!("#want/human {text}"), None),
+            (format!("{text} #want/voice"), None),
+            (
+                text.to_string(),
+                Some(format!("#from/abc12345 #want/human {text}")),
+            ),
+        ] {
+            assert!(
+                board_work(&p, &t, line.as_deref()).unwrap().is_some(),
+                "{t}"
+            );
+        }
+        let want = format!("#from/abc12345 #want/human {text}");
+        assert_eq!(
+            save(&p, &log, "demo", None, &want, None).unwrap(),
+            HEALTH_EXIT
+        );
+        assert!(!f.exists(), "a refused want writes nothing");
+        // NEGATIVE CONTROLS: a machine channel (`outbox`, `ask`) is no ask, and no want is no ask.
+        for t in [
+            format!("#want/outbox {text}"),
+            format!("#want/ask {text}"),
+            text.to_string(),
+        ] {
+            assert_eq!(board_work(&p, &t, None).unwrap(), None, "{t}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

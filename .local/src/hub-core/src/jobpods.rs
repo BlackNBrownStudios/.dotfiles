@@ -1,7 +1,7 @@
 //! The CI job pods and what they take on each CI node, read from kube-state-metrics: the ARC
 //! runner pods and the KEDA `forgejo-runner` jobs, all in `arc-runners` (home-config
 //! `apps/actions-runner-controller`), plus the requests of every other pod placed on a CI node.
-//! The CI board's machine rows, glance and units (`Units`: 1 unit = 1 CI core) read this (ar-5304).
+//! The CI board's machine rows, glance and units (`Units`: 1 unit = 1 CI core) read this.
 
 use std::collections::BTreeMap;
 
@@ -144,7 +144,7 @@ pub struct JobPod {
     /// `reserved`.
     pub running: bool,
     /// A DaemonSet pod: it sits on every node it selects, so it is never a job. Today the one is
-    /// `ci-build-slot` (home-config #1514), a pause container booking the CPU of the out-of-k8s
+    /// `ci-build-slot`, a pause container booking the CPU of the out-of-k8s
     /// Unity build slot; any other DaemonSet added to the namespace is a reservation too.
     pub reserved: bool,
     /// Cores and bytes it requests.
@@ -916,7 +916,7 @@ pub(crate) mod tests {
         assert!(!r["ms-a2"].contains_key("[forgejo-runner]"));
     }
 
-    /// A `ci-build-slot` pod (a DaemonSet, home-config #1514) on each of ms-a2 and tuf-b550, and
+    /// A `ci-build-slot` pod (a DaemonSet) on each of ms-a2 and tuf-b550, and
     /// one for a node that is down, which has no node yet.
     pub fn reservations() -> (Vec<Series>, Vec<Series>) {
         let (mut pods, mut req) = (vec![], vec![]);
@@ -1036,7 +1036,7 @@ pub(crate) mod tests {
         alloc(node, cpu, mem)
     }
 
-    /// ar-6359: one org set, one repo set, a hold pod and an other pod, counted in units of the
+    /// One org set, one repo set, a hold pod and an other pod, counted in units of the
     /// CI nodes' allocatable, by kind, with free in the limit that binds.
     #[test]
     fn the_pool_counts_every_pod_on_a_ci_node_in_units_by_kind() {

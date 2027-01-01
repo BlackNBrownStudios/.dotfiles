@@ -113,7 +113,7 @@ After creating, staging, releasing or archiving a project, moving rows between p
 ### The JSON readers
 
 - `--roadmap` prints one line per version, `version state open done open_weight done_weight unsized_open` (scripts read the first two columns). `--json` adds shipped versions and, per version, its goal, leaf rows, epics and closed epics with proof.
-- `--stats` is TSV, what the projects popup reads. `--stats --json` adds each project's dir, version, goal, `progress` (open and done rows and weight, unsized rows, weight filed and closed in 7 and 28 days, `by_kind` by row type), `epics`, `weights`, the STATUS line, and when a `Target:` is set `target_version`, `target_on`, `target_work` and `target_backlog`. It also emits `window` and `last_window`. `regen-anchor.sh` and the hub Projects tab read it.
+- `--stats` is TSV, what the projects popup reads. `--stats --json` adds each project's dir, version, goal, `progress` (open and done rows and weight, unsized rows, weight filed and closed in 7 and 28 days, `by_kind` by row type), `epics`, `weights`, the STATUS line, and when a `Target:` is set `target_version`, `target_on`, `target_work` and `target_backlog`. It also emits `window` and `last_window`. The hub Projects tab reads it.
 - `--sprints --version vX.Y.Z --json` gives the window head, live counts, the frozen `score` once cut, and one row per committed row and interrupt with its `outcome` (delivered, open, carried, dropped).
 - `projects <name> --json` is the data behind the Knowledge tab (`hub_core::space`): the `--stats` fields, `waves`, `cadence`, `registry`, `tracker`, `lab`, `repo` (null with no clone), `agent` and `knowledge`. Lists are not capped. Open asks and queue items are joined by hub-core.
 
