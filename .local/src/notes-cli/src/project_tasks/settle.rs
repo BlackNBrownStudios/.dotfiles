@@ -750,10 +750,7 @@ pub fn retext(
     lane: Lane,
     writer: &Writer,
 ) -> Result<i32> {
-    let (text, append) = (
-        text.map(row_words).transpose()?,
-        append.map(row_words).transpose()?,
-    );
+    let (text, append) = edit_words(text, append)?;
     let rewrite;
     let (text, details): (Option<&str>, &[String]) = if was {
         match was_rewrite(p, name, pick, text, details)? {
@@ -797,6 +794,16 @@ pub fn retext(
     };
     refuse_rewrite(p, name, pick, writer, |l| new_row(l).unwrap_or_default())?;
     Ok(edit(p, log, name, pick, "edited", None, lane, new_row)?.0)
+}
+
+/// The words of `--text` and `--append` ([`row_words`]). Checked here as well as in
+/// [`refuse_row_edit`], since the details and a `--link` epic are written before that guard runs.
+fn edit_words<'a>(
+    text: Option<&'a str>,
+    append: Option<&'a str>,
+) -> Result<(Option<&'a str>, Option<&'a str>)> {
+    let words = |typed: Option<&'a str>| typed.map(row_words).transpose();
+    Ok((words(text)?, words(append)?))
 }
 
 /// `--was`: the new text checked and fitted, with the row's old tags carried, and the detail

@@ -675,9 +675,7 @@ pub(super) fn refuse_line_break(words: &str) -> Result<()> {
     Ok(())
 }
 
-/// The words typed for a new row, or for `edit --text` and `--append`, trimmed; a line break in
-/// them is refused. An edit asks here as well as in [`refuse_row_edit`], since its details and a
-/// `--link` epic are written before that guard runs.
+/// The words typed for a row line, trimmed; a line break in them is refused.
 pub(super) fn row_words(typed: &str) -> Result<&str> {
     let words = typed.trim();
     refuse_line_break(words)?;
