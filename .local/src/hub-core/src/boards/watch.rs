@@ -170,7 +170,8 @@ struct Building {
 /// `ms` (epoch ms) as `HH:MM` in `tz`.
 fn lane_clock(tz: &TimeZone, ms: i64) -> String {
     Timestamp::from_millisecond(ms)
-        .map(|t| tz.to_datetime(t).strftime("%H:%M").to_string())
+        .map(|t| tz.to_datetime(t))
+        .map(|d| format!("{:02}:{:02}", d.hour(), d.minute()))
         .unwrap_or_default()
 }
 

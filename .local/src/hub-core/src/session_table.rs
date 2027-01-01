@@ -16,8 +16,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use agent_core::agent::Agent;
-use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -361,11 +359,7 @@ fn ended_argv() -> Vec<String> {
 
 /// Local midnight `ENDED_DAYS - 1` days before the day of `now`: where the table's window starts.
 fn window_start(now: i64) -> i64 {
-    let back = (i64::from(ENDED_DAYS) - 1).days();
-    Timestamp::from_second(now)
-        .and_then(|t| t.to_zoned_datetime(TimeZone::system()).checked_sub(back))
-        .and_then(|t| t.start_of_day())
-        .map_or(now, |t| t.timestamp().as_second())
+    crate::text::local_day_start_back(now, i64::from(ENDED_DAYS) - 1)
 }
 
 /// The `ended` rows that ended at or after `since`: the command reads rolling days, the table

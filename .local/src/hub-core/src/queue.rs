@@ -540,7 +540,7 @@ impl Item {
     /// measured from (a clock step, a re-run predecessor) counts 0, never a negative span.
     pub fn timing(&self, now: i64) -> Timing {
         let at = |v: &Option<String>| said(v).and_then(stamp);
-        let mins = |a: Option<i64>, b: Option<i64>| Some(mins(a?, b?));
+        let span = |a: Option<i64>, b: Option<i64>| Some(mins(a?, b?));
         let (queued, started, finished) = (at(&self.filed), at(&self.started), at(&self.finished));
         let waiting = at(&self.waiting);
         let done = self.state == State::Done;
@@ -548,19 +548,19 @@ impl Item {
         Timing {
             in_state: match self.state {
                 State::Done => None,
-                State::Queued => mins(queued, Some(now)),
-                State::Running => mins(started, Some(now)),
-                State::Review => mins(at(&self.review).or(waiting).or(started), Some(now)),
+                State::Queued => span(queued, Some(now)),
+                State::Running => span(started, Some(now)),
+                State::Review => span(at(&self.review).or(waiting).or(started), Some(now)),
             },
-            wait: mins(at(&self.ready).or(queued), started),
+            wait: span(at(&self.ready).or(queued), started),
             run: match self.state {
                 State::Review => {
                     let parked = at(&self.review).or(waiting);
-                    mins(started, parked.filter(|w| Some(*w) >= started).or(end))
+                    span(started, parked.filter(|w| Some(*w) >= started).or(end))
                 }
-                _ => mins(started, end),
+                _ => span(started, end),
             },
-            lead: mins(queued, end),
+            lead: span(queued, end),
         }
     }
 

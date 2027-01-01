@@ -8,7 +8,7 @@
 use std::sync::OnceLock;
 
 use jiff::tz::TimeZone;
-use jiff::Timestamp;
+use jiff::{Timestamp, ToSpan};
 
 /// The longest title a view shows, in chars.
 pub const TITLE_MAX: usize = 100;
@@ -401,14 +401,20 @@ pub fn short_day(d: &str) -> &str {
 
 /// Unix seconds at the local midnight that starts the day holding `now`.
 pub fn local_day_start(now: i64) -> i64 {
-    day_start(now, TimeZone::system())
+    local_day_start_back(now, 0)
 }
 
-/// [`local_day_start`] in `tz`. A clock change that skips midnight starts the day at the first time
-/// that exists.
-fn day_start(now: i64, tz: TimeZone) -> i64 {
+/// Unix seconds at the start of the local day `back` days before the one holding `now`.
+pub fn local_day_start_back(now: i64, back: i64) -> i64 {
+    day_start(now, back, TimeZone::system())
+}
+
+/// [`local_day_start_back`] in `tz`. A clock change that skips midnight starts the day at the first
+/// time that exists.
+fn day_start(now: i64, back: i64, tz: TimeZone) -> i64 {
     Timestamp::from_second(now)
-        .and_then(|t| t.to_zoned_datetime(tz).start_of_day())
+        .and_then(|t| t.to_zoned_datetime(tz).checked_sub(back.days()))
+        .and_then(|t| t.start_of_day())
         .map_or(now, |t| t.timestamp().as_second())
 }
 
@@ -421,13 +427,14 @@ mod tests {
         let la = || TimeZone::posix("PST8PDT,M3.2.0,M11.1.0").unwrap();
         // 2026-11-01 is 25 hours: midnight PDT is 07:00Z and its last second is 07:59:59Z next day.
         let start = 1_793_516_400;
-        assert_eq!(day_start(start, la()), start);
-        assert_eq!(day_start(start + 25 * 3600 - 1, la()), start);
-        assert_eq!(day_start(start + 25 * 3600, la()), start + 25 * 3600);
+        assert_eq!(day_start(start, 0, la()), start);
+        assert_eq!(day_start(start + 25 * 3600 - 1, 0, la()), start);
+        assert_eq!(day_start(start + 25 * 3600, 0, la()), start + 25 * 3600);
+        assert_eq!(day_start(start + 25 * 3600, 1, la()), start, "a day back");
         // A zone whose clocks go from 00:00 to 01:00 starts that day at 01:00. 2026-03-08 05:00Z.
         let skips = TimeZone::posix("EST5EDT,M3.2.0/0,M11.1.0/1").unwrap();
         let first = 1_772_946_000;
-        assert_eq!(day_start(first + 7200, skips), first);
+        assert_eq!(day_start(first + 7200, 0, skips), first);
     }
 
     #[test]

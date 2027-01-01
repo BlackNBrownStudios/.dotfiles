@@ -565,10 +565,12 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
         }
     };
     mine.sort_by_key(|j| std::cmp::Reverse(j.finished));
+    let today = day::parse(&clock::local_day(at));
     let mut days: Vec<Day> = (0..RUN_DAYS)
         .rev()
-        .map(|i| Day {
-            day: month_day(at, i),
+        .filter_map(|i| today.map(|d| day::add(d, -i)))
+        .map(|d| Day {
+            day: day::text_as(d, "%m-%d"),
             ..Default::default()
         })
         .collect();
@@ -576,10 +578,13 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
     for j in &mine {
         total += 1;
         failed += u32::from(j.ok == Some(false));
-        let Some(key) = j.finished.map(|t| month_day(t, 0)) else {
+        let Some(key) = j.finished.map(clock::local_day) else {
             continue;
         };
-        if let Some(b) = days.iter_mut().find(|b| b.day == key) {
+        if let Some(b) = days
+            .iter_mut()
+            .find(|b| b.day == crate::text::short_day(&key))
+        {
             b.runs += 1;
             b.failed += u32::from(j.ok == Some(false));
         }
@@ -590,13 +595,6 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
     let since = running.as_ref().and_then(|j| j.started);
     mine.splice(0..0, running);
     (mine, total, older, failed, days, since)
-}
-
-/// The local day `back` days before the one holding `t`, as `MM-DD`.
-fn month_day(t: i64, back: i64) -> String {
-    let today = clock::local_day(t);
-    let on = day::parse(&today).map_or(today, |d| day::text(day::add(d, -back)));
-    crate::text::short_day(&on).to_string()
 }
 
 /// The run in flight, from the `run` sidecar agentctl writes at a start and removes at the stop:
