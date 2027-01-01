@@ -4,6 +4,7 @@
 
 use super::*;
 use agent_core::caller::{Caller, Kind};
+use agent_core::day;
 
 /// A derived caller of `kind`, with a claude ancestor when `session` is set.
 fn caller(kind: Kind, item: &str, session: &str, unit: &str) -> Caller {
@@ -574,7 +575,7 @@ fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
     let ledger = |host: &str, ev: &crate::ingest::Event| {
         let dir = v.p.intake_ledger.join(host);
         std::fs::create_dir_all(&dir).unwrap();
-        let day = chrono::Local::now().date_naive();
+        let day = day::today();
         let mut text = serde_json::to_string(ev).unwrap();
         text.push('\n');
         std::fs::write(dir.join(format!("{day}.jsonl")), text).unwrap();
@@ -608,7 +609,7 @@ fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
     moved.why = Some(crate::outbox::INBOXED_WHY.into());
     let dir = v.p.intake_ledger.join("sweep-host");
     std::fs::create_dir_all(&dir).unwrap();
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     let text = serde_json::to_string(&moved).unwrap() + "\n";
     std::fs::write(dir.join(format!("{day}.jsonl")), text).unwrap();
     assert!(proposed_earlier(&v.p, "scratch", key, &line).unwrap());
@@ -720,7 +721,7 @@ fn triage_files_a_carried_origin_plan_line_with_the_origin_on_its_event_never_on
         );
     }
     assert!(!v.read().contains("#origin/"), "{}", v.read());
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let today = day::text(day::today());
     let origins: Vec<Option<String>> = crate::ingest::on_day(&v.p, &today)
         .into_iter()
         .filter(|e| e.action == "filed")
