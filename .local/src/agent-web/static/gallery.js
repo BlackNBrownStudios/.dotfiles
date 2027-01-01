@@ -1,6 +1,6 @@
 "use strict";
 
-const GALLERY_STATES = [["Ready", "ok"], ["Waiting", "warn"], ["Failed", "bad"], ["Unknown", "neutral"]];
+const GALLERY_STATES = [["Ready", "ok"], ["Waiting", "warn"], ["Failed", "bad"], [NO_DATA, "neutral"]];
 const GALLERY_FACTS = [["Project", "Sample project"], ["Item", "sample-item"], ["Read", "2026-12-31 12:00 UTC"], ["Summary", "A shared piece with enough text to check wrapping on a phone."]];
 const GALLERY_TABLE = {
   id: "gallery-table",

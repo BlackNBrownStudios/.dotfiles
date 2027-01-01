@@ -21,6 +21,7 @@ test("gallery loads the live pieces and draws every requested sample", () => {
   assert.match(gallery.innerHTML, /data-role="status"/);
   assert.match(gallery.innerHTML, /data-named/);
   assert.match(gallery.innerHTML, /No sample records/);
+  assert.ok(gallery.innerHTML.includes(vm.runInContext('statePill(NO_DATA, "neutral")', context)));
 });
 
 test("gallery escapes sample values through the live renderers", () => {
@@ -36,7 +37,7 @@ test("gallery is embedded, linked and uses the shared theme and versioned assets
   for (const file of ["gallery.html", "gallery.js"]) assert.ok(assets.includes(`include_bytes!("../static/${file}")`));
   assert.match(html, /<main id="main" class="kb-main">/);
   assert.match(assets, /ctype == CSS \|\| ctype == HTML/);
-  assert.match(read("agent-web/src/index.html"), /href="\/static\/gallery.html">Gallery/);
+  assert.match(read("agent-web/src/index.html"), /href="\/static\/gallery.html\?v=\{\{v\}\}">Gallery/);
   for (const sheet of ["tokens.css", "ui.css", "components.css", "app.css"]) assert.ok(html.includes(`/static/${sheet}?v={{v}}`));
   assert.match(read("web-kit/tokens.css"), /prefers-color-scheme: dark/);
   assert.ok(!html.includes("<style"), "gallery carries no second palette");

@@ -1168,24 +1168,34 @@ mod tests {
     #[test]
     fn every_page_link_is_served_at_the_current_version() {
         let b = built();
-        assert!(!b.index.contains(VERSION_MARK));
-        for part in b.index.split("/static/").skip(1) {
-            let (name, rest) = part.split_once('?').expect("a versioned link");
-            assert!(
-                rest.starts_with(&format!("v={}\"", b.version)),
-                "{name} is not linked at the current version"
-            );
-            assert!(
-                b.files.iter().any(|(n, _, _)| *n == name),
-                "{name} is linked but not served"
-            );
+        let pages: Vec<&str> = std::iter::once(b.index.as_str())
+            .chain(
+                b.files
+                    .iter()
+                    .filter(|(_, ctype, _)| *ctype == HTML)
+                    .map(|(_, _, body)| std::str::from_utf8(body).expect("an HTML page")),
+            )
+            .collect();
+        for page in &pages {
+            assert!(!page.contains(VERSION_MARK));
+            for part in page.split("/static/").skip(1) {
+                let (name, rest) = part.split_once('?').expect("a versioned link");
+                assert!(
+                    rest.starts_with(&format!("v={}\"", b.version)),
+                    "{name} is not linked at the current version"
+                );
+                assert!(
+                    b.files.iter().any(|(n, _, _)| *n == name),
+                    "{name} is linked but not served"
+                );
+            }
         }
-        // Every script and the stylesheet; a file no page links is dead weight.
+        // Every page, script and stylesheet is linked from a page.
         for (name, ctype, _) in &b.files {
             if *ctype != WOFF2 {
                 let link = format!("/static/{name}?");
                 assert!(
-                    b.index.contains(&link),
+                    pages.iter().any(|page| page.contains(&link)),
                     "{name} is served but no page loads it"
                 );
             }
