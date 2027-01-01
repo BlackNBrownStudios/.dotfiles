@@ -477,7 +477,7 @@ fn the_alerts_keys_switch_inner_tabs_move_open_filter_and_follow_a_fix_to_its_qu
     assert!(a.hints().contains("Enter open"), "{}", a.hints());
     // Enter opens the selected row's watch under it; j moves to the next row.
     a.handle(enter());
-    assert!(screen(&mut a, 160, 60).contains("What it checks the nightly on main"));
+    assert!(screen(&mut a, 160, 60).contains("What it checks: the nightly on main"));
     a.handle(key('j'));
     assert_eq!(
         a.av.selected(a.alerts.as_ref().unwrap())

@@ -832,7 +832,7 @@ fn sections(b: &Board) -> Option<Built> {
     Some((h, parts))
 }
 
-fn section_cols(s: &crate::sections::Sections, t: &Summary) -> Vec<Col> {
+fn section_cols(s: &crate::sections::Block, t: &Summary) -> Vec<Col> {
     let mut order = vec![
         "section",
         "gate_min_per_pr",

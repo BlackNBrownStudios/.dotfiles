@@ -708,7 +708,7 @@ mod the_page {
     use super::super::page::{cols, page};
     use super::super::*;
     use crate::table::{Row, View};
-    use crate::view::Part;
+    use crate::view::{Part, Tone};
 
     fn act(at: i64, verb: &str) -> Action {
         Action::new(at, "shepherd", verb, "agent-3\tstalled", "shepherd")

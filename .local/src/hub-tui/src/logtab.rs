@@ -262,7 +262,7 @@ mod tests {
             ..Gathered::default()
         };
         let t = text(&actions(&g, &DataTable::default(), p, 1000, 120));
-        assert!(t.contains("unread: dispatch.log: denied"), "{t}");
+        assert!(t.contains("Read not read dispatch.log: denied"), "{t}");
         assert!(
             t.contains(" when  actor") && t.contains("agent-3 stalled"),
             "{t}"
