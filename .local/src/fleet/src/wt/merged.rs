@@ -3,8 +3,8 @@
 //! trees reads the store once ([`Scan::read`]) and carries it in its [`Run`].
 
 use super::run::Run;
-use super::{git, git_fed, git_ok};
-use agent_core::forge::remote::{self, Hosts};
+use super::{git_fed, git_ok};
+use agent_core::forge::remote::{self, git, Hosts};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
@@ -167,13 +167,15 @@ fn walk_heads(dir: &str, revs: &[String], args: &[&str]) -> Option<String> {
             .map(|r| r.strip_prefix('^').unwrap_or(r))
             .filter(|k| !k.is_empty())
             .collect();
-        let mut c = Command::new("git");
-        c.arg("-C").arg(dir).args([
-            "cat-file",
-            "--batch-all-objects",
-            "--unordered",
-            "--batch-check=%(objectname)",
-        ]);
+        let mut c = remote::git_cmd(
+            dir,
+            &[
+                "cat-file",
+                "--batch-all-objects",
+                "--unordered",
+                "--batch-check=%(objectname)",
+            ],
+        );
         c.envs(lazy.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

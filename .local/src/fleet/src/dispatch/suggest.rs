@@ -7,12 +7,11 @@
 //! suggest [-- --json | -- --write F]   stdin `gates GS GS idle`; a line a row, JSON lines under --json, or those lines written whole to F (the candidates snapshot)
 
 use super::{board, candidates, rowfacts, sys, verbs};
-use crate::board_keys::{BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
+use crate::board_keys::{kpi_board, BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 use crate::triage_files;
 use fleet_base::call::{emit, say, Call};
 use fleet_base::ere::{has_word, Ere};
 use fleet_base::json::{self, field, Value};
-use fleet_base::var;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::SystemTime;
@@ -137,7 +136,7 @@ impl Keys {
     }
 
     /// ROW_JQ's triage_red: a keyed row of a watch or an alert.
-    fn red(&self, title: &str) -> bool {
+    pub(super) fn red(&self, title: &str) -> bool {
         self.key.is_match(title)
             && (title.starts_with("check(alert): ") || self.watch.is_match(title))
     }
@@ -178,7 +177,7 @@ impl Facts {
     ) -> Result<(Facts, Vec<Value>), i32> {
         let verdicts = candidates::latest()?;
         let keys = Keys::new();
-        let board = var("KPI_BOARD");
+        let board = kpi_board();
         // None of these is a watch red, so of triage_queues (lib/triage-routes.sh) only its agent
         // route can hold. An unreadable table routes none.
         let titles = rows

@@ -10,8 +10,8 @@ use super::new::{cause, creds, fetch_cmd, hold, local_tool, ok, to_stderr, Held}
 use super::recycle::warn;
 use super::run::Run;
 use super::state::{self, Work};
-use super::{git, repo, rows, slots};
-use agent_core::forge::remote::{is_linked_checkout, main_checkout};
+use super::{repo, rows, slots};
+use agent_core::forge::remote::{git, git_cmd, is_linked_checkout, main_checkout};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -182,8 +182,7 @@ fn remove_tree(run: &Run, main: &str, path: &str) -> Result<(), String> {
         let _ = super::git_ok(main, &["worktree", "unlock", path]);
     }
     let remove = |force: bool| {
-        let mut c = Command::new("git");
-        c.args(["-C", main, "worktree", "remove"]);
+        let mut c = git_cmd(main, &["worktree", "remove"]);
         if force {
             c.arg("--force");
         }
