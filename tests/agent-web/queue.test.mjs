@@ -50,7 +50,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: (h) => (h === "x-before-write" ? (beforeWrite(url) ? "1" : null) : "application/json") }, json: async () => (url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow/stats") ? { ...noRows(), error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { error: null, tally: { window_max_days: 30 }, groups: [] } : url === "/api/settings/projects" ? { error: null, intake: { page: [] }, dispatch: { page: [] } } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "page.js", "jobs.js", "waiting.js", "triage.js", "queue.js", "settings-live.js", "setrow.js", "settings.js", "intake.js", "dispatch.js", "factory.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "select.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "page.js", "jobs.js", "waiting.js", "triage.js", "queue.js", "settings-live.js", "setrow.js", "settings.js", "intake.js", "dispatch.js", "factory.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -367,7 +367,7 @@ test("a stale or ageless snapshot is red, a failed read says why, and no data ye
 test("Flow is said once: the rail's head is Stats' first line in its tone, and a rail with nothing wrong has none", () => {
   try {
     const h = drawStats(rail());
-    assert.match(h, /<\/div><\/div><div data-in="stats"><div id="sec-stats"><div class="cline bad">Bottleneck: dispatch held\.<\/div>/, "the head, under the rail");
+    assert.match(h, /<\/div><\/div><div data-in="stats"><div id="sec-stats"><div class="err">Bottleneck: dispatch held\.<\/div>/, "the head, under the rail");
     assert.doesNotMatch(drawStrip(rail()), /Bottleneck/, "Work draws no head line");
     assert.equal((h.match(/id="sec-flow"/g) || []).length, 1, "one anchor for the page, the head's");
     // The head names the held link; the hold's sentence is said once, in the figures the head opens.
@@ -375,7 +375,7 @@ test("Flow is said once: the rail's head is Stats' first line in its tone, and a
     assert.equal((open.match(/verify \(kblab hold release dispatch/g) || []).length, 1, "the hold once");
     assert.match(open, /Held by human since Dec 01 10:00/, "in the open figures");
     const hot = drawStats(rail({ head: { text: sh("note", "Bottleneck: up next, 272 items."), tone: "warn", key: "queued" } }));
-    assert.match(hot, /<div class="cline warn">Bottleneck: up next, 272 items\.<\/div>/, "an amber head");
+    assert.match(hot, /<div class="warn err">Bottleneck: up next, 272 items\.<\/div>/, "an amber head");
     assert.match(drawStats(rail({ head: null })), /<div id="sec-stats"><div id="flow-stats">.*<\/div><div class="muted fnote">Pick a stage/s, "the control: no head, no line");
   } finally { run("qfl.data = null; qfl.node = null"); }
 });
@@ -1570,7 +1570,7 @@ test("the rail's head is its own sentence over the verdict lines; a stage's ques
   const r = rail({ links: { dispatch: { question: sh("note", "What starts a session on a ready item?") } }, head: { text: sh("note", HEAD), tone: "warn", key: "review" } });
   const w = drawStrip(r, null, "dispatch", "", said), h = drawStats(r, null, "dispatch", said);
   assert.doesNotMatch(w, /Bottleneck|An urgent item/, "the head and the verdict lines are Stats'");
-  assert.match(h, /<div class="cline warn">Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier \(19\)\. Owner: agent-land\.<\/div><div class="flow"><div class="cline cbody">dispatch:/, "the head, in its tone, with no links, over the verdict lines");
+  assert.match(h, /<div class="warn err">Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier \(19\)\. Owner: agent-land\.<\/div><div class="flow"><div class="cline cbody">dispatch:/, "the head, in its tone, with no links, over the verdict lines");
   assert.equal(h.split(LINE).length - 1, 1, "the verdict line is said once");
   assert.equal((h.match(/data-abar="flow:fleet-dispatch"/g) || []).length, 1, "and its Run now, once");
   assert.match(h, /dispatch: <span class="warn">22 more could start\.<\/span>/, "the other lines stay");

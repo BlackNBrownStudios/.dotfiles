@@ -1296,7 +1296,7 @@ fn repo_apply(root: &Path, content: &str, path: &str) -> (Outcome, Gate) {
     let gate = Gate {
         date: "2026-10-13".into(),
         items: vec![Item {
-            sha: knowledge_repo::sha(NUT.as_bytes()),
+            sha: agent_core::sha256::hex(NUT.as_bytes()),
             ..item("s1", doc, GateKind::Note, true)
         }],
     };
@@ -1371,15 +1371,15 @@ fn a_repo_doc_the_model_rejects_with_a_reason_is_ledgered_as_rejected() {
         date: "2026-10-13".into(),
         items: vec![
             Item {
-                sha: knowledge_repo::sha(NUT.as_bytes()),
+                sha: agent_core::sha256::hex(NUT.as_bytes()),
                 ..item("s1", kept, GateKind::Note, true)
             },
             Item {
-                sha: knowledge_repo::sha(b"# Index\n"),
+                sha: agent_core::sha256::hex(b"# Index\n"),
                 ..item("s2", index, GateKind::Note, true)
             },
             Item {
-                sha: knowledge_repo::sha(b"# Mute\n"),
+                sha: agent_core::sha256::hex(b"# Mute\n"),
                 ..item("s3", mute, GateKind::Note, true)
             },
         ],

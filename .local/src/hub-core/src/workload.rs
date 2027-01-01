@@ -341,6 +341,7 @@ impl Row for HostSpace {
     ];
     const STATES: &'static [&'static str] = &["all", "runaway", "no split"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["machine"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "machine";
     const GLANCE: &'static [&'static str] = &["state", "free", "mem"];
