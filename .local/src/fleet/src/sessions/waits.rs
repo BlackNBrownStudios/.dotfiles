@@ -293,7 +293,7 @@ pub(super) fn toplevel(cwd: &str) -> String {
 
 /// The top of the git checkout `cwd` is in, None outside one.
 pub(super) fn top_of(cwd: &str) -> Option<String> {
-    stdout_of(Command::new("git").args(["-C", cwd, "rev-parse", "--show-toplevel"]))
+    agent_core::forge::remote::git(cwd, &["rev-parse", "--show-toplevel"])
 }
 
 /// True when process `pid` (`line` its args) runs gate text `g` and matches the loop's pattern,

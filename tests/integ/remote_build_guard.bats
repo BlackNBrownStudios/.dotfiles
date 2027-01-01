@@ -203,3 +203,12 @@ ci_checkout() {
   run at "ssh hp-victus cargo test" walker-guards
   denied
 }
+
+@test "the guard's list of agent-core build run options that take a value is the one its parse reads (ar-12986)" {
+  local rust guard
+  rust=$(awk '/^fn parse\(/ { on = 1 } on && /^}/ { exit } on' "$BATS_TEST_DIRNAME/../../.local/src/fleet/src/core_cli/build.rs" |
+    awk '/^ *"--[a-z]+" => / { name = $1 } /val\(&mut it, a\)/ { print name }' | tr -d '"' | sort)
+  guard=$(grep '^BUILD_RUN_ARG = ' "$HOOKS/remote-build-guard.py" | grep -oE -- '--[a-z]+' | sort)
+  [ -n "$rust" ] || fail 'read no option from build.rs'
+  assert_equal "$guard" "$rust"
+}

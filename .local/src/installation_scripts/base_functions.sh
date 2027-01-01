@@ -557,20 +557,22 @@ build_local_rust_tools() {
     )
     [[ ${#names[@]} -gt 0 ]] || return 0
 
-    local by_autopull=''
+    # core: whether agent-core can run a build here, asked at the first tool that needs one, so a tree of prebuilt
+    # tools links them with no cargo run. 'no' builds no later tool and still links each that has its binary.
+    local by_autopull='' core=''
     if [[ -d "$HOME/.dotfiles/.git" ]]; then
         by_autopull=1
         bash "$HOME/.dotfiles/.local/bin/dotfiles-autopull" --build "${names[@]}" ||
             log_warn "dotfiles-autopull --build did not end every build; existing binaries (if any) left in place."
-    else
-        installer_core_ready || return 0
     fi
 
     local i
     for i in "${!names[@]}"; do
         name=${names[i]} bin=${bins[i]}
         if [[ -z "$by_autopull" ]] && ! [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
-            build_tool "$name" "${dirs[i]}" "${bin##*/}" || { [[ $? -ne 76 ]] || return 0; continue; }
+            [[ -n "$core" ]] || { installer_core_ready && core=yes || core=no; }
+            [[ "$core" == yes ]] || continue
+            build_tool "$name" "${dirs[i]}" "${bin##*/}" || { [[ $? -ne 76 ]] || core=no; continue; }
         elif [[ ! -x "$bin" ]]; then
             log_warn "$name has no build; dotfiles-autopull's next pass tries it again."
             continue

@@ -24,6 +24,7 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         search: Box::new(|_, _| Ok(None)),
         queued: Box::new(|_| Ok(false)),
         said: RefCell::default(),
+        building: RefCell::default(),
     }
 }
 
@@ -86,6 +87,8 @@ struct Fx {
     owners: Rc<RefCell<Vec<String>>>,
     repo: String,
     tweak: fn(&mut Conf),
+    /// The base tip the gate last refused on while a run builds it.
+    building: Option<String>,
 }
 
 /// A bare repo at TOP/NAME.git, cloned to TOP/NAME with FILE holding BODY pushed as main; the clone's path.
@@ -163,6 +166,7 @@ impl Fx {
             owners: Rc::default(),
             repo: "o/r".into(),
             tweak: |_| {},
+            building: None,
         }
     }
 
@@ -235,6 +239,7 @@ impl Fx {
         });
         (self.tweak)(&mut conf);
         let got = checked(&self.c, &conf);
+        self.building = conf.building.take();
         (got, conf.said())
     }
 
@@ -454,6 +459,36 @@ fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refuse
             "{why}"
         );
     }
+}
+
+#[test]
+fn a_head_that_deletes_a_lib_a_private_script_still_sources_is_refused() {
+    // ar-13155: #8026 deleted .local/lib/forge-pr.sh while the private watch-companion-loop sourced it.
+    let mut f = Fx::new("ov-calls-lib");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        ".local/bin/caller",
+        "#!/usr/bin/env bash\n( . \"$HOME/.local/lib/tool\" || exit 1; tool_view )\n",
+    );
+    // Its review: the private model-lane, a Python script, runs bash that sources a lib by its path.
+    f.private_main_has(
+        ".claude/skills/lane/lane",
+        "#!/usr/bin/env python3\nrun([\"bash\", \"-c\", '. \"$HOME/.local/lib/tool\" && tool_view'])\n",
+    );
+    // A bare name in Python is data, not a call.
+    f.private_main_has(
+        ".local/bin/names",
+        "#!/usr/bin/env python3\nNAMES = [\"tool\"]\n",
+    );
+    f.head_deletes(".local/lib/tool", TOOL);
+    let why = f.refused();
+    for caller in [".local/bin/caller", ".claude/skills/lane/lane"] {
+        assert!(
+            why.contains(&format!("calls: private {caller} runs .local/lib/tool")),
+            "{why}"
+        );
+    }
+    assert!(!why.contains("private .local/bin/names"), "{why}");
 }
 
 #[test]
@@ -1277,7 +1312,7 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
             ],
         );
         let s = script();
-        s.ok("runs?branch=", &answer);
+        s.ok("runs?branch=", &answer).ok("runs/31/artifacts", "");
         s.ok("tests.yml/dispatches", "");
         no_ci(&s);
         let t = short(&base);
@@ -1286,6 +1321,9 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
             remedy.replace("{t}", t)
         );
         assert_eq!(f.refused(), want);
+        // The landing waits on a run that builds the tip, and on no run that ended.
+        let waits = remedy == started || remedy.contains("is building");
+        assert_eq!(f.building, waits.then(|| base.clone()));
         assert_eq!(
             s.count("api -X POST repos/o/r/actions/workflows/tests.yml/dispatches -f ref=main"),
             usize::from(remedy == started)
@@ -1355,7 +1393,8 @@ fn a_port_tip_whose_dispatched_run_is_building_or_failed_is_named_and_none_is_st
         let mut f = Fx::new("ov-port-run");
         let tip = onto_port(&mut f);
         let s = script();
-        s.ok("runs?branch=", &tip_runs(&[run]));
+        s.ok("runs?branch=", &tip_runs(&[run]))
+            .ok("runs/31/artifacts", "");
         port_runs(&s, &tip);
         let remedy = remedy.replace("{t}", short(&tip));
         assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));

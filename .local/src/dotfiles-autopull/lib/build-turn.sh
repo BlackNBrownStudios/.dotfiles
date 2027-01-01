@@ -6,12 +6,43 @@
 # shell, and agent-core does the rest. It reads AGENT_CORE, BUILD_DIR, BUILD_JOBS and capped, so only dotfiles-autopull
 # sources it.
 
+# front_up -> agent-core can run a build: it is there, starts, and has the build group (`build why` reads nothing).
+front_up() { "$AGENT_CORE" build why 75 >/dev/null 2>&1; }
+
+# front_first -> rust_crates' lines on stdin, the one that builds agent-core first while it cannot run a build, since
+# every other build runs through it.
+front_first() { if front_up; then cat; else awk -F'\t' '(" " $2 " ") ~ / agent-core / { print; next } { rest = rest $0 "\n" } END { printf "%s", rest }'; fi; }
+
+# front_ready <bins> -> 0 when build_at can build <bins>: through agent-core, the one this round built when the one in
+# place cannot run a build; or, for the crate that holds agent-core itself, with no turn and no cap (FRONT_PLAIN), as
+# fleet-bootstrap builds it. So a host whose agent-core is gone or broken still builds the fix. AGENT_CORE and
+# FRONT_PLAIN are build_at's locals.
+front_ready() {
+  FRONT_PLAIN=''
+  front_up && return
+  case $'\n'$BUILT in
+    */agent-core$'\n'*) AGENT_CORE="$BUILD_TREE/target/.local/src/release/agent-core"; front_up; return ;;
+  esac
+  [[ " $1 " == *' agent-core '* ]] || return
+  FRONT_PLAIN=1
+  log "~: agent-core cannot run a build, so cargo builds $1 outside the build queue"
+}
+
+# in_turn -> IN_TURN, the words before a build's command that run it in this shell's turn (FRONT_PLAIN: niced, no more)
+in_turn() {
+  if [ -n "$FRONT_PLAIN" ]; then
+    IN_TURN=(nice -n 19 env ${BUILD_JOBS:+CARGO_BUILD_JOBS="$BUILD_JOBS"})
+  else
+    IN_TURN=("$AGENT_CORE" build run --ticket "$BUILD_TICKET" ${BUILD_JOBS:+--jobs "$BUILD_JOBS"} --)
+  fi
+}
+
 # turn <secs|''> release|light [--next]: take this shell's build turn (`agent-core build turn`) on a ticket it holds on
 # fd 7 until turn_end, so every build it runs in that turn (building) counts as one. BUILD_TICKET names the ticket; rc 75
 # or 76 when it never came (build_why), and then no ticket is left. The deploy's builds take it with its claim (build_first).
 turn() {
   local dot rc=0
-  [ -x "$AGENT_CORE" ] || { echo "${AGENT_CORE/#"$HOME"/\~} is not built; run fleet-bootstrap" >&2; return 1; }
+  [ -z "$FRONT_PLAIN" ] || return 0
   mkdir -p "$BUILD_DIR/runs" || return 1
   dot="$BUILD_DIR/runs/.build-${BASHPID:-$$}-$RANDOM"
   exec 7>"$dot"
@@ -54,6 +85,7 @@ build_first_end() {
 building() {
   local secs=$1
   shift
-  DOTFILES_AUTOPULL_BUILD_DIR="$BUILD_DIR" capped "$secs" "$AGENT_CORE" build run --ticket "$BUILD_TICKET" ${BUILD_JOBS:+--jobs "$BUILD_JOBS"} -- "$@" 7>&- 6>&-
+  in_turn
+  capped "$secs" "${IN_TURN[@]}" "$@" 7>&- 6>&-
 }
 # Rust or bash: Bash: glue, holds autopull's ticket and claim on the shell's fds 6 and 7 for agent-core build turn, claim and run, with no queue logic | carried by: stays | system: dispatch

@@ -573,6 +573,42 @@ LANDING
   assert_called 'agentctl reload --if-stale'
 }
 
+@test "a pass whose agent-core is gone or cannot run a build builds it first with no turn, then the rest through it (ar-12986)" {
+  rust_tool aaa aaa-front 500 front
+  rust_tool fleet agent-core 500 front
+  local bin="$PUB/.local/src/target/release/agent-core" kind
+  # The agent-core cargo writes is the sandbox's real front, so the builds after it take their turns through it.
+  cat >>"$SANDBOX/bin/cargo" <<'STUB'
+case " $bins" in *' agent-core '*) printf '#!/bin/sh\nexec "%s/src/target/release/agent-core" "$@"\n' "$SANDBOX" >"$CARGO_TARGET_DIR/release/agent-core" ;; esac
+STUB
+  touch "$SANDBOX/cargo.builds"
+  export DOTFILES_AGENT_CORE="$PUB/.local/bin/agent-core"
+  for kind in gone broken; do
+    rm -rf "$bin" "$(build_dir)"
+    : >"$NOTES_FIXTURE/calls.log"
+    # An agent-core of before the build group: it starts, and refuses the verb.
+    [ "$kind" = gone ] || { printf '#!/bin/sh\nexit 64\n' >"$bin" && chmod +x "$bin"; }
+    run "$PULL" --now "$PUB"
+    assert_success
+    refute_output --partial 'not rebuilt'
+    run grep -o -- '--bin [a-z-]* in' "$NOTES_FIXTURE/calls.log"
+    assert_output "$(printf '%s\n' '--bin agent-core in' '--bin aaa-front in')"
+    run "$bin" build why 75
+    assert_success
+  done
+  run grep -c 'cargo builds agent-core outside the build queue' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output 2
+  # Negative control: an agent-core that works takes its turn like any other, in the order of the links.
+  rm -rf "$(build_dir)"
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$PULL" --now "$PUB"
+  assert_success
+  run grep -o -- '--bin [a-z-]* in' "$NOTES_FIXTURE/calls.log"
+  assert_output "$(printf '%s\n' '--bin aaa-front in' '--bin agent-core in')"
+  run grep -c 'outside the build queue' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output 2
+}
+
 @test "an after build is installed as it ends, so a later crate's failed build does not hold it back (ar-11420)" {
   rust_tool fleet agent-queue 500 front
   rust_tool kblab kblab 500 front

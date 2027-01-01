@@ -171,6 +171,25 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_output 1
 }
 
+@test "prebuilt tools are linked where agent-core is not built, and only a tool that needs a build is left out (ar-12986)" {
+  rm "$HOME/.dotfiles/.local"
+  local d="$HOME/.dotfiles/.local"
+  mkdir -p "$d/src/target/release" "$d/src/timebox" "$d/src/agent-panel" "$d/lib"
+  cp "$REPO_ROOT/.local/lib/crate-links.sh" "$d/lib/"
+  printf '#!/bin/sh\n' >"$d/src/target/release/timebox"
+  chmod +x "$d/src/target/release/timebox"
+  export DOTFILES_AGENT_CORE="$BATS_TEST_TMPDIR/none"
+  PATH="$BIN:$PATH" FLEET_PREBUILT_TOOLS=1 run build_local_rust_tools timebox agent-panel
+  assert_success
+  assert_output --partial 'agent-core is not built'
+  assert_equal "$(readlink "$HOME/.local/bin/timebox")" "$d/src/target/release/timebox"
+  [ ! -L "$HOME/.local/bin/agent-panel" ] || fail 'a tool with no build was linked'
+  # Negative control: with every asked tool prebuilt, agent-core is not asked for.
+  PATH="$BIN:$PATH" FLEET_PREBUILT_TOOLS=1 run build_local_rust_tools timebox
+  assert_success
+  refute_output --partial 'agent-core is not built'
+}
+
 @test "in a git checkout dotfiles-autopull builds the tools in its own tree and the installer only links them (hc-2333)" {
   rm "$HOME/.dotfiles/.local"
   local d="$HOME/.dotfiles/.local"

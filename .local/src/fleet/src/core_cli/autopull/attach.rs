@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 
 use agent_core::paths::executable;
-use std::process::Command;
 
 use super::{capped, merged, quiet, units, Ctx};
 
@@ -182,10 +181,10 @@ fn failed_at(rows: &str, rev: &str, bin: &str) -> bool {
 /// still to be built. A front whose build failed at HEAD (a staged or after round's failed file) or a
 /// host with no cargo builds nothing to wait for, so it never holds the reload.
 fn dangling_front(c: &Ctx) -> Option<String> {
-    let mut git = Command::new("git");
-    git.arg("-C")
-        .arg(&c.public)
-        .args(["rev-parse", "-q", "--verify", "HEAD^{commit}"]);
+    let mut git = agent_core::forge::remote::git_cmd(
+        &c.public,
+        &["rev-parse", "-q", "--verify", "HEAD^{commit}"],
+    );
     let (ok, rev) = quiet(&mut git);
     let rev = rev.trim();
     if !ok || rev.is_empty() {

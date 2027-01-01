@@ -87,3 +87,4 @@ text=""
 tooltip="$(printf '%s\n\n' "${tips[@]}")"
 [ ${#tips[@]} -eq 0 ] && tooltip=""
 emit "${text% }" "${tooltip%$'\n\n'}" "$class"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
