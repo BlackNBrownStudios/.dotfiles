@@ -89,14 +89,11 @@ fn turn(h: &Host, a: &Ask) -> (Result<Turn, i32>, Vec<String>) {
     (r, said)
 }
 
+/// What a turn on another thread ends with: its jobs and memory, or the exit it gave up with.
+type Taken = std::thread::JoinHandle<Result<(u64, Option<u64>), i32>>;
+
 /// A turn taken on another thread: the first line it says, then its result once the test lets it through.
-fn waiting(
-    h: &Host,
-    a: Ask,
-) -> (
-    String,
-    std::thread::JoinHandle<Result<(u64, Option<u64>), i32>>,
-) {
+fn waiting(h: &Host, a: Ask) -> (String, Taken) {
     let (tx, rx) = mpsc::channel();
     let h = h.clone();
     let j = std::thread::spawn(move || {
