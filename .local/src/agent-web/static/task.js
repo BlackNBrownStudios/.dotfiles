@@ -55,7 +55,7 @@ function taskActions(d) {
 // not replace.
 async function taskMove(id, r, say) {
   let feed;
-  try { feed = await apiRead("/api/board?" + new URLSearchParams({ scope: r.profile + "/" + r.project })); } catch (e) { say(`Could not read the projects to move to: ${e.message}`, true); return; }
+  try { feed = await apiRead("/api/board?" + new URLSearchParams({ scope: r.profile + "/" + r.project })); } catch (e) { say(`Projects to move to ${NOT_READ}: ${e.message}`, true); return; }
   if (taskId() === id) bFormOpen("move", r, say, feed?.projects || []);
 }
 

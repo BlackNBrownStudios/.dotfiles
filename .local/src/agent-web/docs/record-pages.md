@@ -13,5 +13,5 @@ A Board row's line opens its task page (the link its id cell carries); Board has
 
 | Symptom | Cause and fix |
 |---|---|
-| Move says it could not read the projects to move to | The board feed (`/api/board`) failed. The line under the head gives why; fix the board or projects read it names, then press Move again. |
+| Move says "Projects to move to not read" | The board feed (`/api/board`) failed. The line under the head gives why; fix the board or projects read it names, then press Move again. |
 | A task action refuses a row changed elsewhere | The exact raw line no longer matches. The page reads it again; review the current row before repeating the action. A refused dialog keeps the words typed. |

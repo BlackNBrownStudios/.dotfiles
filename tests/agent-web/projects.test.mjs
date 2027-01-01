@@ -1595,7 +1595,7 @@ test("a move whose project read fails says so on the page and opens no dialog", 
     await settle(); await settle();
     assert.equal(vm.runInContext("bst.form", ctx), null);
     assert.equal(vm.runInContext("tkst.bad", ctx), true);
-    assert.match(box("p-task").innerHTML, /Could not read the projects to move to/);
+    assert.match(box("p-task").innerHTML, /Projects to move to not read: /);
   } finally { ctx.fetch = was; }
 });
 
