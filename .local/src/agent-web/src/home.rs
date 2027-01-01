@@ -39,7 +39,7 @@ pub(super) struct HomeQuery {
 }
 
 /// Home's own fields, the answer cards read (`needs` and `proposals` cut to the rows drawn), and
-/// the page both hubs draw (`home_view`): what could not be read, Needs you, Decide and Proposals.
+/// the page both hubs draw (`home_view`): what could not be read, Needs you and Proposals.
 #[derive(Serialize)]
 pub(super) struct HomeShown {
     #[serde(flatten)]
@@ -77,8 +77,7 @@ pub(super) fn home_shown(mut home: Home, q: &HomeQuery) -> HomeShown {
     let props = proposals::rows(&home, &q.proposals, now);
     let page = [
         Some(home_view::errors(&home.errors)),
-        Some(home_view::needs(&rows, table, 0, now)),
-        home_view::decide(&home.decisions, now),
+        Some(home_view::needs(&rows, table, now)),
         Some(props.section),
     ];
     home.needs = rows.into_iter().cloned().collect();
@@ -109,6 +108,16 @@ pub(super) async fn home_waiting(
     home_read(&s)
         .await
         .map(|h| Json(h.waiting()))
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
+}
+
+/// What Take all picks would answer (`Home::picks`), which its confirm lists.
+pub(super) async fn home_picks(
+    State(s): State<Shared>,
+) -> ApiResult<Json<Vec<hub_core::display::Shown>>> {
+    home_read(&s)
+        .await
+        .map(|h| Json(h.picks()))
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 

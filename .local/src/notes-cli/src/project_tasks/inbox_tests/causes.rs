@@ -321,16 +321,7 @@ fn a_backfill_stamps_its_writers_cause_on_an_old_row_which_then_retires_by_it() 
     let me = || Writer::of(None, None, s("fleet-bench"), None, &[], false);
     let stamp = |row: &str, id: &str, w: Writer| {
         let pick = Pick::new(row, false).unwrap();
-        stamp_cause(
-            &v.p,
-            &v.log,
-            "scratch",
-            &pick,
-            Lane::Human,
-            id,
-            "fleet-bench",
-            w,
-        )
+        stamp_cause(v.row(&pick), id, "fleet-bench", w)
     };
     // NEGATIVE CONTROL: another writer may not stamp fleet-bench's cause.
     let scout = Writer::of(None, None, s("scout"), None, &[], false);

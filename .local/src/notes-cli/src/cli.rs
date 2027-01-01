@@ -1100,7 +1100,8 @@ pub(crate) enum KnowledgeCmd {
     },
     /// Validate and apply an ops batch (JSON) from the knowledge engine, then write its log
     Apply {
-        /// The batch file: {"date", "sources": [..], "ops": [..]}
+        /// The batch file: {"date", "sources": [..], "ops": [..]}; with no --gate also "pass",
+        /// the slug its own log is named by, so the day stays owed to the nightly
         file: std::path::PathBuf,
         /// Unix time the engine started; an update to a file modified after it is rejected
         #[arg(long)]

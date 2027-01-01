@@ -213,3 +213,4 @@ echo "  - Tab groups enabled"
 echo "  - Containers seeded on a new profile"
 echo "  - Work profile (if the private work.user.js exists): firefox-work"
 echo "  - Catppuccin Mocha theme applied"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -240,3 +240,4 @@ fails=$(jq -r '
 if [[ -z $fails ]]; then echo "PASS: the game opens in the stack, and the chord pins it alone and puts it back"; exit 0; fi
 printf 'FAIL: %s\n' "$fails"
 exit 1
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

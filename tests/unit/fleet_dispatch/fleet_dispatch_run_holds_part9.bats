@@ -4,28 +4,19 @@
 load 'fleet_dispatch_run_holds'
 
 
-@test "a full fleet with no urgent item parks nothing (negative control)" {
+@test "a full fleet parks nothing and starts nothing, an urgent item included, and its pass record names that gate (ar-5022)" {
   six_of_six_units
   agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
+  agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'at 6 run units held, none free'
   assert_not_called 'claude-acct park'
-  assert_equal "$(outcome)" NOOP
-}
-
-
-@test "a full fleet parks nothing: an urgent item waits for a unit, a lower one behind it too" {
-  six_of_six_units
-  agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'run units held, none free'
-  assert_not_called 'claude-acct park'
   assert_not_called 'wt new'
   [ -n "$(qitem queued now-one)" ] || fail "the urgent item left the queue with no unit free"
+  assert_equal "$(outcome)" NOOP
+  assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at N run units held, none free, starting nothing\t0\tfalse')"
 }
-
 
 @test "tier3 gate: a run pass promotes the tier-3 row however full the queue, and a shut account gate starts nothing" {
   pr_lane_ready

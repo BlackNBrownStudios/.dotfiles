@@ -109,3 +109,4 @@ done
 
 emit "$(paint "${LEVEL_COLOUR[$level]}" "$ICON") $open $up/$count" \
   "$title  $open open trades, $up of $count bots in profit"$'\n'"$flags"$'\n'"<tt>$body</tt>" "${LEVEL_CLASS[$level]}"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
