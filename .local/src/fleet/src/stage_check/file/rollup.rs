@@ -359,7 +359,7 @@ impl Filer<'_> {
         if !self.target_epic() {
             return (false, false);
         }
-        let text = format!("{}{}", rollup_title(t), self.of_epic());
+        let text = format!("{}{}", rollup_title(&t), self.of_epic());
         if self.ptask(&["edit", rid, "--text", &text]) == 0 {
             self.say(&format!(
                 "row     {rid:<10}  meet the {t} stage standard, retitled from #{}",
@@ -410,7 +410,7 @@ impl Filer<'_> {
         } else {
             format!(" #{prio}")
         };
-        let row = format!("{}{} #size/m{tag}", rollup_title(t), self.of_epic());
+        let row = format!("{}{} #size/m{tag}", rollup_title(&t), self.of_epic());
         let mut args: Vec<&str> = vec!["ptask", self.board(), "--owner", "agent", "add", &row];
         if !prio.is_empty() {
             args.extend(["--why", STAGE_WHY]);
