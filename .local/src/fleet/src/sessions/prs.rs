@@ -1,5 +1,5 @@
-//! The PR reads over the files a pass writes beside its PR cache (`<key>.mq`): whether a PR waits
-//! in GitHub's merge queue. `prs_store::fill` writes the files; these only read them, so a missing
+//! The PR reads over the files a pass writes beside its PR cache (`<key>.mq`, `<key>.redwf`):
+//! whether a PR waits in GitHub's merge queue, and the workflows red on its head. `prs_store::fill` writes the files; these only read them, so a missing
 //! file is "the store could not say".
 
 pub(super) use crate::ancestry::is_ancestor;
@@ -50,6 +50,17 @@ pub fn merge_queued(key: &str, pr: &str) -> bool {
     listed(key, "mq", pr)
 }
 
+/// The workflow files red on open PR `pr`'s head at the store's last sync, empty for none.
+pub fn red_workflows(key: &str, pr: &str) -> Vec<String> {
+    lines_of(key, "redwf")
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(n, _)| *n == pr)
+        .map(|(_, wf)| wf.to_string())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,6 +79,18 @@ mod tests {
         assert!(!merge_queued("", "7"), "no key, no files");
         write(&s.0.join("repo_origin.mq"), "9\n");
         assert!(merge_queued(&k, "9") && !merge_queued(&k, "90"));
+    }
+
+    #[test]
+    fn the_red_workflows_read_is_the_prs_own_lines() {
+        let s = Scratch::new("prs-redwf");
+        let k = key(&s);
+        assert!(red_workflows(&k, "9").is_empty(), "no file, none");
+        write(
+            &s.0.join("repo_origin.redwf"),
+            "9\ta.yml\n90\tb.yml\n9\tc d.yml\n",
+        );
+        assert_eq!(red_workflows(&k, "9"), ["a.yml", "c d.yml"]);
     }
 
     /// A clone with a shared commit and two stacked heads on it: (dir, shared, one, two).
