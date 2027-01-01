@@ -87,7 +87,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       pending now) goes onto its row; a return of the caller's own item ($AGENT_QUEUE_ITEM) with a row needs one (ar-7205).
       Before a row is un-started, the holds its item still waits on are written onto it as gate tags (writers.rs pending_gates),
       except a pr: on the item's own PR (pr:/open_pr:), which waits on the item's own merge and is dropped (`set tags=` refuses it too);
-      an after: slug with no board row refuses the return.
+      an after: item with no board row is named by its slug (#after/<slug>, which gate.rs item_line reads from the item).
       Each item records why it went back as return_class:, one of RETURN_CLASSES (lib/end-reasons.conf): dropped (--drop, which takes no --class), else --class, which wins over what the gates say, else
       shaped (a shaping run's rewritten row: says "shaped", counted shaped in stats), ask (--ask or an ask/ gate), wait (any other gate),
       hand (the human's plain return); the items after it are chain (upstream under settle-after). A return that says none is refused.
@@ -213,9 +213,9 @@ Starts at add (a start event dispatch takes on its next kick, src/queue/events.r
 the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
 A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 clear; only an add that waits on a board row (--after <row-id>) is filed as its board row carrying the gate, and
-exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
-both have rows, and a row item held on an agent-hold someone holds or on an open PR its pr: tag names goes to its row gated #hold/ or #pr/, its PR or branch kept on the item and the queued items after it taken along (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
-gated #after/<its row> at once (a pull event, src/queue/moveverbs.rs pull_after). A low one, or a machine
+exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A queued item held on a live item goes to its row gated #after/<that
+item's row, or its slug when it has none>, a review pair apart (src/dispatch/heldrows.rs queue_home), and a row item held on an agent-hold someone holds or on an open PR its pr: tag names goes to its row gated #hold/ or #pr/, its PR or branch kept on the item and the queued items after it taken along (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
+gated #after/<its row, or its slug> at once (a pull event, src/queue/moveverbs.rs pull_after). A low one, or a machine
 filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
 Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of (src/queue/addsteps.rs).
 A partial: yes item stays open until agent-land without --partial finishes it; if its session ends first, reap requeues it once for that.

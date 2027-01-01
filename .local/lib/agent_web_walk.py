@@ -95,8 +95,9 @@ CLAUDE_MODEL = "haiku"
 CLAUDE_ASK, CLAUDE_SAID = "Reply with only the text sum= followed by the sum of 20 and 22 in digits.", "sum=42"
 # A guard on each queue or notes call, so a hung one cannot hold the cleanup.
 CALL_TIMEOUT_S = 60
-# The newest audit lines on agent-web's host, the store path resolved there by agent-core, never spelled.
-AUDIT_TAIL = '''tail -n 2000 "$("$HOME/.local/bin/agent-core" store dir audit)/actions.jsonl"'''
+# The newest audit lines on agent-web's host, the store path resolved there by agent-core, never spelled. Each
+# machine's lines are in its own segments and lead with `{"at":<epoch>`, so a plain sort puts the newest last.
+AUDIT_TAIL = '''"$HOME/.local/bin/agent-core" seglog read "$("$HOME/.local/bin/agent-core" store dir audit)/actions.jsonl" | sort | tail -n 2000'''
 
 
 def walk_line(word, control, reason, png):
