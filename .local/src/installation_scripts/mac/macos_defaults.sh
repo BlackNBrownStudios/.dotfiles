@@ -280,3 +280,4 @@ echo "macOS defaults configured!"
 echo ""
 echo "NOTE: Log out and back in for all changes to take effect"
 echo ""
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
