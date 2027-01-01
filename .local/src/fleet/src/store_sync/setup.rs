@@ -219,14 +219,20 @@ impl Run {
         {
             return;
         }
-        let have = std::fs::read_to_string(&ex).unwrap_or_default();
+        let have = match agent_core::files::read_or_empty(&ex) {
+            Ok(t) => t,
+            Err(e) => {
+                self.log(&format!("WARN: cannot read {}: {e}", ex.display()));
+                return;
+            }
+        };
         let missing: String = LOCAL_ONLY
             .iter()
             .filter(|a| !have.lines().any(|l| l == **a))
             .map(|a| format!("{a}\n"))
             .collect();
         if !missing.is_empty() {
-            let _ = agent_core::files::append(&ex, missing);
+            agent_core::files::report_write(&ex, agent_core::files::append(&ex, missing));
         }
     }
 
@@ -392,7 +398,10 @@ impl Run {
                 };
                 return stop(format!("ERROR: HEAD {head} names trees missing here, and no remote answered to refetch them ({err}); the next sync tries again"));
             }
-            let _ = std::fs::write(&refetched, format!("{head}\n"));
+            agent_core::files::report_write(
+                &refetched,
+                std::fs::write(&refetched, format!("{head}\n")),
+            );
         }
         if self.rollback_head(&head) {
             return Ok(());

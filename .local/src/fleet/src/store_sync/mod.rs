@@ -142,7 +142,9 @@ fn rotate(log: &Path) {
     if std::fs::metadata(log).map_or(true, |m| m.len() <= LOG_MAX) {
         return;
     }
+    // lossy: a log that cannot be read is left whole.
     let Ok(raw) = std::fs::read(log) else { return };
+    // lossy: a failed cut leaves the whole log, and the next line written cuts it.
     let _ = agent_core::files::replace(log, cut(&String::from_utf8_lossy(&raw).replace('\0', "")));
 }
 

@@ -14,7 +14,7 @@ const GC_BOUNDS: [&str; 4] = ["-c", "pack.threads=2", "-c", "pack.windowMemory=2
 pub fn run(args: &[String]) -> i32 {
     close_inherited();
     // A sync's git reads never take the index lock a writer may want.
-    std::env::set_var("GIT_OPTIONAL_LOCKS", "0");
+    fleet_base::exported::set("GIT_OPTIONAL_LOCKS", "0");
     match main(args) {
         Ok(rc) | Err(Exit(rc)) => rc,
     }

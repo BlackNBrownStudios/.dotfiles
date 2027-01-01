@@ -270,6 +270,7 @@ impl Run {
     /// month unseen (notes, from 2026-06-17).
     pub fn track_backup(&self, ok: bool) {
         let fails = self.sync_file("backup-failures");
+        // lossy: an unread mark only starts the time to the page again, and the next write makes it readable.
         let text = std::fs::read_to_string(&fails).unwrap_or_default();
         let mut w = text.lines().next().unwrap_or("").split_whitespace();
         let (first, paged) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
@@ -292,7 +293,7 @@ impl Run {
             .ok()
             .filter(|_| first.bytes().all(|b| b.is_ascii_digit()))
         else {
-            let _ = std::fs::write(&fails, format!("{now}\n"));
+            agent_core::files::report_write(&fails, std::fs::write(&fails, format!("{now}\n")));
             agent_core::files::touch(&self.sync_file("backup-tried"));
             return;
         };
@@ -301,7 +302,7 @@ impl Run {
         }
         let log = self.sync_file("sync.log");
         self.notify("high", &format!("The {name} store's backup has not taken a write on {host} for {} minutes, so the off-site copy is going stale. See {}", (now - first) / 60, log.display()));
-        let _ = std::fs::write(&fails, format!("{first} paged\n"));
+        agent_core::files::report_write(&fails, std::fs::write(&fails, format!("{first} paged\n")));
     }
 }
 
