@@ -5,7 +5,8 @@
 //!   one build from start to end: its turn (room for a test build by default, since what a session or ssh caller
 //!   runs is often `cargo test`), then CMD in its scope, under `timeout S` with --cap; exits with CMD's code, or 75
 //!   or 76 with the reason on stderr when it never started (--quiet says neither that nor its waits). cargo fmt and
-//!   rustfmt compile nothing: they take no turn and run at a build's priority alone.
+//!   rustfmt compile nothing: they take no turn and run at a build's priority alone, as any CMD does with --idle (a
+//!   host-wide step that yields to sessions: dotfiles-autopull's deploy).
 //! - `run --ticket PATH [--jobs N] [--cap S] -- CMD...`: CMD in the turn a shell took with `turn`, exec'd in place so
 //!   the shell's own timeout and pid reach it.
 //! - `turn --fd N DOT [--need ...] [--wait S] [--next] [--first] [--quiet]`: take a turn on the ticket the shell
@@ -33,6 +34,7 @@ struct Opts {
     next: bool,
     first: bool,
     quiet: bool,
+    idle: bool,
     rest: Vec<String>,
 }
 
@@ -99,6 +101,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--next" => o.next = true,
             "--first" => o.first = true,
             "--quiet" => o.quiet = true,
+            "--idle" => o.idle = true,
             "--" => {
                 o.rest = it.cloned().collect();
                 break;
@@ -121,7 +124,7 @@ fn run_cmd(o: &Opts) -> i32 {
             .map(|s| [OsString::from("timeout"), s.to_string().into()]);
         cap.into_iter().flatten().chain(argv).collect()
     };
-    if build::compiles_nothing(&cmd) {
+    if o.idle || build::compiles_nothing(&cmd) {
         return exec(&capped(build::idle(&cmd)));
     }
     let host = Host::from_env();

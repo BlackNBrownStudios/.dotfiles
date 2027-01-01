@@ -56,9 +56,3 @@ building() {
   shift
   DOTFILES_AUTOPULL_BUILD_DIR="$BUILD_DIR" capped "$secs" "$AGENT_CORE" build run --ticket "$BUILD_TICKET" ${BUILD_JOBS:+--jobs "$BUILD_JOBS"} -- "$@" 7>&- 6>&-
 }
-
-# idle <cmd...>: <cmd> at a build's priority, nice 19 and the idle IO class, for a host-wide step that yields to sessions
-# without a build's scope or job cap (the deploy). ionice -t runs it where the class cannot be set; macOS has no ionice.
-idle() {
-  if command -v ionice >/dev/null 2>&1; then nice -n 19 ionice -c3 -t "$@"; else nice -n 19 "$@"; fi
-}

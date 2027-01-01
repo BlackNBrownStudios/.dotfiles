@@ -246,10 +246,10 @@ impl Host {
         }
     }
 
-    /// The CPUs builds here may use: what this process may run on (its cpuset and affinity), or
+    /// The CPUs builds here may use: nproc (which counts only the CPUs of this process's cpuset), or
     /// [`Host::cpus`] when that holds fewer.
     pub fn ncpus(&self) -> u64 {
-        let n = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+        let n = nproc();
         match crate::node::cpuset_len(&self.cpus()) {
             Some(c) if c >= 1 && c < n => c,
             _ => n,
@@ -444,4 +444,13 @@ fn meminfo_kb(p: &Path, key: &str) -> Option<u64> {
     let text = fs::read_to_string(p).ok()?;
     let line = text.lines().find(|l| l.split(':').next() == Some(key))?;
     digits(line.split_whitespace().nth(1)?)
+}
+
+/// nproc, else what std reads (macOS has no nproc).
+fn nproc() -> u64 {
+    let mut c = Command::new("nproc");
+    c.stdin(Stdio::null()).stderr(Stdio::null());
+    fleet_base::stdout_of(&mut c)
+        .and_then(|o| digits(&o))
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() as u64))
 }
