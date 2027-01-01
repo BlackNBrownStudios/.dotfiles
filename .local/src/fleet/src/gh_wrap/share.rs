@@ -13,7 +13,8 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use super::{is_read, named_repo};
+use super::is_read;
+use super::route::named_repo;
 
 /// The variable a caller sets to share: the oldest answer it takes, in seconds.
 pub(crate) const SHARE_ENV: &str = "GH_SHARE_S";

@@ -29,6 +29,7 @@ What lives in this repo's `docs/` tree. Cross-repo rules (CI, plans, skills, UI,
 - [operations/fleet-failover.md](operations/fleet-failover.md): which peers could hold the fleet lease, where it sits (pinned, moved only by `fleet-lease pin`), losing a machine, and the pin drill.
 - [operations/git-hooks.md](operations/git-hooks.md): the global git hook dispatcher.
 - [operations/github-app.md](operations/github-app.md): the GitHub App behind the fleet's `gh` reads.
+- [operations/gh-shared-answers.md](operations/gh-shared-answers.md): how landings share one `gh` answer and one CI build.
 - [operations/local-llm.md](operations/local-llm.md): the local Qwen and d1-2B models on the workstation.
 - [operations/merge-queue.md](operations/merge-queue.md): a stuck merge queue: who leads, `kblab land unjam`, and the human's forced merge.
 - [operations/ops-visibility.md](operations/ops-visibility.md): every fact the ops site gathers, the hub TUI and agent-web view that draws it, and the facts no view shows.

@@ -16,7 +16,7 @@ When GitHub refuses the App's token for a read (HTTP 401 or 403 that is not a ra
 
 Every call, routed or not, gets one row in `~/.local/state/gh-calls/<YYYY-MM-DD>.tsv`: epoch, bucket (`user`, `app:<owner>`, `user:app-error`, `user:app-denied`, `deferred:app`, `user:deferred`, `shared`, `env`), exit code, caller (the script that ran gh, `zsh` for an agent's own command), `$AGENT_QUEUE_ITEM`, the command with bodies, fields and headers blanked (`secret`, `variable` and `auth` keep only their subcommand), and last the `GH_RESERVE_CALLERS` program that let the read through under the reserve (`-` when no reserve check ran or none granted it, so a deferred row and a read made above the reserve both show `-`: tell them apart by bucket; rows logged before ar-3009 landed have six columns). The files are mode 600, and files older than 7 days are deleted. When the user budget runs LOW, `fleet-assess` names the top spenders from this log; `fleet-assess --gh-callers [since epoch]` counts `user:deferred` rows by caller and reserve-granted reads by granting ancestor over every day file.
 
-With no App configured, the wrapper only logs and passes every call straight through.
+With no App configured, the wrapper only logs and passes calls through.
 
 ## Setup (one time, by you)
 
@@ -75,14 +75,7 @@ GitHub refused the App on a secondary limit on 2026-12-28, 12-30 and 12-31 with 
 
 - Per-item pace: a queue item's App reads go at once up to 60, then one a second (`APP_PACE_BURST`, `APP_PACE_S`; slots in `~/.local/state/gh-calls/app-pace`). One item's reads had a p99.9 of 53 a minute; the loops it slows ran 64 to 340. A terminal or a read with no item is not paced.
 - CI waits slow as they grow: agent-land's check watch and `gh-run-wait` read once a minute, then every fifth of the time waited, at most every 5 minutes (`poll_gap`).
-
-## One answer for every landing (ar-13295)
-
-In the hour to 22:20 on 2026-12-31 the fleet made 9080 App reads, and more than a third were the overlay gate of each dotfiles landing asking what another landing had just asked. Three cuts remove the repeats:
-
-- Shared answer (`gh_wrap/share.rs`): a caller that sets `GH_SHARE_S=<seconds>` takes the answer another process fetched up to that long ago, and makes no request. Callers asking the same question at once wait for one fetch. `GH_SHARE_S=0` takes no older answer but leaves its own, for a caller about to act on what it reads. Only a successful read that names its repo is kept, in `~/.local/state/gh-calls/shared`, for a day. agent-land sets it on its polls (`POLL_SHARE_S`) and on a run's workflow path, which never changes (`FIXED_SHARE_S`). Any other `gh` call reads as it always did.
-- Kept builds (`land/gate/overlay/fleet_bin.rs`): the first gate to download a run's `fleet-bin` leaves its `agent-core` and `fleet-bin.ids` in `~/.cache/agent-land/fleet-bin/<run id>`, and later gates read those. One that no gate has used for 12 hours is removed.
-- `gh-run-wait` reads the run itself with one `gh api` call.
+- Landings share answers: [gh-shared-answers.md](gh-shared-answers.md).
 
 ## Reading the log
 
@@ -91,8 +84,6 @@ In the hour to 22:20 on 2026-12-31 the fleet made 9080 App reads, and more than 
 awk -F'\t' -v s=$(( $(date +%s) - 3600 )) '$1 >= s && $2 ~ /^user/ { n[$4]++ } END { for (c in n) print n[c], c }' \
   ~/.local/state/gh-calls/$(date +%F).tsv | sort -rn | head
 ```
-
-The App's own callers are the rows whose second column starts with `app:`. A row in the bucket `shared` was answered from another caller's read and spent no budget.
 
 ## Troubleshooting
 
