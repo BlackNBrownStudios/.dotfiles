@@ -27,3 +27,4 @@ done
 # even before the first workspace switch.
 FOCUSED=$(aerospace list-workspaces --focused 2>/dev/null || echo 1)
 sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE="$FOCUSED"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -4,7 +4,7 @@
 //! carrying a `status: pending` line, and it belongs to the session named on its
 //! `claude_session: <id>` line. Only the asking session owns an ask; the tmux
 //! session name is not a fallback. A parked ask (`parked_until` still ahead) is not pending,
-//! the test of `agent-ask:is_parked` (fleet-states.md Owners, "Whether an ask is pending").
+//! the test of `agent-ask:is_parked` (owners.json, "Whether an ask is pending").
 //!
 //! [`Ask`] is the one reader of an ask file: `agent-ask`'s native verbs (the fleet crate), the
 //! bash libs through its `store` ops and every view here read a file through it, so no reader
