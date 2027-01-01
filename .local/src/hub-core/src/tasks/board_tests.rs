@@ -337,11 +337,6 @@ fn the_human_chip_counts_and_lists_home_s_needs_you_and_no_other_chip_does() {
     for (r, n) in needs.iter().zip(&home.needs) {
         assert_eq!(r.link("id"), Some(n.link()));
         assert!(r.actions().is_empty());
-        // Ticking it never ticks the board row of the same id.
-        let mut same_id = r.clone();
-        same_id.need = None;
-        assert_eq!(r.pick_key(), n.key());
-        assert_ne!(r.pick_key(), same_id.pick_key());
     }
     // One project's board shows what waits there, and another's nothing.
     assert_eq!(
@@ -352,6 +347,19 @@ fn the_human_chip_counts_and_lists_home_s_needs_you_and_no_other_chip_does() {
         n(&board(&needs, Some(("personal", "other"))), needs::ON_YOU),
         0
     );
+}
+
+#[test]
+fn ticking_a_need_never_ticks_the_board_row_of_the_same_id() {
+    let home = home_waiting();
+    let needs = needs::rows(&home.needs, &Feed::default());
+    assert!(!needs.is_empty());
+    for (r, n) in needs.iter().zip(&home.needs) {
+        let mut task = r.clone();
+        task.need = None;
+        assert_eq!(r.pick_key(), n.key());
+        assert_ne!(r.pick_key(), task.pick_key());
+    }
 }
 
 #[test]
