@@ -464,6 +464,26 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   grep -rlq "na has no board row to run again" "$HOME/.agent/asks"
 }
 
+# A verdicts log that did not read left the tries unknown, and the chain ask recommended retry as if some were left (ar-13447).
+@test "a rowless chain is not asked about while the failed row's tries do not read, and is once they do" {
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  mkdir -p "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  "$AQ" add --project game --from shepherd --slug ua "a"
+  legacy ub "after: ua" --project game --from shepherd "b"
+  "$AQ" set ua row=game:gm-1
+  "$AQ" move ua done --status failed >/dev/null
+  run "$AQ" settle-after ua
+  assert_failure 1
+  assert_output --partial "verdicts.jsonl could not be read"
+  assert_output --partial "no ask is filed for the 1 items after it"
+  [ -z "$(asks)" ]
+  [ -z "$(field "$(item queued ub)" dead_ask)" ]
+  rmdir "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run "$AQ" settle-after ua
+  assert_success
+  grep -q "^recommend: retry" "$(asks)"
+}
+
 # 2026-12-07..18: validate-land-train-3788 and three more, and a port phase, waited for good on items that closed failed.
 # Their chains had no rows, so the ask recommended keep ("they start only if X is queued again"), the judge answered
 # keep in 13 s, and nobody queued X again (ar-10081). Retry, which queues X again itself, replaces keep, and a validate

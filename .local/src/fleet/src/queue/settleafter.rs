@@ -438,7 +438,10 @@ impl Settle<'_> {
         let note = store::field(&c.sf, "note");
         let list = names(&c.items);
         let n = c.items.len();
-        let (opts, rec) = self.chain_options(slug, why, row, rowless, &c.sf, &list);
+        let Some((opts, rec)) = self.chain_options(slug, why, row, rowless, &c.sf, &list) else {
+            eprintln!("agent-queue: the tries left on {slug}'s row {} could not be read, so no ask is filed for the {n} items after it and they stay as they are for the next settle-after", row_key(row));
+            return Ok(1);
+        };
         let mut ctx = format!("A queue item is one task an agent session works; a board row is that task's line on the board, which dispatch turns into an item. {slug} ({}) closed {}", cut(&title, 120), c.st);
         if !end.is_empty() {
             ctx += &format!(" (end {end})");
@@ -470,7 +473,8 @@ impl Settle<'_> {
 
     /// The chain ask's options and the one recommended: return while every item after `slug` has a row, else
     /// retry (once, while its row has tries left, and only for a failed close: a returned one runs again from its
-    /// row, so a retry would queue it twice) or drop.
+    /// row, so a retry would queue it twice) or drop. None when a retry turns on tries that do not read (said):
+    /// either answer could be the wrong one.
     fn chain_options(
         &self,
         slug: &str,
@@ -479,7 +483,7 @@ impl Settle<'_> {
         rowless: bool,
         sf: &Path,
         list: &str,
-    ) -> (String, &'static str) {
+    ) -> Option<(String, &'static str)> {
         let (mut opts, rec);
         if !rowless {
             let mut wait = if row.is_empty() {
@@ -498,16 +502,12 @@ impl Settle<'_> {
             if !again.is_empty() {
                 opts += &format!(" (it failed again after the retry ask {again} answered)");
             }
-            let spent = !row.is_empty() && self.tries(sf) == Some(0);
-            let failed = store::field(sf, "status") == "failed";
-            rec = if failed && again.is_empty() && !spent {
-                "retry"
-            } else {
-                "drop"
-            };
+            let first = store::field(sf, "status") == "failed" && again.is_empty();
+            let retry = first && (row.is_empty() || self.tries(sf)? > 0);
+            rec = if retry { "retry" } else { "drop" };
         }
         opts += &format!("|drop=drop {list} from the queue and close their board rows undelivered");
-        (opts, rec)
+        Some((opts, rec))
     }
 
     /// settle_post: the id of the gate ask a settle files about the chain of `slug`, in `file`'s project and profile,
