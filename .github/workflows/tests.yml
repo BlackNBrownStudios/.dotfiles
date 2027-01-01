@@ -746,7 +746,8 @@ jobs:
         env:
           SKIP: ${{ matrix.part == 'tests' && 'CLIPPY=0' || matrix.part == 'lint' && 'RUST_TESTS=0' || '' }}
           PER_CRATE: ${{ github.event_name != 'pull_request' && matrix.part != 'tests' && 'CLIPPY_PER_CRATE=1' || '' }}
-        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"} ${PER_CRATE:+"$PER_CRATE"}
+          MAC: ${{ matrix.part != 'tests' && 'MAC_CHECK=1' || '' }}  # the macOS type check (tests/rust.sh, ar-13239)
+        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"} ${PER_CRATE:+"$PER_CRATE"} ${MAC:+"$MAC"}
       # The pre-push hook's cases that build a crate need the toolchain the fast image lacks. About 30 s.
       - name: Pre-push hook cases that need the toolchain
         if: matrix.part != 'tests'
