@@ -101,31 +101,23 @@ fn is_session_id(s: &str) -> bool {
     crate::shepherd::marks::session_id(s) && !s.bytes().any(|c| c.is_ascii_uppercase())
 }
 
-/// The project a path belongs to, as the Stop hook resolves it.
+/// The project the Stop hook and `note` file under: `CLAUDE_PROJECT_DIR`, else the directory the
+/// session started in (its own, not the shell's: a session's Bash may run from a scratchpad), else
+/// the cwd.
 pub(crate) fn project() -> String {
-    let dir = crate::env_set("CLAUDE_PROJECT_DIR").unwrap_or_else(|| {
-        std::env::current_dir()
-            .map(|d| d.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    });
-    crate::core_cli::project::for_path(crate::registry().as_ref(), &dir)
-}
-
-/// The project `wind-down note` files under: the one of the session's own start directory, so a
-/// note written from a scratchpad does not land in `_unscoped`; `project()` for a caller with no
-/// session id or a session whose start directory is unknown.
-fn note_project() -> String {
     let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
-    let dir = if sid.is_empty() {
-        String::new()
-    } else {
-        crate::session_registry::start_dir(&sid)
-    };
-    if dir.is_empty() {
-        project()
-    } else {
-        crate::core_cli::project::for_path(crate::registry().as_ref(), &dir)
-    }
+    let dir = crate::env_set("CLAUDE_PROJECT_DIR")
+        .or_else(|| {
+            (!sid.is_empty())
+                .then(|| crate::session_registry::start_dir(&sid))
+                .filter(|d| !d.is_empty())
+        })
+        .unwrap_or_else(|| {
+            std::env::current_dir()
+                .map(|d| d.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+    crate::core_cli::project::for_path(crate::registry().as_ref(), &dir)
 }
 
 /// The tmux argv as `<tm...> <args...>`, its stderr dropped; stdout trimmed of its newline.
@@ -379,7 +371,7 @@ fn note(draft: &str) -> i32 {
         return 2;
     }
     let dir = match agent_core::store_write_dir!("sessions") {
-        Ok(d) => d.join(note_project()),
+        Ok(d) => d.join(project()),
         Err(e) => return crate::die(TOOL, &format!("{e:#}")),
     };
     let _ = fs::create_dir_all(&dir);

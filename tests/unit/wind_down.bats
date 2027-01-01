@@ -284,7 +284,7 @@ EOF
   mkdir -p "$HOME/realproj" "$HOME/scratchpad" "$HOME/.claude/sessions"
   export PROJECT_MAP_FILE="$BATS_TEST_TMPDIR/project-map.json"
   jq -n --arg d "$HOME/realproj" '{paths: {($d): "realproj"}}' > "$PROJECT_MAP_FILE"
-  sleep 30 & local pid=$!
+  sleep 30 3>&- & local pid=$!
   printf '{"pid":%s,"sessionId":"%s","cwd":"%s"}' "$pid" "$SID_A" "$HOME/realproj" > "$HOME/.claude/sessions/$pid.json"
   printf '# Session wrap-up\n' > "$BATS_TEST_TMPDIR/a.md"
   cd "$HOME/scratchpad"
