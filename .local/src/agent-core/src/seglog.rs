@@ -170,24 +170,41 @@ impl Log {
     /// and of the adopted segment), from a line's start: no machine's newest lines are crowded out by
     /// another's, and a reader of the log's end opens no older segment.
     pub fn tail(&self, max: u64) -> Result<String> {
+        self.tail_parts(max).map(|(text, _)| text)
+    }
+
+    /// As [`Log::tail`], and whether it left lines out. A log that is not there is empty, as a fresh
+    /// install has none. Each machine's newest files are read a bounded part at a time, so a reader of
+    /// the log's end never reads the history, and the flag is judged by what a machine's walk left out.
+    pub fn tail_cut(&self, max: u64) -> Result<(String, bool)> {
+        match self.tail_parts(max) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok((String::new(), false)),
+            read => read,
+        }
+    }
+
+    fn tail_parts(&self, max: u64) -> Result<(String, bool)> {
         // Shared, so no seal renames a file between the listing and its read.
         let _lock = match self.lock(Mode::Shared) {
             Err(e) if e.kind() == ErrorKind::NotFound => match tail(&self.single, max) {
                 // Both gone: adopted between the two looks, or no log at all, which this lock says.
                 Err(e) if e.kind() == ErrorKind::NotFound => self.lock(Mode::Shared)?,
-                whole => return whole.map(|(text, _)| text_of(text)),
+                whole => return whole.map(|(text, cut)| (text_of(text), cut)),
             },
             lock => lock?,
         };
         let mut left: HashMap<String, u64> = HashMap::new();
-        let mut parts = Vec::new();
+        let (mut parts, mut more) = (Vec::new(), false);
         for name in self.segments()?.iter().rev() {
             // `live-<host>.<ext>` and `<epoch secs>-<host>.<ext>`: one writer's.
             let writer = name.split_once('-').map_or(name.as_str(), |(_, w)| w);
             let left = left.entry(writer.to_string()).or_insert(max);
-            if *left > 0 {
+            if *left == 0 {
+                more = true;
+            } else {
                 let (part, cut) = tail(&self.dir.join(name), *left)?;
                 // One that was cut ends this writer's walk, so no older line follows a gap.
+                more |= cut;
                 *left = if cut {
                     0
                 } else {
@@ -198,7 +215,11 @@ impl Log {
         }
         match tail(&self.single, max) {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            part => parts.push(part?.0),
+            part => {
+                let (part, cut) = part?;
+                more |= cut;
+                parts.push(part);
+            }
         }
         let mut out = Vec::new();
         for part in parts.iter().rev() {
@@ -207,45 +228,7 @@ impl Log {
             }
             out.extend_from_slice(part);
         }
-        Ok(text_of(out))
-    }
-
-    /// The end of the log: at most the last `max` bytes from a whole line, in [`Log::read`]'s order,
-    /// and whether that left lines out. A log that is not there is empty, as a fresh install has none.
-    /// Only the newest files are read, so a reader that wants the recent lines never reads the history.
-    pub fn tail_cut(&self, max: u64) -> Result<(String, bool)> {
-        let _lock = match self.lock(Mode::Shared) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                return match fs::read(&self.single) {
-                    Err(e) if e.kind() == ErrorKind::NotFound => Ok((String::new(), false)),
-                    whole => Ok(cut_tail(whole?, max, false)),
-                };
-            }
-            lock => lock?,
-        };
-        let mut parts = vec![self.single.clone()];
-        parts.extend(self.segments()?.iter().map(|n| self.dir.join(n)));
-        let (mut newest_first, mut size, mut left) = (Vec::new(), 0u64, parts.len());
-        for part in parts.iter().rev() {
-            left -= 1;
-            let bytes = match fs::read(part) {
-                Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                whole => whole?,
-            };
-            size += bytes.len() as u64;
-            newest_first.push(bytes);
-            if size >= max {
-                break;
-            }
-        }
-        let mut out = Vec::new();
-        for bytes in newest_first.into_iter().rev() {
-            if !out.is_empty() && !out.ends_with(b"\n") {
-                out.push(b'\n');
-            }
-            out.extend(bytes);
-        }
-        Ok(cut_tail(out, max, left > 0))
+        Ok((text_of(out), more))
     }
 
     /// When the newest file of the log was last written, none for a log that is not there.
@@ -358,20 +341,6 @@ impl Log {
 )]
 fn seal(file: &Path, to: &Path) -> Result<()> {
     fs::rename(file, to)
-}
-
-/// The last `max` bytes of `bytes` from a whole line; `more` says older files were left unread.
-fn cut_tail(bytes: Vec<u8>, max: u64, more: bool) -> (String, bool) {
-    let over = (bytes.len() as u64).saturating_sub(max) as usize;
-    let text = text_of(bytes[over..].to_vec());
-    if over == 0 {
-        return (text, more);
-    }
-    if bytes[over - 1] == b'\n' {
-        return (text, true);
-    }
-    let rest = text.split_once('\n').map(|(_, r)| r.to_string());
-    (rest.unwrap_or_default(), true)
 }
 
 fn text_of(bytes: Vec<u8>) -> String {
@@ -523,11 +492,44 @@ mod tests {
             l.tail_cut(100).unwrap(),
             ("old\nr1\nr2\nr3\n".to_string(), false)
         );
-        assert_eq!(l.tail_cut(9).unwrap(), ("r1\nr2\nr3\n".to_string(), true));
-        assert_eq!(l.tail_cut(7).unwrap(), ("r2\nr3\n".to_string(), true));
-        assert_eq!(l.tail_cut(6).unwrap(), ("r2\nr3\n".to_string(), true));
+        // Each machine is budgeted on its own: the one-file path's 4 bytes and razer's 9 both fit.
+        assert_eq!(
+            l.tail_cut(9).unwrap(),
+            ("old\nr1\nr2\nr3\n".to_string(), false)
+        );
+        assert_eq!(l.tail_cut(7).unwrap(), ("old\nr2\nr3\n".to_string(), true));
+        assert_eq!(l.tail_cut(6).unwrap(), ("old\nr2\nr3\n".to_string(), true));
         assert_eq!(l.tail_cut(3).unwrap(), ("r3\n".to_string(), true));
         assert!(l.modified().is_some());
+    }
+
+    #[test]
+    fn a_tail_is_cut_by_what_a_machine_left_out_not_by_file_order() {
+        let d = Scratch::new("seglog-tail-hosts");
+        let l = log(&d);
+        // A quiet host with one old line and a busy one with three: the quiet one's line is whole, so
+        // only the busy host's walk is cut, and the quiet host's line is kept beside its newest.
+        l.append("asus", "quiet", 1).unwrap();
+        for line in ["b1", "b2", "b3"] {
+            l.append("razer", line, 1).unwrap();
+        }
+        assert_eq!(
+            l.tail_cut(100).unwrap().1,
+            false,
+            "nothing was left out when every line fits"
+        );
+        let (text, cut) = l.tail_cut(6).unwrap();
+        assert!(cut, "razer's b1 was left out");
+        assert!(
+            text.contains("quiet\n"),
+            "a quiet host's line is not crowded out: {text}"
+        );
+        for kept in ["b2\n", "b3\n"] {
+            assert!(text.contains(kept), "{text}");
+        }
+        assert!(!text.contains("b1"), "{text}");
+        let (text, cut) = l.tail_cut(9).unwrap();
+        assert!(!cut, "each host's lines all fit its own budget: {text}");
     }
 
     #[test]

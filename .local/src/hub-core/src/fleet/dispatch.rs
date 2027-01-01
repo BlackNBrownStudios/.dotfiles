@@ -15,7 +15,7 @@ use crate::table::{Row, Summary, Val, View};
 /// Verdicts listed, newest first.
 const RECENT_VERDICTS: usize = 30;
 
-/// How much of the end of each append-only log is read. verdicts.jsonl grows about 400 bytes a
+/// How much of the end of each append-only log is read. the verdicts log grows about 400 bytes a
 /// verdict, so 1 MiB is several weeks; a tail that still starts inside the week says so.
 const VERDICT_TAIL: u64 = 1 << 20;
 

@@ -3,7 +3,7 @@
 # would fail now, the row is not ready, or the human ruled it out). No other class exists: a gate that only counts work is deleted
 # (tests/lint-policy-defaults.py).
 # id	subject	class	meaning
-judge	row	fact	the judge skipped the row by a policy rule; judge_call links its verdict in verdicts.jsonl
+judge	row	fact	the judge skipped the row by a policy rule; judge_call links its verdict in verdicts.d/
 waits	row	order	the row waits on a gate tag (#after/, #pr/, a check)
 human	row	fact	the row waits on the human: an open ask, rbw, or its line on the decision sheet
 shaping	row	fact	the row needs shaping first (#plan, size L or XL, no brief)
