@@ -277,12 +277,12 @@ fn log_last(text: &[u8], key: &[u8]) -> Option<(String, f64)> {
     Some((String::from_utf8_lossy(name).into_owned(), start))
 }
 
-/// The `finished` of the newest run of `name` in `<sd>/runs.jsonl` whose err range starts at `start`
-/// and is not empty: the run that logged a line there, since a run with no stderr just before it
-/// shares its start.
+/// The `finished` of the newest run of `name` in `<sd>/runs.jsonl` and its rotations whose err range
+/// starts at `start` and is not empty: the run that logged a line there, since a run with no stderr just
+/// before it shares its start.
 fn run_finished(sd: &Path, name: &str, start: f64) -> Option<f64> {
     use fleet_base::json::{self, Value};
-    let ledger = std::fs::read_to_string(sd.join("runs.jsonl")).ok()?;
+    let (ledger, _) = crate::rotated::text(&sd.join("runs.jsonl"));
     json::stream(&ledger)
         .filter_map(|r| r.ok().map(|(v, _)| v))
         .filter(|r| matches!(r, Value::Obj(_)) && r.at("name").as_str() == Some(name))
@@ -431,7 +431,7 @@ fn cut(s: &str, n: usize) -> &str {
     &s[..end]
 }
 
-/// log_lines' read of one proof state dir: each run of runs.jsonl finished at or after `since` with
+/// log_lines' read of one proof state dir: each run of runs.jsonl and its rotations finished at or after `since` with
 /// a numeric err range (`err[1] >= err[0]`), oldest first, whose `<name>.stderr.log` is readable and
 /// still holds the range, as `<name> TAB <err start>`; then for each line of that byte range the
 /// case-folded `err_re` matches (`grep -aiE`) outside a board row's key ([`Errs::keeps`]) and the
@@ -440,7 +440,11 @@ fn cut(s: &str, n: usize) -> &str {
 /// fed read none.
 pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<Vec<u8>, String> {
     let ledger = sd.join("runs.jsonl");
-    let b = std::fs::read(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
+    std::fs::metadata(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
+    let (runs, why) = crate::rotated::runs(&ledger, since as f64);
+    if let Some(why) = why {
+        return Err(why);
+    }
     let errs = Errs {
         re: Ere::icase(err_re),
         key: Ere::new(BOARD_KEY_ERE.trim_start_matches('^')),
@@ -448,7 +452,7 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<V
         norm: Sed::log_norm(),
     };
     let mut out = Vec::new();
-    for (name, a_text, b_text) in log_runs(&String::from_utf8_lossy(&b), since) {
+    for (name, a_text, b_text) in log_runs(&runs, since) {
         // the bash read each through `[ -ge ]`, which takes a whole number only
         let (Ok(a), Ok(b)) = (a_text.parse::<i64>(), b_text.parse::<i64>()) else {
             continue;
@@ -1202,6 +1206,17 @@ mod tests {
         write(&s.0.join("runs.jsonl"), "not json\n");
         assert_eq!(log_lines(&s.0, 100, "error", "").unwrap(), b"");
         assert!(log_lines(&s.0.join("none"), 100, "error", "").is_err());
+        // the ledger just rotated: its rows still count, and so does a run's finish
+        write(
+            &s.0.join("runs.jsonl.1"),
+            "{\"name\":\"d\",\"finished\":200,\"err\":[0,14]}\n",
+        );
+        write(&s.0.join("runs.jsonl"), "");
+        assert_eq!(
+            log_lines(&s.0, 100, "failed", "").unwrap(),
+            b"d\t0\nd\t0\tdisk failed\tdisk failed\n"
+        );
+        assert_eq!(run_finished(&s.0, "d", 0.0), Some(200.0));
     }
 
     #[test]

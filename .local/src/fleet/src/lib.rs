@@ -96,6 +96,7 @@ pub mod request;
 pub mod requeue;
 pub mod research;
 pub mod retired;
+pub mod rotated;
 pub mod row_tags;
 pub mod run;
 pub mod runtypes;

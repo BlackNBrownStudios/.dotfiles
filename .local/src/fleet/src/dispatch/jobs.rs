@@ -17,7 +17,6 @@ use crate::queue::settleafter::job_fix;
 use fleet_base::call::{say, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 pub(crate) const OPS: &Ops = &[
@@ -237,15 +236,15 @@ fn finished_run(ledger: &str, runner: &str, since: i64) -> Option<Run> {
     })
 }
 
-/// The bytes of `file` from `range`'s start up to its end; nothing for an empty range or a file that does not read.
-fn slice(file: &Path, range: (u64, u64)) -> Vec<u8> {
-    let mut buf = vec![];
-    if let Ok(mut f) = std::fs::File::open(file) {
-        if range.1 > range.0 && f.seek(SeekFrom::Start(range.0)).is_ok() {
-            let _ = f.take(range.1 - range.0).read_to_end(&mut buf);
-        }
+/// The bytes of the log `file` from `range`'s start up to its end, out of its rotation once it was truncated;
+/// nothing for an empty range or one no file holds.
+fn slice(file: &Path, (from, to): (u64, u64)) -> Vec<u8> {
+    if to <= from {
+        return Vec::new();
     }
-    buf
+    let text = crate::rotated::holding(file, to).unwrap_or_default();
+    text.get(from as usize..to as usize)
+        .map_or_else(Vec::new, <[u8]>::to_vec)
 }
 
 /// How many of a failed run's last output lines its session item carries, as job_fail_item says.
@@ -417,8 +416,8 @@ pub(super) fn reap_job(it: &Value, grace: i64) {
         ));
     };
     let dir = proof::Env::from_env().state_dir;
-    let ledger = std::fs::read(dir.join("runs.jsonl")).unwrap_or_default();
-    match finished_run(&String::from_utf8_lossy(&ledger), name, since) {
+    let (ledger, unread) = crate::rotated::runs(&dir.join("runs.jsonl"), since as f64);
+    match finished_run(&ledger, name, since) {
         Some(r) => {
             let ok = matches!(r.word.as_str(), "WORKED" | "NOOP");
             let note = format!("runner {name} ended {}", r.word);
@@ -430,13 +429,16 @@ pub(super) fn reap_job(it: &Value, grace: i64) {
             let finished = r.finished;
             let owned = file_session(it, name, &r.word, || run_output(&dir, name, &r), filed_run);
             let closed = close(&slug, "failed", &note, "running", name);
-            let ledger = String::from_utf8_lossy(&ledger);
             if closed && owned && finished.is_some_and(|at| !ran_after(&ledger, name, at)) {
                 reset_owned_unit(&slug, name);
             }
         }
         None if clock::now() - since >= grace && !unit_live(name) => {
-            let note = format!("runner {name} left no run record {grace} s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status {name}");
+            let why = unread.map_or_else(
+                || "its start was skipped (a runners hold) or the unit failed".to_string(),
+                |e| format!("the run ledger does not read whole ({e})"),
+            );
+            let note = format!("runner {name} left no run record {grace} s after the start: {why}; agentctl status {name}");
             file_session(it, name, "with no run record", String::new, None);
             close(&slug, "failed", &note, "running", name);
         }

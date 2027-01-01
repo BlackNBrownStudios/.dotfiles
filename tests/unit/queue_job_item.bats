@@ -179,6 +179,25 @@ reap_jobs_once() { agent-queue list --json --state active | dispatch_store reap-
   assert_output --partial "runner game-build ended WORKED"
 }
 
+@test "reap: a run whose ledger row and output were rotated out before the reap still closes its item (after-deploy-2962)" {
+  job_fixture
+  echo 'JOB_FAIL="session"' >> "$SANDBOX/agents/game-build.conf"
+  local d="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"
+  job_add moved; job_running moved 900
+  job_run_line WORKED "$(date -d '-800 seconds' +%s)"
+  gzip -c "$d/runs.jsonl" > "$d/runs.jsonl.1.gz"; : > "$d/runs.jsonl"   # logrotate's copytruncate and compress
+  reap_jobs_once
+  [ "$(agent-queue show moved --json | jq -r '.state + " " + .status')" = "done ok" ] || fail "the rotated run was not read"
+  # A failed run's output is read from the rotation too.
+  job_add spilt; job_running spilt 700
+  printf 'step two ran\n' | gzip -c > "$d/game-build.stdout.log.1.gz"; : > "$d/game-build.stdout.log"
+  printf '{"name":"game-build","started":%s,"finished":%s,"outcome":"FAILED","out":[0,13],"err":[0,0]}\n' \
+    "$(date -d '-690 seconds' +%s)" "$(date -d '-680 seconds' +%s)" > "$d/runs.jsonl"
+  reap_jobs_once
+  [ "$(agent-queue show spilt --json | jq -r '.state + " " + .status')" = "done failed" ]
+  grep -qF 'step two ran' <<<"$(agent-queue show spilt-fix --json | jq -r .task)" || fail "the rotated output is not in the task"
+}
+
 @test "reap: no ledger line closes a job item failed only once the grace has passed and the unit is not live" {
   job_fixture
   job_add fresh; job_running fresh 10
