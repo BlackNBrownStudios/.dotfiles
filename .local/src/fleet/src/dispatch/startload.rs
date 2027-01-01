@@ -12,6 +12,7 @@
 use super::closers::{self, close_row, tell, Did};
 use super::headless::{self, Held, Land};
 use super::op::{item, text_out, Ops};
+use super::reapclose::red_retried;
 use super::routing::{agent, last_thread, tagged};
 use super::stuck::reap_stuck;
 use super::sys::{self, split_ref, TOOL};
@@ -410,7 +411,8 @@ fn waited(it: &Value) -> Value {
 /// A PR a headless agent-land can take (one GitHub ref, headless::takes) is not closed here: agent-land's finish files
 /// the merge's After deploy: and after-merge steps, and a close here skipped it. The merge queue merged
 /// .dotfiles#6834 while ar-11187 sat requeued, this closed it, and its After deploy: step was filed by hand a week on
-/// (ar-12298). So it goes to agent-land headless at its merge commit, gated by `held` (landed_merged).
+/// (ar-12298). So it goes to agent-land headless at its merge commit, gated by `held` (landed_merged). A red item reap
+/// requeued because that merge did not clear its red (red_retried) starts: its PR is the fix that did not hold.
 pub(super) fn start_merged(
     slug: &str,
     it: &Value,
@@ -419,7 +421,8 @@ pub(super) fn start_merged(
     held: &Held,
 ) -> Merged {
     let pr = key_text(it, "pr");
-    if pr.is_empty() || tagged(it, "validate") {
+    // A red item reap requeued because its merged fix did not hold (red_retried) starts for a new fix.
+    if pr.is_empty() || tagged(it, "validate") || red_retried(it) {
         return Merged::GoOn;
     }
     let read = match line {
@@ -442,6 +445,10 @@ pub(super) fn start_merged(
     // A held item stays as it was (the close below refuses it): a human or an ask holds it, not agent-land.
     if key_text(it, "state") != "held" && headless::takes(&pr, it) {
         return landed_merged(slug, it, &pr, &oid, held);
+    }
+    // One in review that no headless run can take is its own settle's (lib/settle.sh).
+    if key_text(it, "state") == "review" {
+        return Merged::GoOn;
     }
     close_merged(slug, it, &pr, &oid, wait)
 }
@@ -511,13 +518,7 @@ fn landed_merged(slug: &str, it: &Value, pr: &str, oid: &str, held: &Held) -> Me
 pub(super) fn pr_owner_drop(slug: &str, it: &Value, also: &[String]) -> i32 {
     let mut words = vec!["set", slug];
     words.extend(also.iter().map(String::as_str));
-    words.extend([
-        "fix_tries=",
-        "land_tries=",
-        "fix_human=",
-        "queue_stall=",
-        "queue_stall_given=",
-    ]);
+    words.extend(["fix_tries=", "land_tries=", "fix_human="]);
     if matches!(key_text(it, "pr_owner").as_str(), "fix" | "land") {
         words.push("pr_owner=");
     }
@@ -619,6 +620,12 @@ mod tests {
                 Merged::GoOn
             ));
         }
+        // a red item reap requeued because this merged fix did not clear its red starts for a new fix (ar-13024)
+        let retried = v(r#"{"slug":"x","pr":"o/r#7","merged":"abc","red_retry":"o/r#7 abc"}"#);
+        assert!(matches!(
+            start_merged("x", &retried, merged, "0", &UNGATED),
+            Merged::GoOn
+        ));
         // a PR its caller read open, or merged with no commit, lets the start go on
         for line in ["OPEN", "MERGED", ""] {
             let it = v(r#"{"slug":"x","pr":"o/a#1"}"#);
@@ -634,8 +641,8 @@ mod tests {
     fn merged_world(ref_forge: i32, run: i32) -> (fleet_base::test_util::calls::Script, Value) {
         let s = fleet_base::test_util::calls::Script::new();
         s.ok("agent-queue show x --json", r#"{"file":"f"}"#)
-            .ok("forge-pr dir o/r#7", "/r/p")
-            .on("forge-pr ref-forge o/r#7", ref_forge, "", "")
+            .ok("agent-core forge dir o/r#7", "/r/p")
+            .on("agent-core forge ref-forge o/r#7", ref_forge, "", "")
             .on("systemctl --user is-active --quiet fleet-land-x", 3, "", "")
             .ok("logger", "")
             .ok("agent-queue set x", "")
@@ -649,6 +656,12 @@ mod tests {
     /// its merge commit, whose finish records it, files its steps and closes the item; nothing here closes it.
     #[test]
     fn a_queued_item_whose_github_pr_merged_goes_to_agent_land_not_a_bare_close() {
+        // NEGATIVE CONTROL for red_retried: a retry stamp of another PR's merge hands this one to agent-land as before
+        let (s, mut it) = merged_world(1, 0);
+        it.put("red_retry", Value::Str("o/r#6 abc".into()));
+        let got = start_merged("x", &it, Some("MERGED abc"), "0", &UNGATED);
+        assert!(matches!(&got, Merged::Landing(Some(_))), "{:?}", s.log());
+        drop(s);
         let (s, it) = merged_world(1, 0);
         let got = start_merged("x", &it, Some("MERGED abc"), "0", &UNGATED);
         assert!(
@@ -719,7 +732,7 @@ mod tests {
             Merged::GoOn
         ));
         assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
-        assert_eq!(s.count("forge-pr ref-forge"), 0, "{:?}", s.log());
+        assert_eq!(s.count("agent-core forge ref-forge"), 0, "{:?}", s.log());
     }
 
     #[test]

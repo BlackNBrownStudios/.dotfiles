@@ -4,7 +4,7 @@
 //! the file syncs with the store, so every machine reads the same pass. The verdict draws it on the
 //! dispatch node (`queue_verdict`) and the Dispatch now panel shows it (`dispatch_now`). Why: the
 //! holder's own logs are local, and ctl-hel1's passes stopped at the unit's 30 minutes for hours
-//! while every other machine showed nothing wrong (ar-10155).
+//! while every other machine showed nothing wrong.
 
 use std::path::{Path, PathBuf};
 
@@ -237,7 +237,7 @@ pub(crate) mod tests {
         "\n",
     );
 
-    /// 2026-12-17's facts (ar-10156): razer-laptop's pass ended starting nothing, holding 9 items
+    /// 2026-12-17's facts: razer-laptop's pass ended starting nothing, holding 9 items
     /// hold and 3 on its memory, then ctl-hel1's four passes were stopped at 1800 s.
     pub(crate) fn held_on_razer() -> String {
         STOPPED_ON_HEL1.replacen(

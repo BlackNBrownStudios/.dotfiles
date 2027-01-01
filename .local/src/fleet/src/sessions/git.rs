@@ -203,6 +203,16 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
     format!("{base}\n")
 }
 
+/// `<canonical remote>/<default branch>` of `dir` by its remote refs alone, with no forge call (a
+/// worker's `close --self`), empty when they name none. The ref is the merge-proof reader's whole
+/// answer: origin's HEAD may name `forgejo/master`, and rebuilding that as `origin/master` reads the
+/// GitHub mirror, which trails a Forgejo merge (ar-12975: hc-2534 read 32 landed files as unlanded).
+pub fn remote_base(dir: &str, cache: &str) -> String {
+    let rem = canonical_remote(dir, cache);
+    agent_core::merge_proof::merge_proof_ref(dir, &rem, &agent_core::merge_proof::env_branch())
+        .unwrap_or_default()
+}
+
 /// The default branch of `dir` on remote `rem` by its remote refs alone (agent_core::merge_proof,
 /// agent_core::merge_proof; MERGE_PROOF_BRANCH still overrides), empty when none.
 pub(super) fn merge_proof_branch(rem: &str, dir: &str) -> String {
@@ -332,6 +342,55 @@ pub(crate) mod tests {
             assert_eq!(row.at("finished").truthy(), !unlanded);
         }
         assert_eq!(base, "forgejo/master");
+    }
+
+    /// ar-12975: a worker's `close --self` (held.rs) reads its base from refs alone. Local master
+    /// and the GitHub mirror both trail the Forgejo merge of the session's branch, and origin's HEAD
+    /// names `forgejo/master` (home-config's clone): the base is the canonical remote's tip, so the
+    /// landed branch reads close now and a commit after the merge keeps it.
+    #[test]
+    fn a_landed_branch_closes_against_the_canonical_tip_not_local_master_or_the_mirror() {
+        let s = Scratch::new("base-remote-tip");
+        let (wt, _) = forgejo_clone(&s);
+        let d = wt.to_str().unwrap();
+        git(&wt, &["checkout", "-qb", "fix"]);
+        git(&wt, &["branch", "-qf", "master", "origin/master"]);
+        for f in ["a", "b"] {
+            std::fs::write(wt.join(f), "landed\n").unwrap();
+        }
+        git(&wt, &["add", "a", "b"]);
+        git(&wt, &["commit", "-qm", "landed"]);
+        git(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        git(&wt, &["fetch", "-q", "forgejo"]);
+        git(
+            &wt,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/forgejo/master",
+            ],
+        );
+        let (pass, _) = dirs(&s);
+        seed_forge(&pass, d, "forgejo git.example/o/r");
+        let base = remote_base(d, &pass);
+        assert_eq!(base, "forgejo/master");
+        for behind in ["master", "origin/master"] {
+            let (_, ahead) = crate::sessions::gitfacts::unlanded_here(d, behind, |_| String::new());
+            assert_eq!(ahead, 2, "{behind} trails the merge");
+        }
+        for (unlanded, want) in [(false, "now"), (true, "keep")] {
+            if unlanded {
+                std::fs::write(wt.join("a"), "unlanded\n").unwrap();
+                git(&wt, &["commit", "-qam", "unlanded"]);
+            }
+            let row = close_checkout(d, &base);
+            assert_eq!(
+                row.at("close").at("verdict").text(),
+                want,
+                "{}",
+                row.to_json()
+            );
+        }
     }
 
     fn close_checkout(d: &str, base: &str) -> fleet_base::json::Value {

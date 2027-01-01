@@ -90,7 +90,7 @@ fn promote_quiet_day_says_none() {
 }
 
 /// A starve line is said on its own entry, which starts open while nothing piles up; it is not
-/// the head (ar-10157).
+/// the head.
 #[test]
 fn a_rows_starve_is_said_on_promote_and_an_item_starve_on_dispatch() {
     use crate::queue_verdict::tests::judge;

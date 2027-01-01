@@ -1,6 +1,7 @@
 //! The human's yes to one change: the ask for it, and what their answer to that ask means. An ask
-//! ends in a token of the files' content before and after, so a yes covers that content alone and an
-//! edited change is asked again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
+//! ends in a token of the lines the change itself adds and removes, so a yes covers those lines alone,
+//! a merge of the base or of another PR into the same file keeps it, and an edited change is asked
+//! again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
 
 use agent_core::asks::{self, Ask, Scope};
 
@@ -57,6 +58,36 @@ pub fn protected<'a>(list: &str, paths: &'a str) -> Option<Vec<&'a str>> {
     (!names.is_empty()).then(|| paths.split_terminator('\0').filter(hit).collect())
 }
 
+/// The entries of `list`'s "Protected lines", each a path part and a line start split at `|`: a path
+/// that contains the part is protected when its change adds or removes a line with that start.
+fn line_rules(list: &str) -> Vec<(String, String)> {
+    crate::judge::floor(list, "Protected lines")
+        .into_iter()
+        .filter_map(|e| {
+            let (part, start) = e.split_once('|')?;
+            (!part.is_empty() && !start.is_empty()).then(|| (part.to_string(), start.to_string()))
+        })
+        .collect()
+}
+
+/// Whether PATCH (git's `--patch` output) adds or removes a line that starts with one of STARTS once
+/// its leading blanks and an `export ` are dropped. Only a hunk's lines count, so a file header never does.
+fn changes_line(patch: &str, starts: &[&str]) -> bool {
+    let mut in_hunk = false;
+    patch.lines().any(|l| {
+        if l.starts_with("diff --git ") {
+            in_hunk = false;
+        } else if l.starts_with("@@") {
+            in_hunk = true;
+        } else if let Some(body) = l.strip_prefix(['+', '-']).filter(|_| in_hunk) {
+            let body = body.trim_start();
+            let body = body.strip_prefix("export ").unwrap_or(body).trim_start();
+            return starts.iter().any(|s| body.starts_with(s));
+        }
+        false
+    })
+}
+
 /// The git words that print every path a change touches, a rename's old one too. `-z` or git quotes
 /// a path that is not ASCII, which then names no file; a repo's `ignore = all` hides no submodule.
 pub const NAMES: [&str; 6] = [
@@ -73,11 +104,28 @@ pub const NAMES: [&str; 6] = [
 /// seen from any of them is refused until the base is merged in.
 pub fn touched(list: &str, base: &str) -> Result<(String, Vec<String>), String> {
     let range = format!("{base}...HEAD");
+    let rules = line_rules(list);
     let hits = |of: &[&str]| -> Result<Vec<String>, String> {
         let paths = git(&[&NAMES[..], of].concat())?;
         let found = protected(list, &paths)
             .ok_or_else(|| format!("{list} cannot be read or names no file"))?;
-        Ok(found.into_iter().map(String::from).collect())
+        let mut out: Vec<String> = found.iter().map(|p| p.to_string()).collect();
+        for p in paths.split_terminator('\0').filter(|p| !found.contains(p)) {
+            let starts: Vec<&str> = rules
+                .iter()
+                .filter(|(part, _)| p.contains(part.as_str()))
+                .map(|(_, start)| start.as_str())
+                .collect();
+            if starts.is_empty() {
+                continue;
+            }
+            let file = format!(":(top,literal){p}");
+            let patch = git(&[&DIFF[..], of, &["--", file.as_str()][..]].concat())?;
+            if changes_line(&patch, &starts) {
+                out.push(p.to_string());
+            }
+        }
+        Ok(out)
     };
     let bases = git(&["merge-base", "--all", base, "HEAD"])?;
     if bases.lines().count() > 1 {
@@ -105,8 +153,8 @@ pub fn change(range: &str, paths: &[String]) -> Result<String, String> {
     }
 }
 
-/// The git words that print a change for a `Change`: a `:` line per file with its blob before and
-/// after, then its lines. No attribute, textconv, rename read or git config can hide a line or
+/// The git words that print a change for a `Change`: a `:` line per file with its modes, blobs and
+/// status, then its lines. No attribute, textconv, rename read or git config can hide a line or
 /// change the token.
 const DIFF: [&str; 18] = [
     "-c",
@@ -134,10 +182,25 @@ fn mark(of: &str) -> String {
     format!(" of {of})")
 }
 
-/// The token of a change to the PR `of`: each file's path and its content before and after.
+/// The token of a change to the PR `of`: each file's path, modes and status, and the lines it adds
+/// and removes. Not the blobs or a hunk's place: those move when the base or another PR changes other
+/// lines of the same file, and the human's yes was to these lines.
 fn token(diff: &str, of: &str) -> String {
-    let files: Vec<&str> = diff.lines().filter(|l| l.starts_with(':')).collect();
-    let hex = fleet_base::sha256::hex(files.join("\n").as_bytes());
+    let mut said: Vec<String> = diff
+        .lines()
+        .filter_map(|l| l.strip_prefix(':'))
+        .map(|raw| {
+            let (meta, path) = raw.split_once('\t').unwrap_or((raw, ""));
+            let f: Vec<&str> = meta.split(' ').collect();
+            let kept = [0, 1, 4].map(|i| f.get(i).copied().unwrap_or_default());
+            format!(":{} {path}", kept.join(" "))
+        })
+        .collect();
+    said.extend(parts(diff).into_iter().map(|p| match p {
+        Part::File(name) => format!("diff {name}"),
+        Part::Mode(l) | Part::Line(l) | Part::Note(l) => l.to_string(),
+    }));
+    let hex = fleet_base::sha256::hex(said.join("\n").as_bytes());
     format!("(change {}{}", &hex[..12], mark(of))
 }
 
@@ -181,30 +244,57 @@ fn line(l: &str) -> String {
     }
 }
 
-/// The first changed lines of a change under their files, and how many more there are.
-fn shown(diff: &str) -> String {
-    let (mut out, mut lines, mut hunk) = (Vec::new(), 0, false);
+/// What a reader of a change is told, in its order.
+#[derive(Debug, PartialEq)]
+enum Part<'a> {
+    /// A file's path.
+    File(&'a str),
+    /// A mode line before its hunks.
+    Mode(&'a str),
+    /// A line added (`+`) or removed (`-`).
+    Line(&'a str),
+    /// A `\` note on the line before it.
+    Note(&'a str),
+}
+
+/// The parts of a change, as git prints it with `DIFF`.
+fn parts(diff: &str) -> Vec<Part<'_>> {
+    let (mut out, mut hunk) = (Vec::new(), false);
     // Not `lines()`, which would drop the carriage return a change adds or removes.
     for l in diff.split('\n') {
         if let Some(names) = l.strip_prefix("diff --git ") {
             hunk = false;
             // `a/x b/x`: the same path twice, whatever it holds.
             let name = names.get(names.len() / 2 + 1..).unwrap_or(names);
-            out.push(format!(
-                "[{}]",
-                visible(name.strip_prefix("b/").unwrap_or(name))
-            ));
+            out.push(Part::File(name.strip_prefix("b/").unwrap_or(name)));
         } else if l.starts_with("@@") {
             hunk = true;
         } else if hunk && l.starts_with(['+', '-']) {
-            lines += 1;
-            if lines <= SHOWN_LINES {
-                out.push(line(l));
+            out.push(Part::Line(l));
+        } else if hunk && l.starts_with('\\') {
+            out.push(Part::Note(l));
+        } else if !hunk && l.contains(" mode ") {
+            out.push(Part::Mode(l));
+        }
+    }
+    out
+}
+
+/// The first changed lines of a change under their files, and how many more there are.
+fn shown(diff: &str) -> String {
+    let (mut out, mut lines) = (Vec::new(), 0);
+    for p in parts(diff) {
+        match p {
+            Part::File(name) => out.push(format!("[{}]", visible(name))),
+            Part::Line(l) => {
+                lines += 1;
+                if lines <= SHOWN_LINES {
+                    out.push(line(l));
+                }
             }
-        } else if (hunk && l.starts_with('\\') && lines <= SHOWN_LINES)
-            || (!hunk && l.contains(" mode "))
-        {
-            out.push(l.to_string());
+            Part::Note(l) if lines <= SHOWN_LINES => out.push(l.to_string()),
+            Part::Mode(l) => out.push(l.to_string()),
+            Part::Note(_) => {}
         }
     }
     if lines == 0 {
@@ -608,10 +698,41 @@ mod tests {
     }
 
     #[test]
+    fn a_protected_line_is_a_hunk_line_with_a_listed_start_and_a_header_is_none() {
+        let d = fleet_base::test_util::Scratch::new("protected-lines");
+        let list = d.0.join("protected-files.md");
+        std::fs::write(
+            &list,
+            "### Protected files\n- `list.md`\n### Protected lines\n- `agents/|BUDGET_CALL_USD=`\n- `no-start|`\n",
+        )
+        .unwrap();
+        let rules = line_rules(list.to_str().unwrap());
+        assert_eq!(
+            rules,
+            vec![("agents/".to_string(), "BUDGET_CALL_USD=".to_string())]
+        );
+        let budget = SLOTS
+            .replace("-slots: 46", "-BUDGET_CALL_USD=1")
+            .replace("+slots: 19", "+  export BUDGET_CALL_USD=8");
+        assert!(changes_line(&budget, &["BUDGET_CALL_USD="]));
+        assert!(changes_line(
+            &budget.replace("+  export BUDGET_CALL_USD=8\n", ""),
+            &["BUDGET_CALL_USD="]
+        ));
+        assert!(!changes_line(SLOTS, &["BUDGET_CALL_USD="]));
+        assert!(!changes_line(
+            &budget.replace("BUDGET_CALL_USD", "# BUDGET_CALL_USD"),
+            &["BUDGET_CALL_USD="]
+        ));
+        let header = "diff --git a/s b/s\n--- a/BUDGET_CALL_USD=\n+++ b/BUDGET_CALL_USD=\n@@ -1 +1 @@\n-a\n+b\n";
+        assert!(!changes_line(header, &["BUDGET_CALL_USD="]));
+    }
+
+    #[test]
     fn a_token_is_the_content_and_the_ask_says_what_it_leaves_out() {
         let at = |diff: &str| token(diff, "o/r#7");
         assert_eq!(at(SLOTS), at(&SLOTS.replace("@@ -1 +1", "@@ -9 +9")));
-        assert_ne!(at(SLOTS), at(&SLOTS.replace("bbb", "ccc")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace("+slots: 19", "+slots: 18")));
         assert_ne!(at(SLOTS), token(SLOTS, "o/r#70"));
         assert!(at(SLOTS).ends_with(" of o/r#7)"));
         assert_eq!(shown(SLOTS), "[s] ; -slots: 46 ; +slots: 19");
@@ -647,6 +768,28 @@ mod tests {
         assert_eq!(at("-a", "+a \r"), "[s] ; -a ; +a \\r");
         assert_eq!(at("-a", "+\u{430}"), "[s] ; -a ; +\\u{430}");
         assert_eq!(at("-a", "+a "), "[s] ; -a ; +a[1 spaces]");
+    }
+
+    #[test]
+    fn a_yes_survives_a_merge_into_the_same_file_and_not_a_new_line() {
+        let at = |diff: &str| token(diff, "o/r#7");
+        // Main changed other lines of s and was merged in: new blobs, the hunk moved, same lines.
+        let merged = SLOTS
+            .replace("aaa bbb", "ddd eee")
+            .replace("aaa..bbb", "ddd..eee")
+            .replace("@@ -1 +1", "@@ -40 +41");
+        assert_eq!(at(SLOTS), at(&merged));
+        let added = SLOTS.replace("+slots: 19\n", "+slots: 19\n+pool: 3\n");
+        assert_ne!(at(SLOTS), at(&added));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace("-slots: 46\n", "")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace("+slots: 19", "+slots: 20")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace("\ts\n", "\tt\n")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace(" M\t", " A\t")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace(":100644", ":100755")));
+        let cr = SLOTS.replace("+slots: 19\n", "+slots: 19\r\n");
+        assert_ne!(at(SLOTS), at(&cr));
+        let gone = SLOTS.replace("+slots: 19\n", "+slots: 19\n\\ No newline at end of file\n");
+        assert_ne!(at(SLOTS), at(&gone));
     }
 
     #[test]

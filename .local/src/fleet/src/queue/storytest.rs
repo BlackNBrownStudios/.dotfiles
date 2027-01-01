@@ -50,16 +50,6 @@ impl Notes for Fake {
         for (k, v) in &x.env {
             self.calls.borrow_mut().push(format!("env {k}={v}"));
         }
-        // `row id` reads the add's output: the id is its `row:` line.
-        if args == ["row", "id"] {
-            let id = x
-                .stdin
-                .unwrap_or("")
-                .lines()
-                .find_map(|l| l.strip_prefix("row "))
-                .unwrap_or("");
-            return (0, id.to_string());
-        }
         self.rules
             .iter()
             .find(|(k, _, _)| line.contains(k))

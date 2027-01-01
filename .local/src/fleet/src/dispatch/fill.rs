@@ -263,11 +263,7 @@ impl Fill {
 
     /// The rows no verdict covers, as lines, and the read's exit.
     fn unjudged(&self) -> (i32, String) {
-        // SAFETY: one thread runs here; fresh_board joins its scoped threads before this.
-        unsafe { std::env::set_var("OFF_SAY", "1") };
-        let got = unjudged_rows(&self.frame);
-        unsafe { std::env::remove_var("OFF_SAY") };
-        match got {
+        match unjudged_rows(&self.frame, true) {
             Ok((rc, rows)) => (rc, lines_of(&rows)),
             Err(e) => {
                 say(sys::TOOL, &e);
@@ -522,7 +518,7 @@ impl Fill {
             }
         };
         let ready = read(day_rows(&self.frame));
-        let unj = read(unjudged_rows(&self.frame));
+        let unj = read(unjudged_rows(&self.frame, false));
         let rc = i32::from(rc != 0);
         if rc != 0 {
             say(
@@ -772,7 +768,9 @@ fn held_record_op(c: &Call) -> Result<i32, String> {
 /// entry's run tail calls too (passentry.rs).
 pub(super) fn fill_held_record(fresh: &str) {
     let file = state_file("fill-held");
-    let prev = std::fs::read_to_string(&file).unwrap_or_default();
+    let Some(prev) = crate::store::read_or_set_aside(&file) else {
+        return;
+    };
     let Some(next) = held_next(&prev, fresh, fleet_base::clock::now(), DISPATCH_STARVED_MIN) else {
         return;
     };

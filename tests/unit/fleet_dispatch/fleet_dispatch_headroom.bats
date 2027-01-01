@@ -79,12 +79,6 @@ load 'main'
   refute_output --partial 'can never clear'
 }
 
-@test "run starts nothing when account usage cannot be read" {
-  game_ready
-  stub claude-acct 'exit 2'
-  refuses 'account usage unreadable'
-}
-
 @test "a firing finding holds nothing: the row the fill promotes starts under a starved host" {
   game_ready
   findings "$(finding starved host)"

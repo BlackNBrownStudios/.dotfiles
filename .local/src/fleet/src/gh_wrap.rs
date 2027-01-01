@@ -43,6 +43,10 @@
 //! GH_RATE_JITTER_S so the waiters do not all fire at once, but only under a GH_RESERVE_CALLERS program
 //! and only when that reset is at most GH_RATE_WAIT_CAP_S away: any other read fails as before, and says why.
 //!
+//! Pace: a queue item's App reads go at once up to APP_PACE_BURST, then one per APP_PACE_S, in every process
+//! it runs ([`pace::pace_app`], GH_CALLS_DIR/app-pace), so one agent's loop cannot spend the installation's secondary
+//! limit for the fleet (ar-13106).
+//!
 //! Run logs: a `run view --log` or `--log-failed` gets a private XDG_CACHE_HOME, so gh's run-log zip
 //! cache, which one interrupted write poisons, is never shared (ar-3387).
 //!
@@ -57,6 +61,9 @@ use std::process::{Command, Stdio};
 
 use fleet_base::clock::now;
 use fleet_base::ere::{Ere, Grep};
+
+mod pace;
+pub(crate) use pace::poll_gap;
 
 /// gh's stderr on a 5xx, on an empty or cut-off reply, or on a request that got no reply for a
 /// transient cause: Go's `Get "https://...": <cause>` (a timeout, a reset, a refused or dropped
@@ -474,18 +481,15 @@ fn caller() -> String {
     prog_of(std::os::unix::process::parent_id())
 }
 
-/// The parent of `pid`: the field after the program name in /proc, which may hold spaces; ps where
-/// there is no /proc.
+/// The parent of `pid` as /proc gives it (`procs::ppid_of`); ps where there is no /proc.
 fn parent_of(pid: u32) -> Option<u32> {
-    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => {
-            let (_, after) = stat.rsplit_once(") ")?;
-            after.split_whitespace().nth(1)?.parse().ok()
-        }
-        Err(_) => {
+    let pid = pid.to_string();
+    match crate::procs::ppid_of(std::path::Path::new("/proc"), &pid) {
+        Some(ppid) => ppid.parse().ok(),
+        None => {
             let (_, out) = fleet_base::code_and_out(
                 Command::new("ps")
-                    .args(["-o", "ppid=", "-p", &pid.to_string()])
+                    .args(["-o", "ppid=", "-p", &pid])
                     .stderr(Stdio::null()),
             );
             out.trim().parse().ok()
@@ -1322,6 +1326,7 @@ fn via_app(gh: &mut Gh, owner: &str, okey: &str, mut abkt: String) -> i32 {
     // therefore arrives whole once gh exits, never streamed. Other commands print errors on stderr
     // only, so their stdout streams, except a retryable read, which exec_retry buffers.
     let tok = gh.tok.clone();
+    pace::pace_app(&gh.calls_dir);
     let r = gh.exec_retry(&tok, crate::nth(&gh.args, 0) == "api", true);
     if r.rc != 0 && has(&gh.k.rate_err, r.err()) {
         if contains(r.err(), "GraphQL:") {

@@ -79,6 +79,10 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          ghost; a delete GitHub answers 403 "Could not delete the workflow run" is undeletable, asked again
                          only after GHOST_AGE_H; else it is logged as would-cancel (dry run).
                          Every run calls it first; exit 1 when the exporter is unreadable
+  fleet-shepherd post-checkout <old> <new> <flag>
+                         git's post-checkout hook (.githooks/post-checkout links here, and a call by that
+                         name runs it): a branch checkout that leaves ~/.dotfiles off its default branch
+                         appends who moved it to $LEDGER/checkout-moves.tsv, the CHECKOUT row's actor
   fleet-shepherd lease   record that this session is the shepherd pass running now and tag its
                          tmux pane @shepherd; every pass calls it first (fleet-lead, pass step 0)
   fleet-shepherd holds   exit 0 when this session may act for the shepherd, 3 naming the pass
@@ -91,11 +95,15 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          one `- <time>: <line>` per stdin line, so a pass logs its moves
                          in one call
   fleet-shepherd log --rundown <title> < body
-                         keep a rundown or a chat answer as its own record,
+                         keep a rundown as its own record,
                          $LEDGER/rundowns/<date>T<hhmm>Z.md, and point at it from log.md.
-                         What the human asked for in chat survives compaction and restarts,
-                         and agent-web's Shepherd tab lists these records. Each one leads with
-                         the human's open requests, read from the queue and written here so no answer can leave it out
+                         agent-web's Shepherd tab lists these records. Each one leads with
+                         the human's open requests, read from the queue and written here so no rundown can leave it out
+  fleet-shepherd log --answer <title> < body
+                         keep an answer to a chat question as its own record,
+                         $LEDGER/answers/<date>T<hhmm>Z.md, and point at it from log.md.
+                         It survives compaction and restarts, but is not a rundown: it carries
+                         no requests, is not linted as one, and does not move the requests window
 
 A pass starts with a fresh context (about 60k), where one long /loop chat re-read 100k+ on every
 tick and compacted 12 times on 2026-11-03. There is one pass window, and each pass replaces the

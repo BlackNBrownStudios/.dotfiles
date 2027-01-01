@@ -80,37 +80,6 @@ bench_profile() {
 }
 
 
-# What is red now, the cleanup holds and the reds, skills and landed verbs are native (src/fleet/src/bench/native/reds, P247); these are what fleet-triage and review call, one-line wrappers until they are ported (P23).
-# routes_store <op> ... -> that routes op, given the settings it reads (the key EREs' one home is lib/board-keys.sh)
-routes_store() { local op=$1; shift; bench_store "$op" --routes "$TRIAGE_ROUTES" --watches "$TRIAGE_WATCHES" --state "$TRIAGE_WATCH_STATE" --skills "$BENCH_SKILLS_DIR" --system-skills "$TRIAGE_SYSTEM_SKILLS" --alert-watch "$TRIAGE_ALERT_WATCH" --notes "$BENCH_NOTES_CMD" --key-ere "$WATCH_KEY_ERE" --reserved-ere "$WATCH_ROW_RESERVED_ERE" "$@"; }
-# triage_route <rows> -> key, text, priority, route, cause, item tags, a row each
-triage_route() { routes_store triage-route <<<"$1"; }
-# triage_coverage -> each unresolved watch, runner or owned:<row> route, one a line; a failed read is a line too, so it cannot read as clean
-triage_coverage() { routes_store triage-coverage --agents "$LEDGER_CONF_DIR" --skill-cmd "$BENCH_SKILL_CMD" || echo "routes: the coverage read failed"; }
-# watch_since <watch> -> the epoch its .since holds; nothing when missing or no number, rc 1 when unreadable
-watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STATE" --watch "$1"; }
-# failed_units -> "<unit> TAB <Result> TAB <LoadState> TAB <Transient>" for each failed user unit; rc 1 when systemctl cannot list them
-failed_units() { bench_store failed-units; }
-# triage_rows -> the runner, failed-unit (less TRIAGE_GONE's) and watch rows: key, text and priority
-triage_rows() { TRIAGE_GONE=${TRIAGE_GONE:-} bench_store triage-rows; }
-# log_lines and triage_log_rows -> the error lines of the runs of the last 24 hours and their rows; in a triage pass (TRIAGE_LOG_READ set) from its one read, TRIAGE_LOG_LINES
-log_lines() { bench_store log-lines ${TRIAGE_LOG_READ:+--read "$TRIAGE_LOG_READ"} <<<"${TRIAGE_LOG_LINES:-}"; }
-triage_log_rows() { bench_store log-rows ${TRIAGE_LOG_READ:+--read "$TRIAGE_LOG_READ"} <<<"${TRIAGE_LOG_LINES:-}"; }
-# bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago; rc 1 when unread
-bench_red_items() { bench_store red-items --now "$1"; }
-# triage_red_rows [keep] -> a row for each red item with no state on this machine; keep rewrites TRIAGE_RED_SINCE_FILE; in a triage pass (TRIAGE_RED_READ set) from TRIAGE_RED_ITEMS
-triage_red_rows() { bench_store red-rows ${1:+--keep} ${TRIAGE_RED_READ:+--read "$TRIAGE_RED_READ"} <<<"${TRIAGE_RED_ITEMS:-}"; }
-# reds_items <now> -> the queue items of the last REDS_DAYS as one array; rc 1 when unreadable
-reds_items() { bench_store reds-queue --now "$1" --read-cache "${BENCH_READ_CACHE:-}"; }
-# hold_reds <now> <items array> -> a hold record a line for each red now that counts against a cleanup merge; rc 1 on a partial read
-hold_reds() { bench_store hold-reds --now "$1" <<<"$2"; }
-# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line
-watch_keys() { bench_store watch-keys -- "$1"; }
-# alerts_held <now> [keep] -> the check(alert) row keys no pass may close yet, a lone * for all of them; keep rewrites TRIAGE_ALERT_SEEN_FILE; rc 1 when it cannot tell
-alerts_held() { bench_store alerts-held --watches "$TRIAGE_WATCHES" --now "$1" ${2:+--keep}; }
-# runner_verdicts <state dir> -> "<name> TAB <verdict>" for each scheduled runner whose verdict is current
-runner_verdicts() { bench_store runner-verdicts -- "$1"; }
-
 # usage: the verb list at the top of this file, through the line before its State note
 usage() { awk 'NR > 1 { if (/^# State is/) exit; print }' "$0"; }
 

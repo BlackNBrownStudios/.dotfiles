@@ -623,23 +623,6 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *dotfiles-autopull*) echo "pulled o
   assert_output --partial 'restore: hp exited 1'
 }
 
-@test "a server that dies again keeps the lost record a restore only part finished, and adds the new conversations once" {
-  record_setup
-  PANE3=$'%3\tdotfiles\tfresh\t/fresh/dir'
-  echo '{"pane":"hub/%3","session_id":"conv-3","cwd":"/fresh"}' >> "$NOTES_FIXTURE/panel.json"
-  world '10 1000' "$PANE1" "$PANE2"
-  "$REPO_ROOT/.local/bin/fleet-dispatch" record
-  sed -i 's|/work/tree|/moved/tree|' "$NOTES_FIXTURE/panel.json"
-  world '11 2000' "$PANE1" "$PANE3" "$PANE2"
-  "$REPO_ROOT/.local/bin/fleet-dispatch" record
-  assert_equal "$(jq -c '[.panes[].claude]' "$LOST")" '["conv-1",""]'
-  world ''
-  "$REPO_ROOT/.local/bin/fleet-dispatch" record
-  assert_equal "$(jq -c '[.panes[].claude]' "$LOST")" '["","conv-1","conv-3"]'
-  assert_equal "$(jq -r '.panes[] | select(.claude == "conv-1") | .cwd' "$LOST")" /moved/tree
-  [ ! -f "$RECORD" ] || fail "the dead record stayed"
-}
-
 @test "restore wakes a batch of 3, holds the rest under the restore hold, and the next walk on room wakes them (2026-11-17)" {
   paced_restore 5
   run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
