@@ -82,7 +82,7 @@ k() { kubectl --context "$ctx" --request-timeout=60s get "$@" -o json; }
 if ! reports="$(k vulnerabilityreports -A)" \
    || ! workloads="$(k replicasets,statefulsets,daemonsets,cronjobs -A --show-managed-fields)" \
    || ! operator="$(k deployment -n trivy-system trivy-operator)" \
-   || ! out="$(jq -r --argjson pending "$PENDING_S" --slurpfile w <(printf '%s' "$workloads") --slurpfile op <(printf '%s' "$operator") '
+   || ! out="$(jq -r --arg pending "$PENDING_S" --slurpfile w <(printf '%s' "$workloads") --slurpfile op <(printf '%s' "$operator") '
       # an operator with no exclude list set as a plain value would read as excluding nothing; an
       # empty target list (all namespaces) has no value at all
       def nslist($n; $need): [$op[0].spec.template.spec.containers[].env[]? | select(.name == $n) | .value]
@@ -110,7 +110,7 @@ if ! reports="$(k vulnerabilityreports -A)" \
       nslist("OPERATOR_EXCLUDE_NAMESPACES"; true) as $skip | nslist("OPERATOR_TARGET_NAMESPACES"; false) as $only
       | [$w[0].items[] | select(.kind == "ReplicaSet" and (.spec.replicas // 0) == 0)
          | .metadata.namespace + "/" + .metadata.name] as $idle
-      | [ $w[0].items[] | .kind as $k | .metadata as $m | (now - rolled < $pending) as $fresh
+      | [ $w[0].items[] | .kind as $k | .metadata as $m | (now - rolled < ($pending | tonumber)) as $fresh
           | select(any($skip[]; glob($m.namespace)) | not)
           | select(($only | length) == 0 or any($only[]; glob($m.namespace)))
           | select(if $k == "ReplicaSet" then (.spec.replicas // 0) > 0
