@@ -21,18 +21,19 @@ zone() { mkdir -p "$BOOT_CAUSE_THERMAL/thermal_zone$1"; echo "$2" > "$BOOT_CAUSE
 
 @test "missing boot-cause fails with a reason instead of a no-sensor dash" {
   rm "$BATS_TEST_TMPDIR/local/bin/boot-cause"
-  run -127 read_tctl
+  # Keep stderr out of a failed status assertion so fail-before sees the swallowed error.
+  run --separate-stderr read_tctl
   assert_failure 127
-  assert_output --partial 'boot-cause: No such file or directory'
-  refute_line '-'
+  [[ "$stderr" == *'boot-cause: No such file or directory'* ]]
+  assert_output ''
 }
 
 @test "dangling boot-cause fails with a reason instead of a no-sensor dash" {
   ln -sfn "$BATS_TEST_TMPDIR/missing-build" "$BATS_TEST_TMPDIR/local/bin/boot-cause"
-  run -127 read_tctl
+  run --separate-stderr read_tctl
   assert_failure 127
-  assert_output --partial 'boot-cause: No such file or directory'
-  refute_line '-'
+  [[ "$stderr" == *'boot-cause: No such file or directory'* ]]
+  assert_output ''
 }
 
 @test "k10temp Tctl wins over a hotter thermal zone" {
