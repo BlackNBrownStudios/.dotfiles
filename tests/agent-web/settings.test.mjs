@@ -47,7 +47,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "page.js", "settings-live.js", "setrow.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "select.js", "log.js", "infra.js", "ci.js", "actions.js", "page.js", "settings-live.js", "setrow.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 // intake.js reads queue.js's trace path; the panel under test needs only the constant.
 vm.runInContext('const INTAKE_TRACE_API = "/api/log/intake";', ctx);
 for (const f of ["intake.js", "dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });

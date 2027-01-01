@@ -45,28 +45,29 @@ function triSelect(mode) {
 // The inbox is a table on the shared table (table.js `tblTab`, docs/dashboards.md rule 7): the
 // server applies the view under the `i` keys (`iq is isort idir ipg`) and sends one page with its
 // summary, so search, `key:value` filters, the facets, sort, state tiles and the pager are the
-// same as every other table's, and a filtered inbox is a link. `approved` holds kept-answer hashes,
-// so a filter or a page change keeps them. One write runs at a time: every control locks on `tri`
-// while one is pending (triPend), and only the clicked one spins.
+// same as every other table's, and a filtered inbox is a link. A ticked line (select.js) is an
+// approved one, so a filter or a page change keeps it, and the selection's Apply files them. Only a
+// line still waiting with a kept answer stays approved, by the server's `live`, every such line
+// whether this view shows it or not. One write runs at a time: every control locks on `tri` while
+// one is pending (triPend), and only the clicked one spins.
 const tri = tblTab({
   tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: TRI_API,
   table: () => { const t = triInboxTable(); return t && viewSummary(t); },
   get hint() { return triInboxTable()?.hint || ""; },
   shown: () => st.tab === "flow" && !!$("q-inbox") && triMode() !== "dropped",
-  state: { approved: new Set(), said: null, built: false, timer: null, open: null },
-  got: () => triKeep(),
+  state: { said: null, built: false, timer: null, open: null },
+  got: () => pickPrune("qi-body"),
+  pick: {
+    scope: () => "triage", lock: "tri", rows: () => triRows(),
+    off: (l) => (l.off ? "No dry run reads this line: its project's inbox is off, or it waits on an agent sheet." : l.hash ? "" : "No kept answer yet: Propose makes one."),
+    keep: (l) => (tri.data?.live || []).includes(l.hash),
+    acts: (picked) => [{ id: "tri:apply", label: `Apply ${picked.size} approved`, run: () => triApply([...picked.values()].map(({ row }) => row.hash)) }],
+  },
   wrap: (h) => `<div data-tbl="i">${h}</div>`,
   head: () => viewParts((tri.data?.page?.[0]?.parts || []).filter((p) => p.kind !== "table")) + triSaid(),
   body: () => triBody(),
   render: () => triRender(),
 });
-
-// The approvals the page holds: only lines still waiting with a kept answer stay approved, by
-// the server's `live`, every such line whether this view shows it or not.
-function triKeep() {
-  const live = new Set(tri.data?.live || []);
-  for (const h of [...tri.approved]) if (!live.has(h)) tri.approved.delete(h);
-}
 
 const TRI_DROPPED_API = "/api/intake/dropped";
 const TRI_DROPPED_COLS = { text: ["line"], from: ["project"], profile: ["profile"], owner: ["owner"], day: ["dropped"], why: ["why"], by: ["by"] };
@@ -109,7 +110,7 @@ const triInboxTable = () => (tri.data?.page?.[0]?.parts || []).find((p) => p.kin
 // A line's identity across reads: where it waits and its words byte for byte, as Drop names it.
 const triKey = (l) => [l.profile, l.from, l.owner || "", l.raw].join("\t");
 // The table's rows, each keyed by its line so a click opens it, the opened one marked as the pick
-// (its tick box still leads the cell) with its detail under it across the table. Row i is line i:
+// with its detail under it across the table. Row i is line i:
 // the controls' targets index the same page.
 function triBody() {
   const t = triInboxTable(), lines = triRows();
@@ -177,10 +178,7 @@ function triToggle(key) {
   const paths = [l.trace && triTracePath(l), l.owner != null && triTwinsPath(l)].filter(Boolean);
   for (const p of paths) query(p).catch(() => {}).finally(triRender);
 }
-VIEW_CTL["inbox-approve"] = (c) => {
-  const l = triRows()[Number(c.target)];
-  return `<input type="checkbox" data-t="approve" data-i="${c.target}" aria-label="approve"${tri.approved.has(l.hash) ? " checked" : ""}${triPend(`approve:${l.hash || l.raw}`, l.off || !l.hash)}>`;
-};
+// The view's own `inbox-approve` box is the terminal hub's; this page's is the shared selection's.
 VIEW_CTL["inbox-actions"] = (c) => {
   const i = Number(c.target), l = triRows()[i];
   const opts = (tri.data.projects || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
@@ -191,10 +189,7 @@ VIEW_CTL["inbox-actions"] = (c) => {
   });
   return `<div class="cline">${acts.join(" ")}</div>`;
 };
-VIEW_CTL["inbox-review"] = () => {
-  const n = tri.approved.size;
-  return `<div class="cline"><button type="button" class="btn" data-t="propose"${triPend("propose")}>Propose</button> <button type="button" class="btn" data-t="apply"${triPend("apply", !n)}>Apply ${n} approved</button></div>`;
-};
+VIEW_CTL["inbox-review"] = () => `<div class="cline"><button type="button" class="btn" data-t="propose"${triPend("propose")}>Propose</button></div>`;
 VIEW_CTL["inbox-switches"] = () => `<div class="cline">${tri.data.inboxes.map((b) => {
   const key = `${b.profile}/${b.project}`, to = b.off ? "on" : "off";
   return `<button type="button" class="btn sm" data-t="inbox" data-p="${esc(key)}" data-v="${to}" title="${esc(b.project)} inbox ${b.off ? "off" : "on"}: click for ${to}"${triPend(`inbox:${key}`)}>${esc(b.project)} ${b.off ? `<span class="warn">off</span>` : "on"}</button>`;
@@ -228,6 +223,8 @@ async function triRun(name, params, ask, pending) {
   } catch (e) { tri.said = { ok: false, text: e.message }; }
   triRender();
 }
+
+const triApply = (only) => triRun("intake-apply", { only: only.join(",") }, `File the ${only.length} approved line${only.length === 1 ? "" : "s"} as their kept answers say?`, "tri:apply");
 
 // A project's inbox switched through Settings' writer, `notes projects` under it; the review and the
 // registry are read again.
@@ -295,17 +292,8 @@ function triClick(e) {
     return triRead();
   }
   const l = (triMode() === "dropped" ? triDropped.data?.rows || [] : triRows())[Number(b.dataset.i)];
-  if (t === "approve") {
-    if (l?.hash) b.checked ? tri.approved.add(l.hash) : tri.approved.delete(l.hash);
-    triRender();
-    return;
-  }
   if (t === "inbox") return triSet(b.dataset.p, b.dataset.v);
   if (t === "propose") return triRun("intake-propose", {}, "Propose: run a triage dry run over every waiting line and keep its answers?", b.dataset.pending);
-  if (t === "apply") {
-    const only = [...tri.approved];
-    return triRun("intake-apply", { only: only.join(",") }, `File the ${only.length} approved line${only.length === 1 ? "" : "s"} as their kept answers say?`, b.dataset.pending);
-  }
   const run = l && TRI_ACTS[t] && TRI_ACTS[t](l);
   if (run) triRun(run[0], run[1], run[2], b.dataset.pending);
 }

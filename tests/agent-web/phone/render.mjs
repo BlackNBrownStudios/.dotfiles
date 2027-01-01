@@ -51,6 +51,8 @@
 // line and fails unless it is reported at both widths.
 // The look check (looks): on the same pages and widths, a fold's arrow sits on its heading's line and a warn or bad word
 // has a colour of its own. --control undoes both and fails unless each is reported.
+// The selection check (picks.mjs): at phone and desk width a tick on Costs, Flow's inbox and a version's Board shows the bar with
+// its count, subtotal and action, opens no row, and the action sends exactly the ticked ones.
 // The filter check (filters.mjs): at phone width the first record of Log, Home and Sessions is in the first screen, the
 // bar is one line and the sort, facets and window are only in the Filters sheet, which sorts, ticks and picks a window
 // on Log staying open; --control draws them in the bar again and fails unless that is reported.
@@ -65,6 +67,7 @@ import { fileURLToPath } from "node:url";
 import { FILTER_CONTROL_CSS, filterCheck } from "./filters.mjs";
 import { intakeCheck } from "./intake.mjs";
 import { OPENING_CONTROL_CSS, openingCheck } from "./opening.mjs";
+import { picksCheck } from "./picks.mjs";
 import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, pageRows } from "./fixtures.mjs";
 
 const VIEWPORT = { width: 390, height: 844 };
@@ -739,7 +742,7 @@ const DLGS = [
 const DLG_CONTROL_CSS = "dialog.kb-dlg { width: 560px !important; max-width: none !important; margin: auto !important; } dialog.kb-dlg input, dialog.kb-dlg select { font-size: 13px !important; }";
 async function controlsCheck(browser, page0, css) {
   const errors = await dialogCheck(browser, page0, css);
-  if (!css && !api) errors.push(...await intakeCheck((viewport, phone) => openPage(browser, page0, viewport, phone), ORIGIN, out, (body, drift) => withRoles(body, page0.roles, drift)));
+  if (!css && !api) for (const check of [intakeCheck, picksCheck]) errors.push(...await check((viewport, phone) => openPage(browser, page0, viewport, phone), ORIGIN, out, (body, drift) => withRoles(body, page0.roles, drift)));
   return errors;
 }
 

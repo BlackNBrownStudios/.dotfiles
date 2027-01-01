@@ -206,6 +206,7 @@ impl Row for Red {
     const COLUMNS: &'static [&'static str] = &["outcome", "row", "red", "project", "queued"];
     const STATES: &'static [&'static str] = &["open", "settled", "all"];
     const FACETS: &'static [&'static str] = &["outcome", "project"];
+    const KEY: &'static [&'static str] = &["row", "red"];
     const LEAD: &'static str = "red";
     const GLANCE: &'static [&'static str] = &["outcome", "queued"];
     const STATUS: &'static str = "outcome";

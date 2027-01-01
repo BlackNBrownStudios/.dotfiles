@@ -3,7 +3,7 @@
 //! writer). Rolled up here on read and never stored, so the hub TUI, `hub --once` and agent-web
 //! show the same rows (dashboards rule 8). A day with no figure is missing, never $0.
 
-use crate::table::{Row, Summary, Val, View};
+use crate::table::{Row, Sum, Summary, Val, View};
 use agent_core::fmt::usd_est;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -414,6 +414,8 @@ impl Row for SessRow {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["session"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("cost", Sum::Usd), ("est", Sum::Usd)];
     const LEAD: &'static str = "session";
     const GLANCE: &'static [&'static str] = &["cost", "share", "who"];
 

@@ -33,12 +33,14 @@ function facet(key, values) {
 // carry the tone hub_core::vocab::tone gives them, so a screenshot shows the tiles' hues. A chip is
 // its name, or [name, count] where the count's width matters.
 const TONE = { failed: "bad", red: "bad", trip: "bad", error: "bad", attention: "warn", held: "warn", blocked: "warn", human: "warn", "needs you": "warn", stalled: "warn", ok: "ok", done: "ok" };
-function table(n, columns, states = ["all"], facets = {}) {
+// `sums` is the figures a selection adds up, [column, hub_core::table::Sum]; row i reads i + 1 times 1.5.
+function table(n, columns, states = ["all"], facets = {}, sums = []) {
   return {
     q: "", state: [states[0]].flat()[0], sort: "", dir: "desc", total: n, shown: n,
     states: states.map((s, i) => { const [name, count] = [s].flat(); return { name, n: count ?? (i ? Math.max(1, n - i) : n), tone: i ? TONE[name] : undefined }; }),
     columns: columns.map(col),
     facets: Object.entries(facets).map(([k, v]) => facet(k, v)),
+    picks: { sums: sums.map(([key, unit]) => ({ key, unit })), rows: Array.from({ length: n }, (_, i) => ({ key: `pick-${i}`, ...(sums.length ? { n: sums.map(() => 1.5 * (i + 1)) } : {}) })) },
   };
 }
 const rows = (n, f) => Array.from({ length: n }, (_, i) => f(i));
@@ -766,7 +768,7 @@ const logChanges = {
       rows: Array.from({ length: 12 }, (_, i) => { const to = pick(CHG_TO, i); return vrow([{ v: `1${i % 10}:0${i % 6}`, tone: "dim" }, { v: `dotfiles-agent-${i}:1`, tip: shown("note", `hub/dotfiles-agent-${i}:1`) }, { v: `${pick(CHG_TO, i + 1)} -> ${to} (busy)`, tone: to === "DONE" ? "ok" : "plain" }]); }) }] }],
 };
 const COST_CUT = ["model", "harness", "sessions", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr", "src"];
-const COST_TABLE = table(6, COST_CUT, ["all"], { model: ["opus-5-5", "gpt-5-codex"], runner: ["queue"] });
+const COST_TABLE = table(6, COST_CUT, ["all"], { model: ["opus-5-5", "gpt-5-codex"], runner: ["queue"] }, [["tokens", "tokens"], ["cost", "usd"]]);
 const BURN_COLS = ["source", "kind", "live", "bar", "used", "gone", "reserve", "room", "burn", "keeps", "at_burn", "if_idle", "runs_out", "resets", "five_hour", "five_hour_resets", "cost_24h"];
 const PERIOD_COLS = ["period", "total", "days", "per_day", "per_session", "vs_prev", "est", "landed", "per_pr", "fleet"];
 const TOK_COLS = ["tool", "calls", "output", "share", "carried", "time", "avg"];

@@ -5,7 +5,7 @@ use agent_core::board_count::{
 };
 
 use crate::display::Shown;
-use crate::table::Val;
+use crate::table::{Sum, Val};
 
 use super::{Row, OPEN_ROWS, OWNERS, TREE};
 
@@ -73,6 +73,8 @@ impl crate::table::Row for Row {
         "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
         "source",
     ];
+    const KEY: &'static [&'static str] = &["id"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("run", Sum::Mins), ("cost", Sum::Usd)];
     const CHIP_ORDER: &'static [(&'static str, &'static str)] = &[(TREE, "tree")];
     // A row link (`links::Kind::Row`, `id:=<id>`) opens the row on the default chip, open epic or not.
     const PIN: &'static str = "id";
@@ -80,6 +82,14 @@ impl crate::table::Row for Row {
     const GLANCE: &'static [&'static str] = &["epic", "priority", "state"];
     const STATUS: &'static str = "state";
 
+    /// A row has an id only when its project has a code: without one it is its line in its sheet.
+    fn pick_key(&self) -> String {
+        match self.id.as_deref() {
+            Some(id) if !id.is_empty() => id.to_string(),
+            _ if self.raw_line.is_empty() => self.queue_item.clone().unwrap_or_default(),
+            _ => format!("{}\n{}", self.sheet, self.raw_line),
+        }
+    }
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| Val::Text(s.to_string());
         let some = |s: Option<&str>| s.map_or(Val::None, text);

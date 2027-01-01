@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::builds::{Run, RunKey};
 use crate::display::Shown;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 /// A run that finished this recently may still get its jobs from the next 10-minute import.
 pub const PENDING_SECS: i64 = 1200;
@@ -197,6 +197,9 @@ impl Row for JobRow {
     /// `failed` is a failure, a time-out or a cancel; `running` has no conclusion yet.
     const STATES: &'static [&'static str] = &["all", "failed", "running", "passed"];
     const FACETS: &'static [&'static str] = &["result", "class"];
+    const KEY: &'static [&'static str] = &["job"];
+    const SUMS: &'static [(&'static str, Sum)] =
+        &[("wait", Sum::Secs), ("took", Sum::Secs), ("cost", Sum::Usd)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "job";
     const GLANCE: &'static [&'static str] = &["result", "took", "cost"];

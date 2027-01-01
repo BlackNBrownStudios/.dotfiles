@@ -1113,6 +1113,7 @@ impl crate::table::Row for NightRow {
     const COLUMNS: &'static [&'static str] = &["area", "state", "what", "fix", "details"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["area", "what"];
     const LEAD: &'static str = "area";
     const GLANCE: &'static [&'static str] = &["state", "what", "fix"];
     const STATUS: &'static str = "state";

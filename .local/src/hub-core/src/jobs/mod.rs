@@ -192,6 +192,11 @@ impl crate::table::Row for Job {
     ];
     const STATES: &'static [&'static str] = &["all", "running", "waiting", "done", "failed"];
     const FACETS: &'static [&'static str] = &["state", "source", "result", "host"];
+    const KEY: &'static [&'static str] = &["source", "name"];
+    const SUMS: &'static [(&'static str, crate::table::Sum)] = &[
+        ("runs", crate::table::Sum::Count),
+        ("took", crate::table::Sum::Secs),
+    ];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "started", "result"];
     const STATUS: &'static str = "state";

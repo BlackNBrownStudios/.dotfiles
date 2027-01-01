@@ -20,7 +20,7 @@ use crate::home::{self, Running};
 use crate::links::{Kind, Link};
 use crate::queue::{Item, Queue, State, Wait};
 use crate::session_actions::Runner;
-use crate::table::Val;
+use crate::table::{Sum, Val};
 use crate::tasks::Feed;
 use crate::vocab::Level;
 use agent_core::board_count::{BoardCount, Entry};
@@ -574,6 +574,20 @@ impl crate::table::Row for Card {
     /// Prefix+p popup's `d`, and `all` last keeps every project.
     const STATES: &'static [&'static str] = &["projects", "in flight", "waiting", "drafts", "all"];
     const FACETS: &'static [&'static str] = &["profile", "stage", "state"];
+    const KEY: &'static [&'static str] = &["profile", "project"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("open", Sum::Count),
+        ("doing", Sum::Count),
+        ("hot", Sum::Count),
+        ("done", Sum::Count),
+        ("7d", Sum::Count),
+        ("pts", Sum::Count),
+        ("pts7d", Sum::Count),
+        ("run", Sum::Count),
+        ("wait", Sum::Count),
+        ("queued", Sum::Count),
+        ("shipped", Sum::Count),
+    ];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["state", "stage", "open"];
     const STATUS: &'static str = "state";

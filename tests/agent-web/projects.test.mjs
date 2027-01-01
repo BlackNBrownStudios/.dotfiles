@@ -44,7 +44,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => a ?? [] };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "changelog.js", "charts.js", "app.js", "table.js", "page.js", "actions.js", "board.js", "convo.js", "task.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "changelog.js", "charts.js", "app.js", "table.js", "select.js", "page.js", "actions.js", "board.js", "convo.js", "task.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // hub_core::projects::Status as sent: the headline, then a Fact (chip label, note value) per labelled line.
 const shown = (role, text, full) => ({ role, text, ...(full ? { full } : {}) });
@@ -1231,6 +1231,20 @@ test("a refused board edit keeps its dialog open with what was typed; a done one
   assert.doesNotMatch(read().rows, /data-form/, "no form is under the row");
 });
 
+// A version's wave is the Board's selection (select.js) with that version open: `tasks` become its
+// page, and wave() is the selection as a drawn page of them finds it.
+function onWave(tasks) {
+  ctx.waveTasks = tasks;
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0";
+    bst.feed = { ...bst.feed, rows: waveTasks, table: { ...bst.feed.table, picks: { sums: [], rows: waveTasks.map((r) => ({ key: r.id })) } } };
+    renderBoard();
+    var wave = () => pickView("board-body", "", { sums: [], rows: bst.feed.rows.map((r) => [r.id]) });`, ctx);
+}
+const waveSize = (scope = "board|bnb/demo/v0.2.0") => vm.runInContext(`PICKED.get(${JSON.stringify(scope)})?.rows.size || 0`, ctx);
+const waveAll = () => vm.runInContext("pickPage(wave(), true)", ctx);
+const waveBar = () => vm.runInContext("pickBar(wave())", ctx);
+const waveSend = () => vm.runInContext("pickActs(wave())[0].run()", ctx);
+
 test("compose a version wave with two new tasks, then dispatch exactly those tasks to AI", async () => {
   await drawn(list(), "bnb/demo");
   vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard();`, ctx);
@@ -1248,23 +1262,23 @@ test("compose a version wave with two new tasks, then dispatch exactly those tas
       for (const [id, value] of Object.entries({ "b-text": text, "b-proj": "bnb/demo", "b-owner": "human", "b-prio": "normal", "b-to": "v0.2.0" })) box(id).value = value;
       await vm.runInContext("bAdd()", ctx);
     }
-    ctx.waveTasks = tasks;
-    vm.runInContext(`bst.feed = { ...bst.feed, rows: waveTasks }; renderBoard(); bWaveSelect(waveTasks[0]); bWaveSelect(waveTasks[1]);`, ctx);
-    assert.match(read().rows, /Wave v0.2.0: 2 selected/);
-    assert.match(read().rows, /data-wave="0"[^>]* checked/);
-    await vm.runInContext("bWaveDispatch()", ctx);
+    onWave([...tasks, { ...tasks[0], id: "dm-9", raw: "- [ ] left out" }]);
+    vm.runInContext("pickTick(wave(), 0, true); pickTick(wave(), 1, true);", ctx);
+    assert.match(waveBar(), /<b>2 selected<\/b>/);
+    assert.match(waveBar(), /data-pact="0"[^>]*>Dispatch to AI</);
+    await waveSend();
     assert.deepEqual(posts.map((p) => p.verb), ["add", "add", "start", "start"]);
     assert.deepEqual(posts.slice(0, 2).map((p) => [p.owner, p.to]), [["human", "v0.2.0"], ["human", "v0.2.0"]]);
     assert.deepEqual(posts.slice(2).map((p) => [p.profile, p.project, p.owner, p.raw]), tasks.map((r) => ["bnb", "demo", "human", r.raw]));
-    assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+    assert.equal(waveSize(), 0);
     assert.match(read().rows, /Queued 2 tasks for AI in v0.2.0/);
   } finally { ctx.fetch = was; }
 });
 
 test("a wave keeps unsent tasks after a refusal and retries only those exact lines", async () => {
   await drawn(list(), "bnb/demo");
-  ctx.waveTasks = [1, 2, 3].map((i) => ({ ...rows[0], id: `dm-${i}`, version: "v0.2.0", raw: `- [ ] task ${i}` }));
-  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); waveTasks.forEach(bWaveSelect);`, ctx);
+  onWave([1, 2, 3].map((i) => ({ ...rows[0], id: `dm-${i}`, version: "v0.2.0", raw: `- [ ] task ${i}` })));
+  waveAll();
   const was = ctx.fetch, posts = [];
   let refuse = true;
   ctx.fetch = async (u, o) => {
@@ -1275,31 +1289,49 @@ test("a wave keeps unsent tasks after a refusal and retries only those exact lin
       : { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) };
   };
   try {
-    await vm.runInContext("bWaveDispatch()", ctx);
+    await waveSend();
     assert.deepEqual(posts, ["- [ ] task 1", "- [ ] task 2"]);
-    assert.equal(vm.runInContext("bWave.rows.size", ctx), 2);
+    assert.equal(waveSize(), 2);
     assert.match(read().rows, /task changed; read again/);
     refuse = false;
-    await vm.runInContext("bWaveDispatch()", ctx);
+    await waveSend();
     assert.deepEqual(posts, ["- [ ] task 1", "- [ ] task 2", "- [ ] task 2", "- [ ] task 3"]);
   } finally { ctx.fetch = was; }
 });
 
 test("wave selection stays within one version and project and survives another page", async () => {
   await drawn(list(), "bnb/demo");
-  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
-  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard();
-    bWaveSelect({ ...waveTask, version: "v0.3.0" }); bWaveSelect({ ...waveTask, project: "other" });
-    bWaveSelect({ ...waveTask, state: "done" }); bWaveSelect({ ...waveTask, type: "epic" });
-    bWaveSelect({ ...waveTask, actions: [] });`, ctx);
-  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
-  vm.runInContext(`bWaveSelect(waveTask); st.views.projects += "&pg=2"; renderBoard();`, ctx);
-  assert.equal(vm.runInContext("bWave.rows.size", ctx), 1);
+  const task = { ...rows[0], id: "dm-8", version: "v0.2.0" };
+  onWave([task]);
+  waveAll();
+  onWave([{ ...task, id: "dm-9" }]);
+  vm.runInContext(`st.views.projects += "&pg=2"; renderBoard();`, ctx);
+  assert.match(waveBar(), /<b>1 selected<\/b> <span class="muted">1 not shown here/);
   vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.3.0"; renderBoard();`, ctx);
-  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  assert.equal(waveBar(), "", "another version has its own selection");
   assert.equal(vm.runInContext("bst.draft.to", ctx), "v0.3.0");
 });
 
+test("Dispatch to AI sends only the selected tasks that can start, and the others stay selected", async () => {
+  await drawn(list(), "bnb/demo");
+  const task = { ...rows[0], version: "v0.2.0" };
+  onWave([{ ...task, id: "dm-1", state: "done" }, { ...task, id: "dm-2", type: "epic" }, { ...task, id: "dm-3", actions: [] }]);
+  waveAll();
+  assert.match(waveBar(), /data-pact="0"[^>]* disabled>Dispatch 0 to AI</);
+  ctx.sent = [];
+  await waveSend();
+  assert.equal(ctx.sent.filter((x) => x.body).length, 0);
+  assert.equal(waveSize(), 3);
+  vm.runInContext("pickPage(wave(), false)", ctx);
+});
+
+test("a row a write took off the page is never ticked by its place", async () => {
+  await drawn(list(), "bnb/demo");
+  const task = { ...rows[0], version: "v0.2.0" };
+  onWave([{ ...task, id: "dm-1" }, { ...task, id: "dm-2" }]);
+  vm.runInContext("var drawnWave = { sums: [], rows: [['dm-1'], ['dm-2']] }; bst.feed.rows = bst.feed.rows.slice(1); pickTick(pickView('board-body', '', drawnWave), 0, true);", ctx);
+  assert.equal(waveSize(), 0);
+});
 
 test("the open version links to wave composition; queued and closed windows do not", () => {
   const d = { page: { version: "v0.2.0", state: "open", head: [], errors: [] }, area_table: sprSum(["group"], 0, "group"), area_heads: { group: "AREA" }, table: { total: 0 }, areas: [] };
@@ -1314,39 +1346,46 @@ test("the open version links to wave composition; queued and closed windows do n
 
 test("a selected task that left the board can be cleared without dispatching it", async () => {
   await drawn(list(), "bnb/demo");
-  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
-  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); bWaveSelect(waveTask);
-    bst.feed.rows = []; bst.render();`, ctx);
-  assert.match(read().rows, /id="b-wave-clear"[^>]*>Clear selection/);
+  onWave([{ ...rows[0], id: "dm-8", version: "v0.2.0" }]);
+  waveAll();
+  onWave([]);
   ctx.sent = [];
-  for (const f of box("b-root").on.click) f({ target: { id: "b-wave-clear" } });
-  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  // The emptied table's bar: the click finds its table as the page would (phone/picks.mjs clicks it).
+  const gone = vm.runInContext(`pickBar(pickView("board-body", "", null))`, ctx);
+  assert.match(gone, /1 selected.*1 not shown here.*data-pclear/s);
+  assert.doesNotMatch(gone, /data-ppage/);
+  ctx.PICK_BAR = { pickOf: { closest: (q) => (q === ".tbl-body" ? { id: "board-body", querySelectorAll: () => [] } : null), parentElement: { closest: () => null }, dataset: { pnone: "" } } };
+  vm.runInContext(`pickEvent({ type: "click", stopPropagation() {}, target: { closest: (q) => (q === ".tpickbar" ? PICK_BAR : q === "button" ? { dataset: { pclear: "" } } : null) } })`, ctx);
+  assert.equal(waveSize(), 0);
   assert.equal(ctx.sent.filter((x) => x.body).length, 0);
 });
 
 test("dispatch cannot run twice while pending, and navigation hides the previous wave", async () => {
   await drawn(list(), "bnb/demo");
-  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
-  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); bWaveSelect(waveTask); bWaveSelect({ ...waveTask, id: "dm-9", raw: "- [ ] second task" });`, ctx);
+  const task = { ...rows[0], id: "dm-8", version: "v0.2.0" };
+  onWave([task, { ...task, id: "dm-9", raw: "- [ ] second task" }]);
+  waveAll();
   const was = ctx.fetch;
   let answer, posts = 0;
   ctx.fetch = (u, o) => o?.body ? (posts++, new Promise((resolve) => { answer = resolve; })) : was(u, o);
   try {
-    const pending = vm.runInContext("bWaveDispatch()", ctx);
-    await vm.runInContext("bWaveDispatch()", ctx);
+    const pending = waveSend();
+    await waveSend();
     assert.equal(posts, 1);
     answer({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) });
     await settle();
-    await vm.runInContext("bWaveDispatch()", ctx);
+    await waveSend();
     assert.equal(posts, 2, "the next task holds the same pending control");
-    vm.runInContext("bst.render()", ctx);
-    assert.match(read().rows, /id="b-wave-dispatch"[^>]* disabled/);
+    assert.match(waveBar(), /data-pact="0"[^>]* disabled/);
+    vm.runInContext("pickTick(wave(), 1, false)", ctx);
+    assert.equal(waveSize(), 1, "no row is ticked or let go while it sends");
     vm.runInContext(`pst.open = "personal/garden"; renderBoard();`, ctx);
-    assert.doesNotMatch(read().rows, /id="b-wave-dispatch"|data-wave=/);
+    assert.equal(waveBar(), "");
     answer({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) });
     await pending;
     assert.equal(posts, 2);
-    assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+    assert.equal(waveSize(), 0);
+    assert.doesNotMatch(vm.runInContext("bst.msg", ctx), /Queued/, "said only where it was sent from");
   } finally { ctx.fetch = was; }
 });
 

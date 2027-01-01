@@ -36,7 +36,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 
 use crate::releases::Level;
-use crate::table::{Row, Summary, Val, View};
+use crate::table::{Row, Sum, Summary, Val, View};
 
 mod fetch;
 mod pick;
@@ -185,6 +185,8 @@ impl Row for Case {
     const COLUMNS: &'static [&'static str] = &["result", "name", "time"];
     const STATES: &'static [&'static str] = RESULTS;
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["name"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("time", Sum::Secs)];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["result", "time"];
     const STATUS: &'static str = "result";
@@ -224,6 +226,12 @@ impl Row for Suite {
     ];
     const STATES: &'static [&'static str] = RESULTS;
     const FACETS: &'static [&'static str] = &["tier"];
+    const KEY: &'static [&'static str] = &["tier", "suite"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("tests", Sum::Count),
+        ("failed", Sum::Count),
+        ("time", Sum::Secs),
+    ];
     const LEAD: &'static str = "suite";
     const GLANCE: &'static [&'static str] = &["state", "tier", "failed"];
     const STATUS: &'static str = "state";
@@ -379,7 +387,7 @@ impl Loaded {
         if view.sort.is_empty() {
             cases.sort_by_key(|c| rank_of(&c.result));
         }
-        table.links = crate::table::links(&cases);
+        table.beside(&cases);
         Some((cases, table))
     }
 }

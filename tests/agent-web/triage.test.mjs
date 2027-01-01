@@ -60,6 +60,8 @@ const REVIEW = {
   live: ["0123456789", "abcdefabcd"],
 };
 
+TABLE.picks = { sums: [], rows: LINES.map((_, i) => ({ key: `l${i}` })) };
+
 // Serialized hub-core parts beside the task rows; action tests use the real shared drawer.
 const cols = ["title", "project", "source", "since", "hold", "answer"].map((key, i) => ({ key, name: ["line", "project", "source", "age", "why held", "kept answer"][i], num: key === "since" }));
 const fixtureTable = () => ({ kind: "table", pre: "i", id: "qi", hint: "search, or project:dotfiles source:red -owner:agent", view: TABLE, cols,
@@ -104,12 +106,12 @@ const ctx = vm.createContext({
 // What intake.js takes from scripts this page does not load: queue.js's read of the intake record,
 // which an opened line reads too, and settings.js's gates prefix.
 vm.runInContext('const INTAKE_TRACE_API = "/api/log/intake", GATES_PRE = "gb";', ctx);
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "app.js", "table.js", "page.js", "triage.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "app.js", "table.js", "select.js", "page.js", "triage.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (code) => vm.runInContext(code, ctx);
 run("st.tab = 'flow'");
 
 async function shown() {
-  run('triSelect("waiting"); tri.approved.clear(); tri.said = null;');
+  run('triSelect("waiting"); PICKED.clear(); tri.said = null;');
   await run("TRIAGE.show(), triRead()");
   posts = []; prompts = []; asks = []; reads = [];
   return panel.innerHTML;
@@ -120,6 +122,10 @@ const click = async (t, i, extra = {}) => {
   for (const f of on.click) await f({ target: { closest: () => b } });
   await run("triRead()");
 };
+// The shared selection (select.js) as the drawn page finds it: a ticked line is an approved one.
+const PICKS = 'pickView("qi-body", "", { sums: [], rows: tri.data.rows.map((r) => [r.key]) })';
+const tick = (i) => run(`pickTick(${PICKS}, ${i}, true)`);
+const bar = () => run(`pickBar(${PICKS})`);
 const row = (h, text) => h.split("<tr").find((r) => r.includes(text));
 
 test("the shipped page loads the shared drawer before inbox control registration", () => {
@@ -137,7 +143,8 @@ test("the inbox is the shared table: its bar, sortable headers, state tiles, and
   assert.match(h, /data-fkey="owner"/, "the undrawn owner column's facet is in the bar");
   assert.doesNotMatch(h, /<table>|class="rec"/, "no bare table");
   assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>.*: on/);
-  assert.match(h, /data-t="apply" data-pending="tri:apply" data-lock="tri" data-off disabled>Apply 0 approved</);
+  assert.match(h, /<tr data-picks="/, "its rows can be ticked");
+  assert.doesNotMatch(h, /data-t="(approve|apply)"/, "the panel draws no box or Apply of its own");
   const kept = row(h, "fix waybar chip"), inbox = row(h, "P6 review");
   assert.match(kept, /fix waybar chip/);
   assert.match(kept, /class="muted">outbox/);
@@ -165,12 +172,13 @@ test("a search, a tile or a sort reads the server's view under the i keys, and t
 
 test("an approval outlives a view change while its line still waits, and goes once it does not", async () => {
   await shown();
-  await click("approve", 0, { checked: true });
-  assert.match(panel.innerHTML, /Apply 1 approved/);
+  tick(0);
+  tick(2);
+  assert.match(bar(), /Apply 2 approved/);
   REVIEW.live = ["abcdefabcd"];
   try {
     await run("triRead()");
-    assert.match(panel.innerHTML, /Apply 0 approved/, "pruned by live, not by the rows on screen");
+    assert.match(bar(), /Apply 1 approved/, "pruned by live, not by the rows on screen");
   } finally { REVIEW.live = ["0123456789", "abcdefabcd"]; }
 });
 
@@ -204,8 +212,11 @@ test("a line acts only as far as it can: no kept answer moves or drops, an inbox
   assert.doesNotMatch(inbox, /data-t="move"/, "notes outbox move takes outbox lines only");
   assert.match(inbox, /data-t="drop" data-i="2"[^>]*>Drop</, "a project line drops through its sheet");
   assert.match(off, /inbox off: no sweep reads it/);
-  assert.match(off, /data-t="approve" data-i="3" aria-label="approve"[^>]* disabled/);
-  assert.match(off, /<td[^>]*><input type="checkbox" data-t="approve"/, "the tick box leads the line's cell");
+  for (const [i, why] of [[1, /Propose makes one/], [3, /inbox is off/], [4, /agent sheet/]]) {
+    assert.match(run(`pickOff(${PICKS}, ${i})`), why);
+    tick(i);
+  }
+  assert.equal(bar(), "", "a line with nothing to apply is never ticked");
   assert.match(off, /data-t="drop" data-i="3"[^>]*>Drop</, "a drop needs no sweep");
   const agent = row(h, "an agent note");
   assert.match(agent, /agent sheet: no sweep reads it/);
@@ -215,10 +226,10 @@ test("a line acts only as far as it can: no kept answer moves or drops, an inbox
 
 test("approved lines apply together through intake-apply, after its one ask", async () => {
   await shown();
-  await click("approve", 0, { checked: true });
-  await click("approve", 2, { checked: true });
-  assert.match(panel.innerHTML, /data-t="apply" data-pending="tri:apply" data-lock="tri">Apply 2 approved</);
-  await click("apply");
+  tick(0);
+  tick(2);
+  assert.match(bar(), /data-pact="0" data-pending="tri:apply" data-lock="tri">Apply 2 approved</);
+  await run(`pickActs(${PICKS})[0].run()`);
   assert.deepEqual(posts, [["/api/action/intake-apply", { only: "0123456789,abcdefabcd", confirm: true }]]);
   assert.equal(asks.length, 1);
   assert.match(panel.innerHTML, /answer changed/);
@@ -304,7 +315,7 @@ test("Dropped offers Restore with the exact stamped line and profile", async () 
   assert.match(panel.innerHTML, /data-t="restore"/);
   assert.match(run("st.views.flow"), /iview=dropped/);
   assert.match(panel.innerHTML, /stale/);
-  assert.doesNotMatch(panel.innerHTML, /data-t="apply"/);
+  assert.doesNotMatch(panel.innerHTML, /data-t="propose"/);
   const result = JSON.parse(run(`JSON.stringify(TRI_ACTS.restore(triDropped.data.rows[0]))`));
   assert.deepEqual(result.slice(0, 2), ["inbox-restore", { target: gone.raw, project: "game", owner: "agent", profile: "work" }]);
   assert.match(result[2], /Restore "jump"/);

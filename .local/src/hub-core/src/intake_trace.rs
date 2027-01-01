@@ -746,6 +746,7 @@ impl Row for Line {
     const COLUMNS: &'static [&'static str] = &["when", "state", "reached", "project", "line"];
     const STATES: &'static [&'static str] = STATES;
     const FACETS: &'static [&'static str] = &["state", "reached", "project"];
+    const KEY: &'static [&'static str] = &["id"];
     const HIDE_EMPTY: bool = true;
     const PIN: &'static str = "id";
     const LEAD: &'static str = "line";

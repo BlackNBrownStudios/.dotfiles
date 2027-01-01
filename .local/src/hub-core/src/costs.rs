@@ -691,6 +691,13 @@ impl Row for Slice {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["harness", "model", "project", "kind", "work"];
+    const KEY: &'static [&'static str] = &[
+        "session", "title", "project", "harness", "model", "runner", "kind", "work", "account",
+    ];
+    const SUMS: &'static [(&'static str, crate::table::Sum)] = &[
+        ("cost", crate::table::Sum::Usd),
+        ("tokens", crate::table::Sum::Tokens),
+    ];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -832,6 +839,18 @@ impl Row for Line {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["model", "runner"];
+    const KEY: &'static [&'static str] = &[
+        "session", "tool", "skill", "kind", "work", "project", "harness", "model", "runner",
+    ];
+    const SUMS: &'static [(&'static str, crate::table::Sum)] = &[
+        ("sessions", crate::table::Sum::Count),
+        ("calls", crate::table::Sum::Count),
+        ("tokens", crate::table::Sum::Tokens),
+        ("cost", crate::table::Sum::Usd),
+        ("landed", crate::table::Sum::Count),
+        ("redo", crate::table::Sum::Count),
+        ("reverts", crate::table::Sum::Count),
+    ];
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &Option<String>| s.as_ref().map_or(Val::None, |s| Val::Text(s.clone()));
@@ -1476,6 +1495,7 @@ fn order_rows(
             .filter(|f| !f.values.is_empty())
             .collect(),
         links: vec![],
+        picks: ord.picks,
         legend: None,
         pager: None,
     };

@@ -429,7 +429,7 @@ fn paged(
     table.shown = kept.len();
     table.states.clear();
     table.legend = None;
-    table.links = table::links(kept);
+    table.beside(kept);
     let per = match stage {
         "inbox" => layout::page_rows("flow/inbox"),
         "backlog" => layout::page_rows("candidates"),

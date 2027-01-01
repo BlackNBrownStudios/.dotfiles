@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 
 const note = (text) => ({ role: "note", text });
-const summary = (columns, n) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }], facets: [], columns: columns.map((key, i) => ({ key, role: i === 0 ? "lead" : "", sort: "", next_sort: key, next_dir: "asc" })) });
+const summary = (columns, n) => ({ picks: { sums: [], rows: Array.from({ length: n }, (_, i) => ({ key: `line-${i}` })) }, q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }], facets: [], columns: columns.map((key, i) => ({ key, role: i === 0 ? "lead" : "", sort: "", next_sort: key, next_dir: "asc" })) });
 const INBOX_COLS = ["title", "project", "owner", "since", "source", "hold", "answer"];
 const DROPPED_COLS = ["text", "from", "profile", "owner", "day", "why", "by"];
 
-function inboxPage(rows) {
+export function inboxPage(rows) {
   const cols = [["title", "line"], ["project", "project"], ["source", "source"], ["since", "age"], ["hold", "why held"], ["answer", "kept answer"]]
     .map(([key, name]) => ({ key, name, num: key === "since", ...(key === "title" ? { flex: 24 } : {}) }));
   const why = note("no kept answer yet: Propose keeps one");

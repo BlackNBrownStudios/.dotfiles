@@ -374,6 +374,7 @@ mod tests {
             const COLUMNS: &'static [&'static str] = &["state", "project", "pr"];
             const STATES: &'static [&'static str] = &[];
             const FACETS: &'static [&'static str] = &[];
+            const KEY: &'static [&'static str] = &["project"];
             const LEAD: &'static str = "item";
             fn val(&self, _: &str) -> Val {
                 Val::Text(String::new())

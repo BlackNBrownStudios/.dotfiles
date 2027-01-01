@@ -34,7 +34,7 @@ use crate::quarantine;
 use crate::releases::Level;
 use crate::run_detail::{self, RunDetail};
 use crate::run_page;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 mod page;
 mod totals;
@@ -258,6 +258,8 @@ impl Row for Run {
     ];
     const STATES: &'static [&'static str] = &["all", "running", "queued", "red", "green"];
     const FACETS: &'static [&'static str] = &["repo", "forge", "event", "state"];
+    const KEY: &'static [&'static str] = &["id"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("took", Sum::Secs), ("cost", Sum::Usd)];
     const LEAD: &'static str = "workflow";
     // A workflow runs on many changes, so its name alone repeats: the change it ran on is the fact
     // that tells two `shell tests` cards apart; how long it took waits for a tap.

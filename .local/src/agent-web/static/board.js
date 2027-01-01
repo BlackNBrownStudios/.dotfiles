@@ -18,6 +18,8 @@ const B_OWNERS = ["human", "agent"];
 const B_PRIORITIES = ["urgent", "high", "normal", "low"];
 // The view is an opened project's Rows; every project's rows are the Tasks tab (tasks.js).
 const bScope = () => pst.open;
+// The selection's Dispatch to AI, which holds every box while it sends.
+const B_START = "board:start-picked";
 // The view's head carries its one action, New row, which opens the add dialog (bDialog): a form
 // never sits above the tiles (ui.md rule 7).
 const bst = tblTab({
@@ -30,9 +32,17 @@ const bst = tblTab({
     draft: { key: "", owner: "human", priority: "normal", to: "", text: "" },
     // `sel` is the opened row (bSel); `form` the row action whose dialog is open: { kind, r }, the
     // row as it was read. `controlsKey` is what the add dialog's fields were drawn for.
-    form: null, controlsKey: "",
+    // `target` is the opened version New row starts with (bVersionSync).
+    form: null, controlsKey: "", target: null,
   },
   body: () => bBody(),
+  pick: {
+    scope: () => bPickScope(), lock: B_START, rows: () => bst.feed?.rows,
+    acts: (picked) => {
+      const n = [...picked.values()].filter(({ row }) => bCanStart(row)).length;
+      return [{ id: B_START, label: n === picked.size ? "Dispatch to AI" : `Dispatch ${n} to AI`, off: !n, run: () => bStartPicked(picked) }];
+    },
+  },
 });
 
 // The view moves to the place that shows it; rows read for the other scope go with the move.
@@ -86,7 +96,7 @@ const B_DLG = "b-new";
 // second one here. Refresh sits beside New row: nothing watches the notes vault (dashboards.md
 // rule 9), so a row another session wrote shows only on a read.
 const bHead = () => pageHead("p-rows", "Board", null,
-  `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row") + bWaveHead());
+  `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row"));
 
 // The projects a row can go to: none until the board is read, so New row opens before the read
 // lands (or when it fails) and fills its Project list once it does. A draft is none: dispatch
@@ -193,7 +203,7 @@ function bLine(r, i) {
   const L = tblLinks(bst.feed.table, i);
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
     `<td><b>${esc(r.label || "")}</b></td><td>${bDash(r.type)}</td><td>${bDash(r.area)}</td>` +
-    `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${bWavePick(r, i)}${esc(shownFull(r.title))}</div>${sum}</td>` +
+    `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state_word)}</td><td class="bwhen">${bDash(r.when)}</td>` +
@@ -234,7 +244,7 @@ function bBody() {
 }
 
 function renderBoard() {
-  bWaveSync();
+  bVersionSync();
   if (!$("b-tbl")) $("b-root").innerHTML = `<div id="b-tbl"></div>`;
   bDialog();
   bst.render();
@@ -296,9 +306,6 @@ $("b-root").addEventListener("click", (e) => {
   const t = e.target, rows = bst.feed ? bst.feed.rows : [];
   if (t.id === "b-refresh") { bst.msg = ""; refreshBoard(); return; }
   const d = t.dataset;
-  if (t.id === "b-wave-dispatch") { bWaveDispatch(); return; }
-  if (t.id === "b-wave-clear") { if (!mutating(B_WAVE)) { bWave.rows.clear(); bst.render(); } return; }
-  if (d.wave !== undefined) { bWaveSelect(rows[d.wave]); return; }
   const r = rows[d.start || d.done || d.drop || d.promote || d.demote || d.move || d.edit || d.prio || d.tag || d.reopen || d.lane];
   if (!r) {
     if (t.closest("a")) return;
@@ -435,55 +442,36 @@ async function bFormGo() {
   if (done && bst.form === form) { bst.form = null; dialogClose(id); }
 }
 
-const B_WAVE = "board:wave";
-const bWave = { key: "", version: "", rows: new Map() };
-const bWaveVersion = () => /^version:=(v[0-9]+\.[0-9]+\.[0-9]+)$/.exec(tblParams(st.views.projects).get("q") || "")?.[1] || "";
+// An opened version's Board: New row starts with that version as its target, and a selection belongs
+// to the project and version it was made in.
+const bVersion = () => (pst.open && /^version:=(v[0-9]+\.[0-9]+\.[0-9]+)$/.exec(tblParams(st.views.projects).get("q") || "")?.[1]) || "";
+const bPickScope = () => `board|${pst.open || ""}/${bVersion()}`;
 
-function bWaveSync() {
-  const version = pst.open ? bWaveVersion() : "";
-  const key = version ? pst.open + "/" + version : "";
-  if (mutating(B_WAVE) || key === bWave.key) return;
-  if (bst.draft.to === bWave.version) bst.draft.to = "";
-  bWave.key = key; bWave.version = version; bWave.rows.clear();
+function bVersionSync() {
+  const scope = bPickScope(), version = bVersion();
+  if (mutating(B_START) || scope === bst.target?.scope) return;
+  if (bst.target?.version && bst.draft.to === bst.target.version) bst.draft.to = "";
+  bst.target = { scope, version };
   if (version) { bst.draft.key = pst.open; bst.draft.to = version; }
 }
 
-const bWaveHere = () => bWave.key && bWave.key === pst.open + "/" + bWaveVersion();
+const bCanStart = (r) => r.type !== "epic" && r.state === "open" && (r.actions || []).includes("start");
 
-function bWaveHead() {
-  if (!bWaveHere()) return "";
-  return `<span class="muted">Wave ${esc(bWave.version)}: ${bWave.rows.size} selected</span>` +
-    `<button type="button" class="btn" id="b-wave-clear"${pendingAttrs("board:wave-clear", { lock: B_WAVE, off: !bWave.rows.size })}>Clear selection</button>` +
-    `<button type="button" class="btn" id="b-wave-dispatch"${pendingAttrs(B_WAVE, { off: !bWave.rows.size })}>Dispatch to AI</button>`;
-}
-
-const bWaveCan = (r) => bWaveHere() && bProjKey(r) === pst.open && r.version === bWave.version && r.type !== "epic" && r.state === "open" && (r.actions || []).includes("start");
-
-function bWavePick(r, i) {
-  if (!bWaveCan(r)) return "";
-  return `<input type="checkbox" data-wave="${i}" aria-label="Select ${esc(shownFull(r.title))} for wave"${bWave.rows.has(bSel(r)) ? " checked" : ""}${pendingAttrs("board:wave-select:" + bSel(r), { lock: B_WAVE })}> `;
-}
-
-function bWaveSelect(r) {
-  if (!r || mutating(B_WAVE) || !bWaveCan(r)) return;
-  const key = bSel(r);
-  if (bWave.rows.has(key)) bWave.rows.delete(key); else bWave.rows.set(key, { ...r });
-  bst.render();
-}
-
-async function bWaveDispatch() {
-  if (!bWaveHere() || mutating(B_WAVE) || !bWave.rows.size) return;
+// Every selected task dispatch may take, queued one at a time. Each is named by the line as it was
+// when ticked, so one that changed since is refused and stays selected with those not yet sent.
+async function bStartPicked(picked) {
+  const scope = bPickScope(), version = bVersion();
+  if (mutating(B_START)) return;
   let sent = 0;
   try {
-    // Keep the exact lines selected: a changed task must be refused by promote.
-    for (const [key, r] of bWave.rows) {
-      const ok = await bMutate({ verb: "start", ...rowTarget(r) }, bSay, B_WAVE);
-      if (!ok) return;
-      bWave.rows.delete(key);
+    for (const [key, { row }] of [...picked].filter(([, { row }]) => bCanStart(row))) {
+      if (!(await bMutate({ verb: "start", ...rowTarget(row) }, bSay, B_START))) return;
+      picked.delete(key);
       sent++;
     }
-    if (bWaveHere()) bSay(`Queued ${sent} tasks for AI in ${bWave.version}.`);
+    if (scope === bPickScope()) bSay(`Queued ${sent} ${sent === 1 ? "task" : "tasks"} for AI${version ? ` in ${version}` : ""}.`);
   } finally {
     renderBoard();
+    pickDraw();
   }
 }
