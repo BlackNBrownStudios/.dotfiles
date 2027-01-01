@@ -60,7 +60,6 @@ const READS: &[(&str, Read)] = &[
     ),
 ];
 
-#[cfg(test)]
 /// The read `words` names, made; None when its first word names none, so it is a program.
 pub fn run(words: &[String]) -> Option<Answer> {
     let (name, args) = words.split_first()?;

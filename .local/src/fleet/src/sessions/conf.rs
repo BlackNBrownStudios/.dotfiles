@@ -362,12 +362,14 @@ mod tests {
             "/../../lib/fleet-worker-panel.sh"
         );
         let cache = agent_core::paths::cache_home();
-        for (lib, key, line) in [(PANEL, "FLEET_GATE_LOGS", ": \"${FLEET_GATE_LOGS:={}}\"")] {
-            let text = std::fs::read_to_string(lib).unwrap();
-            let want = line.replace("{}", &ENV.of(key).unwrap());
-            let want = want.replace(&*cache.to_string_lossy(), "${XDG_CACHE_HOME:-$HOME/.cache}");
-            assert!(text.lines().any(|l| l == want), "{lib} has no line {want}");
-        }
+        let text = std::fs::read_to_string(PANEL).unwrap();
+        let logs = ENV.of("FLEET_GATE_LOGS").unwrap();
+        let want = format!(": \"${{FLEET_GATE_LOGS:={logs}}}\"")
+            .replace(&*cache.to_string_lossy(), "${XDG_CACHE_HOME:-$HOME/.cache}");
+        assert!(
+            text.lines().any(|l| l == want),
+            "{PANEL} has no line {want}"
+        );
         let want = format!(
             "_FH_PANEL_SECS={}",
             crate::hosts::default_of("_FH_PANEL_SECS").unwrap()
