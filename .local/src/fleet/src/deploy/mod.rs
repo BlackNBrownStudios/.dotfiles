@@ -21,7 +21,7 @@ mod tests;
 
 use agent_core::forge::remote::git as git_text;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub use report::cli;
 
