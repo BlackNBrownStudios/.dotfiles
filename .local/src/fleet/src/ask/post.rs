@@ -1152,21 +1152,22 @@ fn repo_word(path: &str) -> &str {
 }
 
 /// The one PR a question names, as `<owner>/<repo>#<N>`. A bare `#<N>` is in `here`, the asker's repo,
-/// unless a word names another repo ("merge home-config #2350"). None for no PR, or more than one:
-/// the ask is then about no single item.
+/// unless it is another repo's (`elsewhere`). None for no PR, or more than one: the ask is then about no
+/// single item.
 fn question_pr(question: &str, here: &str, registered: impl Fn(&str) -> bool) -> Option<String> {
-    let words = question
+    let words: Vec<&str> = question
         .split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !"#._".contains(c)));
-    let mut elsewhere = words.clone().map(|w| w.trim_matches('.'));
-    let bare_ok = !elsewhere.any(|w| !w.eq_ignore_ascii_case(repo_word(here)) && registered(w));
+        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !"#._".contains(c)))
+        .collect();
+    let other = |w: &str| !w.eq_ignore_ascii_case(repo_word(here)) && registered(w);
     let mut prs: Vec<String> = Vec::new();
-    for w in words {
+    for (i, w) in words.iter().enumerate() {
         let w = w.trim_end_matches(|c: char| !c.is_ascii_digit());
-        if w.starts_with('#') && w.len() > 1 && !bare_ok {
+        let bare = w.starts_with('#') && w.len() > 1;
+        if bare && elsewhere(&words, i, other) {
             return None;
         }
-        let full = if w.starts_with('#') {
+        let full = if bare {
             format!("{here}{w}")
         } else {
             w.to_string()
@@ -1176,6 +1177,23 @@ fn question_pr(question: &str, here: &str, registered: impl Fn(&str) -> bool) ->
         }
     }
     (prs.len() == 1).then(|| prs.remove(0))
+}
+
+/// Whether the bare number at `words[i]` is another repo's: its name stands right before it ("home-config
+/// #2350", "home-config PR #2350") or right after an "in", "of" or "on" ("#2350 in home-config"). A name
+/// elsewhere in the question is a plain word ("or send it to the lab first").
+fn elsewhere(words: &[&str], i: usize, other: impl Fn(&str) -> bool) -> bool {
+    let is = |w: &&str, any: &[&str]| any.iter().any(|a| w.eq_ignore_ascii_case(a));
+    let before = words[..i].iter().rev().find(|w| !is(w, &["pr"]));
+    let mut after = words[i + 1..].iter();
+    let after = after
+        .next()
+        .filter(|w| is(w, &["in", "of", "on"]))
+        .and_then(|_| after.find(|w| !is(w, &["the"])));
+    [before, after]
+        .into_iter()
+        .flatten()
+        .any(|w| other(w.trim_matches('.')))
 }
 
 /// A post carrying a `--set` that a join onto an ask with this `set` and `options` would drop: a set is
@@ -1286,6 +1304,10 @@ mod tests {
         // a bare number beside another repo's name is that repo's, not the asker's
         assert_eq!(of("Merge dots PR #8053 now?"), dots);
         assert_eq!(of("Merge infra #8053 now?"), None);
+        assert_eq!(of("Merge infra PR #8053 now?"), None);
+        assert_eq!(of("Merge #8053 in the infra?"), None);
+        // a repo's name elsewhere in the question is a plain word
+        assert_eq!(of("Merge #8053 now, or tell infra first?"), dots);
         assert_eq!(of("Merge x/y#7 in infra?"), Some("x/y#7".into()));
     }
 
