@@ -480,17 +480,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_rule_lists_name_a_driver_on_every_line() {
+    fn every_rule_line_names_a_driver_or_the_bulk_pass() {
         let agent: Vec<&str> = AGENT_ATTRIBUTES
             .lines()
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
             .collect();
-        assert!(!agent.is_empty());
-        for r in agent
-            .iter()
-            .copied()
-            .chain(notes_rules().iter().map(String::as_str))
-        {
+        assert!(agent.iter().any(|r| r.contains(" merge=")));
+        // agent.attributes also tags the bulk pass's paths (ar-12658); a line carries one or the other.
+        for r in &agent {
+            assert!(
+                r.contains(" merge=") || r.ends_with(" store-sync=bulk"),
+                "{r}"
+            );
+        }
+        for r in notes_rules() {
             assert!(r.contains(" merge="), "{r}");
         }
         let n = notes_rules();
