@@ -375,6 +375,27 @@ propose() {
   [ ! -e "$PROJ/scratch/improvements.md" ] || fail "a plan pointer kept as an improvement"
 }
 
+# epic-verify-never-improvement, 2026-12-31: reapepics queues an epic's verify item and its story row
+# goes to the outbox; the gate refused that copy and triage kept it in improvements.md, where 5 of 34
+# came back within hours of a cleanup with their verify items already done.
+@test "verify line: an epic's verify from a runner leaves the outbox and the Inbox before the model, in no improvements.md and on no board" {
+  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
+  outbox '- [ ] #agent #from/fleet-dispatch #p:scratch check(epics): verify sc-7 the menu opens #high #of/sc-7 #needs/lease #owner/agent\n'
+  sheet '- [ ] #agent #from/fleet-dispatch check(epics): verify sc-8 the lobby loads #high #of/sc-8 #needs/lease #owner/agent\n' ''
+  answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "not critical"}' \
+    '{"n": 2, "action": "file", "rows": ["check(epics): verify sc-8 the lobby loads #high #size/s"], "lane": "agent"}'
+  run "$TRIAGE"
+  assert_success
+  grep -q 'check(epics)' "$HOME/.notes/outbox.md" && fail "the verify line is still in the outbox"
+  run inbox
+  refute_output --partial 'check(epics)'
+  run tasks
+  refute_output --partial 'check(epics)'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || ! grep -q 'check(epics)' "$PROJ/scratch/improvements.md" || fail "a verify line was kept as an improvement"
+  run jq -r 'select(.action == "dropped") | .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_equal "$(grep -c "an epic's verify is its agent-queue item" <<<"$output")" 2
+}
+
 # ar-9162, the 2026-12-11 22:02 sweep: ar-8824 (P2 of a plan) added its blocker from its item and
 # returned behind #outbox/ar-8824; the model kept the line as an improvement, the gate read dead and
 # P2 ran again 35 minutes later with the blocker unowned.

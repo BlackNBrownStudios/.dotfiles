@@ -14,7 +14,8 @@
 //! `notes ptask unfile` sent back for the planner: never typed-and-filed, it goes to the model, and
 //! one of a project whose dispatch is off is left instead (plan show-me-all-347-keen-karp).
 //! A `check(validate): ...` line whose validate item is already live or done in agent-queue
-//! (decided from its `review_pr`, never the model) is dropped (ar-11176).
+//! (decided from its `review_pr`, never the model) is dropped (ar-11176), and so is an epic's
+//! verify line from a session or runner: its agent-queue item is the verify's only record.
 
 use super::{Line, Out, Pass};
 use crate::ingest::Event;
@@ -168,13 +169,21 @@ impl Pass {
         rest
     }
 
-    /// Drop each `check(validate): ...` line whose validate item is live or done in agent-queue.
-    /// A line agent-queue could not answer for, or whose drop failed, is held out of this pass
-    /// and fails it (false). Returns the flag and the rest.
-    pub(super) fn drop_validate_lines(&mut self, lines: Vec<Line>) -> (bool, Vec<Line>) {
+    /// Drop each line that copies a queue item's story: an epic's verify from a session or runner,
+    /// and a `check(validate): ...` line whose validate item is live or done in agent-queue. A
+    /// line agent-queue could not answer for, or whose drop failed, is held out of this pass and
+    /// fails it (false). Returns the flag and the rest.
+    pub(super) fn drop_item_lines(&mut self, lines: Vec<Line>) -> (bool, Vec<Line>) {
         let mut ok = true;
         let mut rest = Vec::new();
         for l in lines {
+            if verify_line(&l) {
+                if !self.drop_session(&l.from, &l.raw, &l.text, VERIFY_WHY) {
+                    self.kept += 1;
+                    ok = false;
+                }
+                continue;
+            }
             if !validate_line(&l) {
                 rest.push(l);
                 continue;
@@ -199,6 +208,19 @@ impl Pass {
         }
         (ok, rest)
     }
+}
+
+/// Why an epic's verify line is dropped: fleet-dispatch's reconcile_epics queues the verify item
+/// and queues it again on its next pass when none is live or spent, so the item is the verify's
+/// one record. Its story row, sent to the outbox, is a copy the intake gate would keep in
+/// improvements.md, where it outlives the item (epic-verify-never-improvement).
+const VERIFY_WHY: &str =
+    "an epic's verify is its agent-queue item, which fleet-dispatch's reap queues";
+
+/// An epic's verify (`check(epics): verify <epic> ...`, [`crate::epics::is_epic_check`]) from a
+/// session or runner. A line a person typed is theirs and stays.
+fn verify_line(l: &Line) -> bool {
+    Ere::new(super::line::SESSION_RE).is_match(&l.text) && crate::epics::is_epic_check(&l.text)
 }
 
 /// A validate item's story row: `check(validate):` (leading tags aside), from a session or with a
