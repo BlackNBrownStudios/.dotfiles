@@ -849,6 +849,11 @@ mod tests {
             tail_wait(&up, "12", &a("gh event listen"), "5"),
             Some(false)
         );
+        // ar-13287: a shell following a unit's journal is a wait, not an unclassed shell
+        assert_eq!(
+            tail_wait(&up, "12", &a("journalctl --user -u x -f"), "5"),
+            Some(false)
+        );
         assert_eq!(tail_wait(&up, "12", &a("gh pr view 3"), "5"), None);
         assert_eq!(tail_wait(&up, "12", &a("gh event list"), "5"), None);
         // a tail on a shell further up its own tree than its parent is hung, not a wait (ar-2426)

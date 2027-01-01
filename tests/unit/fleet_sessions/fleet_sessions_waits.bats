@@ -107,21 +107,6 @@ load 'common'
   assert_output ''
 }
 
-@test "self_wait reads a journalctl -f under the claude as a wait (ar-13287)" {
-  # a tail by journalctl's name: a real process with its argv, which needs no journal
-  ln -s "$(command -v tail)" "$SANDBOX/journalctl"
-  setsid bash -c '"$1" -n 0 -f /dev/null; :' _ "$SANDBOX/journalctl" >/dev/null 2>&1 3>&- &
-  local root=$! spins=0
-  LIVE_PIDS="-$root"   # teardown kills the group, pass or fail
-  # the process is the event: wait until /proc shows the follower's exec, not for a delay
-  until pgrep -s "$root" -x journalctl >/dev/null; do
-    kill -0 "$root" || fail 'the stand-in exited before journalctl started'
-    [ $((++spins)) -lt 20000 ] || fail 'journalctl never started'
-  done
-  run self_wait "$root"
-  assert_output 'wait'
-}
-
 @test "a running local gate writing Logs/gate.txt is activity, a stale log is not (ar-42)" {
   # 2026-11-04 agent-23: a local suite.sh gate wrote Logs/gate.txt (~80 classes done) while its transcript
   # was silent past 120m and the row read "background shell idle over 120m".
