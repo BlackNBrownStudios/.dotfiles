@@ -704,7 +704,7 @@ mod tests {
             oid: "abc",
             chain: "",
             islugs: "a",
-            health: "GREEN",
+            base_reds: &[],
         };
         let wait = landing::pr_wait(&q.row("a"), &pr, "", &base, std::path::Path::new("/none"));
         assert_eq!(wait, "failed validate-a-1");

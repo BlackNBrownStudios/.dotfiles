@@ -453,7 +453,7 @@ load 'common'
   }
   queue_item running lab:s1
   ledger main "[$(r Tests failure "$tip" 1)]"
-  open_pr FAIL
+  open_pr FAIL - Tests.yml
   owner running "${repo^^}#9 $repo#12"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
@@ -461,7 +461,17 @@ load 'common'
   [ "$(jq -r .bucket <<<"$session")" = WORKING ]
   [ "$(jq -r .reason <<<"$session")" = 'PR #9 waiting on base red, owned by fix-base' ]
 
-  # negative controls, each STALLED CI red: the base is green, the owner is done, the only claim is the
+  # negative controls, each STALLED CI red: the PR is red on a workflow the base has green, alone or beside
+  # the base's own (ar-13022)
+  local reds
+  for reds in Lint.yml Tests.yml,Lint.yml; do
+    open_pr FAIL - "$reds"
+    run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+    [ "$(jq -r 'select(.bucket != "NIGHTLY") | .reason' <<<"$output")" = 'PR #9 CI red' ]
+  done
+  open_pr FAIL - Tests.yml
+
+  # and: the base is green, the owner is done, the only claim is the
   # session's own item, no item claims the PR
   ledger main "[$(r Tests success "$tip" 1)]"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
