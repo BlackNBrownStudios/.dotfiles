@@ -349,10 +349,8 @@ pub(super) fn builds(i: &Inputs) -> Vec<String> {
         out.push(cap(&line, ITEM_MAX));
     }
     if out.is_empty() {
-        out.push(format!(
-            "No release changes since {}.",
-            local_clock(i.since)
-        ));
+        let since = local_clock(i.since);
+        out.push(format!("No release changes since {since}."));
     }
     out
 }
