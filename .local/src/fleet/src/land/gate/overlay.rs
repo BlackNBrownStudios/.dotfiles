@@ -692,17 +692,26 @@ fn gh(args: &[&str]) -> Result<String, String> {
     gh_in(None, args)
 }
 
-/// [`gh`] with its temp files in TMP when given, a dir the caller removes.
+/// [`gh`] with its temp files in TMP when given, a dir the caller removes. A call `timeout` cut with no word, while
+/// the wrapper marks a GitHub rate limit, fails as held until that reset, never as a timeout (ar-13251).
 fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
-    if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
-        return if r.rc == 0 {
-            Ok(r.out)
-        } else {
-            Err(lastline(&format!("{}{}", r.out, r.err)).to_string())
-        };
+    let scripted = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args))
+        .map(|r| (r.rc, r.out, r.err));
+    #[cfg(not(test))]
+    let scripted: Option<(i32, String, String)> = None;
+    let (rc, out, err) = scripted
+        .unwrap_or_else(|| super::ctx::run(gh_cmd(tmp, args).stdin(std::process::Stdio::null())));
+    if rc == 0 {
+        return Ok(out);
     }
-    super::ctx::out_or_why(&mut gh_cmd(tmp, args))
+    match crate::gh_wrap::limited_until() {
+        Some(reset) if rc == 124 && format!("{out}{err}").trim().is_empty() => Err(format!(
+            "GitHub is rate limited until {}, so its read waited past the {CI_TIMEOUT}s guard; re-run agent-land after it",
+            fleet_base::clock::local_clock(reset)
+        )),
+        _ => Err(super::ctx::exit_why(rc, &out, &err)),
+    }
 }
 
 /// The guarded `gh ARGS` command, its TMPDIR set to TMP when given.
