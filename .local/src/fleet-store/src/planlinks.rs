@@ -901,7 +901,7 @@ mod tests {
     use fleet_base::test_util::{write, Scratch};
 
     struct Fake {
-        queue: &'static str,
+        queue: Option<&'static str>,
         board: String,
         log: &'static str,
         live: Option<&'static str>,
@@ -909,7 +909,7 @@ mod tests {
 
     impl Feeds for Fake {
         fn queue(&self, _: &str) -> Option<String> {
-            Some(self.queue.into())
+            self.queue.map(String::from)
         }
         fn board(&self, _: &[String]) -> Option<String> {
             Some(self.board.clone())
@@ -924,7 +924,7 @@ mod tests {
 
     fn fake(board: &str) -> Fake {
         Fake {
-            queue: "",
+            queue: Some(""),
             board: board.into(),
             log: "",
             live: Some("running\n"),
@@ -1040,13 +1040,13 @@ mod tests {
         );
         // A row a live item works is that item's, so no phase closes it out beside it (ar-11954).
         let worked = Fake {
-            queue: r#"{"slug":"ar-91","state":"running","task":"fix it","row":"game:ar-91"}"#,
+            queue: Some(r#"{"slug":"ar-91","state":"running","task":"fix it","row":"game:ar-91"}"#),
             ..fake(&board)
         };
         assert_eq!(loose(Plans::One(&plan), &worked, "/h"), Some(vec![]));
         // NEGATIVE CONTROL: a done item works it no more, so the row is loose again.
         let done = Fake {
-            queue: r#"{"slug":"ar-91","state":"done","task":"fix it","row":"game:ar-91"}"#,
+            queue: Some(r#"{"slug":"ar-91","state":"done","task":"fix it","row":"game:ar-91"}"#),
             ..fake(&board)
         };
         assert_eq!(loose(Plans::One(&plan), &done, "/h").unwrap().len(), 1);
@@ -1093,7 +1093,9 @@ mod tests {
         write(&plan, "# P\n\n## Phases\n\n- [x] one\n");
         let plan = plan.to_string_lossy().into_owned();
         let f = Fake {
-            queue: r#"{"slug":"a","task":"Phase 1 of ~/.agent/plans/x/done.md: go","row":"ar-90"}"#,
+            queue: Some(
+                r#"{"slug":"a","task":"Phase 1 of ~/.agent/plans/x/done.md: go","row":"ar-90"}"#,
+            ),
             log: r##"{"action":"filed","lane":"agent","id":"ar-91","text":"#from/a fix"}
 {"action":"added","lane":"agent","id":"ar-90","by":"a"}
 {"action":"added","lane":"human","id":"ar-92","by":"a"}"##,
@@ -1126,7 +1128,9 @@ mod tests {
         let line = |sid: &str| json::parse(&entry(1, &plan, sid)).unwrap();
         // the planning session builds P1 under its own item, which names no plan (ar-12117)
         let f = Fake {
-            queue: r#"{"slug":"mine","state":"running","task":"build it","sessions":"old s1"}"#,
+            queue: Some(
+                r#"{"slug":"mine","state":"running","task":"build it","sessions":"old s1"}"#,
+            ),
             ..fake("")
         };
         assert!(orphaned(vec![line("s1")], &f).unwrap().is_empty());
@@ -1134,10 +1138,22 @@ mod tests {
         assert_eq!(orphaned(vec![line("")], &f).unwrap().len(), 1);
         // an item parked in review is not building: it hides nothing
         let parked = Fake {
-            queue: r#"{"slug":"mine","state":"review","task":"build it","sessions":"s1"}"#,
+            queue: Some(r#"{"slug":"mine","state":"review","task":"build it","sessions":"s1"}"#),
             ..fake("")
         };
         assert_eq!(orphaned(vec![line("s1")], &parked).unwrap().len(), 1);
+    }
+
+    /// An empty list would read as no orphans, and a full one would queue every plan again.
+    #[test]
+    fn a_queue_that_cannot_be_read_gives_no_answer_about_orphans() {
+        let line = || vec![json::parse(&entry(1, "/p/open.md", "gone")).unwrap()];
+        for queue in [None, Some("not json")] {
+            let f = Fake { queue, ..fake("") };
+            assert!(orphaned(line(), &f).is_none(), "{queue:?}");
+        }
+        // NEGATIVE CONTROL: a queue that reads and is empty does answer
+        assert!(orphaned(line(), &fake("")).is_some());
     }
 
     /// The count over `plans` (name, text, approving session), each approved at its place in the
