@@ -708,8 +708,7 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
 }
 
 @test "a fleet worker's session stopped on its gateway budget is read on its worker and moves there (ar-8762)" {
-  printf '%s\n' 'fleet_hosts() { :; }' 'fleet_host_run() { local h="$1"; shift; echo "$h $*" >> "$HOME/ssh.calls"; "$@"; }' > "$SANDBOX/fleet-hosts.sh"
-  export FLEET_HOSTS_LIB="$SANDBOX/fleet-hosts.sh"
+  fleet_ssh_here hp-victus
   doc "[$(acct_row hp-victus@lab/agent-55:1 %5 idle gateway | jq -c '.host = "hp-victus" | .idle_min = 9')]"
   STUB_ACCTS="$(gw_accts false)" STUB_PANE='API Error: 429 Budget has been exceeded! Team=t1 Current cost: 380, Max budget: 250\n' run "$SH" due
   assert_success

@@ -435,9 +435,8 @@ STUB
 # process), and a git argument list there that opens with "fetch" is the raw one.
 @test "every git fetch of agent-land and the libs is repo_fetch (ar-9875)" {
   local raw='(^|[;&|({]|\$\()[[:space:]]*([A-Z_]+=[^[:space:]]+[[:space:]]+)*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+|"\$\{[a-z_]+\[@\]\}"[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
-  # repo_fetch is agent-core forge fetch, so no lib runs git fetch itself. Left out: fleet_roster_fetch, a roster read whose failure keeps the last roster
-  # and never fails a landing (fleet-hosts.sh, which workers source alone).
-  run grep -rnE "$raw" "$REPO_ROOT/.local/lib/" --exclude=fleet-hosts.sh
+  # repo_fetch is agent-core forge fetch, so no lib runs git fetch itself.
+  run grep -rnE "$raw" "$REPO_ROOT/.local/lib/"
   assert_output ''
   # Rust: outage.rs fetches a head into private refs of its own, which no other run's fetch races on.
   local rust='(\bgit|args)\(\s*&?\[\s*("-C",[^,]+,\s*)?"fetch"'

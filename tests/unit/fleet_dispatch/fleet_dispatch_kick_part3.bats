@@ -207,7 +207,7 @@ echo \"game-agent-\$k\""
   assert_success
   assert_output --partial '[wake 1 item-moved first]'
   assert_equal "$(cat "$FLEET_DISPATCH_DIR/.wake-read")" "run1 $(stat -c %y "$FLEET_DISPATCH_DIR/.wake")"
-  rewake() { INVOCATION_ID=$1 bash -c '. "$1/.local/lib/dispatch-wake.sh"; dispatch_rewake' _ "$REPO_ROOT"; }
+  rewake() { INVOCATION_ID=$1 agent-core dispatch-wake rewake; }
   # Negative control: nothing moved since the read, so the stop starts nothing.
   run rewake run1
   assert_success
@@ -228,21 +228,6 @@ echo \"game-agent-\$k\""
   assert_not_called 'agentctl start fleet-dispatch-kick --no-block'
 }
 
-
-# ar-5747: dispatch_wake_unread read .wake-read with `< file 2>/dev/null`, and bash reports a failed < before a later
-# 2> applies, so every pass with no note printed the missing file on stderr. That line read as a missing piece to
-# tests/fail-before.sh and voided the base run of #5786's test.
-@test "dispatch_wake_unread with no .wake-read note is no unread wake and writes nothing to stderr (ar-5747)" {
-  local d="$BATS_TEST_TMPDIR/wake-dir" err="$BATS_TEST_TMPDIR/wake-err" rc=0
-  mkdir -p "$d"; echo "1 item-moved first" > "$d/.wake"
-  ( . "$REPO_ROOT/.local/lib/dispatch-wake.sh"; dispatch_wake_unread "$d" ) 2>"$err" || rc=$?
-  assert_equal "$rc" 1
-  [ ! -s "$err" ] || fail "dispatch_wake_unread with no note wrote $(wc -l <"$err") line(s) to stderr"
-  # Negative control: a note older than .wake is an unread wake, still silent.
-  echo "- 0" > "$d/.wake-read"
-  ( . "$REPO_ROOT/.local/lib/dispatch-wake.sh"; dispatch_wake_unread "$d" ) 2>"$err" || fail "a wake past the note read as read"
-  [ ! -s "$err" ] || fail "dispatch_wake_unread with a note wrote to stderr"
-}
 
 
 # ar-7539: a kick cost about a core. Each round asked every worker for its kit and harnesses again (about 3 s a

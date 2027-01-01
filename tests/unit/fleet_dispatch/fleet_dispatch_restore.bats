@@ -553,7 +553,7 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   local f="$HOME/.local/state/notes/ingest.jsonl" wake="$FLEET_DISPATCH_DIR/.wake"
   echo '{"ts":"2026-11-28T10:01:00.000000000-08:00","action":"item-moved","to":"done","stage":"queue","item":"a"}' > "$f"
   # The worker's own call, as fleet-host-run runs it on the holder, a moment after the close's line.
-  run bash -c '. "$1" && dispatch_wake_worker hp "$(date -d 2026-11-28T10:01:00.5-08:00 +%s%N)" "hp: item-moved a"' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh"
+  run agent-core dispatch-wake worker hp "$(date -d 2026-11-28T10:01:00.5-08:00 +%s%N)" "hp: item-moved a"
   assert_success
   run cat "$wake"
   assert_output --regexp '^[0-9]+ hp: item-moved a$'
@@ -567,7 +567,7 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   assert_success
   grep -qF 'record: hp closed or queued an item (2026-11-28T10:03:00.000000000-08:00)' "$wake" || fail "a close no call brought woke no kick"
   # A worker name that is not a file name marks nothing.
-  run bash -c '. "$1" && dispatch_wake_worker ../x 99999999999999999 why' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh"
+  run agent-core dispatch-wake worker ../x 99999999999999999 why
   [ ! -e "$SANDBOX/x.woke" ] || fail "a worker name wrote outside the cursor dir"
 }
 

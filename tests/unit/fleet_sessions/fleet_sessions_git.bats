@@ -859,7 +859,7 @@ SH
   "${g[@]}" -C "$SANDBOX/wt" add External/core; "${g[@]}" -C "$SANDBOX/wt" commit -q -m 'pin the pin-merge'
   "${g[@]}" -C "$SANDBOX/wt" push -q origin HEAD:main 2>/dev/null; "${g[@]}" -C "$SANDBOX/wt" fetch -q origin
   run ahead_files "$sm" origin/master; assert_output 1                               # the old read: off master
-  # the default reader (wp_base) names the superproject's origin/main, whose pin is HEAD
+  # super_base names the superproject's origin/main, whose pin is HEAD
   run submodule_pin "$sm"; assert_output "$(git -C "$sm" rev-parse HEAD)"
   run unlanded_files "$sm" origin/master; assert_output 0
   # a commit past the pin that is on neither branch is ahead of the pin too

@@ -19,13 +19,8 @@ load 'common'
   assert_output ''
 }
 
-# worker_ssh: a fleet_host_run stand-in that logs the host and runs the command here; a call matching
-# STUB_SSH_FAIL exits 255 as ssh does.
-worker_ssh() {
-  printf '%s\n' 'fleet_hosts() { :; }' 'fleet_host_run() { local h="$1"; shift; echo "$h $*" >> "$HOME/ssh.calls"' \
-    '  [ -n "${STUB_SSH_FAIL:-}" ] && [[ "$*" =~ $STUB_SSH_FAIL ]] && return 255; "$@"; }' > "$SANDBOX/fleet-hosts.sh"
-  export FLEET_HOSTS_LIB="$SANDBOX/fleet-hosts.sh"
-}
+# worker_ssh: the workers the rows below name, each call run here and logged (helpers/fleet_ssh.bash)
+worker_ssh() { fleet_ssh_here razer razer-laptop; }
 
 # wrow <sid> <bucket> [extra-json]: a row on worker razer-laptop's lab server
 wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \

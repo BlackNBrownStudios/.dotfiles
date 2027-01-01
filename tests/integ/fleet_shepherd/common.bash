@@ -6,6 +6,7 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   load '../../helpers/shepherd_pass'
+  load '../../helpers/fleet_ssh'
   sandbox_init basic
   agent_conf_seed
   sandbox_worlds

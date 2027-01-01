@@ -1,5 +1,4 @@
-//! The one ssh path to a worker (plan P287): `fleet-host-run WORKER CMD...` ([`cli`]) and
-//! `agent-core hosts ssh DEST [OPTS...] -- CMD...`.
+//! The one ssh path to a worker (plan P287): `fleet-host-run WORKER CMD...` ([`cli`]).
 //! Each argument reaches the worker single-quoted, with ~/.local/bin first on PATH and a UTF-8 LANG
 //! when it set none; the command's own exit comes back, 255 being ssh's (a host that did not answer).
 //!
@@ -230,7 +229,7 @@ fn fed(cmd: &mut Command, text: &str) -> std::io::Result<i32> {
     child.wait().map(rc_of)
 }
 
-/// `agent-core hosts ssh`: the one ssh call to `dest`. A call past the deadline reads as a host that did not
+/// The one ssh call to `dest`. A call past the deadline reads as a host that did not
 /// answer; with a wedged dir its dest is marked, and every later call of the run to it is skipped.
 pub fn ssh(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> i32 {
     guarded(dest, e, || spawn(&ssh_argv(dest, opts, cmd, e), e))
