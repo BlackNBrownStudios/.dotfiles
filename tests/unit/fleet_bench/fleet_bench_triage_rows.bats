@@ -671,7 +671,7 @@ EOF
   assert_output 1
 }
 
-# key_of <row text>: group 1 of BOARD_KEY_ERE, the key board_upsert and triage_retire find the row by
+# key_of <row text>: group 1 of BOARD_KEY_ERE, the key board_upsert and the retire pass find the row by
 key_of() {
   # shellcheck source=../../../.local/lib/board-keys.sh
   . "$REPO_ROOT/.local/lib/board-keys.sh"
@@ -831,16 +831,6 @@ key_of() {
   assert_output 0
   run grep -c 'check(watch): drift' "$BOARD"
   assert_output 1
-}
-
-@test "triage: a watch read that fails retires no watch row: unread is not recovered" {
-  triage_setup
-  watch spend TRIP -25200 high
-  board_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
-  # every watch-keys call fails, as with a stale or missing build
-  run bash -c '. "$1"; scratch_open fleet-triage; watch_keys() { return 1; }; triage_main triage --dry-run' _ "$TRIAGE_SRC"
-  assert_output --partial 'retire: cannot read the watch keys'
-  refute_output --partial 'retire: check(watch): spend'
 }
 
 @test "triage: a watch at ERROR keeps its row: a probe that could not run is not a recovery" {

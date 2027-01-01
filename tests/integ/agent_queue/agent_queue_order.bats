@@ -248,10 +248,6 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
     "$today" "$today" > "$AGENT_QUEUE_DIR/running/20261118-000000-df1.md"
   for i in 1 2 3; do mix_done "$old" "db$i" shepherd "fix: old $i" 1; done
   for i in $(seq 1 10); do mix_done "$today" "dz$i" shepherd "research: returned $i"; done
-  printf '%s\t%s\tgame\t%s\t1\n' "feat(ui): a feature" feat "a feature" "fix(game): a bug" fix "a bug" \
-    "fix(game): a held bug" fix "a held bug" "fix(game): another bug" fix "another bug" \
-    "research(game): a question" research "a question" "chore(game): c" chore c \
-    "chore(game): urgent cleanup" chore "urgent cleanup" > "$NOTES_FIXTURE/row.parse"
   "$AQ" add --project game --slug r1 "asked by the human"
   "$AQ" add --project game --from shepherd --slug f1 "feat(ui): a feature"
   "$AQ" add --project game --from shepherd --slug b1 "fix(game): a bug"
@@ -327,7 +323,6 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   today="$(date +%F)"
   # Requested ran 30 this week (30/60 = 0.5); bug and feature ran none.
   for i in $(seq 1 30); do mix_done "$today" "dr$i" human "do thing $i" 1; done
-  printf '%s\t%s\tgame\t%s\t1\n' "fix(game): bug 1" fix "bug 1" "fix(game): bug 2" fix "bug 2" > "$NOTES_FIXTURE/row.parse"
   "$AQ" add --project game --slug r1 "asked by the human"
   for i in 1 2 3 4 5 6; do "$AQ" add --project game --from shepherd --slug "f$i" "feature $i"; done
   for i in 1 2; do "$AQ" add --project game --from shepherd --slug "b$i" "fix(game): bug $i"; done
@@ -361,8 +356,6 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   mkdir -p "$AGENT_QUEUE_DIR/running"
   printf 'slug: df1\nproject: game\npriority: high\nfrom: shepherd\ntype: feat\nqueued: %sT00:00:00Z\nstarted: %sT00:30:00Z\n---\nfeat: running\n' \
     "$today" "$today" > "$AGENT_QUEUE_DIR/running/20261118-000000-df1.md"
-  printf '%s\t%s\tgame\t%s\t1\n' "feat(ui): a feature" feat "a feature" "fix(game): a bug" fix "a bug" \
-    "research(game): a question" research "a question" "chore(game): held" chore held > "$NOTES_FIXTURE/row.parse"
   "$AQ" add --project game --slug r1 "asked by the human"
   "$AQ" add --project game --from shepherd --slug f1 "feat(ui): a feature"
   "$AQ" add --project game --from shepherd --slug b1 "fix(game): a bug"
@@ -434,8 +427,6 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   mkdir -p "$AGENT_QUEUE_DIR/running"
   printf 'slug: df1\nproject: game\npriority: high\nfrom: shepherd\ntype: feat\nqueued: %sT00:00:00Z\nstarted: %sT00:30:00Z\n---\nfeat: running\n' \
     "$today" "$today" > "$AGENT_QUEUE_DIR/running/20261118-000000-df1.md"
-  printf '%s\t%s\tgame\t%s\t1\n' "feat(ui): a feature" feat "a feature" "fix(game): a bug" fix "a bug" \
-    "fix(game): another bug" fix "another bug" > "$NOTES_FIXTURE/row.parse"
   # The queued items are urgent and the done ones high: a listing orders its done rows through the mix
   # too, and in a later bucket they leave the urgent bucket's order to the window's counts alone.
   "$AQ" add --project game --from shepherd --priority urgent --slug b1 "fix(game): a bug"
@@ -468,7 +459,6 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   mkdir -p "$AGENT_QUEUE_DIR/running"
   printf 'slug: df1\nproject: game\npriority: high\nfrom: shepherd\ntype: feat\nqueued: %sT00:00:00Z\nstarted: %sT00:30:00Z\n---\nfeat: running\n' \
     "$two" "$two" > "$AGENT_QUEUE_DIR/running/20261118-000000-df1.md"
-  printf '%s\t%s\tgame\t%s\t1\n' "feat(ui): a feature" feat "a feature" "fix(game): a bug" fix "a bug" > "$NOTES_FIXTURE/row.parse"
   "$AQ" add --project game --from shepherd --priority urgent --slug b1 "fix(game): a bug"
   "$AQ" add --project game --from shepherd --priority urgent --slug f1 "feat(ui): a feature"
   mix_classes true
