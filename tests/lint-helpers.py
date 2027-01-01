@@ -28,14 +28,29 @@ DAYS = re.compile(r'\bfn\s+days_from_civil\b')
 STDOUT = re.compile(r'\bfn\s+stdout_of\b')
 HOME = re.compile(r'env\s*::\s*var(?:_os)?\s*\(\s*"HOME"\s*\)\s*\.\s*unwrap_or_default')
 STATUS = re.compile(r'\b(?:fleet_base\s*::\s*|crate\s*::\s*)?(?<![.\w])status\s*\(')
-SUCCESS = re.compile(r'\s*\.\s*is_ok_and\s*\(\s*\|\s*(\w+)\s*\|\s*\1\s*\.\s*success\s*\(\s*\)\s*\)')
+
+
+def _reads(name, bang=''):
+    """A closure that reads `.success()` of its one argument, its regex group called `name`."""
+    return rf'\|\s*(?P<{name}>\w+)\s*\|\s*{bang}(?P={name})\s*\.\s*success\s*\(\s*\)\s*,?\s*'
+
+
+# Each form where a failed start reads as a failure, as `succeeds` has it; `map_or(true, |s| s.success())` is another rule.
+SUCCESS = re.compile(r'\s*(?:' + '|'.join((
+    r'\.\s*is_ok_and\s*\(\s*' + _reads('a') + r'\)',
+    r'\.\s*map_or\s*\(\s*false\s*,\s*' + _reads('b') + r'\)',
+    r'\.\s*map_or\s*\(\s*true\s*,\s*' + _reads('c', '!') + r'\)',
+    r'\.\s*map\s*\(\s*' + _reads('d') + r'\)\s*\.\s*unwrap_or(?:\s*\(\s*false\s*\)|_default\s*\(\s*\))',
+    r'\.\s*map\s*\(\s*' + _reads('e', '!') + r'\)\s*\.\s*unwrap_or\s*\(\s*true\s*\)',
+    r'\{\s*Ok\s*\(\s*(?P<f>\w+)\s*\)\s*if\s+(?P=f)\s*\.\s*success\s*\(\s*\)\s*=>[^{};]*?,\s*_\s*=>',
+)) + ')')
 HELD = re.compile(r'\blet\s+(\w+)\s*(?::[^=;]+)?=\s*\Z')
 DIE = re.compile(r'\bfn\s+\w+\s*\([^)]*\)\s*->\s*i32\s*\{\s*eprintln!\s*\(\s*"(?:[^"{}]+|\{\w+\}): \{\w+\}"\s*,?\s*\)\s*;'
-                 r'\s*\w+\s*\}')
+                 r'\s*\w+(?:\s*::\s*\w+)*\s*\}')
 
 
 class Succeeds:
-    """A `status(..)` call, its parentheses balanced, read only by `.is_ok_and(|s| s.success())`: at once, or through the
+    """A `status(..)` call, its parentheses balanced, read only by a SUCCESS form: at once, or through the
     `let` that holds it when that is the name's one use in its block."""
 
     @staticmethod
@@ -104,6 +119,14 @@ def run_controls():
         'succeeds': 'fn s(c: &mut Command) -> bool {\n    fleet_base::status(c.arg(f(")")))\n        .is_ok_and(|s| s.success())\n}\n',
         'succeeds, held by a let': 'fn s(c: &mut Command) -> i32 {\n    let ok = fleet_base::status(c.arg("x"));\n'
                                    '    if !ok.is_ok_and(|s| s.success()) {\n        return 1;\n    }\n    0\n}\n',
+        'succeeds, by map_or': 'fn s(c: &mut Command) -> bool { status(c).map_or(false, |s| s.success()) }\n',
+        'succeeds, negated map_or': 'fn s(c: &mut Command) -> bool { status(c).map_or(true, |s| !s.success()) }\n',
+        'succeeds, by map': 'fn s(c: &mut Command) -> bool { status(c).map(|s| s.success()).unwrap_or(false) }\n',
+        'succeeds, negated map': 'fn s(c: &mut Command) -> bool {\n    fleet_base::status(c.arg("x"))\n'
+                                 '        .map(|st| !st.success())\n        .unwrap_or(true)\n}\n',
+        'succeeds, by match': 'fn s(c: &mut Command) -> Result<(), String> {\n    match fleet_base::status(c) {\n'
+                              '        Ok(s) if s.success() => Ok(()),\n        _ => Err("no".into()),\n    }\n}\n',
+        'die, its code a path': 'fn usage(why: &str) -> i32 {\n    eprintln!("{ME}: {why}");\n    fleet_base::EX_USAGE\n}\n',
         'die': 'fn fail(msg: &str) -> i32 {\n    eprintln!("tool: {msg}");\n    1\n}\n',
     }
     clean = ('// SystemTime::now().duration_since(UNIX_EPOCH) in a comment\n'
@@ -112,6 +135,8 @@ def run_controls():
              'fn g(c: &mut Command) -> bool { fleet_base::status(c).inspect_err(|_| note()).is_ok_and(|s| s.success()) }\n'
              'fn h(c: &mut Command) -> i32 { let st = status(c); if st.as_ref().is_ok_and(|s| s.success()) { 0 } else { rc(st) } }\n'
              'fn k(c: &mut Command) -> i32 { let st = status(c); note(&st); i32::from(st.is_ok_and(|s| s.success())) }\n'
+             'fn m(c: &mut Command) -> bool { status(c).map_or(true, |s| s.success()) }\n'
+             'fn n(c: &mut Command) -> i32 { match status(c) { Ok(s) if s.success() => 0, Ok(_) => 1, Err(e) => rc(&e) } }\n'
              'fn die(msg: &str) -> i32 { crate::die("tool", 1, msg) }\n')
     bad = []
     with tempfile.TemporaryDirectory() as d:

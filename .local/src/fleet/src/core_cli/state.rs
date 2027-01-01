@@ -35,9 +35,10 @@ pub fn start_writer() -> Result<(), String> {
             )
         }
     };
-    match fleet_base::status(&mut cmd) {
-        Ok(s) if s.success() => Ok(()),
-        _ => Err(what),
+    if fleet_base::succeeds(&mut cmd) {
+        Ok(())
+    } else {
+        Err(what)
     }
 }
 
