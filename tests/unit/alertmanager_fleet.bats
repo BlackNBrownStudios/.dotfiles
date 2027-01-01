@@ -90,6 +90,22 @@ EOF
   named node-agent node-agent
 }
 
+@test "pods of one workload on one node are one line, and a second node is a second (ar-13352)" {
+  watchdog
+  # The 2026-12-31 series: KEDA ScaledJob pods, <workload>-<job suffix>-<pod suffix>, and their exporter's labels.
+  jq -n '[("sp2xq-t4k9w", "wwb22-7hn5c", "mx2mv-dx8l5") | {labels: {alertname: "ArcRunnerPodPendingOnNode", severity: "warning", fleet: "fix",
+      system: "ci", namespace: "arc-runners", node: "msi-b550", job: "kube-state-metrics", instance: "10.42.11.12:8080", pod: "forgejo-runner-\(.)"},
+      startsAt: "2026-12-31T23:20:00Z"}]' > "$STUB_DIR/fleet.json"
+  run "$BIN" --url https://am.example
+  assert_failure 1
+  assert_line "fleet=fix firing: ArcRunnerPodPendingOnNode forgejo-runner msi-b550"
+  assert_equal "$(grep -c '^since: ' <<< "$output")" 1
+  # NEGATIVE CONTROL: the same workload stuck on another node is another cause
+  jq '. + [.[0] | .labels.node = "deskslim-2"]' "$STUB_DIR/fleet.json" > "$STUB_DIR/f2" && mv "$STUB_DIR/f2" "$STUB_DIR/fleet.json"
+  run "$BIN" --url https://am.example
+  assert_line "fleet=fix firing: ArcRunnerPodPendingOnNode forgejo-runner deskslim-2; ArcRunnerPodPendingOnNode forgejo-runner msi-b550"
+}
+
 @test "many jobs waiting in one CI pool are one line, so triage files one red (ar-11295)" {
   watchdog
   # The 2026-12-22 series: nine home-config jobs waiting on the docker pool (ar-11180, ar-11269 to ar-11276).
