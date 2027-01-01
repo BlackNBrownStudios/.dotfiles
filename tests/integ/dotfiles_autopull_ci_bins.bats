@@ -376,8 +376,8 @@ gh_refuses() {
   run "$PULL" --now "$PUB"
   assert_success
   assert_line --partial "($why)"
-  # one call in the whole pass: its other reads wait too
-  assert_equal "$(grep -c '^gh ' "$NOTES_FIXTURE/calls.log")" 1
+  # one read in the whole pass: its others wait too (gh auth token asks GitHub nothing)
+  assert_equal "$(grep -cE '^gh (api|run) ' "$NOTES_FIXTURE/calls.log")" 1
   run grep -hF "$why" "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   assert_success
   # CI has the build and gh would answer, but the time is ahead
@@ -387,7 +387,7 @@ gh_refuses() {
   run "$PULL" --now "$PUB"
   assert_line --partial "($why)"
   assert_equal "$(cat "$PUB/f")" v1
-  run ! grep -q '^gh ' "$NOTES_FIXTURE/calls.log"
+  run ! grep -qE '^gh (api|run) ' "$NOTES_FIXTURE/calls.log"
   # NEGATIVE CONTROL: once it has passed, the next pass asks and moves
   sed -i "s/^[0-9]*/$(date +%s)/" "$(build_dir)/ci-gh-held"
   run "$PULL" --now "$PUB"
