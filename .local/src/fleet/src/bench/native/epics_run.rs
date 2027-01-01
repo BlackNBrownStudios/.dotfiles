@@ -80,7 +80,7 @@ fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String
         let items = s.spawn(|| all_items(r.cache));
         let projects = s.spawn(|| {
             epic_projects::read(&epic_projects::Reads {
-                projects_cmd: &conf::get("BENCH_PROJECTS_CMD"),
+                projects_cmd: &conf::get("BENCH_PROJECT_DIRS_CMD"),
                 roadmap_cmd: &conf::get("BENCH_ROADMAP_CMD"),
                 cache: Some(&r.cache.dir),
                 project,

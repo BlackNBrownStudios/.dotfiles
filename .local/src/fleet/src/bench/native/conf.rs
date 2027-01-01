@@ -77,6 +77,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ),
     ("BENCH_LESSONS_CMD", "outcome_lessons"),
     ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
+    ("BENCH_PROJECT_DIRS_CMD", "notes projects --dirs --json"),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
     ("BENCH_BOARD_IDS_CMD", "notes board --json"),
     ("BENCH_UPSERT_LOCK_WAIT", "120"),

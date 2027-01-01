@@ -1090,6 +1090,9 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
 fn print_once(req: Option<tabreq::Req>) -> i32 {
     // The Queue tab draws a `size` column; none of the verbs in main shows it.
     hub_core::queue::join_sizes();
+    // One page, one queue list: the store is written several times a minute, and each write
+    // during the print would otherwise list it again.
+    hub_core::queue::Memo::system().hold();
     let section = req.as_ref().and_then(|r| r.1.clone());
     let section = section.as_deref();
     let tab = req.map(|r| r.0);

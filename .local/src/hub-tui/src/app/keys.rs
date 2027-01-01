@@ -793,6 +793,8 @@ impl App {
         // One `fleet-bench reds` for Schedules and Alerts: whichever asks second waits for it.
         let reds = std::sync::OnceLock::new();
         let reds = &reds;
+        // The board Home read is the one Schedules joins its rows to; it is not read twice.
+        let board = self.tasks.as_ref();
         std::thread::scope(|s| {
             let sessions = s.spawn(|| {
                 use hub_core::session_table as table;
@@ -803,7 +805,16 @@ impl App {
             let read_reds = move || reds.get_or_init(|| hub_core::reds::read(runner)).clone();
             let schedules = s.spawn(move || {
                 let paths = hub_core::fleet::Paths::from_env();
-                hub_core::schedules::read_with(&paths, runner, || read_reds().map(|r| r.open))
+                hub_core::schedules::read_with(
+                    &paths,
+                    runner,
+                    || read_reds().map(|r| r.open),
+                    || {
+                        board
+                            .cloned()
+                            .unwrap_or_else(|| hub_core::tasks::feed(runner))
+                    },
+                )
             });
             let releases = s.spawn(|| hub_core::releases::read(runner, &items));
             let trader = s.spawn(move || hub_core::money::trader_today_from_prom(now));

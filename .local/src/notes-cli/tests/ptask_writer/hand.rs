@@ -201,6 +201,21 @@ fn a_game_with_no_version_of_its_own_is_on_its_parents_version_and_window() {
     ok(&out);
     let stats = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(stats.contains(r#""version_parent":"demo""#), "{stats}");
+    // `--dirs` lists the same projects, and where each is, with none of the counts.
+    let array = |args: &[&str]| -> Vec<serde_json::Value> {
+        let out = h.run(args);
+        ok(&out);
+        serde_json::from_slice(&out.stdout).expect("a JSON array")
+    };
+    let place = |v: &serde_json::Value| serde_json::json!({"profile": v["profile"], "name": v["name"], "dir": v["dir"]});
+    let counted = array(&["projects", "--stats", "--json"]);
+    let dirs = array(&["projects", "--dirs", "--json"]);
+    assert!(dirs.len() > 1, "{dirs:?}");
+    assert_eq!(dirs, counted.iter().map(place).collect::<Vec<_>>());
+    let one = array(&["projects", "--dirs", "game", "--json"]);
+    assert_eq!(one.len(), 1, "{one:?}");
+    assert_eq!(one[0]["name"], "game");
+    assert!(array(&["projects", "--dirs", "nosuch", "--json"]).is_empty());
     // A game has no window of its own to commit.
     let out = h.run(&["projects", "--commit", "game"]);
     assert!(!out.status.success());
