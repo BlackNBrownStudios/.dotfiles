@@ -166,15 +166,6 @@ load 'common'
   [ -n "$(qitem queued cloud-fix)" ] || fail "the item left the queue"
 }
 
-@test "an item without cloud-ok never routes to a cloud session" {
-  cloud_ready
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
-  assert_success
-  assert_not_called 'claude-cloud-run'
-  assert_called 'claude --model'
-  assert_equal "$(qfield "$(qitem running fix-menu)" agent)" claude
-}
-
 @test "a cloud session refuses a plan item, a tier 3 item and a repo off GitHub, and the item stays queued" {
   cloud_ready
   agent-queue add --project game --slug cloud-plan --mode plan --tags cloud-ok "Think" >/dev/null

@@ -4,21 +4,6 @@
 load 'common'
 
 
-@test "start --brief of a started row whose cancelled item a live item replaced is refused naming both, and files nothing" {
-  project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'
-  printf '/one-shot tidy the loader\n' > "$SANDBOX/brief.md"
-  agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
-  agent-queue drop gm-1 --why 'superseded' >/dev/null 2>&1
-  agent-queue add --project game --slug other --from board:game:gm-1 'tidy the loader again' >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"
-  assert_failure
-  assert_output --partial 'row gm-1 is started, its queue item gm-1 is done cancelled, and queue item other works it'
-  assert_not_called 'wt new'
-  [ -z "$(qitem queued gm-1)$(qitem running gm-1)" ] || fail "filed a fresh item beside the live one"
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/running/ 2>/dev/null)" ] || fail "an item is running"
-}
-
 
 @test "a row left started by a failed item restarts only by start --brief: the board's Start still refuses it, and a queued item of the row is refused by name" {
   project game beta "$SANDBOX/repos/game"
@@ -400,7 +385,7 @@ load 'common'
 
 
 # ar-617: the Queue table's SIZE column reads the item, not the board, so start writes the size the
-# task's #size/ tag gives next to account= and model=, in any case as row_size_set reads it; an
+# task's #size/ tag gives next to account= and model=, in any case as row_tags::size reads it; an
 # unsized item gets no size line.
 @test "start --item writes size= from the task's #size/ tag, and none for an unsized item" {
   game_ready

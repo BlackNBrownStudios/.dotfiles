@@ -4,6 +4,7 @@
 //! read, and past HANDOFF_AFTER the hand-off.
 
 use super::{Gate, Land};
+use crate::gh_wrap::poll_gap;
 use crate::land::gate::ctx::{cut, git, Ctx};
 use crate::land::gate::overlay;
 
@@ -22,11 +23,10 @@ impl Land {
                 return got;
             };
             println!(
-                "overlay: #{} waits for the tests.yml run that builds {}'s tip {}, a read per {}s",
+                "overlay: #{} waits for the tests.yml run that builds {}'s tip {}",
                 self.c.pr,
                 self.c.onto(),
-                cut(&tip),
-                self.k.pending_poll
+                cut(&tip)
             );
             self.tip_wait(&tip, deadline)?;
         }
@@ -34,10 +34,11 @@ impl Land {
 
     /// Wait until the run on TIP kept its build or ended, the base moved on to a tip with a build of its own, or DEADLINE.
     fn tip_wait(&mut self, tip: &str, deadline: u64) -> Gate {
+        let start = self.secs();
         while self.secs() < deadline {
             self.wait_handoff("base build")?;
             // A run sends no event an unattended landing can wait on.
-            self.nap(self.k.pending_poll);
+            self.nap(poll_gap(self.secs().saturating_sub(start)));
             if self.c.fetch(".", &[&self.c.remote]).is_ok()
                 && git(&["rev-parse", &self.c.onto()]).is_ok_and(|now| now != tip)
             {

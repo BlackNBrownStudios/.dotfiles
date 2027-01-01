@@ -11,6 +11,7 @@ use super::kickcycle::{
     gate, hosts_write, kick_cache, live_total, pass_order, run_queue, runnable, start_failed_end,
     start_items, start_units, sync_sprint_tags, unpark_pr_waits,
 };
+use super::pace::has_tag;
 use super::pass::{
     pass_begin, pass_mark, pass_reset, pass_room, room_reads_said, room_said, settle,
 };
@@ -468,9 +469,13 @@ fn store_shown(args: &[&str]) {
 /// lib/pass.sh:407 `kick_start`: one kick round past its lock: the dispatch hold, PR waits, green reaps and job
 /// items (which take no run unit, so they start before the room is read, ar-12166), the gates once a kick, the
 /// live sessions and room, then the starts of what is queued (run_queue). Only a clean end with no outcome is
-/// settled here, so the unit declares one and agentctl does not read the run as STALLED (ar-6548).
+/// settled here, so the unit declares one and agentctl does not read the run as STALLED (ar-6548). Under the
+/// dispatch hold the green reap still runs: a green PR's land is finished work the hold leaves to run, and
+/// without the kick it waits 15 to 30 minutes for the timed reap (settle_tree.rs machine_down, ar-13075). A
+/// runnable review goes on past it too, and run_queue starts it alone (review_floor_start).
 fn kick_start(pass: &mut Pass) -> Result<i32, String> {
-    if verbs::held("dispatch") {
+    if verbs::held("dispatch") && !review_waits(pass) {
+        green_reap(pass)?;
         return settle(
             pass,
             "NOOP",
@@ -521,13 +526,18 @@ fn kick_start(pass: &mut Pass) -> Result<i32, String> {
     Ok(rc)
 }
 
+/// Whether a validate item the dispatch hold does not keep is runnable; a queue that does not read says so.
+fn review_waits(pass: &mut Pass) -> bool {
+    super::gate::hold_why(true).is_empty()
+        && runnable(pass, true).is_ok_and(|q| q.iter().any(|it| has_tag(it, "validate")))
+}
+
 /// kick_start's reads before the room: PR waits, green reaps and job items (no run unit, ar-12166), the gates.
 fn kick_first_reads(pass: &mut Pass) -> Result<(), String> {
     let lead = pass.kick.round.clone();
     unpark_pr_waits(pass)?;
     pass_mark(pass, &format!("{lead}pr waits"))?;
-    store_shown(&["green-reap", "--bin", &sys::own_tool()]);
-    pass_mark(pass, &format!("{lead}green reap"))?;
+    green_reap(pass)?;
     store_shown(&["start-jobs"]);
     pass_mark(pass, &format!("{lead}jobs"))?;
     // The gates once a kick, in its first round: a later round starts queue items, which no gate read holds (ar-7539).
@@ -536,6 +546,13 @@ fn kick_first_reads(pass: &mut Pass) -> Result<(), String> {
         pass_mark(pass, "gates")?;
     }
     Ok(())
+}
+
+/// The kick's start of the reap that lands a PR that just turned green (greenreap.rs).
+fn green_reap(pass: &mut Pass) -> Result<(), String> {
+    store_shown(&["green-reap", "--bin", &sys::own_tool()]);
+    let step = format!("{}green reap", pass.kick.round);
+    pass_mark(pass, &step).map(drop)
 }
 
 /// lib/pass.sh:446 `kick_serves`; round_wait (P237c) calls it: rc 0 when a wake beside a round's launches is
@@ -559,6 +576,7 @@ struct Kept {
     reads: String,
     wake: String,
     human: bool,
+    review: bool,
     gated: bool,
     queue_held: String,
     checkout_held: String,
@@ -578,6 +596,7 @@ impl Kept {
             reads: std::mem::take(&mut r.room_reads),
             wake: r.kick_wake.clone(),
             human: std::mem::take(&mut r.human_pass),
+            review: std::mem::take(&mut r.review_pass),
             gated: std::mem::take(&mut r.run_gated),
             queue_held: std::mem::take(&mut r.queue_held),
             checkout_held: std::mem::take(&mut r.checkout_held),
@@ -601,6 +620,7 @@ impl Kept {
         r.room_reads = self.reads;
         r.kick_wake = self.wake;
         r.human_pass = self.human;
+        r.review_pass = self.review;
         r.run_gated = self.gated;
         r.queue_held = self.queue_held;
         r.checkout_held = self.checkout_held;
