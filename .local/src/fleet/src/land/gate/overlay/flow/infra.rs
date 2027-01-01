@@ -43,11 +43,11 @@ fn a_head_that_deletes_a_file_home_config_runs_from_the_checkout_is_refused_nami
     // ar-13441: the fleet-worker role runs tests/bootstrap.sh, which is in no command dir, so its deletion passed.
     let mut f = Fx::new("ov-infra-checkout");
     f.private_main("a\nb\n");
-    f.head_deletes("tests/bootstrap.sh", TOOL);
+    f.head_deletes("tests/harness", TOOL);
     let task = "ansible/roles/fleet-worker/tasks/main.yml";
     f.home_config_has(
         task,
-        "  command: \"{{ ansible_env.HOME }}/.dotfiles/tests/bootstrap.sh\"\n",
+        "  command: \"{{ ansible_env.HOME }}/.dotfiles/tests/harness\"\n",
     );
     // A stowed file is named by its $HOME path too.
     f.head_deletes(".config/systemd/user/asr.service", "[Unit]\n");
@@ -56,11 +56,11 @@ fn a_head_that_deletes_a_file_home_config_runs_from_the_checkout_is_refused_nami
         unit,
         "  path: \"{{ ansible_env.HOME }}/.config/systemd/user/asr.service\"\n",
     );
-    // Its own tests/bootstrap.sh is another file.
-    f.home_config_has("scripts/ci", "#!/bin/sh\ntests/bootstrap.sh\n");
+    // Its own tests/harness is another file.
+    f.home_config_has("scripts/ci", "#!/bin/sh\ntests/harness\n");
     let why = f.refused();
     assert!(
-        why.contains(&format!("home-config {task} runs tests/bootstrap.sh")),
+        why.contains(&format!("home-config {task} runs tests/harness")),
         "{why}"
     );
     assert!(
