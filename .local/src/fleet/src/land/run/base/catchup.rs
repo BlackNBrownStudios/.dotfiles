@@ -622,19 +622,27 @@ fn ready_dir(tag: &str, ready: Option<&str>) -> String {
 #[test]
 fn a_clone_whose_repo_declares_a_ready_command_runs_it_before_the_push_ar_13411() {
     let s = Script::new();
-    s.ok("sh -c pnpm install --frozen-lockfile", "");
+    s.ok("timeout 900 sh -ec pnpm install --frozen-lockfile", "");
     let dir = ready_dir("runs", Some("pnpm install --frozen-lockfile\n"));
     let mut l = landing(&s, LOOSE);
     l.c.clone = true;
     assert_eq!(l.ready_clone(&dir), Ok(()));
-    assert_eq!(s.count("sh -c pnpm install --frozen-lockfile"), 1);
+    assert_eq!(
+        s.count("timeout 900 sh -ec pnpm install --frozen-lockfile"),
+        1
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_failed_ready_command_stops_the_landing_at_push_naming_its_last_line_ar_13411() {
     let s = Script::new();
-    s.on("sh -c pnpm install", 1, "", "ERR_PNPM_NO_LOCKFILE\n");
+    s.on(
+        "timeout 900 sh -ec pnpm install",
+        1,
+        "",
+        "ERR_PNPM_NO_LOCKFILE\n",
+    );
     let dir = ready_dir("fails", Some("pnpm install"));
     let mut l = landing(&s, LOOSE);
     l.c.clone = true;
@@ -658,7 +666,7 @@ fn no_ready_file_or_no_clone_runs_nothing_ar_13411() {
     let declared = ready_dir("own", Some("pnpm install"));
     l.c.clone = false;
     assert_eq!(l.ready_clone(&declared), Ok(()));
-    assert_eq!(s.count("sh -c"), 0);
+    assert_eq!(s.count("timeout 900 sh -ec"), 0);
     let _ = std::fs::remove_dir_all(&bare);
     let _ = std::fs::remove_dir_all(&declared);
 }

@@ -41,6 +41,8 @@ const WORKFLOWS: [&str; 3] = [
     ".gitea/workflows",
 ];
 /// Lines of a refused push's output shown.
+/// Seconds a clone's ready command may run; a hung install must end the landing, not hold it (no p99 measured yet: a first bound).
+const READY_LIMIT: &str = "900";
 const PUSH_SHOW: usize = 40; // mechanism: a hook's last screen, whatever it printed before
 
 /// The waits and tries of a landing. Each has its default here, and an `AGENT_LAND_<NAME>` override that a test sets.
@@ -325,7 +327,7 @@ impl Land {
         git(&args).is_ok_and(|out| !out.is_empty())
     }
 
-    /// Ready a clone this run made, as the repo declares: the command in its `.agent-land/ready`, run by `sh -c` in DIR
+    /// Ready a clone this run made, as the repo declares: the command in its `.agent-land/ready`, run by `sh -ec` in DIR, stdin closed and bounded by READY_LIMIT (exit 124 is its timeout),
     /// before a push, so the repo's pre-push hook finds what it needs (platform: `pnpm install`, for `turbo`). A clone
     /// is sparse and never installs (ar-13411); a repo with no such file, or a checkout that is not a clone, is left
     /// as it is. A failure stops the landing at push, naming the command's last line.
@@ -342,8 +344,9 @@ impl Land {
             return Ok(());
         }
         eprintln!("agent-land: readying the clone: {text}");
-        let (rc, out, err) = run(std::process::Command::new("sh")
-            .args(["-c", text])
+        let (rc, out, err) = run(std::process::Command::new("timeout")
+            .args([READY_LIMIT, "sh", "-ec", text])
+            .stdin(std::process::Stdio::null())
             .current_dir(dir));
         if rc == 0 {
             return Ok(());
