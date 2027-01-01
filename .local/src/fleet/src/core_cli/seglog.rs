@@ -4,18 +4,64 @@
 //! - `append PATH`: stdin added to this machine's live segment, sealed first at the registry's cap.
 //! - `read PATH`: every line of the log on stdout, every machine's.
 //! - `adopt PATH`: the one-file log moved into a sealed segment; nothing to do when it is not there.
+//!   Refused while a watch's probe still opens PATH itself. Why: the adopt of `shepherd/watch.log` left
+//!   the coordinator-gone probe reading no file, and it tripped with no coordinator gone (ar-13452).
 //!
 //! Exit 1 and why on stderr when the log could not be written or read; 3 from `read` when there is no
 //! such log yet, so a caller never takes a failed read for an empty log.
 
 use super::usage;
 use agent_core::seglog::{cap_bytes, Log};
-use std::io::{Read, Write};
+use std::io::{Error, Read, Write};
 use std::path::Path;
+use yaml_rust2::YamlLoader;
 
 /// `read`'s exit when the log is not there.
 // mechanism: an exit code of the CLI's contract, no operator choice
 const NO_LOG: i32 = 3;
+
+/// The watches under `dir` whose probe names `log` by its one-file path and not through `seglog read`,
+/// so moving the log blinds them. The path is matched by its last two parts: a probe spells the store's
+/// root its own way (`$HOME/.agent`, `~/.agent`, `store_dir`). A manifest that is no YAML is skipped:
+/// Sentinel shows it as an ERROR of its own.
+fn blinded(log: &Path, dir: &Path) -> std::io::Result<Vec<String>> {
+    let parts: Vec<_> = log.iter().map(|p| p.to_string_lossy()).collect();
+    let name = parts[parts.len().saturating_sub(2)..].join("/");
+    let entries = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        r => r?,
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_none_or(|x| x != "yaml") {
+            continue;
+        }
+        let Ok(docs) = YamlLoader::load_from_str(&std::fs::read_to_string(&path)?) else {
+            continue;
+        };
+        let probe = docs.first().and_then(|d| d["expect_cmd"].as_str());
+        if probe.is_some_and(|c| c.contains(&name) && !c.contains("seglog read")) {
+            out.push(path.display().to_string());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// `adopt`, once no watch under `watches` would be left reading a file that is gone.
+fn adopt(path: &Path, log: &Log, host: &str, watches: &Path) -> std::io::Result<()> {
+    if path.is_file() {
+        let blind = blinded(path, watches)?;
+        if !blind.is_empty() {
+            return Err(Error::other(format!(
+                "not moved, a watch's probe still opens it: {}. Have each read it with `agent-core seglog read`, then run this again",
+                blind.join(", ")
+            )));
+        }
+    }
+    log.adopt(host).map(|_| ())
+}
 
 fn act(verb: &str, path: &str) -> std::io::Result<()> {
     let log = Log::at(Path::new(path))?;
@@ -26,7 +72,10 @@ fn act(verb: &str, path: &str) -> std::io::Result<()> {
             std::io::stdin().read_to_end(&mut text)?;
             log.append(&host(), text, cap_bytes())
         }
-        "adopt" => log.adopt(&host()).map(|_| ()),
+        "adopt" => {
+            let watches = agent_core::store::path("watches");
+            adopt(Path::new(path), &log, &host(), &watches)
+        }
         _ => match std::io::stdout().write_all(log.read()?.as_bytes()) {
             // The reader has all it wants (`| head`).
             Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
@@ -84,5 +133,34 @@ mod tests {
         assert_eq!(code(&["adopt", path]), 0);
         assert!(!log.exists());
         assert_eq!(code(&["read", path]), 0);
+    }
+
+    #[test]
+    fn adopt_waits_for_a_watch_that_opens_the_log_itself() {
+        let d = Scratch::new("core-seglog-watch");
+        let (dir, watches) = (d.join("shepherd"), d.join("watches"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&watches).unwrap();
+        let path = dir.join("watch.log");
+        std::fs::write(&path, "old\n").unwrap();
+        let log = Log::at(&path).unwrap();
+        let watch = |cmd: &str| {
+            let text =
+                format!("name: w\nwhere: ~/.agent/shepherd/watch.log\nexpect_cmd: >-\n  {cmd}\n");
+            std::fs::write(watches.join("w.yaml"), text).unwrap();
+        };
+
+        watch(r#"log="$HOME/.agent/shepherd/watch.log"; [ -r "$log" ] || exit 2"#);
+        let e = adopt(&path, &log, "razer", &watches)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("w.yaml"), "{e}");
+        assert!(path.exists());
+
+        // NEGATIVE CONTROL: a probe on the reader, and prose that names the log, hold nothing.
+        watch(r#"log="$HOME/.agent/shepherd/watch.log"; agent-core seglog read "$log""#);
+        adopt(&path, &log, "razer", &watches).unwrap();
+        assert!(!path.exists());
+        assert_eq!(log.read().unwrap(), "old\n");
     }
 }
