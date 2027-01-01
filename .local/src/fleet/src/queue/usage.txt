@@ -121,6 +121,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       one open phase filed (add --plan), an epic: new proposed (planapproved.rs)
   codex-stop      the Codex Stop hook: the hook JSON on stdin; a fleet run whose $AGENT_QUEUE_ITEM is running with no PR, no
       pending ask filed for it and this thread among its sessions gets one block naming how to close it (codexstop.rs)
+  first-edit      the Claude PreToolUse hook on the edit tools: the hook JSON on stdin; an attended session with no queue item
+      is told once, at its first edit, to record its work with add --running; never denies (firstedit.rs)
   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
       hold/<resource> nightly/<repo>[/<YYYY-MM-DD>] ci/<owner>/<repo>/<workflow file>/<sha>; an at/ in neither form (a date-only at/2026-12-31) is dead, so dispatch holds its row (ar-10069); any other tag is "none". --all: every gate tag on the board's open rows
