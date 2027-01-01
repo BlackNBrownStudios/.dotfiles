@@ -483,15 +483,11 @@ fn a_keyed_row_and_a_rule_no_route_maps_carry_no_move() {
         row("gm-1", "").replace("fix(game): x", keyed),
         row("gm-2", ""),
     ];
-    let read: Vec<String> = said(&f, &rows)
-        .iter()
-        .map(|l| l.split(':').next().unwrap_or_default().to_string())
-        .collect();
     assert_eq!(
-        read,
+        said(&f, &rows),
         [
-            "gm-1 skipped, fleet-triage triage, its route, live",
-            "gm-2 skipped, none, unowned",
+            "gm-1 skipped, fleet-triage triage, its route, live: judge: auth: no reason",
+            "gm-2 skipped, none, unowned: judge: fits: no reason: a rule no route maps",
         ]
     );
 }
