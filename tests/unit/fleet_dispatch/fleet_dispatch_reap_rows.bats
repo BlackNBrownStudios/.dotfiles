@@ -363,39 +363,6 @@ rerun_item() {
   assert_failure
 }
 
-@test "reap settles a hold, later or keep pick from its option: the row stays with agents dated DISPATCH_HELD_DAYS out, or drops on a skip note, and no sheet asks again (ar-13135)" {
-  settle_fixture
-  local d="$HOME/.agent/asks/game" day; day=$(date -d '+7 days' +%F)
-  ask held1 answered human approval '' 'hold'
-  printf 'options: approve|hold\noption_notes: this change merges|nothing merges and the PR stays open\n' >> "$d/held1.md"
-  ask later1 answered human question '' 'later'
-  printf 'options: done|later\noption_notes: you set it up|keep Play purchases off\n' >> "$d/later1.md"
-  ask keep1 answered human question '' 'keep'
-  printf 'options: go|keep\noption_notes: flip it|skip the flip, GitHub stays\n' >> "$d/keep1.md"
-  ask later2 answered judge question '' 'later'
-  printf 'options: go|later\noption_notes: go now|wait for capacity\n' >> "$d/later2.md"
-  row game agent gm-1 "- [ ] feat(game): protected merge $T #ask/held1/approve <!-- id:gm-1 -->"
-  row game agent gm-2 "- [ ] feat(game): sell hats $T #ask/later1/done <!-- id:gm-2 -->"
-  row game agent gm-3 "- [ ] feat(game): flip the forge $T #ask/keep1/go <!-- id:gm-3 -->"
-  row game agent gm-4 "- [ ] feat(game): judge deferred $T #ask/later2/go <!-- id:gm-4 -->"
-  run dispatch_store answered-gates </dev/null
-  assert_success
-  local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
-  # NEGATIVE CONTROL: before ar-13135 gm-1, gm-2 and gm-4 each went on a new decision sheet (cQBIze, Oi2EHX)
-  for id in gm-1 gm-2 gm-4; do
-    grep -q "^- \[ \] .*#at/$day/0900 <!-- id:$id -->" <<<"$rows" || fail "$id not held: $rows"
-    grep -q "held game row $id on #at/$day/0900: " "$FLEET_DISPATCH_JOURNAL" || fail "$id: $(cat "$FLEET_DISPATCH_JOURNAL")"
-  done
-  run grep -E '#ask/(held1|later1|later2)' <<<"$rows"
-  assert_failure
-  grep -q 'held game row gm-1 on .*: the human answered "hold: nothing merges and the PR stays open" to ask held1' "$FLEET_DISPATCH_JOURNAL"
-  # the human's keep whose meaning opens with a skip drops, as any skip pick does
-  grep -q '^- \[x\] feat(game): flip the forge .*dropped: the human answered "keep: skip the flip, GitHub stays" to ask keep1' <<<"$rows"
-  [ ! -e "$d/sheet1.md" ] || fail "a sheet asked again: $(cat "$d/sheet1.md")"
-  run grep '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-}
-
 @test "reap: a re-post routed to a sheet row (or joining one) gates the row on that ask once, and an _unscoped ask is posed in the row's project (ar-5747, ar-8573)" {
   settle_fixture
   local d="$HOME/.agent/asks"

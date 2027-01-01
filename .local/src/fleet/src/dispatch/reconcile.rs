@@ -844,50 +844,19 @@ impl Gates<'_> {
         }
     }
 
-    /// settle_other_answer: an answered ask that is no decision sheet, its gate still dead: the human's skip drops the
-    /// row (their words, or the meaning of the option they picked when it opens with a skip, so "run it, do not cancel
-    /// the deploy" is none); a pick of a hold, later or keep option is already a decision, so the row stays with
-    /// agents, dated (held); any other answer, or a skip from the judge or an agent, puts it on the sheet (P15,
-    /// ar-7844). Before ar-13135 a hold went on the sheet too, and came back as a new question within minutes.
+    /// settle_other_answer: an answered ask that is no decision sheet, its gate still dead, settled as other_verdict
+    /// reads it.
     fn other_answer(&mut self, l: &Line) {
-        let mut ans = field(l.ask, "answer").to_string();
-        let mut skip = Ere::icase(SETTLE_SKIP).is_match(&ans);
         let pick = ask_read(self.pass, &["answer-names", l.aid]).unwrap_or_default();
-        let wait = HELD_PICKS.contains(&pick.to_lowercase().as_str());
-        if !pick.is_empty() && !pick.contains('\n') {
-            let notes: Vec<&str> = field(l.ask, "option_notes").split('|').collect();
-            let options = field(l.ask, "options").split('|');
-            let lead = Ere::icase(&format!("^[[:space:]]*{SETTLE_SKIP}"));
-            if let Some(note) = options
-                .zip(notes.iter().chain(std::iter::repeat(&"")))
-                .find(|(o, n)| o.to_lowercase() == pick.to_lowercase() && !n.is_empty())
-                .map(|(_, n)| *n)
-            {
-                if ans.to_lowercase() == pick.to_lowercase() {
-                    ans = format!("{ans}: {note}");
-                }
-                skip |= lead.is_match(note);
-            }
-        }
-        let ans = plain(&ans, 160);
-        // Unset is the human, as the judge reads it (ask/judge.rs).
-        let by = field(l.ask, "answered_by");
-        let human = by.is_empty() || by == "human";
-        let who = if human {
-            "the human".to_string()
-        } else {
-            format!("the {by}")
-        };
+        let (verdict, who, ans) = other_verdict(l.ask, &pick);
         let why = format!(
             "{who} answered \"{ans}\" to ask {}, and #{} waited on another answer",
             l.aid, l.g
         );
-        if skip && human {
-            l.drop(&why);
-        } else if wait {
-            held(l, &why);
-        } else {
-            self.sheet_dead(l, &why);
+        match verdict {
+            Other::Drop => l.drop(&why),
+            Other::Held => held(l, &why),
+            Other::Sheet => self.sheet_dead(l, &why),
         }
     }
 
@@ -908,6 +877,60 @@ impl Gates<'_> {
             say(TOOL, &format!("settle_answered_gates: {} row {} did not join its board's decision sheet ({why})", l.p, l.id));
         }
     }
+}
+
+/// What an answer on a dead gate's ask that is no decision sheet does to its row.
+#[derive(Debug, PartialEq)]
+enum Other {
+    /// The human's skip: the row drops.
+    Drop,
+    /// A hold, later or keep pick: the row stays with agents, dated, and nothing asks again (held).
+    Held,
+    /// Any other answer: the row goes on the decision sheet (sheet_dead).
+    Sheet,
+}
+
+/// other_verdict: the human's skip drops the row (their words, or the meaning of the option they picked when it opens
+/// with a skip, so "run it, do not cancel the deploy" is none); a pick of a hold, later or keep option, by anyone, is
+/// already a decision, so the row is held; any other answer, or a skip from the judge or an agent, puts it on the
+/// sheet (P15, ar-7844). Before ar-13135 a hold went on the sheet too, and came back as a new question within minutes.
+/// `pick` is agent-ask answer-names' slug. Also who answered and the answer as a why quotes it, a bare slug with
+/// its meaning.
+fn other_verdict(ask: &str, pick: &str) -> (Other, String, String) {
+    let mut ans = field(ask, "answer").to_string();
+    let mut skip = Ere::icase(SETTLE_SKIP).is_match(&ans);
+    let pick = pick.to_lowercase();
+    if !pick.is_empty() && !pick.contains('\n') {
+        let notes: Vec<&str> = field(ask, "option_notes").split('|').collect();
+        let options = field(ask, "options").split('|');
+        let lead = Ere::icase(&format!("^[[:space:]]*{SETTLE_SKIP}"));
+        if let Some(note) = options
+            .zip(notes.iter().chain(std::iter::repeat(&"")))
+            .find(|(o, n)| o.to_lowercase() == pick && !n.is_empty())
+            .map(|(_, n)| *n)
+        {
+            if ans.to_lowercase() == pick {
+                ans = format!("{ans}: {note}");
+            }
+            skip |= lead.is_match(note);
+        }
+    }
+    // Unset is the human, as the judge reads it (ask/judge.rs).
+    let by = field(ask, "answered_by");
+    let human = by.is_empty() || by == "human";
+    let who = if human {
+        "the human".to_string()
+    } else {
+        format!("the {by}")
+    };
+    let verdict = if skip && human {
+        Other::Drop
+    } else if HELD_PICKS.contains(&pick.as_str()) {
+        Other::Held
+    } else {
+        Other::Sheet
+    };
+    (verdict, who, plain(&ans, 160))
 }
 
 /// held: a row whose ask was answered with a hold, later or keep option stays with agents, its dead gate swapped
@@ -1214,6 +1237,96 @@ mod tests {
                 && cancelled_moot("premise gone")
                 && !cancelled_moot("mooted")
         );
+    }
+
+    #[test]
+    fn a_hold_later_or_keep_pick_holds_the_row_a_skip_pick_drops_it_and_no_other_answer_is_spared_the_sheet(
+    ) {
+        let ask = |by: &str, ans: &str, opts: &str, notes: &str| {
+            format!("status: answered\nanswered_by: {by}\nanswer: {ans}\noptions: {opts}\noption_notes: {notes}\n")
+        };
+        // The 2026-12-31 answers: EcznV6's hold, yXUaBv's hold and 3vmb0q's later each went on a new sheet before ar-13135.
+        let ecznv6 = ask(
+            "human",
+            "hold",
+            "approve|hold",
+            "this change merges|nothing merges and the PR stays open",
+        );
+        let yxuabv = ask(
+            "human",
+            "hold",
+            "go|hold|later",
+            "flip anyway|keep public dotfiles GitHub-first; tick P6 dropped|park P6",
+        );
+        let vmb0q = ask(
+            "human",
+            "later",
+            "done|later",
+            "you set it up|keep Play purchases off",
+        );
+        let keep_skip = ask(
+            "human",
+            "keep",
+            "go|keep",
+            "flip it|skip the flip, GitHub stays",
+        );
+        let judge_later = ask("judge", "later", "go|later", "go now|wait for capacity");
+        let judge_skip = ask("judge", "b", "a|b", "go|skip it");
+        let other = ask("human", "a", "a|b", "keep it held until I say now|go");
+        let cases = [
+            (
+                &ecznv6,
+                "hold",
+                Other::Held,
+                "the human",
+                "hold: nothing merges and the PR stays open",
+            ),
+            (
+                &yxuabv,
+                "HOLD",
+                Other::Held,
+                "the human",
+                "hold: keep public dotfiles GitHub-first; tick P6 dropped",
+            ),
+            (
+                &vmb0q,
+                "later",
+                Other::Held,
+                "the human",
+                "later: keep Play purchases off",
+            ),
+            (
+                &keep_skip,
+                "keep",
+                Other::Drop,
+                "the human",
+                "keep: skip the flip, GitHub stays",
+            ),
+            (
+                &judge_later,
+                "later",
+                Other::Held,
+                "the judge",
+                "later: wait for capacity",
+            ),
+            (&judge_skip, "b", Other::Sheet, "the judge", "b: skip it"),
+            (
+                &other,
+                "a",
+                Other::Sheet,
+                "the human",
+                "a: keep it held until I say now",
+            ),
+            (&vmb0q, "", Other::Sheet, "the human", "later"),
+        ];
+        for (a, pick, want, who, ans) in cases {
+            let (v, w, s) = other_verdict(a, pick);
+            assert_eq!(
+                (v, w.as_str(), s.as_str()),
+                (want, who, ans),
+                "{pick:?} on {a:?}"
+            );
+        }
     }
 
     #[test]
