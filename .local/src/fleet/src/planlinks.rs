@@ -254,6 +254,18 @@ pub fn recent_transcripts(home: &str, quiet_min: i64) -> HashSet<String> {
 /// session's, and an add --plan on it would queue its phases a second time. None when the ledger or
 /// the sessions cannot be read: a blind pass acts on nothing.
 pub fn unheld(l: &Ledger, f: &dyn Feeds, recent: &HashSet<String>) -> Option<Vec<Value>> {
+    Some(
+        newest_held(l, f, recent)?
+            .into_iter()
+            .filter_map(|(e, held)| (!held).then_some(e))
+            .collect(),
+    )
+}
+
+/// The newest approval of each plan file name that names a plan, and whether a session holds it: one
+/// of its approving sessions runs, or the newest one wrote its transcript inside `recent`. None when the
+/// ledger or the sessions cannot be read.
+fn newest_held(l: &Ledger, f: &dyn Feeds, recent: &HashSet<String>) -> Option<Vec<(Value, bool)>> {
     if l.is_empty() {
         return Some(Vec::new());
     }
@@ -262,14 +274,13 @@ pub fn unheld(l: &Ledger, f: &dyn Feeds, recent: &HashSet<String>) -> Option<Vec
     Some(
         by_plan(l.entries()?)
             .into_iter()
-            .filter(|g| {
-                !g.iter()
-                    .any(|e| e.at("session").as_str().is_some_and(|s| live.contains(s)))
-            })
-            .filter_map(newest)
-            .filter(|e| {
-                !text_at(e, "plan").is_empty()
-                    && !recent.contains(&format!("{}.jsonl", text_at(e, "session")))
+            .filter_map(|g| {
+                let running = g
+                    .iter()
+                    .any(|e| e.at("session").as_str().is_some_and(|s| live.contains(s)));
+                let e = newest(g)?;
+                let quiet = !recent.contains(&format!("{}.jsonl", text_at(&e, "session")));
+                (!text_at(&e, "plan").is_empty()).then_some((e, running || !quiet))
             })
             .collect(),
     )
@@ -282,6 +293,16 @@ fn has_open_phase(plan: &str) -> bool {
 fn items_of(listing: &str) -> Option<Vec<Item>> {
     let values = slurp(listing, "the queue")?;
     Some(values.iter().map(Item::from_json).collect())
+}
+
+/// An active item carries the plan of `approval`: it names the plan, or it is `running` and its
+/// `sessions:` lists the session that approved it (see [`orphaned`]).
+fn item_carries(items: &[Item], approval: &Value) -> bool {
+    let plan = text_at(approval, "plan");
+    let sid = text_at(approval, "session");
+    items
+        .iter()
+        .any(|i| i.names_plan(&plan) || (i.state == "running" && i.builds_for(&sid)))
 }
 
 /// plans_orphaned: each unheld plan with an open phase that no active queue item carries: an approved
@@ -299,14 +320,7 @@ pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
     Some(
         unheld
             .into_iter()
-            .filter(|l| {
-                let plan = text_at(l, "plan");
-                let sid = text_at(l, "session");
-                !items
-                    .iter()
-                    .any(|i| i.names_plan(&plan) || (i.state == "running" && i.builds_for(&sid)))
-                    && has_open_phase(&plan)
-            })
+            .filter(|l| !item_carries(&items, l) && has_open_phase(&text_at(l, "plan")))
             .collect(),
     )
 }
@@ -404,15 +418,25 @@ fn filed_covers(filed: &str, plan: &str) -> bool {
     })
 }
 
-/// plan_carried: the board carries an orphaned plan's open phases: a row ([`board_rows`]) names its
-/// file, or a filing record in `filed` covers every phase open now.
+/// plan_carried, reconcile_plans' test: the board carries an orphaned plan's open phases: a row
+/// ([`board_rows`]) names its file, or a filing record in `filed` covers every phase open now, so a
+/// phase the human dropped from the board is not filed again.
 pub fn carried(plan: &str, rows: &[String], filed: &str) -> bool {
+    row_names(plan, rows) || was_filed(plan, filed)
+}
+
+/// A row ([`board_rows`]) names the plan's file.
+fn row_names(plan: &str, rows: &[String]) -> bool {
     let name = basename(plan);
     let slug = name.strip_suffix(".md").unwrap_or(name);
     rows.iter()
         .flat_map(|r| r.lines())
         .any(|l| line_names(l, slug))
-        || std::fs::read(filed).is_ok_and(|b| filed_covers(&String::from_utf8_lossy(&b), plan))
+}
+
+/// A filing record in `filed` covers every phase of `plan` open now.
+fn was_filed(plan: &str, filed: &str) -> bool {
+    std::fs::read(filed).is_ok_and(|b| filed_covers(&String::from_utf8_lossy(&b), plan))
 }
 
 /// A plan [`unfiled`] counts, by its newest approval.
@@ -421,7 +445,8 @@ pub struct Unfiled {
     pub project: String,
     /// When it was approved, in unix seconds.
     pub approved: i64,
-    /// Why reconcile_plans has not filed it: its last failure on record, or [`NOT_TRIED`].
+    /// Why it counts: a blind spot ([`FILED_ONCE`], [`BARE`], an open window), else its last filing
+    /// failure on record, or [`NOT_TRIED`].
     pub why: String,
 }
 
@@ -441,9 +466,55 @@ fn failure(note: &str) -> Option<String> {
     })
 }
 
-/// plans_unqueued's plans, oldest approval first: each orphan the board (its later and waiting rows
-/// too) and the filing record do not carry, with why its filing failed (`unfiled`, the failure notes' dir).
-/// None when the plans or, with an orphan, the board cannot be read.
+/// The reason of a plan whose only owner is a filing record: reconcile_plans filed it once and will
+/// not again, and no task or row of it is left.
+/// reconcile_plans leaves it, so the reason names the two ways out.
+pub const FILED_ONCE: &str =
+    "filed once, but no live task, row or session holds it now: queue its open phases (agent-queue add --plan) or mark them dropped (- [-])";
+
+/// The reason of a plan with no checklist whose session left nothing on record.
+pub const BARE: &str = "no Phases list, and its session ended with no task and no Results: \
+     add the Results it reached, or a Phases list to queue";
+
+/// The reason of a plan whose open window has queued none of its `n` open phases.
+fn window_why(n: usize) -> String {
+    format!("its window is open but queued none of its {n} open phases (no phase has a row id)")
+}
+
+/// What work a plan holds for the count to lose.
+enum Work {
+    /// Its open phases, and whether one of them carries a row id.
+    Phases { open: usize, marked: bool },
+    /// No checklist, no Results, and Changes that name a change.
+    Bare,
+}
+
+/// The work of `plan`, None when it has none to lose: no file, a pointer stub (the plan it names has
+/// its own approval, and one whose plan is gone holds no work of its own), superseded, every phase closed or dropped, or no checklist with a Results
+/// section or Changes that say nothing changes.
+fn work(plan: &str) -> Option<Work> {
+    let text = plans::read(plan)?;
+    if plans::stub_line(&text).is_some() || plans::superseded(plan) {
+        return None;
+    }
+    let phases = plans::phases(plan, true);
+    if phases.is_empty() {
+        return (!plans::has_results(&text) && !plans::changes_none(&text)).then_some(Work::Bare);
+    }
+    let open: Vec<_> = phases.iter().filter(|p| p.state == "open").collect();
+    (!open.is_empty()).then(|| Work::Phases {
+        open: open.len(),
+        marked: open.iter().any(|p| p.row.is_some()),
+    })
+}
+
+/// plans_unqueued's plans, oldest approval first: each approved plan with work ([`work`]) that no live
+/// task, open row (later and waiting ones too) or live session owns, named with why. A filing record
+/// owns nothing here, as [`carried`] lets it for reconcile_plans: its task may be long gone
+/// ([`FILED_ONCE`]). A session holds a plan unless it has two or more open phases and none carries a
+/// row id ([`window_why`]), and a plan with no checklist counts once its session ended ([`BARE`]). The
+/// rest give why their filing failed (`unfiled`, the failure notes' dir), else [`NOT_TRIED`]. None
+/// when the plans, the queue or, with a plan to name, the board cannot be read.
 pub fn unfiled(
     l: &Ledger,
     f: &dyn Feeds,
@@ -451,26 +522,52 @@ pub fn unfiled(
     filed: &str,
     unfiled: &str,
 ) -> Option<Vec<Unfiled>> {
-    let orphans = orphaned(unheld(l, f, recent)?, f)?;
-    if orphans.is_empty() {
+    let lost: Vec<(Value, Option<String>)> = newest_held(l, f, recent)?
+        .into_iter()
+        .filter_map(|(e, held)| {
+            let why = match (work(&text_at(&e, "plan"))?, held) {
+                (Work::Phases { open, marked }, true) => {
+                    (open >= 2 && !marked).then(|| window_why(open))?
+                }
+                (Work::Bare, true) => return None,
+                (Work::Bare, false) => BARE.to_string(),
+                (Work::Phases { .. }, false) => return Some((e, None)),
+            };
+            Some((e, Some(why)))
+        })
+        .collect();
+    if lost.is_empty() {
+        return Some(Vec::new());
+    }
+    let items = items_of(&f.queue("active")?)?;
+    let lost: Vec<_> = lost
+        .into_iter()
+        .filter(|(e, _)| !item_carries(&items, e))
+        .collect();
+    if lost.is_empty() {
         return Some(Vec::new());
     }
     let rows = board_rows(&f.board(&CARRY_FLAGS.map(String::from))?)?;
-    let mut out: Vec<Unfiled> = orphans
-        .iter()
-        .map(|o| Unfiled {
-            plan: text_at(o, "plan"),
-            project: text_at(o, "project"),
-            approved: epoch_field(o).floor() as i64,
-            why: String::new(),
-        })
-        .filter(|u| !carried(&u.plan, &rows, filed))
-        .map(|u| Unfiled {
-            why: std::fs::read(Path::new(unfiled).join(basename(&u.plan)))
-                .ok()
-                .and_then(|b| failure(&String::from_utf8_lossy(&b)))
-                .unwrap_or_else(|| NOT_TRIED.to_string()),
-            ..u
+    let mut out: Vec<Unfiled> = lost
+        .into_iter()
+        .filter(|(e, _)| !row_names(&text_at(e, "plan"), &rows))
+        .map(|(e, why)| {
+            let plan = text_at(&e, "plan");
+            let why = why.unwrap_or_else(|| {
+                if was_filed(&plan, filed) {
+                    return FILED_ONCE.to_string();
+                }
+                std::fs::read(Path::new(unfiled).join(basename(&plan)))
+                    .ok()
+                    .and_then(|b| failure(&String::from_utf8_lossy(&b)))
+                    .unwrap_or_else(|| NOT_TRIED.to_string())
+            });
+            Unfiled {
+                project: text_at(&e, "project"),
+                approved: epoch_field(&e).floor() as i64,
+                plan,
+                why,
+            }
         })
         .collect();
     out.sort_by(|a, b| (a.approved, &a.plan).cmp(&(b.approved, &b.plan)));
@@ -1041,5 +1138,122 @@ mod tests {
             ..fake("")
         };
         assert_eq!(orphaned(vec![line("s1")], &parked).unwrap().len(), 1);
+    }
+
+    /// The count over `plans` (name, text, approving session), each approved at its place in the
+    /// list, with `filed` as the filing record: the file names it counts and their reasons.
+    fn count(
+        s: &Scratch,
+        plans: &[(&str, &str, &str)],
+        f: &Fake,
+        filed: &str,
+    ) -> Vec<(String, String)> {
+        let lines: Vec<String> = plans
+            .iter()
+            .enumerate()
+            .map(|(i, (name, text, sid))| {
+                let p = s.0.join(name);
+                write(&p, text);
+                entry(1_000 + i as i64, &p.to_string_lossy(), sid)
+            })
+            .collect();
+        let record = s.0.join("plans-filed");
+        write(&record, filed);
+        let notes = s.0.join("unfiled-notes");
+        let got = unfiled(
+            &ledger(s, &lines),
+            f,
+            &HashSet::from(["wrote.jsonl".to_string()]),
+            &record.to_string_lossy(),
+            &notes.to_string_lossy(),
+        )
+        .unwrap();
+        got.into_iter()
+            .map(|u| (basename(&u.plan).to_string(), u.why))
+            .collect()
+    }
+
+    const NO_ROWS: &str = r#"{"rows":[]}"#;
+
+    #[test]
+    fn a_plan_whose_only_owner_is_an_old_filing_record_is_counted() {
+        let s = Scratch::new("planlinks-filed-once");
+        let plan = s.0.join("once.md").to_string_lossy().into_owned();
+        let got = count(
+            &s,
+            &[("once.md", PLAN, "gone")],
+            &fake(NO_ROWS),
+            &format!("{plan}\t2\n"),
+        );
+        assert_eq!(got, [("once.md".to_string(), FILED_ONCE.to_string())]);
+        // reconcile_plans still reads the record, so it does not file the plan a second time
+        assert!(carried(
+            &plan,
+            &[],
+            &s.0.join("plans-filed").to_string_lossy()
+        ));
+        // NEGATIVE CONTROL: with no record it is a plain unfiled plan
+        let got = count(&s, &[("once.md", PLAN, "gone")], &fake(NO_ROWS), "");
+        assert_eq!(got, [("once.md".to_string(), NOT_TRIED.to_string())]);
+    }
+
+    #[test]
+    fn a_plan_its_open_window_never_queued_is_counted() {
+        let s = Scratch::new("planlinks-window");
+        let two = "# W\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n";
+        let got = count(&s, &[("w.md", two, "running")], &fake(NO_ROWS), "");
+        assert_eq!(got, [("w.md".to_string(), window_why(2))]);
+        // a window written to inside the quiet minutes holds it the same way
+        assert_eq!(
+            count(&s, &[("w.md", two, "wrote")], &fake(NO_ROWS), "").len(),
+            1
+        );
+        // NEGATIVE CONTROL: a phase with a row id was queued, and one open phase is the window's own work
+        let marked = "# W\n\n## Phases\n\n- [ ] P1 one <!-- row:ar-5 -->\n- [ ] P2 two\n";
+        assert!(count(&s, &[("w.md", marked, "running")], &fake(NO_ROWS), "").is_empty());
+        let one = "# W\n\n## Phases\n\n- [x] P1 one\n- [ ] P2 two\n";
+        assert!(count(&s, &[("w.md", one, "running")], &fake(NO_ROWS), "").is_empty());
+    }
+
+    #[test]
+    fn a_plan_with_no_phases_whose_session_left_nothing_is_counted() {
+        let s = Scratch::new("planlinks-bare");
+        let bare = "# B\n\n## Changes\n\n- Adds: a count\n";
+        let got = count(&s, &[("b.md", bare, "gone")], &fake(NO_ROWS), "");
+        assert_eq!(got, [("b.md".to_string(), BARE.to_string())]);
+        // NEGATIVE CONTROL: its window still open, a Results section, Changes that say none
+        assert!(count(&s, &[("b.md", bare, "running")], &fake(NO_ROWS), "").is_empty());
+        let results = format!("{bare}\n## Results\n\nlanded #1\n");
+        assert!(count(&s, &[("b.md", &results, "gone")], &fake(NO_ROWS), "").is_empty());
+        let question = "# Q\n\n## Changes\n\nNone: it answers a question.\n";
+        assert!(count(&s, &[("b.md", question, "gone")], &fake(NO_ROWS), "").is_empty());
+        // a pointer stub holds no work of its own, even when the plan it names is gone
+        let stub = "# S\n\nPhase 2 of ~/.agent/plans/_live/gone-for-good.md: the rest\n";
+        assert!(count(&s, &[("b.md", stub, "gone")], &fake(NO_ROWS), "").is_empty());
+    }
+
+    #[test]
+    fn a_plan_on_a_waiting_row_or_with_its_open_phase_dropped_is_not_counted() {
+        let s = Scratch::new("planlinks-controls");
+        let waiting = format!(
+            r#"{{"rows":[],"waiting":[{}]}}"#,
+            row(
+                "ar-93",
+                r#","details":["Phase 2 of the plan /p/wait.md: two"]"#
+            )
+        );
+        assert!(count(&s, &[("wait.md", PLAN, "gone")], &fake(&waiting), "").is_empty());
+        // the same plan with no row is counted, so the waiting row is what owns it
+        assert_eq!(
+            count(&s, &[("wait.md", PLAN, "gone")], &fake(NO_ROWS), "").len(),
+            1
+        );
+        let dropped = "# D\n\n## Phases\n\n- [x] P1 one\n- [-] P2 two\n";
+        let plan = s.0.join("drop.md").to_string_lossy().into_owned();
+        let filed = format!("{plan}\t2\n");
+        assert!(count(&s, &[("drop.md", dropped, "gone")], &fake(NO_ROWS), &filed).is_empty());
+        // and reconcile_plans does not file the dropped phase again: the plan is no orphan
+        let line = json::parse(&entry(1, &plan, "gone")).unwrap();
+        assert!(orphaned(vec![line], &fake(NO_ROWS)).unwrap().is_empty());
     }
 }

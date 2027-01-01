@@ -49,7 +49,7 @@ An agent session may not set or end a `who: human` key: the human sets it on age
 
 An ask names the set per option, `kblab ask add --options 'on=...|off=...' --set 'KEY=VALUE|'`, and the human's answer applies the picked option (`setting` in `.local/src/fleet/src/ask/answer.rs`), its `by` reading `agent-web (ask <id>)`; a refused set leaves the ask pending. Post refuses a `--check` on a `who: human` key with no `--set` for it. Only the human's own answer on a pending ask applies a set: the judge, an agent, a standing order, a relayed answer or a pick in chat applies nothing, so the session gives the human the `kblab setting set` command.
 
-`set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) treat any caller with one of its `AGENT_ENV` variables set as an agent session, `kblab` calls included, and log the refusal to history as op `refused`. agent-web's audited path drops those variables. A shell that inherited one (a tmux server an agent started) is refused too. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
+`set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) treat any caller with one of its `AGENT_ENV` variables set as an agent session, `kblab` calls included, and log the refusal as op `refused`; `agent_core::caller::who` reads the same list for agent-queue writes. agent-web's audited path drops those variables. A shell that inherited one (a tmux server an agent started) is refused too. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
 
 A locked key is refused to everyone, agent-web included: `kblab setting show` prints nothing for it, an override row of it is ignored, and changing one is a PR to its `file`, under its rule.
 
@@ -77,7 +77,7 @@ A runner's budget (`BUDGET_CALL_USD`, and a `BUDGET_DAY_USD` or `MAX_CALLS_HOUR`
 
 - `agentctl load_agent` (every verb) lays the override over the conf's `ENABLED`, so the timer follows, and `agentctl enabled <id>` is the unit's start check, so a hand start of an off runner refuses too.
 - `agentctl-run` refuses a call of an off runner, a hand call too, exit 75 ("call not made"). A call runner (`KIND=call`) has no timer, so this is its only switch (`kblab runner disable ask-judge` stops the judge).
-- The unit (`agentctl@.service`) runs `eval "$(settings env runner.<id>)"` before `exec ${COMMAND}`, exiting 1 on a malformed row.
+- The unit (`agentctl@.service`) runs `eval "$(settings env runner.<id>)"` before `exec ${COMMAND}`, exiting 1 on a malformed row. It unsets another group's key whose default is a line of that runner's conf (`dispatch.MAX_LOAD`), which the unit's EnvironmentFile set, so its reader takes the live setting.
 
 A window on `ENABLED` refuses starts from its first moment, and `agentctl reload` removes the timer; nothing runs at its end, so the timer returns when `dotfiles-autopull`'s `reload --if-stale` sees it lag. No hold stops the inbox runners as a whole: each runner's `ENABLED` does, and a board's `#intake/paused` closes that board.
 

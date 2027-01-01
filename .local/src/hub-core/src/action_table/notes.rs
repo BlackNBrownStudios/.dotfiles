@@ -1,4 +1,4 @@
-//! The notes capture rows (P8 of the agent-web epic). Daily's capture bar files a line into
+//! The notes capture rows. Daily's capture bar files a line into
 //! today's captures, the backlog, a new zettel or a new meeting log; each open Focus row starts,
 //! moves or goes to the outbox. Each row runs the `notes` verb the hand path runs. A Focus row is
 //! named by its whole line as the page read it (`--exact`), so a row changed since is no match
