@@ -2,6 +2,18 @@
 //! sample.
 
 use fleet_base::ere::Ere;
+use fleet_base::var;
+
+/// board-keys.sh's default KPI_BOARD, the board fleet-triage files its keyed rows on, read at build time as the EREs are.
+pub const KPI_BOARD: &str = env!("FLEET_KPI_BOARD");
+
+/// KPI_BOARD as the environment sets it, else its default: a timer sets none, and read bare it was no board, so the
+/// fill took triage's reds with no cause tag (ar-13060).
+pub fn kpi_board() -> String {
+    Some(var("KPI_BOARD"))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| KPI_BOARD.to_string())
+}
 
 /// board-keys.sh's WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE, read from it at build time (build.rs).
 pub const WATCH_KEY_ERE: &str = env!("FLEET_WATCH_KEY_ERE");
