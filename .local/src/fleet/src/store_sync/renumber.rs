@@ -225,7 +225,8 @@ fn renumbered_rows(ctx: &Ctx, m: &str) -> Vec<Moved> {
     out
 }
 
-/// Each active queue item on a row a merge renumbered follows it to the new id (agent-queue rehome --to) when its
+/// Each queue item on a row a merge renumbered, active or done since the two sides parted (a landing adds and closes
+/// its row seconds before the merge, ar-13375), follows it to the new id (agent-queue rehome --to) when its
 /// words share more with this side's row than with the other host's: both hosts' items can name the old id, and
 /// only this side's row moved. The plans that name the row follow too (follow_plans). 1 when the queue could not
 /// be read or a rehome or plan rewrite failed, so follow_merges reads those merges again.
@@ -245,24 +246,36 @@ fn follow_renumbered(ctx: &Ctx, here: &Here, merges: &[&str]) -> i32 {
             let Some(aq) = &here.aq else { continue };
             let hint =
                 format!("agent-queue rehome {x} --from {p} --board {p} --to {y} --slug <slug>");
-            let Some(items) = active(aq) else {
+            let Some(day) = parted(ctx, m) else {
+                ctx.log(true, &format!("renumber: {p}:{x} is now {y}, and git could not say when the sides of {m} parted; its item needs {hint}"));
+                rc = 1;
+                continue;
+            };
+            let Some(items) = items_since(aq, &day) else {
                 ctx.log(true, &format!("renumber: {p}:{x} is now {y}, and the queue could not be read; its item needs {hint}"));
                 rc = 1;
                 continue;
             };
-            let slugs = followers(&items, &r);
-            if slugs.is_empty() {
-                ctx.log(true, &format!("renumber: {p}:{x} is now {y}, and no active item followed it; an item that works it needs {hint}"));
+            let found = followers(&items, &r);
+            if found.is_empty() {
+                ctx.log(true, &format!("renumber: {p}:{x} is now {y}, and no item followed it; an item that works it needs {hint}"));
             }
-            for slug in slugs {
-                let words = [
+            for item in found {
+                let slug = &text_at(item, "slug");
+                let file = text_at(item, "file");
+                let mut words = vec![
                     "rehome", x, "--from", p, "--board", p, "--to", y, "--slug", slug,
                 ];
+                let mut hint = hint.replace("<slug>", slug);
+                if done(item) {
+                    words.extend(["--file", &file]);
+                    hint += &format!(" --file {file}");
+                }
                 let said = fleet_base::output(Command::new(aq).args(words).stdin(Stdio::null()));
                 let said = said
                     .map(|o| [o.stdout, o.stderr].concat())
                     .unwrap_or_default();
-                let (want, run) = (format!("{slug}: row {p}:{y}"), hint.replace("<slug>", slug));
+                let want = format!("{slug}: row {p}:{y}");
                 if String::from_utf8_lossy(&said).contains(&want) {
                     ctx.log(
                         true,
@@ -272,7 +285,7 @@ fn follow_renumbered(ctx: &Ctx, here: &Here, merges: &[&str]) -> i32 {
                     ctx.log(
                         true,
                         &format!(
-                            "renumber: {slug} works {p}:{x}, now {y}, and rehome failed; run {run}"
+                            "renumber: {slug} works {p}:{x}, now {y}, and rehome failed; run {hint}"
                         ),
                     );
                     rc = 1;
@@ -284,11 +297,33 @@ fn follow_renumbered(ctx: &Ctx, here: &Here, merges: &[&str]) -> i32 {
     rc
 }
 
-/// The active items, as `agent-queue list --json` streams them; none when it fails or prints a value that is not
-/// an item.
-fn active(aq: &Path) -> Option<Vec<Value>> {
+/// The day the merge's two sides parted: both rows on the id were minted after it, so no item done before it is on
+/// either.
+fn parted(ctx: &Ctx, m: &str) -> Option<String> {
+    let base = ctx.text(&["merge-base", &format!("{m}^1"), &format!("{m}^2")], None)?;
+    let day = ctx.text(
+        &[
+            "show",
+            "-s",
+            "--date=format-local:%Y-%m-%d",
+            "--format=%cd",
+            base.trim(),
+        ],
+        None,
+    )?;
+    Some(day.trim().to_string())
+}
+
+/// Whether the item is a finished one.
+fn done(i: &Value) -> bool {
+    text_at(i, "state") == "done"
+}
+
+/// The active items and those done since `day`, as `agent-queue list --json` streams them; none when it fails or
+/// prints a value that is not an item.
+fn items_since(aq: &Path, day: &str) -> Option<Vec<Value>> {
     let mut c = Command::new(aq);
-    c.args(["list", "--json", "--state", "active"])
+    c.args(["list", "--json", "--state", "active,done", "--since", day])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     let o = fleet_base::output(&mut c)
@@ -311,9 +346,9 @@ fn words_of(s: &str) -> Vec<String> {
     w
 }
 
-/// The slugs of the items on the row's old id whose title and first task line share more words with this side's row
+/// The items on the row's old id whose title and first task line share more words with this side's row
 /// than with the other host's.
-fn followers<'a>(items: &'a [Value], r: &Moved) -> Vec<&'a str> {
+fn followers<'a>(items: &'a [Value], r: &Moved) -> Vec<&'a Value> {
     let row = format!("{}:{}", r.proj, r.old).to_ascii_lowercase();
     let (o, t) = (words_of(&r.ours), words_of(&r.theirs));
     let shared = |i: &[String], w: &[String]| i.iter().filter(|x| w.contains(x)).count();
@@ -337,20 +372,21 @@ fn followers<'a>(items: &'a [Value], r: &Moved) -> Vec<&'a str> {
             let w = words_of(&format!("{} {first}", text_at(i, "title")));
             on.to_ascii_lowercase() == row && shared(&w, &o) > shared(&w, &t)
         })
-        .filter_map(|i| i.get("slug")?.as_str())
+        .filter(|i| !text_at(i, "slug").is_empty())
         .collect()
 }
 
-/// Names each item whose after: holds the old id when no item's slug is that id (agent-queue set after=,
+/// Names each active item whose after: holds the old id when no item's slug is that id (agent-queue set after=,
 /// ar-10810). Nothing on the item says which host's row it meant, and both rows exist, so the choice is said,
 /// never guessed.
 fn waits_on(ctx: &Ctx, r: &Moved, items: &[Value]) {
     let slug = |i: &Value| text_at(i, "slug");
-    if items.iter().any(|i| slug(i) == r.old) {
+    let live = || items.iter().filter(|i| !done(i));
+    if live().any(|i| slug(i) == r.old) {
         return;
     }
     let after = |i: &&Value| text_at(i, "after").split(' ').any(|w| w == r.old);
-    let w: Vec<String> = items.iter().filter(after).map(slug).collect();
+    let w: Vec<String> = live().filter(after).map(slug).collect();
     if !w.is_empty() {
         let (p, x, y, w) = (&r.proj, &r.old, &r.new, w.join(" "));
         ctx.log(true, &format!("renumber: {p}:{x} is now {y}, and {w} waits after {x}; if it meant this side's row, run agent-queue set <slug> after={y}"));
@@ -552,7 +588,11 @@ mod tests {
         let items = fleet_base::json::values(
             r#"{"slug":"a","row":"p:AB-1","title":"fix sync"} {"slug":"b","from":"board:p:ab-1","title":"host row"} {"slug":"c","row":"p:ab-3","title":"fix sync"}"#,
         );
-        assert_eq!(followers(&items, &r), vec!["a"]);
+        let got: Vec<_> = followers(&items, &r)
+            .into_iter()
+            .map(|i| text_at(i, "slug"))
+            .collect();
+        assert_eq!(got, ["a"]);
     }
 
     #[test]
