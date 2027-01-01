@@ -8,7 +8,7 @@
 // with their summary. Every button is a row of the action table, so the page writes nothing
 // itself: Propose is `intake-propose` (the dry run that keeps answers), File as, Dup of and Skip
 // change a kept answer (`intake-change`), To sheet sets it to file the line on the human's sheet
-// (`intake-change` with lane human, agent-queue/docs/board.md's `to-sheet` exit), Apply files the approved ones
+// (`intake-change` with lane human, the pipeline's `to-sheet` exit), Apply files the approved ones
 // (`intake-apply`), Move routes an outbox line (`outbox-move`, `notes outbox move`), and Drop takes
 // any line out filing nothing: an outbox line by `outbox-drop` (`notes outbox drop`), a project's
 // line by `inbox-drop` (`notes ptask <p> --exact inbox drop`, from its sheet's owner; no why stamps `none given`). Each project with lines or switched off carries its `#inbox/off`
