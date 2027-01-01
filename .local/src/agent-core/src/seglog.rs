@@ -14,10 +14,10 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Error, ErrorKind, Read, Result, Seek, SeekFrom};
+use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
-use crate::files::Mode;
+use crate::files::{tail, Mode};
 
 const LIVE: &str = "live-";
 
@@ -118,10 +118,10 @@ impl Log {
     pub fn tail(&self, max: u64) -> Result<String> {
         // Shared, so no seal renames a file between the listing and its read.
         let _lock = match self.lock(Mode::Shared) {
-            Err(e) if e.kind() == ErrorKind::NotFound => match end_of(&self.single, max) {
+            Err(e) if e.kind() == ErrorKind::NotFound => match tail(&self.single, max) {
                 // Both gone: adopted between the two looks, or no log at all, which this lock says.
                 Err(e) if e.kind() == ErrorKind::NotFound => self.lock(Mode::Shared)?,
-                whole => return whole.map(text_of),
+                whole => return whole.map(|(text, _)| text_of(text)),
             },
             lock => lock?,
         };
@@ -132,15 +132,15 @@ impl Log {
             let writer = name.split_once('-').map_or(name.as_str(), |(_, w)| w);
             let left = left.entry(writer.to_string()).or_insert(max);
             if *left > 0 {
-                let segment = self.dir.join(name);
-                parts.push(end_of(&segment, *left)?);
-                // The file's whole size: one that was cut ends the walk, so no older line follows a gap.
-                *left = left.saturating_sub(fs::metadata(&segment)?.len());
+                let (part, cut) = tail(&self.dir.join(name), *left)?;
+                // One that was cut ends this writer's walk, so no older line follows a gap.
+                *left = if cut { 0 } else { *left - part.len() as u64 };
+                parts.push(part);
             }
         }
-        match end_of(&self.single, max) {
+        match tail(&self.single, max) {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            part => parts.push(part?),
+            part => parts.push(part?.0),
         }
         let mut out = Vec::new();
         for part in parts.iter().rev() {
@@ -241,22 +241,6 @@ impl Log {
 )]
 fn seal(file: &Path, to: &Path) -> Result<()> {
     fs::rename(file, to)
-}
-
-/// The last `max` bytes of `p`, from the start of a line.
-fn end_of(p: &Path, max: u64) -> Result<Vec<u8>> {
-    let mut f = File::open(p)?;
-    let from = f.metadata()?.len().saturating_sub(max);
-    let mut out = Vec::new();
-    if from == 0 {
-        f.read_to_end(&mut out)?;
-        return Ok(out);
-    }
-    // From the byte before, so a cut that falls on a line's start keeps that line.
-    f.seek(SeekFrom::Start(from - 1))?;
-    f.read_to_end(&mut out)?;
-    let start = out.iter().position(|b| *b == b'\n');
-    Ok(out.split_off(start.map_or(out.len(), |i| i + 1)))
 }
 
 fn text_of(bytes: Vec<u8>) -> String {
