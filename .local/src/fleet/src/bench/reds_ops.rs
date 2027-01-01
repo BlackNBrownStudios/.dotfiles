@@ -1,23 +1,17 @@
-//! The `triage-routed` and `watch-uncovered` store ops: the flags of the tests' and
-//! sentinel-watch.sh's calls read into routes.rs and watch.rs, and their text printed. Each reads its flags before stdin,
-//! so a wrong call fails at once. What is red now and the cleanup holds are native
-//! (bench/native/reds).
+//! The `watch-uncovered` store op: the flags of sentinel-watch.sh's call read into watch.rs, and its
+//! text printed. What is red now and the cleanup holds are native (bench/native/reds).
 //!
-//! - `triage-routed [--routes FILE] [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one
-//!   a line, the first FILE line whose ERE matches routes, else R, else none; no FILE is the
-//!   TRIAGE_ROUTES setting.
 //! - `watch-uncovered STATE_DIR W --quarantine DIR`: each red line no quarantine cover has (watch.rs).
 
-use super::cli::{flags_only, known_flags, print, text_of, Fail};
-use super::{routes, triage, watch};
+use super::cli::{known_flags, print, Fail};
+use super::{triage, watch};
 use fleet_base::call::{need, Call};
 use std::path::Path;
 
-/// Runs one of triage.rs's or watch.rs's ops; false for any other op.
+/// Runs watch.rs's op; false for any other op.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         // by name: watch-fault is routes.rs's
-        "triage-routed" => triage_op(c)?,
         "watch-uncovered" => uncovered_op(c)?,
         _ => return Ok(false),
     }
@@ -69,16 +63,6 @@ pub fn red_rows(
         }
     }
     triage::red_rows(items, state, confs, &since)
-}
-
-fn triage_op(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--routes", "--unrouted"])?;
-    let table = routes::table_at(c.flag("--routes"))?;
-    print(&routes::routed(
-        &table,
-        &text_of(None)?,
-        c.flag("--unrouted"),
-    ))
 }
 
 #[cfg(test)]

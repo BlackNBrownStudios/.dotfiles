@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The harness contract (QUEUE.md "Harnesses", private overlay): every harness in harnesses.json says
+# The harness contract (.local/src/agent-queue/docs/harnesses.md): every harness in harnesses.json says
 # whether a later run can take up its session (`resume`) and which facts its runs report (`reports`:
 # end_reason, tokens, cost, hard_errors, tests, effort). A false names its reason in `why_not`; a true
 # is proved here by the reader that fact comes from, run on this harness's fixture under
