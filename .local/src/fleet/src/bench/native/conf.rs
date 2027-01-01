@@ -50,7 +50,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "TRIAGE_INFO_RE",
         "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )",
     ),
-    ("REDS_DAYS", "7"),
+    ("REDS_DAYS", "7"), // set-by: a hand run or a test names another window
     ("TRIAGE_ITEMS_CMD", "queue_view --state all"),
     ("TRIAGE_RED_CMD", "bench_red_items"),
     ("TRIAGE_FIX_TRIES", "2"),
@@ -64,7 +64,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "TRIAGE_RED_SINCE_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since",
     ),
-    ("LANDED_DAYS", "14"),
+    ("LANDED_DAYS", "14"), // set-by: a hand run or a test names another window
     (
         "BENCH_FLEET_COST_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json",

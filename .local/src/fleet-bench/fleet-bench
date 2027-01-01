@@ -296,7 +296,7 @@ TRIAGE_FIX_DAYS=7           # triage: the window a cause's fix items are counted
 TRIAGE_CAUSE_BACKS=2        # triage: closes of a red's family it came back after in TRIAGE_FIX_DAYS make it a loop: one cause item, then spent with one ask; reds prints the loops
 : "${TRIAGE_HELD_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-held}"   # triage: the ask of each cause that left the spent set, cause TAB ask id TAB epoch it left, kept TRIAGE_FIX_DAYS
 TRIAGE_ASK_HOLD_SEC=86400   # triage: a cause whose ask was cancelled (not by triage) is not asked again this long after the cancel (ar-6233)
-: "${REDS_DAYS:=7}"                 # reds: days of red fixes the report and its KPIs read
+: "${REDS_DAYS:=7}"                 # reds: days of red fixes the report and its KPIs read   # set-by: a hand run or a test names another window
 REDS_ETA_SAMPLES=5          # reds: merged fixes in the window before a fix in hand gets a due time (their p90 minutes)
 : "${TRIAGE_HOLD_CMD:=stage_free promote}"   # triage: the promote stage's hold (stage-hold.sh) stops queueing, never filing
 : "${TRIAGE_ITEMS_CMD:=queue_view --state all}"   # triage: given --since <date>
@@ -324,7 +324,7 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
 DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
 BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
-: "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by
+: "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by   # set-by: a hand run or a test names another window
 : "${BENCH_DOCTOR_PROJECTS_CMD:=notes doctor --projects}"   # one `<profile>/<project>: <finding>` line each, read by board (about 0.2 s)
 : "${BENCH_CHURN_MERGES_CMD:=git -C $PUB log origin/main --first-parent --since=60.days.ago --format=%cd --date=format-local:%Y-%m-%d}"   # one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
 : "${BENCH_INGEST:=$HOME/.local/state/notes/ingest.jsonl}"   # the notes CLI's record of every row it wrote: who, from where
