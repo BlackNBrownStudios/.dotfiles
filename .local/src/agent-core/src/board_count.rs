@@ -48,8 +48,8 @@ pub fn group_of(reason: &str) -> &'static str {
         _ if on_you(reason) => PLANNED,
         "" | QUEUED => NEXT,
         UNSORTED => UNSORTED,
-        "row" | "pr" | "file" | "area" | "child" | "plan" | "hold" | "nightly" | "outbox"
-        | MACHINE => PLANNED,
+        "row" | "pr" | "file" | "area" | "child" | "plan" | "hold" | "nightly" | "ci"
+        | "outbox" | MACHINE => PLANNED,
         "date" => SCHEDULED,
         "off" => OFF_BOARD,
         _ => STUCK,
@@ -125,6 +125,7 @@ pub fn says(reason: &str) -> &str {
         "row" => "waiting on another row",
         "pr" => "waiting on a PR",
         "nightly" => "waiting for a nightly run",
+        "ci" => "waiting for a green build",
         "outbox" => "waiting on an outbox line",
         "area" => "behind another row in the same area",
         "file" => "waiting on a file another item is changing",
@@ -610,7 +611,7 @@ mod tests {
             (
                 PLANNED,
                 &[
-                    "row", "pr", "file", "area", "child", "plan", "hold", "nightly", "outbox",
+                    "row", "pr", "file", "area", "child", "plan", "hold", "nightly", "ci", "outbox",
                 ],
             ),
             (
