@@ -33,7 +33,7 @@ bash_decision() {
   assert_output deny
   run bash -c "jq -nc --arg f '$D/big.txt' '{tool_name:\"Read\", tool_input:{file_path:\$f}}' | python3 '$HOOK' | jq -r .hookSpecificOutput.permissionDecisionReason"
   assert_output --partial 'large-read-guard: '
-  assert_output --partial 'rgs <pattern>'
+  assert_output --partial 'rg -n <pattern>'
 }
 
 @test "negative control: a Read with a limit, a short file, a binary and a missing file are allowed" {

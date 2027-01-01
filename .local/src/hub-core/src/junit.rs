@@ -353,6 +353,20 @@ impl Loaded {
         out
     }
 
+    /// Every failed test with its suite, suite by suite in listed order, then in each report's
+    /// order: what `hub-cases failed` prints for a reader outside the hub (ci-failures.py).
+    pub fn failed(&self) -> Vec<(&Suite, &Case)> {
+        self.suites
+            .iter()
+            .flat_map(|s| {
+                s.cases
+                    .iter()
+                    .filter(|c| c.result == "failed")
+                    .map(move |c| (s, c))
+            })
+            .collect()
+    }
+
     /// The tests of one suite the view keeps, worst first and then in the report's order unless
     /// it sorts, with the summary over every one and its links in that order; a surface pages
     /// them (`table::page`).
