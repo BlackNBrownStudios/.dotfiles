@@ -363,7 +363,7 @@ route_board() {
   local json; json="$({ cmd_row_state --dry-run --json 2>/dev/null || true; })"
   # only the draft leaves the board: a project left out by a fault stays in view until it is repaired
   assert_equal "$(jq -r '[.rows[] | "\(.project) \(.group)"] | sort | join(", ")' <<<"$json")" \
-    'game next, ghost human, nockout human, norepo human, nostage human, sketch off'
+    'game next, ghost planned, nockout planned, norepo planned, nostage planned, sketch off'
   run jq -r '.rows[] | "\(.project): \(.why)"' <<<"$json"
   assert_success
   assert_line 'nostage: dispatch does not list project nostage: it has no lab stage (draft, dev, alpha, beta, prod)'

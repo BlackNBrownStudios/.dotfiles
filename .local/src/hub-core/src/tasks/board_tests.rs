@@ -330,7 +330,8 @@ fn the_human_chip_counts_and_lists_home_s_needs_you_and_no_other_chip_does() {
         .map(|r| r.need.as_ref().unwrap().key.clone())
         .collect();
     let mut want: Vec<String> = home.needs.iter().map(|n| n.key()).collect();
-    (keys.sort(), want.sort());
+    keys.sort();
+    want.sort();
     assert_eq!(keys, want);
     // Each opens where it is answered and takes no write.
     for (r, n) in needs.iter().zip(&home.needs) {
