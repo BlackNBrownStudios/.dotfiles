@@ -329,24 +329,32 @@ pub(super) const FIRST: &str = "merge: queued first (urgent): #";
 
 /// The PR put at the front of BASE's queue, pinned to HEAD: an urgent item's enqueue. Its queue run tests it like any
 /// other. One queued behind others is taken out first, since GitHub moves no entry; one at the front already stays, so
-/// a re-run restarts no build. One GitHub will not let go keeps its place, and `entered` reads where it stands. Err is
-/// what the failed call printed.
-fn jump(pr: &Pr, base: &str, head: &str) -> Result<(), String> {
+/// a re-run restarts no build. One GitHub will not let go keeps its place, and `entered` reads where it stands. False
+/// when GitHub refuses the jump, as it does while a required check is pending: the caller then queues the PR as any
+/// other, so a failed move never leaves it out of the queue.
+fn jump(pr: &Pr, base: &str, head: &str) -> bool {
     let n = &pr.n;
-    let e = entry(pr)?;
+    let refused = |out: String| {
+        emit(format!("merge: #{n} could not be put first in {base}'s merge queue ({}), so it is queued as any other PR", lastline(&out)));
+        false
+    };
+    let e = match entry(pr) {
+        Ok(e) => e,
+        Err(out) => return refused(out),
+    };
     if e.front {
         emit(format!(
             "merge: #{n} is at the front of {base}'s merge queue already"
         ));
-        return Ok(());
+        return true;
     }
     if e.id.is_empty() {
-        return Ok(()); // merged or closed since the checks
+        return true; // merged or closed since the checks
     }
     if e.queued {
         if let Err(out) = mutate(pr, &e.id, DEQUEUE) {
             emit(format!("merge: #{n} could not be moved to the front of {base}'s merge queue ({}), so it keeps its place", lastline(&out)));
-            return Ok(());
+            return true;
         }
         emit(format!(
             "{TOOK}{n} out of {base}'s merge queue, to put it back first"
@@ -364,9 +372,11 @@ fn jump(pr: &Pr, base: &str, head: &str) -> Result<(), String> {
     let first = format!(
         "enqueuePullRequest(input: {{pullRequestId: $id, jump: true, expectedHeadOid: \"{head}\"}})"
     );
-    mutate(pr, &e.id, &first)?;
-    emit(format!("{FIRST}{n} into {base}"));
-    Ok(())
+    match mutate(pr, &e.id, &first) {
+        Ok(_) => emit(format!("{FIRST}{n} into {base}")),
+        Err(out) => return refused(out),
+    }
+    true
 }
 
 /// A merge as the landing asks it.
@@ -422,13 +432,11 @@ pub(super) fn merge(pr: &Pr, head: &str, m: &Merge) -> (i32, String) {
             return (NO_ANSWER, line);
         }
         a.extend(strs(&["--auto", "--match-head-commit", head]));
-        let put = if m.first {
-            jump(pr, base, head)
-        } else {
-            gh_text(&a, pr).map(drop)
-        };
-        if let Err(out) = put {
-            return (failed(out), String::new());
+        let jumped = m.first && jump(pr, base, head);
+        if !jumped {
+            if let Err(out) = gh_text(&a, pr) {
+                return (failed(out), String::new());
+            }
         }
         return entered(pr, base, m.poll);
     }

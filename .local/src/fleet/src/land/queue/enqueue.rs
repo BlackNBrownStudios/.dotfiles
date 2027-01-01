@@ -422,21 +422,21 @@ fn place(position: u32, jump: bool, armed: bool) -> String {
     )
 }
 
-/// An urgent item's enqueue of a head no removal holds, its entry reads answering PLACES and its jump RC.
-fn first(places: &[String], rc: i32) -> (Script, i32) {
+/// An urgent item's enqueue of a head no removal holds, its entry reads answering PLACES.
+fn first(places: &[String]) -> (Script, i32) {
     let s = Script::new();
     s.ok(PRIOR, &prior(&ejected(&[]), PUSHED));
     let places: Vec<&str> = places.iter().map(String::as_str).collect();
     reads(&s, &places);
     s.ok(DEQUEUE_WRITE, "{}").ok(DISARM_WRITE, "{}");
-    s.on(JUMP_WRITE, rc, "{}", "");
+    s.ok(JUMP_WRITE, "{}");
     let end = merge_of(&["--queue", "--first"]).0;
     (s, end)
 }
 
 #[test]
 fn an_urgent_pr_enters_the_queue_by_a_jump_pinned_to_its_head_and_never_by_auto() {
-    let (s, rc) = first(&[place(0, false, false), place(1, true, false)], 0);
+    let (s, rc) = first(&[place(0, false, false), place(1, true, false)]);
     assert_eq!(rc, QUEUED);
     let pinned = format!("pullRequestId: $id, jump: true, expectedHeadOid: \"{HEAD}\"");
     assert_eq!(s.count(&pinned), 1, "{:?}", s.log());
@@ -445,7 +445,7 @@ fn an_urgent_pr_enters_the_queue_by_a_jump_pinned_to_its_head_and_never_by_auto(
 
 #[test]
 fn an_urgent_pr_queued_behind_others_is_taken_out_and_put_back_first() {
-    let (s, rc) = first(&[place(26, false, true), place(1, true, false)], 0);
+    let (s, rc) = first(&[place(26, false, true), place(1, true, false)]);
     assert_eq!(rc, QUEUED);
     let log = s.log();
     let at = |w: &str| log.iter().position(|l| l.contains(w)).expect(w);
@@ -456,17 +456,26 @@ fn an_urgent_pr_queued_behind_others_is_taken_out_and_put_back_first() {
 #[test]
 fn negative_control_a_pr_that_jumped_or_has_none_ahead_is_not_moved_again() {
     for at in [place(3, true, false), place(1, false, false)] {
-        let (s, rc) = first(&[at], 0);
+        let (s, rc) = first(&[at]);
         assert_eq!(rc, QUEUED);
         assert_eq!(s.count("mutation"), 0, "{:?}", s.log());
     }
 }
 
 #[test]
-fn a_jump_github_refuses_is_a_failed_merge() {
-    let (s, rc) = first(&[place(26, false, false)], 1);
-    assert_eq!(rc, 1);
-    assert_eq!((s.count(DEQUEUE_WRITE), s.count(JUMP_WRITE)), (1, 1));
+fn a_pr_whose_jump_github_refuses_is_queued_as_any_other() {
+    // taken out of the line, or armed on a required check that is pending
+    for was in [place(26, false, false), place(0, false, true)] {
+        let s = Script::new();
+        enqueues(&s);
+        reads(&s, &[&was, &place(27, false, true)]);
+        s.ok(DEQUEUE_WRITE, "{}").ok(DISARM_WRITE, "{}");
+        s.on(JUMP_WRITE, 1, "", "GraphQL: required status checks\n");
+        assert_eq!(merge_of(&["--queue", "--first"]), HELD);
+        let log = s.log();
+        let at = |w: &str| log.iter().position(|l| l.contains(w)).expect(w);
+        assert!(at(JUMP_WRITE) < at("gh pr merge 42 --squash --auto"));
+    }
 }
 
 /// The queue is merging it already, say: the landing ends on where the PR stands.
