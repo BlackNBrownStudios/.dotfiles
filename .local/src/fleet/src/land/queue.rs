@@ -22,6 +22,12 @@ use fleet_base::json::{self, Value};
 
 /// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (gate_op merge-conflicted).
 const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the base
+/// GitHub's refusal of a merge whose base moved while it ran. gh merges over GraphQL, so its error has these words and
+/// no HTTP status.
+const BASE_MOVED: &str = "Base branch was modified"; // mechanism: GitHub's wording
+/// GitHub sends no event when it has worked a PR's mergeable state out again after another merge, so a merge it refused
+/// meanwhile is tried again after this wait.
+pub(super) const MERGE_WAIT_S: u64 = 5; // mechanism: the pace of that retry
 
 /// The PR is in its base's merge queue, which merges it with no session.
 pub(super) const QUEUED: i32 = 6; // mechanism: agent-land's exit for a landing that ends with its PR still to merge
@@ -383,7 +389,13 @@ pub(super) fn merge(pr: &Pr, head: &str, m: &Merge) -> (i32, String) {
         a.push("--admin".into());
     }
     a.extend(strs(&["--match-head-commit", head]));
-    match gh_text(&a, pr) {
+    let mut done = gh_text(&a, pr);
+    if matches!(&done, Err(out) if out.contains(BASE_MOVED)) {
+        emit(format!("merge: {base} moved while #{n} merged, so GitHub refused it: trying once more in {MERGE_WAIT_S}s"));
+        pause(MERGE_WAIT_S);
+        done = gh_text(&a, pr);
+    }
+    match done {
         Ok(_) => (0, String::new()),
         Err(out) => (failed(out), String::new()),
     }

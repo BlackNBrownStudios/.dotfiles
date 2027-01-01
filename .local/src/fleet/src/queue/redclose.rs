@@ -1,6 +1,6 @@
-//! `red-close-check --slug <s>`: the two checks of a red item's done ok, run before the queue lock (moveverbs.rs
-//! move_), the watch's then the cause's; each refusal exits 6 (AQ_EX_WATCH_OPEN), so reap and the shepherd park
-//! the item in review and close it on the first pass after its red clears.
+//! `red-close-check --slug <s>`: the three checks of a red item's done ok, run before the queue lock (moveverbs.rs
+//! move_), the watch's, the unit's (redclose/unit.rs), then the cause's; each refusal exits 6 (AQ_EX_WATCH_OPEN), so
+//! reap and the shepherd park the item in review and close it on the first pass after its red clears.
 //!
 //! The watch check: a red item for a Sentinel watch (item_watch) closes ok only while the watch reads OK on a
 //! recheck (watch_probe), not known here, quarantined under an owner, or routed to `alert` or `owned:<row>`
@@ -32,8 +32,8 @@
 //!
 //! The ops agent-land and fleet-dispatch call (item JSON on stdin):
 //! - `watch-gate [--pr <owner/repo#N>]`: agent-land's watch gates (gate/item.rs) after the merge: the watch of
-//!   each cause the item took over, each of ADOPT_WATCHES for an item adopt-prs filed, then the item's own watch (see
-//!   watch_gate). Notes on stdout, each left-to-triage line on stderr; exit 1 refused, the reason its last stdout line.
+//!   each cause the item took over, each of ADOPT_WATCHES for an item adopt-prs filed, its failed unit, then its own
+//!   watch (see watch_gate). Notes on stdout, each left-to-triage line on stderr; exit 1 refused, the reason its last stdout line.
 //! - `json-watch` -> the watch of a red item for a Sentinel watch, else nothing; exit 0.
 //! - `adopt-watches` (no stdin) -> ADOPT_WATCHES, space-separated, for fleet-dispatch's adopt_due and adopt_recheck.
 
@@ -49,6 +49,7 @@ use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod unit;
 pub(crate) const OPS: [(&str, &[&str]); 4] = [
     ("red-close-check", &["--slug", "--held"]),
     ("watch-gate", &["--pr"]),
@@ -78,6 +79,8 @@ pub(crate) trait Progs {
     fn rules(&self, _alert: &str) -> Option<String> {
         None
     }
+    /// The failed user units (crate::failed_units::read); None when systemctl cannot list them.
+    fn failed_units(&self) -> Option<String>;
 }
 
 pub(crate) struct Real;
@@ -107,6 +110,10 @@ impl Progs for Real {
         let base = agent_core::prom::config("CC_PROM_URL")?;
         let params = [("type", "alert"), ("rule_name[]", alert)];
         agent_core::prom::api(&base, "rules", &params).ok()
+    }
+
+    fn failed_units(&self) -> Option<String> {
+        crate::failed_units::read(&["systemctl".to_string()])
     }
 }
 
@@ -214,7 +221,8 @@ enum Said {
 /// line saying under whom (ar-5973). First, never refusing: an item that took over another red's cause (fix-red
 /// section 6 tags it cause:) resolves that red's watch with this PR too, so a watch probed daily reads the fix now
 /// (ar-9891); and an item adopt-prs filed (tag adopt) rechecks each of ADOPT_WATCHES, so the watch drops the PR it
-/// owned now (ar-9842); a recheck, since that merge is no fix of the watch. Returns the refusal, if any, and the notes.
+/// owned now (ar-9842); a recheck, since that merge is no fix of the watch. A failed unit's red refuses (redclose/unit.rs).
+/// Returns the refusal, if any, and the notes.
 fn watch_gate(
     item: &Value,
     pr: &str,
@@ -234,6 +242,9 @@ fn watch_gate(
                 )),
             });
         }
+    }
+    if let Some(why) = unit::gate(&tags, &json_red(item).1, p, &mut said) {
+        return (Some(why), said);
     }
     if own.is_empty() {
         return (None, said);
@@ -310,7 +321,7 @@ fn cause_key<'a>(list: &'a str, h: &str) -> Option<&'a str> {
     })
 }
 
-/// red-close-check: both checks of the item `--slug` names, their lines on stderr.
+/// red-close-check: the checks of the item `--slug` names, their lines on stderr.
 fn close_check(c: &Call) -> Result<i32, String> {
     let slug = c.need("--slug")?;
     let dir = Path::new(c.need("--dir")?);
@@ -528,14 +539,17 @@ fn alert_subject(title: &str) -> Option<&str> {
     (name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.bytes().all(ok)).then_some(name)
 }
 
-/// Both checks: the exit and the stderr lines.
+/// The three checks, watch, unit, cause: the exit and the stderr lines.
 fn check(i: &Red, p: &dyn Progs, causes: &Causes) -> (i32, Vec<String>) {
     let mut said = Vec::new();
-    let rc = watch_check(i, p, &mut said);
-    if rc != 0 {
-        return (rc, said);
+    let mut rc = watch_check(i, p, &mut said);
+    if rc == 0 {
+        rc = unit::check(i, p, &mut said);
     }
-    (cause_check(i, p, causes, &mut said), said)
+    if rc == 0 {
+        rc = cause_check(i, p, causes, &mut said);
+    }
+    (rc, said)
 }
 
 fn watch_check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
@@ -835,10 +849,10 @@ mod tests {
 
     /// Programs by rule: the first `(substring of "prog args", rc, out)` that matches answers; none on PATH
     /// unless named in `path`.
-    struct Fake {
+    pub(super) struct Fake {
         path: Vec<&'static str>,
         rules: Vec<(&'static str, i32, &'static str)>,
-        calls: RefCell<Vec<String>>,
+        pub(super) calls: RefCell<Vec<String>>,
     }
 
     impl Progs for Fake {
@@ -861,9 +875,13 @@ mod tests {
             let (rc, out) = self.run("rules", &[alert], false);
             (rc == 0).then_some(out)
         }
+        fn failed_units(&self) -> Option<String> {
+            let (rc, out) = self.run("failed-units", &[], false);
+            (rc == 0).then_some(out)
+        }
     }
 
-    fn fake(path: &[&'static str], rules: &[(&'static str, i32, &'static str)]) -> Fake {
+    pub(super) fn fake(path: &[&'static str], rules: &[(&'static str, i32, &'static str)]) -> Fake {
         Fake {
             path: path.to_vec(),
             rules: rules.to_vec(),
@@ -871,7 +889,7 @@ mod tests {
         }
     }
 
-    fn red(tags: &str, title: &str) -> Red<'static> {
+    pub(super) fn red(tags: &str, title: &str) -> Red<'static> {
         Red {
             slug: "fix-w",
             tags: tags.into(),
@@ -881,7 +899,7 @@ mod tests {
         }
     }
 
-    fn no_file() -> Causes {
+    pub(super) fn no_file() -> Causes {
         Causes {
             file: String::new(),
             secs: "60".into(),
@@ -1295,7 +1313,7 @@ mod tests {
         assert!(json_cause_needs(&not_red).is_empty());
     }
 
-    fn gate(tags: &str, title: &str, pr: &str, p: &Fake) -> (Option<String>, Vec<Said>) {
+    pub(super) fn gate(tags: &str, title: &str, pr: &str, p: &Fake) -> (Option<String>, Vec<Said>) {
         let j =
             fleet_base::json::parse(&format!(r#"{{"tags":"{tags}","title":"{title}"}}"#)).unwrap();
         watch_gate(&j, pr, p, &no_file())

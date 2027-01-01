@@ -1284,4 +1284,40 @@ mod tests {
         assert_eq!(plain("a #tag <b> \u{2014}c", 160), "a tag b c");
         assert_eq!(plain("abcdef", 3), "abc");
     }
+
+    #[test]
+    fn a_shaping_item_is_cancelled_only_once_its_row_is_read_closed() {
+        let pass = |code: i32, rows: &str| {
+            let s = fleet_base::test_util::calls::Script::new();
+            s.env(
+                "AGENT_FACTORY_DIR",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../tests/fixtures/factory/factory"
+                ),
+            );
+            s.ok(" check land", "")
+                .ok(
+                    "agent-queue list --json --state active",
+                    r#"{"slug":"shape-split","state":"queued","tags":"shaping size/s","row":"game:gm-3"}"#,
+                )
+                .on(
+                    "notes board --json --id gm-3",
+                    code,
+                    &format!(r#"{{"rows":[{rows}]}}"#),
+                    "",
+                )
+                .ok("agent-queue drop", "")
+                .ok("logger", "");
+            assert_eq!(cancel_shaped_away(), 0);
+            assert_eq!(s.count("notes board --json --id gm-3"), 1, "{:?}", s.log());
+            s.count("agent-queue drop shape-split --as moot --why row gm-3 closed before")
+        };
+        let closed = r#"{"id":"gm-3","state":"done","marker":"id:gm-3 dropped: split -> gm-4"}"#;
+        assert_eq!(pass(0, ""), 0, "a row the read does not return");
+        assert_eq!(pass(1, closed), 0, "a read that failed");
+        assert_eq!(pass(0, r#"{"id":"gm-3","state":"open"}"#), 0);
+        // NEGATIVE CONTROL: the same item goes once the read says its row closed.
+        assert_eq!(pass(0, closed), 1);
+    }
 }

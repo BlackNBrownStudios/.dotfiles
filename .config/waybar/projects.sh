@@ -192,3 +192,4 @@ fi
 class="$needs_class"
 ((errors == 0)) || class=warn
 emit "$text" "$needsblock"$'\n\n'"$boardblock"$'\n\n'"$head"$'\n\n'"<tt>$body</tt>${openrows:+$'\n\n<b>Open rows</b>\n'"$openrows"}" "$class"
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views

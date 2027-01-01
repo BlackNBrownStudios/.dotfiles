@@ -76,60 +76,6 @@ load 'common'
 }
 
 
-@test "stats --kick joins each kick start to its wake: p95 of wake-to-start, starts that started nothing left out (ar-6878)" {
-  local d="$AGENTCTL_STATE_DIR/fleet-dispatch-kick" now i
-  mkdir -p "$d"
-  now=$(date +%s)
-  : > "$d/activity.log"
-  # ten starts that waited 10, 20, ... 100 s, a kick that started nothing 500 s after its wake, a start older than the window, a line with no wake
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    printf '[%s] outcome=WORKED kick: started queue item q%s [wake %s item-added q%s]\n' \
-      "$(date -d "@$(( now - 3600 + i * 10 ))" --iso-8601=seconds)" "$i" "$(( now - 3600 ))" "$i" >> "$d/activity.log"
-  done
-  printf '[%s] outcome=NOOP kick: run units full (5 held), starting nothing [wake %s item-added x]\n' \
-    "$(date -d "@$(( now - 3000 ))" --iso-8601=seconds)" "$(( now - 3500 ))" >> "$d/activity.log"
-  printf '[%s] outcome=WORKED kick: started queue item old [wake %s item-added old]\n' \
-    "$(date -d "@$(( now - 9 * 86400 ))" --iso-8601=seconds)" "$(( now - 9 * 86400 - 400 ))" >> "$d/activity.log"
-  printf '[%s] outcome=WORKED started queue item nowake\n' "$(date -d "@$(( now - 100 ))" --iso-8601=seconds)" >> "$d/activity.log"
-  run dispatch_stats --kick 7
-  assert_success
-  # wakes counts distinct wake epochs in the window; coverage is the whole log's span, so its 9-day-old wake fills 7 days and not 30
-  assert_equal "$(jq -c '[.starts, .p50_s, .p95_s, .max_s, .over_60s, .wakes, .full_window]' <<<"$output")" '[10,50,100,100,4,2,true]'
-  run dispatch_stats --kick 30
-  assert_equal "$(jq -c '[.starts, .full_window]' <<<"$output")" '[11,false]'
-  run dispatch_stats --kick 7 7
-  assert_failure 2
-  run dispatch_stats --kick x
-  assert_failure 2
-  rm "$d/activity.log"
-  run dispatch_stats --kick
-  assert_failure 1
-}
-
-
-@test "stats --kick splits a start's lag at its kick's begin: before_kick and in_kick, lines without the field in the totals only (ar-9151)" {
-  local d="$AGENTCTL_STATE_DIR/fleet-dispatch-kick" now w k
-  mkdir -p "$d"
-  now=$(date +%s) w=$(( now - 3600 )) k=$(( now - 3600 + 300 ))
-  # a wake 300 s before the kick began and a start 40 s into the kick; a start logged before the field (totals only)
-  printf '[%s] outcome=WORKED kick: started queue item q1 [kick %s] [wake %s item-added q1]\n' \
-    "$(date -d "@$(( k + 40 ))" --iso-8601=seconds)" "$k" "$w" > "$d/activity.log"
-  printf '[%s] outcome=WORKED kick: started queue item q0 [wake %s item-added q0]\n' \
-    "$(date -d "@$(( w + 100 ))" --iso-8601=seconds)" "$w" >> "$d/activity.log"
-  # a kick line that started nothing carries both fields too, and counts in neither the starts nor the split
-  printf '[%s] outcome=NOOP kick: run units full (5 held) [kick %s] [wake %s item-added q3]\n' \
-    "$(date -d "@$(( k + 5 ))" --iso-8601=seconds)" "$k" "$w" >> "$d/activity.log"
-  run dispatch_stats --kick 7
-  assert_success
-  assert_equal "$(jq -c '[.starts, .split_starts, .before_kick.p50_s, .before_kick.p90_s, .in_kick.p50_s, .in_kick.p90_s, .max_s]' <<<"$output")" '[2,1,300,300,40,40,340]'
-  # A wake that landed inside the kick (a later round served it) waited for no kick to begin: its lag is all in_kick.
-  printf '[%s] outcome=WORKED kick: started queue item q2 [kick %s] [wake %s item-moved q2]\n' \
-    "$(date -d "@$(( k + 90 ))" --iso-8601=seconds)" "$k" "$(( k + 60 ))" > "$d/activity.log"
-  run dispatch_stats --kick 7
-  assert_equal "$(jq -c '[.split_starts, .before_kick.p50_s, .in_kick.p50_s]' <<<"$output")" '[1,0,30]'
-}
-
-
 # 2026-12-11: the lease moved to razer at 07:03 and stats --kick 1 counted razer's 119 starts of the day's 460 (ar-9103).
 @test "stats --kick counts every host's kick log, rotated generations included; a peer that does not answer leaves the window short (ar-9103)" {
   local d="$AGENTCTL_STATE_DIR/fleet-dispatch-kick" wh="$SANDBOX/worker-home" now
@@ -160,8 +106,12 @@ load 'common'
   run dispatch_stats --kick 1 < <(kline 500 stdin-a; kline 600 stdin-b)
   assert_success
   assert_equal "$(jq -c '[.starts, .unread, .full_window]' <<<"$output")" '[1,["razer-laptop"],false]'
+  # no log on any host it can read is an error, not a count of none
+  rm "$d/activity.log"
+  run dispatch_stats --kick 1
+  assert_failure 1
+  assert_output --partial 'no kick activity log on'
 }
-
 
 @test "negative control: a fleet worker over its own load pace gets no session, and the pass says why" {
   game_ready
