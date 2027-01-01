@@ -160,9 +160,9 @@ details.csec > summary { cursor: pointer; }
 .cchip.ok { --c: var(--b-done); }
 .cchip.warn, .cchip.prio.high { --c: var(--b-stalled); }
 .cchip.state::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: var(--sp-1); vertical-align: 1px; background: var(--c); }
-.cline.warn { color: var(--b-stalled); } .cline.bad { color: var(--b-needs); }
 .cline { font-size: var(--fs-sm); color: var(--muted); margin-bottom: var(--sp-2); }
 .cline.cbody { color: var(--ink); }
+.stline { font-size: var(--fs-sm); margin-bottom: var(--sp-2); }
 .cline a { color: var(--accent); }
 .cline select { max-width: 100%; } .cline select + a { white-space: nowrap; }
 .cfold dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-half) var(--sp-3); margin: 0 0 var(--sp-2); font-size: var(--fs-xs); font-family: var(--mono); }
@@ -512,6 +512,16 @@ details.sec-d summary::-webkit-details-marker { display: none; }
 @media (min-width: 761px) { .tbl tr.jr:hover td, .tbl tr.wr:hover td, .tbl tr.click:hover td, .tbl tr.lnr:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); } }
 /* Any opened row is the accent tint: the one cue it has, so no row class is left out. */
 .tbl tr.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+/* Ticked rows (select.js): the box leads the row's lead cell, and the bar under the table says what is
+   ticked, what it adds up to and what can be done with it. It sticks to the foot of the screen, so a tick
+   far up a long page shows its answer. */
+.tbl tr.picked { background: var(--accent-bg); }
+.tpick { float: left; margin-right: var(--sp-2); cursor: pointer; }
+.tpick > input { margin: 0; vertical-align: middle; }
+.tpick:has(> input:disabled) { cursor: default; }
+.tpickbar { position: sticky; bottom: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin: var(--sp-2) 0; padding: var(--sp-2) var(--sp-3); background: var(--accent-bg); border: 1px solid var(--accent); border-radius: var(--radius-card); font-size: var(--fs-sm); }
+.tpickbar .pacts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-left: auto; }
+.tpickbar .ppage { display: none; }
 /* An expanded table row: Schedules and Proposals. */
 .tbl tr.wdet > td { white-space: normal; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
 .tbl tr.wdet .tbl { margin-top: var(--sp-2); }
@@ -607,6 +617,13 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .tbl tr.kb-rowcard:not(.tx) > td.wrap[data-role=glance] { white-space: nowrap; }
   .tbl tr.kb-rowcard:not(.tx) > td.wrap[data-role=glance] wbr { display: none; }
   .tbl tr.sel.kb-rowcard > td:not([data-role=status]) { background: none; }
+  /* A card's box is its left edge, a thumb wide; the header's own is hidden with it, so the bar offers the page. */
+  .tbl tr.kb-rowcard:has(> td > .tpick) { position: relative; padding-left: calc(11 * var(--sp-1)); }
+  .tbl tr.kb-rowcard.picked { border-color: var(--accent); }
+  .tbl tr.kb-rowcard > td > .tpick { position: absolute; left: 0; top: 0; float: none; display: grid; place-items: center; width: 44px; height: 44px; margin: 0; }
+  .tpickbar { padding-bottom: calc(var(--sp-2) + env(safe-area-inset-bottom, 0px)); }
+  .tpickbar .pacts { margin-left: 0; }
+  .tpickbar .ppage { display: inline-block; }
   /* A pill is the state's look, so a fact drawn as one is plain words; late and broken keep their hue. A fact's
      two-line cell runs on as one line. */
   .kb-rowcard:not(.tx) > [data-role=glance] :is(.chip, .cchip) { padding: 0; border: 0; background: none; font: inherit; color: inherit; }

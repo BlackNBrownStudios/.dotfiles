@@ -109,6 +109,7 @@ impl table::Row for Row {
     const STATES: &'static [&'static str] =
         &["all", "needs you", "unread", "read", "digest", "capture"];
     const FACETS: &'static [&'static str] = &["from"];
+    const KEY: &'static [&'static str] = &["id"];
     const HIDE_EMPTY: bool = true;
     const PIN: &'static str = "id";
     const LEAD: &'static str = "report";

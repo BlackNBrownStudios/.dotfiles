@@ -18,6 +18,7 @@ scan() {
     FNR == 1 { if (open) flush() }
     /^[[:space:]]*(#|\/\/)/ { next }
     open && (/^[[:space:]]*$/ || FNR - start > 6) { flush() }
+    /^[[:space:]]*"systemd-run"[[:space:]]*=>/ { next }
     /systemd-run/ { if (open) flush(); open = 1; file = FILENAME; start = FNR; scope = 0; expand = 0 }
     open { if ($0 ~ /--scope([^-[:alnum:]_]|$)/) scope = 1; if ($0 ~ /--expand-environment=no/) expand = 1 }
     END { if (open) flush() }
@@ -30,6 +31,7 @@ scan() {
   printf '%s\n' 'let mut c = Command::new("systemd-run");' 'c.args([' '    "--user",' '    "--scope",' '    "--quiet",' ']);' >"$d/bad.rs"
   printf '%s\n' 'systemd-run --user --scope --expand-environment=no --quiet true' \
     'let a = vec![' '    "systemd-run",' '    "--scope",' '    "--expand-environment=no",' '];' \
+    '' '"systemd-run" => {' '    !has("--scope")' '}' '' \
     '# a comment naming systemd-run --scope' 'systemd-run --user --unit x --collect true' '' 'set --scope "$2"' >"$d/ok.sh"
   run scan "$d/bad.sh" "$d/bad.rs" "$d/ok.sh"
   assert_output "$d/bad.sh:2"$'\n'"$d/bad.rs:1"
@@ -42,4 +44,17 @@ scan() {
   [ "${#files[@]}" -gt 0 ] || fail "no tracked file calls systemd-run: the scan read nothing"
   run scan "${files[@]}"
   assert_output ''
+}
+
+@test "the tree scan accepts a command classifier that checks scope without launching it" {
+  local d="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$d/tests/unit"
+  # Read the committed scanner: fail-before overlays this test file onto the base tree.
+  git -C "$ROOT" show HEAD:tests/unit/systemd_run_scope.bats >"$d/tests/unit/systemd_run_scope.bats"
+  ln -s "$(cd "$ROOT/tests/vendor" && pwd)" "$d/tests/vendor"
+  printf '%s\n' 'match cmd {' '    "systemd-run" => {' '        !has("--scope")' '    }' '}' >"$d/classifier.rs"
+  git -C "$d" init -q
+  git -C "$d" add classifier.rs
+  run "$ROOT/tests/vendor/bats-core/bin/bats" --filter '^every systemd-run --scope call' "$d/tests/unit/systemd_run_scope.bats"
+  assert_success
 }

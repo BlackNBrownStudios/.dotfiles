@@ -140,7 +140,7 @@ fn call_of(calls: &str, cid: &str) -> Option<Value> {
         return None;
     }
     let needle = format!("\"id\":\"{cid}\"");
-    let (text, unread) = crate::calls::text(Path::new(calls));
+    let (text, unread) = crate::rotated::text(Path::new(calls));
     let call = text
         .lines()
         .filter(|l| l.contains(&needle))

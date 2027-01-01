@@ -961,6 +961,7 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::day::{self, Day};
     use std::path::PathBuf;
 
     const V14: Option<V> = Some((1, 4, 0));
@@ -985,8 +986,8 @@ mod tests {
         dir
     }
 
-    fn today() -> chrono::NaiveDate {
-        chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap()
+    fn today() -> Day {
+        day::new(2026, 11, 5).unwrap()
     }
 
     const HUMAN: &str = "\

@@ -2,7 +2,7 @@
 //! under its own view.
 
 use super::{DayView, History, Period, Tot};
-use crate::table::{Keys, Row, Val};
+use crate::table::{Keys, Row, Sum, Val};
 
 impl History {
     /// The period rows under `k`, `per` a page.
@@ -32,6 +32,8 @@ impl Row for Period {
     ];
     const STATES: &'static [&'static str] = &["all", "year", "month", "day"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["period"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("days", Sum::Count)];
     const LEAD: &'static str = "period";
     const GLANCE: &'static [&'static str] = &["per_day", "per_session", "vs_prev"];
 
@@ -69,6 +71,12 @@ impl Row for Tot {
         &["name", "sessions", "cost", "share", "per_session", "est"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["name"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("sessions", Sum::Count),
+        ("cost", Sum::Usd),
+        ("est", Sum::Usd),
+    ];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["cost", "share", "per_session"];
 

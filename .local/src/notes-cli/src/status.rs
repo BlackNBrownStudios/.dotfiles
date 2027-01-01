@@ -17,8 +17,8 @@
 use crate::config;
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::day;
 use anyhow::{Context, Result};
-use chrono::Local;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -217,7 +217,7 @@ pub fn render(root: &Path, daily_dir: &Path, page: &Page) -> String {
         }
     }
 
-    let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    let today = day::text(day::today());
     let daily = daily_dir.join(format!("{today}.md"));
     let mut links: Vec<String> = Vec::new();
     let back = link(root, &daily, "today");
