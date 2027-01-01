@@ -71,10 +71,10 @@ The reserve has held since it landed (2026-11-13 19:04Z): on 2026-11-14 the budg
 
 ## The App's secondary limit (ar-13106)
 
-GitHub refused the App on a secondary limit on 2026-12-28, 12-30 and 12-31, from a few minutes to over an hour each time, with its hourly budgets far from spent (GraphQL 3,240 of 5,050 left during the 12-31 16:05 hold). The five minutes before each hold carried 65 to 186 App reads a minute, under GitHub's published 900 a minute, so the limit that trips is its compute one, fed by the total load plus heavy reads: job logs, paginated job lists, artifact downloads. Two cuts landed:
+GitHub refused the App on a secondary limit on 2026-12-28, 12-30 and 12-31 with its hourly budgets far from spent, after 65 to 186 App reads a minute: its compute limit, fed by total load and heavy reads (job logs, job lists, artifacts). Two cuts, in `gh_wrap/pace.rs`:
 
-- Per-item pace: a queue item's App reads (`$AGENT_QUEUE_ITEM`, in every process it runs) go at once up to 60, then one a second (`APP_PACE_BURST`, `APP_PACE_S` in `gh_wrap.rs`; the next free slot per item is in `~/.local/state/gh-calls/app-pace`). One item's reads had a p99 of 15 a minute and a p99.9 of 53 (47,887 item-minutes, 12-28 to 12-31); the loops it slows ran 64 to 340 a minute (ucp-5068's 1,300 `run view --log` in 5 minutes, hc-2350's 2,870 job lists in 14). The human at a terminal and a read with no item are not paced.
-- CI waits slow as they grow: agent-land's check watch and `gh-run-wait` read once a minute, then every fifth of the time waited, at most every 5 minutes (`poll_gap`). The 40 PRs whose checks stayed pending longest drew 4,630 of the watch's 10,392 App reads on 12-31 at the old fixed minute.
+- Per-item pace: a queue item's App reads go at once up to 60, then one a second (`APP_PACE_BURST`, `APP_PACE_S`; slots in `~/.local/state/gh-calls/app-pace`). One item's reads had a p99.9 of 53 a minute; the loops it slows ran 64 to 340. A terminal or a read with no item is not paced.
+- CI waits slow as they grow: agent-land's check watch and `gh-run-wait` read once a minute, then every fifth of the time waited, at most every 5 minutes (`poll_gap`).
 
 ## Reading the log
 
