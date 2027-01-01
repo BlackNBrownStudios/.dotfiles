@@ -126,7 +126,7 @@ mod tests {
         let s = Scratch::new(name);
         for sid in ["a", "b", "c"] {
             write(
-                &s.join(&format!("shepherd/labels/{sid}")),
+                &s.join(format!("shepherd/labels/{sid}")),
                 "stay\ncoordinator\n",
             );
         }
@@ -151,7 +151,7 @@ mod tests {
     }
 
     fn segment(s: &Scratch, name: &str, text: &str) {
-        write(&s.join(&format!("shepherd/watch.d/{name}.log")), text);
+        write(&s.join(format!("shepherd/watch.d/{name}.log")), text);
     }
 
     fn judged(s: &Scratch) -> Shown {
