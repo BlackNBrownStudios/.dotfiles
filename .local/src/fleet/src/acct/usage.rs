@@ -175,6 +175,14 @@ fn calc_of(i: &Inputs, max_live: &Value) -> Calc {
     }
 }
 
+/// The account's 24 h spend: null with no email or no spend read, 0 when the spend names it not.
+fn usd_24h(i: &Inputs) -> Value {
+    if i.email.is_empty() || matches!(i.spend, Value::Null) {
+        return Value::Null;
+    }
+    i.spend.or(&i.email, &Value::Num(0.0)).clone()
+}
+
 /// One row, keys in the order the readers of the usage rows have always had them.
 pub fn row(i: &Inputs) -> Value {
     let max_live = text_num(&i.max_live);
@@ -184,11 +192,6 @@ pub fn row(i: &Inputs) -> Value {
     let why = r.why(&room, i.slack, i.room_reserve, &i.basis);
     let mut room = room.value(i.slack, i.room_reserve);
     room.put("why", Value::Str(why));
-    let usd_24h = if i.email.is_empty() || matches!(i.spend, Value::Null) {
-        Value::Null
-    } else {
-        i.spend.or(&i.email, &Value::Num(0.0)).clone()
-    };
     let at = |t: Option<i64>| t.map_or(Value::Null, |t| Value::Num(t as f64));
     Value::obj(vec![
         ("name", Value::Str(i.name.clone())),
@@ -221,7 +224,7 @@ pub fn row(i: &Inputs) -> Value {
         ("count_gap", json::str_or_null(&i.count_gap)),
         ("burn", Value::Num(r.burn)),
         ("rate", Value::Num(i.rate)),
-        ("usd_24h", usd_24h),
+        ("usd_24h", usd_24h(i)),
         (
             "sustain",
             if r.used.is_none() || !r.paced {
