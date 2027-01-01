@@ -1301,7 +1301,7 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
         no_ci(&s);
         let t = short(&base);
         let want = format!(
-            "overlay: agent-core at {t} has no CI build of the same inputs (no tests.yml run on {t}, the base tip or the PR's head kept a fleet-bin artifact), and the gate builds none here, nothing touched: {}",
+            "overlay: agent-core at {t} has no CI build of the same inputs (no tests.yml run on {t}, the base tip or the PR's head kept a {ARTIFACT} artifact), and the gate builds none here, nothing touched: {}",
             remedy.replace("{t}", t)
         );
         assert_eq!(f.refused(), want);
