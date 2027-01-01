@@ -246,55 +246,60 @@ fn follow_renumbered(ctx: &Ctx, here: &Here, merges: &[&str]) -> i32 {
             let Some(aq) = &here.aq else { continue };
             let hint =
                 format!("agent-queue rehome {x} --from {p} --board {p} --to {y} --slug <slug>");
-            let Some(day) = parted(ctx, m) else {
-                ctx.log(true, &format!("renumber: {p}:{x} is now {y}, and git could not say when the sides of {m} parted; its item needs {hint}"));
-                rc = 1;
-                continue;
-            };
-            let Some(items) = items_since(aq, &day) else {
-                ctx.log(true, &format!("renumber: {p}:{x} is now {y}, and the queue could not be read; its item needs {hint}"));
-                rc = 1;
-                continue;
+            let items = match candidates(ctx, aq, m) {
+                Ok(items) => items,
+                Err(why) => {
+                    ctx.log(
+                        true,
+                        &format!("renumber: {p}:{x} is now {y}, and {why}; its item needs {hint}"),
+                    );
+                    rc = 1;
+                    continue;
+                }
             };
             let found = followers(&items, &r);
             if found.is_empty() {
                 ctx.log(true, &format!("renumber: {p}:{x} is now {y}, and no item followed it; an item that works it needs {hint}"));
             }
             for item in found {
-                let slug = &text_at(item, "slug");
-                let file = text_at(item, "file");
-                let mut words = vec![
-                    "rehome", x, "--from", p, "--board", p, "--to", y, "--slug", slug,
-                ];
-                let mut hint = hint.replace("<slug>", slug);
-                if done(item) {
-                    words.extend(["--file", &file]);
-                    hint += &format!(" --file {file}");
-                }
-                let said = fleet_base::output(Command::new(aq).args(words).stdin(Stdio::null()));
-                let said = said
-                    .map(|o| [o.stdout, o.stderr].concat())
-                    .unwrap_or_default();
-                let want = format!("{slug}: row {p}:{y}");
-                if String::from_utf8_lossy(&said).contains(&want) {
-                    ctx.log(
-                        true,
-                        &format!("renumber: {slug} follows its row {p}:{x} to {y} (merge {short})"),
-                    );
-                } else {
-                    ctx.log(
-                        true,
-                        &format!(
-                            "renumber: {slug} works {p}:{x}, now {y}, and rehome failed; run {hint}"
-                        ),
-                    );
-                    rc = 1;
-                }
+                rc |= rehome_item(ctx, aq, &r, item, &hint, &short);
             }
             waits_on(ctx, &r, &items);
         }
     }
     rc
+}
+
+/// Points one item at its row's new id with agent-queue rehome, a done one by its file. 1 when that failed, and the
+/// log then names the command to run.
+fn rehome_item(ctx: &Ctx, aq: &Path, r: &Moved, item: &Value, hint: &str, short: &str) -> i32 {
+    let (p, x, y) = (&r.proj, &r.old, &r.new);
+    let (slug, file) = (&text_at(item, "slug"), text_at(item, "file"));
+    let mut words = vec![
+        "rehome", x, "--from", p, "--board", p, "--to", y, "--slug", slug,
+    ];
+    let mut run = hint.replace("<slug>", slug);
+    if done(item) {
+        words.extend(["--file", &file]);
+        run += &format!(" --file {file}");
+    }
+    let said = fleet_base::output(Command::new(aq).args(words).stdin(Stdio::null()))
+        .map(|o| [o.stdout, o.stderr].concat())
+        .unwrap_or_default();
+    let moved = String::from_utf8_lossy(&said).contains(&format!("{slug}: row {p}:{y}"));
+    let line = if moved {
+        format!("renumber: {slug} follows its row {p}:{x} to {y} (merge {short})")
+    } else {
+        format!("renumber: {slug} works {p}:{x}, now {y}, and rehome failed; run {run}")
+    };
+    ctx.log(true, &line);
+    i32::from(!moved)
+}
+
+/// The items that can be on a row merge `m` renumbered, or why they could not be read.
+fn candidates(ctx: &Ctx, aq: &Path, m: &str) -> Result<Vec<Value>, String> {
+    let day = parted(ctx, m).ok_or(format!("git could not say when the sides of {m} parted"))?;
+    items_since(aq, &day).ok_or("the queue could not be read".into())
 }
 
 /// The day the merge's two sides parted: both rows on the id were minted after it, so no item done before it is on
