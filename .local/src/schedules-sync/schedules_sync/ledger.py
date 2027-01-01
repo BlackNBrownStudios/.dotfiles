@@ -46,7 +46,7 @@ CREATED_RE = re.compile(r'"created_at":\s*(?:"([^"]*)"|null)')
 
 
 def since_pick(since):
-    """-> read_ledger's pick for the job archive lines of runs created at or after <since>: a line whose run
+    """-> read_jobs' pick for the job archive lines of runs created at or after <since>: a line whose run
     time is missing or unreadable is kept, as `jobs` keeps it."""
     def pick(line):
         m = CREATED_RE.search(line)
@@ -56,7 +56,7 @@ def since_pick(since):
 
 
 def run_id_pick(ids):
-    """-> read_ledger's pick for the job archive lines of the runs in <ids> (str run ids)."""
+    """-> read_jobs' pick for the job archive lines of the runs in <ids> (str run ids)."""
     return lambda line: any(i in ids for i in RUN_ID_RE.findall(line))
 
 
@@ -119,20 +119,33 @@ def repo_run_costs(classes, last, rows, forge, repo, jlast):
     return classes.price_runs(mine.values(), jlast, job_key)
 
 
-def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None, prep=None):
+def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None):
     """-> ({key: last row}, rows read, whether the file ends mid-line); None for no ledger. With
     <repo> (owner/name) only lines naming it are parsed: a reader of one repo skips the rest. With
     <pick> (raw line -> bool, a superset of the rows wanted) a line it refuses is not parsed either:
     the parse is the cost (a repo's job archive lines are 8 KB each, ar-7540), the caller still
     filters the rows it gets.
-    The run ledger by default; the job archive with path=JOBS_LEDGER, key=job_key. With a list in
+    The run ledger by default, never the job archive (`read_jobs`). With a list in
     <stale> (the PR store), a key keeps its newest row by updated_at (`older`) and the key of each
     older row that follows it is added to the list: store-sync merges *.jsonl as a union, which puts a
-    peer's older OPEN rows after the MERGED row (dotfiles#3104, #3271, #3377, #3387; ar-5949).
-    With <prep> (row -> row) each row kept goes through it as it is read: the sync pass reclassifies
-    and packs the job archive one row at a time, never holding it parsed whole (ar-9664)."""
+    peer's older OPEN rows after the MERGED row (dotfiles#3104, #3271, #3377, #3387; ar-5949)."""
+    if path == JOBS_LEDGER:
+        raise ValueError("the job archive is read by read_jobs, which takes a reducer")
+    return _read_rows(path or LEDGER, key, repo, pick, stale=stale)
+
+
+def read_jobs(reduce, repo=None, pick=None):
+    """The one read of the job archive -> read_ledger's three, each row held as <reduce> (row -> what
+    the caller keeps) returns it: `pack` for the whole record, else only the facts asked for. It has no
+    default: the archive is 2 GB, and four readers in turn held it parsed and were killed at their
+    memory cap (ar-9664, ar-12506, ar-12946, ar-13088). <repo> and <pick> are read_ledger's."""
+    return _read_rows(JOBS_LEDGER, job_key, repo, pick, reduce=reduce)
+
+
+def _read_rows(path, key, repo, pick, stale=None, reduce=None):
+    """read_ledger and read_jobs, one line at a time."""
     try:
-        f = open(path or LEDGER)
+        f = open(path)
     except OSError:
         return None, 0, False
     last, n, line = {}, 0, ""
@@ -151,7 +164,7 @@ def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None, prep=N
                     continue
             except (ValueError, KeyError, TypeError):
                 continue  # a torn last line, or not a row
-            last[k] = prep(r) if prep else r  # outside the try: a fault in prep stops the pass, it never drops a row
+            last[k] = reduce(r) if reduce else r  # outside the try: a fault in reduce stops the read, it never drops a row
     return last, n, bool(line) and not line.endswith("\n")
 
 
@@ -163,11 +176,11 @@ def read_archive(classes, last):
     redo, by = classes.reclass_runs(last, job_key)
     dirty = {}  # job key -> whether its row changed; a later line of a key replaces an earlier one, as in the archive
 
-    def prep(j):
+    def reclassed(j):
         dirty[job_key(j)] = classes.reclass_job(j, by, job_key)
         return pack(j)
 
-    jlast, jn, jtorn = read_ledger(path=JOBS_LEDGER, key=job_key, prep=prep)
+    jlast, jn, jtorn = read_jobs(reclassed)
     redo = classes.restamp_runs(last, jlast or {}, job_key) | redo | any(dirty.values())
     return jlast, jn, jtorn, redo
 
@@ -484,7 +497,7 @@ def new_jobs(jlast, rows):
 
 
 def jobs(argv):
-    """`jobs <repo> [--run ID] [--since T]` -> (exit code, JSON or a reason)."""
+    """`jobs <repo> [--run ID] [--since T]` -> (exit code, the JSON in pieces to write in turn, or a reason)."""
     if not argv or argv[0].startswith("-") or len(argv) % 2 != 1:
         return 2, "jobs <repo> [--run ID] [--since T]"
     opts = dict(zip(argv[1::2], argv[2::2]))
@@ -497,8 +510,7 @@ def jobs(argv):
         return 2, "jobs: --run is a run id, --since is YYYY-MM-DDTHH:MM:SSZ"
     name = argv[0].rpartition(":")[2].lower()
     picks = ([run_id_pick({str(run)})] if run is not None else []) + ([since_pick(since)] if since else [])
-    # Parsing is the cost: a repo's whole archive parsed held a probe at its 4 GB cap (ar-12506)
-    last, _, _ = read_ledger(f'"repo":"{name}"', JOBS_LEDGER, job_key, pick=lambda ln: all(p(ln) for p in picks))
+    last, _, _ = read_jobs(pack, f'"repo":"{name}"', lambda ln: all(p(ln) for p in picks))
     if last is None:
         return 1, f"no job archive at {JOBS_LEDGER}"
     rows = [r for r in last.values() if r["repo"].lower() == name and (run is None or r["run_id"] == run)
@@ -506,7 +518,15 @@ def jobs(argv):
     if run is not None and not rows:
         rows = [r for r in moved_run_rows(name, run) if not (since and (when(r.get("created_at")) or since) < since)]
     rows.sort(key=lambda r: (r.get("created_at") or "", r["run_id"], r["attempt"]))
-    return 0, json.dumps(rows, separators=(",", ":"))
+    return 0, json_list(rows)
+
+
+def json_list(rows):
+    """The JSON array of job records `rows`, a piece per row: joined, four days of one repo is 360 MB."""
+    yield "["
+    for i, r in enumerate(rows):
+        yield ("," if i else "") + json.dumps(r, separators=(",", ":"), default=_unpacked)
+    yield "]\n"
 
 
 def moved_run_rows(name, run):
@@ -518,7 +538,7 @@ def moved_run_rows(name, run):
     slug = next((r["repo"] for r in (own or {}).values() if r["forge"] == "github" and r["id"] == run and r["repo"].lower() == name), None)
     if slug is None:
         return []
-    old, _, _ = read_ledger(path=JOBS_LEDGER, key=job_key, pick=lambda ln: f'"run_id":{run}' in ln)
+    old, _, _ = read_jobs(pack, pick=lambda ln: f'"run_id":{run}' in ln)
     return [{**r, "repo": slug} for r in (old or {}).values() if r["forge"] == "github" and r["run_id"] == run]
 
 

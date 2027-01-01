@@ -429,8 +429,15 @@ def main(argv):
         if why:
             print(why, file=sys.stderr)
         return rc
-    if argv and argv[0] in ("jobs", "sync-prs"):
-        rc, out = jobs(argv[1:]) if argv[0] == "jobs" else sync_prs_cmd(argv[1:], now())
+    if argv and argv[0] == "jobs":
+        rc, out = jobs(argv[1:])
+        if rc == 0:
+            sys.stdout.writelines(out)
+        else:
+            print(out, file=sys.stderr)
+        return rc
+    if argv and argv[0] == "sync-prs":
+        rc, out = sync_prs_cmd(argv[1:], now())
         if out:
             print(out, file=sys.stdout if rc == 0 else sys.stderr)
         return rc

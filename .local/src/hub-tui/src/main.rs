@@ -603,17 +603,10 @@ fn ci_hosts(args: &[String]) -> i32 {
         die(USAGE);
     }
     let paths = hub_core::builds::Paths::from_env();
-    let text = match hub_core::builds::read_text(&paths.jobs) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("hub ci hosts: {e}");
-            return 1;
-        }
-    };
-    let report = match hub_core::builds::pass_by_runner(&text, since, until, last) {
+    let report = match hub_core::builds::pass_by_runner(&paths.jobs, since, until, last) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("hub ci hosts: {}: {e}", paths.jobs.display());
+            eprintln!("hub ci hosts: {e}");
             return 1;
         }
     };
