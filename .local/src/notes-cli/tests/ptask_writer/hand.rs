@@ -437,3 +437,35 @@ fn agent_lands_record_row_of_a_merged_pr_files_at_once_or_not_at_all() {
         outbox(&h)
     );
 }
+
+/// A session that runs `fleet-triage triage` by hand files each red under fleet-bench's name and
+/// cause: fleet-triage vouches for the name it files by. It refused every row with "--cause needs a
+/// named writer", so the pass read FAILED (ar-12480).
+#[test]
+fn a_session_running_fleet_triage_files_its_reds_as_fleet_bench() {
+    let h = Home::new("hand-triage");
+    let red = |script: &str, origin: &str, text: &str| {
+        add_from(
+            &h,
+            script,
+            &[HAND],
+            &["--owner", "agent"],
+            &["--origin", origin, "--cause", "check.watch:demo"],
+            text,
+        )
+    };
+    let text = "check(watch): demo tripped since 2027-01-01 #high #why/runtime-fault #size/s";
+    let o = red("fleet-triage", "fleet-bench", text);
+    assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    let ob = outbox(&h);
+    assert!(
+        ob.contains("cause:check.watch:demo") && ob.contains("origin:fleet-bench"),
+        "{ob}"
+    );
+    // NEGATIVE CONTROL: no other script takes the name, and fleet-triage takes no other.
+    for (script, origin) in [("other", "fleet-bench"), ("fleet-triage", "agent-land")] {
+        let o = red(script, origin, text);
+        assert!(!o.status.success(), "{script} as {origin}");
+        assert!(stderr(&o).contains("named writer"), "{}", stderr(&o));
+    }
+}
