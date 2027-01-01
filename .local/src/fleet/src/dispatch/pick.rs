@@ -445,6 +445,19 @@ mod tests {
     }
 
     #[test]
+    fn a_heavy_item_short_of_units_leaves_them_to_a_light_one_behind_it() {
+        let mut p = here_only("1");
+        let big = r#"{"slug":"big","weight":"heavy"}"#;
+        let list = items(&[big, r#"{"slug":"small","priority":"low","weight":"light"}"#]);
+        let got = pick(&mut p, list, &reads(""));
+        assert_eq!(key_text(&got.item.unwrap().0, "slug"), "small");
+        assert!(got.reserved.is_none());
+        // alone it waits on units, and a fleet full of units is a NOOP, not a hold (pick_stop)
+        let got = pick(&mut here_only("1"), items(&[big]), &reads(""));
+        assert!(got.item.is_none() && got.full, "{}", got.why);
+    }
+
+    #[test]
     fn this_machine_s_pace_holds_a_start_here_and_counts_it() {
         let mut p = here_only("3");
         p.t.set("var", "self_pace", "load 9.0 over its pace");
