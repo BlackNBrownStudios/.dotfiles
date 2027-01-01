@@ -43,7 +43,7 @@ pub fn parse(s: &str) -> Option<Day> {
 }
 
 /// The day `s` writes in the strftime form `fmt`, which must name a year, a month and a day. A
-/// two-digit year (`%y`) is 1969 to 2068.
+/// two-digit year (`%y`) is 1970 to 2069.
 pub fn parse_as(s: &str, fmt: &str) -> Option<Day> {
     NaiveDate::parse_from_str(s, fmt).ok().filter(in_range)
 }
@@ -170,7 +170,8 @@ mod tests {
         assert_eq!(parse_as("000229", "%y%m%d"), Some(d("2000-02-29")));
         assert_eq!(parse_as("260229", "%y%m%d"), None);
         assert_eq!(parse_as("680101", "%y%m%d"), Some(d("2068-01-01")));
-        assert_eq!(parse_as("690101", "%y%m%d"), Some(d("1969-01-01")));
+        assert_eq!(parse_as("690101", "%y%m%d"), Some(d("2069-01-01")));
+        assert_eq!(parse_as("700101", "%y%m%d"), Some(d("1970-01-01")));
         let day = d("2026-07-02");
         assert_eq!(text_as(day, "%y%m%d"), "260702");
         assert_eq!(text_as(day, "%m%d"), "0702");
