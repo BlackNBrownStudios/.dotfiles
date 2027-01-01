@@ -111,7 +111,7 @@ test("Settings: a project's switch spins and locks the project's others; a setti
     draw: `setrowEnd({ key: "pace.X", source: "override", schedule: [{ value: "4", from: "", until: "", by: "", state: "In force", can_end: true }] })`,
   });
   await midWrite({ id: "ab:live:lease", setup: acts("renew") + `VIEW_CTL["live-lease"](); abPress("live:lease", { abn: "renew" })`, start: yes("live:lease"), draw: `VIEW_CTL["live-lease"]()` });
-  await midWrite({ id: "live:mode:calm", start: `settingsLiveAct("mode", "calm")`, draw: `liveButton("mode", "calm", "calm")` });
+  await midWrite({ id: "live:mode:calm", start: `settingsLiveAct("mode", "calm")`, draw: `{ const was = slive.data; slive.data = { mode: { by: "clock", modes: [{ name: "calm" }] } }; const h = VIEW_CTL["live-mode"](); slive.data = was; h; }` });
 });
 
 test("Flow: a rail switch spins and every other switch is locked until it answers", async () => {

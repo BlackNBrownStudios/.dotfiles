@@ -548,7 +548,7 @@ fn build_argv(def: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
 
 /// Sentinel's and the pager's rows: each runs the CLI verb as the human would, and the CLI keeps
 /// its own refusals (a watch it does not know, a PR that has not merged, a pass already running).
-fn sentinel_rows() -> [Def; 6] {
+fn sentinel_rows() -> [Def; 4] {
     [
         Def {
             name: "recheck",
@@ -577,32 +577,6 @@ fn sentinel_rows() -> [Def; 6] {
             build: Build::Do(build_argv),
         },
         Def {
-            name: "watch-pause",
-            label: "Pause",
-            describe: "stop checking the watch until it is resumed: nothing pages while it is paused",
-            danger: false,
-            confirm: Confirm::Once,
-            on: Record::Watch,
-            noun: "watch",
-            verb: "pause",
-            params: &[WATCH],
-            cli: &["watch-companion-loop pause"],
-            build: Build::Do(build_argv),
-        },
-        Def {
-            name: "watch-resume",
-            label: "Resume",
-            describe: "check the paused watch again, from its last state",
-            danger: false,
-            confirm: Confirm::No,
-            on: Record::Watch,
-            noun: "watch",
-            verb: "resume",
-            params: &[WATCH],
-            cli: &["watch-companion-loop resume"],
-            build: Build::Do(build_argv),
-        },
-        Def {
             name: "sentinel-run",
             label: "Run a pass",
             describe: "One Sentinel pass over every due watch now, as its daemon runs on each tick; it may page.",
@@ -626,6 +600,39 @@ fn sentinel_rows() -> [Def; 6] {
             verb: "flush",
             params: &[],
             cli: &["agent-notify flush"],
+            build: Build::Do(build_argv),
+        },
+    ]
+}
+
+/// A watch's pause, which silences a check, and its resume.
+fn watch_pause_rows() -> [Def; 2] {
+    [
+        Def {
+            name: "watch-pause",
+            label: "Pause",
+            describe:
+                "stop checking the watch until it is resumed: nothing pages while it is paused",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Watch,
+            noun: "watch",
+            verb: "pause",
+            params: &[WATCH],
+            cli: &["watch-companion-loop pause"],
+            build: Build::Do(build_argv),
+        },
+        Def {
+            name: "watch-resume",
+            label: "Resume",
+            describe: "check the paused watch again, from its last state",
+            danger: false,
+            confirm: Confirm::No,
+            on: Record::Watch,
+            noun: "watch",
+            verb: "resume",
+            params: &[WATCH],
+            cli: &["watch-companion-loop resume"],
             build: Build::Do(build_argv),
         },
     ]
@@ -831,6 +838,7 @@ pub fn table() -> Vec<Def> {
     t.extend(item_rows::rows());
     t.extend(shepherd_rows());
     t.extend(sentinel_rows());
+    t.extend(watch_pause_rows());
     t.extend(project_and_setting_rows());
     t.extend(intake::rows());
     t.extend(notes::rows());
