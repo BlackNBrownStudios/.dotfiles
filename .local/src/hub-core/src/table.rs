@@ -1082,6 +1082,35 @@ mod tests {
     }
 
     #[test]
+    fn no_rows_send_no_picks_and_the_summary_reads_back_whole() {
+        let (_, t) = View::default().summary::<T>(&[]);
+        assert!(t.picks.sums.is_empty(), "no figure without a row to add");
+        crate::assert_reads_back(&t);
+    }
+
+    #[test]
+    fn a_long_key_is_sent_short_and_still_tells_its_row_apart() {
+        let long = |name: &'static str| T {
+            name,
+            ..rows().remove(0)
+        };
+        let all = [
+            long("a line of text as long as an alert, one"),
+            long("a line of text as long as an alert, two"),
+            long("short"),
+        ];
+        let p = picks(&all.iter().collect::<Vec<_>>());
+        let keys: Vec<_> = p.rows.iter().map(|r| r.key.as_str()).collect();
+        assert_eq!((keys[0].len(), keys[1].len(), keys[2]), (12, 12, "short"));
+        assert_ne!(keys[0], keys[1]);
+        assert_eq!(
+            p,
+            picks(&all.iter().collect::<Vec<_>>()),
+            "the same on every read"
+        );
+    }
+
+    #[test]
     fn two_rows_of_one_key_are_two_picks() {
         let all: Vec<T> = rows().into_iter().chain(rows()).collect();
         let p = picks(&all.iter().collect::<Vec<_>>());

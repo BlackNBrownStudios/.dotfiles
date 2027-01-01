@@ -51,7 +51,22 @@ impl Picks {
     }
 }
 
-/// Each row's key and figures, in the rows' order. Two rows that share a key are told apart by
+/// The most of a key a row sends, enough for a record's id or a name.
+const KEY_MAX: usize = 12;
+
+/// `key` as it is sent: one longer than [`KEY_MAX`] as its digest, since the browser only compares
+/// keys and a long one is text the row already sends in its cells.
+fn short(key: String) -> String {
+    if key.len() <= KEY_MAX {
+        return key;
+    }
+    let mut digest = fleet_base::sha256::hex(key.as_bytes());
+    digest.truncate(KEY_MAX);
+    digest
+}
+
+/// Each row's key and figures, in the rows' order, and nothing for no rows: an empty [`Picks`] is
+/// left out of the JSON, so it has to read back as the default. Two rows that share a key are told apart by
 /// their place among the rows that share it, so a box never selects two lines.
 pub fn picks<R: Row>(rows: &[&R]) -> Picks {
     debug_assert!(
@@ -61,6 +76,9 @@ pub fn picks<R: Row>(rows: &[&R]) -> Picks {
         R::KEY,
         R::SUMS
     );
+    if rows.is_empty() {
+        return Picks::default();
+    }
     let mut seen: HashMap<String, usize> = HashMap::new();
     Picks {
         sums: R::SUMS
@@ -73,7 +91,7 @@ pub fn picks<R: Row>(rows: &[&R]) -> Picks {
         rows: rows
             .iter()
             .map(|r| {
-                let key = r.pick_key();
+                let key = short(r.pick_key());
                 let nth = seen.entry(key.clone()).or_default();
                 *nth += 1;
                 Pick {
