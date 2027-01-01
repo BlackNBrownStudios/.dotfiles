@@ -157,7 +157,7 @@ fn rows_of(dir: &Path, cur: V, ix: &Index) -> Rows {
 
 /// [`rows_of`] plus the committed rows it cannot find: a row closed and swept into another
 /// version's agent note (the done archive) is looked up by its id there, so it still counts as
-/// delivered instead of dropping out of the window (ar-3826).
+/// delivered instead of dropping out of the window.
 fn rows_for(dir: &Path, cur: V, ix: &Index, snap: &Snapshot) -> Rows {
     let mut r = rows_of(dir, cur, ix);
     let seen: HashSet<String> = r
@@ -248,7 +248,7 @@ pub(crate) fn record(
         return Ok(None);
     }
     // A row still waiting at the window's end (its due day's) cannot land in it, so it is no part
-    // of the promise, nor a row a cut would hold on (ar-3833). A window with no due day has no end
+    // of the promise, nor a row a cut would hold on. A window with no due day has no end
     // to land by: a gate from its first day on waits.
     let end = due.map_or_else(|| opened.and_time(chrono::NaiveTime::MIN), day_end);
     let open = open_ids(dir);
@@ -876,7 +876,7 @@ pub(crate) fn open_window(dir: &Path, cur: V) -> Option<WindowRows> {
 /// How many of the version's closed rows (either owner's, the agent note's Done rows included, never
 /// a dropped one or an epic) the window does not hold, whenever it closed: before the snapshot
 /// was taken or after it, uncommitted. Release-cut cuts a due window that committed no rows
-/// on these, since the snapshot is the score, never the gate on what ships (ar-8891).
+/// on these, since the snapshot is the score, never the gate on what ships.
 fn closed_uncommitted(snap: &Snapshot, rows: &Rows) -> usize {
     rows.closed
         .iter()

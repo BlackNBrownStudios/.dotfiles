@@ -12,7 +12,8 @@ FRESH_STORE_LOCK_WAIT_S=30 # mechanism: a bound under the caller's timeout, not 
 # cmd_fresh [<slug>]: with no slug, the whole-store read (fresh_store, below); with one, make this clone's copy of queue item <slug> current with origin before a caller
 # decides on it. Fetches origin into a ref of this process's own (refs/store-sync/fresh-<pid>, deleted
 # after), so neither a sync nor another fresh beside it moves the ref it reads, and when origin changed a
-# file of that item since its merge base with HEAD, runs the full foreground sync, waiting at most
+# file of that item since its merge base with HEAD, runs a foreground sync of the coordination paths (`--fresh`; it is a read, and committing every
+# dirty path here made 2,400 commits on 2026-12-31, ar-13273), waiting at most
 # FRESH_LOCK_WAIT_S on its lock. `--refmap=` keeps the fetch off refs/remotes/origin/<branch>: git
 # otherwise updates that ref too, and a sync fetching beside it failed on "cannot lock ref", logged origin
 # unreachable and merged backup only (cachyos-x8664-main 2026-12-06 14:30 and 14:36, ar-8035).
@@ -41,7 +42,7 @@ cmd_fresh() {
   base=$(g merge-base HEAD "$ref" 2>/dev/null) || base=""
   [ -z "$base" ] || fresh_item_changed "$base" "$ref" "$slug" || return 0
   LOCK_WAIT_S=$FRESH_LOCK_WAIT_S
-  cmd_sync
+  cmd_sync --fresh
 }
 
 # fresh_fetch <ref>: fetch origin's branch into <ref>, a ref of the caller's own; on failure prints the
@@ -74,7 +75,7 @@ fresh_store() {
   ref=$(g rev-parse -q --verify "$own") || ref=""
   [ -n "$ref" ] || return 1
   if ! g merge-base --is-ancestor "$ref" HEAD 2>/dev/null; then
-    ( LOCK_WAIT_S=$FRESH_STORE_LOCK_WAIT_S; QUIET=1; cmd_sync --no-backup ) >/dev/null 2>&1
+    ( LOCK_WAIT_S=$FRESH_STORE_LOCK_WAIT_S; QUIET=1; cmd_sync --fresh --no-backup ) >/dev/null 2>&1
   fi
   g merge-base --is-ancestor "$ref" HEAD 2>/dev/null && rc=0
   g update-ref -d "$own" 2>/dev/null

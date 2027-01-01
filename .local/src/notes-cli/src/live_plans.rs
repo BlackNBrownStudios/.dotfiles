@@ -1,8 +1,8 @@
 //! The plans still being worked that name an open epic: what an `epic: new` shortlist reads beside
-//! the board, so a plan for work an open epic already owns is shown before a twin epic is filed
-//! (2026-11-24: ar-5349 copied ar-4724, whose plan was live). Whether a plan is live and which epic
-//! it names is the fleet crate's (`plans::open`, `plans::epic_id`), the one reader the queue and
-//! fleet-sessions use through the `agent-queue store` plan ops: this module only picks the files to ask it about.
+//! the board, so a plan for work an open epic already owns is shown before a twin epic is filed.
+//! Whether a plan is live and which epic it names is the fleet crate's (`plans::open`,
+//! `plans::epic_id`), the one reader the queue and fleet-sessions use through the `agent-queue
+//! store` plan ops: this module only picks the files to ask it about.
 
 use std::collections::HashSet;
 use std::fs;

@@ -607,15 +607,16 @@ fn the_record_has_every_field_in_its_place() {
         projects: vec![("/dot-wt", "dotfiles")],
         ..Fake::default()
     };
-    let w = words(&[("islugs", "own-1,own-2"), ("iat", "t")]);
+    let w = words(&[("islugs", "own-1,own-2"), ("iat", "t"), ("dialog", "plan")]);
     let line = row_tail(&Cells::parse(&w).unwrap(), "", &tail(&r), &f);
     let cols: Vec<&str> = line.split('\t').collect();
-    // 70 cells and the literal - of field 14.
-    assert_eq!(cols.len(), 71, "{line}");
+    // 71 cells and the literal - of field 14.
+    assert_eq!(cols.len(), 72, "{line}");
     assert_eq!(cols[0], "DONE");
     assert_eq!((cols[1], cols[2], cols[13]), ("main/dot:1", "sid-1", "-"));
     assert_eq!(cols[18], "1", "fin");
     assert_eq!(cols[50], "dotfiles", "project");
     // wait_project, then the item's start
     assert_eq!((cols[69], cols[70]), ("-", "t"));
+    assert_eq!(cols[71], "plan", "dialog");
 }

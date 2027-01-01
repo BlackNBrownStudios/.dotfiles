@@ -27,6 +27,9 @@ use crate::store::text::oneline;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 
+#[path = "factory_fields.rs"]
+mod factory_fields;
+
 const SET_USAGE: &str = "usage: agent-queue set <slug> [--file <done item file>] <key=value>...";
 const LINK_USAGE: &str =
     "usage: agent-queue link <slug> <board>:<id> [profile=<p>] [owner=<o>] [--free]";
@@ -80,6 +83,7 @@ const SETTABLE: &[&str] = &[
     "headless_land",
     "land_flags",
     "dequeued",
+    "queued_first",
     "land_stop",
     "partial_parked",
     "own_pr",
@@ -190,7 +194,7 @@ fn settable(kvs: &[String]) -> Result<(), String> {
         let Some((k, _)) = kv.split_once('=') else {
             return Err(format!("not key=value: {kv}"));
         };
-        if !SETTABLE.contains(&k) {
+        if !SETTABLE.contains(&k) && !factory_fields::settable(k) {
             return Err(format!("not a settable field: {k}"));
         }
     }

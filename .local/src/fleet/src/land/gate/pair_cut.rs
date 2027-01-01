@@ -158,6 +158,7 @@ fn cut_in(diff: &str) -> Cut {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git as in_repo;
 
     #[test]
     fn a_cut_is_each_line_deleted_with_no_copy_left() {
@@ -171,11 +172,6 @@ mod tests {
         assert_eq!(of("x y.md"), ["-- a/not a file", "gone"]);
         assert_eq!(of("old.md"), ["whole doc"]);
         assert_eq!(cut.len(), 2);
-    }
-
-    fn in_repo(dir: &str, args: &[&str]) {
-        let who = ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"];
-        git(&[&who[..], args].concat()).unwrap();
     }
 
     /// The doc move of .dotfiles#8073 and .dotfiles-private#914: a public PR adds to a doc the lines a private doc holds,

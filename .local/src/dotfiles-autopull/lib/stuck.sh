@@ -7,6 +7,9 @@
 # of a behind checkout (fleet-node ready) runs only on a lease home, which the mini is not. It runs pull and reads REPOS,
 # CACHE_DIR and write_stamp, so only dotfiles-autopull sources it.
 
+# shellcheck source=../../../lib/prom-textfile.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/prom-textfile.sh"   # prom_textfile_target
+
 # pass_pull <checkout> -> pull's lines in $line, PASS_MOVED set when it fast-forwarded, and the checkout's stuck count
 # moved (stuck).
 pass_pull() {
@@ -36,14 +39,16 @@ stuck() {
   stuck_metric
 }
 
-# stuck_metric: every checkout's count as the gauge dotfiles_autopull_stuck_passes{checkout}, in
-# $DOTFILES_AUTOPULL_TEXTFILE_DIR/dotfiles_autopull.prom, replaced whole so node-exporter never reads half of it. The
-# host's role names the dir its node-exporter reads (home-config roles/fleet-worker); with none named, nothing is written,
-# and one it cannot write is logged.
+# stuck_metric: every checkout's count as the gauge dotfiles_autopull_stuck_passes{checkout}, in dotfiles_autopull.prom,
+# replaced whole so node-exporter never reads half of it. The dir is $DOTFILES_AUTOPULL_TEXTFILE_DIR when the host's role
+# names one (a Mac's, home-config roles/fleet-worker), else the collector's own (prom_textfile_target), so a --now pass,
+# which runs outside the role's unit, publishes too. Why: only the unit's pass did, and it skips while another pass holds
+# the lock, so the gauge read 232 for a checkout that had moved (the workstation, 2027-01-01, ar-13373). With no
+# collector nothing is written, and a dir it cannot write is logged.
 stuck_metric() {
-  local dir=${DOTFILES_AUTOPULL_TEXTFILE_DIR:-} r n out
-  [ -n "$dir" ] || return 0
-  # A named dir the pass cannot write would leave the host with no gauge and so no page; the log says so.
+  local dir r n out
+  dir=$(prom_textfile_target "${DOTFILES_AUTOPULL_TEXTFILE_DIR:-}") || return 0
+  # A dir the pass cannot write would leave the host with no gauge and so no page; the log says so.
   [ -d "$dir" ] && [ -w "$dir" ] || { log "stuck: $dir is not a dir this user can write, so dotfiles_autopull_stuck_passes is not published"; return 0; }
   out='# HELP dotfiles_autopull_stuck_passes Passes in a row that left the checkout off its upstream at one HEAD (dotfiles-autopull)'
   out+=$'\n''# TYPE dotfiles_autopull_stuck_passes gauge'

@@ -1,7 +1,7 @@
 //! `notes doctor` — the "figure out exactly why issues happen" tool. It surfaces
-//! the failure modes the old silent scripts hid: summarize gaps, malformed
-//! headings, stale sync, dead links. Exit code is non-zero only on hard FAILs
-//! (broken config / missing vault root); WARNs are informational.
+//! the failure modes that are silent otherwise: summarize gaps, malformed headings, stale
+//! sync, dead links. Exit code is non-zero only on hard FAILs (broken config / missing
+//! vault root); WARNs are informational.
 
 use crate::board::{URGENT_AGE_DAYS, URGENT_PER_BOARD};
 use crate::config::Profile;
@@ -159,8 +159,7 @@ fn check_paths(r: &mut Report, p: &Profile) {
     dir_check(r, "refs", &p.refs, true);
     dir_check(r, "continuous", &p.continuous, true);
     file_check(r, "backlog", &p.backlog);
-    // The schedule, not its pre-merge `scheduled.md` ancestor: that file was folded into
-    // `schedule.md` and renamed aside, so checking it reported a healthy vault as broken.
+    // The schedule is `schedule.md`; a vault has no `scheduled.md`.
     file_check(r, "schedule", &p.schedule);
 }
 

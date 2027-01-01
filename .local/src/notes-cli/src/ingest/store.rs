@@ -6,8 +6,7 @@ use std::fs;
 use std::io::Write;
 
 /// The days the record keeps: a week, so judge-eval's 48h settle window leaves five days of
-/// scored verdicts. It kept 30 under a fixed 32 MB cap, which at the fleet's volume held under two
-/// days, so every settle-window verdict stayed pending (ar-5881).
+/// scored verdicts.
 pub(super) const KEEP_DAYS: i64 = 7;
 /// One day of the record at the fleet's volume, with headroom: 10.5 to 12 MB a day, measured
 /// 2026-11-24..25. Thirty such days would be over 300 MB, read whole by every full reader (`notes
@@ -91,7 +90,7 @@ pub fn record(p: &Profile, ev: &Event) {
 /// does not hold word for word, and the instant the next read starts from (two hours before the
 /// newest any line of `input` carries). A line that does not read as an event is skipped.
 /// A row write with no item counts too: notes sync carries the worker's sheets, never its
-/// record, so fleet-bench dated a row reopened on a worker by its first add (tr-550, ar-6525).
+/// record, and without the write fleet-bench dates a row reopened on a worker by its first add.
 pub(super) fn lines_to_import<'a>(
     have: &std::collections::HashSet<&str>,
     input: &'a str,
@@ -226,8 +225,8 @@ pub(super) fn rewound(path: &std::path::Path, at: usize) -> std::io::Result<()> 
 
 /// Keep the events of the last [`KEEP_DAYS`], then only the newest lines that fit in `keep_bytes`,
 /// newest by stamp, not by place: `import` appends a worker's older lines at the end, and a cut by
-/// place dropped this machine's later lines and kept them (ar-4902: 28 closes lost, chain drift).
-/// The kept lines are written in stamp order. A line with no stamp is dated by the line before it.
+/// place would drop this machine's later lines and keep them. The kept lines are written in stamp
+/// order. A line with no stamp is dated by the line before it.
 pub(super) fn prune(path: &std::path::Path, keep_bytes: usize) -> std::io::Result<()> {
     let cut = chrono::Local::now().fixed_offset() - chrono::Duration::days(KEEP_DAYS);
     let text = fs::read_to_string(path)?;
@@ -259,17 +258,17 @@ pub(super) fn prune(path: &std::path::Path, keep_bytes: usize) -> std::io::Resul
 
 /// The lock every writer of the record holds: `record` and `import` around each append, and a prune
 /// around its read and rename, so a line appended between the two is never lost. The age prune
-/// ([`outlived`]) runs that rewrite daily on every machine, where the size one ran rarely (ar-7910).
+/// ([`outlived`]) runs that rewrite daily on every machine.
 fn lock(path: &std::path::Path) -> std::io::Result<crate::md::FileLock> {
     crate::md::lock_file(&path.with_extension("lock")).map_err(std::io::Error::other)
 }
 
 /// Whether the record's first line is more than a day past [`KEEP_DAYS`], so a prune runs about once
-/// a day on age as well as on size. A worker's own appends never reach [`MAX_BYTES`], so its record
-/// kept every day it ever wrote; once it took the fleet lease, the closes of its worker-era items,
-/// written on the old holder and pruned there, were never in it, and fleet-bench read each as chain
-/// drift for good: 27 on razer-laptop, from 11-18 on 2026-12-07 (ar-7910). After a prune the first
-/// line is the oldest, so it is the one to read.
+/// a day on age as well as on size. A worker's own appends never reach [`MAX_BYTES`], so on size
+/// alone its record keeps every day it ever wrote; once it takes the fleet lease, the closes of its
+/// worker-era items, written on the last holder and pruned there, are not in it, and fleet-bench
+/// reads each as chain drift for good. After a prune the first line is the oldest, so it is the one
+/// to read.
 pub(super) fn outlived(path: &std::path::Path) -> bool {
     use std::io::BufRead;
     let mut first = String::new();
