@@ -4,8 +4,6 @@
 direct_why() { trainee_load; route_store direct-why --verdict "${4:-null}" -- "$2" "$3" <<<"$1"; }
 # ladder_open_why <harness> -> why the harness takes no more ladder rows, rc 1, or nothing (source_gate.rs).
 ladder_open_why() { trainee_load; route_store ladder-open "$1"; }
-# ladder_counts <harness> -> the ladder rows on the harness whose run ended and that wait to land (ladder.rs).
-ladder_counts() { dispatch_store active-items --scratch "${SCRATCH:-}" | dispatch_store ladder-counts --harness "$1"; }
 # trainee_queued_pick <harness> <item json lines>, trainee_board_pick <harness> <row json lines> [refused file] (trainee_pool.rs).
 trainee_queued_pick() { trainee_load; route_store trainee-queued-pick --harness "$1" <<<"$2"; }
 trainee_board_pick() { trainee_load; route_store trainee-board-pick --harness "$1" ${3:+--refused "$3"} <<<"$2"; }

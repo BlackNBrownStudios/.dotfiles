@@ -302,7 +302,7 @@ pub(super) fn board_all(n: &dyn Notes) -> Option<Value> {
 }
 
 /// Every closed row: `notes board --done-days` takes a window, and this one is older than any board.
-const ALL_DONE_DAYS: &str = "3650";
+pub(super) const ALL_DONE_DAYS: &str = "3650";
 
 /// [`board_all`] with the rows of each sheet's `## Waiting` after the board's own: a plan's gated
 /// phases wait there, and the plain feed leaves them out (ar-11114).
