@@ -8,6 +8,8 @@ This README is for the person using and running it. How it is built, where each 
 
 ## Use it
 
+Open Gallery in the sidebar footer, or `/static/gallery.html`, to check the shared card head, facts, status pills, folds and tables with fixed sample data. The page follows the browser light or dark theme. Use the browser rendering controls to check both themes at 390px and 1280px. It reads no live records and sends no actions. If the page is missing after an update, rebuild agent-web: its static assets are embedded in the binary.
+
 Compose a wave: open a project's Sprint tab, open its current version, and choose Compose wave. The Board opens for that project and version with New row's Release filled in. Add typed tasks (`feat(ui): add the menu`) to reach the Board directly; plain requests go through intake first. Tick the tasks, then Dispatch to AI: each runs its Board row's Start action (`fleet-dispatch promote`). A refused task stops the dispatch, keeps the rest of the selection, and shows why. Compose wave is offered for the open sprint only.
 
 To AI lane: on the Board, an open human-owned row with an id offers To AI lane, which runs `notes ptask <project> owner -- <id> agent`. It retags the row `#owner/agent` in place without queuing it; Start also queues it.

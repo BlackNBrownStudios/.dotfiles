@@ -57,6 +57,7 @@
 // The dialog check: each page head's dialog (an opened project's Rows' New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
+import { checkGallery } from "./gallery.mjs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism, homedir } from "node:os";
@@ -1074,6 +1075,7 @@ async function main() {
     noKit ? [] : Promise.all(TABS.map((spec) => slot(() => renderTab(browser, spec, page)))),
     noKit ? [] : Promise.all(TALL.map((spec) => slot(() => heightOf(browser, spec, page)))),
   ]);
+  if (!control && !noKit) await checkGallery(browser, staticFile, out);
   await browser.close();
   const cardErrors = [...phoneCardErrors, ...deskCardErrors];
   for (const e of openingErrors) console.log(`OPENING ${e}`);

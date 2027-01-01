@@ -31,6 +31,7 @@ const BARE_SITE: &str = "Agents";
 
 const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
+const HTML: &str = "text/html; charset=utf-8";
 const WOFF2: &str = "font/woff2";
 
 /// `(name, content type, body)`. tokens.css, shell.css, ui.css, components.css, kb-shell.js, kb-ui.js and the fonts are web-kit's
@@ -57,6 +58,12 @@ const FILES: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("../../web-kit/kb-shell.js"),
     ),
+    (
+        "gallery.html",
+        HTML,
+        include_bytes!("../static/gallery.html"),
+    ),
+    ("gallery.js", JS, include_bytes!("../static/gallery.js")),
     ("app.css", CSS, include_bytes!("../static/app.css")),
     ("ui.js", JS, include_bytes!("../static/ui.js")),
     ("query.js", JS, include_bytes!("../static/query.js")),
@@ -155,9 +162,9 @@ fn built() -> &'static Built {
         let files = FILES
             .iter()
             .map(|&(name, ctype, body)| {
-                let body = if ctype == CSS {
-                    let css = String::from_utf8_lossy(body).replace(VERSION_MARK, &version);
-                    Bytes::from(css)
+                let body = if ctype == CSS || ctype == HTML {
+                    let text = String::from_utf8_lossy(body).replace(VERSION_MARK, &version);
+                    Bytes::from(text)
                 } else {
                     Bytes::from_static(body)
                 };
@@ -1240,6 +1247,34 @@ mod tests {
             );
             assert!(!p.contains("{{card_css}}") && !p.contains(VERSION_MARK));
         }
+    }
+
+    #[test]
+    fn gallery_links_assets_at_the_current_version() {
+        let b = built();
+        let (_, ctype, body) = b
+            .files
+            .iter()
+            .find(|(n, _, _)| *n == "gallery.html")
+            .unwrap();
+        assert_eq!(*ctype, HTML);
+        let html = std::str::from_utf8(body).unwrap();
+        assert!(!html.contains(VERSION_MARK));
+        for name in [
+            "tokens.css",
+            "ui.css",
+            "components.css",
+            "app.css",
+            "kb-ui.js",
+            "ui.js",
+            "table.js",
+            "page.js",
+            "gallery.js",
+        ] {
+            assert!(html.contains(&format!("/static/{name}?v={}", b.version)));
+            assert_eq!(file(name, None).status(), StatusCode::OK);
+        }
+        assert_eq!(file("gallery.html", None).status(), StatusCode::OK);
     }
 
     #[test]
