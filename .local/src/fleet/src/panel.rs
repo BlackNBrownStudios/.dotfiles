@@ -64,6 +64,8 @@ pub const FZF_BASE: [&str; 8] = [
 ];
 
 /// `$HOME/.local/bin` on PATH, as every panel's children (agent-panel, kblab) need under a popup.
+/// The process's own environment, as [`crate::which`] and every child at any depth read it: a panel
+/// calls this first, before it starts a thread.
 pub fn ensure_local_bin() {
     let home = fleet_base::var("HOME");
     let bin = format!("{home}/.local/bin");

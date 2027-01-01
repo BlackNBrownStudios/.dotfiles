@@ -53,7 +53,7 @@ pub(crate) const KEEP_DAYS: i64 = 8; // mechanism: covers a week's log read plus
 fn dir(p: &Profile) -> Option<std::path::PathBuf> {
     static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let host = HOST.get_or_init(|| {
-        let h = crate::config::detect_hostname();
+        let h = crate::config::system_hostname();
         h.split('.').next().unwrap_or_default().to_string()
     });
     (!host.is_empty()).then(|| p.intake_ledger.join(host))

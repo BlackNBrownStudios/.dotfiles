@@ -16,16 +16,17 @@
 use super::new::{ok, to_stderr};
 use super::reap;
 use super::recycle::warn;
+use super::run::Run;
 use agent_core::forge::remote::{git, git_cmd};
 use fleet_base::json::{self, Value};
 
 /// `wt hook <create|remove>`.
-pub fn run(args: &[&str]) -> i32 {
+pub fn run(run: &mut Run, args: &[&str]) -> i32 {
     let raw = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
     let payload = json::parse(&raw).unwrap_or(Value::Null);
     match args {
         ["create"] => create(&payload),
-        ["remove"] => remove(&payload),
+        ["remove"] => remove(run, &payload),
         _ => {
             eprintln!("wt: usage: wt hook <create|remove> (the payload JSON on stdin)");
             2
@@ -85,7 +86,7 @@ fn create(p: &Value) -> i32 {
     0
 }
 
-fn remove(p: &Value) -> i32 {
+fn remove(run: &mut Run, p: &Value) -> i32 {
     let arg = p.str_at("worktree_path");
     if arg.is_empty() || !std::path::Path::new(arg).is_dir() {
         return 0;
@@ -93,13 +94,13 @@ fn remove(p: &Value) -> i32 {
     let Some(path) = reap::realpath(arg) else {
         return 0;
     };
-    match reap::reap_tree(&path, false) {
+    match reap::reap_tree(run, &path, false) {
         Ok(line) => {
             eprintln!("{line}");
             0
         }
         Err(why) => {
-            warn(&why);
+            warn(run, &why);
             1
         }
     }

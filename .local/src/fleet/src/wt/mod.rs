@@ -7,8 +7,9 @@
 //! session ([`pane`]); and from `worktree-new.sh` (P7d, ar-12272) `wt new` itself ([`new`]); and from
 //! `worktree.sh` and its last parts (P8, ar-11692) reap and revive ([`reap`]), archive bundles
 //! ([`archive`]), done and gc ([`done`]) and the `wt` binary's verbs and picker ([`cli`]); and from
-//! `worktree-create.sh` and `worktree-remove.sh` (ar-12995) Claude's worktree hooks ([`hook`]). The bats
-//! reach the plumbing as `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
+//! `worktree-create.sh` and `worktree-remove.sh` (ar-12995) Claude's worktree hooks ([`hook`]). What a
+//! run carries between them is one value ([`run::Run`]). The bats reach the plumbing as
+//! `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
 
 pub mod archive;
 pub mod claim;
@@ -24,6 +25,7 @@ pub mod reap;
 pub mod recycle;
 pub mod repo;
 pub mod rows;
+pub mod run;
 pub mod slots;
 pub mod state;
 

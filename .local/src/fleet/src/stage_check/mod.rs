@@ -16,6 +16,7 @@ mod systems;
 mod tests;
 
 pub use helpers::context_budget;
+pub(crate) use systems::builds as systems_build;
 
 use agent_core::forge::remote::git;
 use fleet_base::json::Value;
@@ -143,7 +144,7 @@ fn run(args: &[String]) -> R<i32> {
     let a = parse(args)?;
     let home = fleet_base::var("HOME");
     let stages_doc = crate::var_or("STAGES_DOC", &format!("{home}/.local/src/docs/stages.md"));
-    let systems_doc = crate::var_or("SYSTEMS_DOC", &format!("{home}/.local/src/docs/systems.md"));
+    let systems_doc = systems_doc();
     let doc = if a.systems || a.list {
         &systems_doc
     } else {
@@ -172,6 +173,12 @@ fn run(args: &[String]) -> R<i32> {
         return systems::systems(&c);
     }
     stage::stage(&mut c)
+}
+
+/// The systems doc: SYSTEMS_DOC, else the deployed one.
+pub(crate) fn systems_doc() -> String {
+    let home = fleet_base::var("HOME");
+    crate::var_or("SYSTEMS_DOC", &format!("{home}/.local/src/docs/systems.md"))
 }
 
 /// The empty dir a predicate runs from when the project has no folder here, made on first use and
@@ -283,7 +290,13 @@ fn context(a: Args, stages_doc: String, systems_doc: String) -> R<Ctx> {
         .as_ref()
         .map(|r| r.inherited(&name, "type"))
         .unwrap_or_default();
-    let tags = tags_of(&map, reg.as_ref(), &name, &typ)?;
+    let tags =
+        tags_of(systems::map_json().as_ref(), reg.as_ref(), &name, &typ).ok_or_else(|| {
+            die(&format!(
+                "cannot read the targets of \"{name}\" from {}",
+                map.display()
+            ))
+        })?;
     if lab.is_empty() && typ.is_empty() {
         return Err(die(&format!(
             "no lab dir and no project-map type for \"{name}\""
@@ -329,25 +342,25 @@ fn board_lab(reg: &Registry, roots: &[String], name: &str) -> (String, String) {
 }
 
 /// The Applies tags the project takes: `base`, its type (`none` without one), and `store` when it
-/// ships through a store.
-fn tags_of(map: &Path, reg: Option<&Registry>, name: &str, typ: &str) -> R<Vec<String>> {
+/// ships through a store. None when its targets cannot be read from the map.
+fn tags_of(
+    map: Option<&Value>,
+    reg: Option<&Registry>,
+    name: &str,
+    typ: &str,
+) -> Option<Vec<String>> {
     let mut tags = vec![
         "base".to_string(),
         if typ.is_empty() { "none" } else { typ }.to_string(),
     ];
     let store = typ == "game" || {
         let lab_names = reg.map(|r| r.lab_names(name)).unwrap_or_default();
-        ships_through_store(map, name, &lab_names).ok_or_else(|| {
-            die(&format!(
-                "cannot read the targets of \"{name}\" from {}",
-                map.display()
-            ))
-        })?
+        ships_through_store(map?, name, &lab_names)?
     };
     if store {
         tags.push("store".into());
     }
-    Ok(tags)
+    Some(tags)
 }
 
 /// The project's checkout, `~` expanded, and whether it is the shallow mirror: a repo not cloned
@@ -384,10 +397,9 @@ fn doc_sub_of(sub: &str, docs: &str) -> String {
 
 /// Whether a project with no game type ships through a store: a steam, play or testflight target
 /// (release-state's store probes) in project-map `targets`, its own entry's, else its lab siblings'.
-/// None when the map cannot be read or a target is not the shape jq reads.
-fn ships_through_store(map: &Path, name: &str, lab_names: &[String]) -> Option<bool> {
-    let raw = fleet_base::json::parse(&std::fs::read_to_string(map).ok()?)?;
-    let trackers = raw.get("trackers");
+/// None when a target is not the shape jq reads.
+fn ships_through_store(map: &Value, name: &str, lab_names: &[String]) -> Option<bool> {
+    let trackers = map.get("trackers");
     let st = |n: &str| match trackers.and_then(|t| t.get(n)) {
         Some(t @ Value::Obj(_)) => match t.get("targets") {
             Some(Value::Arr(a)) => Some(a.clone()),
