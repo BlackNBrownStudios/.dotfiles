@@ -172,7 +172,7 @@ judge_call:               # the call's line in calls.jsonl
 judge_level:              # how far a wrong answer reaches: self | repo | fleet
 judge_level_evidence:     # the quote behind it, or the floor name the ask carries
 judge_level_raised:       # true when judge_level is above what the judge rated
-judge_human_only:         # true when external or takes-away is met or reversible is not: a human-stop rule, never a level; absent otherwise
+judge_human_only:         # true when external or takes-away is met or reversible is not (a human-stop rule, never a level), else absent
 judge_human_only_evidence: # the quote behind it
 judge_settled_by:         # ask:<id> when the judge says an older ask asks the same
 judge_human_said:         # <n> lines of what the human already said, from the last pass with any (human_fact)
@@ -188,8 +188,8 @@ parked_at:
 parked_by:                # idle when `expire` parked it (its next idle return cancels it), batch on an ask the retired batch park took; a hand park drops it
 about_pr:                 # the one PR an item-less asker's question names: its session reads NEEDS until answered
 blocker:                  # set by post --blocker: <owner/repo>:<cause>, shared by every session it stops
-claude_session:           # one line per session waiting on it, the asker first (a shared blocker adds the rest)
-reopen:                   # one line per session reopen-on-answer restarts with the answer
+claude_session:           # one line per waiting session, the asker first (a shared blocker adds the rest)
+reopen:                   # one line per session reopen-on-answer restarts
 ```
 
 ## The answer judge
