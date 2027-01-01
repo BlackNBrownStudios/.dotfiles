@@ -1,5 +1,5 @@
 //! The pipeline snapshot: one row per step between a captured thought and a landed PR, the JSON
-//! fleet-bench writes each tick (`store pipeline-json`), the same one its `agent_chain_*` gauges come
+//! fleet-bench writes each tick (its `bench::pipeline`), the same one its `agent_chain_*` gauges come
 //! from. `flow` words it as the strip on Home and the line on the Queue tab. A step or number
 //! the snapshot lacks is None and never a zero.
 
@@ -50,7 +50,7 @@ pub struct Problem {
     pub n: usize,
 }
 
-/// One dispatch gate and the work it passed over (`fleet-bench store pipeline-json`, from the chain
+/// One dispatch gate and the work it passed over (fleet-bench's `bench::pipeline`, from the chain
 /// event log's `skipped` events): how many rows or items it holds now, the oldest of those, and the
 /// waits that ended in the last 24 hours.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
@@ -81,7 +81,7 @@ pub struct PromoteWhy {
     pub n: u64,
 }
 
-/// The promote stage's own events over 24h (`fleet-bench store pipeline-json`, from the chain
+/// The promote stage's own events over 24h (fleet-bench's `bench::pipeline`, from the chain
 /// event log), with the machine that runs it.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct PromoteDay {
@@ -103,7 +103,7 @@ pub struct PromoteDay {
     pub lease_holder: Option<String>,
 }
 
-/// One step (a registry state) or stage of the snapshot, as `store pipeline-json` names its fields.
+/// One step (a registry state) or stage of the snapshot, as fleet-bench's `bench::pipeline` names its fields.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Step {
     /// The state's or stage's registry id: a stage row names it `stage`.
@@ -142,7 +142,7 @@ pub struct Step {
     pub problems_n: Option<usize>,
     #[serde(default)]
     pub problems: Vec<Problem>,
-    /// A stage row's forward moves over 24h (`fleet-bench store pipeline-json`); None when it
+    /// A stage row's forward moves over 24h (fleet-bench's `bench::pipeline`); None when it
     /// could not count.
     #[serde(default)]
     pub moves_24h: Option<u64>,
@@ -289,7 +289,7 @@ impl Pipeline {
 pub(crate) mod tests {
     use super::*;
 
-    /// A snapshot as `store pipeline-json` writes it, one `(step, wip, age p90, ratio)` per row: the
+    /// A snapshot as fleet-bench's `bench::pipeline` writes it, one `(step, wip, age p90, ratio)` per row: the
     /// score is the ratio, the verdict follows it, and the headline is the step furthest over. A
     /// fixture-registry stage id (promote, dispatch) is a stage row.
     pub(crate) fn snapshot(rows: &[(&str, u64, f64, f64)]) -> Pipeline {

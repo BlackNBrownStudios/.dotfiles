@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_run_holds.bats and its _part2 to _part13 siblings load, so CI shards can spread them.
+# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_run_holds.bats and its _part* siblings load, so CI shards can spread them.
 
 load 'common'
 
@@ -14,17 +14,6 @@ share_history() {
   agent-queue list --json 2>/dev/null | jq -r 'select(.slug | startswith("h-")) | select(.state != "done") | .slug' | while read -r s; do
     agent-queue move "$s" running >/dev/null; agent-queue move "$s" done --status ok >/dev/null
   done
-}
-
-# classes.json min_live (ar-3943): a class under its minimum of live sessions has its first item ranked
-# ahead inside its bucket (agent-queue marks it `short`), and when that item waits only on run units it
-# keeps the free ones like an urgent one, so light work of a class over its minimum cannot starve it.
-min_live_classes() {
-  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
-  # bounded: a test fixture value
-  jq -n --argjson m "$1" '{on: true, window_days: 7, classes: [
-    {name: "rest", share: 10, default: true},
-    {name: "heavy-game", share: 10, tags: ["gamework"], min_live: $m}]}' > "$AGENT_QUEUE_CLASSES"
 }
 
 # ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor, paced}, so fleet-bench never

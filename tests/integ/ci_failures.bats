@@ -123,6 +123,23 @@ JSON
   assert_equal "$(sig 'Unit tests' why)" "job container gone from its pod (container hook)"
 }
 
+@test "a job whose container hook the kube API refused is infra with its own reason: the annotations of dotfiles job 141995487422 (ar-13017)" {
+  cat > "$SANDBOX/refused.json" <<'JSON'
+[{"annotation_level":"failure","message":"Executing the custom container implementation failed. Please contact your self hosted runner administrator."},{"annotation_level":"failure","message":"Process completed with exit code 1."},{"annotation_level":"failure","message":"Error: connect ECONNREFUSED 10.43.0.1:443"}]
+JSON
+  kubelet_job "$SANDBOX/refused.json"
+  assert_equal "$(sig 'Unit tests' bucket)" "infra"
+  assert_equal "$(sig 'Unit tests' why)" "kube API refused (container hook)"
+  assert_equal "$(sig 'Unit tests' signature | grep -c 'connect ECONNREFUSED')" "1"
+}
+
+@test "negative control: a refused connection to another address is not the kube API's, so not infra (ar-13017)" {
+  echo '[{"annotation_level": "failure", "message": "Error: connect ECONNREFUSED 127.0.0.1:443"}]' > "$SANDBOX/local.json"
+  kubelet_job "$SANDBOX/local.json"
+  refute [ "$(sig 'Unit tests' bucket)" = "infra" ]
+  assert_equal "$(sig 'Unit tests' why)" ""
+}
+
 @test "with only the generic exit-code annotation, the same job's log buckets it infra with the kubelet reason (ar-10238)" {
   echo '[{"annotation_level": "failure", "message": "Process completed with exit code 1."}]' > "$SANDBOX/generic.json"
   kubelet_job "$SANDBOX/generic.json" "$REPO_ROOT/tests/fixtures/ci-failures-kubelet-exec/log.txt"
