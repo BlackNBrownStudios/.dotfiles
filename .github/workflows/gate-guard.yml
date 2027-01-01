@@ -157,6 +157,7 @@ jobs:
         run: |
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
+          unset GH_TOKEN
           base=$(mktemp)
           from=$(git -C repo merge-base "origin/$BASE_REF" HEAD)
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${SERVER_URL%/}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
