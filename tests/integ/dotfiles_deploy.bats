@@ -738,14 +738,101 @@ systemd_fold() {
   assert_equal "$(readlink "$HOME/.config/systemd/user/default.target.wants/ydo.service")" '/usr/lib/systemd/user/ydo.service'
 }
 
-@test "a tracked file stow ignores under a fold blocks the unfold" {
+# ignored_under_fold - the systemd fold also serves two tracked paths stow ignores, a file and a directory.
+ignored_under_fold() {
   systemd_fold
-  printf '%s\n' '^/\.config/systemd/user/mac\.plist$' >> "$PUB/.stow-local-ignore"
+  printf '%s\n' '^/\.config/systemd/user/mac\.plist$' '^/\.config/systemd/wm$' >> "$PUB/.stow-local-ignore"
   radd "$PUB" .config/systemd/user/mac.plist 'mac only'
+  radd "$PUB" .config/systemd/wm/wm.toml 'wm'
+}
+
+@test "an unfold keeps a tracked path stow ignores linked, and names it" {
+  ignored_under_fold
   run "$DEPLOY" --apply
-  assert_failure
-  assert_output --partial 'SKIP  .config/systemd - 1 tracked path(s) stow ignores would leave $HOME: .config/systemd/user/mac.plist'
-  [ -L "$HOME/.config/systemd" ] || fail 'the fold was replaced despite the blocker'
+  assert_success
+  assert_output --partial 'unfolded  ~/.config/systemd: 6 link(s)'
+  assert_output --partial 'kept      ~/.config/systemd/user/mac.plist: 1 tracked path(s) stow ignores'
+  assert_output --partial 'kept      ~/.config/systemd/wm: 1 tracked path(s) stow ignores'
+  assert_equal "$(readlink "$HOME/.config/systemd/user/mac.plist")" '../../../.dotfiles/.config/systemd/user/mac.plist'
+  assert_equal "$(cat "$HOME/.config/systemd/wm/wm.toml")" 'wm'
+  assert_equal "$(git -C "$PUB" ls-files --others -- .config)" ''
+  run "$DEPLOY" --check
+  assert_success
+}
+
+@test "--drop is what takes a tracked path stow ignores out of HOME, and only the one it names" {
+  ignored_under_fold
+  run "$DEPLOY" --apply --drop .config/systemd/wm/
+  assert_success
+  assert_output --partial 'dropped   ~/.config/systemd/wm: 1 tracked path(s) left $HOME'
+  [ ! -e "$HOME/.config/systemd/wm" ] || fail 'the dropped path is still deployed'
+  assert_equal "$(cat "$PUB/.config/systemd/wm/wm.toml")" 'wm'
+  assert_equal "$(cat "$HOME/.config/systemd/user/mac.plist")" 'mac only'
+  # A second run finds it gone already; a path that never was one, and one still linked, fail.
+  run "$DEPLOY" --apply --drop .config/systemd/wm
+  assert_success
+  for bad in .config/systemd/typo .config/systemd/user/a.service; do
+    run "$DEPLOY" --apply --drop "$bad"
+    assert_failure 1
+    assert_output --partial "FAIL  --drop $bad"
+  done
+}
+
+@test "--drop without --apply, without a path, or with one outside HOME is a usage error" {
+  world
+  run "$DEPLOY" --drop .config/x
+  assert_failure 2
+  assert_output --partial '--drop goes with --apply'
+  run "$DEPLOY" --apply --drop
+  assert_failure 2
+  run "$DEPLOY" --apply --drop "$HOME/.config/x"
+  assert_failure 2
+  assert_output --partial 'takes a path under ~, relative'
+}
+
+@test "an unfold moves an untracked link into a build cache out, as an install and not work in progress" {
+  world
+  printf '%s\n' '/.local/src/target/' >> "$PUB/.git/info/exclude"
+  radd "$PUB" .local/opt/tool.conf 'c'
+  mkdir -p "$PUB/.local/src/target/release"
+  printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$PUB/.local/src/target/CACHEDIR.TAG"
+  printf 'bin\n' > "$PUB/.local/src/target/release/hub"
+  stow_link "$HOME/.local/opt" "$PUB/.local/opt"
+  ln -s "$PUB/.local/src/target/release/hub" "$PUB/.local/opt/hub"
+  # A build that is gone: the link still names the cache.
+  ln -s "$PUB/.local/src/target/release/unbuilt" "$PUB/.local/opt/unbuilt"
+  run "$DEPLOY" --apply
+  assert_success
+  assert_equal "$(cat "$HOME/.local/opt/hub")" 'bin'
+  [ -L "$HOME/.local/opt/unbuilt" ] || fail 'the link to a build that is gone was lost'
+  assert_equal "$(git -C "$PUB" ls-files --others -- .local/opt)" ''
+}
+
+@test "an unfold of ~/.claude serves the link row, links the skills flat and re-shares the account homes" {
+  world
+  printf '%s\n' '^/\.claude/settings\.json$' '^/\.claude/fleet$' '^/\.claude/skills$' >>"$PUB/.stow-local-ignore"
+  printf '%s\n' '/.claude/projects/' >> "$PUB/.git/info/exclude"
+  radd "$PUB" .claude/settings.json 'core'
+  radd "$PUB" .claude/fleet/settings.json 'fleet'
+  radd "$PUB" .claude/commands/c.md 'command'
+  radd "$PUB" .claude/skills/ops/one/SKILL.md 'skill'
+  echo '.claude/settings.json -> .claude/fleet/settings.json' >"$PUB/.stow-local-links"
+  stow_link "$HOME/.claude" "$PUB/.claude"
+  mkdir -p "$PUB/.claude/projects" "$HOME/.claude-alt" "$XDG_CONFIG_HOME/claude-acct"
+  printf 'log\n' > "$PUB/.claude/projects/log"
+  printf 'main -\nalt %s\n' "$HOME/.claude-alt" >"$XDG_CONFIG_HOME/claude-acct/accounts"
+  ln -s "$PUB/.claude/settings.json" "$HOME/.claude-alt/settings.json"
+  ln -s "$PUB/.claude/projects" "$HOME/.claude-alt/projects"
+  run "$DEPLOY" --apply
+  assert_success
+  assert_equal "$(cat "$HOME/.claude/settings.json")" 'fleet'
+  assert_equal "$(cat "$HOME/.claude/skills/one/SKILL.md")" 'skill'
+  [ ! -e "$HOME/.claude/skills/ops" ] || fail 'the repo layout of the skills was linked beside the flat links'
+  assert_equal "$(cat "$HOME/.claude-alt/settings.json")" 'fleet'
+  assert_equal "$(cat "$HOME/.claude-alt/projects/log")" 'log'
+  assert_equal "$(git -C "$PUB" ls-files --others -- .claude)" ''
+  run "$DEPLOY" --check
+  assert_success
 }
 
 @test "an untracked file git does not ignore blocks the unfold, and nothing moves" {

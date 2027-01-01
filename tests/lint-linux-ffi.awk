@@ -1,5 +1,5 @@
 # lint-linux-ffi.awk FILE.rs... -> "<file>:<line>:<text>" for each extern "C" declaration of a Linux-only symbol
-# that no Linux cfg gates: tests/lint.sh house rule 20. macOS has no such symbol, so the declaration alone fails the
+# that no Linux cfg gates: tests/lint.sh house rule 19. macOS has no such symbol, so the declaration alone fails the
 # whole crate's link there, every binary at once: the mac-mini built no fleet tool from 2026-12-28, and its
 # git-credential-forgejo answered nothing, for memfd_create and inotify (hc-2515).
 #

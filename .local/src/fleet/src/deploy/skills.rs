@@ -9,6 +9,15 @@ use std::path::{Component, Path, PathBuf};
 
 const HELP: &str = include_str!("help/skill-deploy.txt");
 
+/// Where the repo keeps its skills, under `$HOME` and in the checkout.
+pub const DIR: &str = ".claude/skills";
+
+/// `path` is part of a skill, which this links flat: the repo's own layout of it is not deployed.
+pub fn owns(path: &str) -> bool {
+    path.strip_prefix(DIR)
+        .is_some_and(|r| r.starts_with('/') && r[1..].contains('/'))
+}
+
 /// `realpath -m`: links resolved through the longest prefix that exists, the rest taken as written.
 fn canon_m(p: &Path) -> PathBuf {
     let mut missing = Vec::new();
