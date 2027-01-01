@@ -6,3 +6,4 @@ case "$BUTTON" in
   right) open -a Calendar ;;
   *)     exec "$HOME/.local/bin/meeting-join" ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

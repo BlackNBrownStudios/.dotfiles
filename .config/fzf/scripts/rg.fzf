@@ -39,3 +39,4 @@ fzf --no-height --tmux 100% --disabled --ansi --multi --query "${*:-}" \
     --delimiter : \
     --preview 'bat --color=always --highlight-line {2} {1}' \
     --preview-window 'up,border-bottom,~3,+{2}+3/3'
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

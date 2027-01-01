@@ -208,3 +208,4 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
       class: (if $g.unread then "warning" else "ok" end)
     }
 ' <<< "$raw" || prom_down "hub ci: unreadable glance"
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views
