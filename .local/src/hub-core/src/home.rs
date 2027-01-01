@@ -1034,8 +1034,9 @@ fn ask_need(
 
 /// Whether ask `a` waits on a decision. An audit (`audit_of`, posted before ar-4765) reviews an
 /// answer and the fleet reads it: it stands for its item in `needs` and lists nothing.
+/// A machine wait likewise claims its session and item without asking the human.
 fn has_decision(a: &Value) -> bool {
-    str_of(a, "audit_of").is_empty()
+    str_of(a, "audit_of").is_empty() && a["machine_wait"] != true
 }
 
 /// The queued item ask `a` holds once its session is gone: the one tagged `ask:<id>`, or the one
