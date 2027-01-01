@@ -9,56 +9,69 @@
 
 use crate::ask::sys::{run, Opt, Ran, EX_NO_RUN};
 use crate::{agent_web, env_set, kubeconfig, said::say};
-use std::net::ToSocketAddrs;
+use std::net::{Ipv4Addr, ToSocketAddrs};
 
-/// The namespace and the name of the one Endpoints object, both `agents`.
-const NS: &str = "agents";
 const TOOL: &str = "agent-web-record";
+/// The one Endpoints object's namespace and name, and the kubectl prefix that names them.
+const OBJ: &str = "-n agents";
 
 pub fn cli(_args: &[String]) -> i32 {
-    record().map_or_else(
-        |why| {
-            say(TOOL, &why);
-            1
-        },
-        |()| 0,
-    )
+    if let Err(why) = record() {
+        say(TOOL, &why);
+        return 1;
+    }
+    0
 }
 
-/// kubectl against `kcfg`, its stderr dropped.
-fn kubectl(kcfg: &str, args: &[&str]) -> Ran {
+/// kubectl against `kcfg` with the words of `words` and then `last` (when not empty), stderr dropped.
+fn kubectl(kcfg: &str, words: &str, last: &str) -> Ran {
     let mut w = vec!["kubectl", "--request-timeout=10s"];
-    w.extend_from_slice(args);
-    let env = [("KUBECONFIG", kcfg)];
-    run(
-        &w,
-        &Opt {
-            env: &env,
-            ..Opt::quiet()
-        },
-    )
+    w.extend(words.split(' '));
+    w.extend(Some(last).filter(|l| !l.is_empty()));
+    let o = Opt {
+        env: &[("KUBECONFIG", kcfg)],
+        ..Opt::quiet()
+    };
+    run(&w, &o)
 }
 
 /// This machine's address on its route to the API server, so a machine with several interfaces names
 /// the one the cluster reaches it on.
 fn my_address(kcfg: &str) -> Result<String, String> {
-    let jp = "jsonpath={.clusters[0].cluster.server}";
-    let view = kubectl(kcfg, &["config", "view", "--minify", "-o", jp]);
+    let view = kubectl(
+        kcfg,
+        "config view --minify -o",
+        "jsonpath={.clusters[0].cluster.server}",
+    );
     if view.code == EX_NO_RUN {
         return Err("kubectl is not installed, so the record is left as it is".into());
     }
-    let server = view.out;
-    let host = api_host(server.trim());
+    let server = view.out.trim().to_string();
+    let rest = server.split_once("://").map_or(&*server, |(_, r)| r);
+    let host = rest.split([':', '/']).next().unwrap_or_default();
     if host.is_empty() {
         return Err(format!("{kcfg} names no API server"));
     }
-    let api = resolve_v4(host).ok_or_else(|| {
-        format!("cannot resolve the API server {server}, so this machine's address is unknown")
-    })?;
-    let route = run(&["ip", "-4", "route", "get", &api], &Opt::quiet());
-    route_src(&route.out).ok_or_else(|| {
-        format!("no route to the API server {server}, so this machine's address is unknown")
-    })
+    let unknown =
+        |why: &str| format!("{why} the API server {server}, so this machine's address is unknown");
+    let api = host
+        .parse::<Ipv4Addr>()
+        .ok()
+        .or_else(|| {
+            let mut all = (host, 0).to_socket_addrs().ok()?;
+            all.find_map(|a| Some(a.ip().to_string().parse().ok()?))
+        })
+        .ok_or_else(|| unknown("cannot resolve"))?;
+    let route = run(
+        &["ip", "-4", "route", "get", &api.to_string()],
+        &Opt::quiet(),
+    );
+    let mut words = route.out.split_whitespace().skip_while(|w| *w != "src");
+    words
+        .nth(1)
+        .filter(|w| w.parse::<Ipv4Addr>().is_ok())
+        .map(str::to_string)
+        .ok_or_else(|| unknown("no route to"))
 }
 
 fn record() -> Result<(), String> {
@@ -70,8 +83,8 @@ fn record() -> Result<(), String> {
         ));
     }
     let ip = my_address(&kcfg)?;
-    let jp = "jsonpath={.subsets[*].addresses[*].ip}";
-    let now = kubectl(&kcfg, &["-n", NS, "get", "endpoints", NS, "-o", jp]).out;
+    let get = format!("{OBJ} get endpoints agents -o");
+    let now = kubectl(&kcfg, &get, "jsonpath={.subsets[*].addresses[*].ip}").out;
     let now = now.trim_end_matches('\n');
     if now == ip {
         return Ok(());
@@ -79,23 +92,17 @@ fn record() -> Result<(), String> {
     let port = env_set("AGENT_WEB_ADDR")
         .and_then(|a| a.rsplit(':').next().map(str::to_string))
         .unwrap_or_else(|| agent_web::PORT.to_string());
-    let body = patch(&ip, &port);
+    let body = format!(
+        r#"{{"subsets":[{{"addresses":[{{"ip":"{ip}"}}],"ports":[{{"name":"http","port":{port}}}]}}]}}"#
+    );
     let set = kubectl(
         &kcfg,
-        &[
-            "-n",
-            NS,
-            "patch",
-            "endpoints",
-            NS,
-            "--type=merge",
-            "-p",
-            &body,
-        ],
+        &format!("{OBJ} patch endpoints agents --type=merge -p"),
+        &body,
     );
     if !set.ok() {
         return Err(format!(
-            "the patch of endpoints {NS}/{NS} to {ip} was refused"
+            "the patch of endpoints agents/agents to {ip} was refused"
         ));
     }
     let was = if now.is_empty() { "none" } else { now };
@@ -104,38 +111,4 @@ fn record() -> Result<(), String> {
         &format!("the agents Endpoints now reach agent-web at {ip}:{port} (was {was})"),
     );
     Ok(())
-}
-
-/// The host of an API server URL: `https://10.20.0.10:6443/x` -> `10.20.0.10`.
-fn api_host(server: &str) -> &str {
-    let rest = server.split_once("://").map_or(server, |(_, r)| r);
-    rest.split([':', '/']).next().unwrap_or_default()
-}
-
-/// `host` as a dotted IPv4 address: itself when it is one, else its first A record.
-fn resolve_v4(host: &str) -> Option<String> {
-    if !host.is_empty() && host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        return Some(host.to_string());
-    }
-    (host, 0)
-        .to_socket_addrs()
-        .ok()?
-        .find(|a| a.is_ipv4())
-        .map(|a| a.ip().to_string())
-}
-
-/// The `src` address of `ip -4 route get`'s line.
-fn route_src(out: &str) -> Option<String> {
-    let mut words = out.split_whitespace();
-    words.find(|w| *w == "src")?;
-    words
-        .next()
-        .filter(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
-        .map(str::to_string)
-}
-
-fn patch(ip: &str, port: &str) -> String {
-    format!(
-        r#"{{"subsets":[{{"addresses":[{{"ip":"{ip}"}}],"ports":[{{"name":"http","port":{port}}}]}}]}}"#
-    )
 }
