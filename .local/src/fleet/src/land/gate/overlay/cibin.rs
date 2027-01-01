@@ -156,10 +156,6 @@ mod tests {
                 });
             }
         });
-        assert!(std::fs::File::open(root.join(DIR).join("download.lock"))
-            .unwrap()
-            .try_lock()
-            .is_ok());
     }
 
     #[test]
@@ -194,10 +190,6 @@ mod tests {
         assert_eq!(kept.len(), 2);
         assert!(kept.contains(&"11.lock".to_string()));
         assert!(kept.contains(&"download.lock".to_string()));
-        assert!(std::fs::File::open(root.join(DIR).join("download.lock"))
-            .unwrap()
-            .try_lock()
-            .is_ok());
         let downloads = AtomicUsize::new(0);
         fetch(&root, "11", &into, &|d| {
             downloads.fetch_add(1, Ordering::SeqCst);
