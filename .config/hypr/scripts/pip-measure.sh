@@ -37,7 +37,7 @@ trap 'kill "$reader" 2>/dev/null || true' EXIT
 read -r _ <&"$events" || { echo "pip-measure: no event socket at $sock" >&2; exit 1; }
 
 # The window as Hyprland has it now; nothing once it is closed.
-window() {
+hypr_client() {
   hyprctl -j clients | jq -c --arg a "$addr" '(map(select(.address == $a)) | first // empty) as $w
     | {title: $w.title, pid: $w.pid, size: $w.size, pinned: $w.pinned, fullscreen: $w.fullscreen,
        n: (map(select(.workspace.id == $w.workspace.id)) | length)}'
@@ -59,7 +59,7 @@ x11_id() { # <title> <pid>
 }
 
 # The size X11 holds for the window in $now, or null.
-x11_size() {
+find_x11_size() {
   local id geo
   if id=$(x11_id "$(jq -r .title <<<"$now")" "$(jq .pid <<<"$now")") && geo=$(xdotool getwindowgeometry --shell "$id" 2>/dev/null); then
     jq -Rnc '[inputs | capture("^(WIDTH|HEIGHT)=(?<v>.*)") | .v | tonumber]' <<<"$geo"
@@ -75,12 +75,12 @@ SETTLE_S=0.2 SETTLE_TRIES=5
 now='' x11=null
 for ((i = 0; i < SETTLE_TRIES; i++)); do
   ((i == 0)) || sleep "$SETTLE_S"
-  w=$(window)
+  w=$(hypr_client)
   [[ -n $w && $(jq .pinned <<<"$w") == false ]] || break
   # A repair made this soon is for the watch below to see, not a reading.
   [[ -z $now || $(jq .fullscreen <<<"$w") == "$(jq .fullscreen <<<"$now")" ]] || break
   now=$w
-  x11=$(x11_size)
+  x11=$(find_x11_size)
   [[ $x11 != "$(jq -c .size <<<"$now")" ]] || break
 done
 [[ -n $now ]] || exit 0
@@ -91,7 +91,7 @@ while read -r event <&"$events"; do
   [[ $event == 'over>>' ]] && { toggled=false; break; }
   # The fullscreen event names no window, so each of these asks Hyprland about this one.
   [[ $event == @(fullscreen|pin|closewindow)'>>'* ]] || continue
-  w=$(window)
+  w=$(hypr_client)
   [[ -n $w && $(jq .pinned <<<"$w") == false ]] || break
   if [[ $(jq .fullscreen <<<"$w") != "$before" ]]; then
     changed=1
