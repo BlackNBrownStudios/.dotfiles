@@ -172,7 +172,7 @@ fn a_file_over_the_cap_sends_every_board_work_line_it_drains_to_the_outbox() {
 fn the_cap_files_a_line_without_its_carried_tags() {
     let (root, p, log) = project("cap-tags");
     let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
-    let mut file = format!(
+    let mut file = String::from(
         "# demo - improvements\n\n- the export crashes on an empty board #want/outbox #origin/plan #p:other <!-- cause:x --> (2026-12-01)\n"
     );
     for n in 1..=CAP - 1 {
