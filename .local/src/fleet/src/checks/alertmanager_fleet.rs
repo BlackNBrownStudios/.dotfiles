@@ -267,20 +267,20 @@ fn subject(labels: &Value) -> Value {
         .unwrap_or_else(|| Value::Str("-".into()))
 }
 
-/// `sub("-[bcdfghjklmnpqrstvwxz2456789]{6,10}-[bcdfghjklmnpqrstvwxz2456789]{5}$"; "")`: a pod
-/// name less its ReplicaSet hash and pod suffix, so every pod of one workload is one subject.
+/// `sub("(-[bcdfghjklmnpqrstvwxz2456789]{6,10})?-[bcdfghjklmnpqrstvwxz2456789]{5}$"; "")`: a pod name
+/// less its pod suffix, and its ReplicaSet hash when it has one, so every pod of one Deployment or
+/// DaemonSet is one subject and a replacement pod is the same red (ar-13085).
 fn pod_workload(pod: &str) -> String {
     let b = pod.as_bytes();
     let n = b.len();
     let ok = |c: &u8| POD_CHARS.contains(c);
-    if n < 13 || !b[n - 5..].iter().all(ok) || b[n - 6] != b'-' {
+    if n < 7 || !b[n - 5..].iter().all(ok) || b[n - 6] != b'-' {
         return pod.to_string();
     }
     let hash = b[..n - 6].iter().rev().take_while(|c| ok(c)).count();
-    let dash = (n - 6).checked_sub(hash + 1);
-    match dash {
+    match (n - 6).checked_sub(hash + 1) {
         Some(d) if (6..=10).contains(&hash) && b[d] == b'-' => pod[..d].to_string(),
-        _ => pod.to_string(),
+        _ => pod[..n - 6].to_string(),
     }
 }
 
@@ -382,17 +382,22 @@ mod tests {
     }
 
     #[test]
-    fn a_pod_is_named_by_its_workload_only_with_a_whole_hash_and_suffix() {
-        assert_eq!(
-            pod_workload("kube-state-metrics-7c9d8f6b5d-x2k4p"),
-            "kube-state-metrics"
-        );
-        assert_eq!(pod_workload("web-x2k4p"), "web-x2k4p");
-        assert_eq!(pod_workload("web-7c9d8-x2k4p"), "web-7c9d8-x2k4p");
-        assert_eq!(
-            pod_workload("web-7c9d8f6b5d22-x2k4p"),
-            "web-7c9d8f6b5d22-x2k4p"
-        );
+    fn a_pod_is_named_by_its_workload_less_its_suffix_and_a_whole_hash() {
+        for (pod, want) in [
+            ("kube-state-metrics-7c9d8f6b5d-x2k4p", "kube-state-metrics"),
+            // a DaemonSet's pod, then the one that replaced it (ar-13085)
+            ("agent-x7k2p", "agent"),
+            ("agent-m4qzd", "agent"),
+            // NEGATIVE CONTROLS: a part too short or too long for a hash stays, and so do a
+            // StatefulSet's number, a plain word and a bare suffix
+            ("web-7c9d8-x2k4p", "web-7c9d8"),
+            ("web-7c9d8f6b5d22-x2k4p", "web-7c9d8f6b5d22"),
+            ("loki-0", "loki-0"),
+            ("node-agent", "node-agent"),
+            ("x2k4p", "x2k4p"),
+        ] {
+            assert_eq!(pod_workload(pod), want);
+        }
     }
 
     #[test]
