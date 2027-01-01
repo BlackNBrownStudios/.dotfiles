@@ -626,6 +626,25 @@ pub(super) fn queued_stamps(f: &Path, now: &str) -> Vec<Pair> {
     pairs
 }
 
+/// A move to queued's writes: its stamps, its back (backs.rs), the run that built its PR kept or dropped
+/// (built.rs), and the headers a requeue loses.
+fn requeue_write(s: &Setting, m: &Move, f: &Path, now: &str, ends: &Ends) -> Result<(), i32> {
+    let mut pairs = queued_stamps(f, now);
+    let back = requeue_pairs(m, f, now, after_open(s), || {
+        super::setverbs::caller().human()
+    });
+    let mut drops = REQUEUE_DROPS.to_vec();
+    // No class is an item never started: no run ended, so its builder stands.
+    if let Some((_, class)) = back.iter().find(|(k, _)| k == "requeue_cause") {
+        match built::requeue_pair(ends, f, class, &m.end) {
+            Some(p) => pairs.push(p),
+            None => drops.push(built::KEY),
+        }
+    }
+    pairs.extend(back);
+    write(f, &pairs, &drops)
+}
+
 /// The header writes of the state the item goes to, and a close's stamps (close-stamp, close.rs, writes the
 /// close, end_reason and why in one header write). Ok is the end the outcome reads: the caller's --end, none
 /// for a close ok (but one landed_by_other) or a cancel.
@@ -634,22 +653,7 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str, ends: &Ends) -> Resul
     let now = clock::utc_z(clock::now());
     let mut end = m.end.clone();
     match m.to.as_str() {
-        "queued" => {
-            let mut pairs = queued_stamps(f, &now);
-            let back = requeue_pairs(m, f, &now, after_open(s), || {
-                super::setverbs::caller().human()
-            });
-            let mut drops = REQUEUE_DROPS.to_vec();
-            // No class is an item never started: no run ended, so its builder stands.
-            if let Some((_, class)) = back.iter().find(|(k, _)| k == "requeue_cause") {
-                match built::requeue_pair(ends, f, class, &m.end) {
-                    Some(p) => pairs.push(p),
-                    None => drops.push(built::KEY),
-                }
-            }
-            pairs.extend(back);
-            write(f, &pairs, &drops)?
-        }
+        "queued" => requeue_write(s, m, f, &now, ends)?,
         "running" => start_write(s, f, &now)?,
         "review" => {
             let (mut pairs, mut drop) = (vec![pair("review", &now)], Vec::new());
