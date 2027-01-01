@@ -77,6 +77,7 @@ pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
 pub mod roundnext;
+mod roundtail;
 mod route;
 mod routerows;
 pub mod rowfacts;
@@ -118,6 +119,7 @@ pub mod walkload;
 pub mod worker;
 
 // What the pass reads before a start: the gates, the leases, the load, the marks and the board snapshots.
+mod blocker;
 pub mod claude_start;
 pub mod gate;
 pub mod gateway;
