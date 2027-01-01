@@ -23,6 +23,7 @@ use super::sys::{self, TOOL};
 use super::{feed, key_text, movedgates, orphans, verbs};
 use crate::ask::due::SHEET_Q;
 use crate::ask::sys::Opt;
+use crate::dispatch_conf::Conf;
 use crate::queue::asktool::Post;
 use fleet_base::call::{emit, say};
 use fleet_base::clock;
@@ -44,6 +45,9 @@ pub(super) const OPS: &Ops = &[
 /// An answer or cancel that says to skip the work; the human's alone drops a row.
 const SETTLE_SKIP: &str =
     r"\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b";
+
+/// The option slugs a pick of which defers the work: the answer decided it, so the row is held, never asked again.
+const HELD_PICKS: [&str; 3] = ["hold", "later", "keep"];
 
 /// What a cancelled ask posed again opens its context with, so it is posed once: posed again, it is cancelled for
 /// good and its row goes on the decision sheet. A cancel is nobody deciding (lesson 2026-09-16).
@@ -842,11 +846,14 @@ impl Gates<'_> {
 
     /// settle_other_answer: an answered ask that is no decision sheet, its gate still dead: the human's skip drops the
     /// row (their words, or the meaning of the option they picked when it opens with a skip, so "run it, do not cancel
-    /// the deploy" is none); any other answer, or a skip from the judge or an agent, puts it on the sheet (P15, ar-7844).
+    /// the deploy" is none); a pick of a hold, later or keep option is already a decision, so the row stays with
+    /// agents, dated (held); any other answer, or a skip from the judge or an agent, puts it on the sheet (P15,
+    /// ar-7844). Before ar-13135 a hold went on the sheet too, and came back as a new question within minutes.
     fn other_answer(&mut self, l: &Line) {
         let mut ans = field(l.ask, "answer").to_string();
         let mut skip = Ere::icase(SETTLE_SKIP).is_match(&ans);
         let pick = ask_read(self.pass, &["answer-names", l.aid]).unwrap_or_default();
+        let wait = HELD_PICKS.contains(&pick.to_lowercase().as_str());
         if !pick.is_empty() && !pick.contains('\n') {
             let notes: Vec<&str> = field(l.ask, "option_notes").split('|').collect();
             let options = field(l.ask, "options").split('|');
@@ -877,6 +884,8 @@ impl Gates<'_> {
         );
         if skip && human {
             l.drop(&why);
+        } else if wait {
+            held(l, &why);
         } else {
             self.sheet_dead(l, &why);
         }
@@ -899,6 +908,39 @@ impl Gates<'_> {
             say(TOOL, &format!("settle_answered_gates: {} row {} did not join its board's decision sheet ({why})", l.p, l.id));
         }
     }
+}
+
+/// held: a row whose ask was answered with a hold, later or keep option stays with agents, its dead gate swapped
+/// for `at/<today + DISPATCH_HELD_DAYS>/0900` in one write, so it waits and asks nothing. A conf that will not read
+/// or a retag that fails leaves the gate for the next pass, said.
+fn held(l: &Line, why: &str) {
+    let (p, id, g) = (l.p, l.id, l.g);
+    let days = match Conf::load().and_then(|c| c.whole("DISPATCH_HELD_DAYS")) {
+        Ok(d) => d,
+        Err(e) => {
+            say(
+                TOOL,
+                &format!("settle_answered_gates: {p} row {id} keeps #{g}, since {e}"),
+            );
+            return;
+        }
+    };
+    let gate = held_gate(clock::today_num(), days);
+    if l.retag(&gate) {
+        sys::logline(&format!("held {p} row {id} on #{gate}: {why}"));
+    } else {
+        say(
+            TOOL,
+            &format!(
+                "settle_answered_gates: could not retag {p} row {id} from #{g} to #{gate} ({why})"
+            ),
+        );
+    }
+}
+
+/// The date gate a held row waits on: `days` after day number `today`, at 09:00.
+fn held_gate(today: i64, days: i64) -> String {
+    format!("at/{}/0900", clock::day_of(today + days))
 }
 
 /// The cancelled ask posted again (ask_post), its id; None when it has no question or did not post, each said.
@@ -1172,6 +1214,16 @@ mod tests {
                 && cancelled_moot("premise gone")
                 && !cancelled_moot("mooted")
         );
+    }
+
+    #[test]
+    fn a_held_row_waits_on_the_day_its_days_reach_at_nine_across_a_year_end() {
+        let today = clock::day_num("2026-12-31").unwrap();
+        assert_eq!(held_gate(today, 7), "at/2027-01-07/0900");
+        assert_eq!(held_gate(today, 0), "at/2026-12-31/0900");
+        assert!(HELD_PICKS
+            .iter()
+            .all(|p| !Ere::icase(SETTLE_SKIP).is_match(p)));
     }
 
     #[test]
