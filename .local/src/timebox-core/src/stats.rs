@@ -14,8 +14,7 @@ use std::collections::BTreeMap;
 pub fn today_totals(events: &[Event], now: &ZonedDateTime) -> BTreeMap<String, i64> {
     let midnight = now
         .start_of_day()
-        .expect("a day that holds a valid time has a start in jiff's range")
-        .timestamp();
+        .map_or(Timestamp::MIN, |day| day.timestamp()); // fails only below jiff's first moment
     let now = now.timestamp();
 
     // Sort a copy by timestamp so out-of-order appends (rare) don't corrupt the fold.
