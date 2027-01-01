@@ -11,7 +11,6 @@
 mod admission;
 mod agent_sheet;
 mod archive;
-mod at_gate;
 mod backfill;
 mod backlog;
 mod board;
@@ -77,7 +76,7 @@ mod waiting;
 mod window;
 mod zettel;
 
-use agent_core::md;
+use agent_core::{at_gate, md};
 use anyhow::Result;
 use clap::Parser;
 use cli::{Cli, Cmd};

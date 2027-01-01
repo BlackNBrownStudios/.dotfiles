@@ -3,7 +3,9 @@
 //! rowstate_contract.rs decides the state; this names what is left. The words a surface shows for a
 //! key are the surface's.
 
+use agent_core::at_gate::At;
 use agent_core::board_count::{group_of, DEAD_GATE, NEXT, QUEUED, STARTED};
+use fleet_base::clock;
 
 /// What stands between a row and its start.
 #[derive(Default)]
@@ -95,12 +97,13 @@ pub(super) fn of(f: &Facts) -> Group {
         return waits(DEAD_GATE, *tag);
     }
     let tags = f.open.iter().map(|(t, _)| *t);
-    // the last of its dates is when it starts
+    // the last of its dates is when it starts, a clock time being today's
     let date = || {
+        let today = clock::today();
         f.open
             .iter()
             .filter_map(|(t, _)| t.strip_prefix("at/"))
-            .max()
+            .max_by_key(|at| At::board(at).map(|a| a.minute(&today)))
     };
     gate(tags)
         .or_else(|| gate(f.coming.into_iter()))
@@ -153,6 +156,11 @@ mod tests {
         assert_eq!(
             read("waits", &[at, "at/2027-01-02/0900"]),
             is(SCHEDULED, "date", "2027-01-02/0900")
+        );
+        // as text a clock time sorts after every date, and today's 23:59 is before a later day
+        assert_eq!(
+            read("waits", &["at/2359", "at/2999-01-02/0900"]),
+            is(SCHEDULED, "date", "2999-01-02/0900")
         );
         assert_eq!(
             read("waits", &[at, "after/gm-1", "after/gm-2"]),
