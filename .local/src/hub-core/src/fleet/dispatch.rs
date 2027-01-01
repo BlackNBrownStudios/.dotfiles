@@ -119,10 +119,10 @@ impl Dispatch {
 pub(crate) fn read_dispatch(paths: &Paths, at: i64, errors: &mut Vec<String>) -> Dispatch {
     let log = paths.dispatch.join("verdicts.jsonl");
     let read = agent_core::seglog::Log::at(&log)
-        .and_then(|l| l.tail_cut(VERDICT_TAIL))
+        .and_then(|l| l.tail_writers(VERDICT_TAIL))
         .map_err(|e| format!("{}: {e}", log.display()));
     let mut dispatch = match read {
-        Ok((text, cut)) => verdicts(&text, cut, at),
+        Ok(writers) => verdicts(&writers, at),
         Err(e) => {
             errors.push(format!("dispatch: {e}"));
             Dispatch::default()
@@ -136,20 +136,25 @@ pub(crate) fn read_dispatch(paths: &Paths, at: i64, errors: &mut Vec<String>) ->
 }
 
 /// The verdicts tail: the newest first, and counts by verdict for the day and the week before
-/// `at`. `cut` says the tail is not the whole file.
-pub fn verdicts(text: &str, cut: bool, at: i64) -> Dispatch {
+/// `at`. Each of `writers` is one machine's kept lines and whether its walk left older ones out.
+pub fn verdicts(writers: &[(String, bool)], at: i64) -> Dispatch {
     let mut d = Dispatch::default();
-    let mut oldest = i64::MAX;
-    let mut all: Vec<Verdict> = text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Verdict>(l).ok())
-        .filter_map(|mut v| {
-            v.ts = ts(&v.at)?;
-            Some(v)
-        })
-        .collect();
+    let mut all: Vec<Verdict> = Vec::new();
+    for (text, cut) in writers {
+        let mine: Vec<Verdict> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Verdict>(l).ok())
+            .filter_map(|mut v| {
+                v.ts = ts(&v.at)?;
+                Some(v)
+            })
+            .collect();
+        // Counts are a floor when a cut machine's kept lines begin inside the week.
+        let oldest = mine.iter().map(|v| v.ts).min().unwrap_or(i64::MAX);
+        d.partial |= *cut && oldest >= at - WEEK;
+        all.extend(mine);
+    }
     for v in &all {
-        oldest = oldest.min(v.ts);
         if v.ts >= at - WEEK {
             *d.counts_7d.entry(v.verdict.clone()).or_default() += 1;
         }
@@ -157,7 +162,6 @@ pub fn verdicts(text: &str, cut: bool, at: i64) -> Dispatch {
             *d.counts_24h.entry(v.verdict.clone()).or_default() += 1;
         }
     }
-    d.partial = cut && oldest >= at - WEEK;
     // The file is in write order; a stable sort keeps one pass's verdicts in that order.
     all.sort_by_key(|v| std::cmp::Reverse(v.ts));
     all.truncate(RECENT_VERDICTS);

@@ -183,52 +183,95 @@ impl Log {
         }
     }
 
+    /// As [`Log::tail_cut`], but one `(lines, cut)` per writer (each machine, the adopted segment and
+    /// the one-file path apart), oldest lines first, so a reader can judge each one's window on its own.
+    pub fn tail_writers(&self, max: u64) -> Result<Vec<(String, bool)>> {
+        match self.walk(max) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+            Ok((parts, cuts)) => {
+                let mut by: Vec<(String, Vec<u8>, bool)> = Vec::new();
+                for (writer, part) in parts.iter().rev() {
+                    let at = match by.iter().position(|(w, _, _)| w == writer) {
+                        Some(i) => i,
+                        None => {
+                            by.push((
+                                writer.clone(),
+                                Vec::new(),
+                                cuts.get(writer).copied().unwrap_or(false),
+                            ));
+                            by.len() - 1
+                        }
+                    };
+                    join(&mut by[at].1, part);
+                }
+                Ok(by
+                    .into_iter()
+                    .map(|(_, text, cut)| (text_of(text), cut))
+                    .collect())
+            }
+        }
+    }
+
     fn tail_parts(&self, max: u64) -> Result<(String, bool)> {
+        let (parts, cuts) = self.walk(max)?;
+        let mut out = Vec::new();
+        for (_, part) in parts.iter().rev() {
+            join(&mut out, part);
+        }
+        Ok((text_of(out), cuts.values().any(|c| *c)))
+    }
+
+    /// Each file's tail, newest file first, tagged with its writer, and whether each writer's walk left
+    /// lines out. The one-file path is writer `""`.
+    fn walk(&self, max: u64) -> Result<(Vec<(String, Vec<u8>)>, HashMap<String, bool>)> {
         // Shared, so no seal renames a file between the listing and its read.
         let _lock = match self.lock(Mode::Shared) {
             Err(e) if e.kind() == ErrorKind::NotFound => match tail(&self.single, max) {
                 // Both gone: adopted between the two looks, or no log at all, which this lock says.
                 Err(e) if e.kind() == ErrorKind::NotFound => self.lock(Mode::Shared)?,
-                whole => return whole.map(|(text, cut)| (text_of(text), cut)),
+                whole => {
+                    let (part, cut) = whole?;
+                    return Ok((
+                        vec![(String::new(), part)],
+                        HashMap::from([(String::new(), cut)]),
+                    ));
+                }
             },
             lock => lock?,
         };
         let mut left: HashMap<String, u64> = HashMap::new();
-        let (mut parts, mut more) = (Vec::new(), false);
+        let mut cuts: HashMap<String, bool> = HashMap::new();
+        let mut parts = Vec::new();
         for name in self.segments()?.iter().rev() {
             // `live-<host>.<ext>` and `<epoch secs>-<host>.<ext>`: one writer's.
             let writer = name.split_once('-').map_or(name.as_str(), |(_, w)| w);
             let left = left.entry(writer.to_string()).or_insert(max);
             if *left == 0 {
-                more = true;
+                cuts.insert(writer.to_string(), true);
             } else {
                 let (part, cut) = tail(&self.dir.join(name), *left)?;
                 // One that was cut ends this writer's walk, so no older line follows a gap.
-                more |= cut;
+                if cut {
+                    cuts.insert(writer.to_string(), true);
+                }
                 *left = if cut {
                     0
                 } else {
                     left.saturating_sub(part.len() as u64)
                 };
-                parts.push(part);
+                parts.push((writer.to_string(), part));
             }
         }
         match tail(&self.single, max) {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             part => {
                 let (part, cut) = part?;
-                more |= cut;
-                parts.push(part);
+                cuts.insert(String::new(), cut);
+                parts.push((String::new(), part));
             }
         }
-        let mut out = Vec::new();
-        for part in parts.iter().rev() {
-            if !out.is_empty() && !out.ends_with(b"\n") {
-                out.push(b'\n');
-            }
-            out.extend_from_slice(part);
-        }
-        Ok((text_of(out), more))
+        Ok((parts, cuts))
     }
 
     /// When the newest file of the log was last written, none for a log that is not there.
@@ -341,6 +384,14 @@ impl Log {
 )]
 fn seal(file: &Path, to: &Path) -> Result<()> {
     fs::rename(file, to)
+}
+
+/// `part` after `out`, a line break between when `out` ends without one.
+fn join(out: &mut Vec<u8>, part: &[u8]) {
+    if !out.is_empty() && !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    out.extend_from_slice(part);
 }
 
 fn text_of(bytes: Vec<u8>) -> String {
