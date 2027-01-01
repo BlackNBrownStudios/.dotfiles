@@ -86,11 +86,9 @@ async function takePicks() {
   renderFocus();
   // The confirm names each ask and its pick: the briefing has room for only a few of them.
   let picks;
-  try {
-    const res = await reach("/api/home/picks");
-    if (!res.ok) throw new Error(`The picks could not be read (${res.status}), so nothing was answered.`);
-    picks = (await res.json()).map(shownFull);
-  } catch (e) { t.err = e.message; return renderFocus(); }
+  try { picks = (await queryFresh("/api/home/picks")).map(shownFull); }
+  catch (e) { t.err = `The picks could not be read, so nothing was answered: ${e.message}`; return renderFocus(); }
+  if (fcs.take !== t) return;  // a second click while the list was read: that one asks
   if (!picks.length) { t.out = "No ask has a pick to take."; return renderFocus(); }
   const r = await mutate({ action: "batch-take", pending: "focus:take", ask: `Answer ${picks.length === 1 ? "this ask" : `these ${picks.length} asks`} with the pick shown? One posted since this morning's batch stays open.\n\n${picks.join("\n")}`, say: (m) => { t.err = m; } });
   if (!r && !t.err) { fcs.take = null; return renderFocus(); }

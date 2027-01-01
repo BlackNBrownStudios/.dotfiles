@@ -448,7 +448,7 @@ test("the briefing's Needs you carries Take all picks when its line offers it, w
   const before = said.length;
   ctx.confirm = (q) => { said.push(q); return true; };
   await run("takePicks()");
-  assert.match(box("d-note").innerHTML, /could not be read \(502\), so nothing was answered/);
+  assert.match(box("d-note").innerHTML, /could not be read, so nothing was answered/);
   assert.equal(said.length, before, "unread picks are never confirmed");
   ctx.fetch = was; ctx.confirm = wasConfirm;
   run("fcs.take = null");

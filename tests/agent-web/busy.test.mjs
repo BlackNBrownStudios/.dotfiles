@@ -137,7 +137,7 @@ test("Releases: a flag's flip spins and locks every flip", async () => {
 });
 
 test("Focus: Take all picks and the editor's Save spin", async () => {
-  await midWrite({ id: "focus:take", start: `takePicks()`, draw: `takeAll()` });
+  await midWrite({ id: "focus:take", reads: { "/api/home/picks": [{ role: "note", text: "yes: Which repo? (p, ask a2)" }] }, start: `takePicks()`, draw: `takeAll()` });
   // A refused save keeps the editor, so the draw after it is the same Save, free.
   const h = await midWrite({
     id: "focus:edit", fail: true, setup: `fcs.edit = { path: "n.md", rel: "n.md", target: "daily", orig: "a", base: "h0", text: "b", stale: null, err: null }`,
