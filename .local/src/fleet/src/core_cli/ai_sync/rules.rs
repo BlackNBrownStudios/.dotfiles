@@ -322,10 +322,16 @@ fn opencode_dirty(p: &Paths, s: &mut Said) {
     use agent_core::forge::remote::git;
     // -C the home itself, not the resolved root, so the pathspec stays inside what git sees.
     let dir = p.opencode_home.to_string_lossy();
-    let Some(repo) = git(&dir, &["rev-parse", "--show-toplevel"]).filter(|r| !r.is_empty()) else {
+    let Some(repo) =
+        git(&p.opencode_home, &["rev-parse", "--show-toplevel"]).filter(|r| !r.is_empty())
+    else {
         return;
     };
-    let dirty = git(&dir, &["status", "--porcelain", "--", "AGENTS.md"]).unwrap_or_default();
+    let dirty = git(
+        &p.opencode_home,
+        &["status", "--porcelain", "--", "AGENTS.md"],
+    )
+    .unwrap_or_default();
     if !dirty.trim().is_empty() {
         s.err(format!(
             "note: {dir}/AGENTS.md changed and left {repo} dirty."
