@@ -236,6 +236,13 @@ fn day_count(s: Option<&String>) -> Option<&String> {
     })
 }
 
+/// The window of `reds`: `--days` else the REDS_DAYS setting, as text and as a count.
+fn reds_window(window: Option<String>) -> Option<(String, i64)> {
+    let days = window.unwrap_or_else(|| conf::get("REDS_DAYS"));
+    let n = day_count(Some(&days)).and_then(|d| d.parse::<i64>().ok())?;
+    Some((days, n))
+}
+
 /// `fleet-bench reds [--json] [--days N]`: the red fixes and cleanups of the last N days.
 pub fn reds_verb(args: &[String]) -> i32 {
     let mut json = false;
@@ -255,8 +262,7 @@ pub fn reds_verb(args: &[String]) -> i32 {
         }
         i += 1;
     }
-    let days = window.unwrap_or_else(|| conf::get("REDS_DAYS"));
-    let Some(window) = day_count(Some(&days)).and_then(|d| d.parse::<i64>().ok()) else {
+    let Some((days, window)) = reds_window(window) else {
         io::say("reds: --days takes a day count");
         return 2;
     };
@@ -347,6 +353,36 @@ fn path(p: Result<std::path::PathBuf, String>) -> Result<String, String> {
     p.map(|p| p.display().to_string())
 }
 
+/// The scored table of `skills` over `window` days (else BENCH_QUEUE_DAYS).
+fn skills_score(window: Option<&str>, json: bool) -> Result<i32, String> {
+    let days = match window {
+        Some(d) => d
+            .parse::<i64>()
+            .map_err(|_| "skills: --days takes a day count".to_string())?,
+        None => conf::whole("BENCH_QUEUE_DAYS")?,
+    };
+    let cache = Cache::open()?;
+    let now = io::now();
+    let (reds, _keep) = reds_flag(&cache, now, days)?;
+    let items = io::Temp::new(done_items(&cache, now, days).unwrap_or_default().as_bytes())?;
+    let moved = hold::ci_moved(&hold::Ledger::read()).to_json();
+    let ci = hold::ci_file().map_or(String::new(), |f| f.display().to_string());
+    let mut a: Vec<String> = vec![
+        "skills-json".into(),
+        "--days".into(),
+        days.to_string(),
+        "--skills-dir".into(),
+        super::set("BENCH_SKILLS_DIR"),
+        "--outcomes-dir".into(),
+        path(conf::outcomes_dir())?,
+        "--items".into(),
+        items.arg(),
+    ];
+    a.extend(reds);
+    a.extend(["--ci".into(), ci, "--moved".into(), moved]);
+    Ok(score(a, json, "skills-table"))
+}
+
 /// `fleet-bench skills [--days N] [--json]`: per skill, the queue items finished in the last
 /// BENCH_QUEUE_DAYS whose sessions ran it, joined to what came of them (src/bench/skills.rs scores).
 pub fn skills_verb(args: &[String]) -> i32 {
@@ -371,35 +407,7 @@ pub fn skills_verb(args: &[String]) -> i32 {
         }
         i += 1;
     }
-    let run = || -> Result<i32, String> {
-        let days = match &window {
-            Some(d) => d
-                .parse::<i64>()
-                .map_err(|_| "skills: --days takes a day count".to_string())?,
-            None => conf::whole("BENCH_QUEUE_DAYS")?,
-        };
-        let cache = Cache::open()?;
-        let now = io::now();
-        let (reds, _keep) = reds_flag(&cache, now, days)?;
-        let items = io::Temp::new(done_items(&cache, now, days).unwrap_or_default().as_bytes())?;
-        let moved = hold::ci_moved(&hold::Ledger::read()).to_json();
-        let ci = hold::ci_file().map_or(String::new(), |f| f.display().to_string());
-        let mut a: Vec<String> = vec![
-            "skills-json".into(),
-            "--days".into(),
-            days.to_string(),
-            "--skills-dir".into(),
-            super::set("BENCH_SKILLS_DIR"),
-            "--outcomes-dir".into(),
-            path(conf::outcomes_dir())?,
-            "--items".into(),
-            items.arg(),
-        ];
-        a.extend(reds);
-        a.extend(["--ci".into(), ci, "--moved".into(), moved]);
-        Ok(score(a, json, "skills-table"))
-    };
-    match run() {
+    match skills_score(window.as_deref(), json) {
         Ok(0) => 0,
         Ok(rc) if rc == 2 => rc,
         r => {
