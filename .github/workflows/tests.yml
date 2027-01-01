@@ -760,12 +760,17 @@ jobs:
           packages=$(tests/rust.sh --packages .local/src/agent-web "${crates[@]}")
           tests/docker.sh --run env GATE_PACKAGES="$packages" \
             node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
+      # The next step's pinned archive: Forgejo is asked only when the pin moves, so its outage fails no run (ar-13227).
+      - name: Tilecast archive
+        if: matrix.part != 'lint'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tests/.tilecast
+          key: tilecast-${{ hashFiles('tests/agent-web/tilecast.rev') }}
       # /widget.json's document (hub_core::widget_doc) checked against the Tilecast format's schema
-      # at the commit the script pins, with that repo's own checker. About 10 s.
+      # at the commit tests/agent-web/tilecast.rev pins, with that repo's own checker. About 10 s.
       - name: Tilecast schema
         if: matrix.part != 'lint'
-        env:
-          TILECAST_READ_TOKEN: ${{ secrets.TILECAST_READ_TOKEN }}
         run: |
           mapfile -t crates <"$RUNNER_TEMP/crates"
           packages=$(tests/rust.sh --packages .local/src/hub-core "${crates[@]}")

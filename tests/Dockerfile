@@ -97,12 +97,14 @@ ENV DEBIAN_FRONTEND=noninteractive
 # sqlite3: session_outcomes.bats builds a fixture opencode DB. stow: dotfiles_deploy.bats checks
 # its links against stow itself. npm installs the phone harness's playwright-core and the
 # tilecast checker (tests/agent-web). unzip unpacks bun.
+# zstd: actions/cache packs with it when it is there, else with gzip, and never restores one as the other: without
+# it a cache main saved in a job pod was a miss in the merge queue, which runs on hosted runners (ar-13227).
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bash ca-certificates coreutils curl gawk git jq less procps sed tar xz-utils unzip \
       ncurses-base ncurses-bin ncurses-term bsdextrautils \
       make \
       python3 python3-yaml sqlite3 nodejs npm openssl xxd lua5.4 inotify-tools parallel stow \
-      zip psmisc uuid-runtime \
+      zip zstd psmisc uuid-runtime \
     && rm -rf /var/lib/apt/lists/*
 
 # Over the apt bash, after its install so apt does not put 5.2 back (the bash stage says why).
