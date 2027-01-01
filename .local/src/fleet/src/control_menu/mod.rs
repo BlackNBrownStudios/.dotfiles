@@ -28,16 +28,18 @@ const IDLE: &str = "control> ";
 const OPENING: &str = "control opening> ";
 const LOADING: &str = "control loading> ";
 
+/// A verb that came without its key.
+fn need(verb: &str) -> i32 {
+    crate::die(
+        TOOL,
+        2,
+        &format!("usage: control-menu {verb} <key> [left|right] [arg]"),
+    )
+}
+
 pub fn cli(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let arg = |i: usize| a.get(i).copied().unwrap_or("");
-    let need = |verb: &str| {
-        crate::die(
-            TOOL,
-            2,
-            &format!("usage: control-menu {verb} <key> [left|right] [arg]"),
-        )
-    };
     match arg(0) {
         "" | "menu" => menu(),
         "rows" => rows(arg(1) == "--live").map_or_else(
