@@ -5,7 +5,6 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
-use std::path::Path;
 
 use chrono::{Local, TimeZone};
 use serde::Serialize;
@@ -16,6 +15,7 @@ use crate::display::Shown;
 use crate::host_history::{self, HostHistory};
 use crate::host_now::{self, HostNow};
 use crate::infra::{self, Infra};
+use crate::job_archive::JobArchive;
 use crate::links::{Kind, Link};
 use crate::machines::Machine;
 use crate::run_detail;
@@ -233,7 +233,7 @@ pub fn read(
     infra: &Infra,
     host: &str,
     alerts: Result<&[Alert], String>,
-    jobs: &Path,
+    jobs: &JobArchive,
     now: u64,
 ) -> Result<MachinePage, String> {
     let m = find(infra, host)?;
@@ -248,9 +248,8 @@ pub fn read(
             boot_pods.join().unwrap_or_else(|_| Err("panicked".into())),
         )
     });
-    let archive = std::fs::read_to_string(jobs).map_err(|e| format!("{}: {e}", jobs.display()));
     Ok(build(
-        infra, m, names, history, live, archive, alerts, boot_pods, now,
+        infra, m, names, history, live, jobs, alerts, boot_pods, now,
     ))
 }
 
@@ -276,7 +275,7 @@ fn booted_pods(m: &Machine, names: &[String], now: u64) -> Result<Vec<String>, S
     Ok(pods.iter().map(|s| s.label("pod").to_string()).collect())
 }
 
-/// The page from what was read: pure, for the tests.
+/// The page from what was read and the archive's jobs on this machine.
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     infra: &Infra,
@@ -284,7 +283,7 @@ pub fn build(
     names: Vec<String>,
     history: Result<HostHistory, String>,
     live: Result<HostNow, String>,
-    archive: Result<String, String>,
+    archive: &JobArchive,
     alerts: Result<&[Alert], String>,
     boot_pods: Result<Vec<String>, String>,
     now: u64,
@@ -339,20 +338,17 @@ pub fn build(
 /// The archive's jobs on this machine: its RECENT newest, and the Rebooted part with the jobs its
 /// boot cut. A failed read of the archive or of the pods at boot is an error, and the part says so.
 fn jobs(
-    archive: Result<String, String>,
+    archive: &JobArchive,
     boot_pods: Result<Vec<String>, String>,
     m: &Machine,
     runners: &HashSet<String>,
     names: &[String],
     errors: &mut Vec<String>,
 ) -> (Vec<RecentJob>, Option<Part>) {
-    let archive = archive
-        .map_err(|e| errors.push(format!("ci jobs: {e}")))
-        .ok();
     let pods = boot_pods
         .map_err(|e| errors.push(format!("pods at boot: {e}")))
         .ok();
-    // The pods at the boot are gone from the runner series: one read of the archive (hundreds of MB)
+    // The pods at the boot are gone from the runner series: one read of the archive (GBs)
     // takes their jobs too, and the recent list leaves them out.
     let gone: HashSet<String> = pods
         .iter()
@@ -361,7 +357,9 @@ fn jobs(
         .cloned()
         .collect();
     let on: HashSet<String> = runners.union(&gone).cloned().collect();
-    let all = archive.as_deref().map(|t| ran_on(t, &on, names));
+    let all = ran_on(archive, &on, names)
+        .map_err(|e| errors.push(format!("ci jobs: {e}")))
+        .ok();
     let lost = all
         .as_deref()
         .zip(pods.and(m.boot))
@@ -608,7 +606,11 @@ fn rebooted(m: &Machine, cut: Option<&[RecentJob]>) -> Option<Part> {
 
 /// The CI jobs that ran on one of `runners`, or on a runner named after one of `names`
 /// (`<name>-...`), newest first; the page lists the first `RECENT`.
-fn ran_on(text: &str, runners: &HashSet<String>, names: &[String]) -> Vec<RecentJob> {
+fn ran_on(
+    archive: &JobArchive,
+    runners: &HashSet<String>,
+    names: &[String],
+) -> Result<Vec<RecentJob>, String> {
     let mine = |r: &str| {
         runners.contains(r)
             || names.iter().any(|n| {
@@ -621,29 +623,29 @@ fn ran_on(text: &str, runners: &HashSet<String>, names: &[String]) -> Vec<Recent
         .map(String::as_str)
         .chain(names.iter().map(String::as_str))
         .collect();
-    let (records, _) = run_detail::archive(text, |line| probes.iter().any(|p| line.contains(p)));
-    let mut out: Vec<RecentJob> = records
-        .into_values()
-        .flat_map(|r| {
-            let (run_id, repo) = (r.run_id, r.repo.clone());
-            r.jobs.into_iter().map(move |j| (run_id, repo.clone(), j))
-        })
-        .filter(|(_, _, j)| j.runner_name.as_deref().is_some_and(mine))
-        .map(|(run_id, repo, j)| {
-            let started = run_detail::ts(&j.started_at);
-            RecentJob {
-                id: j.id,
-                run_id,
-                repo,
-                job: j.job,
-                runner: j.runner_name.unwrap_or_default(),
-                result: j.result.unwrap_or_default(),
-                started,
-                took: run_detail::span(started, run_detail::ts(&j.completed_at)),
-                url: j.url,
-            }
-        })
-        .collect();
+    let here = |r: run_detail::Record| {
+        let (run_id, repo) = (r.run_id, r.repo);
+        let jobs: Vec<RecentJob> = (r.jobs.into_iter())
+            .filter(|j| j.runner_name.as_deref().is_some_and(mine))
+            .map(|j| {
+                let started = run_detail::ts(&j.started_at);
+                RecentJob {
+                    id: j.id,
+                    run_id,
+                    repo: repo.clone(),
+                    job: j.job,
+                    runner: j.runner_name.unwrap_or_default(),
+                    result: j.result.unwrap_or_default(),
+                    started,
+                    took: run_detail::span(started, run_detail::ts(&j.completed_at)),
+                    url: j.url,
+                }
+            })
+            .collect();
+        (!jobs.is_empty()).then_some(jobs)
+    };
+    let (runs, _) = archive.read(|line| probes.iter().any(|p| line.contains(p)), here)?;
+    let mut out: Vec<RecentJob> = runs.into_values().flatten().collect();
     out.sort_by(|a, b| {
         let key = |j: &RecentJob| {
             (
@@ -658,7 +660,7 @@ fn ran_on(text: &str, runners: &HashSet<String>, names: &[String]) -> Vec<Recent
     // A job in two records is one row, its finished copy when one has finished.
     let mut seen = HashSet::new();
     out.retain(|j| seen.insert(j.id));
-    out
+    Ok(out)
 }
 
 /// `name` stands alone in `text`: not part of a longer name (`mini` is not in `mac-mini-2`).
@@ -689,6 +691,7 @@ fn naming(alerts: &[Alert], names: &[String]) -> Vec<Alert> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::job_archive::Held;
     use crate::machines::build as machines;
     use crate::machines::tests::{fleet, series};
     use serde_json::json;
@@ -709,7 +712,7 @@ mod tests {
             names,
             Err("prometheus down".into()),
             Err("prometheus down".into()),
-            Ok(archive.into()),
+            &Held::new(archive),
             Ok(alerts),
             Ok(vec![]),
             1000,
@@ -789,7 +792,7 @@ mod tests {
             names(&i, &m.host),
             Ok(h),
             Err("prometheus down".into()),
-            Ok(String::new()),
+            &Held::new(""),
             Ok(&[]),
             Ok(vec![]),
             1000,
@@ -1019,7 +1022,7 @@ mod tests {
             names(i, &m.host),
             history,
             live,
-            Ok(text.into()),
+            &Held::new(text),
             Ok(&[]),
             pods,
             1_796_231_100,

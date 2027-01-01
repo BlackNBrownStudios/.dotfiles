@@ -72,6 +72,8 @@ pub(super) struct Input<'a> {
     idle: &'a str,
     pub(super) rest: &'a str,
     board: Option<&'a str>,
+    /// The walk says the rows it leaves out (OFF_SAY), as the `candidates` command and a pass's judge read do.
+    say_off: bool,
 }
 
 impl<'a> Input<'a> {
@@ -85,6 +87,15 @@ impl<'a> Input<'a> {
             idle: next(),
             rest: next(),
             board: None,
+            say_off: false,
+        }
+    }
+
+    /// This input with the walk saying the open rows it leaves out.
+    pub(super) fn saying_off(self) -> Input<'a> {
+        Input {
+            say_off: true,
+            ..self
         }
     }
 
@@ -531,7 +542,7 @@ impl<'a> Pass<'a> {
     ) -> Result<Pass<'a>, String> {
         // Unset is no empty list: a walk without the human-merge list would hold nothing.
         for hold in ["DISPATCH_T3_SKIP", "DISPATCH_CLEANUP_NOT"] {
-            if std::env::var_os(hold).is_none() {
+            if fleet_base::exported::var_os(hold).is_none() {
                 return Err(format!("walk: {hold} is unset"));
             }
         }
@@ -543,7 +554,7 @@ impl<'a> Pass<'a> {
         }
         Ok(Pass {
             suggest,
-            off_say: var("OFF_SAY") == "1",
+            off_say: input.say_off || var("OFF_SAY") == "1",
             gates_failed: !var("GATES_FAILED").is_empty(),
             gates: Gates::parse(input.gates),
             board: input.board,

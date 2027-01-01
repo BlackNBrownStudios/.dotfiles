@@ -137,6 +137,18 @@ impl Setting {
         &self.entry
     }
 
+    /// A setting over the store `dir` whose tools are the stubs in `bin`, for a test that runs them.
+    #[cfg(test)]
+    pub(super) fn with_tools(dir: PathBuf, bin: PathBuf) -> Setting {
+        Setting {
+            dir,
+            entry: bin.join("agent-queue"),
+            bin,
+            map: PathBuf::new(),
+            stale_pr: false,
+        }
+    }
+
     /// This setting for a page read: the PR holds it evaluates take the open-PR list as it is (ar-9980).
     pub(super) fn with_stale_pr(self) -> Setting {
         Setting {
@@ -343,13 +355,13 @@ pub(super) const PHASE_ENV: [&str; 4] = [
 /// set one is a spoof or a stale export; it is said, never silent, and removed so no notes call this
 /// add makes sees a claimed one.
 fn drop_phase_env() {
-    if std::env::var_os("AQ_ITEM_PLAN").is_some_and(|v| !v.is_empty()) {
+    if !fleet_base::var("AQ_ITEM_PLAN").is_empty() {
         eprintln!(
             "agent-queue: AQ_ITEM_PLAN ignored: only add --plan sets a plan context; this add files as a plain add"
         );
     }
     for k in PHASE_ENV {
-        std::env::remove_var(k);
+        fleet_base::exported::unset(k);
     }
 }
 
@@ -513,10 +525,10 @@ pub(super) fn guard(args: &[String], s: &Setting) -> Result<(), i32> {
     .map_err(die)
 }
 
-/// AGENT_QUEUE_BY, taken out of the environment: the add records it, no child needs it.
+/// AGENT_QUEUE_BY, taken out of the children's environment: the add records it, no child needs it.
 pub(super) fn take_by() -> String {
     let by = crate::env_set("AGENT_QUEUE_BY").unwrap_or_default();
-    std::env::remove_var("AGENT_QUEUE_BY");
+    fleet_base::exported::unset("AGENT_QUEUE_BY");
     by
 }
 

@@ -7,7 +7,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::prompt::{human_typed, queued_prompt, typed_prompt};
+use super::prompt::{human_queued, human_typed, typed_prompt};
 use super::read::{content_blocks, iso_epoch, own_turn, read};
 
 /// The most of `shown` kept: its tail, which is what the human saw last.
@@ -41,7 +41,7 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
     let mut shown = Shown::default();
     for line in text.lines() {
         let assistant = line.contains("\"type\":\"assistant\"");
-        let queued = if assistant { None } else { queued_prompt(line) };
+        let queued = if assistant { None } else { human_queued(line) };
         if !assistant && queued.is_none() && !line.contains("\"type\":\"user\"") {
             continue;
         }

@@ -2,7 +2,8 @@
 //! ask whose check passes on its host is answered as the judge (rule `check`), so the proof a step
 //! is done stands in for the human's word. Left to the human: an approval, an audit, an ask the
 //! judge marked human-only, one whose answer could take the human's work off the queue
-//! (`human_floor`), and one whose answer would not release every queue item held on it.
+//! (`human_floor`), and one whose answer would not release every queue item held on it. The last two
+//! are written on the ask (`check_left:`), so no reader takes it for a machine's wait.
 
 use super::answer;
 use super::due::Out;
@@ -14,7 +15,7 @@ use agent_core::asks::Ask;
 use fleet_base::clock;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: agent-ask check <id> '<command>' (one quoted line, run with bash -c)";
 
@@ -75,6 +76,61 @@ fn floor(env: &Env, a: &Ask, file: &Path, ans: Option<&str>) -> Option<String> {
     floor::human_floor(env, &text, ans.map(|_| file), ans)
 }
 
+/// Write `key: value` on the ask, or drop the line for an empty value, only when that changes it.
+fn note(env: &Env, file: &Path, a: &Ask, key: &str, value: &str) {
+    let value = value.replace('\n', " ");
+    if a.get(key) == value {
+        return;
+    }
+    if value.is_empty() {
+        fm_drop(file, &[key]);
+    } else {
+        fm_set(file, &[(key, &value)]);
+    }
+    env.changed();
+}
+
+/// Whether `a`, pending at `now`, has waited longer than `limit` seconds.
+fn is_late(a: &Ask, now: i64, limit: Option<i64>) -> bool {
+    clock::iso_epoch(a.get("created"))
+        .zip(limit)
+        .is_some_and(|(start, limit)| now - start > limit)
+}
+
+/// The p99 of the seconds that asks settled by their check waited; None with no such history, so
+/// no limit is guessed.
+fn late_after<'a>(asks: impl Iterator<Item = &'a Ask>) -> Option<i64> {
+    let mut waited: Vec<i64> = asks
+        .filter(|a| {
+            a.get("status") == "answered" && a.get("judge_rule") == "check" && a.machine_wait()
+        })
+        .filter_map(|a| {
+            let start = clock::iso_epoch(a.get("created"))?;
+            let end = clock::iso_epoch(a.get("answered_at"))?;
+            (end >= start).then_some(end - start)
+        })
+        .collect();
+    waited.sort_unstable();
+    agent_core::percentile(&waited, 99).copied()
+}
+
+/// Mark each pending machine wait past the limit late (`check_late:`), over every ask in the store.
+pub(super) fn mark_late(env: &Env, asks: &[(PathBuf, Ask)]) {
+    let waits = |a: &Ask| a.get("status") == "pending" && a.machine_wait();
+    if !asks.iter().any(|(_, a)| waits(a)) {
+        return;
+    }
+    let limit = late_after(asks.iter().map(|(_, a)| a));
+    for (f, a) in asks.iter().filter(|(_, a)| waits(a)) {
+        let late = if is_late(a, env.now(), limit) {
+            "true"
+        } else {
+            ""
+        };
+        note(env, f, a, "check_late", late);
+    }
+}
+
 /// Answer the pending ask in `file` as the judge when its check passes on its host, a parked one
 /// too, since what it waits on is done; whether it did. The answer delivers to every waiting
 /// session and releases the queue items held on the ask. The verdict replaces the judge's whole
@@ -92,10 +148,19 @@ pub fn settle(env: &Env, file: &Path, keep_err: bool) -> bool {
     {
         return false;
     }
-    let Some(ans) = answer_of(env, &a) else {
-        return false;
+    // read before the check runs: an ask no pass can answer is the human's now, not once it passes
+    let (ans, left): (String, String) = match answer_of(env, &a) {
+        None => (
+            String::new(),
+            "its answer would not release every item held on it".into(),
+        ),
+        Some(ans) => {
+            let left = floor(env, &a, file, Some(&ans)).unwrap_or_default();
+            (ans, left)
+        }
     };
-    if !passes(env, host, cmd) || floor(env, &a, file, Some(&ans)).is_some() {
+    note(env, file, &a, "check_left", &left);
+    if !left.is_empty() || !passes(env, host, cmd) {
         return false;
     }
     let fields = env.ctx.s("VERDICT_FIELDS");
@@ -163,4 +228,29 @@ pub fn check(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask check: {id} keeps its check ({cmd}); it does not settle it now, so assume-due runs it each pass and answers once it passes");
     }
     (String::new(), 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WAIT: &str = "kind: gate\ncheck: true\nhost: worker\ncreated: 2026-12-31T00:00:00-0800\n";
+
+    #[test]
+    fn a_wait_is_late_past_the_p99_of_settled_checks_and_never_with_no_history() {
+        let ask = |more: &str| Ask::parse(&format!("{WAIT}{more}"));
+        let start = clock::iso_epoch("2026-12-31T00:00:00-0800").unwrap();
+        let build = ask("status: pending\n");
+        assert_eq!(late_after([&build].into_iter()), None);
+        assert!(!is_late(&build, start + 1_000_000, None));
+        let past =
+            ask("status: answered\njudge_rule: check\nanswered_at: 2026-12-31T00:01:00-0800\n");
+        // the human's own answer is no check's wait
+        let human =
+            ask("status: answered\njudge_rule: knowledge\nanswered_at: 2026-12-31T23:00:00-0800\n");
+        let limit = late_after([&build, &past, &human].into_iter());
+        assert_eq!(limit, Some(60));
+        assert!(!is_late(&build, start + 60, limit));
+        assert!(is_late(&build, start + 61, limit));
+    }
 }
