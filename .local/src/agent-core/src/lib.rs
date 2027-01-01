@@ -53,6 +53,7 @@ pub mod procmap;
 pub mod prom;
 pub mod rows;
 pub mod scratch;
+pub mod seglog;
 pub mod send;
 pub mod session;
 pub mod settings;

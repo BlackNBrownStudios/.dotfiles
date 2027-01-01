@@ -304,8 +304,7 @@ fn worktrees_of(porcelain: &str) -> Vec<(String, String)> {
 
 fn worktrees(checkout: &str) -> Vec<(String, String)> {
     let (_, out) = fleet_base::code_and_out(
-        Command::new("git")
-            .args(["-C", checkout, "worktree", "list", "--porcelain"])
+        agent_core::forge::remote::git_cmd(checkout, &["worktree", "list", "--porcelain"])
             .stderr(Stdio::null()),
     );
     worktrees_of(&out)

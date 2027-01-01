@@ -553,7 +553,7 @@ fn a_new_row_is_never_linked_under_a_closed_parent() {
     ]
     .map(String::from)
     .to_vec();
-    let added = new_rows(&p, "demo", &dir, &texts, None, None, &[], &[]).unwrap();
+    let added = new_rows(&p, "demo", &dir, &NewRows::of(&texts, None)).unwrap();
     assert!(
         added[0].contains("#of/dm-1") && !added[0].contains("#of/dm-2"),
         "{added:?}"
@@ -595,13 +595,9 @@ fn tag_never_links_a_row_under_a_closed_parent() {
         let pick = Pick::new(id, false).unwrap();
         let add = [add.to_string()];
         tag(
-            &p,
-            &log,
-            "demo",
-            &pick,
+            RowEdit::new(&p, &log, "demo", &pick, Lane::Agent),
             &add,
             &[],
-            Lane::Agent,
             &Writer::human(),
         )
         .unwrap()
@@ -646,7 +642,13 @@ fn tag_moves_a_row_off_the_closed_parent_it_already_names() {
         let pick = Pick::new(id, false).unwrap();
         let add: Vec<String> = add.iter().map(|t| t.to_string()).collect();
         let w = Writer::human();
-        tag(&p, &log, "demo", &pick, &add, &[], Lane::Agent, &w).unwrap()
+        tag(
+            RowEdit::new(&p, &log, "demo", &pick, Lane::Agent),
+            &add,
+            &[],
+            &w,
+        )
+        .unwrap()
     };
     assert_eq!(tag_row("dm-11", &["of/dm-2"]), 0);
     assert_eq!(tag_row("dm-12", &["of/dm-4", "go"]), 0, "beside a tag");
@@ -877,14 +879,10 @@ fn done_closes_the_started_board_row_not_its_copy_in_a_version_note() {
     let pick = Pick::new("dm-1", false).unwrap();
     assert_eq!(
         done(
-            &p,
-            &log,
-            "demo",
-            &pick,
+            RowEdit::new(&p, &log, "demo", &pick, Lane::Agent),
             None,
             Some("test"),
             None,
-            Lane::Agent,
             None
         )
         .unwrap(),
@@ -909,14 +907,10 @@ fn done_closes_the_started_board_row_not_its_copy_in_a_version_note() {
     fs::write(dir.join("README.md"), "# demo\n\n## Tasks\n").unwrap();
     assert_eq!(
         done(
-            &p,
-            &log,
-            "demo",
-            &pick,
+            RowEdit::new(&p, &log, "demo", &pick, Lane::Agent),
             None,
             Some("test"),
             None,
-            Lane::Agent,
             None
         )
         .unwrap(),
@@ -955,6 +949,16 @@ fn next_id_is_one_past_the_highest_id_anywhere_in_the_project() {
     .unwrap();
     assert_eq!(next_id(&dir, "ar"), "ar-13");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_close_stamp_is_one_line_whatever_its_words_hold() {
+    let words = Some("stale:\n  the menu\r\nis gone");
+    let one = "stale: the menu is gone";
+    assert_eq!(drop_stamp(words, None).unwrap(), format!("dropped: {one}"));
+    assert_eq!(proof_stamp(words, None).unwrap(), one);
+    let said = format!("unverified: {one}");
+    assert_eq!(proof_stamp(None, words).unwrap(), said);
 }
 
 #[test]

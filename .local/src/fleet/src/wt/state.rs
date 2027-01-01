@@ -9,8 +9,9 @@
 
 use super::claim;
 use super::clone;
-use super::merged::{self, Scan};
+use super::merged;
 use super::repo::{self, Masks};
+use super::run::Run;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -27,25 +28,26 @@ pub fn current_server() -> String {
     agent_core::tmux::current_server().unwrap_or_else(|| "default".into())
 }
 
-/// `WT_SERVER`, the server `wt new --server` and the agent world route wt's own calls to; empty
-/// means whichever server `$TMUX` points at.
-fn wt_server() -> Option<String> {
-    crate::env_set("WT_SERVER")
+/// The name of the server the run's own calls go to ([`Run::server`]).
+fn own_server(run: &Run) -> String {
+    run.server.clone().unwrap_or_else(current_server)
 }
 
-/// A tmux command on `server`, or on wt's own (`WT_SERVER`, else `$TMUX`'s) when None.
-pub(crate) fn tmux(server: Option<&str>) -> Command {
+/// A tmux command on `server`, or on the run's own ([`Run::server`], else `$TMUX`'s) when None. A run in
+/// no client hands tmux no `$TMUX`, or an `attach` would refuse to nest.
+pub(crate) fn tmux(run: &Run, server: Option<&str>) -> Command {
     let mut c = Command::new("tmux");
-    if let Some(s) = server.map(str::to_string).or_else(wt_server) {
-        c.args(["-L", &s]);
+    if let Some(s) = server.or(run.server.as_deref()) {
+        c.args(["-L", s]);
     }
+    run.leave_client(&mut c);
     c.stdin(Stdio::null()).stderr(Stdio::null());
     c
 }
 
 /// Live servers other than the one wt's calls go to.
-fn other_servers() -> Vec<String> {
-    let own = wt_server().unwrap_or_else(current_server);
+fn other_servers(run: &Run) -> Vec<String> {
+    let own = own_server(run);
     agent_core::tmux::servers()
         .0
         .into_iter()
@@ -54,8 +56,8 @@ fn other_servers() -> Vec<String> {
 }
 
 /// stdout of one tmux call, whatever its exit (a server with no sessions still answers the rest).
-fn tmux_out(server: Option<&str>, args: &[&str]) -> String {
-    let mut c = tmux(server);
+fn tmux_out(run: &Run, server: Option<&str>, args: &[&str]) -> String {
+    let mut c = tmux(run, server);
     c.args(args);
     fleet_base::output(&mut c)
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -63,37 +65,37 @@ fn tmux_out(server: Option<&str>, args: &[&str]) -> String {
 }
 
 /// One tmux query on wt's own server, then on each other live one, the answers joined.
-fn tmux_all(args: &[&str]) -> String {
-    let mut out = tmux_out(None, args);
-    for s in other_servers() {
-        out.push_str(&tmux_out(Some(&s), args));
+fn tmux_all(run: &Run, args: &[&str]) -> String {
+    let mut out = tmux_out(run, None, args);
+    for s in other_servers(run) {
+        out.push_str(&tmux_out(run, Some(&s), args));
     }
     out
 }
 
 /// The name of every live session, on every server.
-pub fn live_sessions() -> Vec<String> {
-    tmux_all(&["list-sessions", "-F", "#{session_name}"])
+pub fn live_sessions(run: &Run) -> Vec<String> {
+    tmux_all(run, &["list-sessions", "-F", "#{session_name}"])
         .lines()
         .map(str::to_string)
         .collect()
 }
 
-fn has_session(server: Option<&str>, name: &str) -> bool {
-    let mut c = tmux(server);
+fn has_session(run: &Run, server: Option<&str>, name: &str) -> bool {
+    let mut c = tmux(run, server);
     c.args(["has-session", "-t", &format!("={name}")])
         .stdout(Stdio::null());
     fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 
 /// The server a live session named `name` is on, None when there is none.
-pub fn session_server(name: &str) -> Option<String> {
-    if has_session(None, name) {
-        return Some(wt_server().unwrap_or_else(current_server));
+pub fn session_server(run: &Run, name: &str) -> Option<String> {
+    if has_session(run, None, name) {
+        return Some(own_server(run));
     }
-    other_servers()
+    other_servers(run)
         .into_iter()
-        .find(|s| has_session(Some(s), name))
+        .find(|s| has_session(run, Some(s), name))
 }
 
 /// The session name a tree's own session takes (panel-lib.sh panel_session_name): its base name, one
@@ -109,9 +111,9 @@ pub fn session_name(path: &str) -> String {
 /// Any tmux pane, in ANY session, sits in `path` or below. The session-name check alone misses a
 /// pane that cd'd in from elsewhere: a Claude started in the main checkout's session and pointed at
 /// the worktree is just as live as one in its own.
-pub fn pane_inside(path: &str) -> bool {
+pub fn pane_inside(run: &Run, path: &str) -> bool {
     let under = format!("{path}/");
-    tmux_all(&["list-panes", "-a", "-F", "#{pane_current_path}"])
+    tmux_all(run, &["list-panes", "-a", "-F", "#{pane_current_path}"])
         .lines()
         .any(|l| l == path || l.starts_with(&under))
 }
@@ -237,7 +239,7 @@ pub enum Work {
 /// so the live-session rule would refuse it every time. `done` asks "is the work safe?" while the
 /// session is still up, and leaves "is anything running there?" to the deferred reap after the kill.
 /// Two questions asked at two different moments are not one question with an argument.
-pub fn work_reason(path: &str) -> Work {
+pub fn work_reason(run: &Run, path: &str) -> Work {
     let p = Path::new(path);
     if !p.is_dir() {
         return Work::NotATree("no such directory".into());
@@ -250,7 +252,7 @@ pub fn work_reason(path: &str) -> Work {
     }
     if !agent_core::forge::remote::is_linked_checkout(path) {
         if clone::is_root_clone(path) {
-            return clone::work(path);
+            return clone::work(run, path);
         }
         return Work::NotATree("a main checkout, not a worktree".into());
     }
@@ -272,7 +274,7 @@ pub fn work_reason(path: &str) -> Work {
     if let Some(nested) = repo::submodule_worktrees(path) {
         return Work::Held(format!("a submodule worktree lives off it: {nested}"));
     }
-    if merged::landed(path, &base, &Scan::from_env()) {
+    if merged::landed(run, path, &base) {
         return Work::Safe;
     }
     match upstream(path) {
@@ -285,7 +287,7 @@ pub fn work_reason(path: &str) -> Work {
 
 /// The branch `path`'s HEAD pushes to (`origin/<name>`), None when it has none.
 pub(crate) fn upstream(path: &str) -> Option<String> {
-    super::git(
+    agent_core::forge::remote::git(
         path,
         &[
             "rev-parse",
@@ -299,7 +301,7 @@ pub(crate) fn upstream(path: &str) -> Option<String> {
 
 /// What is running in `path`, None when nobody is in it. Split from [`reap_reason`] so `gc` can
 /// tell a tree held for work someone is still doing from one whose owner is gone.
-pub fn occupied_reason(path: &str) -> Option<String> {
+pub fn occupied_reason(run: &Run, path: &str) -> Option<String> {
     // A LIVE SESSION IS NEVER REAPED, attached or not. "Clean and pushed" is a snapshot, not a
     // promise: an agent working detached in this worktree is clean-and-pushed for a moment after
     // every push, and a `gc` in that window would delete the tree out from under it mid-turn. This
@@ -307,7 +309,7 @@ pub fn occupied_reason(path: &str) -> Option<String> {
     // idle prompt ([`idle_prompt`]) before it asks here.
     // A clone's name is its repo's (`~/.worktrees/platform`), so a session of that name is the main
     // checkout's own: only a pane inside, asked below, is the clone's.
-    if !clone::is_root_clone(path) && session_server(&session_name(path)).is_some() {
+    if !clone::is_root_clone(path) && session_server(run, &session_name(path)).is_some() {
         return Some("its tmux session is live".into());
     }
     // Keyed by the slot name, as `wt new` claims it.
@@ -315,10 +317,10 @@ pub fn occupied_reason(path: &str) -> Option<String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if super::slots::slot_claimed(&slot) {
+    if super::slots::slot_claimed(&slot, &run.pid) {
         return Some("a wt new is preparing it".into());
     }
-    if pane_inside(path) {
+    if pane_inside(run, path) {
         return Some("a tmux pane is open inside it".into());
     }
     if repo::editor_open(path) {
@@ -342,10 +344,10 @@ pub fn occupied_reason(path: &str) -> Option<String> {
 /// Why `path` may NOT be reaped, None when it may: its work ([`work_reason`]), then whoever is in it
 /// ([`occupied_reason`]). The ONE place the reap policy lives, so the picker's glyph, `reap` and
 /// `gc` never disagree about what is safe. `reap` asks the work part after a fetch ([`super::reap`]).
-pub fn reap_reason(path: &str) -> Option<String> {
-    match work_reason(path) {
+pub fn reap_reason(run: &Run, path: &str) -> Option<String> {
+    match work_reason(run, path) {
         Work::Held(r) | Work::NotATree(r) => Some(r),
-        Work::Safe => occupied_reason(path),
+        Work::Safe => occupied_reason(run, path),
     }
 }
 
@@ -362,18 +364,18 @@ const SHELLS: [&str; 4] = ["zsh", "bash", "fish", "sh"];
 /// session, and nothing typed, printed or attached for a day. A running queue item, or a park, keeps
 /// it: claude-acct names the ledger `<session>` or `<session>:<pane id>`, and its `pane=` line tells a
 /// live park from one of an older session.
-pub fn idle_prompt(path: &str) -> Option<(String, Vec<String>)> {
+pub fn idle_prompt(run: &Run, path: &str) -> Option<(String, Vec<String>)> {
     // Closed by name, and a clone's name is its main checkout's session.
     if clone::is_root_clone(path) {
         return None;
     }
     let name = session_name(path);
-    let srv = session_server(&name)?;
+    let srv = session_server(run, &name)?;
     if claim::queue_claim(path).is_some() {
         return None;
     }
     // The colon in `=<name>:` matters: without it tmux matches a window of that name first.
-    let mut c = tmux(Some(&srv));
+    let mut c = tmux(run, Some(&srv));
     c.args([
         "list-panes",
         "-s",
@@ -481,7 +483,7 @@ fn agent_land_pid(reason: &str) -> Option<&str> {
 
 /// `path`'s one [`GC_STATES`] word and its reason. Built on the same two checks as [`reap_reason`],
 /// each run once: landed and husk are exactly the trees it passes. The reason is the work one first.
-pub fn state(path: &str) -> (&'static str, String) {
+pub fn state(run: &Run, path: &str) -> (&'static str, String) {
     // Never judged through the link: it may point at a main checkout or anyone's tree.
     if let Ok(target) = fs::read_link(path) {
         return (
@@ -489,11 +491,11 @@ pub fn state(path: &str) -> (&'static str, String) {
             format!("a symlink to {}", target.to_string_lossy()),
         );
     }
-    let work = work_reason(path);
+    let work = work_reason(run, path);
     if let Work::NotATree(r) = work {
         return ("not-a-worktree", r);
     }
-    if let Some(occ) = occupied_reason(path) {
+    if let Some(occ) = occupied_reason(run, path) {
         return match work {
             Work::Held(r) => ("claimed", r),
             _ => ("claimed", occ),
@@ -515,6 +517,31 @@ mod tests {
         assert_eq!(session_name("/w/.dotfiles-agent-1"), "dotfiles-agent-1");
         assert_eq!(session_name("/w/repo.v2-agent-3"), "repo_v2-agent-3");
         assert_eq!(session_name("/w/..x"), "_x");
+    }
+
+    #[test]
+    fn wts_calls_go_to_the_runs_server_and_a_named_one_wins() {
+        let words = |c: &Command| -> Vec<String> {
+            c.get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        let on_client = Run {
+            in_tmux: true,
+            ..Run::default()
+        };
+        let c = tmux(&on_client, None);
+        assert!(words(&c).is_empty());
+        assert_eq!(c.get_envs().count(), 0, "the client's own $TMUX reaches it");
+        let run = Run {
+            server: Some("lab".into()),
+            ..Run::default()
+        };
+        let c = tmux(&run, None);
+        assert_eq!(words(&c), ["-L", "lab"]);
+        assert!(c.get_envs().any(|(k, v)| k == "TMUX" && v.is_none()));
+        assert_eq!(words(&tmux(&run, Some("hub"))), ["-L", "hub"]);
+        assert_eq!(own_server(&run), "lab");
     }
 
     #[test]

@@ -596,9 +596,7 @@ mod tests {
 
     fn repo() -> (fleet_base::test_util::Scratch, Ctx) {
         let d = fleet_base::test_util::Scratch::new("merge-item");
-        let mut c = std::process::Command::new("git");
-        c.args(["init", "-q"]).arg(&*d);
-        assert!(fleet_base::status(&mut c).unwrap().success());
+        agent_core::git_fixture::git(&*d, &["init", "-q"]);
         let ctx = Ctx {
             store: d.to_path_buf(),
             sync_dir: d.join(".sync"),

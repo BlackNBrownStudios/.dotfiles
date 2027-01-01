@@ -485,11 +485,7 @@ mod tests {
             N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&d).unwrap();
-        assert!(
-            fleet_base::status(Command::new("git").args(["init", "-q"]).arg(&d))
-                .unwrap()
-                .success()
-        );
+        agent_core::git_fixture::git(&d, &["init", "-q"]);
         let p = |n: &str, s: &str| {
             let f = d.join(n);
             std::fs::write(&f, s).unwrap();
