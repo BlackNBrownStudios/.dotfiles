@@ -137,8 +137,8 @@ def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None):
 def read_jobs(reduce, repo=None, pick=None):
     """The one read of the job archive -> read_ledger's three, each row held as <reduce> (row -> what
     the caller keeps) returns it: `pack` for the whole record, else only the facts asked for. It has no
-    default: the archive is 2 GB, and four readers in turn held it parsed and were killed at their
-    memory cap (ar-9664, ar-12506, ar-12946, ar-13088). <repo> and <pick> are read_ledger's."""
+    default: the archive is 2 GB, and a reader that holds it parsed is killed at its memory cap
+    (ar-9664, ar-12946, ar-13088). <repo> and <pick> are read_ledger's."""
     return _read_rows(JOBS_LEDGER, job_key, repo, pick, reduce=reduce)
 
 
