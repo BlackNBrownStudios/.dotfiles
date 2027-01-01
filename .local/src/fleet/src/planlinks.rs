@@ -384,16 +384,24 @@ pub fn board_rows(board: &str) -> Option<Vec<String>> {
     Some(carrying(board)?.iter().map(row_line).collect())
 }
 
+/// A character a slug or a phase label runs on through.
+pub(crate) fn in_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// `line` holds `words`, and not as the start of a longer word.
+pub(crate) fn names_word(line: &str, words: &str) -> bool {
+    line.match_indices(words)
+        .any(|(i, _)| !line[i + words.len()..].starts_with(in_word))
+}
+
 /// A line names the plan `<slug>.md` as a path (`/<slug>.md`) or as the older `<slug> P<n>` title.
 fn line_names(line: &str, slug: &str) -> bool {
-    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    let path = format!("/{slug}.md");
     let title = format!("{slug} P");
-    line.match_indices(&path)
-        .any(|(i, _)| !line[i + path.len()..].starts_with(word))
+    names_word(line, &format!("/{slug}.md"))
         || line.match_indices(&title).any(|(i, _)| {
             line[i + title.len()..].starts_with(|c: char| c.is_ascii_digit())
-                && !line[..i].ends_with(|c: char| word(c) || c == '.' || c == '/')
+                && !line[..i].ends_with(|c: char| in_word(c) || c == '.' || c == '/')
         })
 }
 
