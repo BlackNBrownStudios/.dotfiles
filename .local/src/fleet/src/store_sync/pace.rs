@@ -9,6 +9,7 @@
 
 use super::Ctx;
 use agent_core::files::{flock_polled, Mode};
+use std::fs::File;
 use std::time::Duration;
 
 /// The least seconds between two background coordination commits on one host.
@@ -47,7 +48,7 @@ fn pace_for(ctx: &Ctx, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) -> 
         .open(ctx.sync_dir.join("pace-wait"));
     let Ok(file) = open else { return 0 };
     let _lock = match flock_polled(file, Mode::Exclusive, 0) {
-        Ok(Some(f)) => f,
+        Ok(Some(f)) => Held(f),
         Ok(None) => return CARRIED,
         Err(_) => return 0,
     };
@@ -57,6 +58,17 @@ fn pace_for(ctx: &Ctx, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) -> 
             0 => return 0,
             s => wait(s),
         }
+    }
+}
+
+/// The pace's lock, freed by name and not by the close: a child another thread has forked and not yet exec'd holds a
+/// copy of the descriptor, and only an unlock frees the lock for every copy.
+struct Held(File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // lossy: the close is then the release.
+        let _ = self.0.unlock();
     }
 }
 
@@ -187,6 +199,18 @@ mod tests {
         std::fs::write(t.0.join("holds/dispatch"), "x").unwrap();
         assert_eq!(paced(&ctx, T + 20, |_| ()), (0, vec![]));
         drop(held);
+    }
+
+    // CI runs 53150697068 and 53152960759: a parallel test's fork kept the ended sync's lock held.
+    #[test]
+    fn a_sync_that_ended_frees_the_pace_though_a_copy_of_its_descriptor_is_open() {
+        let t = Scratch::new("pace-copy");
+        let ctx = store(&t.0, "h store-sync now x", T);
+        let held = Held(agent_core::files::flock(&ctx.sync_dir.join("pace-wait")).unwrap());
+        let _copy = held.0.try_clone().unwrap();
+        assert_eq!(paced(&ctx, T + 20, |_| ()), (CARRIED, vec![]));
+        drop(held);
+        assert_eq!(paced(&ctx, T + 20, |_| ()), (0, vec![40]));
     }
 
     #[test]
