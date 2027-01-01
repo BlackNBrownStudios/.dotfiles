@@ -9,7 +9,7 @@
 
 use crate::ask::sys::{run, Opt, Ran, EX_NO_RUN};
 use crate::{agent_web, env_set, kubeconfig, said::say};
-use std::net::{Ipv4Addr, ToSocketAddrs};
+use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 
 const TOOL: &str = "agent-web-record";
 /// The one Endpoints object's namespace and name, and the kubectl prefix that names them.
@@ -58,8 +58,10 @@ fn my_address(kcfg: &str) -> Result<String, String> {
         .parse::<Ipv4Addr>()
         .ok()
         .or_else(|| {
-            let mut all = (host, 0).to_socket_addrs().ok()?;
-            all.find_map(|a| Some(a.ip().to_string().parse().ok()?))
+            (host, 0).to_socket_addrs().ok()?.find_map(|a| match a {
+                SocketAddr::V4(v) => Some(*v.ip()),
+                SocketAddr::V6(_) => None,
+            })
         })
         .ok_or_else(|| unknown("cannot resolve"))?;
     let route = run(
