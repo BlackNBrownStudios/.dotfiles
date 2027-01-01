@@ -431,7 +431,7 @@ fn kv(k: &str, v: Value) -> (&str, Value) {
 type Fields = Vec<(&'static str, Value)>;
 
 /// One row as the `--json` contract has it, the keys in the order the contract lists them
-/// (docs fleet-states.md), without `pct` and `close`, which the close verdict adds. `by` is who
+/// (docs/fleet-state.md), without `pct` and `close`, which the close verdict adds. `by` is who
 /// started the session, the one field every live reader takes: its item's `by` (the queue
 /// items engine, derive_by), `hand` for a session with no item or an item that names no origin
 /// (a --running record), null for the shepherd's own. `takeover_paged`: the shepherd paged the

@@ -788,6 +788,9 @@ mod tests {
         fn run(&self, _: &str, _: &[&str], _: bool) -> (i32, String) {
             (1, String::new())
         }
+        fn failed_units(&self) -> Option<String> {
+            None
+        }
     }
 
     fn item(slug: &str, tags: &str, pr: &str) -> String {
@@ -844,6 +847,9 @@ mod tests {
                 "fleet-triage" => (0, "watch queue-starved\talert".into()),
                 _ => (1, String::new()),
             }
+        }
+        fn failed_units(&self) -> Option<String> {
+            None
         }
     }
 

@@ -16,6 +16,7 @@ pub mod settle;
 pub mod twins;
 
 use crate::hold::text::field_of as field;
+use agent_core::forge::remote::git_cmd;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -47,11 +48,8 @@ impl Ctx {
     /// A git in the store. Plumbing only, which starts no auto maintenance, so the engine's NO_DETACHED_EXPIRE
     /// is not needed here.
     fn git(&self) -> Command {
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(&self.store)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
+        let mut c = git_cmd(&self.store, &[]);
+        c.stdin(Stdio::null()).stderr(Stdio::null());
         c
     }
 
@@ -143,12 +141,8 @@ impl Drop for Scratch {
 
 /// `git hash-object` of a file in the working directory (a driver's temp file), as git would store it.
 fn hash_file(f: &Path) -> Option<String> {
-    let mut c = Command::new("git");
-    c.arg("hash-object")
-        .arg("--")
-        .arg(f)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+    let mut c = git_cmd("", &["hash-object", "--"]);
+    c.arg(f).stdin(Stdio::null()).stderr(Stdio::null());
     let o = fleet_base::output(&mut c).ok()?;
     let h = String::from_utf8_lossy(&o.stdout).trim().to_string();
     (o.status.success() && !h.is_empty()).then_some(h)
@@ -168,9 +162,8 @@ fn merge_file_rc(
     ours: &Path,
     theirs: &Path,
 ) -> Option<(i32, Vec<u8>)> {
-    let mut c = Command::new("git");
-    c.args(["merge-file", "-q", "-p"])
-        .args(extra)
+    let mut c = git_cmd("", &["merge-file", "-q", "-p"]);
+    c.args(extra)
         .arg(ours)
         .arg(base)
         .arg(theirs)

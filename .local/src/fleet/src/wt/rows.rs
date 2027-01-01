@@ -42,14 +42,15 @@ pub fn scan_repos(root: &str, map: &Path) -> Vec<String> {
 
 /// The repos `wt` lists, by its own root and project map (`WT_PROJECT_MAP`, else the registry's path).
 pub fn scan_repos_env() -> Vec<String> {
-    let map = fleet_base::env_set("WT_PROJECT_MAP").map_or_else(crate::map_path, Into::into);
+    let map = fleet_base::env_set("WT_PROJECT_MAP").map_or_else(fleet_store::map_path, Into::into);
     scan_repos(&root(), &map)
 }
 
 /// `(path, branch)` of every LINKED worktree of `main`. The main is the first record, skipped by
 /// position: in a submodule git names it by its .git/modules dir, which matches no checkout path.
 pub fn worktrees_of(main: &str) -> Vec<(String, String)> {
-    let Some(out) = super::git(main, &["worktree", "list", "--porcelain"]) else {
+    let Some(out) = agent_core::forge::remote::git(main, &["worktree", "list", "--porcelain"])
+    else {
         return Vec::new();
     };
     let mut rows = Vec::new();
@@ -175,7 +176,8 @@ pub fn preview(path: &str) -> Vec<String> {
         out.push(format!("{}  directory is gone{}", p.dim, p.off));
         return out;
     }
-    let branch = super::git(path, &["branch", "--show-current"]).unwrap_or_default();
+    let branch =
+        agent_core::forge::remote::git(path, &["branch", "--show-current"]).unwrap_or_default();
     out.push(format!("{}branch{}  {branch}", p.dim, p.off));
     out.push(match state::reap_reason(path) {
         None => format!("{}reap{}    {}eligible{}", p.dim, p.off, p.green, p.off),
@@ -183,7 +185,7 @@ pub fn preview(path: &str) -> Vec<String> {
     });
     out.extend([String::new(), head("status")]);
     out.extend(
-        super::git(path, &["status", "--short"])
+        agent_core::forge::remote::git(path, &["status", "--short"])
             .unwrap_or_default()
             .lines()
             .take(20)
@@ -191,7 +193,7 @@ pub fn preview(path: &str) -> Vec<String> {
     );
     out.extend([String::new(), head("commits")]);
     out.extend(
-        super::git(path, &["log", "--oneline", "-8"])
+        agent_core::forge::remote::git(path, &["log", "--oneline", "-8"])
             .unwrap_or_default()
             .lines()
             .map(str::to_string),

@@ -600,9 +600,8 @@ mod tests {
         let n = N.fetch_add(1, Ordering::Relaxed);
         let d = std::env::temp_dir().join(format!("merge-item-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let mut c = std::process::Command::new("git");
-        c.args(["init", "-q"]).arg(&d);
-        assert!(fleet_base::status(&mut c).unwrap().success());
+        std::fs::create_dir_all(&d).unwrap();
+        agent_core::git_fixture::git(&d, &["init", "-q"]);
         let ctx = Ctx {
             store: d.clone(),
             sync_dir: d.join(".sync"),

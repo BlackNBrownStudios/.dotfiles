@@ -262,7 +262,7 @@ pub fn work_reason(path: &str) -> Work {
 
 /// The branch `path`'s HEAD pushes to (`origin/<name>`), None when it has none.
 pub(crate) fn upstream(path: &str) -> Option<String> {
-    super::git(
+    agent_core::forge::remote::git(
         path,
         &[
             "rev-parse",

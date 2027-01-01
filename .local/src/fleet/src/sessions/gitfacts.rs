@@ -16,13 +16,13 @@ use super::runs::{self, OpenCi};
 use crate::checkout_work;
 use agent_core::cmd::stdout_of;
 use agent_core::files::nonempty;
-use agent_core::forge::remote::{self, url_repo};
+use agent_core::forge::remote::{self, git_cmd, url_repo};
 use fleet_base::field;
 use fleet_base::json::{self, Value};
 use fleet_base::text::dash;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// `dir` has the commit `sha` (once facts.sh has_commit), without a lazy fetch of a missing one.
 pub fn has_commit(dir: &str, sha: &str) -> bool {
@@ -100,13 +100,13 @@ pub fn sync_facts(dir: &str, base: &str, head: &str) -> String {
     let mut conflicts = "no";
     if behind.parse::<i64>().is_ok_and(|n| n > 0) {
         let code = fleet_base::status(
-            Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["merge-tree", "--write-tree", "--no-messages", base, head])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
+            git_cmd(
+                dir,
+                &["merge-tree", "--write-tree", "--no-messages", base, head],
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
         )
         .ok()
         .and_then(|s| s.code());
@@ -336,13 +336,7 @@ fn holding_head(p: &Pass, dir: &str, head: &str, keep: impl Fn(&str) -> bool) ->
 }
 
 fn no_lazy_out(dir: &str, args: &[&str]) -> Option<String> {
-    stdout_of(
-        Command::new("git")
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .arg("-C")
-            .arg(dir)
-            .args(args),
-    )
+    stdout_of(git_cmd(dir, args).env("GIT_NO_LAZY_FETCH", "1"))
 }
 
 /// Which of `shas` are commits `dir` has: one `cat-file --batch-check`, not a call a sha.
@@ -362,11 +356,8 @@ fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
 /// not start or exited non-zero.
 fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
     let mut child = fleet_base::spawn(
-        Command::new("git")
+        git_cmd(dir, args)
             .env("GIT_NO_LAZY_FETCH", "1")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),

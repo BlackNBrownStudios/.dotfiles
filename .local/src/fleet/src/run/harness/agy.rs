@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
-use super::{explain, named, prompt, record, run_group, Held};
+use super::{explain, made, named, prompt, record, run_group, Held};
 use crate::run::Call;
 use fleet_base::json::{self, Value};
 
@@ -205,11 +205,11 @@ fn fold(lines: &str, schema: bool) -> String {
 
 pub(super) fn exec(call: &Call, held: &Held) -> i32 {
     let mut flags = vec!["--dangerously-skip-permissions".to_string()];
-    let model = fleet_base::var("ANTHROPIC_MODEL");
+    let model = call.env.get("ANTHROPIC_MODEL");
     if !model.is_empty() {
-        flags.extend(["--model".into(), model]);
+        flags.extend(["--model".into(), model.clone()]);
     }
-    let schema = fleet_base::var("AGENT_SCHEMA");
+    let schema = call.env.get("AGENT_SCHEMA");
     if !schema.is_empty() {
         flags.extend(["--json-schema".into(), schema.clone()]);
     }
@@ -233,7 +233,7 @@ pub(super) fn exec(call: &Call, held: &Held) -> i32 {
     let mut cmd = Command::new("srt");
     cmd.env_clear();
     for k in crate::sandbox::ENV_KEEP.split_whitespace() {
-        cmd.env(k, fleet_base::var(k));
+        cmd.env(k, call.env.get(k));
     }
     cmd.env("TMPDIR", &tmp)
         .env("CLAUDE_CODE_TMPDIR", &tmp)
@@ -242,15 +242,19 @@ pub(super) fn exec(call: &Call, held: &Held) -> i32 {
         .arg("--")
         .arg(crate::sandbox::agy_bin())
         .stdin(Stdio::null());
-    let format = if named() { "stream-json" } else { "text" };
+    let format = if named(call) { "stream-json" } else { "text" };
     cmd.args(["--output-format", format])
         .args(&flags)
         .args(&rest)
         .args(["-p", &input]);
-    if named() {
+    if named(call) {
         cmd.stderr(Stdio::null());
         let has_schema = !schema.is_empty();
-        return record("agy", cmd, Some(&|out: &str| fold(out, has_schema)));
+        return record(
+            made(call, "agy", model),
+            cmd,
+            Some(&|out: &str| fold(out, has_schema)),
+        );
     }
     run_group(&mut cmd, false).0
 }

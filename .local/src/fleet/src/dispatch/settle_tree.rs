@@ -419,9 +419,22 @@ pub fn restart_human_item(pass: &Pass, slug: &str, it: &Value, end: &str) {
     print!("{}", r.out);
 }
 
+/// The item's `headless_land:` names a landing that was agent-land's to record: one that left the PR in a merge queue
+/// (`<head> <host> queue`), or any other at a head no lander then took (land_tries: that head is the lander's).
+fn left_to_land(it: &Value) -> bool {
+    let word = |key: &str, n: usize| {
+        key_text(it, key)
+            .split(' ')
+            .nth(n)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let head = word("headless_land", 0);
+    !head.is_empty() && (word("headless_land", 2) == "queue" || head != word("land_tries", 1))
+}
+
 /// lib/settle.sh `merged_handoff`: settle_item's merged item whose landing went to agent-land, not its session: handed off
-/// awaiting its PR's checks, or given a headless agent-land (`headless_land:`; a PR in the merge queue always is) at a head no
-/// lander then took (land_tries: that head is the lander's). agent-land's finish files its After deploy: and after-merge
+/// awaiting its PR's checks, or left to agent-land (left_to_land). agent-land's finish files its After deploy: and after-merge
 /// steps, then closes the item, so one read open here has none filed: a headless agent-land at the merge commit records it,
 /// and one that ended without that holds it on an ask (reap_stuck, titled MERGE_UNRECORDED, which a merged PR read each pass
 /// keeps). False for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge it cannot read):
@@ -438,16 +451,7 @@ pub fn merged_handoff(
         a if !a.is_empty() => a,
         _ => key_text(it, "pr"),
     };
-    let word = |key: &str, n: usize| {
-        key_text(it, key)
-            .split(' ')
-            .nth(n)
-            .unwrap_or_default()
-            .to_string()
-    };
-    let handed = word("headless_land", 0);
-    let given = !handed.is_empty() && handed != word("land_tries", 1);
-    if !(awaits_checks(it) || given) || !sys::is_repo_ref(&apr) {
+    if !(awaits_checks(it) || left_to_land(it)) || !sys::is_repo_ref(&apr) {
         return false;
     }
     let dir = sys::pr_dir(&apr, &key_text(it, "project"));
@@ -849,6 +853,21 @@ mod tests {
         // NEGATIVE CONTROL: a handoff with no awaiting PR, or another end reason, is no wait on checks.
         assert!(!awaits_checks(&it("handoff", "")));
         assert!(!awaits_checks(&it("limit", "o/r#1")));
+    }
+
+    #[test]
+    fn a_landing_left_in_the_merge_queue_is_agent_lands_to_record_even_at_a_landers_head() {
+        let it = |land: &str, tries: &str| {
+            json::parse(&format!(
+                r#"{{"headless_land":"{land}","land_tries":"{tries}"}}"#
+            ))
+            .unwrap()
+        };
+        assert!(left_to_land(&it("abc host", "")));
+        assert!(left_to_land(&it("abc host queue", "1 abc")));
+        // NEGATIVE CONTROL: a lander took that head, or no landing was started.
+        assert!(!left_to_land(&it("abc host", "1 abc")));
+        assert!(!left_to_land(&it("", "1 abc")));
     }
 
     #[test]

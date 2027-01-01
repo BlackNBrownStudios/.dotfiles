@@ -1,4 +1,4 @@
-// Embeds board-keys.sh's watch, row-key and shape EREs (board_keys.rs) as FLEET_<name>, so that bash
+// Embeds board-keys.sh's board, and its watch, row-key and shape EREs (board_keys.rs) as FLEET_<name>, so that bash
 // lib stays their one home.
 
 #[path = "../fleet-base/build/bash_vals.rs"]
@@ -6,8 +6,9 @@ mod bash_vals;
 
 use std::path::PathBuf;
 
-/// board-keys.sh's watch, row-key and shape EREs (board_keys.rs).
-const BOARD_KEYS: [(&str, &str); 5] = [
+/// board-keys.sh's board, and its watch, row-key and shape EREs (board_keys.rs).
+const BOARD_KEYS: [(&str, &str); 6] = [
+    ("KPI_BOARD", "KPI_BOARD"),
     ("WATCH_KEY_ERE", "WATCH_KEY_ERE"),
     ("WATCH_ROW_RESERVED_ERE", "WATCH_ROW_RESERVED_ERE"),
     ("BOARD_KEY_ERE", "BOARD_KEY_ERE"),

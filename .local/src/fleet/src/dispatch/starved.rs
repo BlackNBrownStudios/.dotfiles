@@ -709,7 +709,7 @@ fn picks_json(frame: &str) -> Result<Vec<String>, ()> {
 
 /// The board rows no verdict covers, as JSON lines.
 fn unjudged_json(frame: &str) -> Result<Vec<String>, ()> {
-    match unjudged_rows(frame) {
+    match unjudged_rows(frame, false) {
         Ok((0, rows)) => Ok(rows.iter().map(Value::to_json).collect()),
         _ => Err(()),
     }

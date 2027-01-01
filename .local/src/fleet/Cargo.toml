@@ -27,6 +27,8 @@ project-map = { path = "../project-map" }
 yaml-rust2 = { version = "0.13", default-features = false }
 
 [dev-dependencies]
+# The throwaway git repo a test builds (agent_core::git_fixture).
+agent-core = { path = "../agent-core", features = ["fixtures"] }
 fleet-base = { path = "../fleet-base", features = ["fixtures"] }
 fleet-store = { path = "../fleet-store", features = ["fixtures"] }
 

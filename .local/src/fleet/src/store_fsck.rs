@@ -66,7 +66,7 @@ fn map_paths(text: &str) -> Result<Vec<String>, String> {
 /// Every store on this machine. A map that is there but cannot be read fails the check, never a quiet
 /// pass over the two stores alone.
 fn stores() -> Stores {
-    let map = crate::map_path();
+    let map = fleet_store::map_path();
     let mut list = vec![
         agent_core::store::root().to_string_lossy().into_owned(),
         fleet_base::env_set("NOTES_DIR").unwrap_or_else(|| format!("{}/.notes", home())),
@@ -159,14 +159,10 @@ fn empty_objects(objects: &Path) -> Vec<PathBuf> {
 
 /// None when `repo` is intact, else the line saying why.
 fn check(repo: &str) -> Option<String> {
-    let mut cmd = Command::new("git");
-    cmd.args([
-        "-C",
+    let mut cmd = agent_core::forge::remote::git_cmd(
         repo,
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-    ]);
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
     let out = match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => o,
         Ok(o) => {

@@ -110,6 +110,15 @@ impl Ctx {
             })
     }
 
+    /// `pr_ref` without the forge host an adopted Forgejo PR's ref carries (`<host>/<owner>/<repo>#<n>`, ar-12883):
+    /// the `<owner>/<repo>#<n>` the open-PR search rows and their owner read.
+    pub fn bare_ref(&self) -> String {
+        match (self.nwo(), self.pr_ref.rsplit_once('#')) {
+            (Some(r), Some((_, n))) => format!("{r}#{n}"),
+            _ => self.pr_ref.clone(),
+        }
+    }
+
     /// A key of the item's record, "" when unset.
     pub fn of(&self, key: &str) -> String {
         text(&self.it, key)
@@ -212,7 +221,7 @@ impl Ctx {
     /// Where an `agent-core forge` call of this landing runs: over the project map, from `/` with the PR's repo in
     /// GH_REPO once the worktree is reaped (land::pr::reaped).
     pub fn forge_sys(&self) -> crate::forge_pr::Sys {
-        let mut sys = crate::forge_pr::Sys::over(crate::map_path());
+        let mut sys = crate::forge_pr::Sys::over(fleet_store::map_path());
         crate::land::pr::reaped_sys(&mut sys, &self.as_pr());
         sys
     }

@@ -10,9 +10,22 @@
 //! - `call-usd`, `explain`
 
 use super::usage;
-use crate::budget;
+use crate::budget::{self, Caps};
 use fleet_base::EX_TEMPFAIL;
 use fleet_store::proof::Env;
+
+/// The caps of this process's environment.
+fn caps() -> Caps {
+    Caps::read(fleet_base::var)
+}
+
+/// [`caps`], for a name given.
+fn caps_for(name: &str) -> Caps {
+    Caps {
+        name: name.into(),
+        ..caps()
+    }
+}
 
 fn refused(line: &str) -> i32 {
     eprintln!("agentctl-run: {line}");
@@ -50,10 +63,10 @@ pub fn run(args: &[String]) -> i32 {
             Err(_) => usage(&format!("budget batch-note: N is not a number: {n}")),
         },
         ("raise", [name]) => pair(budget::raise(&env(), name)),
-        ("caps", [name]) => pair(budget::caps(&env(), name)),
+        ("caps", [name]) => pair(budget::caps_of(&env(), &caps_for(name))),
         ("spent", [name]) => pair(budget::spent(name)),
         ("conf", [name]) => super::print_lines(budget::conf(name)),
-        ("over", [name]) => match budget::over(&env(), name) {
+        ("over", [name]) => match budget::over(&env(), &caps_for(name)) {
             Some(why) => say(why),
             None => 1,
         },
@@ -66,15 +79,15 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         ("stop", [name, why, ..]) => refused(&budget::stop(&env(), name, why, &whys(2))),
-        ("check", _) => match budget::check(&env(), rest) {
+        ("check", _) => match budget::check(&env(), &caps(), rest) {
             Ok(()) => 0,
             Err(line) => refused(&line),
         },
         ("call-usd", []) => {
-            print!("{}", budget::call_usd());
+            print!("{}", budget::call_usd(&caps()));
             0
         }
-        ("explain", []) => say(budget::explain(&env())),
+        ("explain", []) => say(budget::explain(&env(), &caps())),
         (v, _) => usage(&format!("budget: bad verb or arguments: {v}")),
     }
 }

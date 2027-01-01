@@ -3,12 +3,15 @@
 
 use std::process::{Command, Stdio};
 
-use super::{explain, input, named, print_value, record, replace, Held};
+use super::{explain, input, made, named, print_value, record, replace, Held};
 use crate::run::{Call, Exit};
 use fleet_base::json::Value;
 
 const PRINT_RULE: &str = "You are running headless on a timer with no human present. Never enter plan mode, never write a plan file, and never ask for approval - there is nobody to answer. Execute the task directly and report what you did.";
 const SESSION_RULE: &str = "You are a scheduled run in a tmux window that a human may attach to. Nobody is waiting on you when you start: never enter plan mode, never write a plan file, and never ask for approval. Execute the task directly and report what you did. If a human types to you, answer them.";
+
+/// claude's own switch for a run that reads no CLAUDE.md.
+const NO_CLAUDE_MDS: &str = "CLAUDE_CODE_DISABLE_CLAUDE_MDS";
 
 pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
     if let Some(why) = crate::sandbox::claude_refusal() {
@@ -22,12 +25,27 @@ pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
 }
 
 /// `agent-core sandbox hold`, which keeps a plain clone's commondir in place while a sandboxed lane runs.
-fn hold_cmd() -> Command {
+fn hold_cmd(call: &Call) -> Command {
     let core = fleet_base::checkout::own_exe()
         .map(|e| e.with_file_name("agent-core"))
         .unwrap_or_else(|_| "agent-core".into());
-    let mut c = Command::new(core);
+    let mut c = call.env.command(core);
     c.args(["sandbox", "hold", "claude"]);
+    c
+}
+
+/// claude, held when the call is sandboxed; `lean` leaves the CLAUDE.md files out of its context.
+fn command(call: &Call, lean: bool) -> Command {
+    let mut c = if call.sandbox.is_some() {
+        hold_cmd(call)
+    } else {
+        call.env.command("claude")
+    };
+    if lean {
+        c.env(NO_CLAUDE_MDS, "1");
+    } else {
+        c.env_remove(NO_CLAUDE_MDS);
+    }
     c
 }
 
@@ -37,7 +55,7 @@ fn flags(call: &Call, held: &Held, print: bool) -> Result<(Vec<String>, bool), E
     let role = &call.role;
     let mcp = role.mcp_file()?;
     let mut denied = role.denied_tools();
-    if let Some(drop) = fleet_base::env_set("CLAUDE_AUTO_DROP_TOOLS") {
+    if let Some(drop) = call.env.filled("CLAUDE_AUTO_DROP_TOOLS") {
         denied = [denied, drop]
             .into_iter()
             .filter(|d| !d.is_empty())
@@ -59,8 +77,8 @@ fn flags(call: &Call, held: &Held, print: bool) -> Result<(Vec<String>, bool), E
     if call.sandbox.is_some() {
         add(&["--settings", &held.claude_settings]);
     }
-    let schema = fleet_base::var("AGENT_SCHEMA");
-    let cap = crate::budget::call_usd();
+    let schema = call.env.get("AGENT_SCHEMA");
+    let cap = crate::budget::call_usd(&call.env.caps());
     if print && !cap.is_empty() {
         add(&["--max-budget-usd", &cap]);
     }
@@ -72,8 +90,7 @@ fn flags(call: &Call, held: &Held, print: bool) -> Result<(Vec<String>, bool), E
             .unwrap_or_default();
         add(&["--json-schema", &compact]);
     }
-    std::env::remove_var("CLAUDE_CODE_DISABLE_CLAUDE_MDS");
-    let lean = print && fleet_base::var("AGENT_CALL_CONTEXT") == "lean";
+    let lean = print && call.env.get("AGENT_CALL_CONTEXT") == "lean";
     if lean {
         let tools = if schema.is_empty() {
             ""
@@ -81,7 +98,6 @@ fn flags(call: &Call, held: &Held, print: bool) -> Result<(Vec<String>, bool), E
             "StructuredOutput"
         };
         add(&["--disable-slash-commands", "--tools", tools]);
-        std::env::set_var("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
     }
     add(&[
         "--append-system-prompt",
@@ -99,7 +115,7 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
     if call.explain {
         explain("claude", &flags);
         if lean {
-            println!("env:         CLAUDE_CODE_DISABLE_CLAUDE_MDS=1");
+            println!("env:         {NO_CLAUDE_MDS}=1");
         }
         return Ok(0);
     }
@@ -113,12 +129,8 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
     let own = args
         .iter()
         .any(|a| a == "--output-format" || a.starts_with("--output-format="));
-    let recorded = named() && print && !own;
-    let mut cmd = if call.sandbox.is_some() {
-        hold_cmd()
-    } else {
-        Command::new("claude")
-    };
+    let recorded = named(call) && print && !own;
+    let mut cmd = command(call, lean);
     if recorded {
         cmd.args(["--output-format", "json"]);
     }
@@ -127,8 +139,36 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
         cmd.stdin(Stdio::from(f));
     }
     Ok(if recorded {
-        record("claude", cmd, None)
+        let model = call.env.get("ANTHROPIC_MODEL");
+        record(made(call, "claude", model), cmd, None)
     } else {
         replace(cmd)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::run::env::given;
+    use crate::run::harness::tests::call;
+    use fleet_base::test_util::calls::Script;
+
+    #[test]
+    fn a_lean_print_call_gets_its_flags_and_runs_without_the_claude_mds() {
+        let t = Script::new();
+        t.env(NO_CLAUDE_MDS, "1");
+        let mut c = call();
+        c.env.set("AGENTCTL_AGENT", "judge");
+        c.env.set("AGENT_CALL_CONTEXT", "lean");
+        c.env.set("BUDGET_CALL_USD", "0.5");
+        let held = Held::default();
+        let (f, lean) = flags(&c, &held, true).ok().unwrap();
+        assert!(lean && f.iter().any(|a| a == "--disable-slash-commands"));
+        assert!(f.windows(2).any(|w| w == ["--max-budget-usd", "0.5"]));
+        let cmd = command(&c, lean);
+        assert_eq!(given(&cmd, NO_CLAUDE_MDS), Some(Some("1".into())));
+        // A session never runs lean, and a parent's switch does not reach it.
+        let (_, lean) = flags(&c, &held, false).ok().unwrap();
+        assert_eq!(given(&command(&c, lean), NO_CLAUDE_MDS), Some(None));
+    }
 }

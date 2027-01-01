@@ -121,12 +121,7 @@ pub const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 
 /// The project registry, None when it cannot be read.
 pub(crate) fn registry() -> Option<project_map::Registry> {
-    project_map::Registry::from_path(&map_path())
-}
-
-/// The project map's path, its variables read through [`fleet_base::var`], so a test's scripted variables reach it.
-pub(crate) fn map_path() -> std::path::PathBuf {
-    project_map::map_path_by(fleet_base::var)
+    project_map::Registry::from_path(&fleet_store::map_path())
 }
 
 /// A file as text, invalid UTF-8 replaced; None when it cannot be read.

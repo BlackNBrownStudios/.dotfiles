@@ -19,6 +19,7 @@ use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -994,10 +995,14 @@ impl Ctx {
     }
 
     /// One retained publish, retried RETRIES more times: a retained publish is idempotent, so a
-    /// repeat cannot act twice, and a refused connection and a timeout look alike.
+    /// repeat cannot act twice, and a refused connection and a timeout look alike. The payload goes
+    /// on stdin (`-s`), never as `-m <payload>`: Linux refuses one argument of 128 KiB or more, and
+    /// `hub projects --json` passed 150 KB, so the exec failed before it connected (ar-13053).
+    /// The last try's stderr reaches the journal, so a failed run names its cause.
     fn publish(&self, addr: &str, topic: &str, payload: &str) -> bool {
         (0..=self.retries).any(|i| {
             self.backoff(i);
+            let last = i == self.retries && !self.quiet;
             let mut c = Command::new("timeout");
             c.args([
                 &self.pub_timeout,
@@ -1007,10 +1012,29 @@ impl Ctx {
                 "-p",
                 &self.port,
             ])
-            .args(["-q", "1", "-r", "-t", topic, "-m", payload])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
-            fleet_base::status(&mut c).is_ok_and(|s| s.success())
+            .args(["-q", "1", "-r", "-t", topic])
+            // An empty payload deletes a retained topic: -n is mosquitto_pub's null message.
+            .arg(if payload.is_empty() { "-n" } else { "-s" })
+            .stdin(Stdio::piped())
+            .stderr(if last {
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            });
+            let mut child = match fleet_base::spawn(&mut c) {
+                Ok(child) => child,
+                Err(e) => {
+                    if last {
+                        self.say(&format!("cannot run mosquitto_pub: {e}"));
+                    }
+                    return false;
+                }
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                // A publish that fails exits without reading; its exit status is the verdict.
+                let _ = stdin.write_all(payload.as_bytes());
+            }
+            child.wait().is_ok_and(|s| s.success())
         })
     }
 

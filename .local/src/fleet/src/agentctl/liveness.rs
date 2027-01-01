@@ -344,7 +344,7 @@ fn hold_state(st: &mut Streak) -> (bool, String) {
         Hold::Failed => {
             let line = format!(
                 "fleet: agent-hold check failed on the runners holds ({}), so neither stops a start: {}",
-                unit::holds().join(" "),
+                fleet_store::stage_hold::runner_holds().join(" "),
                 unit::hold_bin()
             );
             st.fault(".liveness/runners-hold", "check-failed", line);
@@ -672,7 +672,7 @@ pub(crate) fn catch_up(env: &Env) -> i32 {
         }
         Hold::Free => {}
     }
-    let holds = unit::holds();
+    let holds = fleet_store::stage_hold::runner_holds();
     let mut dirs: Vec<String> = std::fs::read_dir(&env.state_dir)
         .into_iter()
         .flatten()

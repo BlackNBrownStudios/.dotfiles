@@ -86,7 +86,7 @@ pub fn trainee_load(_pass: &mut Pass) -> Result<i32, String> {
     let r = super::sys::read(&["model-lane", "trainee"], None);
     let object =
         r.code == 0 && fleet_base::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_)));
-    std::env::set_var("TRAINEE_CONF", if object { r.out.as_str() } else { "{}" });
+    fleet_base::exported::set("TRAINEE_CONF", if object { r.out.as_str() } else { "{}" });
     Ok(0)
 }
 

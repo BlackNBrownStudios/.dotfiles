@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use super::{
     basename, dirname, expand, is_binary, lines, on_path, read, readlink_m, sort_u, Ctx, Mode,
@@ -670,10 +670,7 @@ fn knob_finding(
 /// pathspecs; Err with the finding's detail when the scan did not run.
 fn names_grep(dir: &str, re: &str, exempt: &[String]) -> Result<String, String> {
     let o = fleet_base::output(
-        Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["grep", "-nIP", "-e", re, "--", "."])
+        agent_core::forge::remote::git_cmd(dir, &["grep", "-nIP", "-e", re, "--", "."])
             .args(exempt)
             .stdin(Stdio::null()),
     );

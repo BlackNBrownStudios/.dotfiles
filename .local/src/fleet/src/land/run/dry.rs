@@ -107,7 +107,7 @@ impl Land {
             ("review", c.review.clone()),
             ("itemplan", c.of("plan")),
             ("dups", tree::DUPS_REPOS.to_string()),
-            ("pending", k.pending_poll.to_string()),
+            ("pending", "60s, then a fifth of the wait up to 300".into()),
             ("firsttries", k.first_run_tries.to_string()),
             ("queued", k.queued_poll.to_string()),
             ("outagewait", k.outage_wait.to_string()),

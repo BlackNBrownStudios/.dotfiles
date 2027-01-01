@@ -15,7 +15,6 @@ use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::path::Path;
-use std::process::Command;
 
 /// Minutes from the start of a later run of a workflow red for one run, still open in the run
 /// ledger, that its NIGHTLY row waits before it is the shepherd's (main_health's settle, the row's
@@ -294,11 +293,11 @@ fn range_of(
         return ("range not in clone".into(), Vec::new());
     }
     let log = stdout_of(
-        Command::new("git")
-            .envs(NO_LAZY_FETCH.iter().copied())
-            .arg("-C")
-            .arg(dir)
-            .args(["log", "--format=%s", &format!("{green}..{red}")]),
+        agent_core::forge::remote::git_cmd(
+            dir,
+            &["log", "--format=%s", &format!("{green}..{red}")],
+        )
+        .envs(NO_LAZY_FETCH.iter().copied()),
     )
     .unwrap_or_default();
     let mut prs: Vec<u64> = log.lines().filter_map(pr_number).collect();

@@ -41,3 +41,4 @@ fzf --tmux 80%,100%,border-native --ansi \
     --bind 'enter,ctrl-o:execute-silent:gh pr view --web --repo {1} {2}' \
     --bind 'ctrl-v:execute:gh pr view --repo {1} {2} | sed "s/\r//g" | view - +"setf markdown"' \
     --footer 'CTRL-O to open in browser / CTRL-V to open in editor' "$@"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

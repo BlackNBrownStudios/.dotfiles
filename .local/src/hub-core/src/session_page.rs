@@ -310,9 +310,9 @@ fn board_parts(
     let named = format!("{project} {id}");
     let (part, epic) = match tasks::row_by_id(runner, Some(project), id) {
         Ok(Some(r)) => {
-            let epic = r.parent.as_deref().map(|e| {
+            let epic = r.wire.parent.as_deref().map(|e| {
                 let title = match tasks::row_by_id(runner, Some(project), e) {
-                    Ok(x) => x.map(|x| format!(" \"{}\"", cap(&x.row_text, TITLE_MAX))),
+                    Ok(x) => x.map(|x| format!(" \"{}\"", cap(&x.wire.text, TITLE_MAX))),
                     Err(why) => {
                         fail("notes board", why);
                         None
@@ -321,7 +321,11 @@ fn board_parts(
                 let text = format!("{e}{}", title.unwrap_or_default());
                 Part::new("Epic", text).link(Link::to(Kind::Row, e))
             });
-            let text = format!("{named} \"{}\" ({})", cap(&r.row_text, TITLE_MAX), r.state);
+            let text = format!(
+                "{named} \"{}\" ({})",
+                cap(&r.wire.text, TITLE_MAX),
+                r.wire.state
+            );
             (Part::new(label, text), epic)
         }
         Ok(None) => (

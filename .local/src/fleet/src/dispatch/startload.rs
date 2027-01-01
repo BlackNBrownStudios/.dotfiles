@@ -446,6 +446,10 @@ pub(super) fn start_merged(
     if key_text(it, "state") != "held" && headless::takes(&pr, it) {
         return landed_merged(slug, it, &pr, &oid, held);
     }
+    // One in review that no headless run can take is its own settle's (lib/settle.sh).
+    if key_text(it, "state") == "review" {
+        return Merged::GoOn;
+    }
     close_merged(slug, it, &pr, &oid, wait)
 }
 
@@ -514,13 +518,7 @@ fn landed_merged(slug: &str, it: &Value, pr: &str, oid: &str, held: &Held) -> Me
 pub(super) fn pr_owner_drop(slug: &str, it: &Value, also: &[String]) -> i32 {
     let mut words = vec!["set", slug];
     words.extend(also.iter().map(String::as_str));
-    words.extend([
-        "fix_tries=",
-        "land_tries=",
-        "fix_human=",
-        "queue_stall=",
-        "queue_stall_given=",
-    ]);
+    words.extend(["fix_tries=", "land_tries=", "fix_human="]);
     if matches!(key_text(it, "pr_owner").as_str(), "fix" | "land") {
         words.push("pr_owner=");
     }

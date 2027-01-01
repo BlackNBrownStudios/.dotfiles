@@ -525,7 +525,13 @@ fn epics(r: &Run) -> String {
 
 /// reds_unfixed (`store reds-counts`).
 fn reds(r: &Run) -> String {
-    super::reds::gather::counts(r.cache, r.t, r.fix)
+    match conf::whole("REDS_DAYS") {
+        Ok(days) => super::reds::gather::counts(r.cache, r.t, r.fix, days),
+        Err(e) => {
+            io::say(&format!("reds: {e}"));
+            "reds_unfixed=?\nred_fix_min_p50=?\n".into()
+        }
+    }
 }
 
 /// doctor_fail, copy_stock_over, fn_over_cap and dup_pairs (`store local-figures`).

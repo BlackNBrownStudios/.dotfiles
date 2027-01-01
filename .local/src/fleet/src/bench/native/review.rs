@@ -146,7 +146,7 @@ impl Pass<'_> {
     /// A GitHub PR's view through `agent-core forge view` in the checkout its `dir` names.
     fn gh_pr(&self, repo: &str, n: &str) -> Result<Value, i32> {
         let r#ref = format!("{repo}#{n}");
-        let sys = crate::forge_pr::Sys::over(crate::map_path());
+        let sys = crate::forge_pr::Sys::over(fleet_store::map_path());
         let dir = crate::forge_pr::call(&["dir", &r#ref], &sys);
         eprint!("{}", dir.err);
         let fields = "headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit";

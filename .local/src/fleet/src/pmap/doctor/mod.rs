@@ -68,7 +68,9 @@ impl Report {
 
 /// The front: every check over MAP (the registry's path when none is given), printed, exit 1 on a FAIL.
 pub(super) fn run(args: &[String]) -> i32 {
-    let map = args.first().map_or_else(crate::map_path, PathBuf::from);
+    let map = args
+        .first()
+        .map_or_else(fleet_store::map_path, PathBuf::from);
     let (types, unread) = match super::add::project_types() {
         Ok(t) => (t, None),
         Err(e) => (String::new(), Some(e)),

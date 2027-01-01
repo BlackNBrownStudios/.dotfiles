@@ -5,7 +5,6 @@
 //! reads (`main_state`, `pr_stuck`) are health.rs's, over the one streak rule in src/streaks.rs.
 
 use crate::acct::park::sys::tmux_read;
-use agent_core::cmd::stdout_of;
 use agent_core::parked::{self, Parked};
 pub(super) use fleet_base::json::values;
 use fleet_base::json::Value;
@@ -475,7 +474,7 @@ fn vacated_in(panel: &str, panes: &mut dyn FnMut(&str) -> String) -> String {
 pub fn store_tops(stores: &[String]) -> String {
     let mut out = String::from(":");
     for s in stores.iter().filter(|s| !s.is_empty()) {
-        let top = stdout_of(Command::new("git").args(["-C", s, "rev-parse", "--show-toplevel"]));
+        let top = agent_core::forge::remote::git(s, &["rev-parse", "--show-toplevel"]);
         let real = fs::canonicalize(s).ok();
         if let Some(top) = top.filter(|t| real.is_some_and(|r| r.as_os_str() == t.as_str())) {
             out.push_str(&top);

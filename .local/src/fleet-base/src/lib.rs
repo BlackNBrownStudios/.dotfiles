@@ -9,6 +9,8 @@ pub mod call;
 pub mod checkout;
 pub mod clock;
 pub mod ere;
+pub mod exported;
+pub mod failed_units;
 pub mod hash;
 pub mod json;
 pub mod jsonl;
@@ -74,6 +76,7 @@ pub fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::
     if let Some(o) = test_util::calls::ran(cmd) {
         return Ok(o);
     }
+    exported::apply(cmd);
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 
@@ -102,12 +105,14 @@ pub fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
 /// `cmd.spawn()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    exported::apply(cmd);
     busy_retry(BUSY_BUDGET, || cmd.spawn())
 }
 
 /// `cmd.status()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
+    exported::apply(cmd);
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
@@ -122,7 +127,9 @@ pub fn var(k: &str) -> String {
     if let Some(v) = test_util::calls::var(k) {
         return v;
     }
-    std::env::var(k).unwrap_or_default()
+    exported::var_os(k)
+        .and_then(|v| v.into_string().ok())
+        .unwrap_or_default()
 }
 
 /// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).

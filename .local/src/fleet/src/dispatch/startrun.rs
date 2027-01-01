@@ -966,7 +966,8 @@ mod tests {
 
     #[test]
     fn env_is_the_set_value_or_empty() {
-        std::env::set_var("FLEET_TEST_START_ENV", "v1");
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("FLEET_TEST_START_ENV", "v1");
         assert_eq!(env("FLEET_TEST_START_ENV"), "v1");
         assert_eq!(env("FLEET_TEST_START_ENV_UNSET"), "");
     }

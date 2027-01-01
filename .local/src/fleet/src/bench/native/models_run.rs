@@ -414,7 +414,7 @@ pub(super) fn days() -> i64 {
 
 /// Seconds since the epoch of the merge time of `reference` (`owner/repo#N`), read from its forge.
 fn merged_at(reference: &str) -> Result<i64, i32> {
-    let sys = crate::forge_pr::Sys::over(crate::map_path());
+    let sys = crate::forge_pr::Sys::over(fleet_store::map_path());
     let dir = crate::forge_pr::call(&["dir", reference], &sys);
     let dir = dir.out.trim_end_matches('\n').to_string();
     let view = crate::forge_pr::call(

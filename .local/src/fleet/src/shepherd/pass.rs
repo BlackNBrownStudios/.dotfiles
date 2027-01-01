@@ -300,7 +300,8 @@ fn leave(ctx: &Ctx, detail: &str) -> i32 {
 /// is costed when it is replaced, so the check lags one pass: a checkpoint, as the caps are. True:
 /// no pass.
 fn over_budget(ctx: &Ctx) -> bool {
-    match crate::budget::check(&fleet_store::proof::Env::from_env(), &[]) {
+    let caps = crate::budget::Caps::read(fleet_base::var);
+    match crate::budget::check(&fleet_store::proof::Env::from_env(), &caps, &[]) {
         Ok(()) => false,
         Err(over) => {
             println!("{}: no new pass: {over}", ctx.name);

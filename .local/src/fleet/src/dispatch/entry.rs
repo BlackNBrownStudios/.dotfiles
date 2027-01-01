@@ -10,9 +10,9 @@ use super::switch::{Pass, RowEnv};
 use super::{boardreads, hop, pass, passentry, restorepull, sys};
 use crate::runtypes::{check::check, RunTypes};
 use fleet_base::call::say;
+use fleet_base::exported;
+use fleet_base::exported::var_os;
 use fleet_store::dispatch_conf::{Conf, EX_CONFIG};
-use std::env::{set_var, var_os};
-use std::ffi::OsStr;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -26,6 +26,7 @@ const CONF_KEYS: &[&str] = &[
     "DISPATCH_SLICE_BURST_MIB",
     "DISPATCH_YOUNG_SESSION_MIB",
     "DISPATCH_FIX_TRIES",
+    "DISPATCH_HELD_DAYS",
     "DISPATCH_CLEANUP_PROJECTS",
     "DISPATCH_PLAN_RULES",
 ];
@@ -63,20 +64,12 @@ pub(super) struct Head {
     plan_rules: String,
 }
 
-/// `k` set for this process and its children when the environment has none: a value already there wins (the
-/// runner, the tests).
-fn default_env(k: &str, v: impl AsRef<OsStr>) {
-    if var_os(k).is_none() {
-        set_var(k, v);
-    }
-}
-
 /// The head a dispatching verb runs first, before any lease or forge check: Err is the line to say, exit 78
 /// ([`refused`]). A worker's verb (`restore --here`) runs none: a worker carries no private overlay.
 pub(super) fn head() -> Result<Head, String> {
-    default_env("DISPATCH_CONF", Conf::path());
+    exported::default("DISPATCH_CONF", Conf::path());
     for (k, rel) in REGISTRIES {
-        default_env(k, sys::or_home(k, rel));
+        exported::default(k, sys::or_home(k, rel));
     }
     let conf = Conf::load()?;
     let missing: Vec<&str> = CONF_KEYS
@@ -93,12 +86,12 @@ pub(super) fn head() -> Result<Head, String> {
     }
     for k in EXPORTED {
         if let Some(v) = conf.get(k) {
-            default_env(k, v);
+            exported::default(k, v);
         }
     }
     // The project pages' #dispatch/off tags, unless the environment sets it: the same setting from another home.
     if var_os("DISPATCH_OFF_PROJECTS").is_none() {
-        set_var("DISPATCH_OFF_PROJECTS", crate::switches::off_list()?);
+        exported::set("DISPATCH_OFF_PROJECTS", crate::switches::off_list()?);
     }
     // The settle window is how far back the load gate counts starts: an empty one would count every start.
     let wake_settle_min = conf.wake_settle_min()?;
@@ -108,18 +101,18 @@ pub(super) fn head() -> Result<Head, String> {
     let max_load = conf.max_load()?;
     tier3()?;
     if fleet_base::env_set("DISPATCH_HUMAN_RULES").is_none() {
-        set_var("DISPATCH_HUMAN_RULES", HUMAN_RULES);
+        exported::set("DISPATCH_HUMAN_RULES", HUMAN_RULES);
     }
-    default_env("LAB_STAGES", crate::stage_check::ladder_text());
+    exported::default("LAB_STAGES", crate::stage_check::ladder_text());
     // The runners hold (agentctl unit.rs runners_held, run_paused) reads through the stage hold's agent-hold, as the
     // bash entry's RUNNERS_HOLD_BIN=agent-hold did: unset, it read the checkout's own (P239d).
-    default_env("RUNNERS_HOLD_BIN", fleet_store::stage_hold::HOLD_BIN);
-    set_var("VERDICTS", sys::dir().join("verdicts.jsonl"));
-    set_var("UNATTENDED_TIER_CEILING", TIER_CEILING);
+    exported::default("RUNNERS_HOLD_BIN", fleet_store::stage_hold::HOLD_BIN);
+    exported::set("VERDICTS", sys::dir().join("verdicts.jsonl"));
+    exported::set("UNATTENDED_TIER_CEILING", TIER_CEILING);
     // Every registry lookup reads dispatch's map, a child's forge lookup too (au-33).
     let map = sys::map_path();
-    set_var("DISPATCH_PROJECT_MAP", &map);
-    set_var("PROJECT_MAP_FILE", &map);
+    exported::set("DISPATCH_PROJECT_MAP", &map);
+    exported::set("PROJECT_MAP_FILE", &map);
     Ok(Head {
         max_load,
         wake_settle_min,
@@ -145,7 +138,7 @@ fn tier3() -> Result<(), String> {
             .unwrap_or_default();
         for (k, field) in keys {
             if empty(k) {
-                set_var(k, super::key_text(v.at("tier3"), field));
+                exported::set(k, super::key_text(v.at("tier3"), field));
             }
         }
     }
@@ -332,14 +325,14 @@ impl Guards {
     /// fleet_ssh_bound: every worker call of this process and its children ends by FLEET_SSH_DEADLINE (each unless
     /// the caller set it), so a wedged worker reads as one that did not answer instead of holding the pass.
     fn bound_ssh(&mut self) {
-        default_env(
+        exported::default(
             "FLEET_SSH_DEADLINE",
             (crate::dispatch_constants::WORKER_PULL_SECS + 30).to_string(),
         );
         if fleet_base::env_set("FLEET_SSH_WEDGED_DIR").is_none() {
             self.wedged = super::record::wedged_dir();
             if let Some(d) = &self.wedged {
-                set_var("FLEET_SSH_WEDGED_DIR", d);
+                exported::set("FLEET_SSH_WEDGED_DIR", d);
             }
         }
     }
@@ -365,8 +358,8 @@ fn entry_pass(head: &Head, guards: &Guards) -> Result<Pass, String> {
     let dir = sys::dir().display().to_string();
     let p = &mut pass.pace;
     p.scratch = guards.scratch.display().to_string();
-    // SAFETY: the entry runs on one thread before any read starts; fill/promote/judge and the ladder read SCRATCH.
-    unsafe { std::env::set_var("SCRATCH", &p.scratch) };
+    // fill/promote/judge and the ladder read SCRATCH
+    exported::set("SCRATCH", &p.scratch);
     p.state_file = agent_core::paths::state_dir("FLEET_STATE_FILE", "fleet/state.json")
         .display()
         .to_string();

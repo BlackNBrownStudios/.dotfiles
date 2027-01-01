@@ -340,21 +340,26 @@ fn open_gaps(unfenced: &str, open: &[String], reg: &Registry, project: &str) -> 
     gaps
 }
 
-/// The Owners line of the plan against the names fleet-states.md knows, when it knows any.
+/// The Owners line of the plan against the names `fact-owners names` prints (owners.json's rows and the
+/// stores). A home with no fact-owners leaves the check off; one whose fact-owners prints nothing (a broken
+/// or missing owners.json) is a gap for a plan the check applies to, never a silent pass.
 fn owners_gaps(plan: &str, w: &World, first: Option<&str>) -> Option<String> {
     let fo = format!("{}/.local/bin/fact-owners", w.home);
-    let owners_doc = format!("{}/.local/src/docs/fleet-states.md", w.home);
-    let known: Vec<String> =
-        (w.run)(&[&fo, "names", "--doc", &owners_doc]).map_or(Vec::new(), |o| {
-            o.lines()
-                .filter(|l| !l.is_empty())
-                .map(String::from)
-                .collect()
-        });
+    let known: Vec<String> = (w.run)(&[&fo, "names"]).map_or(Vec::new(), |o| {
+        o.lines()
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect()
+    });
+    let line = rules::owners_line(plan);
     if known.is_empty() {
-        return None;
+        let needs =
+            first.is_some() || matches!(&line, Some(rules::Owners::Names(v)) if !v.is_empty());
+        return (needs && Path::new(&fo).exists()).then(|| {
+            format!("{fo} names printed no names: fix .config/fact-owners/owners.json (run `fact-owners names` to see why), so the Owners: line can be checked")
+        });
     }
-    rules::owners_gap(rules::owners_line(plan), &known, first)
+    rules::owners_gap(line, &known, first)
 }
 
 /// The Epic: rule: the plan names an epic row on some lab sheet, never a standing "to standard" one

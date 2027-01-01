@@ -86,15 +86,6 @@ pub(crate) fn timer_seed(timer: &str) -> Option<i64> {
     (born != 0 && (0..=1).contains(&(modified - born))).then_some(born)
 }
 
-/// The agent-hold resources that stop oneshot runner starts (.local/lib/runners-hold.sh): `runners`
-/// for every machine, `runners.<host>` for this one.
-pub(crate) fn holds() -> [String; 2] {
-    [
-        "runners".into(),
-        format!("runners.{}", fleet_store::hosts::short_name()),
-    ]
-}
-
 /// The agent-hold that reads them: RUNNERS_HOLD_BIN, else the one beside this binary's checkout (as the
 /// settings tool is), else the one on PATH when the binary cannot find its own path.
 pub(crate) fn hold_bin() -> String {
@@ -124,7 +115,7 @@ pub(crate) enum Hold {
 pub(crate) fn runners_held(say: bool) -> Hold {
     let bin = hold_bin();
     let mut failed = false;
-    for r in holds() {
+    for r in fleet_store::stage_hold::runner_holds() {
         let (rc, out) = fleet_base::code_and_out(
             Command::new(&bin)
                 .args(["check", &r, "--no-caller"])

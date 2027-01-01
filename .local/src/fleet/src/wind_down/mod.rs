@@ -101,13 +101,22 @@ fn is_session_id(s: &str) -> bool {
     crate::shepherd::marks::session_id(s) && !s.bytes().any(|c| c.is_ascii_uppercase())
 }
 
-/// The project a path belongs to, as the Stop hook resolves it.
+/// The project the Stop hook and `note` file under: `CLAUDE_PROJECT_DIR`, else the directory the
+/// session started in (its own, not the shell's: a session's Bash may run from a scratchpad), else
+/// the cwd.
 pub(crate) fn project() -> String {
-    let dir = fleet_base::env_set("CLAUDE_PROJECT_DIR").unwrap_or_else(|| {
-        std::env::current_dir()
-            .map(|d| d.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    });
+    let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
+    let dir = fleet_base::env_set("CLAUDE_PROJECT_DIR")
+        .or_else(|| {
+            (!sid.is_empty())
+                .then(|| crate::session_registry::start_dir(&sid))
+                .filter(|d| !d.is_empty())
+        })
+        .unwrap_or_else(|| {
+            std::env::current_dir()
+                .map(|d| d.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
     crate::core_cli::project::for_path(crate::registry().as_ref(), &dir)
 }
 

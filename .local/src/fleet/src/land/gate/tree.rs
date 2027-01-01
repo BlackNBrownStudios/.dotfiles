@@ -313,7 +313,7 @@ fn foreign(c: &Ctx) -> Gate<Option<&'static str>> {
 /// merge method from a fault.
 fn on_base(onto: &str, rev: &str) -> Gate<bool> {
     let args = ["merge-base", "--is-ancestor", rev, onto];
-    match run(Command::new("git").args(args).stdin(Stdio::null())) {
+    match run(agent_core::forge::remote::git_cmd("", &args).stdin(Stdio::null())) {
         (0, ..) => Ok(true),
         (1, ..) => Ok(false),
         // gate: none

@@ -80,8 +80,8 @@ impl Tree {
     }
 
     fn git(&self) -> Command {
-        let mut c = Command::new("git");
-        c.arg("-C").arg(&self.repo).stdin(Stdio::null());
+        let mut c = agent_core::forge::remote::git_cmd(&self.repo, &[]);
+        c.stdin(Stdio::null());
         c
     }
 
@@ -235,9 +235,11 @@ fn cat(path: &str, say: bool) -> i32 {
 /// Every file in DIR's work tree, git's tracked and untracked-not-ignored, else every file under it
 /// but `.git`, each relative to DIR.
 fn listed(dir: &Path) -> i32 {
-    let mut git = Command::new("git");
-    git.args(["ls-files", "--cached", "--others", "--exclude-standard"])
-        .current_dir(dir)
+    let mut git = agent_core::forge::remote::git_cmd(
+        "",
+        &["ls-files", "--cached", "--others", "--exclude-standard"],
+    );
+    git.current_dir(dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     let (code, out) = fleet_base::code_and_out(&mut git);

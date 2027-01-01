@@ -95,8 +95,8 @@ fn pr_claim(path: &str, items: &[Running]) -> Option<String> {
     if !Path::new(path).join(".git").exists() {
         return None;
     }
-    let head = super::git(path, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
-    let branch = super::git(path, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
+    let head = remote::git(path, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+    let branch = remote::git(path, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
     let mut up = super::state::upstream(path)
         .map(|u| u.split_once('/').map_or(u.clone(), |(_, b)| b.to_string()))
         .unwrap_or_default();
@@ -112,7 +112,7 @@ fn pr_claim(path: &str, items: &[Running]) -> Option<String> {
         path,
         &Hosts::from_env(),
         &remote::state_dir(),
-        &crate::map_path(),
+        &fleet_store::map_path(),
     )?;
     const UNSURE: &str = "the PR store could not say whether it holds an open PR";
     let prs = match open_prs(&key, &head, &branch, &up) {

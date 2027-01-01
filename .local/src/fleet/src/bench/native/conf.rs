@@ -50,7 +50,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "TRIAGE_INFO_RE",
         "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )",
     ),
-    ("REDS_DAYS", "7"),
+    ("REDS_DAYS", "7"), // set-by: a hand run or a test names another window
     ("TRIAGE_ITEMS_CMD", "queue_view --state all"),
     ("TRIAGE_RED_CMD", "bench_red_items"),
     ("TRIAGE_FIX_TRIES", "2"),
@@ -64,7 +64,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "TRIAGE_RED_SINCE_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since",
     ),
-    ("LANDED_DAYS", "14"),
+    ("LANDED_DAYS", "14"), // set-by: a hand run or a test names another window
     (
         "BENCH_FLEET_COST_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json",
@@ -181,7 +181,7 @@ pub const FIXED: &[(&str, &str)] = &[
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
 /// (board-keys, triage-routes, main-state): `KEY` and its default as written there.
 pub const LIB_DEFAULTS: &[(&str, &str)] = &[
-    ("KPI_BOARD", "agent-runtime"),
+    ("KPI_BOARD", fleet_store::board_keys::KPI_BOARD),
     (
         "TRIAGE_REDS_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-reds",
@@ -273,7 +273,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_GATES_CMD", "gate-guard"),
     // the judge lanes scored against their ground truth: `kpi --json`
     ("BENCH_JUDGE_CMD", "judge-eval"),
-    // the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out
+    // the Owners rows' counts: `count --json` is {owner_debt, unowned}, the one place they are worked out
     ("BENCH_OWNERS_CMD", "fact-owners"),
     // a kept read older than FRESH_S, up to this, is still the answer while one refresh runs behind;
     // past it the read runs now; 0 keeps nothing (tests)
@@ -630,9 +630,10 @@ mod tests {
                 assert_eq!(line.split_whitespace().next(), Some(*value), "{key}");
             }
         }
-        std::env::set_var("INFLOW_DAYS", "99");
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("INFLOW_DAYS", "99");
         assert_eq!(get("INFLOW_DAYS"), "14");
-        std::env::remove_var("INFLOW_DAYS");
+        drop(script);
         assert_eq!(
             whole("BENCH_WINDOW_H"),
             Ok(fleet_store::queue::requests::WINDOW_H)
@@ -641,7 +642,8 @@ mod tests {
 
     #[test]
     fn an_empty_value_reads_as_unset_and_a_default_expands() {
-        std::env::set_var("BENCH_UNIT_TEST_QUEUE_DAYS", "");
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("BENCH_UNIT_TEST_QUEUE_DAYS", "");
         assert_eq!(get("BENCH_UNIT_TEST_QUEUE_DAYS"), "");
         assert_eq!(get("BENCH_QUEUE_DAYS"), "7");
         assert!(get("KPI_THRESHOLDS").ends_with("/.config/agentctl/kpi-thresholds"));

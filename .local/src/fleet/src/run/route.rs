@@ -4,9 +4,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::Command;
 
-use super::{die, sourced, Exit};
+use super::{die, env::CallEnv, sourced, Exit};
 use fleet_base::json::Value;
 
 const TRANSPORTS: [&str; 5] = [
@@ -32,6 +31,8 @@ pub(crate) struct Route {
     pub name: String,
     pub file: PathBuf,
     pub set: HashMap<String, String>,
+    /// Where the call named it.
+    pub from: &'static str,
     /// The claude-acct account a subscription run picked, and how.
     pub account: Option<(String, &'static str)>,
     /// The claude-acct source a plan run checked.
@@ -89,11 +90,11 @@ pub(crate) fn resolve(declared: &str, role_route: &str, harness: &str) -> String
 }
 
 /// The keys a route file sets, None when there is no such route; Err for one that does not read.
-pub(crate) fn read(name: &str) -> Result<Option<Route>, Exit> {
+pub(crate) fn read(name: &str, env: &CallEnv) -> Result<Option<Route>, Exit> {
     let Some(f) = file(name) else {
         return Ok(None);
     };
-    let set = sourced(&f)?.unwrap_or_default();
+    let set = sourced(&f, env)?.unwrap_or_default();
     Ok(Some(Route {
         name: name.into(),
         file: f,
@@ -103,8 +104,8 @@ pub(crate) fn read(name: &str) -> Result<Option<Route>, Exit> {
 }
 
 /// Route `name`, loaded and checked against the invariants a route file must keep.
-pub(crate) fn load(name: &str) -> Result<Route, Exit> {
-    let Some(r) = read(name)? else {
+pub(crate) fn load(name: &str, env: &CallEnv) -> Result<Route, Exit> {
+    let Some(r) = read(name, env)? else {
         return Err(die(format!(
             "unknown route '{name}'.\nAvailable: {}",
             list()
@@ -208,7 +209,7 @@ impl Route {
 
     /// The route's key from the first ROUTE_KEY_SOURCE that has one; empty for none or oauth (the
     /// CLI's own login). A key file others can read is refused.
-    pub fn key(&self) -> Result<String, Exit> {
+    pub fn key(&self, env: &CallEnv) -> Result<String, Exit> {
         let srcs = self.get("ROUTE_KEY_SOURCE").replace(',', " ");
         for src in srcs.split_whitespace() {
             if src == "none" || src == "oauth" {
@@ -239,7 +240,7 @@ impl Route {
                 }
                 // mechanism: rbw blocks on a locked vault's pinentry; a key call must not hang
                 let (_, v) =
-                    fleet_base::code_and_out(Command::new("timeout").args(["5", "rbw", "get", n]));
+                    fleet_base::code_and_out(env.command("timeout").args(["5", "rbw", "get", n]));
                 let v = rbw_value(&v);
                 if !v.is_empty() {
                     return Ok(v.into());
@@ -247,44 +248,37 @@ impl Route {
                 continue;
             }
             if let Some(v) = src.strip_prefix("env:") {
-                return Ok(fleet_base::var(v));
+                return Ok(env.get(v));
             }
         }
         Ok(String::new())
     }
 
-    /// Point this process's environment at the route: the endpoint, model and key a harness
+    /// Point the call's environment at the route: the endpoint, model and key a harness
     /// reads, the account of a subscription run, the source room of a plan run.
-    pub fn apply(&mut self) -> Result<(), Exit> {
-        let key = self.key()?;
-        // A harness names the route in a refusal from this, as lib/route.sh's resolve did.
-        std::env::set_var("ROUTE_NAME", &self.name);
+    pub fn apply(&mut self, env: &mut CallEnv) -> Result<(), Exit> {
+        let key = self.key(env)?;
         let oauth = self.get("ROUTE_KEY_SOURCE") == "oauth";
         let pin = self.get("ROUTE_MODEL_CLAUDE").to_string();
-        let set = |k: &str, v: &str| {
-            if !v.is_empty() {
-                std::env::set_var(k, v)
-            }
-        };
         match self.transport() {
             "anthropic-native" => {
-                set("ANTHROPIC_MODEL", &pin);
+                env.set_some("ANTHROPIC_MODEL", &pin);
                 if oauth {
-                    self.account()?;
+                    self.account(env)?;
                 }
             }
             "anthropic-gateway" => {
-                std::env::set_var("ANTHROPIC_BASE_URL", self.get("ROUTE_BASE_URL"));
-                set("ANTHROPIC_MODEL", &pin);
-                set("ANTHROPIC_AUTH_TOKEN", &key);
-                std::env::remove_var("ANTHROPIC_API_KEY");
+                env.set("ANTHROPIC_BASE_URL", self.get("ROUTE_BASE_URL"));
+                env.set_some("ANTHROPIC_MODEL", &pin);
+                env.set_some("ANTHROPIC_AUTH_TOKEN", &key);
+                env.unset("ANTHROPIC_API_KEY");
             }
-            "openai-native" if oauth => self.source_room("codex")?,
-            "google-native" if oauth => self.source_room("agy")?,
+            "openai-native" if oauth => self.source_room("codex", env)?,
+            "google-native" if oauth => self.source_room("agy", env)?,
             "openai-compatible" => {
-                std::env::set_var("LLM_BASE_URL", self.get("ROUTE_BASE_URL"));
-                set("LLM_MODEL", self.get("ROUTE_MODEL_RAW"));
-                set("LLM_API_KEY", &key);
+                env.set("LLM_BASE_URL", self.get("ROUTE_BASE_URL"));
+                env.set_some("LLM_MODEL", self.get("ROUTE_MODEL_RAW"));
+                env.set_some("LLM_API_KEY", &key);
             }
             _ => {}
         }
@@ -294,9 +288,9 @@ impl Route {
     /// The claude-acct account a subscription run spends: AGENTCTL_ACCOUNT (`default`, a config
     /// dir, or a name to pick), else `claude-acct pick`. Its OAuth token, when it has one, replaces
     /// whatever token the caller held.
-    fn account(&mut self) -> Result<(), Exit> {
+    fn account(&mut self, env: &mut CallEnv) -> Result<(), Exit> {
         let cmd = fleet_base::var_or("AGENTCTL_ACCT_CMD", "claude-acct");
-        let want = fleet_base::var("AGENTCTL_ACCOUNT");
+        let want = env.get("AGENTCTL_ACCOUNT");
         let from = if want.is_empty() {
             "claude-acct pick"
         } else {
@@ -311,7 +305,7 @@ impl Route {
             if !on_path {
                 return Err(die(format!("no {cmd} on PATH: a subscription run must pick its account. Install it or set AGENTCTL_ACCOUNT.")));
             }
-            let mut c = Command::new(&cmd);
+            let mut c = env.command(&cmd);
             c.arg("pick").args((!want.is_empty()).then_some(&want));
             c.stderr(std::process::Stdio::null());
             match fleet_base::code_and_out(&mut c) {
@@ -324,19 +318,19 @@ impl Route {
             }
         };
         if dir.is_empty() {
-            std::env::remove_var("CLAUDE_CONFIG_DIR");
+            env.unset("CLAUDE_CONFIG_DIR");
         } else {
-            std::env::set_var("CLAUDE_CONFIG_DIR", &dir);
+            env.set("CLAUDE_CONFIG_DIR", &dir);
         }
-        std::env::remove_var("CLAUDE_CODE_OAUTH_TOKEN");
+        env.unset("CLAUDE_CODE_OAUTH_TOKEN");
         if on_path {
             let arg = if dir.is_empty() { "-" } else { &dir };
-            let mut c = Command::new(&cmd);
+            let mut c = env.command(&cmd);
             c.args(["token", arg]).stderr(std::process::Stdio::null());
             if let (0, tok) = fleet_base::code_and_out(&mut c) {
                 let tok = tok.trim_end_matches('\n');
                 if tok.starts_with("sk-ant-oat") {
-                    std::env::set_var("CLAUDE_CODE_OAUTH_TOKEN", tok);
+                    env.set("CLAUDE_CODE_OAUTH_TOKEN", tok);
                 }
             }
         }
@@ -351,15 +345,15 @@ impl Route {
 
     /// A plan run's room on its claude-acct source (SOURCE, else the harness's own): a source
     /// held at a cap refuses the run; one whose state did not read is let through.
-    fn source_room(&mut self, default: &str) -> Result<(), Exit> {
+    fn source_room(&mut self, default: &str, env: &CallEnv) -> Result<(), Exit> {
         let cmd = fleet_base::var_or("AGENTCTL_ACCT_CMD", "claude-acct");
-        let src = fleet_base::var_or("SOURCE", default);
+        let src = env.get_or("SOURCE", default);
         if fleet_base::which(&cmd).is_none() {
             return Err(die(format!(
                 "no {cmd} on PATH: a plan run must check its source ({src})."
             )));
         }
-        let mut c = Command::new(&cmd);
+        let mut c = env.command(&cmd);
         c.args(["room", "--source", &src, "--json"])
             .stderr(std::process::Stdio::null());
         let (rc, row) = fleet_base::code_and_out(&mut c);
@@ -389,7 +383,7 @@ impl Route {
             _ => {
                 return Err(die(format!(
                     "no claude-acct source '{src}' (SOURCE={}): name a row of ~/.config/claude-acct/sources.",
-                    fleet_base::var("SOURCE")
+                    env.get("SOURCE")
                 )))
             }
         }
@@ -401,12 +395,13 @@ impl Route {
         Ok(())
     }
 
-    /// The route lines of `--explain`. `from` says where the route was named.
-    pub fn explain(&self, from: &str, class: &str) -> Result<String, Exit> {
+    /// The route lines of `--explain`.
+    pub fn explain(&self, class: &str, env: &CallEnv) -> Result<String, Exit> {
         let base = self.get("ROUTE_BASE_URL");
         let mut s = format!(
-            "route:       {}  (from: {from})\nroute file:  {}\ntransport:   {}{}\npayer:       {}\n",
+            "route:       {}  (from: {})\nroute file:  {}\ntransport:   {}{}\npayer:       {}\n",
             self.name,
+            self.from,
             self.file.display(),
             self.transport(),
             if base.is_empty() {
@@ -428,7 +423,7 @@ impl Route {
             self.get("ROUTE_WORK_SAFE"),
             self.get("ROUTE_FALLBACK_SAFE")
         );
-        let k = self.key()?;
+        let k = self.key(env)?;
         let ks = self.get("ROUTE_KEY_SOURCE");
         s += &if k.is_empty() {
             format!("key:         {ks} (none sent)\n")
@@ -452,6 +447,8 @@ fn rbw_value(out: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::run::env::given;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn a_route_resolves_declared_then_role_then_the_harness_login() {
@@ -467,5 +464,83 @@ mod tests {
         assert_eq!(rbw_value("sk-1\n\n"), "sk-1");
         assert_eq!(rbw_value("sk-1"), "sk-1");
         assert_eq!(rbw_value("\n"), "");
+    }
+
+    /// A route holding `lines`, each `KEY=value` as a route file writes it.
+    fn route(lines: &[&str]) -> Route {
+        Route {
+            name: "r".into(),
+            set: lines
+                .iter()
+                .filter_map(|l| l.split_once('='))
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            ..Route::default()
+        }
+    }
+
+    fn some(v: &str) -> Option<Option<String>> {
+        Some(Some(v.into()))
+    }
+
+    #[test]
+    fn a_gateway_route_reaches_the_child_and_drops_the_other_key() {
+        let t = Script::new();
+        t.env("RUN_T_KEY", "k1").env("ANTHROPIC_API_KEY", "other");
+        let mut r = route(&[
+            "ROUTE_TRANSPORT=anthropic-gateway",
+            "ROUTE_BASE_URL=http://gw",
+            "ROUTE_MODEL_CLAUDE=m-1",
+            "ROUTE_KEY_SOURCE=env:RUN_T_KEY",
+        ]);
+        let mut env = CallEnv::default();
+        assert!(r.apply(&mut env).is_ok());
+        let cmd = env.command("claude");
+        assert_eq!(given(&cmd, "ANTHROPIC_BASE_URL"), some("http://gw"));
+        assert_eq!(given(&cmd, "ANTHROPIC_MODEL"), some("m-1"));
+        assert_eq!(given(&cmd, "ANTHROPIC_AUTH_TOKEN"), some("k1"));
+        assert_eq!(given(&cmd, "ANTHROPIC_API_KEY"), Some(None));
+    }
+
+    #[test]
+    fn an_openai_compatible_route_sets_the_llm_names() {
+        let mut r = route(&[
+            "ROUTE_TRANSPORT=openai-compatible",
+            "ROUTE_BASE_URL=http://llm/v1",
+            "ROUTE_MODEL_RAW=qwen",
+        ]);
+        let mut env = CallEnv::default();
+        assert!(r.apply(&mut env).is_ok());
+        assert_eq!(env.get("LLM_BASE_URL"), "http://llm/v1");
+        assert_eq!(env.get("LLM_MODEL"), "qwen");
+        // No key to send: the call's own LLM_API_KEY is left as the scrub left it.
+        assert_eq!(given(&env.command("x"), "LLM_API_KEY"), None);
+    }
+
+    #[test]
+    fn a_key_the_scrub_took_is_not_read_back() {
+        let t = Script::new();
+        t.env("LLM_API_KEY", "ambient");
+        let r = route(&["ROUTE_KEY_SOURCE=env:LLM_API_KEY"]);
+        let mut env = CallEnv::default();
+        env.unset("LLM_API_KEY");
+        assert_eq!(r.key(&env).ok().unwrap(), "");
+    }
+
+    #[test]
+    fn a_subscription_run_spends_the_account_it_names_with_its_token() {
+        let t = Script::new();
+        // `true` stands for claude-acct: the account step looks its command up on the real PATH.
+        t.env("AGENTCTL_ACCT_CMD", "true")
+            .env("AGENTCTL_ACCOUNT", "/acct/b")
+            .env("CLAUDE_CODE_OAUTH_TOKEN", "ambient")
+            .ok("true token /acct/b", "sk-ant-oat-1\n");
+        let mut r = route(&["ROUTE_TRANSPORT=anthropic-native", "ROUTE_KEY_SOURCE=oauth"]);
+        let mut env = CallEnv::default();
+        assert!(r.apply(&mut env).is_ok());
+        let cmd = env.command("claude");
+        assert_eq!(given(&cmd, "CLAUDE_CONFIG_DIR"), some("/acct/b"));
+        assert_eq!(given(&cmd, "CLAUDE_CODE_OAUTH_TOKEN"), some("sk-ant-oat-1"));
+        assert_eq!(r.account, Some(("/acct/b".into(), "$AGENTCTL_ACCOUNT")));
     }
 }
