@@ -4,8 +4,13 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use fleet_base::signals;
+
 use super::engine::{stamp, Run, R};
 use super::{drivers, settle, twins};
+
+/// merge_err for a merge a signal cut short: the next sync tries it again.
+const STOPPED: &str = "git was stopped before the merge ended";
 
 /// What merge_ref ended in.
 #[derive(Debug, PartialEq)]
@@ -115,9 +120,21 @@ impl Run {
             rf,
         ])
         .stderr(std::process::Stdio::null());
-        let (trc, tree) = fleet_base::code_and_out(&mut c);
+        let done = fleet_base::output(&mut c).ok();
+        // A git a signal ended has no exit code: read as 1 it was a conflict, and the pair was never tried again.
+        let Some((trc, tree)) = done.and_then(|o| {
+            let out = String::from_utf8_lossy(&o.stdout).into_owned();
+            o.status.code().map(|n| (n, out))
+        }) else {
+            self.merge_err = STOPPED.into();
+            return Merged::Refused;
+        };
         let (merged, dropped) = self.merge_settle(rf, trc, &tree, msg);
         if !self.merge_err.is_empty() {
+            return Merged::Refused;
+        }
+        if merged.is_empty() && signals::caught().is_some() {
+            self.merge_err = STOPPED.into(); // a settle's git died with the signal, so nothing says it conflicts
             return Merged::Refused;
         }
         if merged.is_empty() {

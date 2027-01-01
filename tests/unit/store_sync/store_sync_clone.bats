@@ -552,6 +552,38 @@ mode() { printf 'MACHINE_MODE=%s\nMODE_BY=%s\nCLOCK_PART=%s\n' "$2" "$3" "$4" > 
   assert_output --partial "the same files as last time"
 }
 
+@test "a merge whose git a signal ended is no conflict: nothing pages, and the next sync merges" {
+  peer a; peer b
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"; on a >/dev/null
+  echo 'mine' > "$SANDBOX/b/lessons/b.md"
+  local real; real=$(command -v git)
+  mkdir -p "$SANDBOX/shim"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" merge-tree "*) kill -TERM $$ ;; esac\nexec "%s" "$@"\n' "$real" > "$SANDBOX/shim/git"
+  chmod +x "$SANDBOX/shim/git"
+  PATH="$SANDBOX/shim:$PATH" run on b
+  assert_failure
+  assert_output --partial "stopped before the merge ended"
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  assert_equal "$(pages)" 0
+  run on b
+  assert_success
+  assert_equal "$(show "$ORIGIN" lessons/b.md)" mine
+  assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: done'
+}
+
+@test "a sync still waiting for the lock ends on a TERM and commits nothing" {
+  peer a
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  local head; head=$(git -C "$SANDBOX/a" rev-parse HEAD)
+  exec 7>"$SANDBOX/a/.sync/lock"
+  flock 7
+  # timeout's own 2 s is the TERM; its -k 20 only bounds a run that ignores it, which then reports 137.
+  AGENT_STORE_DIR="$SANDBOX/a" run timeout -k 20 2 "$BIN" 7>&-
+  exec 7>&-
+  assert_equal "$status" 124
+  assert_equal "$(git -C "$SANDBOX/a" rev-parse HEAD)" "$head"
+}
+
 @test "a conflict never starts a merge in the working tree, so a queue write mid-sync cannot strand one" {
   peer a; peer b
   echo 'state: a' > "$SANDBOX/a/queue/item.md"

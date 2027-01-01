@@ -7,6 +7,9 @@
 //!   to homelab, URL to GATUS_BASE and the token file to ~/.config/fleet-pulse/token, each also
 //!   read from the environment, then from ~/.config/fleet-pulse/env.
 //!
+//! `--out` is required for another machine's config: one for another OS, or for another key than the
+//! config here already has, would make this machine check in as that one.
+//!
 //! It probes first: gatus answers an unknown key with 404 and a check-in never fails its caller, so
 //! a wrong name or group installs cleanly and then reports nothing, forever. No 200, no config and
 //! no lines; the reply's code is printed either way.
@@ -272,6 +275,23 @@ fn verdict(key: &str, code: Option<u32>) -> Result<(), String> {
     }
 }
 
+/// Refuses to put another machine's config at `target`, this machine's own.
+fn own(target: &Path, os: &str, key: &str) -> Result<(), String> {
+    if os != detect_os() {
+        return Err(format!(
+            "--os {os} is another machine: pass --out FILE to write its config; nothing written"
+        ));
+    }
+    let was = fs::read_to_string(target).unwrap_or_default();
+    if was.is_empty() || was.contains(&format!("/endpoints/{key}/")) {
+        return Ok(());
+    }
+    Err(format!(
+        "{} checks this machine in under another key than {key}: pass --out FILE for another machine, or delete it to rename this one; nothing written",
+        target.display()
+    ))
+}
+
 fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
     let home = PathBuf::from(var("HOME"));
     resolve(&mut o, &home)?;
@@ -290,13 +310,17 @@ fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
         PathBuf::from(&o.out)
     };
 
+    let key = format!("{}_{}", o.group, o.name);
+    if dest == target && !o.probe_only {
+        own(&target, &os, &key)?;
+    }
+
     // Probe through the very config the timer will run, and keep it only when gatus knows the key.
     let probe = dest.with_extension("probe");
     write_private(&probe, &conf)?;
     let reply = fleet_base::output(Command::new(curl).arg("-K").arg(&probe));
     let _ = fs::remove_file(&probe);
     let reply = reply.map_err(|e| format!("curl: {e}"))?;
-    let key = format!("{}_{}", o.group, o.name);
     verdict(&key, reply_code(&String::from_utf8_lossy(&reply.stdout)))?;
     println!("fleet-pulse: {key} answered HTTP 200");
     if o.probe_only {
@@ -375,6 +399,30 @@ mod tests {
     fn the_units_check_in_by_curl_and_wait_on_the_config() {
         assert!(SERVICE.contains("curl -K %h/.config/fleet-pulse/curl.conf"));
         assert!(TIMER.contains("ConditionPathExists=%h/.config/fleet-pulse/curl.conf"));
+    }
+
+    #[test]
+    fn this_machines_config_is_never_replaced_by_another_machines() {
+        let s = Scratch::new("fleet-pulse-own");
+        let conf = s.join("curl.conf");
+        let here = detect_os();
+        let other = if here == "macos" { "linux" } else { "macos" };
+        assert!(own(&conf, other, "homelab_x")
+            .unwrap_err()
+            .contains("--out"));
+        own(&conf, here, "homelab_x").unwrap();
+        fs::write(
+            &conf,
+            curl_conf("https://g.lan", "homelab", "x", "t").unwrap(),
+        )
+        .unwrap();
+        own(&conf, here, "homelab_x").unwrap();
+        assert!(own(&conf, here, "workplace_x")
+            .unwrap_err()
+            .contains("--out"));
+        assert!(own(&conf, here, "homelab_gp-mac")
+            .unwrap_err()
+            .contains("--out"));
     }
 
     #[test]

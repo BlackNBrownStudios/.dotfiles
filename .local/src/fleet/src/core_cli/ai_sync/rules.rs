@@ -157,21 +157,36 @@ fn put(path: &Path, body: impl AsRef<[u8]>, s: &mut Said) -> bool {
 }
 
 /// The tools whose files a run writes: all of them on a hand run; on the autopull run, only one
-/// whose home is here, so a host with Codex alone grows no `~/.gemini` or opencode dir.
+/// whose home is here, so a host with Codex alone grows no `~/.gemini` or opencode dir. opencode's
+/// two files are links into the private checkout on a stowed host: the pull itself brings those, and an
+/// unattended write there would leave it dirty and block the next pull.
 #[derive(Clone, Copy)]
 struct Here {
     codex: bool,
     gemini: bool,
     opencode: bool,
+    /// opencode's home is here and its files came with the pull.
+    pulled: bool,
 }
 
 impl Here {
     fn of(p: &Paths, auto: bool) -> Here {
         let at = |h: &Path| !auto || h.is_dir();
+        let home = &p.opencode_home;
+        let pulled = auto
+            && home.is_dir()
+            && [
+                home.clone(),
+                home.join("AGENTS.md"),
+                home.join("opencode.json"),
+            ]
+            .iter()
+            .any(|f| f.is_symlink());
         Here {
             codex: at(&p.codex_home),
             gemini: at(&p.gemini_home),
-            opencode: at(&p.opencode_home),
+            opencode: at(home) && !pulled,
+            pulled,
         }
     }
 }
@@ -293,6 +308,8 @@ fn summary(p: &Paths, here: Here, gemini: bool, denies: &str, s: &mut Said) {
     }
     if here.opencode {
         s.out(format!("  OpenCode: {o}/AGENTS.md and {o}/opencode.json"));
+    } else if here.pulled {
+        s.out("  OpenCode: AGENTS.md and opencode.json came with the private checkout's pull");
     } else {
         skipped(s, "OpenCode", &o);
     }
@@ -575,11 +592,30 @@ pub(super) fn merge_config(current: &str, owned: &str, rulesync_toml: &str) -> S
 
 fn codex_config(p: &Paths, stage: &Path, s: &mut Said) {
     let path = p.codex_home.join("config.toml");
-    let current = std::fs::read_to_string(&path).unwrap_or_default();
-    let owned = std::fs::read_to_string(&p.codex_owned_toml).unwrap_or_default();
-    let rs = std::fs::read_to_string(stage.join(".codex/config.toml")).unwrap_or_default();
+    let staged = stage.join(".codex/config.toml");
+    // Only a file that is not there is empty: any other failed read would write the human's part away.
+    let read = |f: &Path| match std::fs::read_to_string(f) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!(
+            "{}: unreadable ({e}); {} left as it is",
+            f.display(),
+            path.display()
+        )),
+        r => Ok(r.unwrap_or_default()),
+    };
+    let merged = read(&path).and_then(|current| {
+        Ok(merge_config(
+            &current,
+            &read(&p.codex_owned_toml)?,
+            &read(&staged)?,
+        ))
+    });
+    let merged = match merged {
+        Ok(m) => m,
+        Err(e) => return s.fail(e),
+    };
     let _ = std::fs::create_dir_all(&p.codex_home);
-    if let Err(e) = agent_core::files::replace(&path, merge_config(&current, &owned, &rs)) {
+    // Private: an MCP server's env can hold a token.
+    if let Err(e) = agent_core::files::replace_private(&path, merged.as_bytes()) {
         s.fail(format!("could not write {}: {e}", path.display()));
     }
 }

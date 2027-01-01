@@ -170,9 +170,10 @@ impl Run {
         // A kill by `timeout` (the stop hook's, a dispatch pull's) is caught, so the run stops at its next round
         // and still feeds what it pulled, as the bash's EXIT trap did (ar-10335): a pull never fed is lost to the
         // next run, whose base is the merged HEAD.
-        signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
+        // Only once it holds the lock: a run still waiting for it has nothing to finish, so a kill ends it there.
         let _ = std::fs::create_dir_all(&self.ctx.sync_dir);
         self.sync_lock()?;
+        signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
         let unmerged = self.out(&["ls-files", "-u"]).is_some_and(|s| !s.is_empty());
         if !self.rev("MERGE_HEAD").is_empty() || unmerged {
             self.log(&format!("ERROR: a merge is in progress in {store}; commit it or git merge --abort, then store-sync (nothing synced)"));

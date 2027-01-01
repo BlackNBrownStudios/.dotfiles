@@ -144,7 +144,7 @@ systemctl --user list-timers fleet-pulse.timer
 The dotfiles (incl. sketchybar items, plist) sync via the normal
 dotfiles path; the token arrives via the private overlay. Then:
 A Mac without the dotfiles gets the plist and the `launchctl` line from
-`agent-core fleet-pulse enroll --os macos` (run on the workstation: it probes, writes the config, prints the lines).
+`agent-core fleet-pulse enroll --os macos --name <name> --group <group> --out mac-curl.conf` (run on the workstation: it probes, writes that Mac's config to the file, which you copy to the Mac as it says, and prints the lines). Without `--out` it refuses, so a host never checks in as another.
 ```bash
 launchctl load -w ~/Library/LaunchAgents/com.kblack.fleet-pulse.plist   # or your load path
 sketchybar --reload
