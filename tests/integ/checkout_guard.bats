@@ -122,3 +122,15 @@ allowed() { assert_success; assert_output ''; }
   assert_success
   assert_output --partial 'unknown verb'
 }
+
+@test "a branch cut before ar-13148, whose hook is a link to the build, still checks out" {
+  export FLEET_SHEPHERD_DIR="$T/ledger"
+  # crate_borrow gives such a tree the current build, which git then calls by the hook's name
+  g -C "$T/dots" config core.hooksPath .githooks
+  mkdir -p "$T/wt/.githooks" "$T/wt/.local/bin"
+  ln -s "$ROOT/.local/bin/fleet-shepherd" "$T/wt/.local/bin/fleet-shepherd"
+  ln -s ../.local/bin/fleet-shepherd "$T/wt/.githooks/post-checkout"
+  run git -C "$T/wt" switch -q -c older
+  assert_success
+  assert_output ''
+}

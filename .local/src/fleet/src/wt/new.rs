@@ -389,8 +389,9 @@ pub fn hold(path: &str) {
 /// with the reason warned, when it fails.
 pub fn prepare(main: &str, path: &str, n: &str, kind: &str, pin: &str) -> bool {
     fetch(main);
-    // A recycle's checkout runs the tree's hooks, and dotfiles' post-checkout is a link to the tree's
-    // own fleet-shepherd build, so its builds are brought current before it (ar-11282).
+    // A recycle's checkout runs the tree's hooks, and a `pin` cut before ar-13148 has dotfiles'
+    // post-checkout as a link to the tree's own fleet-shepherd build, so its builds are brought
+    // current before it (ar-11282).
     if kind == "recycle" {
         borrow(main, path);
     }
