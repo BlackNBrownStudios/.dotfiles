@@ -1000,7 +1000,7 @@ app_wait_setup() {
 @test "a run log read gets a private gh cache, removed at exit; a poisoned shared entry is never read" {
   cat > "$STUB/cache-gh" <<'SH'
 #!/usr/bin/env bash
-case "$*" in 'api -i repos/octocat/'*) exit 0 ;; esac
+case "$*" in 'run view '*) ;; *) exit 0 ;; esac # a budget probe is not the read
 echo "${XDG_CACHE_HOME:-unset}" >> "$BATS_TEST_TMPDIR/cache-dirs"
 case "$*" in *--log*) ;; *) exit 0 ;; esac
 [ -e "$XDG_CACHE_HOME/gh/run-log-7-1.zip" ] && { echo "failed to get run log: opening cache entry: zip: not a valid zip file" >&2; exit 1; }
@@ -1033,7 +1033,7 @@ SH
   mkfifo "$BATS_TEST_TMPDIR/ready"
   cat > "$STUB/slow-gh" <<'SH'
 #!/usr/bin/env bash
-case "$*" in 'api -i repos/octocat/'*) exit 0 ;; esac
+case "$*" in 'run view '*) ;; *) exit 0 ;; esac # a budget probe is not the read
 mkdir -p "$XDG_CACHE_HOME/gh" && echo zip > "$XDG_CACHE_HOME/gh/run-log-7-1.zip"
 ps -o pgid= $$ | tr -d ' ' > "$BATS_TEST_TMPDIR/ready"
 exec sleep 300
