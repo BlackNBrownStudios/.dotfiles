@@ -623,17 +623,10 @@ fn an_ambiguous_missing_or_unproved_close_writes_nothing_and_exits_1() {
 }
 
 #[test]
-fn the_101st_line_closes_the_oldest_line_but_a_human_want() {
+fn the_101st_line_closes_the_oldest_line() {
     let (root, p, log) = project("cap");
     let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
-    // `notes improve` refuses a want (board_work), so the kept line is one written before it did.
-    let want = "keep this one #want/human";
-    assert_eq!(save(&p, &log, "demo", None, "seed", None).unwrap(), 0);
-    let seeded = fs::read_to_string(&f)
-        .unwrap()
-        .replace("- seed (", &format!("- {want} ("));
-    fs::write(&f, seeded).unwrap();
-    for n in 1..=CAP {
+    for n in 1..=CAP + 1 {
         assert_eq!(
             save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
             0
@@ -641,12 +634,11 @@ fn the_101st_line_closes_the_oldest_line_but_a_human_want() {
     }
     let got = fs::read_to_string(&f).unwrap();
     assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
-    assert!(got.contains(&format!("- {want} (")), "{got}");
     assert!(
         !got.contains("- nicety 1 (") && got.contains("- nicety 2 ("),
         "{got}"
     );
-    assert!(got.contains(&format!("- nicety {CAP} (")), "{got}");
+    assert!(got.contains(&format!("- nicety {} (", CAP + 1)), "{got}");
     let rec = fs::read_to_string(ingest::path(&p)).unwrap();
     let closed: Vec<&str> = rec
         .lines()
@@ -694,34 +686,6 @@ fn the_cap_never_closes_a_line_the_gate_calls_board_work() {
             && got.contains("- nicety 2 ("),
         "{got}"
     );
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
-fn a_new_line_past_a_full_file_of_human_wants_is_kept() {
-    let (root, p, log) = project("cap-wants");
-    let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
-    for n in 1..=CAP {
-        assert_eq!(
-            save(&p, &log, "demo", None, &format!("want {n}"), None).unwrap(),
-            0
-        );
-    }
-    // Lines kept before `notes improve` refused a want (board_work): it writes none today.
-    let mut have = fs::read_to_string(&f).unwrap();
-    for n in 1..=CAP {
-        have = have.replace(
-            &format!("- want {n} ("),
-            &format!("- want {n} #want/human ("),
-        );
-    }
-    fs::write(&f, have).unwrap();
-    assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
-    let got = fs::read_to_string(&f).unwrap();
-    assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP + 1);
-    assert!(got.contains("- a nicety ("), "{got}");
-    let rec = fs::read_to_string(ingest::path(&p)).unwrap();
-    assert!(!rec.contains("improvement-closed"), "{rec}");
     let _ = fs::remove_dir_all(&root);
 }
 

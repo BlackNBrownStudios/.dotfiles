@@ -8,7 +8,7 @@
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
 //! Promoting a line to work stays `notes ptask <project> --owner agent add`, which leaves the line in
 //! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file, and
-//! past [`CAP`] lines a write closes the oldest one not tagged `#want/human` the same way ([`evict`]).
+//! past [`CAP`] lines a write closes the oldest one that is not board work the same way ([`evict`]).
 
 use crate::admission;
 use crate::config::Profile;
@@ -714,20 +714,17 @@ fn remove_line(
 /// human's answer to ask EEjIa8: a cap, no age limit).
 // limit(size): bounds one file a person reads; no work waits on it
 const CAP: usize = 100;
-/// The tag of a line the human wants kept: the cap never closes one. [`board_work`] refuses a new
-/// one, so only lines kept before it did carry it.
-const KEEP_TAG: &str = "#want/human";
 /// The proof an eviction is logged with.
 const EVICTED: &str = "note:evicted at cap";
 
-/// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`] that is
+/// While `path` holds more than [`CAP`] lines, close its oldest line that is
 /// not board work ([`board_work`] on its stored words, what `--check` answers for them; a verify
 /// gap needs the `#from/` that [`one_line`] dropped, so that leg cannot fire here) through
 /// [`remove_line`]. A board-work
 /// line got here before the gate refused its kind: evicted, it is lost unfiled (2026-12-30: the cap
 /// closed 117 such lines across three projects, ar-12978), so it stays until it is filed and
 /// closed. Lines are appended in order, so the first is the oldest and the last is the one just
-/// written, which is never evicted: when every older line is kept, the file stays over the cap.
+/// written, which is never evicted: when every older line is board work, the file stays over the cap.
 /// The caller holds the improvements lock.
 fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
     loop {
@@ -744,11 +741,7 @@ fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
         // The last line is the one just written: it is never its own eviction.
         let mut oldest = None;
         for &(i, l) in &lines[..lines.len() - 1] {
-            if !l
-                .split_whitespace()
-                .any(|w| w.eq_ignore_ascii_case(KEEP_TAG))
-                && board_work(p, &l[2..], None)?.is_none()
-            {
+            if board_work(p, &l[2..], None)?.is_none() {
                 oldest = Some(i);
                 break;
             }
