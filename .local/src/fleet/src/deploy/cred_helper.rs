@@ -59,13 +59,23 @@ fn missing_program(value: &str, cmds: Option<&str>) -> Option<String> {
     if !shell {
         let name = format!("credential-{word}");
         let gone = !word.is_empty() && !cmds?.lines().any(|c| c == name);
-        return gone.then(|| format!("git-{name}"));
+        let program = format!("git-{name}");
+        return (gone && !installed(&program)).then_some(program);
     }
     let path = ["~/", "$HOME/", "${HOME}/"]
         .iter()
         .find_map(|p| word.strip_prefix(p))
         .map_or(word.clone(), |rest| format!("{}/{rest}", home()));
     (path.starts_with('/') && !agent_core::paths::executable(Path::new(&path))).then_some(path)
+}
+
+/// git lists the helpers on the caller's PATH, and over ssh that has no ~/.local/bin: look where
+/// helpers are installed before calling one gone.
+fn installed(program: &str) -> bool {
+    let user = format!("{}/.local/bin", home());
+    [user.as_str(), "/usr/local/bin", "/opt/homebrew/bin"]
+        .iter()
+        .any(|dir| agent_core::paths::executable(&Path::new(dir).join(program)))
 }
 
 /// The command word of a shell command: the first after any `NAME=value` settings, its quotes removed.

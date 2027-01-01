@@ -332,6 +332,19 @@ merged_not_checked_out() {
   assert_output --partial 'names git-credential-no-such-helper, which is not there'
 }
 
+@test "HELPER: a helper in ~/.local/bin is there for a caller whose PATH lacks that directory" {
+  git -C "$PRIV" config credential.helper sandboxed
+  run env PATH=/usr/local/bin:/usr/bin:/bin "$DRIFT"
+  assert_failure
+  assert_output --partial 'names git-credential-sandboxed, which is not there'
+
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\n' > "$HOME/.local/bin/git-credential-sandboxed"
+  chmod +x "$HOME/.local/bin/git-credential-sandboxed"
+  run env PATH=/usr/local/bin:/usr/bin:/bin "$DRIFT" --quiet
+  assert_success
+}
+
 @test "HELPER: a fault in the user's own config, which both repos read, is one finding" {
   git config --file "$SANDBOX/user.gitconfig" credential.helper /no/such/helper
 
