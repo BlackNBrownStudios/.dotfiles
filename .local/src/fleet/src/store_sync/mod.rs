@@ -15,8 +15,8 @@ pub mod renumber;
 pub mod settle;
 pub mod twins;
 
-use agent_core::scratch::RunDir;
 use crate::hold::text::field_of as field;
+use agent_core::scratch::RunDir;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
