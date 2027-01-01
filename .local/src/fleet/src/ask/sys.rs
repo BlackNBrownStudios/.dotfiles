@@ -636,7 +636,10 @@ mod tests {
             },
         );
         assert_eq!((r.code, r.out.as_str()), (3, "hello\n"));
-        assert_eq!(plain(&["no-such-program-here"]).code, EX_NO_RUN);
+        assert_eq!(
+            run(&["no-such-program-here"], &Opt::default()).code,
+            EX_NO_RUN
+        );
     }
 
     #[test]

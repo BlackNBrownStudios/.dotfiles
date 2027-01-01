@@ -38,8 +38,17 @@ fn item_name(p: &str) -> &str {
     }
 }
 
+/// The one-file path of the log whose segment `p` is (`a/log.d/<segment>.ext` gives `a/log.ext`), none for any other path.
+fn one_file(p: &str) -> Option<String> {
+    let (dir, name) = p.rsplit_once('/')?;
+    let (log, ext) = (dir.strip_suffix(".d")?, name.rsplit_once('.')?.1);
+    Some(format!("{log}.{ext}"))
+}
+
 /// The dirty paths to commit before a merge of `changed` (the paths it changes): each one it changes, and an
-/// untracked queue file of an item it changes, since a move of that item across state dirs would else lose it.
+/// untracked queue file of an item it changes, since a move of that item across state dirs would else lose it. A log
+/// moved into its segments (agent-core seglog adopt) is such a move too: its new segments go in with the delete of the
+/// one-file path, or an older peer's append to that path conflicts with a bare delete (ar-13264).
 fn to_commit(changed: &[String], tracked: &HashSet<String>, dirty: &[String]) -> Vec<String> {
     let changed_set: HashSet<&str> = changed.iter().map(String::as_str).collect();
     let want: HashSet<&str> = changed
@@ -52,6 +61,8 @@ fn to_commit(changed: &[String], tracked: &HashSet<String>, dirty: &[String]) ->
         .filter(|p| {
             changed_set.contains(p.as_str())
                 || (p.starts_with("queue/") && want.contains(item_name(p)) && !tracked.contains(*p))
+                || (one_file(p).is_some_and(|o| changed_set.contains(o.as_str()))
+                    && !tracked.contains(*p))
         })
         .cloned()
         .collect()
@@ -292,6 +303,25 @@ mod tests {
         assert_eq!(
             to_commit(&changed, &tracked, &dirty),
             ["asks/a.md", "queue/running/20261231-000000-ar-1.md"]
+        );
+    }
+
+    #[test]
+    fn a_new_segment_commits_when_the_merge_changes_the_log_it_came_from() {
+        let changed = vec!["sessions/log.jsonl".to_string()];
+        let tracked: HashSet<String> = ["sessions/log.d/h-1.jsonl".to_string()].into();
+        let dirty: Vec<String> = [
+            "sessions/log.d/h-1.jsonl",
+            "sessions/log.d/h-2.jsonl",
+            "sessions/log.d/h-2.txt",
+            "sessions/log.jsonl",
+            "sessions/other.d/h-2.jsonl",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(
+            to_commit(&changed, &tracked, &dirty),
+            ["sessions/log.d/h-2.jsonl", "sessions/log.jsonl"]
         );
     }
 

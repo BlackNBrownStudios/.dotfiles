@@ -158,7 +158,7 @@ impl Fleet {
 /// agent-panel lists every harness, and the record's `claude` field is a Claude conversation restore
 /// reopens, so only harness claude rows are joined.
 pub(super) fn record_here() -> bool {
-    let panes = agent_core::store::dispatch_dir().join("panes");
+    let panes = super::restore::panes_dir();
     let lock = fs::create_dir_all(&panes).and_then(|()| File::create(panes.join(".lock")));
     let Ok(lock) = lock.and_then(|f| f.lock().map(|()| f)) else {
         say(TOOL, "record: cannot lock the pane records");
@@ -819,7 +819,7 @@ fn pull_here(dir: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fleet_base::test_util::{write, Scratch};
+    use fleet_base::test_util::{calls::Script, write, Scratch};
 
     #[test]
     fn a_world_joins_its_claude_panes_and_lists_the_rest_empty() {
@@ -903,5 +903,81 @@ mod tests {
             samples("100 1 2 -\n699 1 2 -\nshort\n", 700, "3 4 -"),
             "699 1 2 -\n700 3 4 -\n"
         );
+    }
+
+    /// One minute's record of `hub`, whose server answers as INST (empty: none answers) with one pane, that of
+    /// conversation ID; the pages it sent. `joined` false: agent-panel's list did not read.
+    fn minute(panes: &Path, inst: &str, id: &str, joined: bool) -> Vec<String> {
+        let s = Script::new();
+        let gone = i32::from(inst.is_empty());
+        s.env("FLEET_BOOT_TIME", "1")
+            .on("tmux -L hub display-message", gone, inst, "")
+            .ok("tmux -L hub list-panes", "%1\ts\tw\t/a\n")
+            .ok("logger", "")
+            .ok("agent-notify", "");
+        let row = format!(r#"{{"pane":"hub/%1","session_id":"{id}"}}"#);
+        let panel = json::slurp(&row, "panel").unwrap();
+        record_world(panes, "hub", joined.then_some(panel.as_slice()));
+        let paged = s.log().into_iter();
+        paged.filter(|l| l.starts_with("agent-notify")).collect()
+    }
+
+    /// The conversation of the first pane FILE records, none when there is no such file.
+    fn first(panes: &Path, file: &str) -> Option<String> {
+        let doc = json::parse(&fs::read_to_string(panes.join(file)).ok()?)?;
+        Some(doc.at("panes").items().first()?.at("claude").text())
+    }
+
+    #[test]
+    fn a_dead_server_pages_once_and_its_last_record_is_kept_for_restore() {
+        let d = Scratch::new("record-dead");
+        assert!(minute(&d.0, "10 1000\n", "c1", true).is_empty());
+        // a list that did not read keeps the last record
+        assert!(minute(&d.0, "10 1000\n", "c2", false).is_empty());
+        assert_eq!(first(&d.0, "hub.json").as_deref(), Some("c1"));
+        // the death shows without the list too
+        let paged = minute(&d.0, "", "c2", false);
+        let died = "agent-notify -p high -t tmux hub server died 1 conversation(s) were on it";
+        assert!(paged.len() == 1 && paged[0].starts_with(died), "{paged:?}");
+        assert_eq!(first(&d.0, "hub.lost.json").as_deref(), Some("c1"));
+        assert!(!d.0.join("hub.json").exists());
+        assert!(minute(&d.0, "", "c2", true).is_empty());
+    }
+
+    #[test]
+    fn a_restart_between_two_records_is_a_death_and_an_empty_one_keeps_the_lost_record() {
+        let d = Scratch::new("record-restart");
+        minute(&d.0, "10 1000\n", "c1", true);
+        assert_eq!(minute(&d.0, "11 2000\n", "", true).len(), 1);
+        assert_eq!(first(&d.0, "hub.lost.json").as_deref(), Some("c1"));
+        assert_eq!(first(&d.0, "hub.json").as_deref(), Some(""));
+        let paged = minute(&d.0, "", "", true);
+        assert!(paged[0].contains("died 0 conversation(s)"), "{paged:?}");
+        assert_eq!(first(&d.0, "hub.lost.json").as_deref(), Some("c1"));
+        assert!(!d.0.join("hub.json").exists());
+    }
+
+    #[test]
+    fn the_minute_record_walks_again_only_while_wakes_are_owed_and_the_budget_has_room() {
+        let d = Scratch::new("record-tick");
+        fs::create_dir_all(d.0.join("panes")).unwrap();
+        let walked = |rc: i32, room: &str| {
+            let s = Script::new();
+            s.env("FLEET_DISPATCH_DIR", &d.0.to_string_lossy())
+                .on("agent-core wake room", rc, room, "")
+                .ok(
+                    "systemctl --user start --no-block fleet-restore.service",
+                    "",
+                );
+            restore_tick();
+            s.count("systemctl") > 0
+        };
+        assert!(!walked(0, "3\n"));
+        write(&d.0.join("panes/.restore-owed"), "2\n");
+        assert!(walked(0, "3\n"));
+        // no room, a budget that does not read and one that names no number start nothing
+        for (rc, room) in [(0, "0\n"), (2, "3\n"), (0, "")] {
+            assert!(!walked(rc, room), "{rc} {room:?}");
+        }
     }
 }
