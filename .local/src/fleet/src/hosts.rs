@@ -1,12 +1,10 @@
 //! The fleet roster: home-config's `ansible/inventory.yml` read as the fleet's hosts, its fetch, and
-//! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The
-//! panel walk stays in that lib: it runs ssh and tmux; the ssh path is `host_ssh.rs`.
+//! the worker panel file. The ssh path is `host_ssh.rs`, the panel's read and walk
+//! `worker_rows.rs` and `sessions/collect/remote.rs`, the verbs `core_cli/hosts.rs`.
 //!
-//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS and _FH_PANEL_SECS) are [`DEFAULTS`];
+//! The defaults (FLEET_HOSTS_GROUP and FLEET_CI_HOSTS_GROUP) are [`DEFAULTS`];
 //! [`Cfg::from_env`] reads each from the environment and falls back to it, so a Rust caller
-//! (fleet-bench's worktrees op) reads the roster with no bash. The lib keeps its own copies of the
-//! two other bash tools read (FLEET_HOSTS_GROUP, FLEET_FETCH_SECS); `agent-core hosts default NAME`
-//! is what tests/unit/fleet_hosts.bats holds them to.
+//! (fleet-bench's worktrees op) reads the roster with no bash.
 
 use agent_core::files::{flock_within, Mode};
 use agent_core::files::{touch, with_suffix};
@@ -96,33 +94,36 @@ pub struct Timing {
 }
 
 /// Each roster setting's environment name and default.
-pub const DEFAULTS: [(&str, &str); 4] = [
+pub const DEFAULTS: [(&str, &str); 2] = [
     ("FLEET_HOSTS_GROUP", "fleet_workers"),
     // home-config's group of hosts that run CI
     ("FLEET_CI_HOSTS_GROUP", "ci_hosts"),
-    // seconds a fetch may take before the roster stays as last fetched
-    ("FLEET_FETCH_SECS", "20"),
-    // seconds a worker's panel read may run, which a `ran past` note names (fleet-hosts.sh's own line)
-    ("_FH_PANEL_SECS", "45"),
 ];
 
-/// A roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence.
 /// The prefix of what the roster reads say (`crate::said`).
 const TOOL: &str = "fleet-hosts";
+/// A roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence.
 const ROSTER_FRESH_SECS: u64 = 900; // mechanism: a roster younger than one pass cadence is read as it is
 /// Seconds after a failed fetch before a read tries again.
 const ROSTER_RETRY_SECS: u64 = 60; // mechanism: one retry a minute
+/// What a roster read fetches by.
+pub const TIMING: Timing = Timing {
+    fetch_secs: FETCH_SECS,
+    max_secs: ROSTER_FRESH_SECS,
+    retry_secs: ROSTER_RETRY_SECS,
+};
+
+/// Seconds a fetch may take before the roster stays as last fetched.
+// measured: 75 fetches on the workstation, 2027-01-01, p99 1.07s
+pub const FETCH_SECS: u64 = 20;
+/// The seconds a worker's panel read may run, which a `ran past` note names: fleet-sessions' walk, a
+/// dispatch pass and an ask's lookup bound it alike. Text, as `timeout`'s argument.
+// measured: 23 reads of ctl-hel1, the slowest worker, 2027-01-01, p99 4.98s
+pub const PANEL_SECS: &str = "45";
 
 /// The default of the setting named `name`.
 pub fn default_of(name: &str) -> Option<&'static str> {
     crate::table_default(&DEFAULTS, name)
-}
-
-/// The seconds a worker's panel read may run: `_FH_PANEL_SECS` from the environment when set, else its
-/// default, so fleet-sessions' walk and a dispatch start bound it alike with no bash export.
-pub fn panel_secs() -> String {
-    crate::env_set("_FH_PANEL_SECS")
-        .unwrap_or_else(|| default_of("_FH_PANEL_SECS").unwrap_or_default().to_string())
 }
 
 /// What the roster verbs read from the environment.
@@ -131,8 +132,6 @@ pub struct Cfg {
     pub inventory: Option<PathBuf>,
     pub group: String,
     pub ci_group: String,
-    /// Err names the time variable that is not a whole number of seconds.
-    pub timing: Result<Timing, String>,
 }
 
 /// The variable's value, else its default.
@@ -143,12 +142,6 @@ fn env_or(k: &str) -> String {
     }
 }
 
-fn env_secs(k: &str) -> Result<u64, String> {
-    let v = env_or(k);
-    v.parse()
-        .map_err(|_| format!("{k} is {v}, not a whole number of seconds"))
-}
-
 impl Cfg {
     pub fn from_env() -> Cfg {
         Cfg {
@@ -157,13 +150,6 @@ impl Cfg {
                 .map(PathBuf::from),
             group: env_or("FLEET_HOSTS_GROUP"),
             ci_group: env_or("FLEET_CI_HOSTS_GROUP"),
-            timing: (|| {
-                Ok(Timing {
-                    fetch_secs: env_secs("FLEET_FETCH_SECS")?,
-                    max_secs: ROSTER_FRESH_SECS,
-                    retry_secs: ROSTER_RETRY_SECS,
-                })
-            })(),
         }
     }
 }
@@ -334,13 +320,7 @@ pub fn text(cfg: &Cfg) -> Option<String> {
         );
         return None;
     };
-    match &cfg.timing {
-        Ok(t) => fresh(&hc, &rf, t),
-        Err(e) => {
-            crate::said::say(TOOL, e);
-            return None;
-        }
-    }
+    fresh(&hc, &rf, &TIMING);
     let out = fleet_base::output(
         agent_core::forge::remote::git_cmd(&hc, &["show", &format!("{rf}:ansible/inventory.yml")])
             .stdin(Stdio::null())
@@ -631,8 +611,8 @@ pub fn list(cfg: &Cfg, group: &str) -> Vec<Value> {
     text(cfg).map_or_else(Vec::new, |t| hosts_of(&t, group))
 }
 
-/// The fleet roster, one JSON object a line: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's
-/// once-per-shell copy, or a test's) when it holds one, else read now. A caller that starts others
+/// The fleet roster, one JSON object a line: the caller's FLEET_HOSTS_JSON (a parent's read,
+/// or a test's) when it holds one, else read now. A caller that starts others
 /// that read it hands them this text as their FLEET_HOSTS_JSON.
 pub fn roster_text() -> String {
     std::env::var("FLEET_HOSTS_JSON").unwrap_or_else(|_| {
@@ -675,7 +655,7 @@ pub fn but(rows: &[Value], me: &str) -> Vec<String> {
     names.filter(|n| n != me).collect()
 }
 
-/// The names on the roster but this machine's (fleet-hosts.sh fleet_peers). A machine with no
+/// The names on the roster but this machine's. A machine with no
 /// home-config has no peers; a roster that does not read is an error, so it is not taken for that.
 pub fn peers(cfg: &Cfg) -> Result<Vec<String>, String> {
     Ok(but(&rows(cfg)?, &this_host()))
@@ -1012,10 +992,7 @@ all:
     #[test]
     fn each_setting_has_one_default_and_an_unknown_name_has_none() {
         assert_eq!(default_of("FLEET_HOSTS_GROUP"), Some("fleet_workers"));
-        assert_eq!(default_of("FLEET_FETCH_SECS"), Some("20"));
-        assert!(DEFAULTS
-            .iter()
-            .all(|(k, v)| !k.ends_with("_SECS") || v.parse::<u64>().is_ok()));
+        assert_eq!(default_of("FLEET_CI_HOSTS_GROUP"), Some("ci_hosts"));
         assert_eq!(default_of("FLEET_NOT_A_SETTING"), None);
     }
 
@@ -1028,7 +1005,6 @@ all:
             inventory: Some(inv),
             group: "fleet_workers".into(),
             ci_group: "ci_hosts".into(),
-            timing: Err(String::new()),
         };
         assert_eq!(names(&cap(&cfg)), ["here"]);
         assert_eq!(ci_only(&cfg, "fleet_workers", "ci_hosts"), ["builder"]);

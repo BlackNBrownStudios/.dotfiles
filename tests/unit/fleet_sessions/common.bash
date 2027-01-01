@@ -64,26 +64,21 @@ SS
   chmod +x "$SANDBOX/bin/fleet-lease"
   : > "$SANDBOX/lease-held"
   export FLEET_LEASE="$SANDBOX/bin/fleet-lease"
-  # This machine is state, as in sandbox_fleet, never the host it runs on: sourced unpinned, fleet-hosts.sh
-  # sets FLEET_HOST to the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
+  # This machine is state, as in sandbox_fleet, never the host it runs on: unset, FLEET_HOST is
+  # the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
   # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
   export FLEET_STATE_FILE="$XDG_STATE_HOME/fleet/state.json"
   # Marked before a test sets one, so its plain assignment reaches the binary.
   export MAIN_CACHE MAIN_STALE_HOURS FLEET_IDLE_MIN FLEET_SHELL_STALE_MIN
-  # Shared libs whose functions some tests call themselves
-  local lib
-  for lib in origin-repo fleet-worker-panel; do
-    source_untraced "$REPO_ROOT/.local/lib/$lib.sh"
-  done
 }
 
 # A checkout's git facts are agent-core's (src/checkout_work.rs); the tests ask them by these names.
-# A submodule's superproject base is the panel's wp_base, as wp_git passes it.
+# A submodule's superproject base is its origin/main here.
 super_base() {
   local sup
   sup=$(git -C "$1" rev-parse --show-superproject-working-tree 2>/dev/null)
-  [ -z "$sup" ] || wp_base "$sup"
+  [ -z "$sup" ] || git -C "$sup" rev-parse --abbrev-ref --verify -q origin/main
 }
 ahead_paths() { agent-core checkout ahead-paths "$@"; }
 ahead_files() { ahead_paths "$@" | grep -c . || true; }
