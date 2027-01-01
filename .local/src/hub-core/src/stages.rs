@@ -22,7 +22,7 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::reading::{self, State};
 use crate::session_actions::Runner;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 use crate::vocab::{Level, HUMAN, NOT_YET};
 
 pub mod page;
@@ -143,6 +143,8 @@ impl Row for Project {
     ];
     const STATES: &'static [&'static str] = &["all", FAILING, MET, NOT_READ];
     const FACETS: &'static [&'static str] = &["type", "stage"];
+    const KEY: &'static [&'static str] = &["project"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("failing", Sum::Count), ("filed", Sum::Count)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage", "met", "failing"];
@@ -226,6 +228,7 @@ impl Row for Requirement {
     const COLUMNS: &'static [&'static str] = &["stage", "applies", "requirement", "check", "by"];
     const STATES: &'static [&'static str] = &["all", TEST, HUMAN, NOT_YET];
     const FACETS: &'static [&'static str] = &["stage", "applies", "check"];
+    const KEY: &'static [&'static str] = &["stage", "requirement"];
     const LEAD: &'static str = "requirement";
     const GLANCE: &'static [&'static str] = &["stage", "applies", "check"];
     const LEGEND: &'static [(&'static str, &'static str)] = &[

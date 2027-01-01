@@ -18,8 +18,8 @@ use crate::daily;
 use crate::md;
 use crate::project_tasks::Pick;
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::{bail, Result};
-use chrono::Local;
 use std::fs;
 
 /// The human text of a task line — checkbox, `#c1026` created tag (or a legacy `(Nd)`
@@ -119,12 +119,7 @@ fn take_first(content: &str, pick: &Pick) -> Option<(String, String)> {
 
 /// The line a moved task lands as: retagged, re-stamped from its ORIGINAL origin date so the
 /// age survives the move, and still in progress when it was.
-fn moved_line(
-    line: &str,
-    tag: Option<&str>,
-    untag: bool,
-    today: chrono::NaiveDate,
-) -> Result<String> {
+fn moved_line(line: &str, tag: Option<&str>, untag: bool, today: Day) -> Result<String> {
     let origin = md::find_since(line, today).unwrap_or(today);
     let (text, prio) = task_text(line);
     let new_text = if untag {
@@ -163,7 +158,7 @@ pub fn mv(
         bail!("no open focus item matches '{pick}'");
     };
 
-    let new_line = moved_line(&line, tag, untag, Local::now().date_naive())?;
+    let new_line = moved_line(&line, tag, untag, day::today())?;
 
     let dest_name = to.map(str::trim).filter(|d| !d.is_empty());
     match dest_name {
@@ -310,7 +305,7 @@ after
     #[test]
     fn moved_line_keeps_its_original_age() {
         let (_rest, line) = take_first(NOTE, &Pick::Words("ship the thing".into())).unwrap();
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 7, 21).unwrap();
+        let today = day::new(2026, 7, 21).unwrap();
         // re-stamped from the ORIGINAL origin, so the created date survives the move
         let out = moved_line(&line, None, true, today).unwrap();
         assert!(out.contains("#c0718"));
@@ -322,7 +317,7 @@ after
 
     #[test]
     fn moved_line_stays_in_progress() {
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        let today = day::new(2026, 11, 18).unwrap();
         let out = moved_line("- [/] wire it up #c1117 #high", None, false, today).unwrap();
         assert_eq!(out, "- [/] wire it up #c1117 #high");
     }

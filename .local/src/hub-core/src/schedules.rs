@@ -224,6 +224,7 @@ impl Row for Schedule {
         "no-purpose",
     ];
     const FACETS: &'static [&'static str] = &["kind", "state", "repo", "result"];
+    const KEY: &'static [&'static str] = &["kind", "name", "repo"];
     const LEAD: &'static str = "name";
     // How often it runs and when it last did: a streak repeats across most rows that pass.
     const GLANCE: &'static [&'static str] = &["state", "schedule", "last"];

@@ -11,7 +11,7 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::projects::Card;
 use crate::session_actions::Runner;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 /// One scored window as notes-cli lists it (agent-core [`board_feed::Past`]), with its page link.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -85,6 +85,9 @@ impl Row for Past {
     ];
     const STATES: &'static [&'static str] = &["all", "on time", "late"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["version"];
+    const SUMS: &'static [(&'static str, Sum)] =
+        &[("delivered", Sum::Count), ("dropped", Sum::Count)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "version";
     const GLANCE: &'static [&'static str] = &["delivered", "timing"];
@@ -161,6 +164,7 @@ impl Row for LastScore {
     const COLUMNS: &'static [&'static str] = &["project", "version", "line"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["project", "version"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["version", "line"];
 
