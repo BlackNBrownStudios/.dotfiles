@@ -80,6 +80,25 @@ use route::route_owner;
 mod share;
 pub(crate) use share::{FIXED_SHARE_S, POLL_SHARE_S, SHARE_ENV};
 
+/// What the wrapper answers ARGS with under GH_SHARE_S=SECS, FETCH its request: for a caller's test of what it shares.
+#[cfg(test)]
+pub(crate) fn shared_read(
+    dir: &Path,
+    args: &[String],
+    secs: u64,
+    fetch: impl FnOnce() -> Vec<u8>,
+) -> Option<Vec<u8>> {
+    match share::look(dir, args, i64::try_from(secs).ok()) {
+        share::Look::Off => None,
+        share::Look::Hit(out) => Some(out),
+        share::Look::Miss(slot) => {
+            let out = fetch();
+            slot.keep(&out);
+            Some(out)
+        }
+    }
+}
+
 /// gh's stderr on a 5xx, on an empty or cut-off reply, or on a request that got no reply for a
 /// transient cause: Go's `Get "https://...": <cause>` (a timeout, a reset, a refused or dropped
 /// connection, DNS) and gh's own line for a failed DNS lookup. A certificate or proxy error is not

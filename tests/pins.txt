@@ -72,6 +72,8 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 # Why: hub_kept_views_mod.bats reads the mod lines in app.rs and tests.rs; without a pin a PR that drops one goes green and only the merge queue fails it (ar-12471). The two ! files only name a fixture tests.rs.
 .local/src/hub-tui/src/app.rs  unit/hub_kept_views_mod.bats
 .local/src/hub-tui/src/app/tests.rs  unit/hub_kept_views_mod.bats !unit/lint_policy_defaults.bats !unit/shape_grow.bats
+# Why: #8267 added a gh call to the checks watch, its PR ran no agent_land file, and the merge queue failed it (run 53169639377, ar-13439); fleet_states_doc reads shepherd's checks.rs.
+.local/src/fleet/src/land/checks.rs  unit/agent_land/ !unit/fleet_states_doc.bats
 # Why, for each line below: two or more PRs broke the test by their own change and only the merge queue showed it, 2026-12-29 to 12-31 (ar-13158).
 # The landing's exact call order and its checks step (#7221, #7793).
 .local/src/fleet/src/land/run/  unit/agent_land/agent_land_body_shape.bats
