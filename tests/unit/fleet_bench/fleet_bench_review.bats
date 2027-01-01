@@ -415,6 +415,35 @@ gate_runs_of() {
   assert_output '[["Assets/Games/Duel","Assets/Games/Hub","docs","other"],3,1,30,1,4,2]'
 }
 
+# ar-13405: the App's hourly budget ran out mid-review, and 45 PRs whose merge commits the checkout held went uncounted
+@test "review: a merge commit's paths come from the repo's checkout, so a PR counts while GitHub's API refuses the read" {
+  stub_review
+  sections_map
+  merged_pr s1 7 35 -3000
+  gate_runs_of 7
+  local co="$SANDBOX/o/r" sha
+  mkdir -p "$co/docs"
+  git -C "$co" init -q
+  git -C "$co" remote add origin https://github.com/o/r.git
+  git -C "$co" commit -q --allow-empty -m base
+  echo x > "$co/docs/a.md"
+  git -C "$co" add docs/a.md
+  git -C "$co" commit -qm docs
+  sha=$(git -C "$co" rev-parse HEAD)
+  jq -c --arg s "$sha" '.mergeCommit.oid = $s' "$GHD/pr-7.json" > "$SANDBOX/p" && mv "$SANDBOX/p" "$GHD/pr-7.json"
+  export PROJECT_MAP_FILE="$SANDBOX/paths-map.json"
+  # NEGATIVE CONTROL: with no checkout on the map the API is the only source, and its refusal fails the review
+  echo '{}' > "$PROJECT_MAP_FILE"
+  BENCH_NOW=$T0 run "$SUBJECT" review
+  assert_failure
+  assert_output --partial 'cannot count o/r#7'
+  jq -cn --arg d "$co" '{paths: {($d): "r"}}' > "$PROJECT_MAP_FILE"
+  BENCH_NOW=$T0 run "$SUBJECT" review
+  assert_success
+  run jq -c '[.number, .sections]' "$FLEET_BENCH_DIR/pr-ci.jsonl"
+  assert_output '[7,["docs"]]'
+}
+
 @test "review: a repo with no sections makes no extra call and keeps its row shape" {
   stub_review
   merged_pr s1 7 35
