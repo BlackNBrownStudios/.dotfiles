@@ -141,7 +141,7 @@ fn detail(r: &mut RawRow, line: &str) -> bool {
 
 /// The id token of the trailing `<!-- -->` marker: agent-core's one reader.
 fn marker_token(line: &str) -> Option<&str> {
-    agent_core::sheet_rows::marker_token(line, "id:")
+    agent_core::sheet_rows::marker_value(line, "id:")
 }
 
 /// `[a-z0-9]+-[0-9]+` at the start of `s`: its length.

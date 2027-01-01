@@ -289,18 +289,17 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_token_skips_a_bare_key_and_reads_the_first_with_a_value() {
+    fn a_marker_value_skips_a_bare_key_and_a_marker_token_keeps_it() {
+        let v = |l: &str| marker_value(l, "id:");
+        assert_eq!(v("- [ ] x <!-- id: by:me id:ar-5 -->"), Some("ar-5"));
+        assert_eq!(v("- [ ] x <!-- by:me id:ab-3 at:now -->"), Some("ab-3"));
         assert_eq!(
-            marker_token("- [ ] x <!-- id: by:me id:ar-5 -->", "id:"),
-            Some("ar-5")
-        );
-        assert_eq!(
-            marker_token("- [ ] x <!-- by:me id:ab-3 at:now -->", "id:"),
-            Some("ab-3")
+            marker_token("- [ ] x <!-- dropped: -->", "dropped:"),
+            Some("")
         );
         // NEGATIVE CONTROL: a bare key, or no marker at the end, reads nothing
-        assert_eq!(marker_token("- [ ] x <!-- id: -->", "id:"), None);
-        assert_eq!(marker_token("- [ ] x id:ar-5", "id:"), None);
+        assert_eq!(v("- [ ] x <!-- id: -->"), None);
+        assert_eq!(v("- [ ] x id:ar-5"), None);
     }
 
     #[test]

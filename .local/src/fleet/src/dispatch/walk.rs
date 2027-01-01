@@ -164,9 +164,7 @@ pub fn sig_text(text: &str) -> String {
 /// The rank of the row's priority tag (agent-core's reader: a whole tag, any case, the most urgent
 /// of several), else the row grammar's default.
 pub fn prio(text: &str) -> usize {
-    agent_core::md::priority_index(text)
-        .or_else(|| agent_core::priority::rank(agent_core::priority::row_default()))
-        .unwrap_or(0)
+    agent_core::priority::rank(agent_core::md::priority_word(text)).unwrap_or(0)
 }
 
 /// The queue priority a row asks for; the lowest word is high on a cleanup row
