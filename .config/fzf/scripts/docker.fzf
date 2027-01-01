@@ -47,3 +47,4 @@ CTRL-T (top) │ CTRL-ALT-X (rm -f)      │ CTRL-/ (toggle preview)' \
     --bind 'ctrl-/:change-preview-window(80%|hidden|)' \
     --preview-window bottom,follow \
     --preview 'docker logs --follow --tail=500 {2}' "$@"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

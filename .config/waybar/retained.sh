@@ -79,3 +79,4 @@ _bar_read() {
     printf 'no %s\n' "$RETAINED_WHY"
   fi
 }
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views
