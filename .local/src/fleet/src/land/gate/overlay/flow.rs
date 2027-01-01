@@ -248,7 +248,7 @@ impl Fx {
     }
 
     /// The gate passed; what it said.
-    fn passed(&mut self) -> String {
+    pub(super) fn passed(&mut self) -> String {
         let (got, said) = self.land();
         assert_eq!(got, Ok(()), "said: {said:?}");
         said.join("\n")
@@ -1062,7 +1062,7 @@ fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
 }
 
 /// A fleet-core artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
-fn artifact(d: &str, fleet: &str) {
+pub(super) fn artifact(d: &str, fleet: &str) {
     exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
     let ids = format!(
         "{}\n.github/actions/fleet-bin/fleet-bin.sh missing\n.local/src/fleet {fleet}\n",
