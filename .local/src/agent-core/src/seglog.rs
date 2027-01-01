@@ -56,6 +56,17 @@ impl Log {
         })
     }
 
+    /// Whether the log is there, as its one-file path or as segments.
+    pub fn exists(&self) -> Result<bool> {
+        let is = |p: &Path, kind: fn(&fs::Metadata) -> bool| match fs::metadata(p) {
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                Ok(false)
+            }
+            found => found.map(|m| kind(&m)),
+        };
+        Ok(is(&self.single, fs::Metadata::is_file)? || is(&self.dir, fs::Metadata::is_dir)?)
+    }
+
     /// `text` added to `host`'s live segment as whole lines (a missing last newline is added),
     /// sealing the segment first when it holds `cap` bytes or more. The log's directory is made when
     /// missing; the store directory it sits in is the caller's to make.
@@ -208,8 +219,10 @@ mod tests {
     fn a_live_segment_at_the_cap_is_sealed_and_never_written_again() {
         let d = Scratch::new("seglog-seal");
         let l = log(&d);
+        assert!(!l.exists().unwrap());
         l.append("razer", "one\n", 4).unwrap();
         assert_eq!(l.segments().unwrap(), ["live-razer.log"]);
+        assert!(l.exists().unwrap());
         l.append("razer", "two", 4).unwrap();
         let names = l.segments().unwrap();
         assert_eq!(names.len(), 2, "{names:?}");
