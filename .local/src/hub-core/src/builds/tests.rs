@@ -1113,7 +1113,7 @@ fn a_run_waiting_on_approval_is_queued_never_red() {
 }
 
 #[test]
-fn a_graph_with_no_stages_says_they_are_unknown_not_that_a_read_failed() {
+fn a_graph_with_no_stages_says_no_data_not_that_a_read_failed() {
     use crate::view::{Part, Tone};
     let why = "the workflow file lists no jobs: stages unknown";
     let parts = page::stages(&run_page::Stages {
@@ -1125,7 +1125,7 @@ fn a_graph_with_no_stages_says_they_are_unknown_not_that_a_read_failed() {
     };
     assert_eq!(
         (tiles[0].label.full(), tiles[0].value.full(), tiles[0].tone),
-        ("Stages", "Unknown", Tone::Warn)
+        ("Stages", "No data", Tone::Warn)
     );
     assert_eq!(tiles[0].sub[0].text.full(), why);
     // NEGATIVE CONTROL: stages read from the file draw no such tile.

@@ -8,6 +8,7 @@ use agent_core::fmt::dur_secs;
 
 use super::{Builds, ClassTotal, Run as Ran, Scope, STALE_SECS};
 use crate::display::Shown;
+use crate::reading::{upper_first, NO_DATA};
 use crate::run_detail::{self, JobRow, RunDetail};
 use crate::run_page::{Artifacts, Chain, Changes, Page, Stages, TestsPart};
 use crate::table::{Row as _, Summary};
@@ -389,7 +390,9 @@ pub(super) fn stages(s: &Stages) -> Vec<Part> {
     let mut parts = vec![];
     if !s.note.is_empty() {
         parts.push(Part::Tiles {
-            tiles: vec![Tile::figure("Stages", "Unknown", Tone::Warn).noted(s.note.full())],
+            tiles: vec![
+                Tile::figure("Stages", &upper_first(NO_DATA), Tone::Warn).noted(s.note.full())
+            ],
         });
     }
     let mut rows = vec![];
