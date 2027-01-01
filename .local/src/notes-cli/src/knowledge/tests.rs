@@ -1,5 +1,7 @@
 use super::*;
 
+mod pass;
+
 fn vault(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("notes-knowledge-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
