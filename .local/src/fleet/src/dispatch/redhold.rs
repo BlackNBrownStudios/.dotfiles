@@ -11,7 +11,7 @@ use super::key_text;
 use super::switch::Pass;
 use super::sys::{forge_pr, last_line, logline, pr_dir, split_ref};
 use crate::ask::sys::{run, Opt};
-use crate::land::gate::redmain::ask;
+use crate::land::gate::red_main_ask;
 use crate::queue::writers::on_path;
 use fleet_base::json::Value;
 
@@ -42,7 +42,7 @@ pub(super) fn red_hold(pass: &mut Pass, slug: &str, it: &Value, pr: &str, head: 
 /// before it enqueues; an interrupted read leaves the red standing (ar-12648).
 fn still_red(repo: &str, base: &str, dir: &str) -> Option<String> {
     let tip;
-    let mut words = ask(repo, base).to_vec();
+    let mut words = red_main_ask(repo, base).to_vec();
     let mut opt = Opt {
         capture_err: true,
         ..Opt::default()

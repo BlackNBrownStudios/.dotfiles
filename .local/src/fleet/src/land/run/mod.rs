@@ -1,6 +1,6 @@
 //! A landing: the steps of `agent-land <pr>`, over the gates (`super::gate`), the merge queue, the checks and the
 //! forge. `Land` is one landing's state; each step is a method in the file of its subject, and a step that stops the
-//! landing returns a [`Stop`], which [`main`] prints, records and turns into the exit.
+//! landing returns a [`Stop`](super::gate::Stop), which [`main`] prints, records and turns into the exit.
 
 mod after;
 mod args;
@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use super::gate::ctx::{cut, git, run, Ctx};
-use super::gate::{self, fail, Gate, Stop};
+use super::gate::{self, fail, Gate};
 use super::plumb::{lastline, push_why};
 use super::pr;
 use fleet_base::json::Value;
@@ -366,6 +366,7 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::land::gate::Stop;
 
     /// The read of the PR's body (read_body).
     pub const BODY: &str = "pr-view";
