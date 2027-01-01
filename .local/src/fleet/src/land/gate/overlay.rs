@@ -706,7 +706,7 @@ fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
         return Ok(out);
     }
     let silent = rc == 124 && format!("{out}{err}").trim().is_empty();
-    match crate::gh_wrap::limited_until().filter(|_| silent) {
+    match silent.then(crate::gh_wrap::limited_until).flatten() {
         Some(reset) => Err(format!(
             "it timed out (exit 124) and printed nothing, while GitHub is marked rate limited until {} (in {} min), which its wait likely ran into; re-run agent-land after it, or at once if that passes",
             fleet_base::clock::local_clock(reset),
