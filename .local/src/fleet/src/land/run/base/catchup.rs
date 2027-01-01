@@ -609,3 +609,56 @@ fn no_strict_checks_a_marked_run_in_flight_sharing_no_file_with_the_head_holds_n
     lands_with_no_turn(&s);
     assert_eq!((s.count(PUSH), s.count(WATCH)), (0, 1));
 }
+
+fn ready_dir(tag: &str, ready: Option<&str>) -> String {
+    let dir = std::env::temp_dir().join(format!("agent-land-ready-{}-{tag}", std::process::id()));
+    std::fs::create_dir_all(dir.join(".agent-land")).unwrap();
+    if let Some(text) = ready {
+        std::fs::write(dir.join(".agent-land/ready"), text).unwrap();
+    }
+    dir.to_string_lossy().into_owned()
+}
+
+#[test]
+fn a_clone_whose_repo_declares_a_ready_command_runs_it_before_the_push_ar_13411() {
+    let s = Script::new();
+    s.ok("sh -c pnpm install --frozen-lockfile", "");
+    let dir = ready_dir("runs", Some("pnpm install --frozen-lockfile\n"));
+    let mut l = landing(&s, LOOSE);
+    l.c.clone = true;
+    assert_eq!(l.ready_clone(&dir), Ok(()));
+    assert_eq!(s.count("sh -c pnpm install --frozen-lockfile"), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failed_ready_command_stops_the_landing_at_push_naming_its_last_line_ar_13411() {
+    let s = Script::new();
+    s.on("sh -c pnpm install", 1, "", "ERR_PNPM_NO_LOCKFILE\n");
+    let dir = ready_dir("fails", Some("pnpm install"));
+    let mut l = landing(&s, LOOSE);
+    l.c.clone = true;
+    assert_eq!(
+        l.ready_clone(&dir),
+        Err(Stop::Fail(
+            "push",
+            "the clone's ready command `pnpm install` failed: ERR_PNPM_NO_LOCKFILE".into()
+        ))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn no_ready_file_or_no_clone_runs_nothing_ar_13411() {
+    let s = Script::new();
+    let bare = ready_dir("bare", None);
+    let mut l = landing(&s, LOOSE);
+    l.c.clone = true;
+    assert_eq!(l.ready_clone(&bare), Ok(()));
+    let declared = ready_dir("own", Some("pnpm install"));
+    l.c.clone = false;
+    assert_eq!(l.ready_clone(&declared), Ok(()));
+    assert_eq!(s.count("sh -c"), 0);
+    let _ = std::fs::remove_dir_all(&bare);
+    let _ = std::fs::remove_dir_all(&declared);
+}

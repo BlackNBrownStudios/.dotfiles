@@ -325,8 +325,48 @@ impl Land {
         git(&args).is_ok_and(|out| !out.is_empty())
     }
 
+    /// Ready a clone this run made, as the repo declares: the command in its `.agent-land/ready`, run by `sh -c` in DIR
+    /// before a push, so the repo's pre-push hook finds what it needs (platform: `pnpm install`, for `turbo`). A clone
+    /// is sparse and never installs (ar-13411); a repo with no such file, or a checkout that is not a clone, is left
+    /// as it is. A failure stops the landing at push, naming the command's last line.
+    fn ready_clone(&self, dir: &str) -> Gate {
+        if !self.c.clone {
+            return Ok(());
+        }
+        let file = std::path::Path::new(dir).join(".agent-land/ready");
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            return Ok(());
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(());
+        }
+        eprintln!("agent-land: readying the clone: {text}");
+        let (rc, out, err) = run(std::process::Command::new("sh")
+            .args(["-c", text])
+            .current_dir(dir));
+        if rc == 0 {
+            return Ok(());
+        }
+        let said = format!("{out}\n{err}");
+        let lines: Vec<&str> = said.trim().lines().collect();
+        eprintln!("agent-land: ready output (last {PUSH_SHOW} lines):");
+        for l in &lines[lines.len().saturating_sub(PUSH_SHOW)..] {
+            eprintln!("  {l}");
+        }
+        // gate: none
+        fail(
+            "push",
+            format!(
+                "the clone's ready command `{text}` failed: {}",
+                lastline(said.trim())
+            ),
+        )
+    }
+
     /// Push HEAD to the PR's head branch; a refusal shows the end of git's output and stops the landing.
     fn push_head(&self) -> Gate {
+        self.ready_clone(".")?;
         let to = format!("HEAD:refs/heads/{}", self.c.head_ref);
         let (rc, out, err) = run(&mut agent_core::forge::remote::git_cmd(
             "",
