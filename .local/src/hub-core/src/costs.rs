@@ -33,7 +33,7 @@ use crate::reading;
 use crate::sections::{self, Sections};
 use crate::session_actions::{argv, Runner};
 use crate::spend_work::{Classes, Facts};
-use crate::table::{self, Keys, Row, Summary, Val, View};
+use crate::table::{self, Keys, Row, Sum, Summary, Val, View};
 
 mod evals;
 pub use evals::{evals_of, summed, Summed};
@@ -694,10 +694,7 @@ impl Row for Slice {
     const KEY: &'static [&'static str] = &[
         "session", "title", "project", "harness", "model", "runner", "kind", "work", "account",
     ];
-    const SUMS: &'static [(&'static str, crate::table::Sum)] = &[
-        ("cost", crate::table::Sum::Usd),
-        ("tokens", crate::table::Sum::Tokens),
-    ];
+    const SUMS: &'static [(&'static str, Sum)] = &[("cost", Sum::Usd), ("tokens", Sum::Tokens)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -842,14 +839,14 @@ impl Row for Line {
     const KEY: &'static [&'static str] = &[
         "session", "tool", "skill", "kind", "work", "project", "harness", "model", "runner",
     ];
-    const SUMS: &'static [(&'static str, crate::table::Sum)] = &[
-        ("sessions", crate::table::Sum::Count),
-        ("calls", crate::table::Sum::Count),
-        ("tokens", crate::table::Sum::Tokens),
-        ("cost", crate::table::Sum::Usd),
-        ("landed", crate::table::Sum::Count),
-        ("redo", crate::table::Sum::Count),
-        ("reverts", crate::table::Sum::Count),
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("sessions", Sum::Count),
+        ("calls", Sum::Count),
+        ("tokens", Sum::Tokens),
+        ("cost", Sum::Usd),
+        ("landed", Sum::Count),
+        ("redo", Sum::Count),
+        ("reverts", Sum::Count),
     ];
 
     fn val(&self, col: &str) -> Val {
@@ -1475,8 +1472,6 @@ fn order_rows(
     let table = Summary {
         q: filter.q,
         state: String::new(),
-        sort: ord.sort,
-        dir: ord.dir,
         total,
         shown: rows.len(),
         states: Vec::new(),
@@ -1494,10 +1489,7 @@ fn order_rows(
             .into_iter()
             .filter(|f| !f.values.is_empty())
             .collect(),
-        links: vec![],
-        picks: ord.picks,
-        legend: None,
-        pager: None,
+        ..ord
     };
     (rows, shown_usd, table)
 }

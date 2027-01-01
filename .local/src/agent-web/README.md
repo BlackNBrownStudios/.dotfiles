@@ -8,19 +8,19 @@ This README is for the person using and running it. How it is built, where each 
 
 ## Use it
 
-Compose a wave: open a project's Sprint tab, open its current version, and choose Compose wave. The Board opens for that project and version with New row's Release filled in. Add typed tasks (`feat(ui): add the menu`) to reach the Board directly; plain requests go through intake first. Tick the tasks, then Dispatch to AI: each runs its Board row's Start action (`fleet-dispatch promote`). Tasks that cannot start stay selected and are not sent; the button says how many go. A refused task stops the dispatch, keeps the rest of the selection, and shows why. Compose wave is offered for the open sprint only.
+Compose a wave: on a project's Sprint tab, open its current version and choose Compose wave. The Board opens for that project and version with New row's Release filled in. Typed tasks (`feat(ui): add the menu`) reach the Board directly; plain requests go through intake first. Tick the tasks, then Dispatch to AI: each runs its Board row's Start action (`fleet-dispatch promote`). A task that cannot start is not sent, and a refused one stops the dispatch and shows why; every task not sent stays selected. Only the open sprint offers Compose wave.
 
-Select rows: every table has a box on each row and one in its head for the whole page. Under the table a bar says how many rows are selected, what their figures add up to, and what can be done with them: Dispatch to AI on the Board, Apply on Flow's inbox. A selection survives a sort, a filter and another page, until Clear, an action or a reload.
+Select rows: tick rows in any table, and a bar under it shows the count, the subtotal and what can be done with them (Dispatch to AI on the Board, Apply on Flow's inbox). A selection lasts until Clear, an action or a reload.
 
-To AI lane: on the Board, an open human-owned row with an id offers To AI lane, which runs `notes ptask <project> owner -- <id> agent`. It retags the row `#owner/agent` in place without queuing it; Start also queues it.
+To AI lane, on an open human-owned Board row with an id, runs `notes ptask <project> owner -- <id> agent`: it retags the row `#owner/agent` in place without queuing it; Start also queues it.
 
-Wire to task: on the Flow tab, an opened item with no board row offers Wire to task (action row `item-link`). Give it the row as `<project>:<id>` and it runs `agent-queue link <item> <row>`.
+Wire to task (action row `item-link`), on an opened Flow item with no board row, takes the row as `<project>:<id>` and runs `agent-queue link <item> <row>`.
 
-Only a live agent accepts input. A fleet worker's sessions are listed too, tagged `@<host>`; their screen and typing go over ssh (`fleet-host-run`), and the other session actions stay local-only.
+Only a live agent accepts input. A fleet worker's sessions, tagged `@<host>`, take screen and typing over ssh (`fleet-host-run`); the other session actions are local-only.
 
 ## What the figures and switches mean
 
-A caption on a page is one row at most, so this section says what a figure counts and what a switch does. Where the hub TUI prints the same words, the constant named is their home.
+What a figure counts and what a switch does, since a page's caption is one row at most. Where the hub TUI prints the same words, the named constant is their home.
 
 Alerts:
 
@@ -32,7 +32,7 @@ Alerts:
 Settings:
 
 - Precedence: a window in force, then the standing override, then the registry's default. The `settings` command is the same store.
-- A hold set here ends on its own and is the file `agent-hold` writes. A claim belongs to one session and only that session releases it.
+- A hold set here ends on its own and is the file `agent-hold` writes. Only the session that holds a claim releases it.
 - Machine mode is `kblab setting mode-set`: it paces how fast work starts, and auto returns to the clock.
 - The fleet lease holder runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew does what `kblab lease renew` does: keeps the lease when held, takes it when free, and starts or stops the singletons to match.
 
@@ -119,7 +119,7 @@ Add `select(.at > now - 30*86400) |` before the `[` for the last 30 days. There 
 | `That sign-in link was used or has expired` | Open the host again: the front mints a new code |
 | Sign-in lands on Home instead of the page you came from | The link had no `?next=`, `auth::next_path` refused it, or the next cookie expired before Forgejo returned |
 | The sign-in page has no key form | `login.key` is missing or under 32 characters: mint it as in the Auth table |
-| Wave dispatch stops on a changed task | Read the error, refresh the Board, clear the selection and select the remaining open tasks again |
+| Wave dispatch stops on a changed task | Read the error, refresh the Board, Clear, and select the open tasks again |
 | A tab says `agent-web did not answer /api/...` | `journalctl --user -u agent-web -n 200 \| grep 'agent-web: '`: `dropped before it answered` is a cut request, `failed` carries the error, `slow` the time; no line means it never arrived (home-config `apps/agents` ingress logs) |
 | A tab sits on "Loading...", `slow` lines in the journal, `agent-web-seat` trips, or `autopull.log` says `agent-web deploy check failed` | A handler runs a CLI per request, or a new build reads or draws more: [internals](docs/internals.md#test). Raise a `deploy-check.conf` budget only for a measured, accepted cost |
 | Old rows for a few seconds after a restart | Expected (a kept read). To start cold, delete `~/.cache/agent-web/kept/` and restart |
