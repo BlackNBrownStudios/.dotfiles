@@ -414,7 +414,7 @@ fn kpi_values() -> Result<kpi::Rows, String> {
     Ok(kpi::Rows::of(
         outcomes,
         ci,
-        &agent_core::store::dir("token-usage")?,
+        &agent_core::store::dir("token-usage").map_err(|e| e.to_string())?,
     ))
 }
 
