@@ -1,5 +1,5 @@
 use super::*;
-use crate::display::{Shown, grader};
+use crate::display::{grader, Shown};
 use crate::jobs::{Source, State as JobState};
 use serde_json::json;
 
@@ -113,11 +113,10 @@ fn an_all_green_state_renders_every_area_ok_with_no_detail_lines() {
     let details = md.split("## Details").nth(1).unwrap();
     assert_eq!(details.matches("### ").count(), 1, "{md}");
     assert!(details.contains("### Runners since "), "{md}");
-    assert!(
-        b.headline.text().contains(
-            "nothing needs you. Yesterday 410 PRs in 3 repos, $810 spent (7-day avg $800)."
-        )
-    );
+    assert!(b
+        .headline
+        .text()
+        .contains("nothing needs you. Yesterday 410 PRs in 3 repos, $810 spent (7-day avg $800)."));
 }
 
 #[test]
@@ -458,14 +457,12 @@ fn the_briefing_fixture_passes_its_lint() {
     }
     // Negative control: a line with a bare id up front fails the same lint.
     let old = "- dNreTJ: Answer ask: Send the post (p, 9h).\n";
-    assert!(
-        grader::grade(
-            &["--channel", "briefing"],
-            &md.replace(&format!("- {}\n", b.needs[0]), old)
-        )
-        .iter()
-        .any(|c| c == "item-id")
-    );
+    assert!(grader::grade(
+        &["--channel", "briefing"],
+        &md.replace(&format!("- {}\n", b.needs[0]), old)
+    )
+    .iter()
+    .any(|c| c == "item-id"));
 }
 
 /// A stalled session's detail leads with how long it idled, its name after: a detail
@@ -693,11 +690,9 @@ fn past_five_kinds_the_last_slot_points_at_home() {
         lines[4],
         "2 more on Home: run hub needs, or open the Home tab."
     );
-    assert!(
-        lines
-            .iter()
-            .all(|l| l.chars().count() <= Role::Next.caps().chars)
-    );
+    assert!(lines
+        .iter()
+        .all(|l| l.chars().count() <= Role::Next.caps().chars));
 }
 
 #[test]
@@ -738,19 +733,15 @@ fn a_dollar_source_near_its_cap_warns_and_a_windowed_one_is_not_listed() {
     assert_eq!(area(&build(&i), "Costs").level, Level::Warn);
     // negative control: an unread pool is named, not dropped
     i.sources.as_mut().unwrap()[1].usd_used = None;
-    assert!(
-        area(&build(&i), "Costs")
-            .line
-            .text()
-            .ends_with(", lazer unknown")
-    );
+    assert!(area(&build(&i), "Costs")
+        .line
+        .text()
+        .ends_with(", lazer unknown"));
     i.sources = None;
-    assert!(
-        area(&build(&i), "Costs")
-            .line
-            .text()
-            .ends_with("sources unknown")
-    );
+    assert!(area(&build(&i), "Costs")
+        .line
+        .text()
+        .ends_with("sources unknown"));
 }
 
 #[test]
@@ -854,11 +845,10 @@ fn no_record_for_yesterday_says_so_in_landed_and_money() {
         b.money
     );
     assert!(!b.overview.full().contains("Yesterday"), "{}", b.overview);
-    assert!(
-        b.money
-            .iter()
-            .any(|l| l.full().starts_with("Stores: not read"))
-    );
+    assert!(b
+        .money
+        .iter()
+        .any(|l| l.full().starts_with("Stores: not read")));
 }
 
 #[test]
@@ -953,22 +943,16 @@ fn a_new_deploy_in_the_window_shows_under_builds_and_an_old_one_does_not() {
     ]);
     let b = build(&i);
     assert_eq!(b.builds.len(), 2, "{:?}", b.builds);
-    assert!(
-        b.builds[0]
-            .full()
-            .starts_with("orbit prod: v1.19.0 deployed at ")
-    );
-    assert!(
-        b.builds[1]
-            .full()
-            .starts_with("shape-city beta: v0.5.0 failed to deploy at ")
-    );
+    assert!(b.builds[0]
+        .full()
+        .starts_with("orbit prod: v1.19.0 deployed at "));
+    assert!(b.builds[1]
+        .full()
+        .starts_with("shape-city beta: v0.5.0 failed to deploy at "));
     i.releases = Some(vec![]);
-    assert!(
-        build(&i).builds[0]
-            .full()
-            .starts_with("No release changes since ")
-    );
+    assert!(build(&i).builds[0]
+        .full()
+        .starts_with("No release changes since "));
     // negative control: an unread release-state is said, never an empty all-clear
     i.releases = None;
     assert_eq!(
