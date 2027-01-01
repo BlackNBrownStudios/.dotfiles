@@ -256,3 +256,38 @@ fn a_session_filed_its_items_rows_and_outbox_lines() {
     assert_eq!(inbox[0].place, "in the inbox");
     assert_eq!(inbox[0].title, "waits for triage");
 }
+
+#[test]
+fn a_stop_check_reads_the_plans_behind_what_was_filed_and_each_fault_once() {
+    let s = Scratch::new("whereis-check");
+    let planf = plan_file(
+        &s,
+        "- [ ] P1 the parser <!-- row:ar-1 -->\n- [ ] P2 (after 1; needs its parser) the writer <!-- row:ar-2 -->\n",
+    );
+    let names = |n: &[&str]| n.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let clean = board(vec![
+        row("ar-1", &[], filed(&planf, 0)),
+        row("ar-2", &["after/ar-1"], filed(&planf, 1)),
+    ]);
+    let w = World::new(Some(&clean), &s.0);
+    let got = check(&w, &names(&["ar-1", "ar-gone"]), &no_gates);
+    assert_eq!(got.plans, [planf.as_str()]);
+    assert_eq!(got.wrong, [""; 0], "a name nothing holds is no fault");
+    assert!(!got.old_goal);
+
+    let mut r1 = row("ar-1", &[], filed(&planf, 0));
+    r1.put("unready", Value::Arr(vec![Value::Str("no size".into())]));
+    let bad = board(vec![r1, row("ar-2", &[], filed(&planf, 1))]);
+    let w = World::new(Some(&bad), &s.0);
+    let got = check(&w, &names(&["ar-1"]), &no_gates);
+    assert_eq!(got.wrong.len(), 2, "{:?}", got.wrong);
+    assert!(got.wrong[0].starts_with("ar-1 ") && got.wrong[0].ends_with("no size"));
+    assert!(got.wrong[1].contains("the row has no #after/ar-1"));
+
+    let edited = std::fs::read_to_string(&planf)
+        .unwrap()
+        .replace("the parser <", "the new parser <");
+    std::fs::write(&planf, edited).unwrap();
+    let w = World::new(Some(&clean), &s.0);
+    assert!(check(&w, &names(&["ar-1"]), &no_gates).old_goal);
+}

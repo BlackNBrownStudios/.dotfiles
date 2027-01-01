@@ -7,12 +7,14 @@
 //! (the feed's `unready`, notes' `project_tasks::unready`). Any fault exits 1.
 //!
 //! With no argument it reports what this session filed, from the chain event log. `add --plan` prints it
-//! for the plan it added, and the plan-approval hook prints it in place of a sentence of its own.
+//! for the plan it added, and the plan-approval hook prints it in place of a sentence of its own. The Stop
+//! step `placed` reads the same faults through [`check_filed`].
 
 use super::add::Setting;
 use super::addops::die;
 use super::gate::{self, State};
 use super::items;
+use super::owners;
 use super::plan;
 use super::planrefresh;
 use super::planrun::{self, Row};
@@ -23,9 +25,12 @@ use super::story::{self, Notes, Real};
 use crate::plans;
 use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: agent-queue where [<plan.md>|<row id>|<slug>]...";
+
+/// How the fault of a row whose goal its plan line no longer says opens, the one `plan-refresh` mends.
+const OLD_GOAL: &str = "its goal is an old plan line";
 
 /// The state and why of each gate tag, by tag: the gate engine in the verb, a table in tests.
 pub(super) type Gates<'a> = &'a dyn Fn(Vec<String>) -> Vec<(String, (State, String))>;
@@ -259,6 +264,31 @@ impl<'a> World<'a> {
         Some(self.row_task(&i.row, Some(&i)))
     }
 
+    /// The plans the row or item `name` runs a phase of, each by its realpath.
+    fn plans_of(&self, name: &str) -> Vec<String> {
+        let plans: Vec<String> = match self.rows.get(name) {
+            Some(r) => {
+                let brief = planscan::detail_lines(r.at("details")).join("\n");
+                owners::task_plan_phases(&brief)
+                    .into_iter()
+                    .map(|(p, _)| p)
+                    .collect()
+            }
+            None => gate::find_any(self.dir, name)
+                .ok()
+                .flatten()
+                .and_then(|f| item_of(self.dir, &f))
+                .map(|i| i.plan)
+                .filter(|p| !p.is_empty())
+                .into_iter()
+                .collect(),
+        };
+        plans
+            .iter()
+            .map(|p| planscan::realpath_m(&planscan::expand_home(p)))
+            .collect()
+    }
+
     /// One task per open item of plan `planf`, each checked against its plan line.
     fn plan_tasks(&self, planf: &str, out: &mut Report) {
         let Some(v) = PlanView::read(planf, self.board) else {
@@ -414,7 +444,7 @@ fn line_faults(r: &Value, it: &Row, epic: Option<&str>) -> Vec<String> {
     let mut w = Vec::new();
     if let Some((was, want)) = planrefresh::stale_goal(r.at("details"), it) {
         w.push(format!(
-            "its goal is an old plan line: the row says \"{was}\", the plan says \"{want}\" (agent-queue plan-refresh rewrites it)"
+            "{OLD_GOAL}: the row says \"{was}\", the plan says \"{want}\" (agent-queue plan-refresh rewrites it)"
         ));
     }
     let want = it.size.strip_prefix("size/").unwrap_or(&it.size);
@@ -435,10 +465,20 @@ fn line_faults(r: &Value, it: &Row, epic: Option<&str>) -> Vec<String> {
 /// The things this session filed, in the order it filed them, from the chain event log `log`: the items it
 /// added, the rows it added, and its outbox lines (a row once triage filed it, else the inbox capture).
 fn session_targets(log: &str, sid: &str) -> (Vec<String>, Vec<Task>) {
-    let events: Vec<Value> = log.lines().filter_map(json::parse).collect();
+    // The log is every session's: only the lines that can match are parsed, as a Stop reads this each turn.
+    let events = |word: &str| -> Vec<Value> {
+        log.lines()
+            .filter(|l| l.contains(word))
+            .filter_map(json::parse)
+            .collect()
+    };
+    let mine = events(sid);
+    let rows = match mine.iter().any(|e| e.str_at("stage") == "intake") {
+        true => events("\"backlog\""),
+        false => Vec::new(),
+    };
     let row_of_key = |key: &str| {
-        events
-            .iter()
+        rows.iter()
             .find(|e| {
                 e.str_at("stage") == "backlog"
                     && e.str_at("action") == "added"
@@ -448,7 +488,7 @@ fn session_targets(log: &str, sid: &str) -> (Vec<String>, Vec<Task>) {
             .map(|e| e.str_at("id").to_string())
     };
     let (mut names, mut inbox, mut seen) = (Vec::new(), Vec::new(), HashSet::new());
-    for e in events.iter().filter(|e| e.str_at("session_id") == sid) {
+    for e in mine.iter().filter(|e| e.str_at("session_id") == sid) {
         let name = match (e.str_at("stage"), e.str_at("action")) {
             ("queue", "item-added") => Some(e.str_at("item").to_string()),
             ("backlog", "added") => Some(e.str_at("id").to_string()),
@@ -530,6 +570,11 @@ pub(super) fn of_plan(n: &dyn Notes, s: &Setting, planf: &str) -> Report {
 }
 
 fn live(n: &dyn Notes, s: &Setting, targets: &[String], inbox: Vec<Task>) -> Report {
+    in_world(n, s, |w, gates| report(w, targets, inbox, gates))
+}
+
+/// `read` over the board, the queue and the gate engine as they are now.
+fn in_world<T>(n: &dyn Notes, s: &Setting, read: impl FnOnce(&World, Gates) -> T) -> T {
     let board = story::board_of_where(n);
     let w = World::new(board.as_ref(), &s.dir);
     let world = super::add::call("add-run", &super::add::world_args(s), vec![])
@@ -552,7 +597,77 @@ fn live(n: &dyn Notes, s: &Setting, targets: &[String], inbox: Vec<Task>) -> Rep
             })
             .collect(),
     };
-    report(&w, targets, inbox, &gates)
+    read(&w, &gates)
+}
+
+/// The chain event log, which names the session that filed each task.
+pub(crate) fn events_log() -> PathBuf {
+    agent_core::paths::home_state("notes/ingest.jsonl")
+}
+
+/// The items and rows session `sid` filed, from the event log's text. A capture triage has made no row of
+/// yet is left out: nothing about it can be wrong.
+pub(crate) fn filed_by(log: &str, sid: &str) -> Vec<String> {
+    session_targets(log, sid).0
+}
+
+/// What is wrong with the tasks a session filed, for its Stop.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct Check {
+    /// The plans behind them, by realpath.
+    pub(crate) plans: Vec<String>,
+    /// Whether a row carries a goal its plan line no longer says, which `plan-refresh` rewrites.
+    pub(crate) old_goal: bool,
+    /// One line per fault: `<id> <title>: <fault>`.
+    pub(crate) wrong: Vec<String>,
+}
+
+/// The [`Check`] of the tasks `names`, or why it could not be read.
+pub(crate) fn check_filed(names: &[String]) -> Result<Check, String> {
+    let s = super::add::settings()?;
+    in_world(&Real, &s, |w, gates| match w.board {
+        Some(_) => Ok(check(w, names, gates)),
+        None => Err("the board could not be read (notes board --json)".into()),
+    })
+}
+
+/// The faults of `names` and of every open phase of the plans behind them. A name nothing holds any more
+/// was dropped or merged since, and a done task is past mending: neither is a fault here.
+fn check(w: &World, names: &[String], gates: Gates) -> Check {
+    let mut plans: Vec<String> = Vec::new();
+    for p in names.iter().flat_map(|n| w.plans_of(n)) {
+        if Path::new(&p).is_file() && !plans.contains(&p) {
+            plans.push(p);
+        }
+    }
+    let held = |n: &&String| w.rows.contains_key(n.as_str()) || w.slug_task(n).is_some();
+    let targets: Vec<String> = plans
+        .iter()
+        .chain(names.iter().filter(held))
+        .cloned()
+        .collect();
+    let r = report(w, &targets, Vec::new(), gates);
+    let open = || r.tasks.iter().filter(|t| t.place != "done");
+    let of_task = |t: &Task| -> Vec<String> {
+        let head = format!("{} {}", t.id, t.title);
+        t.wrong
+            .iter()
+            .map(|f| format!("{}: {f}", head.trim()))
+            .collect()
+    };
+    let mut wrong: Vec<String> = Vec::new();
+    for f in open().flat_map(of_task).chain(r.wrong.iter().cloned()) {
+        let f = f.replace('\n', " ");
+        // A row is read both as itself and as its plan's phase.
+        if !wrong.contains(&f) {
+            wrong.push(f);
+        }
+    }
+    Check {
+        old_goal: open().any(|t| t.wrong.iter().any(|f| f.starts_with(OLD_GOAL))),
+        plans,
+        wrong,
+    }
 }
 
 pub fn verb(args: &[String]) -> i32 {
@@ -574,8 +689,10 @@ pub fn verb(args: &[String]) -> i32 {
                 "where: no session id to read what it filed; name a plan, row or slug\n{USAGE}"
             ));
         }
-        let log = agent_core::paths::home_state("notes/ingest.jsonl");
-        session_targets(&std::fs::read_to_string(&log).unwrap_or_default(), &sid)
+        session_targets(
+            &std::fs::read_to_string(events_log()).unwrap_or_default(),
+            &sid,
+        )
     } else {
         (args.to_vec(), Vec::new())
     };

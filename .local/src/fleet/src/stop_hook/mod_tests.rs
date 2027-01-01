@@ -16,6 +16,8 @@ pub(crate) fn stop_at(dir: &Path, extra: &str) -> Stop {
         spin: dir.join("spin"),
         marks: dir.join("marks"),
         coord: dir.join("coord"),
+        events: dir.join("ingest.jsonl"),
+        placed: dir.join("placed"),
     };
     Stop::new(&payload, "demo".into(), at)
 }
