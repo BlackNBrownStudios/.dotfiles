@@ -1223,7 +1223,7 @@ fn an_edit_refuses_a_line_break_and_writes_nothing() {
     // `file --as` builds its rows here; `add` and `split` have moved later lines to the details.
     let dir = v.root.join("projects/scratch");
     let texts = ["fix(a): one\ntwo".to_string()];
-    let filed = new_rows(&v.p, "scratch", &dir, &texts, None, None, &[], &[]);
+    let filed = new_rows(&v.p, "scratch", &dir, &NewRows::of(&texts, None));
     refused(filed.map(|_| 0));
     // The guard every row edit runs refuses it as well, whatever verb built the line.
     assert!(refuse_row_edit("- [ ] fix(a): one", "- [ ] fix(a): one\ntwo").is_err());
