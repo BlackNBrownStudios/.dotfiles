@@ -511,6 +511,24 @@ fn a_row_whose_every_ask_is_parked_stays_needs_though_the_live_agent_has_no_ask(
 }
 
 #[test]
+fn a_row_held_by_another_sessions_ask_stays_needs_though_the_live_agent_has_no_ask() {
+    // Agent.ask marks only the session that filed it, so the PR's own session shows none (ar-13235).
+    let held = |asks: u64, parked: u64| json!([{"target": "hub/a:1", "bucket": "NEEDS", "activity": "idle", "asks": asks, "parked_asks": parked, "outside_asks": 1}]);
+    for rows in [held(1, 0), held(2, 1)] {
+        let st = waits(rows.clone(), vec![live("hub/a:1", '-', None)], vec![]);
+        assert_eq!(st["sessions"], rows);
+    }
+    // negative controls: its own ask beside the outside one was answered, and so was its own dialog
+    let st = waits(held(2, 0), vec![live("hub/a:1", '-', None)], vec![]);
+    assert_eq!(st["sessions"][0]["bucket"], "WORKING");
+    let mut rows = held(1, 0);
+    rows[0]["reason"] = AT_PROMPT.into();
+    rows[0]["activity"] = "waiting".into();
+    let st = waits(rows, vec![live("hub/a:1", '~', None)], vec![]);
+    assert_eq!(st["sessions"][0]["bucket"], "WORKING");
+}
+
+#[test]
 fn a_handed_over_ask_does_not_bring_a_finished_session_back() {
     let rows = json!([{"target": "hub/a:1", "bucket": "DONE", "reason": "handed off"}]);
     let st = waits(rows.clone(), vec![live("hub/a:1", '-', Some("id"))], vec![]);

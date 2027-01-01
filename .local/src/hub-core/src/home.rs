@@ -893,11 +893,14 @@ pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
 
-/// A session row (fleet-sessions state.json) whose every ask the human parked (`parked_asks`):
-/// it waits on the human's later step, so it is not a Needs you row, and no live read flips it.
-pub(crate) fn waits_on_parked(s: &Value) -> bool {
-    let parked = s["parked_asks"].as_i64().unwrap_or(0);
-    parked > 0 && parked >= s["asks"].as_i64().unwrap_or(0)
+/// A session row (fleet-sessions state.json) whose every ask is parked (`parked_asks`) or filed by a
+/// session outside its item (`outside_asks`, whose own row shows the decision): it is not a Needs you
+/// row, and no live read flips it, since its agent shows neither kind. A dialog open in its own
+/// terminal is its own wait, whatever asks it has.
+pub(crate) fn no_ask_of_its_own(s: &Value) -> bool {
+    let n = |k: &str| s[k].as_i64().unwrap_or(0);
+    !boards::at_dialog(s)
+        && agent_core::asks::none_its_own(n("asks"), n("parked_asks"), n("outside_asks"))
 }
 
 /// The first line, whitespace squeezed, capped at `TEXT_MAX` chars.

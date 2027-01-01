@@ -2,6 +2,7 @@
 //! finished, close_nudge, needs_nudge, takeover_row ...), one home each, and the field forms a due
 //! line and a ledger line print.
 
+use agent_core::asks::none_its_own;
 use fleet_base::json::{num, Value};
 
 /// The state document's rows and its `vocab.finished` buckets.
@@ -68,14 +69,14 @@ impl Doc {
     /// (parked_asks, ar-7872) waits on the human's later step: no nudge, nor one that waits on others'
     /// asks (`others_ask`).
     pub fn needs_nudge(&self, r: &Value, needs_min: i64) -> bool {
-        let parked = n(r.at("parked_asks"));
+        let count = |k: &str| n(r.at(k)) as i64;
         s(r.at("bucket")) == "NEEDS"
             && !r.at("nudged").truthy()
             && !r.at("close_sent").truthy()
             && !kept(r)
             && self.close_nudge(r).is_none()
             && !s(r.at("reason")).ends_with("carrying on")
-            && !(parked > 0.0 && parked >= n(r.at("asks")))
+            && !none_its_own(count("asks"), count("parked_asks"), 0)
             && !others_ask(r)
             && n(r.at("own_asks")) > 0.0
             && s(r.at("activity")) == "idle"
@@ -127,9 +128,9 @@ pub fn close_refused(r: &Value) -> bool {
 /// item (outside_asks, ar-13235), which alone can drop or reroute it. A conflict of its own PR beside the ask is
 /// still its own to fix.
 fn others_ask(r: &Value) -> bool {
-    let outside = n(r.at("outside_asks"));
-    outside > 0.0
-        && outside + n(r.at("parked_asks")) >= n(r.at("asks"))
+    let count = |k: &str| n(r.at(k)) as i64;
+    count("outside_asks") > 0
+        && none_its_own(count("asks"), count("parked_asks"), count("outside_asks"))
         && !s(r.at("reason")).contains("conflicts with the default branch")
 }
 

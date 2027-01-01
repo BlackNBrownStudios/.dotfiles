@@ -453,6 +453,12 @@ pub fn without_live_owner(root: &Path, live: &HashSet<&str>) -> usize {
         .count()
 }
 
+/// Whether the `asks` a session row counts all wait on something other than the session: the human parked
+/// them, or a session outside its item filed them (`outside`). The hub and the shepherd both ask this.
+pub fn none_its_own(asks: i64, parked: i64, outside: i64) -> bool {
+    parked + outside > 0 && parked + outside >= asks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
