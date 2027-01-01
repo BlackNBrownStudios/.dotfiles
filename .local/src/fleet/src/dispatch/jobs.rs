@@ -413,6 +413,13 @@ pub(super) fn reap_job(it: &Value, grace: i64) {
     };
     let dir = proof::Env::from_env().state_dir;
     let (ledger, unread) = rotated::runs(&dir.join("runs.jsonl"), since as f64);
+    // The item's run may be in the part that did not read, and a later run of its runner in the part
+    // that did, so no verdict is given on either.
+    if let Some(why) = unread {
+        return sys::logline(&format!(
+            "reap: job {slug} left running, reading the run ledger failed: {why}"
+        ));
+    }
     match finished_run(&ledger, name, since) {
         Some(r) => {
             let ok = matches!(r.word.as_str(), "WORKED" | "NOOP");
@@ -430,12 +437,6 @@ pub(super) fn reap_job(it: &Value, grace: i64) {
             }
         }
         None if clock::now() - since >= grace && !unit_live(name) => {
-            // The run may be in the part that did not read, so no verdict is given on it.
-            if let Some(why) = unread {
-                return sys::logline(&format!(
-                    "reap: job {slug} left running, reading the run ledger failed: {why}"
-                ));
-            }
             let note = format!("runner {name} left no run record {grace} s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status {name}");
             file_session(it, name, "with no run record", String::new, None);
             close(&slug, "failed", &note, "running", name);
