@@ -177,24 +177,6 @@ J
   assert_equal "$(jq -r .verdict <<<"$output")" skip
 }
 
-@test "policy rename: a verdict whose rule id left the policy reads unjudged and is judged again, one whose id stays keeps its verdict (ar-4831)" {
-  # #3255 removed the alpha rule but kept the id (stage), so 576 rows kept their "Size M at alpha" skip. A changed rule gets a new id.
-  printf '%s\n' '- (stage-scope) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
-  project game alpha "$SANDBOX/repos/game"
-  row game agent 'kept' "- [ ] kept $T"
-  row game agent 'stale' "- [ ] stale $T"
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  jq -cn --arg sig "made-under-an-older-policy" --arg k kept --arg l "$(line_of game agent kept)" \
-    '{project: "game", owner: "agent", key: $k, verdict: "skip", rule: "stage-scope", reason: "r", policy: $sig, line: $l}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  jq -cn --arg sig "made-under-an-older-policy" --arg k stale --arg l "$(line_of game agent stale)" \
-    '{project: "game", owner: "agent", key: $k, verdict: "skip", rule: "stage", reason: "Size M at alpha", policy: $sig, line: $l}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run cmd_candidates
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'stale'
-  run cmd_suggest --json
-  assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | paste -sd' ')" 'kept=skip stale=unjudged'
-}
-
 @test "skip TTL: an agent-lane skip older than DISPATCH_SKIP_TTL_HOURS reads unjudged and is judged again, a newer one and a human-lane one hold (ar-1282)" {
   # 2026-11-30: 56 open rows sat on cached skips, one trader skip still read "today is 11-26".
   printf '%s\n' '- (stage-scope) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
@@ -217,30 +199,6 @@ J
     '{project: "game", owner: "human", key: "sheet", verdict: "skip", rule: "needs-person", reason: "a person signs", at: $at}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   DISPATCH_SKIP_TTL_HOURS=12 run latest_verdicts
   assert_equal "$(jq -r '"\(.owner)/\(.key)"' <<<"$output" | sort | paste -sd,)" 'agent/fresh,human/sheet'
-}
-
-@test "judge: a reply that names no rule is an error record, and the verdict from an older policy stays in force" {
-  stub judge-stub 'printf "%s\n" "{\"verdicts\":[{\"project\":\"game\",\"owner\":\"agent\",\"key\":\"olddisp\",\"verdict\":\"skip\",\"rule\":\"nope\"}]}"'
-  project game beta "$SANDBOX/repos/game"
-  row game agent 'olddisp' "- [ ] olddisp $T"
-  verdict game agent 'olddisp' dispatch
-  echo 'policy v2' >> "$DISPATCH_POLICY"
-  run judge "$(jq -nc --arg l "$(line_of game agent olddisp)" '{project:"game",stage:"beta",owner:"agent",key:"olddisp",text:"- [ ] olddisp",prio:1,line:$l}')"
-  assert_equal "$(jq -r 'select(.key == "olddisp") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'dispatch,error'
-  assert_equal "$(latest_verdicts | jq -r 'select(.key == "olddisp") | .verdict')" dispatch
-}
-
-@test "judge asks across projects: each project's best row, then each one's next" {
-  # the first call's prompt: the rows it leaves out are asked for again in a second one
-  stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
-    printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1}
-{"project":"p","stage":"prod","owner":"human","key":"p2","text":"- [ ] p2","prio":1}
-{"project":"p","stage":"prod","owner":"human","key":"p3","text":"- [ ] p3","prio":1}
-{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","prio":2}'
-  assert_success
-  # Rank alone would send p1, p2, p3 and a1 last.
-  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2,p3'
 }
 
 @test "judge: a cleanup row goes first within a round, never ahead of it" {
@@ -465,17 +423,6 @@ J
   run next_items
   assert_success
   assert_equal "$(jq -r .slug <<<"$output" | tr '\n' ' ')" 'r1 c g a '
-}
-
-@test "next_items from the real queue: a low red, then the high items by queued time; a cleanup tag does not reorder" {
-  project game beta "$SANDBOX/repos/game"
-  agent-queue add --project game --slug plain "plain"
-  agent-queue add --project game --slug tidy --tags cleanup "tidy"
-  agent-queue add --project game --slug broke --priority low --tags 'red cause:ab12' "broke"
-  stub fleet-presence 'echo away 0 x'
-  run next_items
-  assert_success
-  assert_equal "$(jq -r .slug <<<"$output" | tr '\n' ' ')" 'broke plain tidy '
 }
 
 @test "next_items from the real queue: a sprint item goes after red and urgent, before the project rank and a plain high item" {

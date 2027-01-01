@@ -3,9 +3,9 @@
 //! names (P10); every message, exit code and environment variable they read is kept.
 //!
 //! The shared parts live here: the two checkouts and the skills dir (dotfiles-repos.sh), the machine
-//! role (machine-role.sh), stow's ignore rules, the relative link text stow writes (stow-link.sh)
-//! and the crate links of `.local/bin` (crate-links.sh). Those two bash libs stay for bootstrap, which runs
-//! before this front is built (first-link.sh, the installer, dotfiles-autopull); every other bash caller
+//! role (machine-role.sh), stow's ignore rules, the relative link text stow writes (stow-link.sh, now the test oracle for it)
+//! and the crate links of `.local/bin` (crate-links.sh). The other bash libs stay for bootstrap, which runs
+//! before this front is built (fleet-bootstrap, the installer, dotfiles-autopull); every other bash caller
 //! calls a verb here (`dotfiles-deploy link`, `stop-gone`).
 
 pub mod classify;
@@ -76,12 +76,8 @@ pub fn refuse_work(tool: &str) -> Option<i32> {
 
 /// `git -C dir args`: its stdout when it exits 0, stderr dropped.
 pub fn git(dir: &str, args: &[&str]) -> Option<Vec<u8>> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+    let mut cmd = agent_core::forge::remote::git_cmd(dir, args);
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
     match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => Some(o.stdout),
         _ => None,

@@ -114,6 +114,7 @@ pub fn actions(g: &Gathered, t: &DataTable, p: Palette, now: i64, w: usize) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::board_feed;
     use hub_core::actions::Action;
 
     use crate::fit::plain_text as text;
@@ -159,13 +160,16 @@ mod tests {
 
     fn work_row_of(status: &str, when: &str, what: &str) -> Row {
         Row {
+            wire: board_feed::Row {
+                state: "done".into(),
+                project: Some("notes".into()),
+                r#type: Some("fix".into()),
+                ..Default::default()
+            },
             stage: "done".into(),
-            state: "done".into(),
             status: Some(status.into()),
             finished: Some(when.into()),
-            project: Some("notes".into()),
             title: hub_core::display::Shown::name(what),
-            r#type: Some("fix".into()),
             pr_ref: Some("notes#7".into()),
             cost: Some(1.5),
             ..Row::default()

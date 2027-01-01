@@ -739,7 +739,7 @@ fn parses_ask_rows() {
     );
     assert_eq!(parse_asks(&shown)[0].previews, ["shot.png", "b.jpg"]);
     assert!(parse_asks(&parked)[0].previews.is_empty());
-    // judge_level is the last column, after audit_of; only a level below critical batches.
+    // judge_level follows audit_of; only a level below critical batches.
     let levelled = |lv: &str, kind: &str| {
         let mut a = parse_asks(&format!("{}\t\t{lv}\n", shown.trim_end_matches('\n')));
         a[0].kind = kind.into();
@@ -918,4 +918,80 @@ fn the_budget_is_read_from_the_synced_store_not_this_machines_state() {
         agent_core::store::root().join("budget").join("budget.json")
     );
     assert_ne!(budget().parent(), fleet_state().parent());
+}
+
+#[test]
+fn the_machine_wait_test_survives_the_list_and_state_round_trip() {
+    let raw = "kind: gate\nstatus: pending\nid: build\nproject: demo\ncheck: true\nhost: worker\n";
+    for (extra, expected) in [
+        ("", true),
+        (
+            "judge_type: human_physical_action\njudge_rule: knowledge\n",
+            false,
+        ),
+    ] {
+        let ask = agent_core::asks::Ask::parse(&format!("{raw}{extra}"));
+        let tsv = fleet_tools::ask::list::row(&ask, &Default::default(), 0).unwrap();
+        let parsed = parse_asks(&tsv).remove(0);
+        assert_eq!(parsed.machine_wait, expected);
+        let state = serde_json::to_value(parsed).unwrap();
+        assert_eq!(state["machine_wait"], expected);
+    }
+}
+
+/// Needs you's headline over `doc` as a machine whose live agents are `agents` counts it: the
+/// Needs you card's big number, `Home::waiting`'s count (`cards::needs`).
+fn headline(mut doc: Value, agents: Vec<Agent>) -> usize {
+    live_waits(&mut doc, (agents, vec![]));
+    crate::home::build(Some(&doc), None, None, None, 0)
+        .waiting()
+        .count
+}
+
+#[test]
+fn one_fleet_reads_one_needs_count_from_the_holder_and_from_a_worker() {
+    // Each machine has a session at a dialog, one holding a pending ask and one at work; the holder
+    // also has one whose last turn asked the human (idle, no dialog, no ask), as lab/home-config-agent-5
+    // did when the bar read 14 and the hub 11. The holder's state.json names its own rows bare and
+    // the worker's `w1@`, the copy it pushes to w1 the other way round (the fleet crate's
+    // worker_view). Each machine sees only its own agents live, each as the pass read it.
+    let row = |t: String, bucket: &str, activity: &str, asks: u64| json!({"target": t, "bucket": bucket, "activity": activity, "asks": asks});
+    let own = |m: &str, pre: &str| {
+        let mut v = vec![
+            row(format!("{pre}hub/{m}-dialog:1"), "NEEDS", "waiting", 0),
+            row(format!("{pre}hub/{m}-ask:1"), "NEEDS", "idle", 1),
+            row(format!("{pre}hub/{m}-busy:1"), "WORKING", "busy", 0),
+        ];
+        if m == "h" {
+            v.push(row(format!("{pre}hub/h-asked:1"), "NEEDS", "idle", 0));
+        }
+        v
+    };
+    let doc = |a: Vec<Value>, b: Vec<Value>| {
+        let sessions = [a, b].concat();
+        json!({ "sessions": sessions })
+    };
+    let agent = |t: String, status: &str, ask: Option<&str>| Agent {
+        status: status.into(),
+        glyph: if status == "waiting" { '!' } else { '-' },
+        ..live(&t, '-', ask)
+    };
+    let agents = |m: &str| {
+        let mut v = vec![
+            agent(format!("hub/{m}-dialog:1"), "waiting", None),
+            agent(format!("hub/{m}-ask:1"), "idle", Some("id")),
+            agent(format!("hub/{m}-busy:1"), "busy", None),
+        ];
+        if m == "h" {
+            v.push(agent("hub/h-asked:1".into(), "idle", None));
+        }
+        v
+    };
+    let holder = headline(doc(own("h", ""), own("w", "w1@")), agents("h"));
+    let worker = headline(doc(own("w", ""), own("h", "h@")), agents("w"));
+    assert_eq!((holder, worker), (5, 5));
+    // negative control: the human replied to the asked turn, so the holder reads it moved on
+    let mut replied = agents("h");
+    replied[3].status = "busy".into();
+    assert_eq!(headline(doc(own("h", ""), own("w", "w1@")), replied), 4);
 }

@@ -13,7 +13,8 @@
 //!   `pr view` and `api` call, which read into the PR fields and the attributed file list (2026-11-19).
 //! - gh from a checkout reaped under a running landing runs from / (`pr::reaped`, ar-9819).
 //! - The watch is the one sampling loop: GitHub sends no event the CLI can await, so a plain `gh pr checks`
-//!   (exit 8 while one is pending) runs every POLL seconds, which the gh wrapper routes to the App. The
+//!   (exit 8 while one is pending) runs every POLL seconds (the caller's `gh_wrap::poll_gap`, which slows as its
+//!   wait grows), which the gh wrapper routes to the App. The
 //!   wrapper never routes a `--watch`, so each watcher spent 4 GraphQL calls per 30 s of the human's own
 //!   budget. The clock is AGENT_LAND_CLOCK's file when set, so a test moves it without sleeping, else wall time.
 //! - A required status nobody has posted (EXPECTED) may wait on a person, so it is not in flight.

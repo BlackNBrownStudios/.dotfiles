@@ -636,12 +636,12 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
 @test "takeover pages once, and closes nothing, for a row no agent can take over, naming why" {
   takeover_checkout "$HOME/wt"
   nudge_ago 120 1; nudge_ago 120 2; nudge_ago 120 3
-  doc "[$(trow 1 '{"dirty":2}'), $(trow 2 '{"item":null}'), $(trow 3 '{"branch":"main"}')]"
+  doc "[$(trow 1 '{"dirty":null}'), $(trow 2 '{"item":null}'), $(trow 3 '{"branch":"main"}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(closes)" ]
   [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 3 ]
-  grep -q 'lab/1:1 has sat STALLED 400m past its nudge and no fresh agent can take it over: its tree has uncommitted changes' "$HOME/pages"
+  grep -q 'lab/1:1 has sat STALLED 400m past its nudge and no fresh agent can take it over: its tree state could not be read' "$HOME/pages"
   grep -q 'no queue item owns it' "$HOME/pages"
   grep -q 'it holds no branch of its own' "$HOME/pages"
   [ "$(grep -c 'takeover-failed:' "$FLEET_SHEPHERD_DIR/log.md")" = 3 ]
@@ -652,6 +652,18 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(closes)" ]
   grep -q 'its commits are not pushed' "$HOME/pages"
+  # A dirty tree whose footer counts a background shell is not paged: the next check reads it again (ar-13037),
+  # until it has been quiet three times TAKEOVER_MIN (60m) with the shell still running.
+  nudge_ago 120 5; rm -f "$HOME/pages"
+  shells="${IDLE/(shift+tab to cycle)/· 1 shell · ↓ to manage}"
+  doc "[$(trow 5 '{"dirty":1,"idle_min":100}')]"
+  STUB_PANE="$shells" "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  [ ! -e "$HOME/pages" ]
+  doc "[$(trow 5 '{"dirty":1}')]"
+  STUB_PANE="$shells" "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  grep -q 'its tree has uncommitted changes and its pane has shown a turn or background shells for 400m' "$HOME/pages"
 }
 
 # hrow <n> [extra json]: a STALLED headless opencode run (fleet-dispatch gateway.rs), never nudged, on pane %<n>
@@ -685,7 +697,7 @@ hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
 @test "a session stalling twice on the same fact is paged both times: its page line goes once it works again (ar-8341)" {
   # check's refresh stamps the document generated now, so idle_min alone says when the session was last active.
   takeover_checkout "$HOME/wt"; nudge_ago 120 1
-  doc "[$(trow 1 '{"dirty":2}')]"
+  doc "[$(trow 1 '{"item":null}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   # Quiet on the paged fact the whole time: paged once, its line kept with the page's epoch.
@@ -696,22 +708,22 @@ hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 0
   # Back on the same STALLED fact and quiet past the takeover wait: paged a second time.
-  doc "[$(trow 1 '{"dirty":2}')]"
+  doc "[$(trow 1 '{"item":null}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 2 ]
   # Active after the page with no check seeing another fact (same fact, quiet 0m): the line goes too,
   # and quiet past the wait again it is paged a third time.
-  doc "[$(trow 1 '{"dirty":2,"idle_min":0}')]"
+  doc "[$(trow 1 '{"item":null,"idle_min":0}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 2 ]
   run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 0
-  doc "[$(trow 1 '{"dirty":2}')]"
+  doc "[$(trow 1 '{"item":null}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 3 ]
   # Kept: a line written before ar-8341 (no epoch), one for a session the document does not show, one for a
   # row with no idle_min, and a malformed line, which does not stop the others from being read.
   printf 'page\t1\tSTALLED f-1\npage\tgone\tSTALLED f-gone\t1\npage\t2\tSTALLED f-2\t1\npage\n' > "$FLEET_SHEPHERD_DIR/.takeover"
-  doc "[$(trow 1 '{"dirty":2,"idle_min":0}'), $(trow 2 '{"dirty":2,"idle_min":null}')]"
+  doc "[$(trow 1 '{"item":null,"idle_min":0}'), $(trow 2 '{"item":null,"idle_min":null}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 4
   # The same ledger with an epoch on the first line: that one goes, the rest stay.

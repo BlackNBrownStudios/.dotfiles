@@ -77,9 +77,9 @@ wind_down() {
   jq -n --arg r "$HOME/.dotfiles" '{paths: {($r): "dotfiles"}}' > "$AGENT_QUEUE_PROJECT_MAP"
   # A hand start from hub records none of this now; items written before that still do.
   "$AQ" add --project dotfiles --running --session hub:dotfiles --slug by-hand "hand-started in hub dotfiles"
-  "$AQ" set by-hand "window=$(window_of agent)"
-  # The canceller is another session, as it was on 2026-11-04.
-  run "$AQ" drop by-hand
+  "$AQ" set by-hand "window=$(window_of agent)" host=ws
+  # The canceller is another session, as it was on 2026-11-04, on the machine the item records.
+  FLEET_HOST=ws run "$AQ" drop by-hand
   assert_success
   closed
   assert_equal "$(sessions)" 'dotfiles hub'

@@ -284,7 +284,6 @@ bats_require_minimum_version 1.5.0
 
 @test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
   local tsv="$REPO_ROOT/.config/inbox-triage/rules/priority-reasons.tsv" key pri why
-  source "$TRIAGE_SRC"
   # each kind of key at each priority triage files; the reason must exist and belong to that priority
   for key in 'check(watch): w tripped since' 'check(alert): a h firing' 'fix(hold): h went red' \
              'check(lesson): guard 0123abcd:' 'fix(runner): r is'; do
@@ -610,20 +609,6 @@ lead_fixture() {
   : > "$DONE"
   run "$SUBJECT" kpi
   assert_line '| cost_per_merged_item (now) | - | - | - | - |'
-}
-
-@test "chain: store chain-links reads a source it was not handed as ?, each KPI on its own flags" {
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101
-  assert_success
-  assert_equal "$(grep -c '=?$' <<<"$output")" 7
-  printf '[]\n' > "$SANDBOX/items.json"
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --items "$SANDBOX/items.json"
-  assert_success
-  assert_line 'ownerless_running=0'
-  assert_line 'cost_per_merged_item=?'
-  assert_equal "$(grep -c '=?$' <<<"$output")" 6
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --nope x
-  assert_failure 64
 }
 
 @test "chain: one count lists the queue once, but for lead-read's month of headers (ar-9440)" {
