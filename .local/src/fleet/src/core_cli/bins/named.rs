@@ -107,30 +107,9 @@ fn failed_at(record: &str, rev: &str, names: &[&str]) -> Vec<String> {
 }
 
 pub(super) fn run(a: &[&str]) -> i32 {
-    let env = |k: &str| crate::env_set(k);
-    let (Some(me), Some(cache), Some(repo)) = (
-        env("DOTFILES_AUTOPULL_SELF"),
-        env("DOTFILES_AUTOPULL_CACHE_DIR"),
-        env("DOTFILES_AUTOPULL_REPO"),
-    ) else {
-        return usage("bins build-named: run it as dotfiles-autopull --build <name>...");
+    let Some(ctx) = Ctx::from_env(a) else {
+        return usage("bins build-named: run it as dotfiles-autopull --build <name>... (name at least one)");
     };
-    if a.is_empty() {
-        return usage("bins build-named <name>...");
-    }
-    let cache = PathBuf::from(cache);
-    let _ = std::fs::create_dir_all(&cache);
-    let ctx = Ctx {
-        me,
-        hold: env("DOTFILES_AUTOPULL_HOLD_PASSES")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(3),
-        repo,
-        names: a.join(" "),
-        failed_out: cache.join(format!("build-failed.{}", std::process::id())),
-        cache,
-    };
-    let _ = std::fs::write(&ctx.failed_out, "");
     let flock = crate::which("flock").is_some();
     let mut rc = 0;
     for _ in 0..=ctx.hold {
@@ -140,38 +119,72 @@ pub(super) fn run(a: &[&str]) -> i32 {
         }
     }
     let arc = ctx.after(flock);
-    let rev = git(&ctx.repo, &["rev-parse", "-q", "--verify", "HEAD^{commit}"])
-        .map(|o| String::from_utf8_lossy(&o).trim().to_string())
-        .unwrap_or_default();
-    let failed = if rev.is_empty() {
-        Vec::new()
-    } else {
-        let record = std::fs::read_to_string(&ctx.failed_out).unwrap_or_default();
-        failed_at(&record, &rev, a)
-    };
+    let failed = ctx.failed_at_head(a);
     let _ = std::fs::remove_file(&ctx.failed_out);
-    let names = &ctx.names;
-    if rc != 0 {
-        ctx.say("--announce", &format!("~: the staged builds of {names} did not end (exit {rc}); rerun: dotfiles-autopull --build {names}"));
-        return 1;
+    ctx.verdict(rc, arc, &failed)
+}
+
+impl Ctx {
+    /// The run's context from the environment `dotfiles-autopull --build` sets; None when it is missing or no name is given.
+    fn from_env(a: &[&str]) -> Option<Ctx> {
+        let env = |k: &str| crate::env_set(k);
+        let (me, cache, repo) = (
+            env("DOTFILES_AUTOPULL_SELF")?,
+            env("DOTFILES_AUTOPULL_CACHE_DIR")?,
+            env("DOTFILES_AUTOPULL_REPO")?,
+        );
+        if a.is_empty() {
+            return None;
+        }
+        let cache = PathBuf::from(cache);
+        let _ = std::fs::create_dir_all(&cache);
+        let ctx = Ctx {
+            me,
+            hold: env("DOTFILES_AUTOPULL_HOLD_PASSES")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(3),
+            repo,
+            names: a.join(" "),
+            failed_out: cache.join(format!("build-failed.{}", std::process::id())),
+            cache,
+        };
+        let _ = std::fs::write(&ctx.failed_out, "");
+        Some(ctx)
     }
-    if arc != 0 {
-        ctx.say("--announce", &format!("~: the after builds of {names} gave way to a staged build {} rounds in a row; rerun: dotfiles-autopull --build {names}", ctx.hold + 1));
-        return 1;
+
+    /// The names of `a` whose build failed at HEAD, read from this run's failure record.
+    fn failed_at_head(&self, a: &[&str]) -> Vec<String> {
+        let Some(rev) = git(&self.repo, &["rev-parse", "-q", "--verify", "HEAD^{commit}"])
+            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+            .filter(|r| !r.is_empty())
+        else {
+            return Vec::new();
+        };
+        let record = std::fs::read_to_string(&self.failed_out).unwrap_or_default();
+        failed_at(&record, &rev, a)
     }
-    // A build that failed at HEAD leaves an older binary in place, which the installer must not take as built.
-    if failed.is_empty() {
-        return 0;
+
+    /// The exit code for the staged (`rc`) and after (`arc`) results and the `failed` names, announcing each fault.
+    fn verdict(&self, rc: i32, arc: i32, failed: &[String]) -> i32 {
+        let names = &self.names;
+        if rc != 0 {
+            self.say("--announce", &format!("~: the staged builds of {names} did not end (exit {rc}); rerun: dotfiles-autopull --build {names}"));
+            return 1;
+        }
+        if arc != 0 {
+            self.say("--announce", &format!("~: the after builds of {names} gave way to a staged build {} rounds in a row; rerun: dotfiles-autopull --build {names}", self.hold + 1));
+            return 1;
+        }
+        // A build that failed at HEAD leaves an older binary in place, which the installer must not take as built.
+        if failed.is_empty() {
+            return 0;
+        }
+        let head = git(&self.repo, &["rev-parse", "HEAD"])
+            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+            .unwrap_or_default();
+        self.say("--announce", &format!("~: {} failed to build at {}; the binary on disk is older", failed.join(" "), super::short(&head)));
+        1
     }
-    ctx.say(
-        "--announce",
-        &format!(
-            "~: {} failed to build at {}; the binary on disk is older",
-            failed.join(" "),
-            super::short(&rev)
-        ),
-    );
-    1
 }
 
 #[cfg(test)]

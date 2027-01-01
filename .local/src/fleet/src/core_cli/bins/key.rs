@@ -18,13 +18,6 @@ fn paths_of(rows: &str) -> Vec<String> {
         .collect()
 }
 
-/// `git hash-object --stdin`: the id of a blob holding `data`.
-fn blob_id(data: &[u8]) -> String {
-    let mut b = format!("blob {}\0", data.len()).into_bytes();
-    b.extend_from_slice(data);
-    fleet_base::sha1::hex(&b)
-}
-
 /// The paths of `rev`, None when it has no such list.
 fn paths_at(checkout: &str, rev: &str) -> Option<Vec<String>> {
     let rows = git(checkout, &["show", &format!("{rev}:{PATHS_FILE}")])?;
@@ -60,7 +53,7 @@ fn key_of(checkout: &str, rev: &str, paths: &[String], deploy: bool) -> String {
     let mut args: Vec<&str> = vec!["ls-tree", "-r", rev, "--"];
     args.extend(paths.iter().map(String::as_str));
     data.extend(git(checkout, &args).unwrap_or_default());
-    blob_id(&data)
+    crate::prompt::blob_sha(&data)
 }
 
 /// The name of the deploy build of `rev` for this kind of machine (the CI artifact is deploy-bin-<key>); None
@@ -116,9 +109,9 @@ mod tests {
     #[test]
     fn a_blob_id_is_gits() {
         // `printf '' | git hash-object --stdin` and `printf 'hello\n' | git hash-object --stdin`
-        assert_eq!(blob_id(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+        assert_eq!(crate::prompt::blob_sha(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
         assert_eq!(
-            blob_id(b"hello\n"),
+            crate::prompt::blob_sha(b"hello\n"),
             "ce013625030ba8dba906f756967f9e9ca394464a"
         );
     }
