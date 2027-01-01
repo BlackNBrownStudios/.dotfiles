@@ -72,17 +72,36 @@ function seed(k, open) { if (!(k in fcs.open)) fcs.open[k] = open; }
 
 const outboxOpen = () => st.arg === "outbox";
 
-// The Decisions' one reply, the control the briefing's line names (hub_core::action_table
-// `batch-take`): each ask of today's batch answered with its pick; one with no pick stays for its card.
-const takeAll = () => `<div class="opts">${actBar("focus:take", ["batch-take"], {}, refreshFocus,
-  { ask: "Answer each ask of today's Decisions with its pick? Open asks park at the next batch." })}</div>`;
+// The one reply under Needs you, the control the briefing's line names (hub_core::briefing TAKE_ALL,
+// action_table `batch-take`): each ask of today's batch answered with its pick; one with no pick stays for its card.
+// Its bar (actbar.js) asks and answers beside it; fcs.take holds what was said when there was nothing to ask.
+function takeAll() {
+  const t = fcs.take || {};
+  const said = t.err ? errPanel(t.err) : t.out ? `<div class="muted">${esc(t.out)}</div>` : "";
+  return `<div class="opts"><button class="btn sm" data-f="take"${pendingAttrs("focus:take")}>Take all picks</button>${actSlot("focus:take")}</div>${said}`;
+}
+
+async function takePicks() {
+  if (mutating("focus:take")) return;
+  const t = fcs.take = {};
+  abForget("focus:take");
+  renderFocus();
+  // The question names each ask and its pick: the briefing has room for only a few of them.
+  let picks;
+  try { picks = (await queryFresh("/api/home/picks")).map(shownFull); }
+  catch (e) { t.err = `The picks could not be read, so nothing was answered: ${e.message}`; return renderFocus(); }
+  if (fcs.take !== t) return;  // a second click while the list was read: that one asks
+  if (!picks.length) { t.out = "No ask has a pick to take."; return renderFocus(); }
+  actAsk("focus:take", "batch-take", {}, refreshFocus, { pending: "focus:take",
+    ask: `Answer ${picks.length === 1 ? "this ask" : `these ${picks.length} asks`} with the pick shown? One posted since this morning's batch stays open.\n\n${picks.join("\n")}` });
+}
 
 // The day's briefing, read whole with the day, as an open fold; a day without one draws none.
 function briefFold() {
   const b = fcs.data.brief;
   if (!b || !b.note.exists) return "";
   seed("brief", true);
-  const body = b.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true }) + (shownFull(s.title) === "Decisions" ? takeAll() : "")).join("");
+  const body = b.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true }) + (s.markdown.includes("Take all picks") ? takeAll() : "")).join("");
   return cfold("brief", `<b>Briefing</b> <a class="muted" href="${focusHref(b.note.target)}">open</a>`, `<div class="md">${body}</div>`, fcs.open);
 }
 
@@ -500,6 +519,7 @@ $("d-note").addEventListener("click", (e) => {
   const f = b.dataset.f;
   if (f === "refresh") refreshFocus();
   else if (f === "undo") undoRemove();
+  else if (f === "take") takePicks();
   else if (f === "menu-close") { fcs.menu = null; renderFocus(); }
   else if (f === "rendered" || f === "raw") { fcs.raw = f === "raw"; fcs.copied = false; renderFocus(); }
   else if (f === "edit" && fcs.data) startEdit();

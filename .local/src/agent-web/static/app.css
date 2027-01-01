@@ -284,7 +284,7 @@ details.csec > summary { cursor: pointer; }
 .abar:empty { display: none; }
 /* An inbox line's new words, typed whole. */
 #q-inbox [data-abin="to"] { width: min(40em, 80vw); }
-.capask { white-space: normal; display: inline-flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); align-items: center; }
+.capask { white-space: pre-line; display: inline-flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); align-items: center; }
 /* The Settings toast of a mode, hold or Resume click (settings.js): pinned under the strip while it lasts. */
 .toast { position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); align-items: center; margin: var(--sp-2) 0; padding: var(--sp-2) var(--sp-3); background: var(--accent-bg); border: 1px solid var(--line); border-radius: var(--radius); }
 /* mutate's toast (ui.js) for a write's failure no tab says itself: fixed at the foot of the page. */

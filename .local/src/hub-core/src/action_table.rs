@@ -605,7 +605,8 @@ fn sentinel_rows() -> [Def; 4] {
     ]
 }
 
-/// A watch's pause, which silences a check, and its resume.
+/// A watch's pause, which silences a check, and its resume: the web's form of `kblab watch hold`
+/// and `release`, whose place in the CLI stays the tool's own.
 fn watch_pause_rows() -> [Def; 2] {
     [
         Def {
@@ -617,7 +618,7 @@ fn watch_pause_rows() -> [Def; 2] {
             confirm: Confirm::Once,
             on: Record::Watch,
             noun: "watch",
-            verb: "pause",
+            verb: "hold",
             params: &[WATCH],
             cli: &["watch-companion-loop pause"],
             build: Build::Do(build_argv),
@@ -630,7 +631,7 @@ fn watch_pause_rows() -> [Def; 2] {
             confirm: Confirm::No,
             on: Record::Watch,
             noun: "watch",
-            verb: "resume",
+            verb: "release",
             params: &[WATCH],
             cli: &["watch-companion-loop resume"],
             build: Build::Do(build_argv),
@@ -1202,10 +1203,10 @@ mod tests {
             assert_eq!(ran(name, a), Ok(vec![want.to_string()]), "{name}");
         }
         assert_eq!(audit_action(&find("recheck").unwrap()), "watch.rechecked");
-        assert_eq!(audit_action(&find("watch-pause").unwrap()), "watch.paused");
+        assert_eq!(audit_action(&find("watch-pause").unwrap()), "watch.held");
         assert_eq!(
             audit_action(&find("watch-resume").unwrap()),
-            "watch.resumed"
+            "watch.released"
         );
         assert_eq!(audit_action(&find("sentinel-run").unwrap()), "sentinel.ran");
         assert_eq!(audit_action(&find("flush").unwrap()), "pager.flushed");

@@ -431,40 +431,47 @@ const ACTS = [
   { name: "zettel-create", label: "Zettel", describe: "create a zettel titled with the line", danger: false, confirm: "no", on: "daily", params: [LINE] },
   { name: "focus-start", label: "Start / back to todo", describe: "toggle the row between todo and doing", danger: false, confirm: "no", on: "focus", params: [LINE] },
   { name: "focus-move", label: "Move", describe: "move the row to another profile's Focus", danger: false, confirm: "once", on: "focus", params: [LINE, param("to", "word"), param("tag", "word"), param("untag", "flag")] },
-  { name: "batch-take", label: "Take all picks", describe: "answer each ask with its pick", danger: false, confirm: "once", on: "daily", params: [] },
+  { name: "batch-take", label: "Take all picks", describe: "answer each ask with its pick", danger: false, confirm: "once", on: "briefing", params: [] },
 ];
 // A press on bar `key`'s button, as actbar.js's click listener hands it over, and the ticks its run takes.
 const abPress = (key, d) => run(`abPress(${JSON.stringify(key)}, ${JSON.stringify(d)})`);
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
 
-test("the briefing's Decisions carry Take all picks, which runs the batch-take action after a confirm", async () => {
+test("the briefing's Needs you carries Take all picks when its line offers it, which runs the batch-take action after a confirm", async () => {
   const brief = { note: { ...day.note, target: "journal/refs/2026-11-05/briefing", rel: "journal/refs/2026-11-05/briefing", date: null, links: [] }, focus: null,
-    sections: [{ title: { role: "title", text: "Needs you" }, markdown: "- a red" }, { title: { role: "title", text: "Decisions" }, markdown: "- ask one" }] };
+    sections: [{ title: { role: "title", text: "Needs you" }, markdown: "- ask one\n- Reply once: Take all picks (Briefing, agent-web); approvals and cuts need their own answer." }, { title: { role: "title", text: "Money" }, markdown: "- spent" }] };
   const h = draw({ ...day, brief }, { acts: ACTS });
-  const TAKE = 'data-abar="focus:take"><button class="btn sm" data-abn="batch-take"';
-  assert.equal(h.split(TAKE).length, 2, "one button, on Decisions only");
-  assert.ok(h.indexOf(TAKE) > h.indexOf("<h3>Decisions</h3>"));
-  assert.ok(h.indexOf(TAKE) > h.indexOf("ask one"));
-  const was = ctx.fetch, asked = [];
-  ctx.fetch = async (url, init) => { if (init?.body === undefined) return reply(200, { ...day, brief })(); asked.push([url, init.body]); return reply(200, { action: "batch-take", output: "took 2" })(); };
-  abPress("focus:take", { abn: "batch-take" });
-  assert.match(run(`abInner("focus:take")`), /Answer each ask of today&#39;s Decisions with its pick\?/);
-  abPress("focus:take", { abno: "" });
-  await settle();
-  assert.deepEqual(asked, [], "declined: nothing is posted");
-  abPress("focus:take", { abn: "batch-take" });
-  abPress("focus:take", { abgo: "" });
-  await settle();
-  assert.deepEqual(asked, [["/api/action/batch-take", JSON.stringify({ confirm: true })]]);
-  assert.equal(run("fcs.data.brief.sections.length"), 2, "the note is read again after a take");
-  assert.match(box("d-note").innerHTML, /<pre class="joblog">took 2<\/pre>/);
-  ctx.fetch = async (url, init) => (init?.body === undefined ? reply(200, { ...day, brief })() : reply(400, { error: "no picks" })());
-  abPress("focus:take", { abn: "batch-take" });
-  abPress("focus:take", { abgo: "" });
-  await settle();
-  assert.match(run(`abInner("focus:take")`), /no picks/);
-  ctx.fetch = was;
-  run("abForget('focus:take'); AB.rows = null");
+  assert.equal(h.split('data-f="take"').length, 2, "one button, under the line that names it");
+  assert.ok(h.indexOf('data-f="take"') < h.indexOf("<h3>Money</h3>"));
+  assert.ok(h.indexOf('data-f="take"') > h.indexOf("ask one"));
+  const was = ctx.fetch, asked = [], bar = () => run(`abInner("focus:take")`);
+  let picks = reply(200, [{ role: "note", text: "yes: Rename...", full: "yes: Rename the lane? (p, ask a1)" }, { role: "note", text: "b: Which repo? (p, ask a2)" }]);
+  ctx.fetch = async (url, init) => { if (url === "/api/home/picks") return picks(); if (init?.body === undefined) return reply(200, { ...day, brief })(); asked.push([url, init.body]); return reply(200, { action: "batch-take", output: "took 2" })(); };
+  try {
+    await run("takePicks()");
+    assert.match(bar(), /these 2 asks[\s\S]*yes: Rename the lane\? \(p, ask a1\)\nb: Which repo\? \(p, ask a2\)/, "the confirm names each ask and its pick, uncut");
+    abPress("focus:take", { abno: "" });
+    await settle();
+    assert.deepEqual(asked, [], "declined: nothing is posted");
+    await run("takePicks()");
+    abPress("focus:take", { abgo: "" });
+    await settle();
+    assert.deepEqual(asked, [["/api/action/batch-take", JSON.stringify({ confirm: true })]]);
+    assert.equal(run("fcs.data.brief.sections.length"), 2, "the note is read again after a take");
+    assert.match(box("d-note").innerHTML, /<pre class="joblog">took 2<\/pre>/);
+    ctx.fetch = async (url, init) => url === "/api/home/picks" ? picks() : (init?.body === undefined ? reply(200, { ...day, brief })() : reply(400, { error: "no picks" })());
+    await run("takePicks()");
+    abPress("focus:take", { abgo: "" });
+    await settle();
+    assert.match(bar(), /no picks/);
+    picks = reply(502, { error: "down" });
+    await run("takePicks()");
+    assert.match(box("d-note").innerHTML, /could not be read, so nothing was answered/);
+    assert.equal(bar(), "", "unread picks are never confirmed");
+  } finally {
+    ctx.fetch = was;
+    run("abForget('focus:take'); AB.rows = null; fcs.take = null");
+  }
 });
 
 // Answers POST /api/action/{name} with `action` (status and body) and every note read with `live`.

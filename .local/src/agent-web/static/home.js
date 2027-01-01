@@ -1,6 +1,6 @@
 "use strict";
 // The Home tab, Work's opening page (opening.js openingHtml): the nine figures, then what needs you
-// as its lead, Work's cards, then Decide, Parked, what changed since last night and what analysis
+// as its lead, Work's cards, then Parked, what changed since last night and what analysis
 // proposes. The work chain and its stall line are Flow's rail.
 // The list, the session counts and the spend are hub_core::home (/api/home), the same join the hub TUI's Home tab
 // draws; this file only lays them out. Needs you is the shared table (table.js, the view in the
@@ -16,7 +16,7 @@ const HOME_REFRESH_MS = 60e3;
 // `fix`: per area, what Queue a fix answered ({ ok, text }). `kept`: per read, when the
 // answer on screen was read while it is still what this browser kept (query.js), and `reading`
 // while the list's read runs; Home says how old it is until each read lands.
-const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, open: new Set(), prop: { open: null, err: null, readErr: null }, night: null, nightErr: null, fix: {}, close: {}, want: null, wantFrom: 0, gone: null, scroll: null, unfold: false };
+const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, open: new Set(), prop: { open: null, err: null, readErr: null }, night: null, nightErr: null, fix: {}, close: {}, want: null, wantFrom: 0, gone: null, scroll: null };
 
 // Since last night's answer: a new window offers every fix again; the last good read stays up
 // under a failed one.
@@ -46,7 +46,7 @@ const opened = (t) => ({ ...t, rows: t.rows.map((r) => (r.key && hst.open.has(r.
 
 // What an opened row draws under it: a need its answer card (or its plain card), a proposal its
 // record: why, the evidence and what accept runs.
-const needOf = (k) => [...(hst.data.needs || []), ...(hst.data.decisions ?? [])].find((n) => needKey(n) === k);
+const needOf = (k) => (hst.data.needs || []).find((n) => needKey(n) === k);
 function needUnder(r, cols) {
   const n = hst.open.has(r.key) && needOf(r.key);
   return n ? `<tr class="wdet"><td colspan="${cols}">${needAnswer(n) || needCard(n)}</td></tr>` : "";
@@ -93,8 +93,7 @@ function takeHome(p, path) {
   hst.reading = !!p.fetching;
   const d = p.data;
   if (!d) return;
-  // An open row may sit in Needs you or in the Decide fold.
-  const keys = new Set([...(d.needs || []), ...(d.decisions ?? [])].map(needKey));
+  const keys = new Set((d.needs || []).map(needKey));
   if (d !== hst.data) {
     if (hst.data && hst.propFrom > p.from) takeProposals(d, { proposals: hst.data.proposals, section: hst.data.page.find((s) => s.id === "proposals") });
     hst.data = d;
@@ -103,7 +102,7 @@ function takeHome(p, path) {
   // A need that left takes its bar's state with it: a hold set again must not say the last was released.
   for (const k of Object.keys(AB.bars)) if (k.startsWith(NEED_BAR) && !keys.has(k.slice(NEED_BAR.length))) abForget(k);
   const want = hst.want;
-  if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; if ((d.decisions ?? []).some((n) => needKey(n) === k)) { hst.unfold = true; askst.open.decide = true; } } else hst.gone = want; hst.want = null; }
+  if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; } else hst.gone = want; hst.want = null; }
 }
 
 // Home's four reads, all at once: the list, Since last night (the slowest), the Parked fold
@@ -270,8 +269,7 @@ async function queueFix(name) {
 
 // Work's lead and tail around its cards, as hub_core::home_view describes them, drawn by page.js.
 // Needs you leads, its head in the first phone screen (tests/agent-web/phone/render.mjs); a red
-// Since last night follows it, before the cards (dashboards rule 4). Decide (the day's decisions:
-// they wait on you, but not now) is shut until opened; Parked is waiting.js's.
+// Since last night follows it, before the cards (dashboards rule 4). Parked is waiting.js's.
 function homeParts() {
   const h = hst.data;
   if (!h) return [hst.err ? errPanel(hst.err) : '<div class="empty">Reading...</div>', ""];
@@ -282,12 +280,10 @@ function homeParts() {
   const sec = (id) => (h.page || []).find((s) => s.id === id);
   const draw = (s, own = "") => (s ? viewSection(s, askst.open, own) : "");
   const gone = hst.gone ? `<div class="capline muted">Ask ${esc(hst.gone)} no longer waits on you: it was answered or withdrawn.</div>` : "";
-  const d = sec("decide");
-  const decide = d ? cfold("decide", `Decide <span class="muted">${esc(d.head.count)}</span>`, `<div data-need-rows>${viewRows(opened(d.parts[0]), needUnder)}</div>`, askst.open) : "";
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
   const own = homeTable("home-prop") && VIEW_TABS.get("home-prop");
   return [errs + draw(sec("errors")) + gone + draw(sec("needs")) + (red ? night : ""),
-    decide + parkedSection() + (red ? "" : night) + draw(sec("proposals"), own ? own.html() : "") + warn(hst.prop.err)];
+    parkedSection() + (red ? "" : night) + draw(sec("proposals"), own ? own.html() : "") + warn(hst.prop.err)];
 }
 const drawWorkHome = () => paint($("home"), openingHtml("work", ...homeParts()), askst.open);
 // Session events re-render this often; keep a reply that is being typed, and a table's search
@@ -298,9 +294,6 @@ const renderHome = () => {
   const busy = tables.find((t) => t.repaint());
   if (busy) { for (const t of tables) if (t !== busy) t.redraw(); return; }
   abKeep(() => keepTyping("#home .kb-card", drawWorkHome));
-  // paint copies each fold's DOM state into the map before it swaps the html, so a fold a link
-  // opened is marked open again once that paint is over.
-  if (hst.unfold) { askst.open.decide = true; hst.unfold = false; }
   if (hst.scroll) { document.querySelector(`#home tr[data-key="${CSS.escape(hst.scroll)}"]`)?.scrollIntoView({ block: "center" }); hst.scroll = null; }
 };
 
@@ -325,7 +318,7 @@ $("home").addEventListener("click", (e) => {
   }
   const card = e.target.closest(".kb-card[data-t], .kb-card[data-id]");
   if (card) { answerCard(card, e).then(refreshHome); return; }
-  // A row of Needs you or Decide opens its card, a stream row its records, a record its why.
+  // A row of Needs you opens its card, a stream row its records, a record its why.
   const row = t.closest("tr[data-key]");
   if (!row || t.closest("a, button")) return;
   const k = row.dataset.key, pre = row.closest("[data-tbl], [data-need-rows]")?.dataset.tbl;

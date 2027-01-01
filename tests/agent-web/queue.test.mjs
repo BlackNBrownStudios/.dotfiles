@@ -846,7 +846,7 @@ test("a link to a finished item opens it alone over the table, and keeps the URL
     assert.match(h, /<div class="panel"><div class="kb-card qitem done">/);
     assert.match(h, /PR <a[^>]*>r#7<\/a> merged/);
     assert.ok(h.indexOf("qitem done") < h.indexOf('id="qt-q"'), "the opened item, then the table");
-    assert.doesNotMatch(h, /data-abar|data-bump/, "an ok finish has no actions");
+    assert.doesNotMatch(h, /data-abar="(item|repo):|data-bump/, "an ok finish has no actions");
   } finally { reply = {}; }
 });
 
@@ -1287,7 +1287,7 @@ test("an opened item carries the row actions the server says it offers, and a fi
   try {
     load(answer([item("a1", { state: "running", actions: acts.running })], "running"), { sel: "a1" });
     let h = draw();
-    assert.match(h, /<span class="abar" data-abar="item:a1"><button class="btn sm danger" data-abn="item-cancel" title="cancel it" >Stop and cancel<\/button><\/span>/, "a running item's Cancel says it stops the session");
+    assert.match(h, /<span class="abar" data-abar="item:a1"><button class="btn sm danger" data-abn="item-cancel" title="cancel it">Stop and cancel<\/button><\/span>/, "a running item's Cancel says it stops the session");
     assert.doesNotMatch(h, /data-abn="stop"/, "a session's row is not an item's");
     assert.match(h, /data-bump="a1"/);
     load(answer([item("q1", { actions: acts.queued })], "ready"), { sel: "q1" });
@@ -1495,7 +1495,7 @@ test("each flow verdict line is drawn on Stats as hub-core describes it, named b
   run(`AB.rows = [{ name: "runner-run", label: "Run now", describe: "start a pass", danger: false, confirm: "once", on: "runner", params: [] }]`);
   try {
     const hold = sayLine("dispatch", "Dispatch hold 3h00m.", "bad", "", "fleet-dispatch");
-    assert.match(drawStats(rail(), null, "", hold), /<span class="bad">Dispatch hold 3h00m\.<\/span><\/div><span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass" >Run fleet-dispatch now<\/button><\/span>/);
+    assert.match(drawStats(rail(), null, "", hold), /<span class="bad">Dispatch hold 3h00m\.<\/span><\/div><span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass">Run fleet-dispatch now<\/button><\/span>/);
   } finally { run("AB.rows = null"); }
 });
 

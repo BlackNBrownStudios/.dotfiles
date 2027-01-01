@@ -354,7 +354,7 @@ test("a refused edit says why under its line and keeps the words typed", async (
   refuse = "no such line";
   try { await press("abgo", { to: "better words" }); } finally { refuse = ""; }
   assert.match(asked().html, /value="better words"/);
-  assert.match(asked().html, /Edit failed\. .*no such line/);
+  assert.match(asked().html, /Edit \(- fix waybar chip\) failed\. .*no such line/);
 });
 
 test("Dropped offers Restore with the exact stamped line and profile", async () => {

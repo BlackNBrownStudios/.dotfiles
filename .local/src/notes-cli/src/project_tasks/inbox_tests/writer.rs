@@ -573,19 +573,21 @@ fn close_row(v: &Vault, id: &str, how: &str) {
     };
     if how == "done" {
         done(
-            &v.p,
-            &v.log,
-            name,
-            &pick,
+            RowEdit::new(&v.p, &v.log, name, &pick, Lane::Human),
             proof,
             None,
             None,
-            Lane::Human,
             None,
         )
         .unwrap();
     } else {
-        drop(&v.p, &v.log, name, &pick, why, dup, Lane::Human, None).unwrap();
+        drop(
+            RowEdit::new(&v.p, &v.log, name, &pick, Lane::Human),
+            why,
+            dup,
+            None,
+        )
+        .unwrap();
     }
 }
 

@@ -143,7 +143,7 @@ test("Releases: a flag's flip spins and locks every flip", async () => {
 });
 
 test("Focus: Take all picks and the editor's Save spin", async () => {
-  await midWrite({ id: "ab:focus:take", setup: acts("batch-take") + `takeAll(); abPress("focus:take", { abn: "batch-take" })`, start: yes("focus:take"), draw: `takeAll()` });
+  await midWrite({ id: "focus:take", setup: acts("batch-take") + `actAsk("focus:take", "batch-take", {}, null, { pending: "focus:take" })`, start: yes("focus:take"), draw: `takeAll()` });
   // A refused save keeps the editor, so the draw after it is the same Save, free.
   const h = await midWrite({
     id: "focus:edit", fail: true, setup: `fcs.edit = { path: "n.md", rel: "n.md", target: "daily", orig: "a", base: "h0", text: "b", stale: null, err: null }`,
