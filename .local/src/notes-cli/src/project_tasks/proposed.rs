@@ -2,6 +2,7 @@
 //! open, and the same incident not again within a week of triage dropping it.
 
 use super::*;
+use agent_core::day;
 
 /// How long a line triage dropped stays proposed: triage dropped it, so a filer that re-proposes
 /// it every pass would burn a judgement each time.
@@ -79,7 +80,7 @@ pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str, text: &str) -
         return Ok(true);
     }
     // Another host's triage keeps its verdicts in the synced intake ledger, not in this record.
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let from = cut.date_naive();
     Ok(crate::intake_ledger::verdicts_elsewhere(p, from, today)
         .iter()

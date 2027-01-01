@@ -34,7 +34,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | --- | --- |
 | `bucket`, `reason` | the stage and why (fleet-states.md) <!-- derived: buckets --> |
 | `target`, `pane`, `session_id`, `cwd`, `branch` | where the session runs |
-| `close_sent` | the shepherd has claimed its window close |
+| `close_sent` | the shepherd has claimed its window close; not a nudge, so it never sets `nudged` |
 | `blind` | a source its row reads failed this pass (see below) |
 | `takeover_paged` | the shepherd paged the human after a failed takeover at its current fact; false once the fact moves on |
 | `pr`, `pr_state`, `ci`, `behind`, `conflicts`, `dirty`, `ahead` | its git and PR facts |

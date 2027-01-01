@@ -86,14 +86,14 @@ fn second_argument(source: &str) -> Option<&str> {
 
 fn violations(source: &str) -> Vec<String> {
     let source = masked_source(source);
-    let calls = Regex::new(r"\bPart\s*::\s*(line|lines|labelled)\s*\(").unwrap();
+    let calls = Regex::new(r"\bPart\s*::\s*(line|lines)\s*\(").unwrap();
     calls
         .captures_iter(&source)
         .filter_map(|caps| {
             let call = caps.get(0).unwrap();
             let name = caps.get(1).unwrap().as_str();
             let tone = second_argument(&source[call.end()..]);
-            (name == "labelled" || tone != Some("Tone::Plain")).then(|| {
+            (tone != Some("Tone::Plain")).then(|| {
                 format!(
                     "{name} at line {}",
                     source[..call.start()]
@@ -126,7 +126,7 @@ fn scan_sources(dir: &Path, errors: &mut Vec<String>) {
 }
 
 #[test]
-fn small_text_is_plain_and_labelled_lines_are_gone() {
+fn small_text_is_plain() {
     let mut errors = vec![];
     scan_sources(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
@@ -142,7 +142,6 @@ fn the_guard_rejects_multiline_nested_and_computed_tones() {
         "Part::line(\n &format!(\"{}, {}\", x, y),\n Tone::Warn,\n)",
         "Part::lines(items.map(|item| item.text()), Tone::warn_if(bad, Tone::Plain))",
         "Part::line(text, tone)",
-        "Part::labelled(\"State\", \"ready\", Tone::Plain)",
     ] {
         assert_eq!(violations(source).len(), 1, "{source}");
     }
@@ -154,7 +153,7 @@ fn the_guard_accepts_plain_sentences_and_ignores_literals_and_comments() {
         Part::line(&format!("{}, {}", x, y), Tone::Plain);
         Part::lines(items.map(|item| item.text()), Tone::Plain,);
         let fixture = "Part::line(text, Tone::Bad)";
-        let raw = r#"Part::labelled("State", "bad", Tone::Bad)"#;
+        let raw = r#"Part::line("bad", Tone::Bad)"#;
         let raw_without_hash = r"Part::line(text, Tone::Bad)";
         let character = ',';
         // Part::line(text, Tone::Warn)

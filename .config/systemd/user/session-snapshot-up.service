@@ -9,7 +9,7 @@ Type=oneshot
 # --defer`), undoes its levers and exits in seconds, so a long walk no longer runs into this unit's
 # start timeout with dispatch and agentctl still held (2026-11-19: killed after 12 of 23, ar-3601).
 # The walk up hands over starts about 10s into boot, and `agent-core telemetry env` turns the OTel export on only when
-# hp-victus resolves, so a session reopened before the network is up exports nothing all its life
+# hp-victus.lan resolves, so a session reopened before the network is up exports nothing all its life
 # (2026-11-13: the two reopened at 01:17:04-06 had no endpoint, all from 01:17:08 on had it). A user unit cannot
 # order After=network-online.target, which is a system unit the user manager does not load, so wait
 # for NetworkManager here (-x: return at once where NetworkManager is not running). The leading - keeps a host without nm-online, or with no network in 120s,

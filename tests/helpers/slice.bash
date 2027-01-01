@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The login user's memory slice as build-scope.sh reads it (build_slice, build_free_mb), under a fixture tree.
+# The login user's memory slice as `agent-core build` reads it (Host::slice, Host::free_mb), under a fixture tree.
 
 # slice_fixture <dir> <limit MiB|max> <used MiB>: points BUILD_CGROUP at <dir>, whose user slice has that limit and use:
 # 1000 MiB of inactive file cache and 500 of active, 200 of that a live session's. Its room is
@@ -19,7 +19,7 @@ slice_fixture() {
 }
 
 # hold_build <build dir> [jobs] [promise MiB]: a running build's ticket in <build dir>/runs, held by this shell on fd
-# $HELD as build_slot holds its own, so build_admit counts it: all the host's build jobs and no memory by default. Run
+# $HELD as a build's turn holds its own, so a build asking for a turn counts it: all the host's build jobs and no memory by default. Run
 # a child that must not keep it with {HELD}>&-; it goes when the test closes the fd (exec {HELD}>&-) or ends.
 hold_build() {
   mkdir -p "$1/runs"

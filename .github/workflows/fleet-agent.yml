@@ -24,7 +24,7 @@ on:
       - .local/lib/fleet-hosts.sh
       - .local/src/installation_scripts/**
       - .local/src/tmux/patched/**
-      - .local/lib/build-scope.sh
+      - .local/bin/fleet-bootstrap
       - .local/lib/crate-links.sh
       - .local/lib/say.sh
       - .stow-local-ignore
@@ -47,7 +47,7 @@ on:
       - .local/lib/fleet-hosts.sh
       - .local/src/installation_scripts/**
       - .local/src/tmux/patched/**
-      - .local/lib/build-scope.sh
+      - .local/bin/fleet-bootstrap
       - .local/lib/crate-links.sh
       - .local/lib/say.sh
       - .local/src/agent-panel/**

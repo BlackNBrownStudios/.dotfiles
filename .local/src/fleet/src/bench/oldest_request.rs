@@ -1,4 +1,4 @@
-//! The oldest open `#requested` agent row on the board feed (`fleet-bench store oldest-requested`).
+//! The oldest open `#requested` agent row on the board feed.
 
 use super::vals::each;
 use fleet_base::clock;
