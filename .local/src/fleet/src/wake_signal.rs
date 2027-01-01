@@ -17,6 +17,7 @@
 
 use crate::ask::sys::{run, Opt};
 use crate::{env_set, hosts};
+use agent_core::files::report_write;
 use fleet_base::clock::{self, local_iso};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -58,7 +59,8 @@ pub fn wake(why: &str) {
 }
 
 fn wake_in(dir: &Path, why: &str) {
-    let _ = fs::write(dir.join(".wake"), format!("{} {why}\n", clock::now()));
+    let f = dir.join(".wake");
+    report_write(&f, fs::write(&f, format!("{} {why}\n", clock::now())));
 }
 
 /// [`wake`] for a PR whose head turned green, after it leaves the marker `.green`, which the kick clears once it
@@ -66,7 +68,8 @@ fn wake_in(dir: &Path, why: &str) {
 /// loses the green one.
 pub fn wake_green(why: &str) {
     if let Some(d) = live().then(dir).flatten() {
-        let _ = File::create(d.join(".green"));
+        let f = d.join(".green");
+        report_write(&f, File::create(&f).map(drop));
         wake_in(&d, why);
     }
 }
@@ -108,7 +111,8 @@ pub(crate) fn wake_words(dir: &Path) -> String {
 
 /// `.wake-read` `<INVOCATION_ID> <seen>`: this run's note of the wake it read; a failed write notes nothing.
 pub(crate) fn wake_note(dir: &Path, seen: &str) {
-    let _ = fs::write(dir.join(".wake-read"), format!("{} {seen}\n", invocation()));
+    let f = dir.join(".wake-read");
+    report_write(&f, fs::write(&f, format!("{} {seen}\n", invocation())));
 }
 
 /// Whether `.wake` moved after the read `.wake-read` notes, that note run `id`'s. No note is no unread wake.
@@ -163,7 +167,7 @@ pub fn events_mark() {
         if let Some(d) = m.parent() {
             let _ = fs::create_dir_all(d);
         }
-        let _ = File::create(m);
+        report_write(&m, File::create(&m).map(drop));
     }
 }
 
@@ -239,7 +243,7 @@ fn newest_woken(dir: &Path, worker: &str, ns: i64) -> bool {
         return false;
     }
     let _ = fs::create_dir_all(dir);
-    let _ = fs::write(&mark, format!("{ns}\n"));
+    report_write(&mark, fs::write(&mark, format!("{ns}\n")));
     true
 }
 

@@ -226,6 +226,7 @@ fn why(rc: i32, panel_secs: &str) -> String {
 
 /// The `prof` line for one peer, appended to the profile file; a write that fails drops it.
 fn profile(p: &Path, host: &str, wall_ms: u128, cpu_ms: u64) {
+    // lossy: a profile line, no state.
     let _ = append(p, &format!("remote@{host}\t{wall_ms}\t{cpu_ms}"));
 }
 

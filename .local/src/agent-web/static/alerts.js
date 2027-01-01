@@ -8,8 +8,8 @@
 // line, never an empty section.
 // Sentinel's and the pager's controls are rows of hub_core::action_table, each an actBar (actbar.js):
 // Recheck and Resolve on each watch and each firing watch, Recheck tripped and Run a pass on
-// Watches, and Resend now beside the pages ntfy has not taken. A watch's Pause and Quarantine post
-// their own routes (/api/alerts/{watch,quarantine,unquarantine}).
+// Watches, each watch's Pause or Resume, a hold's Release, and Resend now beside the pages ntfy has
+// not taken. A watch's quarantine posts its own routes (/api/alerts/{quarantine,unquarantine}).
 
 // A watch's state change and a queue change push (main.rs classify); Prometheus does not, so the
 // open tab also re-reads on its rules' cadence, as Infra does.
@@ -93,23 +93,16 @@ function alFlush(count) {
   return abMsg("alerts:flush");
 }
 
-// A standing hold's one control (hub_core::action_table `hold-release`), on its opened row.
+// A standing hold's one control, its Release, on its opened row here and on Settings' Switches. It
+// stays busy until the page it is on is read again (15 s and more here), so a released row never
+// offers it twice; the other page's read is dropped.
 function holdRelease(r) {
-  const said = alst.rel?.target === r && alst.rel.err ? errPanel(alst.rel.err) : "";
-  return `<div class="cline"><button class="btn sm" data-hrel="${esc(r)}"${pendingAttrs(`hold:${r}`)}>Release</button></div>${said}`;
+  const live = st.tab === "settings";
+  return `<div class="cline">${(live ? actBar : alBar)(`hold:${r}`, ["hold-release"], { target: r }, null, {
+    ask: `Release the hold on ${r}? What waited on it goes on.`, until: live ? () => settingsLiveRefresh() : () => alst.refresh(),
+    invalidates: [live ? "/api/alerts" : "/api/settings/live"], done: () => null })}</div>`;
 }
 
-// Release, through mutate: the button stays busy until the page is read again (15 s and more), so
-// the released row never offers it twice, and a refusal says why under it.
-function holdGo(btn) {
-  const r = btn.dataset.hrel;
-  alst.rel = null;
-  return mutate({
-    action: "hold-release", params: { target: r }, ask: `Release the hold on ${r}? Its work is done.`, pending: btn.dataset.pending,
-    after: () => alst.refresh(),
-    say: (m) => { alst.rel = { target: r, err: m }; alst.render(); },
-  });
-}
 // ---- Sentinel's and the pager's controls: hub_core::action_table rows, each the CLI the human would run ----
 
 // Each watch's Recheck and Resolve, over its own bar (actbar.js): Resolve asks for the merged fix PR
@@ -132,27 +125,13 @@ const alBar = (...a) => (AB.rows ? actBar(...a) : "");
 // Alerts reads again once a control's run ends.
 const alAfter = () => alst.refresh();
 
-// ---- A watch's pause and quarantine: POST /api/alerts/{watch,quarantine,unquarantine} (hub_core::settings_live's checks) ----
+// ---- A watch's pause (the action table's `watch-pause` and `watch-resume`) and its quarantine:
+// POST /api/alerts/{quarantine,unquarantine} (hub_core::settings_live's checks) ----
 
-// The watch whose quarantine form is open with its drafts, the pause waiting on its "Sure?", and each watch's last refusal.
-const alHold = { qopen: "", qHours: "24", qWhy: "", ask: "", msg: {} };
-// Each control's route under /api/alerts and its body.
-const alHoldReq = (kind, name) => ({
-  pause: () => ["watch", { name, paused: true }],
-  resume: () => ["watch", { name, paused: false }],
-  quarantine: () => ["quarantine", { name, hours: Number(alHold.qHours), why: alHold.qWhy.trim() }],
-  unquarantine: () => ["unquarantine", { name }],
-})[kind]();
-const alHoldPend = (kind, name) => `alw:${kind}:${name}`;
-
-// One of a watch's buttons; Pause, which silences a check, asks a second click first.
-function alHoldButton(kind, name, label) {
-  const a = ` data-wk="${kind}" data-wn="${esc(name)}"`;
-  if (kind === "pause" && alHold.ask === name) {
-    return `<span class="capask">Sure? <button class="btn sm primary"${a} data-yes>Yes</button> <button class="btn sm" data-wkeep>Keep it</button></span>`;
-  }
-  return `<button class="btn sm"${a}${pendingAttrs(alHoldPend(kind, name))}>${label}</button>`;
-}
+// The watch whose quarantine form is open with its drafts, and each watch's last refusal.
+const alHold = { qopen: "", qHours: "24", qWhy: "", msg: {} };
+const alHoldButton = (kind, name, label) =>
+  `<button class="btn sm" data-wk="${kind}" data-wn="${esc(name)}"${pendingAttrs(`alw:${kind}:${name}`)}>${label}</button>`;
 
 // A watch's quarantine cell, after the quarantine the page states: End quarantine, or the form to
 // take one (how long, and what the red waits on: the CLI refuses one with no reason), then Pause or
@@ -166,33 +145,30 @@ function alWatchHold(name, hold, hours) {
     held = `<span class="set-row"><label class="muted">for <select data-wf="qHours">${hours.map((n) => `<option value="${n}"${String(n) === alHold.qHours ? " selected" : ""}>${n < 48 ? `${n} hours` : `${n / 24} days`}</option>`).join("")}</select></label>` +
       `<input type="text" data-wf="qWhy" value="${esc(alHold.qWhy)}" placeholder="what the red waits on" maxlength="200">${alHoldButton("quarantine", name, "Quarantine")} <button class="btn sm" data-wq="">Cancel</button></span>`;
   }
-  const pause = hold?.paused ? alHoldButton("resume", name, "Resume") : alHoldButton("pause", name, "Pause");
+  const pause = alBar(`alw:${name}`, [hold?.paused ? "watch-resume" : "watch-pause"], { target: name }, alAfter, { invalidates: ["/api/alerts"] });
   const msg = alHold.msg[name] ? errPanel(alHold.msg[name]) : "";
   return ` ${held} ${pause}${msg}`;
 }
 
-// A pause or quarantine write: the button spins until it answers, then Alerts reads again (the
-// server dropped its kept read: a pause renames a file and a quarantine writes the store, and
-// neither pushes an event).
+// A quarantine write: the button spins until it answers, then Alerts reads again (the server
+// dropped its kept read: a quarantine writes the store, which pushes no event).
 async function alHoldGo(kind, name) {
-  const pending = alHoldPend(kind, name);
+  const pending = `alw:${kind}:${name}`;
   if (mutating(pending)) return;
-  const [route, params] = alHoldReq(kind, name);
-  alHold.ask = ""; delete alHold.msg[name];
+  delete alHold.msg[name];
   alst.render();
+  const params = kind === "quarantine" ? { name, hours: Number(alHold.qHours), why: alHold.qWhy.trim() } : { name };
   try {
-    await mutate({ route: `/api/alerts/${route}`, params, pending, invalidates: ["/api/alerts"], throws: true });
+    await mutate({ route: `/api/alerts/${kind}`, params, pending, invalidates: ["/api/alerts"], throws: true });
     if (kind === "quarantine") { alHold.qopen = ""; alHold.qWhy = ""; }
   } catch (e) { alHold.msg[name] = e.message; }
   alst.render();
 }
 
 function alHoldClick(b) {
-  if (b.hasAttribute("data-wkeep")) { alHold.ask = ""; alst.render(); return; }
   if (b.dataset.wq !== undefined) { alHold.qopen = b.dataset.wq; alHold.qWhy = ""; delete alHold.msg[b.dataset.wq]; alst.render(); return; }
   const kind = b.dataset.wk, name = b.dataset.wn || "";
   if (kind === "quarantine" && !alHold.qWhy.trim()) { alHold.msg[name] = "Say what the red waits on."; alst.render(); return; }
-  if (kind === "pause" && b.dataset.yes === undefined) { alHold.ask = name; alst.render(); return; }
   alHoldGo(kind, name);
 }
 
@@ -203,10 +179,8 @@ $("alerts").addEventListener("input", (e) => {
 $("alerts").addEventListener("click", (e) => {
   const t = e.target;
   if (t.closest?.("[data-abar]")) return;
-  const hold = t.closest?.("[data-wk], [data-wkeep], [data-wq]");
+  const hold = t.closest?.("[data-wk], [data-wq]");
   if (hold) { if (!hold.disabled) alHoldClick(hold); return; }
-  const rel = t.closest?.("[data-hrel]");
-  if (rel) { holdGo(rel); return; }
   if (t.closest?.("input, select")) return;
   // A firing row opens or shuts under the `sel` key.
   const c = viewClick(e, new URLSearchParams(st.views.alerts || ""));
