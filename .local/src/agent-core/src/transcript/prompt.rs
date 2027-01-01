@@ -2,11 +2,11 @@
 
 use serde_json::Value;
 
-use super::read::iso_epoch;
+use super::read::{iso_epoch, text_of};
 use crate::prefixes::{fleet_typed, harness_text, typed_kind};
 
 /// The newest timestamp of a prompt the human typed: a `typed_prompt` that is not one our own
-/// tooling types into the pane (`fleet_typed`), or a message they sent mid-turn (`queued_prompt`).
+/// tooling types into the pane (`fleet_typed`), or a message they sent mid-turn (`human_queued`).
 pub(super) fn human_at(text: &str) -> Option<u64> {
     text.lines()
         .rev()
@@ -23,7 +23,7 @@ pub(super) fn human_at(text: &str) -> Option<u64> {
 /// A typed prompt the human sent, not one our tooling typed into the pane (a resume is no typed
 /// prompt at all, a task is one but not the human's).
 pub(super) fn human_typed(line: &str) -> bool {
-    typed_prompt(line).is_some_and(|p| !fleet_typed(&p)) || queued_prompt(line).is_some()
+    typed_prompt(line).is_some_and(|p| !fleet_typed(&p)) || human_queued(line).is_some()
 }
 
 /// The words of a message the human sent while the session worked. The harness queues it and
@@ -45,17 +45,15 @@ pub fn queued_prompt(line: &str) -> Option<String> {
     {
         return None;
     }
-    let words = match a.get("prompt")? {
-        Value::String(s) => s.clone(),
-        Value::Array(blocks) => blocks
-            .iter()
-            .filter_map(|b| b.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join(" "),
-        _ => return None,
-    };
+    let words = text_of(a.get("prompt"));
     let s = words.trim();
-    (!s.is_empty() && !harness_text(s) && !fleet_typed(s)).then(|| s.to_string())
+    (!s.is_empty() && !harness_text(s)).then(|| s.to_string())
+}
+
+/// A `queued_prompt` that is not one our own tooling types into the pane (`fleet_typed`): proof the
+/// human was there, which a list of a session's prompts does not ask for.
+pub(super) fn human_queued(line: &str) -> Option<String> {
+    queued_prompt(line).filter(|p| !fleet_typed(p))
 }
 
 /// The text of a prompt the human typed, for a main-thread user entry that is one: a string,
@@ -209,6 +207,14 @@ mod tests {
             Some("[Image #1] is this done?")
         );
         assert_eq!(queued_prompt(&line("peer")), None);
+    }
+
+    #[test]
+    fn a_queued_line_our_tooling_types_is_a_prompt_but_not_proof_of_the_human() {
+        let line = r#"{"type":"attachment","attachment":{"type":"queued_command","prompt":"/wind-down","commandMode":"prompt","origin":{"kind":"human"}}}"#;
+        assert_eq!(queued_prompt(line).as_deref(), Some("/wind-down"));
+        assert_eq!(human_queued(line), None);
+        assert!(!human_typed(line));
     }
 
     #[test]

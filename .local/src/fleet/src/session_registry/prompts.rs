@@ -3,6 +3,7 @@
 
 use super::reg;
 use super::Env;
+use agent_core::lines::one_line;
 use fleet_base::json::{self, Value};
 use std::io::IsTerminal;
 use std::process::{Command, Stdio};
@@ -93,23 +94,10 @@ fn border(c: char) -> bool {
 /// The prompt as its row shows it, on one line: the human's own words, then what they pasted, with
 /// no table borders, so a paste never hides the words typed with it.
 fn shown(p: &str) -> String {
-    let all = pieces(p);
-    let side = |pasted| all.iter().filter(move |x| x.0 == pasted).map(|x| x.1);
-    let text = side(false).chain(side(true)).collect::<Vec<_>>().join(" ");
-    collapse(&text.replace(border, " ")).trim().to_string()
-}
-
-/// `s` with each run of whitespace one space, as jq's `gsub("\\s+"; " ")` leaves it (ends kept).
-fn collapse(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        if !c.is_whitespace() {
-            out.push(c);
-        } else if !out.ends_with(' ') || out.is_empty() {
-            out.push(' ');
-        }
-    }
-    out
+    let mut all = pieces(p);
+    all.sort_by_key(|x| x.0); // stable: the typed pieces (false), then the pasted ones
+    let text = all.iter().map(|x| x.1).collect::<Vec<_>>().join(" ");
+    one_line(&text.replace(border, " "))
 }
 
 /// The needle: the prompt's first line with a word in it, from past any table border, cut to 40
@@ -315,7 +303,7 @@ mod tests {
     fn a_slash_command_shows_as_its_name_and_args() {
         let v = json::parse(r#"{"type":"user","timestamp":"2026-11-20T10:40:00.000Z","message":{"content":"<command-message>fix-ci</command-message>\n<command-name>/fix-ci</command-name>\n<command-args>2861 <b>red</b>\nnow</command-args>"}}"#).unwrap();
         assert_eq!(
-            collapse(&typed(&v, &h()).unwrap()),
+            shown(&typed(&v, &h()).unwrap()),
             "/fix-ci 2861 <b>red</b> now"
         );
     }
