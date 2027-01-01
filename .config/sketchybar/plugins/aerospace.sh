@@ -28,3 +28,4 @@ else
                    background.color=0x00000000 \
                    icon.color="$WHITE"
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
