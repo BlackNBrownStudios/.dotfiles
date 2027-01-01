@@ -61,11 +61,14 @@ use std::path::{Path, PathBuf};
 
 use super::addops::map;
 use super::addsteps::weight_of;
+use super::board::Board;
 use super::cli::hold_world;
+use super::gate;
 use super::gatetag::Gate;
 use super::hold::{self, Eval};
 use super::owners::{self, skip_unslugged};
 use super::store::{self, ACTIVE};
+use super::storyprio::RowsRead;
 use fleet_base::call::Call;
 use fleet_base::clock;
 use fleet_base::ere::word_char;
@@ -674,6 +677,7 @@ fn derived(
     act: &[Read1],
     old: &[Read1],
     mut want: HashSet<String>,
+    taken: Option<(Vec<String>, Option<Board>)>,
 ) -> Result<Vec<Value>, String> {
     let mut fin: HashMap<String, String> = HashMap::new();
     for r in old {
@@ -689,7 +693,11 @@ fn derived(
     let mut eval = None;
     if act.iter().any(|r| r.file.contains("/queued/")) {
         w = hold_world(c)?;
-        eval = Some(Eval::new(&w).cache_rbw());
+        let e = Eval::new(&w).cache_rbw();
+        eval = Some(match taken {
+            Some((keys, b)) => e.with_taken(keys, b),
+            None => e,
+        });
     }
     let mut out = Vec::with_capacity(act.len() + old.len());
     for r in act {
@@ -762,16 +770,29 @@ pub(super) fn list_value(
     }
     let act = items_of(act);
     let old: Vec<Read1> = old.iter().filter_map(read).collect();
+    let order = c.flag("--order");
+    // The gates of the queued items and the order both read the board: one read serves them (ar-13222).
+    // With no queued item the order makes its own, beside the mix.
+    let mut rows = None;
     let out: Vec<Value>;
     if let Some(keys) = keys {
         out = heads_rows(&act, &old, &keys, &need);
     } else if bare {
         out = act.iter().chain(&old).map(|r| item(r, None)).collect();
     } else {
-        out = derived(c, dir, &act, &old, want)?;
+        let queued = act.iter().any(|r| r.file.contains("/queued/"));
+        let mut taken = None;
+        if let Some(words) = order.filter(|_| queued) {
+            let keys = gate::queued_keys(Path::new(dir));
+            let states: Vec<&str> = words.split_whitespace().collect();
+            let read = RowsRead::read(&super::story::Real, Path::new(dir), &states, &keys);
+            taken = Some((keys, read.board()));
+            rows = Some(read);
+        }
+        out = derived(c, dir, &act, &old, want, taken)?;
     }
-    match c.flag("--order") {
-        Some(words) => super::order::apply(c, dir, words, out),
+    match order {
+        Some(words) => super::order::apply(c, dir, words, out, rows),
         None => Ok(out),
     }
 }

@@ -557,6 +557,14 @@ pub fn taken_keys(f: &str) -> Vec<String> {
         .collect()
 }
 
+/// taken_keys of every queued item in the queue `dir`.
+pub(super) fn queued_keys(dir: &Path) -> Vec<String> {
+    store::items_in(&dir.join("queued"))
+        .iter()
+        .flat_map(|f| taken_keys(&f.display().to_string()))
+        .collect()
+}
+
 /// The gates of the board rows queued items take, their own rows among them (ar-10219, ar-11125).
 /// Starting an item starts each row it takes, so it waits while one of those rows carries a gate that is not clear, as promote holds the row
 /// itself; a plan phase item that takes a row never went through promote. One `notes board --json
@@ -586,11 +594,14 @@ impl<'a> Taken<'a> {
     /// Reads the rows every queued item takes (taken_keys), in one board read.
     pub fn new(w: &'a World) -> Self {
         let mut t = Taken::empty(w);
-        let keys: Vec<String> = store::items_in(&w.dir.join("queued"))
-            .iter()
-            .flat_map(|f| taken_keys(&f.display().to_string()))
-            .collect();
-        t.read(&keys);
+        t.read(&queued_keys(&w.dir));
+        t
+    }
+
+    /// The rows `keys` as a listing already read them: `b` is that read, none when it failed.
+    pub fn of_read(w: &'a World, keys: &[String], b: Option<&Board>) -> Self {
+        let mut t = Taken::empty(w);
+        t.fill(keys, b);
         t
     }
 
@@ -604,10 +615,13 @@ impl<'a> Taken<'a> {
         if miss.is_empty() {
             return;
         }
-        let b = board::read_ids(NOTES, "", &miss);
-        for k in &miss {
-            self.rows
-                .insert(k.clone(), b.as_ref().map(|_| TakenRow::default()));
+        self.fill(&miss, board::read_ids(NOTES, "", &miss).as_ref());
+    }
+
+    /// Records what the read `b` says of each row of `keys`, and prepares their gates.
+    fn fill(&mut self, keys: &[String], b: Option<&Board>) {
+        for k in keys {
+            self.rows.insert(k.clone(), b.map(|_| TakenRow::default()));
         }
         let Some(b) = b else { return };
         let mut tags = Vec::new();

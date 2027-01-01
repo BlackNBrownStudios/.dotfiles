@@ -9,7 +9,7 @@
 //! agent-queue's own `glue` verb for it and the forge reads (glue.rs), as one program, until the forge client is ported (P43).
 
 use super::gatetag::Gate;
-use super::{asks, gate, gatetag, owners, store, tags, writers};
+use super::{asks, board, gate, gatetag, owners, store, tags, writers};
 use fleet_base::clock;
 use std::collections::HashMap;
 use std::fs;
@@ -74,6 +74,8 @@ pub struct Eval<'a> {
     rbw_cached: bool,
     /// The gates of the rows queued items take, read on the first item that names one (taken_wait).
     taken: Option<Box<gate::Taken<'a>>>,
+    /// The rows queued items take as the listing already read them (with_taken), for `taken` to start from.
+    taken_read: Option<(Vec<String>, Option<board::Board>)>,
     /// The PRs of an add under way, which has no file to read them from (owning).
     own_prs: String,
     /// The board rows queued items wait on, read on the first one asked (row_status).
@@ -403,11 +405,19 @@ impl<'a> Eval<'a> {
             now: clock::now(),
             rbw_cached: false,
             taken: None,
+            taken_read: None,
             own_prs: String::new(),
             rows: HashMap::new(),
             cleared: HashMap::new(),
             on_rows: None,
         }
+    }
+
+    /// The rows `keys` were read already (`b`, none when the read failed), so taken_wait makes no board
+    /// read for them: a listing reads them with the rows its order needs (RowsRead, ar-13222).
+    pub(super) fn with_taken(mut self, keys: Vec<String>, b: Option<board::Board>) -> Self {
+        self.taken_read = Some((keys, b));
+        self
     }
 
     /// The rbw listing is read once per pr_ttl seconds a host, not once per evaluation: a listing
@@ -807,8 +817,14 @@ impl<'a> Eval<'a> {
         }
         let reviewed = self.reviewed_rows(stack);
         let w = self.w;
+        let read = &mut self.taken_read;
         self.taken
-            .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
+            .get_or_insert_with(|| {
+                Box::new(match read.take() {
+                    Some((keys, b)) => gate::Taken::of_read(w, &keys, b.as_ref()),
+                    None => gate::Taken::new(w),
+                })
+            })
             .wait(&keys, &reviewed)
     }
 
