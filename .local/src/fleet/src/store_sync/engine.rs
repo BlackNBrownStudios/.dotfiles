@@ -202,7 +202,7 @@ impl Run {
     pub fn ok(&self, args: &[&str]) -> bool {
         let mut c = self.g();
         c.args(args).stdout(Stdio::null()).stderr(Stdio::null());
-        fleet_base::status(&mut c).is_ok_and(|s| s.success())
+        fleet_base::succeeds(&mut c)
     }
 
     /// A git's stdout less its trailing newlines, when it exits 0.

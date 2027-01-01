@@ -9,6 +9,7 @@
 //! calls a verb here (`dotfiles-deploy link`, `stop-gone`).
 
 pub mod classify;
+mod cred_helper;
 pub mod drift;
 pub mod ignore;
 pub mod repair;

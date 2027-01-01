@@ -48,9 +48,7 @@ pub fn fixture() -> Queue {
 
 /// Three hours after the fixture's first item was queued: its running rows have run 2h55 and 2h40.
 fn now() -> i64 {
-    chrono::DateTime::parse_from_rfc3339("2026-11-03T13:00:00Z")
-        .unwrap()
-        .timestamp()
+    hub_core::fleet::ts("2026-11-03T13:00:00Z").unwrap()
 }
 
 /// The public stage registry with no hold in force.
@@ -861,11 +859,10 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
     assert!(text_with(&q, &QueueView::default(), Some(&err), 200)
         .contains("Candidates not read no snapshot yet, the next dispatch pass writes one"));
     let mut stamped = cands();
-    let today = chrono::Local::now()
-        .date_naive()
-        .and_hms_opt(8, 7, 0)
-        .unwrap();
-    stamped.written = Some(today.and_local_timezone(chrono::Local).unwrap().into());
+    let at =
+        fleet_base::clock::local_epoch(&format!("{}T08:07", fleet_base::clock::today())).unwrap();
+    stamped.written =
+        Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at.unsigned_abs()));
     let s = text_with(&q, &shut, Some(&Ok(stamped)), 200);
     assert!(
         s.contains("+ CANDIDATES (2 auto)  as of 08:07  C opens it"),

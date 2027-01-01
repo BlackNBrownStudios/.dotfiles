@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use chrono::{Local, TimeZone};
+use fleet_base::clock;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -151,7 +151,7 @@ fn runner(w: &Worker, at: i64) -> Who {
         ),
         (_, Some(_), _) if w.why.is_none() => "running".to_string(),
         (Some(o), ..) => format!("{} {}", o.verdict, o.text.full()).trim().into(),
-        (None, None, Some(n)) if n > at => format!("next {}", clock(n)),
+        (None, None, Some(n)) if n > at => format!("next {}", clock::local_clock(n)),
         _ => String::new(),
     };
     // A failed activity line is one of the day's failures and DOING already says FAILED, so the
@@ -189,14 +189,6 @@ fn runner(w: &Worker, at: i64) -> Who {
             .as_deref()
             .map_or_else(Shown::default, called_by),
     }
-}
-
-/// HH:MM local.
-fn clock(t: i64) -> String {
-    Local
-        .timestamp_opt(t, 0)
-        .single()
-        .map_or_else(String::new, |d| d.format("%H:%M").to_string())
 }
 
 /// Whether a runner is a row here. A runner with a timer is a Schedules row and shows only
