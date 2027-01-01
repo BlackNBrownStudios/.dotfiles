@@ -113,7 +113,6 @@ Layout tab `releases` (`layout.rs:552`): sections table, detail, swimlanes, flag
 | Builds tied to a tag | `hub-core/src/releases.rs` `AppBuild` | `releases/detail` | `page.rs` `app` | `page.rs` `app` | both |
 | Changelog | `hub-core/src/releases.rs:1371` | `releases/detail` | `tui/releases.rs:690-723` | `web/releases.js:259` | both |
 | Release page and version page | `hub-core/src/release_page.rs`, `hub-core/src/version_page.rs`; described in `hub-core/src/releases/page.rs` `release`, `version` | `releases/detail` | `page.rs` `release`, `version` | `page.rs` `release`, `version` | both |
-| A release in numbers, and an app's versions table | `hub-core/src/release_page/report.rs` | - | `hub releases page`, `hub releases versions` (`hub-tui/src/releasecmd.rs`) | - | CLI only |
 | Flow lanes | `hub-core/src/lanes.rs:304`, `:375`, `:484` | `releases/swimlanes` | `tui/releases.rs:898` | `web/releases.js:437-455` | both |
 | Flags: files, items, rollout, switch | `hub-core/src/app_flags.rs:83`, `:146`, `:159-171`, `:260-327` | `releases/flags` | - (a pointer to agent-web only, `tui/releases.rs:750`, `:867`) | `web/releases.js:467-520`, `:526` | web only |
 | Flag counts on a project page | `hub-core/src/app_flags.rs:311-327` | `releases/flags` | - | `web/projects.js:396-402` | web only |
