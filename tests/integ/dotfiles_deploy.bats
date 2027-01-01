@@ -816,6 +816,9 @@ ignored_under_fold() {
   radd "$PUB" .claude/fleet/settings.json 'fleet'
   radd "$PUB" .claude/commands/c.md 'command'
   radd "$PUB" .claude/skills/ops/one/SKILL.md 'skill'
+  radd "$PUB" .claude/skills/two/refs/deep.md 'deep'
+  radd "$PUB" .claude/skills/two/SKILL.md 'two'
+  radd "$PUB" .claude/skills/cat/README.md 'about the category'
   echo '.claude/settings.json -> .claude/fleet/settings.json' >"$PUB/.stow-local-links"
   stow_link "$HOME/.claude" "$PUB/.claude"
   mkdir -p "$PUB/.claude/projects" "$HOME/.claude-alt" "$XDG_CONFIG_HOME/claude-acct"
@@ -827,6 +830,9 @@ ignored_under_fold() {
   assert_success
   assert_equal "$(cat "$HOME/.claude/settings.json")" 'fleet'
   assert_equal "$(cat "$HOME/.claude/skills/one/SKILL.md")" 'skill'
+  assert_equal "$(cat "$HOME/.claude/skills/two/refs/deep.md")" 'deep'
+  assert_output --partial 'kept      ~/.claude/skills/cat/README.md: 1 tracked path(s) stow ignores'
+  assert_equal "$(cat "$HOME/.claude/skills/cat/README.md")" 'about the category'
   [ ! -e "$HOME/.claude/skills/ops" ] || fail 'the repo layout of the skills was linked beside the flat links'
   assert_equal "$(cat "$HOME/.claude-alt/settings.json")" 'fleet'
   assert_equal "$(cat "$HOME/.claude-alt/projects/log")" 'log'

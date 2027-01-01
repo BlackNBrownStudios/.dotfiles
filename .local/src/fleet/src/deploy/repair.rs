@@ -257,13 +257,14 @@ impl State {
                 *out.dropped.entry(d.clone()).or_insert(0) += 1;
                 continue;
             }
-            if super::skills::owns(&e) {
+            if super::skills::owns(repo, &e) {
                 out.skills = true;
                 continue;
             }
+            // A file among the skills is named alone: its directory's name would drop them too.
             let root = prefixes(&e)
                 .into_iter()
-                .find(|p| ign.ignored(p) && !at_or_under(super::skills::DIR, p));
+                .find(|p| ign.ignored(p) && !at_or_under(&e, super::skills::DIR));
             *out.kept.entry(root.unwrap_or(&e).to_string()).or_insert(0) += 1;
             out.keeps.push(e);
         }
