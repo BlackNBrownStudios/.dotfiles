@@ -34,7 +34,7 @@ It opens the session (for a row: re-reads the row, `ptask start`s it, which stam
 
 ## Session settings
 
-- A queue item's claude start or resume drops the tools in `CLAUDE_AUTO_DROP_TOOLS` (`.config/shared-hooks/claude-telemetry.sh`, default `Workflow,ScheduleWakeup,Artifact`) with `--disallowedTools`. A task that names one of them as a whole word, ultracode or `/loop` keeps every tool. Why: an unattended session almost never calls them and their schemas cost every turn.
+- A queue item's claude start or resume drops the tools in `CLAUDE_AUTO_DROP_TOOLS` (`.local/src/fleet/src/core_cli/telemetry.rs`, default `Workflow,ScheduleWakeup,Artifact`) with `--disallowedTools`. A task that names one of them as a whole word, ultracode or `/loop` keeps every tool. Why: an unattended session almost never calls them and their schemas cost every turn.
 - No start sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW`: a dispatched session compacts at the `autoCompactWindow` of `.claude/settings.json`; only a session the human opens takes `.config/claude/hand-settings.json`. The window changes only on the human's word.
 - `DISPATCH_SANDBOX_PROFILE` (empty is off) runs every claude start and resume under that lane sandbox profile (`~/.config/agentctl/sandbox/<name>.json`, `fleet-dispatch lane-sandbox` over `src/sandbox.rs`; `DISPATCH_SANDBOX_GH_TOKEN_FILE` is its GitHub token). A missing or malformed profile, or a non-claude harness, refuses the start and the item stays queued. Contract: agent-run `docs/contract.md` "Lane sandbox".
 

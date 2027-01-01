@@ -186,7 +186,8 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   assert_success
   run tmux_calls
   assert_line 'tmux -L lab set-option -p -t %7 remain-on-exit on'
-  assert_line --partial "tmux -L lab respawn-pane -t %7 -c $HOME/wt CLAUDE_CONFIG_DIR=$(q "$ALT") claude --model opus --resume sid-1"
+  # the launch prefix (claude-acct scope, env -u, the telemetry exports) sits between the config dir and claude
+  assert_line --regexp "^tmux -L lab respawn-pane -t %7 -c .*/wt CLAUDE_CONFIG_DIR=.*\.claude-alt claude-acct scope env .* CLAUDE_CODE_ARTIFACT=0 claude --model opus --resume sid-1 "
   assert_line 'tmux -L lab set-option -p -u -t %7 remain-on-exit'
   # held open before the exit, released after the respawn
   local on exit respawn off
@@ -209,8 +210,6 @@ on_lan() {
   # exports no cost and loses the item.
   session lab agent-2 %7 200 200 idle "" --model opus
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
-  mkdir -p "$HOME/.config/shared-hooks"
-  ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
   on_lan
   run "$ACCT" move agent-2 --server lab
   assert_success
@@ -224,8 +223,6 @@ on_lan() {
 @test "a parked pane claude's ledger keeps its queue item, not a launch env, and unpark builds the env then" {
   session lab agent-2 %7 200 200 idle "" --model opus
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
-  mkdir -p "$HOME/.config/shared-hooks"
-  ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
   on_lan
   run "$ACCT" park agent-2 --server lab
   assert_success
@@ -239,14 +236,15 @@ on_lan() {
   assert_line --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
 }
 
-@test "a respawn says so when it cannot build the launch env, and still carries the queue item" {
+@test "negative control: a respawn off the LAN carries the launch defaults and the queue item, and no OTel export" {
   session lab agent-2 %7 200 200 idle "" --model opus
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
   run "$ACCT" move agent-2 --server lab
   assert_success
-  assert_output --partial "no launch env: $HOME/.config/shared-hooks/claude-telemetry.sh is missing; the resume exports no telemetry"
   run tmux_calls
-  assert_line --partial "respawn-pane -t %7 -c $HOME/wt CLAUDE_CONFIG_DIR=$(q "$ALT") AGENT_QUEUE_ITEM=fix-menu claude --model opus --resume sid-1"
+  assert_line --partial "respawn-pane -t %7 -c $HOME/wt CLAUDE_CONFIG_DIR=$(q "$ALT") AGENT_QUEUE_ITEM=fix-menu claude-acct scope env -u CLAUDECODE"
+  assert_line --partial 'ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_ARTIFACT=0 claude --model opus --resume sid-1'
+  refute_line --partial 'OTEL_'
 }
 
 @test "--stop-shells answers the dialog once, though the claude takes polls to exit (ar-5592)" {
@@ -807,7 +805,7 @@ trust_prompt() {
   run "$ACCT" unpark agent-2
   assert_success
   run tmux_calls
-  assert_line --partial "tmux -L lab respawn-pane -t %7 -c $HOME/wt CLAUDE_CONFIG_DIR=$(q "$ALT") AGENT_QUEUE_ITEM=queued claude --model opus --resume sid-1 This\ session\ was\ parked"
+  assert_line --regexp "^tmux -L lab respawn-pane -t %7 -c .*/wt CLAUDE_CONFIG_DIR=.*\.claude-alt AGENT_QUEUE_ITEM=queued claude-acct scope env .* CLAUDE_CODE_ARTIFACT=0 claude --model opus --resume sid-1 This\\\\ session\\\\ was\\\\ parked"
   assert_line 'tmux -L lab set-option -p -u -t %7 remain-on-exit'
   [ ! -e "$(PARKED_LEDGER agent-2)" ]
 }

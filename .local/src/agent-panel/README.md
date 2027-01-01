@@ -4,7 +4,7 @@ A cross-platform tmux chooser for running Claude / AI agents. Lists every tmux
 window running an agent, grouped by project, with a live status glyph and a
 preview pane — pick one with fzf and jump to it. A magenta `PLAN` after the target
 marks an agent in plan mode, read from the pane's footer (from the transcript's latest `permissionMode` while a dialog hides it);
-a bold white `MANUAL` marks manual (`default`) mode, which `manual-mode-investigate.sh` makes investigate-only, so that tab answers and does no work on its own. The preview's status line says `plan mode` or `manual mode` the same way.
+a bold white `MANUAL` marks manual (`default`) mode, which `sessions manual-mode` (the PreToolUse hook) makes investigate-only, so that tab answers and does no work on its own. The preview's status line says `plan mode` or `manual mode` the same way.
 A blue `A` after the glyph marks an agent with a pending ask. `shell` keeps the yellow `~`: Claude waits on its own background job and does not need you.
 
 Every session fact the panel shows (what a session is, the ask mark, `asks_human`, `time_use`, the `list --json` key set) is read and defined in the `agent-core` crate; its rules are in `../agent-core/README.md`. This crate is the chooser and its subcommands.

@@ -72,6 +72,7 @@ pub mod ready;
 mod reapclose;
 pub mod record;
 pub mod records;
+mod redhold;
 pub mod restore;
 pub mod resume;
 pub mod rollup;
@@ -160,6 +161,8 @@ mod reapplans;
 mod reconcile;
 pub mod restorepull;
 pub mod settle;
+#[cfg(test)]
+mod settle_flow_tests;
 mod settle_state;
 pub mod settle_tree;
 pub mod switch;

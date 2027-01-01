@@ -158,6 +158,12 @@ fn promote_cut(ingest: &str, project: &str, id: &str) -> bool {
 /// on that item (agent-queue reclose). A row whose promote was cut owns no item and never will: it is
 /// un-started with no failed verdict, since the pass that died failed, not the row.
 fn orphan_settle(row: &BoardRow, done: &[Value]) -> bool {
+    let ingest = paths::home_state_dir("DISPATCH_NOTES_INGEST", "notes/ingest.jsonl");
+    orphan_settle_by(row, done, &ingest)
+}
+
+/// orphan_settle with the notes ingest record it reads a cut promote from.
+fn orphan_settle_by(row: &BoardRow, done: &[Value], ingest: &std::path::Path) -> bool {
     let (p, id) = (&row.project, &row.key);
     let closed = sys::queue_read(&["reclose", &format!("{p}:{id}")]);
     if closed.ok() {
@@ -171,7 +177,6 @@ fn orphan_settle(row: &BoardRow, done: &[Value]) -> bool {
         emit(format!("settled {p}: {id} ({how})"));
         return true;
     }
-    let ingest = paths::home_state_dir("DISPATCH_NOTES_INGEST", "notes/ingest.jsonl");
     let ingest = std::fs::read_to_string(ingest).unwrap_or_default();
     if !promote_cut(&ingest, p, id) {
         return orphan_item_ended(row, done);
@@ -361,6 +366,8 @@ fn time_out(row: &BoardRow, hours: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
+    use fleet_base::test_util::{write, Scratch};
 
     fn all(text: &str) -> Vec<Value> {
         json::values(text)
@@ -487,6 +494,69 @@ mod tests {
         assert_eq!(landed[&("agent".to_string(), "p:1".to_string())], "b");
         assert_eq!(landed[&("human".to_string(), "p:1".to_string())], "h");
         assert_eq!(landed.len(), 2);
+    }
+
+    /// land_orphan's verdict for a done item on `o/r#4`, with no PR of it read open, whose forge view exits `rc` and reads `line`.
+    fn verdict(s: &Script, rc: i32, line: &str, more: &str) -> Land {
+        s.ok("agent-core forge dir", "/tmp")
+            .on("agent-core forge view", rc, "{}", "")
+            .ok("agent-core pr-ci line", line)
+            .ok("agent-queue show t", "{}")
+            .ok("agent-queue set t", "")
+            .ok("agent-hold", "")
+            .ok("logger", "");
+        let it = format!(r#"{{"slug":"t","pr":"o/r#4"{more}}}"#);
+        land_orphan("t", &json::parse(&it).unwrap(), false)
+    }
+
+    #[test]
+    fn a_merge_read_for_an_orphan_is_recorded_once_and_a_recorded_one_reads_no_forge() {
+        let s = Script::new();
+        assert_eq!(verdict(&s, 0, "MERGED abc1234", ""), Land::Held);
+        assert_eq!(s.count("agent-queue set t merged=abc1234"), 1);
+        drop(s);
+        let s = Script::new();
+        let more = r#","merged":"abc1234""#;
+        assert_eq!(verdict(&s, 1, "", more), Land::Held);
+        assert_eq!(s.count("forge view"), 0, "{:?}", s.log());
+        assert_eq!(s.count("agent-queue set"), 0);
+    }
+
+    #[test]
+    fn an_orphan_closes_on_its_item_and_a_cut_promote_goes_back_to_the_board() {
+        let row = BoardRow {
+            project: "p".into(),
+            key: "ar-1".into(),
+            lane: "agent".into(),
+            profile: String::new(),
+        };
+        let scratch = Scratch::new("orphan-settle");
+        let ingest = scratch.0.join("ingest.jsonl");
+        write(
+            &ingest,
+            &format!(
+                r#"{{"from":"p","id":"ar-1","action":"started","stage":"backlog","by":"{TOOL}"}}"#
+            ),
+        );
+        let settle = |s: &Script, rc| {
+            s.on("agent-queue reclose p:ar-1", rc, "", "")
+                .ok("logger", "")
+                .ok("notes", "");
+            orphan_settle_by(&row, &[], &ingest)
+        };
+        let s = Script::new();
+        assert!(settle(&s, 0));
+        assert_eq!(s.count("unstart"), 0, "{:?}", s.log());
+        drop(s);
+        let s = Script::new();
+        assert!(settle(&s, 1));
+        assert_eq!(s.count("unstart ar-1"), 1, "{:?}", s.log());
+        drop(s);
+        // NEGATIVE CONTROL: with no cut promote and no ended item, the row waits for its timer
+        write(&ingest, "");
+        let s = Script::new();
+        assert!(!settle(&s, 1));
+        assert_eq!(s.count("unstart"), 0, "{:?}", s.log());
     }
 
     #[test]
