@@ -696,12 +696,13 @@ fn gh(args: &[&str]) -> Result<String, String> {
 /// the wrapper marks a GitHub rate limit, fails as held until that reset, never as a timeout (ar-13251).
 fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
-    let scripted = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args))
-        .map(|r| (r.rc, r.out, r.err));
+    let (rc, out, err) =
+        match fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
+            Some(r) => (r.rc, r.out, r.err),
+            None => super::ctx::run(gh_cmd(tmp, args).stdin(std::process::Stdio::null())),
+        };
     #[cfg(not(test))]
-    let scripted: Option<(i32, String, String)> = None;
-    let (rc, out, err) = scripted
-        .unwrap_or_else(|| super::ctx::run(gh_cmd(tmp, args).stdin(std::process::Stdio::null())));
+    let (rc, out, err) = super::ctx::run(gh_cmd(tmp, args).stdin(std::process::Stdio::null()));
     if rc == 0 {
         return Ok(out);
     }
