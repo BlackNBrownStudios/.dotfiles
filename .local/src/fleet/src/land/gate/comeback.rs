@@ -140,23 +140,34 @@ fn check_in(mb: &str) -> Gate<Option<String>> {
     Ok(None)
 }
 
-/// Whether PATH is a test or a check by its place or name: a test directory or file name, a git hook, a CI workflow, or a
-/// `check-`/`lint-` script. A document or a fixture proves nothing alone.
+/// Whether PATH is a test or a check by its place or name: a test directory, a test file's name as its runner finds it, a
+/// git hook, a CI workflow, or a `check-`/`lint-` script. A document or a fixture proves nothing alone, and a source file
+/// that is only named like one (`check_in.rs`, `test_util.rs`, `src/workflows/run.ts`) is no check.
 fn is_check(path: &str) -> bool {
-    const DIRS: &str = "test tests __tests__ spec specs e2e .githooks workflows";
+    const DIRS: [&str; 7] = [
+        "test",
+        "tests",
+        "__tests__",
+        "spec",
+        "specs",
+        "e2e",
+        ".githooks",
+    ];
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
     let dir = dir.to_lowercase();
     if matches!(ext, "md" | "txt") || dir.split('/').any(|d| d == "fixtures" || d == "testdata") {
         return false;
     }
-    let words: Vec<&str> = stem.split(['.', '_', '-']).collect();
+    let data = matches!(ext, "yaml" | "yml" | "json" | "toml");
+    let last = stem.rsplit(['.', '_', '-']).next().unwrap_or(stem);
+    let script = matches!(ext, "" | "sh" | "py" | "js" | "mjs");
     ext == "bats"
-        || dir.split('/').any(|d| DIRS.split(' ').any(|t| t == d))
-        || words
-            .iter()
-            .any(|w| matches!(*w, "test" | "tests" | "spec"))
-        || matches!(words[0], "check" | "lint")
+        || dir.split('/').any(|d| DIRS.contains(&d))
+        || matches!(dir.as_str(), ".github/workflows" | ".forgejo/workflows")
+        || (!data && matches!(last, "test" | "tests" | "spec"))
+        || (ext == "py" && stem.starts_with("test_"))
+        || (script && (stem.starts_with("check-") || stem.starts_with("lint-")))
         || stem.ends_with("Test")
         || stem.ends_with("Tests")
 }
@@ -312,6 +323,8 @@ mod tests {
             "Assets/Tests/Foo.cs",
             "FooTests.cs",
             "test_a.py",
+            "src/flow_tests.rs",
+            "pkg/a_test.go",
             "scripts/check-images.sh",
             ".github/workflows/ci.yml",
             ".githooks/pre-push",
@@ -321,6 +334,11 @@ mod tests {
         for p in [
             "src/latest.py",
             "src/checks.rs",
+            "src/check_in.rs",
+            "src/lint-rules.rs",
+            "src/test_util.rs",
+            "src/workflows/run.ts",
+            "deploy/job-spec.yaml",
             "tests/README.md",
             "tests/fixtures/a.json",
             "config/watches/queue-held.yaml",
