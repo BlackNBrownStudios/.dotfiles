@@ -7,6 +7,9 @@
 # of a behind checkout (fleet-node ready) runs only on a lease home, which the mini is not. It runs pull and reads REPOS,
 # CACHE_DIR and write_stamp, so only dotfiles-autopull sources it.
 
+# shellcheck source=../../../lib/prom-textfile.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/prom-textfile.sh"   # prom_textfile_target
+
 # pass_pull <checkout> -> pull's lines in $line, PASS_MOVED set when it fast-forwarded, and the checkout's stuck count
 # moved (stuck).
 pass_pull() {
