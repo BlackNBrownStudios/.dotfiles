@@ -942,7 +942,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   "$AQ" add --project game --running --slug m "m" >/dev/null; "$AQ" set m lane_run=r1 >/dev/null
   run "$AQ" move m done --status ok
   assert_success
-  assert_output --partial 'model-lane outcome r1 ok --cause close failed'
+  assert_output --partial 'model-lane outcome r1 ok --cause close failed: exit status: 1'
   [ -f "$(ls "$AGENT_QUEUE_DIR"/done/*/*-m.md)" ]
 }
 

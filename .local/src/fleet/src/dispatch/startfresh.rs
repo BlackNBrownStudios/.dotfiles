@@ -241,6 +241,7 @@ impl St {
             harness: &h,
             model: &model,
             paired,
+            host: &host,
         };
         super::lanepick::log(&item, &self.it, &run, &self.verdict);
         let headline = crate::queue::store::headline(&self.it);
