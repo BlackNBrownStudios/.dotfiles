@@ -42,7 +42,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     match act(verb, path) {
         Ok(()) => 0,
-        Err(e) if *verb == "read" && e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if verb == "read" && e.kind() == std::io::ErrorKind::NotFound => {
             eprintln!("agent-core: seglog read {path}: no such log");
             NO_LOG
         }
