@@ -230,7 +230,7 @@ impl Fx {
     fn home_config_has(&self, file: &str, body: &str) {
         let (bare, other) = (self.at("hc.git"), self.at("hc-other"));
         if !Path::new(&other).exists() {
-            g(&self.at(""), &["clone", "-q", &bare, &other]);
+            g(self.at(""), &["clone", "-q", &bare, &other]);
         }
         put(&format!("{other}/{file}"), body);
         g(&other, &["add", "-A"]);
@@ -619,8 +619,8 @@ fn an_unreachable_home_config_forge_reads_the_branch_as_last_fetched_and_says_so
     f.private_main("a\nb\n");
     f.head_deletes(".local/bin/tool", TOOL);
     f.home_config_has(ROLE, HELPER);
-    g(&f.at("hc"), &["fetch", "-q", "origin"]);
-    std::fs::rename(f.at("hc.git"), f.at("hc-gone.git")).unwrap();
+    g(f.at("hc"), &["fetch", "-q", "origin"]);
+    std::fs::remove_dir_all(f.at("hc.git")).unwrap();
     let (got, said) = f.land();
     assert!(
         matches!(&got, Err(Stop::Die(why)) if why.contains(ROLE)),
