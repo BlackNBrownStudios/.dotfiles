@@ -55,7 +55,7 @@ fn a_caused_row_twins_by_its_cause_whatever_its_title_says() {
     let row = b.lines().find(|l| l.contains("gc runner")).unwrap();
     assert_eq!(md::marker_token(row, "cause:"), Some("runner:gc"), "{b}");
     assert_eq!(md::marker_token(row, "origin:"), Some("fleet-bench"), "{b}");
-    // The link pass retitles it (ar-9703): the marker is out of its reach.
+    // The link pass retitles it: the marker is out of its reach.
     let path = v.root.join("projects/scratch/README.md");
     let retitled = b.replace(
         "fix(red): the gc runner failed",
@@ -176,8 +176,7 @@ fn triage_filing_an_inbox_line_stamps_its_cause_or_joins_the_row_that_has_it() {
     );
 }
 
-/// The model's row text echoing the line's `cause:` marker files one marker, the stamped one: it
-/// had left a second mid-title (ar-10080, ar-10022, ar-9882).
+/// The model's row text echoing the line's `cause:` marker files one marker, the stamped one.
 #[test]
 fn a_modelled_row_that_echoes_the_lines_marker_files_without_it() {
     let caused = line("#agent fix(red): gc is down <!-- cause:runner:gc origin:fleet-bench -->");
@@ -265,7 +264,8 @@ fn retire_closes_only_its_writers_rows_whose_cause_left_the_live_set() {
 
 #[test]
 fn retire_within_a_prefix_closes_only_that_namespace_of_its_writer() {
-    // fleet-bench files triage rows and retro's lesson rows: retro read only the lessons.
+    // fleet-bench files triage rows and retro's lesson rows; retro reads only the
+    // lessons.
     let tasks =
         "- [ ] check(lesson): guard a1 <!-- cause:check.lesson:guard+a1: origin:fleet-bench -->\n\
 - [ ] check(lesson): guard b2 <!-- cause:check.lesson:guard+b2: origin:fleet-bench -->\n\
@@ -429,9 +429,8 @@ fn the_cause_door_refuses_a_vouched_machine_origin_with_no_cause() {
 }
 
 /// A watch's line carries its since-date in the title, so each day's trip is a new text with the
-/// same cause: the board inbox kept one line per day (runner-stuck and queue-starved,
-/// 2026-12-23 and 12-24, ar-11672). It is one line, and the newest: pr-blocked was sent 51 times at
-/// high while the Inbox kept its first, normal line, so it never reached the board (2026-12-29).
+/// same cause. The board inbox keeps one line for it, the newest, so a trip sent again at high
+/// is not held behind its first, normal line.
 #[test]
 fn a_caused_line_moved_to_the_board_inbox_again_replaces_the_older_one_in_place() {
     let v = vault("cause-inbox-twin", "", "");

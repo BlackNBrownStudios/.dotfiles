@@ -83,7 +83,7 @@ fn a_window_commits_its_open_rows_once() {
 /// A row still waiting at the window's end is no part of its promise, so the cut never holds
 /// on it: a time gate past the due day, one it cannot read, and a row behind an open one stay
 /// out, whoever owns it; a gate that opens inside the window and a row behind a closed one go
-/// in. With no due day, a gate from the first day on waits (ar-3833).
+/// in. With no due day, a gate from the first day on waits.
 #[test]
 fn a_window_leaves_out_rows_that_wait_past_its_end() {
     let human = "- [ ] fix(h): human waits #urgent #at/2026-11-30/0900 <!-- id:db-66 -->\n\
@@ -146,7 +146,7 @@ fn a_window_commits_only_what_fits() {
 
 /// The board pins every `#requested` row, but a window commits only the asks and faults its
 /// capacity (here the board floor) holds, ahead of the rest, in sheet order, so a pile of asks
-/// never inflates a sprint. A fault (`fix(area):`) takes a slot as an ask does (hc-1703).
+/// never inflates a sprint. A fault (`fix(area):`) takes a slot as an ask does.
 #[test]
 fn a_window_commits_only_the_requested_and_fault_rows_that_fit() {
     let board = "- [ ] feat(a): plain <!-- id:db-45 -->\n\
@@ -943,7 +943,7 @@ fn a_frozen_window_sends_adds_to_the_next_one() {
 
 /// In a frozen window an urgent add that still waits at the window's end goes to the next
 /// window, even from a person, since a wait would only carry it at the cut; one whose gate opens
-/// inside the window, or aimed at the open version by hand, still goes in (ar-3833).
+/// inside the window, or aimed at the open version by hand, still goes in.
 #[test]
 fn an_urgent_add_that_waits_past_the_window_goes_to_the_next_one() {
     let dir = project("gated", "#prio/focus", HUMAN, BOARD);
@@ -1194,8 +1194,8 @@ fn migration_moves_committed_and_window_and_is_idempotent() {
 
 /// The version's closed rows the window does not hold are counted for the cut: a row that closed
 /// before the lock, on the sheet's Done or swept into the version's agent note, though the
-/// snapshot never scores it. Why: black-dev v1.0.3's snapshot was recorded after its 69 rows had
-/// closed and swept, so it committed none and release-cut never cut the version (ar-8891).
+/// snapshot never scores it. Why: a snapshot recorded after they closed commits none of them,
+/// and release-cut would never cut the version.
 #[test]
 fn the_versions_closed_rows_the_window_does_not_hold_are_counted() {
     let board = "- [ ] fix(a): committed <!-- id:db-94 -->\n\
@@ -1241,7 +1241,7 @@ fn the_versions_closed_rows_the_window_does_not_hold_are_counted() {
 }
 
 /// A committed row closed and swept into another version's done archive still counts as
-/// delivered (ar-3826).
+/// delivered.
 #[test]
 fn a_committed_row_swept_to_the_done_archive_is_still_delivered() {
     let dir = project("arch", "", HUMAN, "- [ ] fix(ci): flaky <!-- id:db-5 -->\n");

@@ -152,8 +152,8 @@ pub(super) fn fold_loose_versions(dir: &Path) -> Result<(usize, Vec<String>)> {
 }
 
 /// The version a project's working sheet declares open, when it has a sheet that says so.
-/// A project with no `Version:` line is the old layout, where root version notes ARE the
-/// history, so there is nothing to compare against.
+/// A project with no `Version:` line is on the legacy layout, where root version notes
+/// ARE the history, so there is nothing to compare against.
 pub(super) fn declared_open(dir: &Path) -> Option<(u32, u32, u32)> {
     let sheet = sheet_path(dir)?;
     fs::read_to_string(sheet)
@@ -496,7 +496,7 @@ pub fn pairing_findings(p: &Profile) -> Vec<String> {
 /// ([`frozen_note`]) does not hold, each named by its id, or by its title when it has none. A
 /// release moves that section into the frozen sheet, so a row still there once the version froze
 /// (one `ship_earlier` sent to an earlier tag) is on no frozen record. Empty when `ver` has no
-/// frozen sheet. Why: nc-147, the doctor checked the file pairs, not the rows.
+/// frozen sheet. Why: a check of the file pairs alone misses such a row.
 pub(super) fn unfrozen_rows(dir: &Path, ver: &str) -> Vec<String> {
     let (Ok(note), Ok(frozen)) = (
         fs::read_to_string(agent_note_path(dir, ver)),
