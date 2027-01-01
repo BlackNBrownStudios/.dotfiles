@@ -584,11 +584,8 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     let day = |d: &str| day::parse(d).unwrap();
     let n = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
     assert_eq!((n.last_cut, n.due, n.backlog), (None, true, true));
-    use chrono::TimeZone;
-    let cut = chrono::Local
-        .from_local_datetime(&day("2026-11-01").and_hms_opt(12, 0, 0).unwrap())
-        .unwrap()
-        .timestamp();
+    let noon = jiff::civil::datetime(2026, 11, 1, 12, 0, 0, 0);
+    let cut = crate::moment::of_local(noon).unwrap().as_second();
     fs::write(
         dir.join("versions/v0.2.0.md"),
         format!("## Tasks\n- [x] a\n<!-- rolled: 1 -->\n<!-- rolled: {cut} -->\n"),
@@ -676,11 +673,7 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
 
 #[test]
 fn a_focus_reads_by_its_end_in_any_zone_and_only_from_the_head() {
-    let at = |s: &str| {
-        chrono::DateTime::parse_from_rfc3339(s)
-            .unwrap()
-            .with_timezone(&chrono::Utc)
-    };
+    let at = |s: &str| crate::moment::instant(s).unwrap();
     let page =
         "# demo\nVersion: v0.1.0 #prio/focus\nFocus until: 2026-11-23 18:00 -0800\n\n## Tasks\n";
     // 18:00 at -0800 is 02:00 UTC the next day, whatever zone reads it.
@@ -711,7 +704,7 @@ fn a_sprint_keeps_its_focus_to_the_cut_and_never_starts_one() {
     let dir = std::env::temp_dir().join(format!("focus-sprint-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let readme = dir.join("README.md");
-    let cut = day::new(2099, 6, 1).unwrap().and_hms_opt(12, 0, 0).unwrap();
+    let cut = jiff::civil::datetime(2099, 6, 1, 12, 0, 0, 0);
     fs::write(
         &readme,
         "# demo\nVersion: v0.1.0 #prio/focus\nFocus until: 2000-01-01 00:00 +0000\n\n## Tasks\n",

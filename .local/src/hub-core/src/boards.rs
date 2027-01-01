@@ -96,7 +96,7 @@ pub fn state(path: &Path, r: &dyn Runner) -> Value {
         path,
         r,
         &crate::signals::Paths::from_env(),
-        chrono::Utc::now().timestamp(),
+        agent_core::now(),
         agent_core::agent::collect_read(),
     )
 }

@@ -40,8 +40,7 @@ const FIRST_READS: u32 = 3; // mechanism: a run `gh workflow run` just started c
 const USAGE: &str = "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] [--attempt <n>: after gh run rerun] <run-id: a run page number or API id> [label]";
 
 fn die(code: i32, msg: &str) -> i32 {
-    eprintln!("gh-run-wait: {msg}");
-    code
+    crate::die("gh-run-wait", code, msg)
 }
 
 /// A Forgejo run's own status is its result once it is done, so it reads as completed with it.

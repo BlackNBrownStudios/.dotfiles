@@ -32,7 +32,7 @@ pub enum StoreCmd {
     },
 }
 
-pub fn run(p: &Profile, log: &Logger, cmd: StoreCmd, now: DateTime<FixedOffset>) -> Result<i32> {
+pub fn run(p: &Profile, log: &Logger, cmd: StoreCmd, now: &ZonedDateTime) -> Result<i32> {
     match cmd {
         StoreCmd::Show { id } => {
             print!("{}", show(p, &id)?);
@@ -121,13 +121,7 @@ fn rewrite(p: &Profile, id: &str, change: impl FnOnce(&mut Entry) -> Result<()>)
 }
 
 /// Replace the report `id`'s summary with `to` (1 to [`MAX_SUMMARY_LINES`] ASCII lines).
-pub fn edit(
-    p: &Profile,
-    log: &Logger,
-    id: &str,
-    to: &str,
-    now: DateTime<FixedOffset>,
-) -> Result<Entry> {
+pub fn edit(p: &Profile, log: &Logger, id: &str, to: &str, now: &ZonedDateTime) -> Result<Entry> {
     ascii("--to", to)?;
     let summary = summary_lines(to)?.join("\n");
     let e = rewrite(p, id, |e| {
@@ -147,13 +141,13 @@ pub fn drop(
     id: &str,
     why: &str,
     by: &str,
-    now: DateTime<FixedOffset>,
+    now: &ZonedDateTime,
 ) -> Result<Entry> {
     let why = crate::line_store::reason(why)?;
     ascii("--why", &why)?;
     let words = crate::line_store::Stamp {
         why: &why,
-        on: now.date_naive(),
+        on: day::of(now.datetime()),
         by,
     }
     .words();
