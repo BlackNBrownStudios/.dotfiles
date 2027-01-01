@@ -8,7 +8,8 @@
 //! (`route_env`), as route_store handed both to a child: the op's own function, never a second copy.
 
 use super::kickcycle::{item_skip, kick_yields, start_item_prep, trainee_load};
-use super::kicklaunch::{abandon_early, launch_early, Launch};
+use super::kickearly::{abandon_early, launch_early};
+use super::kicklaunch::Launch;
 use super::kickpace::{acct_room, acct_rows, fill_own_row, gate, load_gateway_down, machine_why};
 use super::pass::{room_flush, settle};
 use super::reap::oom_ask;

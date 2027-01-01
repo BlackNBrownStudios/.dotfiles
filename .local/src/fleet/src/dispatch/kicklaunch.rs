@@ -51,7 +51,7 @@ const FAIL_RUN: i64 = 3; // mechanism: the bash's default, a fault every start h
 /// The exit a launch that could not run reads as, as a shell's for a command it could not start.
 const EX_NO_RUN: i32 = 127; // mechanism: the shell's exit for a command that did not run
 
-fn fail_run() -> i64 {
+pub(super) fn fail_run() -> i64 {
     crate::env_set("DISPATCH_LAUNCH_FAIL_RUN")
         .and_then(|v| v.parse().ok())
         .unwrap_or(FAIL_RUN)
@@ -252,7 +252,7 @@ fn taken_why(taken: i64, live: i64, late: i64, slot: i64) -> String {
 
 /// One launch of a wave: its child while it runs, then its exit, its seconds and the cause it gave.
 pub(super) struct Launch {
-    i: usize,
+    pub(super) i: usize,
     child: Option<Child>,
     begun: Instant,
     rc: i32,
@@ -266,7 +266,7 @@ impl Launch {
     }
 
     /// Reap the child, its exit as a shell reads one (128 + the signal that ended it).
-    fn reap(&mut self) {
+    pub(super) fn reap(&mut self) {
         let Some(mut child) = self.child.take() else {
             return;
         };
@@ -305,7 +305,7 @@ impl Wave {
 }
 
 /// A scratch directory of the round's own, under the command's scratch dir (or the temp dir).
-fn round_dir(pass: &Pass, tag: &str) -> std::io::Result<PathBuf> {
+pub(super) fn round_dir(pass: &Pass, tag: &str) -> std::io::Result<PathBuf> {
     let base = if pass.pace.scratch.is_empty() {
         std::env::temp_dir()
     } else {
@@ -332,7 +332,7 @@ fn live_picks(r: &Round) -> impl Iterator<Item = (usize, &RoundPick)> {
 /// starts are the round's, one push each side of the launches (round_push) and one pull a worker after
 /// (round_pull): a sync a start cost about 7 s each, one after another (ar-8363, ar-9668). The push before runs
 /// beside the local launches, which go first; a worker pick waits on it (push_wait, ar-12689). A local pick's
-/// launch begins as the pick is placed (launch_early, ar-12890) and joins the first wave.
+/// launch begins as the pick is placed (kickearly.rs, ar-12890) and joins the first wave.
 fn start_round_run(pass: &mut Pass) -> Result<i32, String> {
     let early = pass.round.early_dir.take().map(Ok);
     let dir = match early.unwrap_or_else(|| round_dir(pass, "round")) {
@@ -361,52 +361,6 @@ fn start_round_run(pass: &mut Pass) -> Result<i32, String> {
     push_wait(&mut w.push);
     let _ = std::fs::remove_dir_all(&w.dir);
     rc
-}
-
-/// ar-12890: begin the launch of round pick <i> as soon as it is placed, so the round's first start no longer
-/// waits for the picks behind it (the pick phase, p90 23 s). Only a local pick: a worker pick waits on the
-/// round's store push (push_wait), which carries all of them. No more than the first wave would take (wave_size),
-/// so the fail-run limit holds; the gate and kick_yields are still read before each later pick (pick_ready), and
-/// a launch begun here is finished with the wave's (waves). The launch's output goes to the round's scratch dir.
-pub(super) fn launch_early(pass: &mut Pass, i: usize) -> Result<(), String> {
-    if !pass.round.picks[i].host.is_empty() {
-        return Ok(());
-    }
-    fleet_base::signals::stop_if_caught(); // a step edge for a TERM, as launch_wave has
-                                           // Untrusted until a start has worked this pass: a worker pick placed later may sit on a host whose last
-                                           // launch failed, which launch_trusted reads once the whole round is placed.
-    let untrusted = pass.run.started == 0;
-    if pass.round.early.len() >= wave_size(usize::MAX, untrusted, pass.round.fails, fail_run()) {
-        return Ok(());
-    }
-    if pass.round.early_dir.is_none() {
-        pass.round.early_dir = round_dir(pass, "round").ok();
-    }
-    let Some(dir) = pass.round.early_dir.clone() else {
-        return Ok(()); // no scratch dir: the wave launches it
-    };
-    let (table, env) = place_input(pass);
-    let input = dir.join(format!("place-{i}"));
-    std::fs::write(&input, table)
-        .map_err(|e| format!("start: cannot write the round's table: {e}"))?;
-    let today = walk_env(pass)?;
-    let launch = start_item_launch(pass, i, &dir, &input, &env, &today);
-    pass.round.early.push(launch);
-    Ok(())
-}
-
-/// A pick phase that ended in an error leaves its early launches running with no wave to finish them, and the
-/// error ends the pass: wait them out, say what each one said, and drop the round's scratch dir, so no child is
-/// left unreaped and no start is silent. Each `store start` records its own item.
-pub(super) fn abandon_early(pass: &mut Pass) {
-    let Some(dir) = pass.round.early_dir.take() else {
-        return; // no scratch dir, so nothing was launched early
-    };
-    for mut l in pass.round.early.drain(..) {
-        l.reap();
-        replay(&dir, l.i);
-    }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// The round's live picks, the local ones first: a worker pick waits on the push (push_wait).
@@ -553,7 +507,7 @@ fn give_back(pass: &mut Pass, todo: &[usize]) {
 /// How many of the `left` picks the next wave launches: all of them, unless the pass has started nothing on
 /// hosts it cannot trust yet or launches are failing, when no more than the failures `fail_run` has left (one
 /// at the least).
-fn wave_size(left: usize, untrusted: bool, fails: i64, fail_run: i64) -> usize {
+pub(super) fn wave_size(left: usize, untrusted: bool, fails: i64, fail_run: i64) -> usize {
     if !untrusted && fails == 0 {
         return left;
     }
@@ -562,7 +516,7 @@ fn wave_size(left: usize, untrusted: bool, fails: i64, fail_run: i64) -> usize {
 }
 
 /// A finished launch's stdout and stderr, replayed in pick order as the bash's `cat` did.
-fn replay(dir: &Path, i: usize) {
+pub(super) fn replay(dir: &Path, i: usize) {
     let out = std::fs::read_to_string(dir.join(format!("{i}.out"))).unwrap_or_default();
     fleet_base::call::put(&out);
     let err = std::fs::read_to_string(dir.join(format!("{i}.err"))).unwrap_or_default();
@@ -600,7 +554,7 @@ fn launch_wave(
 /// command) as a child beside the wave's others: its stdout and stderr go to <dir>/<i>.out and .err for
 /// start_round_run to replay in pick order. A dry run launches nothing and reads as started. START_PULL leaves
 /// the worker's store pull to the round, once a worker for all its starts.
-fn start_item_launch(
+pub(super) fn start_item_launch(
     pass: &Pass,
     i: usize,
     dir: &Path,
@@ -1307,30 +1261,6 @@ mod tests {
         // NEGATIVE CONTROL: a cap never launches nothing, nor more than are left
         assert_eq!(wave_size(9, true, 5, 3), 1);
         assert_eq!(wave_size(2, true, 0, 3), 2);
-    }
-
-    #[test]
-    fn an_early_launch_is_a_local_picks_and_no_more_than_an_untrusted_wave() {
-        let mut pass = Pass {
-            dry: true, // a launch with no child: what is launched, not the start itself
-            ..Pass::default()
-        };
-        let hosts = ["w1", "", "", "", "", ""];
-        pass.round.picks = hosts.iter().map(|h| pick("a", h)).collect();
-        // NEGATIVE CONTROL: a worker pick waits for the wave, which waits on the store push
-        launch_early(&mut pass, 0).unwrap();
-        assert!(pass.round.early.is_empty() && pass.round.early_dir.is_none());
-        for i in 1..hosts.len() {
-            launch_early(&mut pass, i).unwrap();
-        }
-        let begun: Vec<usize> = pass.round.early.iter().map(|l| l.i).collect();
-        let cap = wave_size(hosts.len(), true, 0, fail_run());
-        assert_eq!(begun, (1..=cap).collect::<Vec<_>>());
-        // a pick phase that ends in an error leaves no launch and no scratch dir behind
-        let dir = pass.round.early_dir.clone().unwrap();
-        assert!(dir.is_dir());
-        abandon_early(&mut pass);
-        assert!(pass.round.early.is_empty() && !dir.exists());
     }
 
     #[test]
