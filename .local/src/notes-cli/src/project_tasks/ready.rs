@@ -184,7 +184,7 @@ pub(super) fn human_refusal(row: &str, brief: &[String], acts: bool) -> Result<O
         return Ok(None);
     }
     let id = md::row_id(row).unwrap_or_else(|| md::task_text(row));
-    let ty = projects::row_type_area(row).map(|(t, _)| t);
+    let ty = crate::md::row_type_area(row).map(|(t, _)| t);
     let why = match ty.as_deref() {
         Some("decide") => format!("{id}: a choice is an ask, never a row, so it was not put on the human sheet; post it with `kblab ask add` (its options and a recommendation), and Needs you counts it under Decide"),
         _ if !acts => return Ok(None),
