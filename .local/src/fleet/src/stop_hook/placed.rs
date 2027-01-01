@@ -68,13 +68,13 @@ fn step(stop: &mut Stop, check: &dyn Fn(&[String]) -> Result<Check, String>) -> 
         return None;
     }
     let log = match fs::read(&stop.at.events) {
-        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Ok(b) => b,
         Err(e) => {
             stop.note(&format!("placed: {}: {e}", stop.at.events.display()));
             return None;
         }
     };
-    let names = whereis::filed_by(&log, &sid);
+    let names = whereis::filed_by(&String::from_utf8_lossy(&log), &sid);
     if names.is_empty() {
         return None;
     }
@@ -126,10 +126,10 @@ fn mended(
         match fleet_base::output(c.stdin(Stdio::null())) {
             Ok(o) => {
                 for s in [&o.stdout, &o.stderr] {
-                    stop.note(&format!(
-                        "placed: {}",
-                        String::from_utf8_lossy(s).trim_end()
-                    ));
+                    let said = String::from_utf8_lossy(s);
+                    if !said.trim().is_empty() {
+                        stop.note(&format!("placed: {}", said.trim_end()));
+                    }
                 }
             }
             Err(e) => stop.note(&format!("placed: agent-queue plan-refresh: {e}")),

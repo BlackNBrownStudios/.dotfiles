@@ -39,8 +39,8 @@ pub(crate) struct Stop {
     pub(crate) item: String,
     pub(crate) project: String,
     pub(crate) at: Roots,
-    /// An earlier step blocked this Stop, so a later block is only logged: a step that tells its session
-    /// something once keeps it for the next Stop.
+    /// The git check or an earlier step blocked this Stop, so a later block never reaches the session: a
+    /// step that tells it something once keeps that for the next Stop.
     pub(crate) held: bool,
     log: Option<File>,
 }
@@ -204,6 +204,8 @@ fn finish(
     post: fn(&mut Stop, bool, bool),
 ) -> i32 {
     let failed = changed(stop, cwd) && !git_check::run(stop);
+    // Exit 2 shows the session stderr alone, so a post step's block on stdout is lost.
+    stop.held = failed;
     if !checks_only {
         post(stop, armed, failed);
     }

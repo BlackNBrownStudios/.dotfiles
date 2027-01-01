@@ -98,7 +98,11 @@ fn no_stop_step_calls_a_model() {
 
 thread_local!(static POSTED: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) });
 
-fn posted(_: &mut Stop, armed: bool, failed: bool) {
+fn posted(stop: &mut Stop, armed: bool, failed: bool) {
+    assert_eq!(
+        stop.held, failed,
+        "a failed check holds what a step tells once"
+    );
     POSTED.with(|p| p.set(Some((armed, failed))));
 }
 
