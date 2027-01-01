@@ -490,7 +490,10 @@ pub fn conflicted_paths(out: &str) -> Vec<String> {
 /// `git merge-tree --write-tree HEAD ONTO` in DIR (HEAD the head given), as [`run`] answers it: 0 clean, 1 a conflict (or a ref git cannot read), else a failure.
 /// Never `--quiet`: git 2.56.1 exits 0 with it on a real content conflict (ar-11547).
 pub fn trial_merge(dir: &str, head: &str, onto: &str) -> (i32, String, String) {
-    run(Command::new("git").args(["-C", dir, "merge-tree", "--write-tree", head, onto]))
+    run(&mut agent_core::forge::remote::git_cmd(
+        dir,
+        &["merge-tree", "--write-tree", head, onto],
+    ))
 }
 
 /// The Nth word of LINE, from 0, "" past its end.

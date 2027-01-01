@@ -61,6 +61,8 @@ pub struct Conf {
     pub queued: Queued,
     /// Every line the gate printed, in order.
     said: RefCell<Vec<String>>,
+    /// The base tip the gate refused on while a tests.yml run builds it (`base_run`): the landing waits for that run.
+    building: RefCell<Option<String>>,
 }
 
 impl Conf {
@@ -80,6 +82,7 @@ impl Conf {
             search: Box::new(split::item_pr),
             queued: Box::new(|c| crate::land::queue::in_queue(&c.pr_ref)),
             said: RefCell::default(),
+            building: RefCell::default(),
         }
     }
 
@@ -611,20 +614,28 @@ impl<'a> Trees<'a> {
     fn base_run(&self) -> String {
         let (repo, branch, tip) = (&self.conf.repo, &self.c.base, cut(&self.base));
         let start = format!("gh workflow run tests.yml -R {repo} --ref {branch}");
-        let runs = format!(
-            "repos/{repo}/actions/workflows/tests.yml/runs?branch={branch}&head_sha={}&per_page=10",
-            self.base
-        );
-        let newest = match gh(&["api", &runs]).and_then(|out| tip_run(&out)) {
+        let building = || {
+            self.conf.building.replace(Some(self.base.clone()));
+        };
+        let newest = match newest_run(repo, branch, &self.base) {
             Ok(run) => run,
             Err(e) => return format!("reading the tests.yml runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
         };
         match newest {
-            Some((id, status, _)) if status != "completed" => format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green"),
+            Some((id, status, _)) if status != "completed" => {
+                // One that kept its build already fits nothing here, and its end brings no other.
+                if !kept_bin(repo, &id) {
+                    building();
+                }
+                format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green")
+            }
             Some((id, _, conclusion)) if conclusion == "success" => format!("tests.yml run {id} on {branch} built its tip {tip} green but left no fleet-bin that fits: `gh run rerun {id} -R {repo}`, then re-run agent-land once it is green"),
             Some((id, _, conclusion)) => format!("tests.yml run {id} on {branch} built its tip {tip} and ended {conclusion}: fix it or `gh run rerun {id} -R {repo}`, then re-run agent-land once it is green"),
             None => match gh(&["api", "-X", "POST", &format!("repos/{repo}/actions/workflows/tests.yml/dispatches"), "-f", &format!("ref={branch}")]) {
-                Ok(_) => format!("the gate started tests.yml on {branch} (workflow_dispatch), which builds its tip {tip}: re-run agent-land once it is green (`gh run list -R {repo} -w tests.yml -b {branch}`)"),
+                Ok(_) => {
+                    building();
+                    format!("the gate started tests.yml on {branch} (workflow_dispatch), which builds its tip {tip}: re-run agent-land once it is green (`gh run list -R {repo} -w tests.yml -b {branch}`)")
+                }
                 Err(e) => format!("starting tests.yml on {branch} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
             },
         }
@@ -704,6 +715,26 @@ fn gh_cmd(tmp: Option<&Path>, args: &[&str]) -> Command {
     cmd
 }
 
+/// The newest tests.yml run on BRANCH at its tip SHA (`tip_run`).
+fn newest_run(
+    repo: &str,
+    branch: &str,
+    sha: &str,
+) -> Result<Option<(String, String, String)>, String> {
+    let runs = format!(
+        "repos/{repo}/actions/workflows/tests.yml/runs?branch={branch}&head_sha={sha}&per_page=10"
+    );
+    gh(&["api", &runs]).and_then(|out| tip_run(&out))
+}
+
+/// Whether the tests.yml run on the base branch's tip SHA kept its fleet-bin, which its first job uploads long before the
+/// run ends, or ended, whatever its conclusion: the gate's next run reads which.
+pub fn tip_built(c: &Ctx, sha: &str) -> Result<bool, String> {
+    let repo = Conf::from_env(c).repo;
+    let run = newest_run(&repo, &c.base, sha)?;
+    Ok(run.is_some_and(|(id, status, _)| status == "completed" || kept_bin(&repo, &id)))
+}
+
 /// The newest run in OUT (the runs API's answer, newest first) that is not a pull request's, as (id, status,
 /// conclusion, "" while it has none); `None` when there is none.
 fn tip_run(out: &str) -> Result<Option<(String, String, String)>, String> {
@@ -748,7 +779,7 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     }
     let ask: String = pairs.iter().map(|(p, _)| format!("{rev}:{p}\n")).collect();
     let (rc, out, err) = super::ctx::piped(
-        Command::new("git").args(["-C", dir, "cat-file", "--batch-check=%(objectname)"]),
+        &mut agent_core::forge::remote::git_cmd(dir, &["cat-file", "--batch-check=%(objectname)"]),
         &ask,
     );
     if rc != 0 {
@@ -787,16 +818,19 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
     Ok(runs
         .lines()
         .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-        .find(|id| {
-            gh(&[
-                "api",
-                &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
-                "--jq",
-                ".artifacts[] | select(.expired | not) | .id",
-            ])
-            .is_ok_and(|a| !a.trim().is_empty())
-        })
+        .find(|id| kept_bin(repo, id))
         .map(str::to_string))
+}
+
+/// Whether tests.yml run ID kept an unexpired `fleet-bin` artifact; a failed read is no.
+fn kept_bin(repo: &str, id: &str) -> bool {
+    gh(&[
+        "api",
+        &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
+        "--jq",
+        ".artifacts[] | select(.expired | not) | .id",
+    ])
+    .is_ok_and(|a| !a.trim().is_empty())
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
@@ -806,6 +840,14 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
 pub fn gate(c: &Ctx) -> Gate {
     checked(c, &Conf::from_env(c))
+}
+
+/// [`gate`], and the base tip it refused on when a tests.yml run is building that tip, which the landing waits for
+/// (`Land::overlay_gate`).
+pub fn gate_or_tip(c: &Ctx) -> (Gate, Option<String>) {
+    let conf = Conf::from_env(c);
+    let got = checked(c, &conf);
+    (got, conf.building.take())
 }
 
 /// [`gate`] with what it reads from where it runs in CONF.
@@ -901,8 +943,10 @@ fn merged(
     if git(&["-C", dir, "merge-base", "--is-ancestor", base, head]).is_ok() {
         return Ok(head.to_string());
     }
-    let (rc, out, err) =
-        run(Command::new("git").args(["-C", dir, "merge-tree", "--write-tree", head, base]));
+    let (rc, out, err) = run(&mut agent_core::forge::remote::git_cmd(
+        dir,
+        &["merge-tree", "--write-tree", head, base],
+    ));
     if rc == 1 {
         // gate: al-overlay-gate
         return die(format!("overlay: {what} conflicts with {onto} at {}, so the tree it lands cannot be checked against private main; {fix}", cut(base)));
