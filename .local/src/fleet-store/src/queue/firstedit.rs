@@ -61,9 +61,10 @@ pub fn verb(_args: &[String]) -> i32 {
         Some(false) => {}
         None => return 0,
     }
-    let cwd = Some(p.str_at("cwd"))
-        .filter(|c| !c.is_empty())
-        .map_or_else(|| fleet_base::env_set("PWD").unwrap_or_default(), str::to_string);
+    let cwd = Some(p.str_at("cwd")).filter(|c| !c.is_empty()).map_or_else(
+        || fleet_base::env_set("PWD").unwrap_or_default(),
+        str::to_string,
+    );
     let project = Some(project_map::project_for_path(&cwd))
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "<project>".into());

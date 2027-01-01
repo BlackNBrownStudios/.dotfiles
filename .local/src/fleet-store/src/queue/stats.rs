@@ -26,10 +26,10 @@ use super::addops::die;
 use super::lists::{self, How, Sel};
 use super::reads::{print, setting};
 use super::store::ACTIVE;
-use fleet_base::text::or_none;
 use agent_core::{audit, priority};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_base::text::or_none;
 use std::fs;
 use std::process::{Command, Stdio};
 
