@@ -83,6 +83,7 @@ impl Run {
         ];
         argv.extend(["--store".into(), self.ctx.name.clone()]);
         argv.extend(fwd.iter().map(|a| a.to_string()));
+        argv.push("--paced".into());
         if cg.ends_with(".service") {
             let mut c = Command::new(SCOPE[0]);
             c.args(&SCOPE[1..]).args(&argv);
@@ -97,7 +98,7 @@ impl Run {
         Ok(0)
     }
 
-    /// `store-sync [--now|--bulk] [--bg] [--no-backup]`: the sync.
+    /// `store-sync [--now|--fresh|--bulk] [--bg|--paced] [--no-backup]`: the sync.
     pub fn cmd_sync(&mut self, args: &[String]) -> R<i32> {
         let (mut bg, mut fwd) = (false, Vec::new());
         for a in args {
@@ -107,6 +108,11 @@ impl Run {
                     self.paths = self.now_paths.clone();
                     fwd.push("--now");
                 }
+                "--fresh" => {
+                    self.mode = "fresh";
+                    self.paths = self.now_paths.clone();
+                    fwd.push("--fresh");
+                }
                 "--bulk" => {
                     self.mode = "bulk";
                     self.paths = vec![".".into()];
@@ -114,8 +120,10 @@ impl Run {
                 }
                 "--bg" => {
                     bg = true;
+                    self.paced = true;
                     super::set_quiet(true);
                 }
+                "--paced" => self.paced = true,
                 "--no-backup" => {
                     self.no_backup = true;
                     fwd.push("--no-backup");

@@ -121,8 +121,11 @@ pub(super) struct Run {
     pub now_paths: Vec<String>,
     pub write_locks: Vec<PathBuf>,
     pub lock_wait: u64,
-    /// `all` (a plain sync, every path but the bulk ones), `bulk` (the timer's, every path) or `now` (a write hook's).
+    /// `all` (a plain sync, every path but the bulk ones), `bulk` (the timer's, every path), `now` (a write hook's) or
+    /// `fresh` (a read's, the `now` paths).
     pub mode: &'static str,
+    /// A background sync: it waits out the host's pace first (`pace`).
+    pub paced: bool,
     pub paths: Vec<String>,
     /// Leave backup to the timer's bulk pass (`--no-backup`, the whole-store fresh).
     pub no_backup: bool,

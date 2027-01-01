@@ -79,7 +79,9 @@ impl Run {
             return Ok(0);
         }
         self.lock_wait = FRESH_LOCK_WAIT_S;
-        self.cmd_sync(&[])
+        // The coordination paths only: it is a read, and committing every dirty path here made 2,400 commits on
+        // 2026-12-31 (ar-13273).
+        self.cmd_sync(&["--fresh".into()])
     }
 
     /// 0 once this clone holds origin as of now, merging (backup left out, quietly) when it does not.
@@ -113,7 +115,7 @@ impl Run {
         if !self.ancestor(&rf, "HEAD") {
             self.lock_wait = FRESH_STORE_LOCK_WAIT_S;
             super::set_quiet(true);
-            let _ = self.cmd_sync(&["--no-backup".into()]);
+            let _ = self.cmd_sync(&["--fresh".into(), "--no-backup".into()]);
             self.sync_lock = None;
             self.write_unlock();
         }

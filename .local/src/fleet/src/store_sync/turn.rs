@@ -27,12 +27,17 @@ fn free(f: &File) -> std::io::Result<bool> {
 impl Run {
     /// Take the sync lock, or end the run with 0: a --now sync that finds another --now sync waiting leaves
     /// its write to that one, which commits only once it holds the lock; a sync that waits past lock_wait leaves
-    /// its write for the next one.
+    /// its write for the next one. A background --now sync first waits out the host's pace (`pace`), or leaves its
+    /// write to the one waiting there. That comes before now-wait, so the waiter has not committed yet when a write
+    /// leaves itself to it.
     pub fn sync_lock(&mut self) -> R {
         let io = |e: std::io::Error| {
             super::engine::die(&format!("cannot lock {}: {e}", self.ctx.sync_dir.display()))
         };
         let wait = if self.mode == "now" {
+            if self.paced && !super::pace::wait_turn(&self.ctx) {
+                return Err(Exit(0));
+            }
             let f = open(&self.sync_file("now-wait")).map_err(io)?;
             if !free(&f).map_err(io)? {
                 return Err(Exit(0));
