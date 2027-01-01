@@ -213,7 +213,7 @@ impl Log {
     /// The end of the log: at most the last `max` bytes from a whole line, in [`Log::read`]'s order,
     /// and whether that left lines out. A log that is not there is empty, as a fresh install has none.
     /// Only the newest files are read, so a reader that wants the recent lines never reads the history.
-    pub fn tail(&self, max: u64) -> Result<(String, bool)> {
+    pub fn tail_cut(&self, max: u64) -> Result<(String, bool)> {
         let _lock = match self.lock(Mode::Shared) {
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 return match fs::read(&self.single) {
@@ -512,21 +512,21 @@ mod tests {
     fn a_tail_is_the_newest_lines_from_a_whole_line_and_says_when_it_cut() {
         let d = Scratch::new("seglog-tail");
         let l = log(&d);
-        assert_eq!(l.tail(10).unwrap(), (String::new(), false));
+        assert_eq!(l.tail_cut(10).unwrap(), (String::new(), false));
         assert!(l.modified().is_none());
         fs::write(d.join("watch.log"), "old\n").unwrap();
-        assert_eq!(l.tail(100).unwrap(), ("old\n".to_string(), false));
+        assert_eq!(l.tail_cut(100).unwrap(), ("old\n".to_string(), false));
         for line in ["r1", "r2", "r3"] {
             l.append("razer", line, 1).unwrap();
         }
         assert_eq!(
-            l.tail(100).unwrap(),
+            l.tail_cut(100).unwrap(),
             ("old\nr1\nr2\nr3\n".to_string(), false)
         );
-        assert_eq!(l.tail(9).unwrap(), ("r1\nr2\nr3\n".to_string(), true));
-        assert_eq!(l.tail(7).unwrap(), ("r2\nr3\n".to_string(), true));
-        assert_eq!(l.tail(6).unwrap(), ("r2\nr3\n".to_string(), true));
-        assert_eq!(l.tail(3).unwrap(), ("r3\n".to_string(), true));
+        assert_eq!(l.tail_cut(9).unwrap(), ("r1\nr2\nr3\n".to_string(), true));
+        assert_eq!(l.tail_cut(7).unwrap(), ("r2\nr3\n".to_string(), true));
+        assert_eq!(l.tail_cut(6).unwrap(), ("r2\nr3\n".to_string(), true));
+        assert_eq!(l.tail_cut(3).unwrap(), ("r3\n".to_string(), true));
         assert!(l.modified().is_some());
     }
 

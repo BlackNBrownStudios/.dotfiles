@@ -119,7 +119,7 @@ impl Dispatch {
 pub(crate) fn read_dispatch(paths: &Paths, at: i64, errors: &mut Vec<String>) -> Dispatch {
     let log = paths.dispatch.join("verdicts.jsonl");
     let read = agent_core::seglog::Log::at(&log)
-        .and_then(|l| l.tail(VERDICT_TAIL))
+        .and_then(|l| l.tail_cut(VERDICT_TAIL))
         .map_err(|e| format!("{}: {e}", log.display()));
     let mut dispatch = match read {
         Ok((text, cut)) => verdicts(&text, cut, at),
