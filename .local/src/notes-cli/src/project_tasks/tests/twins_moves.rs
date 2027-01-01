@@ -209,7 +209,7 @@ fn the_next_pass_of_a_series_is_its_own_row() {
         ["pass 9", "phase 2"],
         "the ordinal after a series word is a name; a count after any other word is not"
     );
-    // ar-9798: the next pass of an analysis stream is queued while the current pass's row is open.
+    // The next pass of an analysis stream is queued while the current pass's row is open.
     let pass = "## Tasks\n- [/] usage-cleanup pass 9: run the usage-cleanup skill; the baseline is <!-- id:ar-8266 -->\n";
     assert!(
         near_twin(
@@ -310,9 +310,9 @@ fn done_rows_are_top_level_checked_rows_with_their_children() {
     );
 }
 
-// ar-6527: a validate row's brief opens with a paragraph, a blank, then its steps. The
-// archive took the row up to the blank, and the steps stayed on the sheet under the row
-// above it (ar-4554), so its next item's brief carried every one.
+// A validate row's brief opens with a paragraph, a blank, then its steps. An archive that
+// took the row only up to the blank would leave the steps on the sheet under the row
+// above it, in its next item's brief.
 #[test]
 fn a_done_rows_brief_moves_whole_past_a_paragraph_break() {
     let sheet = "## Tasks\n- [/] open row <!-- id:x-1 -->\n  its own brief\n\
@@ -404,7 +404,7 @@ fn a_project_at_v0_0_1_still_archives_into_v0_0_1() {
     let _ = fs::remove_dir_all(&root);
 }
 
-// ar-6522: a row reopened under a parent that closed meanwhile moves under the nearest open
+// A row reopened under a parent that closed meanwhile moves under the nearest open
 // row above it, or loses #of/ when none is; an open parent, or another project's, stays.
 #[test]
 fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
@@ -487,9 +487,9 @@ fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
     let _ = fs::remove_dir_all(&root);
 }
 
-// A project whose plan row dm-2 closed into a version note (as ar-7103 sat in v0.1.0.md's place),
-// with open rows dm-6 under the epic and dm-7 unlinked, and a lone closed dm-4; and another
-// project whose ot-2 closed under its open ot-1, beside a lone dropped ot-3.
+// A project whose plan row dm-2 closed into a version note, with open rows dm-6 under the epic
+// and dm-7 unlinked, and a lone closed dm-4; and another project whose ot-2 closed under its open
+// ot-1, beside a lone dropped ot-3.
 fn closed_parent_fixture(tag: &str) -> (PathBuf, Profile, PathBuf) {
     let root = std::env::temp_dir().join(format!("ptask-closed-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -535,10 +535,8 @@ fn closed_parent_fixture(tag: &str) -> (PathBuf, Profile, PathBuf) {
 }
 
 // A row added or filed under a parent that already closed goes under the open row above it, or
-// off it when none is open: ar-7162 was added #of/ar-7103 three hours after ar-7103 closed
-// (ar-6522), the third verb to leave an open row under a closed one after reopen and move. The
-// same holds for a parent in another project, judged in that project's tree: hc-1484 was filed
-// #of/ar-6357, agent-runtime's, four days after it closed (ar-6522, the fourth trip).
+// off it when none is open. The same holds for a parent in another project, judged in that
+// project's tree.
 #[test]
 fn a_new_row_is_never_linked_under_a_closed_parent() {
     let (root, p, dir) = closed_parent_fixture("add");
@@ -633,7 +631,7 @@ fn tag_never_links_a_row_under_a_closed_parent() {
 }
 
 // A row tagged with the closed parent it already names moves off it, onto the open row above or
-// unlinked when none is open, and keeps one link: it kept both (ar-6522).
+// unlinked when none is open, and keeps one link: it kept both.
 #[test]
 fn tag_moves_a_row_off_the_closed_parent_it_already_names() {
     let (root, p, dir) = closed_parent_fixture("tag-own");
@@ -746,7 +744,7 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
 
 // On one sheet an agent row archived before the merge carries no `#owner/` tag: reopened, it comes
 // back owned by the agent lane, or fleet-triage's read of that lane misses it and files a twin
-// the board refuses on every pass (ar-10266).
+// the board refuses on every pass.
 #[test]
 fn reopen_from_the_archive_on_one_sheet_keeps_the_rows_lane() {
     let root = std::env::temp_dir().join(format!("ptask-reopen-one-{}", std::process::id()));
@@ -805,11 +803,11 @@ fn reopen_from_the_archive_on_one_sheet_keeps_the_rows_lane() {
 }
 
 // `board` with the `reopened:` tokens off, once each row in `ids`, and only those, carries one to
-// the UTC second: a host whose chain event log lacks the reopen reads it there (ar-6521).
+// the UTC second: a host whose chain event log lacks the reopen reads it there.
 fn unstamped(board: &str, ids: &[&str]) -> String {
     for row in board.lines().filter(|l| l.contains("<!--")) {
         let stamp = crate::md::marker_token(row, "reopened:")
-            .and_then(|t| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%SZ").ok());
+            .and_then(|t| jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%SZ", t).ok());
         let id = crate::md::row_id(row).unwrap_or_default();
         assert_eq!(stamp.is_some(), ids.contains(&id.as_str()), "{row}");
     }
@@ -823,9 +821,9 @@ fn unstamped(board: &str, ids: &[&str]) -> String {
 // replaces an earlier reopen's.
 #[test]
 fn unclose_opens_the_row_and_stamps_the_reopen() {
-    let at = chrono::DateTime::parse_from_rfc3339("2026-12-02T11:20:22Z")
+    let at = crate::moment::instant("2026-12-02T11:20:22Z")
         .unwrap()
-        .to_utc();
+        .as_second();
     let stamp = reopened_token(at);
     assert_eq!(stamp, "reopened:2026-12-02T11:20:22Z");
     assert_eq!(
@@ -847,7 +845,7 @@ fn unclose_opens_the_row_and_stamps_the_reopen() {
     );
 }
 
-// ar-5902: a version note holds copies of a row's id (the sprint snapshot under `## Committed`,
+// A version note holds copies of a row's id (the sprint snapshot under `## Committed`,
 // an earlier close under `## Done rows`). `done <id>` reads the board's `## Tasks` only, so it
 // closes the open `[/]` row there and leaves the note's copies as they were.
 #[test]
@@ -998,7 +996,7 @@ fn an_id_shaped_query_picks_that_row_and_no_other() {
     assert!(matches!(w("inotify"), Pick::Words(_)));
 }
 
-/// ar-5938: a moved row's queue item is re-pointed by `agent-queue rehome`, handed the id,
+/// A moved row's queue item is re-pointed by `agent-queue rehome`, handed the id,
 /// the board, the owner and the org; a bin that fails or is missing only warns.
 #[test]
 fn a_move_hands_the_row_id_and_its_new_board_to_agent_queue_rehome() {

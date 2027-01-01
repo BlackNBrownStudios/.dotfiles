@@ -26,7 +26,7 @@ const NAMED: [&str; 2] = ["legal", "money"];
 /// Coverage under `view`: what could not be read, then the grid, worst first, with its legend.
 pub fn coverage_page(c: &Coverage, view: &View) -> Section {
     let (shown, t) = view.summary(&c.products);
-    let mut parts = Part::lines(c.says.iter().map(Shown::full), Tone::Warn);
+    let mut parts = crate::home_view::errors(&c.says).parts;
     let mut cols = vec![
         Col::new("project", "project", false, 0).capped(20),
         Col::new("type", "type", false, 11),
@@ -120,7 +120,7 @@ mod tests {
     fn coverage_says_what_was_not_read_then_a_row_a_product_each_cell_opening_its_tab() {
         let s = coverage_page(&coverage(), &View::default());
         assert!(
-            matches!(&s.parts[0], Part::Line { runs } if runs[0].text.full() == "outbound: not read" && runs[0].tone == Tone::Warn)
+            matches!(&s.parts[0], Part::Tiles { tiles } if tiles[0].sub[0].text.full() == "outbound: not read" && tiles[0].tone == Tone::Warn)
         );
         let Part::Table(t) = &s.parts[1] else {
             panic!("the grid under the words");

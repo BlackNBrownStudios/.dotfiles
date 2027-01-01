@@ -5,6 +5,7 @@
 //! gate's process, so these read `ps` and /proc; a row's processes come in from
 //! probes::session_procs (the pass's /proc snapshot, or a worker's wait).
 
+use super::event_wait::event_wait;
 use super::tasks::{bash_command, open_tasks};
 use crate::text::records;
 use agent_core::cmd::stdout_of;
@@ -315,10 +316,10 @@ fn watched(pid: &str, line: &str, g: &str, re: &Ere, top: Option<&str>) -> bool 
 
 /// `hung` when a process under claude `root` is a `tail --pid=N` whose N is one of its own
 /// ancestors below the claude (or itself, when bash exec-ed tail in its place), `wait` when one
-/// waits on any other pid but the claude's or is a `gh event listen`, else nothing. In the hung
+/// waits on any other pid but the claude's or is an `event_wait`, else nothing. In the hung
 /// case the parent waits for tail and tail for the parent, so nothing moves (2026-11-09 agent-51
-/// sat 100m in one). A tail on another pid, or gh's wait on a PR's state change, is the event wait
-/// the rules ask for over a sleep loop (ar-5664). Not checked: that the parent is blocked on the
+/// sat 100m in one). A tail on another pid, or an `event_wait`, is the event wait the rules ask for
+/// over a sleep loop (ar-5664). Not checked: that the parent is blocked on the
 /// tail. No event names a deadlock, so this reads one `ps`.
 pub fn self_wait(root: &str) -> Option<&'static str> {
     if root.is_empty()
@@ -370,19 +371,13 @@ fn under(up: &HashMap<String, String>, p: &str, root: &str) -> bool {
 }
 
 /// For process `p` with argv `a` under `root`: `Some(true)` for a tail on itself or an ancestor
-/// below the claude, `Some(false)` for an event wait (a tail on another pid, a gh event listen),
+/// below the claude, `Some(false)` for an event wait (a tail on another pid, an `event_wait`),
 /// `None` for any other process.
 fn tail_wait(up: &HashMap<String, String>, p: &str, a: &[String], root: &str) -> Option<bool> {
-    let cmd = a.first()?;
-    if Ere::new("(^|/)gh$").is_match(cmd) {
-        // past a global flag: gh -R o/r event listen
-        return a
-            .windows(2)
-            .skip(1)
-            .any(|w| w[0] == "event" && w[1] == "listen")
-            .then_some(false);
+    if event_wait(a) {
+        return Some(false);
     }
-    if !Ere::new("(^|/)tail$").is_match(cmd) {
+    if !Ere::new("(^|/)tail$").is_match(a.first()?) {
         return None;
     }
     let mut ev = None;
@@ -634,23 +629,24 @@ mod tests {
 
     #[test]
     fn a_build_run_waiting_on_the_host_build_lock_reads_build() {
-        // ar-12310, 2026-12-30 lab/dotfiles-agent-8: a background build-run sat in flock on the host's
-        // build slot, its cargo not yet started, and the row read "background shell is not a gate or test".
+        // ar-12310, 2026-12-30 lab/dotfiles-agent-8: a background build run sat waiting for the host's
+        // build turn, its cargo not yet started, and the row read "background shell is not a gate or test".
         let waiting = [
-            "/usr/bin/bash /home/u/.local/bin/build-run cargo test -p fleet --lib",
-            "flock -E 75 5",
+            "/home/u/.local/bin/agent-core build run -- cargo test -p fleet --lib",
             "sleep 60",
         ];
-        assert_eq!(wait_of(&waiting, GATES, TIME_USE_CONF), Some("build"));
-        // once the slot is taken its cargo test runs below it and reads test, as any test run does
+        assert_eq!(wait_of(&waiting[..1], GATES, TIME_USE_CONF), Some("build"));
+        // once the turn is taken its cargo test runs below it and reads test, as any test run does
         let running = [waiting[0], "cargo test -p fleet --lib"];
         assert_eq!(wait_of(&running, GATES, TIME_USE_CONF), Some("test"));
-        // negative controls: the flock and sleep alone, and a read of the script, are no wait
+        // negative controls: a sleep alone, another agent-core verb, and a read of the binary are no wait
         assert_eq!(wait_of(&waiting[1..], GATES, TIME_USE_CONF), None);
-        assert_eq!(
-            wait_of(&["less /home/u/.local/bin/build-run"], GATES, TIME_USE_CONF),
-            None
-        );
+        for argv in [
+            "agent-core build why 76",
+            "less /home/u/.local/bin/agent-core",
+        ] {
+            assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), None, "{argv}");
+        }
     }
 
     #[test]
@@ -789,6 +785,11 @@ mod tests {
         );
         assert_eq!(
             tail_wait(&up, "12", &a("gh event listen"), "5"),
+            Some(false)
+        );
+        // ar-13287: a shell following a unit's journal is a wait, not an unclassed shell
+        assert_eq!(
+            tail_wait(&up, "12", &a("journalctl --user -u x -f"), "5"),
             Some(false)
         );
         assert_eq!(tail_wait(&up, "12", &a("gh pr view 3"), "5"), None);

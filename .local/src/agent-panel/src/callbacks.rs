@@ -139,6 +139,7 @@ pub fn run_move(key: MoveKey, target: &str, map_file: &Path) -> Result<()> {
     let saved = sort::saved();
     let mut order = if saved == custom {
         sort::load_order(&order_file)
+            .with_context(|| format!("cannot read {}", order_file.display()))?
     } else {
         Vec::new() // leaving another sort: your order starts as the rows are shown
     };

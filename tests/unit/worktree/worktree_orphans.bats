@@ -121,7 +121,7 @@ fi
 SH
   chmod +x "$SANDBOX/bin/kill"
   # The kernel's side of cgroup.kill: by the wait after the write, every process in that scope is gone.
-  # On PATH, where `agent-core wt await-exit` runs it.
+  # On PATH, where `wt orphans` runs it.
   cat > "$SANDBOX/bin/waitpid" <<SH
 #!/bin/bash
 [ -e "$SANDBOX/kill.ignored" ] && exit 0

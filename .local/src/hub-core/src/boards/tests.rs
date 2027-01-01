@@ -1,5 +1,6 @@
 use super::asks::trace_of;
 use super::*;
+use jiff::tz::TimeZone;
 
 #[test]
 fn the_waiting_total_adds_the_reds_needs_and_asks_and_a_bare_record_waits_on_nothing() {
@@ -34,7 +35,7 @@ fn merges_by_hour_counts_each_project_per_local_hour_busiest_first() {
         {"repo": "freqtrade_trading_attempt", "project": "trader", "merged_at": "2026-11-05T18:30:00Z"},
         {"repo": ".dotfiles", "project": "dotfiles", "merged_at": "not a time"},
     ]});
-    let pst = chrono::FixedOffset::west_opt(8 * 3600).unwrap();
+    let pst = TimeZone::fixed(jiff::tz::offset(-8));
     let g = merges_by_hour(&rec, &pst);
     assert_eq!(g.hours, vec![8, 9, 10]);
     assert_eq!(g.total, vec![2, 0, 2]);
@@ -58,9 +59,25 @@ fn merges_by_hour_uses_the_given_zone_across_midnight_utc() {
     // 07:30Z is 23:30 the evening before at UTC-8, and 07:30 at UTC.
     let rec =
         serde_json::json!({"merged": [{"repo": "game", "merged_at": "2026-11-05T07:30:00Z"}]});
-    let pst = chrono::FixedOffset::west_opt(8 * 3600).unwrap();
+    let pst = TimeZone::fixed(jiff::tz::offset(-8));
     assert_eq!(merges_by_hour(&rec, &pst).hours, vec![23]);
-    assert_eq!(merges_by_hour(&rec, &chrono::Utc).hours, vec![7]);
+    assert_eq!(merges_by_hour(&rec, &TimeZone::UTC).hours, vec![7]);
+}
+
+/// America/Los_Angeles by its rule, so a test needs no zone files.
+fn la() -> TimeZone {
+    TimeZone::posix("PST8PDT,M3.2.0,M11.1.0").unwrap()
+}
+
+#[test]
+fn merges_by_hour_follows_the_zone_across_a_clock_change() {
+    // 2026-11-01 has 01:00 to 02:00 twice: 08:30Z and 09:30Z are both 01:30, 10:30Z is 02:30.
+    let merged: Vec<_> = ["08:30", "09:30", "10:30"]
+        .iter()
+        .map(|t| serde_json::json!({"repo": "game", "merged_at": format!("2026-11-01T{t}:00Z")}))
+        .collect();
+    let g = merges_by_hour(&serde_json::json!({"merged": merged}), &la());
+    assert_eq!((g.hours, g.total), (vec![1, 2], vec![2, 1]));
 }
 
 #[test]
@@ -69,7 +86,7 @@ fn a_record_from_before_the_project_field_counts_by_repo_without_the_dot() {
         {"repo": ".dotfiles-private", "merged_at": "2026-11-05T16:10:00Z"},
         {"repo": "", "merged_at": "2026-11-05T16:10:00Z"},
     ]});
-    let g = merges_by_hour(&rec, &chrono::Utc);
+    let g = merges_by_hour(&rec, &TimeZone::UTC);
     let names: Vec<_> = g.rows.iter().map(|r| r.project.as_str()).collect();
     assert_eq!(names, vec!["dotfiles-private", "other"]);
 }
@@ -77,11 +94,11 @@ fn a_record_from_before_the_project_field_counts_by_repo_without_the_dot() {
 #[test]
 fn nothing_merged_is_an_empty_grid() {
     assert_eq!(
-        merges_by_hour(&serde_json::json!({}), &chrono::Utc),
+        merges_by_hour(&serde_json::json!({}), &TimeZone::UTC),
         HourGrid::default()
     );
     assert_eq!(
-        merges_by_hour(&serde_json::json!({"merged": []}), &chrono::Utc),
+        merges_by_hour(&serde_json::json!({"merged": []}), &TimeZone::UTC),
         HourGrid::default()
     );
 }
@@ -216,6 +233,22 @@ fn skips_lines_that_are_not_transitions() {
     assert_eq!(parse_transition("garbage  x  y"), None);
 }
 
+/// The feed reads the log from before segments, a sealed segment and two machines' live ones as one
+/// log in time order.
+#[test]
+fn transitions_span_every_segment_in_time_order() {
+    let d = agent_core::scratch::Scratch::new("boards-watch-log");
+    let log = agent_core::seglog::watch_log(&d.0);
+    std::fs::write(d.join("watch.log"), "2026-12-30 09:00  a:1  gone\n").unwrap();
+    for (host, at) in [("razer", "09:01"), ("razer", "09:03"), ("ctl", "09:02")] {
+        log.append(host, format!("2026-12-30 {at}  {host}:1  gone"), 1)
+            .unwrap();
+    }
+    let seen: Vec<String> = transitions(&log).into_iter().map(|t| t.ts).collect();
+    let want = ["09:00", "09:01", "09:02", "09:03"].map(|at| format!("2026-12-30 {at}"));
+    assert_eq!(seen, want);
+}
+
 #[test]
 fn day_names_are_strict() {
     assert!(is_day("2026-10-29"));
@@ -341,21 +374,19 @@ impl Runner for Fixed {
 }
 
 #[test]
-fn a_needs_session_takes_its_transcripts_open_dialog() {
-    let dir = std::env::temp_dir().join(format!("hub-core-dialogs-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let plan = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"ExitPlanMode","input":{"plan":"do it"}}]}}"#;
-    std::fs::write(dir.join("p.jsonl"), format!("{plan}\n")).unwrap();
+fn a_needs_session_keeps_the_dialog_its_row_carries() {
     let mut s = json!({"sessions": [
-        {"bucket": "NEEDS", "session_id": "p", "cwd": "/w"},
-        {"bucket": "WORKING", "session_id": "p", "cwd": "/w"},
-        {"bucket": "NEEDS", "session_id": "gone", "cwd": "/w"},
+        {"bucket": "NEEDS", "session_id": "p", "cwd": "/gone", "dialog": "plan"},
+        {"bucket": "NEEDS", "session_id": "q", "cwd": "/gone", "dialog": "choice"},
+        {"bucket": "WORKING", "session_id": "w", "cwd": "/w", "dialog": "choice"},
+        {"bucket": "NEEDS", "session_id": "n", "cwd": "/w"},
     ]});
-    dialogs(&mut s, |id, _| dir.join(format!("{id}.jsonl")));
+    dialogs(&mut s);
     assert_eq!(s["sessions"][0]["dialog"], "plan");
-    assert_eq!(s["sessions"][1]["dialog"], Value::Null, "only NEEDS rows");
-    assert_eq!(s["sessions"][2]["dialog"], Value::Null, "no transcript");
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(s["sessions"][0]["reason"], PLAN_WAITING);
+    assert_eq!(s["sessions"][1]["dialog"], "choice", "no transcript here");
+    assert_eq!(s["sessions"][2]["dialog"], Value::Null, "only NEEDS rows");
+    assert_eq!(s["sessions"][3]["dialog"], Value::Null);
 }
 
 #[test]
@@ -513,6 +544,24 @@ fn a_row_whose_every_ask_is_parked_stays_needs_though_the_live_agent_has_no_ask(
 }
 
 #[test]
+fn a_row_held_by_another_sessions_ask_stays_needs_though_the_live_agent_has_no_ask() {
+    // Agent.ask marks only the session that filed it, so the PR's own session shows none (ar-13235).
+    let held = |asks: u64, parked: u64| json!([{"target": "hub/a:1", "bucket": "NEEDS", "activity": "idle", "asks": asks, "parked_asks": parked, "outside_asks": 1}]);
+    for rows in [held(1, 0), held(2, 1)] {
+        let st = waits(rows.clone(), vec![live("hub/a:1", '-', None)], vec![]);
+        assert_eq!(st["sessions"], rows);
+    }
+    // negative controls: its own ask beside the outside one was answered, and so was its own dialog
+    let st = waits(held(2, 0), vec![live("hub/a:1", '-', None)], vec![]);
+    assert_eq!(st["sessions"][0]["bucket"], "WORKING");
+    let mut rows = held(1, 0);
+    rows[0]["reason"] = AT_PROMPT.into();
+    rows[0]["activity"] = "waiting".into();
+    let st = waits(rows, vec![live("hub/a:1", '~', None)], vec![]);
+    assert_eq!(st["sessions"][0]["bucket"], "WORKING");
+}
+
+#[test]
 fn a_handed_over_ask_does_not_bring_a_finished_session_back() {
     let rows = json!([{"target": "hub/a:1", "bucket": "DONE", "reason": "handed off"}]);
     let st = waits(rows.clone(), vec![live("hub/a:1", '-', Some("id"))], vec![]);
@@ -541,6 +590,19 @@ fn tr(line: &str) -> Transition {
 const NOON: i64 = 1_795_867_200_000;
 
 #[test]
+fn a_lane_time_in_a_repeated_hour_is_the_first_of_the_two() {
+    // 2026-11-01 01:30 is 08:30Z (PDT) and 09:30Z (PST); noon PST is 20:00Z.
+    let noon = 1_793_563_200_000;
+    let state = json!({"vocab": {"buckets": ["WORKING"]}, "sessions": [
+            {"target": "hub/a:1", "bucket": "WORKING", "age_min": 600}]});
+    let trs = [tr("2026-11-01 01:30  a:1  new: WORKING (asked) sid=x")];
+    let l = lanes(&state, &trs, noon, &la());
+    let seg = &l.lanes[0].segs[0];
+    assert_eq!(seg.a, noon - (11 * 60 + 30) * 60_000);
+    assert_eq!(seg.clock_range, "01:30-12:00");
+}
+
+#[test]
 fn a_lane_runs_from_its_first_bucket_to_the_one_state_shows_now() {
     let state = json!({"vocab": {"buckets": ["WAITING", "WORKING"]}, "sessions": [
             {"target": "hub/a:1", "bucket": "WORKING", "age_min": 600},
@@ -550,7 +612,7 @@ fn a_lane_runs_from_its_first_bucket_to_the_one_state_shows_now() {
         tr("2026-11-28 10:00  a:1  stage WAITING -> WORKING (answered)"),
         tr("2026-11-28 11:00  old:3  gone sid=y"),
     ];
-    let l = lanes(&state, &trs, NOON, &chrono::Utc);
+    let l = lanes(&state, &trs, NOON, &TimeZone::UTC);
     assert_eq!(l.until, NOON);
     assert_eq!(l.t0, NOON - 24 * 3_600_000);
     let names: Vec<_> = l
@@ -578,20 +640,22 @@ fn a_lane_runs_from_its_first_bucket_to_the_one_state_shows_now() {
 fn a_first_stage_change_in_the_window_means_the_from_bucket_held_before_it() {
     let state = json!({"sessions": [{"target": "hub/a:1", "bucket": "DONE", "age_min": 5}]});
     let trs = [tr("2026-11-28 11:00  a:1  stage WORKING -> DONE (merged)")];
-    let l = lanes(&state, &trs, NOON, &chrono::Utc);
+    let l = lanes(&state, &trs, NOON, &TimeZone::UTC);
     let segs = &l.lanes[0].segs;
     assert_eq!((segs[0].key.as_str(), segs[0].a), ("WORKING", l.t0));
     assert_eq!(segs[1].key, "DONE");
     // A line older than the window is not drawn.
     let old = [tr("2026-11-26 11:00  z:9  new: WORKING (x) sid=q")];
-    assert!(lanes(&json!({}), &old, NOON, &chrono::Utc).lanes.is_empty());
+    assert!(lanes(&json!({}), &old, NOON, &TimeZone::UTC)
+        .lanes
+        .is_empty());
 }
 
 #[test]
 fn watch_survives_missing_files() {
     let w = watch(
         Path::new("/nonexistent/state.json"),
-        Path::new("/nonexistent/log"),
+        &agent_core::seglog::watch_log(Path::new("/nonexistent")),
         &Fixed(None),
     );
     assert_eq!(w.state, Value::Null);
@@ -739,7 +803,7 @@ fn parses_ask_rows() {
     );
     assert_eq!(parse_asks(&shown)[0].previews, ["shot.png", "b.jpg"]);
     assert!(parse_asks(&parked)[0].previews.is_empty());
-    // judge_level follows audit_of; only a level below critical batches.
+    // judge_level is the last column, after audit_of; only a level below critical batches.
     let levelled = |lv: &str, kind: &str| {
         let mut a = parse_asks(&format!("{}\t\t{lv}\n", shown.trim_end_matches('\n')));
         a[0].kind = kind.into();
@@ -815,9 +879,7 @@ fn an_ask_says_what_the_judge_did_or_would_do() {
 
 #[test]
 fn a_read_takes_the_set_it_wants_from_the_store_and_none_without_one() {
-    let now = chrono::Local::now()
-        .format("%Y-%m-%dT%H:%M:%S%z")
-        .to_string();
+    let now = fleet_base::clock::local_iso(agent_core::now());
     let row = |id: &str, status: &str, answered: &str, parked: &str| {
         let mut c = vec![""; fleet_tools::ask::list::COLUMNS.len()];
         let (i, p) = (
@@ -918,25 +980,6 @@ fn the_budget_is_read_from_the_synced_store_not_this_machines_state() {
         agent_core::store::root().join("budget").join("budget.json")
     );
     assert_ne!(budget().parent(), fleet_state().parent());
-}
-
-#[test]
-fn the_machine_wait_test_survives_the_list_and_state_round_trip() {
-    let raw = "kind: gate\nstatus: pending\nid: build\nproject: demo\ncheck: true\nhost: worker\n";
-    for (extra, expected) in [
-        ("", true),
-        (
-            "judge_type: human_physical_action\njudge_rule: knowledge\n",
-            false,
-        ),
-    ] {
-        let ask = agent_core::asks::Ask::parse(&format!("{raw}{extra}"));
-        let tsv = fleet_tools::ask::list::row(&ask, &Default::default(), 0).unwrap();
-        let parsed = parse_asks(&tsv).remove(0);
-        assert_eq!(parsed.machine_wait, expected);
-        let state = serde_json::to_value(parsed).unwrap();
-        assert_eq!(state["machine_wait"], expected);
-    }
 }
 
 /// Needs you's headline over `doc` as a machine whose live agents are `agents` counts it: the

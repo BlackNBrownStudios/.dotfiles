@@ -53,6 +53,7 @@ agent-queue return	kblab item return
 agent-queue set	kblab item set
 agent-queue show	kblab item show
 agent-queue tag	kblab item tag
+agent-queue where	kblab item where
 agent-request list	kblab ask requests
 agent-request send	kblab ask send
 agent-usage burn	kblab usage burn

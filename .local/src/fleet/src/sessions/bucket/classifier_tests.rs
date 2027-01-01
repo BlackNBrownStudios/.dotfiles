@@ -933,7 +933,7 @@ fn a_background_shell_waits_fleet_shell_stale_min_only_on_a_gate_a_test_or_a_sub
         "STALLED 2 dirty file(s), no PR, background shell is not a gate or test"
     );
     // negative controls: real waits, unknown class (an older agent-panel) and under FLEET_IDLE_MIN
-    for job in ["gate", "test", "agent", "human", "-"] {
+    for job in ["gate", "test", "wait", "agent", "human", "-"] {
         assert_eq!(
             b(
                 &r,

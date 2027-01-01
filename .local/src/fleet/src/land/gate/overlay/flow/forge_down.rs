@@ -76,7 +76,7 @@ fn a_private_fetch_that_hangs_is_cut_at_the_fetch_guard_and_falls_back_to_the_ca
             "sleep 5; git-upload-pack",
         ],
     );
-    f.tweak = |conf| conf.fetch_timeout = "1".into();
+    f.tweak = |conf| conf.fetch_timeout = 1;
     let said = f.passed();
     assert!(
         said.contains("fetching private main failed (timed out after 1s)"),

@@ -10,7 +10,7 @@ mod watch;
 mod write;
 
 use super::board::{self, Joins};
-use super::collect::{append, cpu_ms, text_of, Cpu, Prof};
+use super::collect::{cpu_ms, note_or_say, text_of, Cpu, Prof};
 use super::{browsers, close, health, tick, views};
 use crate::ask::sys::{self, Opt};
 use crate::hosts::{self, lease_held};
@@ -66,9 +66,9 @@ pub struct Cfg<'a> {
 }
 
 /// A source the pass could not read, named in the state document; a note that cannot be written (the
-/// scratch dir is already gone) is dropped.
+/// scratch dir is already gone) is said on stderr.
 fn unreadable(scratch: &Path, source: &str) {
-    let _ = append(&scratch.join("unreadable"), source);
+    note_or_say(&scratch.join("unreadable"), source);
 }
 
 /// The line that waits on the sources `named` (one a line) that `who` could not read, `what` for.
@@ -116,7 +116,7 @@ fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, Stri
     let rows = rows.unwrap_or_else(|why| {
         eprintln!("fleet-sessions: {why}");
         unreadable(scratch, "collect");
-        let _ = append(&scratch.join("blind"), "*");
+        note_or_say(&scratch.join("blind"), "*");
         String::new()
     });
     match mode {

@@ -1,6 +1,4 @@
-//! The fleet tools in Rust. Each tool keeps its old name as a `[[bin]]` and is ported verb by verb
-//! (the strangler plan, `~/.agent/plans/_live/plesa-wlak-me-through-expressive-hamster.md`): its
-//! front runs a ported verb natively and execs the bash entry for every other.
+//! The fleet tools in Rust. Each tool keeps its old name as a `[[bin]]`.
 // The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
 
@@ -18,6 +16,7 @@ pub mod bench;
 pub mod bench_store;
 pub mod board_keys;
 pub mod budget;
+pub mod build;
 pub mod calls;
 pub mod checkout_work;
 pub mod checks;
@@ -45,6 +44,7 @@ pub mod fleet_view;
 pub mod forge;
 pub mod forge_pr;
 pub mod gh_app;
+mod gh_budget;
 pub mod gh_run_wait;
 pub mod gh_wrap;
 pub mod git_creds;
@@ -63,6 +63,7 @@ pub mod lease;
 pub mod lessons;
 pub mod links_rules;
 pub mod live_sessions;
+pub mod lost_closes;
 pub mod lost_runner;
 pub mod machine;
 pub mod machine_mode_cli;
@@ -89,12 +90,15 @@ pub mod propose;
 pub mod quarantine_expiry;
 pub mod questions;
 pub mod queue;
+pub mod rbw_put;
 pub mod release_cut;
 pub mod release_state;
 pub mod request;
 pub mod requeue;
 pub mod research;
 pub mod retired;
+pub mod rgs;
+pub mod rotated;
 pub mod row_tags;
 pub mod run;
 pub mod runtypes;
@@ -120,6 +124,7 @@ pub mod store_fsck;
 pub mod store_remote;
 pub mod store_sync;
 pub mod streaks;
+pub mod stream;
 pub mod switches;
 pub mod termux_lease;
 pub mod text;
@@ -139,10 +144,11 @@ pub mod wt;
 /// resets within the hour, so one hour covers any back-off. day-log's nightly reads and every deploy-step step use it.
 pub const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 
-/// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
-pub(crate) fn die(tool: &str, msg: &str) -> i32 {
+/// The bash `die` of a front: TOOL's message on stderr, then the exit code the caller returns (2 is a usage or
+/// config error).
+pub(crate) fn die(tool: &str, code: i32, msg: &str) -> i32 {
     eprintln!("{tool}: {msg}");
-    2
+    code
 }
 
 /// The project registry, None when it cannot be read.
@@ -189,6 +195,41 @@ pub(crate) fn exec_rc(e: &std::io::Error) -> i32 {
     } else {
         126
     }
+}
+
+/// `$(cmd 2>&1 </dev/null)`: the exit as bash reads it (127 or 126 for one that would not start,
+/// with the error as its text) and both streams in the order written, trailing newlines cut.
+/// The one reader of a command's merged output: wave_roll, autopull and user_units_failed call it.
+pub(crate) fn joined(c: &mut std::process::Command) -> (i32, String) {
+    use std::process::Stdio;
+    let Ok((mut r, w)) = std::io::pipe() else {
+        return (126, String::new());
+    };
+    let Ok(w2) = w.try_clone() else {
+        return (126, String::new());
+    };
+    c.stdin(Stdio::null()).stdout(w).stderr(w2);
+    let child = fleet_base::spawn(c);
+    // The parent's copies of the write end go, or the read never ends.
+    c.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = match child {
+        Ok(ch) => ch,
+        Err(e) => {
+            return (
+                exec_rc(&e),
+                format!("{}: {e}", c.get_program().to_string_lossy()),
+            )
+        }
+    };
+    let mut b = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut r, &mut b);
+    let rc = child.wait().map(rc_of).unwrap_or(1);
+    (
+        rc,
+        String::from_utf8_lossy(&b)
+            .trim_end_matches('\n')
+            .to_string(),
+    )
 }
 
 /// `${K:-default}`.
@@ -238,6 +279,16 @@ pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
         .find(|p| agent_core::paths::executable(p))
 }
 
+extern "C" {
+    fn getuid() -> u32;
+}
+
+/// This process's real user id.
+pub(crate) fn uid() -> u32 {
+    // SAFETY: getuid takes nothing and cannot fail.
+    unsafe { getuid() }
+}
+
 /// A shell word in single quotes, one word to bash and zsh.
 pub(crate) fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
@@ -267,105 +318,35 @@ pub(crate) fn out(text: &str) {
     let _ = o.write_all(text.as_bytes());
     let _ = o.flush();
 }
-/// What a front needs: its own path, its bash folder and the verb type for every build; the
-/// embedded hashes, the skew check and the `main`s only with the `front` feature (Cargo.toml).
+/// A tool's `main` and its `--version` line, with the `front` feature only (Cargo.toml), and the verb type
+/// for every build.
 pub mod front {
-    use std::path::{Path, PathBuf};
-
     /// Whether this build has the `front` feature: hub-core's build asserts it off.
     pub const FRONT: bool = cfg!(feature = "front");
 
     /// FNV-1a of this crate's and fleet-base's sources at build time.
     #[cfg(feature = "front")]
     pub const SRC_HASH: &str = env!("FLEET_SRC_HASH");
-    /// FNV-1a of a tool's bash (entry, then every `*.sh` beside it and in `lib/`) that this crate
-    /// was built against; `None` for a name that is not a fleet tool. build.rs emits one per tool.
-    #[cfg(feature = "front")]
-    pub fn bash_hash(tool: &str) -> Option<&'static str> {
-        match tool {
-            "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
-            _ => None,
-        }
-    }
 
-    /// The bash hash of the tool whose folder is `dir`, named like it.
-    #[cfg(feature = "front")]
-    fn built_against(dir: &Path) -> Result<&'static str, String> {
-        let tool = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        bash_hash(tool).ok_or_else(|| format!("{} is not a fleet tool's folder", dir.display()))
-    }
-
-    /// `<tool> <version> src <hash> bash <hash>`: what `--version` prints, one line, so a node's
-    /// build can be read and compared without running a verb.
+    /// `<tool> <version> src <hash> bash none`: what `--version` prints, one line, so a node's build can be
+    /// read and compared without running a verb. `bash none`, that it checks no bash, is what
+    /// crate-links.sh and `deploy::stow` read.
     #[cfg(feature = "front")]
     pub fn version_line(tool: &str) -> String {
         format!(
-            "{tool} {} src {SRC_HASH} bash {}",
-            env!("CARGO_PKG_VERSION"),
-            bash_hash(tool).unwrap_or("none")
+            "{tool} {} src {SRC_HASH} bash none",
+            env!("CARGO_PKG_VERSION")
         )
     }
 
-    /// The bash tool's folder for a binary at `<root>/.local/src/target/release/<bin>`:
-    /// `<root>/.local/src/<tool>`. Resolved from the binary itself, never from a path baked in at
-    /// build time, so a CI artifact built in one checkout runs in another. `exe` is canonical.
-    pub fn bash_dir(exe: &Path, tool: &str) -> Result<PathBuf, String> {
-        let src = exe.ancestors().nth(3).ok_or_else(|| {
-            format!(
-                "{} is not under <checkout>/.local/src/target/release",
-                exe.display()
-            )
-        })?;
-        let dir = src.join(tool);
-        if dir.join(tool).is_file() {
-            Ok(dir)
-        } else {
-            Err(format!(
-                "no bash entry at {}: this binary runs only from <checkout>/.local/src/target/release",
-                dir.join(tool).display()
-            ))
-        }
-    }
-
-    /// `Some(now)` when the checkout's bash tool in `dir` hashes to `now`, not to the hash this
-    /// binary was built against; `None` when they match. A native verb refuses on `Some`, since its
-    /// port matches the bash it was built beside and no other.
-    #[cfg(feature = "front")]
-    pub fn skew(dir: &Path) -> Result<Option<String>, String> {
-        let built = built_against(dir)?;
-        let files =
-            fleet_base::hash::bash_files(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let now = fleet_base::hash::tree_hash(dir, &files)
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
-        Ok((now != built).then_some(now))
-    }
-
-    /// The bash entry or this binary's checkout cannot be found (sysexits EX_CONFIG).
-    #[cfg(feature = "front")]
-    const EX_CONFIG: i32 = 78; // mechanism: the sysexits code, an exit contract
-    /// The checkout's bash is not the bash this binary was built against: rebuild it.
-    #[cfg(feature = "front")]
-    const EX_STALE: i32 = 3; // mechanism: the exit contract fleet-node ready and the CI check read
-
-    #[cfg(feature = "front")]
-    fn die(tool: &str, code: i32, msg: &str) -> ! {
-        eprintln!("{tool}: {msg}");
-        std::process::exit(code)
-    }
-
-    /// Arguments as text, any bytes that are not UTF-8 replaced.
-    #[cfg(feature = "front")]
-    fn text(args: &[std::ffi::OsString]) -> Vec<String> {
-        args.iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect()
-    }
-
-    /// The `main` of a tool with no bash behind it: `--version` prints the version line (`bash
-    /// none`), and every other call is `run`'s, with the arguments as text.
+    /// A tool's `main`: `--version` prints the version line, and every other call is `run`'s, with the
+    /// arguments as text, any bytes that are not UTF-8 replaced.
     #[cfg(feature = "front")]
     pub fn main_native(tool: &str, run: fn(&[String]) -> i32) -> ! {
-        let args = text(&std::env::args_os().skip(1).collect::<Vec<_>>());
+        let args: Vec<String> = std::env::args_os()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         if args.len() == 1 && args[0] == "--version" {
             println!("{}", version_line(tool));
             std::process::exit(0);
@@ -373,189 +354,24 @@ pub mod front {
         std::process::exit(run(&args))
     }
 
-    /// A native verb: its arguments after the verb's name, and its exit code.
+    /// A verb: its arguments after the verb's name, and its exit code.
     pub type Verb = fn(&[String]) -> i32;
-
-    /// What a native verb returns for arguments the bash entry still answers: the call goes on to it.
-    /// fleet-bench's kept answers use it, until P252 ports them.
-    pub const ENTRY: i32 = -1; // mechanism: outside every exit code a process can give
-
-    /// A tool's `main` with no native verb but `store`: see [`main_with`].
-    #[cfg(feature = "front")]
-    pub fn main(tool: &str, store: fn(&[String]) -> i32) -> ! {
-        main_with(tool, store, &[])
-    }
-
-    /// The verb of `verbs` a call `args` runs and the words it gets: the one its first word names
-    /// (`""` for a bare call), else `*`, a tool's default verb, with every word.
-    #[cfg(feature = "front")]
-    fn pick<'a>(
-        verbs: &'a [(&str, Verb)],
-        args: &'a [std::ffi::OsString],
-    ) -> Option<(&'a Verb, &'a [std::ffi::OsString])> {
-        let word = args
-            .first()
-            .map_or(std::ffi::OsStr::new(""), std::ffi::OsString::as_os_str);
-        let named = verbs.iter().find(|(name, _)| word == *name);
-        let named = named.map(|(_, verb)| (verb, args.get(1..).unwrap_or_default()));
-        let any = verbs.iter().find(|(name, _)| *name == "*");
-        named.or_else(|| any.map(|(_, verb)| (verb, args)))
-    }
-
-    /// A tool's `main`: `store ...` goes to `store` (what the bash wrappers call, so it never checks
-    /// skew: a stale build fails its `--version`, which fleet-node ready and CI read, not every
-    /// call); `--version` prints the version line and exits 3 on skew; a verb in `verbs` runs
-    /// natively, after the skew check (its port matches the bash it was built beside and no other,
-    /// so a stale binary refuses with exit 3 and the rebuild command, never answers from old logic),
-    /// the one named `""` for a bare call, the one named `*` for any call no other verb names (`pick`;
-    /// it may return `ENTRY`); every other call execs the bash entry with the same arguments, so the bash tool runs exactly
-    /// as it did when the link pointed at it.
-    #[cfg(feature = "front")]
-    pub fn main_with(tool: &str, store: fn(&[String]) -> i32, verbs: &[(&str, Verb)]) -> ! {
-        use std::os::unix::process::CommandExt;
-        let args: Vec<_> = std::env::args_os().skip(1).collect();
-        if args.first().is_some_and(|a| a == "store") {
-            std::process::exit(store(&text(&args[1..])));
-        }
-
-        let exe = fleet_base::checkout::own_exe().unwrap_or_else(|e| {
-            die(
-                tool,
-                EX_CONFIG,
-                &format!("cannot resolve its own path: {e}"),
-            )
-        });
-        let dir = bash_dir(&exe, tool).unwrap_or_else(|e| die(tool, EX_CONFIG, &e));
-        let stale = |now: String| -> ! {
-            die(
-                tool,
-                EX_STALE,
-                &format!(
-                    "built against bash {}, the checkout's is {now}: {}",
-                    bash_hash(tool).unwrap_or("none"),
-                    rebuild_hint(&dir)
-                ),
-            )
-        };
-
-        if args.len() == 1 && args[0] == "--version" {
-            println!("{}", version_line(tool));
-            match skew(&dir) {
-                Ok(None) => std::process::exit(0),
-                Ok(Some(now)) => stale(now),
-                Err(e) => die(tool, EX_CONFIG, &e),
-            }
-        }
-
-        if let Some((verb, rest)) = pick(verbs, &args) {
-            match skew(&dir) {
-                Ok(None) => match verb(&text(rest)) {
-                    ENTRY => {}
-                    rc => std::process::exit(rc),
-                },
-                Ok(Some(now)) => stale(now),
-                Err(e) => die(tool, EX_CONFIG, &e),
-            }
-        }
-
-        let entry = dir.join(tool);
-        let err = std::process::Command::new(&entry).args(&args).exec();
-        die(tool, 126, &format!("exec {}: {err}", entry.display()))
-    }
-
-    /// The command that rebuilds this binary against the checkout `dir` sits in.
-    pub fn rebuild_hint(dir: &Path) -> String {
-        format!(
-            "cargo build --release --locked --manifest-path {}",
-            dir.join("../fleet/Cargo.toml").display()
-        )
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::front;
-    use fleet_base::hash;
-    use fleet_base::test_util::{tool_checkout, write, Scratch};
     use std::path::Path;
 
-    fn hash_of(dir: &Path) -> String {
-        hash::tree_hash(dir, &hash::bash_files(dir).unwrap()).unwrap()
-    }
-
     #[test]
-    fn bash_dir_is_found_from_the_binary_in_its_checkout() {
-        let s = Scratch::new("dir");
-        let (dir, exe) = tool_checkout(&s.0);
-        assert_eq!(front::bash_dir(&exe, "fleet-bench").unwrap(), dir);
-    }
-
-    #[test]
-    fn bash_dir_refuses_a_binary_outside_a_checkout() {
-        let s = Scratch::new("outside");
-        let exe = s.0.join("bin/fleet-bench");
-        write(&exe, "");
-        let err = front::bash_dir(&exe, "fleet-bench").unwrap_err();
-        assert!(err.contains("no bash entry"), "{err}");
-    }
-
-    #[test]
-    fn skew_is_none_only_for_the_bash_this_crate_was_built_against() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench");
-        assert_eq!(front::skew(&here).unwrap(), None);
-        let s = Scratch::new("skew");
-        let (dir, _) = tool_checkout(&s.0);
-        assert_eq!(front::skew(&dir).unwrap(), Some(hash_of(&dir)));
-    }
-
-    #[test]
-    fn skew_refuses_a_folder_that_is_no_fleet_tool() {
-        let s = Scratch::new("stranger");
-        let dir = s.0.join("agent-stranger");
-        write(&dir.join("agent-stranger"), "");
-        write(&dir.join("lib/a.sh"), "");
-        assert!(front::skew(&dir).unwrap_err().contains("not a fleet tool"));
-    }
-
-    #[test]
-    fn skew_is_none_for_the_fleet_bench_it_was_built_against() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench");
-        assert_eq!(front::skew(&here).unwrap(), None);
-    }
-
-    #[test]
-    fn version_line_names_both_hashes() {
+    fn version_line_names_the_tool_and_its_source() {
         let v = front::version_line("fleet-bench");
         assert!(v.starts_with("fleet-bench "), "{v}");
-        assert!(v.contains(&format!(" src {} ", front::SRC_HASH)), "{v}");
-        let bash = front::bash_hash("fleet-bench").unwrap();
-        assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
+        assert!(
+            v.ends_with(&format!(" src {} bash none", front::SRC_HASH)),
+            "{v}"
+        );
         assert_eq!(front::SRC_HASH.len(), 16);
-        assert_eq!(bash.len(), 16);
-        assert!(
-            front::version_line("fleet-triage").ends_with(" bash none"),
-            "fleet-triage is all Rust since P299c"
-        );
-        assert!(
-            front::version_line("fleet-dispatch").ends_with(" bash none"),
-            "fleet-dispatch is all Rust since P239c"
-        );
-        assert_eq!(front::bash_hash("fleet-forge"), None);
-        assert!(
-            front::version_line("agent-ask").ends_with(" bash none"),
-            "agent-ask is all Rust: no bash to be stale against"
-        );
-        assert_eq!(
-            front::bash_hash("agent-queue"),
-            None,
-            "agent-queue is all Rust too"
-        );
-        assert!(front::version_line("fleet-shepherd").ends_with(" bash none"));
-        assert!(front::version_line("claude-acct").ends_with(" bash none"));
-        assert!(front::version_line("judge-eval").ends_with(" bash none"));
-        assert!(front::version_line("agent-land").ends_with(" bash none"));
-        assert!(front::version_line("fleet-sessions").ends_with(" bash none"));
-        assert!(front::version_line("release-state").ends_with(" bash none"));
     }
 
     #[test]

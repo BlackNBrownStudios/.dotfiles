@@ -67,7 +67,7 @@ pub fn store_refresh(p: &Pass, key: &str) {
 
 /// The repo's PR store rows, JSON with checks: the one `prs --checks` read per repo per pass
 /// (case-blind), which prs_fill, pr_states and item_open_prs take their columns from, after
-/// store_refresh. Err as main-state.sh pr_store: 1 unreadable, 3 not listed.
+/// store_refresh. Err is 1 unreadable, 3 not listed.
 pub fn repo_prs(p: &Pass, key: &str) -> Result<String, i32> {
     let f = p.file(&format!("prsraw_{}", file_key(key)));
     store_refresh(p, key);

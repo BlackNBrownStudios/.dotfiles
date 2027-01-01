@@ -213,6 +213,7 @@ impl Ctx {
         flags.extend(
             [
                 ("--queue", m.queue),
+                ("--first", m.first),
                 ("--cross", m.cross),
                 ("--admin", m.admin),
             ]

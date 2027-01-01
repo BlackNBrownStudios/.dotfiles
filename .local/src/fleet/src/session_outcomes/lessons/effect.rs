@@ -14,7 +14,6 @@ use super::{sigs, Lesson, PART};
 use crate::ask::sys::{run, Opt};
 use crate::env_set;
 use crate::outcome_rows::{DAY, NAME};
-use crate::outcomes;
 use crate::session_outcomes::env::Env;
 use crate::session_registry::file;
 use agent_core::files;
@@ -138,16 +137,21 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
     Ok(due.len())
 }
 
-/// The registry's newest row of each session. A value that is not an object is named and skipped, so
-/// one bad line never ends the night's scan; text that is not JSON still fails it, since the rows after
-/// it in that file would be lost unseen.
+/// The registry's newest row of each session. Lines that are no JSON are counted on stderr and skipped:
+/// a torn append stays in its segment, so failing on it would fail every night. A project that does not
+/// read fails the scan, since its sessions would be missing unseen.
 pub(super) fn registry(sessions: &Path) -> Result<Vec<Value>, String> {
-    let files = file::files(sessions, "").all()?;
-    let rows = outcomes::newest_with(&files, None, |why| {
-        eprintln!("{NAME} lessons: {why}: skipped");
-        Ok(())
-    })?;
-    Ok(rows.values().filter_map(|t| json::parse(t)).collect())
+    let read = file::newest(sessions, |_| true, Some);
+    if let Some(why) = read.unread.into_iter().next() {
+        return Err(why);
+    }
+    if read.skipped > 0 {
+        eprintln!(
+            "{NAME} lessons: {} registry lines are not JSON: skipped",
+            read.skipped
+        );
+    }
+    Ok(read.rows.into_values().collect())
 }
 
 /// The project's sessions that stopped in the window with a transcript on disk that reads, and how many

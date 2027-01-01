@@ -2,7 +2,7 @@
 //! board_row_owner, pr_twin, plan phase owner, story_owner, area_held, finished_ok, reopened and
 //! named_row): one live item per red, PR, plan phase and board row, and no second item for work that
 //! already finished ok. set and move ask some of them too. Each answer is the line the bash said,
-//! word for word, and the exit it left with; addops.rs runs them as store ops.
+//! word for word, and the exit it left with.
 
 use super::owners::{self, Ask, Item};
 use super::{hold, store};

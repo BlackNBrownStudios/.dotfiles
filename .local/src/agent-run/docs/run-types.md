@@ -47,7 +47,7 @@ One entry in `.config/fleet-dispatch/run-types.json`, which `store run-types-che
 2. How it ends and is scored: `end_classifier`, `outside_ends` and `judged_by` (ar-3981). No code edit.
 3. How reap watches it: `liveness` `panel` (an agent-panel row), `process` with the `process_match` of its launch line, or `none`. No code edit.
 4. How a worker readies it: a `ready_probe`, or null. No code edit.
-5. The test for a type that exists only as a profile: `fleet_dispatch_run_types.bats` "watch and ready" (probed and watched), `fleet_dispatch_reap_settle.bats` "a run type that exists only as a profile" (reaped through `cmd_reap`), and `fleet_dispatch_reap_restore_part2.bats` "item_end" (ended).
+5. The test for a type that exists only as a profile: `fleet_dispatch_run_types.bats` "watch and ready" (probed and watched), `fleet_dispatch_reap_settle_part2.bats` "a run type that exists only as a profile" (reaped through `cmd_reap`), and `a_classifier_is_the_maps_then_the_run_types` in `.local/src/fleet/src/dispatch/runend.rs` (ended).
 
 What stays code: the launch command. Each launcher builds its own command line, sandbox wrap and resume line (the arms of `launch` in `.local/src/fleet/src/dispatch/gateway.rs`; claude's own is `claude_start.rs`), so a type that needs a launcher no arm builds needs its arm until the launch line itself is data (the inventory rows not marked `done`). The record readers of a type (`so_*_rows`, the `item_end` classifier of a new record shape) are code too.
 

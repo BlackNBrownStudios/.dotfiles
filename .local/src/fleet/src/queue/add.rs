@@ -873,7 +873,7 @@ fn claude_sid(caller: &Caller, env: Option<String>) -> String {
 /// to wait on) may wait in queued/ on a gate; anyone else's held add, a plan's phase included, goes to its board row
 /// (addsteps::Admit queue_holds, ar-10197).
 fn queue_holds(a: &Args, caller: &Caller) -> bool {
-    caller.kind == "dispatch" || a.from == "auto:validate"
+    caller.kind == "dispatch" || matches!(a.from.as_str(), "auto:validate" | "auto:stage")
 }
 
 fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {
@@ -948,13 +948,12 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         if store::header(&f, "overlaps").is_some_and(|v| !v.is_empty()) {
             return;
         }
-        let set = fleet_base::status(
+        let set = fleet_base::succeeds(
             Command::new(&s.entry)
                 .args(["set", o, &format!("overlaps={slug}")])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null()),
-        )
-        .is_ok_and(|st| st.success());
+        );
         if !set {
             eprintln!("agent-queue: {o} did not take overlaps: {slug}; mark it with agent-queue set {o} overlaps={slug}");
         }
@@ -969,14 +968,13 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         return;
     };
     let msg = format!("agent-queue: {slug} (a session started by hand) works a row like this item's ({o}): agent-queue show {slug}. Check its work before you build the same thing.");
-    let sent = fleet_base::status(
+    let sent = fleet_base::succeeds(
         Command::new("agent-panel")
             .args(["send", "--wait", "0", "--pane", &pane, &msg])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
-    )
-    .is_ok_and(|st| st.success());
+    );
     if !sent {
         eprintln!("agent-queue: could not tell {o}'s session about the overlap");
     }

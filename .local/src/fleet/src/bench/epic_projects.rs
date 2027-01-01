@@ -1,6 +1,6 @@
-//! The epics document's project read (plan P202): each project the notes
-//! stats list (only the one asked for, when one is) with its roadmap, its open ideas and the epic
-//! each of its briefs names. The stats go through the run's read cache (sources_read.rs
+//! The epics document's project read (plan P202): each project `notes
+//! projects --dirs` lists (only the one asked for, when one is) with its roadmap, its open ideas and the epic
+//! each of its briefs names. The list goes through the run's read cache (sources_read.rs
 //! `read_cached`), so another read of the same command line shares the answer. A project whose
 //! roadmap cannot be read, or is not one JSON array, is left out and named on stderr.
 
@@ -17,34 +17,31 @@ const ROADMAP_JOBS: usize = 4; // mechanism: bounds the notes processes one page
 
 /// The commands and the cache the read runs with.
 pub struct Reads<'a> {
-    /// BENCH_PROJECTS_CMD, words split on blanks; the project, when given, is its last word.
+    /// BENCH_PROJECT_DIRS_CMD, words split on blanks; the project, when given, is its last word.
     pub projects_cmd: &'a str,
     /// BENCH_ROADMAP_CMD, run as `<cmd> <project> --json`.
     pub roadmap_cmd: &'a str,
     /// Whether a project with no roadmap goes unsaid: the chain count reads the doc for a count only.
     pub quiet: bool,
-    /// BENCH_READ_CACHE, when the run has one.
+    /// The run's read cache directory, when it has one.
     pub cache: Option<&'a Path>,
     pub project: Option<&'a str>,
 }
 
-/// Each project as `{name, profile, dir, rm, ideas, briefs}`, in the stats' order; an error when
-/// the stats cannot be read, or no project is left.
+/// Each project as `{name, profile, dir, rm, ideas, briefs}`, in the listed order; an error when
+/// the list cannot be read, or no project is left.
 pub fn read(r: &Reads) -> Result<Vec<Value>, String> {
     let mut argv = words(r.projects_cmd);
     argv.extend(r.project.map(String::from));
-    // a named project's roadmap is read beside the stats, not after them (ar-8853)
-    let (stats, named) = std::thread::scope(|s| {
+    // a named project's roadmap is read beside the list, not after it (ar-8853)
+    let (list, named) = crate::stream::scope(|s| {
         let rm = r
             .project
             .map(|p| s.spawn(move || roadmap(r.roadmap_cmd, p)));
-        let stats = read_cached(r.cache, &argv);
-        (
-            stats,
-            rm.map(|h| h.join().expect("a roadmap read panicked")),
-        )
+        let list = read_cached(r.cache, &argv);
+        (list, rm.map(|h| h.join().expect("a roadmap read panicked")))
     });
-    let rows = stats_rows(&stats, r.project)
+    let rows = listed(&list, r.project)
         .ok_or_else(|| format!("epics: the projects could not be read ({})", r.projects_cmd))?;
     let rms = match named {
         Some(rm) => vec![rm; rows.len()],
@@ -55,7 +52,7 @@ pub fn read(r: &Reads) -> Result<Vec<Value>, String> {
         match rm {
             Some(rm) => out.push(project(name, profile, dir, rm)),
             None if r.quiet => {}
-            None => eprintln!("fleet-bench: epics: no roadmap for {name}"),
+            None => crate::stream::err_line(&format!("fleet-bench: epics: no roadmap for {name}")),
         }
     }
     if out.is_empty() {
@@ -71,10 +68,7 @@ pub fn read(r: &Reads) -> Result<Vec<Value>, String> {
 
 /// `[.name, .profile // "", .dir // ""]` of each listed project, only `project`'s when given; none
 /// when the read failed or is not one JSON array.
-fn stats_rows(
-    read: &(i32, String),
-    project: Option<&str>,
-) -> Option<Vec<(String, String, String)>> {
+fn listed(read: &(i32, String), project: Option<&str>) -> Option<Vec<(String, String, String)>> {
     let (0, text) = read else { return None };
     let Value::Arr(all) = fleet_base::json::parse(text)? else {
         return None;
@@ -99,7 +93,7 @@ fn cell(v: &Value) -> String {
 fn roadmaps(cmd: &str, rows: &[(String, String, String)]) -> Vec<Option<Value>> {
     let next = AtomicUsize::new(0);
     let got = Mutex::new(vec![None; rows.len()]);
-    std::thread::scope(|s| {
+    crate::stream::scope(|s| {
         for _ in 0..ROADMAP_JOBS.min(rows.len()) {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
@@ -188,8 +182,8 @@ mod tests {
         f.display().to_string()
     }
 
-    /// A lab dir `game` with ideas and briefs, a stats stub listing game, bare (no dir) and lost (a
-    /// roadmap that is no array), and a roadmap stub: (scratch, game's dir, stats cmd, roadmap cmd).
+    /// A lab dir `game` with ideas and briefs, a list stub naming game, bare (no dir) and lost (a
+    /// roadmap that is no array), and a roadmap stub: (scratch, game's dir, list cmd, roadmap cmd).
     fn fixture(name: &str) -> (Scratch, std::path::PathBuf, String, String) {
         let s = Scratch::new(name);
         let d = s.0.join("game");
@@ -204,12 +198,12 @@ mod tests {
         write(&d.join("docs/briefs/a.md"), "# A, no epic\n");
         write(&d.join("docs/briefs/.hidden.md"), "Epic: gm-3\n");
         write(&d.join("docs/briefs/notes.txt"), "Epic: gm-4\n");
-        let stats = format!(
+        let list = format!(
             r#"[{{"name":"game","profile":"lab","dir":"{}"}},{{"name":"bare","profile":null}},{{"name":"lost","dir":"/no/such"}}]"#,
             d.display()
         );
-        write(&s.0.join("stats.json"), &stats);
-        let cat = format!("cat '{}'", s.0.join("stats.json").display());
+        write(&s.0.join("list.json"), &list);
+        let cat = format!("cat '{}'", s.0.join("list.json").display());
         let projects = stub(&s, "projects", &cat);
         let roadmap = stub(
             &s,
@@ -253,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unread_stats_list_or_no_project_left_fails_saying_which() {
+    fn an_unread_project_list_or_no_project_left_fails_saying_which() {
         let (_s, _d, projects, roadmap) = fixture("bench-epic-projects-fail");
         for p in ["lost", "nope"] {
             assert_eq!(
@@ -272,12 +266,12 @@ mod tests {
     }
 
     #[test]
-    fn the_stats_read_shares_the_run_cache_under_bash_key() {
+    fn the_project_list_shares_the_run_cache_under_bash_key() {
         let s = Scratch::new("bench-epic-projects-cache");
         let cache = s.0.join("cache");
         std::fs::create_dir_all(&cache).unwrap();
-        // bash's bench_read of `notes projects --stats --json game` left this answer
-        let key = fleet_base::sha1::hex(b"notes\0projects\0--stats\0--json\0game\0");
+        // an earlier read of `notes projects --dirs --json game` left this answer
+        let key = fleet_base::sha1::hex(b"notes\0projects\0--dirs\0--json\0game\0");
         std::fs::write(
             cache.join(format!("read.{key}.out")),
             r#"[{"name":"game"}]"#,
@@ -286,7 +280,7 @@ mod tests {
         std::fs::write(cache.join(format!("read.{key}.ok")), "").unwrap();
         let roadmap = stub(&s, "roadmap", "echo '[]'");
         let got = read(&Reads {
-            projects_cmd: "notes projects --stats --json",
+            projects_cmd: "notes projects --dirs --json",
             roadmap_cmd: &roadmap,
             quiet: false,
             cache: Some(&cache),
@@ -300,7 +294,7 @@ mod tests {
         );
         // NEGATIVE CONTROL: with no cache the same line runs notes, which lists no project game
         let cold = read(&Reads {
-            projects_cmd: "notes projects --stats --json",
+            projects_cmd: "notes projects --dirs --json",
             roadmap_cmd: &roadmap,
             quiet: false,
             cache: None,

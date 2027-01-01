@@ -2,7 +2,7 @@
 //! usage ranking and the audit and chain records. The audit line goes through `agent_core::audit`
 //! and the chain record through `queue::itemevent`; the bash libs other tools share (tmux-pane,
 //! tmux-servers) are run as programs, so each stays the one home of its own logic, and
-//! claude-telemetry.sh is sourced once for its environment (`core_cli::telemetry::sourced`); the wake budget is agent_core::wake.
+//! The launch environment is computed once (`core_cli::telemetry::sourced`); the wake budget is agent_core::wake.
 
 use super::text::{dialog_choice, Dest, Shell};
 use crate::acct::accounts::{stdout_utf8, Ctx};
@@ -108,7 +108,7 @@ pub fn tmux_read(server: &str, args: &[&str]) -> Option<String> {
 
 /// A tmux command whose output goes where the caller's goes; whether it succeeded.
 pub fn tmux_do(server: &str, args: &[&str]) -> bool {
-    fleet_base::status(&mut tmux_cmd(server, args)).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut tmux_cmd(server, args))
 }
 
 pub fn capture(server: &str, pane: &str) -> String {
@@ -161,7 +161,7 @@ fn program(lib: &Path, args: &[&str]) -> Command {
 /// bash `libs` dir, which the fleet's park and shepherd each find their own way).
 pub fn leave_mode(libs: &Path, server: &str, pane: &str) -> bool {
     let mut c = program(&libs.join("tmux-pane.sh"), &["leave-mode", server, pane]);
-    fleet_base::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut c)
 }
 
 /// Every tmux server there is, one name a line (tmux-servers.sh in the shared bash `libs` dir).
@@ -186,17 +186,14 @@ pub fn wake(env: &Env) -> agent_core::wake::Wake {
 }
 
 /// The launch-line prefix for a claude that is its pane's own process, which runs no rc file: its
-/// queue item, then the launch-line prefix claude-telemetry.sh's environment gives, then the model pin of a session the fleet
+/// queue item, then the launch-line prefix the launch environment gives, then the model pin of a session the fleet
 /// started. Says so on stderr when it cannot build one.
 pub fn launch_env(env: &Env, cwd: &str, item: &str) -> String {
     let mut out = String::new();
     if !item.is_empty() {
         out = format!("AGENT_QUEUE_ITEM={} ", agent_core::conf::shell_quote(item));
     }
-    match telemetry::sourced(&env.home) {
-        Ok(s) => out.push_str(&s.prefix(cwd, item)),
-        Err(why) => eprintln!("claude-acct: no launch env: {why}; the resume exports no telemetry"),
-    }
+    out.push_str(&telemetry::sourced(&env.home).prefix(cwd, item));
     let pin = queue::add::queue_dir().and_then(|dir| model_pin(&dir, item, Conf::load));
     match pin {
         Ok(pin) => out.push_str(&pin),

@@ -144,7 +144,9 @@ fn notes<'a>(items: impl IntoIterator<Item = &'a Item>) -> Vec<Part> {
         .filter(|i| !i.note.is_empty())
         .map(|i| {
             let tone = level(&i.level);
-            Part::line(&format!("{}: {}", i.key, i.note.full()), tone)
+            Part::Tiles {
+                tiles: vec![Tile::figure(&i.key, &i.level, tone).noted(i.note.full())],
+            }
         })
         .collect()
 }
@@ -187,7 +189,12 @@ pub fn keys(rows: &[&SettingRow], view: Option<Summary>) -> Vec<Part> {
 /// Fleet: the tally, then every key it draws (`rows`, cut to `view`), or why the registry was not read.
 pub fn fleet(page: &Page, rows: &[&SettingRow], view: Option<Summary>) -> Section {
     let parts = match &page.error {
-        Some(why) => vec![Part::line(why.full(), Tone::Bad)],
+        Some(why) => vec![Part::Tiles {
+            tiles: vec![
+                crate::view::Tile::figure("Read", crate::reading::NOT_READ, Tone::Bad)
+                    .noted(why.full()),
+            ],
+        }],
         None => {
             let mut parts = vec![tally(&page.tally)];
             parts.extend(keys(rows, view));
@@ -206,10 +213,12 @@ pub fn fleet(page: &Page, rows: &[&SettingRow], view: Option<Summary>) -> Sectio
 fn mode(l: &Live) -> Vec<Part> {
     let m = &l.mode;
     if let Some(e) = &m.error {
-        return vec![Part::line(
-            &format!("Machine mode: {}", e.full()),
-            Tone::Bad,
-        )];
+        return vec![Part::Tiles {
+            tiles: vec![
+                crate::view::Tile::figure("Read", crate::reading::NOT_READ, Tone::Bad)
+                    .noted(&format!("Machine mode: {}", e.full())),
+            ],
+        }];
     }
     let by = if m.by == "hand" {
         "set by hand"
@@ -234,13 +243,14 @@ fn mode(l: &Live) -> Vec<Part> {
         ..Table::default()
     })];
     if m.off_clock {
-        parts.push(Part::line(
-            &format!(
-                "Set by hand: the clock wants {} in the {} ({}). Auto gives it back.",
-                m.clock_mode, m.part, m.window
-            ),
-            Tone::Warn,
-        ));
+        parts.push(Part::Tiles {
+            tiles: vec![
+                Tile::figure("Machine mode", &m.mode, Tone::Warn).noted(&format!(
+                    "Set by hand: the clock wants {} in the {} ({}). Auto gives it back.",
+                    m.clock_mode, m.part, m.window
+                )),
+            ],
+        });
     }
     parts
 }
@@ -270,7 +280,12 @@ fn holds(l: &Live, rows: &[&HoldRow], view: Option<Summary>) -> Section {
         None => (Tone::Plain, Some(total.to_string())),
     };
     let parts = match &h.error {
-        Some(e) => vec![Part::line(&format!("Holds: {}", e.full()), Tone::Bad)],
+        Some(e) => vec![Part::Tiles {
+            tiles: vec![
+                crate::view::Tile::figure("Read", crate::reading::NOT_READ, Tone::Bad)
+                    .noted(&format!("Holds: {}", e.full())),
+            ],
+        }],
         None => vec![
             Part::Ctl(Ctl::new(HOLD_CTL, "")),
             Part::table(Table {

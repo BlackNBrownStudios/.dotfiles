@@ -14,6 +14,10 @@ fn said(parts: &[Part]) -> Vec<String> {
                 .map(|r| r.text.full())
                 .collect::<Vec<_>>()
                 .join(" ")],
+            Part::Tiles { tiles } => tiles
+                .iter()
+                .flat_map(|t| t.sub.iter().map(|r| r.text.full().to_string()))
+                .collect(),
             Part::Keys { keys } => vec![format!("keys {keys}")],
             Part::Table(t) => t
                 .rows
@@ -89,7 +93,7 @@ fn a_paused_link_says_why_its_path_and_its_key_and_a_state_has_neither() {
         words.iter().any(|w| w.starts_with("Held by human since ")),
         "{words:?}"
     );
-    assert!(words.iter().any(|w| w.starts_with("Path ")), "{words:?}");
+    assert!(words.iter().any(|w| w.starts_with("Path:")), "{words:?}");
     assert!(
         words.contains(&"keys H releases it".to_string()),
         "{words:?}"
@@ -106,7 +110,7 @@ fn a_paused_link_says_why_its_path_and_its_key_and_a_state_has_neither() {
     assert!(
         state
             .iter()
-            .all(|w| !w.starts_with("Path ") && !w.starts_with("keys")),
+            .all(|w| !w.starts_with("Path:") && !w.starts_with("keys")),
         "{state:?}"
     );
 }
@@ -139,5 +143,30 @@ fn a_state_lists_the_moves_that_leave_it_and_a_stale_snapshot_says_how_old() {
         "{words:?}"
     );
     let parts = head(&r, Pick::Node(node_at(&r, "queued")));
-    assert!(parts.iter().all(|p| !matches!(p, Part::Tiles { .. })));
+    assert!(parts.iter().all(
+        |p| !matches!(p, Part::Tiles { tiles } if tiles.iter().any(|t| t.label.full() == "Snapshot age"))
+    ));
+}
+
+#[test]
+fn a_subline_past_its_bound_needs_action_and_is_never_called_blocked() {
+    let mut p = pipe(0.5);
+    counted(&mut p);
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
+    (i.in_24h, i.out_24h, i.score) = (Some(800), Some(48), Some(1.2));
+    let r = build(Some(&queue()), Some(p), &stages());
+    let parts = head(&r, Pick::Node(node_at(&r, "inbox")));
+    let hot = parts.iter().find_map(|p| match p {
+        Part::Tiles { tiles } => tiles.iter().find(|t| {
+            t.sub
+                .iter()
+                .any(|r| r.text.full() == "past bound, +752 in 24h")
+        }),
+        _ => None,
+    });
+    let hot = hot.expect("the subline is a tile");
+    assert_eq!(
+        (hot.label.full(), hot.value.full(), hot.tone),
+        ("State", "Needs action", Tone::Warn)
+    );
 }

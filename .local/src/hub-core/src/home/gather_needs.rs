@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{
     ask_need, day_start, has_decision, held_item, item_row, machine_can_answer, needs_the_human,
-    pr_item_failed, short, str_of, tmux_name, waits_on_parked, worked_rows, Kind, Need, NeedKind,
+    no_ask_of_its_own, pr_item_failed, short, str_of, tmux_name, worked_rows, Kind, Need, NeedKind,
     Score, NIGHT_WINDOW_SECS,
 };
 use crate::boards;
@@ -30,7 +30,7 @@ pub(super) struct Ctx<'a> {
 
 /// How many agent board rows wait on each ask, by its id lowercased, since the feed lowercases a
 /// row's tags and an ask id is mixed case (`fleet/src/ask/board.rs` `gates_of`). Dispatch puts a
-/// row behind `#ask/<id>` in the human group with reason `ask` and the ask ids in `on`,
+/// row behind `#ask/<id>` in the planned group with reason `ask` and the ask ids in `on`,
 /// comma-joined; a started row has no such group, so these are the rows an answer would let start.
 pub(super) fn rows_by_ask(board: Option<&Feed>) -> HashMap<String, u64> {
     let mut out = HashMap::new();
@@ -180,9 +180,7 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             .find(|s| !owner.is_empty() && str_of(s, "session_id") == owner);
         let target = row.map(|s| str_of(s, "target").to_string());
         let session = row.map_or("", |s| tmux_name(str_of(s, "target")));
-        // a machine's wait lists no row, so it never stands for a dialog open in its session
-        let hides_dialog = a["machine_wait"] == true && row.is_some_and(|s| boards::at_dialog(s));
-        if !session.is_empty() && !hides_dialog {
+        if !session.is_empty() {
             claimed.shown.insert(session.to_string());
         }
         let since = a["created"].as_i64();
@@ -225,7 +223,7 @@ pub(super) fn session_needs(ctx: &Ctx, claimed: &mut Claimed) -> Vec<Need> {
     for s in &ctx.sessions {
         let target = str_of(s, "target");
         let name = tmux_name(target);
-        if str_of(s, "bucket") != "NEEDS" || waits_on_parked(s) || claimed.shown.contains(name) {
+        if str_of(s, "bucket") != "NEEDS" || no_ask_of_its_own(s) || claimed.shown.contains(name) {
             continue;
         }
         claimed.shown.insert(name.to_string());

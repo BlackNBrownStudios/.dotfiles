@@ -53,15 +53,15 @@ SH
   assert_equal "$(snap "$BACKUP")" "$(master_tree "$ORIGIN")"
 }
 
-@test "a sync with no scratch dir stops and says why, and pushes nothing (ar-10345)" {
+@test "a sync whose TMPDIR is unusable still pushes the whole store: its scratch is in the clone (ar-10345)" {
   peer a
-  local before; before=$(tip "$ORIGIN")
   echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  : > "$SANDBOX/notdir"   # a file, not a missing dir: base's mktemp then says "Not a directory", which fail-before counts as the bug
-  TMPDIR="$SANDBOX/notdir" run --separate-stderr on a
-  assert_failure
-  [[ "$stderr" == *"store-sync: no scratch dir in $SANDBOX/notdir, so nothing was synced"* ]]
-  assert_equal "$(tip "$ORIGIN")" "$before"
+  : > "$SANDBOX/notdir"   # a file where a directory is expected, so anything that reads TMPDIR fails
+  TMPDIR="$SANDBOX/notdir" run on a
+  assert_success
+  assert_output --partial "COMPLETE: origin at"
+  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
+  assert_equal "$(snap "$BACKUP")" "$(master_tree "$ORIGIN")"
 }
 
 @test "a clone with commits origin lacks is replaced by a fresh clone that merges them, and the old one is kept" {
@@ -552,6 +552,38 @@ mode() { printf 'MACHINE_MODE=%s\nMODE_BY=%s\nCLOCK_PART=%s\n' "$2" "$3" "$4" > 
   assert_output --partial "the same files as last time"
 }
 
+@test "a merge whose git a signal ended is no conflict: nothing pages, and the next sync merges" {
+  peer a; peer b
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"; on a >/dev/null
+  echo 'mine' > "$SANDBOX/b/lessons/b.md"
+  local real; real=$(command -v git)
+  mkdir -p "$SANDBOX/shim"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" merge-tree "*) kill -TERM $$ ;; esac\nexec "%s" "$@"\n' "$real" > "$SANDBOX/shim/git"
+  chmod +x "$SANDBOX/shim/git"
+  PATH="$SANDBOX/shim:$PATH" run on b
+  assert_failure
+  assert_output --partial "stopped before the merge ended"
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  assert_equal "$(pages)" 0
+  run on b
+  assert_success
+  assert_equal "$(show "$ORIGIN" lessons/b.md)" mine
+  assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: done'
+}
+
+@test "a sync still waiting for the lock ends on a TERM and commits nothing" {
+  peer a
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  local head; head=$(git -C "$SANDBOX/a" rev-parse HEAD)
+  exec 7>"$SANDBOX/a/.sync/lock"
+  flock 7
+  # timeout's own 2 s is the TERM; its -k 20 only bounds a run that ignores it, which then reports 137.
+  AGENT_STORE_DIR="$SANDBOX/a" run timeout -k 20 2 "$BIN" 7>&-
+  exec 7>&-
+  assert_equal "$status" 124
+  assert_equal "$(git -C "$SANDBOX/a" rev-parse HEAD)" "$head"
+}
+
 @test "a conflict never starts a merge in the working tree, so a queue write mid-sync cannot strand one" {
   peer a; peer b
   echo 'state: a' > "$SANDBOX/a/queue/item.md"
@@ -842,7 +874,7 @@ EOF
   assert_success
   run cat "$det"
   assert_equal "${#lines[@]}" 1
-  assert_line --index 0 --regexp "^systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f .*store-sync --store [a-z]+ --now$"
+  assert_line --index 0 --regexp "^systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f .*store-sync --store [a-z]+ --now --paced$"
 
   # A session a unit's tmux spawned carries INVOCATION_ID but lives in its own scope.
   : > "$det"
@@ -850,7 +882,7 @@ EOF
   INVOCATION_ID=abc run fork_sync
   run cat "$det"
   assert_equal "${#lines[@]}" 1
-  assert_line --index 0 --regexp "^setsid -f .*store-sync --store [a-z]+ --now$"
+  assert_line --index 0 --regexp "^setsid -f .*store-sync --store [a-z]+ --now --paced$"
 
   # No user bus: the sync still forks, and the log says it runs in the service's cgroup.
   : > "$det"
@@ -859,7 +891,7 @@ EOF
   run cat "$det"
   assert_equal "${#lines[@]}" 2
   assert_line --index 0 --regexp "^systemd-run "
-  assert_line --index 1 --regexp "^setsid -f .*store-sync --store [a-z]+ --now$"
+  assert_line --index 1 --regexp "^setsid -f .*store-sync --store [a-z]+ --now --paced$"
   run grep -c "WARN: systemd-run gave the background sync no scope; it runs in /system.slice/some.service" "$SANDBOX/a/.sync/sync.log"
   assert_output 1
 }

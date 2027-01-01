@@ -102,6 +102,35 @@ fn a_github_view_prints_jq_and_tells_a_lost_pr_from_an_unread_one() {
 }
 
 #[test]
+fn open_lists_a_github_repos_prs_in_one_read() {
+    let s = Scratch::new("forge-open");
+    let sys = sys(&s);
+    let x = Script::new();
+    x.on(
+        "gh pr list -R o/r --state open --limit 200 --json number,state,statusCheckRollup -q .[] | select((.statusCheckRollup // []) | length < 100) | tojson",
+        0,
+        "{\"number\":1}\n{\"number\":2}\n",
+        "",
+    )
+    .on("gh pr list -R o/held ", 75, "", "gh: backing off until 23:07:39\n");
+    let open = |repo: &str| verb(&["open", repo, "", "state,statusCheckRollup"], &sys);
+    let both = open("o/r");
+    assert_eq!(
+        (both.code, both.out.lines().count()),
+        (0, 2),
+        "{:?}",
+        x.log()
+    );
+    let held = open("o/held");
+    assert_eq!((held.code, held.out.as_str()), (1, ""));
+    assert!(
+        held.err.contains("backing off until 23:07:39"),
+        "{}",
+        held.err
+    );
+}
+
+#[test]
 fn a_ref_of_no_project_has_no_checkout() {
     let s = Scratch::new("forge-dir");
     let sys = sys(&s);
@@ -194,4 +223,73 @@ fn a_failover_refuses_a_checkout_that_is_not_forgejo_canonical() {
         "{}",
         r.err
     );
+}
+
+/// Upstream o/r of three commits (a.txt, then b.txt, then a.txt renamed), and the sys whose project
+/// map names a clone of it cut with DEPTH words before the third commit. Returns the three commits.
+fn merged_repo(s: &Scratch, depth: &[&str]) -> (Sys, Vec<String>) {
+    let (up, work) = (s.0.join("o/r"), s.0.join("work"));
+    std::fs::create_dir_all(&up).unwrap();
+    git(&up, &["init", "-q", "-b", "main"]);
+    let head = || agent_core::git_fixture::git(&up, &["rev-parse", "HEAD"]);
+    let mut shas = Vec::new();
+    for f in ["a.txt", "b.txt"] {
+        std::fs::write(up.join(f), f).unwrap();
+        git(&up, &["add", f]);
+        git(&up, &["commit", "-qm", f]);
+        shas.push(head());
+    }
+    let (url, dir) = (
+        format!("file://{}", up.display()),
+        work.display().to_string(),
+    );
+    let mut clone = vec!["clone", "-q"];
+    clone.extend_from_slice(depth);
+    clone.extend([url.as_str(), dir.as_str()]);
+    git(&s.0, &clone);
+    git(&up, &["mv", "a.txt", "c.txt"]);
+    git(&up, &["commit", "-qm", "rename"]);
+    shas.push(head());
+    let map = s.0.join("map.json");
+    std::fs::write(&map, format!(r#"{{"paths":{{"{dir}":"r"}}}}"#)).unwrap();
+    (Sys::over(map), shas)
+}
+
+/// ar-13405: 45 PRs went uncounted in one night once the GitHub App's hourly budget was spent, on paths
+/// the checkout's git already held.
+#[test]
+fn a_merge_commit_is_read_from_the_checkout_with_no_api_call() {
+    let s = Scratch::new("forge-commit");
+    let (sys, shas) = merged_repo(&s, &[]);
+    let x = Script::new();
+    x.real("git -C");
+    x.on("gh api", 75, "", "gh: the GitHub App's budget is spent\n");
+    assert_eq!(
+        commit_files(&sys, "o/r", &shas[1]).as_deref(),
+        Ok("b.txt\n")
+    );
+    // the clone lacks the rename until the read fetches it; both of its paths are listed
+    assert_eq!(
+        commit_files(&sys, "o/r", &shas[2]).as_deref(),
+        Ok("a.txt\nc.txt\n")
+    );
+    assert_eq!(x.count("gh api"), 0);
+    // NEGATIVE CONTROL: a commit no fetch brings is asked of GitHub, and its refusal is the reason given
+    let why = commit_files(&sys, "o/r", &"0".repeat(40)).unwrap_err();
+    assert_eq!(why, "gh: the GitHub App's budget is spent");
+    assert_eq!(x.count("gh api"), 1);
+}
+
+#[test]
+fn a_shallow_clone_s_oldest_commit_is_asked_of_github_not_read_as_the_whole_tree() {
+    let s = Scratch::new("forge-commit-shallow");
+    let (sys, shas) = merged_repo(&s, &["--depth", "1"]);
+    let x = Script::new();
+    x.real("git -C");
+    x.ok("gh api", "b.txt\n");
+    assert_eq!(
+        commit_files(&sys, "o/r", &shas[1]).as_deref(),
+        Ok("b.txt\n")
+    );
+    assert_eq!(x.count("gh api"), 1);
 }

@@ -17,8 +17,10 @@ use crate::project_sweep;
 use crate::project_tasks;
 use crate::projects;
 use crate::sheet::{self, V};
+use agent_core::day::{self, Day};
 use anyhow::Result;
-use chrono::NaiveDate;
+use jiff::civil::{DateTime, Time};
+use jiff::SignedDuration;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -65,16 +67,16 @@ pub(crate) fn holds(keys: &HashSet<String>, line: &str) -> bool {
 /// What a window committed to, read back from its agent note.
 #[derive(Debug)]
 pub(crate) struct Snapshot {
-    pub opened: NaiveDate,
-    pub due: Option<NaiveDate>,
+    pub opened: Day,
+    pub due: Option<Day>,
     /// The cut a sprint lock set ([`lock_sprint`]); a window recorded at a cut has none.
-    pub cut: Option<chrono::NaiveDateTime>,
+    pub cut: Option<DateTime>,
     /// The moment a sprint lock was taken; `None` for a window recorded at a cut, or locked
     /// before the head carried it.
-    pub locked: Option<chrono::NaiveDateTime>,
+    pub locked: Option<DateTime>,
     /// When a queued sprint ([`queue_sprint`]) starts: the cut of the window before it. `None` for
     /// a sprint that started when it was locked, or a window recorded at a cut.
-    pub start: Option<chrono::NaiveDateTime>,
+    pub start: Option<DateTime>,
     pub keys: HashSet<String>,
     /// The committed lines in snapshot order, read as rows (`- [ ] <text> <!-- id:x -->`).
     pub rows: Vec<String>,
@@ -82,7 +84,7 @@ pub(crate) struct Snapshot {
 
 impl Snapshot {
     /// When the window ends: its sprint lock's cut, else the end of its due day.
-    fn end(&self) -> Option<chrono::NaiveDateTime> {
+    fn end(&self) -> Option<DateTime> {
         self.cut.or_else(|| self.due.map(day_end))
     }
 }
@@ -157,7 +159,7 @@ fn rows_of(dir: &Path, cur: V, ix: &Index) -> Rows {
 
 /// [`rows_of`] plus the committed rows it cannot find: a row closed and swept into another
 /// version's agent note (the done archive) is looked up by its id there, so it still counts as
-/// delivered instead of dropping out of the window (ar-3826).
+/// delivered instead of dropping out of the window.
 fn rows_for(dir: &Path, cur: V, ix: &Index, snap: &Snapshot) -> Rows {
     let mut r = rows_of(dir, cur, ix);
     let seen: HashSet<String> = r
@@ -199,8 +201,8 @@ pub(crate) fn is_queued(dir: &Path, v: V) -> bool {
 /// The moments are a sprint lock's `cut=`, `locked=` and a queued sprint's `start=`.
 fn section(
     open: &[String],
-    opened: NaiveDate,
-    due: Option<NaiveDate>,
+    opened: Day,
+    due: Option<Day>,
     moments: [(&str, Option<&str>); 3],
 ) -> (String, usize) {
     let due = due.map_or_else(|| "-".to_string(), |d| d.to_string());
@@ -240,17 +242,17 @@ pub(crate) fn record(
     dir: &Path,
     project: &str,
     cur: V,
-    opened: NaiveDate,
-    due: Option<NaiveDate>,
+    opened: Day,
+    due: Option<Day>,
     ix: &Index,
 ) -> Result<Option<usize>> {
     if read(dir, cur).is_some() {
         return Ok(None);
     }
     // A row still waiting at the window's end (its due day's) cannot land in it, so it is no part
-    // of the promise, nor a row a cut would hold on (ar-3833). A window with no due day has no end
+    // of the promise, nor a row a cut would hold on. A window with no due day has no end
     // to land by: a gate from its first day on waits.
-    let end = due.map_or_else(|| opened.and_time(chrono::NaiveTime::MIN), day_end);
+    let end = due.map_or_else(|| day::at(opened, Time::midnight()), day_end);
     let open = open_ids(dir);
     let landing = |l: &&String| !waiting(l, opened, end, &open, &HashSet::new());
     let (human, agent) = lanes(dir, cur, ix);
@@ -346,8 +348,8 @@ pub(crate) struct Locked {
     pub capacity: u32,
     pub replaced: usize,
     pub pinned_left_out: usize,
-    pub start: chrono::NaiveDateTime,
-    pub cut: chrono::NaiveDateTime,
+    pub start: DateTime,
+    pub cut: DateTime,
 }
 
 /// The `cut=` stamp in a sprint's head.
@@ -357,8 +359,8 @@ pub(crate) const CUT_FORMAT: &str = "%Y-%m-%dT%H:%M";
 pub(crate) const MAX_SPRINT_MINUTES: u32 = 30 * 24 * 60;
 
 /// The end of day `d`: the first moment of the next.
-fn day_end(d: NaiveDate) -> chrono::NaiveDateTime {
-    (d + chrono::Duration::days(1)).and_time(chrono::NaiveTime::MIN)
+fn day_end(d: Day) -> DateTime {
+    day::at(day::add(d, 1), Time::midnight())
 }
 
 /// The row ids open on the sheets of project `dir`'s family: the rows an `#after/` gate still waits on.
@@ -383,18 +385,17 @@ fn open_ids(dir: &Path) -> HashSet<String> {
 /// ship in.
 fn waiting(
     line: &str,
-    today: NaiveDate,
-    cut: chrono::NaiveDateTime,
+    today: Day,
+    cut: DateTime,
     open: &HashSet<String>,
     landed: &HashSet<String>,
 ) -> bool {
     let head = line.split("<!--").next().unwrap_or(line);
-    head.split_whitespace().any(|w| {
-        (w.strip_prefix("#at/")
-            .is_some_and(|at| crate::at_gate::opens(at, today).is_none_or(|at| at >= cut)))
-            || w.strip_prefix("#after/")
-                .is_some_and(|id| open.contains(id) && !landed.contains(id))
-    })
+    crate::at_gate::tags(line).any(|at| crate::at_gate::opens(at, today).is_none_or(|at| at >= cut))
+        || head
+            .split_whitespace()
+            .filter_map(|w| w.strip_prefix("#after/"))
+            .any(|id| open.contains(id) && !landed.contains(id))
 }
 
 /// Lock version `cur`'s window as a sprint of `minutes` from `now`: the human's call
@@ -416,7 +417,7 @@ pub(crate) fn lock_sprint(
     dir: &Path,
     project: &str,
     cur: V,
-    now: chrono::NaiveDateTime,
+    now: DateTime,
     minutes: u32,
     ix: &Index,
 ) -> Result<Locked> {
@@ -448,7 +449,7 @@ pub(crate) fn queue_sprint(
     project: &str,
     open: V,
     target: Option<V>,
-    now: chrono::NaiveDateTime,
+    now: DateTime,
     minutes: u32,
 ) -> Result<Locked> {
     let chain = queued_chain(dir, open);
@@ -498,7 +499,7 @@ pub(crate) fn queue_sprint(
 /// After window `v` is (re)locked with cut `cut`, move each sprint queued behind it to start at
 /// the cut before it, keeping its length and rows, so the chain has no gap and no overlap.
 /// Returns the versions it moved.
-pub(crate) fn follow_cut(dir: &Path, v: V, cut: chrono::NaiveDateTime) -> Result<Vec<V>> {
+pub(crate) fn follow_cut(dir: &Path, v: V, cut: DateTime) -> Result<Vec<V>> {
     let mut moved = Vec::new();
     let mut prev = cut;
     for w in queued_chain(dir, v) {
@@ -517,7 +518,7 @@ fn lock(
     dir: &Path,
     project: &str,
     cur: V,
-    (now, start): (chrono::NaiveDateTime, Option<chrono::NaiveDateTime>),
+    (now, start): (DateTime, Option<DateTime>),
     minutes: u32,
     ix: &Index,
     landed: &HashSet<String>,
@@ -528,9 +529,9 @@ fn lock(
         MAX_SPRINT_MINUTES / 60
     );
     let replaced = read(dir, cur).map_or(0, |s| s.keys.len());
-    let today = now.date();
+    let today = day::of(now);
     let begin = start.unwrap_or(now);
-    let cut = begin + chrono::Duration::minutes(minutes.into());
+    let cut = begin + SignedDuration::from_mins(minutes.into());
     let cap = sprint_capacity(dir, minutes);
     let open = open_ids(dir);
     let (_, agent) = lanes(dir, cur, ix);
@@ -542,7 +543,7 @@ fn lock(
     anyhow::ensure!(
         !committed.is_empty(),
         "no row fits a sprint of capacity {cap} by {}; kept the earlier snapshot",
-        cut.format("%Y-%m-%d %H:%M")
+        cut.strftime("%Y-%m-%d %H:%M")
     );
     let (body, rows) = locked_section(&committed, begin, cut, now, start);
     write_section(dir, project, cur, &body)?;
@@ -559,7 +560,7 @@ fn lock(
 
 /// A row's place in the sprint's fill order: urgent, in progress, blocks the release, called
 /// for, then the rest.
-fn fill_class(l: &str, cur: V, today: NaiveDate, ix: &Index) -> u8 {
+fn fill_class(l: &str, cur: V, today: Day, ix: &Index) -> u8 {
     if md::task_priority(l) == Some("#urgent") {
         0
     } else if md::is_in_progress(l) {
@@ -579,7 +580,7 @@ fn commit_rows(
     agent: Vec<String>,
     cap: u32,
     cur: V,
-    today: NaiveDate,
+    today: Day,
     ix: &Index,
 ) -> (Vec<String>, usize) {
     let class = |l: &str| fill_class(l, cur, today, ix);
@@ -612,18 +613,18 @@ fn commit_rows(
 /// and explicit start.
 fn locked_section(
     committed: &[String],
-    begin: chrono::NaiveDateTime,
-    cut: chrono::NaiveDateTime,
-    now: chrono::NaiveDateTime,
-    start: Option<chrono::NaiveDateTime>,
+    begin: DateTime,
+    cut: DateTime,
+    now: DateTime,
+    start: Option<DateTime>,
 ) -> (String, usize) {
-    let c = cut.format(CUT_FORMAT).to_string();
-    let at = now.format(CUT_FORMAT).to_string();
-    let from = start.map(|s| s.format(CUT_FORMAT).to_string());
+    let c = cut.strftime(CUT_FORMAT).to_string();
+    let at = now.strftime(CUT_FORMAT).to_string();
+    let from = start.map(|s| s.strftime(CUT_FORMAT).to_string());
     section(
         committed,
-        begin.date(),
-        Some(cut.date()),
+        day::of(begin),
+        Some(day::of(cut)),
         [
             ("cut", Some(&c)),
             ("locked", Some(&at)),
@@ -678,26 +679,26 @@ pub(crate) fn rate_per_hour(dir: &Path) -> f64 {
 /// The weight a window opened on `opened` and due on `due` can deliver: the agent lane's shipped
 /// weight scaled to [`span_days`]. Zero with no shipping history, when only pinned rows and the
 /// board floor are committed.
-pub(crate) fn capacity(dir: &Path, opened: NaiveDate, due: Option<NaiveDate>) -> u32 {
+pub(crate) fn capacity(dir: &Path, opened: Day, due: Option<Day>) -> u32 {
     project_tasks::board_budget(dir, span_days(opened, due, projects::cadence_of(dir)))
 }
 
 /// The days a window runs, which its capacity is measured in: opened to due, at least one, or
 /// the stage's cadence when it has no due day.
-fn span_days(opened: NaiveDate, due: Option<NaiveDate>, cadence: i64) -> u32 {
-    let days = due.map_or(cadence, |d| (d - opened).num_days().max(1));
+fn span_days(opened: Day, due: Option<Day>, cadence: i64) -> u32 {
+    let days = due.map_or(cadence, |d| day::between(opened, d).max(1));
     u32::try_from(days).unwrap_or(0)
 }
 
 /// The day an open window is due: the cadence's day after the last cut, or the human's target
 /// day for this version when that comes first (a window cut early for a promised build).
 pub(crate) fn due_on(
-    last_cut: Option<NaiveDate>,
+    last_cut: Option<Day>,
     cadence: i64,
     cur: V,
-    target: Option<(V, NaiveDate)>,
-) -> Option<NaiveDate> {
-    let by_cadence = last_cut.map(|d| d + chrono::Duration::days(cadence));
+    target: Option<(V, Day)>,
+) -> Option<Day> {
+    let by_cadence = last_cut.map(|d| day::add(d, cadence));
     let by_target = target.filter(|(v, _)| *v == cur).map(|(_, d)| d);
     match (by_cadence, by_target) {
         (Some(c), Some(t)) => Some(c.min(t)),
@@ -714,13 +715,9 @@ pub(crate) fn read(dir: &Path, cur: V) -> Option<Snapshot> {
     let body = &lines[span];
     let at = body.iter().position(|l| l.trim_start().starts_with(HEAD))?;
     let head = body[at];
-    let field = |k: &str| {
-        md::marker_token(head, k).and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-    };
-    let moment = |k: &str| {
-        md::marker_token(head, k)
-            .and_then(|c| chrono::NaiveDateTime::parse_from_str(c, CUT_FORMAT).ok())
-    };
+    let field = |k: &str| md::marker_token(head, k).and_then(day::parse);
+    let moment =
+        |k: &str| md::marker_token(head, k).and_then(|c| DateTime::strptime(CUT_FORMAT, c).ok());
     let rows: Vec<String> = body[at + 1..]
         .iter()
         .take_while(|l| l.trim() != END)
@@ -741,11 +738,7 @@ pub(crate) fn read(dir: &Path, cur: V) -> Option<Snapshot> {
 /// `start=` to `now` and `cut=` (and `due=`) by the same amount, so the sprint keeps its length
 /// and rows instead of opening shortened or already over. Returns the cut it opens with, or
 /// `None` when `v` has no queued snapshot (no `start=`).
-pub(crate) fn open_queued(
-    dir: &Path,
-    v: V,
-    now: chrono::NaiveDateTime,
-) -> Result<Option<chrono::NaiveDateTime>> {
+pub(crate) fn open_queued(dir: &Path, v: V, now: DateTime) -> Result<Option<DateTime>> {
     let Some(snap) = read(dir, v) else {
         return Ok(None);
     };
@@ -761,27 +754,25 @@ pub(crate) fn open_queued(
 /// Move queued sprint `v`'s `start=` to `to`, and its `cut=` (and `due=`) by the same amount,
 /// so it keeps its length and rows. Returns the new cut; a snapshot with no `start=` or `cut=`
 /// is left as it is.
-fn move_start(
-    dir: &Path,
-    v: V,
-    snap: &Snapshot,
-    to: chrono::NaiveDateTime,
-) -> Result<chrono::NaiveDateTime> {
+fn move_start(dir: &Path, v: V, snap: &Snapshot, to: DateTime) -> Result<DateTime> {
     let (Some(start), Some(cut)) = (snap.start, snap.cut) else {
         return Ok(to);
     };
     if to == start {
         return Ok(cut);
     }
-    let new_cut = cut + (to - start);
-    let (old_s, old_c) = (start.format(CUT_FORMAT), cut.format(CUT_FORMAT));
-    let (new_s, new_c) = (to.format(CUT_FORMAT), new_cut.format(CUT_FORMAT));
+    let new_cut = cut + to.duration_since(start);
+    let (old_s, old_c) = (start.strftime(CUT_FORMAT), cut.strftime(CUT_FORMAT));
+    let (new_s, new_c) = (to.strftime(CUT_FORMAT), new_cut.strftime(CUT_FORMAT));
     rewrite_head(dir, v, |l| {
         let h = l
             .replace(&format!("start={old_s}"), &format!("start={new_s}"))
             .replace(&format!("cut={old_c}"), &format!("cut={new_c}"));
         Ok(match snap.due {
-            Some(d) => h.replace(&format!("due={d}"), &format!("due={}", new_cut.date())),
+            Some(d) => h.replace(
+                &format!("due={d}"),
+                &format!("due={}", day::text(day::of(new_cut))),
+            ),
             None => h,
         })
     })?;
@@ -876,7 +867,7 @@ pub(crate) fn open_window(dir: &Path, cur: V) -> Option<WindowRows> {
 /// How many of the version's closed rows (either owner's, the agent note's Done rows included, never
 /// a dropped one or an epic) the window does not hold, whenever it closed: before the snapshot
 /// was taken or after it, uncommitted. Release-cut cuts a due window that committed no rows
-/// on these, since the snapshot is the score, never the gate on what ships (ar-8891).
+/// on these, since the snapshot is the score, never the gate on what ships.
 fn closed_uncommitted(snap: &Snapshot, rows: &Rows) -> usize {
     rows.closed
         .iter()
@@ -1055,13 +1046,13 @@ pub(crate) fn page(dir: &Path, cur: V) -> Result<Page> {
     Ok(Page {
         version: ver,
         state,
-        opened: snap.opened.to_string(),
+        opened: day::text(snap.opened),
         due: snap.due.map(|d| d.to_string()),
-        locked: snap.locked.map(|c| c.format(CUT_FORMAT).to_string()),
+        locked: snap.locked.map(|c| c.strftime(CUT_FORMAT).to_string()),
         cut: score
             .as_ref()
             .and_then(|p| p.cut.clone())
-            .or_else(|| snap.cut.map(|c| c.format(CUT_FORMAT).to_string())),
+            .or_else(|| snap.cut.map(|c| c.strftime(CUT_FORMAT).to_string())),
         timing: score.as_ref().and_then(|p| p.timing.clone()),
         tally: tally(&snap, &rows),
         score,
@@ -1106,7 +1097,7 @@ impl Build {
 /// A window's cut: the moment its cut row holds, and where its build stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Cut {
-    pub at: chrono::NaiveDateTime,
+    pub at: DateTime,
     pub build: Build,
 }
 
@@ -1114,14 +1105,14 @@ pub(crate) struct Cut {
 /// last cut carried into it.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Frame {
-    pub opened: NaiveDate,
-    pub due: Option<NaiveDate>,
+    pub opened: Day,
+    pub due: Option<Day>,
     /// When a sprint lock was taken ([`Snapshot::locked`]).
-    pub locked: Option<chrono::NaiveDateTime>,
+    pub locked: Option<DateTime>,
     /// The cut that lock set ([`Snapshot::cut`]).
-    pub cut: Option<chrono::NaiveDateTime>,
+    pub cut: Option<DateTime>,
     /// When a queued sprint starts ([`Snapshot::start`]).
-    pub start: Option<chrono::NaiveDateTime>,
+    pub start: Option<DateTime>,
     /// Its version is past the open one ([`is_queued`]): it has not started.
     pub queued: bool,
     pub carried: Option<usize>,
@@ -1161,13 +1152,13 @@ fn count_of(line: &str, word: &str) -> Option<usize> {
 
 /// A day as a reader places it: its weekday in the coming week (today to 6 days on), else month and
 /// day, so a past day is never a bare weekday.
-fn day_word(day: NaiveDate, today: NaiveDate) -> String {
-    let fmt = if (0..=6).contains(&(day - today).num_days()) {
+fn day_word(day: Day, today: Day) -> String {
+    let fmt = if (0..=6).contains(&day::between(today, day)) {
         "%a"
     } else {
         "%m-%d"
     };
-    day.format(fmt).to_string()
+    day::text_as(day, fmt)
 }
 
 /// The one line every surface shows for a focus window:
@@ -1180,10 +1171,14 @@ pub(crate) fn sprint_line(
     version: &str,
     s: Sprint,
     (frame, cut): (&Frame, Option<Cut>),
-    today: NaiveDate,
+    today: Day,
 ) -> String {
     let when = match (cut, frame.due) {
-        (Some(c), _) => format!("{} {}", day_word(c.at.date(), today), c.at.format("%H:%M")),
+        (Some(c), _) => format!(
+            "{} {}",
+            day_word(day::of(c.at), today),
+            c.at.strftime("%H:%M")
+        ),
         (None, Some(due)) => day_word(due, today),
         (None, None) => "-".to_string(),
     };
@@ -1200,7 +1195,7 @@ pub(crate) fn sprint_line(
     if frame.queued {
         let from = frame.start.map_or_else(
             || day_word(frame.opened, today),
-            |s| format!("{} {}", day_word(s.date(), today), s.format("%H:%M")),
+            |s| format!("{} {}", day_word(day::of(s), today), s.strftime("%H:%M")),
         );
         line.push_str(&format!(", queued from {from}"));
     }

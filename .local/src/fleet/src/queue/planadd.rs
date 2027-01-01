@@ -176,10 +176,7 @@ fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
     };
     let (n, name) = (first.at("n").text(), first.at("name").text());
     let kept = format!("{own}.queued");
-    if fleet_base::status(std::process::Command::new("cp").args(["-p", "--", &own, &kept]))
-        .map(|st| !st.success())
-        .unwrap_or(true)
-    {
+    if !fleet_base::succeeds(std::process::Command::new("cp").args(["-p", "--", &own, &kept])) {
         eprintln!(
             "agent-queue: {own} still lists its own open phases: it could not be kept as {kept}"
         );
@@ -300,8 +297,12 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
     // A session that works a phase of this plan and queues more of it is splitting its own phase, which it
     // still works: its plan stays its own. It is that when its item says so (own_plan_pointer) or its own
     // plan file names the queued plan's path, with or without --phase.
-    if !a.dry && !own_plan_names(s, &realpath_m(&planf)) {
-        own_plan_pointer(s, &realpath_m(&planf), &picked);
+    if !a.dry {
+        if !own_plan_names(s, &realpath_m(&planf)) {
+            own_plan_pointer(s, &realpath_m(&planf), &picked);
+        }
+        let placed = super::whereis::of_plan(&story::Real, s, &planf);
+        print!("{}", placed.text());
     }
     0
 }

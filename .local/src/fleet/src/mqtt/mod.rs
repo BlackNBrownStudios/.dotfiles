@@ -147,7 +147,7 @@ fn ok(cmd: &mut Command) -> bool {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    fleet_base::status(cmd).is_ok_and(|s| s.success())
+    fleet_base::succeeds(cmd)
 }
 
 /// The widget key as curl options (`agent_web::key_args`); none when there is no curl.
@@ -1065,7 +1065,7 @@ impl Ctx {
                 self.say(&format!("publish failed ({}:{})", self.host, self.port));
                 return Err(());
             }
-            let _ = fs::write(&f, &payload);
+            agent_core::files::report_write(&f, fs::write(&f, &payload));
             *sent += 1;
         }
         Ok(())
@@ -1117,7 +1117,8 @@ impl Ctx {
         });
         let Some(_lock) = lock else {
             if !self.runner.is_empty() {
-                let _ = File::create(self.cache.join("pending").join(&self.runner));
+                let pending = self.cache.join("pending").join(&self.runner);
+                agent_core::files::report_write(&pending, File::create(&pending).map(drop));
             }
             self.say("lock busy");
             return 0;

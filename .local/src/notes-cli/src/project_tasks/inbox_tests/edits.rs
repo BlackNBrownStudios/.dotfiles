@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 
 #[test]
 fn edit_text_keeps_the_parent_and_refuses_another() {
@@ -10,7 +11,7 @@ fn edit_text_keeps_the_parent_and_refuses_another() {
     let one = Pick::Id("sc-1".into());
     let w = Writer::of(None, None, None, None, &[], false);
     let go = |text: &str| retext(v.row(&one), Some(text), None, &[], false, None, &w);
-    // nc-108: the same link retyped lands once
+    // the same link retyped lands once
     go("fix(ui): the menu blinks #of/sc-9").unwrap();
     let sheet = v.read();
     assert_eq!(sheet.matches("#of/sc-9").count(), 1, "{sheet}");
@@ -169,7 +170,7 @@ fn done_takes_the_close_day_and_refuses_a_future_one() {
         let pick = Pick::Id(id.into());
         done(v.row(&pick), Some(proof), None, on, None)
     };
-    let today = done_token(chrono::Local::now().date_naive());
+    let today = done_token(day::today());
     close("sc-1", "pr:7", Some("2026-10-03")).unwrap();
     close("sc-2", "pr:8", None).unwrap();
     // A close older than the Done window rolls off the sheet into the agent note.
@@ -190,9 +191,8 @@ fn done_takes_the_close_day_and_refuses_a_future_one() {
     assert!(err.to_string().contains("in the future"), "{err}");
 }
 
-/// nc-1: a row aimed at a later release sits in `## Tasks` like any other, so `edit` and
-/// `drop` reach it by its exact line, its words or its id, and it keeps its release tag.
-/// Seen 2026-11-04, when planned rows still sat in `## Wave` sections: an exact `edit` on a planned row said "no open task matches".
+/// A row aimed at a later release sits in `## Tasks` like any other, so `edit` and `drop` reach it
+/// by its exact line, its words or its id, and it keeps its release tag.
 #[test]
 fn edit_and_drop_reach_a_row_aimed_at_a_later_release() {
     let planned = "- [ ] fix(net): rotate the token #high #v0.2.0 <!-- id:sc-2 -->";
@@ -307,15 +307,15 @@ fn an_edit_refuses_a_retired_priority_word() {
     // NEGATIVE CONTROL: the row that already had #p1 still takes a tag.
     assert_eq!(tag_as(&id("sc-2"), "size/s").unwrap(), 0);
     assert!(v.read().contains("#size/s"));
-    // #normal is a priority again (ar-4884): an edit writing it is accepted, and it
-    // replaces the row's #low rather than joining it.
+    // #normal is a priority: an edit writing it is accepted, and it replaces the row's
+    // #low rather than joining it.
     assert_eq!(tag_as(&id("sc-1"), "normal").unwrap(), 0);
     let after = v.read();
     let row = after.lines().find(|l| l.contains("id:sc-1")).unwrap();
     assert!(row.contains("#normal") && !row.contains("#low"), "{row}");
 }
 
-// Filing skipped the check every edit ran, so a retired tag came back with the next new row (ar-12173).
+// Filing runs the check every edit runs, so a retired tag never comes back with a new row.
 #[test]
 fn a_new_row_and_an_edit_refuse_a_retired_tag() {
     let row = "- [ ] fix(a): clean row #low <!-- id:sc-1 -->\n";
@@ -448,7 +448,7 @@ fn the_humans_own_session_takes_the_one_path_whatever_it_runs_and_a_person_files
         |o, parent: &str, plan| Writer::of(None, Some("c1".into()), None, o, &argv(parent), plan);
     let zsh = "/bin/zsh -c notes";
     // The human's own session (no queue item or runner) waits for intake whatever --origin it
-    // types or tool it runs (ar-7422): an unvouched `plan` is refused, a vouched story row is
+    // types or tool it runs: an unvouched `plan` is refused, a vouched story row is
     // named, and both wait.
     let typed = w(Some("plan"), zsh, true);
     assert!(typed.inboxes() && typed.refused.as_deref() == Some("plan"));
@@ -488,7 +488,7 @@ fn the_pause_holds_every_writer_of_new_work_and_passes_work_already_on_the_board
         "a plan's phase is work already on the board"
     );
     // agent-land's record row of a PR it merged is no new work: the pause, the evidence gate and
-    // the outbox pass it (ar-10649). NEGATIVE CONTROL: the same origin from another script is
+    // the outbox pass it. NEGATIVE CONTROL: the same origin from another script is
     // unvouched, so it is any session's row.
     let land = |script: &str| {
         let parent = ["bash".to_string(), format!("/x/{script}")];
@@ -526,7 +526,7 @@ fn a_frozen_window_takes_an_add_next_time_unless_the_row_says_interrupt() {
         ),
     )
     .unwrap();
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+    let day = day::new(2026, 11, 18).unwrap();
     let ix = crate::epics::Index::of(&dir, Some((0, 1, 0)));
     let n = crate::window::record(&dir, "scratch", (0, 1, 0), day, None, &ix).unwrap();
     assert_eq!(n, Some(1));
@@ -573,7 +573,7 @@ fn a_frozen_window_takes_an_add_next_time_unless_the_row_says_interrupt() {
             .unwrap_or_else(|| panic!("{s}"));
         (row.contains("#interrupt"), row.contains("#v0.1.1"))
     };
-    // Only the row says it is an interrupt: who files it does not (ar-3940). An agent add, an
+    // Only the row says it is an interrupt: who files it does not. An agent add, an
     // outbox follow-up, a test writer (`Writer::human`), the human at a
     // terminal and a voice want all wait for the next window.
     assert_eq!(tags("fix(b): mid-window add"), (false, true), "{s}");
@@ -606,7 +606,7 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
     )
     .unwrap();
     let (open, next) = ((0, 1, 0), (0, 1, 1));
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
+    let day = day::new(2026, 11, 19).unwrap();
     let ix = crate::epics::Index::of(&dir, Some(open));
     assert_eq!(
         crate::window::record(&dir, "scratch", open, day, None, &ix).unwrap(),
@@ -662,8 +662,8 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
     );
 }
 
-// ar-3941 (2026-11-20): ucp-2743..2764 moved from the queued v0.5.5 to v0.5.6 kept their
-// place in v0.5.5's snapshot. Only a person moves a queued sprint's committed row out of it.
+// A row moved out of a queued sprint would keep its place in that sprint's snapshot, so only a
+// person moves a committed row out of it.
 #[test]
 fn only_a_person_moves_a_row_out_of_a_queued_sprint() {
     let v = vault(
@@ -758,17 +758,13 @@ fn filing_moves_the_line_to_a_typed_row_that_keeps_the_human_words() {
         .find(|l| l.contains("fix(audio): gun sound"))
         .unwrap();
     assert!(row.contains("#high"), "{row}");
-    let today = chrono::Local::now().date_naive();
-    assert_eq!(
-        filed_on(row),
-        Some(today.format("%Y-%m-%d").to_string()),
-        "{row}"
-    );
+    let today = day::today();
+    assert_eq!(filed_on(row), Some(day::text(today)), "{row}");
     assert!(
         tasks.contains("  was: the gun sound is off\n  - since the top-down patch\n"),
         "{s}"
     );
-    let ev = crate::ingest::on_day(&v.p, &today.format("%Y-%m-%d").to_string());
+    let ev = crate::ingest::on_day(&v.p, &day::text(today));
     assert_eq!(ev.len(), 1, "one filing, one record");
     assert_eq!(
         (
@@ -823,7 +819,7 @@ fn a_dropped_inbox_line_leaves_is_recorded_with_its_why_and_restores() {
         1,
         "no row was written:\n{s}"
     );
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let today = day::text(day::today());
     let ev = crate::ingest::on_day(&v.p, &today);
     assert_eq!(ev.len(), 1, "one drop, one record");
     assert_eq!(
@@ -913,8 +909,8 @@ fn an_exact_drop_takes_the_line_by_its_raw_line_or_its_whole_words() {
     );
 }
 
-// ar-10069: a date-only `#at/2026-12-23` read as no gate, so dispatch started the row a week early.
-// Every write path refuses an `#at/` in neither gate form, naming the hour form, and writes nothing.
+// A date-only `#at/2026-12-23` reads as no gate, so dispatch would start the row early. Every write
+// path refuses an `#at/` in neither gate form, naming the hour form, and writes nothing.
 fn names_the_hour_form(e: anyhow::Error) {
     let e = e.to_string();
     assert!(e.contains("#at/2026-12-31/HHMM"), "{e}");
@@ -979,8 +975,9 @@ fn a_row_filed_with_a_bad_at_gate_still_takes_an_edit_and_a_remove() {
     assert!(!v.read().contains("#at/2026-12-31"), "{}", v.read());
 }
 
-// ucp-4844: a cause that is back starts now, so its row reopens without the `#at/` date set for the
-// last trip. A plain reopen, which undoes a false close, keeps it, and `#after/` clears on its own event.
+// A cause that is back starts now, so its row reopens without the `#at/` date set for the last
+// trip. A plain reopen, which undoes a false close, keeps it, and `#after/` clears on its own
+// event.
 #[test]
 fn a_reopen_that_drops_holds_loses_the_at_gate_a_plain_one_keeps() {
     let row = |n: u8| {
