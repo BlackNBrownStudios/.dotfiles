@@ -930,7 +930,7 @@ jobs:
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
           # Ends as a miss inside the step's limit, so a slow unpack goes on to the download: run 53125042004 was red
-          # on a tar still writing at 1 minute, every test green (ar-10108). measured: 1008 restores p99 21 s.
+          # on a tar still writing at 1 minute, every test green (ar-10108). measured: 9 restores of the 250 MB fronts, 2026-12-30 to 2027-01-01: 7 in 9 to 16 s, 2 past 60 s.
           restore-secs: 45
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}

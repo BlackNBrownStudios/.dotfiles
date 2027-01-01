@@ -27,8 +27,8 @@
 # One request a run is tried again, when its answer was transient (twice): a job that needs a handed-over
 # binary has no cold path, so one reset connection must not fail it (ar-11057). Every try ends within 30 s
 # of a stall, so a run that loses one still ends inside a 1-minute step limit, and one that loses two
-# inside 2 minutes. measured: 131 whole saves of the 45 MB fleet fronts p99 14 s, 1008 whole restores
-# p99 21 s, 2026-12-21 and 22.
+# inside 2 minutes. measured: 41 whole saves of the 250 MB fleet fronts, 13 to 37 s, and 9 whole
+# restores, 7 in 9 to 16 s and 2 past 60 s, 2026-12-30 to 2027-01-01.
 # Why: actions/cache on a pool pod fetched the ~500 MB cache from Azure blob storage over the
 # WAN, and its SDK gives each 4 MiB GET 100 s with no retry: 4 of 31 light-pod restores failed on
 # one stalled GET ("The operation cannot be completed in timeout.", ar-5867).
