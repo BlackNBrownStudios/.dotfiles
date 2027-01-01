@@ -25,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mutants-${{ github.ref }}
+  group: mutants-${{ github.ref }}-${{ inputs.file }}   # one area per run: areas measured from one branch do not cancel each other
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # git aborts a checkout transfer silent for 20 s (why and the numbers: tests.yml's env, ar-10545).
