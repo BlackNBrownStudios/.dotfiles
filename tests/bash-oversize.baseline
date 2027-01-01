@@ -31,12 +31,9 @@
 .local/lib/dispatch-wake.sh
 .local/lib/fleet-hosts.sh
 .local/lib/fleet-worker-panel.sh
-.local/lib/frontmatter.sh
 .local/lib/lab-feed.sh
 .local/lib/md-splice.sh
-.local/lib/mem0.sh
 .local/lib/origin-repo.sh
-.local/lib/prom-textfile.sh
 .local/src/fleet-bench/fleet-bench
 .local/src/fleet-bench/lib/core.sh
 .local/src/project-map/lib/scaffold.sh

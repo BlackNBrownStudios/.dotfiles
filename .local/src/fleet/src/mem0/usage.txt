@@ -1,0 +1,8 @@
+usage: mem0 search [-n N] [--json] <words>   the closest memories, best first: id<TAB>score<TAB>text (5 unless -n)
+       mem0 show [--json] <id>               one memory
+       mem0 add <fact>                       store a fact as written, print its id
+       mem0 set <id> <fact>                  replace a memory's text
+       mem0 drop <id>                        delete a memory, printing it first
+       mem0 check                            exit 0 when the config and the key can be read, else say why
+       mem0 run <command> [args]             run a command with the config, key and Access pair exported
+There is no list: the server returns only its 20 oldest rows.

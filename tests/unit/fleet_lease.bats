@@ -734,7 +734,7 @@ EOS
   local singletons f
   singletons=" $(sed -n 's/^const \(TOOLS_\)\{0,1\}TEXTFILES: &str = "\(.*\)";$/\2/p' "$REPO_ROOT/.local/src/fleet/src/lease/mod.rs" | tr '\n' ' ') "
   [ "$singletons" != "  " ] || fail "no TEXTFILES default in fleet-lease"
-  for f in $(grep -ohE 'prom_textfile [a-z_]+\.prom' "$REPO_ROOT"/.local/bin/* | awk '{print $2}' | sort -u); do
+  for f in $(grep -ohE 'tool_publish [a-z_]+\.prom' "$REPO_ROOT"/.local/bin/* | awk '{print $2}' | sort -u); do
     [[ "$singletons" == *" $f "* ]] || fail "$f is not in fleet-lease TEXTFILES or TOOLS_TEXTFILES"
   done
 }

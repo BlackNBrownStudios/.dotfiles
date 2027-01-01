@@ -29,8 +29,8 @@ pub(super) fn run(anchor: &Path, project: &str) -> Result<String, String> {
     };
     let side = format!("# {project} - decisions log (rotated out of the anchor)\n\n{aged}{rest}");
     // Sidecar first: a crash between the two leaves entries in both files, never in neither.
-    super::save(&sidecar, &side)?;
-    super::save(anchor, &kept)?;
+    crate::md_splice::save(&sidecar, &side)?;
+    crate::md_splice::save(anchor, &kept)?;
     let n = aged.lines().filter(|l| l.starts_with("- **")).count();
     Ok(format!("rotated {n} decisions to: {}\n", sidecar.display()))
 }

@@ -350,7 +350,7 @@ impl Table {
         let f: Vec<&str> = probe.split_whitespace().collect();
         let field = |i: usize| f.get(i).copied();
         if field(2) != Some("1") {
-            return Some(format!("{name} has no wt, or a store that is not a peer clone (store-sync join), or no agent-store.sh to find it"));
+            return Some(format!("{name} has no wt, or a store that is not a peer clone (store-sync join), or an agent-core that cannot name it"));
         }
         if field(4).unwrap_or("0") != "0" {
             return Some(format!("{name}: its store is in a merge conflict with origin (.sync/conflict in its store), so a session's queue writes cannot reach origin: resolve it there (QUEUE.md, Troubleshooting)"));

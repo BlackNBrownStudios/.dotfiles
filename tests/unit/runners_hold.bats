@@ -37,7 +37,7 @@ setup() {
 
 @test "an expired hold stops nothing" {
   "$HOLD" set runners --by test --until '+1 hour' "hot box" >/dev/null
-  sed -i "s/^until: .*/until: $(date -d '-1 minute' -Iseconds)/" "$RUNNERS_HOLD_DIR/runners"
+  sed -i "s/^until: .*/until: $(date -d '-1 minute' -Iseconds)/" "$("$REPO_ROOT/.local/bin/agent-core" store dir holds)/runners"
   run runners_held
   assert_failure 1
 }

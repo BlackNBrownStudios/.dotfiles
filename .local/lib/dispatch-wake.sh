@@ -32,10 +32,10 @@
 # resumes, unpark_pr_waits; a green head: the kick starts the reap that lands it, store green-reap). The 15-minute `fleet-dispatch run` stays the resync for a start the gates held.
 #
 # Never fails and never waits: a wake that is not written is read by the next timed pass.
-# shellcheck source=agent-store.sh
-declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+# _dispatch_store <store verb> <args...> -> what `agent-core store` answers.
+_dispatch_store() { "$(_dispatch_bin)/agent-core" store "$@"; }
 # _dispatch_dir -> the dispatch store dir, made if missing; rc 1 when it cannot be.
-_dispatch_dir() { local d; d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" && { [ -d "$d" ] || mkdir -p "$d" 2>/dev/null; } && printf '%s' "$d"; }
+_dispatch_dir() { local d; d="${FLEET_DISPATCH_DIR:-$(_dispatch_store dir dispatch --write "${BASH_SOURCE[0]}" 2>/dev/null)}" && { [ -d "$d" ] || mkdir -p "$d" 2>/dev/null; } && printf '%s' "$d"; }
 dispatch_wake() {
   local d
   d=$(_dispatch_dir) || return 0
@@ -82,7 +82,7 @@ dispatch_wake_mtime() { stat -c %y "$1/.wake" 2>/dev/null; }
 dispatch_rewake() {
   local d
   [ -n "${INVOCATION_ID:-}" ] || return 0
-  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch 2>/dev/null)}" || return 0
+  d="${FLEET_DISPATCH_DIR:-$(_dispatch_store dir dispatch 2>/dev/null)}" || return 0
   dispatch_wake_unread "$d" "$INVOCATION_ID" || return 0
   dispatch_kick_start "$d" "the kick stopped before it read the wake"
 }
@@ -94,7 +94,7 @@ dispatch_rewake() {
 # one: on a run that exited 0, for an event file newer than the mark this run left as it started. A skipped
 # start (ExecCondition: not the lease holder, a hold) exits non-zero and leaves no mark, and an event the run
 # could not take is older than the next run's mark, so neither starts the unit in a loop (ar-11126).
-dispatch_events_dir() { local q; q="${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)}" || return 1; printf '%s/events' "$q"; }
+dispatch_events_dir() { local q; q="${AGENT_QUEUE_DIR:-$(_dispatch_store dir queue 2>/dev/null)}" || return 1; printf '%s/events' "$q"; }
 dispatch_events_mark() { local s="${AGENTCTL_INBOX:-}"; [ -n "$s" ] && mkdir -p "$s" 2>/dev/null && : > "$s/.events-run" 2>/dev/null || true; }
 dispatch_events_rewake() {
   # The mark is read once and removed, so a start ExecCondition skipped (no ExecStartPre, stale EXIT_*) finds none.
@@ -164,7 +164,7 @@ dispatch_release_holder() {
   h=$(_dispatch_other_holder) || return 0
   # shellcheck disable=SC2016 # the unit's shell expands these
   _dispatch_unit 900 bash -c '. "$1" && dispatch_release_push "$2" "$3"' \
-    dispatch-release "$(readlink -f "${BASH_SOURCE[0]}")" "$h" "$(store_root)"
+    dispatch-release "$(readlink -f "${BASH_SOURCE[0]}")" "$h" "$(_dispatch_store root)"
 }
 
 # dispatch_release_push <holder> <store> -- dispatch_release_holder's unit: push the store, and once origin's holds/

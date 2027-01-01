@@ -101,16 +101,17 @@ TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet
          "day-log")
 # A shell -c script that sources the lib it is handed: `. "$1"`, `. \"$1\"`, `. "$0"`.
 SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
-# A bash file named in a string literal: a lib or script Rust runs (`sys::shared("lib/mem0.sh", ..)`,
+# A bash file named in a string literal: a lib or script Rust runs (`sys::shared("bin/x.sh", ..)`,
 # `libs.join("tmux-pane.sh")`). Every call names its file somewhere, so a new lib crossed is a new
 # literal; a new call through an existing helper (pane_run, sys::ok) is not counted, and the helper
 # retires with its lib.
 LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')
-# A bash call into a Rust store op: the tool run with `store`, or a wrapper that does.
+# A bash call into a Rust store op: the tool run with `store`, or a wrapper that does. agent-core's
+# `store dir` and `store root` only name a path, so they are none.
 STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "_watch_store", "dispatch_store")
 STORE_CALL = re.compile(
     r"(?:\b(?:agent-queue|fleet-bench|fleet-sessions|claude-acct|agent-ask|fleet-shepherd|agent-land|fleet-dispatch)"
-    r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s'
+    r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s(?!\s*(?:dir|root)\b)'
     r"|(?<![\w-])(?:" + "|".join(STORE_WRAPPERS) + r")(?![\w-])"
 )
 LOCAL_WRAPPER = re.compile(r"^\s*([A-Za-z_][\w-]*)\(\)\s*\{(.*)$", re.M)
@@ -578,6 +579,8 @@ def self_test():
         checks += moved_controls(d, put, against, commit)
         put(".local/lib/w.sh", '#!/usr/bin/env bash\n_w() { "$AQ" store "$@"; }\nf() { _w op; }\n')
         commit("a lib with its own wrapper")
+        put(".local/bin/c", '#!/usr/bin/env bash\nd="$(agent-core store dir x)"; r="$(agent-core store root)"\n')
+        checks.append(("a store verb that only names a path passes", against() == 0))
         put(".local/bin/c", '#!/usr/bin/env bash\nagent-queue store op\n')
         checks.append(("a store-op call added outside a tool fails", against() == 1))
         os.remove(os.path.join(d, ".local/lib/w.sh"))

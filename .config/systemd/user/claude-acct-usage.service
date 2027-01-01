@@ -1,8 +1,8 @@
 [Unit]
 Description=Publish each Claude account's weekly usage for node_exporter
 # The collector dir is the workstation's (home-config's node-exporter-linux role) or a k3s node's
-# (its node-disk-metrics role); claude-acct picks the one that exists (prom-textfile.sh,
-# PROM_TEXTFILE_DIRS, which tests/unit/prom_textfile.bats pins these two lines to). A `|`
+# (its node-disk-metrics role); claude-acct picks the one that exists (DIRS in fleet-base
+# promtext.rs, which tests/unit/prom_textfile.bats pins these two lines to). A `|`
 # condition is an OR, so with neither the unit skips, the gateway snapshot included.
 ConditionPathIsDirectory=|/var/lib/node_exporter/textfile
 ConditionPathIsDirectory=|/var/lib/node-exporter-textfile

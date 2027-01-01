@@ -166,32 +166,36 @@ pub fn plain(words: &[&str]) -> Ran {
     run(words, &Opt::default())
 }
 
-/// Run the shared bash file `rel` (`lib/mem0.sh`, `bin/fleet-host-panel`, under this checkout's
-/// `.local`) as a program, so what stays bash keeps one home.
-pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
-    let file = match fleet_base::checkout::local() {
-        Ok(l) => l.join(rel).to_string_lossy().into_owned(),
+/// `rel` under this checkout's `.local`, as text; None, said on stderr, when this is no checkout.
+fn in_checkout(rel: &str) -> Option<String> {
+    match fleet_base::checkout::local() {
+        Ok(l) => Some(l.join(rel).to_string_lossy().into_owned()),
         Err(e) => {
             eprintln!("agent-ask: {e}");
-            return Ran::none(EX_NO_RUN);
+            None
         }
+    }
+}
+
+/// Run the shared bash file `rel` (`bin/fleet-host-panel`, under this checkout's `.local`) as a
+/// program, so what stays bash keeps one home.
+pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
+    let Some(file) = in_checkout(rel) else {
+        return Ran::none(EX_NO_RUN);
     };
     let mut words = vec!["bash", file.as_str()];
     words.extend_from_slice(args);
     run(&words, o)
 }
 
-/// mem0's one caller in the crate: `lib/mem0.sh` run as a program (it reads MEM0_BASE_URL and the key
-/// from the private overlay, so the URL never enters this repo), or `lib`, a copy a test names.
-pub fn mem0(lib: Option<&str>, args: &[&str], o: &Opt) -> Ran {
-    match lib {
-        Some(f) => {
-            let mut words = vec!["bash", f];
-            words.extend_from_slice(args);
-            run(&words, o)
-        }
-        None => shared("lib/mem0.sh", args, o),
-    }
+/// The crate's one way to mem0: this checkout's `mem0`, which reads the endpoint and the key itself.
+pub fn mem0(args: &[&str], o: &Opt) -> Ran {
+    let Some(file) = in_checkout("bin/mem0") else {
+        return Ran::none(EX_NO_RUN);
+    };
+    let mut words = vec![file.as_str()];
+    words.extend_from_slice(args);
+    run(&words, o)
 }
 
 /// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.

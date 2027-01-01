@@ -35,7 +35,7 @@ Each store has its own read-only rbw entry, read only while the vault is unlocke
 
 Each product's store revenue is stored in the home metrics database and shown on the Grafana project board and the agent web dashboard's Money tab, which sit on the LAN or behind Forgejo sign-in. Each source in the document also carries `apps`, the same amounts per app, keyed by the store's own id: the Apple identifier (an in-app purchase goes to its parent app, matched by SKU), the Play package, the Steam app id (a DLC or package sale goes to its primary app).
 
-`store-sales publish [YYYY-MM-DD]` prints the same document and writes `store_sales.prom` through `.local/lib/prom-textfile.sh`. It maps the apps to products through `trackers.<p>.targets[].live` (`steam.app`, `play.package`, `testflight.app`) in `project-map.json`, the list `store-reviews` reads (`.local/lib/store-apps.sh`). The `product-metrics` runner runs it as its `store-sales` step every 6 hours, for yesterday: Apple publishes its daily report by 5am Pacific, and a run before then reads App Store as not read, never as 0. The runner is model-free.
+`store-sales publish [YYYY-MM-DD]` prints the same document and writes `store_sales.prom` through `agent-core prom publish`. It maps the apps to products through `trackers.<p>.targets[].live` (`steam.app`, `play.package`, `testflight.app`) in `project-map.json`, the list `store-reviews` reads (`.local/lib/store-apps.sh`). The `product-metrics` runner runs it as its `store-sales` step every 6 hours, for yesterday: Apple publishes its daily report by 5am Pacific, and a run before then reads App Store as not read, never as 0. The runner is model-free.
 
 | Series | Labels | Meaning |
 |---|---|---|

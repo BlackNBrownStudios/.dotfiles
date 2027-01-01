@@ -17,6 +17,7 @@ mod forge;
 mod git_release;
 mod hosts;
 mod judge;
+mod lab;
 mod machine_mode;
 mod merge_proof;
 mod plans;
@@ -30,6 +31,7 @@ mod seglog;
 mod session;
 pub(crate) mod settings;
 pub mod state;
+mod store;
 mod store_sync;
 pub mod telemetry;
 mod wake;
@@ -41,7 +43,7 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, git-release, hosts, judge, lab, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, store, store-sync, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -77,6 +79,7 @@ pub fn run(args: &[String]) -> i32 {
         "git-release" => git_release::run(rest),
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
+        "lab" => lab::run(rest),
         "machine-mode" => machine_mode::run(rest),
         "merge-proof" => merge_proof::run(rest),
         "plans" => plans::run(rest),
@@ -92,6 +95,7 @@ pub fn run(args: &[String]) -> i32 {
         "transcript" => session::transcript(rest),
         "state" => state::run(rest),
         "settings" => settings::run(rest),
+        "store" => store::run(rest),
         "store-sync" => store_sync::run(rest),
         "telemetry" => telemetry::run(rest),
         "wake" => wake::run(rest),
@@ -149,5 +153,12 @@ mod tests {
         assert_eq!(code(&["calls", "record", "claude", "", "x", "0"]), EX_USAGE);
         assert_eq!(code(&["calls", "session", "n"]), EX_USAGE);
         assert_eq!(code(&["judge", "work-level", "p"]), EX_USAGE);
+        assert_eq!(code(&["lab"]), EX_USAGE);
+        assert_eq!(code(&["lab", "fields"]), EX_USAGE);
+        assert_eq!(code(&["lab", "head-tag", "page"]), EX_USAGE);
+        assert_eq!(code(&["lab", "splice", "file", "start"]), EX_USAGE);
+        assert_eq!(code(&["store"]), EX_USAGE);
+        assert_eq!(code(&["store", "dir", "holds", "--write"]), EX_USAGE);
+        assert_eq!(code(&["prom", "publish"]), EX_USAGE);
     }
 }
