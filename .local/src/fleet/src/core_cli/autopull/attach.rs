@@ -240,6 +240,8 @@ fn dangling_front(c: &Ctx) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
@@ -274,56 +276,61 @@ mod tests {
         assert!(failed_at(rows, "def", "agentctl"));
     }
 
-    /// A host with Codex alone: a splice script, rulesync and codex that each work at once, then
-    /// one of them swapped for a stub that outlives the cap.
+    const SPLICE: &str = "dots/.config/codex/splice-shared-rules.py";
+
+    /// A host with Codex alone, whose splice script, rulesync and codex each work at once, except
+    /// `hung`, a stub that outlives the 1 s cap.
+    fn host_with(t: &Path, hung: &str) -> ai_sync::Paths {
+        use agent_core::exec_stub::write_exec;
+        for (rel, body) in [
+            ("rulesync/.rulesync/rules/overview.md", "# rules\n"),
+            ("dots/.config/codex/hooks.json", "{}"),
+            ("home/.codex/keep", ""),
+            (
+                "home/.claude/settings.json",
+                r#"{"permissions": {"deny": ["Bash(sudo *)"]}}"#,
+            ),
+            (SPLICE, "import time\ntime.sleep(60)\n"),
+        ] {
+            std::fs::create_dir_all(t.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(t.join(rel), body).unwrap();
+        }
+        write_exec(
+            &t.join("bin/rulesync"),
+            "#!/bin/sh\nmkdir -p .codex\necho rules > AGENTS.md\necho '{}' > opencode.jsonc\n: > .codex/config.toml\n",
+        );
+        write_exec(&t.join("bin/codex"), "#!/bin/sh\nexit 0\n");
+        if hung != SPLICE {
+            std::fs::write(t.join(SPLICE), "").unwrap();
+            write_exec(&t.join(hung), "#!/bin/sh\nexec sleep 60\n");
+        }
+        let mut p = ai_sync::Paths::from(&|k| {
+            let rel = match k {
+                "HOME" => "home",
+                "DOTFILES" => "dots",
+                "RULESYNC_ROOT" => "rulesync",
+                "RULESYNC_BIN" => "bin/rulesync",
+                "CODEX_BIN" => "bin/codex",
+                _ => return None,
+            };
+            Some(t.join(rel).to_string_lossy().into_owned())
+        });
+        p.child_secs = 1;
+        p
+    }
+
     #[test]
     fn a_hung_ai_config_child_is_a_failed_step_with_exit_124() {
-        use agent_core::exec_stub::write_exec;
         if crate::which("timeout").is_none() {
             return; // capped runs the program bare there
         }
-        let splice = "dots/.config/codex/splice-shared-rules.py";
         for (hung, says) in [
-            (splice, "splice-shared-rules.py failed (exit 124)"),
+            (SPLICE, "splice-shared-rules.py failed (exit 124)"),
             ("bin/rulesync", "generate failed (exit 124)"),
             ("bin/codex", "execpolicy check timed out (exit 124)"),
         ] {
             let t = fleet_base::test_util::Scratch::new("ai-config-hung");
-            let write = |rel: &str, body: &str| {
-                let f = t.join(rel);
-                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-                std::fs::write(f, body).unwrap();
-            };
-            write("rulesync/.rulesync/rules/overview.md", "# rules\n");
-            write("dots/.config/codex/hooks.json", "{}");
-            write("home/.codex/keep", "");
-            write(
-                "home/.claude/settings.json",
-                r#"{"permissions": {"deny": ["Bash(sudo *)"]}}"#,
-            );
-            write(splice, "");
-            write_exec(
-                &t.join("bin/rulesync"),
-                "#!/bin/sh\nmkdir -p .codex\necho rules > AGENTS.md\necho '{}' > opencode.jsonc\n: > .codex/config.toml\n",
-            );
-            write_exec(&t.join("bin/codex"), "#!/bin/sh\nexit 0\n");
-            if hung == splice {
-                write(splice, "import time\ntime.sleep(60)\n");
-            } else {
-                write_exec(&t.join(hung), "#!/bin/sh\nexec sleep 60\n");
-            }
-            let mut p = ai_sync::Paths::from(&|k| {
-                let rel = match k {
-                    "HOME" => "home",
-                    "DOTFILES" => "dots",
-                    "RULESYNC_ROOT" => "rulesync",
-                    "RULESYNC_BIN" => "bin/rulesync",
-                    "CODEX_BIN" => "bin/codex",
-                    _ => return None,
-                };
-                Some(t.join(rel).to_string_lossy().into_owned())
-            });
-            p.child_secs = 1;
+            let p = host_with(&t.join(""), hung);
             let c = Ctx {
                 home: t.join("home"),
                 public: t.join("dots"),
