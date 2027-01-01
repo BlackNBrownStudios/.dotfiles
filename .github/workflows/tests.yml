@@ -1049,7 +1049,8 @@ jobs:
           names=$(.github/actions/fleet-bin/fleet-bin.sh fronts | sed 's#.*/##' | xargs)
           echo "::warning::queue-bin-base did not copy: $names (built: ${{ steps.build.outputs.built || steps.build.outcome }}, match ${{ steps.match.outcome }})"
       # Keyed by the run, so a --failed rerun reads it. measured: 36 saves of the 45 MB fronts, p50 3 s, max 15 s;
-      # the registry keeps a copy 3 days past its push (home-config apps/ci-registry).
+      # the registry keeps a copy 1 day past its last push or pull (home-config apps/ci-registry), so a later
+      # rerun is a whole one.
       - name: Save the base's front binaries
         id: save
         if: steps.match.outcome == 'success' && steps.match.outputs.paths != ''
@@ -1188,7 +1189,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
-      # The registry keeps a copy 7 days past its last pull: a --failed rerun later than that fails here,
+      # The registry keeps a copy 1 day past its last push or pull (home-config apps/ci-registry): a --failed rerun later than that fails here,
       # and a whole rerun asks the image job again.
       - name: The merge base's tree
         if: needs.image.outputs.fail-before-base == 'true' && needs.image.outputs.fail-before-base-cached == 'true'
@@ -1223,7 +1224,7 @@ jobs:
       - name: The merge base's own fronts were there
         if: needs.queue-bin-base.outputs.paths != '' && steps.base.outputs.cache-hit != 'true'
         run: |
-          echo "::error::CI fault, not a verdict on the tests: queue-bin-base built the base's fronts and no copy could be restored (its save or the restore above says why). On a rerun more than 3 days old the copy may have expired: push a fresh head."
+          echo "::error::CI fault, not a verdict on the tests: queue-bin-base built the base's fronts and no copy could be restored (its save or the restore above says why). On a rerun more than 1 day old the copy may have expired: push a fresh head."
           exit 1
       - name: Notes for the changed files that read NOTES_BIN
         if: needs.image.outputs.fail-before-notes == 'true'
