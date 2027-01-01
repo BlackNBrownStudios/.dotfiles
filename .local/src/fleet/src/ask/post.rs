@@ -7,7 +7,9 @@
 use super::due::Out;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
-use super::{check, delay, due, floor, judge, options, route, scope, EX_BAD_CALL, EX_MISSING};
+use super::{
+    check, delay, due, floor, heldwait, judge, options, route, scope, EX_BAD_CALL, EX_MISSING,
+};
 use crate::store::set;
 use crate::store::text::oneline;
 use agent_core::asks::{self, Ask, Scope};
@@ -495,6 +497,12 @@ fn post_check(env: &Env, p: &mut Post) -> Res<()> {
     }
     if p.kind == "approval" || !p.audit_of.is_empty() {
         return no("agent-ask post: --check settles a question or gate; an approval and an audit are the human's own review", EX_BAD_CALL);
+    }
+    if let Some(home) = heldwait::belongs(&p.kind, &p.options, &p.check) {
+        return no(
+            &format!("agent-ask post: this asks the human nothing, it waits on a machine. That wait is {home}."),
+            EX_BAD_CALL,
+        );
     }
     let host = env.ctx.s("FLEET_HOST");
     if check::passes(env, host, &p.check) {
