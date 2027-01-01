@@ -1123,7 +1123,7 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
 /// answer (facts::item_asks, ar-13235). Its own field, not `task:`, which names the item that
 /// asked: dispatch would park the PR's item on the ask, and a resume would be filed on its row.
 fn about_pr(p: &Post) -> Option<String> {
-    if p.owner.is_empty() || p.file_answer {
+    if p.owner.is_empty() || p.file_answer || !p.question.contains('#') {
         return None;
     }
     let here = agent_core::forge::remote::origin_repo(".");
@@ -1177,11 +1177,14 @@ fn question_pr(question: &str, here: &str, registered: impl Fn(&str) -> bool) ->
 }
 
 /// Whether the bare number at `words[i]` is another repo's: its name stands right before it ("home-config
-/// #2350", "home-config PR #2350") or right after an "in", "of" or "on" ("#2350 in home-config"). A name
+/// #2350", "home-config PR #2350", "the home-config repo's #2350") or right after an "in", "of" or "on" ("#2350 in home-config"). A name
 /// elsewhere in the question is a plain word ("or send it to the lab first").
 fn elsewhere(words: &[&str], i: usize, other: impl Fn(&str) -> bool) -> bool {
     let is = |w: &&str, any: &[&str]| any.iter().any(|a| w.eq_ignore_ascii_case(a));
-    let before = words[..i].iter().rev().find(|w| !is(w, &["pr"]));
+    let before = words[..i]
+        .iter()
+        .rev()
+        .find(|w| !is(w, &["pr", "repo", "repo's"]));
     let mut after = words[i + 1..].iter();
     let after = after
         .next()
@@ -1190,7 +1193,7 @@ fn elsewhere(words: &[&str], i: usize, other: impl Fn(&str) -> bool) -> bool {
     [before, after]
         .into_iter()
         .flatten()
-        .any(|w| other(w.trim_matches('.')))
+        .any(|w| other(w.trim_end_matches("'s").trim_matches('.')))
 }
 
 /// A post carrying a `--set` that a join onto an ask with this `set` and `options` would drop: a set is
@@ -1303,6 +1306,8 @@ mod tests {
         assert_eq!(of("Merge infra #8053 now?"), None);
         assert_eq!(of("Merge infra PR #8053 now?"), None);
         assert_eq!(of("Merge #8053 in the infra?"), None);
+        assert_eq!(of("Should infra's #8053 wait?"), None);
+        assert_eq!(of("Should the infra repo's #8053 wait?"), None);
         // a repo's name elsewhere in the question is a plain word
         assert_eq!(of("Merge #8053 now, or tell infra first?"), dots);
         assert_eq!(of("Merge x/y#7 in infra?"), Some("x/y#7".into()));

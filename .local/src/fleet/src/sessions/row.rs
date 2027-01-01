@@ -214,6 +214,7 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
     let server = r.target.split('/').next().unwrap_or("");
     let pane = format!("{server}/{}", r.pane);
     let heavy = r.local && !r.pane.is_empty() && crate::text::records(&p.heavy).any(|l| l == pane);
+    let ran = item.clone(); // the handoff below rewrites `item` to moved:, which names no runs
     if let Some(line) = items::handoff_of(&p.hand, &item, asks, home) {
         let (ask, doc) = line.split_once('\t').unwrap_or((&line, ""));
         if !ask.is_empty() {
@@ -225,7 +226,7 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
         }
     }
     let parked = facts::parked_of(&p.pending, &ids.join(","));
-    let outside = facts::outside_of(&p.pending, &p.live, &item, r.sid, &ids);
+    let outside = facts::outside_of(&p.pending, &p.live, &ran, r.sid, &ids);
     let waited = facts::asks_waited(&p.pending, &p.live, &item, &ids);
     Asks {
         item,
@@ -566,6 +567,10 @@ mod tests {
         assert_eq!(a.item, "moved:it handed off its doc report.md and ask D1");
         assert_eq!(a.ids, ["A1", "O1", "T1"]);
         assert_eq!(a.own, 5, "the count of its own asks keeps the handed one");
+        // O1 unparked is still its earlier run's ask, never an outside one: only T1 is
+        p.pending = p.pending.replace("2999-01-01T00:00:00Z", "");
+        let a = row_asks(&p, &ask_row(), &s.0.join("asks"), "", "/home/x");
+        assert_eq!((a.ids.len(), a.parked, a.outside), (3, 0, 1));
     }
 
     #[test]
