@@ -24,7 +24,7 @@ pub(crate) fn agents(open: usize) -> BoardCount {
     serde_json::from_value(serde_json::json!({
         "open": open,
         "sorted": {"as_of": 1, "started": 70, "next": 5, "planned": planned, "scheduled": 0,
-            "human": 0, "stuck": 0, "off": 0,
+            "stuck": 0, "off": 0,
             "reasons": [{"group": "planned", "reason": "hold", "says": "under a hold", "n": planned}]},
     }))
     .unwrap()

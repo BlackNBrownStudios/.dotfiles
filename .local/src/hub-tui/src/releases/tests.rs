@@ -113,8 +113,9 @@ fn flow_takes_a_day_pair_says_what_it_clipped_ends_its_axis_there_and_w_leaves_i
         .map(text)
         .collect();
     assert!(
-        out.iter()
-            .any(|l| l.starts_with("2000-01-01..2000-01-05 is outside the ledger's 30 days")),
+        out.iter().any(|l| l.starts_with(
+            "Timeline window Clipped 2000-01-01..2000-01-05 is outside the ledger's 30 days"
+        )),
         "{out:?}"
     );
     // An old pair is the default window, so the axis ends now; a pair ending before now ends on its own day.

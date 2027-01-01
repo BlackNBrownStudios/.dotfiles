@@ -123,7 +123,7 @@ fn each_row_carries_its_group_and_a_date_is_it_only_when_nothing_else_is_left() 
             "gm-4 planned plan ",
             "gm-5 planned area gm-1",
             "gm-6 stuck unlisted ",
-            "gm-7 human signoff ",
+            "gm-7 planned signoff ",
             "of-1 off off ",
         ]
     );
@@ -195,7 +195,7 @@ fn a_row_held_in_waiting_has_its_group_and_is_in_no_other_part_of_the_report() {
         read,
         [
             "gm-2 stuck ask/k1",
-            "gm-3 human k2",
+            "gm-3 planned k2",
             "gm-4 next ",
             "gm-5 stuck after/gm-8",
         ]
@@ -247,7 +247,7 @@ fn a_row_of_an_off_or_draft_project_is_off_on_the_board_and_in_waiting_until_its
     assert_eq!(
         read(&f),
         [
-            "ba-1 human",
+            "ba-1 planned",
             "dr-1 off",
             "dr-2 off",
             "dr-3 planned",

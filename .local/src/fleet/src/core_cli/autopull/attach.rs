@@ -57,7 +57,7 @@ fn missing_what(n: usize, m: usize) -> String {
 
 /// A move can add a tracked file and stow never runs on pull, so link every deploy path (both
 /// checkouts) that resolves to nothing; then the user manager reload and the units whose file is back.
-/// The bash runs this step at a build's priority (idle_argv), so the deploy yields to sessions.
+/// The bash runs this step at a build's priority (idle), so the deploy yields to sessions.
 fn missing(c: &Ctx) {
     let deploy = tool(c, "DOTFILES_DEPLOY", ".local/bin/dotfiles-deploy");
     // The manager check needs no deploy, so a host without one still reloads a stale unit.

@@ -102,7 +102,7 @@ function takeHome(p, path) {
   // A need that left takes its bar's state with it: a hold set again must not say the last was released.
   for (const k of Object.keys(AB.bars)) if (k.startsWith(NEED_BAR) && !keys.has(k.slice(NEED_BAR.length))) abForget(k);
   const want = hst.want;
-  if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; } else hst.gone = want; hst.want = null; }
+  if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = [...keys].find((k) => k.toLowerCase() === `ask:${want}`.toLowerCase()); if (k) { hst.open.add(k); hst.scroll = k; } else hst.gone = want; hst.want = null; }
 }
 
 // Home's four reads, all at once: the list, Since last night (the slowest), the Parked fold
@@ -344,7 +344,8 @@ $("home").addEventListener("toggle", (e) => {
 }, true);
 
 // A page's link, `#home/ask/<id>` (agent-notify's ask: ref): the read show() starts opens that
-// ask's row on its answer card, or says it no longer waits, until Home is left.
+// ask's row on its answer card, or says it no longer waits, until Home is left. The id matches
+// without case: a board row's link carries its tag's lower case.
 function takeAskArg() {
   const m = /^ask\/(.+)$/.exec(st.arg || "");
   hst.gone = null;
