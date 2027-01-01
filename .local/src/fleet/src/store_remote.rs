@@ -113,13 +113,13 @@ pub(crate) fn net(remote: &str, key: &str, mux: bool) -> Command {
     g.env("GIT_TERMINAL_PROMPT", "0")
         .args(NO_DETACHED_EXPIRE)
         .args([
-        "-c",
-        &format!("core.sshCommand={}", ssh_cmd(remote, key, mux)),
-        "-c",
-        "http.lowSpeedLimit=1",
-        "-c",
-        "http.lowSpeedTime=15",
-    ]);
+            "-c",
+            &format!("core.sshCommand={}", ssh_cmd(remote, key, mux)),
+            "-c",
+            "http.lowSpeedLimit=1",
+            "-c",
+            "http.lowSpeedTime=15",
+        ]);
     g
 }
 

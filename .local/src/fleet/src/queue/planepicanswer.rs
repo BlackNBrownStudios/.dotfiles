@@ -109,7 +109,10 @@ mod tests {
 
     #[test]
     fn the_answer_is_the_first_answer_line_and_empty_without_one() {
-        assert_eq!(answer_of("id: X1\nanswer: approve\nanswer: drop\n"), "approve");
+        assert_eq!(
+            answer_of("id: X1\nanswer: approve\nanswer: drop\n"),
+            "approve"
+        );
         assert_eq!(answer_of("id: X1\nanswer:  drop\n"), "drop");
         assert_eq!(answer_of("id: X1\nanswer:\nanswer: drop\n"), "drop");
         assert_eq!(answer_of("id: X1\n"), "");
