@@ -1,6 +1,7 @@
 agent-land - land a gated PR and record it in one call, so a green gate costs no model call.
 
   agent-land <pr> [--repo <owner>/<repo>] [--item <slug>] [--supersedes <n>] [--plan <file> --phase "<text>"] [--partial] [--merge-commit] [--admin] [--outage] [--ran-checks] [--verdict pass|fail --note "<text>" [--body-only]] [--dry-run]
+  agent-land <pr> --checks-only [--repo <owner>/<repo>] [--item <slug>]
   agent-land unjam [<pr>...] [--anyway <pr>]... [--repo <owner>/<repo>]
   agent-land unjam --close [--repo <owner>/<repo>]
 
@@ -9,6 +10,7 @@ unjam: a stuck GitHub merge queue (procedure: docs/operations/merge-queue.md; fl
 Repo: --repo, else the item's own pr:<owner>/<repo>#<pr>, else gh's default for this checkout. The PR must be in this checkout's origin repo (git, the merge proof and autopull read it); with the repo known and this cwd no checkout of it, agent-land works from the clone the project map names (land_home) and the worktree on the PR's branch, or one it cuts at the PR head and removes on exit when none holds the branch (land_head_wt); outside any checkout with no clone named, it clones the repo (GitHub only, a Forgejo repo is refused: land_clone, blobless and sparse to the AGENT_LAND_CONE dirs, one per PR under AGENT_LAND_CLONES, default ~/.cache/agent-land/clones; removed once landed, and any older than 7 days swept; the pin gate fills a submodule there on demand, since a fetch reads the superproject only) and enters the PR's branch; a MERGED PR, which skips head, must be the item's: "Item: <slug>" in its body, its head commit in this HEAD, or recorded on the item.
 --supersedes <n>: #<n>, same repo, is the item's own PR, closed unmerged because the merged <pr> another session made replaced it (supersedes_mine); the item drops #<n> and records <pr>.
 Item: --item, else $AGENT_QUEUE_ITEM, else the one this session added or claimed (`agent-queue mine`). No item, no landing: `agent-queue add --running` first. A session-taken item takes only a PR in its project's repo that it records or names on an "Item: <slug>" line (own_item).
+--checks-only: waits for the PR's checks as the checks step below does and stops: exit 0 green, 1 a red (named) or a failed read. It merges, pushes and records nothing, for a run that stops at its open PR (one-shot --pr-only).
 --dry-run prints the commands and runs none. No reap: wind-down releases the worktree.
 
 Steps, stopping at the first failure (incident history: git log -S and blame on the step's code):
