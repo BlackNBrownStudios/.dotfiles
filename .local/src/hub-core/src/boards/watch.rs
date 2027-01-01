@@ -2,13 +2,14 @@
 
 use std::path::Path;
 
+use agent_core::seglog::{by_stamp, Log, WATCH_STAMP};
 use serde::Serialize;
 use serde_json::Value;
 
 use super::{LANE_HOURS, WATCH_LOG_LINES};
 use crate::session_actions::Runner;
 
-/// One line of `~/.agent/shepherd/watch.log`, written by `fleet-sessions` `transitions()`:
+/// One line of the log `~/.agent/shepherd/watch.log` (`agent_core::seglog`), written by `fleet-sessions` `transitions()`:
 /// `YYYY-MM-DD HH:MM  <target>  new: <BUCKET> (<why>) sid=<id>`, `... <target>  gone sid=<id>`, or
 /// `... <target>  <field> <old> -> <new>[, <field> <old> -> <new>...][ (<why>)]`, where the
 /// reason is present only when the stage changed. Rows from before the id was logged end without
@@ -42,7 +43,7 @@ pub fn parse_transition(line: &str) -> Option<Transition> {
     let ts = parts.next()?.trim();
     let target = parts.next()?.trim();
     let text = parts.next()?.trim();
-    if ts.len() != 16 || target.is_empty() || text.is_empty() {
+    if ts.len() != WATCH_STAMP || target.is_empty() || text.is_empty() {
         return None;
     }
     // Only a new or gone row ends in the id; a change row's last cell is never read for one.
@@ -100,14 +101,12 @@ pub struct Watch {
     pub lanes: Lanes,
 }
 
-/// The last `WATCH_LOG_LINES` of watch.log, oldest first. Only the end is read: the log only
-/// grows (4.8 MB by 2026-11), and a line averages under 100 bytes, so a kilobyte per line kept
-/// covers them with room.
-pub fn transitions(log: &Path) -> Vec<Transition> {
-    let log = crate::fleet::tail(log, WATCH_LOG_LINES as u64 * 1024)
-        .map(|(t, _)| t)
-        .unwrap_or_default();
-    let lines: Vec<&str> = log.lines().collect();
+/// The last `WATCH_LOG_LINES` of watch.log over every machine, oldest first. Only each machine's end
+/// is read: the log only grows (26 MB by 2026-12), and a line averages under 100 bytes, so a kilobyte
+/// per line kept covers them with room.
+pub fn transitions(log: &Log) -> Vec<Transition> {
+    let log = log.tail(WATCH_LOG_LINES as u64 * 1024).unwrap_or_default();
+    let lines = by_stamp(log.lines(), WATCH_STAMP);
     let skip = lines.len().saturating_sub(WATCH_LOG_LINES);
     lines[skip..]
         .iter()
@@ -115,7 +114,7 @@ pub fn transitions(log: &Path) -> Vec<Transition> {
         .collect()
 }
 
-pub fn watch(state: &Path, log: &Path, r: &dyn Runner) -> Watch {
+pub fn watch(state: &Path, log: &Log, r: &dyn Runner) -> Watch {
     let state = super::state(state, r);
     let transitions = self::transitions(log);
     let lanes = lanes(

@@ -263,6 +263,10 @@ fn state_targets(targets: &mut Vec<Target>) -> Result<()> {
     let rundowns = boards::shepherd_dir().join("rundowns");
     std::fs::create_dir_all(&rundowns)?;
     targets.push((rundowns, flat));
+    // watch.log's segments, for the Sessions tab and Log's Changes.
+    let segments = boards::watch_log().dir().to_path_buf();
+    std::fs::create_dir_all(&segments)?;
+    targets.push((segments, flat));
     Ok(())
 }
 
@@ -522,7 +526,7 @@ fn is_chain_record(p: &Path) -> bool {
 }
 
 pub(super) fn classify(p: &Path) -> Option<String> {
-    if p == agent_core::vocab::fleet_state_file() || p == boards::shepherd_dir().join("watch.log") {
+    if p == agent_core::vocab::fleet_state_file() || boards::watch_log().is_part(p) {
         return Some(r#"{"kind":"watch"}"#.to_string());
     }
     // The token snapshots are named by day too, so they go before day-log's rule below.

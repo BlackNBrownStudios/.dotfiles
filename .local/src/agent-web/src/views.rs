@@ -17,7 +17,7 @@ pub(super) async fn watch_board(State(s): State<Shared>) -> ApiResult<Response> 
 pub(super) fn read_watch() -> (Bytes, bool) {
     let watch = boards::watch(
         &boards::fleet_state(),
-        &boards::shepherd_dir().join("watch.log"),
+        &boards::watch_log(),
         &actions::System,
     );
     match serde_json::to_vec(&watch) {
@@ -93,7 +93,7 @@ pub(super) async fn log_changes(
 ) -> ApiResult<Json<serde_json::Value>> {
     let noisy = q.noisy == "1";
     tokio::task::spawn_blocking(move || {
-        let all = boards::transitions(&boards::shepherd_dir().join("watch.log"));
+        let all = boards::transitions(&boards::watch_log());
         let now = chrono::Local::now().naive_local();
         let kept = hub_core::changes::kept(&all, noisy, now);
         let today = now.date().to_string();

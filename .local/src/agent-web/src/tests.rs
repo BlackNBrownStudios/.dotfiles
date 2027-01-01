@@ -484,7 +484,7 @@ fn classifies_watched_paths() {
         Some(r#"{"kind":"watch"}"#)
     );
     assert_eq!(
-        classify(&boards::shepherd_dir().join("watch.log")).as_deref(),
+        classify(&boards::watch_log().dir().join("live-razer.log")).as_deref(),
         Some(r#"{"kind":"watch"}"#)
     );
     // A new stages.json is Projects' Ladder; its .tmp and the filer's log beside it are not.

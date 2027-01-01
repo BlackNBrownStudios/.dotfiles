@@ -142,6 +142,7 @@ pub mod source_gate;
 mod boardreads;
 pub mod entry;
 pub mod kickcycle;
+pub mod kickearly;
 pub mod kickhosts;
 pub mod kicklaunch;
 pub mod kickpace;
