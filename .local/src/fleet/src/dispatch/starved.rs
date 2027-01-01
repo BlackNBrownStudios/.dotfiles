@@ -751,9 +751,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
         unowned_log: last_two(&read(&var("UNOWNED_LOG"))),
         fill_rec: read(&var("FILL_HELD_REC")),
         passes: read(&proof.join("passes.jsonl").to_string_lossy()),
-        verdicts_mtime: crate::acct::fetch::mtime(Path::new(&var("VERDICTS")))
-            .parse()
-            .unwrap_or(0),
+        verdicts_mtime: crate::dispatch_conf::verdicts_mtime(Path::new(&var("VERDICTS"))),
         store_root: need(c, "--store-root")?.to_string(),
         held: held_queued(cut),
         checkout,

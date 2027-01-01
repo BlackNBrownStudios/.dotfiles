@@ -38,7 +38,7 @@ const DROP_USAGE: &str = "usage: agent-queue drop <slug> [--why <text>] [--as do
 /// A word of an ask's text that may be another item's slug: a dash or digit in it.
 const SLUG_WORD: &str = "[A-Za-z0-9][A-Za-z0-9_.+-]*[-0-9][A-Za-z0-9_.+-]*";
 const PR_REF: &str = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+";
-const PR_URL: &str = "://[^/ ]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+";
+pub(crate) const PR_URL: &str = "://[^/ ]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+";
 
 /// A flag's value, `${2:?<need>}`: refused when it is missing or empty.
 pub(super) fn value<'a>(args: &'a [String], i: usize, need: &str) -> Result<&'a str, i32> {
@@ -244,7 +244,7 @@ fn drop_pr(r: &str) -> Result<String, String> {
 
 /// `<host>/<owner>/<repo>/pull/<N>...` (what follows `://`) as owner/repo#N, the digits that open the pull
 /// segment; none when the text is no pull URL.
-fn pull_ref(rest: &str) -> Option<String> {
+pub(crate) fn pull_ref(rest: &str) -> Option<String> {
     let mut seg = rest.splitn(5, '/');
     let (host, owner, repo, pull, tail) = (
         seg.next()?,
@@ -429,7 +429,6 @@ pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
         why: &why,
         by: c.by,
         aq_by: c.aq_by,
-        wake_lib: &s.wake_lib(),
     });
     // Close what the item owns, after its event is written, so a close that ends the caller cannot lose the
     // record (ar-4902: four cancels that killed their caller left no item-cancelled line).

@@ -77,7 +77,7 @@ pub(super) struct Runs<'a> {
     pub run_types: &'a str,
     pub threads: &'a Path,
     pub proc: &'a Path,
-    /// The bound of a worker's live read (fleet-hosts.sh `_FH_PANEL_SECS`).
+    /// The bound of a worker's live read (hosts.rs `PANEL_SECS`).
     pub host_secs: &'a str,
 }
 

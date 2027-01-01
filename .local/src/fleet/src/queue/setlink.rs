@@ -64,7 +64,6 @@ const SETTABLE: &[&str] = &[
     "context",
     "size",
     "lane_run",
-    "trainee_run",
     "end_reason",
     "salvage",
     "branch",
@@ -853,7 +852,7 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
         .filter(|(k, _)| k != "after_by_hand")
         .map(|(k, v)| format!("{k}={v}"))
         .collect();
-    item_set(s, &f, &why.join(" "));
+    item_set(&f, &why.join(" "));
     Ok((f, before))
 }
 

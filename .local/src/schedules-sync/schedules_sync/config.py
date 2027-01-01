@@ -63,7 +63,7 @@ KNOWN_FAILS = re.compile(r"^\s+KNOWN\s+(.+) \(\d+(?:\.\d+)?s\)$", re.M)  # resul
 # The exporter's changes feed, through the API server's Service proxy: no ingress, and the
 # kubeconfig this machine already has is the credential.
 FEED = "/api/v1/namespaces/monitoring/services/github-runner-exporter:9320/proxy/api/ci/details"
-FEED_LIMIT = 100
+FEED_LIMIT = 100  # limit(size): records in one feed page; the pager reads on from the cursor
 FEED_PAGES = 50  # a cold 24h window is ~1,500 runs; this bounds one pass at 5,000
 # gh calls a pass may spend on job detail it reads itself, newest run first; the rest waits for
 # the next pass. Live is the last day of repos outside the exporter's; backfill is older runs of
@@ -128,4 +128,4 @@ NIGHT_TIMEOUT = timedelta(hours=12)
 WIDE_START = timedelta(minutes=30)
 PRS_ONLY = "prs-only"  # a tracker with prsOnly: the PR store reads the repo, nothing else does
 LIB_DIR = os.path.join(BIN_DIR, "..", "lib")  # .local/lib: the shared shell and Python helpers
-WAKE_LIB = os.path.join(LIB_DIR, "dispatch-wake.sh")
+AGENT_CORE = os.path.join(BIN_DIR, "agent-core")
