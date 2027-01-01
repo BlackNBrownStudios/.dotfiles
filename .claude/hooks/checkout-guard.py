@@ -46,7 +46,7 @@ EDIT_MSG = (
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py: it runs on every Bash call
 
 
-def roots():
+def deployed_tops():
     """The checkouts stow deploys, links followed."""
     named = (os.environ.get("DOTFILES", "~/.dotfiles"), os.environ.get("DOTFILES_PRIVATE", "~/.dotfiles-private"))
     return {os.path.realpath(os.path.expanduser(r)) for r in named}
@@ -57,7 +57,7 @@ def deployed(d):
     if not d or not os.path.isdir(d):
         return None
     top = FORGE.git(d, "rev-parse", "--show-toplevel")
-    if top and os.path.realpath(top) in roots():
+    if top and os.path.realpath(top) in deployed_tops():
         return top
     return None
 
@@ -119,7 +119,7 @@ def check_edit(data):
     if not path:
         return None
     real = os.path.realpath(os.path.join(hooklib.cwd_of(data), os.path.expanduser(path)))
-    if not any(real.startswith(r + os.sep) for r in roots()):
+    if not any(real.startswith(r + os.sep) for r in deployed_tops()):
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
     d = os.path.dirname(real)
