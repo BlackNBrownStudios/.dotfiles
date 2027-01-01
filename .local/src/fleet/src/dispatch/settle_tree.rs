@@ -107,24 +107,35 @@ pub(super) fn live_validate(pass: &Pass, slug: &str, it: &Value) -> String {
 }
 
 /// lib/settle.sh `fleet_paused`: the hold line while the fleet is paused on purpose: a runners hold (the one agentctl@.service
-/// skips oneshot starts on) or the dispatch stage's. A runners check that failed is no pause.
+/// skips oneshot starts on) or the dispatch stage's. A runners check that failed is no pause. It stops starts; a headless
+/// land waits only for machine_down.
 pub(super) fn fleet_paused() -> Option<String> {
-    let host = format!("runners.{}", hosts::short_name());
-    for r in ["runners", host.as_str()] {
-        let c = sys::read(&[HOLD_BIN, "check", r, "--no-caller"], None);
-        if c.code == 1 {
-            return Some(c.out);
-        }
-    }
-    held_line("dispatch")
+    runners_line("runners")
+        .or_else(machine_down)
+        .or_else(|| held_line("dispatch"))
 }
 
-/// lib/adopt.sh `land_gate`: the headless start's gate, `(why held, a worker is open)`: none under the dispatch hold or a
-/// runners hold, or this machine's own load, where each live land unit counts as a session start does. Under the load with
-/// a fleet worker open a lander placed there lands it now; the reap runs before pass_room's probe_hosts, so the workers are
-/// probed here, once a reap, only when the load holds.
+/// A runners hold's line, None when it is free or its check failed.
+fn runners_line(r: &str) -> Option<String> {
+    let c = sys::read(&[HOLD_BIN, "check", r, "--no-caller"], None);
+    (c.code == 1).then_some(c.out)
+}
+
+/// The one hold a headless land of a green or merged PR stops for: this machine's own runners hold (`runners.<host>`,
+/// session-snapshot's `down` before a reboot). A dispatch or fleet-wide runners hold stops new sessions, and a land is
+/// finished work, which still lands (docs/operations/deploy.md); under a dispatch hold 36 green PRs sat with no lander
+/// (ar-13075). The load gate still caps how many lands run.
+pub(super) fn machine_down() -> Option<String> {
+    runners_line(&format!("runners.{}", hosts::short_name()))
+}
+
+/// lib/adopt.sh `land_gate`: the headless start's gate, `(why held, a worker is open)`: none while this machine goes
+/// down (machine_down) or under its own load, where each live land unit counts as a session start does. Under the load with
+/// a fleet worker open a lander placed there lands it now, unless a start hold (fleet_paused) is on: that lander is a
+/// session start the hold refuses, so the PR waits for the load instead of spending a fix try on it. The reap runs before
+/// pass_room's probe_hosts, so the workers are probed here, once a reap, only when the load holds.
 pub(super) fn land_gate(pass: &mut Pass, it: &Value) -> (String, bool) {
-    if let Some(held) = fleet_paused() {
+    if let Some(held) = machine_down() {
         return (held, false);
     }
     let why = machine_why(pass);
@@ -132,6 +143,7 @@ pub(super) fn land_gate(pass: &mut Pass, it: &Value) -> (String, bool) {
         return (why, false);
     }
     let remote = key_text(it, "merged").is_empty()
+        && fleet_paused().is_none()
         && (!pass.place.probe.is_empty() || probe_hosts(pass).is_ok_and(|rc| rc == 0))
         && remote_open(pass).is_ok_and(|rc| rc == 0);
     (why, remote)
@@ -407,9 +419,22 @@ pub fn restart_human_item(pass: &Pass, slug: &str, it: &Value, end: &str) {
     print!("{}", r.out);
 }
 
+/// The item's `headless_land:` names a landing that was agent-land's to record: one that left the PR in a merge queue
+/// (`<head> <host> queue`), or any other at a head no lander then took (land_tries: that head is the lander's).
+fn left_to_land(it: &Value) -> bool {
+    let word = |key: &str, n: usize| {
+        key_text(it, key)
+            .split(' ')
+            .nth(n)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let head = word("headless_land", 0);
+    !head.is_empty() && (word("headless_land", 2) == "queue" || head != word("land_tries", 1))
+}
+
 /// lib/settle.sh `merged_handoff`: settle_item's merged item whose landing went to agent-land, not its session: handed off
-/// awaiting its PR's checks, or given a headless agent-land (`headless_land:`; a PR in the merge queue always is) at a head no
-/// lander then took (land_tries: that head is the lander's). agent-land's finish files its After deploy: and after-merge
+/// awaiting its PR's checks, or left to agent-land (left_to_land). agent-land's finish files its After deploy: and after-merge
 /// steps, then closes the item, so one read open here has none filed: a headless agent-land at the merge commit records it,
 /// and one that ended without that holds it on an ask (reap_stuck, titled MERGE_UNRECORDED, which a merged PR read each pass
 /// keeps). False for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge it cannot read):
@@ -426,16 +451,7 @@ pub fn merged_handoff(
         a if !a.is_empty() => a,
         _ => key_text(it, "pr"),
     };
-    let word = |key: &str, n: usize| {
-        key_text(it, key)
-            .split(' ')
-            .nth(n)
-            .unwrap_or_default()
-            .to_string()
-    };
-    let handed = word("headless_land", 0);
-    let given = !handed.is_empty() && handed != word("land_tries", 1);
-    if !(awaits_checks(it) || given) || !sys::is_repo_ref(&apr) {
+    if !(awaits_checks(it) || left_to_land(it)) || !sys::is_repo_ref(&apr) {
         return false;
     }
     let dir = sys::pr_dir(&apr, &key_text(it, "project"));
@@ -837,6 +853,21 @@ mod tests {
         // NEGATIVE CONTROL: a handoff with no awaiting PR, or another end reason, is no wait on checks.
         assert!(!awaits_checks(&it("handoff", "")));
         assert!(!awaits_checks(&it("limit", "o/r#1")));
+    }
+
+    #[test]
+    fn a_landing_left_in_the_merge_queue_is_agent_lands_to_record_even_at_a_landers_head() {
+        let it = |land: &str, tries: &str| {
+            json::parse(&format!(
+                r#"{{"headless_land":"{land}","land_tries":"{tries}"}}"#
+            ))
+            .unwrap()
+        };
+        assert!(left_to_land(&it("abc host", "")));
+        assert!(left_to_land(&it("abc host queue", "1 abc")));
+        // NEGATIVE CONTROL: a lander took that head, or no landing was started.
+        assert!(!left_to_land(&it("abc host", "1 abc")));
+        assert!(!left_to_land(&it("", "1 abc")));
     }
 
     #[test]

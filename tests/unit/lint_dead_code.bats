@@ -38,11 +38,13 @@ rs() { printf '%s\n' "$@" >>"$R/.local/src/k/src/lib.rs"; }
   assert_success
 }
 
-@test "sh-fn: a test, a comment line or a .md file is no caller" {
+@test "sh-fn: a test, a comment line, a .md file or an Owners row is no caller" {
   printf '%s\n' 'dead_fn() { :; }' >>"$R/.local/lib/a.sh"
   printf '%s\n' 'dead_fn' >"$R/tests/t.bats"
   printf '%s\n' '  # dead_fn is described here' '// dead_fn in a Rust comment' >>"$R/.local/bin/tool"
   printf '%s\n' 'Run `dead_fn`.' >"$R/doc.md"
+  mkdir -p "$R/.config/fact-owners"
+  printf '%s\n' '{"rows": [{"writer": "`.local/lib/a.sh:dead_fn`"}]}' >"$R/.config/fact-owners/owners.json"
   lint
   assert_failure
   assert_output --partial 'sh-fn dead_fn: defined'

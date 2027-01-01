@@ -33,6 +33,10 @@ impl Vault {
     pub(crate) fn read(&self) -> String {
         fs::read_to_string(self.sheet()).unwrap()
     }
+    /// The human's edit of the `scratch` row `pick` names.
+    pub(crate) fn row<'a>(&'a self, pick: &'a Pick) -> RowEdit<'a> {
+        RowEdit::new(&self.p, &self.log, "scratch", pick, Lane::Human)
+    }
 }
 
 /// A vault with one project, `scratch`, whose sheet holds `inbox` and `tasks`.

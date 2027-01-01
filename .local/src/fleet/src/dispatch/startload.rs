@@ -316,7 +316,7 @@ impl Runs<'_> {
     }
 
     /// Why the item may still be live on the host its last run was on (`ran_on:`, kept by the requeue),
-    /// asked there over fleet-host-run as reap asks a worker (settle.sh host_claude_live). A host that
+    /// asked there over fleet-host-run as reap asks a worker (hostlive.rs host_claudes). A host that
     /// answers live holds the item; any other answer lets the start go on, said when it is not a plain
     /// none-live: a read that fails (ssh lost, past its bound, an unreadable registry, no /proc or
     /// agent-core) may fail on every pass, and a hold on it would keep the item queued with no run
@@ -328,12 +328,11 @@ impl Runs<'_> {
         if host.is_empty() || host == crate::hosts::this_host() || ids.is_empty() {
             return None;
         }
-        match super::hostlive::host_claude_live(&host, &ids, self.host_secs) {
-            0 => Some(format!(
-                "is still live in a Claude conversation on {host}, where it last ran"
-            )),
-            1 => None,
-            rc => {
+        match super::hostlive::host_claudes(&host, self.host_secs) {
+            Ok(live) => ids.iter().any(|id| live.iter().any(|l| l == id)).then(|| {
+                format!("is still live in a Claude conversation on {host}, where it last ran")
+            }),
+            Err(rc) => {
                 say(TOOL, &format!("start: {host}, where {} last ran, could not say whether its run lives (exit {rc}), so it starts", key_text(it, "slug")));
                 None
             }
@@ -446,6 +445,10 @@ pub(super) fn start_merged(
     if key_text(it, "state") != "held" && headless::takes(&pr, it) {
         return landed_merged(slug, it, &pr, &oid, held);
     }
+    // One in review that no headless run can take is its own settle's (lib/settle.sh).
+    if key_text(it, "state") == "review" {
+        return Merged::GoOn;
+    }
     close_merged(slug, it, &pr, &oid, wait)
 }
 
@@ -514,13 +517,7 @@ fn landed_merged(slug: &str, it: &Value, pr: &str, oid: &str, held: &Held) -> Me
 pub(super) fn pr_owner_drop(slug: &str, it: &Value, also: &[String]) -> i32 {
     let mut words = vec!["set", slug];
     words.extend(also.iter().map(String::as_str));
-    words.extend([
-        "fix_tries=",
-        "land_tries=",
-        "fix_human=",
-        "queue_stall=",
-        "queue_stall_given=",
-    ]);
+    words.extend(["fix_tries=", "land_tries=", "fix_human="]);
     if matches!(key_text(it, "pr_owner").as_str(), "fix" | "land") {
         words.push("pr_owner=");
     }

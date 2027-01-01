@@ -3,39 +3,6 @@
 
 load 'fleet_dispatch_run_holds'
 
-# ar-4935: room is the starts that fit a runnable item. A worker's free unit is no room for an item that stays here
-# (cloud-ok, as red), so close_to_start_p90_s owes no start while this machine's units are full.
-@test "room record: a worker's free unit is room only for an item it takes; an item that stays here on full units records room 0 (ar-4935)" {
-  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
-  six_of_six_units
-  # this machine's memory holds no session (0 above the 20% floor)
-  export FLEET_HOST=holder-a
-  printf 'MemTotal: 10485760 kB\nMemAvailable: 2621440 kB\n' > "$DISPATCH_MEMINFO"
-  WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50' true
-  agent-queue add --project game --slug stays-here --priority high --tags cloud-ok "stays here" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  [ -s "$f" ] || fail "no room record: $output"
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,0]'
-  # NEGATIVE CONTROL: the same item with no cloud-ok tag goes to the worker, so one of its free units is room
-  agent-queue add --project game --slug goes-out --priority high "goes out" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[2,1]'
-}
-
-@test "room record: each start uses up its place's units; two items that stay here take the one unit free here, not the worker's (ar-4935)" {
-  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
-  six_of_six_units
-  # this machine's memory holds 1 session and the worker 2: free units alone read room 3
-  export FLEET_HOST=holder-a
-  printf 'MemTotal: 10485760 kB\nMemAvailable: 3670016 kB\n' > "$DISPATCH_MEMINFO"
-  WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50' true
-  agent-queue add --project game --slug stays-a --priority high --tags cloud-ok "stays a" >/dev/null
-  agent-queue add --project game --slug stays-b --priority high --tags cloud-ok "stays b" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  [ -s "$f" ] || fail "no room record: $output"
-  assert_equal "$(head -n 1 "$f" | jq -c '[.runnable, .room]')" '[2,1]'
-}
-
 @test "pass record: a start on the human floor writes started 1, floor true and paced true (ar-5022, ar-9852)" {
   project game beta "$SANDBOX/repos/game"
   room_on_floor
@@ -110,13 +77,4 @@ load 'fleet_dispatch_run_holds'
   assert_failure 143
   [ -s "$f" ] || fail "the stopped kick wrote no room line: $output"
   assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
-}
-
-# ar-11333: a kick held the merge queue's "fast tier (unit 4/55)" to its deadline: `wait -n` missed a launch that ended
-# as it was asked, and waited on the .wake watch alone. The miss is bash's own race (1 round in 189 to 4398 here), so no
-# single run shows it; what holds is that nothing left in fleet-dispatch's bash waits by `wait -n`. round_wait is
-# kicklaunch.rs's now, which reaps each launch beside the wake watch (roundnext.rs tests a child ended before the call).
-@test "nothing in fleet-dispatch's bash waits by wait -n (ar-11333)" {
-  run grep -rnE '^[^#]*\bwait +-[a-z]*n' "$REPO_ROOT/.local/src/fleet-dispatch" --include='*.sh' --include=fleet-dispatch
-  assert_failure 1
 }

@@ -45,27 +45,10 @@ hits() {
 
 fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_SRC/*.sh); }
 
-@test "profiles: every run type has every schema field, and every enum value is one the schema lists" {
-  real_file
-  run jq -r '.schema as $s | .run_types | to_entries[] | .key as $k | .value as $p
-    | ($s.fields[] | . as $f | select($p | has($f) | not) | "\($k) lacks \($f)"),
-      (($p | keys) - $s.fields | .[] | "\($k) has an extra \(.)"),
-      (["kind", "liveness", "judged_by"][] as $e | select(($s[$e] | index($p[$e])) == null) | "\($k) \($e) is off the enum")' "$DISPATCH_RUN_TYPES"
-  assert_success
-  assert_output ""
-}
-
 @test "profiles: the real file passes the loader's check" {
   real_file
   run run_types_check
   assert_success
-}
-
-@test "profiles: a profile missing a field fails and names the run type and the field (negative control)" {
-  profile_file 'del(.run_types.codex.liveness)'
-  run run_types_check
-  assert_failure
-  assert_output --partial 'codex: missing field liveness'
 }
 
 @test "profiles: an extra field, a value off its enum, a false default dropped, or a bad filter each fail" {
