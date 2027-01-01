@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agentctl-docs-cleanup queues its pass where the queue lets it start (high, tagged cleanup), and a
 # pass that sat queued past STARVED_DAYS (agentctl-docs-cleanup) is a failure, not another quiet NOOP night.
-# A pass the add filed as a board row (exit 5, QUEUE.md "Admission") and left unstarted that long is starved the same way. agent-queue, notes and skill-drift are stubs; the stub queue records what it was asked to add.
+# A pass the add filed as a board row (exit 5, QUEUE.md "Admission"), or sent to the outbox and never filed or started, left that long is starved the same way. agent-queue, notes and skill-drift are stubs; the stub queue records what it was asked to add.
 # Each drifted area is its own pass, add and row line (ar-5138): the stub baseline drifts in docs alone unless SKILLS_JSON adds a skills finding.
 
 setup() {
@@ -270,17 +270,63 @@ STUB
   assert_output docs
 }
 
-@test "a pass the outbox takes (exit 5, inboxed line, no row id) is a filed night with no row line, not FAILED" {
+@test "a pass the outbox takes (exit 5, inboxed line, no row id) is a filed night whose row line names its slug, open until it starts (ar-13028)" {
   INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_success
   run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
   assert_output WORKED
-  [ ! -s "$AGENTCTL_INBOX/row" ] || fail "an inboxed pass kept a row line"
-  # the next night adds to the same outbox line: still not FAILED
+  run cut -f1,2,4 "$AGENTCTL_INBOX/row"
+  assert_output "$(printf 'outbox\tdocs-cleanup-pass-docs\tdocs')"
+  # The next night it still waits unfiled: open, no second add, not FAILED.
+  printf '{"rows":[],"done":[],"inbox":{"lines":[{"text":"feat(agent-runtime): Docs-cleanup area docs: run the skill"}]}}\n' > "$HOME/board.json"
+  rm "$ADD_LOG"
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert_output --partial 'pass docs-cleanup-pass-docs sent to the outbox'
+  assert [ ! -e "$ADD_LOG" ]
+  run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
+  assert_output NOOP
+  # Past the limit and still unfiled, the night is FAILED.
+  sed -i "1s/^\(outbox\tdocs-cleanup-pass-docs\t\)[0-9]*/\1$(date -d '3 days ago' +%s)/" "$AGENTCTL_INBOX/row"
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_failure 1
+  assert_output --partial 'pass docs-cleanup-pass-docs starved: sent to the outbox'
+  # Triage dropped the line (found nowhere): the night sends it again, counted from its first night.
+  printf '{"rows":[],"done":[]}\n' > "$HOME/board.json"
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_failure 1
+  assert_output --partial 'pass docs-cleanup-pass-docs sent to the outbox every night since'
+  assert [ -e "$ADD_LOG" ]
+}
+
+@test "negative control: an outboxed pass found nowhere is sent again, and before the limit the night is WORKED (ar-13028)" {
+  mkdir -p "$AGENTCTL_INBOX"
+  printf 'outbox\tdocs-cleanup-pass-docs\t%s\tdocs\n' "$(date -d '1 hour ago' +%s)" > "$AGENTCTL_INBOX/row"
+  printf '{"rows":[],"done":[]}\n' > "$HOME/board.json"
   INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_success
   run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
   assert_output WORKED
+  run cut -f1,2,4 "$AGENTCTL_INBOX/row"
+  assert_output "$(printf 'outbox\tdocs-cleanup-pass-docs\tdocs')"
+}
+
+@test "an outboxed pass follows the board row triage filed for it: open starves, doing is open, a closed one files again (ar-13028)" {
+  mkdir -p "$AGENTCTL_INBOX"
+  printf 'outbox\tdocs-cleanup-pass-docs\t%s\tdocs\n' "$(date -d '3 days ago' +%s)" > "$AGENTCTL_INBOX/row"
+  printf '{"rows":[{"project":"agent-runtime","id":"ar-7","state":"doing","text":"feat(agent-runtime): Docs-cleanup area docs: run the skill"}]}\n' > "$HOME/board.json"
+  run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert_output --partial 'is board row ar-7 on agent-runtime, doing'
+  run cut -f1,2,4 "$AGENTCTL_INBOX/row"
+  assert_output "$(printf 'agent-runtime\tar-7\tdocs')"
+  printf '{"rows":[],"done":[{"project":"agent-runtime","id":"ar-7","state":"done","text":"Docs-cleanup area docs: run the skill","closed":"%s"}]}\n' "$(date +%F)" > "$HOME/board.json"
+  printf 'outbox\tdocs-cleanup-pass-docs\t%s\tdocs\n' "$(date -d '3 days ago' +%s)" > "$AGENTCTL_INBOX/row"
+  ADD_RC=5 ROW_ID=ar-20 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert [ -e "$ADD_LOG" ]
+  run cut -f2 "$AGENTCTL_INBOX/row"
+  assert_output ar-20
 }
 
 @test "negative control: exit 5 with neither a held line nor an inboxed line still fails the night" {

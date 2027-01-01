@@ -154,9 +154,19 @@ fn memo(key: &str, read: impl FnOnce() -> Option<String>) -> Option<String> {
     Some(out)
 }
 
-/// `find -mtime +REDS_DAYS -delete` over the kept reads: a file whole days older than that goes.
+/// The widest window this run reads (`--days`), so a purge never deletes what the run still needs.
+static KEEP_DAYS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// A run reading `days` back keeps its kept reads that long at least.
+pub(super) fn keep_days(days: i64) {
+    KEEP_DAYS.fetch_max(days, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `find -mtime +REDS_DAYS -delete` over the kept reads: a file whole days older than that (or than
+/// the run's own window, when wider) goes.
 fn purge(dir: &Path) {
-    let days = conf::whole("REDS_DAYS").unwrap_or(7).max(0) as u64;
+    let keep = KEEP_DAYS.load(std::sync::atomic::Ordering::Relaxed);
+    let days = conf::whole("REDS_DAYS").unwrap_or(7).max(keep).max(0) as u64;
     let Ok(d) = std::fs::read_dir(dir) else {
         return;
     };

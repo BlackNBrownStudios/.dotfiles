@@ -147,7 +147,7 @@ fn row_key(line: &str) -> String {
 /// Empty when the project is not in git.
 fn checked_days(dir: &Path) -> HashMap<String, NaiveDate> {
     let log = agent_core::forge::remote::git(
-        &dir.to_string_lossy(),
+        dir,
         &[
             "log",
             "-p",
@@ -225,10 +225,8 @@ impl Bucket {
             .filter(|l| epics::is_epic(l) && !md::is_dropped(l))
             .filter(|l| epics::proves_outcome(&epics::proof_of(l)))
             .find_map(|l| {
-                let system = projects::row_type_area(l)
-                    .map(|(_, a)| a)
-                    .unwrap_or_default();
-                let title = projects::row_title(l);
+                let system = md::row_type_area(l).map(|(_, a)| a).unwrap_or_default();
+                let title = md::row_title(l);
                 (!standing::is_standing(&system, &title)).then_some(title)
             })
     }
@@ -400,7 +398,7 @@ fn commits_before(
 ) -> Result<BTreeMap<String, usize>> {
     let before = format!("--before={first}T00:00:00");
     let out = agent_core::forge::remote::git_result(
-        &repo.to_string_lossy(),
+        repo,
         &["log", "--no-merges", "--format=%s", &before],
     )
     .map_err(|e| anyhow::anyhow!("git log in {}: {}", repo.display(), e.trim()))?;
@@ -421,7 +419,7 @@ fn count_scopes(subjects: &str, systems: &[standing::System]) -> BTreeMap<String
                     .trim()
                     .to_lowercase()
             })
-            .filter(|a| projects::is_area(a));
+            .filter(|a| md::is_area(a));
         let key = area.map_or_else(|| "other".to_string(), |a| system_for(systems, &a));
         *by.entry(key).or_default() += 1;
     }
@@ -447,7 +445,7 @@ fn shipped(
     }
     let mut by: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for l in cut.rows.task_rows().filter(|l| !md::is_dropped(l)) {
-        let system = projects::row_type_area(l)
+        let system = md::row_type_area(l)
             .map_or_else(|| "untyped".to_string(), |(_, a)| system_for(systems, &a));
         let epic = epics::parent_of(l)
             .map(|id| epics_by_id.get(&id).cloned().unwrap_or(id))
@@ -583,7 +581,7 @@ fn epic_titles(dir: &Path) -> HashMap<String, String> {
         .iter()
         .flat_map(|t| t.lines())
         .filter(|l| l.starts_with("- [") && epics::is_epic(l))
-        .filter_map(|l| Some((md::row_id(l)?, projects::row_title(l))))
+        .filter_map(|l| Some((md::row_id(l)?, md::row_title(l))))
         .collect()
 }
 

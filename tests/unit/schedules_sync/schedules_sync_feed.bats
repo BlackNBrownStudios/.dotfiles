@@ -481,6 +481,12 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_failure 2
 }
 
+@test "jobs holds the job archive packed and writes its rows one at a time: its peak memory grows by less than half the archive's size (ar-13088)" {
+  holds_archive_packed "$SUBJECT" jobs o/game
+  run bash -c '"$1" jobs o/game | jq -c "[length, (map(.jobs | length) | unique)]"' _ "$SUBJECT"
+  assert_output '[2000,[6]]'
+}
+
 @test "jobs --since picks by the run's created_at before parsing a line: a job's later time never keeps an old run, a run with none is kept" {
   mkdir -p "$(dirname "$JOBS")"
   rec() { printf '{"forge":"github","repo":"o/game","run_id":%s,"attempt":1,"created_at":%s,"source":"exporter","complete":true,"jobs":[{"id":1,"created_at":"2025-11-06T09:00:00Z"}]}\n' "$@"; }

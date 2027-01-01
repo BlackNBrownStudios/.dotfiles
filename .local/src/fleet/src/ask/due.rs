@@ -274,6 +274,7 @@ pub fn assume_due(env: &Env) -> Out {
             check_settle(env, &f, &a, true);
         }
     }
+    check::mark_late(env, &all_files(env, Scope::All));
     let live = delay::live(env);
     for (f, _) in open_files(env) {
         let ask = env.ask(&f);

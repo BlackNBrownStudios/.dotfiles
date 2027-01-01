@@ -226,8 +226,8 @@ batch_ask() {
   assert_success
   assert_equal "$("$AGENT_ASK" show "$a" | sed -n 's/^status: //p')" answered
   assert_equal "$("$AGENT_ASK" show "$b" | sed -n 's/^status: //p')" pending
-  # the stamp is column 35 of list, what fleet-bench's human_answered_per_day leaves out (ar-13062)
-  assert_equal "$("$AGENT_ASK" list --all | awk -F'\t' -v id="$a" '$1 == id {print ($35 != "")}')" 1
+  # the stamp is column 36 of list, what fleet-bench's human_answered_per_day leaves out (ar-13062)
+  assert_equal "$("$AGENT_ASK" list --all | awk -F'\t' -v id="$a" '$1 == id {print ($36 != "")}')" 1
   # negative control: the ask it skipped carries no stamp
   assert_equal "$("$AGENT_ASK" show "$b" | sed -n 's/^batch_taken: //p')" ''
 }

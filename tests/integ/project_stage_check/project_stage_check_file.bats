@@ -8,15 +8,6 @@ load 'common'
 
 epics() { jq -n --argjson e "$1" '[{name: "shooter", epics: $e}]' > "$NOTES_FIXTURE/stats.json"; }
 
-board_row() { board "$1"; parses "$1"; }
-
-# parses <row> [title] [area]: `notes row parse` answers it, and its form `board` writes (`own`), as chore(<area>): <title>,
-# by default chore(beta): A changelog (a lookup table, never the grammar: that lives in notes-cli alone)
-parses() {
-  local l
-  for l in "$1" "$(own "$1")"; do printf '%s\tchore\t%s\t%s\t1\n' "$l" "${3:-beta}" "${2:-A changelog}" >> "$NOTES_FIXTURE/row.parse"; done
-}
-
 # license_row: a second beta row that fails until LICENSE exists.
 license_row() { sed -i 's/^| beta | base | A changelog .*/&\n| beta | base | A license | `[ -f LICENSE ]` | engineering |/' "$STAGES_DOC"; }
 
@@ -96,14 +87,6 @@ rs_stub() {
   assert_failure 1
   assert_line --regexp '^error +rollup +meet the beta stage standard \(ptask add exit 0, no id\)$'
   assert_not_called 'drop'
-  # A sheet notes cannot parse fails the run rather than filing a twin of every row on it.
-  board_row '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
-  wrap_notes '"row "*' 1
-  : > "$NOTES_FIXTURE/calls.log"
-  PATH="$HOME/bin:$PATH" run "$CHECK" shooter --file
-  assert_failure 2
-  assert_output --partial 'notes row parse failed'
-  assert_not_called 'ptask'
 }
 
 @test "file: a rerun with the list as the check reads it writes nothing" {
@@ -175,8 +158,6 @@ $LI"
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   board "$(printf -- '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->\n%s\n- [ ] docs(docs): add a license file #low <!-- id:sh-3 -->\n%s' \
     "$(from '[ -f CHANGELOG.md ]')" "$(from '[ -f LICENSE ]')")"
-  parses '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
-  parses '- [ ] docs(docs): add a license file #low <!-- id:sh-3 -->' 'add a license file' docs
   run "$CHECK" shooter --file
   assert_success
   assert_line --regexp '^folded +sh-2 +A changelog \(into sh-7\)$'
@@ -187,7 +168,6 @@ $LI"
   # NEGATIVE CONTROL: a row folded into the rollup is no closed twin, so the next run keeps
   # its gap listed and writes nothing.
   board "$(rollup sh-7 beta low "$CL" "$LI"; printf -- '- [x] chore(beta): A changelog #size/s <!-- id:sh-2 dup:sh-7 -->\n%s' "$(from '[ -f CHANGELOG.md ]')")"
-  parses '- [x] chore(beta): A changelog #size/s <!-- id:sh-2 dup:sh-7 -->'
   : > "$NOTES_FIXTURE/calls.log"
   run "$CHECK" shooter --file
   assert_success
@@ -198,10 +178,8 @@ $LI"
 @test "file: a twin closed as dup of an open twin leaves the gap open, and the open one folds" {
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   board "$(printf -- '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->\n%s' "$(from '[ -f CHANGELOG.md ]')")"
-  parses '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
   mkdir -p "$LAB/agent/versions"
   printf -- '- [x] docs(docs): add a CHANGELOG #size/s <!-- id:sh-3 dup:sh-2 -->\n%s\n' "$(from '[ -f CHANGELOG.md ]')" > "$LAB/agent/versions/v0.0.1.md"
-  parses '- [x] docs(docs): add a CHANGELOG #size/s <!-- id:sh-3 dup:sh-2 -->' 'add a CHANGELOG' docs
   run "$CHECK" shooter --file
   assert_success
   assert_line --regexp '^filed +beta +A changelog$'
@@ -209,16 +187,14 @@ $LI"
   assert_line 'file: shooter #beta: 1 failing, 1 listed on sh-7 (1 new), 0 held by their own row, 0 closed or dropped, 0 met and closed, 1 folded'
   # The next run follows the chain: sh-3 into sh-2, sh-2 into the rollup; nothing is written.
   board "$(rollup sh-7 beta low "$CL"; printf -- '- [x] chore(beta): A changelog #size/s <!-- id:sh-2 dup:sh-7 -->\n%s' "$(from '[ -f CHANGELOG.md ]')")"
-  parses '- [x] chore(beta): A changelog #size/s <!-- id:sh-2 dup:sh-7 -->'
   : > "$NOTES_FIXTURE/calls.log"
   run "$CHECK" shooter --file
   assert_success
   assert_output --partial '1 failing, 1 listed on sh-7 (0 new), 0 held by their own row, 0 closed or dropped'
   assert_not_called 'ptask'
   # NEGATIVE CONTROL: a twin closed as dup of a row that is no twin hands the gap to that row: closed.
-  board '- [ ] feat(docs): release notes <!-- id:sh-9 -->'; parses '- [ ] feat(docs): release notes <!-- id:sh-9 -->' 'release notes' docs
+  board '- [ ] feat(docs): release notes <!-- id:sh-9 -->'
   printf -- '- [x] docs(docs): add a CHANGELOG #size/s <!-- id:sh-3 dup:sh-9 -->\n%s\n' "$(from '[ -f CHANGELOG.md ]')" > "$LAB/agent/versions/v0.0.1.md"
-  parses '- [x] docs(docs): add a CHANGELOG #size/s <!-- id:sh-3 dup:sh-9 -->' 'add a CHANGELOG' docs
   run "$CHECK" shooter --file
   assert_success
   assert_line --regexp '^closed +beta +A changelog$'
@@ -226,9 +202,6 @@ $LI"
   # A dup cycle, and a row that is its own dup, hold nothing: the gap stays closed.
   printf -- '- [x] docs(docs): add a CHANGELOG #size/s <!-- id:sh-3 dup:sh-4 -->\n%s\n- [x] chore(beta): A changelog #size/s <!-- id:sh-4 dup:sh-3 -->\n%s\n- [x] chore(beta): A changelog #size/s <!-- id:sh-5 dup:sh-5 -->\n%s\n' \
     "$(from '[ -f CHANGELOG.md ]')" "$(from '[ -f CHANGELOG.md ]')" "$(from '[ -f CHANGELOG.md ]')" > "$LAB/agent/versions/v0.0.1.md"
-  parses '- [x] docs(docs): add a CHANGELOG #size/s <!-- id:sh-3 dup:sh-4 -->' 'add a CHANGELOG' docs
-  parses '- [x] chore(beta): A changelog #size/s <!-- id:sh-4 dup:sh-3 -->'
-  parses '- [x] chore(beta): A changelog #size/s <!-- id:sh-5 dup:sh-5 -->'
   run "$CHECK" shooter --file
   assert_success
   assert_line --regexp '^closed +beta +A changelog$'
@@ -240,8 +213,6 @@ $LI"
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   board "$(printf -- '- [/] chore(beta): A changelog <!-- id:sh-2 -->\n%s\n- [ ] chore(beta): A license <!-- id:sh-3 -->\n%s\n  - [ ] fix(x): a child <!-- id:sh-4 -->' \
     "$(from '[ -f CHANGELOG.md ]')" "$(from '[ -f LICENSE ]')")"
-  parses '- [/] chore(beta): A changelog <!-- id:sh-2 -->'
-  parses '- [ ] chore(beta): A license <!-- id:sh-3 -->' 'A license'
   run "$CHECK" shooter --file
   assert_success
   assert_line --regexp '^open +beta +A changelog \(held by sh-2\)$'
@@ -250,8 +221,7 @@ $LI"
   assert_not_called 'ptask'
   # A human-sheet row, and an agent row with no from line (a hand-written twin), hold their gap too.
   printf -- '- [ ] chore(beta): A changelog <!-- id:sh-5 -->\n' >> "$LAB/README.md"
-  parses '- [ ] chore(beta): A changelog <!-- id:sh-5 -->'
-  board '- [ ] chore(beta): A license <!-- id:sh-6 -->'; parses '- [ ] chore(beta): A license <!-- id:sh-6 -->' 'A license'
+  board '- [ ] chore(beta): A license <!-- id:sh-6 -->'
   run "$CHECK" shooter --file
   assert_line --regexp '^open +beta +A changelog \(held by sh-5\)$'
   assert_line --regexp '^open +beta +A license \(held by sh-6\)$'
@@ -267,7 +237,7 @@ $LI"
 
 @test "file: a gap the human dropped or closed is never listed again, and a rollup closed by hand is not filed again" {
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
-  board_row '- [x] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 dropped: not this year -->'
+  board '- [x] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 dropped: not this year -->'
   run "$CHECK" shooter --file
   assert_success
   assert_line --regexp '^closed +beta +A changelog$'
@@ -276,13 +246,11 @@ $LI"
   # A row archived into a version note counts as well.
   board ''; mkdir -p "$LAB/agent/versions"
   printf '## Done rows\n- [x] chore(beta): A changelog #size/s <!-- id:sh-2 done:2026-10-01 pr:9 -->\n' > "$LAB/agent/versions/v0.0.9.md"
-  parses '- [x] chore(beta): A changelog #size/s <!-- id:sh-2 done:2026-10-01 pr:9 -->'
   run "$CHECK" shooter --file
   assert_line --regexp '^closed +beta +A changelog$'
   assert_not_called 'ptask'
   # NEGATIVE CONTROL: a row this check closed on a PASS is no closed twin: a regression is listed.
   printf '## Done rows\n- [x] chore(beta): A changelog #size/s <!-- id:sh-2 done:2026-10-01 check:project-stage-check shooter PASS 2026-10-01 -->\n' > "$LAB/agent/versions/v0.0.9.md"
-  parses '- [x] chore(beta): A changelog #size/s <!-- id:sh-2 done:2026-10-01 check:project-stage-check shooter PASS 2026-10-01 -->'
   run "$CHECK" shooter --file
   assert_line --regexp '^filed +beta +A changelog$'
   assert_called 'agent add chore(stage): meet the beta stage standard'
@@ -399,7 +367,7 @@ notes ptask shooter --owner agent drop sh-8 --dup sh-7"
 @test "file: an open agent row whose check now passes is closed by its id with the check as proof" {
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   printf '# log\n' > "$REPO/Assets/Games/Shooter/CHANGELOG.md"
-  board_row '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
+  board '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
   run "$CHECK" shooter --file
   assert_success
   assert_line --regexp '^met +sh-2 +A changelog$'
@@ -413,8 +381,6 @@ notes ptask shooter --owner agent drop sh-8 --dup sh-7"
   # NEGATIVE CONTROL: a human-sheet row and a closed row with the same title are never touched.
   : > "$NOTES_FIXTURE/calls.log"
   printf '# shooter\nVersion: v0.1.0 #dev\n\n## Tasks\n- [ ] chore(beta): A changelog <!-- id:sh-3 -->\n- [x] chore(beta): A changelog <!-- id:sh-4 -->\n' > "$LAB/README.md"
-  parses '- [ ] chore(beta): A changelog <!-- id:sh-3 -->'
-  parses '- [x] chore(beta): A changelog <!-- id:sh-4 -->'
   run "$CHECK" shooter --file
   assert_success
   assert_not_called 'done'
@@ -441,8 +407,6 @@ sheet() { printf '# shooter\nVersion: v0.1.0 #dev\n\n## Tasks\n%s\n' "$1" > "$LA
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   printf '# log\n' > "$REPO/Assets/Games/Shooter/CHANGELOG.md"
   sheet $'- [ ] chore(beta): A changelog #of/sh-1 #size/s #owner/agent <!-- id:sh-2 -->\n- [ ] chore(beta): A changelog #owner/human <!-- id:sh-3 -->'
-  parses '- [ ] chore(beta): A changelog #of/sh-1 #size/s #owner/agent <!-- id:sh-2 -->'
-  parses '- [ ] chore(beta): A changelog #owner/human <!-- id:sh-3 -->'
   run "$CHECK" shooter --file
   assert_success
   assert_line --regexp '^met +sh-2 +A changelog$'
@@ -453,7 +417,7 @@ sheet() { printf '# shooter\nVersion: v0.1.0 #dev\n\n## Tasks\n%s\n' "$1" > "$LA
 
 @test "file: --json reads a board past the kernel's 128 KB argument limit, not a quiet error" {
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
-  board_row '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
+  board '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
   awk 'BEGIN { pad = sprintf("%600s", ""); gsub(/ /, "x", pad); for (i = 0; i < 300; i++) print "- [ ] feat(ui): filler " i " " pad " <!-- id:sh-" (i + 10) " -->" }' >> "$LAB/README.md"
   [ "$(wc -c < "$LAB/README.md")" -gt 140000 ]
   run --separate-stderr "$CHECK" shooter --file --json
@@ -466,7 +430,7 @@ sheet() { printf '# shooter\nVersion: v0.1.0 #dev\n\n## Tasks\n%s\n' "$1" > "$LA
   sed -i 's/^| beta | base | A changelog .*/&\n| beta | game | A changelog | `false` | engineering |/' "$STAGES_DOC"
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   printf '# log\n' > "$REPO/Assets/Games/Shooter/CHANGELOG.md"
-  board_row '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
+  board '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
   run "$CHECK" shooter --file
   assert_line --regexp '^open +beta +A changelog \(held by sh-2\)$'
   assert_not_called 'done'
@@ -491,7 +455,6 @@ sheet() { printf '# shooter\nVersion: v0.1.0 #dev\n\n## Tasks\n%s\n' "$1" > "$LA
   license_row
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   board "$(rollup sh-7 beta low "$CL"; printf -- '- [ ] chore(beta): A license <!-- id:sh-3 -->\n%s' "$(from '[ -f LICENSE ]')")"
-  parses '- [ ] chore(beta): A license <!-- id:sh-3 -->' 'A license'
   wrap_notes '*"--owner agent edit sh-7 --brief"*' 1
   PATH="$HOME/bin:$PATH" run "$CHECK" shooter --file
   assert_failure 1
@@ -551,7 +514,6 @@ $LI"
   # NEGATIVE CONTROL: a row with a from line but no id cannot be dropped by id, so it holds its gap.
   rm "$REPO/Assets/Games/Shooter/CHANGELOG.md"
   board "$(printf -- '- [ ] chore(beta): A changelog\n%s' "$(from '[ -f CHANGELOG.md ]')")"
-  parses '- [ ] chore(beta): A changelog'
   run "$CHECK" shooter --file
   assert_success
   assert_line --regexp '^open +beta +A changelog \(held by a row with no id\)$'
@@ -585,7 +547,6 @@ $LI"
   jq '.trackers.shooter.not_applicable = [{"system":"docs","criterion":"An architecture doc","why":"w","until":"u"}]' "$PROJECT_MAP_FILE" > "$HOME/map.tmp" && mv "$HOME/map.tmp" "$PROJECT_MAP_FILE"
   local row='- [ ] chore(docs): An architecture doc #size/s <!-- id:sh-2 -->'
   board "$row"
-  parses "$row" 'An architecture doc' docs
   run "$CHECK" shooter --systems --file
   assert_success
   assert_line --regexp '^met +sh-2 +An architecture doc$'
@@ -610,9 +571,6 @@ $LI"
   local fr='  from project-stage-check shooter --file, systems.md docs, check: `[ -f ARCHITECTURE.md ]`'
   # The reworded title is its second was: line; the first is a session line joined into it.
   board "$(printf -- '%s\n%s\n  was: docs(docs): sketch the module map #from/sess-1\n  was: chore(docs): An architecture doc #size/s' "$row" "$fr")"
-  parses "$row" 'write the design notes' docs
-  parses '- [ ] docs(docs): sketch the module map #from/sess-1' 'sketch the module map' docs
-  parses '- [ ] chore(docs): An architecture doc #size/s' 'An architecture doc' docs
   run "$CHECK" shooter --systems --file
   assert_success
   assert_line --regexp '^closed +docs +An architecture doc$'
@@ -628,8 +586,6 @@ $LI"
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   local srow='- [x] chore(beta): keep a release log #of/sh-1 #size/s <!-- id:sh-3 dropped: not this year -->'
   board "$(printf -- '%s\n%s\n  was: chore(beta): A changelog #size/s' "$srow" "$(from '[ -f HISTORY.md ]')")"
-  parses "$srow" 'keep a release log'
-  parses '- [ ] chore(beta): A changelog #size/s'
   : > "$NOTES_FIXTURE/calls.log"
   run "$CHECK" shooter --file
   assert_success
@@ -657,7 +613,6 @@ $LI"
   # A second run finds its row open, and files nothing.
   row='- [ ] chore(docs): tool-canon: An architecture doc #of/sh-5 #size/s <!-- id:sh-9 -->'
   board "$(printf -- '%s\n  from project-stage-check tool-canon --file, tool-canon: systems.md docs, check: `[ -f docs/architecture.md ]`' "$row")"
-  parses "$row" 'tool-canon: An architecture doc' docs
   : > "$NOTES_FIXTURE/calls.log"
   run "$CHECK" tool-canon --systems --file
   assert_success
@@ -674,13 +629,11 @@ $LI"
 @test "file: --json keeps the report on stderr and prints the check of its target with the rows it filed" {
   # Declared dev, but an open beta epic raises the target past alpha: the JSON says beta.
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
-  board_row '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
+  board '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
   mkdir -p "$LAB/agent/versions"
   printf -- '- [x] chore(beta): A changelog #size/s <!-- id:sh-3 dropped: twin -->\n- [x] feat(ui): hand work <!-- id:sh-4 -->\n' > "$LAB/agent/versions/v0.0.9.md"
-  parses '- [x] chore(beta): A changelog #size/s <!-- id:sh-3 dropped: twin -->'
   # NEGATIVE CONTROL: a human-sheet twin and an agent row of another title count as neither.
   printf -- '- [ ] chore(beta): A changelog <!-- id:sh-5 -->\n' >> "$LAB/README.md"
-  parses '- [ ] chore(beta): A changelog <!-- id:sh-5 -->'
   run --separate-stderr "$CHECK" shooter --file --json
   assert_success
   [[ "$stderr" == *'file: shooter #beta: 1 failing, 0 listed, 0 held by their own row, 1 closed or dropped'* ]]
@@ -995,7 +948,7 @@ $LI"
 
 ## Requirements
 
-| dev | app, store | A brand sheet, by `docs-write`, `docs-write` again, `half-made` and `no-such-skill` | `regen-anchor.sh` marks it `STALE` | engineering |
+| dev | app, store | A brand sheet, by `docs-write`, `docs-write` again, `half-made` and `no-such-skill` | `sessions anchor` marks it `STALE` | engineering |
 EOF2
   run bash -c '"$0" --requirements --json | jq -c ".requirements[-1] | [.applies, .kind, .skills]"' "$CHECK"
   assert_success
