@@ -264,9 +264,11 @@ $2"; else stub_bin "$1" "$2"; fi
 }
 # stub_on_lan: getent answers hp-victus with the home address in setup's command-center env, so the launch env exports telemetry.
 stub_on_lan() { stub getent "echo '10.0.0.9        STREAM hp-victus.lan'"; }
-# stub_pr_files '<body>' -- forge-pr's `files [--lines] <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is
-# the repo's own. A path <body> prints with no `<count> TAB` before it reads as no count, so it locks (locks.rs `locked`).
-stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift; [ \"\$1\" != --lines ] || shift
+# stub_pr_files '<body>' -- gh's PR files read (`gh api repos/<owner/repo>/pulls/<N>/files ...`, which agent-core forge's
+# `files` runs in process) runs <body> ($1 the repo, $2 the number); every other gh call gets the stub's canned answers.
+# A path <body> prints with no `<count> TAB` before it reads as no count, so it locks (locks.rs `locked`).
+stub_pr_files() { gh_script "case \"\$1 \$2\" in 'api repos/'*/pulls/*/files) ;; *) STUB_FALLTHROUGH=1; return 0 ;; esac
+p=\${2#repos/}; n=\${p%/files}; set -- \"\${p%/pulls/*}\" \"\${n##*/}\"
 $1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
 # AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.
@@ -327,17 +329,6 @@ case "${args[0]}" in
         else echo "$d/summary.md"; fi ;;
       *) cat "$F/projects" 2>/dev/null ;;
     esac ;;
-  row)   # `row id`: the id of a line ending in an `<!-- id:<id> -->` marker, as the shared stub reads it; this stub's
-    # adds print none, so a filed row has no id and is not linked. Read as `row parse`, every add linked one made-up
-    # row, and two items on it are refused (story_owner, ar-8037).
-    [ "${args[1]:-}" != id ] || { sed -nE 's/.*<!--(.* )?id:([a-z0-9]+-[0-9]+)( [^>]*)?-->[[:space:]]*$/\2/p'; exit 0; }
-    # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json.
-    # A last line with no newline is a line too, as notes-cli reads it (add-run sends one bare).
-    while IFS= read -r l || [ -n "$l" ]; do
-      t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l"); a=$(sed -nE 's/^(- \[.\] )?[a-z]+\(([a-z0-9-]+)\):.*/\2/p' <<<"$l")
-      if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t%s\t%s\t1\n' "$t" "$a" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"
-      else printf -- '-\t-\t%s\t0\n' "$l"; fi
-    done ;;
   board)
     [[ " ${args[*]} " != *" --id "* ]] || [ ! -f "$F/board.id.fail" ] || { cat "$F/board.id.fail" >&2; exit 1; }
     # A fixture with board.sprints (one JSON array of the feed's `sprints`) adds them to the feed; without one it is [], as the real feed always carries it.
@@ -678,12 +669,12 @@ worktree_changing() {
   for f in "$@"; do mkdir -p "$wt/${f%/*}"; echo x > "$wt/$f"; done
 }
 
-# kinds_match <kinds.json> -- its keys are notes-cli's ROW_TYPES, no more and no fewer, and every
+# kinds_match <kinds.json> -- its keys are agent-core's ROW_TYPES, no more and no fewer, and every
 # entry carries the fields dispatch and shepherd read
 kinds_match() {
   local types keys
-  types=$(sed -n '/const ROW_TYPES/,/];/p' "$REPO_ROOT/.local/src/notes-cli/src/projects/shape.rs" | grep -oE '"[a-z]+"' | tr -d '"' | sort)
-  [ -n "$types" ] || { echo "no ROW_TYPES read from projects/shape.rs"; return 1; }
+  types=$(sed -n '/const ROW_TYPES/,/];/p' "$REPO_ROOT/.local/src/agent-core/src/md/grammar.rs" | grep -oE '"[a-z]+"' | tr -d '"' | sort)
+  [ -n "$types" ] || { echo "no ROW_TYPES read from agent-core md/grammar.rs"; return 1; }
   keys=$(jq -r 'keys[]' "$1" | sort)
   [ "$types" = "$keys" ] || { echo "kinds.json keys differ from ROW_TYPES:"; diff <(echo "$types") <(echo "$keys"); return 1; }
   jq -e 'to_entries | all(.value | (.rank | type) == "number" and (.entry | type) == "string"
@@ -739,6 +730,14 @@ two_items() {
   agent-queue add --project app --slug fix-app --priority low "fix the app"
 }
 
+# review_item: a runnable validate item `review` of app, its author closed ok.
+review_item() {
+  project app beta "$SANDBOX/repos/app"
+  started_item author '' '' '' '' done/2026-11-03 app
+  sed -i '/^---$/i status: ok' "$AGENT_QUEUE_DIR"/done/2026-11-03/*-author.md
+  agent-queue add --project app --slug review --tags validate --after author "validate author" >/dev/null
+}
+
 # cluster_red <projects>: those projects are cluster work and the k3s cluster reads red, so their items wait
 # (the hold scoped to a project).
 cluster_red() {
@@ -756,9 +755,6 @@ held_game_app_row() {
   cluster_red game
 }
 
-# state_counts <jq filter> -- that filter over the fleet state document's counts, as live_total reads them.
-state_counts() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$FLEET_STATE_FILE" | jq -c "$1"; }
-
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,
 # holding that many live sessions, written that long ago. On top sit a parked, a finished, the
 # shepherd's session and a codex and an opencode run, which the live count never holds.
@@ -775,15 +771,6 @@ fleet_state() {
 dispatch_sessions() {
   fleet_state "$@"
   jq -c '.sessions |= map(. + {by: "dispatch"})' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-}
-
-# line_state <working> <waiting> <project>: fleet_state's <working> sessions plus <waiting> of <project> whose
-# background shell is a gate waiting its landing turn (open_job queue, fleet-sessions live_wait).
-line_state() {
-  fleet_state "$1"
-  # bounded: a test fixture value
-  jq -c --argjson q "$2" --arg p "$3" '.sessions += [range($q) | {target: "lab/q:\(.)", bucket: "WORKING", project: $p, open_job: "queue"}]' \
-    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }
 
 # outcome: what the pass told fleet-liveness, through the real agent-proof.sh the sandbox links.
@@ -943,7 +930,7 @@ qitem() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md 2>/dev/null; }
 # pr_item <state> -- a board item on a gone session, its PR o/game#12 in <state> per the gh stub,
 # its row started, and the project's checkout a real clone whose origin/main holds one commit (OID).
 pr_item() {
-  # Named o/game.git: so_pr_dir trusts a checkout only when a remote has the ref's repo name.
+  # Named o/game.git: forge_pr::pr_dir trusts a checkout only when a remote has the ref's repo name.
   git init -q --bare "$SANDBOX/o/game.git"
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix crash (#12)"
@@ -1007,14 +994,14 @@ fix_ended() {
 }
 
 # steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`),
-# `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id> and `gh api .../check-runs/<id>/annotations`
+# `gh api .../actions/jobs/<id>` answering $NOTES_FIXTURE/job.<id> and `gh api .../check-runs/<id>/annotations`
 # answering $NOTES_FIXTURE/ann.<id> (ann writes one); a job with no file is one gh cannot read.
 # lost_rollup <head> <step conclusions of job 11>... writes them, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
 # lint passed; job 11 ran those steps (none: its runner was lost before it began) and failed a test, the gate ran two and failed on its needs.
 steps_gh() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
 case "$*" in
-api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; jq -r "$4" "$NOTES_FIXTURE/job.$id" ;;
+api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; cat "$NOTES_FIXTURE/job.$id" ;;
 api\ */check-runs/*/annotations*) id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id" ;;
 *"--json headRefOid,statusCheckRollup -q ."*) cat "$NOTES_FIXTURE/rollup.json" ;;
 *) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
@@ -1396,7 +1383,7 @@ EOF
 eval "set -- ${*: -1}"
 [ "$1 ${2%%=*}" != "env FLEET_PROBE_REPOS" ] || shift 2   # the probe runs as `env FLEET_PROBE_REPOS=<dirs> sh -c ...`
 case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || :
-  # ssh.wedge, when present, is the ssh dest _fh_ssh marks wedged once the probe has answered: a later call that ran past the deadline.
+  # ssh.wedge, when present, is the ssh dest host_ssh.rs marks wedged once the probe has answered: a later call that ran past the deadline.
   [ ! -e "$NOTES_FIXTURE/ssh.wedge" ] || [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || { mkdir -p "$FLEET_SSH_WEDGED_DIR"; : > "$FLEET_SSH_WEDGED_DIR/$(cat "$NOTES_FIXTURE/ssh.wedge")"; } ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; "awk /^btime "*) cat "$NOTES_FIXTURE/ssh.btime" 2>/dev/null || : ;; *) export HOME="${WORKER_HOME:-$HOME}"; "$@" ;; esac'
   # The worker's boot time (reap's booted_since) is ssh.btime, an epoch, and none without one: this machine's
   # /proc/stat would read every item started on the fixtures' 2026-11-03 as killed by a reboot.

@@ -43,8 +43,8 @@
 //! link_row), else the board row it was promoted from (`from: board:`), else no key: an item whose
 //! story row was never filed writes `row:` empty, and "" as a row broke judge-eval (ar-1551). The
 //! one definition agent-land, fleet-dispatch and judge-eval read, whatever the item's origin.
-//! `by` is who started the item's session, the one answer every reader takes (fleet-states.md
-//! Owners): dispatch (a dispatch run), resume (a restore), hand (a hand start through
+//! `by` is who started the item's session, the one answer every reader takes (owners.json
+//! row): dispatch (a dispatch run), resume (a restore), hand (a hand start through
 //! fleet-dispatch, a scratch send), ask (ask-resume's headless run of an answered ask, from:
 //! ask:<id>). An origin this map does not name reads as written; an item with no origin (a
 //! --running record, from: session or item:<slug>) has no `by`, which every reader takes as not

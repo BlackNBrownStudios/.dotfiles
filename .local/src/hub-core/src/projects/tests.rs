@@ -45,6 +45,7 @@ fn a_draft_project_is_not_queueable_unless_another_profile_has_it_past_draft() {
 use super::*;
 use crate::queue::fixture::task;
 use crate::tasks::{Project, Row};
+use agent_core::board_feed;
 use serde_json::json;
 
 #[test]
@@ -838,12 +839,12 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
             tiers: Some("Open 75 | Release epics 3 | Epic backlog 9".into()),
             ..Project::default()
         }],
-        rows: vec![Row {
+        rows: vec![Row::from(board_feed::Row {
             profile: "personal".into(),
             project: Some("trader".into()),
             requested: true,
-            ..Row::default()
-        }],
+            ..Default::default()
+        })],
         totals: Some(crate::tasks::Totals {
             open: 80,
             board: Some(crate::flow::tests::agents(75)),
@@ -934,27 +935,27 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
         items: vec![ready_old, ready_new, today, check, failed, before],
         ..Queue::default()
     };
-    let row = |state: &str, priority: &str| Row {
-        profile: "personal".into(),
-        project: Some("trader".into()),
-        state: state.into(),
-        priority: priority.into(),
-        ..Row::default()
+    let row = |state: &str, priority: &str| {
+        Row::from(board_feed::Row {
+            profile: "personal".into(),
+            project: Some("trader".into()),
+            state: state.into(),
+            priority: priority.into(),
+            ..Default::default()
+        })
     };
-    let feed = Feed {
+    let mut feed = Feed {
         rows: vec![
             row("open", "high"),
             row("doing", "urgent"),
             row("doing", "low"),
             row("open", ""),
             row("done", "high"),
-            Row {
-                version: Some("v0.1.0".into()),
-                ..row("doing", "high")
-            },
+            row("doing", "high"),
         ],
         ..Feed::default()
     };
+    feed.rows[5].wire.version = Some("v0.1.0".into());
     let p = build(&[st("trader", 3)], Some(&feed), &json!({}), Some(&q), now);
     let c = &p.cards[0];
     assert_eq!(

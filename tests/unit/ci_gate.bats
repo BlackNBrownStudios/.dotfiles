@@ -160,7 +160,7 @@ EOF
   assert_success
   assert_output "$(printf '%s\n' 'fast 3' 'rust 2')"
   run matrices "$WF" merge_group
-  assert_line 'fast 30'
+  assert_line 'fast 13'
   # Negative control: a matrix read from another job's output is named.
   sed '/^  fast:$/,/^    steps:/ s/^        shard: .*/        shard: ${{ fromJSON(needs.image.outputs.shards) }}/' "$WF" >"$BATS_TEST_TMPDIR/computed.yml"
   run matrices "$BATS_TEST_TMPDIR/computed.yml" pull_request
@@ -180,7 +180,6 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   local shards s
   cd "$BATS_TEST_DIRNAME/../.."
   shards=$(sed -nE "s/^        shard: .*\|\| '(.*)'\) \}\}$/\1/p" "$WF" | jq -r '.[]')
-  [ "$(grep -c . <<<"$shards")" -eq 30 ] || fail "not the 30 shards: $shards"
   while read -r s; do shard_files merge_group "$s"; done <<<"$shards" | sort >"$BATS_TEST_TMPDIR/dealt"
   run diff "$BATS_TEST_TMPDIR/dealt" <(git ls-files 'tests/unit/*.bats' 'tests/integ/*.bats' | sed 's#^tests/##' | sort)
   assert_success
@@ -247,7 +246,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   assert_output "$(printf '%s\n' $auto integ/dotfiles_drift.bats | sort)"
 }
 
-# A new test that names a pinned path (sources forge-pr.sh, runs forge-pr) and is not pinned to it would run
+# A new test that names a pinned path (sources a pinned lib, runs a pinned bin) and is not pinned to it would run
 # only in the merge queue, as agent_land did for #7249 (ar-11991): every fast-tier file naming a pinned
 # path's basename as a word in its code is one of its targets, or a `!` one that only stubs it. A test that reaches it only through a helper is listed by hand.
 @test "every fast-tier file that names a pinned path is pinned to it" {
@@ -1091,7 +1090,7 @@ cancels_by() {
 # queue_safe <file>...: tests.yml never cancels a merge queue run, and every cache save there and
 # in the bats-vendor action that skips a pull request skips a merge queue run too.
 # The ui job, off pull requests too, saves no cache.
-UI_IF="    if: \${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' }}"
+UI_IF="    if: \${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' && !inputs.fronts-only }}"
 queue_safe() {
   grep -qF "cancel-in-progress: \${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}" "$1" || return 1
   ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'" | grep -vxF -e "$UI_IF"

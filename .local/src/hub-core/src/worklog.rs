@@ -53,7 +53,7 @@ pub fn read(runner: &dyn Runner) -> Gathered {
 
 /// When a row finished, or when an open PR was opened.
 pub fn at(r: &Row) -> Option<&str> {
-    r.done_at().or(r.since.as_deref())
+    r.done_at().or(r.wire.since.as_deref())
 }
 
 /// The rows `window` keeps, failed first, then the open PRs, then the newest: the order a view

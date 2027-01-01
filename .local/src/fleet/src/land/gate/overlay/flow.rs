@@ -1,4 +1,4 @@
-//! The overlay gate over two sandbox repos, real git and the real forge-pr fetch. These were agent_land_overlay.bats
+//! The overlay gate over two sandbox repos, real git and the in-process agent-core forge fetch. These were agent_land_overlay.bats
 //! cases. The public repo's queue-doc.yml names one suite, ids.bats, a shell script that prints TAP (a fake bats runs it):
 //! every id the public code names is a row of the private repo, and with a `both` file every row an id (a fact checked
 //! both ways). Main names id a and private main has row a; the PR head names b too, and the private PR #7 adds row b.
@@ -24,6 +24,7 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         search: Box::new(|_, _| Ok(None)),
         queued: Box::new(|_| Ok(false)),
         said: RefCell::default(),
+        building: RefCell::default(),
     }
 }
 
@@ -58,12 +59,12 @@ fn g(dir: &str, args: &[&str]) -> String {
     git(&all).unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")))
 }
 
-/// A script for one case: a call through `fleet_base::output` to the sandbox repos' git, the real forge-pr fetch, the
+/// A script for one case: a call through `fleet_base::output` to the sandbox repos' git, the in-process forge fetch, the
 /// CI agent-core the gate copied in or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
 fn script() -> Script {
     let s = Script::new();
     s.real("git")
-        .real("forge-pr")
+        .real("agent-core forge ")
         .real("agent-core")
         .real("timeout");
     s
@@ -86,6 +87,8 @@ struct Fx {
     owners: Rc<RefCell<Vec<String>>>,
     repo: String,
     tweak: fn(&mut Conf),
+    /// The base tip the gate last refused on while a run builds it.
+    building: Option<String>,
 }
 
 /// A bare repo at TOP/NAME.git, cloned to TOP/NAME with FILE holding BODY pushed as main; the clone's path.
@@ -131,17 +134,12 @@ fn private_repo(top: &str) -> String {
     private
 }
 
-/// The vendored bats and the tools beside agent-land: the real forge-pr and its fetch lock under TOP.
+/// The vendored bats beside agent-land.
 fn tools(top: &str) {
     exe(&format!("{top}/vendor/bats-core/bin/bats"), BATS);
     for d in ["bats-support", "bats-assert"] {
         std::fs::create_dir_all(format!("{top}/vendor/{d}")).unwrap();
     }
-    let real = format!("{}/../../bin/forge-pr", env!("CARGO_MANIFEST_DIR"));
-    exe(
-        &format!("{top}/bin/forge-pr"),
-        &format!("#!/bin/sh\nWT_LOCK_DIR={top}/locks exec {real} \"$@\"\n"),
-    );
 }
 
 impl Fx {
@@ -168,6 +166,7 @@ impl Fx {
             owners: Rc::default(),
             repo: "o/r".into(),
             tweak: |_| {},
+            building: None,
         }
     }
 
@@ -240,6 +239,7 @@ impl Fx {
         });
         (self.tweak)(&mut conf);
         let got = checked(&self.c, &conf);
+        self.building = conf.building.take();
         (got, conf.said())
     }
 
@@ -459,6 +459,36 @@ fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refuse
             "{why}"
         );
     }
+}
+
+#[test]
+fn a_head_that_deletes_a_lib_a_private_script_still_sources_is_refused() {
+    // ar-13155: #8026 deleted .local/lib/forge-pr.sh while the private watch-companion-loop sourced it.
+    let mut f = Fx::new("ov-calls-lib");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        ".local/bin/caller",
+        "#!/usr/bin/env bash\n( . \"$HOME/.local/lib/tool\" || exit 1; tool_view )\n",
+    );
+    // Its review: the private model-lane, a Python script, runs bash that sources a lib by its path.
+    f.private_main_has(
+        ".claude/skills/lane/lane",
+        "#!/usr/bin/env python3\nrun([\"bash\", \"-c\", '. \"$HOME/.local/lib/tool\" && tool_view'])\n",
+    );
+    // A bare name in Python is data, not a call.
+    f.private_main_has(
+        ".local/bin/names",
+        "#!/usr/bin/env python3\nNAMES = [\"tool\"]\n",
+    );
+    f.head_deletes(".local/lib/tool", TOOL);
+    let why = f.refused();
+    for caller in [".local/bin/caller", ".claude/skills/lane/lane"] {
+        assert!(
+            why.contains(&format!("calls: private {caller} runs .local/lib/tool")),
+            "{why}"
+        );
+    }
+    assert!(!why.contains("private .local/bin/names"), "{why}");
 }
 
 #[test]
@@ -1051,6 +1081,58 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
 }
 
 #[test]
+fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_once_the_gate_ends() {
+    // ar-13054: gh left gh-artifact.*.zip in the tmpfs /tmp, 6.6G of them, and #8020 failed with ENOSPC
+    let mut f = Fx::new("ov-ci-tmp");
+    core_head(&f);
+    let s = script();
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    s.ok("actions/workflows/tests.yml", "");
+    let root = f.root();
+    let staged = Rc::new(RefCell::new(None));
+    let seen = Rc::clone(&staged);
+    s.effect("run download 11 ", move |args| {
+        let d = args.last().unwrap();
+        let tmp = Path::new(d).parent().unwrap().join("tmp.11");
+        assert!(tmp.is_dir(), "no per-run tmp dir {} for gh", tmp.display());
+        assert!(
+            tmp.starts_with(&root),
+            "{} is not under the cache {}",
+            tmp.display(),
+            root.display()
+        );
+        let zip = tmp.join("gh-artifact.123.zip");
+        put(&zip.display().to_string(), "zip");
+        *seen.borrow_mut() = Some(zip);
+        artifact(d, &fleet);
+    });
+    f.passed();
+    let zip = staged.borrow().clone().expect("the download ran");
+    assert!(!zip.exists(), "{} outlived the gate", zip.display());
+    assert!(f.clones_gone());
+}
+
+#[test]
+fn the_download_command_sets_gh_s_tmpdir_to_the_dir_given() {
+    let cmd = gh_cmd(
+        Some(Path::new("/c/agent-land/overlay.9/tmp.11")),
+        &["run", "download", "11"],
+    );
+    let env: Vec<_> = cmd.get_envs().collect();
+    assert_eq!(
+        env,
+        [(
+            std::ffi::OsStr::new("TMPDIR"),
+            Some(std::ffi::OsStr::new("/c/agent-land/overlay.9/tmp.11"))
+        )]
+    );
+    assert_eq!(gh_cmd(None, &["api", "x"]).get_envs().count(), 0);
+}
+
+#[test]
 fn a_ci_build_of_other_inputs_is_never_taken_the_gate_refuses_saying_why() {
     // ar-11875, ar-12458
     let mut f = Fx::new("ov-ci-other");
@@ -1230,7 +1312,7 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
             ],
         );
         let s = script();
-        s.ok("runs?branch=", &answer);
+        s.ok("runs?branch=", &answer).ok("runs/31/artifacts", "");
         s.ok("tests.yml/dispatches", "");
         no_ci(&s);
         let t = short(&base);
@@ -1239,6 +1321,9 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
             remedy.replace("{t}", t)
         );
         assert_eq!(f.refused(), want);
+        // The landing waits on a run that builds the tip, and on no run that ended.
+        let waits = remedy == started || remedy.contains("is building");
+        assert_eq!(f.building, waits.then(|| base.clone()));
         assert_eq!(
             s.count("api -X POST repos/o/r/actions/workflows/tests.yml/dispatches -f ref=main"),
             usize::from(remedy == started)
@@ -1308,7 +1393,8 @@ fn a_port_tip_whose_dispatched_run_is_building_or_failed_is_named_and_none_is_st
         let mut f = Fx::new("ov-port-run");
         let tip = onto_port(&mut f);
         let s = script();
-        s.ok("runs?branch=", &tip_runs(&[run]));
+        s.ok("runs?branch=", &tip_runs(&[run]))
+            .ok("runs/31/artifacts", "");
         port_runs(&s, &tip);
         let remedy = remedy.replace("{t}", short(&tip));
         assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));
@@ -1374,27 +1460,30 @@ fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_mai
 fn another_fetch_in_the_private_checkout_after_the_gates_own_leaves_the_gate_reading_the_heads_it_fetched(
 ) {
     // ar-11558: a fetch in the shared private checkout by another landing (dotfiles-autopull, wt) rewrites its FETCH_HEAD
-    // between the gate's fetch and its read. The forge-pr wrapper replays that interleave with no timing: right after each
+    // between the gate's fetch and its read. The script replays that interleave with no timing: right after each
     // gate fetch there, it fetches the other ref, main after the PR head and the PR head after main. Read from FETCH_HEAD,
     // private main reads as #7's head and the red head passes, or #7's head reads as main and it is "still red with #7
     // applied".
     let mut f = Fx::new("ov-interleave");
     f.private_pr(7);
-    let real = format!("{}/../../bin/forge-pr", env!("CARGO_MANIFEST_DIR"));
-    let (top, private) = (f.s.0.display().to_string(), f.private.clone());
-    exe(
-        &f.at("bin/forge-pr"),
-        &format!(
-            r#"#!/bin/sh
-WT_LOCK_DIR={top}/locks {real} "$@"; rc=$?
-case "$*" in
-  *refs/pull/7/head*) git -C {private} fetch -q origin main ;;
-  *main:*) git -C {private} fetch -q origin refs/pull/7/head ;;
-esac
-exit $rc
-"#
-        ),
-    );
+    let private = f.private.clone();
+    // Every other call runs for real, as in the cases that hold no script.
+    let s = Script::new();
+    s.real("");
+    let then = |after: &'static str| {
+        let private = private.clone();
+        move |args: &[String]| {
+            // The gate's own fetch, `timeout SECS git -C DIR fetch ...`, then the other landing's.
+            let own = fleet_base::status(std::process::Command::new("timeout").args(args));
+            assert!(
+                own.is_ok_and(|st| st.success()),
+                "the gate's fetch: {args:?}"
+            );
+            g(&private, &["fetch", "-q", "origin", after]);
+        }
+    };
+    s.effect("fetch -q origin +refs/pull/7/head:", then("main"))
+        .effect("fetch -q origin +main:", then("refs/pull/7/head"));
     let why = f.refused();
     assert!(!why.contains("still red with"), "{why}");
     assert!(

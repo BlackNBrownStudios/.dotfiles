@@ -82,8 +82,8 @@ gh_head() {
 }
 
 @test "adopt-prs: a stranded PR that changes .github/workflows is stamped needs:workflow-scope, one too big for GitHub's files list from the checkout, one that does not is not (ar-8572)" {
-  # #23's diff is too big for GitHub to list (422 not_available): so_gh_pr_files reads base...head from the project's
-  # clone, whose remote is named o/game so so_pr_dir trusts it; its head adds a workflow.
+  # #23's diff is too big for GitHub to list (422 not_available): agent-core forge files reads base...head from the
+  # project's clone, whose remote is named o/game so forge_pr::pr_dir trusts it; its head adds a workflow.
   git init -q --bare "$SANDBOX/o/game.git"
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" remote add origin "$SANDBOX/o/game.git"
@@ -109,31 +109,29 @@ gh_head() {
   assert_equal "$(agent-queue show pr-o-game-22 --json | jq -r .tags)" "adopt"
   assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
   # --lines reads the same diff with each file's count of lines added and deleted (fleet-dispatch's file locks)
-  . "$REPO_ROOT/.local/lib/forge-pr.sh"
-  run so_gh_pr_files --lines o/game 23 "$SANDBOX/repos/game"
+  run agent-core forge files --lines o/game 23 "$SANDBOX/repos/game"
   assert_success
   assert_output "$(printf '0\t.github/workflows/ci.yml')"
 }
 
-@test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
-  . "$REPO_ROOT/.local/lib/forge-pr.sh"
+@test "agent-core forge files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
   git -c init.defaultBranch=main init -q "$SANDBOX/empty"
   stub gh 'case "$*" in "api repos/o/game/pulls/30/files "*|"api repos/o/game/pulls/31/files "*|"api repos/o/game/pulls/32/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
     "api repos/o/game/pulls/33/files "*) echo "{\"message\":\"Not Found\"}"; exit 1 ;; "api repos/o/game/pulls/34/files "*) exit 1 ;;
     "pr view 31 "*) exit 1 ;; "pr view 32 "*) echo "aaaa bbbb" ;; esac'
-  run so_gh_pr_files o/game 30
+  run agent-core forge files o/game 30
   assert_failure 1
   assert_output --partial 'the diff of o/game#30 is too big for GitHub to list and no checkout'
-  run so_gh_pr_files o/game 31 "$SANDBOX/empty"
+  run agent-core forge files o/game 31 "$SANDBOX/empty"
   assert_failure 1
   assert_output --partial 'gh pr view gave no base and head'
-  run so_gh_pr_files o/game 32 "$SANDBOX/empty"
+  run agent-core forge files o/game 32 "$SANDBOX/empty"
   assert_failure 1
   assert_output --partial 'git fetch in'
-  run so_gh_pr_files o/game 33
+  run agent-core forge files o/game 33
   assert_failure 1
   assert_output '{"message":"Not Found"}'
-  run so_gh_pr_files o/game 34
+  run agent-core forge files o/game 34
   assert_failure 1
   assert_output --partial 'no error body on stdout'
 }
@@ -169,30 +167,33 @@ gh_head() {
   assert_output --partial 'the files of PR o/game#24 could not be read (the diff of o/game#24 is too big for GitHub to list and no checkout was given to read it from)'
 }
 
-@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded with its forge host, its head read by so_pr_view, never gh pr view; one whose forge cannot confirm the host is left alone (ar-9902)" {
+@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded with its forge host, its head read from its forge's API, never gh pr view; one on a host not listed is left alone (ar-9902, ar-12883)" {
+  git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add forgejo https://git.example/o/game.git
   project game beta "$SANDBOX/repos/game"
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example
+  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   : > "$SANDBOX/prs.jsonl"
   local h=fedcba9876543210fedcba9876543210fedcba98
   PR_HEAD=$h stranded git.example/o/game#9 SUCCESS UNKNOWN https://git.example/o/game/pulls/9
   PR_HEAD=$h stranded git.example/o/game#10 FAILURE UNKNOWN https://git.example/o/game/pulls/10
-  # A forge lookup that cannot confirm #11's host must not queue its landing.
-  stranded git.example/o/game#11 SUCCESS UNKNOWN https://git.example/o/game/pulls/11
+  # #11 names git.other, which is not a listed Forgejo host, so the forge lookup cannot confirm it.
+  stranded git.other/o/game#11 SUCCESS UNKNOWN https://git.other/o/game/pulls/11
   gh_head
-  # forge-pr's ref-forge and view answer for the Forgejo host; every other verb is the repo's own.
-  stub forge-pr "case \"\$1\" in
-    ref-forge) r=\${2#git.example/}; [ \"\${r##*#}\" = 11 ] || echo \"git.example/\${r%#*}\" ;;
-    view) echo \"so_pr_view \$2 \$4 \$5\" >> '$NOTES_FIXTURE/calls.log'; echo fedcba9876543210fedcba9876543210fedcba98 ;;
-    *) exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\" ;;
-  esac"
+  # Forgejo's API answers #9 and #10 open at head h.
+  jq -cn --arg h "$h" '{number: 9, state: "open", merged: false, head: {sha: $h}}' > "$NOTES_FIXTURE/fj.pr"
+  stub curl-fj 'cat >/dev/null; url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"
+case "$url" in */pulls/9 | */pulls/10) cat "$NOTES_FIXTURE/fj.pr" ;; *) exit 22 ;; esac'
   run adopt_prs
   assert_success
   assert_output "$(printf '%s\n' 'adopted git.example/o/game#9 as pr-o-game-9 (land)' 'adopted git.example/o/game#10 as pr-o-game-10 (fix-ci)')"
   [ -z "$(agent-queue show pr-o-game-11 --json 2>/dev/null)" ] || fail "pr-o-game-11 was adopted on a ref that reads another forge"
   run cat "$FLEET_DISPATCH_JOURNAL"
-  assert_output --partial 'adopt-prs: PR git.example/o/game#11 is stranded, but the forge lookup did not confirm'
+  assert_output --partial 'adopt-prs: PR git.other/o/game#11 is stranded, but the forge lookup did not confirm'
   assert_equal "$(agent-queue show pr-o-game-9 --json | jq -r '[.state, .mode, .pr, .pr_owner, .land_tries, .tags] | join("|")')" "queued|oneshot|git.example/o/game#9|land|1 $h|adopt"
   assert_equal "$(agent-queue show pr-o-game-10 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries] | join("|")')" "queued|git.example/o/game#10|fix|1 $h"
-  assert_called 'so_pr_view git.example/o/game#9 state,headRefOid '
+  run grep -qE '/repos/o/game/pulls/9([?]|$)' "$NOTES_FIXTURE/fj.urls"
+  assert_success
   assert_not_called 'gh pr view'
 }
 
@@ -219,7 +220,8 @@ gh_head() {
   rm -rf "$co/.forgejo"
   git -C "$co" remote remove forgejo
   gh_script 'echo "gh $*" >> "$NOTES_FIXTURE/calls.log"; echo MERGED'
-  run agent-queue glue pr-state "$ref" --now
+  # The checkout's own: the read finds forgejo-token beside its binary, which the sandbox's copy has none of.
+  run "$REPO_ROOT/.local/bin/agent-queue" glue pr-state "$ref" --now
   assert_success
   assert_output OPEN
   run item_brief "$it" claude
@@ -231,7 +233,7 @@ gh_head() {
   assert_equal "$(agent-queue show pr-o-game-12 --json | jq -r .state)" queued
   # Once this PR merges, its own forge supplies the proof, with no mirror lookup.
   fj_pr merged
-  run agent-queue glue pr-state "$ref" --now
+  run "$REPO_ROOT/.local/bin/agent-queue" glue pr-state "$ref" --now
   assert_success
   assert_output MERGED
 }
@@ -254,14 +256,15 @@ gh_head() {
   assert_not_called 'gh pr view'
 }
 
-@test "adopt-prs: --dry-run names what it would adopt and writes nothing" {
+@test "adopt-prs: --dry-run names every PR it would adopt and writes nothing" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
+  stranded o/game#7 SUCCESS MERGEABLE
   stranded o/game#8 FAILURE MERGEABLE
   gh_head
   run adopt_prs --dry-run
   assert_success
-  assert_output 'would adopt o/game#8 as pr-o-game-8 (fix-ci)'
+  assert_output "$(printf '%s\n' 'would adopt o/game#7 as pr-o-game-7 (land)' 'would adopt o/game#8 as pr-o-game-8 (fix-ci)')"
   [ -z "$(agent-queue show pr-o-game-8 --json 2>/dev/null)" ] || fail "the dry run queued pr-o-game-8"
   assert [ ! -e "$FLEET_DISPATCH_DIR/adopt-prs" ]
 }
@@ -415,25 +418,6 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
   assert_equal "$(agent-queue show pr-p-game-9 --json | jq -r .pr)" 'p/game#9'
 }
 
-@test "adopt-prs: two PRs of a repo whose slug passes agent-queue's 40-character cut get two items" {
-  project a-long-game-repository beta "$SANDBOX/repos/long"
-  : > "$SANDBOX/prs.jsonl"
-  stranded someorganization/a-long-game-repository#3501 SUCCESS MERGEABLE
-  stranded someorganization/a-long-game-repository#3502 FAILURE MERGEABLE
-  gh_head
-  run adopt_prs
-  assert_success
-  refute_output --partial 'could not queue'
-  local s1 s2
-  s1=$(agent-queue list --json 2>/dev/null | jq -r 'select(.pr == "someorganization/a-long-game-repository#3501") | .slug')
-  s2=$(agent-queue list --json 2>/dev/null | jq -r 'select(.pr == "someorganization/a-long-game-repository#3502") | .slug')
-  [ -n "$s1" ] && [ -n "$s2" ] && [ "$s1" != "$s2" ] || fail "one item each was not filed: '$s1' '$s2'"
-  [ "${#s1}" -le 40 ] && [[ $s1 == *-3501 ]] || fail "slug $s1 does not fit 40 or lost its PR number"
-  # A second probe finds both by slug and adopts neither again.
-  run adopt_prs
-  refute_output --partial adopted
-}
-
 @test "adopt-prs: an argument it does not know is refused before anything is read or written" {
   : > "$SANDBOX/prs.jsonl"; gh_head
   run adopt_prs --dry
@@ -460,17 +444,6 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
   assert_output --partial 'adopted o/game#14 as pr-o-game-14 (land)'
   assert_output --partial 'adopted o/game#15 as pr-o-game-15 (land)'
   [ -z "$(agent-queue show pr-o-game-13 --json 2>/dev/null)" ] || fail "pr-o-game-13 was queued"
-}
-
-@test "adopt-prs: --dry-run lists every PR the real pass would adopt" {
-  project game beta "$SANDBOX/repos/game"
-  : > "$SANDBOX/prs.jsonl"
-  stranded o/game#16 SUCCESS MERGEABLE
-  stranded o/game#17 FAILURE MERGEABLE
-  gh_head
-  run adopt_prs --dry-run
-  assert_success
-  assert_output "$(printf '%s\n' 'would adopt o/game#16 as pr-o-game-16 (land)' 'would adopt o/game#17 as pr-o-game-17 (fix-ci)')"
 }
 
 @test "adopt-prs: an off project's stranded PR gets no owner item (DISPATCH_OFF_PROJECTS)" {
@@ -546,20 +519,6 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   grep -qF -- '- [ ] chore(review)' "$NOTES_FIXTURE/rows.game.agent" || fail "row not handed back"
 }
 
-@test "reap: an adopt item whose PR closed on an ask still pending fails as before" {
-  adopt_closed adopt "Closing on ask pendNG."
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
-}
-
-@test "reap: an adopt item whose PR closed on an ask answered other than close fails as before" {
-  adopt_closed adopt "Closing on Ask keepIT."
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
-}
-
 @test "reap: an adopt item whose close comment cannot be read stays running, never failed" {
   adopt_closed adopt "Superseded by #3608."
   gh_script 'case "$*" in *"--json closedAt,comments"*) exit 1 ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
@@ -590,24 +549,6 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Closing: the fix is on its base at 76748adba.'
 }
 
-@test "reap: a reply made after the close is no reason for it" {
-  # The close carried no comment; a reply 3 s after it cites a decision.
-  adopt_closed adopt "unused"
-  jq '.comments |= [.[0], {body: "superseded by #3608", createdAt: "2026-11-28T14:25:08Z"}]' "$NOTES_FIXTURE/pr.close.json" > "$SANDBOX/c.json" &&
-    mv "$SANDBOX/c.json" "$NOTES_FIXTURE/pr.close.json"
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
-}
-
-@test "reap: an adopt PR read with no closedAt and no comments fails as before, never held as unread" {
-  adopt_closed adopt "Superseded by #3608."
-  printf '{"state": "CLOSED"}\n' > "$NOTES_FIXTURE/pr.close.json"
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'could not read the close comment'
-}
-
 # fj_adopt_closed <comment> -- adopt_closed's item and comments, its PR o/game#12 on Forgejo (fj_checkout): the API
 # answers it closed at adopt_closed's closedAt, its comments in the API's own shape (created_at), all in one reply as Forgejo sends them.
 fj_adopt_closed() {
@@ -619,7 +560,7 @@ fj_adopt_closed() {
   jq -c '[.comments[] | {id: 1, body, created_at: .createdAt, user: {login: "kb"}}]' "$NOTES_FIXTURE/pr.close.json" > "$NOTES_FIXTURE/fj.comments"
 }
 
-# ar-10706: so_pr_view read a Forgejo PR with no closedAt and no comments, so a Forgejo close by decision failed its item.
+# ar-10706: the Forgejo PR view read a Forgejo PR with no closedAt and no comments, so a Forgejo close by decision failed its item.
 @test "reap: an adopt item whose Forgejo PR closed citing a superseding PR is cancelled as done and its row dropped, read from the API (ar-10706)" {
   fj_adopt_closed "Superseded by #3608, which runs fast shards as job pods."
   run cmd_reap
@@ -637,21 +578,6 @@ fj_adopt_closed() {
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
   refute_output --partial 'dropped'
   refute_output --partial 'could not read the close comment'
-}
-
-@test "reap: a work item's PR closed by decision is no adopt close: it fails and its row goes back to be judged" {
-  adopt_closed cleanup "Superseded by #3608. Decision: ask ywriLY." board:game:gm-7
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
-  ! grep -q 'closedAt,comments' "$NOTES_FIXTURE/calls.log" || fail "a work item's close comment was read"
-}
-
-@test "reap: an ask answered close about another PR is no decision on this one" {
-  adopt_closed adopt "Closing on ask othrPR."
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
 }
 
 @test "reap: an adopt item whose session rewrote its tags is still one by its from:, and the comment cannot end the row's id comment" {

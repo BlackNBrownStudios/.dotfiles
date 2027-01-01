@@ -306,8 +306,8 @@ def check_writers(reg):
 
 def check_paths(reg, spelled):
     return check_pin(reg, "paths_pinned", len(spelled), "files spell a ~/.agent path",
-                     "resolve the store with store_dir (.local/lib/agent-store.sh) or "
-                     "agent_core::store::dir; `agent-store-check files` lists them")
+                     "resolve the store with store_dir (.local/lib/agent-store.sh), "
+                     "store_dir (.local/lib/agent_store.py) or agent_core::store::dir; `agent-store-check files` lists them")
 
 
 def count_report(reg, spelled):
