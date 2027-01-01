@@ -511,7 +511,8 @@ mod tests {
                 &chrono::Local::now().to_rfc3339(),
             ),
         );
-        assert!(mine.join(day(0)).exists());
+        assert!(segs(0).exists());
+        assert!(!mine.join(day(0)).exists());
         assert!(mine.join(day(KEEP_DAYS)).exists());
         assert!(!mine.join(day(KEEP_DAYS + 1)).exists());
         assert!(segs(KEEP_DAYS).exists());
