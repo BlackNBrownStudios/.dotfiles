@@ -437,19 +437,16 @@ mod tests {
     }
 
     fn board(id: &str, state: &str) -> Row {
-        Row {
-            wire: board_feed::Row {
-                profile: "bnb".into(),
-                project: Some("dotfiles".into()),
-                owner: Some("agent".into()),
-                state: state.into(),
-                id: Some(id.into()),
-                text: format!("fix(x): {id}"),
-                raw: format!("- [ ] {id}"),
-                ..Default::default()
-            },
-            ..Row::default()
-        }
+        Row::from(board_feed::Row {
+            profile: "bnb".into(),
+            project: Some("dotfiles".into()),
+            owner: Some("agent".into()),
+            state: state.into(),
+            id: Some(id.into()),
+            text: format!("fix(x): {id}"),
+            raw: format!("- [ ] {id}"),
+            ..Default::default()
+        })
     }
 
     fn item(slug: &str, state: State, row: Option<&str>) -> Item {

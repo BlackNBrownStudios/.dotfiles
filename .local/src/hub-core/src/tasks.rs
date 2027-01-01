@@ -151,6 +151,16 @@ pub struct Row {
     pub answer: Option<Shown>,
 }
 
+/// A feed row with nothing added to it yet.
+impl From<board_feed::Row> for Row {
+    fn from(wire: board_feed::Row) -> Row {
+        Row {
+            wire,
+            ..Row::default()
+        }
+    }
+}
+
 /// The sections in sheet order, then a row in none. `board` is the agent
 /// board's rows inside its budget; the human sheet has none.
 pub const SECTIONS: [&str; 7] = ["epics", "now", "next", "board", "backlog", WAITING, "done"];
@@ -502,6 +512,8 @@ mod tests;
 mod tree;
 mod under;
 pub use under::Under;
+#[cfg(test)]
+mod tree_tests;
 pub mod waiting;
 #[cfg(test)]
 mod wire_tests;

@@ -4,13 +4,12 @@ use crate::table::Val;
 
 #[test]
 fn a_row_offers_the_actions_its_owner_and_state_take() {
-    let row = |owner: &str, state: &str| Row {
-        wire: board_feed::Row {
+    let row = |owner: &str, state: &str| {
+        Row::from(board_feed::Row {
             owner: Some(owner.into()),
             state: state.into(),
             ..Default::default()
-        },
-        ..Row::default()
+        })
     };
     assert_eq!(
         row("agent", "open").actions(),
@@ -48,23 +47,17 @@ fn a_row_offers_the_actions_its_owner_and_state_take() {
 #[test]
 fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
     use crate::table::{Row as _, View};
-    let held = Row {
-        wire: board_feed::Row {
-            owner: Some("agent".into()),
-            state: "open".into(),
-            held_until: Some("2026-12-01T02:00".into()),
-            ..Default::default()
-        },
-        ..Row::default()
-    };
-    let open = Row {
-        wire: board_feed::Row {
-            owner: Some("agent".into()),
-            state: "open".into(),
-            ..Default::default()
-        },
-        ..Row::default()
-    };
+    let held = Row::from(board_feed::Row {
+        owner: Some("agent".into()),
+        state: "open".into(),
+        held_until: Some("2026-12-01T02:00".into()),
+        ..Default::default()
+    });
+    let open = Row::from(board_feed::Row {
+        owner: Some("agent".into()),
+        state: "open".into(),
+        ..Default::default()
+    });
     assert!(held.held() && !open.held());
     assert!(
         !held.actions().contains(&"start"),
@@ -128,9 +121,9 @@ fn the_version_column_sorts_by_release_number_with_games_after() {
     assert_eq!(release_order("v1.x"), "v1.x");
 }
 
-struct Fake {
-    out: Result<&'static str, &'static str>,
-    calls: RefCell<Vec<Vec<String>>>,
+pub(super) struct Fake {
+    pub(super) out: Result<&'static str, &'static str>,
+    pub(super) calls: RefCell<Vec<Vec<String>>>,
 }
 
 impl Runner for Fake {
@@ -150,8 +143,8 @@ pub(super) fn w(owner: &str, verb: Verb) -> Write {
 }
 
 fn rows() -> Feed {
-    let row = |project: &str, priority: &str, text: &str| Row {
-        wire: board_feed::Row {
+    let row = |project: &str, priority: &str, text: &str| {
+        Row::from(board_feed::Row {
             profile: "bnb".into(),
             project: Some(project.into()),
             owner: Some("agent".into()),
@@ -160,8 +153,7 @@ fn rows() -> Feed {
             text: text.into(),
             raw: format!("- [ ] {text}"),
             ..Default::default()
-        },
-        ..Default::default()
+        })
     };
     let mut f = Feed {
         rows: vec![
@@ -469,16 +461,15 @@ fn the_rows_table_filters_on_any_tag_and_each_chip() {
 
 #[test]
 fn closed_rows_run_by_the_day_they_closed_then_by_project() {
-    let done = |project: &str, closed: Option<&str>| Row {
-        wire: board_feed::Row {
+    let done = |project: &str, closed: Option<&str>| {
+        Row::from(board_feed::Row {
             state: "done".into(),
             section: Some("done".into()),
             project: Some(project.into()),
             closed: closed.map(Into::into),
             text: project.into(),
             ..Default::default()
-        },
-        ..Default::default()
+        })
     };
     let f = Feed {
         rows: rows().rows,
@@ -1437,85 +1428,4 @@ fn the_owner_decides_mine_and_open() {
     // NEGATIVE CONTROL: no row names a sheet any more, so `lane` is no column.
     assert_eq!(f.rows[0].val("lane"), Val::None);
     assert!(Row::FACETS.contains(&"owner") && !Row::FACETS.contains(&"lane"));
-}
-
-// The tree chip: per project, each epic then the rows under it, a story's subtasks under the
-// story, siblings in sheet order, then the rows under no epic; done rows and other projects'
-// parents never place an open row.
-/// Two epics with a story and a subtask, loose rows, a row under a closed epic, one under a
-/// parent on no sheet, one under a plain row, a cycle of `#of/` links and another project's row.
-fn tree_feed() -> Feed {
-    let fake = Fake {
-        out: Ok(r#"{"today":"2026-12-07","rows":[
-                {"project":"ar","owner":"agent","id":"ar-9","section":"next","rank":1,"text":"fix(x): loose"},
-                {"project":"ar","owner":"agent","id":"ar-5","section":"next","rank":2,"text":"feat(x): subtask","parent":"ar-3"},
-                {"project":"ar","owner":"human","id":"ar-1","type":"epic","section":"epics","rank":5,"text":"epic(x): one"},
-                {"project":"ar","owner":"human","id":"ar-2","type":"epic","section":"epics","rank":3,"text":"epic(y): two"},
-                {"project":"ar","owner":"agent","id":"ar-3","section":"now","rank":9,"text":"feat(x): story","parent":"ar-1"},
-                {"project":"ar","owner":"human","id":"ar-4","section":"next","rank":1,"text":"feat(x): second story","parent":"ar-1"},
-                {"project":"ar","owner":"agent","id":"ar-6","section":"next","rank":4,"text":"feat(y): under two","parent":"ar-2"},
-                {"project":"ar","owner":"agent","id":"ar-8","section":"next","rank":3,"text":"feat(x): elsewhere","parent":"zz-1"},
-                {"project":"ar","owner":"agent","id":"ar-11","section":"next","rank":6,"text":"feat(z): under a closed epic","parent":"ar-10"},
-                {"project":"ar","owner":"agent","id":"ar-12","section":"next","rank":7,"text":"fix(c): loop a","parent":"ar-13"},
-                {"project":"ar","owner":"agent","id":"ar-13","section":"next","rank":8,"text":"fix(c): loop b","parent":"ar-12"},
-                {"project":"ar","owner":"agent","id":"ar-14","section":"next","rank":5,"text":"fix(d): plain root"},
-                {"project":"ar","owner":"agent","id":"ar-15","section":"next","rank":2,"text":"fix(d): under a plain root","parent":"ar-14"},
-                {"project":"ab","owner":"agent","id":"ab-1","section":"next","rank":1,"text":"fix(o): another project"}],
-                "done":[
-                {"project":"ar","owner":"human","id":"ar-10","type":"epic","section":"done","state":"done","text":"epic(z): shipped"},
-                {"project":"ar","owner":"agent","id":"ar-7","section":"done","state":"done","text":"feat(x): closed","parent":"ar-1"}]}"#),
-        calls: RefCell::default(),
-    };
-    feed(&fake).unwrap()
-}
-
-#[test]
-fn the_tree_chip_lists_each_projects_open_rows_epic_story_subtask() {
-    use crate::table::View;
-    let f = tree_feed();
-    let rows = f.board_rows(None);
-    let view = View::new::<Row>("", "tree", "", "");
-    assert!(view.sorted::<Row>(), "Board names each row's section");
-    let tree: Vec<(String, usize)> = view
-        .apply(&rows)
-        .iter()
-        .map(|r| (r.wire.id.clone().unwrap(), r.depth))
-        .collect();
-    let want = [
-        ("ab-1", 0),
-        ("ar-2", 0),
-        ("ar-6", 1),
-        ("ar-1", 0),
-        ("ar-3", 1),
-        ("ar-5", 2),
-        ("ar-4", 1),
-        ("ar-11", 1),
-        ("ar-9", 0),
-        ("ar-8", 0),
-        ("ar-14", 0),
-        ("ar-15", 1),
-        ("ar-12", 0),
-        ("ar-13", 0),
-    ];
-    let got: Vec<(&str, usize)> = tree.iter().map(|(i, d)| (i.as_str(), *d)).collect();
-    // A closed epic is not on the chip, but its open row still hangs one level under it; a parent
-    // in no sheet or a cycle of #of/ links leaves a row loose, and a row under a loose row lists
-    // with it, not in the epics' run.
-    assert_eq!(got, want);
-    // NEGATIVE CONTROL: a sort the human picks wins over the tree's own order.
-    let by_id: Vec<String> = View::new::<Row>("", "tree", "id", "asc")
-        .apply(&rows)
-        .iter()
-        .filter_map(|r| r.wire.id.clone())
-        .collect();
-    assert_eq!(by_id[0], "ab-1");
-    assert_eq!(by_id[1], "ar-1");
-    assert!(!View::new::<Row>("", OPEN_ROWS, "", "").sorted::<Row>());
-    // The owner query narrows the tree like any chip.
-    let human: Vec<String> = View::new::<Row>("owner:human", "tree", "", "")
-        .apply(&rows)
-        .iter()
-        .filter_map(|r| r.wire.id.clone())
-        .collect();
-    assert_eq!(human, ["ar-2", "ar-1", "ar-4"]);
 }

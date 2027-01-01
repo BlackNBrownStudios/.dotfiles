@@ -144,10 +144,7 @@ fn row_page(
         section("Row", row_parts(&row)),
         section("Work", work(&items, &since)),
         section("Cost", vec![cost(&items)]),
-        section(
-            "PRs, CI",
-            prs(row.wire.prs.iter().map(String::as_str), &items),
-        ),
+        section("PRs, CI", prs(&row.wire.prs, &items)),
         section("Close", close(Some(&row), &items)),
     ];
     TaskPage {
@@ -232,7 +229,7 @@ fn item_page(item: Item, now: i64) -> TaskPage {
             ),
             section("Work", work(&items, &Since::default())),
             section("Cost", vec![cost(&items)]),
-            section("PRs, CI", prs(std::iter::empty(), &items)),
+            section("PRs, CI", prs(&[], &items)),
             section("Close", close(None, &items)),
         ],
         errors: vec![],
@@ -442,9 +439,10 @@ fn cost(items: &[Item]) -> Part {
 }
 
 /// Each PR the row's marker or an item names, once, and that PR's CI runs.
-fn prs<'a>(row: impl Iterator<Item = &'a str>, items: &'a [Item]) -> Vec<Part> {
+fn prs(row: &[String], items: &[Item]) -> Vec<Part> {
     let mut seen: Vec<&str> = vec![];
-    for pr in row.chain(items.iter().flat_map(Item::pr_refs)) {
+    let of_row = row.iter().map(String::as_str);
+    for pr in of_row.chain(items.iter().flat_map(Item::pr_refs)) {
         if !seen.contains(&pr) {
             seen.push(pr);
         }

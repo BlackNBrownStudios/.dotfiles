@@ -1249,15 +1249,12 @@ fn home_problems(reg: &serde_json::Value) -> Vec<String> {
         }
         // The backlog is open agent board rows, so its actions are the Board's row verbs.
         let board = if id == "backlog" {
-            crate::tasks::Row {
-                wire: board_feed::Row {
-                    state: "open".into(),
-                    owner: Some("agent".into()),
-                    id: Some("ar-1".into()),
-                    ..Default::default()
-                },
+            crate::tasks::Row::from(board_feed::Row {
+                state: "open".into(),
+                owner: Some("agent".into()),
+                id: Some("ar-1".into()),
                 ..Default::default()
-            }
+            })
             .actions()
         } else {
             Vec::new()
@@ -1376,16 +1373,15 @@ fn intake_says_nothing_about_a_daily_cap() {
 /// Two agent board rows, a human one, one closed today and an item in each live queue state.
 fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
     use crate::tasks::{self, Feed, Row, Sources};
-    let row = |id: &str, owner: &str, state: &str| Row {
-        wire: board_feed::Row {
+    let row = |id: &str, owner: &str, state: &str| {
+        Row::from(board_feed::Row {
             project: Some("dotfiles".into()),
             owner: Some(owner.into()),
             state: state.into(),
             id: Some(id.into()),
             closed: (state == "done").then(|| today.to_string()),
             ..Default::default()
-        },
-        ..Row::default()
+        })
     };
     let feed = Feed {
         day: today.into(),

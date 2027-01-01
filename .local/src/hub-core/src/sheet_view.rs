@@ -321,22 +321,19 @@ mod tests {
     }
 
     fn row(id: &str, section: &str, rank: u64, weight: u32) -> Row {
-        Row {
-            wire: board_feed::Row {
-                profile: "personal".into(),
-                project: Some("db".into()),
-                owner: Some("agent".into()),
-                id: Some(id.into()),
-                text: format!("row {id} #size/s"),
-                section: Some(section.into()),
-                rank,
-                weight,
-                sheet: "/n/db/README.md".into(),
-                line: rank as usize,
-                ..Default::default()
-            },
-            ..Row::default()
-        }
+        Row::from(board_feed::Row {
+            profile: "personal".into(),
+            project: Some("db".into()),
+            owner: Some("agent".into()),
+            id: Some(id.into()),
+            text: format!("row {id} #size/s"),
+            section: Some(section.into()),
+            rank,
+            weight,
+            sheet: "/n/db/README.md".into(),
+            line: rank as usize,
+            ..Default::default()
+        })
     }
 
     fn stats(closed_weight_28d: u32, filed_weight_28d: u32) -> Stats {

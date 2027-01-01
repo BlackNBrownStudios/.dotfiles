@@ -230,8 +230,8 @@ mod tests {
     use agent_core::board_feed;
 
     fn fixture() -> Feed {
-        let row = |project: &str, priority: &str, text: &str| Row {
-            wire: board_feed::Row {
+        let row = |project: &str, priority: &str, text: &str| {
+            Row::from(board_feed::Row {
                 section: Some(if priority == "low" { "board" } else { "next" }.into()),
                 rank: text.len() as u64,
                 profile: "bnb".into(),
@@ -242,8 +242,7 @@ mod tests {
                 text: text.into(),
                 raw: format!("- [ ] {text}"),
                 ..Default::default()
-            },
-            ..Default::default()
+            })
         };
         Feed {
             day: "2026-11-06".into(),

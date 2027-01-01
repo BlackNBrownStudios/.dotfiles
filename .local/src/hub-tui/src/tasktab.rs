@@ -682,8 +682,9 @@ pub(crate) mod tests {
     use crate::fit::plain;
     use agent_core::board_feed;
 
-    pub fn fixture() -> Feed {
-        let row = |profile: &str, project: Option<&str>, owner: &str, prio: &str, text: &str| Row {
+    /// One open row on a sheet of `profile`, in the section its priority names.
+    fn sheet_row(profile: &str, project: Option<&str>, owner: &str, prio: &str, text: &str) -> Row {
+        Row {
             wire: board_feed::Row {
                 section: Some(
                     match prio {
@@ -706,7 +707,10 @@ pub(crate) mod tests {
             },
             title: hub_core::display::Shown::title(text),
             ..Default::default()
-        };
+        }
+    }
+
+    pub fn fixture() -> Feed {
         Feed {
             day: "2026-11-04".into(),
             projects: vec![
@@ -724,12 +728,12 @@ pub(crate) mod tests {
                 },
             ],
             rows: vec![
-                row("personal", Some("garden"), "human", "low", "water the beds"),
-                row("bnb", Some("demo"), "human", "urgent", "fix the menu"),
-                row("bnb", Some("demo"), "agent", "high", "sweep the logs"),
+                sheet_row("personal", Some("garden"), "human", "low", "water the beds"),
+                sheet_row("bnb", Some("demo"), "human", "urgent", "fix the menu"),
+                sheet_row("bnb", Some("demo"), "agent", "high", "sweep the logs"),
             ],
             done: vec![{
-                let mut r = row("bnb", Some("demo"), "agent", "high", "ship the title");
+                let mut r = sheet_row("bnb", Some("demo"), "agent", "high", "ship the title");
                 r.wire.state = "done".into();
                 r.wire.section = Some("done".into());
                 r.wire.closed = Some("2026-11-03".into());

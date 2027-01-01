@@ -12,21 +12,17 @@ fn fixture_row(owner: &str, state: &str, ty: &str, gate: &str) -> Row {
         ("epic", _) => "epics",
         _ => "board",
     };
-    Row {
-        wire: board_feed::Row {
-            owner: Some(owner.into()),
-            state: state.into(),
-            r#type: Some(ty.into()),
-            section: Some(section.into()),
-            held_until: (gate.starts_with("at/") && state != "done")
-                .then(|| "2099-12-31T00:00".into()),
-            parked: gate.starts_with("hold/row-") && state == "open",
-            // notes places a row its sheet marks doing with no record at all.
-            group: agent_core::board_count::place(state == "doing", "ar", "ar-1", None),
-            ..Default::default()
-        },
-        ..Row::default()
-    }
+    Row::from(board_feed::Row {
+        owner: Some(owner.into()),
+        state: state.into(),
+        r#type: Some(ty.into()),
+        section: Some(section.into()),
+        held_until: (gate.starts_with("at/") && state != "done").then(|| "2099-12-31T00:00".into()),
+        parked: gate.starts_with("hold/row-") && state == "open",
+        // notes places a row its sheet marks doing with no record at all.
+        group: agent_core::board_count::place(state == "doing", "ar", "ar-1", None),
+        ..Default::default()
+    })
 }
 
 // The `open` chip is the tiers line's Open: notes-cli counts it (`board::FeedRow::on_agent_board`)
@@ -84,15 +80,12 @@ fn the_open_chip_matches_the_shared_agent_board_fixture() {
 
 /// An open row no pass has placed.
 fn sheet_row(owner: &str) -> Row {
-    Row {
-        wire: board_feed::Row {
-            owner: Some(owner.into()),
-            sheet: "/lab/ar/tasks.md".into(),
-            state: "open".into(),
-            ..Default::default()
-        },
-        ..Row::default()
-    }
+    Row::from(board_feed::Row {
+        owner: Some(owner.into()),
+        sheet: "/lab/ar/tasks.md".into(),
+        state: "open".into(),
+        ..Default::default()
+    })
 }
 
 /// `row` with its feed fields changed by `set`.

@@ -199,13 +199,10 @@ mod tests {
     /// The key and task cells open the task's page; the other cells keep their own links.
     #[test]
     fn the_key_and_task_open_the_task_page() {
-        let r = Row {
-            wire: board_feed::Row {
-                id: Some("ar-6518".into()),
-                ..Default::default()
-            },
-            ..Row::default()
-        };
+        let r = Row::from(board_feed::Row {
+            id: Some("ar-6518".into()),
+            ..Default::default()
+        });
         let c = cells(&r);
         let page = Some("#projects/rows/ar-6518");
         assert_eq!((c[2].href.as_deref(), c[3].href.as_deref()), (page, page));

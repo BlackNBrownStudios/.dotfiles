@@ -528,12 +528,9 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
         ..Default::default()
     };
     let mut feed = board().unwrap();
-    feed.rows
-        .iter_mut()
-        .find(|r| r.wire.id.as_deref() == Some("tr-9"))
-        .unwrap()
-        .wire
-        .parent = Some("tr-1".into());
+    let mut rows = feed.rows.iter_mut();
+    let tr9 = rows.find(|r| r.wire.id.as_deref() == Some("tr-9"));
+    tr9.unwrap().wire.parent = Some("tr-1".into());
     // The epic's own row names its system, the area the chip groups running work by.
     let mut epic = sheet("tr-1", "agent", "epic", "high", "2026-11-01");
     epic.wire.area = Some("data".into());
@@ -831,20 +828,17 @@ fn needs_you_lists_only_what_the_human_owns_and_ranks_from_one() {
 }
 
 fn sheet(id: &str, owner: &str, ty: &str, priority: &str, since: &str) -> Row {
-    Row {
-        wire: board_feed::Row {
-            project: Some("trader".into()),
-            owner: Some(owner.into()),
-            r#type: Some(ty.into()),
-            state: "open".into(),
-            priority: priority.into(),
-            id: Some(id.into()),
-            text: format!("{ty}(markets): do {id} #{priority}"),
-            since: Some(since.into()),
-            ..Default::default()
-        },
-        ..Row::default()
-    }
+    Row::from(board_feed::Row {
+        project: Some("trader".into()),
+        owner: Some(owner.into()),
+        r#type: Some(ty.into()),
+        state: "open".into(),
+        priority: priority.into(),
+        id: Some(id.into()),
+        text: format!("{ty}(markets): do {id} #{priority}"),
+        since: Some(since.into()),
+        ..Default::default()
+    })
 }
 
 fn board() -> Result<Feed, String> {
@@ -1285,8 +1279,8 @@ fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
         {"id": "a5", "project": "repo", "question": "Started?", "kind": "question",
          "judge_level": "fleet", "created": 1793894400},
     ]);
-    let waiting = |id: &str, on: &str| Row {
-        wire: board_feed::Row {
+    let waiting = |id: &str, on: &str| {
+        Row::from(board_feed::Row {
             id: Some(id.into()),
             state: "open".into(),
             group: Some(RowGroup {
@@ -1295,17 +1289,13 @@ fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
                 on: on.into(),
             }),
             ..Default::default()
-        },
-        ..Row::default()
+        })
     };
-    let started = Row {
-        wire: board_feed::Row {
-            id: Some("ar-3".into()),
-            state: "doing".into(),
-            ..Default::default()
-        },
-        ..Row::default()
-    };
+    let started = Row::from(board_feed::Row {
+        id: Some("ar-3".into()),
+        state: "doing".into(),
+        ..Default::default()
+    });
     let feed = Ok(Feed {
         // One row on Ab2 alone, one on Ab2 and another ask, one on an ask that is not pending;
         // the feed lowercases tags, so `on` names Ab2 as ab2.

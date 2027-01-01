@@ -4,7 +4,8 @@ use super::*;
 fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     use crate::tasks::{Feed, Row};
     let r = |id: &str, section: &str, rank: u64| Row {
-        wire: board_feed::Row {
+        title: crate::display::Shown::name(&format!("row {id}")),
+        ..Row::from(board_feed::Row {
             profile: "personal".into(),
             project: Some("db".into()),
             owner: Some("agent".into()),
@@ -13,10 +14,10 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
             section: Some(section.into()),
             rank,
             ..Default::default()
-        },
-        title: crate::display::Shown::name(&format!("row {id}")),
-        ..Default::default()
+        })
     };
+    let mut closed = r("db-9", "done", 9);
+    (closed.wire.state, closed.wire.closed) = ("done".into(), Some("2026-11-18".into()));
     // The big number and doing are the feed's `totals` (notes' one count), never a recount
     // of the rows the card ranks.
     let mut f = Feed {
@@ -34,12 +35,7 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
             r("db-4", "backlog", 4),
             r("db-5", "next", 5),
         ],
-        done: vec![{
-            let mut r = r("db-9", "done", 9);
-            r.wire.state = "done".into();
-            r.wire.closed = Some("2026-11-18".into());
-            r
-        }],
+        done: vec![closed],
         ..Default::default()
     };
     f.rows[0].wire.state = "doing".into();

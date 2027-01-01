@@ -60,20 +60,9 @@ fn check_of(v: &Value) -> Option<String> {
         .map(|ci| format!("CI {}", ci.to_lowercase()))
 }
 
-fn pr_of<Tz: TimeZone>(v: &Value, open: bool, tz: &Tz) -> Option<Pr>
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let url = v["url"].as_str()?;
-    let key = url_key(url)?;
-    let number = key.rsplit_once('#')?.1.to_string();
-    let repo = v["repo"].as_str().unwrap_or("").to_string();
-    let said = v["title"].as_str().unwrap_or("");
-    let title = crate::text::clean(said);
-    let kind = title.kind.clone();
-    let shown = title.shown();
-    let time = |k: &str| v[k].as_str().and_then(|t| local(t, tz));
-    let base = if open {
+/// The row fields an open or a merged PR sets from its state alone.
+fn state_row(v: &Value, open: bool, time: impl Fn(&str) -> Option<String>) -> Row {
+    if open {
         Row {
             wire: board_feed::Row {
                 state: "open".into(),
@@ -96,7 +85,23 @@ where
             finished: time("merged_at"),
             ..Row::default()
         }
-    };
+    }
+}
+
+fn pr_of<Tz: TimeZone>(v: &Value, open: bool, tz: &Tz) -> Option<Pr>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let url = v["url"].as_str()?;
+    let key = url_key(url)?;
+    let number = key.rsplit_once('#')?.1.to_string();
+    let repo = v["repo"].as_str().unwrap_or("").to_string();
+    let said = v["title"].as_str().unwrap_or("");
+    let title = crate::text::clean(said);
+    let kind = title.kind.clone();
+    let shown = title.shown();
+    let time = |k: &str| v[k].as_str().and_then(|t| local(t, tz));
+    let base = state_row(v, open, time);
     let row = Row {
         wire: board_feed::Row {
             project: Some(boards::pr_project(v)),

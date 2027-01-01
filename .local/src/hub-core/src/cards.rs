@@ -1179,15 +1179,12 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     c.list(
         head,
         look.into_iter().map(|(r, level)| {
-            let place = r.wire.project.as_deref().unwrap_or(&r.wire.profile);
-            let section = crate::tasks::section_title(r.wire.section.as_deref()).to_lowercase();
-            let due = r
-                .wire
-                .due
-                .as_deref()
-                .map(|d| format!(", due {}", crate::text::short_day(d)))
-                .unwrap_or_default();
-            let link = match (&r.wire.id, &r.wire.project) {
+            let w = &r.wire;
+            let place = w.project.as_deref().unwrap_or(&w.profile);
+            let section = crate::tasks::section_title(w.section.as_deref()).to_lowercase();
+            let due = w.due.as_deref().map(crate::text::short_day);
+            let due = due.map(|d| format!(", due {d}")).unwrap_or_default();
+            let link = match (&w.id, &w.project) {
                 (Some(id), _) => Some(Link::to(crate::links::Kind::Row, id.clone())),
                 (None, Some(p)) => Some(Link::to(crate::links::Kind::Project, p.clone())),
                 _ => None,

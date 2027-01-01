@@ -19,14 +19,13 @@ fn a_human_row_goes_to_the_ai_lane_by_its_id() {
     let audit = w("human", lane("nc-160")).audit_entry("me", "web");
     assert_eq!(audit.verb, "board.lane-moved");
     // The button: an open human row with an id, never an agent row, a closed row or one with no id.
-    let row = |owner: &str, state: &str, id: Option<&str>| Row {
-        wire: board_feed::Row {
+    let row = |owner: &str, state: &str, id: Option<&str>| {
+        Row::from(board_feed::Row {
             owner: Some(owner.into()),
             state: state.into(),
             id: id.map(str::to_string),
             ..Default::default()
-        },
-        ..Row::default()
+        })
     };
     assert!(row("human", "open", Some("nc-160"))
         .actions()
