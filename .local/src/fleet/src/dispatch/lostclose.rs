@@ -3,13 +3,12 @@
 //! (crate::lost_closes), so a row the KPI names is a row the reap works.
 
 use super::closers::{close_row, tell};
-use super::promote_tags::title_of;
 use super::{key_text, sys, verbs};
 use crate::lost_closes::{lost_closes, Landings};
 use crate::planlinks::{Commands, Feeds};
 use crate::store_sync::renumber::words_of;
+use agent_core::md;
 use fleet_base::clock;
-use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::cmp::Reverse;
 
@@ -69,10 +68,7 @@ fn landings(rows: Vec<(String, &Value)>) -> Vec<Value> {
 /// renumbered the item's own, and a landed telemetry fix named an open payments bug (pmp-639).
 /// measured: 1407 of 1441 landed items match their row so, and 20 of 10,000 random pairs (2027-01-01).
 pub(super) fn same_work(it: &Value, line: &str) -> bool {
-    let subject = |s: &str| {
-        let kind = Ere::new(r"^[a-z]+(\([^)]*\))?!?: *");
-        words_of(&kind.replace(&title_of(s), "", false))
-    };
+    let subject = |s: &str| words_of(&md::row_title(s));
     let title = match key_text(it, "title") {
         t if t.is_empty() => key_text(it, "task")
             .lines()
