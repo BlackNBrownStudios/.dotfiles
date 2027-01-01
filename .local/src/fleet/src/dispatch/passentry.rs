@@ -107,6 +107,9 @@ fn run_pass(pass: &mut Pass, rest: &[&str]) -> i32 {
     if past {
         let _ = std::fs::remove_file(pass.dir.join(".beside-open"));
     }
+    if pass.tails.wait() {
+        mark(pass, "round tails");
+    }
     said(pass_steps_end(pass, &ran, &held));
     rc
 }

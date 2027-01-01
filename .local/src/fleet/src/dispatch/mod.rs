@@ -77,6 +77,7 @@ pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
 pub mod roundnext;
+mod roundtail;
 mod route;
 mod routerows;
 pub mod rowfacts;

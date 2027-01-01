@@ -73,6 +73,46 @@ load 'fleet_dispatch_run_holds'
   [ -n "$(qitem running fix-menu)" ] && [ -n "$(qitem running fix-sound)" ] || fail "both items are not running"
 }
 
+# ar-13229: each round waited out its own push after and pulls before the next one picked, 30% of a round's seconds.
+@test "a pass's next round starts beside the push and pull of the round before it, on that round's opening push (ar-13229)" {
+  run_room 0
+  game_ready
+  : > "$NOTES_FIXTURE/rows.game.human"   # no board row: the items under test are the pass's only starts
+  WORKER_MEM=$(mem_slots 1) worker '2.0 16 1 50'   # room for one start, so the second is a round of its own
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  agent-queue add --project game --slug fix-sound --priority high "Fix the sound" >/dev/null
+  mkfifo "$NOTES_FIXTURE/gate"
+  sed "s/^mem .*/$(mem_slots 3)/" "$NOTES_FIXTURE/ssh.probe" > "$NOTES_FIXTURE/ssh.probe.room"
+  # The first launch makes room and wakes the pass; the second opens the gate the first round's push after waits at.
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"
+if mkdir "$NOTES_FIXTURE/launched" 2>/dev/null; then
+  mv "$NOTES_FIXTURE/ssh.probe.room" "$NOTES_FIXTURE/ssh.probe"
+  echo "1796000000 test: a session closed" > "$FLEET_DISPATCH_DIR/.wake"
+  echo "game-agent-1"
+else
+  command -p timeout 30 bash -c "echo go > \"\$1\"" _ "$NOTES_FIXTURE/gate" || :
+  echo "game-agent-2"
+fi'
+  stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"
+[ $# -eq 0 ] && [ -d "$NOTES_FIXTURE/launched" ] && mkdir "$NOTES_FIXTURE/held" 2>/dev/null || exit 0
+read -r _ < "$NOTES_FIXTURE/gate"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'a wake landed during the pass'\''s starts (1796000000 test: a session closed)'
+  [ -d "$NOTES_FIXTURE/held" ] || fail "no push after the first launch waited at the gate"
+  [ -n "$(qitem running fix-menu)" ] && [ -n "$(qitem running fix-sound)" ] || fail "both items are not running"
+  # Rounds one after another leave the gate shut until the push times out, which says it did not confirm.
+  refute_output --partial 'did not confirm'
+  assert_equal "$(grep -c 'before their panes' <<<"$output")" 1
+  assert_equal "$(grep -c 'after their starts' <<<"$output")" 2
+  assert_equal "$(grep -c 'round steps: 1 starts' <<<"$output")" 2
+  local log=$NOTES_FIXTURE/calls.log second pull
+  second=$(grep -n '^wt new --host razer-laptop ' "$log" | awk 'NR==2' | cut -d: -f1)
+  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$log" | awk 'NR==1' | cut -d: -f1)
+  [ -n "$second" ] && [ -n "$pull" ] && [ "$second" -lt "$pull" ] || fail "the second start (line $second) waited for the first round's pull (line $pull)"
+}
+
 # ar-9010: a round's logged lines covered 3 of its 10 minutes, and no line named the host of its slowest launch.
 @test "a 2-start round says each phase's seconds and the item and host of its slowest launch, and stats --kick reads them (ar-9010)" {
   run_room 2
@@ -87,7 +127,7 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --regexp 'start steps for fix-menu on razer-laptop: lock '
-  assert_output --regexp 'round steps: 2 starts, pick [0-9]+s, push before [0-9]+s, launches [0-9]+s \(slowest fix-sound on razer-laptop\), finish [0-9]+s, push after [0-9]+s, pull [0-9]+s \(slowest razer-laptop\); [0-9]+s in all; by host: (launch razer-laptop [0-9]+s, pull razer-laptop [0-9]+s|pull razer-laptop [0-9]+s, launch razer-laptop [0-9]+s)'
+  assert_output --regexp 'round steps: 2 starts, pick [0-9]+s, push before [0-9]+s, launches [0-9]+s \(slowest fix-sound on razer-laptop\), finish [0-9]+s; [0-9]+s in all; beside the next round: push after [0-9]+s, pull [0-9]+s \(slowest razer-laptop\); by host: (launch razer-laptop [0-9]+s, pull razer-laptop [0-9]+s|pull razer-laptop [0-9]+s, launch razer-laptop [0-9]+s)'
   local line phases=0 n launches all queue
   line=$(grep -o 'round steps: .*' <<<"$output")
   launches=$(sed -E 's/.*launches ([0-9]+)s.*/\1/' <<<"$line")

@@ -391,6 +391,10 @@ pub(crate) fn cmd_kick(pass: &mut Pass) -> Result<i32, String> {
             return Err(e);
         }
     };
+    // Past the locks: the next kick or pass may start beside the last rounds' pushes and pulls.
+    if pass.tails.wait() {
+        pass_mark(pass, "round tails")?;
+    }
     steps_said(pass);
     Ok(rc)
 }
