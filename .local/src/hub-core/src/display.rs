@@ -264,6 +264,15 @@ impl Shown {
         self.full.as_deref().unwrap_or(&self.text)
     }
 
+    /// Indent a child line while preserving its role and uncut words.
+    pub(crate) fn indented(&self) -> Shown {
+        Shown::fit(
+            self.role,
+            &format!("  {}", self.text()),
+            &format!("  {}", self.full()),
+        )
+    }
+
     /// No words: a part with nothing to say sends this, and a surface draws nothing for it.
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()

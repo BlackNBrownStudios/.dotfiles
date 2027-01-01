@@ -223,7 +223,7 @@ pub(crate) const EMPTY: &str = "empty";
 /// The `epic(` test only skips the parse for a row that cannot be one.
 pub(crate) fn is_epic(line: &str) -> bool {
     line.contains("epic(")
-        && agent_core::rows::is_epic(projects::row_type_area(line).map(|(t, _)| t).as_deref())
+        && agent_core::rows::is_epic(md::row_type_area(line).map(|(t, _)| t).as_deref())
 }
 
 /// Is this row an epic's verify, `check(epics): verify <id> ...` (fleet-dispatch reconcile_epics).
@@ -233,7 +233,7 @@ pub(crate) fn is_epic(line: &str) -> bool {
 /// is still open.
 pub(crate) fn is_epic_check(line: &str) -> bool {
     line.contains("check(epics)")
-        && projects::row_type_area(line).is_some_and(|(t, a)| t == "check" && a == "epics")
+        && md::row_type_area(line).is_some_and(|(t, a)| t == "check" && a == "epics")
 }
 
 /// Does a close stamp prove an epic's outcome: something beyond the PRs that landed it, and
@@ -311,10 +311,8 @@ pub(crate) fn strip_counts(dir: &Path) -> (usize, usize) {
         .into_iter()
         .filter(|(_, l)| is_epic(l))
     {
-        let system = projects::row_type_area(l)
-            .map(|(_, a)| a)
-            .unwrap_or_default();
-        if crate::standing::is_standing(&system, &projects::row_title(l)) {
+        let system = md::row_type_area(l).map(|(_, a)| a).unwrap_or_default();
+        if crate::standing::is_standing(&system, &md::row_title(l)) {
             continue;
         }
         if in_some_version(l) {
@@ -511,9 +509,9 @@ impl Index {
             sized: size.is_some(),
             target: sheet::target(line),
             version,
-            title: is_epic(line).then(|| projects::row_title(line)),
+            title: is_epic(line).then(|| md::row_title(line)),
             system: if is_epic(line) {
-                projects::row_type_area(line).map_or_else(String::new, |(_, a)| a)
+                md::row_type_area(line).map_or_else(String::new, |(_, a)| a)
             } else {
                 String::new()
             },

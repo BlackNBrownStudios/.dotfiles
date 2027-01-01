@@ -794,7 +794,6 @@ EOS
 @test "triage: a watch with row: fix(tests) files one fix(tests) row a trip, refreshes it, and files a new one on a re-trip" {
   triage_setup
   watch tests-x TRIP -25200 high
-  parses 'fix(tests): x' fix tests x
   echo 'row: fix(tests)  # the fix row a flip files' >> "$TRIAGE_WATCHES/tests-x.yaml"
   local day old oid
   day=$(date -d "@$((T0 - 25200))" +%F)
@@ -833,7 +832,6 @@ EOS
   echo 'row: Fix tests' >> "$TRIAGE_WATCHES/tests-y.yaml"
   # a prefix another row kind owns would be closed on that kind's signal: the plain row too
   watch tests-z TRIP -25200 high
-  parses 'fix(logs): x' fix logs x
   echo 'row: fix(logs)' >> "$TRIAGE_WATCHES/tests-z.yaml"
   run "$SUBJECT_TRIAGE" triage
   assert_success
@@ -844,7 +842,6 @@ EOS
 @test "triage: a row: watch still red with no readable since keeps its row; once it recovers the row closes" {
   triage_setup
   watch tests-x TRIP -25200 high
-  parses 'fix(tests): x' fix tests x
   echo 'row: fix(tests)' >> "$TRIAGE_WATCHES/tests-x.yaml"
   board_row ' ' "fix(tests): tests-x flipped red $(date -d "@$((T0 - 25200))" +%F), expected: tests-x is healthy."
   rm "$TRIAGE_WATCH_STATE/tests-x.since"

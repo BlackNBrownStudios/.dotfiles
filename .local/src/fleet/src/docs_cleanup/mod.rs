@@ -13,9 +13,9 @@
 //! and for each area with drift and no pass already open it files one pass that runs the
 //! docs-cleanup skill on that area of the baseline, under the slug `docs-cleanup-pass-<area>`
 //! ([`areas`]). Only the board fills the queue (QUEUE.md "Admission"), so each pass is a board row
-//! (agent-queue exit 5; a runner's row waits in the outbox until inbox-triage files it) that
-//! fleet-dispatch promotes and starts, so an unattended pass starts only on an account under its
-//! weekly pace. The session lands its area's fixes by PR.
+//! (agent-queue exit 5; a runner's row waits in the outbox until inbox-triage files it, tracked by
+//! its slug) that fleet-dispatch promotes and starts, so an unattended pass starts only on an
+//! account under its weekly pace. The session lands its area's fixes by PR.
 //!
 //! It replaced the weekly propose-only skill-refine runner: six reports (2026-09-28 to 11-02) while
 //! skill DEADPATH rose from 25 to 31 showed that a report nobody applies fixes nothing.
@@ -23,7 +23,8 @@
 //! Verdict: WORKED when it filed a pass. NOOP when there was no drift, every drifted area's pass is
 //! still open, or the board's intake gate refused the pass (the human's policy, no fault). FAILED
 //! when a count could not be taken, an add failed, or an area's open pass has sat unstarted (on the
-//! board, or queued) past STARVED_NIGHTS; the other areas are filed first.
+//! board, queued, or sent to the outbox and never filed) past STARVED_NIGHTS; the other areas are
+//! filed first.
 
 mod areas;
 mod bench;

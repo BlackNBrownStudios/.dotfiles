@@ -22,7 +22,7 @@ load 'main'
   assert_equal "$(jq -r '"\(.stage) \(.owner) \(.prio) \(.tier) \(.repo)"' <<<"$output")" "beta human 1 1 $SANDBOX/repos/game"
 }
 
-@test "candidates: a lane's row kinds come from one notes row parse, not one per row" {
+@test "candidates: a lane's row kinds come from the row grammar, with no notes call" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] fix(game): one $T <!-- id:gm-1 -->"
   row game agent gm-2 "- [ ] chore(game): two $T <!-- id:gm-2 -->"
@@ -31,18 +31,7 @@ load 'main'
   run cmd_candidates
   assert_success
   assert_equal "$(jq -r '"\(.key):\(.kind)"' <<<"$output" | paste -sd,)" 'gm-1:fix,gm-2:chore,gm-3:feat,gm-4:'
-  assert_equal "$(grep -c '^notes row parse' "$NOTES_FIXTURE/calls.log")" 1
-}
-
-@test "candidates: a board whose row kinds did not read starts nothing, so no switched-off kind slips through" {
-  project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 "- [ ] fix(game): one $T <!-- id:gm-1 -->"
-  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.real"
-  stub notes '[ "${1-} ${2-}" != "row parse" ] || exit 1; exec "'"$SANDBOX"'/bin/notes.real" "$@"'
-  run cmd_candidates
-  assert_success
-  assert_output --partial 'no agent row of game starts this pass'
-  refute_output --partial '"key"'
+  assert_equal "$(grep -c '^notes row' "$NOTES_FIXTURE/calls.log")" 0
 }
 
 @test "candidates: a row costs no hasher of its own: its line and details sigs are the said text's and the details' (ar-4512)" {
