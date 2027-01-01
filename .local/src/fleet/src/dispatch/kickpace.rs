@@ -332,7 +332,7 @@ pub fn held_mark(pass: &mut Pass) -> Result<i32, String> {
         return Ok(0);
     };
     // A map that cannot be read hides nothing, as project_visible.
-    let reg = project_map::Registry::load();
+    let reg = project_map::Registry::from_path(&crate::map_path());
     let runner = crate::release_state::facts::quiet;
     let mut machine = Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
     for line in held.lines().take_while(|l| !l.is_empty()) {

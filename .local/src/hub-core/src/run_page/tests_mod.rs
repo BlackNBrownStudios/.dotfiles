@@ -196,7 +196,7 @@ fn paths(d: &Path) -> Paths {
         sync: d.join("sync"),
         fleet: d.join("fleet"),
         prs: d.join("prs"),
-        jobs: d.join("jobs"),
+        jobs: d.join("jobs").into(),
         quarantine: d.join("quarantine"),
         run_tags: d.join("tags"),
     }
