@@ -234,14 +234,7 @@ impl State {
             );
         }
         println!();
-        for (root, n) in &ignored.kept {
-            println!("  kept      ~/{root}: {n} tracked path(s) stow ignores, linked as the fold served them (--drop {root} leaves them out)");
-        }
-        for (root, n) in &ignored.dropped {
-            println!("  dropped   ~/{root}: {n} tracked path(s) left $HOME, as --drop says");
-        }
-        if ignored.skills && super::skills::cli(&[]) != 0 {
-            eprintln!("  FAIL  {lp} - skill-deploy did not link every skill the fold served");
+        if !settle_ignored(lp, &ignored) {
             return self.fail();
         }
         self.ok()
@@ -496,6 +489,21 @@ struct Ignored {
     dropped: BTreeMap<String, usize>,
     /// It holds skills, which skill-deploy links.
     skills: bool,
+}
+
+/// Names what an unfold did with the tracked paths stow ignores, and links the skills among them.
+fn settle_ignored(lp: &str, ignored: &Ignored) -> bool {
+    for (root, n) in &ignored.kept {
+        println!("  kept      ~/{root}: {n} tracked path(s) stow ignores, linked as the fold served them (--drop {root} leaves them out)");
+    }
+    for (root, n) in &ignored.dropped {
+        println!("  dropped   ~/{root}: {n} tracked path(s) left $HOME, as --drop says");
+    }
+    if ignored.skills && super::skills::cli(&[]) != 0 {
+        eprintln!("  FAIL  {lp} - skill-deploy did not link every skill the fold served");
+        return false;
+    }
+    true
 }
 
 /// Sorts the checkout's untracked entries under `lp`, descending into a directory that holds
