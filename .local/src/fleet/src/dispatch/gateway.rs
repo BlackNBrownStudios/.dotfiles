@@ -23,6 +23,9 @@ use fleet_base::clock;
 use fleet_base::json::Value;
 use std::path::Path;
 
+// Keep a failed resume readable after its pane process exits. Set this outside the jail.
+const AGY_PANE: &str = r#"tmux set-option -p -t "$TMUX_PANE" remain-on-exit failed"#;
+
 // A replay must refuse a missing login before the TUI opens its sign-in prompt.
 const AGY_VIEWER: &str = r#"timeout "$1" agy login --status >/dev/null
 rc=$?
@@ -421,6 +424,7 @@ impl Start<'_> {
         let script = q(AGY_VIEWER);
         let viewer = format!("sh -c {script} -- {seconds} {log}");
         let cmd = self.replay(&cmd, &tail, &env, &viewer, &jail);
+        let cmd = format!("{AGY_PANE}; {cmd}");
         Ok(Launch {
             cmd,
             sid,

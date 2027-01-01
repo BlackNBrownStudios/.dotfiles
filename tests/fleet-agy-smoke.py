@@ -38,7 +38,10 @@ def command(repo, seconds, log, untrusted=False):
         script = script.replace(trust, "")
     for key, value in {"script": script, "seconds": str(seconds), "log": str(log)}.items():
         template = template.replace("{" + key + "}", shlex.quote(value))
-    return template
+    pane = re.search(r'const AGY_PANE: &str = r#"(.*?)"#;', source)
+    if not pane or 'let cmd = format!("{AGY_PANE}; {cmd}");' not in agy:
+        raise RuntimeError("agy smoke: cannot read gateway's pane retention command")
+    return f"{pane[1]}; {template}"
 
 
 class ViewerSmoke:
@@ -66,32 +69,30 @@ class ViewerSmoke:
             shutil.copyfile(fixtures / "onboarding.json", state / "cache/onboarding.json")
         cwd = home / "worktree with spaces"
         subprocess.run(["git", "-C", str(self.root / "repo"), "worktree", "add", "--quiet", "--detach", str(cwd)], check=True, env=self.env)
-        log, err = home / "run.jsonl", home / "stderr"
+        log = home / "run.jsonl"
         log.touch()  # A run that emitted no init opens the gateway's fresh-conversation viewer.
         viewer = command(self.repo, self.seconds, log, untrusted)
-        shell = f"{viewer} 2>{shlex.quote(str(err))}"
         deadline = time.monotonic() + self.seconds
-        self.tmux("new-window", "-d", "-t", "smoke", "-n", label, "-c", str(cwd), "-e", f"HOME={home}", "-e", f"GEMINI_API_KEY={'placeholder' if signed_in else ''}", shell)
+        self.tmux("new-window", "-d", "-t", "smoke", "-n", label, "-c", str(cwd), "-e", f"HOME={home}", "-e", f"GEMINI_API_KEY={'placeholder' if signed_in else ''}", viewer)
         target = f"smoke:{label}"
         try:
-            return self.observe(label, target, err, deadline)
+            return self.observe(label, target, deadline)
         finally:
             self.tmux("kill-window", "-t", target)
 
-    def observe(self, label, target, err, deadline):
+    def observe(self, label, target, deadline):
         # agy emits no TUI-ready event; sample its real pane on one bounded cadence.
         while True:
-            pane = self.tmux("capture-pane", "-p", "-t", target)
             state = self.tmux("display-message", "-p", "-t", target, "#{pane_dead} #{pane_dead_status}").split()
-            stderr = err.read_text() if err.exists() else ""
+            pane = self.tmux("capture-pane", "-p", "-t", target)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise StartupTimeout(f"agy smoke: {label} timeout after ready_probe {self.seconds}s; pane still waiting:\n{pane}\nstderr:\n{stderr}")
+                raise StartupTimeout(f"agy smoke: {label} timeout after ready_probe {self.seconds}s; pane still waiting:\n{pane}")
             if state[0] == "1":
                 rc = int(state[1])
-                if rc == 0 or not stderr.strip():
+                if rc == 0 or not pane.strip():
                     raise RuntimeError(f"agy smoke: {label} exited {rc} without a failure reason: {pane}")
-                return "failed", stderr
+                return "failed", pane
             if "? for shortcuts" in pane and "Gemini API key" in pane:
                 return "ready", pane
             time.sleep(min(PANE_POLL_SECONDS, remaining))
@@ -101,7 +102,6 @@ class ViewerSmoke:
         subprocess.run(["git", "-C", str(self.root / "repo"), "-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "fixture"], check=True, env=self.env)
         self.tmux("-f", "/dev/null", "new-session", "-d", "-s", "smoke", "-x", "120", "-y", "40")
         try:
-            self.tmux("set-window-option", "-g", "remain-on-exit", "on")
             outcome, reason = self.run("ready", True)
             if outcome != "ready":
                 raise RuntimeError(f"agy smoke: placeholder state never reached ready: {reason}")
@@ -113,7 +113,7 @@ class ViewerSmoke:
             try:
                 self.run("trust-control", True, untrusted=True)
             except StartupTimeout as error:
-                pane = str(error).split("pane still waiting:", 1)[1].split("\nstderr:", 1)[0]
+                pane = str(error).split("pane still waiting:", 1)[1]
                 if "do you trust" not in pane.lower():
                     raise RuntimeError(f"agy smoke: control timed out without a trust prompt: {error}") from error
                 print(f"agy smoke: trust control failed as required: {error}", flush=True)

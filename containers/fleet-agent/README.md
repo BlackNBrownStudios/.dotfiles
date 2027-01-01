@@ -24,7 +24,7 @@ tests/fleet-agent-smoke.sh fleet-agent:dev                                 # wha
 docker run --rm -i --network none --user 1000 --entrypoint python3 fleet-agent:dev - /opt/fleet/home/.dotfiles <tests/fleet-agy-smoke.py
 ```
 
-The agy viewer smoke reads the gateway's command template and the agy `ready_probe` deadline from [run-types.json](../../.config/fleet-dispatch/run-types.json). It starts real TUI panes in fresh git worktrees: synthetic onboarding state and a placeholder Gemini API key reach the input prompt, no login exits with a named reason, and removing workspace trust must time out naming the trust prompt. It sends no prompts to a model. The container has no network or mounted volumes; every HOME is temporary. The gateway viewer checks `agy login --status` before opening the TUI, bounded by the same deadline; headless runs keep their existing command.
+The agy viewer smoke reads the gateway's command template and the agy `ready_probe` deadline from [run-types.json](../../.config/fleet-dispatch/run-types.json). It starts real TUI panes in fresh git worktrees: synthetic onboarding state and a placeholder Gemini API key reach the input prompt, no login exits with a named reason, and removing workspace trust must time out naming the trust prompt. It sends no prompts to a model. The container has no network or mounted volumes; every HOME is temporary. The gateway viewer checks `agy login --status` before opening the TUI, bounded by the same deadline; failed panes remain visible with their reason, including on resume. Headless runs keep their existing command.
 
 The image is four stages (`Containerfile`), because the same work ran 10 to 30 times slower on a crowded light-pool node and 8 of 40 runs hit the job's 45 minute limit (apt 227-300 s against 16 s, firefox-esr 13 min against 33 s, agent-panel 9 min against 18 s; ar-10569). A dind pod starts with no layer cache, so each stage is a registry image named by a content key:
 
@@ -56,7 +56,7 @@ HOME is one volume because Claude rewrites `~/.claude.json` by rename, so a moun
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| The agy smoke names a prompt at its deadline | the viewer is waiting for trust, sign-in or onboarding | read the captured pane and stderr; keep the gateway's session-only workspace trust and update synthetic onboarding fixtures when the TUI changes; never add a live login |
+| The agy smoke names a prompt at its deadline | the viewer is waiting for trust, sign-in or onboarding | read the captured pane; keep the gateway's session-only workspace trust and update synthetic onboarding fixtures when the TUI changes; never add a live login |
 | `fleet-dispatch hosts --live` lists no claude in the worker's kit | an account has no token in the container | `fleet-agent status` names it; re-run the home-config play, or `claude-acct token push ssh://kblack0610@<box>:2223` from a machine with rbw |
 | `fleet-dispatch hosts --live` reads the worker not ready | no peer store (`~/.agent/.sync/peer`) | `fleet-agent shell`, then `store-sync join` |
 | `fleet-dispatch hosts --live` says the worker has no `~/.notes` clone | the vault was never cloned there | run `.local/src/git/notes-sync-bootstrap.sh` in the container |

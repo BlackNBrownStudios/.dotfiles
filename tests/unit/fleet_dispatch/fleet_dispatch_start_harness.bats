@@ -165,6 +165,7 @@ trainee_start_ready() {
   [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu AGENT_RUN_PAIR=agy:flash AGENT_RUN_SID=$(qfield "$(qitem running fix-menu)" sessions) srt --settings $qr/srt-agy_"*".json -- agy --output-format stream-json --dangerously-skip-permissions --model gemini-3.8-flash-medium -p "* ]] ||
     fail "agy is not inside srt, flags ahead of -p: $line"
   [[ "$line" != *LITELLM_MASTER_KEY* ]] || fail "the master key reached the line"
+  [[ "$line" == *'tmux set-option -p -t "$TMUX_PANE" remain-on-exit failed; '* ]] || fail "failed viewer panes are not retained: $line"
   # The settings: the profile's masks and hosts; the worktree, agy's state and the run's tmp writable, agy's
   # binary readable, and the run dir itself (the logs, the settings) left masked.
   s=$(cat "$runs"/srt-agy_*.json)
