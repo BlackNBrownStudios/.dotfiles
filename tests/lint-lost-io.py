@@ -29,9 +29,8 @@ import sys
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', '.local', 'lib')]  # python3 -I drops the script dir
 from rust_tests import is_rust_test_file  # noqa: E402  (.local/lib/rust_tests.py)
-from rust_text import FILE_TEST, rust_code, rust_spans, strip_test_items, test_module_paths  # noqa: E402  (beside this script)
+from rust_text import FILE_TEST, ROOT, rust_code, rust_spans, strip_test_items, test_module_paths  # noqa: E402  (beside this script)
 
-ROOT = '.local/src'
 BRACKET = re.compile(r'[()\[\]{}]')
 FN = re.compile(r'\bfn\s+(\w+)')
 # A writer of ours, by its signature: a path first, a Result back.
@@ -256,7 +255,7 @@ class File:
         return sorted(self.hits)
 
 
-def scan(texts):
+def check_all(texts):
     """Each shipped file of texts ({path: text}), checked."""
     shipped, tests = {}, []
     for path, text in texts.items():
@@ -329,11 +328,11 @@ GOOD = {
 }
 
 
-def run_controls():
+def controls_hold():
     """Whether each planted fault is found, as its own kind and nothing else, and each planted good form passes."""
     def kinds(body):
         text = body if re.search(r'\bfn\b', body) else 'fn a(p: &Path) {\n' + body + '\n}'
-        return [what.split(':')[0] for f in scan({'src/files.rs': FILES, 'src/control.rs': text}) for _, what in f.faults]
+        return [what.split(':')[0] for f in check_all({'src/files.rs': FILES, 'src/control.rs': text}) for _, what in f.faults]
     bad = [f'{kind}, {name}: wanted one, found {found}' for kind, cases in FAULTS.items() for name, body in cases.items()
            if (found := kinds(body)) != [kind]]
     bad += [f'good, {name}: found {found}' for name, body in GOOD.items() if (found := kinds(body))]
@@ -344,7 +343,7 @@ def run_controls():
 
 def main(argv):
     if argv == ['--self-test']:
-        return 0 if run_controls() else 1
+        return 0 if controls_hold() else 1
     if argv not in ([], ['--count']):
         print(__doc__, file=sys.stderr)
         return 2
@@ -353,7 +352,7 @@ def main(argv):
     for path in filter(os.path.isfile, files):
         with open(path, encoding='utf-8') as f:
             texts[path] = f.read()
-    seen = scan(texts)
+    seen = check_all(texts)
     if not seen:
         print(f'lint-lost-io: no Rust file read under {ROOT}', file=sys.stderr)
         return 1

@@ -7,6 +7,7 @@ import functools
 import os
 import re
 
+ROOT = '.local/src'  # where the tree's Rust lives, from the repo root
 RAW = re.compile(r'b?r(#*)"')
 # Every place a span can start; the bytes between two of them are code, skipped in C, not one at a time (ar-12203).
 OPENS = re.compile(r'//|/\*|b?r#*"|"|\'')
