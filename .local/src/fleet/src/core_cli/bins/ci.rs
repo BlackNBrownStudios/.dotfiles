@@ -69,8 +69,21 @@ fn compile_flag(env_file: &str) -> String {
             l.strip_prefix("DOTFILES_COMPILE=")
         })
         .next_back()
-        .map(|v| v.trim().trim_matches(['"', '\'']).to_string())
+        .map(|v| shell_word(v.trim()))
         .unwrap_or_default()
+}
+
+/// The first word a shell reads from an assignment's value: a quoted one to its closing quote, a bare one to the
+/// first blank, `;` or `#`, so a trailing comment is not part of the flag.
+fn shell_word(v: &str) -> String {
+    match v.chars().next() {
+        Some(q @ ('"' | '\'')) => v[1..].split(q).next().unwrap_or_default().to_string(),
+        _ => v
+            .split(|c: char| c.is_whitespace() || c == ';' || c == '#')
+            .next()
+            .unwrap_or_default()
+            .to_string(),
+    }
 }
 
 /// False on a machine whose machine.env says DOTFILES_COMPILE=no: a pass there installs CI's binaries or keeps the
@@ -603,6 +616,8 @@ mod tests {
             "no"
         );
         assert_eq!(compile_flag("A=1\n"), "");
+        assert_eq!(compile_flag("DOTFILES_COMPILE=no   # CI only\n"), "no");
+        assert_eq!(compile_flag("DOTFILES_COMPILE='no'; x=1\n"), "no");
     }
 
     #[test]

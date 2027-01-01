@@ -362,7 +362,12 @@ NOTES_TARGET="${REPOS[0]}/.local/src/target/release/notes"
 
 # rust_crates <rev> <class> -> `agent-core bins crates`: "<build root><TAB><binaries><TAB><member dir>" per build, the served
 # ones first in the after class. Per member, so one member's broken build never holds back another's in a staged build.
-rust_crates() { "$AGENT_CORE" bins crates "${REPOS[0]}" "$@" | if [ "${2:-}" = after ]; then served_first; else cat; fi; }
+# A failing `bins crates` (no agent-core, or one older than the verb) is logged, never read as "nothing to build".
+rust_crates() {
+  local out
+  out=$("$AGENT_CORE" bins crates "${REPOS[0]}" "$@" 2>&1) || { log_report "agent-core bins crates: cannot list the builds" 1 "$out"; return 1; }
+  if [ "${2:-}" = after ]; then served_first <<<"$out"; else printf '%s\n' "$out"; fi
+}
 
 # sync_tree <sha> -> the build tree's sources ($BUILD_TREE/src) at <sha> of the public checkout, by
 # read-tree on an index of its own: only the files that differ are written, so cargo sees what changed

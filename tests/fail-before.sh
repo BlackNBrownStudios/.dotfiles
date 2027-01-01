@@ -123,7 +123,14 @@ if [ -d "${FAIL_BEFORE_BASE_BUILD:-}" ]; then
   while IFS=$'\t' read -r name text; do
     [ -n "$name" ] || continue
     t=.local/${text#../}
-    "$tree/base/$t" --version >/dev/null 2>&1 </dev/null && continue
+    if own=$("$tree/base/$t" --version 2>/dev/null </dev/null); then
+      # keep it, unless it checks no bash ("bash none") and the base build runs with another line (ar-11282)
+      case $own in
+        *" bash none") src=$("$FAIL_BEFORE_BASE_BUILD/$t" --version 2>/dev/null </dev/null) || src=$own
+          [ "$src" = "$own" ] || own= ;;
+      esac
+      [ -z "$own" ] || continue
+    fi
     if [ ! -f "$FAIL_BEFORE_BASE_BUILD/$t" ]; then
       echo "fail-before: $name: $FAIL_BEFORE_BASE_BUILD has no build to copy" >&2
       borrow_rc=1
