@@ -176,6 +176,10 @@ setup() {
   # negative control: no calls.jsonl row reads -, not the stale last-outcome
   assert_line --regexp '^  quiet +call +- +- +a judge$'
   refute_output --partial BLOCKED
+  # a rotation leaves the live log empty, and LAST is the same
+  mv "$AGENTCTL_CALLS" "$AGENTCTL_CALLS.1"; gzip "$AGENTCTL_CALLS.1"; : > "$AGENTCTL_CALLS"
+  run "$AGENTCTL_BIN" list
+  assert_line --regexp '^  judge +call +OK [0-9]+m[0-9]+s +- +a judge$'
   # a runner that is not a call still reads its last-outcome
   mkdir -p "$AGENTCTL_STATE_DIR/alpha"
   printf WORKED > "$AGENTCTL_STATE_DIR/alpha/last-outcome"

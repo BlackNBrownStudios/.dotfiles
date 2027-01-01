@@ -33,7 +33,6 @@ use crate::sweep;
 use agent_core::cli::Logger;
 use agent_core::day::{self, Day};
 use anyhow::{Context, Result};
-use chrono::Local;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -662,8 +661,7 @@ fn watch_stamp(p: &Profile) -> Option<String> {
         .filter_map(|e| fs::read_to_string(e.path()).ok())
         .filter_map(|s| s.trim().parse::<i64>().ok())
         .max()?;
-    let dt = chrono::DateTime::from_timestamp(newest, 0)?.with_timezone(&Local);
-    Some(dt.format("%m-%d %H:%M").to_string())
+    Some(fleet_base::clock::local_md_hm(newest))
 }
 
 /// A manifest `action` is a paragraph; a sub-bullet has room for the instruction.

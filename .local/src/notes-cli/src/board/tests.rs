@@ -733,7 +733,7 @@ fn an_open_agent_row_the_door_refuses_says_why() {
             sheet_row: true,
             aim: None,
         };
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let today = day::new(2026, 12, 31).unwrap();
         let brief = vec!["goal: g".to_string(), "check: c".to_string()];
         feed_row(&o, (1, line), brief, today)
     };
@@ -1355,7 +1355,7 @@ fn a_window_reads_its_build_off_its_cut_row() {
         due: Some(today),
         ..Default::default()
     };
-    let at = |h| today.and_hms_opt(h, 0, 0).unwrap();
+    let at = |h| day::at(today, jiff::civil::time(h, 0, 0, 0));
     let build = |now, rows: &[FeedRow], done: &[FeedRow]| {
         cut_of(&fp, &frame, (rows, done), now).map(|c| (c.at.to_string(), c.build))
     };
@@ -1377,7 +1377,7 @@ fn a_window_reads_its_build_off_its_cut_row() {
     elsewhere.wire.project = Some("elsewhere".into());
     assert_eq!(build(at(9), &[elsewhere], &[]), None);
     // The project's own row in the window is its cut: held until its time, then queued.
-    let cut = |b| Some(("2026-11-19 14:00:00".to_string(), b));
+    let cut = |b| Some(("2026-11-19T14:00:00".to_string(), b));
     assert_eq!(
         build(at(9), std::slice::from_ref(&own), &[]),
         cut(Build::Held)

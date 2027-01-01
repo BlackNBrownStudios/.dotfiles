@@ -256,12 +256,11 @@ impl Roll<'_> {
         let base = basename(frozen);
         println!("summarizing {base} ...");
         let _ = std::io::stdout().flush();
-        let summarized = fleet_base::status(Command::new("notes-version-summary").args([
+        let summarized = fleet_base::succeeds(Command::new("notes-version-summary").args([
             self.profile,
             self.name,
             frozen,
-        ]))
-        .is_ok_and(|s| s.success());
+        ]));
         if !summarized {
             println!("(summary skipped - see calls.jsonl, agent version-summary)");
         }

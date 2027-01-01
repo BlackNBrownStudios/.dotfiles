@@ -74,6 +74,7 @@ impl Row for Step {
     const STATES: &'static [&'static str] =
         &["all", "filed", "dup", "planned", "left", "asked", "refused"];
     const FACETS: &'static [&'static str] = &["project", "lane", "by"];
+    const KEY: &'static [&'static str] = &["when", "action", "line"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "line";
     const GLANCE: &'static [&'static str] = &["action", "when"];

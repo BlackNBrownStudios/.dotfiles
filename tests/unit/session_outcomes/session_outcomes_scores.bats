@@ -402,7 +402,7 @@ link_fixture() {
   assert_equal "$(cat "$SO_OUT/.langfuse/judge-mark")" "$(date -d 2026-10-19T18:00:00Z +%s)"
 }
 
-@test "langfuse: a second run sends no judge score again, a new verdict goes alone, and no verdicts add nothing to the report" {
+@test "langfuse: a second run sends no judge score again, a new verdict goes alone, its call rotated out or not, and no verdicts add nothing to the report" {
   lf_setup; judge_fixture
   "$SUBJECT" run
   : > "$BATS_TEST_TMPDIR/lf.posted"
@@ -411,11 +411,20 @@ link_fixture() {
   [ ! -s "$BATS_TEST_TMPDIR/lf.posted" ]
   printf '%s\n' '{"project":"p","owner":"agent","key":"k4","verdict":"dispatch","rule":"fits","reason":"small","judge_call":"c4","at":"2026-10-19T12:00:00-07:00"}' >> "$SO_VERDICTS"
   printf '%s\n' '{"id":"c4","session_id":"js-4"}' >> "$AGENTCTL_CALLS"
+  # the call is rotated out of the live log before the push
+  gzip -c "$AGENTCTL_CALLS" > "$AGENTCTL_CALLS.1.gz"; : > "$AGENTCTL_CALLS"
   "$SUBJECT" run
   grep -q 'langfuse: nothing new; judge: 1 score(s)' <<<"$(report)"
   assert_equal "$(judge_posted | jq -r .body.id)" jv:c4:p/agent/k4
   # a verdict with no level recorded carries no level key, rather than an empty one
   assert_equal "$(judge_posted | jq -c '.body.metadata | has("level")')" false
+  # a rotation that does not read: what was found goes, and the mark stays
+  local mark; mark="$(cat "$SO_OUT/.langfuse/judge-mark")"
+  printf '%s\n' '{"project":"p","owner":"agent","key":"k5","verdict":"dispatch","rule":"fits","reason":"small","judge_call":"c4","at":"2026-10-19T13:00:00-07:00"}' >> "$SO_VERDICTS"
+  printf 'no gzip' > "$AGENTCTL_CALLS.2.gz"
+  "$SUBJECT" run
+  grep -q '; judge: 1 score(s); judge: the call log does not read whole, its mark kept: ' <<<"$(report)"
+  assert_equal "$(cat "$SO_OUT/.langfuse/judge-mark")" "$mark"
 }
 
 @test "langfuse: a failed judge push keeps its mark and says FAILED" {

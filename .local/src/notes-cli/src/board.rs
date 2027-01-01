@@ -669,7 +669,7 @@ fn cut_of<'a>(
     fp: &FeedProject,
     frame: &crate::window::Frame,
     (rows, done): (&'a [FeedRow], &'a [FeedRow]),
-    now: chrono::NaiveDateTime,
+    now: jiff::civil::DateTime,
 ) -> Option<crate::window::Cut> {
     use crate::window::{Build, Cut};
     let name = fp.wire.project.to_lowercase();
@@ -682,17 +682,17 @@ fn cut_of<'a>(
         (r.wire.profile == fp.wire.profile
             && r.wire.r#type.as_deref() == Some("release")
             && named(r)
-            && at.date() > frame.opened
+            && day::of(at) > frame.opened
             && frame
                 .due
-                .is_none_or(|d| day::between(d, at.date()) <= CUT_SLACK_DAYS))
+                .is_none_or(|d| day::between(d, day::of(at)) <= CUT_SLACK_DAYS))
         .then_some((r, at))
     };
     rows.iter()
         .chain(done)
         .filter_map(found)
         .min_by_key(|(_, at)| {
-            let off = frame.due.map_or(0, |d| day::between(d, at.date()).abs());
+            let off = frame.due.map_or(0, |d| day::between(d, day::of(*at)).abs());
             (off, *at)
         })
         .map(|(r, at)| Cut {
@@ -712,7 +712,7 @@ fn cut_of<'a>(
 fn sprint_lines(
     projects: &[FeedProject],
     rows: (&[FeedRow], &[FeedRow]),
-    now: chrono::NaiveDateTime,
+    now: jiff::civil::DateTime,
 ) -> Vec<FeedSprint> {
     projects
         .iter()
@@ -749,7 +749,7 @@ fn sprint_lines(
 fn open_window(
     fp: &FeedProject,
     rows: (&[FeedRow], &[FeedRow]),
-    now: chrono::NaiveDateTime,
+    now: jiff::civil::DateTime,
 ) -> Option<FeedSprint> {
     let cur = fp
         .wire
@@ -771,17 +771,22 @@ fn feed_sprint(
         &crate::window::WindowRows,
     ),
     rows: (&[FeedRow], &[FeedRow]),
-    now: chrono::NaiveDateTime,
+    now: jiff::civil::DateTime,
 ) -> FeedSprint {
     let version = crate::projects::fmt_version(v);
-    let moment = |m: chrono::NaiveDateTime| m.format(crate::window::CUT_FORMAT).to_string();
+    let moment = |m: jiff::civil::DateTime| m.strftime(crate::window::CUT_FORMAT).to_string();
     // A sprint lock's cut ends the sprint even when no cut row names the project yet.
     let cut = cut_of(fp, frame, rows, now).or(frame.cut.map(|at| crate::window::Cut {
         at,
         build: crate::window::Build::None,
     }));
-    let line =
-        crate::window::sprint_line(&fp.wire.project, &version, sprint, (frame, cut), now.date());
+    let line = crate::window::sprint_line(
+        &fp.wire.project,
+        &version,
+        sprint,
+        (frame, cut),
+        day::of(now),
+    );
     FeedSprint {
         wire: board_feed::SprintLine {
             profile: fp.wire.profile.clone(),

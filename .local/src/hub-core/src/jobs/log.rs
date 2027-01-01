@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 use super::{LogRef, Paths};
+use fleet_tools::rotated::Output;
 
 /// The most of a log returned at once: its tail, which is where a failure is.
 pub const LOG_TAIL_BYTES: u64 = 256 * 1024;
@@ -55,6 +56,20 @@ fn slice(path: &Path, from: u64, to: Option<u64>) -> Result<String, String> {
         s.insert_str(0, &format!("(first {} bytes not shown)\n", start - from));
     }
     Ok(s)
+}
+
+/// The bytes `from..to` a finished run wrote, from the live log or the rotation that holds them, at most the
+/// last `LOG_TAIL_BYTES`.
+fn ran_slice(path: &Path, (from, to): (u64, u64), ran: (i64, i64)) -> String {
+    let start = from.max(to.saturating_sub(LOG_TAIL_BYTES));
+    let Some(bytes) = Output::of(path).range((start, to), ran) else {
+        return format!("(rotated away: no log still holds this run's bytes {from}..{to})\n");
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    if start > from {
+        return format!("(first {} bytes not shown)\n{text}", start - from);
+    }
+    text.into_owned()
 }
 
 fn tail_file(path: &Path) -> Result<String, String> {
@@ -152,20 +167,23 @@ fn forgejo_log(repo: &str, run_id: u64, job: u64) -> Result<String, String> {
 /// The log behind a job row, as text.
 pub fn read_log(paths: &Paths, r: &LogRef) -> Result<String, String> {
     match r {
-        LogRef::Runner { name, out, err } => {
+        LogRef::Runner {
+            name,
+            out,
+            err,
+            ran,
+        } => {
             if !safe_name(name) {
                 return Err("bad runner name".into());
             }
-            let o = slice(
-                &paths.agentctl.join(format!("{name}.stdout.log")),
-                out.0,
-                out.1,
-            )?;
-            let e = slice(
-                &paths.agentctl.join(format!("{name}.stderr.log")),
-                err.0,
-                err.1,
-            )?;
+            let read = |log: &str, (from, to): (u64, Option<u64>)| {
+                let path = paths.agentctl.join(format!("{name}.{log}.log"));
+                match (to, *ran) {
+                    (Some(to), Some(ran)) => Ok(ran_slice(&path, (from, to), ran)),
+                    _ => slice(&path, from, to),
+                }
+            };
+            let (o, e) = (read("stdout", *out)?, read("stderr", *err)?);
             Ok(match (o.is_empty(), e.is_empty()) {
                 (true, true) => "(this run wrote nothing)\n".into(),
                 (false, true) => o,
@@ -228,6 +246,7 @@ mod tests {
                 name: "r".into(),
                 out: (8, Some(17)),
                 err: (0, Some(0)),
+                ran: None,
             },
         );
         let live = read_log(
@@ -236,6 +255,7 @@ mod tests {
                 name: "r".into(),
                 out: (8, None),
                 err: (0, None),
+                ran: None,
             },
         );
         let rotated = read_log(
@@ -244,12 +264,35 @@ mod tests {
                 name: "r".into(),
                 out: (900, Some(950)),
                 err: (0, Some(0)),
+                ran: None,
             },
         );
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(got.unwrap(), "this run\n");
         assert_eq!(live.unwrap(), "this run\n");
         assert!(rotated.unwrap().starts_with("(rotated away"));
+    }
+
+    #[test]
+    fn a_finished_run_s_log_is_read_from_the_rotation_that_holds_it() {
+        let d = std::env::temp_dir().join(format!("hub-log-rotated-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("r.stdout.log.1"), "old run\nthis run\n").unwrap();
+        std::fs::write(d.join("r.stdout.log"), "a later run that is longer\n").unwrap();
+        let p = paths(&d);
+        let read = |out| {
+            let r = LogRef::Runner {
+                name: "r".into(),
+                out,
+                err: (0, Some(0)),
+                ran: Some((1, 2)),
+            };
+            read_log(&p, &r).unwrap()
+        };
+        let (got, gone) = (read((8, Some(17))), read((900, Some(950))));
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(got, "this run\n");
+        assert!(gone.starts_with("(rotated away"), "{gone}");
     }
 
     #[test]
@@ -260,6 +303,7 @@ mod tests {
                 name: name.into(),
                 out: (0, None),
                 err: (0, None),
+                ran: None,
             };
             assert!(read_log(&p, &r).is_err(), "{name}");
         }
