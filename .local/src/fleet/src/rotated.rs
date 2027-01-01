@@ -325,7 +325,7 @@ mod tests {
     }
 
     fn gz_kept(path: &Path) {
-        let ok = Command::new("gzip").arg(path).status().unwrap();
+        let ok = fleet_base::status(Command::new("gzip").arg(path)).unwrap();
         assert!(ok.success(), "gzip keeps the file's time");
     }
 }
