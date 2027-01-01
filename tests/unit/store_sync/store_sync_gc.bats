@@ -33,3 +33,22 @@ load 'common'
   assert_success
   assert_equal "$(git -C "$SANDBOX/a" count-objects -v | sed -n 's/^packs: //p')" "$packs"
 }
+
+@test "store-sync gc bounds the threads and window memory of the pack-objects it starts (ar-13296)" {
+  peer a
+  mkdir -p "$SANDBOX/blobs"
+  local i; for i in $(seq 600); do echo "$i" > "$SANDBOX/blobs/$i"; done
+  ls -d "$SANDBOX"/blobs/* | git -C "$SANDBOX/a" hash-object -w --stdin-paths > /dev/null
+  export STORE_SYNC_GC_AUTO=1 GIT_TRACE2_EVENT="$SANDBOX/trace" GIT_TRACE2_CONFIG_PARAMS=pack.threads,pack.windowmemory
+  run on a gc
+  assert_success
+  # The config pack-objects itself read, not the words on store-sync's command line.
+  local sid; sid=$(jq -r 'select(.event == "start" and (.argv | index("pack-objects"))) | .sid' "$SANDBOX/trace" | head -1)
+  [ -n "$sid" ] || fail "gc started no pack-objects"
+  run jq -r --arg sid "$sid" 'select(.event == "def_param" and .sid == $sid) | "\(.param | ascii_downcase)=\(.value)"' "$SANDBOX/trace"
+  assert_line "pack.threads=2"
+  assert_line "pack.windowmemory=256m"
+  # The backstop: a gc that outgrows its bounds is killed alone, not with a neighbour in the user slice.
+  run grep -cxF 'MemoryMax=3G' "$REPO_ROOT/.config/systemd/user/store-gc.service"
+  assert_output 1
+}
