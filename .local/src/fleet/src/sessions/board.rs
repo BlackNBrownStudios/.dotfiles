@@ -1,7 +1,7 @@
 //! The two views of a pass's rows that the tick reads: the board's cells (`board_cells`, one line
 //! a session, the columns `tick::transitions` compares) and the `--json` row (`json_rows`, one
 //! compact object a row, before the close verdict (close.rs) adds). The rows are `collect`'s
-//! tab-separated records (tail/mod.rs, 71 columns), read by position: a cell is `$n` here and
+//! tab-separated records (tail/mod.rs, 72 columns), read by position: a cell is `$n` here and
 //! `.[n-1]` in the JSON, as the awk and jq programs they replace read them.
 
 use super::tick::cell;
@@ -655,6 +655,8 @@ fn tail_fields(c: &Cells) -> Result<Fields, String> {
         // The harness agent-panel found running (claude, codex, opencode, agy).
         kv("harness", c.text(67)),
         kv("wait_until", wait_until),
+        // The kind of the dialog open in its transcript, read where the session runs (`list --json`).
+        kv("dialog", c.text(71)),
     ])
 }
 
@@ -677,19 +679,19 @@ mod tests {
     use super::*;
     use fleet_base::test_util::Scratch;
 
-    /// A 71-cell row of quiet defaults; `set` puts cells by their 1-based `$n`.
+    /// A 72-cell row of quiet defaults; `set` puts cells by their 1-based `$n`.
     fn row(set: &[(usize, &str)]) -> String {
         let mut c: Vec<String> = [
             "WORKING", "srv/p:1", "s1", "/cwd", "main", "-", "5", "1000", "plan.md", "0", "busy",
             "pane", "0", "-", "-", "-", "-", "-", "0", "-", "-", "-", "-", "-", "-", "-", "-", "-",
             "0", "fact", "-", "[]", "x", "3", "4", "5", "6", "1", "-", "-", "-", "2", "1", "-",
             "[]", "-", "-", "-", "-", "-", "proj", "-", "-", "0", "0", "0", "-", "-", "-", "-",
-            "-", "0", "0", "-", "-", "-", "-", "-", "0", "-", "-",
+            "-", "0", "0", "-", "-", "-", "-", "-", "0", "-", "-", "-",
         ]
         .iter()
         .map(|s| s.to_string())
         .collect();
-        assert_eq!(c.len(), 71);
+        assert_eq!(c.len(), 72);
         for (n, v) in set {
             c[n - 1] = v.to_string();
         }
@@ -944,6 +946,13 @@ mod tests {
         assert_eq!(by("-", "-"), Value::Str("hand".into()));
         // negative control: a label that only contains the word is not the shepherd
         assert_eq!(by("shepherds", "-"), Value::Str("hand".into()));
+    }
+
+    #[test]
+    fn the_dialog_kind_is_the_last_cell_and_a_dash_is_none() {
+        let with = one(&row(&[(72, "question")]), &joins());
+        assert_eq!(with.at("dialog"), &Value::Str("question".into()));
+        assert_eq!(one(&row(&[]), &joins()).at("dialog"), &Value::Null);
     }
 
     #[test]
