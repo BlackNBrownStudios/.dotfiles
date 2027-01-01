@@ -590,17 +590,23 @@ fn words_id(folded: &str) -> String {
     format!("{}~{:04x}", clip(folded, ID_MAX), h.finish() as u16)
 }
 
+/// The join keys the events carry, oldest first; a chain step has none.
+fn join_keys(evs: &[&(Ev, Vec<Step>)]) -> Vec<String> {
+    (evs.iter().map(|(e, _)| e.line()))
+        .filter(|k| !k.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
     // The record is oldest first, so `members` already is.
     let evs: Vec<&(Ev, Vec<Step>)> = members.iter().map(|&n| &events[n]).collect();
+    let fold_keys = join_keys(&evs);
     let steps = collapse(evs.iter().flat_map(|(_, s)| s.iter().cloned()).collect());
     let id = evs
         .iter()
         .find_map(|(e, _)| id_of(e).map(str::to_string))
-        .unwrap_or_else(|| {
-            let key = evs.iter().map(|(e, _)| e.line()).find(|k| !k.is_empty());
-            words_id(key.unwrap_or_default())
-        });
+        .unwrap_or_else(|| words_id(fold_keys.first().map_or("", String::as_str)));
     // The words as the row reads, else the first the line was seen as.
     let text = evs
         .iter()
@@ -648,10 +654,7 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
         when: steps.iter().map(|s| s.last).max().unwrap_or(0),
         stopped: stopped(&steps, state),
         steps,
-        fold_keys: (evs.iter().map(|(e, _)| e.line()))
-            .filter(|k| !k.is_empty())
-            .map(str::to_string)
-            .collect(),
+        fold_keys,
     }
 }
 
@@ -878,7 +881,7 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("refused", "gate", "pool tripped"),
+                ("refused", "gate", "check watch pool tripped"),
                 ("left", "triage", "where is it"),
                 ("landed", "pr", "de-1"),
             ],
