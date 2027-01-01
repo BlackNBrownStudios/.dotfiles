@@ -110,6 +110,18 @@ pub fn key_cause(key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls;
+
+    /// A timer sets no KPI_BOARD, and dispatch read that as no board at all (ar-13060).
+    #[test]
+    fn the_board_is_its_default_when_the_environment_has_none() {
+        let s = calls::Script::new();
+        s.env("KPI_BOARD", "");
+        assert_eq!(kpi_board(), "agent-runtime");
+        // NEGATIVE CONTROL: a board the environment names is the board
+        s.env("KPI_BOARD", "game");
+        assert_eq!(kpi_board(), "game");
+    }
 
     #[test]
     fn key_cause_escapes_as_board_keys_sh_does() {

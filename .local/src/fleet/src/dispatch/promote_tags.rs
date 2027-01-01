@@ -4,7 +4,7 @@
 use super::board::strip_box;
 use super::suggest::Keys;
 use crate::ask::scope::TAG as WORKFLOW_SCOPE;
-use crate::board_keys::BOARD_TAGS_ERE;
+use crate::board_keys::{kpi_board, BOARD_TAGS_ERE};
 use fleet_base::ere::Ere;
 
 /// Each row hashtag that gives its item a tag. `#requested` puts the item in the requested class
@@ -71,13 +71,13 @@ pub(super) fn push_tag(tags: &mut String, tag: &str) {
 }
 
 /// The item's tags: `tags`, then each the row's hashtags give (ROW_TAGS). A `check(alert): ` row is a `red
-/// alert` item and a watch row triage keyed (Keys::red) a `red watch` one, whichever path promotes it, for
+/// alert` item and a watch row triage keyed (Keys::red, on its board) a `red watch` one, whichever path promotes it, for
 /// every red rule reads the tag: alert rows promoted by a fill sat behind later plain items for hours
 /// (ar-8873), and a watch item with no tag closed ok unprobed, so triage reopened its row (ar-13060). A
 /// task that names .github/workflows may push a workflow change, which GitHub refuses from a gh token with
 /// no workflow scope, so its item carries that need from its first start (ar-9120 started on a host that
 /// could not push tests.yml, ar-9127).
-pub(super) fn row_item_tags(tags: &str, line: &str, task: &str) -> String {
+pub(super) fn row_item_tags(project: &str, tags: &str, line: &str, task: &str) -> String {
     let mut out = tags.to_string();
     let words = words_of(line);
     for (row, item) in ROW_TAGS {
@@ -92,7 +92,7 @@ pub(super) fn row_item_tags(tags: &str, line: &str, task: &str) -> String {
     let kind = if key.starts_with("check(alert): ") {
         Some("alert")
     } else {
-        Keys::new().red(key).then_some("watch")
+        (project == kpi_board() && Keys::new().red(key)).then_some("watch")
     };
     if let Some(kind) = kind {
         add_tag(&mut out, "red");
@@ -137,6 +137,7 @@ pub(super) fn with_brief(task: &str, brief: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board_keys::KPI_BOARD;
 
     #[test]
     fn a_task_and_a_title_start_with_the_rows_key() {
@@ -155,7 +156,7 @@ mod tests {
 
     #[test]
     fn item_tags_come_from_the_rows_words_once_each_never_its_comment() {
-        let t = |tags, line| row_item_tags(tags, line, "");
+        let t = |tags, line| row_item_tags(KPI_BOARD, tags, line, "");
         assert_eq!(
             t("x", "- [ ] a #requested #needs/cluster #needs/fleet-ssh"),
             "x requested needs:cluster needs:fleet-ssh"
@@ -168,15 +169,18 @@ mod tests {
     #[test]
     fn an_alert_row_is_a_red_alert_item_and_a_workflow_task_needs_the_scope() {
         let alert = "- [ ] #from/fleet-bench check(alert): x-stuck";
-        assert_eq!(row_item_tags("", alert, ""), "red alert");
-        assert_eq!(row_item_tags("alert", alert, ""), "alert red");
+        assert_eq!(row_item_tags(KPI_BOARD, "", alert, ""), "red alert");
+        assert_eq!(row_item_tags(KPI_BOARD, "alert", alert, ""), "alert red");
         assert_eq!(
-            row_item_tags("", "- [ ] fix the check(alert): words", ""),
+            row_item_tags(KPI_BOARD, "", "- [ ] fix the check(alert): words", ""),
             ""
         );
         let wf = "edit .github/workflows/tests.yml";
-        assert_eq!(row_item_tags("", "- [ ] a", wf), WORKFLOW_SCOPE);
-        assert_eq!(row_item_tags(WORKFLOW_SCOPE, "- [ ] a", wf), WORKFLOW_SCOPE);
+        assert_eq!(row_item_tags(KPI_BOARD, "", "- [ ] a", wf), WORKFLOW_SCOPE);
+        assert_eq!(
+            row_item_tags(KPI_BOARD, WORKFLOW_SCOPE, "- [ ] a", wf),
+            WORKFLOW_SCOPE
+        );
     }
 
     #[test]
@@ -186,11 +190,11 @@ mod tests {
             "- [/] check(watch): chain-x errored since 2026-12-31",
             "- [ ] fix(ci): main-green flipped red 2026-12-31",
         ] {
-            assert_eq!(row_item_tags("", row, ""), "red watch", "{row}");
+            assert_eq!(row_item_tags(KPI_BOARD, "", row, ""), "red watch", "{row}");
         }
         let taken = "- [ ] check(watch): chain-x tripped since 2026-12-31";
         assert_eq!(
-            row_item_tags("red watch cause:1", taken, ""),
+            row_item_tags(KPI_BOARD, "red watch cause:1", taken, ""),
             "red watch cause:1"
         );
         // NEGATIVE CONTROL: a hand-filed row is no watch's red, nor is one that only mentions a key
@@ -198,8 +202,10 @@ mod tests {
             "- [ ] check(watch): close or raise the low watch rows",
             "- [ ] fix(bench): the check(watch): chain-x tripped since row",
         ] {
-            assert_eq!(row_item_tags("", other, ""), "", "{other}");
+            assert_eq!(row_item_tags(KPI_BOARD, "", other, ""), "", "{other}");
         }
+        // nor is one on a board triage does not file on: a close refuses while its watch cannot be rechecked
+        assert_eq!(row_item_tags("game", "", taken, ""), "");
     }
 
     #[test]

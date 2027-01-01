@@ -721,20 +721,14 @@ load 'main'
   run t3_taken
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-4'
-}
-
-@test "with KPI_BOARD unset a red on the default board is still triage's to queue (ar-13060)" {
-  # 2026-12-31: a timer runs with no KPI_BOARD, and the fill read it as no board at all
+  # 2026-12-31: a timer sets no KPI_BOARD, and the fill read that as no board, so it took triage's reds (ar-13060)
   project agent-runtime beta "$SANDBOX/repos/app"
-  row agent-runtime agent gu-1 "- [ ] check(watch): chain-x tripped since 2026-12-31, expected: x $T <!-- id:gu-1 -->"
-  row agent-runtime agent gu-2 "- [ ] feat(x): plain work $T <!-- id:gu-2 -->"
-  : > "$NOTES_FIXTURE/board.rows"
-  board_row agent-runtime agent gu-1 '[]' '[]'; board_row agent-runtime agent gu-2 '[]' '[]'
-  verdict agent-runtime agent gu-1 dispatch; verdict agent-runtime agent gu-2 dispatch
+  row agent-runtime agent gr-6 "- [ ] check(watch): chain-x tripped since 2026-12-31, expected: x $T <!-- id:gr-6 -->"
+  board_row agent-runtime agent gr-6 '[]' '[]'; verdict agent-runtime agent gr-6 dispatch
   unset KPI_BOARD
   run cmd_suggest --json
   assert_success
-  assert_equal "$(jq -r 'select(.blocked | index("fleet-bench triage queues it")) | .key' <<<"$output" | paste -sd,)" 'gu-1'
+  assert_equal "$(jq -r 'select(.blocked | index("fleet-bench triage queues it")) | .key' <<<"$output" | paste -sd,)" 'gr-6'
 }
 
 @test "picks, the tier-3 gate and suggest leave a red filed as written (#from/fleet-bench first) to triage_promote; an unrouted keyed one or a hand-filed check(watch) row still picks (ar-8987, ar-10559)" {
