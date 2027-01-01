@@ -24,8 +24,8 @@ pub(super) fn values(text: &str) -> Option<Vec<Value>> {
 
 /// The record's lines left for the planner (inbox-triage leave_for_plan), keyed `from<TAB>text`.
 /// The newest `left` wins; a `planned` or `refused` of the same words after it takes the line
-/// off, so a later pass skips it until its words change, and one before it does not count
-/// (ar-10096). The record's order decides, never its stamps. A line a paused board turned away
+/// off, so a later pass skips it until its words change, and one before it does not count.
+/// The record's order decides, never its stamps. A line a paused board turned away
 /// is left out while `paused` lists that board. None when the record does not parse.
 pub(super) fn left_map(record: &str, paused: &[String]) -> Option<BTreeMap<String, Left>> {
     let plan = Ere::new("^plan: lane (agent|human)(; project ([^;]+))?");

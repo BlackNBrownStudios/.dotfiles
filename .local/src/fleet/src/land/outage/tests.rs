@@ -1,3 +1,5 @@
+use agent_core::git_fixture::git as sh;
+
 use super::*;
 
 #[test]
@@ -133,21 +135,6 @@ fn a_repo_file_line_is_a_verb_its_env_and_words_and_anything_else_refuses() {
     }
 }
 
-/// git in `dir`, which must succeed: its stdout, trimmed.
-fn sh(dir: &Path, args: &[&str]) -> String {
-    let o = fleet_base::output(
-        agent_core::forge::remote::git_cmd(dir, &["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args),
-    )
-    .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
-
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
@@ -195,7 +182,7 @@ fn worker_repos(root: &Path) -> (String, String) {
     sh(&src, &["add", "x"]);
     sh(&src, &["commit", "-qm", "pr"]);
     let head = sh(&src, &["rev-parse", "HEAD"]);
-    sh(&src, &["push", "-q", &url, "HEAD:refs/pull/42/head"]);
+    sh(&*src, &["push", "-q", &url, "HEAD:refs/pull/42/head"]);
     sh(root, &["clone", "-q", &url, "w1"]);
     (base, head)
 }

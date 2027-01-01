@@ -8,6 +8,8 @@
 //! (`route_env`), as route_store handed both to a child: the op's own function, never a second copy.
 
 use super::kickcycle::{item_skip, kick_yields, start_item_prep, trainee_load};
+use super::kickearly::{abandon_early, launch_early};
+use super::kicklaunch::Launch;
 use super::kickpace::{acct_room, acct_rows, fill_own_row, gate, load_gateway_down, machine_why};
 use super::pass::{room_flush, settle};
 use super::reap::oom_ask;
@@ -88,6 +90,10 @@ pub struct Round {
     pub yielded: bool,
     /// The picks of the round not launched yet.
     pub picks: Vec<RoundPick>,
+    /// The launches begun as their picks were placed (launch_early, ar-12890), and the scratch dir their output
+    /// goes to; start_round_run takes both as the start of its first wave.
+    pub(super) early: Vec<Launch>,
+    pub(super) early_dir: Option<PathBuf>,
     /// PICKED, PLACE_HOST, PICK_WHY, PICK_FULL and PICK_RESERVED: pick_item's answer.
     pub picked: String,
     pub place_host: String,
@@ -553,7 +559,11 @@ pub fn round_picks(pass: &mut Pass) -> Result<i32, String> {
         pass.round.launching_acct.clone(),
     );
     pass.round.picks.clear();
+    pass.round.early.clear();
     let rc = picks_loop(pass);
+    if rc.is_err() {
+        abandon_early(pass);
+    }
     pass.round.acct_pending = pending_acct; // CLAUDE_ACCT_PENDING is `local -x`: gone with the round
     pass.pace.start_pending = pending;
     pass.pace.pick_acct_rows = rows;
@@ -582,8 +592,12 @@ fn picks_loop(pass: &mut Pass) -> Result<i32, String> {
             .collect();
         // the pool behind this pick, which its model-lane ask reads ahead (lane_pick)
         pass.round.pool.clone_from(&pool);
+        let before = pass.round.picks.len();
         if let Some(rc) = start_picked(pass, &picked)? {
             return Ok(rc);
+        }
+        if pass.round.picks.len() > before {
+            launch_early(pass, before)?; // the next pick's reads no longer hold this launch back (ar-12890)
         }
     }
 }

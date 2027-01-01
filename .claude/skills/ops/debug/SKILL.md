@@ -1,7 +1,7 @@
 ---
 name: debug
 description: >-
-  Take one bug from symptom to a proven fix: prove what runs, reproduce, fix the root cause, re-run the repro on the real surface. Use for "debug this", "why is X broken", "it crashes", "still broken", "regression". Sweep: bug-bash; reds: fix-red; PR checks: fix-ci.
+  Take one bug from symptom to a root-cause fix, proven on the real surface. Use for "debug this", "why is X broken", "it crashes", "still broken", "regression". Sweep: bug-bash; reds: fix-red; PR checks: fix-ci.
 metadata:
   category: ops
   tags: [debugging, bugs, root-cause, triage, unity]

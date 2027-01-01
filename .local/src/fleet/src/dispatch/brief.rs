@@ -13,10 +13,10 @@ use super::locks::{partial_rest, words};
 use super::op::{item, text_out, verdict, Ops};
 use super::reapclose::red_retried;
 use super::routing::last_thread;
+use super::stage::{fj_pr_read, plan_land_args};
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::{kind_or, Gate};
-use super::validate::{fj_pr_read, plan_land_args};
 use super::walkload::{Kinds, RowHead};
 use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::ask::cli;
@@ -580,7 +580,12 @@ impl Start<'_> {
 
     fn brief(&self) -> Result<Vec<String>, String> {
         let it = self.it;
-        if self.tagged("validate") {
+        if self.tagged("validate")
+            || self
+                .tags
+                .split_whitespace()
+                .any(|t| t.starts_with("factory-stage:"))
+        {
             return Ok(vec![self.task()]);
         }
         if self

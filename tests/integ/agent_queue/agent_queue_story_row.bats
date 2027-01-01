@@ -193,6 +193,20 @@ notes --profile bnb ptask level --owner agent start lv-4'
   assert_failure; assert_output --partial "needs a row id and --slug"
   run "$AQ" rehome lv-12 --from level --board arena --slug ours
   assert_failure; assert_output --partial "--slug goes with --to"
+  # ar-13375: a done item follows by its --file, or its record names the other host's open row
+  # (merged_open_rows). Without --file it stays put.
+  local d="$AGENT_QUEUE_DIR/done/2026-12-31" f
+  mkdir -p "$d"
+  f="$d/20261231-160640-landed.md"
+  printf 'slug: landed\nproject: game\nfrom: human\nrow: level:lv-9\nstatus: ok\nfinished: 2027-01-01T05:53:30Z\noutcome: landed\n---\nfix(menu): landed\n' > "$f"
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug landed
+  assert_success; assert_output ""
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug other --file "$f"
+  assert_failure; assert_output --partial "is not an item of other"
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug landed --file "$f"
+  assert_success; assert_output "landed: row level:lv-12"
+  [ "$(field "$f" row)" = level:lv-12 ]
+  [ "$(field "$f" outcome)" = landed ]
 }
 
 # ar-1597: an item re-pointed with set row= left its first row started with no item, which read as
