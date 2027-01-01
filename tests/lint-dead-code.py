@@ -23,8 +23,8 @@ feature), a file such an item declares (`#[cfg(test)] mod tests;`) and any path 
 comments, string literals and use lines are no caller either. A bin or a src dir only a doc names is live:
 a skill or a runbook that tells someone to run it is its caller. An inventory (tests/doc_inventory.py), a doc
 section that lists files to give each a verdict, is not. A verb is read from the match arms that answer it, and
-its callers are the lines that put its group (or a shell function that forwards to the group with "$@") right before it: a
-command line, an argv list, a skill's command. A comment, the group's own module and the dispatch's unit tests are no
+its callers are the lines that put its group (or a shell function that forwards to the group with "$@") right
+before it: a command line, an argv list, a skill's command. A comment, the group's own module and the dispatch's unit tests are no
 caller. A bats case is one: it is how the suite reaches what the verb runs.
 
 Only tracked files are read, so a local run and CI agree. Each --callers DIR is another checkout whose tracked
@@ -357,7 +357,8 @@ def verb_scan(sources):
                 forwards += [(fn, to) for to in FORWARD.findall(line)]
     while more := {fn: names[to] for fn, to in forwards if to in names and fn not in names}:
         names |= more  # a helper may forward to a helper
-    call = re.compile(rf'(?<![\w-])({"|".join(sorted(map(re.escape, names), key=len, reverse=True))})(?={GAP}([a-z][a-z0-9-]*)(?![\w-]))')
+    any_name = "|".join(sorted(map(re.escape, names), key=len, reverse=True))
+    call = re.compile(rf'(?<![\w-])({any_name})(?={GAP}([a-z][a-z0-9-]*)(?![\w-]))')
     called = set()
     for (_, rel, home), text in texts.items():
         if home and rel == CORE + "mod.rs":

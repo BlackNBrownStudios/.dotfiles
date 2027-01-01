@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # store-sync's locks, sourced by .local/bin/store-sync at start: the sync lock and whose turn it is,
 # and the notes write locks a merge holds. sync_lock uses SYNC_DIR, LOCK_WAIT_S and log, and runs inside
-# cmd_sync, whose mode and paths it may widen; write_lock uses WRITE_LOCKS and LOCK_WAIT_S.
+# cmd_sync, whose mode and paths it may widen and whose paced it reads; write_lock uses WRITE_LOCKS and LOCK_WAIT_S.
 
 # sync_lock: hold the sync lock on fd 9 for the rest of the run, or exit 0 when this sync leaves its
 # write to another.
@@ -11,6 +11,11 @@
 # it holds the lock, before it commits, so a writer that finds now-wait held knows that commit is still
 # ahead and carries its write. Without it 500+ waiters queued and most SKIPped at 300s (ar-3191).
 #
+# A background one (--paced) first waits out the host's pace, `rs pace`: 10 says a sync already waiting there
+# carries this write, and any other answer, a missing build included, lets this sync go on. It comes before
+# now-wait, so the waiter has not committed yet when a write leaves itself to it. Without it these syncs ran back
+# to back, over 18,000 commits a day on two hosts (ar-13273).
+#
 # flock has no turn order, so a bulk pass waiting beside a stream of --now syncs can lose every
 # release: on 2026-12-08 every 15-minute pass SKIPped behind 80 s --now syncs and the bulk paths sat
 # uncommitted for an hour (ar-8782). A bulk pass that finds the lock busy leaves a request, and the
@@ -18,6 +23,7 @@
 sync_lock() {
   mkdir -p "$SYNC_DIR"
   if [ "$mode" = now ]; then
+    [ "$paced" = 0 ] || { rs pace; [ $? != 10 ] || exit 0; }
     exec 8>"$SYNC_DIR/now-wait"
     flock -n 8 || exit 0
   fi

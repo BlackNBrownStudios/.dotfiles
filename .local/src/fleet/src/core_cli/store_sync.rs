@@ -5,12 +5,14 @@
 //!   conflict
 //! - `settle-twins REF BASE MERGED MSG`: the merge to fast-forward to (empty for none) on line 1, then each open
 //!   copy it dropped
+//! - `pace`: before a background `--now` sync: 0 to sync now, perhaps after a wait, 10 when a sync already waiting
+//!   carries this write ([`crate::store_sync::pace::run`])
 //! - `ready`: exit 0, so the engine knows this build runs before a merge whose drivers need it
 
 use std::io::Write;
 
 use super::usage;
-use crate::store_sync::{drivers, feed, renumber, settle, twins, Ctx};
+use crate::store_sync::{drivers, feed, pace, renumber, settle, twins, Ctx};
 
 /// The engine's die: exit 2 and why, under its name.
 const EX_DIE: i32 = 2; // mechanism: store-sync's die code, the exit its drivers' callers read
@@ -27,7 +29,13 @@ pub fn run(args: &[String]) -> i32 {
             return EX_DIE;
         }
     };
-    let mods = [drivers::run, settle::run, feed::run, renumber::run];
+    let mods = [
+        drivers::run,
+        settle::run,
+        feed::run,
+        renumber::run,
+        pace::run,
+    ];
     if let Some(rc) = mods.iter().find_map(|f| f(&ctx, verb, rest)) {
         return rc;
     }
@@ -40,7 +48,9 @@ pub fn run(args: &[String]) -> i32 {
             let _ = out.flush();
             0
         }
-        _ => usage("store-sync: ready | merge-<driver> B O T P | settle-twins REF BASE MERGED MSG"),
+        _ => usage(
+            "store-sync: ready | pace | merge-<driver> B O T P | settle-twins REF BASE MERGED MSG",
+        ),
     }
 }
 
