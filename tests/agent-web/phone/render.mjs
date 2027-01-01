@@ -406,7 +406,10 @@ function rowCards({ row: selector, cards, strip }) {
       for (const e of facts) if (!("named" in e.dataset) && /^[\d.,]+$/.test(e.textContent.trim())) faults.add(`the fact ${e.dataset.label} is a bare number`);
       if (!lead) faults.add("a record has no title");
       else {
-        if (!near(lead.getBoundingClientRect().left - box.left, 13)) faults.add("a title is not at the card's left edge");
+        // A table whose rows can be selected has its tick box at the card's left edge, a thumb wide, and the title beside it.
+        const tick = lead.querySelector(":scope > .tpick")?.getBoundingClientRect();
+        if (tick && (!near(tick.left - box.left, 1) || !near(tick.width, 44))) faults.add("a tick box is not at the card's left edge, a thumb wide");
+        if (!near(lead.getBoundingClientRect().left - box.left, tick ? 45 : 13)) faults.add(`a title is not at the card's left edge${tick ? ", beside its tick box" : ""}`);
         if (/nowrap|pre$/.test(getComputedStyle(lead).whiteSpace)) faults.add(`a title cannot wrap: "${lead.textContent.trim().slice(0, 40)}"`);
         if (!tr.classList.contains("tx") && lines(lead) > 2.2) faults.add(`a title takes ${lines(lead).toFixed(1)} lines: "${lead.textContent.trim().slice(0, 40)}"`);
         if (status && status.getBoundingClientRect().left < lead.getBoundingClientRect().right - 1) faults.add("the state lies over the title");

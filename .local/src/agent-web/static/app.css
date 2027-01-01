@@ -546,7 +546,7 @@ details.sec-d summary::-webkit-details-marker { display: none; }
 /* Ticked rows (select.js): the box leads the row's lead cell, and the bar under the table says what is
    ticked, what it adds up to and what can be done with it. It sticks to the foot of the screen, so a tick
    far up a long page shows its answer. */
-.tbl tr.picked > td { background: var(--accent-bg); }
+.tbl tr.picked { background: var(--accent-bg); }
 .tpick { float: left; margin-right: var(--sp-2); cursor: pointer; }
 .tpick > input { margin: 0; vertical-align: middle; }
 .tpick:has(> input:disabled) { cursor: default; }
@@ -660,10 +660,10 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   /* A fact stays on one line: a dotted name's <wbr> (page.js dotted) breaks even under nowrap, so it is taken out. */
   .tbl tr.kb-rowcard:not(.tx) > td.wrap[data-role=glance] { white-space: nowrap; }
   .tbl tr.kb-rowcard:not(.tx) > td.wrap[data-role=glance] wbr { display: none; }
-  .tbl tr:is(.sel, .picked).kb-rowcard > td:not([data-role=status]) { background: none; }
+  .tbl tr.sel.kb-rowcard > td:not([data-role=status]) { background: none; }
   /* A card's box is its left edge, a thumb wide; the header's own is hidden with it, so the bar offers the page. */
   .tbl tr.kb-rowcard:has(> td > .tpick) { position: relative; padding-left: calc(11 * var(--sp-1)); }
-  .tbl tr.kb-rowcard.picked { border-color: var(--accent); background: var(--accent-bg); }
+  .tbl tr.kb-rowcard.picked { border-color: var(--accent); }
   .tbl tr.kb-rowcard > td > .tpick { position: absolute; left: 0; top: 0; float: none; display: grid; place-items: center; width: 44px; height: 44px; margin: 0; }
   .tpickbar { padding-bottom: calc(var(--sp-2) + env(safe-area-inset-bottom, 0px)); }
   .tpickbar .pacts { margin-left: 0; }

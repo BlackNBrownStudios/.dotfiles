@@ -61,7 +61,7 @@ async function triage(page, origin, out, width) {
 
 async function wave(page, origin, out, width, shape) {
   const posts = [], sent = new Set(), had = FIXTURES["/api/board"];
-  await page.route("**/api/board?*", (route) => route.fulfill({ json: shape({ ...had, rows: had.rows.map((r) => ({ ...r, type: "fix", state: sent.has(r.raw) ? "doing" : "open", actions: sent.has(r.raw) ? ["done"] : ["start", "done"] })) }) }));
+  await page.route("**/api/board?*", (route) => route.fulfill({ json: shape({ ...had, rows: had.rows.map((r) => ({ ...r, type: "fix", state: sent.has(r.raw) ? "doing" : "open", state_word: sent.has(r.raw) ? "doing" : "open", actions: sent.has(r.raw) ? ["done"] : ["start", "done"] })) }) }));
   await page.route("**/api/action/board-write", (route) => {
     const b = route.request().postDataJSON();
     posts.push([b.verb, b.raw]);
@@ -71,9 +71,11 @@ async function wave(page, origin, out, width, shape) {
   await page.goto(`${origin}/#projects/${BIG_PROJECT.profile}/${BIG_PROJECT.name}/rows?q=version%3A%3Dv0.2.0`, { waitUntil: "load" });
   const body = page.locator("#board-body"), rows = body.locator("tr:has(> td > .tpick)"), bar = body.locator(".tpickbar");
   await rows.nth(2).waitFor({ state: "visible" });
+  const tint = () => rows.nth(0).locator("td[data-role=status]").evaluate((td) => getComputedStyle(td).backgroundColor), plain = await tint();
   await box(rows.nth(0)).check();
   await box(rows.nth(2)).check();
   await bar.getByText("2 selected").waitFor();
+  assert.equal(await tint(), plain, "a ticked row's state keeps its own tint");
   assert.equal(await body.locator("tr.bopen").count(), 0, "a tick does not open its row");
   await page.screenshot({ path: join(out, `picks-wave-${width}.png`) });
   await bar.getByRole("button", { name: "Dispatch to AI" }).click();
