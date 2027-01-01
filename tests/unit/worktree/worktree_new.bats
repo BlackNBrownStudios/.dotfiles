@@ -1061,6 +1061,12 @@ EOF
   build "$WT/.local/src/target/release/tool" bash-build "tool 0.1.0 src old bash abc123"
   run crate_borrow "$MAIN" "$WT"
   assert_equal "$("$WT/.local/bin/tool")" bash-build
+  # A main build that refuses never replaces one that runs.
+  build "$WT/.local/src/target/release/tool" old-build "tool 0.1.0 src old bash none"
+  printf '#!/bin/sh\nexit 3\n' >"$MAIN/.local/src/target/release/tool"
+  run crate_borrow "$MAIN" "$WT"
+  assert_success
+  assert_equal "$("$WT/.local/bin/tool")" old-build
 }
 
 @test "wt prepare refreshes a recycled tree's builds before its checkout runs a hook linked to one (ar-11282)" {

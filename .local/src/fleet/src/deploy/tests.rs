@@ -306,6 +306,13 @@ fn crate_borrow_replaces_a_build_that_checks_no_bash_unless_it_is_froms() {
         holds("bash-build"),
         "a build whose exit 0 checked its bash is kept"
     );
+    build_line(&tree_bin, "old-build", "tool 0.1.0 src old bash none");
+    build(&main_bin, "broken-build", 3);
+    assert!(crate_borrow(&main, &tree));
+    assert!(
+        holds("old-build"),
+        "a main build that refuses never replaces one that runs"
+    );
 }
 
 #[test]

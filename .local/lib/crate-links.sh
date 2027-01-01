@@ -47,7 +47,7 @@ crate_links() {
 
 # crate_borrow <from checkout> <to checkout> -> gives <to> a working build of each of its crate links.
 # A build whose `--version` exits 0 fits its checkout's bash (the front's contract, which fleet-node
-# ready reads too) and is kept, unless it checks no bash (`bash none`) and is not <from>'s build; any
+# ready reads too) and is kept, unless it checks no bash (`bash none`) and <from>'s build runs with another line; any
 # other, or none, is replaced by a copy of <from>'s. A copy, never a
 # link: the front finds its bash entry from its own canonical path, so the copy runs <to>'s bash. Its
 # `store` verb is <from>'s port, which is <to>'s while <to> leaves the crate as <from> has it; a
@@ -55,14 +55,14 @@ crate_links() {
 # stderr (no build in <from>, a failed copy, or a copy whose --version refuses, as when <from>'s build
 # predates <to>'s bash) and returns 1.
 crate_borrow() {
-  local name t out own rc=0
+  local name t out own theirs rc=0
   while IFS=$'\t' read -r name t; do
     t=${t#"$2/"}
     if own=$("$2/$t" --version 2>/dev/null </dev/null); then
       # Exit 0 proves a fit only for a front that checks a bash; one that checks none (`bash none`) is
-      # kept only when it is <from>'s build, or <from> has none (ar-11282).
+      # replaced only by a <from> build that runs with another line (ar-11282).
       case $own in
-        *" bash none") [ -f "$1/$t" ] && [ "$("$1/$t" --version 2>/dev/null </dev/null)" != "$own" ] || continue ;;
+        *" bash none") theirs=$("$1/$t" --version 2>/dev/null </dev/null) && [ "$theirs" != "$own" ] || continue ;;
         *) continue ;;
       esac
     fi

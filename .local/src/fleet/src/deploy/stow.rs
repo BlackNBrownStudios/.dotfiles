@@ -58,7 +58,7 @@ pub fn crate_target(text: &str) -> bool {
 /// Give `to` a working build of each of its crate links (crate-links.sh's crate_borrow, whose twin
 /// tests/fail-before.sh keeps in bash). A build whose `--version` exits 0 fits its checkout's bash
 /// (the front's contract, which fleet-node ready reads too) and is kept, unless it checks no bash
-/// (its line ends `bash none`, so exit 0 proves nothing) and is not `from`'s build; any other, or
+/// (its line ends `bash none`, so exit 0 proves nothing) and `from`'s build runs with another line; any other, or
 /// none, is replaced by a copy of `from`'s. Why: a tree kept a fleet-shepherd from before
 /// `.githooks/post-checkout` linked to it, which failed every checkout there (ar-11282). A copy,
 /// never a link: the front finds its bash entry from its own
@@ -87,7 +87,8 @@ pub fn crate_borrow(from: &Path, to: &Path) -> bool {
         };
         let src = from.join(rel);
         if let Some(own) = line(&built) {
-            if !own.ends_with(" bash none") || !src.is_file() || line(&src) == Some(own) {
+            // Replaced only by a `from` build that runs and differs, never by one that refuses.
+            if !own.ends_with(" bash none") || line(&src).is_none_or(|l| l == own) {
                 continue;
             }
         }
