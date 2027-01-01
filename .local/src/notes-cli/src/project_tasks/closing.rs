@@ -954,15 +954,16 @@ pub(crate) fn size_tag(line: &str) -> Option<&str> {
     head.split_whitespace().find(|w| w.starts_with("#size/"))
 }
 
-/// The marker text a `done` will stamp, or the error explaining that it needs one.
+/// The marker text a `done` will stamp, on one line, or the error explaining that it needs one.
 ///
 /// The gate itself, kept out of `done` so it is testable without a vault. A bare `done`
 /// must FAIL: the roll gate above only means something if a ticked checkbox does.
 pub(crate) fn proof_stamp(proof: Option<&str>, unverified: Option<&str>) -> Result<String> {
-    match (proof, unverified) {
+    let one_line = agent_core::lines::one_line;
+    match (proof.map(one_line), unverified.map(one_line)) {
         (Some(_), Some(_)) => bail!("--proof and --unverified are alternatives; pick one"),
-        (Some(r), None) if !r.trim().is_empty() => Ok(r.trim().to_string()),
-        (None, Some(w)) if !w.trim().is_empty() => Ok(format!("unverified: {}", w.trim())),
+        (Some(r), None) if !r.is_empty() => Ok(r),
+        (None, Some(w)) if !w.is_empty() => Ok(format!("unverified: {w}")),
         _ => bail!(
             "done needs proof. one of:\n  \
              --proof pr:1142          a merged PR, a run id, a URL - something checkable\n  \

@@ -76,3 +76,4 @@ for host in "${hosts[@]}"; do
 
   idx=$((idx + 1))
 done
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

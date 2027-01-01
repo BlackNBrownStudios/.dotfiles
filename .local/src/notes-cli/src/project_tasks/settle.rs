@@ -624,9 +624,10 @@ pub(super) fn rewrite_rows(
     Ok(out)
 }
 
-/// The marker a `drop` stamps, or the error saying it needs a reason.
+/// The marker a `drop` stamps, its reason on one line, or the error saying it needs a reason.
 pub(crate) fn drop_stamp(why: Option<&str>, dup: Option<&str>) -> Result<String> {
-    match (why.map(str::trim), dup.map(str::trim)) {
+    let why = why.map(agent_core::lines::one_line);
+    match (why, dup.map(str::trim)) {
         (Some(_), Some(_)) => bail!("--why and --dup are alternatives; pick one"),
         (Some(w), None) if !w.is_empty() => Ok(format!("dropped: {w}")),
         (None, Some(d)) if md::is_row_id(d) => Ok(format!("dup:{d}")),
@@ -718,7 +719,8 @@ pub fn rebrief(e: RowEdit, brief: &str, allow_unbriefed: bool) -> Result<i32> {
 /// one, and a gate tag (`#ask/<id>`, `#after/<row>`, `#hold/<res>`) is always kept
 /// ([`carry_sizing`]).
 /// A `#c` stamp or `#of/` link typed in `--text` is dropped when the row has one; a typed `#of/`
-/// naming another parent is refused (re-parent with `ptask tag`).
+/// naming another parent is refused (re-parent with `ptask tag`), and so is a line break in
+/// either ([`refuse_line_break`]).
 ///
 /// Each of `details` becomes an indented line at the end of the row's block, after its
 /// existing detail lines and child rows. `--detail` alone leaves the row's own line as it is.
@@ -742,7 +744,7 @@ pub fn retext(
     writer: &Writer,
 ) -> Result<i32> {
     let RowEdit { p, name, pick, .. } = e;
-    let (text, append) = (text.map(str::trim), append.map(str::trim));
+    let (text, append) = edit_words(text, append)?;
     let rewrite;
     let (text, details): (Option<&str>, &[String]) = if was {
         match was_rewrite(e, text, details)? {
@@ -786,6 +788,16 @@ pub fn retext(
     };
     refuse_rewrite(p, name, pick, writer, |l| new_row(l).unwrap_or_default())?;
     Ok(edit(e, "edited", None, new_row)?.0)
+}
+
+/// The words of `--text` and `--append` ([`row_words`]). Checked here as well as in
+/// [`refuse_row_edit`], since the details and a `--link` epic are written before that guard runs.
+fn edit_words<'a>(
+    text: Option<&'a str>,
+    append: Option<&'a str>,
+) -> Result<(Option<&'a str>, Option<&'a str>)> {
+    let words = |typed: Option<&'a str>| typed.map(row_words).transpose();
+    Ok((words(text)?, words(append)?))
 }
 
 /// `--was`: the new text checked and fitted, with the row's old tags carried, and the detail

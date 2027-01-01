@@ -723,9 +723,8 @@ fn a_move_to_another_project_settles_the_children_it_leaves() {
     );
     assert_eq!(v.read(), before, "a refusal writes nothing");
 
-    let settle = |v: &Vault, kids: &Children| {
-        settle_left_children(&v.p, &v.log, "scratch", "other", &two, Some(kids))
-    };
+    let settle =
+        |v: &Vault, kids: &Children| settle_left_children(v.row(&two), "other", Some(kids));
     settle(&v, &onto).unwrap();
     let kid = row_of(&v, "sc-3");
     assert!(

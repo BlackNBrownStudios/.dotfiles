@@ -952,6 +952,16 @@ fn next_id_is_one_past_the_highest_id_anywhere_in_the_project() {
 }
 
 #[test]
+fn a_close_stamp_is_one_line_whatever_its_words_hold() {
+    let words = Some("stale:\n  the menu\r\nis gone");
+    let one = "stale: the menu is gone";
+    assert_eq!(drop_stamp(words, None).unwrap(), format!("dropped: {one}"));
+    assert_eq!(proof_stamp(words, None).unwrap(), one);
+    let said = format!("unverified: {one}");
+    assert_eq!(proof_stamp(None, words).unwrap(), said);
+}
+
+#[test]
 fn a_drop_says_why_or_names_its_duplicate_never_both() {
     assert_eq!(drop_stamp(Some("stale"), None).unwrap(), "dropped: stale");
     assert_eq!(drop_stamp(None, Some("ar-142")).unwrap(), "dup:ar-142");
