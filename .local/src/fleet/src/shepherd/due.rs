@@ -13,7 +13,9 @@
 //! A STALLED row whose nudge survived, or a headless run no nudge reaches, is taken over; a shared
 //! test red is owned by the item or quarantine row shared_sample found or filed. PARKED is fleet-pace's.
 
-use super::rows::{ask_wait, gateway_run, kept, n, or, or_empty, ptag, s, say_tail, tostring, Doc};
+use super::rows::{
+    ask_wait, close_refused, gateway_run, kept, n, or, or_empty, ptag, s, say_tail, tostring, Doc,
+};
 use super::{checks, infra, ledger, sys, Ctx};
 use fleet_base::clock::epoch_of;
 use fleet_base::json::Value;
@@ -160,8 +162,11 @@ fn idle_bucket(doc: &Doc, r: &Value) -> bool {
     doc.finished(r) || matches!(s(r.at("bucket")), "STALLED" | "CHAT")
 }
 
+/// A row whose typed close is still due is close_sample's; one typed a close that no longer holds is
+/// nudged like any other (ar-13404: a close mark read as a nudge, so no nudge and no takeover came).
 fn sighted_or_held(doc: &Doc, r: &Value) -> bool {
-    (s(r.at("bucket")) == "STALLED" && !r.at("blind").truthy()) || doc.held(r)
+    !close_refused(r)
+        && ((s(r.at("bucket")) == "STALLED" && !r.at("blind").truthy()) || doc.held(r))
 }
 
 /// A session's own line: its nudge, its escalation, or its needs nudge.

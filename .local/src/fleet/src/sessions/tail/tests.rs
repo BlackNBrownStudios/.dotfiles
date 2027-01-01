@@ -11,7 +11,6 @@ struct Fake {
     prs: HashMap<String, String>,
     nudged: bool,
     escalated: bool,
-    closed: bool,
     projects: Vec<(&'static str, &'static str)>,
     named: Vec<(&'static str, &'static str)>,
     calls: RefCell<Vec<String>>,
@@ -47,9 +46,6 @@ impl Reads for Fake {
     }
     fn escalated(&self, _: &str, _: &str) -> bool {
         self.escalated
-    }
-    fn closed(&self, _: &str) -> bool {
-        self.closed
     }
     fn labels(&self, _: &str) -> String {
         "-".into()
@@ -508,7 +504,7 @@ fn the_fact_carries_the_branch_the_head_or_the_merge_base_and_names_a_sibling_re
 }
 
 #[test]
-fn a_close_mark_reads_as_nudged() {
+fn a_fact_carries_its_ledger_marks() {
     let w = words(&[]);
     let c = Cells::parse(&w).unwrap();
     let v = Verdict {
@@ -524,13 +520,6 @@ fn a_close_mark_reads_as_nudged() {
         (x.nudged, x.escalated)
     };
     assert_eq!(fact(&Fake::default()), (false, false));
-    assert_eq!(
-        fact(&Fake {
-            closed: true,
-            ..Fake::default()
-        }),
-        (true, false)
-    );
     assert_eq!(
         fact(&Fake {
             nudged: true,
