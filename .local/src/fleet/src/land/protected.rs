@@ -111,7 +111,6 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::land::gate::ctx::git;
     use fleet_base::test_util::Scratch;
 
     #[test]
