@@ -7,6 +7,7 @@
 //! only when the landing deletes a command.
 
 use agent_core::forge::remote::git_cmd;
+use agent_core::names::basename;
 
 use super::calls::{calls, is_doc, shell};
 use super::{cut, die, fail, git, Conf, Ctx, Gate};
@@ -103,7 +104,7 @@ fn callers(hc: &str, rev: &str, lost: &[&str]) -> Gate<Vec<String>> {
 fn naming(hc: &str, rev: &str, lost: &[&str]) -> Gate<Vec<String>> {
     let mut args = vec!["grep", "-z", "-l", "-I", "-F"];
     for p in lost {
-        args.extend(["-e", name(p)]);
+        args.extend(["-e", basename(p)]);
     }
     args.extend([rev, "--"]);
     let why = match fleet_base::output(&mut git_cmd(hc, &args)) {
@@ -126,10 +127,6 @@ fn naming(hc: &str, rev: &str, lost: &[&str]) -> Gate<Vec<String>> {
     )
 }
 
-fn name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
 /// Whether LINE runs PATH: by its whole path in any file, and by its bare name in a shell script (BY_NAME), which finds a
 /// `.local/bin` command on PATH; a lib, a hook or a tool's own script is only ever named by path. A `//` line is a
 /// comment in the configs that have them, and a `raw/commit/<sha>` URL reads a pinned tree, which a deletion never moves.
@@ -138,7 +135,7 @@ fn runs(line: &str, path: &str, by_name: bool) -> bool {
         return false;
     }
     calls(line, path, false)
-        || by_name && path.starts_with(".local/bin/") && calls(line, name(path), false)
+        || by_name && path.starts_with(".local/bin/") && calls(line, basename(path), false)
 }
 
 #[cfg(test)]
