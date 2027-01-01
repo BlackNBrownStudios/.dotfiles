@@ -55,10 +55,8 @@ stuck_metric() {
   out+=$'\n''# TYPE dotfiles_autopull_stuck_passes gauge'
   for r in "${REPOS[@]}"; do
     [ -d "$r/.git" ] || continue
-    n=''
-    read -r _ n 2>/dev/null <"$CACHE_DIR/stuck-${r##*/}"
-    [[ "$n" =~ ^[0-9]+$ ]] || n=0
-    out+=$'\n'"dotfiles_autopull_stuck_passes{checkout=\"${r##*/}\"} $n"
+    n=$(sed -n '1s/^[^ ]* \([0-9][0-9]*\)$/\1/p' "$CACHE_DIR/stuck-${r##*/}" 2>/dev/null)
+    out+=$'\n'"dotfiles_autopull_stuck_passes{checkout=\"${r##*/}\"} ${n:-0}"
   done
   write_stamp "$dir/dotfiles_autopull.prom" "$out"
 }
