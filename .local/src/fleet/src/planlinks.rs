@@ -780,9 +780,9 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
 }
 
 /// Minutes a row may stay loose before it counts as one reconcile_plans failed to take: two passes of its
-/// 15-minute timer. // measured: 138 of 141 takes of 2026-12-25 to 31 came within 20 min of the row's last
+/// 15-minute timer. measured: 138 of 141 takes of 2026-12-25 to 31 came within 20 min of the row's last
 /// event, and the other three after 7 h or more (ar-13276)
-pub const TAKE_MIN: i64 = 30;
+pub const TAKE_MIN: i64 = 30; // mechanism: two passes of fleet-dispatch's timer
 
 /// The events that put a row on the board or hand it back with no item, so can make it loose. A bookkeeping
 /// event (an edit, a tag, a skip) is not one: a repeated one would keep a stuck row young forever.
