@@ -80,10 +80,6 @@ shown() { t display-message -p -t "$1" '#{E:@fleet_fmt}' | sed 's/#\[[^]]*\]//g'
   assert_equal "$(t show-options -wqv -t '=one:1' @fleet_labels)" ''
 }
 
-# tree_bind <key>: the command tmux itself holds for that key's prefix bind. The whole table is
-# listed: tmux 3.7b prints a listing of one key as a status message, not on stdout.
-tree_bind() { t list-keys -T prefix | sed -nE "s/^bind-key +(-r +)?-T prefix +$1 +//p"; }
-
 @test "Prefix+w and Prefix+C-w end a window's row in its stage and labels, and leave a bare row alone" {
   grep -E '^%hidden TREE_FMT=|^bind .*choose-tree' "$REPO_ROOT/.tmux.conf" > "$SANDBOX/tree.conf"
   assert_equal "$(wc -l < "$SANDBOX/tree.conf")" 3
@@ -96,7 +92,7 @@ tree_bind() { t list-keys -T prefix | sed -nE "s/^bind-key +(-r +)?-T prefix +$1
 
   # Run the bind's own words through list-windows, which takes the same -F and -f as the tree.
   local all tagged
-  all="$(tree_bind w)" tagged="$(tree_bind C-w)"
+  all="$(t list-keys -T prefix | bind_cmd w)" tagged="$(t list-keys -T prefix | bind_cmd C-w)"
   assert_equal "${all%% *}" choose-tree
   assert_equal "${tagged%% *}" choose-tree
   printf '%s\n' "${all/choose-tree -Zw/list-windows -t =one:}" > "$SANDBOX/all.conf"
