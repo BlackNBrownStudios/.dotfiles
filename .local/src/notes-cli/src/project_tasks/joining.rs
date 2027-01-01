@@ -106,7 +106,7 @@ pub(super) fn fault_fold(base: &str, rows: &[String], line: &sheet::InboxLine) -
 /// Is the row line `line` a fault: a `fix(...)` row, or one tagged `#why/fault` or
 /// `#why/runtime-fault`.
 fn is_fault(line: &str) -> bool {
-    projects::row_type_area(line).is_some_and(|(t, _)| t == "fix")
+    crate::md::row_type_area(line).is_some_and(|(t, _)| t == "fix")
         || md::find_hashtags(line)
             .iter()
             .any(|t| t == "why/fault" || t == "why/runtime-fault")

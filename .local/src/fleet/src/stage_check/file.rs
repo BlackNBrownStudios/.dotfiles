@@ -183,7 +183,7 @@ pub(super) fn file_gaps(c: &Ctx) -> R<i32> {
 
 impl<'a> Filer<'a> {
     fn new(c: &'a Ctx) -> R<Self> {
-        let have = sheet_rows(&c.file_lab)?;
+        let have = sheet_rows(&c.file_lab);
         let rollups: Vec<String> = have
             .iter()
             .filter(|r| r.from.starts_with("the stages.md rows "))
