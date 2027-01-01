@@ -23,7 +23,6 @@ mod submodules;
 pub use main::main;
 
 use std::collections::HashMap;
-use std::process::Command;
 use std::time::Instant;
 
 use super::gate::ctx::{cut, git, run, Ctx};
@@ -320,7 +319,10 @@ impl Land {
     /// Push HEAD to the PR's head branch; a refusal shows the end of git's output and stops the landing.
     fn push_head(&self) -> Gate {
         let to = format!("HEAD:refs/heads/{}", self.c.head_ref);
-        let (rc, out, err) = run(Command::new("git").args(["push", "-q", &self.c.remote, &to]));
+        let (rc, out, err) = run(&mut agent_core::forge::remote::git_cmd(
+            "",
+            &["push", "-q", &self.c.remote, &to],
+        ));
         if rc == 0 {
             return Ok(());
         }
