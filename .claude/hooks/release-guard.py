@@ -50,7 +50,7 @@ TAG_REF_WORKFLOWS = {"phone-release.yml", "ios-release.yml"}
 CUT_WORKFLOW = re.compile(r"cut(?:-[\w.-]+)?\.ya?ml")
 CUT_SCRIPTS = {("release", "ship.sh"), ("release", "release.sh"), ("release", "publish.sh"), ("scripts", "release.sh"), ("scripts", "publish.sh")}
 # platform's release script: `ship`, or a bump run without --prepare, pushes the tags (ar-13487).
-TAGLESS_SCRIPT = ("release", "deploy.sh")
+PREPARE_SCRIPT = ("release", "deploy.sh")
 GUARDED_API = re.compile(r"/(rulesets|environments|keys)(?:/|$)")
 VARIABLE_API = re.compile(r"/(?:actions|dependabot|codespaces)/variables(?:/|$)")
 DISPATCH_API = re.compile(r"/actions/workflows/([^/]+)/dispatches$")
@@ -336,17 +336,20 @@ def check_api(head, argv, cwd):
 
 
 def check_script(argv, cwd):
-    """A cut script argv runs, directly or through a shell (`bash scripts/release/release.sh`)."""
+    """The deny reason when argv runs a cut script, or deploy.sh in a form that pushes tags: directly,
+    sourced, or through a shell (`bash -o errexit scripts/release/release.sh`). None otherwise."""
     cands = [0]
-    if os.path.basename(argv[0]) in FORGE.SHELLS:
-        cands += [j for j, a in enumerate(argv) if j and not a.startswith("-")][:1]
+    if os.path.basename(argv[0]) in FORGE.SHELLS | {"source", "."}:
+        # a short cluster ending in o or O (`-o errexit`, `-eo pipefail`) takes the next word
+        cands += [j for j, a in enumerate(argv) if j and a[:1] not in ("-", "+")
+                  and not re.fullmatch(r"[-+][A-Za-z]*[oO]", argv[j - 1])][:1]
     for j in cands:
         script = tuple(os.path.normpath(FORGE.resolve(cwd, argv[j]) or argv[j]).split(os.sep)[-2:])
         if script in CUT_SCRIPTS:
             return deny(argv[j], "cut a release from this session")
-        if script == TAGLESS_SCRIPT:
+        if script == PREPARE_SCRIPT:
             args = argv[j + 1 :]
-            if "--dry-run" in args or ("--prepare" in args and args[0] != "ship"):
+            if "--dry-run" in args or ("--prepare" in args and "ship" not in args):
                 return None
             return deny(" ".join(argv[j:]), "push the release tags, the human's one approval: run `deploy.sh <component> "
                         "<bump> --prepare`, which stops before any tag, and hand them `deploy.sh ship <component>`")
@@ -372,9 +375,9 @@ def check(head, argv, env, cwd):
         return deny("%s=..." % OVERRIDE_ENV, "ship past a red Tests run")
     if head in ("export", "declare", "typeset", "local") and any(a.startswith(OVERRIDE_ENV + "=") for a in argv[1:]):
         return deny("%s %s=..." % (head, OVERRIDE_ENV), "ship past a red Tests run")
-    script = check_script(argv, cwd)
-    if script:
-        return script
+    ran = check_script(argv, cwd)
+    if ran:
+        return ran
     if head == "git":
         d, i = FORGE.git_verb(cwd, argv)
         if i < len(argv) and argv[i] == "tag":

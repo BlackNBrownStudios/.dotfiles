@@ -70,7 +70,7 @@ allowed() { assert_success; assert_output ''; }
            'gh workflow run cut-binks.yml -R o/platform --ref develop -f version=1.13.2' \
            'scripts/release/ship.sh all' './scripts/release/ship.sh v0.5.5' 'bash scripts/release/ship.sh all' \
            'scripts/release/release.sh v0.5.5 linux' 'scripts/release/publish.sh 0.5.5' 'scripts/release.sh v0.5.5 linux' 'scripts/publish.sh 0.5.5' 'infra/scripts/release.sh someapp 1.0.0' \
-           'cd scripts/release && ./ship.sh all' \
+           'cd scripts/release && ./ship.sh all' 'bash -o errexit scripts/release/ship.sh all' 'source scripts/release/ship.sh all' \
            'RELEASE_UNTESTED="red Multi" scripts/release/release-gate.sh v0.5.2' 'export RELEASE_UNTESTED=x' 'env RELEASE_UNTESTED=x make' \
            'gh workflow run release.yml -f tag=v0.5.2 -f untested-reason="Multi red"' 'gh workflow run 12345' \
            'gh workflow run Cut -f version=0.5.5' 'gh workflow run "Release (tag)"' 'gh workflow run cut.yml --ref main -f version=0.0.0-test' \
@@ -87,6 +87,9 @@ allowed() { assert_success; assert_output ''; }
            'bash scripts/release/deploy.sh ship all' 'cd scripts/release && ./deploy.sh ship all' \
            'timeout 600 scripts/release/deploy.sh ship all' 'scripts/release/deploy.sh ship all --prepare' \
            'scripts/release/deploy.sh ship all # --dry-run' 'scripts/release/deploy.sh ship all; echo --dry-run' \
+           'scripts/release/deploy.sh --resume ship all --prepare' 'scripts/release/deploy.sh all minor --dry-run=false' \
+           'bash -o errexit scripts/release/deploy.sh ship all' 'bash -eo pipefail scripts/release/deploy.sh ship all' \
+           'source scripts/release/deploy.sh ship all' '. scripts/release/deploy.sh ship all' \
            'scripts/release/deploy.sh all minor' 'scripts/release/deploy.sh web patch --resume' 'scripts/release/deploy.sh'; do
     run at "$T/game" "$c"
     denied
