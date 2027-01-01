@@ -1,5 +1,6 @@
 use super::*;
 use crate::session_table::{SessionRow, Source};
+use agent_core::board_feed;
 
 mod bar;
 mod board;
@@ -1131,7 +1132,7 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
         parts,
         [("PRs merged", "9"), ("Checks", "0"), ("Deploys", "3")]
     );
-    // A 4x4 widget has room for one pill: it is the PRs merged, never the headline again (ar-11128).
+    // A 4x4 widget has room for one pill: it is the PRs merged, never the headline again.
     let doc = crate::widget_doc::document(std::slice::from_ref(&c), &[], 0, None);
     let first = doc.sections[0].items.iter().find_map(|i| match i {
         crate::widget_doc::Item::Pill { label, value, .. } => {
@@ -1250,28 +1251,31 @@ fn a_section_holds_only_its_own_sites_cards() {
 }
 
 // The Tasks card's Requested and Late rank the rows `totals.open` counts: a parked agent row that
-// was asked for, or an epic past its due day, is in neither part (ar-7922).
+// was asked for, or an epic past its due day, is in neither part.
 #[test]
 fn the_board_card_ranks_only_the_rows_open_counts() {
     use crate::tasks::{Feed, Row};
     let row = |id: &str| Row {
-        profile: "personal".into(),
-        project: Some("db".into()),
-        owner: Some("agent".into()),
-        state: "open".into(),
-        id: Some(id.into()),
+        wire: board_feed::Row {
+            profile: "personal".into(),
+            project: Some("db".into()),
+            owner: Some("agent".into()),
+            state: "open".into(),
+            id: Some(id.into()),
+            section: Some("board".into()),
+            ..Default::default()
+        },
         title: crate::display::Shown::name(&format!("row {id}")),
-        section_id: Some("board".into()),
         ..Default::default()
     };
     let mut parked = row("db-2");
-    parked.parked = true;
-    parked.requested = true;
+    parked.wire.parked = true;
+    parked.wire.requested = true;
     let mut epic = row("db-3");
-    epic.section_id = Some("epics".into());
-    epic.due = Some("2026-11-17".into());
+    epic.wire.section = Some("epics".into());
+    epic.wire.due = Some("2026-11-17".into());
     let mut asked = row("db-4");
-    asked.requested = true;
+    asked.wire.requested = true;
     let f = Feed {
         day: "2026-11-18".into(),
         totals: Some(crate::tasks::Totals {

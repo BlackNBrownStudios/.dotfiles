@@ -13,6 +13,8 @@ mod compact;
 mod conf;
 mod context_guard;
 mod factory;
+mod forge;
+mod git_release;
 mod hosts;
 mod judge;
 mod machine_mode;
@@ -24,6 +26,7 @@ mod prom;
 mod prompt;
 mod proof;
 mod sandbox;
+mod seglog;
 mod session;
 pub(crate) mod settings;
 pub mod state;
@@ -38,7 +41,7 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -71,17 +74,20 @@ pub fn run(args: &[String]) -> i32 {
         "conf" => conf::run(rest),
         "context-guard" => context_guard::run(rest),
         "factory" => factory::run(rest),
+        "git-release" => git_release::run(rest),
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
         "machine-mode" => machine_mode::run(rest),
         "merge-proof" => merge_proof::run(rest),
         "plans" => plans::run(rest),
+        "forge" => forge::run(rest),
         "pr-ci" => pr_ci::run(rest),
         "project" => project::run(rest),
         "prom" => prom::run(rest),
         "prompt" => prompt::run(rest),
         "proof" => proof::run(rest),
         "sandbox" => sandbox::run(rest),
+        "seglog" => seglog::run(rest),
         "live" => session::live(rest),
         "transcript" => session::transcript(rest),
         "state" => state::run(rest),

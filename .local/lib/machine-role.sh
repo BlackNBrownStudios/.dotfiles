@@ -8,8 +8,8 @@
 #                                                          src/dotfiles-autopull/lib/ci-bins.sh)
 #
 # No file, or any other role, is a personal machine: everything deploys as before. A work machine
-# carries only what work-machine/manifest lists (docs/operations/work-machine.md); work-deploy links it, and
-# dotfiles-deploy, skill-deploy and the fleet steps of dotfiles-autopull refuse to run there.
+# carries only what work-machine/manifest lists (docs/operations/work-machine.md); work-deploy links it,
+# dotfiles-deploy and skill-deploy refuse to run there, and dotfiles-autopull hands over to work-deploy.
 
 MACHINE_ENV="${DOTFILES_MACHINE_ENV:-$HOME/.config/dotfiles/machine.env}"
 

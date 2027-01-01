@@ -7,7 +7,7 @@
 load 'common'
 
 # unjam_repo: o/r with a merge queue and PRs 7 and 8, open, green and reviewed. pr.<n> is gh pr view's answer, queued.<n>
-# marks one in the queue, commits.<n> its own commits, files.<n> the files it changes, bypass and actors the ruleset's bypass count and list, jobs the front build's check runs. A script on_merge runs inside
+# marks one in the queue, commits.<n> its own commits, files.<n> the files it changes, bypass and actors the ruleset's bypass count and list, jobs the front build's check runs. Each head has a green full run and its own green run. A script on_merge runs inside
 # the merge call; merge.err is the errors merge calls fail with, one a line, popped as read; close.err makes a close fail.
 unjam_repo() {
   export AGENT_CALLER_FAKE='{"kind":"human"}'
@@ -39,6 +39,8 @@ case "$*" in
 *pulls/*/commits*) n=${3#*pulls/}; cat "$F/commits.${n%%/*}" ;;
 *pulls/*/files*) n=${3#*pulls/}; cat "$F/files.${n%%/*}" ;;
 *check-runs*) cat "$F/jobs" ;;
+*workflows/tests.yml/runs*) echo '[{"id":"6","event":"workflow_dispatch","conclusion":"success"},{"id":"1","event":"pull_request","conclusion":"success"}]' ;;
+*actions/runs/1/jobs*) echo '{"name":"gate","conclusion":"success"}' ;;
 'pr view '*) cat "$F/pr.$3" ;;
 *pulls/*/merge*)
   n=${4#*pulls/}; n=${n%/merge}

@@ -305,7 +305,9 @@ pub(super) fn record_steps(s: &Steps, held: &str) -> i32 {
                 .unwrap_or(Value::Null),
         ),
     ]);
-    let old = std::fs::read_to_string(s.file).unwrap_or_default();
+    let Some(old) = crate::store::read_or_set_aside(s.file) else {
+        return 1;
+    };
     let log = newest(&old, &line.to_json(), STEPS_KEEP);
     let rc = said("pass-steps", s.file, files::replace(s.file, &log));
     // the second in a row only, once a streak: the third and later page nothing
@@ -379,6 +381,10 @@ mod tests {
                 "load N.N over N",
             ),
             ("budget: out (until 09:00)", "budget"),
+            (
+                "at 6 run units held, none free (this machine's memory room 0), starting nothing",
+                "at N run units held, none free, starting nothing",
+            ),
             ("no account has room", "no account has room"),
             ("", ""),
         ] {
@@ -448,6 +454,8 @@ mod tests {
         );
         let live = "1 queue item(s) this pass picked are still live in a run of their own, and another start took 1";
         assert_eq!(held("1000 4 3 7 9", "0", live), r#""live""#);
+        let taken = "another start took the 1 queue item(s) this pass picked";
+        assert_eq!(held("1000 1 1 7 9", "0", taken), r#""taken""#);
         assert_eq!(held("1000 4 3 7 9", "0", "something new"), r#""other""#);
         let gate = "gate: held (agent-hold dispatch); a reboot";
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""hold""#);

@@ -485,7 +485,7 @@ blocker_and_nice() {
     >"$HOME/.local/state/notes/ingest.jsonl"
   sheet '- [ ] fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(rest): focus pass, views and the rest: 43 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): the notes focus pass once more #agent #from/sc-9\n- [ ] chore(ui): a nicer empty state for the lobby #agent #from/sc-9\n- [ ] fix(ui): the lobby list is slow #agent #from/sc-7\n- [ ] fix(hub): the clock shows the wrong hour #agent #from/sc-9\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
-    '{"n": 2, "action": "file", "rows": ["fix(ci): focus pass over the 65 CI rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["fix(ci): focus pass over the 65 CI rows, reds first #normal #why/epic-turn #size/m"], "lane": "agent"}' \
     '{"n": 3, "action": "file", "rows": ["fix(views): focus pass over the 43 views rows, reds first #normal #why/epic-turn #size/m"], "lane": "agent"}' \
     '{"n": 4, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
     '{"n": 5, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #low #why/upkeep #size/s"], "lane": "agent"}' \

@@ -33,21 +33,22 @@ Create or refresh a project's anchor - the per-project memory/index.md front doo
   populated AUTO block.
 - Housekeeping after a batch of plans/lessons land.
 
-## How to run (mechanical - prefer the script)
+## How to run (mechanical - prefer the verb)
 
-The regeneration is deterministic, so call the helper rather than hand-editing:
+The regeneration is deterministic, so call the verb rather than hand-editing (it is the anchors store's writer, `.local/src/fleet/src/session_registry/anchor/`, and the Stop hook runs it in process every turn):
 
 ```bash
-~/.claude/skills/project-index/regen-anchor.sh [project]
-~/.claude/skills/project-index/regen-anchor.sh --all    # every key, as agentctl-project-index runs it daily
+sessions anchor [project]
+sessions anchor [project] --rotate   # also age old decisions out to <project>.decisions.md
+sessions anchor --all                # every key, as agentctl-project-index runs it daily
 ```
 
-- `project` omitted -> resolved from `$CLAUDE_PROJECT_DIR`/`$PWD` via `project-name.sh`
+- `project` omitted -> resolved from `$CLAUDE_PROJECT_DIR`/`$PWD` by `agent-core project for-path`
   (same canonical name as `~/.agent/plans/{project}/`).
 - If the anchor doesn't exist -> **scaffolds** it (curated placeholders + AUTO block) and exits.
 - If it exists -> **replaces only** the AUTO block in place; everything above `AUTO:START`
   is preserved byte-for-byte. Idempotent.
-- `--all` runs it once per key `project_anchor_keys` lists: every registered key except one
+- `--all` runs it once per key `agent-core project anchor-keys` lists: every registered key except one
   with a `repo` and no `path` (no directory resolves to it, so no session reads its anchor;
   it shows as a line in its repo's Lab section instead).
 
@@ -63,11 +64,11 @@ The AUTO block it writes:
   missing or over 14 days old is flagged STALE. A key with exactly one lab project also gets
   its STATUS text. A `Project page` line names the command for the rest (docs, plans, lessons,
   queue, asks, knowledge notes).
-- **Active plans** - the newest 5 open plans among the newest 60 files in `~/.agent/plans/{project}/` (`agent-queue store plan-open`: not superseded, and a phase still unchecked, or no checklist and no `## Results` yet; a pointer stub counts as the plan it names).
+- **Active plans** - the newest 5 open plans among the newest 60 files in `~/.agent/plans/{project}/` (`plans::open`, the `agent-queue store plan-open` op: not superseded, and a phase still unchecked, or no checklist and no `## Results` yet; a pointer stub counts as the plan it names).
 
-## After running - curate the part the script can't
+## After running - curate the part the verb can't
 
-The script only refreshes mechanical links/listings. The **irreplaceable** value is above the
+The verb only refreshes mechanical links/listings. The **irreplaceable** value is above the
 marker - so when something non-obvious happens, hand-edit the curated sections:
 - **Decisions log** - record the decision *and why* (the thing no scan reconstructs).
 - **Key URLs & facts** - main branch, deploy target, key paths, release/smoke commands.
@@ -75,7 +76,7 @@ marker - so when something non-obvious happens, hand-edit the curated sections:
 
 Never edit inside the AUTO block - the next run overwrites it.
 
-Budget, checked by `project-map-doctor`: 6 KB injected (everything but the Decisions log)
+Budget, checked by `project-map doctor`: 6 KB injected (everything but the Decisions log)
 and 2 KB of Key URLs & facts. Past it, the preflight overflows the hook-output cap and
 reaches the model as a 2 KB preview, so move history to lessons or a dated session note.
 

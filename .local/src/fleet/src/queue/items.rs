@@ -39,12 +39,12 @@
 //! no priority line reads high, add's default: a missing key there broke every read of the queue
 //! (ar-1399).
 //! `row` is the "<board>:<key>" of the sheet row the item closes on merge, the board being the
-//! item's project or the one its `board` key names (story.rs project_board): its `row:` (file_story,
+//! item's project or the one its `board` key names (story.rs `project_board`): its `row:` (file_story,
 //! link_row), else the board row it was promoted from (`from: board:`), else no key: an item whose
 //! story row was never filed writes `row:` empty, and "" as a row broke judge-eval (ar-1551). The
 //! one definition agent-land, fleet-dispatch and judge-eval read, whatever the item's origin.
-//! `by` is who started the item's session, the one answer every reader takes (fleet-states.md
-//! Owners): dispatch (a dispatch run), resume (a restore), hand (a hand start through
+//! `by` is who started the item's session, the one answer every reader takes (owners.json
+//! row): dispatch (a dispatch run), resume (a restore), hand (a hand start through
 //! fleet-dispatch, a scratch send), ask (ask-resume's headless run of an answered ask, from:
 //! ask:<id>). An origin this map does not name reads as written; an item with no origin (a
 //! --running record, from: session or item:<slug>) has no `by`, which every reader takes as not
@@ -112,7 +112,7 @@ impl Read1 {
     }
 }
 
-/// A header line's key and value, as fm_get reads one: the key up to the first colon (never empty),
+/// A header line's key and value, as the header reader reads one: the key up to the first colon (never empty),
 /// the value after it with its leading spaces dropped.
 fn hdr(line: &str) -> Option<(&str, &str)> {
     let i = line.find(':').filter(|&i| i > 0)?;

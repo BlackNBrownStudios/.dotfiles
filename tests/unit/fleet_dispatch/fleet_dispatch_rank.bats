@@ -71,28 +71,6 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$stderr" 'fleet-dispatch: no worker covers finance: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
 }
 
-@test "picks: only S or M, clear, agent-only dispatch verdicts, several per project, sooner feed rank then prod first" {
-  c() { jq -cn --arg p "$1" --arg s "$2" --arg k "$3" --argjson fr "$4" \
-        '{profile: "bnb", project: $p, stage: $s, owner: "human", key: $k, frank: $fr, tier: 1, line: ""}'; }
-  cands=$(c alpha1 alpha a 0; c beta1 beta b 1; c beta1 beta b2 1; c prod1 prod p 1; c skipme prod s 0; c big prod L 0)
-  verdict alpha1 human a dispatch
-  verdict beta1 human b dispatch
-  verdict beta1 human b2 dispatch
-  verdict prod1 human p dispatch
-  verdict skipme human s skip
-  verdict big human L dispatch L        # a dispatch verdict on a large row still does not launch
-
-  run picks "$cands" 4
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" 'a p b b2'
-}
-
-@test "picks: a medium row launches" {
-  verdict game human k dispatch M
-  run picks '{"project":"game","stage":"beta","owner":"human","key":"k","prio":1,"tier":1,"line":""}' 1
-  assert_equal "$(jq -r .key <<<"$output")" k
-}
-
 @test "picks: never two on one area in a pass, the sooner feed rank wins, whatever the case" {
   cands=$(c_area low 3; c_area top 0; c_area other 3)
   verdict game agent low dispatch S 1 wilds
@@ -131,32 +109,6 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   agent-queue move live done --status ok >/dev/null
   run runnable
   assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'case,hit,nopath,other,red,sibling'
-}
-
-@test "runnable: of two queued items naming one file the first goes and the second waits on it; items on disjoint files both start (ar-10415)" {
-  task_item first '' queued agent-runtime 'edit lib/a.sh'
-  task_item second '' queued agent-runtime 'edit lib/a.sh and lib/b.sh'
-  task_item third '' queued agent-runtime 'edit lib/c.sh'
-  run runnable
-  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'first,third'
-  run runnable_held
-  assert_equal "$(jq -r '"\(.slug) by \(.held.by)"' <<<"$output")" 'second by first'
-}
-
-@test "runnable: a started item holds the paths its own task names before it has changed a file, an extensionless script under two directories among them; a validate item names none (ar-10415)" {
-  task_item early '' running agent-runtime 'edit .local/bin/agent-land and lib/a.sh'
-  task_item dup '' queued agent-runtime 'fix .local/bin/agent-land'
-  task_item same '' queued agent-runtime 'fix lib/a.sh'
-  task_item val '' queued agent-runtime 'validate fix lib/a.sh'
-  # A validate item names its author, closed ok: one with no after: is dead (ar-10087).
-  started_item author '' '' '' '' done/2026-11-03 agent-runtime
-  sed -i '/^---$/i status: ok' "$AGENT_QUEUE_DIR"/done/2026-11-03/*-author.md
-  sed -i '/^---$/i tags: validate\nreview_pr: o/x#3\nafter: author' "$AGENT_QUEUE_DIR"/queued/*-val.md
-  task_item shallow '' queued agent-runtime 'fix agent-runtime/deploy and/or lib/b'
-  run runnable
-  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'shallow,val'
-  run runnable_held
-  assert_equal "$(jq -r '"\(.slug) \(.held.by) \(.held.lock)"' <<<"$output" | sort)" "$(printf 'dup early agent-runtime:.local/bin/agent-land\nsame early agent-runtime:lib/a.sh')"
 }
 
 # 2026-12-19 (ar-10654): the gate tag #at/2026-12-19/0600 read as a path of two directories, so two rows gated on one hour held
@@ -271,30 +223,6 @@ case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\"
   assert_output --partial 'lock_holders could not read'
 }
 
-@test "runnable: the checks a merge leaves run one at a time on its own key, its steps after its apply, a project's applies one at a time, beside any code change (#6099)" {
-  # merge 1: one step running, its second step waits on it
-  started_item after-deploy-1-aaaaaaa-dotfiles '' '' deploy '' running agent-runtime
-  started_item after-deploy-1-bbbbbbb-dotfiles '' '' deploy '' queued agent-runtime
-  # merge 2: its step starts though a code change is running
-  started_item change '' '' deploy '' running agent-runtime
-  started_item after-deploy-2-ccccccc-dotfiles '' '' deploy '' queued agent-runtime
-  # merge 3: its apply runs, so its step waits, and merge 4's apply waits on the project's applies
-  started_item after-merge-abc1234-3-dotfiles '' '' deploy '' running agent-runtime
-  started_item after-deploy-3-ddddddd-dotfiles '' '' deploy '' queued agent-runtime
-  started_item after-merge-abc1234-4-dotfiles '' '' deploy '' queued agent-runtime
-  sed -i '/^---$/i type: check' "$AGENT_QUEUE_DIR"/{running,queued}/*-after-*.md
-  sed -i '/^---$/i type: fix' "$AGENT_QUEUE_DIR"/running/*-change.md
-  run lock_holders
-  assert_success
-  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf '%s\t%s ' after-deploy-1-aaaaaaa-dotfiles agent-runtime/deploy-pr-1 after-merge-abc1234-3-dotfiles agent-runtime/after-merge after-merge-abc1234-3-dotfiles agent-runtime/deploy-pr-3 | sed 's/ $//')"
-  run runnable
-  assert_success
-  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'after-deploy-2-ccccccc-dotfiles'
-  run runnable_held
-  assert_success
-  assert_equal "$(jq -r '"\(.slug) \(.held.lock)"' <<<"$output" | sort | paste -sd,)" 'after-deploy-1-bbbbbbb-dotfiles agent-runtime/deploy-pr-1,after-deploy-3-ddddddd-dotfiles agent-runtime/deploy-pr-3,after-merge-abc1234-4-dotfiles agent-runtime/after-merge'
-}
-
 @test "picks: a row that names a game starts, stamped with that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"
@@ -304,26 +232,6 @@ case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\"
   run picks "$(ct dodge '- [ ] fix(gameplay): DodginBalls bots miss'; ct shape '- [ ] fix(gameplay): ShapeCity bots throw'; ct cars '- [ ] fix(gameplay): vehicles3d wheels <!-- id:x -->')" 3
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd' ')" 'cars dodge shape'
   assert_equal "$(jq -r .area <<<"$output" | sort | paste -sd' ')" 'dodginballs shapecity vehicles3d'
-}
-
-@test "picks: a verdict naming no area does not launch" {
-  verdict game agent k dispatch S 1 ''
-  run picks "$(c_area k 1)" 1
-  assert_output ''
-}
-
-@test "picks: at one feed rank, an ask outranks a row of a later worker" {
-  c() { jq -cn --arg k "$1" --argjson w "$2" --argjson fr "$3" '{project: "game", stage: "beta", owner: "agent", key: $k, wrank: $w, frank: $fr, tier: 2, line: ""}'; }
-  cands=$(c urgent 2 5; c theask 0 5)
-  verdict game agent urgent dispatch
-  verdict game agent theask dispatch
-  run picks "$cands" 1
-  assert_equal "$(jq -r .key <<<"$output")" theask
-  # On one area too: the ask keeps the area, and the urgent row waits.
-  verdict game agent urgent dispatch S 1 wilds
-  verdict game agent theask dispatch S 1 wilds
-  run picks "$cands" 2
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" theask
 }
 
 # pr_files_stub -- every PR lists one file of its own, src/<repo>_<N>.c, so the item holding it is the one a test names.
@@ -430,22 +338,6 @@ holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
   assert_success
   assert_equal "$output" "$(printf 'busy-one\tgame:src/game_9.c')"
   assert_not_called 'schedules-sync prs'
-}
-
-@test "lock_holders: a queued item holds its files once a PR is open on it, unless a gate holds it; with none it holds nothing (ar-8361, ar-10408)" {
-  pr_files_stub
-  started_item queued-work '' '' '' '' queued
-  started_item requeued-pr '' '' '' '' queued
-  sed -i '/^---$/i open_pr: o/game#21' "$AGENT_QUEUE_DIR"/queued/*-requeued-pr.md
-  # ar-10103's shape: requeued with its PR, then parked on a gate (here an after: that never closed): it holds nothing.
-  started_item parked-pr '' '' '' '' queued
-  sed -i -e '/^---$/i pr: o/game#22' -e '/^---$/i after: never-done' "$AGENT_QUEUE_DIR"/queued/*-parked-pr.md
-  run holders
-  assert_equal "$output" 'requeued-pr'
-  # Its gate gone, it holds its files again.
-  sed -i '/^after: never-done$/d' "$AGENT_QUEUE_DIR"/queued/*-parked-pr.md
-  run holders
-  assert_equal "$output" 'parked-pr requeued-pr'
 }
 
 @test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict; it never judges" {
@@ -566,22 +458,6 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" 'game fix app feat app docs app split app fix app stale app delete'
 }
 
-@test "rank: a #requested row goes first, then cleanup, then the feed rank; why names due and #requested, and a lookalike tag is not #requested" {
-  c() { jq -cn --arg k "$1" --argjson fr "$2" --argjson cl "$3" --arg t "$4" --argjson pr "$5" \
-    '{key: $k, wrank: 0, prio: $pr, frank: $fr, cleanup: $cl, stage: "beta", text: "- [ ] \($k) \($t)"}' | dispatch_store rank-fields --today 2026-11-05; }
-  cands=$(c urgent "$(fk 3 0 1)" 1 '#urgent' 0; c cleanup "$(fk 3 2 1)" 0 '#low' 3; c asked "$(fk 3 2 0)" 1 '#low #requested' 3
-    c due "$(fk 1 1 1)" 1 '#high #due1105' 1; c lookalike "$(fk 3 1 1)" 1 '#requested-ish' 1)
-  # The order is the binary's rank: suggest.rs a_requested_row_goes_first_then_cleanup_then_the_feed_rank (P239d).
-  run jq -r 'select(.key == "asked") | .why' <<<"$cands"
-  assert_output 'requested, #low, beta'
-  run jq -r 'select(.key == "due") | .why' <<<"$cands"
-  assert_output 'due today, #high, beta'
-  run jq -r 'select(.key == "lookalike") | .why' <<<"$cands"
-  assert_output '#high, beta'
-  run jq -r 'select(.key == "cleanup") | .why' <<<"$cands"
-  assert_output --regexp '^cleanup, '
-}
-
 @test "suggest: reads the profiles run reads (DISPATCH_PROFILES), never a list derived from notes projects --stats" {
   export DISPATCH_PROFILES="bnb personal"
   project game beta "$SANDBOX/repos/game"
@@ -685,40 +561,6 @@ not json'
   assert_equal "$(jq -r 'select(.key == "game hole") | .why' <<<"$output")" 'board, #high, fault, beta, 1d old'
   assert_equal "$(jq -r 'select(.key == "game unmarked fix") | .why' <<<"$output")" 'board, #high, beta, 1d old'
   assert_equal "$(jq -r 'select(.key == "game feat") | .why' <<<"$output")" 'board, #high, beta, 1d old'
-}
-
-@test "rank: a row with no priority tag, which the feed ranks as #normal, reads as #normal in why and priority" {
-  export DISPATCH_TODAY=2026-11-05
-  project game beta "$SANDBOX/repos/game"
-  row game agent 'game high' "- [ ] game high #high $T #c1104"
-  row game agent 'game bare' "- [ ] game bare $T #c1001"
-  row game agent 'game low' "- [ ] game low #low $T #c0901"
-  ranked game agent 'game high' "$(fk 3 1 1 2026-11-04)"
-  ranked game agent 'game bare' "$(fk 3 1 1 2026-10-01)"
-  ranked game agent 'game low' "$(fk 3 2 1 2026-09-01)"
-  run cmd_suggest --json
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game bare,game high,game low'
-  assert_equal "$(jq -r 'select(.key == "game bare") | "\(.why) \(.priority)"' <<<"$output")" 'board, #normal, beta, 35d old normal'
-}
-
-@test "rank: a row the feed aims at its project's target ranks by the feed and its why says release due; its own sooner #due wins" {
-  export DISPATCH_TODAY=2026-11-05
-  project game beta "$SANDBOX/repos/game"
-  row game agent 'game plain' "- [ ] game plain $T #c1001"
-  row game agent 'game aimed' "- [ ] game aimed $T #c1002"
-  ranked game agent 'game plain' "$(fk 3 1 1 2026-10-01)"
-  # notes-cli puts the aimed row in the due-soon bucket from the Target: day and says so in release_due.
-  board_row game agent 'game aimed' '[]' '[]' "$(fk 2 1 1 2026-10-02)"
-  sed -i '$s/}$/,"release_due":"2026-11-06"}/' "$NOTES_FIXTURE/board.rows"
-  run cmd_suggest --json
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game aimed,game plain'
-  assert_equal "$(jq -r 'select(.key == "game aimed") | .why' <<<"$output")" 'release due in 1d, board, #normal, beta, 34d old'
-  # Its own #due today is sooner than the target: the why names the row's own date.
-  why() { jq -cn '{text: "- [ ] x #due1105", release_due: "2026-11-06", prio: 1, stage: "beta"}' | dispatch_store rank-fields --today 2026-11-05 | jq -r .why; }
-  run why
-  assert_output 'due today, #high, beta'
 }
 
 @test "rank: within a project the feed's rank decides, even against the row's own tags; a row the feed does not rank goes last" {

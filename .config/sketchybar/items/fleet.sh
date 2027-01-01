@@ -9,3 +9,4 @@ sketchybar --add item fleet right \
                  label="" \
                  script="$CONFIG_DIR/plugins/fleet.sh" \
            --subscribe fleet mouse.clicked
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views

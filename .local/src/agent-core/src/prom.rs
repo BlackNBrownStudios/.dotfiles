@@ -102,8 +102,8 @@ pub fn api(base: &str, api: &str, params: &[(&str, &str)]) -> Result<String, Unr
     api_within(base, api, params, &timeout(TIMEOUT_SECS))
 }
 
-/// `api`, in `secs` seconds.
-fn api_within(
+/// `api`, in exactly `secs` seconds, whatever `PROM_TIMEOUT` says: for a caller that holds its own endpoint and bound.
+pub fn api_within(
     base: &str,
     api: &str,
     params: &[(&str, &str)],

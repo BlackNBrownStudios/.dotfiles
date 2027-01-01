@@ -13,6 +13,8 @@ setup() {
   printf '#!/usr/bin/env bash\n[ "$1" = token ] && echo "tok-of-$2" || echo "launcher: $*"\n' > "$SANDBOX/bin/claude-acct"
   printf '#!/usr/bin/env bash\necho "binary: $*"\n[ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "token: $CLAUDE_CODE_OAUTH_TOKEN dir: ${CLAUDE_CONFIG_DIR:-main}"\n' > "$SANDBOX/bin/claude"
   chmod +x "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude"
+  HAND="$HOME/.config/claude/hand-settings.json"
+  mkdir -p "${HAND%/*}" && echo '{}' > "$HAND"
 }
 
 # typed [args] -- `claude <args>` in a shell that sourced .ai-rc
@@ -37,10 +39,20 @@ typed() {
 
 @test "a caller that named an account keeps it, on that account's token" {
   CLAUDE_CONFIG_DIR=/acct/alt run typed --resume sid-1
-  assert_line 'binary: --allow-dangerously-skip-permissions --resume sid-1'
+  assert_line "binary: --settings $HAND --allow-dangerously-skip-permissions --resume sid-1"
   assert_line 'token: tok-of-/acct/alt dir: /acct/alt'
   CLAUDE_CODE_OAUTH_TOKEN=chosen run typed --resume sid-1
   assert_line 'token: chosen dir: main'
+}
+
+# The same rule as claude-acct run (is_hand_start in acct/launch.rs).
+@test "on a named account, a headless run or one with its own --settings gets no hand settings" {
+  local args
+  for args in '-p hi' '--print hi' '--settings /own.json' '--settings=/own.json'; do
+    # shellcheck disable=SC2086 # each case is a list of words
+    CLAUDE_CONFIG_DIR=/acct/alt run typed $args
+    assert_line "binary: --allow-dangerously-skip-permissions $args"
+  done
 }
 
 @test "a work machine stays on its one login" {

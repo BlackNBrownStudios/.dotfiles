@@ -3,7 +3,7 @@
 // compares its own tool's to the checkout's at run time). Paths are relative to the crate, so a
 // build anywhere hashes the same. TOOLS is the one list: front::bash_hash names the same tools.
 // Without `front` (hub-core's lib) none are embedded or watched, so a bash edit leaves that build
-// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): BOARD_KEYS, PR_CI, PROJECT_NAME and CPU_TEMP.
+// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): BOARD_KEYS and CPU_TEMP.
 
 #[path = "../fleet-base/src/hash.rs"]
 mod hash;
@@ -38,7 +38,7 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 2] = ["fleet-bench", "fleet-triage"];
+const TOOLS: [&str; 1] = ["fleet-bench"];
 
 /// Embeds each `(variable, name)` of the bash lib `lib` as FLEET_<name>, as the lib sets it with none of them in the
 /// environment, so that file stays their one home. A lib that leaves one empty fails the build.
@@ -67,22 +67,15 @@ fn bash_vals(lib: &Path, vals: &[(&str, &str)]) {
     }
 }
 
-/// board-keys.sh's watch, row-key and shape EREs (board_keys.rs).
-const BOARD_KEYS: [(&str, &str); 5] = [
+/// board-keys.sh's board, and its watch, row-key and shape EREs (board_keys.rs).
+const BOARD_KEYS: [(&str, &str); 6] = [
+    ("KPI_BOARD", "KPI_BOARD"),
     ("WATCH_KEY_ERE", "WATCH_KEY_ERE"),
     ("WATCH_ROW_RESERVED_ERE", "WATCH_ROW_RESERVED_ERE"),
     ("BOARD_KEY_ERE", "BOARD_KEY_ERE"),
     ("BOARD_TAGS_ERE", "BOARD_TAGS_ERE"),
     ("SHAPE_TAG_ERE", "SHAPE_TAG_ERE"),
 ];
-/// pr-ci.sh's settings for the reading of a PR's checks (pr_ci.rs): fleet-sessions and agent-land have no bash to export them.
-const PR_CI: [(&str, &str); 3] = [
-    ("PR_CI_NO_VERDICT", "PR_CI_NO_VERDICT"),
-    ("REVIEW_CONTEXT", "REVIEW_CONTEXT"),
-    ("PR_CI_HOOK_CUT_S", "PR_CI_HOOK_CUT_S"),
-];
-/// project-name.sh's first day of the release notes (release_state::refresh's facts).
-const PROJECT_NAME: [(&str, &str); 1] = [("RELEASE_NOTES_SINCE", "RELEASE_NOTES_SINCE")];
 /// cpu-temp.sh's throttle point (checks::boot_cause): boot-cause has no bash to source it.
 const CPU_TEMP: [(&str, &str); 1] = [("FLEET_HOT_TCTL", "HOT_TCTL")];
 
@@ -90,11 +83,6 @@ fn main() {
     // set-by: cargo, for a build script
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     bash_vals(&crate_dir.join("../../lib/board-keys.sh"), &BOARD_KEYS);
-    bash_vals(&crate_dir.join("../../lib/pr-ci.sh"), &PR_CI);
-    bash_vals(
-        &crate_dir.join("../../../.config/shared-hooks/project-name.sh"),
-        &PROJECT_NAME,
-    );
     bash_vals(&crate_dir.join("../../lib/cpu-temp.sh"), &CPU_TEMP);
     // set-by: cargo, when the front feature is on
     if std::env::var_os("CARGO_FEATURE_FRONT").is_some() {

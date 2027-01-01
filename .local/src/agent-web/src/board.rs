@@ -121,6 +121,7 @@ async fn joined_in(c: &Caches<'_>, run: Run, reads: Reads) -> Result<Arc<Feed>, 
 /// A write this server made: the next request is answered from the kept reads at once and both
 /// refresh behind it (`cache::ReadCache::clear`); their `ready` redraws the page with the write.
 pub fn clear() {
+    crate::task_page::PAGE.clear();
     KEPT.clear();
     STATS.clear();
 }
@@ -226,19 +227,22 @@ pub async fn feed(State(s): State<Shared>, Query(q): Query<BoardQuery>) -> ApiRe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::board_feed;
 
     fn fixture() -> Feed {
-        let row = |project: &str, priority: &str, text: &str| Row {
-            section_id: Some(if priority == "low" { "board" } else { "next" }.into()),
-            rank: text.len() as u64,
-            profile: "bnb".into(),
-            project: Some(project.into()),
-            owner: Some("agent".into()),
-            state: "open".into(),
-            priority: priority.into(),
-            row_text: text.into(),
-            raw_line: format!("- [ ] {text}"),
-            ..Default::default()
+        let row = |project: &str, priority: &str, text: &str| {
+            Row::from(board_feed::Row {
+                section: Some(if priority == "low" { "board" } else { "next" }.into()),
+                rank: text.len() as u64,
+                profile: "bnb".into(),
+                project: Some(project.into()),
+                owner: Some("agent".into()),
+                state: "open".into(),
+                priority: priority.into(),
+                text: text.into(),
+                raw: format!("- [ ] {text}"),
+                ..Default::default()
+            })
         };
         Feed {
             day: "2026-11-06".into(),
@@ -247,12 +251,13 @@ mod tests {
                 row("demo", "urgent", "ship"),
                 row("garden", "high", "water"),
             ],
-            done: vec![Row {
-                state: "done".into(),
-                section_id: Some("done".into()),
-                closed: Some("2026-11-05".into()),
-                prs: vec!["63".into()],
-                ..row("demo", "high", "lint")
+            done: vec![{
+                let mut r = row("demo", "high", "lint");
+                r.wire.state = "done".into();
+                r.wire.section = Some("done".into());
+                r.wire.closed = Some("2026-11-05".into());
+                r.wire.prs = vec!["63".into()];
+                r
             }],
             ..Default::default()
         }
@@ -426,9 +431,12 @@ mod tests {
         f.done.clear();
         f.rows = (0..per + 5)
             .map(|i| Row {
-                rank: i as u64,
-                row_text: format!("row {i}"),
-                raw_line: format!("- [ ] row {i}"),
+                wire: board_feed::Row {
+                    rank: i as u64,
+                    text: format!("row {i}"),
+                    raw: format!("- [ ] row {i}"),
+                    ..f.rows[1].wire.clone()
+                },
                 ..f.rows[1].clone()
             })
             .collect();

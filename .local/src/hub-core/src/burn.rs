@@ -804,7 +804,7 @@ mod tests {
         }
     }
 
-    /// The numbers of 2026-11-06 ~15:00 (plan fuzzy-scribbling-sky.md): three accounts, 39 live,
+    /// The numbers of 2026-11-06 ~15:00: three accounts, 39 live,
     /// and the fleet sum claude-acct publishes for them.
     fn fixture() -> Vec<Series> {
         let mut out = vec![];

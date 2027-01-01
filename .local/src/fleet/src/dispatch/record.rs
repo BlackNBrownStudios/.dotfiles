@@ -65,9 +65,9 @@ fn on_workers_op(c: &Call) -> Result<i32, String> {
 
 pub fn verb(args: &[String]) -> i32 {
     let here = args.first().is_some_and(|a| a == "--here");
-    if !here {
-        cpu_sample(); // the lease holder's tick; a worker's pace reads load average
-    }
+    // On a worker too: its cpu-read (load.rs), which the dispatching machine's probe asks for, has
+    // nothing to read against without it, and the pace falls back to the 1-min load average.
+    cpu_sample();
     if !record_here() {
         return 1;
     }
@@ -77,7 +77,7 @@ pub fn verb(args: &[String]) -> i32 {
     if here || run(&["fleet-lease", "held"], &Opt::silent()).code != 0 {
         return 0;
     }
-    // One deadline and one wedged-host dir for every call (fleet-hosts.sh _fh_ssh), so a worker that
+    // One deadline and one wedged-host dir for every call (host_ssh.rs), so a worker that
     // ran past it on the first read is skipped on the second.
     let call = number("WORKER_CALL_SECS", WORKER_CALL_SECS);
     let deadline = number("FLEET_SSH_DEADLINE", call).min(call).to_string();

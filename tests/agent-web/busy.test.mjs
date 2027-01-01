@@ -64,7 +64,11 @@ const DEMO = `({ profile: "personal", name: "demo", dispatch: "on", intake: "ope
 
 test("Home: a proposal's Accept spins and locks Reject; a hold's Release, a sheet row's Close and a night area's Queue a fix spin", async () => {
   await midWrite({ id: "prop:a1:accept", lock: "prop:a1:reject", start: `propDecide("accept", "a1")`, draw: `VIEW_CTL.prop({ ctl: "prop", target: "a1" })` });
-  await midWrite({ id: "need:hold:hold:dispatch", start: `runNeedAction("hold:hold:dispatch", "hold", "dispatch")`, draw: `needAction({ kind: "hold", id: "hold:dispatch", need: "blocked" })` });
+  await midWrite({
+    id: "ab:need:hold:hold:dispatch", setup: `AB.rows = [{ name: "hold-release", label: "Release", describe: "end the hold", confirm: "once", on: "hold", params: [{ name: "target", kind: "word", required: true }] }];
+      needAction({ kind: "hold", id: "hold:dispatch" }); abPress("need:hold:hold:dispatch", { abn: "hold-release" })`,
+    start: `abPress("need:hold:hold:dispatch", { abgo: "" })`, draw: `needAction({ kind: "hold", id: "hold:dispatch" })`,
+  });
   await midWrite({
     id: "close:t-1", setup: `hst.close["t-1"] = { how: "drop:why", why: "stale" }`, start: `closeSheetRow("t-1", "p")`, draw: `sheetClose({ id: "t-1" })`,
     reads: { "/api/board": { rows: [{ id: "t-1", project: "p", profile: "personal", owner: "human", state: "open", raw: "- [ ] x" }] } },
@@ -73,7 +77,7 @@ test("Home: a proposal's Accept spins and locks Reject; a hold's Release, a shee
 });
 
 test("Home: Accept stays pending through the read of Home its answer makes, so the decided row is never offered twice", async () => {
-  const h = held({ setup: `st.tab = "home"`, wait: ["/api/home"], reads: { "/api/home": {}, "/api/briefing": {}, "/api/asks/parked": {} } });
+  const h = held({ setup: `st.tab = "home"`, wait: ["/api/home"], reads: { "/api/home": {}, "/api/briefing": {}, "/api/asks/parked": {}, "/api/opening": { strip: [], sections: [] } } });
   h.p.run(`propDecide("accept", "a1")`);
   await h.p.settle();
   await h.free();

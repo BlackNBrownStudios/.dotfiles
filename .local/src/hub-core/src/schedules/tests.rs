@@ -1,5 +1,6 @@
 use super::*;
 use crate::table::View;
+use agent_core::board_feed;
 
 const PST: i32 = -8 * 3600;
 /// 2026-11-06 22:00 UTC, a Friday.
@@ -123,7 +124,7 @@ fn calendar_words_read_the_shapes_agentctl_and_systemd_write() {
     assert_eq!(calendar_words("*-*-* *:00,30:00"), "hourly at :00, :30");
     assert_eq!(calendar_words("*-*-* *:00/15:00"), "every 15m");
     assert_eq!(calendar_words("*-*-* 00/6:00:00"), "every 6h");
-    // P1's walk found these three left as written beside the worded rows.
+    // Three shapes that stay as written beside the worded rows.
     assert_eq!(calendar_words("*-*-* 00/6:17"), "every 6h at :17");
     assert_eq!(calendar_words("*-*-* 00/6:17:00"), "every 6h at :17");
     assert_eq!(calendar_words("*-*-* 02/6:00:00"), "every 6h from 02:00");
@@ -580,10 +581,12 @@ fn an_open_red_names_the_triage_and_the_route_fills_after() {
 
 #[test]
 fn a_nightly_hold_counts_its_queued_items_and_the_board_rows_due_that_night() {
-    let row = |state: &str, tags: &[&str]| tasks::Row {
-        state: state.into(),
-        tags: tags.iter().map(|t| t.to_string()).collect(),
-        ..Default::default()
+    let row = |state: &str, tags: &[&str]| {
+        tasks::Row::from(board_feed::Row {
+            state: state.into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            ..Default::default()
+        })
     };
     let f = tasks::Feed {
         rows: vec![

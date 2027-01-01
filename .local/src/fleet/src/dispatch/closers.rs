@@ -637,7 +637,7 @@ pub(super) fn item_pr_state(slug: &str, it: &Value, fields: &str) -> Result<Stri
     pr_line(&pr, &project, &format!("{fields},body"), &mine)
 }
 
-/// One live read of a PR (forge-pr view) as `agent-core pr-ci line` prints it, nothing when `pick`
+/// One live read of a PR (agent-core forge view) as `agent-core pr-ci line` prints it, nothing when `pick`
 /// passes over the PR; a refusal of either shows on stderr. The rule is a program here and no import:
 /// it is in fleet-sessions, a layer above this one.
 pub(super) fn pr_line(pr: &str, project: &str, fields: &str, pick: &str) -> Result<String, i32> {
@@ -709,6 +709,7 @@ fn holds(slug: &str, p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
     use fleet_base::test_util::{write, Scratch};
 
     fn v(text: &str) -> Value {
@@ -856,5 +857,53 @@ mod tests {
             day_of(clock::day_num("2026-12-01").unwrap() - 1),
             "2026-11-30"
         );
+    }
+
+    #[test]
+    fn a_merge_commit_goes_on_its_own_record_never_on_a_later_run_of_the_slug() {
+        let it = v(r#"{"slug":"fix","file":"/q/done/1-fix.md"}"#);
+        let s = Script::new();
+        s.ok(
+            "agent-queue show fix --json",
+            r#"{"file":"/q/done/2-fix.md"}"#,
+        );
+        assert!(record_merged("fix", &it, "abc"));
+        assert_eq!(s.count("agent-queue set"), 0, "{:?}", s.log());
+        drop(s);
+        let s = Script::new();
+        s.ok(
+            "agent-queue show fix --json",
+            r#"{"file":"/q/done/1-fix.md"}"#,
+        )
+        .ok("agent-queue set fix merged=abc", "")
+        .on("agent-queue set fix merged=def", 1, "", "refused");
+        assert!(record_merged("fix", &it, "abc"));
+        assert_eq!(s.count("agent-queue set fix merged=abc"), 1);
+        // NEGATIVE CONTROL: a set the queue refused is no record.
+        assert!(!record_merged("fix", &it, "def"));
+    }
+
+    #[test]
+    fn done_rows_are_the_started_ones_each_board_read_once() {
+        let item = |slug: &str, status: &str| {
+            format!(
+                r#"{{"slug":"fix-{slug}","owner":"agent","project":"game","row":"game:fix {slug}","status":"{status}"}}"#
+            )
+        };
+        let today = ["a", "b", "c", "d"].map(|k| item(k, "failed")).join("\n");
+        let yesterday = [item("e", "cancelled"), item("f", "ok"), item("g", "failed")].join("\n");
+        let s = Script::new();
+        let board: String = ["a", "b", "e", "f"]
+            .map(|k| format!("1\tx\tfix {k}\t- [/] fix {k}\n"))
+            .into_iter()
+            .chain(["c", "d", "g"].map(|k| format!("1\tx\tfix {k}\t- [ ] fix {k}\n")))
+            .collect();
+        s.ok("agent-queue list --json --state done --date", &today)
+            .ok("agent-queue list --json --state done --date", &yesterday)
+            .ok("ptask game --owner agent list --all", &board);
+        // fix-f is started too, but ended ok: its PR settles it.
+        assert_eq!(done_rows(), ["fix-a", "fix-b", "fix-e"]);
+        // NEGATIVE CONTROL: one read per board, not one per done item (ar-8430).
+        assert_eq!(s.count("ptask game"), 1, "{:?}", s.log());
     }
 }

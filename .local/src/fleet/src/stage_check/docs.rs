@@ -54,7 +54,7 @@ pub(super) enum Kind {
     Human,
     /// One whole code span: the shell inside it runs.
     Predicate,
-    /// Anything else (a cell like "`regen-anchor.sh` marks it STALE" names a check and never runs).
+    /// Anything else (a cell like "`sessions anchor` marks it STALE" names a check and never runs).
     NotYet,
 }
 

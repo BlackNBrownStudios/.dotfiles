@@ -7,7 +7,7 @@
 //! the session that just got its plan approved; each notice goes out as one JSON document at the end.
 
 use super::planfile;
-use super::planstandard::{hook_out, plan_project};
+use super::planstandard::{hook_out, plan_project, run};
 use super::story::{Notes, Real};
 use crate::plans;
 use crate::store::caller::Caller;
@@ -52,10 +52,10 @@ pub fn main(_args: &[String]) -> i32 {
     let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
     let cwd = s("cwd");
     let text = plans::read(plan).unwrap_or_default();
-    let reg = Registry::load();
+    let reg = Registry::from_path(&crate::map_path());
     let project = reg
         .as_ref()
-        .and_then(|r| plan_project(&text, r))
+        .and_then(|r| plan_project(&text, r, &run))
         .unwrap_or_else(|| {
             let at = Some(cwd.clone())
                 .filter(|c| !c.is_empty())
@@ -305,7 +305,7 @@ pub fn approve(a: &Approval) -> Vec<String> {
     match verdict {
         "none" => {
             if crate::env_set("CLAUDE_CODE_SESSION_ID").is_none() {
-                std::env::set_var("CLAUDE_CODE_SESSION_ID", &a.session);
+                fleet_base::exported::set("CLAUDE_CODE_SESSION_ID", &a.session);
             }
             // a failed proposal is told too, and queues nothing: its epic is not there
             let (rc, told) = planfile::propose(a.notes, &a.plan, &a.board, &title);

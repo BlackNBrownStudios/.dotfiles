@@ -13,9 +13,9 @@ import sys
 from datetime import timezone
 
 from .base import GhDeferred, GhError, iso, older, parse_iso, past_stale, read_sync, when, write_json
-from .config import FAILED, FJ_PAGE, JOBS_LEDGER, LIB_DIR, OVERLAP, PER_PAGE, PRS_ONLY, STALE, WAKE_LIB
+from .config import FAILED, FJ_PAGE, LIB_DIR, OVERLAP, PER_PAGE, PRS_ONLY, STALE, WAKE_LIB
 from .forge import fj, gh, gh_graphql, gh_page
-from .ledger import job_key, newest_attempts, read_ledger, run_id_pick, stale_why, write_ledger
+from .ledger import newest_attempts, read_jobs, read_ledger, run_id_pick, stale_why, write_ledger
 from .workflows import has_prs, read_repos
 
 
@@ -387,10 +387,11 @@ def prune_sync(sync, repos):
 @functools.lru_cache(maxsize=None)
 def no_verdict():
     """The pattern of the workflow names whose runs say nothing about the PR's own branch, from its one home,
-    pr-ci.sh's PR_CI_NO_VERDICT; None when it is empty (off)."""
-    lib = os.path.join(LIB_DIR, "pr-ci.sh")
-    ere = subprocess.run(["bash", "-c", '. "$1" && printf %s "$PR_CI_NO_VERDICT"', "_", lib],
-                         timeout=10, check=True, capture_output=True, text=True).stdout
+    agent-core's pr_ci/defaults.conf PR_CI_NO_VERDICT, the env's when set; None when it is empty (off)."""
+    ere = os.environ.get("PR_CI_NO_VERDICT")
+    if ere is None:
+        with open(os.path.join(LIB_DIR, "..", "src", "fleet", "src", "pr_ci", "defaults.conf")) as f:
+            ere = next(line.split("=", 1)[1].rstrip("\n") for line in f if line.startswith("PR_CI_NO_VERDICT="))
     return re.compile(ere) if ere else None
 
 
@@ -454,14 +455,13 @@ def pr_checks_all(groups):
             if p["ci"] == "FAIL":
                 failed_of[g, i] = failed
     ids = {str(r["id"]) for runs in failed_of.values() for r in runs}
-    jobs = (read_ledger(only, JOBS_LEDGER, job_key,
-                        pick=run_id_pick(ids))[0] or {}) if ids else {}
+    red_ids = lambda rec: [str(j["id"]) for j in rec.get("jobs") or [] if j.get("conclusion") in RED]
+    jobs = (read_jobs(red_ids, only, run_id_pick(ids))[0] or {}) if ids else {}
     for g, (forge, repo, rows) in enumerate(groups):
         for i, p in enumerate(rows):
             red = []
             for r in failed_of.get((g, i), []):
-                rec = jobs.get((forge, repo.lower(), r["id"], r.get("attempt") or 1))
-                red += [str(j["id"]) for j in (rec or {}).get("jobs") or [] if j.get("conclusion") in RED] if rec else ["-"]
+                red += jobs.get((forge, repo.lower(), r["id"], r.get("attempt") or 1), ["-"])
             p["red"] = ",".join(red) or "-"
 
 

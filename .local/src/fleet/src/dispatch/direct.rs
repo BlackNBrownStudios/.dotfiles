@@ -23,6 +23,7 @@ const GUARDED: &str = r"^(\.github|\.forgejo|\.githooks|\.husky)/";
 const PROTECTED: &str = "../.config/agent-ask/protected-files.md";
 const SHOWN_BAD: usize = 3; // mechanism: the paths a refusal names, enough to find the rest
 const LAND_WAITS: i32 = 5; // mechanism: agent-land's exit when the PR waits on a second agent's review
+const LAND_LEFT: i32 = 6; // mechanism: agent-land's exit when it left the item to dispatch, its PR in a merge queue
 
 /// git, what it prints shown in the pane as the bash's was.
 pub(super) fn git(words: &[&str]) -> i32 {
@@ -428,6 +429,11 @@ impl Run<'_> {
             );
             return 0;
         }
+        // The item is where agent-land put it, and the PR is good: closing it would throw the run's work away.
+        if lrc == LAND_LEFT {
+            say(TOOL, &format!("direct-land: #{pr} is in its merge queue or behind a hold; agent-land left {slug} to dispatch"));
+            return 0;
+        }
         // agent-land can fail after its merge (the record, the row); the work is in, so nothing is redone.
         if merged(pr, here) {
             say(TOOL, &format!("direct-land: #{pr} merged, but agent-land failed after it; {slug} stays running: agent-land {pr} --item {slug} records it"));
@@ -453,13 +459,12 @@ impl Run<'_> {
     }
 }
 
-/// so_pr_view's state of the PR, read by the shared forge program (forge-pr), MERGED or not.
+/// The PR's state as `agent-core forge view` reads it, MERGED or not.
 fn merged(pr: &str, here: &str) -> bool {
-    let Ok(local) = fleet_base::checkout::local() else {
-        return false;
-    };
-    let tool = local.join("bin/forge-pr").display().to_string();
-    sys::read(&[&tool, "view", pr, here, "state", ".state"], None).out == "MERGED"
+    sys::forge_pr(&["view", pr, here, "state", ".state"], false)
+        .out
+        .trim()
+        == "MERGED"
 }
 
 #[cfg(test)]

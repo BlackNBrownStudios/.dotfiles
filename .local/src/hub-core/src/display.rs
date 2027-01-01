@@ -264,6 +264,15 @@ impl Shown {
         self.full.as_deref().unwrap_or(&self.text)
     }
 
+    /// Indent a child line while preserving its role and uncut words.
+    pub(crate) fn indented(&self) -> Shown {
+        Shown::fit(
+            self.role,
+            &format!("  {}", self.text()),
+            &format!("  {}", self.full()),
+        )
+    }
+
     /// No words: a part with nothing to say sends this, and a surface draws nothing for it.
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
@@ -1151,8 +1160,8 @@ mod tests {
         out
     }
 
-    /// The guard's data: the field names that are keys. An `open` line, the old per-file allowance
-    /// for a raw field, is refused: every raw text field is a `Shown` now (ar-9600).
+    /// The guard's data: the field names that are keys. An `open` line, a per-file allowance
+    /// for a raw field, is refused: every raw text field is a `Shown`.
     fn parse_prose_list(list: &str) -> Vec<String> {
         let mut keys: Vec<String> = Vec::new();
         for l in list
