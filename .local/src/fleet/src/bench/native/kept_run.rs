@@ -218,9 +218,9 @@ fn hop(holder: &str, verb: &str, args: &[String]) -> i32 {
         return rc;
     }
     let group = hosts::Cfg::from_env().group;
-    let (cause, why, _) = hosts::ssh_cause(holder, err, &group, hosts::agent_state);
+    let (why, _) = hosts::ssh_why(holder, err, &group, hosts::agent_state);
     // a failure with no ssh line may be the holder's own command exiting 255: keep what it wrote
-    if cause == hosts::SshCause::Unknown && !err.is_empty() {
+    if hosts::ssh_cause(err, &group) == hosts::SshCause::Unknown && !err.is_empty() {
         eprintln!("{err}");
     }
     let line = format!("unreadable: {verb} answers on the fleet lease holder, and {why} (rc 255)");
