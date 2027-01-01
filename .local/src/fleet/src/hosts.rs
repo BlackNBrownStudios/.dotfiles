@@ -740,15 +740,39 @@ fn refused(host: &str, agent: i32) -> String {
 /// login, host key or address problem a retry will not fix) or passing. `agent` is `ssh-add -l`'s
 /// exit status (2: no agent, 1: an agent with no key), asked only for a refused login.
 pub fn ssh_why(host: &str, err: &str, group: &str, agent: impl FnOnce() -> i32) -> (String, bool) {
+    let (_, why, lasting) = ssh_cause(host, err, group, agent);
+    (why, lasting)
+}
+
+/// What [`ssh_cause`] found, so a caller decides on the cause and not on the words of its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SshCause {
+    Refused,
+    HostKey,
+    Unresolved,
+    Deadline,
+    OffRoster,
+    Unanswered,
+    /// No ssh line says why: the failure may be the remote command's own exit.
+    Unknown,
+}
+
+/// [`ssh_why`] with the cause it found.
+pub fn ssh_cause(
+    host: &str,
+    err: &str,
+    group: &str,
+    agent: impl FnOnce() -> i32,
+) -> (SshCause, String, bool) {
     let after = |a: &str, tails: &[&str]| {
         err.match_indices(a)
             .any(|(i, _)| tails.iter().any(|t| err[i + a.len()..].contains(t)))
     };
     if err.contains("Permission denied (") {
-        return (refused(host, agent()), true);
+        return (SshCause::Refused, refused(host, agent()), true);
     }
     if err.contains("Host key verification failed") {
-        return (format!("{host}'s ssh host key is not the one this machine knows (home-config docs/host-access.md)"), true);
+        return (SshCause::HostKey, format!("{host}'s ssh host key is not the one this machine knows (home-config docs/host-access.md)"), true);
     }
     // A name that does not resolve is the roster's address, lasting; a resolver that timed out is
     // passing, and falls to "did not answer" below.
@@ -760,19 +784,21 @@ pub fn ssh_why(host: &str, err: &str, group: &str, agent: impl FnOnce() -> i32) 
             ": nodename nor servname",
         ],
     ) {
-        return (format!("{host}'s roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host)"), true);
+        return (SshCause::Unresolved, format!("{host}'s roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host)"), true);
     }
     if after(
         "fleet-hosts: ",
         &[" did not finish in ", "a call to it ran past "],
     ) {
         return (
+            SshCause::Deadline,
             format!("{host} did not finish within the ssh deadline (FLEET_SSH_DEADLINE)"),
             false,
         );
     }
     if err.contains(&format!("is not in {group}")) {
         return (
+            SshCause::OffRoster,
             format!("{host} is not on the fleet roster ({group})"),
             false,
         );
@@ -786,9 +812,14 @@ pub fn ssh_why(host: &str, err: &str, group: &str, agent: impl FnOnce() -> i32) 
     .iter()
     .any(|p| err.contains(p))
     {
-        return (format!("{host} did not answer ssh"), false);
+        return (
+            SshCause::Unanswered,
+            format!("{host} did not answer ssh"),
+            false,
+        );
     }
     (
+        SshCause::Unknown,
         format!("{host} failed over ssh, and no ssh line says why"),
         false,
     )
@@ -1030,6 +1061,16 @@ all:
         };
         assert_eq!(names(&cap(&cfg)), ["here"]);
         assert_eq!(ci_only(&cfg, "fleet_workers", "ci_hosts"), ["builder"]);
+    }
+
+    #[test]
+    fn ssh_cause_names_the_failure_without_its_text() {
+        let c = |e: &str| ssh_cause("h", e, "fleet_workers", || 0).0;
+        assert_eq!(c("Permission denied (publickey)."), SshCause::Refused);
+        assert_eq!(c("Host key verification failed."), SshCause::HostKey);
+        assert_eq!(c("ssh: connect: Connection refused"), SshCause::Unanswered);
+        assert_eq!(c(""), SshCause::Unknown);
+        assert_eq!(c("the remote command said no"), SshCause::Unknown);
     }
 
     #[test]
