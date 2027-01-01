@@ -102,7 +102,7 @@ impl Drop for Turn {
 
 /// Wait for this build's turn. Says through `say` why it waits, again when that changes between memory and jobs,
 /// then waits as [`Ask::wait`] says; Err([`NO_JOB`]) when the jobs never came, Err([`NO_ROOM`]) when the room did not,
-/// Err(1) when the queue cannot be read, and the ticket is gone.
+/// Err(1) when the queue cannot be read, and the ticket is gone. A signal the process caught ends the wait too.
 pub fn take(
     host: &Host,
     ask: &Ask,
@@ -141,7 +141,9 @@ pub fn take(
             }
             Err(e) => e,
         };
-        let Some(pause) = w.refused(rc, why, host.poll, say) else {
+        // A caller that catches signals (close-diff) has only this loop to act on one: the wait ends within a poll.
+        let pause = w.refused(rc, why, host.poll, say);
+        let Some(pause) = pause.filter(|_| fleet_base::signals::caught().is_none()) else {
             let _ = fs::remove_file(&path);
             return Err(rc);
         };

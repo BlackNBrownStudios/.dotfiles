@@ -620,6 +620,17 @@ STUB
   assert_output 4
 }
 
+@test "the deploy steps of a pass run on an agent-core from before its build group (code review, ar-12986)" {
+  printf '#!/bin/sh\n[ "$1" != build ] || exit 64\necho "core $*" >>"%s"\nexec "%s" "$@"\n' "$SANDBOX/core.log" "$SANDBOX/src/target/release/agent-core" >"$SANDBOX/old-core"
+  chmod +x "$SANDBOX/old-core"
+  merge pub v2
+  DOTFILES_AGENT_CORE="$SANDBOX/old-core" run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'its steps did not run'
+  run cat "$SANDBOX/core.log"
+  assert_output --partial 'core autopull attach'
+}
+
 @test "an after build is installed as it ends, so a later crate's failed build does not hold it back (ar-11420)" {
   rust_tool fleet agent-queue 500 front
   rust_tool kblab kblab 500 front

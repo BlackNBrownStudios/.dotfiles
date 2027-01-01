@@ -199,12 +199,12 @@ log_report() {
 
 # steps [--idle] <verb> <args...>: `agent-core autopull <verb>`, the attach, relink and restart steps, each one line
 # when it changed something or failed, and one when the front itself exits non-zero; --idle runs it at a build's priority (`agent-core build run --idle`), so a deploy yields to
-# sessions. With no agent-core yet (a fresh host before its first build, or a build that failed) the pull, the
+# sessions, or at its own where agent-core is from before the build group. With no agent-core yet (a fresh host before its first build, or a build that failed) the pull, the
 # builds and their installs still run, and the steps wait for a pass once it is built: attach_all runs
 # `attach missing` again after a rebuild, so a pass that builds it links and restarts in the same pass.
 steps() {
   local idle=() rc=0
-  [ "$1" != --idle ] || { idle=("$AGENT_CORE" build run --idle --); shift; }
+  [ "$1" != --idle ] || { ! front_up || idle=("$AGENT_CORE" build run --idle --); shift; }
   if [ ! -x "$AGENT_CORE" ]; then
     log "agent-core autopull $*: skipped, ${AGENT_CORE/#"$HOME"/\~} is not built yet"
     return 0

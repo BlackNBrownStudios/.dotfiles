@@ -333,7 +333,7 @@ fn build_in_turn<'a>(cmd: impl Iterator<Item = &'a OsStr>) -> bool {
     let cmd: Vec<OsString> = cmd.map(OsStr::to_os_string).collect();
     let host = Host::from_env();
     let ask = Ask {
-        need: build::TEST_NEED_MB,
+        need: build::NEED_MB,
         ..Ask::default()
     };
     let Ok(turn) = build::take(&host, &ask, Ticket::Own, &mut |l| {
