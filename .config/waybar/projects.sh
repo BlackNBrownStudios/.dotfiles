@@ -140,7 +140,7 @@ boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
       (select(($s.unsorted // 0) > 0) | line("unsorted"; $s.unsorted)),
       line("planned"; $s.planned),
       why("planned"),
-      (($s.ends_on_you // 0) | select(. > 0) | sub(.; "of these end at something that waits on you")),
+      (($s.ends_on_you // 0) | select(. > 0) | sub(.; "planned and stuck rows end at something that waits on you")),
       line("scheduled"; $s.scheduled),
       ($s.dates // [] | .[] | "    " + (.at | esc) + "  " + (.id | esc) + "  " + (.title | cut(44) | esc)),
       (select(($s.stuck // 0) > 0) | (line("stuck"; $s.stuck) | paint($y)), why("stuck"))] | join("\n")) + "</tt>"),
