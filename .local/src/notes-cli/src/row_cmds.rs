@@ -5,6 +5,7 @@ use crate::agent_sheet::Lane;
 use crate::cli::{DomainCmd, KnowledgeCmd, PtaskCmd, RowCmd, TagArgs};
 use crate::project_tasks::{Pick, RowEdit};
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::bail;
 use config::Profile;
 
@@ -55,7 +56,7 @@ fn each_stdin_line(mut f: impl FnMut(&str) -> std::io::Result<()>) -> Result<()>
 }
 
 /// Days one per line, or as a JSON array of strings.
-fn print_days(days: &[chrono::NaiveDate], json: bool) -> Result<()> {
+fn print_days(days: &[Day], json: bool) -> Result<()> {
     let days: Vec<String> = days.iter().map(|d| d.to_string()).collect();
     if json {
         println!("{}", serde_json::to_string(&days)?);
@@ -100,7 +101,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             backfill,
             today,
         } => {
-            let today = today.unwrap_or_else(|| chrono::Local::now().date_naive());
+            let today = today.unwrap_or_else(day::today);
             let days = if backfill {
                 knowledge::backfill(prof)
             } else {
@@ -114,7 +115,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             0
         }
         KnowledgeCmd::Trace { target, json } => {
-            knowledge::trace(prof, &target, chrono::Local::now().date_naive(), json)?
+            knowledge::trace(prof, &target, day::today(), json)?
         }
         KnowledgeCmd::Lint { json, retired } => {
             knowledge_lint::run(prof, json, &knowledge_retired::load(retired.as_deref())?)?;
@@ -152,7 +153,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
                 canonical,
                 repo_docs: Vec::new(),
             };
-            let today = chrono::Local::now().date_naive();
+            let today = day::today();
             for f in knowledge_registry::add(prof, log, d, today)? {
                 println!("{}", f.display());
             }

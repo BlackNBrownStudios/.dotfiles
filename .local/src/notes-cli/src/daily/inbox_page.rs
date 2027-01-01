@@ -3,6 +3,7 @@
 //! `notes ingest page` and a report filed or read.
 
 use super::*;
+use chrono::NaiveDate;
 
 /// The inbox page, its score read only when the page will be published ([`inbox_present`]).
 fn inbox_page(p: &Profile) -> status::Page {

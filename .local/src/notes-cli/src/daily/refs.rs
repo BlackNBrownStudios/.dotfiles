@@ -1,6 +1,7 @@
 //! briefing, refs and the footer
 
 use super::*;
+use chrono::NaiveDate;
 
 /// The morning briefing's file stem under a day's refs dir. Written by `agentctl-briefing`.
 pub(super) const BRIEFING: &str = "briefing";

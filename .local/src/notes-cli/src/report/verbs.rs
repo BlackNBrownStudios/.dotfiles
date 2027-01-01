@@ -2,6 +2,7 @@
 //! and dropped. A drop is the report's `dropped: <why> <day> by <who>` frontmatter line.
 
 use super::*;
+use chrono::NaiveDate;
 
 #[derive(clap::Subcommand)]
 pub enum StoreCmd {

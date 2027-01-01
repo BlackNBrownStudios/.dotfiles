@@ -6,7 +6,8 @@
 //! `tests/fixtures/at-gates.tsv` holds both readers to the same answers, and a row writer refuses a
 //! tag in neither form ([`refuse_unread`]).
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use agent_core::day::{self, Day};
+use chrono::{NaiveDateTime, NaiveTime};
 
 /// The `#at/` gates in a row's text before its `<!--` marker, each as written after `#at/`.
 pub(crate) fn tags(line: &str) -> impl Iterator<Item = &str> {
@@ -32,13 +33,9 @@ pub(crate) fn hhmm(t: &str) -> Option<NaiveTime> {
 
 /// When gate `at` (as written after `#at/`) opens: `<YYYY-MM-DD>/<HHMM>` on its date, `<HHMM>` on
 /// `today`. None for a gate it cannot read (agent-queue calls that one dead, not dated).
-pub(crate) fn opens(at: &str, today: NaiveDate) -> Option<NaiveDateTime> {
+pub(crate) fn opens(at: &str, today: Day) -> Option<NaiveDateTime> {
     match at.split_once('/') {
-        Some((day, time)) => Some(
-            NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                .ok()?
-                .and_time(hhmm(time)?),
-        ),
+        Some((day, time)) => Some(day::parse(day)?.and_time(hhmm(time)?)),
         None => Some(today.and_time(hhmm(at)?)),
     }
 }
@@ -48,15 +45,15 @@ pub(crate) fn opens(at: &str, today: NaiveDate) -> Option<NaiveDateTime> {
 /// writer names the hour rather than notes guessing one: a date-only `2026-12-31` is told
 /// `#at/2026-12-31/HHMM`.
 pub(crate) fn refusal(at: &str) -> Option<String> {
-    if opens(at, NaiveDate::MIN).is_some() {
+    if opens(at, day::EPOCH).is_some() {
         return None;
     }
     let form = "a gate is #at/YYYY-MM-DD/HHMM or #at/HHMM, local time";
-    Some(match NaiveDate::parse_from_str(at, "%Y-%m-%d") {
-        Ok(_) => format!(
+    Some(match day::parse(at) {
+        Some(_) => format!(
             "#at/{at} names no hour, so no gate reads it and nothing holds the row: write #at/{at}/HHMM ({form})"
         ),
-        Err(_) => format!("#at/{at} is not a gate dispatch reads, so nothing holds the row: {form}"),
+        None => format!("#at/{at} is not a gate dispatch reads, so nothing holds the row: {form}"),
     })
 }
 
@@ -79,7 +76,7 @@ pub(crate) fn refuse_unread(old: &str, new: &str) -> anyhow::Result<()> {
 pub(crate) fn dated(line: &str) -> Option<NaiveDateTime> {
     tags(line)
         .filter(|at| at.contains('/'))
-        .find_map(|at| opens(at, NaiveDate::MIN))
+        .find_map(|at| opens(at, day::EPOCH))
 }
 
 /// Until when the row's `#at/` gates hold it at `now`: the latest gate still ahead, since dispatch
@@ -93,7 +90,7 @@ pub(crate) fn held_until(line: &str, now: NaiveDateTime) -> Option<NaiveDateTime
 
 /// The board feed's `held_until` for row `line` read on `today`: `YYYY-MM-DDTHH:MM` while an open
 /// row's gate is ahead, None on a closed row or a clear one.
-pub(crate) fn feed_label(line: &str, today: NaiveDate) -> Option<String> {
+pub(crate) fn feed_label(line: &str, today: Day) -> Option<String> {
     if crate::md::is_checked(line) {
         return None;
     }
@@ -102,7 +99,7 @@ pub(crate) fn feed_label(line: &str, today: NaiveDate) -> Option<String> {
 
 /// The moment a feed judges a gate against: now when `today` is the clock's day, else the start
 /// of `today`, so a feed read for a fixed day (a test, a replay) reads the same every time.
-fn feed_clock(today: NaiveDate) -> NaiveDateTime {
+fn feed_clock(today: Day) -> NaiveDateTime {
     let now = chrono::Local::now().naive_local();
     if now.date() == today {
         now

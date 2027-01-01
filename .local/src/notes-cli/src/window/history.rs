@@ -2,6 +2,7 @@
 
 use super::*;
 use agent_core::board_feed::LastWindow;
+use chrono::NaiveDate;
 
 /// What [`migrate_sprints`] moved: committed sections, scores, and sprint files it left alone
 /// because one already existed.

@@ -2,6 +2,7 @@
 
 use super::*;
 use agent_core::fmt;
+use chrono::NaiveDate;
 
 /// The window's counts. At a cut, `open` is what was carried.
 #[derive(Debug, Default, PartialEq, serde::Serialize)]

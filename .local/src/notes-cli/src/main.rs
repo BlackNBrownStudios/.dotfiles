@@ -2,8 +2,8 @@
 //! logic for the `~/.notes` vault. The git/MQTT sync layer lives elsewhere (shell);
 //! this tool only reads and writes note files.
 //!
-//! Everything here is pure Rust (chrono for dates) so behaviour is identical on
-//! macOS and Linux — no GNU-vs-BSD `date`/`sed`/`stat` divergence.
+//! Everything here is pure Rust (days from `agent_core::day`, chrono for clock times), so
+//! behaviour is identical on macOS and Linux: no GNU-vs-BSD `date`/`sed`/`stat` divergence.
 // The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
 // and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
 #![warn(unused_crate_dependencies, dead_code_pub_in_binary)]

@@ -1,6 +1,7 @@
 //! days owed a log, backfill and tracing a note
 
 use super::*;
+use chrono::{Duration, NaiveDate};
 
 /// The days the engine still owes, oldest first: every day from the first nightly log through
 /// yesterday that has no log. A vault with no log yet owes yesterday. Today is never due: its
