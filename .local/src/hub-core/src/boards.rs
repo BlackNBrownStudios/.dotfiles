@@ -245,6 +245,11 @@ pub fn shepherd_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")
 }
 
+/// watch.log there, as the log of segments it is kept as.
+pub fn watch_log() -> agent_core::seglog::Log {
+    agent_core::seglog::watch_log(&shepherd_dir())
+}
+
 /// `fleet-dispatch`'s derived state, out of the autocommitted ~/.agent: `candidates.jsonl`, the
 /// snapshot each real pass writes (its `FLEET_DISPATCH_STATE`).
 pub fn dispatch_state_dir() -> PathBuf {

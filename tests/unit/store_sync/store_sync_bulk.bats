@@ -8,15 +8,15 @@ load 'common'
   # fleet-dispatch pushes the store with a plain sync on each start round and on each worker, and each one
   # committed every growing log whole: about 13k commits and 90 GB of blobs a day (2026-12-30).
   peer a
-  mkdir -p "$SANDBOX/a/shepherd" "$SANDBOX/a/sessions/p"
-  echo 'line 1' > "$SANDBOX/a/shepherd/watch.log"
+  mkdir -p "$SANDBOX/a/shepherd/watch.d" "$SANDBOX/a/sessions/p"
+  echo 'line 1' > "$SANDBOX/a/shepherd/watch.d/live-a.log"
   echo '{"a":1}' > "$SANDBOX/a/sessions/p/sessions.jsonl"
   local before
   before=$(tip "$SANDBOX/a")
   run on a
   assert_success
   assert_equal "$(tip "$SANDBOX/a")" "$before"
-  run show "$ORIGIN" shepherd/watch.log
+  run show "$ORIGIN" shepherd/watch.d/live-a.log
   assert_failure
   # A path outside the bulk list still goes with a plain sync, and the logs stay out of its commit.
   echo 'a note' > "$SANDBOX/a/sessions/p/note.md"
@@ -28,6 +28,6 @@ load 'common'
   # The timer's bulk pass commits them.
   run on a --bulk
   assert_success
-  assert_equal "$(show "$ORIGIN" shepherd/watch.log)" 'line 1'
+  assert_equal "$(show "$ORIGIN" shepherd/watch.d/live-a.log)" 'line 1'
   assert_equal "$(show "$ORIGIN" sessions/p/sessions.jsonl)" '{"a":1}'
 }

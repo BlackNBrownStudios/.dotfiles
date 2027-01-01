@@ -6,8 +6,10 @@ use super::driver::{self, Mode};
 use super::views::{self, Shown};
 use super::{cli, close as chain, conf::Conf, held};
 use crate::shepherd::marks::{Live, Refused};
+use agent_core::seglog;
 use fleet_base::clock::now;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 /// What `fleet-sessions --help` prints.
 const SYNOPSIS: &str = include_str!("usage.txt");
@@ -151,16 +153,35 @@ fn judge(conf: &Conf, sid: &str) -> Result<i32, String> {
     }))
 }
 
-/// watch.log replayed over a window.
+/// watch.log, every machine's lines in time order, replayed over a window by fleet-stages.py.
 fn stages(conf: &Conf, words: &[String]) -> i32 {
+    let log = match seglog::watch_log(conf.ledger.dir).read() {
+        Ok(text) => text,
+        // The script's own help needs no log.
+        Err(_) if words.iter().any(|w| matches!(w.as_str(), "-h" | "--help")) => String::new(),
+        Err(e) => {
+            eprintln!("fleet-sessions: stages: watch.log: {e}");
+            return 1;
+        }
+    };
+    let mut log = seglog::by_stamp(log.lines(), seglog::WATCH_STAMP).join("\n");
+    log.push('\n');
     let mut cmd = Command::new("python3");
     cmd.arg(conf.local.join("lib/fleet-stages.py"))
         .arg("--log")
-        .arg(conf.ledger.dir.join("watch.log"))
+        .arg("/dev/stdin")
         .arg("--state")
         .arg(&conf.state)
-        .args(words);
-    match fleet_base::status(&mut cmd) {
+        .args(words)
+        .stdin(Stdio::piped());
+    let ran = fleet_base::spawn(&mut cmd).and_then(|mut child| {
+        if let Some(mut w) = child.stdin.take() {
+            // One that stops before it reads the log (a bad argument) says why by its exit code.
+            let _ = w.write_all(log.as_bytes());
+        }
+        child.wait()
+    });
+    match ran {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("fleet-sessions: stages: {e}");

@@ -216,6 +216,22 @@ fn skips_lines_that_are_not_transitions() {
     assert_eq!(parse_transition("garbage  x  y"), None);
 }
 
+/// The feed reads the log from before segments, a sealed segment and two machines' live ones as one
+/// log in time order.
+#[test]
+fn transitions_span_every_segment_in_time_order() {
+    let d = agent_core::scratch::Scratch::new("boards-watch-log");
+    let log = agent_core::seglog::watch_log(&d.0);
+    std::fs::write(d.join("watch.log"), "2026-12-30 09:00  a:1  gone\n").unwrap();
+    for (host, at) in [("razer", "09:01"), ("razer", "09:03"), ("ctl", "09:02")] {
+        log.append(host, format!("2026-12-30 {at}  {host}:1  gone"), 1)
+            .unwrap();
+    }
+    let seen: Vec<String> = transitions(&log).into_iter().map(|t| t.ts).collect();
+    let want = ["09:00", "09:01", "09:02", "09:03"].map(|at| format!("2026-12-30 {at}"));
+    assert_eq!(seen, want);
+}
+
 #[test]
 fn day_names_are_strict() {
     assert!(is_day("2026-10-29"));
@@ -591,7 +607,7 @@ fn a_first_stage_change_in_the_window_means_the_from_bucket_held_before_it() {
 fn watch_survives_missing_files() {
     let w = watch(
         Path::new("/nonexistent/state.json"),
-        Path::new("/nonexistent/log"),
+        &agent_core::seglog::watch_log(Path::new("/nonexistent")),
         &Fixed(None),
     );
     assert_eq!(w.state, Value::Null);
