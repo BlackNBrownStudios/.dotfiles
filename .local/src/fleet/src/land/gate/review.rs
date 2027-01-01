@@ -415,7 +415,9 @@ fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
     );
     let (item, requeue) = findings_owner(c);
     let item = &item;
-    let mut back = c.aq_do(&["set", item, &note]);
+    // The dequeue above is this verdict's, not a person's hold on the PR (dispatch/queued.rs standing).
+    let ours = format!("dequeued={}", c.head);
+    let mut back = c.aq_do(&["set", item, &note, &ours]);
     if requeue {
         back = back.and_then(|()| c.aq_do(&["move", item, "queued", "--cause", "reject"]));
     }

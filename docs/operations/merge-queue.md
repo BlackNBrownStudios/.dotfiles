@@ -19,10 +19,23 @@ What to do when PRs stop merging into `main` of a GitHub repo with a merge queue
 | The read shows | Cause | Fix |
 | --- | --- | --- |
 | jobs waiting for a machine, none running | no free runner | find what holds the runners (home-config `apps/actions-runner-controller/README.md`); PRs that are not urgent can wait. A forced merge helps only when the PR itself gives runners back |
-| the front build has failed jobs | the front PR is red on the combined tree | GitHub removes that PR and builds the rest again; its session fixes it (`fix-ci`) |
+| the front build has failed jobs | the front PR is red on the combined tree | GitHub removes that PR and builds the rest again; dispatch starts a `fix-ci` session on its item at the next pass |
 | the same job fails for one front PR after another | `main` is broken | land the fix or the revert; this is the case a forced merge is for |
 | no job has been created | GitHub has not started the run | check for a GitHub Actions incident; with one open, `kblab land merge <pr> --outage` is the path |
 | `bypass: ON` with nobody merging | a forced run was killed before it could close it | the human runs `kblab land unjam --close --repo BlackNBrownStudios/.dotfiles` |
+
+## Who waits on a queued PR
+
+Nobody. `kblab land merge` puts the PR in the queue and ends at exit 6 with its item in review. Dispatch's pass reads where the PR stands (`.local/src/fleet/src/dispatch/parked.rs`):
+
+| The PR is | Dispatch does |
+| --- | --- |
+| in the queue | nothing |
+| merged | records it with no session: After deploy steps, item, board row, plan phase |
+| dropped on failed checks | starts a `fix-ci` session once the window that landed it has closed; this head is never queued again |
+| taken out by a person | leaves it parked, with a note, until a person runs `kblab land merge` |
+
+A queued PR whose item does not close after it merged: `kblab item show <slug>` names the ask or the hold.
 
 ## Merge window
 
