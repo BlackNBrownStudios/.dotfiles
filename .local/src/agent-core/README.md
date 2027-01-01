@@ -41,6 +41,7 @@ Sessions are split across tmux servers, one per socket (`hub`, `lab`, ... see `t
 - `seglog.rs`: an append-only `~/.agent` log kept as segments, one live file per machine sealed at a cap, so a store commit holds one small file; the shell calls it as `agent-core seglog append|read|adopt PATH`
 - `send.rs`: type a message into a Claude pane (`agent-panel send`)
 - `vocab.rs`: the bucket vocabulary state.json carries (`vocab`): the bucket order and which are in progress
+- `day.rs` (feature `day`): what a calendar day is, its text form, today, and counting days; the one module that names the date library for days, so a caller uses `Day` and these functions, never chrono or jiff directly
 - `fmt.rs`: how a number reads on every surface (money, tokens, durations, ages, plurals), the `number-formatters` Owners row; here because the panel, notes, hub-core, the hub TUI and agent-web all build from this crate, so none takes a new dependency to reach it
 
 ```sh
