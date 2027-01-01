@@ -185,6 +185,7 @@ pub fn job(slug: &str, task: &str) -> Result<Job, String> {
             pull: FF.into(),
             check: cmd.is_some(),
             check_only: cmd.is_some() && lines().any(|l| l == "Roles: all"),
+            base: String::new(),
         });
     }
     Err(format!(
