@@ -71,7 +71,7 @@ fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, Stri
     for s in p.after.split_whitespace() {
         let st = e.after_status(s);
         if matches!(st.as_str(), "" | "ok") && !p.chain.contains(&format!(" {s} ")) {
-            // One closed unmerged goes too: the board settles that gate (fleet-dispatch status.sh).
+            // One closed unmerged goes too: the board settles that gate (fleet-dispatch status).
             let open = e.unmerged_review(s, &own);
             if let Some(g) = open.and_then(|(r, _)| tags::row_gate(&Gate::Pr(r).board(), None)) {
                 out.push(g);

@@ -77,8 +77,8 @@ pub fn carried_by(q: &str, sid: &str, answer: &str, me: &str, now: i64) -> Strin
     }
 }
 
-/// The comma list of the running items among comma list `own` that own_parked_pr (fleet-dispatch
-/// adopt.sh) stamped `pr_owner: land`, else -, from queue lines `q` up to the first that does not
+/// The comma list of the running items among comma list `own` that own_parked_pr
+/// (fleet-dispatch) stamped `pr_owner: land`, else -, from queue lines `q` up to the first that does not
 /// parse. A lander's session is its item's one landing attempt: once its turn ended with a clean
 /// tree and nothing on its branch, nothing here is left to lose, and fleet-dispatch reap moves the
 /// running item of a closed session to review, where own_parked_pr starts the next try

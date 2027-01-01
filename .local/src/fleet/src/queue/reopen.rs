@@ -1,4 +1,4 @@
-//! agent-queue `reopen` and `start`, native (they were lib/move.sh's). Each refusal says what the bash verb
+//! agent-queue `reopen` and `start`, native. Each refusal says what the bash verb
 //! said (`agent-queue: <why>` on stderr, exit 1); a lock that stays busy exits 75, an owned phase or cause 8.
 //!
 //! reopen puts back an item a false close finished, such as a reap that read a live session as gone (ar-900,

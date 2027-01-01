@@ -26,6 +26,9 @@ inputs:
   paths:
     description: the cached paths, one a line; empty takes the cargo cache's (cargo-cache.sh paths)
     default: ''
+  restore-secs:
+    description: seconds after which a registry restore ends as a miss, for a caller with another source; empty sets no limit
+    default: ''
   registry:
     description: host:port of the LAN registry (tests.yml passes vars.CI_REGISTRY); empty turns the registry off
     default: ''
@@ -65,6 +68,7 @@ runs:
         RESTORE_KEYS: ${{ inputs.restore-keys && format('{0}{1}', steps.paths.outputs.root, inputs.restore-keys) || '' }}
         REGISTRY: ${{ inputs.registry }}
         PASSWORD: ${{ inputs.registry-password }}
+        RESTORE_SECS: ${{ inputs.restore-secs }}
       run: '"$GITHUB_ACTION_PATH/cargo-cache.sh" "$MODE"'
     - id: restore
       if: steps.reg.outcome == 'skipped' && inputs.mode != 'save'

@@ -23,7 +23,7 @@ fn key(v: &Value) -> Result<String, String> {
 
 /// A PR row's key under one canonical slug: `key` lowercased, its repo mapped by `moved`
 /// (ci_moved: lowercase old slug -> the slug GitHub answers), so a PR recorded under two slugs of
-/// a moved repo is one key, as kpi.sh's `canon` joins it (ar-9451).
+/// a moved repo is one key (ar-9451).
 fn canon_key(v: &Value, moved: &Value) -> Result<String, String> {
     Ok(super::items::canon(&key(v)?, moved))
 }
@@ -562,7 +562,7 @@ mod tests {
         assert_eq!(cell(&one("12.0"), json::num), "12");
     }
 
-    // Each expected output below is what the deleted lib/review.sh's jq printed for the same input.
+    // Each expected output below is what the jq this replaced printed for the same input.
     const OUTCOMES: &str = r#"{"session_id":"s\t2","cost_usd":null,"tokens_total":1000000,"prs":[{"repo":"o/x","number":8,"state":"MERGED","merged_at":"2026-12-05T00:00:00Z"},{"repo":"o/s","number":4,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"}]}
 {"session_id":"s1","cost_usd":3,"tokens_total":3000000,"time_use":{"work_min":9},"prs":[{"repo":"o/s","number":4,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"},{"repo":"o/x","number":9,"state":"OPEN","merged_at":null},{"repo":"o/x","number":7,"state":"MERGED","merged_at":"2026-12-04T00:00:00Z"},{"repo":"o/s","number":6,"state":"MERGED","merged_at":"2026-12-04T12:00:00Z"}]}"#;
     const CI: &str = r#"{"repo":"o/s","number":1,"session_id":"old","merged_epoch":1764547200}

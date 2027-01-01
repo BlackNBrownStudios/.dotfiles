@@ -444,7 +444,7 @@ impl Pass {
     /// The runners hold that stops this sweep, if one is set: `runners` or `runners.<host>`, by
     /// `agent-hold check`. Only its exit 1 is a hold; a check that could not run is said.
     fn runners_held(&self) -> Option<String> {
-        let host = format!("runners.{}", crate::config::system_hostname());
+        let host = format!("runners.{}", agent_core::host::short_name());
         for r in ["runners".to_string(), host] {
             let o = run_cmd(
                 Command::new("agent-hold").args(["check", &r, "--no-caller"]),

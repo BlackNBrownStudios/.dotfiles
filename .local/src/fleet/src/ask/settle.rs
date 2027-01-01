@@ -10,6 +10,7 @@ use super::{judge, state, unroute, EX_BAD_CALL, EX_MISSING};
 use crate::store::set::{self, locked, pair};
 use crate::store::text::oneline;
 use agent_core::asks::{files, named_options, Ask, Scope};
+use fleet_base::clock;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -63,9 +64,17 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
     // A yes answers only the one question on screen: the session's only pending ask. agrees reads
     // the raw text, whose lines are clauses.
     let yes = agrees(&raw) && mine.iter().filter(|f| judge::open(&env.ask(f))).count() == 1;
+    let turn = super::session::transcript(owner)
+        .and_then(|t| agent_core::transcript::running_turn_start_at(&t));
+    let reply = Reply {
+        raw: &raw,
+        text: &text,
+        yes,
+        turn,
+    };
     let mut out = String::new();
     for f in &mine {
-        if let Some(l) = settle_one(env, f, owner, &raw, &text, yes) {
+        if let Some(l) = settle_one(env, f, owner, &reply) {
             out.push_str(&l);
             out.push('\n');
         }
@@ -73,15 +82,20 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
     (out, 0)
 }
 
-/// What the message does to one pending ask the session owns, and the line it tells the session.
-fn settle_one(
-    env: &Env,
-    f: &Path,
-    owner: &str,
-    raw: &str,
-    text: &str,
+/// The message the human typed into the session.
+struct Reply<'a> {
+    raw: &'a str,
+    /// Its first 200 characters on one line, for the notes.
+    text: &'a str,
+    /// It agrees, and the session has one pending ask for it to agree to.
     yes: bool,
-) -> Option<String> {
+    /// When the session's running turn started; None when it has handed the turn back.
+    turn: Option<u64>,
+}
+
+/// What the message does to one pending ask the session owns, and the line it tells the session.
+fn settle_one(env: &Env, f: &Path, owner: &str, reply: &Reply) -> Option<String> {
+    let Reply { raw, text, .. } = *reply;
     review(env, f, text, "in session");
     let ask = env.ask(f);
     if ask.get("status") != "pending" {
@@ -104,7 +118,13 @@ fn settle_one(
     if ask.parked(env.now() as u64) {
         return None;
     }
-    if yes
+    // Posted by the turn still running: the session has not come back with it, so the message is
+    // about something else until it picks an option (2026-12-31, ask E2Sm4c, cancelled 2 seconds
+    // after it was posted by a message about a widget).
+    if reply.turn.is_some_and(|start| posted_since(&ask, start)) {
+        return Some(unread(&ask));
+    }
+    if reply.yes
         && !opts.is_empty()
         && !rec.is_empty()
         && sessions == 1
@@ -133,6 +153,20 @@ fn settle_one(
         return None;
     }
     unsettled(env, f, &ask, owner, &full, text, sessions)
+}
+
+/// The ask was posted at or after `start` (epoch seconds).
+fn posted_since(ask: &Ask, start: u64) -> bool {
+    clock::epoch_of(ask.get("created")).is_some_and(|born| born >= start as i64)
+}
+
+/// The line for an ask the running turn posted, which a message sent meanwhile leaves pending.
+fn unread(ask: &Ask) -> String {
+    let (id, q) = (
+        ask.get("id"),
+        crate::store::text::cut(ask.get("question"), 120),
+    );
+    format!("agent-ask: ask {id} (\"{q}\") stays pending: the message just sent came while the turn that posted it was still running, so the human may not have seen it. If their words do answer it, relay them with: agent-ask answer --by human --quote '<their words>' {id} <answer>")
 }
 
 /// A reply that settles nothing in this pending ask: a shared ask lets only this session go, one
