@@ -1,4 +1,4 @@
-//! The Home tab: the work chain, what needs you, the day's decisions, what changed since last
+//! The Home tab: the work chain, what needs you, what changed since last
 //! night and what analysis proposes, as `hub_core::home_view` describes them for agent-web's Home
 //! too, drawn by `pagedraw`. What is running is the Queue tab's. The machines, pools and CI are the
 //! Infra tab's (`hub_core::layout`). The status cards are the Overview's, which draws them with
@@ -7,7 +7,7 @@
 use hub_core::briefing::Night;
 use hub_core::cards::Card;
 use hub_core::chain::Chain;
-use hub_core::home::{Home, Level, Need, SHOWN};
+use hub_core::home::{Home, Level, Need};
 use hub_core::home_view::{self, Fixes};
 use hub_core::view::{Cell, Col, Part, Section};
 use ratatui::text::{Line, Span};
@@ -31,8 +31,8 @@ impl HomeView {
 }
 
 /// Home as `home_view` describes it, under its errors and the work chain (`chain_lines`, None
-/// while the queue is unread): Needs you under `view` (a page of `SHOWN`, the rest counted),
-/// Decide, Since last night with the fixes queued here, and Proposals by stream (Enter opens the
+/// while the queue is unread): Needs you under `view` (every row: no other tab lists them),
+/// Since last night with the fixes queued here, and Proposals by stream (Enter opens the
 /// records).
 #[allow(clippy::too_many_arguments)]
 pub fn page(
@@ -46,14 +46,9 @@ pub fn page(
     w: usize,
 ) -> Vec<Line<'static>> {
     let (rows, summary) = view.needs.view.summary::<Need>(&h.needs);
-    let left = rows.len().saturating_sub(SHOWN);
     let streams = hub_core::proposals::by_stream(&h.proposals);
     let page: Vec<_> = [
-        Some(with_ids(
-            home_view::needs(&rows[..rows.len() - left], summary, left, now),
-            &rows[..rows.len() - left],
-        )),
-        home_view::decide(&h.decisions, now),
+        Some(with_ids(home_view::needs(&rows, summary, now), &rows)),
         Some(home_view::night(night, fixes)),
         Some(home_view::proposals(h, &streams, None, None, now)),
     ]
@@ -675,13 +670,13 @@ mod tests {
     }
 
     #[test]
-    fn a_long_needs_list_shows_the_cap_and_counts_the_rest() {
+    fn a_long_needs_list_shows_every_row() {
         let mut h = home();
         let one = h.needs[0].clone();
-        h.needs = (0..SHOWN + 3).map(|_| one.clone()).collect();
+        h.needs = (0..30).map(|_| one.clone()).collect();
         let out = text(&h);
-        assert_eq!(out.matches("Which lobby?").count(), SHOWN, "{out}");
-        assert!(out.contains("+3 more"), "{out}");
+        assert_eq!(out.matches("Which lobby?").count(), 30, "{out}");
+        assert!(!out.contains(" more"), "{out}");
     }
 
     #[test]
