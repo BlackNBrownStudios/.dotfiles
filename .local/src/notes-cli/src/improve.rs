@@ -50,16 +50,16 @@ fn one_line(text: &str) -> String {
 /// the board.
 const HEALTH_EXIT: i32 = 3;
 
+/// What [`health`] calls a missing test: test work, which the intake gate refuses from an agent
+/// whatever it names ([`kind_work`]).
+const ADDS_TEST: &str = "adds a test for shipped behaviour";
+
 /// Why `text` is health work, not a nice-to-have, or `None`. Health work closes a named
 /// stage-standard criterion, adds a test for shipped behaviour that has none, fixes a CI, perf
 /// or alerting fault backed by a number, or fixes a security fault or broken behaviour (no number
 /// needed; ar-7912); the human wants all of it done, so it never goes to
 /// `improvements.md` (2026-11-24: 100 such rows were moved there and restored by hand). A false
 /// positive keeps one row on the board; a false negative loses the work, so the lists lean wide.
-/// What [`health`] calls a missing test: test work, which the intake gate refuses from an agent
-/// whatever it names ([`kind_work`]).
-const ADDS_TEST: &str = "adds a test for shipped behaviour";
-
 fn health(text: &str) -> Option<&'static str> {
     // Phrases of whole words, a plural counting as the word (`test` is `tests`): `to standardize`
     // and `testimonial` are no stage criterion and no test.
