@@ -479,8 +479,10 @@ impl Run {
 mod tests {
     use super::*;
 
+    const BULK_TAG: &str = " store-sync=bulk";
+
     #[test]
-    fn the_rule_lists_name_a_driver_on_every_line() {
+    fn the_rule_lists_name_a_driver_or_the_bulk_tag_on_every_line() {
         let agent: Vec<&str> = AGENT_ATTRIBUTES
             .lines()
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
@@ -491,8 +493,10 @@ mod tests {
             .copied()
             .chain(notes_rules().iter().map(String::as_str))
         {
-            assert!(r.contains(" merge="), "{r}");
+            assert!(r.contains(" merge=") || r.ends_with(BULK_TAG), "{r}");
         }
+        // The lines the plain sync's exclude matches: with none tagged it would carry the growing logs again.
+        assert!(agent.iter().any(|r| r.ends_with(BULK_TAG)));
         let n = notes_rules();
         assert!(n.contains(&"lab/*/projects/*/*/.ids merge=ids".to_string()));
         assert_eq!(
