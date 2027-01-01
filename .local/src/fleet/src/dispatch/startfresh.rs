@@ -312,14 +312,15 @@ impl St {
 
     /// The claude launch. A pin is not the lane's pick, so like --model it logs no lane run; either one
     /// records pin=1, so the model stays a pin when the item is requeued (P240 lost sonnet to opus,
-    /// ar-10913).
+    /// ar-10913). The worker's model is run as a pin and recorded as none: the next start reads the worker.
     fn claude_cmd(&mut self) -> Result<(), i32> {
         if !self.a.model.is_empty() {
             self.pin = true;
         } else {
             let pinned = super::launch::pin(&self.it);
             if !pinned.is_empty() {
-                (self.a.model, self.verdict, self.pin) = (pinned, Value::Null, true);
+                self.pin = !super::stage_worker::names_model(&self.it);
+                (self.a.model, self.verdict) = (pinned, Value::Null);
             }
         }
         if self.a.model.is_empty() {

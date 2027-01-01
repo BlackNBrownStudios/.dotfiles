@@ -378,9 +378,7 @@ impl St {
     /// ask an LLM (20 s), and another start must not wait on it.
     fn lock_item(&mut self) -> Result<(), i32> {
         let a = &mut self.a;
-        if a.harness.is_empty()
-            && a.model.is_empty()
-            && sys::show(&a.item).is_some_and(|it| super::routing::cloud_routed(&it))
+        if a.harness.is_empty() && a.model.is_empty() && super::stage_worker::cloud_routed(&a.item)
         {
             a.harness = "claude-cloud".into();
         }
@@ -388,8 +386,7 @@ impl St {
         self.verdict = if !given.is_empty() {
             json::parse(&given).unwrap_or(Value::Null)
         } else if a.model.is_empty() {
-            let floor = crate::dispatch_constants::DISPATCH_LANE_FLOOR;
-            super::lanepick::pick(&a.item, &a.harness, floor).unwrap_or(Value::Null)
+            super::lanepick::pick(&a.item, &a.harness).unwrap_or(Value::Null)
         } else {
             Value::Null
         };
@@ -434,6 +431,7 @@ impl St {
                 return Err(rc);
             }
         }
+        self.lay_worker()?;
         if !self.a.resume.is_empty() {
             let rh = key_text(&self.it, "agent");
             self.rh = if rh.is_empty() || rh == "claude" {
@@ -445,6 +443,28 @@ impl St {
         self.a.project = key_text(&self.it, "project");
         if self.a.area.is_empty() {
             self.a.area = key_text(&self.it, "area");
+        }
+        Ok(())
+    }
+
+    /// The worker of the item's stage, laid on it (stage_worker.rs): a resume takes its effort and role
+    /// alone, and the human's own conversation none of it. A definition that does not load starts nothing.
+    fn lay_worker(&mut self) -> Result<(), i32> {
+        let resume = &self.a.resume;
+        let laid = if resume.is_empty() {
+            super::stage_worker::lay(&self.it, &self.a.harness)
+        } else if claude_start::is_humans(&self.it, resume) {
+            return Ok(());
+        } else {
+            super::stage_worker::lay_resumed(&self.it)
+        };
+        match laid {
+            Ok(it) => self.it = it,
+            Err(why) => {
+                self.item_lock = None;
+                let item = &self.a.item;
+                return Err(refuse(2, &format!("{item} does not start: {why}")));
+            }
         }
         Ok(())
     }

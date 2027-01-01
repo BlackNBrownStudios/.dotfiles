@@ -134,6 +134,15 @@ fn drop_flag(list: &str, task: &str) -> String {
     format!(" --disallowedTools {list}")
 }
 
+/// The dropped tools' flag (`drop_flag`) with the tools the worker's role denies, which no task's words keep.
+fn denied_flag(dropped: &str, denied: &str) -> String {
+    match (dropped, denied) {
+        (d, "") => d.to_string(),
+        ("", n) => format!(" --disallowedTools {}", q(n)),
+        (d, n) => format!("{d},{}", q(n)),
+    }
+}
+
 /// A fresh id for `claude --session-id`, so the item claims it before the pane starts and the
 /// session's preflight never takes the queue lock.
 pub(super) fn new_sid(slug: &str) -> Result<String, i32> {
@@ -255,7 +264,7 @@ fn model_pin(
 }
 
 /// Whether a launch re-opens the human's own conversation: a resume of no item a fleet start opened.
-fn is_humans(it: &Value, resume: &str) -> bool {
+pub(super) fn is_humans(it: &Value, resume: &str) -> bool {
     !resume.is_empty() && !fleet_started(&key_text(it, "origin"))
 }
 
@@ -285,6 +294,7 @@ pub(super) fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Laun
         (resume.to_string(), resume_mode(resume, of("--mode")))
     };
     let (sbx_env, sbx_flags) = lane_sandbox(cwd, host)?;
+    let denied = super::stage_worker::denied(it);
     // AGENT_QUEUE_SID names this run's own id, which the item claims only once the pane is open and
     // the round pushes later: the Stop hooks read the item with show --sid, so a copy not naming it is
     // an older run's (ar-9389).
@@ -292,7 +302,7 @@ pub(super) fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Laun
     if !slug.is_empty() {
         cmd = format!("AGENT_QUEUE_ITEM={} AGENT_QUEUE_SID={} ", q(&slug), q(&sid));
         // Ahead of the next flag: it takes a list, so a brief after it would join it.
-        flags += &dropped_tools(it, tel.as_ref());
+        flags += &denied_flag(&dropped_tools(it, tel.as_ref()), &denied);
     }
     cmd += &prefix(tel.as_ref(), cwd, &slug);
     cmd += &model_pin(it, resume, Conf::load).map_err(|why| refuse(EX_CONFIG, &why))?;
@@ -412,6 +422,21 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_roles_denied_tools_join_the_dropped_ones() {
+        let d = drop_flag("Workflow", "fix it");
+        assert_eq!(denied_flag(&d, "Bash"), " --disallowedTools Workflow,Bash");
+        assert_eq!(
+            denied_flag("", "Write,Edit"),
+            " --disallowedTools Write,Edit"
+        );
+        // the launch line is eval'd, so a glob is quoted
+        assert!(!denied_flag("", "mcp__x__*").ends_with(" mcp__x__*"));
+        // NEGATIVE CONTROL: a role that denies nothing changes no flag
+        assert_eq!(denied_flag(&d, ""), d);
+        assert_eq!(denied_flag("", ""), "");
+    }
 
     #[test]
     fn a_task_that_names_a_dropped_tool_keeps_them_all() {
