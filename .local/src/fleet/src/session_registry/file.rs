@@ -88,10 +88,10 @@ pub fn append(f: &Path, host: &str, row: &Value) -> Result<(), String> {
     add().map_err(|e| format!("{}: {e}", f.display()))
 }
 
-/// A live segment's text as it is sealed: each session's newest row by [`Seen`], a later line winning
-/// a tie, in the order the kept rows had. A line that is no JSON, or has no session id, is kept. The
-/// newest row of a session across segments is unchanged, since only a row a newer one in this
-/// segment replaces goes.
+/// A live segment's text as it is sealed: each session's newest row by [`Seen`], and its newest row
+/// with a title (`ask/session.rs` reads that one), a later line winning a tie, in the order the kept
+/// rows had. A line that is no JSON, or has no session id, is kept. What a reader takes of a session
+/// across segments is unchanged, since only a row a newer one in this segment replaces goes.
 fn fold(whole: &str) -> String {
     let parsed: Vec<(&str, Option<Value>)> = whole
         .lines()
@@ -99,14 +99,18 @@ fn fold(whole: &str) -> String {
         .map(|l| (l, json::parse(l)))
         .collect();
     let mut newest: HashMap<String, (Seen, usize)> = HashMap::new();
+    let mut titled: HashMap<String, (Seen, usize)> = HashMap::new();
     for (i, (_, row)) in parsed.iter().enumerate() {
         let Some(row) = row else { continue };
         let Some(id) = row.at("session_id").as_str() else {
             continue;
         };
-        let seen = Seen::of(row);
-        if newest.get(id).is_none_or(|(held, _)| !seen.before(held)) {
-            newest.insert(id.to_string(), (seen, i));
+        let has_title = row.at("title").as_str().is_some_and(|t| !t.is_empty());
+        for (held, take) in [(&mut newest, true), (&mut titled, has_title)] {
+            let seen = Seen::of(row);
+            if take && held.get(id).is_none_or(|(h, _)| !seen.before(h)) {
+                held.insert(id.to_string(), (seen, i));
+            }
         }
     }
     let mut out = String::with_capacity(whole.len());
@@ -114,7 +118,7 @@ fn fold(whole: &str) -> String {
         let replaced = row
             .as_ref()
             .and_then(|r| r.at("session_id").as_str())
-            .is_some_and(|id| newest[id].1 != i);
+            .is_some_and(|id| newest[id].1 != i && titled.get(id).is_none_or(|t| t.1 != i));
         if !replaced {
             out.push_str(line);
             out.push('\n');
@@ -330,6 +334,12 @@ mod tests {
         ids.sort();
         assert_eq!(ids, ["a", "b", "c", "late"]);
         assert!(append(&f, "", &row("d")).is_err());
+    }
+
+    #[test]
+    fn a_sealed_segment_keeps_the_newest_titled_row_too() {
+        let rows = "{\"session_id\":\"x\",\"updated\":1,\"title\":\"T\"}\n{\"session_id\":\"x\",\"updated\":2}\n{\"session_id\":\"x\",\"updated\":3,\"title\":\"\"}\n";
+        assert_eq!(fold(rows).lines().count(), 2);
     }
 
     #[test]

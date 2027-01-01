@@ -71,7 +71,7 @@ impl Log {
     /// sealing the segment first when it holds `cap` bytes or more. The log's directory is made when
     /// missing; the store directory it sits in is the caller's to make.
     pub fn append(&self, host: &str, text: impl AsRef<[u8]>, cap: u64) -> Result<()> {
-        self.append_folded(host, text, cap, |whole| whole.to_string())
+        self.append_with(host, text, cap, None)
     }
 
     /// [`Log::append`], where the live segment is passed through `fold` as it is sealed, so the sealed
@@ -87,6 +87,16 @@ impl Log {
         cap: u64,
         fold: impl Fn(&str) -> String,
     ) -> Result<()> {
+        self.append_with(host, text, cap, Some(&fold))
+    }
+
+    fn append_with(
+        &self,
+        host: &str,
+        text: impl AsRef<[u8]>,
+        cap: u64,
+        fold: Option<&dyn Fn(&str) -> String>,
+    ) -> Result<()> {
         let text = text.as_ref();
         if text.is_empty() {
             return Ok(());
@@ -95,12 +105,26 @@ impl Log {
         let _lock = self.lock_to_write()?;
         if fs::metadata(&live).is_ok_and(|m| m.len() >= cap) {
             let to = self.next_sealed(host)?;
-            let folded = fold(&text_of(fs::read(&live)?));
-            crate::files::replace(&to, folded)?;
-            fs::remove_file(&live)?;
+            let Some(fold) = fold else {
+                seal(&live, &to)?;
+                return self.add(&live, text);
+            };
+            let whole = fs::read(&live)?;
+            let text_in = text_of(whole.clone());
+            let folded = fold(&text_in);
+            if folded == text_in {
+                seal(&live, &to)?;
+            } else {
+                crate::files::replace(&to, folded)?;
+                fs::remove_file(&live)?;
+            }
         }
+        self.add(&live, text)
+    }
+
+    fn add(&self, live: &Path, text: &[u8]) -> Result<()> {
         let nl: &[u8] = if text.ends_with(b"\n") { b"" } else { b"\n" };
-        crate::files::append(&live, [text, nl].concat())
+        crate::files::append(live, [text, nl].concat())
     }
 
     /// Every line of the log, on every machine, in the order the module doc gives. `NotFound` when
