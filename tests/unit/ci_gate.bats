@@ -160,7 +160,7 @@ EOF
   assert_success
   assert_output "$(printf '%s\n' 'fast 3' 'rust 2')"
   run matrices "$WF" merge_group
-  assert_line 'fast 20'
+  assert_line 'fast 13'
   # Negative control: a matrix read from another job's output is named.
   sed '/^  fast:$/,/^    steps:/ s/^        shard: .*/        shard: ${{ fromJSON(needs.image.outputs.shards) }}/' "$WF" >"$BATS_TEST_TMPDIR/computed.yml"
   run matrices "$BATS_TEST_TMPDIR/computed.yml" pull_request
@@ -1090,7 +1090,7 @@ cancels_by() {
 # queue_safe <file>...: tests.yml never cancels a merge queue run, and every cache save there and
 # in the bats-vendor action that skips a pull request skips a merge queue run too.
 # The ui job, off pull requests too, saves no cache.
-UI_IF="    if: \${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' }}"
+UI_IF="    if: \${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' && !inputs.fronts-only }}"
 queue_safe() {
   grep -qF "cancel-in-progress: \${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}" "$1" || return 1
   ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'" | grep -vxF -e "$UI_IF"

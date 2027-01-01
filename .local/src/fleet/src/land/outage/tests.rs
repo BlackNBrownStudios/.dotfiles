@@ -1,5 +1,3 @@
-use std::process::Command;
-
 use super::*;
 
 #[test]
@@ -138,10 +136,7 @@ fn a_repo_file_line_is_a_verb_its_env_and_words_and_anything_else_refuses() {
 /// git in `dir`, which must succeed: its stdout, trimmed.
 fn sh(dir: &Path, args: &[&str]) -> String {
     let o = fleet_base::output(
-        Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        agent_core::forge::remote::git_cmd(dir, &["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(args),
     )
     .unwrap();
