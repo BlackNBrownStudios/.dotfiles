@@ -87,13 +87,133 @@ pub(super) fn compiles_here() -> bool {
     }
 }
 
-/// `timeout 60 gh api <path> --jq <jq>` -> (exit, stdout).
-fn gh_api(path: &str, jq: &str) -> (i32, String) {
+/// `timeout 60 gh api <path> --jq <jq>` -> (exit, stdout, why), through `gh_read`.
+fn gh_api(path: &str, jq: &str) -> (i32, String, String) {
     let mut c = Command::new("timeout");
-    c.args(["60", "gh", "api", path, "--jq", jq])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    fleet_base::code_and_out(&mut c)
+    c.args(["60", "gh", "api", path, "--jq", jq]);
+    gh_read(&mut c)
+}
+
+/// The exit a read gives while gh's rate limit holds.
+const RATE_HELD: i32 = 75; // mechanism: EX_TEMPFAIL, the code gh itself gives a limit
+
+/// Runs a GitHub read -> (exit, stdout, why), `why` empty on success and else the exit and the line gh gave as the
+/// reason. When gh names the time its rate limit ends, no pass asks again before then: `ci-gh-held` in the build dir
+/// keeps that time and the reason, and the read fails with them, exit 75. Why: a limit read only as "exit 75", and each
+/// pass asked again inside the back-off (1009 log lines in a day, ar-13249).
+fn gh_read(cmd: &mut Command) -> (i32, String, String) {
+    let held = build_dir().map(|b| b.join("ci-gh-held"));
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let kept = held
+        .as_ref()
+        .and_then(|h| std::fs::read_to_string(h).ok())
+        .and_then(|t| {
+            let (u, w) = t.trim_end().split_once(' ')?;
+            Some((u.parse::<i64>().ok()?, w.to_string()))
+        });
+    if let Some((_, why)) = kept.filter(|(until, _)| now < *until) {
+        return (RATE_HELD, String::new(), why);
+    }
+    cmd.stdin(std::process::Stdio::null());
+    let Ok(o) = fleet_base::output(cmd) else {
+        return (127, String::new(), "exit 127".to_string());
+    };
+    let rc = o.status.code().unwrap_or(1);
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    if rc == 0 {
+        return (0, out, String::new());
+    }
+    let why = gh_reason(&String::from_utf8_lossy(&o.stderr));
+    let why = format!(
+        "exit {rc}{}",
+        if why.is_empty() {
+            String::new()
+        } else {
+            format!(": {why}")
+        }
+    );
+    let at = clock_in(&why)
+        .and_then(|c| clock_epoch(c, now))
+        .filter(|at| *at > now);
+    if let (Some(h), Some(at)) = (held, at) {
+        let _ = agent_core::files::replace_mode(&h, format!("{at} {why}\n").as_bytes(), 0o644);
+    }
+    (rc, out, why)
+}
+
+/// The line of gh's stderr that names the time, else one that names a limit, else the first, without its `gh: ` and
+/// anything after a `;`.
+fn gh_reason(err: &str) -> String {
+    let line = err
+        .lines()
+        .find(|l| clock_in(l).is_some())
+        .or_else(|| {
+            err.lines().find(|l| {
+                let l = l.to_lowercase();
+                l.contains("rate limit") || l.contains("http 429")
+            })
+        })
+        .or_else(|| err.lines().find(|l| !l.is_empty()))
+        .unwrap_or("");
+    let line = line.strip_prefix("gh: ").unwrap_or(line);
+    line.split(';').next().unwrap_or("").to_string()
+}
+
+/// The `HH:MM[:SS]` after "spent until " or "backing off until " in a line.
+fn clock_in(line: &str) -> Option<&str> {
+    let b = line.as_bytes();
+    let digits =
+        |i: usize, n: usize| b.len() >= i + n && b[i..i + n].iter().all(u8::is_ascii_digit);
+    ["spent until ", "backing off until "]
+        .iter()
+        .find_map(|key| {
+            let i = line.find(key)? + key.len();
+            if !(digits(i, 2) && b.get(i + 2) == Some(&b':') && digits(i + 3, 2)) {
+                return None;
+            }
+            let end = if b.get(i + 5) == Some(&b':') && digits(i + 6, 2) {
+                i + 8
+            } else {
+                i + 5
+            };
+            Some(&line[i..end])
+        })
+}
+
+/// The epoch second of that local time nearest `now`, since gh names no day. A time with no seconds is the end of its
+/// minute: gh cut them off. None where `date` has no -d (macOS), so nothing is held there.
+fn clock_epoch(clock: &str, now: i64) -> Option<i64> {
+    let mut d = Command::new("date");
+    d.args(["-d", &format!("@{now}"), "+%F"]);
+    let (rc, day) = fleet_base::code_and_out(&mut d);
+    if rc != 0 {
+        return None;
+    }
+    let mut d = Command::new("date");
+    d.args(["-d", &format!("{} {clock}", day.trim()), "+%s"]);
+    let (rc, at) = fleet_base::code_and_out(&mut d);
+    let t: i64 = at.trim().parse().ok().filter(|_| rc == 0)?;
+    Some(nearest(
+        t + if clock.matches(':').count() == 2 {
+            0
+        } else {
+            60
+        },
+        now,
+    ))
+}
+
+/// `t` moved a day when that puts it within 12 hours of `now`.
+fn nearest(t: i64, now: i64) -> i64 {
+    if t - now > 43200 {
+        t - 86400
+    } else if now - t > 43200 {
+        t + 86400
+    } else {
+        t
+    }
 }
 
 /// "<id> <sha>" lines as (id, sha) pairs, ids that are numbers only.
@@ -205,12 +325,12 @@ fn fetch(checkout: &str, rev: &str, key: &str, build: &Path, dir: &Path) -> Resu
     if slug.is_empty() {
         return Err(miss("the checkout has no GitHub origin".to_string()));
     }
-    let (rc, out) = gh_api(
+    let (rc, out, why) = gh_api(
         &format!("repos/{slug}/actions/artifacts?name=deploy-bin-{key}&per_page=30"),
         ARTIFACT_RUNS_JQ,
     );
     if rc != 0 {
-        return Err(miss(format!("gh could not list CI's builds, exit {rc}")));
+        return Err(miss(format!("gh could not list CI's builds, {why}")));
     }
     let Some((run, _)) = run_pairs(&out)
         .into_iter()
@@ -266,13 +386,11 @@ fn download(slug: &str, run: &str, artifact: &str, dir: &Path) -> Result<(), Str
     c.args([
         "300", "gh", "run", "download", run, "-R", slug, "-n", artifact, "-D",
     ])
-    .arg(&new)
-    .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null());
-    if !fleet_base::status(&mut c).is_ok_and(|s| s.success()) {
+    .arg(&new);
+    let (rc, _, why) = gh_read(&mut c);
+    if rc != 0 {
         let _ = std::fs::remove_dir_all(&new);
-        return Err(format!("run {run}'s build did not download"));
+        return Err(format!("run {run}'s build did not download, {why}"));
     }
     let kept = || -> std::io::Result<()> {
         let mut any = false;
@@ -349,7 +467,7 @@ fn is_built(checkout: &str, rev: &str) -> bool {
 
 /// The open main-bins.yml runs of main or its merge queue, newest first.
 fn open_runs(slug: &str) -> Option<Vec<(String, String)>> {
-    let (rc, out) = gh_api(
+    let (rc, out, _) = gh_api(
         &format!("repos/{slug}/actions/workflows/main-bins.yml/runs?per_page=30"),
         OPEN_RUNS_JQ,
     );
@@ -438,7 +556,7 @@ pub(super) fn broke_run(checkout: &str, up: &str) -> Option<String> {
     | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/")))]
     | if any(.status != "completed" or .conclusion == "success") then empty else (map(select(.conclusion == "failure"))[0].id // empty) end"#
     );
-    let (rc, out) = gh_api(
+    let (rc, out, _) = gh_api(
         &format!("repos/{slug}/actions/workflows/main-bins.yml/runs?head_sha={up}&per_page=30"),
         &jq,
     );
@@ -511,6 +629,31 @@ mod tests {
         let failed = "abc1 t1 hub hub-tui\nabc1 t1 solo\nold1 t1 hub hub-tui\n";
         assert_eq!(broke_names(&staged, failed, "abc1"), ["hub hub-tui"]);
         assert!(broke_names(&staged, failed, "zzz").is_empty());
+    }
+
+    #[test]
+    fn a_rate_limit_line_gives_its_clock_and_reason() {
+        let err = "gh: the budget is rate limited, backing off until 12:10:30; waits, since only some use your token\n";
+        assert_eq!(clock_in(err), Some("12:10:30"));
+        assert_eq!(clock_in("spent until 12:10: x"), Some("12:10"));
+        assert_eq!(clock_in("API rate limit exceeded (HTTP 403)"), None);
+        assert_eq!(
+            gh_reason(err),
+            "the budget is rate limited, backing off until 12:10:30"
+        );
+        assert_eq!(
+            gh_reason("noise\nAPI rate limit exceeded for installation ID 1 (HTTP 403)\n"),
+            "API rate limit exceeded for installation ID 1 (HTTP 403)"
+        );
+    }
+
+    #[test]
+    fn a_clock_is_the_nearest_one_across_midnight() {
+        let noon = 12 * 3600;
+        assert_eq!(nearest(noon + 630, noon), noon + 630);
+        let late = 86400 - 300;
+        assert_eq!(nearest(600, late), late + 900);
+        assert_eq!(nearest(86400 - 10, 5), 5 - 15);
     }
 
     #[test]

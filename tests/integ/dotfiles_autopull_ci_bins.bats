@@ -369,6 +369,54 @@ ci_have() {
 }
 ci_key() { "$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins deploy-key "$SANDBOX/pub-up" HEAD; }
 
+# gh_refuses <stderr line>: gh counts the call, refuses it with that line and exits 75
+gh_refuses() {
+  printf '%s\n' "$1" >"$SANDBOX/refusal"
+  printf '#!/bin/sh\necho "gh $*" >>"$NOTES_FIXTURE/calls.log"\ncat "$SANDBOX/refusal" >&2\nexit 75\n' >"$SANDBOX/bin/gh"
+}
+
+@test "a rate limit is named with its reason, and no pass asks gh again before the time gh names (ar-13249)" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  compile_no
+  merge pub v2
+  local at why
+  at=$(date -d '+20 minutes' +%H:%M:%S)
+  why="gh could not list CI's builds, exit 75: the GitHub App's budget for acme is rate limited, backing off until $at"
+  gh_refuses "gh: the GitHub App's budget for acme is rate limited, backing off until $at; dotfiles-autopull waits, since only some use your token"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial "($why)"
+  # one read in the whole pass: its others wait too (gh auth token asks GitHub nothing)
+  assert_equal "$(grep -cE '^gh (api|run) ' "$NOTES_FIXTURE/calls.log")" 1
+  run grep -hF "$why" "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_success
+  # CI has the build and gh would answer, but the time is ahead
+  setup_gh
+  ci_built agent-queue
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$PULL" --now "$PUB"
+  assert_line --partial "($why)"
+  assert_equal "$(cat "$PUB/f")" v1
+  run ! grep -qE '^gh (api|run) ' "$NOTES_FIXTURE/calls.log"
+  # NEGATIVE CONTROL: once it has passed, the next pass asks and moves
+  sed -i "s/^[0-9]*/$(date +%s)/" "$(build_dir)/ci-gh-held"
+  run "$PULL" --now "$PUB"
+  assert_line "~: installed agent-queue (CI's build)"
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
+@test "a rate limit with no time is named and holds nothing" {
+  inputs
+  setup_gh
+  gh_refuses 'gh: API rate limit exceeded for installation ID 1 (HTTP 403)'
+  export DOTFILES_AUTOPULL_BUILD_DIR="$SANDBOX/build"
+  run "$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins ci-place "$SANDBOX/pub-up" "$(git -C "$SANDBOX/pub-up" rev-parse HEAD)" staged '' "$SANDBOX/into" "$SANDBOX/stamp" k '' agent-queue
+  assert_output --partial "gh could not list CI's builds, exit 75: API rate limit exceeded for installation ID 1 (HTTP 403)"
+  assert [ ! -e "$SANDBOX/build/ci-gh-held" ]
+}
+
 @test "a build another pass kept while this one waited is taken as it is, and a killed download is cleared" {
   inputs
   setup_gh
