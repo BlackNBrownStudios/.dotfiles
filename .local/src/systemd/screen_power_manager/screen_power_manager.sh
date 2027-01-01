@@ -34,3 +34,4 @@ if [ $hour -ge 5 ] && [ $hour -lt 23 ]; then
 else
     enable_screen_saver
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -37,3 +37,4 @@ case "${1:-}" in
         ;;
     *) echo "usage: caffeine.sh [toggle]" >&2; exit 2 ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
