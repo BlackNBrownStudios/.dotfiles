@@ -122,8 +122,6 @@ A Rust tool runs another crate tool's verb in its own process: `crate::queue::TO
 
 fleet and fleet-base run no program for what std and their own modules do: a wait is `std::thread::sleep`, a time is read by `crate::clock::epoch_of` (every `date -d` form a caller passes), the machine's name is `crate::hosts::host_name`, and a fixed jq filter is code over `fleet_base::json`. jq stays only where the filter is data written in jq's language, in the files `JQ_DATA` of `tests/lint-layers.py` names. `tests/lint.sh` rule 18 fails a new run of `sleep`, `date`, `uname`, `hostname` or `jq`.
 
-A file write that fails is passed on with `?` or said by `agent_core::files::report_write`; a file read to be written back goes through `files::read_or_empty` (`store::read_back`, `store::read_or_set_aside`), and a failed read ends the write. A harmless loss says why on a `// lossy:` comment; `tests/lint.sh` rule 25 fails the rest.
-
 ### Placement and globals
 
 - A new `.local/lib/*.sh` needs two or more tools sourcing it; a helper one tool uses goes in that tool's folder.
@@ -137,7 +135,7 @@ The confs are read at the base commit, so a PR cannot loosen its own check. Only
 
 Each tool entry sources its libs in one block, `# >>> tool libs` to `# <<< tool libs`, kept by hand: a new lib gets its `. "$SPLIT_DIR/lib/<concern>.sh"` line there. `shape-grow` reads the block as one text by design, so its lines are no copy across entries. Every tool is split, so the splitter and its function map are gone (P5 of `what-coudl-we-cut-tidy-fairy`).
 
-The entry finds the tool's siblings (`.local/bin`) and `.local/lib` through `SPLIT_BIN`, which the tool libs block sets to `<tool folder>/../../bin`; each tool's own line is `X=$SPLIT_BIN`, with no fallback (`tests/integ/tree_scans.bats` fails one). The tool's tests move with it to `tests/<tier>/<tool>/` beside a `common.bash` and a `setup_suite.bash` (`tests/unit/suite_home.bats` fails a folder without one); the shards run every `.bats` file under `tests/<tier>/`. `fleet-triage` is not the monolith's split but its second half: the fleet-bench split put its libs in `.local/src/fleet-triage/lib/`, and its entry `.local/src/fleet-triage/fleet-triage` sources the `fleet-bench` entry (its config and measurement helpers) and then its own libs. That is a call up a layer (an actor reading an observer), which stays in the coupling debt until the shared helpers move down.
+The entry finds the tool's siblings (`.local/bin`) and `.local/lib` through `SPLIT_BIN`, which the tool libs block sets to `<tool folder>/../../bin`; each tool's own line is `X=$SPLIT_BIN`, with no fallback (`tests/integ/tree_scans.bats` fails one). The tool's tests move with it to `tests/<tier>/<tool>/` beside a `common.bash` and a `setup_suite.bash` (`tests/unit/suite_home.bats` fails a folder without one); the shards run every `.bats` file under `tests/<tier>/`. `fleet-triage` is the monolith's second half, ported whole: `src/triage/` is its main (`pass.rs` the pass, `retire.rs` its reads and the rows it closes), so it has no bash entry and its `--version` says `bash none`.
 
 ## Tests
 
