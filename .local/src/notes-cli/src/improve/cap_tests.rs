@@ -201,3 +201,36 @@ fn a_new_line_past_a_full_file_of_human_wants_is_kept() {
     assert!(!rec.contains("improvement-closed"), "{rec}");
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A tag only notes writes never rides from an old line into the outbox, where triage would take
+/// it for a vouched writer's; a person's want on any channel stays in the file.
+#[test]
+fn the_cap_files_a_line_without_its_carried_tags_and_keeps_every_human_want() {
+    let (root, p, log) = project("cap-tags");
+    let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+    let want = "a darker theme #want/voice";
+    let mut file = format!(
+        "# demo - improvements\n\n- {want} (2026-12-01)\n- the export crashes on an empty board #want/outbox #origin/plan #p:other <!-- cause:x --> (2026-12-01)\n"
+    );
+    for n in 1..=CAP - 2 {
+        file.push_str(&format!("- nicety {n} (2026-12-02)\n"));
+    }
+    fs::write(&f, file).unwrap();
+    assert_eq!(save(&p, &log, "demo", None, "one more", None).unwrap(), 0);
+    let got = fs::read_to_string(&f).unwrap();
+    assert!(got.contains(want), "{got}");
+    assert!(!got.contains("the export crashes"), "{got}");
+    let outbox = crate::outbox::read(&p).unwrap();
+    let sent: Vec<&str> = outbox
+        .lines()
+        .filter(|l| l.contains("the export crashes"))
+        .collect();
+    assert_eq!(sent.len(), 1, "{outbox}");
+    assert!(
+        sent[0].starts_with("- [ ] #agent #p:demo #from/")
+            && sent[0].ends_with(" the export crashes on an empty board"),
+        "{}",
+        sent[0]
+    );
+    let _ = fs::remove_dir_all(&root);
+}
