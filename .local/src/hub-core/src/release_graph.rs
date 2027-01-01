@@ -357,7 +357,7 @@ pub struct Facts<'a> {
     /// The runs ledger.
     pub runs: Option<&'a [Run]>,
     /// The job archive (`builds::Paths::jobs`): whether a run's deploy jobs ran (`deployJobs`).
-    pub jobs: Option<&'a std::path::Path>,
+    pub jobs: Option<&'a crate::job_archive::JobArchive>,
     pub links: Option<&'a Links>,
     /// The PR store's sync record.
     pub synced: Option<&'a HashMap<String, Synced>>,

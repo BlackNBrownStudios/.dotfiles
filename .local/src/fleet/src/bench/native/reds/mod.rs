@@ -23,7 +23,7 @@ pub use settle::{alerts_held, watch_cleared_op};
 
 /// The queue items of the last REDS_DAYS, read once for a triage pass (`reds-queue`).
 pub fn queue(now: i64) -> Result<Vec<fleet_base::json::Value>, String> {
-    gather::queue_items(&io::Cache::open()?, now)
+    gather::queue_items(&io::Cache::open()?, now, super::conf::whole("REDS_DAYS")?)
 }
 
 /// A routes setting (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, ...) as this run's environment gives it.

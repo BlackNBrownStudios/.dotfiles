@@ -133,6 +133,9 @@ pub fn fleet_line(fleet: &Value, now: i64, limits: &str) -> String {
     for u in fleet.at("unread").items() {
         s += &unread_tail(u, now);
     }
+    if let Some(why) = fleet.at("count_gap").as_str() {
+        s += &format!("; not every machine's sessions counted: {why}");
+    }
     s
 }
 

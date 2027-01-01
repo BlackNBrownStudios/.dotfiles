@@ -9,3 +9,4 @@ sketchybar --add item meeting_watch right \
                  update_freq=2 \
                  script="$CONFIG_DIR/plugins/meeting_watch.sh" \
            --subscribe meeting_watch system_woke
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

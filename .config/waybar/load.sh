@@ -138,3 +138,4 @@ fi
 
 $hot_other && text+=" $(paint "$C_YEL" '!')"
 emit "$text" "<b>Machines</b>  1-min load/cores, CPU busy, memory, temperature"$'\n'"<tt>$body</tt>" "$class"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

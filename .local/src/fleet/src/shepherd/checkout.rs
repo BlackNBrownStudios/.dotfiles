@@ -34,7 +34,7 @@ pub fn post_checkout(args: &[String]) -> i32 {
     }
     let dir = top.to_string_lossy();
     let default = merge_proof_branch(&dir, &env_remote(), &env_branch()).unwrap_or("main".into());
-    if git(&dir, &["symbolic-ref", "-q", "--short", "HEAD"]) == Some(default.clone()) {
+    if git(&top, &["symbolic-ref", "-q", "--short", "HEAD"]) == Some(default.clone()) {
         return 0;
     }
     let pid = std::os::unix::process::parent_id();
@@ -42,7 +42,7 @@ pub fn post_checkout(args: &[String]) -> i32 {
         &|k| std::env::var(k).ok(),
         &caller::comm_chain(Path::new("/proc"), pid, CHAIN_HOPS),
     );
-    let head = git(&dir, &["rev-parse", "HEAD"]).unwrap_or_default();
+    let head = git(&top, &["rev-parse", "HEAD"]).unwrap_or_default();
     let ledger = store::env_dir("FLEET_SHEPHERD_DIR", "shepherd");
     let (moves, at) = (ledger.join(MOVES), super::sys::now());
     let line = format!("{at}\t{dir}\t{head}\t{actor}\n");
