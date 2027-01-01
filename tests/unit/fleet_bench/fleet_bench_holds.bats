@@ -4,6 +4,8 @@
 
 load 'common'
 
+bats_require_minimum_version 1.5.0
+
 @test "triage: a ci hold row closes only while its merge is still in the window hold_reds reads" {
   hold_setup
   cleanup kept -3600 5 aaa11111 .local/bin/tool
@@ -502,4 +504,31 @@ liveness_runner() {
   assert_output 1
   run grep -cF -- "$key" "$BOARD"
   assert_output 0
+}
+
+# ar-13218: parsing the whole outcomes store for its PR slugs was over half the CPU of `fleet-bench reds`.
+@test "reds: a fix's PR joins the ledger through the moved slug its item names, and no outcome is read for it" {
+  hold_setup
+  echo '[{"forge":"github","repo":"n/r","base":"main","host":null,"clone":null}]' > "$GHD/repos"
+  sed -i 's|^case "\$\*" in$|echo "$*" >> "$D/calls"\n&|' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
+  grep -q 'D/calls' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes"
+  mkdir -p "$FLEET_BENCH_DIR" "$BENCH_OUTCOMES_DIR/game" "$XDG_CACHE_HOME/repo-moved"
+  out_row game '{session_id: "s1", prs: [{repo: "gone/x", number: 1}]}'
+  # tripped after the merge the ledger holds and before the item closed
+  watch back TRIP -4000 normal
+  red_item a done 'check(watch): back tripped since 2026-11-01, expected: back' -7200 -3600 o/r#5 sha1
+  ci_row '{repo: "n/r", number: 5, merged_epoch: ($t - 5000)}'
+  # NEGATIVE CONTROL: no move known, so the item's finish stands for its merge and the trip reads older
+  run --separate-stderr "$SUBJECT" reds --json
+  assert_success
+  assert_equal "$(jq -r .outcome <<<"$output")" 'still red'
+  echo n/r > "$XDG_CACHE_HOME/repo-moved/o_r"
+  run --separate-stderr "$SUBJECT" reds --json
+  assert_success
+  assert_equal "$(jq -r .outcome <<<"$output")" 'came back'
+  # the item's slug was looked up; the one only an outcome names was not
+  run cat "$GHD/calls"
+  assert_line --partial 'repos/o/r '
+  refute_output --partial 'gone/x'
 }

@@ -191,7 +191,7 @@ pub fn reds_json(cache: &Cache, now: i64, days: i64) -> Result<(Vec<Value>, bool
         }
         _ => String::new(),
     };
-    let moved = hold::ci_moved(&ledger_runs);
+    let moved = hold::reds_moved(&ledger_runs, &ledger, &items);
     let lines = |t: &str| -> Vec<String> {
         t.lines()
             .filter(|l| !l.is_empty())

@@ -7,6 +7,7 @@
 
 use super::super::{conf, io};
 use super::live;
+use crate::bench::items::prkeys;
 use crate::bench::{holds, triage};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -90,21 +91,36 @@ pub fn ci_file() -> Option<PathBuf> {
     conf::bench_dir().ok().map(|d| d.join("pr-ci.jsonl"))
 }
 
+/// The repo slug of each PR in `text`, the pr-ci store's lines.
+fn ci_slugs(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(json::parse)
+        .filter(|v| v.at("repo").truthy() && v.at("number").truthy())
+        .filter_map(|v| v.at("repo").as_str().map(str::to_string))
+        .collect()
+}
+
+/// The moved map the reds join reads: the slugs of `ci` (the pr-ci store's text) and of the PRs
+/// `items` name, the only two sides of that join. It reads no outcome, as ci_moved does: parsing
+/// that store was over half the CPU of `fleet-bench reds` (ar-13218).
+pub(super) fn reds_moved(ledger: &Ledger, ci: &str, items: &Value) -> Value {
+    let mut slugs = ci_slugs(ci);
+    for key in items.items().iter().flat_map(prkeys) {
+        slugs.extend(key.split('#').next().map(str::to_string));
+    }
+    ledger.moved(slugs.iter().map(String::as_str))
+}
+
 /// The moved map over the slugs of the pr-ci store and of the newest outcomes' PRs: every join on a
 /// PR's pr-ci row keys it under the slug its repo moved to, so a PR claimed under two slugs of a
 /// moved repo is one PR (BlackNBrownStudios/.dotfiles#4974 under Kblack0610/.dotfiles too,
 /// ar-9451). The outcomes are read too because once the review keeps one row a PR, an outcome may be
 /// the only record of the old slug.
 pub fn ci_moved(ledger: &Ledger) -> Value {
-    let mut slugs = Vec::new();
     let ci = ci_file()
         .and_then(|f| std::fs::read_to_string(f).ok())
         .unwrap_or_default();
-    for v in ci.lines().filter_map(json::parse) {
-        if v.at("repo").truthy() && v.at("number").truthy() {
-            slugs.extend(v.at("repo").as_str().map(str::to_string));
-        }
-    }
+    let mut slugs = ci_slugs(&ci);
     let newest = conf::outcomes_dir()
         .and_then(|d| crate::outcomes::files(&d))
         .and_then(|f| crate::outcomes::newest(&f, None))
