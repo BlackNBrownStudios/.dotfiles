@@ -412,7 +412,7 @@ jobs:
       # A PR's run and main's full run name every red.
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["unit 1/2", "unit 2/2", "integ 1/1"]' || '["unit 1/16", "unit 2/16", "unit 3/16", "unit 4/16", "unit 5/16", "unit 6/16", "unit 7/16", "unit 8/16", "unit 9/16", "unit 10/16", "unit 11/16", "unit 12/16", "unit 13/16", "unit 14/16", "unit 15/16", "unit 16/16", "integ 1/4", "integ 2/4", "integ 3/4", "integ 4/4"]') }}
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["unit 1/2", "unit 2/2", "integ 1/1"]' || '["unit 1/8", "unit 2/8", "unit 3/8", "unit 4/8", "unit 5/8", "unit 6/8", "unit 7/8", "unit 8/8", "integ 1/4", "integ 2/4", "integ 3/4", "integ 4/4"]') }}
     steps:
       - &group-alive
         name: The merge group is still in the queue
