@@ -293,6 +293,13 @@ lane_event() {
   for i in 1 2 3; do
     jq -nc --arg t "$(date -u +%FT%T+00:00)" '{ts: $t, lane: "trainee", ran: "minimax", harness: "nim", outcome: "failed"}' >> "$DISPATCH_LANE_RUNS"
   done
+  # The log is segments: two sealed ones and a live one, each pair's rows over two of them.
+  local seg="${DISPATCH_LANE_RUNS%.jsonl}.d"
+  mkdir -p "$seg"
+  sed -n 1,2p "$DISPATCH_LANE_RUNS" > "$seg/0000000000-adopted.jsonl"
+  sed -n 3,5p "$DISPATCH_LANE_RUNS" > "$seg/0000000001-ctl.jsonl"
+  sed -n '6,$p' "$DISPATCH_LANE_RUNS" > "$seg/live-razer.jsonl"
+  rm "$DISPATCH_LANE_RUNS"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output --partial 'filed: fix(trainee): nim:glm runs keep stopping with no diff or marker (3 since'

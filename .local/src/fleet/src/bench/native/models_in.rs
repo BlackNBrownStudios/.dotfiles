@@ -61,7 +61,7 @@ pub(super) fn models_json(a: &Ask) -> Result<String, String> {
     let subagents = models::subagents_since(a.by, a.now, &days);
     let outcomes = named_outcomes(&items, subagents, since)?;
     let sessions = sessions(a);
-    let lane_log = crate::outcomes::read(Path::new(&conf::lane_log())).unwrap_or_default();
+    let lane_log = crate::lane_runs::read(&conf::lane_log()).unwrap_or_default();
     let voids = crate::outcomes::read(Path::new(&conf::lane_voids())).unwrap_or_default();
     let ci = live::prefix(&conf::bench_dir()?.join("pr-ci.jsonl"));
     let moved = super::reds::ci_moved(&super::reds::Ledger::read());

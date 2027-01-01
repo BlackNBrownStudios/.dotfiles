@@ -282,7 +282,7 @@ impl Gate {
         let kinds_file = crate::env_set("DISPATCH_KINDS").unwrap_or_default();
         let projects = sys::project_map();
         // model-lane's run log: an item a trainee ran once is taken by no ladder run again.
-        let runs = std::fs::read_to_string(sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
+        let runs = crate::lane_runs::read(&sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
             .unwrap_or_default();
         let tried = runs
             .lines()

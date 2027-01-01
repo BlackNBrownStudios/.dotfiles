@@ -5,12 +5,17 @@
 //! - `read PATH`: every line of the log on stdout, every machine's.
 //! - `adopt PATH`: the one-file log moved into a sealed segment; nothing to do when it is not there.
 //!
-//! Exit 1 and why on stderr when the log could not be written or read, a log that is not there included.
+//! Exit 1 and why on stderr when the log could not be written or read; 3 from `read` when there is no
+//! such log yet, so a caller never takes a failed read for an empty log.
 
 use super::usage;
 use agent_core::seglog::{cap_bytes, Log};
 use std::io::{Read, Write};
 use std::path::Path;
+
+/// `read`'s exit when the log is not there.
+// mechanism: an exit code of the CLI's contract, no operator choice
+const NO_LOG: i32 = 3;
 
 fn act(verb: &str, path: &str) -> std::io::Result<()> {
     let log = Log::at(Path::new(path))?;
@@ -37,6 +42,10 @@ pub fn run(args: &[String]) -> i32 {
     };
     match act(verb, path) {
         Ok(()) => 0,
+        Err(e) if *verb == "read" && e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("agent-core: seglog read {path}: no such log");
+            NO_LOG
+        }
         Err(e) => {
             eprintln!("agent-core: seglog {verb} {path}: {e}");
             1
@@ -66,7 +75,11 @@ mod tests {
         let d = Scratch::new("core-seglog");
         let log = d.join("watch.log");
         let path = log.to_str().unwrap();
-        assert_eq!(code(&["read", path]), 1);
+        assert_eq!(code(&["read", path]), NO_LOG);
+        // NEGATIVE CONTROL: a log that is there and cannot be read is a failure, not a missing one.
+        let dir = d.join("dir.log");
+        std::fs::create_dir(&dir).unwrap();
+        assert_eq!(code(&["read", dir.to_str().unwrap()]), 1);
         std::fs::write(&log, "old\n").unwrap();
         assert_eq!(code(&["adopt", path]), 0);
         assert!(!log.exists());
