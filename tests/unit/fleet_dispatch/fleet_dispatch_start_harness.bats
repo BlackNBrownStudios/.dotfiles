@@ -175,7 +175,9 @@ trainee_start_ready() {
   # The pane line as a shell runs it: agy prints P1's success stream; agent-agy keeps it and the exit,
   # the review hand-off runs, and the replay opens agy on the run's conversation.
   pane="$SANDBOX/pane" && mkdir -p "$pane"
-  printf '#!/usr/bin/env bash\necho "srt key=${LITELLM_MASTER_KEY:-none}" >> %q\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' "$pane/log" > "$pane/srt"
+  printf '#!/usr/bin/env bash\necho "srt key=${LITELLM_MASTER_KEY:-none}" >> %q\nwhile [ "$1" != -- ]; do shift; done; shift; export AGY_TEST_JAILED=1; exec "$@"\n' "$pane/log" > "$pane/srt"
+  # Model the run log's denyRead boundary; command substitutions must run before srt.
+  printf '#!/usr/bin/env bash\nif [ "${AGY_TEST_JAILED:-}" = 1 ]; then\n  for arg; do case "$arg" in *.jsonl) echo "run log is masked" >&2; exit 78;; esac; done\nfi\nexec %q "$@"\n' "$(command -v jq)" > "$pane/jq"
   printf '#!/usr/bin/env bash\nshift; exec "$@"\n' > "$pane/timeout"
   printf '#!/usr/bin/env bash\nif [ "$1" = login ]; then exit 0; elif [ "$1" = --output-format ]; then cat %q; else echo "agy tui $*" >> %q; fi\n' \
     "$REPO_ROOT/tests/fixtures/harness-contract/agy-success.jsonl" "$pane/log" > "$pane/agy"
@@ -192,6 +194,13 @@ trainee_start_ready() {
   log=$(ls "$runs"/agy_*.jsonl)
   assert_equal "$(jq -r .event "$log" | sed -n '1p;$p' | tr '\n' ' ')" 'start exit '
   run ls "$runs"; refute_output --partial srt-agy_
+  # A timed-out status check cannot diagnose a missing login.
+  printf '#!/usr/bin/env bash\nexit 124\n' > "$pane/timeout"
+  run env FLEET_TOOL_STUBS="$pane" PATH="$pane:$PATH" bash -c "${line#* :: }"
+  assert_failure 124
+  seconds=$(jq -r .run_types.agy.ready_probe.timeout "$REPO_ROOT/.config/fleet-dispatch/run-types.json")
+  assert_output --partial "agy viewer: login status timed out after ${seconds}s"
+  refute_output --partial 'sign in with agy login'
 }
 
 @test "an agy harness starts only in a lane sandbox, and with a projects list only in one that masks ~/" {

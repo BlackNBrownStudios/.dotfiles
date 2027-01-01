@@ -29,11 +29,20 @@ const AGY_PANE: &str = r#"tmux set-option -p -t "$TMUX_PANE" remain-on-exit fail
 // A replay must refuse a missing login before the TUI opens its sign-in prompt.
 const AGY_VIEWER: &str = r#"timeout "$1" agy login --status >/dev/null
 rc=$?
+if [ "$rc" -eq 124 ]; then
+  printf 'agy viewer: login status timed out after %ss\n' "$1" >&2
+  exit "$rc"
+fi
 if [ "$rc" -ne 0 ]; then
   printf 'agy viewer: login status failed (rc %s); sign in with agy login\n' "$rc" >&2
   exit "$rc"
 fi
-exec agy --settings "$(jq -nc --arg d "$PWD" '{trustedWorkspaces: [$d]}')" $(jq -rR 'fromjson? | select(.event == "init") | "--conversation " + .conversation_id' "$2" 2>/dev/null | head -n 1)
+if [ -n "$2" ]; then
+  set -- --conversation "$2"
+else
+  set --
+fi
+exec agy --settings "$(jq -nc --arg d "$PWD" '{trustedWorkspaces: [$d]}')" "$@"
 "#;
 
 /// Whether the harness's runs go through the LiteLLM gateway; codex, claude-cloud and claude do not.
@@ -422,7 +431,8 @@ impl Start<'_> {
             q(self.brief)
         );
         let script = q(AGY_VIEWER);
-        let viewer = format!("sh -c {script} -- {seconds} {log}");
+        // The pane shell expands this argument before srt masks the run log.
+        let viewer = format!("sh -c {script} -- {seconds} \"$(jq -rR 'fromjson? | select(.event == \"init\") | .conversation_id' {log} 2>/dev/null | head -n 1)\"");
         let cmd = self.replay(&cmd, &tail, &env, &viewer, &jail);
         let cmd = format!("{AGY_PANE}; {cmd}");
         Ok(Launch {
