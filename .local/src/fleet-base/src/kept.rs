@@ -354,7 +354,7 @@ fn text(mut f: File) -> io::Result<String> {
 struct World {
     stdio: [OwnedFd; 3],
     env: Vec<(OsString, OsString)>,
-    exported: fleet_base::exported::Snapshot,
+    exported: crate::exported::Snapshot,
 }
 
 impl World {
@@ -367,7 +367,7 @@ impl World {
                 io::stderr().as_fd().try_clone_to_owned()?,
             ],
             env: std::env::vars_os().collect(),
-            exported: fleet_base::exported::snapshot(),
+            exported: crate::exported::snapshot(),
         };
         for (to, f) in (0..).zip(files) {
             point(f, to)?;
@@ -382,7 +382,7 @@ impl World {
 impl Drop for World {
     fn drop(&mut self) {
         let _ = io::stdout().flush();
-        fleet_base::exported::restore(self.exported.clone());
+        crate::exported::restore(self.exported.clone());
         for (to, f) in (0..).zip(&self.stdio) {
             let _ = point(f, to);
         }
@@ -423,8 +423,8 @@ mod tests {
         assert!(crate::status(&mut c).unwrap().success());
         std::env::remove_var("KEPT_OWN");
         std::env::set_var("KEPT_NEW", "1");
-        fleet_base::exported::unset("KEPT_EXPORTED");
-        fleet_base::exported::set("KEPT_EXPORTED_NEW", "1");
+        crate::exported::unset("KEPT_EXPORTED");
+        crate::exported::set("KEPT_EXPORTED_NEW", "1");
         print!("no newline");
         match args[0].as_str() {
             "nest" => TOOL.call(&["3"]).run().rc,
@@ -441,7 +441,7 @@ mod tests {
     fn alone() {
         std::env::set_var("KEPT_OWN", "own");
         std::env::set_var("TMPDIR", "/no/such/dir");
-        fleet_base::exported::set("KEPT_EXPORTED", "own");
+        crate::exported::set("KEPT_EXPORTED", "own");
         let r = TOOL.call(&["7"]).env("KEPT_ONE", "1").stdin("in\n").run();
         assert_eq!(r.rc, 7);
         assert_eq!(r.out, "own 1\nchild\nin\nno newline");
@@ -449,11 +449,8 @@ mod tests {
         assert_eq!(std::env::var("KEPT_OWN").as_deref(), Ok("own"));
         assert!(std::env::var_os("KEPT_ONE").is_none());
         assert!(std::env::var_os("KEPT_NEW").is_none());
-        assert_eq!(
-            fleet_base::exported::var_os("KEPT_EXPORTED").unwrap(),
-            "own"
-        );
-        assert!(fleet_base::exported::var_os("KEPT_EXPORTED_NEW").is_none());
+        assert_eq!(crate::exported::var_os("KEPT_EXPORTED").unwrap(), "own");
+        assert!(crate::exported::var_os("KEPT_EXPORTED_NEW").is_none());
 
         let r = TOOL.call(&["0"]).run_both();
         assert_eq!(r.out, "own \nown err\nchild\nchild err\nno newline");
