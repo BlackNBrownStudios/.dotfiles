@@ -24,15 +24,15 @@
 //! the HEAD of its one remote), as of its last fetch (nothing here fetches), never its working tree: a main checkout sits weeks behind (the bnb
 //! platform one was detached 57 commits back, so the anchors #1644 dropped read as present, ar-6241);
 //! rules_source.rs says what is read for it. `state` is the one verdict, first of stale, absent
-//! (source not here, or limited), dead, restates, moved, layer, else ok: --check fails all but absent and ok, and Stack shows it as is. A row's optional `scenario` is the hard
+//! (source not here, or limited, and its enforcer holds), dead, restates, moved, layer, enforcer, else ok: --check fails all but absent and ok, and Stack shows it as is. A row's optional `scenario` is the hard
 //! situation the rule decides: the must-keep list a context trim is checked against (context-trim skill).
 //! `form` says whether a row is a rule (text a session reads, a .md source) or a mechanism (a hook,
 //! script or config that enforces one); the source decides it, and a row's own `form` overrides that.
 //! `enforced_by` names what holds a rule row to its text: `test:<path>` (a bats or Rust test file, optionally
 //! `test:<path>::<test name>`, an `@test` name or a `.rs` fn name; an absolute or ~ path), `hook:<path>`, `ci:<path>`, or `review` (nothing but a reader, the prose-only
 //! row). A mechanism row is its own enforcer and needs none. `enforcer` is the verdict: ok, review, missing (a
-//! rule row names none), bad (not that grammar) or dead (the path, or the test name in it, is not there; a
-//! source on another machine is absent first, as for every row). --check fails a missing, bad or dead one, and
+//! rule row names none), bad (not that grammar) or dead (the path, or the test name in it, is not there), and
+//! it is judged wherever the row's source is: a gate that skipped the rows it had no source for passed 13 dead ones (ar-13464). --check fails a missing, bad or dead one, and
 //! fails when the `review` rows outnumber RULES_PROSE_BASELINE (`review=N`), which may only shrink: a new
 //! rule row names a check, or it is one more prose-only row and the count has to be argued for.
 

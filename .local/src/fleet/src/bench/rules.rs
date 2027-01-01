@@ -192,13 +192,20 @@ fn holds(r: &Value) -> Value {
     Value::Bool(within)
 }
 
+/// Whether no check holds the row: its enforcer is missing, bad or dead. It is judged wherever the
+/// row's source is, since the enforcer is a path of its own (ar-13464).
+fn unheld(r: &Value) -> bool {
+    matches!(r.at("enforcer").as_str(), Some("missing" | "bad" | "dead"))
+}
+
 /// The first of the states a derived row is in.
 fn state_name(r: &Value) -> &'static str {
     let flag = |k: &str| *r.at(k) == Value::Bool(true);
+    let unheld = unheld(r);
     let anchored = r.at("anchored");
     if *anchored == Value::Bool(false) {
         "stale"
-    } else if *anchored == Value::Null || flag("limited") {
+    } else if !unheld && (*anchored == Value::Null || flag("limited")) {
         "absent"
     } else if flag("dead") {
         "dead"
@@ -208,7 +215,7 @@ fn state_name(r: &Value) -> &'static str {
         "moved"
     } else if *r.at("layer") != EMPTY {
         "layer"
-    } else if matches!(r.at("enforcer").as_str(), Some("missing" | "bad" | "dead")) {
+    } else if unheld {
         "enforcer"
     } else {
         "ok"
@@ -402,14 +409,9 @@ fn row_problems(r: &Value, today: &str, out: &mut Vec<String>) -> R<()> {
         "layer" => out.push(format!("layer: {f}: {anchor}: {}", r.at("layer").text())),
         _ => {}
     }
-    let enforcer = r.at("enforcer");
-    if ["missing", "bad", "dead"]
-        .iter()
-        .any(|e| *enforcer == Value::Str((*e).into()))
-        && *r.at("anchored") != Value::Null
-    {
+    if unheld(r) {
         let enforced_by = r.at("enforced_by").text();
-        let why = match enforcer.as_str() {
+        let why = match r.at("enforcer").as_str() {
             Some("missing") => "names no enforced_by; give test:<path>, hook:<path>, ci:<path>, or review when only a reader holds it".to_string(),
             Some("bad") => format!("enforced_by {enforced_by} is not review, test:<path>[::<test name>], hook:<path> or ci:<path>"),
             _ => format!("enforced_by {enforced_by} does not resolve: no such file, or the test name is not in it"),
@@ -680,6 +682,11 @@ mod tests {
         let reg = r#"{"source":"/s/A.md","anchor":"x","measure":"m","max":3,"confidence":"high"}"#;
         assert_eq!(at(reg, f(Some(false), "9", false, "ok")), "stale");
         assert_eq!(at(reg, f(None, "9", false, "ok")), "absent");
+        assert_eq!(
+            at(reg, f(None, "", false, "dead")),
+            "enforcer",
+            "no source here excuses no dead enforcer (ar-13464)"
+        );
         assert_eq!(
             *row(reg, f(None, "", false, "ok")).at("dead"),
             Value::Bool(false),
