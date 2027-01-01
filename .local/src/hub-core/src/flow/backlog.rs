@@ -227,7 +227,7 @@ mod tests {
             uncovered: vec!["demo".into()],
             ..Candidates::default()
         };
-        let (_, parts) = facts(Ok(&c), chrono::Local::now());
+        let (_, parts) = facts(Ok(&c), agent_core::now());
         let Part::Tiles { tiles } = &parts[0] else {
             panic!("count tiles")
         };
@@ -243,7 +243,7 @@ mod tests {
                 ("Projects without a worker", "1", Tone::Warn),
             ]
         );
-        let (_, parts) = facts(Err("bad snapshot"), chrono::Local::now());
+        let (_, parts) = facts(Err("bad snapshot"), agent_core::now());
         let Part::Tiles { tiles } = &parts[0] else {
             panic!("read failure tile")
         };
