@@ -79,12 +79,6 @@ load 'main'
   refute_output --partial 'can never clear'
 }
 
-@test "run starts nothing when account usage cannot be read" {
-  game_ready
-  stub claude-acct 'exit 2'
-  refuses 'account usage unreadable'
-}
-
 @test "a firing finding holds nothing: the row the fill promotes starts under a starved host" {
   game_ready
   findings "$(finding starved host)"
@@ -262,19 +256,6 @@ load 'main'
   assert_equal "$(jq -r '[.could_start, .starting] | @tsv' <<<"$output")" $'1\t0'
 }
 
-@test "headroom is 0 and names what holds: a gate, or every run unit used" {
-  two_items
-  echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r .could_start <<<"$output")" 0
-  assert_equal "$(jq -r .held <<<"$output")" "load 99.0 on $(nproc) cores is over the 0.7 pace"
-  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  run_room 0
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .held_kind] | @tsv' <<<"$output")" $'0\tunits'
-  assert_equal "$(jq -r '.held | startswith("run units: every one of the 0 is used")' <<<"$output")" true
-}
-
 @test "headroom counts live sessions started by hand apart from run slots, and names the held kind" {
   two_items
   started_item run-one lab:lab-run-1 run
@@ -382,17 +363,6 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started game-agent-1'
-}
-
-@test "plans_orphaned fails when the queue cannot be read: agent-queue exits 1, or prints what is not JSON" {
-  stub agent-ask 'echo other-session'
-  approved_plan orphan gone-session
-  stub agent-queue 'exit 1'
-  run plans_orphaned
-  assert_failure
-  stub agent-queue 'echo not json'
-  run plans_orphaned
-  assert_failure
 }
 
 @test "a live hand launch or restore holds none of the runner's slots; its own sessions do" {

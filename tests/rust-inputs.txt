@@ -60,10 +60,10 @@
 .local/src/hub-core    .local/src/hub-tui/src/
 .local/src/hub-core    .local/src/docs/stages.md
 .local/src/hub-core    tests/agent-web/tilecast-schema.sh
+.local/src/hub-core    tests/agent-web/tilecast.rev
 .local/src/hub-core    .config/areas/groups
 .local/src/hub-core    .config/spend-work/classes
 .local/src/fleet       .local/src/fleet-bench/
-.local/src/fleet       .local/src/fleet-triage/
 .local/src/fleet       .local/lib/end-reasons.conf
 .local/src/fleet       tests/fixtures/fix-human-stamp.tsv
 .local/src/fleet       tests/fixtures/human-merges-pr.tsv

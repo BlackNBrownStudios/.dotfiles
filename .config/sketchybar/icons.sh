@@ -30,3 +30,4 @@ export ICON_FLEET="●"
 # Headphones (Nerd Font U+F025) — rendered with an icon.font override on the bose_audio item,
 # since SF Pro doesn't carry this glyph. Built from octal bytes so it's deterministic in bash 3.2.
 export ICON_BOSE=$(printf '\357\200\245')
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

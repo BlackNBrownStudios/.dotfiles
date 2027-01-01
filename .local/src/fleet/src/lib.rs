@@ -38,6 +38,7 @@ pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
 pub mod docs_cleanup;
+pub mod failed_units;
 pub mod figure;
 pub mod fleet_agent;
 pub mod fleet_view;
@@ -283,7 +284,6 @@ pub mod front {
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
-            "fleet-triage" => Some(env!("FLEET_BASH_HASH_FLEET_TRIAGE")),
             _ => None,
         }
     }
@@ -532,10 +532,9 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        assert_ne!(
-            Some(bash),
-            front::bash_hash("fleet-triage"),
-            "one hash a tool"
+        assert!(
+            front::version_line("fleet-triage").ends_with(" bash none"),
+            "fleet-triage is all Rust since P299c"
         );
         assert!(
             front::version_line("fleet-dispatch").ends_with(" bash none"),

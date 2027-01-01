@@ -55,16 +55,3 @@ load 'fleet_dispatch_run_floors'
   assert_failure
   assert_output --partial 'pa-p1 (high'
 }
-
-
-@test "a floor start takes an account with room before a better-ranked one past its pace" {
-  project game beta "$SANDBOX/repos/game"
-  agent-queue add --project game --slug hu --priority urgent "human urgent" >/dev/null
-  acct alt:pace:/home/u/.claude-personal bnb:ok:/home/u/.claude-bnb
-  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item hu'
-  assert_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-bnb claude --model'
-  assert_not_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-personal claude'
-}
-

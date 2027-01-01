@@ -909,7 +909,7 @@ pub(crate) enum PtaskCmd {
     /// priority, and its owner (#owner/) unless --text types one; a #c or #of/ tag typed in
     /// --text is dropped when the row has one; any other tag is what --text types
     Edit {
-        /// The task's new text
+        /// The task's new text, one line (a line break is refused, in --append too)
         #[arg(
             long,
             conflicts_with = "append",
@@ -1095,7 +1095,8 @@ pub(crate) enum KnowledgeCmd {
     },
     /// Validate and apply an ops batch (JSON) from the knowledge engine, then write its log
     Apply {
-        /// The batch file: {"date", "sources": [..], "ops": [..]}
+        /// The batch file: {"date", "sources": [..], "ops": [..]}; with no --gate also "pass",
+        /// the slug its own log is named by, so the day stays owed to the nightly
         file: std::path::PathBuf,
         /// Unix time the engine started; an update to a file modified after it is rejected
         #[arg(long)]

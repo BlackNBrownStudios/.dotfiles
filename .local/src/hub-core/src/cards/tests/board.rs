@@ -4,16 +4,20 @@ use super::*;
 fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     use crate::tasks::{Feed, Row};
     let r = |id: &str, section: &str, rank: u64| Row {
-        profile: "personal".into(),
-        project: Some("db".into()),
-        owner: Some("agent".into()),
-        state: "open".into(),
-        id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),
-        section_id: Some(section.into()),
-        rank,
-        ..Default::default()
+        ..Row::from(board_feed::Row {
+            profile: "personal".into(),
+            project: Some("db".into()),
+            owner: Some("agent".into()),
+            state: "open".into(),
+            id: Some(id.into()),
+            section: Some(section.into()),
+            rank,
+            ..Default::default()
+        })
     };
+    let mut closed = r("db-9", "done", 9);
+    (closed.wire.state, closed.wire.closed) = ("done".into(), Some("2026-11-18".into()));
     // The big number and doing are the feed's `totals` (notes' one count), never a recount
     // of the rows the card ranks.
     let mut f = Feed {
@@ -31,16 +35,12 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
             r("db-4", "backlog", 4),
             r("db-5", "next", 5),
         ],
-        done: vec![Row {
-            state: "done".into(),
-            closed: Some("2026-11-18".into()),
-            ..r("db-9", "done", 9)
-        }],
+        done: vec![closed],
         ..Default::default()
     };
-    f.rows[0].state = "doing".into();
-    f.rows[2].requested = true;
-    f.rows[3].due = Some("2026-11-17".into());
+    f.rows[0].wire.state = "doing".into();
+    f.rows[2].wire.requested = true;
+    f.rows[3].wire.due = Some("2026-11-17".into());
     let c = board(&f);
     assert_eq!((c.big.full(), c.unit.as_str()), ("5", "open"));
     // Negative control: a feed with no totals (an older notes) is a failed card, never a 0.
@@ -95,17 +95,17 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     assert_eq!(first, [("row db-4", Level::Red), ("row db-3", Level::Warn)]);
     assert_eq!(c.lists[0].head, "Where to look first");
     // A late row already started is still late.
-    f.rows[3].state = "doing".into();
+    f.rows[3].wire.state = "doing".into();
     assert_eq!(board(&f).lists[0].rows[0].text, "row db-4");
-    f.rows[3].state = "open".into();
+    f.rows[3].wire.state = "open".into();
     assert_eq!(c.lists[0].rows[0].sub, "db - backlog, due 11-17");
     assert_eq!(
         c.lists[0].rows[0].link.as_ref().unwrap().href(),
         "#projects/rows/db-4"
     );
     // Nothing late or asked for: the card says what is up next.
-    f.rows[2].requested = false;
-    f.rows[3].due = None;
+    f.rows[2].wire.requested = false;
+    f.rows[3].wire.due = None;
     let c = board(&f);
     assert_eq!((c.lists[0].head.full(), c.level), ("Up next", Level::Ok));
     assert_eq!(c.lists[0].rows[0].text, "row db-2");
@@ -117,15 +117,18 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
 fn board_leaves_a_held_row_out_of_the_places_to_look() {
     use crate::tasks::{Feed, Row};
     let r = |id: &str| Row {
-        profile: "bnb".into(),
-        project: Some("db".into()),
-        owner: Some("agent".into()),
-        state: "open".into(),
-        id: Some(id.into()),
+        wire: board_feed::Row {
+            profile: "bnb".into(),
+            project: Some("db".into()),
+            owner: Some("agent".into()),
+            state: "open".into(),
+            id: Some(id.into()),
+            section: Some("next".into()),
+            requested: true,
+            due: Some("2026-11-17".into()),
+            ..Default::default()
+        },
         title: crate::display::Shown::name(&format!("row {id}")),
-        section_id: Some("next".into()),
-        requested: true,
-        due: Some("2026-11-17".into()),
         ..Default::default()
     };
     let mut f = Feed {
@@ -137,8 +140,8 @@ fn board_leaves_a_held_row_out_of_the_places_to_look() {
         rows: vec![r("db-1"), r("db-2")],
         ..Default::default()
     };
-    f.rows[1].due = None;
-    f.rows[1].held_until = Some("2026-12-08T12:15".into());
+    f.rows[1].wire.due = None;
+    f.rows[1].wire.held_until = Some("2026-12-08T12:15".into());
     let c = board(&f);
     let texts: Vec<_> = c.lists[0].rows.iter().map(|x| x.text.full()).collect();
     assert_eq!(texts, ["row db-1"], "the held row is not listed");
@@ -147,7 +150,7 @@ fn board_leaves_a_held_row_out_of_the_places_to_look() {
         (Some("1"), Some("0"))
     );
     // Negative control: once its date has passed the feed drops `held_until`, and the row is back.
-    f.rows[1].held_until = None;
+    f.rows[1].wire.held_until = None;
     let c = board(&f);
     assert_eq!(
         (c.value("Late"), c.value("Requested")),

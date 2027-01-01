@@ -69,6 +69,13 @@ The reserve has held since it landed (2026-11-13 19:04Z): on 2026-11-14 the budg
 | `agent-queue` | 6,625 | 5,241 failed `pr view` of home-config PRs on the GitHub mirror, uncached | this change (re-measure on the next day's log): `pr_state` reads a Forgejo-canonical PR from Forgejo (`agent-core forge view`), off the GitHub budget, and caches a failed read for `AGENT_QUEUE_PR_TTL` (120 s) |
 | `fleet-assess` | 3,011 | the `-i actions/workflows` header probe, every pass (it reads `X-Ratelimit-Resource: core` now, the bucket `rate_limit` already shows for free) | its own item: cache the probe for the cadence |
 
+## The App's secondary limit (ar-13106)
+
+GitHub refused the App on a secondary limit on 2026-12-28, 12-30 and 12-31 with its hourly budgets far from spent, after 65 to 186 App reads a minute: its compute limit, fed by total load and heavy reads (job logs, job lists, artifacts). Two cuts, in `gh_wrap/pace.rs`:
+
+- Per-item pace: a queue item's App reads go at once up to 60, then one a second (`APP_PACE_BURST`, `APP_PACE_S`; slots in `~/.local/state/gh-calls/app-pace`). One item's reads had a p99.9 of 53 a minute; the loops it slows ran 64 to 340. A terminal or a read with no item is not paced.
+- CI waits slow as they grow: agent-land's check watch and `gh-run-wait` read once a minute, then every fifth of the time waited, at most every 5 minutes (`poll_gap`).
+
 ## Reading the log
 
 ```sh
@@ -91,4 +98,5 @@ awk -F'\t' -v s=$(( $(date +%s) - 3600 )) '$1 >= s && $2 ~ /^user/ { n[$4]++ } E
 | `gh: a read rate limited, not waited: ...` | The budget the read spends is out: a non-reserve caller never waits for its reset, and a reserve caller waits only up to `GH_RATE_WAIT_CAP_S` | Nothing for a non-reserve caller: run it after the reset the message or `gh api rate_limit` gives. A gate or merge that sees it runs under a program `GH_RESERVE_CALLERS` does not name; add it there |
 | `gh: the GitHub App's budget for <owner> is spent until HH:MM; <caller> waits`, exit 75 | That installation's 5,000 an hour is out, so the read neither uses the App nor spills onto your token | Nothing: it reads again after that time. Find the spender with the `app:<owner>` rows of the day's log. `rm ~/.local/state/gh-calls/app-spent-<owner>-*` tries the App again at once |
 | `gh: the GitHub App's budget for <owner> is rate limited, backing off until HH:MM:SS; <caller> waits`, exit 75 | GitHub refused the App on a secondary limit (too many requests at once or in a minute), which has no reset to read | Nothing: it reads again after that time. Refusals that go on for several back-offs mean a burst: find it with the `app:<owner>` rows of the day's log |
+| `gh: <item> reads the App faster than 60 at once and one per 1s after; this read waits Ns` | That queue item's reads ran past its pace, as a loop over many runs or jobs does | Nothing: the read goes on after the wait. A loop that reads the same runs again and again is worth cutting at its source |
 | `gh: N REST calls left, under the 1000 kept for gates and merges; <caller> waits for the reset`, exit 75 | The shared budget is under `GH_BUDGET_RESERVE` and no `GH_RESERVE_CALLERS` program is above the read | Nothing: it reads again after the reset. A gate or merge that sees it runs under a program the list does not name; add that program to `RESERVE_CALLERS` in `.local/src/fleet/src/gh_wrap.rs` (the default of `GH_RESERVE_CALLERS`). `rm ~/.local/state/gh-calls/budget` forces a fresh reading |
