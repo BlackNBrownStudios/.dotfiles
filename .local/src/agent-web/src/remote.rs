@@ -17,7 +17,7 @@ use hub_core::session_table::worker_pane;
 use hub_core::transcript::Want;
 
 /// How long one call to a pane may take before it is given up on. ssh ends a dead link on its own
-/// (fleet-hosts.sh `_fh_ssh`); this ends a worker that answers and then hangs, so a request never
+/// (host_ssh.rs); this ends a worker that answers and then hangs, so a request never
 /// waits forever on one.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 

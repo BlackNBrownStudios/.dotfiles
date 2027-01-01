@@ -543,24 +543,23 @@ make_unfilled_submodule() {
   tip=$(git -C "$ORIGIN" rev-parse main)
   git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
   export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
-  # prepare runs each network git as `forge-pr creds <cmd>` (host_creds; its own tests: origin_repo.bats). This
+  # prepare runs each network git as `agent-core forge creds <cmd>` (host_creds; its own tests: forge_pr's). This
   # stand-in rewrites a URL only it can, so the fetch and the cut work only through it, and logs each command.
-  mv "$SANDBOX/bin/forge-pr" "$SANDBOX/bin/forge-pr.real"
-  cat >"$SANDBOX/bin/forge-pr" <<STUB
+  real="$SANDBOX/src/target/release/agent-core" # the sandbox's build, so its checkout stays the sandbox
+  cat >"$SANDBOX/bin/agent-core" <<STUB
 #!/usr/bin/env bash
-[ "\$1" = creds ] || exec "$SANDBOX/bin/forge-pr.real" "\$@"
-shift
-printf '%s\n' "\$1" >>"$SANDBOX/creds-calls"
+[ "\$1 \$2" = "forge creds" ] || exec "$real" "\$@"
+shift 2
+printf '%s\n' "\$(basename "\$1") \$2" >>"$SANDBOX/creds-calls"
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$ORIGIN.insteadOf" GIT_CONFIG_VALUE_0=gh.invalid:o/repo.git
-[ "\$1" != repo_fetch ] || { shift; exec "$SANDBOX/bin/forge-pr.real" fetch "\$@"; }
 exec "\$@"
 STUB
-  chmod +x "$SANDBOX/bin/forge-pr"
+  chmod +x "$SANDBOX/bin/agent-core"
   agent-core wt prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh 2>"$SANDBOX/err"
   run cat "$SANDBOX/err"
   refute_output --partial 'fetch failed'
   assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
-  assert_equal "$(cat "$SANDBOX/creds-calls")" "$(printf 'repo_fetch\ngit')"
+  assert_equal "$(cat "$SANDBOX/creds-calls")" "$(printf 'agent-core forge\ngit -C')"
 }
 
 @test "a recycle in a partial clone fetches the blobs it lacks over the host's own credentials (ar-3218)" {
@@ -633,8 +632,8 @@ STUB
   run cat "$SANDBOX/err"
   assert_output --partial "fetch failed (fatal: unable to access 'https://git.invalid/o/repo.git/': Could not resolve host: git.invalid); cutting off the local trunk"
   assert_equal "$(wc -l <"$SANDBOX/fetches")" 1
-  # a killed fetch prints nothing of its own, so the cause names the bound
-  timeout() { return 124; }
+  # a killed fetch prints nothing of its own, so the cause names the bound (agent-core runs timeout from PATH)
+  printf '#!/bin/sh\nexit 124\n' >"$SANDBOX/bin/timeout" && chmod +x "$SANDBOX/bin/timeout"
   run repo_fetch "$MAIN" 7 origin
   assert_failure
   assert_output 'timed out after 7s'
@@ -645,25 +644,24 @@ STUB
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
   git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
   export GIT_SSH_COMMAND='sh -c "echo refused-by-ssh >&2; exit 255"' # a broken wiring fails here
-  # The fetch runs as `forge-pr creds repo_fetch` (host_creds; its own tests: origin_repo.bats). This stand-in
-  # rewrites a URL only it can, so the fetch works only through it.
-  mv "$SANDBOX/bin/forge-pr" "$SANDBOX/bin/forge-pr.real"
-  cat >"$SANDBOX/bin/forge-pr" <<STUB
+  # The fetch runs as `agent-core forge creds agent-core forge fetch` (host_creds; its own tests: forge_pr's). This
+  # stand-in rewrites a URL only it can, so the fetch works only through it.
+  mv "$SANDBOX/bin/agent-core" "$SANDBOX/bin/agent-core.real"
+  cat >"$SANDBOX/bin/agent-core" <<STUB
 #!/usr/bin/env bash
-[ "\$1" = creds ] || exec "$SANDBOX/bin/forge-pr.real" "\$@"
-shift
-printf '%s\n' "\$1" >>"$SANDBOX/creds-calls"
+[ "\$1 \$2" = "forge creds" ] || exec "$SANDBOX/bin/agent-core.real" "\$@"
+shift 2
+printf '%s\n' "\$(basename "\$1") \$2 \$3" >>"$SANDBOX/creds-calls"
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$ORIGIN.insteadOf" GIT_CONFIG_VALUE_0=gh.invalid:o/repo.git
-[ "\$1" != repo_fetch ] || { shift; exec "$SANDBOX/bin/forge-pr.real" fetch "\$@"; }
 exec "\$@"
 STUB
-  chmod +x "$SANDBOX/bin/forge-pr"
+  chmod +x "$SANDBOX/bin/agent-core"
   run wt gc -n
   assert_success
   refute_output --partial 'fetch --prune failed'
-  grep -qx repo_fetch "$SANDBOX/creds-calls" || fail "the fetch did not go over the host's credentials"
+  grep -qx 'agent-core forge fetch' "$SANDBOX/creds-calls" || fail "the fetch did not go over the host's credentials"
   # NEGATIVE CONTROL: without the credentials the URL stays on ssh, which refuses, and the warning says why
-  mv -f "$SANDBOX/bin/forge-pr.real" "$SANDBOX/bin/forge-pr"
+  mv -f "$SANDBOX/bin/agent-core.real" "$SANDBOX/bin/agent-core"
   run wt gc -n
   assert_output --partial 'fetch --prune failed in'
   assert_output --partial 'Could not read from remote repository'

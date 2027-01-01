@@ -140,7 +140,7 @@ pub(super) fn refuse_unknown_system(text: &str, canon: &str, systems: Option<&st
     else {
         return Ok(());
     };
-    let area = projects::row_type_area(&line).map_or(String::new(), |(_, a)| a);
+    let area = crate::md::row_type_area(&line).map_or(String::new(), |(_, a)| a);
     let ids: Vec<String> = crate::standing::list(bin, canon)
         .map_err(|e| {
             anyhow::anyhow!("{e}: an epic names one of {canon}'s systems, so nothing was added")
@@ -159,7 +159,7 @@ pub(super) fn refuse_unknown_system(text: &str, canon: &str, systems: Option<&st
 
 /// Is `line` an epic titled `... to standard`, the form a standing epic takes.
 pub(super) fn standing_title(line: &str) -> bool {
-    projects::row_title(line)
+    crate::md::row_title(line)
         .to_lowercase()
         .ends_with(" to standard")
 }
@@ -473,7 +473,7 @@ pub(super) fn sibling(lines: &[&str], i: usize, from: &str) -> bool {
 /// (`pass 9`, `phase 2`): the next pass of a stream is its own row, filed while the current
 /// pass's row is still open (ar-9798: `usage-cleanup pass 10` was held on pass 9's running row).
 pub(super) fn names(line: &str) -> Words {
-    let title = projects::row_title(line).to_lowercase();
+    let title = crate::md::row_title(line).to_lowercase();
     let raw: Vec<&str> = title.split_whitespace().collect();
     let trim = |w: &str| {
         w.trim_matches(|c: char| ",;:.()[]\"'`".contains(c))
@@ -516,14 +516,14 @@ pub(super) type Words = std::collections::BTreeSet<String>;
 /// A row line's `type(area)` and its title words, lower-cased and trimmed of punctuation, words
 /// under 3 letters aside: the one reading [`near_twin`] and [`similar`] both score by.
 pub(super) fn title_words(line: &str) -> (Option<(String, String)>, Words) {
-    let title = projects::row_title(line).to_lowercase();
+    let title = crate::md::row_title(line).to_lowercase();
     let set = title
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric()))
         .filter(|w| w.len() >= 3)
         .map(str::to_string)
         .collect();
-    (projects::row_type_area(line), set)
+    (crate::md::row_type_area(line), set)
 }
 
 /// The percent of both titles' words that the two sets share.
@@ -671,7 +671,7 @@ pub(super) fn pr_twin<'a>(content: &'a str, text: &str) -> Option<(&'a str, u64)
 pub(super) fn landed_pr(line: &str) -> Option<(Option<String>, u64)> {
     const VERBS: [&str; 5] = ["land", "re-land", "reland", "re-gate", "regate"];
     let text = md::task_text(line).to_lowercase();
-    let title = projects::row_prefix(&text).map_or(text.as_str(), |(_, _, t)| t);
+    let title = crate::md::row_prefix(&text).map_or(text.as_str(), |(_, _, t)| t);
     let words: Vec<&str> = title
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ':' | ';' | '.')))

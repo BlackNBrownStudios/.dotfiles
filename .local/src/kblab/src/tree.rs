@@ -583,7 +583,7 @@ mod tests {
         ("agent-usage", &["../fleet/src/usage/usage.txt"]),
         ("claude-acct", &["../fleet/src/acct/usage.txt"]),
         ("agent-land", &["../fleet/src/land/usage.txt"]),
-        ("fleet-lease", &["../../bin/fleet-lease"]),
+        ("fleet-lease", &["../fleet/src/lease/usage.txt"]),
         ("watch-companion-loop", &[]),
         ("agent-notify", &[]),
         ("release-state", &["../fleet/src/release_state/usage.txt"]),
