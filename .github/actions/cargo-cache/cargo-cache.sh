@@ -12,7 +12,8 @@
 #                                             and cache-miss=<why> when the registry failed them
 # Env CACHE_NAME picks the cache (default cargo-target, the repo kblab-ci/dotfiles/<name>),
 # CACHE_PATHS replaces the paths (one a line), and CACHE_DIR is where a restore unpacks and a save
-# packs from (default the workspace).
+# packs from (default the workspace). RESTORE_SECS ends a restore's fetch and unpack after that many
+# seconds as a miss, its tar dead, for a caller that has another source and will write the same paths.
 #
 # The cache is an OCI image under kblab-ci/dotfiles/<name> whose one layer is a tar.gz of the
 # paths, moved with curl over the registry's HTTP API, so the runner needs no docker and the layer is
@@ -128,6 +129,23 @@ tags() {
   esac
 }
 
+# left <most>: the seconds a restore may still take, 1 to <most>; <most> with no RESTORE_SECS.
+left() {
+  local s=$1
+  [ -z "${RESTORE_SECS-}" ] || s=$((RESTORE_SECS - SECONDS))
+  echo $((s < 1 ? 1 : s > $1 ? $1 : s))
+}
+# layer <digest>: the layer into $tmp. A stall below 1 MB/s for 30 s ends it; the LAN moves it in seconds.
+layer() { reg -L --max-time "$(left 300)" --speed-limit 1000000 --speed-time 30 -o "$tmp/layer.tgz" "$base/blobs/$1"; }
+# unpack: $tmp/layer.tgz into DIR. timeout returns once tar is dead, so nothing writes DIR after a miss.
+unpack() {
+  if [ -n "${RESTORE_SECS-}" ]; then
+    timeout -k 5 "$(left "$RESTORE_SECS")" tar -xzf "$tmp/layer.tgz" -C "$DIR"
+  else
+    tar -xzf "$tmp/layer.tgz" -C "$DIR"
+  fi
+}
+
 # cache_fetch: lookup or restore the tag pick_tag takes.
 cache_fetch() {
   local list tag how start digest size
@@ -147,12 +165,11 @@ cache_fetch() {
     miss "reading the manifest of $tag failed: $(last_err)"
   digest=$(jq -r '.layers[0].digest // empty' "$tmp/manifest.json" 2>/dev/null) || digest=
   [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || miss "the manifest of $tag is not JSON naming a layer"
-  # A stall below 1 MB/s for 30 s ends the transfer; the LAN moves the layer in seconds.
-  twice reg -L --max-time 300 --speed-limit 1000000 --speed-time 30 -o "$tmp/layer.tgz" "$base/blobs/$digest" ||
+  twice layer "$digest" ||
     miss "fetching $tag failed after $((SECONDS - start)) s: $(last_err)"
   [ "sha256:$(sha256sum "$tmp/layer.tgz" | cut -d' ' -f1)" = "$digest" ] || miss "the layer of $tag does not match its digest $digest"
   size=$(stat -c %s "$tmp/layer.tgz")
-  tar -xzf "$tmp/layer.tgz" -C "$DIR" 2>"$tmp/err" || miss "unpacking $tag failed: $(last_err)"
+  unpack 2>"$tmp/err" || miss "unpacking $tag failed after $((SECONDS - start)) s: $(last_err)"
   [ "$how" != exact ] || hit=true
   echo "cargo cache: registry hit ($how match) $tag, $size B in $((SECONDS - start)) s"
 }
