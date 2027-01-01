@@ -606,7 +606,10 @@ impl Start<'_> {
                 return Ok(out);
             }
         }
-        self.work()
+        let kinds = Kinds::load(Path::new(
+            &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
+        ))?;
+        Ok(self.work(&kinds))
     }
 
     /// The board row's key as a brief names it, empty for an item with no row.
@@ -788,7 +791,7 @@ impl Start<'_> {
         reads::item_tier(self.it, &self.cleanup) == 3
     }
 
-    fn shape(&self) -> Result<Shape, String> {
+    fn shape(&self, kinds: &Kinds) -> Shape {
         let mut pr_only = "";
         // A tier-3 item that is no red stops at its PR on a headless harness (pinned there: route sends
         // it no routed one), which cannot run the red-fix gate's review.
@@ -800,9 +803,6 @@ impl Start<'_> {
             human = if tag == "legal-pr" { "legal" } else { "auth" };
             pr_only = " --pr-only";
         }
-        let kinds = Kinds::load(Path::new(
-            &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
-        ))?;
         let mut kind = kind_or(self.it, |text| RowHead::of(text).kind);
         let known = kinds.get(&kind);
         let mut entry = known.map(|k| k.entry.clone()).unwrap_or_default();
@@ -826,19 +826,19 @@ impl Start<'_> {
         if matches!(exit.as_str(), "doc+ask" | "proof") {
             pr_only = "";
         }
-        Ok(Shape {
+        Shape {
             entry,
             exit,
             kind,
             pr_only,
             human,
-        })
+        }
     }
 
     /// The brief of a run that does the item's work from its start or from where the last one left it.
-    fn work(&self) -> Result<Vec<String>, String> {
+    fn work(&self, kinds: &Kinds) -> Vec<String> {
         let (it, slug, headless) = (self.it, &self.slug, self.headless());
-        let s = self.shape()?;
+        let s = self.shape(kinds);
         let plan = key_text(it, "mode") == "plan";
         let mut out = vec![];
         let mut task = self.task();
@@ -869,7 +869,7 @@ impl Start<'_> {
             "proof" => out.extend(self.proof(&s.kind, row)),
             _ => self.pr_close(&s, plan, &row, &mut out),
         }
-        Ok(out)
+        out
     }
 
     /// What a red, one of its later tries, or a tier-3 item is told before its close.
@@ -1117,8 +1117,38 @@ mod tests {
     }
 
     #[test]
+    fn a_measure_item_closes_on_proof_by_its_tag_or_a_headline_that_opens_with_measure() {
+        let brief = |title: &str, tags: &str| {
+            let it = format!(
+                r#"{{"slug":"m","mode":"oneshot","project":"agent-runtime","title":"{title}","task":"Read the window.","type":"perf","tags":"{tags}","owner":"agent"}}"#
+            );
+            said(&it, "claude", |s| s.brief().unwrap())
+        };
+        for (title, tags) in [
+            ("perf(claude): re-measure startup after the fix", ""),
+            ("perf(claude): Measure startup", ""),
+            ("perf(ci): the 24h numbers after #812", "measure"),
+        ] {
+            let out = brief(title, tags);
+            assert!(out.starts_with("Read the window.\n"), "{out}");
+            assert!(out.contains("a measure row: it ends on live proof, never a PR or agent-land"));
+            for absent in ["/one-shot", "red-fix gate"] {
+                assert!(!out.contains(absent), "{title}: {absent}");
+            }
+        }
+        // NEGATIVE CONTROL: a headline that only names a measure lands a PR.
+        for title in [
+            "perf(ci): settle burst slots on measured load",
+            "perf(ci): measured load settles burst slots",
+        ] {
+            assert!(brief(title, "").starts_with("/one-shot"), "{title}");
+        }
+    }
+
+    #[test]
     fn a_pr_line_continues_an_open_pr_and_a_partial_finishes_the_part_left() {
         assert_eq!(pr_line(&v(r#"{"pr":null}"#)), None);
+        assert_eq!(pr_line(&v("{}")), None);
         // A red item reap requeued because its merged fix did not clear the red (red_retry) makes a new PR.
         let retry = pr_line(&v(
             r#"{"pr":"o/r#7","merged":"abc","red_retry":"o/r#7 abc"}"#,
@@ -1173,6 +1203,112 @@ mod tests {
         // NEGATIVE CONTROL: without the tag the same check item is a /one-shot that lands a PR.
         let plain = it.replace(r#""tags":"verify","#, "");
         assert!(said(&plain, "claude", |s| s.brief().unwrap()).starts_with("/one-shot"));
+    }
+
+    fn kinds() -> Kinds {
+        Kinds::parse(
+            r#"{"fix":{"entry":"/fix-skill","exit":"pr"},"decide":{"entry":"","exit":"ask"},
+            "research":{"entry":"/dig","exit":"doc+ask"},"release":{"entry":"/release","exit":"proof"}}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_session_starts_on_its_kinds_entry_and_on_one_shot_when_it_names_none() {
+        let first = |title: &str, ty: &str, harness: &str| {
+            let it = format!(
+                r#"{{"slug":"s","mode":"oneshot","title":"{title}","task":"{title}","type":"{ty}"}}"#
+            );
+            let out = said(&it, harness, |s| {
+                let shape = s.shape(&kinds());
+                // the doc and ask close reads the board for its docs dir: its entry is enough here
+                if shape.exit == "doc+ask" {
+                    vec![format!("{} {}", shape.entry, s.task())]
+                } else {
+                    s.work(&kinds())
+                }
+            });
+            out.lines().next().unwrap_or("").to_string()
+        };
+        // the title's prefix names the kind, and the item's own type outranks it
+        assert_eq!(
+            first("fix(game): x", "", "claude"),
+            "/fix-skill fix(game): x"
+        );
+        assert_eq!(
+            first("fix(game): x", "research", "claude"),
+            "/dig fix(game): x"
+        );
+        for title in ["decide(game): which", "feat(game): a mode", "plain task"] {
+            assert_eq!(first(title, "", "claude"), format!("/one-shot {title}"));
+        }
+        assert_eq!(
+            first("fix(game): x", "", "codex"),
+            "Read ~/.claude/skills/fix-skill/SKILL.md and follow it for this task:"
+        );
+    }
+
+    #[test]
+    fn a_pr_the_human_approves_or_a_headless_tier_3_one_stops_open() {
+        let stop = |tags: &str, harness: &str, title: &str| {
+            let it = format!(
+                r#"{{"slug":"s","project":"game","title":"{title}","task":"x","tags":"{tags}"}}"#
+            );
+            said(&it, harness, |s| {
+                let shape = s.shape(&kinds());
+                vec![format!("{}|{}", shape.pr_only, shape.human)]
+            })
+        };
+        assert_eq!(
+            stop("legal-pr", "claude", "fix(game): x"),
+            " --pr-only|legal"
+        );
+        assert_eq!(stop("auth-pr", "claude", "fix(game): x"), " --pr-only|auth");
+        assert_eq!(stop("tier3", "codex", "fix(game): x"), " --pr-only|");
+        for (tags, harness, title) in [
+            ("tier3", "claude", "fix(game): x"),
+            ("tier3 red", "codex", "fix(game): x"),
+            ("", "codex", "fix(game): x"),
+            // a kind that opens no PR has none to stop at
+            ("tier3", "codex", "release(game): x"),
+        ] {
+            assert_eq!(stop(tags, harness, title), "|", "{tags} {harness} {title}");
+        }
+    }
+
+    #[test]
+    fn a_pr_item_is_told_to_land_it_and_how_a_headless_run_does() {
+        let it = r#"{"slug":"f","mode":"oneshot","project":"game","title":"fix(game): x","task":"fix(game): x"}"#;
+        let out = said(it, "claude", |s| s.work(&kinds()));
+        assert!(out.contains("Merge with agent-land <N> (AGENT_QUEUE_ITEM=f is set)"));
+        // work a merged PR already did closes landed_by_other, not ok with no PR (ar-8838)
+        assert!(out.contains(r#"agent-queue move f done --status ok --end landed_by_other --why "landed by <owner>/<repo>#N"#));
+        assert!(out.contains(r#"The PR body carries the line "Item: f"."#));
+        // with no board row an ask has nothing to reopen, so the window stays open
+        assert!(out.contains("leaving this window open"));
+        assert!(!out.contains("Run agent-land in the foreground"));
+        let out = said(it, "codex", |s| s.work(&kinds()));
+        assert!(out.contains("Right after the PR opens, run: agent-queue set f pr="));
+        assert!(out.contains("Run agent-land in the foreground"));
+    }
+
+    #[test]
+    fn a_release_ends_on_live_proof_with_no_merge_gate_and_no_row_to_close() {
+        let it = r#"{"slug":"rel","mode":"oneshot","project":"agent-runtime","title":"release(steam): x","task":"release(steam): x","tags":"tier3"}"#;
+        let out = said(it, "claude", |s| s.work(&kinds()));
+        assert!(out.starts_with("/release release(steam): x\n"), "{out}");
+        assert!(out.contains(r#"agent-queue set rel note="<proof>"; agent-queue move rel done --status ok; then /wind-down auto"#));
+        for absent in [
+            "red-fix gate",
+            "Merge with agent-land",
+            "Item: rel",
+            "notes ptask",
+        ] {
+            assert!(!out.contains(absent), "{absent}");
+        }
+        let out = said(it, "codex", |s| s.work(&kinds()));
+        assert!(out.contains("agent-queue move rel done --status ok."));
+        assert!(!out.contains("wind-down"));
     }
 
     #[test]
