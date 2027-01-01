@@ -1,2 +1,3 @@
 #!/usr/bin/env bash
 exec "${0%/*}/dispatch" post-checkout "$@"
+# Rust or bash: Bash: not agent system (the global git hooks of every clone, linked on the work Mac too, which runs no Rust) | carried by: stays | system: none

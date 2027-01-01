@@ -73,7 +73,7 @@ fn name_ok(n: &str) -> bool {
     n.bytes().next().is_some_and(ok) && n.bytes().all(|c| ok(c) || c == b'-')
 }
 
-/// How bad a step's word is; the runner takes the highest. The classes are agent-proof.sh's (fleet-states
+/// How bad a step's word is; the runner takes the highest. The classes are agent-proof.sh's (owners.json
 /// `agent-verdicts`); within one, FAILED is worse than STALLED and WORKED than NOOP. A word that is no verdict
 /// ranks as FAILED.
 pub fn rank(word: &str) -> u8 {

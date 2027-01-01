@@ -7,7 +7,10 @@ use crate::table::Row as _;
 #[test]
 fn the_id_opens_the_task_page_by_its_key() {
     let row = Row {
-        id: Some("ar-6518".into()),
+        wire: board_feed::Row {
+            id: Some("ar-6518".into()),
+            ..Default::default()
+        },
         queue_item: Some("ar-6518-p1".into()),
         ..Row::default()
     };
@@ -24,7 +27,10 @@ fn the_id_opens_the_task_page_by_its_key() {
         Some("#projects/rows/hand-fix".to_string())
     );
     let empty_id = Row {
-        id: Some(String::new()),
+        wire: board_feed::Row {
+            id: Some(String::new()),
+            ..Default::default()
+        },
         queue_item: Some("hand-fix".into()),
         ..Row::default()
     };

@@ -7,3 +7,4 @@ level=$1 dir=${2:-.} manifest=$3
 cd "$dir"
 [ -f "$manifest" ] || { echo "::$level::artifact-download: $manifest is not in the download, so it came back short"; exit 1; }
 sha256sum --check --strict --quiet "$manifest" || { echo "::$level::artifact-download: the download does not match $manifest, so it came back short"; exit 1; }
+# Rust or bash: Bash: not agent system (CI and the worker image's build: a job or image-stage step, like the installer, that reads no agent store) | carried by: stays | system: none

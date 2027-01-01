@@ -86,7 +86,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             gate,
             retired,
         } => {
-            let gate = gate.as_deref().map(knowledge_gate::load).transpose()?;
+            let gate = knowledge_gate::or_pass(gate.as_deref(), &file)?;
             let gone = knowledge_retired::load(retired.as_deref())?;
             knowledge::apply(prof, log, &file, started, dry_run, gate.as_ref(), &gone)?;
             0

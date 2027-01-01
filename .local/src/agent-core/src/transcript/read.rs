@@ -128,7 +128,7 @@ pub(super) fn content_blocks(v: &Value) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-/// A tool result's text: a string, or its parts' string `text` joined by newlines.
+/// The text of a tool result or a queued prompt: a string, or its parts' string `text` joined by newlines.
 pub(super) fn text_of(v: Option<&Value>) -> String {
     match v {
         Some(Value::String(s)) => s.clone(),

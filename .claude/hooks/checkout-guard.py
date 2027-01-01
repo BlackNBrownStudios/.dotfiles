@@ -19,7 +19,7 @@ import subprocess
 
 import hooklib
 
-# `agent-core merge-proof`: the one reader of a repo's default branch (fleet-states.md Owners).
+# `agent-core merge-proof`: the one reader of a repo's default branch (.config/fact-owners/owners.json).
 AGENT_CORE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".local", "bin", "agent-core")
 NEW_BRANCH_SHORT = set("bBcCd")  # also inside a cluster: -qb
 NEW_BRANCH_LONG = ("--orphan", "--detach")
