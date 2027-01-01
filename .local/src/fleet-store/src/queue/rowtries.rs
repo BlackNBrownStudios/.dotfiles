@@ -5,6 +5,7 @@
 
 use crate::dispatch_conf::{verdicts_file, verdicts_read, Conf};
 use fleet_base::json::{self, Value};
+use std::path::Path;
 
 /// A row: its project, lane and key, and the item whose own end a try leaves out ("" for none).
 struct Row<'a> {
@@ -56,7 +57,7 @@ fn count(verdicts: &str, row: &Row, tries: i64) -> i64 {
 }
 
 /// The tries row `project`:`key` of lane `owner` has left, the failure `item`'s own end wrote left
-/// out; every try with no verdicts file. Err names the conf that could not be read.
+/// out; every try with no verdicts log. Err names the conf or the log that could not be read.
 pub fn left(project: &str, owner: &str, key: &str, item: &str) -> Result<i64, String> {
     let tries = Conf::load()?.whole("DISPATCH_FIX_TRIES")?;
     let row = Row {
@@ -65,15 +66,18 @@ pub fn left(project: &str, owner: &str, key: &str, item: &str) -> Result<i64, St
         key,
         item,
     };
-    Ok(match verdicts_read(&verdicts_file()) {
-        Ok(t) => count(&t, &row, tries),
-        Err(_) => tries,
-    })
+    left_in(&verdicts_file(), &row, tries)
+}
+
+/// [`left`] by the verdicts log at `file`, of `tries`.
+fn left_in(file: &Path, row: &Row, tries: i64) -> Result<i64, String> {
+    Ok(count(&verdicts_read(file)?, row, tries))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::Scratch;
 
     const ROW: Row = Row {
         project: "p",
@@ -98,6 +102,15 @@ mod tests {
         // NEGATIVE CONTROL: another row's verdicts spend none of this one's tries
         assert_eq!(count(&other, &ROW, 3), 3);
         assert_eq!(count(&(line("failed", "").repeat(5)), &ROW, 3), 0);
+    }
+
+    #[test]
+    fn a_missing_log_leaves_every_try_and_one_that_does_not_read_leaves_none_said() {
+        let d = Scratch::new("rowtries-fault");
+        let file = d.join("verdicts.jsonl");
+        assert_eq!(left_in(&file, &ROW, 3), Ok(3));
+        std::fs::create_dir(&file).unwrap();
+        assert!(left_in(&file, &ROW, 3).is_err());
     }
 
     #[test]

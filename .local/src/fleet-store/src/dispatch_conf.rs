@@ -177,15 +177,19 @@ pub fn verdicts_append(file: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// The verdicts log at `file` as it is stored, every machine's lines in [`agent_core::seglog`] order,
-/// for a reader that only searches it. `NotFound` when there is no such log.
-pub fn verdicts_read_raw(file: &Path) -> std::io::Result<String> {
-    agent_core::seglog::Log::at(file)?.read()
+/// for a reader that only searches it. Empty when there is no such log; any other fault is an Err that
+/// names the log, so no reader takes one for a row with no failures (ar-13447).
+pub fn verdicts_read_raw(file: &Path) -> Result<String, String> {
+    match agent_core::seglog::Log::at(file).and_then(|log| log.read()) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        read => read.map_err(|e| format!("the verdicts {} could not be read: {e}", file.display())),
+    }
 }
 
 /// The verdicts log at `file`, every machine's lines, oldest first by each line's own `at` (every
 /// writer stamps one; a line with none, a fixture's, takes the stamp of the line before it), for a
-/// reader that takes the last line of a row. `NotFound` when there is no such log.
-pub fn verdicts_read(file: &Path) -> std::io::Result<String> {
+/// reader that takes the last line of a row. Empty and Err as [`verdicts_read_raw`] has them.
+pub fn verdicts_read(file: &Path) -> Result<String, String> {
     let text = verdicts_read_raw(file)?;
     let stamp = |l: &str| fleet_base::json::parse(l).and_then(|v| clock::epoch_of(v.str_at("at")));
     let mut last = i64::MIN;
@@ -254,13 +258,21 @@ mod tests {
         assert!(at > 0);
         verdicts_touch(&file).unwrap();
         assert_eq!(verdicts_read(&file).unwrap().lines().count(), 4);
-        // NEGATIVE CONTROL: a log nobody wrote is not found, and reads as never written
+        // NEGATIVE CONTROL: a log nobody wrote reads empty, and as never written
         let none = d.join("none.jsonl");
-        assert_eq!(
-            verdicts_read(&none).unwrap_err().kind(),
-            std::io::ErrorKind::NotFound
-        );
+        assert_eq!(verdicts_read(&none).as_deref(), Ok(""));
         assert_eq!(verdicts_mtime(&none), 0);
+    }
+
+    #[test]
+    fn a_verdicts_log_that_does_not_read_is_an_err_that_names_it() {
+        let d = Scratch::new("verdicts-fault");
+        let file = d.join("verdicts.jsonl");
+        std::fs::create_dir(&file).unwrap();
+        for read in [verdicts_read(&file), verdicts_read_raw(&file)] {
+            let e = read.unwrap_err();
+            assert!(e.contains(&file.display().to_string()), "{e}");
+        }
     }
 
     #[test]

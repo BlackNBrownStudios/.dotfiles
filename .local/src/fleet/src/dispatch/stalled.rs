@@ -138,11 +138,14 @@ pub(super) fn walk(input: &str, board: &str) -> Result<Vec<Value>, ()> {
     }
 }
 
-/// "verdict[: reason]" of the last agent line in VERDICTS of each of `wanted`.
-fn last_verdicts(wanted: &HashSet<&Id>) -> HashMap<Id, String> {
-    let text =
-        fleet_store::dispatch_conf::verdicts_read(Path::new(&var("VERDICTS"))).unwrap_or_default();
-    text.lines()
+/// "verdict[: reason]" of the last agent line in VERDICTS of each of `wanted`; None, said, when they do
+/// not read: the rows are stalled whatever was last judged, so each is still named.
+fn last_verdicts(wanted: &HashSet<&Id>) -> Option<HashMap<Id, String>> {
+    let text = fleet_store::dispatch_conf::verdicts_read(Path::new(&var("VERDICTS")))
+        .map_err(|why| say(sys::TOOL, &why))
+        .ok()?;
+    let last = text
+        .lines()
         .filter_map(json::parse)
         .filter(|v| field(v, "owner") == "agent")
         .filter_map(|v| {
@@ -158,14 +161,16 @@ fn last_verdicts(wanted: &HashSet<&Id>) -> HashMap<Id, String> {
             };
             Some((id, line))
         })
-        .collect()
+        .collect();
+    Some(last)
 }
 
-fn verdict_tail(last: Option<&String>) -> String {
-    last.map_or_else(
-        || "; never judged".to_string(),
-        |v| format!("; last verdict {v}"),
-    )
+fn verdict_tail(last: Option<&HashMap<Id, String>>, id: &Id) -> String {
+    match last.map(|l| l.get(id)) {
+        Some(Some(v)) => format!("; last verdict {v}"),
+        Some(None) => "; never judged".to_string(),
+        None => "; last verdict unread".to_string(),
+    }
 }
 
 /// Why a #plan row waits: inbox-plan splits it, and when that runner is off or its override is
@@ -197,8 +202,9 @@ fn first_seen(sightings: &str, id: &Id) -> Option<i64> {
     })
 }
 
-fn sprint_line(row: &Value, min: i64, plan: &str, last: Option<&String>) -> String {
-    let (project, key) = id_of(row);
+fn sprint_line(row: &Value, min: i64, plan: &str, last: Option<&HashMap<Id, String>>) -> String {
+    let id = id_of(row);
+    let (project, key) = &id;
     let uncommitted = if row.at("uncommitted").as_f64() == Some(1.0) {
         ", uncommitted"
     } else {
@@ -212,7 +218,7 @@ fn sprint_line(row: &Value, min: i64, plan: &str, last: Option<&String>) -> Stri
     if row.at("plan") == &Value::Bool(true) {
         line += &format!("; {plan}");
     }
-    line + &verdict_tail(last)
+    line + &verdict_tail(last, &id)
 }
 
 /// The agent rows of an open sprint the walk says nothing holds back. The walk reads every row, so
@@ -273,8 +279,8 @@ fn report_sprint(stalled: &[(&Value, i64)], min: i64) {
     emit(format!(
         "open sprint rows with no queue item, no session and nothing they wait on for {min}+ min:"
     ));
-    for ((row, age), id) in stalled.iter().zip(&ids) {
-        emit(sprint_line(row, *age, &plan, last.get(id)));
+    for (row, age) in stalled {
+        emit(sprint_line(row, *age, &plan, last.as_ref()));
     }
     if let Some(line) = verbs::stopped_line(false) {
         emit(line);
@@ -456,7 +462,7 @@ fn requested_lines(
             ),
         };
         let Some(why) = why else { continue };
-        let tail = verdict_tail(last.get(&a.id));
+        let tail = verdict_tail(last.as_ref(), &a.id);
         let line = format!("  {} ({}, {}h): {why}{tail}", a.id.1, a.id.0, a.hours);
         out.push((a.id.1.clone(), line));
     }
@@ -501,6 +507,25 @@ fn requested_stalled(input: &str, ingest: &str) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_is_never_judged_only_by_a_verdicts_log_that_reads() {
+        let d = fleet_base::test_util::Scratch::new("stalled-fault");
+        let file = d.join("verdicts.jsonl");
+        let id: Id = ("p".into(), "a-1".into());
+        let tail = || {
+            let s = fleet_base::test_util::calls::Script::new();
+            s.env("VERDICTS", &file.to_string_lossy());
+            verdict_tail(last_verdicts(&HashSet::from([&id])).as_ref(), &id)
+        };
+        assert_eq!(tail(), "; never judged");
+        let line = r#"{"project":"p","owner":"agent","key":"a-1","verdict":"skip","reason":"big"}"#;
+        std::fs::write(&file, line).unwrap();
+        assert_eq!(tail(), "; last verdict skip: big");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(tail(), "; last verdict unread");
+    }
 
     #[test]
     fn only_an_old_open_requested_agent_row_of_a_profile_is_aged() {

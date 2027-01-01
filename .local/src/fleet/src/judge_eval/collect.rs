@@ -299,12 +299,8 @@ fn my_calls(here: &[String]) -> Result<Vec<Value>, String> {
 }
 
 fn read_verdicts() -> Result<Vec<Value>, String> {
-    let p = fleet_store::dispatch_conf::verdicts_file();
-    let text = match fleet_store::dispatch_conf::verdicts_read(&p) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e.to_string()),
-    };
+    let text =
+        fleet_store::dispatch_conf::verdicts_read(&fleet_store::dispatch_conf::verdicts_file())?;
     objects(&text, "verdicts")
 }
 
