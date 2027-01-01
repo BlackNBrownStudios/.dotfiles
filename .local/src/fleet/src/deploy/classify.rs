@@ -56,6 +56,8 @@ pub struct State {
     pub held: Vec<String>,
     pub only_missing: bool,
     pub only_paths: Vec<String>,
+    /// Each --drop path, and whether an unfold of this run left something out for it.
+    pub drops: Vec<(String, bool)>,
     pub apply: bool,
     pub findings: Vec<Finding>,
     pub applied: usize,
@@ -80,8 +82,14 @@ pub fn link_rows(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// `path` is `dir` or sits under it.
+pub fn at_or_under(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir)
+        .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}
+
 /// Each prefix of a relative path, shortest first, the whole path last.
-fn prefixes(path: &str) -> Vec<&str> {
+pub fn prefixes(path: &str) -> Vec<&str> {
     let mut v: Vec<&str> = path.match_indices('/').map(|(i, _)| &path[..i]).collect();
     v.push(path);
     v
@@ -107,6 +115,7 @@ impl State {
             held: Vec::new(),
             only_missing,
             only_paths,
+            drops: Vec::new(),
             apply,
             findings: Vec::new(),
             applied: 0,
@@ -395,7 +404,7 @@ impl State {
             .map(|(r, _)| r.clone())
     }
 
-    fn tracked_anywhere(&self, rel: &str) -> bool {
+    pub fn tracked_anywhere(&self, rel: &str) -> bool {
         let spec = format!(":(literal){rel}");
         self.repos
             .iter()
@@ -695,11 +704,9 @@ impl State {
                 return false;
             }
             only.is_empty()
-                || only.iter().any(|p| {
-                    f.path == *p
-                        || f.path.starts_with(&format!("{p}/"))
-                        || p.starts_with(&format!("{}/", f.path))
-                })
+                || only
+                    .iter()
+                    .any(|p| at_or_under(&f.path, p) || at_or_under(p, &f.path))
         });
     }
 }
@@ -813,6 +820,22 @@ pub fn is_cache(d: &str) -> bool {
         return false;
     }
     std::fs::read(&tag).is_ok_and(|b| b.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55"))
+}
+
+/// The link at `p` names a path inside a build cache, built or not: an install, not work.
+pub fn links_into_cache(p: &str) -> bool {
+    let Some(text) = link_text(p) else {
+        return false;
+    };
+    let at = if text.starts_with('/') {
+        text
+    } else {
+        format!("{}/{text}", dirname(p))
+    };
+    Path::new(&at)
+        .ancestors()
+        .skip(1)
+        .any(|a| is_cache(&a.to_string_lossy()))
 }
 
 /// The dangling link at `link` names `path`: same file name, same physical parent dir.
@@ -942,6 +965,7 @@ mod tests {
             held: Vec::new(),
             only_missing,
             only_paths: Vec::new(),
+            drops: Vec::new(),
             apply: false,
             findings: Vec::new(),
             applied: 0,
