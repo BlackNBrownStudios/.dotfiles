@@ -175,10 +175,8 @@ fn open_ticket(
             // SAFETY: the shell opened fd N on <dot> for this call (checked below) and keeps its own copy; the lock
             // is the open file's, so it stays the shell's when this process closes its copy.
             let mut f = unsafe { File::from_raw_fd(fd) };
-            let same = match (f.metadata(), fs::metadata(&dot)) {
-                (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
-                _ => false,
-            };
+            let same = (f.metadata().ok().zip(fs::metadata(&dot).ok()))
+                .is_some_and(|(a, b)| (a.dev(), a.ino()) == (b.dev(), b.ino()));
             if !same || f.try_lock().is_err() {
                 std::mem::forget(f);
                 return Err(1);
@@ -199,11 +197,8 @@ struct Waits {
 impl Waits {
     /// A busy build.lock, read as the last refusal.
     fn busy(&self) -> (i32, String) {
-        let why = if self.short.is_empty() {
-            "other builds were being admitted".into()
-        } else {
-            self.short.clone()
-        };
+        let why = Some(self.short.clone()).filter(|s| !s.is_empty());
+        let why = why.unwrap_or_else(|| "other builds were being admitted".into());
         (self.said.unwrap_or(NO_JOB), why)
     }
 
@@ -321,13 +316,7 @@ fn admit(
         };
         scan(&mut seen, line, |u| host.unit_mb(u), ask, since, now);
     }
-    let free = free.or_else(|| {
-        if seen.runs > 0 {
-            host.available_mb()
-        } else {
-            None
-        }
-    });
+    let free = free.or_else(|| (seen.runs > 0).then(|| host.available_mb()).flatten());
     let other_claim = !ask.first && !seen.deploy && claim_held(host);
     let (jobs, room) = decide(host.ncpus(), &seen, free, other_claim, ask, now)?;
     let promise = host.mem_mb(Some(ask.need), room);
