@@ -9,6 +9,7 @@
 .local/src/agent-core  .config/agent-panel/edit-tools.conf
 .local/src/agent-core  tests/fixtures/typed-prompts.tsv
 .local/src/agent-core  tests/fixtures/time-use-commands.tsv
+.local/src/agent-core  tests/fixtures/at-gates.tsv
 .local/src/agent-core  .config/agent-stores/stores.json
 .local/src/agent-core  .config/machine-mode/modes
 .local/src/agent-core  .config/machine-mode/levels
@@ -22,6 +23,8 @@
 .local/src/fleet       .config/agent-panel/edit-tools.conf
 .local/src/fleet       .local/lib/cpu-temp.sh
 .local/src/fleet       .config/agent-ask/
+.local/src/fleet       .config/systemd/user/fleet-pulse.service
+.local/src/fleet       .config/systemd/user/fleet-pulse.timer
 .local/src/fleet       docs/architecture.md
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
@@ -44,7 +47,6 @@
 .local/src/notes-cli   .local/src/docs/capabilities.md
 .local/src/notes-cli   .config/comms-lint/channels.toml
 .local/src/notes-cli   .config/inbox-triage/rules/priority-reasons.tsv
-.local/src/notes-cli   tests/fixtures/at-gates.tsv
 .local/src/notes-cli   tests/fixtures/fleet-dispatch.conf
 .local/src/notes-cli   tests/fixtures/admission/admission.json
 .local/src/notes-cli   tests/fixtures/factory/
@@ -63,16 +65,14 @@
 .local/src/hub-core    tests/agent-web/tilecast.rev
 .local/src/hub-core    .config/areas/groups
 .local/src/hub-core    .config/spend-work/classes
-.local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/lib/end-reasons.conf
 .local/src/fleet       tests/fixtures/fix-human-stamp.tsv
 .local/src/fleet       tests/fixtures/human-merges-pr.tsv
 .local/src/fleet       .local/lib/chain-kpis.conf
 .local/src/fleet       .local/lib/board-keys.sh
-.local/src/fleet       .local/lib/triage-routes.sh
 .local/src/fleet       .local/lib/fleet-hosts.sh
-.local/src/fleet       .local/lib/main-state.sh
 .local/src/fleet       .local/lib/fleet-worker-panel.sh
+.local/src/fleet       .local/src/store-sync/agent.attributes
 .local/src/fleet       .local/lib/dotfiles-repos.sh
 .local/src/fleet       tests/fixtures/ci-failures-kubelet-exec/
 .local/src/fleet       .local/lib/scratch.sh

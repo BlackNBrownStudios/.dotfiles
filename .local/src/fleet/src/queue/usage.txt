@@ -47,7 +47,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   add --plan <plan.md> [--dry-run | --check] [--phase P<n>[,P<m>]] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--keep N] [--repeat]
       one oneshot item per unchecked `## Phases` line, each after --after alone (no marker, or
       `(independent)`), unless its line says `(after N; needs <result>)` (after phase N's item; `(after N, M; needs ...)` after several), where `needs` names the output the phase consumes: a missing `needs`, a shared-file reason (`edits`, `same file`, `conflicts`) or a marker that does not parse is refused, one that names a PR or a row (`(after #12)`, `(after ar-7)`) included: queue that phase with `--phase P<n> --after <row id or slug>` (or `--tags pr:<owner>/<repo>#<N>`); `(with N)` joins phase N's item; `(at YYYY-MM-DD HH:MM)` holds that phase alone until then (its at: tag) at no more than high priority; an `(independent)` marker may carry a note, `(independent; why)`; `--check` only reads and validates the markers. A phase that says `takes <row-id>` (or `takes board row <row-id>`) is filed at the higher of the plan's priority and that row's, and agent-land closes the row when the phase merges; its newly filed story row carries `#takes/<id>` (.local/src/agent-queue/docs/contract.md). A line opening `P<N>` is phase N, else its place counts; a `1b.` line is a sub-phase: it takes no place and is not queued
-      Each open phase line then ends in its board row's id, <!-- row:<id> -->; the same add run again puts back one a rewrite lost.
+      Each open phase line then ends in its board row's id, <!-- row:<id> -->; the same add run again puts back one a rewrite lost. A real add then prints where each phase is (agent-queue where <plan>); one with nothing to add prints the same and exits 9.
       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer);
       a session whose item is a plan phase (plan: and phases: fields, or a phase brief) keeps its own plan file as it is, whatever plan it queues.
@@ -115,10 +115,16 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   plan-refresh (<plan.md> | --all) [--dry-run]   rewrite the brief and goal of each open board row whose plan line reads otherwise now (one plan, or every
       plan an open row names); a started row and a goal written by hand stay; a phase that waits on a deferred one is named on stderr and set aside, the rest
       still refreshed. add --plan runs it on its plan. Exit 1 when a row or plan could not be done
+  where [<plan.md>|<row id>|<slug>]...   where each task is (in the inbox, on the board, in the queue, running, in review, done) with its row id, title,
+      what it waits for or who has it, and its item file; with no argument, what this session filed (the chain event log). Under each, what is wrong:
+      an open phase with no row or that waits on a deferred one, a row mark naming no row, a goal, size or epic its plan line no longer says, an (after N) with no gate on the row, a gate
+      on a row that does not exist, a row the board's ready check refuses. Exit 1 on any (whereis.rs)
   plan-standard   the Claude hook (UserPromptSubmit in plan mode, PreToolUse on ExitPlanMode and on an edit of a plan file) that holds a plan to
       ~/.local/src/docs/planning.md: the hook JSON on stdin, a deny naming each gap on stdout (planstandard.rs)
   plan-approved   the Claude hook on an approved ExitPlanMode: a line in the plans store's approved.jsonl, the chain of a plan with more than
       one open phase filed (add --plan), an epic: new proposed (planapproved.rs)
+  plan-epic-answer <plan> <project> <ask id>   the resume of the ask add --plan posts for a plan whose epic: new was never
+      proposed: approve files the epic, writes the approved.jsonl line and queues the phases; drop leaves it (planepicanswer.rs)
   codex-stop      the Codex Stop hook: the hook JSON on stdin; a fleet run whose $AGENT_QUEUE_ITEM is running with no PR, no
       pending ask filed for it and this thread among its sessions gets one block naming how to close it (codexstop.rs)
   first-edit      the Claude PreToolUse hook on the edit tools: the hook JSON on stdin; an attended session with no queue item

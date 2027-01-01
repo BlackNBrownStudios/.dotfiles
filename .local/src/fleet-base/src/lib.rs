@@ -139,7 +139,7 @@ pub mod test_util {
     pub mod sub;
 
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     /// The one test temp dir, defined in agent-core so its own tests reach it too.
     pub use agent_core::scratch::Scratch;
@@ -173,19 +173,6 @@ pub mod test_util {
     pub fn stub_last_call(dir: &Path) -> String {
         let log = fs::read_to_string(dir.join("stub.log")).unwrap_or_default();
         log.lines().last().unwrap_or_default().to_string()
-    }
-
-    /// `<root>/.local/src/fleet-bench/{fleet-bench,lib/a.sh,lib/b.sh}`, and the path the binary
-    /// would have in the same checkout.
-    pub fn tool_checkout(root: &Path) -> (PathBuf, PathBuf) {
-        let dir = root.join(".local/src/fleet-bench");
-        write(&dir.join("fleet-bench"), "#!/usr/bin/env bash\n");
-        write(&dir.join("lib/b.sh"), "b\n");
-        write(&dir.join("lib/a.sh"), "a\n");
-        write(&dir.join("lib/notes.md"), "not a source\n");
-        let exe = root.join(".local/src/target/release/fleet-bench");
-        write(&exe, "");
-        (dir, exe)
     }
 }
 

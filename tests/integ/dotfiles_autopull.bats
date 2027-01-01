@@ -709,7 +709,7 @@ git_spy() {
     run "$PULL" --now "$PUB"
     assert_success
   done
-  # 3 jobs asked for on 8 CPUs: its turn gives it 4, of which it takes the 3 (build_argv's cap on more: install_rust_tools.bats).
+  # 3 jobs asked for on 8 CPUs: its turn gives it 4, of which it takes the 3 (Host::argv's cap on more: .local/src/fleet/src/build/tests.rs).
   echo 8 >"$SANDBOX/nproc.out"
   DOTFILES_AUTOPULL_BUILD_JOBS=3 run "$PULL" --now "$PUB"
   assert_success
@@ -725,7 +725,7 @@ git_spy() {
   assert_equal "$(cat "$SANDBOX/deploy.nice")" 19
 }
 
-@test "an autopull build runs in its own scope with a MemoryMax of its budget, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
+@test "an autopull build runs in its own scope with a MemoryMax of its budget, at most that many jobs of JOB_MB (.local/src/fleet/src/build/mod.rs), and the oom killer's first pick (hc-2246)" {
   rust_tool fleet agent-queue 500
   printf '#!/bin/sh\nprintf "jobs=%%s\\n" "$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"

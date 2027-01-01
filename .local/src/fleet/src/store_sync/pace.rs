@@ -1,4 +1,4 @@
-//! `agent-core store-sync pace`: whether a background `--now` sync goes now, after a wait, or not at all.
+//! Whether a background `--now` sync goes now, after a wait, or not at all: asked by `turn`'s sync_lock.
 //!
 //! Every write to the agent store starts one (`--now --bg`), and on a busy fleet they ran back to back: 18,779 commits
 //! in 24 h on 2026-12-31, over two thirds of them these syncs and the merges they cause on the other host (ar-13273).
@@ -14,42 +14,38 @@ use std::time::Duration;
 /// The least seconds between two background coordination commits on one host.
 /// mechanism: a rate limit; measured: 2026-12-31 replayed at 60 s makes 1,875 of these where 7,194 were made, 120 s 1,092.
 const PACE_S: i64 = 60;
-/// mechanism: the verb's answer "a sync already waiting carries this write"; store-sync's sync_lock reads it.
-const CARRIED: i32 = 10;
 /// The paths a caller on another machine waits on while it polls: a watch request's answer, and a hold.
 const URGENT: [&str; 2] = ["watch-requests", "holds"];
 /// The modes whose commit carries every coordination path ("local edits before merging" carries only some).
 const CARRYING: [&str; 4] = ["now", "fresh", "all", "bulk"];
 
-/// The verb `pace`: 0 to sync now, [`CARRIED`] to leave the write to the sync that waits.
-pub fn run(ctx: &Ctx, verb: &str, rest: &[&str]) -> Option<i32> {
-    (verb == "pace" && rest.is_empty()).then(|| {
-        let pace = crate::env_set("STORE_SYNC_PACE_S")
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(PACE_S);
-        pace_for(ctx, pace, fleet_base::clock::now, |s| {
-            std::thread::sleep(Duration::from_secs(s))
-        })
+/// Wait out the host's pace: true to sync now, false to leave the write to the sync that already waits.
+pub(super) fn wait_turn(ctx: &Ctx) -> bool {
+    let pace = crate::env_set("STORE_SYNC_PACE_S")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(PACE_S);
+    pace_for(ctx, pace, fleet_base::clock::now, |s| {
+        std::thread::sleep(Duration::from_secs(s))
     })
 }
 
-/// [`run`] with the pace, the clock and the wait given. The wait is the rate limit itself: it ends at a time the last
+/// [`wait_turn`] with the pace, the clock and the wait given. The wait is the rate limit itself: it ends at a time the last
 /// commit fixes, so there is no event to wait on, and it runs again only when a commit made meanwhile carried every
 /// write so far. A lock that cannot be made lets the sync go unpaced.
-fn pace_for(ctx: &Ctx, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) -> i32 {
+fn pace_for(ctx: &Ctx, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) -> bool {
     if ctx.name != "agent" || pace <= 0 || urgent(ctx) {
-        return 0;
+        return true;
     }
     let open = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(ctx.sync_dir.join("pace-wait"));
-    let Ok(file) = open else { return 0 };
+    let Ok(file) = open else { return true };
     let lock = match flock_polled(file, Mode::Exclusive, 0) {
         Ok(Some(f)) => f,
-        Ok(None) => return CARRIED,
-        Err(_) => return 0,
+        Ok(None) => return false,
+        Err(_) => return true,
     };
     loop {
         let at = now();
@@ -61,7 +57,7 @@ fn pace_for(ctx: &Ctx, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) -> 
     // By name, not by the drop: a child another thread has forked and not yet exec'd holds a copy of the descriptor,
     // and only an unlock frees the lock for every copy. lossy: the drop is then the release.
     let _ = lock.unlock();
-    0
+    true
 }
 
 /// A write under [`URGENT`] is not committed yet.
@@ -128,7 +124,7 @@ mod tests {
     }
 
     /// The answer and each wait, on a clock the waits move.
-    fn paced(ctx: &Ctx, at: i64, on_wait: impl Fn(i64)) -> (i32, Vec<u64>) {
+    fn paced(ctx: &Ctx, at: i64, on_wait: impl Fn(i64)) -> (bool, Vec<u64>) {
         let (clock, waits) = (Cell::new(at), RefCell::new(vec![]));
         let rc = pace_for(
             ctx,
@@ -171,15 +167,15 @@ mod tests {
     fn a_sync_waits_out_the_pace_and_again_after_a_commit_made_meanwhile() {
         let t = Scratch::new("pace-wait");
         let ctx = store(&t.0, "h store-sync now x", T);
-        assert_eq!(paced(&ctx, T + 60, |_| ()), (0, vec![]));
-        assert_eq!(paced(&ctx, T + 20, |_| ()), (0, vec![40]));
+        assert_eq!(paced(&ctx, T + 60, |_| ()), (true, vec![]));
+        assert_eq!(paced(&ctx, T + 20, |_| ()), (true, vec![40]));
         let once = Cell::new(true);
         let renew = |at| {
             if once.replace(false) {
                 commit(&t.0, "h store-sync fresh x", at - 10);
             }
         };
-        assert_eq!(paced(&ctx, T + 20, renew), (0, vec![40, 50]));
+        assert_eq!(paced(&ctx, T + 20, renew), (true, vec![40, 50]));
     }
 
     /// This process's own copy of the open lock file, as a forked child holds one until it execs.
@@ -203,9 +199,9 @@ mod tests {
         let ctx = store(&t.0, "h store-sync now x", T);
         let copy = RefCell::new(None);
         let keep = |_| *copy.borrow_mut() = Some(copy_of_lock(&ctx));
-        assert_eq!(paced(&ctx, T + 20, keep), (0, vec![40]));
+        assert_eq!(paced(&ctx, T + 20, keep), (true, vec![40]));
         assert!(copy.borrow().is_some());
-        assert_eq!(paced(&ctx, T + 20, |_| ()), (0, vec![40]));
+        assert_eq!(paced(&ctx, T + 20, |_| ()), (true, vec![40]));
     }
 
     #[test]
@@ -213,10 +209,10 @@ mod tests {
         let t = Scratch::new("pace-held");
         let ctx = store(&t.0, "h store-sync now x", T);
         let held = agent_core::files::flock(&ctx.sync_dir.join("pace-wait")).unwrap();
-        assert_eq!(paced(&ctx, T + 20, |_| ()), (CARRIED, vec![]));
+        assert_eq!(paced(&ctx, T + 20, |_| ()), (false, vec![]));
         std::fs::create_dir(t.0.join("holds")).unwrap();
         std::fs::write(t.0.join("holds/dispatch"), "x").unwrap();
-        assert_eq!(paced(&ctx, T + 20, |_| ()), (0, vec![]));
+        assert_eq!(paced(&ctx, T + 20, |_| ()), (true, vec![]));
         drop(held);
     }
 
@@ -224,8 +220,8 @@ mod tests {
     fn the_notes_store_and_a_zero_pace_go_at_once() {
         let t = Scratch::new("pace-off");
         let mut ctx = store(&t.0, "h store-sync now x", T);
-        assert_eq!(pace_for(&ctx, 0, || T, |_| panic!("waited")), 0);
+        assert!(pace_for(&ctx, 0, || T, |_| panic!("waited")));
         ctx.name = "notes".into();
-        assert_eq!(pace_for(&ctx, 60, || T, |_| panic!("waited")), 0);
+        assert!(pace_for(&ctx, 60, || T, |_| panic!("waited")));
     }
 }

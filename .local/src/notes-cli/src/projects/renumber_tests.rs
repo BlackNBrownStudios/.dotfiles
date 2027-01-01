@@ -29,7 +29,13 @@ fn demo(tag: &str, frozen: &str, open: &str, rows: &str) -> (Sandbox, PathBuf) {
 /// A release of the demo project at `level`, none naming the numbers.
 fn cut(s: &Sandbox, level: Option<Bump>) -> Result<()> {
     release(
-        &s.p, &s.log, "demo", level, false, false, None, false, None, None,
+        &s.p,
+        &s.log,
+        "demo",
+        &ReleaseOpts {
+            level,
+            ..Default::default()
+        },
     )
 }
 

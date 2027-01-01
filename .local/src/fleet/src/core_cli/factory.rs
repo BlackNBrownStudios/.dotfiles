@@ -37,11 +37,16 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-/// PROJECT's canonical name; one the project map does not know is refused, not read as the base.
+/// The project PROJECT's work runs as, whose file governs it: its canonical name, or the `owner` its tracker names
+/// (dotfiles -> agent-runtime). One the project map does not know is refused, not read as the base.
 fn known(name: &str) -> Result<String, String> {
     let map = project_map::cached()
         .ok_or_else(|| format!("no project map at {}", project_map::map_path().display()))?;
-    let project = map.canonical(name);
+    let mut project = map.canonical(name);
+    let owner = map.tracker(&project).and_then(|t| t.get("owner")?.as_str());
+    if let Some(owner) = owner.filter(|o| !o.is_empty()) {
+        project = map.canonical(owner);
+    }
     if map.known(&project) {
         Ok(project)
     } else {
