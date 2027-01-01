@@ -846,7 +846,7 @@ jobs:
         run: |
           tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml --features fixtures
           [ "$UI" != true ] || tests/docker.sh --run cargo build --locked --manifest-path .local/src/agent-panel/Cargo.toml
-      # fleet-bin.ids lets agent-land's overlay gate reuse this run's agent-core (ar-11875); fleet-bin.sha256 lets
+      # fleet-bin.ids lets agent-land's overlay gate reuse this run's agent-core (ar-11875), uploaded below; fleet-bin.sha256 lets
       # queue-bin's download retry a file that came short (ar-12659).
       - name: The fronts' paths
         id: fronts
@@ -856,6 +856,19 @@ jobs:
           .github/actions/fleet-bin/fleet-bin.sh ids >"$rel/fleet-bin.ids"
           { sed "s#^$rel/##" <<<"$fronts"; echo fleet-bin.ids; } | (cd "$rel" && xargs sha256sum --) >"$rel/fleet-bin.sha256"
           { echo 'paths<<EOF'; echo "$fronts"; echo "$rel/fleet-bin.ids"; echo "$rel/fleet-bin.sha256"; echo EOF; } >>"$GITHUB_OUTPUT"
+      # agent-land's overlay gate downloads this one program to the landing host, not every front (ar-13238). It goes
+      # first, so a stall in the large upload below cannot lose it.
+      - name: Upload agent-core for the overlay gate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        timeout-minutes: 2
+        with:
+          name: agent-core
+          path: |
+            .local/src/target/release/agent-core
+            .local/src/target/release/fleet-bin.ids
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14   # as the fronts below
       # A stalled upload fails here in 2 minutes, not at the job's cap. measured: 6 s hosted (run
       # 50990222800); 68 uploads from the pool, where it ran before, in 70 runs, 2026-12-22: p99 58 s.
       - name: Upload the fronts
