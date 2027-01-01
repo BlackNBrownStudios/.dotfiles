@@ -1,4 +1,4 @@
-//! Home described once: Needs you, the day's decisions, Since last night and Proposals, as the
+//! Home described once: Needs you, Since last night and Proposals, as the
 //! sections hub-tui `pagedraw.rs` and agent-web `page.js` both draw. The joins are `home`,
 //! `briefing` and `proposals`; this file only words them. Each row that opens a record carries
 //! its key, and each button is a control (`Ctl`) the web wires and the terminal keys.
@@ -95,9 +95,8 @@ fn need_row(n: &Need, now: i64) -> Row {
     }
 }
 
-/// Needs you: the rows `view` keeps, in rank unless a sort is asked for, and `left` rows past
-/// them that a surface with no pager says it left out.
-pub fn needs(rows: &[&Need], view: Summary, left: usize, now: i64) -> Section {
+/// Needs you: the rows `view` keeps, in rank unless a sort is asked for.
+pub fn needs(rows: &[&Need], view: Summary, now: i64) -> Section {
     let empty = if view.total == 0 {
         "Nothing waits on you."
     } else {
@@ -120,27 +119,9 @@ pub fn needs(rows: &[&Need], view: Summary, left: usize, now: i64) -> Section {
             cols: need_cols(ranked),
             rows: rows.iter().map(|n| need_row(n, now)).collect(),
             empty: Some(Shown::note(empty)),
-            more: (left > 0).then(|| Shown::note_kept(&format!("+{left} more"))),
-        })],
-    }
-}
-
-/// The day's decisions (`Home::decisions`) under Needs you's columns, in rank order with no
-/// view: they wait on you, but not now. None with none.
-pub fn decide(rows: &[Need], now: i64) -> Option<Section> {
-    (!rows.is_empty()).then(|| Section {
-        id: "decide",
-        head: Some(Head {
-            count: Some(rows.len().to_string()),
-            ..Head::new("Decide", Tone::Plain, None)
-        }),
-        parts: vec![Part::table(Table {
-            id: "home-decide",
-            cols: need_cols(false),
-            rows: rows.iter().map(|n| need_row(n, now)).collect(),
             ..Table::default()
         })],
-    })
+    }
 }
 
 /// An area's fix: what the queue holds, or the Queue a fix control (the web draws it alone),

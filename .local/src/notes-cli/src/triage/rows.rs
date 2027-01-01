@@ -8,7 +8,7 @@ use crate::reasons::Reason;
 use serde_json::Value;
 
 /// `row` with each `#why/<slug>` made a slug of the reasons list, which notes refuses anything else
-/// as (ar-8464: a model cut a slug short, `#why/runtim`, and the line was refused for good). `_`
+/// as (a model cut a slug short, `#why/runtim`, and the line was refused for good). `_`
 /// reads as `-`; a prefix of exactly one reason is completed to it, but never to one only a verify
 /// pass or fleet-triage gives; any other slug is dropped, so line_words puts the line's own reason
 /// back or the intake gate asks for one. With no list (`None`) the row stays as it is.
@@ -57,9 +57,9 @@ fn line_gate(w: &str) -> bool {
 }
 
 /// `row` with the line's `#after/`, `#at/`, `#pr/`, `#hold/` and `#needs/` gates (a row filed
-/// without its #at/ starts at once, ar-11238; without its #needs/ on a machine that cannot run it,
-/// ar-11375) and its `#why/` when the row names none (with its priority, with_reason). A tag in a
-/// code span is quoted, not set, and one that ends a clause loses its punctuation.
+/// without its #at/ starts at once; without its #needs/, on a machine that cannot run it) and its
+/// `#why/` when the row names none (with its priority, with_reason). A tag in a code span is
+/// quoted, not set, and one that ends a clause loses its punctuation.
 pub(super) fn line_words(row: &str, line: &str, list: Option<&[Reason]>) -> String {
     let mut r = row.to_string();
     let mut why = String::new();
@@ -96,7 +96,7 @@ pub(super) fn line_words(row: &str, line: &str, list: Option<&[Reason]>) -> Stri
 
 /// `row` plus the reason, and a priority the row types replaced by the reason's own: notes refuses
 /// a row whose reason is another priority's, and the model types a session line #normal whatever
-/// reason it gave (ar-10096). A row with no priority gets the reason's too. A slug the list does not
+/// reason it gave. A row with no priority gets the reason's too. A slug the list does not
 /// have gets the reason alone; so does an epic, which loses a typed priority too.
 fn with_reason(row: &str, why: &str, list: Option<&[Reason]>) -> String {
     let epic = fleet_base::ere::Ere::new("^[[:space:]]*(#[^[:space:]]+[[:space:]]+)*epic\\(")
@@ -167,8 +167,8 @@ pub(super) fn own_parent(line: &str, p: &str, board: &Value) -> Option<String> {
 
 /// A model's row as route files it from `line`: epic_checked, then under the line's own parent
 /// when it has one, whatever epic the model picked; then line_words. Each row keeps its own
-/// `#size/`; a `#pts/` the model wrote is dropped (retired, ar-12174: notes refuses it). An empty
-/// row stays empty, and an `epic(` row keeps its own parent.
+/// `#size/`; a `#pts/` the model wrote is dropped (retired: notes refuses it). An empty row stays
+/// empty, and an `epic(` row keeps its own parent.
 pub(super) fn row_checked(
     row: &str,
     p: &str,
@@ -266,7 +266,7 @@ mod tests {
         );
         assert!(unparented(&["a #of/x".into(), "b".into()]) && !unparented(&["a #of/x".into()]));
     }
-    // The ported cases of the old tests/unit/inbox_epics.bats, on its board.
+    // The board the epic cases below read.
     fn board() -> Value {
         json!({"rows": [
             {"id": "gm-1", "project": "game", "type": "epic", "state": "open", "text": "epic(ui): menus"},

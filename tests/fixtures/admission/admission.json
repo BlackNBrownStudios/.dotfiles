@@ -143,6 +143,16 @@
       "active": true
     },
     {
+      "id": "notes-gate-shared-red",
+      "layer": "notes-cli",
+      "who": "fleet-shepherd (AGENTCTL_NAME=shepherd) filing its own row while inbox-triage is off, or inbox-triage filing its outbox line (#from/shepherd)",
+      "trigger": "a fix(test): <test> red on several branches at once row: the one owner shepherd files per test it saw red on 3 branches within 120 minutes (fleet-states.md SHARED)",
+      "skips": "gate, kind",
+      "reason": "a test red on 3 or more branches at once stops every feature merging, the one CI or test row an agent may file on its own (the human, 2026-12-31)",
+      "owner": "human",
+      "active": true
+    },
+    {
       "id": "notes-gate-hand-tool",
       "layer": "notes-cli",
       "who": "a plan's phases or agent-queue's story row, by its carried origin on any writer path",

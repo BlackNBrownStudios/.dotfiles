@@ -14,8 +14,9 @@ covers the rest, one kind per line of output:
   bin      a .local/bin file that no other tracked file outside tests/ names, docs included.
   src-dir  a .local/src/<dir> that no tracked file outside it and tests/ names.
 
-For sh-fn and py-fn, a comment line (one that starts with # or //) or a .md file is no caller: a doc that
-names a function does not run it. For rs-pub, test code is a #[cfg(test)] item (or one gated on test and a
+For sh-fn and py-fn, a comment line (one that starts with # or //), a .md file or the Owners rows
+(.config/fact-owners/owners.json, which name each writer to check it) is no caller: a doc that names a
+function does not run it. For rs-pub, test code is a #[cfg(test)] item (or one gated on test and a
 feature), a file such an item declares (`#[cfg(test)] mod tests;`) and any path with a tests/ directory;
 comments, string literals and use lines are no caller either. A bin or a src dir only a doc names is live:
 a skill or a runbook that tells someone to run it is its caller. An inventory (tests/doc_inventory.py), a doc
@@ -40,7 +41,7 @@ import sys
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # python3 -I drops the script dir
-from rust_text import rust_code  # noqa: E402  (tests/rust_text.py, beside this script)
+from rust_text import FILE_TEST, blank, rust_code, strip_test_items, test_module_paths  # noqa: E402  (tests/rust_text.py, beside this script)
 from doc_inventory import blank_inventory  # noqa: E402  (tests/doc_inventory.py)
 
 # A body brace or paren after the () marks a definition: a bare `cleanup()` call line in Python or awk is a caller.
@@ -53,14 +54,7 @@ NAME = re.compile(r'[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?')
 COMMENT = re.compile(r'^\s*(?:#|//)')
 # A backslash escape ends a word: $'\nwp_main' calls wp_main, not nwp_main.
 ESCAPE = re.compile(r'\\.')
-CFG = re.compile(r'#\s*\[\s*cfg\s*\(([^\]]*)\)\s*\]')
-BRACE = re.compile(r"[{}]")
-NOT_NL = re.compile(r"[^\n]")
-# A file whose inner attribute gates it on test is test code from its first line.
-FILE_TEST = re.compile(r'^\s*#!\[\s*cfg\s*\((?:any\s*\()?\s*test\b', re.M)
 USE = re.compile(r'\buse\s[^;]*;')
-TEST_MOD = re.compile(r'\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
-INLINE_MOD = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{')
 
 KINDS = ("sh-fn", "rs-pub", "py-fn", "bin", "src-dir")
 WHY = {
@@ -91,51 +85,6 @@ def read_text(root, rel):
 
 def in_tests(rel):
     return rel.startswith("tests/") or "/tests/" in rel
-
-
-def blank(text, a, b):
-    """text with [a, b) turned to spaces, its newlines kept, so every offset and line stays where it was."""
-    return text[:a] + NOT_NL.sub(' ', text[a:b]) + text[b:]
-
-
-def strip_test_items(code, words):
-    """code and words with each item gated on test blanked, and the names of the module files such an item
-    declares. Spans are found in code, where no brace hides in a string, and blanked in both."""
-    mods = []
-    pos = 0
-    while m := CFG.search(code, pos):
-        inner = m.group(1)
-        if not re.search(r'\btest\b', inner) or re.search(r'\bnot\s*\(\s*test\b', inner):
-            pos = m.end()
-            continue
-        i = m.end()
-        semi, brace = code.find(";", i), code.find("{", i)
-        if brace < 0 or 0 <= semi < brace:
-            end = len(code) if semi < 0 else semi + 1
-            if mm := TEST_MOD.search(code, i, end):
-                mods.append(mm.group(1))
-        else:
-            depth, end = 0, len(code)
-            for br in BRACE.finditer(code, brace):  # brace to brace, not byte to byte (ar-12203)
-                depth += 1 if br.group() == "{" else -1
-                if depth == 0:
-                    end = br.start()
-                    break
-            end += 1
-            # An inline gated module's `mod x;` lines load <module>/x, test code too (fleet-base's test_util).
-            if mb := INLINE_MOD.match(code, i, brace + 1):
-                mods += [f"{mb.group(1)}/{n}" for n in TEST_MOD.findall(code, brace, end)]
-        code, words = blank(code, m.start(), end), blank(words, m.start(), end)
-        pos = m.start()
-    return code, words, mods
-
-
-def test_module_paths(rel, mods):
-    """The files and dirs a test-gated `mod name;` in rel loads, by Rust's module path rule."""
-    d, base = os.path.split(rel)
-    if base not in ("lib.rs", "main.rs", "mod.rs"):
-        d = os.path.join(d, base[:-3])
-    return [os.path.join(d, name) for name in mods]
 
 
 def rust_scan(sources):
@@ -176,12 +125,16 @@ def rust_scan(sources):
     return {n: where[n] for n in defs if uses[n] <= defs[n]}
 
 
+# Data files that name functions without calling them, read as a .md is (no caller for sh-fn and py-fn).
+NAMES_ONLY = {".config/fact-owners/owners.json"}
+
+
 def word_scan(sources):
     """sh-fn and py-fn: names defined in a lib or a module that no line outside tests/, a comment or a .md names."""
     sh, py, defs = {}, {}, Counter()
     lines_of = {}
     for base, rel, home in sources:
-        if in_tests(rel) or rel.endswith(".md"):
+        if in_tests(rel) or rel.endswith(".md") or rel in NAMES_ONLY:
             continue
         text = read_text(base, rel)
         if text is None:

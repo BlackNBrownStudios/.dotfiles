@@ -2,6 +2,7 @@
 //! fleet-bench and day-log read a day's sessions by.
 
 use fleet_base::json::{self, Value};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -49,18 +50,19 @@ fn session_id(v: &Value) -> Result<Option<&Value>, ()> {
     }
 }
 
-/// When a row was seen, `[.observed, .updated]`: the greater is the newer observation.
-pub(crate) struct Seen(Value, Value);
+/// When a row was seen, `[.observed, .updated, .backfilled]`: the greater is the newer observation.
+/// `backfilled` is set on a registry row `agent-usage backfill` filled, whose `updated` is the row's it
+/// repairs: it wins over that one from any segment, and a later Stop still wins over it.
+pub(crate) struct Seen([Value; 3]);
 
 impl Seen {
     pub(crate) fn of(row: &Value) -> Seen {
-        Seen(row.at("observed").clone(), row.at("updated").clone())
+        Seen(["observed", "updated", "backfilled"].map(|k| row.at(k).clone()))
     }
 
     pub(crate) fn before(&self, other: &Seen) -> bool {
-        json::cmp(&self.0, &other.0)
-            .then_with(|| json::cmp(&self.1, &other.1))
-            .is_lt()
+        let order = self.0.iter().zip(&other.0).map(|(a, b)| json::cmp(a, b));
+        order.fold(Ordering::Equal, Ordering::then).is_lt()
     }
 }
 
@@ -117,30 +119,12 @@ pub fn newest(
     files: &[PathBuf],
     only: Option<&BTreeSet<String>>,
 ) -> Result<BTreeMap<String, String>, String> {
-    newest_with(files, only, Err::<(), String>)
-}
-
-/// [`newest`], with `not_object` given each value that is not an object: an `Err` from it fails the
-/// read, an `Ok` skips that value. A file it cannot read, or text that is not JSON (which ends the
-/// file's read, as it ends jq's), still fails it, since the rows after it would be lost unseen.
-pub fn newest_with(
-    files: &[PathBuf],
-    only: Option<&BTreeSet<String>>,
-    mut not_object: impl FnMut(String) -> Result<(), String>,
-) -> Result<BTreeMap<String, String>, String> {
     let mut out: BTreeMap<String, (Seen, String)> = BTreeMap::new();
     for f in files {
         let text = read(f)?;
         for r in values(f, &text) {
             let Row { id, seen, span } = r?;
-            let id = match id {
-                Ok(id) => id,
-                Err(why) => {
-                    not_object(why)?;
-                    continue;
-                }
-            };
-            let Some(id) = id.filter(|id| only.is_none_or(|o| o.contains(id))) else {
+            let Some(id) = id?.filter(|id| only.is_none_or(|o| o.contains(id))) else {
                 continue;
             };
             if out.get(&id).is_none_or(|(held, _)| !seen.before(held)) {

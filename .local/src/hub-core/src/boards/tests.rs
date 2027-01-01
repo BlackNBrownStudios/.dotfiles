@@ -341,21 +341,19 @@ impl Runner for Fixed {
 }
 
 #[test]
-fn a_needs_session_takes_its_transcripts_open_dialog() {
-    let dir = std::env::temp_dir().join(format!("hub-core-dialogs-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let plan = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"ExitPlanMode","input":{"plan":"do it"}}]}}"#;
-    std::fs::write(dir.join("p.jsonl"), format!("{plan}\n")).unwrap();
+fn a_needs_session_keeps_the_dialog_its_row_carries() {
     let mut s = json!({"sessions": [
-        {"bucket": "NEEDS", "session_id": "p", "cwd": "/w"},
-        {"bucket": "WORKING", "session_id": "p", "cwd": "/w"},
-        {"bucket": "NEEDS", "session_id": "gone", "cwd": "/w"},
+        {"bucket": "NEEDS", "session_id": "p", "cwd": "/gone", "dialog": "plan"},
+        {"bucket": "NEEDS", "session_id": "q", "cwd": "/gone", "dialog": "choice"},
+        {"bucket": "WORKING", "session_id": "w", "cwd": "/w", "dialog": "choice"},
+        {"bucket": "NEEDS", "session_id": "n", "cwd": "/w"},
     ]});
-    dialogs(&mut s, |id, _| dir.join(format!("{id}.jsonl")));
+    dialogs(&mut s);
     assert_eq!(s["sessions"][0]["dialog"], "plan");
-    assert_eq!(s["sessions"][1]["dialog"], Value::Null, "only NEEDS rows");
-    assert_eq!(s["sessions"][2]["dialog"], Value::Null, "no transcript");
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(s["sessions"][0]["reason"], PLAN_WAITING);
+    assert_eq!(s["sessions"][1]["dialog"], "choice", "no transcript here");
+    assert_eq!(s["sessions"][2]["dialog"], Value::Null, "only NEEDS rows");
+    assert_eq!(s["sessions"][3]["dialog"], Value::Null);
 }
 
 #[test]
@@ -739,7 +737,7 @@ fn parses_ask_rows() {
     );
     assert_eq!(parse_asks(&shown)[0].previews, ["shot.png", "b.jpg"]);
     assert!(parse_asks(&parked)[0].previews.is_empty());
-    // judge_level is the last column, after audit_of; only a level below critical batches.
+    // judge_level follows audit_of; only a level below critical batches.
     let levelled = |lv: &str, kind: &str| {
         let mut a = parse_asks(&format!("{}\t\t{lv}\n", shown.trim_end_matches('\n')));
         a[0].kind = kind.into();
@@ -918,6 +916,25 @@ fn the_budget_is_read_from_the_synced_store_not_this_machines_state() {
         agent_core::store::root().join("budget").join("budget.json")
     );
     assert_ne!(budget().parent(), fleet_state().parent());
+}
+
+#[test]
+fn the_machine_wait_test_survives_the_list_and_state_round_trip() {
+    let raw = "kind: gate\nstatus: pending\nid: build\nproject: demo\ncheck: true\nhost: worker\n";
+    for (extra, expected) in [
+        ("", true),
+        (
+            "judge_type: human_physical_action\njudge_rule: knowledge\n",
+            false,
+        ),
+    ] {
+        let ask = agent_core::asks::Ask::parse(&format!("{raw}{extra}"));
+        let tsv = fleet_tools::ask::list::row(&ask, &Default::default(), 0).unwrap();
+        let parsed = parse_asks(&tsv).remove(0);
+        assert_eq!(parsed.machine_wait, expected);
+        let state = serde_json::to_value(parsed).unwrap();
+        assert_eq!(state["machine_wait"], expected);
+    }
 }
 
 /// Needs you's headline over `doc` as a machine whose live agents are `agents` counts it: the

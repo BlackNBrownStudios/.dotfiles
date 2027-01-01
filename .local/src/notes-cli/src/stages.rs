@@ -1,13 +1,13 @@
 //! The ledger's read of the pipeline, the factory definition's `pipeline` part: the one list of the work
-//! flow's states and arrows (plan lib-caller-sh-69-caller-hand-breezy-prism, ar-7244). The ledger takes three
-//! things from it: the states `notes log --steps` replays into, in order, and each ledger stage with the
-//! actions it takes (a stage's `ledger`, plus `ledger_other`, the writes that are no arrow), which `notes
-//! ingest record` checks a write against.
-//! It reads `agent_core::stages::value_at(agent_core::factory::dir())`: `$AGENT_FACTORY_DIR`, else
-//! `~/.config/agentctl/factory` (the private overlay). A unit test with no variable set reads the public
-//! fixture's; a test that spawns the binary sets the variable to the fixture. With no definition that loads
-//! there is nothing to check a write against, so `ingest record` refuses it and `log --steps` fails, each
-//! saying why: a missing pipeline stops the ledger loudly, it never lets an unknown name in.
+//! flow's states and arrows. The ledger takes three things from it: the states `notes log --steps`
+//! replays into, in order, and each ledger stage with the actions it takes (a stage's `ledger`,
+//! plus `ledger_other`, the writes that are no arrow), which `notes ingest record` checks a write
+//! against. It reads `agent_core::stages::value_at(agent_core::factory::dir())`:
+//! `$AGENT_FACTORY_DIR`, else `~/.config/agentctl/factory` (the private overlay). A unit test with
+//! no variable set reads the public fixture's; a test that spawns the binary sets the variable to
+//! the fixture. With no definition that loads there is nothing to check a write against, so `ingest
+//! record` refuses it and `log --steps` fails, each saying why: a missing pipeline stops the ledger
+//! loudly, it never lets an unknown name in.
 
 use std::sync::OnceLock;
 
@@ -146,7 +146,7 @@ const TRIAGE_RUNNER: &str = "inbox-triage";
 /// Whether inbox-triage is switched off (`agentctl enabled inbox-triage` exits 1), so nothing files an
 /// outbox line: an automated add then files its row itself (`Writer::self_files`). Any other answer, an
 /// agentctl that cannot run included, reads it on: the outbox is the intake path, and this only turns a
-/// row aside while nobody reads it (ar-7321). Read once a process. A unit test reads it on.
+/// row aside while nobody reads it. Read once a process. A unit test reads it on.
 pub fn triage_off() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
     *OFF.get_or_init(|| {

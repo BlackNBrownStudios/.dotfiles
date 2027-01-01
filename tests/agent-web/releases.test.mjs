@@ -38,14 +38,12 @@ const noFlags = { page: [{ id: "flags", head: { name: { role: "title", text: "Fl
   { text: { role: "note", text: "Releases > Flags" }, tone: "plain", href: "#releases/flags" }, { text: { role: "note", text: "lists every app's." }, tone: "dim" }] }] }] };
 let appFlagsNow = noFlags;
 let refuseSet = "";
-let yes = true;
-const prompts = [];
 const loc = { pathname: "/", hash: "" };
 const ctx = vm.createContext({
   console,
   document: doc,
   window: { addEventListener() {} },
-  confirm: (m) => { prompts.push(m); return yes; },
+  CSS: { escape: (s) => s },
   URLSearchParams,
   setInterval: () => 0,
   clearInterval() {},
@@ -760,7 +758,7 @@ const flagData = (flags, o = {}) => {
     ...links, table] }] };
 };
 const showFlags = async (d) => {
-  appsNow = d; refuseSet = ""; yes = true; prompts.length = 0;
+  appsNow = d; refuseSet = "";
   body = data();
   run("st.tab = 'releases'; st.arg = 'flags'; st.page = ''");
   Object.assign(run("flst"), { data: d, err: null, msg: {} });
@@ -769,8 +767,8 @@ const showFlags = async (d) => {
   await settled();
   return box.innerHTML;
 };
-// A click on a switch, its dataset as the button carries it (data-confirm on a guarded flag).
-const flip = (key, to, confirm) => fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-flip]" ? { dataset: { flip: key, to, ...(confirm ? { confirm: "" } : {}) } } : null) } });
+// A click on a plain flag's switch, its dataset as the button carries it.
+const flip = (key, to) => fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-flip]" ? { dataset: { flip: key, to } } : null) } });
 
 test("Flags lists each app's flags with its rollout and commit, a switch per bool flag, and the PMP link", async () => {
   const h = await showFlags(flagData([flag(), flag({ name: "MODE", value: "fast", on: null })]));
@@ -790,24 +788,29 @@ test("a Flags read that failed says so, and one not yet answered says it is read
 });
 
 test("Turn off runs the flag-set row confirmed by its click, and a guarded flag asks first: declined, nothing is posted", async () => {
+  ctx.flagRows = [{ name: "flag-set", label: "Set a flag", describe: "commit it", danger: false, confirm: "once", on: "flag", params: [{ name: "target", required: true }, { name: "value", required: true }] }];
+  run("AB.rows = flagRows");
   const h = await showFlags(flagData([flag(), flag({ name: "AUTH_DISABLED", value: "false", on: false, confirm: true })]));
-  assert.match(h, /<button class="btn danger" data-flip="a\/AUTH_DISABLED" data-to="true" data-confirm data-pending=/, "a guarded flag's switch is the danger one and asks");
+  assert.match(h, /data-abar="flip:a\/AUTH_DISABLED:true"><button class="btn sm danger" data-abn="flag-set"[^>]*>Turn on<\/button>/, "a guarded flag's switch is the danger one and asks");
+  assert.doesNotMatch(h, /data-flip="a\/AUTH_DISABLED"/, "and it is no plain flip");
+  const BAR = "flip:a/AUTH_DISABLED:true", press = (d) => run(`abPress("${BAR}", ${JSON.stringify(d)})`);
   posted.length = 0;
   flip("a/X_ENABLED", "false");
   await settled(); await settled();
   assert.deepEqual(posted[0], { url: "/api/action/flag-set", body: { target: "a/X_ENABLED", value: "false", confirm: true } });
-  assert.equal(prompts.length, 0, "an ordinary flag is not asked about");
-  asked.length = 0; posted.length = 0; yes = false;
-  flip("a/AUTH_DISABLED", "true", true);
-  await settled(); await settled();
-  assert.equal(prompts.length, 1);
-  assert.match(prompts[0], /AUTH_DISABLED guards auth or compliance/);
+  asked.length = 0; posted.length = 0;
+  press({ abn: "flag-set" });
+  await settled();
+  assert.match(run(`abInner("${BAR}")`), /AUTH_DISABLED guards auth or compliance/);
+  press({ abno: "" });
+  await settled();
   assert.equal(posted.length, 0, "declined, so nothing is committed");
-  yes = true;
-  flip("a/AUTH_DISABLED", "true", true);
+  press({ abn: "flag-set" });
+  press({ abgo: "" });
   await settled(); await settled();
   assert.deepEqual(posted[0], { url: "/api/action/flag-set", body: { target: "a/AUTH_DISABLED", value: "true", confirm: true } });
   assert.ok(asked.includes("/api/settings/apps"), "the page reads the flags again");
+  run("AB.rows = null");
 });
 
 test("a refused flip shows the server's words on its row", async () => {
@@ -832,7 +835,7 @@ test("an app's page lists its own flags from /api/settings/apps?app=, and a flip
   assert.match(h, /<h2 class="sec" id="sec-flags">Flags <span class="n">1<\/span><\/h2>/);
   assert.match(h, /<tr><td>X_ENABLED<\/td><td>true <button class="btn" data-flip="a\/X_ENABLED" data-to="false" data-pending="flip:a\/X_ENABLED" data-lock="flip">Turn off<\/button>/, "an app's page leaves its app column out");
   assert.ok(h.indexOf('data-label="deployed"') < h.indexOf(">Flags <"), "the channels lead, the flags follow");
-  asked.length = 0; posted.length = 0; yes = true;
+  asked.length = 0; posted.length = 0;
   flip("a/X_ENABLED", "false");
   await settled(); await settled();
   assert.deepEqual(posted[0], { url: "/api/action/flag-set", body: { target: "a/X_ENABLED", value: "false", confirm: true } });

@@ -51,14 +51,14 @@ pub fn section(errors: &[Shown], rows: &[&Row], table: Summary, today: &str) -> 
 fn row(r: &Row, today: &str) -> ViewRow {
     let at = super::at(r).unwrap_or("");
     ViewRow::of(vec![
-        Cell::tone(r.r#type.as_deref().unwrap_or(""), Tone::Dim),
+        Cell::tone(r.wire.r#type.as_deref().unwrap_or(""), Tone::Dim),
         Cell {
             href: r
                 .task_key()
                 .map(|k| crate::links::Link::to(crate::links::Kind::Row, k).href()),
             ..Cell::new(&r.title.full().replace(['\t', '\n'], " "))
         },
-        Cell::new(r.project.as_deref().unwrap_or("")),
+        Cell::new(r.wire.project.as_deref().unwrap_or("")),
         pr(r),
         state(r),
         Cell::tone(r.plan.as_deref().unwrap_or(""), Tone::Dim),

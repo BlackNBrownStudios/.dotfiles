@@ -1,4 +1,4 @@
-//! `ptask release`: a `## Waiting` row back onto the board once its gates clear (plan ar-10439 P2)
+//! `ptask release`: a `## Waiting` row back onto the board once its gates clear
 
 use super::*;
 

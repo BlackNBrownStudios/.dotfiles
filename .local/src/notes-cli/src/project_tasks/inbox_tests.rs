@@ -33,6 +33,10 @@ impl Vault {
     pub(crate) fn read(&self) -> String {
         fs::read_to_string(self.sheet()).unwrap()
     }
+    /// The human's edit of the `scratch` row `pick` names.
+    pub(crate) fn row<'a>(&'a self, pick: &'a Pick) -> RowEdit<'a> {
+        RowEdit::new(&self.p, &self.log, "scratch", pick, Lane::Human)
+    }
 }
 
 /// A vault with one project, `scratch`, whose sheet holds `inbox` and `tasks`.
@@ -50,6 +54,19 @@ pub(crate) fn vault(tag: &str, inbox: &str, tasks: &str) -> Vault {
     p.projects = Some(root.join("projects"));
     let log = Logger::new(root.join(".state/log"), false);
     Vault { root, p, log }
+}
+
+/// An add of `text` to the scratch board as `writer` types it, with no details, version or want.
+pub(crate) fn scratch_add<'a>(text: &'a str, lane: Lane, writer: &'a Writer) -> intake::Intake<'a> {
+    intake::Intake {
+        name: "scratch",
+        text,
+        details: &[],
+        to: None,
+        want: None,
+        lane,
+        writer,
+    }
 }
 
 /// A brief, so an agent row these tests file passes its ready check (ready.rs).
@@ -83,7 +100,7 @@ fn rows(texts: &[&str]) -> Filing {
     }
 }
 
-/// The 2026-11-25 02:23 pair (ar-5824): two focus passes one session (ar-5604) split its plan
+/// The 2026-11-25 02:23 pair: two focus passes one session split its plan
 /// phase into. Their titles differ only in the group word, and `CI` is under 3 letters, so the
 /// CI title's words are all the notes title's (7 of 8, 87%).
 const SIBLINGS: &str = "## Tasks\n\

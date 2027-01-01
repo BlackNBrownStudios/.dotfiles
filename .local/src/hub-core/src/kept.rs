@@ -58,11 +58,12 @@ pub fn read_with<T: Kept>(runner: &dyn Runner, path: &Path, now: i64) -> T {
 
 /// Write `v` whole or not at all: a reader never sees half a file, and two writers in one process
 /// (agent-web's refresh beside a request) each write their own temp file.
-fn store<T: Serialize>(path: &Path, v: &T) {
+pub(crate) fn store<T: Serialize>(path: &Path, v: &T) {
     let (Ok(body), Some(dir)) = (serde_json::to_string(v), path.parent()) else {
         return;
     };
     if std::fs::create_dir_all(dir).is_ok() {
+        // lossy: a cache; the next read asks the sources again (stderr is the TUI's screen).
         let _ = agent_core::files::replace(path, body);
     }
 }

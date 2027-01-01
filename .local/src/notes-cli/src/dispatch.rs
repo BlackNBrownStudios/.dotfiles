@@ -7,7 +7,7 @@ use crate::cli::{
 };
 use crate::inbox_cmd::InboxCmd;
 use crate::outbox_cmd::OutboxCmd;
-use crate::project_tasks::Pick;
+use crate::project_tasks::{Pick, RowEdit};
 use crate::{
     archive, backfill, backlog, board, comms, config, daily, doctor, find, focus, focus_move,
     focus_sweep, improve, inbox, index, ingest, lab_refresh, meeting, outbox, phone, project_space,
@@ -31,6 +31,13 @@ struct PtaskCtx<'a> {
     exact: bool,
     pick: &'a dyn Fn(&[String]) -> Result<Pick>,
     writer: &'a project_tasks::Writer,
+}
+
+impl PtaskCtx<'_> {
+    /// The edit of the row `pick` names on this sheet.
+    fn row<'b>(&'b self, pick: &'b Pick) -> RowEdit<'b> {
+        RowEdit::new(self.prof, self.log, self.name, pick, self.lane)
+    }
 }
 
 /// Run one parsed command against the resolved profile and return its exit code.
@@ -312,13 +319,9 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             children,
             query,
         } => ptask_move(
-            prof,
-            log,
-            name,
-            &pick(&query)?,
+            ctx.row(&pick(&query)?),
             to,
             project,
-            lane,
             writer,
             children.as_ref(),
         ),
@@ -326,14 +329,10 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             ptask_close(prof, log, name, pick, cmd, lane)
         }
         cmd @ PtaskCmd::Reopen { .. } => ptask_reopen(prof, log, name, cmd, lane),
-        PtaskCmd::Unfile { why, query } => {
-            project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
-        }
-        PtaskCmd::Start { query } => project_tasks::start(prof, log, name, &pick(&query)?, lane),
-        PtaskCmd::Run { query } => project_tasks::run(prof, log, name, &pick(&query)?, lane),
-        PtaskCmd::Unstart { query } => {
-            project_tasks::unstart(prof, log, name, &pick(&query)?, lane)
-        }
+        PtaskCmd::Unfile { why, query } => project_tasks::unfile(ctx.row(&pick(&query)?), &why),
+        PtaskCmd::Start { query } => project_tasks::start(ctx.row(&pick(&query)?)),
+        PtaskCmd::Run { query } => project_tasks::run(ctx.row(&pick(&query)?)),
+        PtaskCmd::Unstart { query } => project_tasks::unstart(ctx.row(&pick(&query)?)),
         PtaskCmd::Inbox { json, sub } => cmd_ptask_inbox(ctx, json, sub),
         PtaskCmd::Split(a) => project_tasks::split(prof, log, name, &a, lane),
         PtaskCmd::Propose { text } => {
@@ -341,13 +340,9 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             Ok(0)
         }
         PtaskCmd::Similar(a) => project_tasks::similar_rows(prof, name, &a),
-        PtaskCmd::Tag(t) => ptask_tag(prof, log, name, &pick(&t.query)?, t, lane, writer),
-        PtaskCmd::Promote { query } => {
-            project_tasks::step(prof, log, name, &pick(&query)?, -1, lane, writer)
-        }
-        PtaskCmd::Demote { query } => {
-            project_tasks::step(prof, log, name, &pick(&query)?, 1, lane, writer)
-        }
+        PtaskCmd::Tag(t) => ptask_tag(ctx.row(&pick(&t.query)?), t, writer),
+        PtaskCmd::Promote { query } => project_tasks::step(ctx.row(&pick(&query)?), -1, writer),
+        PtaskCmd::Demote { query } => project_tasks::step(ctx.row(&pick(&query)?), 1, writer),
         PtaskCmd::Sweep { dry_run } => project_tasks::sweep(prof, log, name, dry_run, lane),
         // File, Edit, Owner, Retire, Release, Wait, Show and Dropped: their own route in `cmd_ptask`.
         _ => unreachable!("routed by cmd_ptask"),
@@ -438,31 +433,17 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     if let (Some(id), Some(origin)) = (cause, origin) {
         let by = project_tasks::Writer::from_env(Some(&origin));
         let pick = (ctx.pick)(&query)?;
-        return project_tasks::stamp_cause(
-            ctx.prof, ctx.log, ctx.name, &pick, ctx.lane, &id, &origin, by,
-        );
+        return project_tasks::stamp_cause(ctx.row(&pick), &id, &origin, by);
     }
     match brief {
-        Some(b) => project_tasks::rebrief(
-            ctx.prof,
-            ctx.log,
-            ctx.name,
-            &(ctx.pick)(&query)?,
-            &b,
-            allow_unbriefed,
-            ctx.lane,
-        ),
+        Some(b) => project_tasks::rebrief(ctx.row(&(ctx.pick)(&query)?), &b, allow_unbriefed),
         None => project_tasks::retext(
-            ctx.prof,
-            ctx.log,
-            ctx.name,
-            &(ctx.pick)(&query)?,
+            ctx.row(&(ctx.pick)(&query)?),
             text.as_deref(),
             append.as_deref(),
             &detail,
             was,
             link.then_some(standing::SYSTEMS_BIN),
-            ctx.lane,
             ctx.writer,
         ),
     }
@@ -613,6 +594,10 @@ fn cmd_config(prof: &Prof, profiles: bool, machine_profile: bool) -> Result<i32>
 fn cmd_projects(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<i32> {
     if let Some(code) = cmd_projects_flag(prof, log, &a)? {
         return Ok(code);
+    }
+    if a.dirs {
+        projects::dirs(a.name.as_deref(), a.json)?;
+        return Ok(0);
     }
     if a.json && !a.stats && a.roadmap.is_none() && a.sprints.is_none() {
         project_space::print_or_bail(prof, a.name.as_deref())?;

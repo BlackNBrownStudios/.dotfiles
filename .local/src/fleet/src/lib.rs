@@ -38,6 +38,7 @@ pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
 pub mod docs_cleanup;
+pub mod failed_units;
 pub mod figure;
 pub mod fleet_agent;
 pub mod fleet_view;
@@ -259,13 +260,48 @@ pub(crate) fn runtime_dir() -> std::path::PathBuf {
         })
 }
 
-/// The stdout a verb prints, written whole: a closed pipe is no error.
+thread_local! {
+    /// The stdin and stdout of the op [`captured`] runs on this thread; None for a process run.
+    static SCOPE: std::cell::RefCell<Option<(Vec<u8>, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with `input` as the stdin [`held_input`] gives and what [`out`] writes held: the result
+/// and the held bytes. Held per thread, so calls on different threads do not mix:
+/// fleet-bench's kpi reads run side by side, where `kept`, which swaps the whole process's descriptors, cannot be used.
+pub(crate) fn captured<R>(input: &[u8], f: impl FnOnce() -> R) -> (R, Vec<u8>) {
+    let before = SCOPE.with(|s| s.replace(Some((input.to_vec(), Vec::new()))));
+    let r = f();
+    let (_, held) = SCOPE.with(|s| s.replace(before)).unwrap_or_default();
+    (r, held)
+}
+
+/// The input of the enclosing [`captured`] call on this thread, None outside one.
+pub(crate) fn held_input() -> Option<Vec<u8>> {
+    SCOPE.with(|s| s.borrow().as_ref().map(|(i, _)| i.clone()))
+}
+
+/// The stdout a verb prints, written whole: a closed pipe is no error. Inside [`captured`] it is
+/// held instead.
 pub(crate) fn out(text: &str) {
     use std::io::Write;
+    if put(text.as_bytes()) {
+        return;
+    }
     let mut o = std::io::stdout().lock();
     let _ = o.write_all(text.as_bytes());
     let _ = o.flush();
 }
+
+/// Holds `bytes` when a [`captured`] call is running on this thread; false when none is.
+pub(crate) fn put(bytes: &[u8]) -> bool {
+    SCOPE.with(|s| {
+        s.borrow_mut()
+            .as_mut()
+            .map(|(_, out)| out.extend_from_slice(bytes))
+            .is_some()
+    })
+}
+
 /// What a front needs: its own path, its bash folder and the verb type for every build; the
 /// embedded hashes, the skew check and the `main`s only with the `front` feature (Cargo.toml).
 pub mod front {

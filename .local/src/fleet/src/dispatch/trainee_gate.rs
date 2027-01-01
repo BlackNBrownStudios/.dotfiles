@@ -253,7 +253,8 @@ pub(crate) struct Gate {
     pub(super) cleanup_projects: String,
     cleanup_not: String,
     pub(super) projects: Value,
-    tried: HashSet<String>,
+    /// The items a trainee ran once, or why the run log could not say.
+    tried: Result<HashSet<String>, String>,
     cache: Mutex<Cache>,
 }
 
@@ -282,15 +283,16 @@ impl Gate {
         let kinds_file = crate::env_set("DISPATCH_KINDS").unwrap_or_default();
         let projects = sys::project_map();
         // model-lane's run log: an item a trainee ran once is taken by no ladder run again.
-        let runs = std::fs::read_to_string(sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
-            .unwrap_or_default();
-        let tried = runs
-            .lines()
-            .filter(|l| l.contains("trainee"))
-            .filter_map(json::parse)
-            .filter(|r| r.at("lane").as_str() == Some("trainee") && r.at("item").truthy())
-            .map(|r| super::shell_text(r.at("item")))
-            .collect();
+        let tried = crate::lane_runs::so_far(&sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
+            .map(|runs| {
+                runs.lines()
+                    .filter(|l| l.contains("trainee"))
+                    .filter_map(json::parse)
+                    .filter(|r| r.at("lane").as_str() == Some("trainee") && r.at("item").truthy())
+                    .map(|r| super::shell_text(r.at("item")))
+                    .collect()
+            })
+            .map_err(|e| e.to_string());
         Ok(Gate {
             conf,
             kinds: Kinds::load(std::path::Path::new(&kinds_file))?,
@@ -302,6 +304,16 @@ impl Gate {
             tried,
             cache: Mutex::default(),
         })
+    }
+
+    /// Why the run log keeps `slug` from a ladder run; a log that did not read keeps every item from one.
+    fn ran_why(&self, slug: &str) -> Option<String> {
+        match &self.tried {
+            Err(e) => Some(format!("model-lane's run log did not read ({e})")),
+            Ok(ran) => ran
+                .contains(slug)
+                .then(|| "a ladder run took it once already (model-lane's run log)".into()),
+        }
     }
 
     fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
@@ -384,11 +396,8 @@ impl Gate {
             return Some(format!("a ladder run took it once already ({prev})"));
         }
         let slug = first_text(it, &["slug"]);
-        if self
-            .tried
-            .contains(if slug.is_empty() { "-" } else { &slug })
-        {
-            return Some("a ladder run took it once already (model-lane's run log)".into());
+        if let Some(why) = self.ran_why(if slug.is_empty() { "-" } else { &slug }) {
+            return Some(why);
         }
         // The sandbox has no push: a land retry or a requeued item with its PR open is its owner's (ar-11528).
         // Each key on its own: a cleared `pr:` is "", which first_text would keep ahead of open_pr.
@@ -615,7 +624,7 @@ impl Gate {
             cleanup_projects: String::new(),
             cleanup_not: String::new(),
             projects: Value::Null,
-            tried: HashSet::new(),
+            tried: Ok(HashSet::new()),
             cache: Mutex::default(),
         }
     }
@@ -624,6 +633,17 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_log_that_did_not_read_keeps_every_item_from_a_ladder_run() {
+        let mut g = Gate::of_kinds("{}");
+        assert_eq!(g.ran_why("a"), None);
+        g.tried = Ok(HashSet::from(["a".to_string()]));
+        assert!(g.ran_why("a").unwrap().contains("once already"));
+        assert_eq!(g.ran_why("b"), None);
+        g.tried = Err("denied".into());
+        assert!(g.ran_why("b").unwrap().contains("did not read (denied)"));
+    }
 
     #[test]
     fn a_rows_words_name_paths_and_known_commands() {
@@ -731,12 +751,7 @@ mod tests {
             &["add", "-A"],
             &["commit", "-qm", "base"],
         ] {
-            let mut git = std::process::Command::new("git");
-            git.args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(["-c", "commit.gpgsign=false"])
-                .args(a);
-            let ok = fleet_base::status(&mut git).is_ok_and(|s| s.success());
-            assert!(ok, "git {a:?}");
+            agent_core::git_fixture::git(&r, a);
         }
         r
     }
