@@ -271,7 +271,7 @@ fn a_pause_requeues_a_stopped_run_and_starts_nothing() {
     // The dispatch hold is a pause too.
     let mut r = reap("flow-pause-dispatch").ended("stopped");
     let held = held.replace("runners", "dispatch");
-    r.s.on("agent-hold check dispatch --no-caller", 1, &held, "");
+    r.s.on("agent-hold check dispatch", 1, &held, "");
     r.settle(&far(""));
     r.one("agent-queue move t queued --end stopped --cause paused --if running");
     drop(r);
