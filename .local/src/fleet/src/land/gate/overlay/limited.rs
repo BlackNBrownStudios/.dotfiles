@@ -1,7 +1,7 @@
 //! ar-13251: an agent-core download `timeout` cut while GitHub is rate limited holds the land with the reset, and ar-13238: a read the
 //! spent budget failed is said as that read.
 
-use super::flow::{core_head, g, no_ci, put, script, Fx};
+use super::flow::{artifact, core_head, g, no_ci, put, script, Fx};
 use crate::land::gate::ctx::cut;
 
 #[test]
@@ -52,4 +52,26 @@ fn an_artifact_read_that_fails_is_said_as_the_failed_read_never_as_a_build_ci_di
     assert!(why.contains(&want), "{why}");
     assert!(!why.contains("no tests.yml run on"), "{why}");
     assert_eq!(s.count("run download"), 0);
+}
+
+#[test]
+fn a_failed_artifact_read_of_the_newest_run_on_the_head_does_not_lose_an_older_run_that_fits() {
+    // ar-13238 review: one 502 on run 12 refused a head whose run 11 kept a build that fits.
+    let mut f = Fx::new("ov-ci-older");
+    core_head(&f);
+    let s = script();
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
+    s.ok(&format!("runs?head_sha={head}"), "12\n11");
+    s.on("runs/12/artifacts", 1, "", "HTTP 502");
+    s.ok("runs/11/artifacts", "5");
+    no_ci(&s);
+    s.effect("run download 11 ", move |args| {
+        artifact(args.last().unwrap(), &fleet);
+    });
+    let said = f.passed();
+    assert!(
+        said.contains("is tests.yml run 11's build of the same inputs"),
+        "{said}"
+    );
 }

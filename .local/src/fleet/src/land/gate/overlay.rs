@@ -879,7 +879,7 @@ fn run_ids(out: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The newest tests.yml run on SHA that kept an unexpired `CORE_BIN` artifact, None when none did; Err when the runs
-/// or a run's artifacts could not be read.
+/// could not be read, or none is known to have kept it and a run's artifacts could not be read.
 fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
     let repo = &conf.repo;
     let runs = gh_aged(
@@ -891,12 +891,15 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
             ".workflow_runs[].id",
         ],
     )?;
+    let mut unread = None;
     for id in run_ids(&runs) {
-        if kept_bin(conf, id)? {
-            return Ok(Some(id.to_string()));
+        match kept_bin(conf, id) {
+            Ok(true) => return Ok(Some(id.to_string())),
+            Ok(false) => {}
+            Err(e) => unread = unread.or(Some(e)),
         }
     }
-    Ok(None)
+    unread.map_or(Ok(None), Err)
 }
 
 /// The run ids [`branch_runs`] found, and why each run whose artifacts could not be read is not among them.
