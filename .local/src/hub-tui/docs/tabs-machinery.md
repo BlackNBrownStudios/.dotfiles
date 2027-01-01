@@ -33,7 +33,7 @@ What the fleet spent and whether each model is worth it (`hub_core::costs::page`
 - Tokens: where the tokens go, from the nightly `~/.agent/token-usage/<day>.json`, and what Langfuse sees.
 - Budget: what the fleet pays this month in cash, from `agent-usage budget`'s file (`hub_core::budget`). Every other figure on Costs is list price.
 
-Live figures come from `agent-usage fleet-cost`'s file, older ones from the nightly token-usage days. The model and harness cuts add `fleet-bench models --json`: landed rate, redo, reverts and dollars per landed PR, queue items only.
+Live figures come from `kblab usage cost`'s file, older ones from the nightly token-usage days. The model and harness cuts add `fleet-bench models --json`: landed rate, redo, reverts and dollars per landed PR, queue items only.
 
 ## Scorecard
 
@@ -68,7 +68,7 @@ Is the machinery healthy? (`hub_core::infra`, from Prometheus.) What is red is o
 
 ## Releases
 
-What is deployed where, and which builds made it. Apps is one row per app, exceptions first, from `release-state show --json` (`hub_core::releases::page`), and ends with a count of release runs linked to Infra's Runs. Timeline is how a project's CI and releases moved over a window. Flags points to agent-web, which reads each app's flags.
+What is deployed where, and which builds made it. Apps is one row per app, exceptions first, from `kblab release list --json` (`hub_core::releases::page`), and ends with a count of release runs linked to Infra's Runs. Timeline is how a project's CI and releases moved over a window. Flags points to agent-web, which reads each app's flags.
 
 ## Schedules
 

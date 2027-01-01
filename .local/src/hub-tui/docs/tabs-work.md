@@ -67,16 +67,16 @@ Every project's rows, human sheet and agent board, in the sheet's order: Epics, 
 
 The selected row shows in full under the table in a window of 18 lines or more. WHEN is the queue state and the forecast day, or a closed row's date and PR; the forecast walks the sheet's order at the net closing rate of the last 28 days.
 
-A write passes the row's raw line to `notes ptask --exact`, so a row edited since the read matches nothing, nothing is written, and the status line shows the error. Start is the exception: it runs `fleet-dispatch promote`.
+A write passes the row's raw line to the board writer (`kblab board write`), matched exactly, so a row edited since the read matches nothing, nothing is written, and the status line shows the error. Start is the exception: it runs `kblab dispatch promote`.
 
 ## Flow
 
 What is queued, running and on a PR. The rail heads it (`hub_core::flow::Rail`, `flowline.rs`): the six main states with their counts, each link's moves in 24h and whether it is held or paused, then the open entry's detail and the verdict on each entry. A verdict that could not be read says so.
 
-Under it is one table of the queue (`hub_core::queue`, from `agent-queue list --json --state all` and `agent-queue stats --json`, never the store's files). It opens on `active`, every item not done, and a new pick on the rail sets its state chip. LANDS is `fleet-bench`'s estimate. A frame formats only the rows in view; `hub --once` prints every row.
+Under it is one table of the queue (`hub_core::queue`, from `kblab item list --json --state all` and `agent-queue stats --json`, never the store's files). It opens on `active`, every item not done, and a new pick on the rail sets its state chip. LANDS is `fleet-bench`'s estimate. A frame formats only the rows in view; `hub --once` prints every row.
 
 - ACTIONS (`a`, `actmenu.rs`) offers the rows agent-web's buttons post, which depend on the item's state. They run through hub-core's action table, which writes the audit line.
 - INBOX (`I`, shut at first) lists each waiting line with its source and the kept answer. Its controls are in [Flow inbox controls](../../agent-web/docs/flow.md#inbox-controls).
-- CANDIDATES (`C`, open at first) is the first 30 of the agent board in rank order with each verdict, from the lease holder's `fleet-dispatch suggest --json` snapshot, whose time its head gives.
+- CANDIDATES (`C`, open at first) is the first 30 of the agent board in rank order with each verdict, from the lease holder's `kblab dispatch list --json` snapshot, whose time its head gives.
 
 An opened item shows its headers, links, timeline and HISTORY (`item_history`). With the gauges absent the inbox reads `-`, and so does the agent board once the snapshot is over an hour old, never zeros.

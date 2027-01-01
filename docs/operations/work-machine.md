@@ -48,5 +48,5 @@ Add a row to `work-machine/manifest`, land it, and let the next shell start (or 
 | `claude: logged in to '<org>', and this work machine runs only '<org>'` | Claude holds another account's login. Run `claude auth login` and pick the work organization, then start again. |
 | `dotfiles-deploy: this is a work machine` | Expected. Use `work-deploy`. |
 | `CONFLICT ~/<path>` from work-deploy | A real file sits where the manifest wants a link. Move it aside, then `work-deploy --apply`. |
-| `pull failed, deploying the checkout as it is` (in the `work-deploy` log) | The fast-forward refused (local commits or edits in `~/.dotfiles`) or the network was down. Fix the checkout (`git -C ~/.dotfiles status`), then deploy again with `--apply`. |
+| `pull failed, deploying the checkout as it is` (in its log) | The fast-forward refused (local commits or edits in `~/.dotfiles`) or the network was down. Fix the checkout (`git -C ~/.dotfiles status`), then deploy again with `--apply`. |
 | A link of a dropped row stays | It is not in the `work-links` record (made by hand, or relative). Remove it by hand. |

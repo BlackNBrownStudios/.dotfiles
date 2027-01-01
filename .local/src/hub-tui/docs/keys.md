@@ -61,7 +61,7 @@ On Tasks, and on an opened project's Board inner tab. A closed row takes only `o
 |---|---|
 | `c`, Esc | Sort by the next column, clear the view (the shared table's `s` and `x` are Start and Drop here) |
 | `a` | Add a row to the selected row's project and owner; `#urgent`, `#high` or `#low` in the text sets its priority |
-| `s` | Queue the row (`fleet-dispatch promote`) |
+| `s` | Queue the row (`kblab dispatch promote`) |
 | `d` / `D` | Mark it done with a proof (`pr:N`, a URL) / done unverified, with why |
 | `x` / `X` | Drop it with why / as a duplicate of an id |
 | `m`, `+` / `-` | Move it (a project, a version `vX.Y.Z`, or both) / one release sooner or later |
@@ -77,7 +77,7 @@ On Tasks, and on an opened project's Board inner tab. A closed row takes only `o
 | `a` / `c` | Open the ACTIONS menu / open it on Cancel. In it `j`/`k` pick, Enter takes a row, `y` confirms (twice for a cancel), Esc steps back |
 | `+` / `-` | Raise / lower the item's priority |
 | `H` | Hold or release the picked link's stage |
-| `C`, `p` | Fold or open CANDIDATES, start the selected one (`fleet-dispatch promote`) |
+| `C`, `p` | Fold or open CANDIDATES, start the selected one (`kblab dispatch promote`) |
 | `I`, `m` | Fold or open INBOX, tick a line for Apply |
 | `?` | Show or hide what the state words mean |
 
