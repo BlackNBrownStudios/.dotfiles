@@ -858,13 +858,7 @@ fn lock_window(
     queue: Option<&str>,
     writer: &crate::project_tasks::Writer,
 ) -> Result<crate::window::Locked> {
-    let max = f64::from(crate::window::MAX_SPRINT_MINUTES);
-    let minutes = (h * 60.0).round();
-    anyhow::ensure!(
-        minutes >= 1.0 && minutes <= max,
-        "--hours runs from 1 minute to {} hours",
-        max / 60.0
-    );
+    let minutes = whole_minutes(h)?;
     let now = jiff::ZonedDateTime::now().datetime();
     let target = match queue {
         None | Some("") => None,
@@ -877,11 +871,11 @@ fn lock_window(
         if let Some(t) = target {
             crate::window::refuse_relock(dir, t, writer)?;
         }
-        return crate::window::queue_sprint(dir, name, cur, target, now, minutes as u32);
+        return crate::window::queue_sprint(dir, name, cur, target, now, minutes);
     }
     crate::window::refuse_relock(dir, cur, writer)?;
     let ix = crate::epics::Index::of(dir, Some(cur));
-    let l = crate::window::lock_sprint(dir, name, cur, now, minutes as u32, &ix)?;
+    let l = crate::window::lock_sprint(dir, name, cur, now, minutes, &ix)?;
     for w in crate::window::follow_cut(dir, cur, l.cut)? {
         println!(
             "{name} {}: queued sprint moved to start at the new cut",

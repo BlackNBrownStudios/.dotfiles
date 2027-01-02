@@ -391,22 +391,36 @@ rust_inputs_missing() {
   [ "$n" -gt 0 ]
 }
 
+# A fleet bin with no link is no command on any host: phone-bins was called over ssh by a path nothing made (#8271).
+@test "every fleet [[bin]] has its .local/bin link, bar the phone's own two and CI's fleet-checks" {
+  local bin t n=0
+  while IFS= read -r bin; do
+    n=$((n + 1))
+    case $bin in termux-lease | phone-setup | fleet-checks) continue ;; esac
+    t=$(git -C "$REPO_ROOT" ls-files -- ".local/bin/$bin")
+    [ -n "$t" ] || fail "the fleet crate builds $bin, but .local/bin/$bin is not tracked: ln -s ../src/target/release/$bin"
+  done < <(awk '/^\[/ { b = ($0 == "[[bin]]") } b && /^name = / { gsub(/"/, "", $3); print $3 }' "$REPO_ROOT/.local/src/fleet/Cargo.toml")
+  [ "$n" -gt 0 ]
+}
+
 # The picker reads a test's dependencies from the names in it, and a directory only as
 # `<dir>/`. A recursive grep, find, rg, git grep or git ls-files over $REPO_ROOT that names no
 # such directory depends on files the picker cannot see, so it belongs in this file. A variable
 # set to the repo root (X=$(cd "$BATS_TEST_DIRNAME/../.." && pwd), X=$REPO_ROOT) counts as
 # $REPO_ROOT: the rust-inputs check scanned through root=$(cd ... && pwd -P), this guard missed it,
 # and it sat in unit/pick_part3.bats until #6029 merged red (ar-10271).
+# A root in single quotes (git -C '$ROOT', inside a bash -c string) counts too: unit/row_grammar_pin.bats scanned through
+# one, no PR ran it, and #8234 failed the merge queue on it three times (ar-13002).
 @test "a test that scans the tree names its directory as the picker reads it, or lives here" {
   local alias='s/^[[:space:]]*(local[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=("?\$\(cd "?\$\{?BATS_TEST_DIRNAME\}?\/\.\.\/\.\."? && pwd|"?\$\{?REPO_ROOT\}?"?([[:space:];]|$)).*/\2/p'
   local broad f roots scan seen hits bad=
   broad=$(sed -n 's#^\([a-z]*/[^[:space:]#]*\.bats\).*#\1#p' "$REPO_ROOT/tests/broad.txt")
   cd "$REPO_ROOT/tests"
-  for f in unit/*.bats integ/*.bats ui/*.bats; do
+  for f in {unit,integ,ui}/*.bats {unit,integ}/*/*.bats; do
     grep -qxF "$f" <<<"$broad" && continue
     roots=$(sed -nE "$alias" "$f" | grep -vx REPO_ROOT | sort -u | paste -sd'|')
     roots=REPO_ROOT${roots:+|$roots}
-    scan='git -C "?\$\{?('"$roots"')\}?"? (grep|ls-files)|(grep -[A-Za-z]*[rR][A-Za-z]*|(^|[^A-Za-z_-])find|(^|[^A-Za-z_-])rg) [^|]*\$\{?('"$roots"')'
+    scan='git -C ["'\'']?\$\{?('"$roots"')\}?["'\'']? (grep|ls-files)|(grep -[A-Za-z]*[rR][A-Za-z]*|(^|[^A-Za-z_-])find|(^|[^A-Za-z_-])rg) [^|]*\$\{?('"$roots"')'
     seen='\$\{?('"$roots"')\}?"?/[^"'"'"' ]+/["'"'"' *);]'
     hits=$(grep -nE -- "$scan" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vF -- '--error-unmatch' |
       grep -vE -- "$seen" | cut -d: -f1 | paste -sd,)

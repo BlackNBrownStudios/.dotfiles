@@ -1,19 +1,22 @@
 [package]
 name = "timebox"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "Stopwatch + recurring-lap timeboxing CLI (and Waybar module). Start named stopwatches per operation, get 'switch now' reminders on a recurring lap, and track per-operation time."
 
 [[bin]]
 name = "timebox"
 path = "src/main.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 timebox-core = { path = "../timebox-core" }
 agent-core = { path = "../agent-core", features = ["cli"] }
-clap = { version = "4", features = ["derive"] }
-jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-toml = "0.8"
-anyhow = "1"
+clap.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+anyhow.workspace = true

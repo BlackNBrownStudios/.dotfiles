@@ -3,6 +3,11 @@
 //! session is `human`. The built binary runs against the stand-in `agent-queue` in `stand-in/`,
 //! committed executable: a test that writes its own can lose the exec to ETXTBSY.
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use std::fs;
 use std::process::Command;
 

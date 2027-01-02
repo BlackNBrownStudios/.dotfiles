@@ -259,9 +259,9 @@ fn a_sprint_lock_replaces_the_snapshot_with_what_fits_its_hours() {
         note.contains(&format!("cut={}", cut.strftime(CUT_FORMAT))),
         "{note}"
     );
-    // A zero-minute or over-long sprint is refused, and the snapshot stays.
+    // A zero-minute sprint, or one that cuts past the calendar, is refused, and the snapshot stays.
     assert!(lock_sprint(&dir, "demo", (0, 2, 0), now, 0, &ix).is_err());
-    assert!(lock_sprint(&dir, "demo", (0, 2, 0), now, MAX_SPRINT_MINUTES + 1, &ix).is_err());
+    assert!(lock_sprint(&dir, "demo", (0, 2, 0), now, u32::MAX, &ix).is_err());
     assert_eq!(read(&dir, (0, 2, 0)).unwrap().keys.len(), 2);
     let _ = fs::remove_dir_all(&dir);
     // A project that shipped nothing has no capacity: the lock is refused, the week kept.

@@ -355,7 +355,9 @@ fn key_line(
     won: &mut Vec<String>,
 ) -> Option<String> {
     let (bv, ov, tv) = (s.val(1, k), s.val(2, k), s.val(3, k));
-    let union = (k == "landed_by" || k == "sessions") && ov.is_some() && tv.is_some();
+    let union = ov
+        .zip(tv)
+        .filter(|_| (k == "landed_by" || k == "sessions") && (!p.picked || !p.by.is_empty()));
     if pair && (k == "pr" || k == "merged") {
         let other = 5 - p.side;
         if s.moved(other, k) && lacks(s, k, other, p.side) && (!p.picked || k == "merged") {
@@ -366,9 +368,9 @@ fn key_line(
         ov.map(str::to_string)
     } else if ov == bv {
         tv.map(str::to_string)
-    } else if (!p.picked || !p.by.is_empty()) && union {
+    } else if let Some((ours, theirs)) = union {
         acc.un += &format!(" {k}:");
-        Some(union_line(k, ov, tv))
+        Some(union_line(k, [ours, theirs]))
     } else if p.picked {
         if !p.by.is_empty() {
             acc.took += &format!(" {k}:");
@@ -383,12 +385,12 @@ fn key_line(
 }
 
 /// Both sides' entries of list key `k`, this side's first, each once.
-fn union_line(k: &str, ov: Option<&str>, tv: Option<&str>) -> String {
+fn union_line(k: &str, sides: [&str; 2]) -> String {
     let mut all: Vec<&str> = Vec::new();
-    for x in [ov, tv]
-        .into_iter()
-        .flat_map(|l| l.unwrap().split_once(':').unwrap().1.split_whitespace())
-    {
+    for x in sides.into_iter().flat_map(|l| {
+        let (_, v) = l.split_once(':').expect("an item line is <key>: <value>");
+        v.split_whitespace()
+    }) {
         if !all.contains(&x) {
             all.push(x);
         }

@@ -175,7 +175,7 @@ for (const el of [document.scrollingElement, ...document.querySelectorAll("*")])
 return Math.ceil(most);
 """
 
-# The tallest window a shot grows to, so a runaway list cannot ask Firefox for a huge canvas.
+# limit(size): the tallest window a shot grows to, so a runaway list cannot ask Firefox for a huge canvas
 MAX_SHOT_HEIGHT = 16000
 
 def whole_page(m, width, height):
