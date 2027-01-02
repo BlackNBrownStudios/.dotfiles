@@ -9,8 +9,8 @@ use std::process::{Command, Stdio};
 use super::Ctx;
 use fleet_base::text::records;
 
-/// What a merge left to fast-forward to after its twins and requeues (`None`: a requeue it could not keep, so no
-/// merge), and the open copies it dropped, for record_kept_closes.
+/// What a merge left to fast-forward to after its twins and requeues, and the open copies it dropped, for
+/// record_kept_closes; Err names the items whose requeue it could not keep, so no merge.
 ///
 /// The merge commit of HEAD and `rf` the engine made (`merged`, of tree `base`), each with a later requeue kept over
 /// the run it ended (keep_requeues), then less its twins. Twins go from a settled merge too: a close conflict in the
@@ -22,7 +22,7 @@ pub fn settle(
     base: &str,
     merged: &str,
     msg: &str,
-) -> (Option<String>, Vec<String>) {
+) -> Result<(String, Vec<String>), Vec<String>> {
     let (mut base, mut merged, mut msg) = (base.to_string(), merged.to_string(), msg.to_string());
     let mb = ctx
         .text(&["merge-base", "HEAD", rf], None)
@@ -45,7 +45,7 @@ pub fn settle(
             _ => {
                 let all: Vec<String> = runs.iter().map(|(s, n)| format!("{s} {n}")).collect();
                 ctx.log(true, &format!("ERROR: a merge could not keep a requeue over the run it ended ({}); not merged", all.join(" ")));
-                return (None, Vec::new());
+                return Err(runs.into_iter().map(|(_, n)| n).collect());
             }
         }
     }
@@ -58,11 +58,11 @@ pub fn settle(
     twins.extend(moved);
     twins.remove("");
     if twins.is_empty() {
-        return (Some(merged), Vec::new());
+        return Ok((merged, Vec::new()));
     }
     let twins: Vec<String> = twins.into_iter().collect();
     match drop_twins(ctx, rf, &base, &twins, &msg) {
-        Some(dt) => (Some(dt), twins),
+        Some(dt) => Ok((dt, twins)),
         None => {
             ctx.log(
                 true,
@@ -71,7 +71,7 @@ pub fn settle(
                     twins.join(" ")
                 ),
             );
-            (Some(merged), Vec::new())
+            Ok((merged, Vec::new()))
         }
     }
 }

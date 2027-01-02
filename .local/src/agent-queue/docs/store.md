@@ -40,7 +40,7 @@ A `--now --bg` sync commits at most once a minute per host (`agent-core store-sy
 3. Push origin. A refused push refetches and tries again, `TRIES` (3) rounds. A round lost to another peer's push (git's non-fast-forward, or `cannot lock ref`) costs none of them, up to `PUSH_RACE_S` (90 s); any other refusal still stops after 3.
 4. Push backup its snapshot (not with `--no-backup`).
 
-A conflict aborts the merge, keeps every local commit, takes nothing from the remote, logs ERROR with the files and pages once. There is no accept-remote fallback. The same pair is not merged again until HEAD or the remote moves. A backup that takes no write for `BACKUP_ALERT_AFTER_S` (an hour) while origin answers pages once, and again on recovery.
+A conflict aborts the merge, keeps every local commit, takes nothing from the remote, logs ERROR with the files and pages once. There is no accept-remote fallback. The same pair is not merged again until HEAD or the remote moves. A merge git or a settle refuses (a local edit it would overwrite, a requeue it cannot keep, local edits that will not commit) is tried again by the next sync; refused in two syncs in a row, it pages once with the files named, and a clean merge resets the count (`.sync/merge-refused-<remote>`). A backup that takes no write for `BACKUP_ALERT_AFTER_S` (an hour) while origin answers pages once, and again on recovery.
 
 ## Merge rules
 
