@@ -871,7 +871,8 @@ pub(crate) fn untag_token(t: &str) -> Result<String> {
     let w = t.trim().trim_start_matches('#');
     let owner = agent_core::rows::OWNER;
     if w.len() > owner.len()
-        && w[..owner.len()].eq_ignore_ascii_case(owner)
+        && w.get(..owner.len())
+            .is_some_and(|n| n.eq_ignore_ascii_case(owner))
         && !w.contains(char::is_whitespace)
     {
         return Ok(format!("#{w}"));
