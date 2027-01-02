@@ -1025,7 +1025,8 @@ mod tests {
         let f = auth(REPO, &hosts, "", &none).unwrap_err();
         assert_eq!(f.rc, 1);
         assert!(
-            f.err.ends_with(&format!("token missing or empty, {REPO} unread")),
+            f.err
+                .ends_with(&format!("token missing or empty, {REPO} unread")),
             "{}",
             f.err
         );
