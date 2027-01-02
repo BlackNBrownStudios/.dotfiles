@@ -10,6 +10,7 @@
 use super::cli::NO_ANSWER;
 use super::pr::PR_FLAGS;
 use crate::ask::consent::{self, Change, Refused};
+use crate::ask::yes::Yes;
 use fleet_base::call::{emit, Call};
 
 /// The flags the op takes.
@@ -46,15 +47,18 @@ fn gate(a: &Ask) -> Result<String, Refused> {
     let name = first.rsplit('/').next().unwrap_or(first);
     let pr = a.pr_ref;
     // gate: al-protected-gate
-    consent::approved(&Change {
+    let yes: Yes = consent::approved(&Change {
         what: &what,
         of: pr,
         question: &consent::question(pr, name),
         item: a.item,
         project: a.project,
         diff: &diff,
-    })
-    .map(|id| format!("protected: {what}, and the human approved it (ask {id})"))
+    })?;
+    Ok(format!(
+        "protected: {what}, and the human approved it (ask {})",
+        yes.ask()
+    ))
 }
 
 /// The gate's line, printed: who approved or that none is protected (0), else why nothing merges (HUMANS_TURN when it

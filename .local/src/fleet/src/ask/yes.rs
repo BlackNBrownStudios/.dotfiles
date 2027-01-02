@@ -1,14 +1,24 @@
 //! What counts as the human's yes to one change: the words git prints the change with, the token of its
 //! lines, and the answer to an ask that stands for it. Apart from consent.rs, which posts the ask, so this
-//! file alone is on the protected list (.config/agent-ask/protected-files.md).
+//! file is on the protected list (.config/agent-ask/protected-files.md) and consent.rs on the ask policy's
+//! Second review list: no other file can build a [`Yes`], and the gate merges on nothing less.
 
 use agent_core::asks::Ask;
+
+/// The human's own yes to a change, holding its ask's id. Only `stand_in` makes one.
+#[derive(Debug, PartialEq)]
+pub struct Yes(String);
+
+impl Yes {
+    pub fn ask(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Where the human stands on a change.
 #[derive(Debug, PartialEq)]
 pub(super) enum Stand {
-    /// Ask id.
-    Yes(String),
+    Yes(Yes),
     /// Ask id, answer.
     No(String, String),
     Waiting(String),
@@ -133,7 +143,7 @@ pub(super) fn stand_in(asks: &[Ask], question: &str, context: &str) -> Stand {
         }
         let id = a.get("id").to_string();
         match (a.get("status"), a.get("answered_by"), a.get("answer")) {
-            ("answered", "human", said) if is_yes(said) => at = Stand::Yes(id),
+            ("answered", "human", said) if is_yes(said) => at = Stand::Yes(Yes(id)),
             ("answered", "human", said) => return Stand::No(id, said.to_string()),
             ("pending", _, _) if at == Stand::Unasked => at = Stand::Waiting(id),
             _ => {}
@@ -197,7 +207,7 @@ mod tests {
         };
         let at = |asks: &[Ask]| stand_in(asks, "q?", "x (change abc)");
         let yes = ask("Y", "answered", "human", "approve");
-        assert_eq!(at(std::slice::from_ref(&yes)), Stand::Yes("Y".into()));
+        assert_eq!(at(std::slice::from_ref(&yes)), Stand::Yes(Yes("Y".into())));
         assert_eq!(
             stand_in(std::slice::from_ref(&yes), "q?", "x (change abd)"),
             Stand::Unasked

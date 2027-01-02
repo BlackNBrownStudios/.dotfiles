@@ -6,7 +6,7 @@
 use agent_core::asks::{self, Ask, Scope};
 
 use super::post::{HOLDS_ONE, QUESTION_MAX};
-use super::yes::{mark, parts, stand_in, token, Part, Stand, APPROVE, DIFF, HOLD};
+use super::yes::{mark, parts, stand_in, token, Part, Stand, Yes, APPROVE, DIFF, HOLD};
 use crate::land::body::git;
 use crate::land::plumb::lastline;
 use crate::row_tags::human_approves;
@@ -251,16 +251,16 @@ impl From<String> for Refused {
     }
 }
 
-/// The ask the human said yes to C in, else why nothing goes ahead: their no, the ask still open,
+/// The human's yes to C, else why nothing goes ahead: their no, the ask still open,
 /// or the one this call posted.
-pub fn approved(c: &Change) -> Result<String, Refused> {
+pub fn approved(c: &Change) -> Result<Yes, Refused> {
     let held = all();
     const THEN: &str = "Nothing merged; re-run once they answer";
     let needs = format!("{}, which only the human may approve", c.what);
     match stand_in(&held, &oneline(c.question), &context(c)) {
-        Stand::Yes(id) => {
+        Stand::Yes(yes) => {
             lift(c.item, c.of);
-            Ok(id)
+            Ok(yes)
         }
         Stand::No(id, said) => {
             let no = format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer (agent-ask answer {id} approve) and this landing is run again");
