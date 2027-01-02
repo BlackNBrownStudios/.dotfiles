@@ -215,8 +215,14 @@ fn sweep(content: &str, today: Day) -> String {
     let mut moving = false; // the task above is finished, so the lines under it go too
 
     for line in content.lines() {
-        let child = line.starts_with(char::is_whitespace) && !line.trim().is_empty();
-        moving = if child { moving } else { md::is_checked(line) };
+        // A blank line ends no block: a note may follow one, as in `md::brief_details`.
+        let blank = line.trim().is_empty();
+        let child = !blank && line.starts_with(char::is_whitespace);
+        moving = if child || blank {
+            moving
+        } else {
+            md::is_checked(line)
+        };
         if line.trim() == "## Done" {
             in_done = true;
         } else if !after.is_empty() || (in_done && line.starts_with("## ")) {
@@ -227,7 +233,7 @@ fn sweep(content: &str, today: Day) -> String {
             }
         } else if moving && child {
             moved.push(line.to_string());
-        } else if moving {
+        } else if moving && !blank {
             moved.push(ensure_done_stamp(line, today));
         } else {
             before.push(restamp(line, today));
@@ -303,6 +309,21 @@ mod tests {
             want,
             "a second sweep changes nothing"
         );
+    }
+
+    #[test]
+    fn a_blank_line_ends_no_finished_block() {
+        let c = "## Active\n- [x] shipped #d260601\n\n  what it did\n\n  and why\n- [ ] last\n\n## Done\n";
+        let out = sweep(c, d("2026-06-05"));
+        let (active, done) = out.split_once("## Done\n").unwrap();
+        assert!(
+            !active.contains("what it did") && !active.contains("and why"),
+            "{out}"
+        );
+        assert_eq!(done, "- [x] shipped #d260601\n  what it did\n  and why\n");
+        // NEGATIVE CONTROL: a note under an open task stays with it, blank line or not.
+        let open = "## Active\n- [ ] open\n\n  its note\n\n## Done\n";
+        assert_eq!(sweep(open, d("2026-06-05")), open);
     }
 
     const FILE: &str = "# Backlog\n\n## Active\n- [ ] old one #b260801 #c0801 #low\n- [ ] kept #b261101 #high\n\n## Done\n- [x] gone #b250101 #d250301\n";
