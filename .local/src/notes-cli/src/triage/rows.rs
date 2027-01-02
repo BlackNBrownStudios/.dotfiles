@@ -4,7 +4,7 @@
 
 use super::field;
 use super::link::{epic_known, Epic};
-use crate::reasons::Reason;
+use crate::reasons::{self, Reason};
 use serde_json::Value;
 
 /// `row` with each `#why/<slug>` made a slug of the reasons list, which notes refuses anything else
@@ -62,8 +62,9 @@ fn line_gate(w: &str) -> bool {
 
 /// `row` with the line's `#after/`, `#at/`, `#pr/`, `#ask/`, `#hold/` and `#needs/` gates (a row filed
 /// without its #at/ or #ask/ starts at once; without its #needs/, on a machine that cannot run it) and its
-/// `#why/` when the row names none (with its priority, with_reason). A tag in a code span is
-/// quoted, not set, and one that ends a clause loses its punctuation.
+/// `#why/` when the row names none (with its priority, with_reason); a row's own `#why/` sets its
+/// priority the same way (own_reason). A tag in a code span is quoted, not set, and one that ends
+/// a clause loses its punctuation.
 pub(super) fn line_words(row: &str, line: &str, list: Option<&[Reason]>) -> String {
     let mut r = row.to_string();
     let mut why = String::new();
@@ -92,10 +93,25 @@ pub(super) fn line_words(row: &str, line: &str, list: Option<&[Reason]>) -> Stri
         }
     }
     if why.is_empty() {
-        r
+        own_reason(r, list)
     } else {
         with_reason(&r, &why, list)
     }
+}
+
+/// `row` at the priority of the reason it names itself, when it types another one. Notes refuses
+/// the pair, and by now the line's writer is gone, so the line would be refused on every sweep.
+fn own_reason(row: String, list: Option<&[Reason]>) -> String {
+    let (Some(slug), Some(typed)) = (reasons::slug_of(&row), reasons::priority_of(&row)) else {
+        return row;
+    };
+    let known = list.and_then(|l| l.iter().find(|r| r.slug == slug));
+    if known.is_none_or(|r| r.priority == typed) {
+        return row;
+    }
+    let why = format!("#why/{slug}");
+    let bare: Vec<&str> = row.split_whitespace().filter(|w| *w != why).collect();
+    with_reason(&bare.join(" "), &why, list)
 }
 
 /// `row` plus the reason, and a priority the row types replaced by the reason's own: notes refuses
@@ -236,6 +252,31 @@ mod tests {
             r,
             "fix(a): b #size/s #after/ar-1 #at/0930 #needs/gpu #ask/AbC12x/a/b #why/red-main #high"
         );
+    }
+
+    /// The hc-2598 line (ar-13611): a session typed a #normal reason on a #high line, route filed
+    /// the line's own words as the row, and notes refused it on every sweep.
+    #[test]
+    fn line_words_sets_the_priority_of_a_reason_the_row_names_itself() {
+        let l = list();
+        let w = |r: &str| line_words(r, r, Some(&l));
+        let line = "feat(x): land it #high #hold/ci #why/epic-turn #of/hc-1 #owner/agent";
+        let settled = w(line);
+        assert_eq!(
+            settled,
+            "feat(x): land it #hold/ci #of/hc-1 #owner/agent #why/epic-turn #normal"
+        );
+        assert!(crate::reasons::refuse_bad("", line).is_err());
+        assert!(crate::reasons::refuse_bad("", &settled).is_ok());
+        // NEGATIVE CONTROLS: a matching pair, a reason alone, an unknown one and no list stay.
+        for same in [
+            "fix(a): b #normal #why/epic-turn #size/s",
+            "fix(a): b #why/epic-turn",
+            "fix(a): b #high #why/zzz",
+        ] {
+            assert_eq!(w(same), same);
+        }
+        assert_eq!(line_words(line, line, None), line);
     }
 
     #[test]

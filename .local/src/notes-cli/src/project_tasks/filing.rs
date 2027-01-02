@@ -609,6 +609,8 @@ pub(super) fn inbox_followup(
     } = row;
     overlap(p, name, text, writer);
     let text = &crate::reasons::priced(&without_carried_tags(text))?;
+    // The writer is here to fix a bad reason; once the line waits in the outbox nobody is.
+    crate::reasons::refuse_bad("", text)?;
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();
