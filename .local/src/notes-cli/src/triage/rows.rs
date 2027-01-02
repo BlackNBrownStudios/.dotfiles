@@ -63,10 +63,10 @@ fn line_gate(w: &str) -> bool {
 /// `row` with the line's `#after/`, `#at/`, `#pr/`, `#ask/`, `#hold/` and `#needs/` gates (a row filed
 /// without its #at/ or #ask/ starts at once; without its #needs/, on a machine that cannot run it) and its
 /// `#why/` when the row names none (with its priority, with_reason); a row's own `#why/` sets its
-/// priority the same way (own_reason). A tag in a code span is quoted, not set, and one that ends
+/// priority the same way (why_checked, own_reason). A tag in a code span is quoted, not set, and one that ends
 /// a clause loses its punctuation.
 pub(super) fn line_words(row: &str, line: &str, list: Option<&[Reason]>) -> String {
-    let mut r = row.to_string();
+    let mut r = why_checked(row, list);
     let mut why = String::new();
     let line = fleet_base::ere::Ere::new("`[^`]*`").replace(line, " ", true);
     for t in line.split_whitespace() {
@@ -110,7 +110,10 @@ fn own_reason(row: String, list: Option<&[Reason]>) -> String {
         return row;
     }
     let why = format!("#why/{slug}");
-    let bare: Vec<&str> = row.split_whitespace().filter(|w| *w != why).collect();
+    let bare: Vec<&str> = row
+        .split_whitespace()
+        .filter(|w| !w.eq_ignore_ascii_case(&why))
+        .collect();
     with_reason(&bare.join(" "), &why, list)
 }
 
@@ -207,7 +210,7 @@ pub(super) fn row_checked(
     if r.is_empty() {
         return r;
     }
-    let r = why_checked(&line_words(&r, line, list), list);
+    let r = line_words(&r, line, list);
     let kept = r.split_whitespace().filter(|w| !w.starts_with("#pts/"));
     kept.collect::<Vec<_>>().join(" ")
 }
@@ -268,11 +271,16 @@ mod tests {
         );
         assert!(crate::reasons::refuse_bad("", line).is_err());
         assert!(crate::reasons::refuse_bad("", &settled).is_ok());
-        // NEGATIVE CONTROLS: a matching pair, a reason alone, an unknown one and no list stay.
+        assert_eq!(
+            w("fix(a): b #high #Why/Epic-Turn"),
+            "fix(a): b #why/epic-turn #normal"
+        );
+        // An unknown reason goes: notes would refuse the planner's row for it on every sweep.
+        assert_eq!(w("fix(a): b #high #why/zzz"), "fix(a): b #high");
+        // NEGATIVE CONTROLS: a matching pair, a reason alone and no list stay.
         for same in [
             "fix(a): b #normal #why/epic-turn #size/s",
             "fix(a): b #why/epic-turn",
-            "fix(a): b #high #why/zzz",
         ] {
             assert_eq!(w(same), same);
         }

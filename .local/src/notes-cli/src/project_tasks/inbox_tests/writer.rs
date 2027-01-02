@@ -309,6 +309,8 @@ fn a_follow_up_whose_reason_is_of_another_priority_is_refused_to_its_writer() {
             .contains("#why/epic-turn is a #normal reason, but the row is #high"),
         "{err}"
     );
+    assert!(add("feat(x): land it #normal #why/zzz #size/s").is_err());
+    assert!(add("feat(x): land it #normal #why/epic-turn #why/fault #size/s").is_err());
     assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
     // NEGATIVE CONTROL: the reason's own priority goes to the outbox.
     assert_eq!(
