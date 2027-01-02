@@ -113,11 +113,14 @@ impl Fleet {
                 .env("FLEET_LEASE_NODE", self.path("node-stub"))
                 .env("FLEET_LEASE_NOTIFY", self.path("notify-stub"))
                 .env("FLEET_LEASE_UNIT_DIR", self.path("units"))
-                .env("FLEET_INVENTORY", self.path("no-inventory"))
+                .env("FLEET_INVENTORY", self.path("inventory.yml"))
                 .env("STORE_SYNC_CONF", self.path("store.env"))
                 .env("STORE_SYNC_SSH_KEY", "/nonexistent")
                 .env("AGENTCTL_CONF_DIR", self.path("agents"))
                 .env("XDG_RUNTIME_DIR", self.path("run"))
+                .env("DRILL_POLL_S", "0")
+                .env("DRILL_LEASE_WAIT_S", "3")
+                .env("DRILL_PASS_WAIT_S", "0")
                 .env("SENTINEL_STATE", self.path(m).join("watch")),
         )
         .unwrap()
@@ -267,4 +270,32 @@ fn the_drill_refuses_all_but_the_human() {
         &["rev-list", "--count", "lease/fleet"],
     );
     assert_eq!(n, "1");
+}
+
+/// The human's drill moves the real lease: its own pins, run by the drill, pass the same gate. No dispatch
+/// pass runs here, so the drill fails past its first pin, and the lease still comes back.
+#[test]
+fn a_humans_drill_that_fails_brings_the_lease_back() {
+    let f = Fleet::new("back");
+    f.write(
+        "inventory.yml",
+        "all:\n  children:\n    fleet_workers:\n      hosts:\n        b:\n          ansible_host: 192.0.2.9\n",
+    );
+    write_exec(&f.path("bin/pgrep"), "#!/bin/sh\nexit 1\n");
+    f.ready("a", "a", true, true);
+    f.ready("a", "b", true, true);
+    f.lease(HUMAN, "a", T0, &["renew"]);
+    let out = f.run(HUMAN, "a", T0 + 10, &["fleet-node", "drill", "failover"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        said(&out).contains("PASS: b holds the lease after"),
+        "{out:?}"
+    );
+    assert!(
+        !said(&out).contains("could not pin the lease back"),
+        "{out:?}"
+    );
+    assert_eq!(f.holders(), ["a", "a"]);
+    let log = git(f.path("origin.git"), &["log", "--format=%s", "lease/fleet"]);
+    assert_eq!(log.matches("pinned by a").count(), 2, "{log}");
 }

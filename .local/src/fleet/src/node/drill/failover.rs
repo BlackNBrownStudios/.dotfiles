@@ -194,9 +194,9 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
     checks.err().unwrap_or(0)
 }
 
-/// Err(1) unless a human runs the drill on the lease holder.
+/// Err(1) for an agent session, a caller nothing shows, or a machine that does not hold the lease.
 fn human_on_holder(d: &Drill) -> Result<(), i32> {
-    // Exit 1 alone is the human's run: a verb that fails otherwise (no agent-core on PATH) refuses too.
+    // Exit 1 alone says neither (the human's run, or a unit's no agent started): a verb that fails otherwise (no agent-core on PATH) refuses too.
     let who = sh(
         &["agent-core", "settings", "agent-session"],
         &Opt::default(),

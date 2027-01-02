@@ -633,8 +633,8 @@ impl Lease {
     /// The human moves the lease (fleet by default) to `to`. Origin must answer and take the write;
     /// backup follows it as take does. Then renew runs on the old holder (verify stops its singletons)
     /// and on `to` (it renews what now names it and starts them), each best effort: a holder that is down
-    /// stops nothing, and its record says the pin once it is back. Only the human's own run may
-    /// (`settings::not_the_human`): an agent never moves the lease (2026-12-15).
+    /// stops nothing, and its record says the pin once it is back. An agent session and a
+    /// caller nothing shows may not (`settings::not_the_human`; 2026-12-15); a unit no agent started may.
     pub(super) fn cmd_pin(&mut self, args: &[String]) -> i32 {
         let to = match args {
             [to] if lane_word(to)
