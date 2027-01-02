@@ -157,6 +157,16 @@ fn preview(f: &str) -> Res<String> {
     }
 }
 
+/// The field a flag with no value turns on.
+fn switch<'a>(p: &'a mut Post, flag: &str) -> Option<&'a mut bool> {
+    Some(match flag {
+        "--wait" => &mut p.wait,
+        "--file-answer" => &mut p.file_answer,
+        "--human-yes" => &mut p.human_yes,
+        _ => return None,
+    })
+}
+
 fn parse(words: &[String]) -> Res<Post> {
     let mut p = Post {
         kind: "question".into(),
@@ -177,6 +187,11 @@ fn parse(words: &[String]) -> Res<Post> {
             i += 2;
             continue;
         }
+        if let Some(on) = switch(&mut p, flag) {
+            *on = true;
+            i += 1;
+            continue;
+        }
         match flag {
             "--blocker" => {
                 p.blocker = blocker_key(&value()?);
@@ -192,18 +207,6 @@ fn parse(words: &[String]) -> Res<Post> {
                 }
                 p.previews.push_str(&real);
                 i += 2;
-            }
-            "--wait" => {
-                p.wait = true;
-                i += 1;
-            }
-            "--file-answer" => {
-                p.file_answer = true;
-                i += 1;
-            }
-            "--human-yes" => {
-                p.human_yes = true;
-                i += 1;
             }
             "--" => {
                 p.question = words[i + 1..].join(" ");
