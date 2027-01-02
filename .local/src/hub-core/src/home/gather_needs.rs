@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{
     ask_need, day_start, has_decision, held_item, item_row, machine_can_answer, needs_the_human,
-    no_ask_of_its_own, pr_item_failed, short, str_of, tmux_name, worked_rows, Kind, Need, NeedKind,
+    no_ask_of_its_own, pr_item_failed, short, str_of, worked_rows, works, Kind, Need, NeedKind,
     Score, NIGHT_WINDOW_SECS,
 };
 use crate::boards;
@@ -46,8 +46,8 @@ pub(super) fn rows_by_ask(board: Option<&Feed>) -> HashMap<String, u64> {
     out
 }
 
-/// What the rows read so far already stand for, so one decision is one row: the tmux names of the
-/// sessions shown, the slugs of the queue items a pending ask stands for (by its live owner, its
+/// What the rows read so far already stand for, so one decision is one row: the tmux targets of
+/// the sessions shown, the slugs of the queue items a pending ask stands for (by its live owner, its
 /// `task` or its hold, `held_item`), and the board rows
 /// (`<project>:<id>`) a live item works (`worked_rows`) plus an ask's own task.
 pub(super) struct Claimed {
@@ -104,12 +104,11 @@ impl<'a> Ctx<'a> {
             .map_or(0, |p| p.total.saturating_sub(p.done))
     }
 
-    /// The live queue item whose session is tmux session `name`.
-    fn item_of(&self, name: &str) -> Option<&'a Item> {
-        self.items.iter().copied().find(|i| {
-            matches!(i.state, State::Running | State::Review)
-                && i.session.as_deref().is_some_and(|s| tmux_name(s) == name)
-        })
+    /// The live queue item session row `s` works.
+    fn item_of(&self, s: &Value) -> Option<&'a Item> {
+        let live = |i: &&Item| matches!(i.state, State::Running | State::Review);
+        let mut items = self.items.iter().copied().filter(live);
+        items.find(|i| works(s, &i.slug))
     }
 
     /// The item in review whose `merge_ask:` names ask `id`. It is the ask's item for the row's
@@ -179,10 +178,7 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             .iter()
             .find(|s| !owner.is_empty() && str_of(s, "session_id") == owner);
         let target = row.map(|s| str_of(s, "target").to_string());
-        let session = row.map_or("", |s| tmux_name(str_of(s, "target")));
-        if !session.is_empty() {
-            claimed.shown.insert(session.to_string());
-        }
+        claimed.shown.extend(target.clone());
         let since = a["created"].as_i64();
         // An ask's `task` is its queue item's slug, which for an item promoted from the board
         // is the row's id.
@@ -198,7 +194,7 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
         claimed.work(by_task);
         let ask_id = str_of(a, "id");
         let item = ctx
-            .item_of(session)
+            .item_of(row.copied().unwrap_or(&Value::Null))
             .or(by_task)
             .or_else(|| held_item(&ctx.items, a, &claimed.asked));
         // Dispatch's merge approval has no owner or task: its item names it (`merge_item`).
@@ -222,12 +218,12 @@ pub(super) fn session_needs(ctx: &Ctx, claimed: &mut Claimed) -> Vec<Need> {
     let mut out = Vec::new();
     for s in &ctx.sessions {
         let target = str_of(s, "target");
-        let name = tmux_name(target);
-        if str_of(s, "bucket") != "NEEDS" || no_ask_of_its_own(s) || claimed.shown.contains(name) {
+        if str_of(s, "bucket") != "NEEDS" || no_ask_of_its_own(s) || claimed.shown.contains(target)
+        {
             continue;
         }
-        claimed.shown.insert(name.to_string());
-        let item = ctx.item_of(name);
+        claimed.shown.insert(target.to_string());
+        let item = ctx.item_of(s);
         let since = ctx.now.zip(s["idle_min"].as_i64()).map(|(g, m)| g - m * 60);
         out.push(Need {
             queue_item: item.map(|i| i.slug.clone()),

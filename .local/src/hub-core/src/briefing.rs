@@ -526,13 +526,7 @@ fn sessions(i: &Inputs) -> Area {
             let tmux = home::tmux_name(s["target"].as_str().unwrap_or(""));
             let name = items
                 .iter()
-                .find(|it| {
-                    it.state == State::Running
-                        && it
-                            .session
-                            .as_deref()
-                            .is_some_and(|x| home::tmux_name(x) == tmux)
-                })
+                .find(|it| it.state == State::Running && home::works(s, &it.slug))
                 .map_or_else(|| tmux.to_string(), |it| it.slug.clone());
             Some((name, idle))
         })

@@ -910,15 +910,15 @@ fn short(s: &str) -> String {
     format!("{}...", cut.trim_end())
 }
 
-/// The tmux target of session `name` in `sessions`, when exactly one window carries it.
-fn target_in(sessions: &[&Value], name: &str) -> Option<String> {
-    let mut m = sessions
-        .iter()
-        .map(|s| str_of(s, "target"))
-        .filter(|t| !t.is_empty() && tmux_name(t) == name);
-    let first = m.next()?;
-    // Two windows of one tmux session: the name alone cannot say which.
-    m.next().is_none().then(|| first.to_string())
+/// Whether session row `s` works queue item `slug`, by the item fleet-sessions wrote on the row
+/// (and its `also`, the others the session runs). The tmux name is no fallback: a later session
+/// reuses it, and the windows of one tmux session share it.
+pub(crate) fn works(s: &Value, slug: &str) -> bool {
+    let item = &s["item"];
+    let mut also = item["also"].as_array().into_iter().flatten();
+    str_of(item, "is") != "moved"
+        && !slug.is_empty()
+        && (str_of(item, "slug") == slug || also.any(|x| x == slug))
 }
 
 /// The session's PR as (label, page): fleet-sessions writes a bare number for the branch's own PR
@@ -958,13 +958,10 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
     let phases = boards::phases(state);
     q.in_state(State::Running)
         .map(|i| {
-            let target = i
-                .session
-                .as_deref()
-                .and_then(|s| target_in(&sessions, tmux_name(s)));
-            let live = target
-                .as_deref()
-                .and_then(|t| sessions.iter().copied().find(|s| str_of(s, "target") == t));
+            let live = sessions.iter().copied().find(|s| works(s, &i.slug));
+            let target = live
+                .map(|s| str_of(s, "target").to_string())
+                .filter(|t| !t.is_empty());
             let phases = target.as_ref().and_then(|t| phases.get(t).cloned());
             let board_row = i.board_row();
             let epic = board_row
@@ -1275,6 +1272,8 @@ fn read_parts(
 
 #[cfg(test)]
 mod bench_tests;
+#[cfg(test)]
+mod join_tests;
 #[cfg(test)]
 mod parked_tests;
 #[cfg(test)]
