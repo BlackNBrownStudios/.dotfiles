@@ -1009,8 +1009,8 @@ mod tests {
     use fleet_base::test_util::{write, Scratch};
 
     #[test]
-    fn the_throttle_point_default_comes_from_cpu_temp_sh() {
-        assert!(degrees(HOT_DEFAULT), "{HOT_DEFAULT:?}");
+    fn the_throttle_point_default_is_a_number_of_degrees() {
+        assert!(degrees(crate::assess::HOT_TCTL));
     }
 
     #[test]
