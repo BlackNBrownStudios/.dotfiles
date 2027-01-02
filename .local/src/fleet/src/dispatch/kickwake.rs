@@ -815,4 +815,12 @@ mod tests {
         kick_yield_end(&mut pass).unwrap();
         assert!(!pass.kick.yielded);
     }
+
+    #[test]
+    fn a_pass_that_settled_nothing_is_a_noop() {
+        let mut pass = Pass::default();
+        assert_eq!(settled_or_noop(&pass), "NOOP");
+        pass.run.settled = "WORKED".into();
+        assert_eq!(settled_or_noop(&pass), "WORKED");
+    }
 }

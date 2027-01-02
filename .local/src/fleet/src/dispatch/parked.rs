@@ -634,6 +634,7 @@ fn repo_ref(r: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn every_row_of_the_fix_human_stamp_table() {
@@ -700,6 +701,108 @@ mod tests {
         assert_eq!(
             of("CONFLICTING", "PASS", &plain, false),
             Some(("land", "land", conflict, "conflict"))
+        );
+    }
+
+    /// parked_twin of item t on o/r#4 over the owner check's answer, and the calls it made.
+    fn twin(it: &str, owners: &str, note: &str, drop_rc: i32) -> (bool, Vec<String>) {
+        let s = Script::new();
+        s.ok("agent-queue owner-check --self t", owners)
+            .on("agent-queue drop t", drop_rc, "", "")
+            .ok("agent-queue set t", "")
+            .ok("logger", "");
+        let it = fleet_base::json::parse(it).unwrap();
+        (
+            parked_twin("t", &it, "o/r#4", note, "red", "abcdef0123"),
+            s.log(),
+        )
+    }
+
+    #[test]
+    fn a_pr_another_item_works_is_left_to_it() {
+        const IT: &str = r#"{"slug":"t","pr":"o/r#4"}"#;
+        const TWIN: &str = "x\tu\tx\t0\t-\t-\n";
+        const SAID: &str = "PR o/r#4 is worked by queue item u";
+        let asked = |log: &[String], what: &str| log.iter().filter(|l| l.contains(what)).count();
+        let (left, log) = twin(IT, TWIN, "", 0);
+        assert!(left);
+        assert_eq!(
+            asked(&log, &format!("agent-queue set t note={SAID}")),
+            1,
+            "{log:?}"
+        );
+        assert_eq!(asked(&log, "agent-queue drop"), 0);
+        // Said once: a note that already names it is not written again.
+        let (left, log) = twin(IT, TWIN, SAID, 0);
+        assert!(left && asked(&log, "agent-queue set") == 0, "{log:?}");
+        // NEGATIVE CONTROL: no other item, or a row that names none, leaves the PR to this one
+        for none in ["", "x\t-\tx\t0\t-\t-\n"] {
+            let (left, log) = twin(IT, none, "", 0);
+            assert!(!left && asked(&log, "agent-queue set") == 0, "{log:?}");
+        }
+    }
+
+    #[test]
+    fn an_adopted_item_is_dropped_as_the_duplicate_of_the_one_that_works_its_pr() {
+        const IT: &str = r#"{"slug":"t","pr":"o/r#4","from":"auto:adopt"}"#;
+        let (left, log) = twin(IT, "x\tu\tx\t0\t-\t-\n", "", 0);
+        let drop = "agent-queue drop t --dup-of u --why PR o/r#4 is worked by queue item u";
+        assert!(left && log.iter().any(|l| l == drop), "{log:?}");
+        assert!(
+            !log.iter().any(|l| l.contains("agent-queue set")),
+            "{log:?}"
+        );
+        // One the queue will not drop is noted like any other, so the next pass reads why it waits.
+        let (left, log) = twin(IT, "x\tu\tx\t0\t-\t-\n", "", 1);
+        assert!(
+            left && log.iter().any(|l| l.contains("agent-queue set t note=")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn a_red_its_runner_caused_is_rerun_only_on_a_live_reading() {
+        let it = fleet_base::json::parse(r#"{"slug":"t","project":"p","pr":"o/r#4"}"#).unwrap();
+        let cut = |ci: &str, session: &str, snap: &str| {
+            let s = Script::new();
+            s.ok("agent-core forge dir", "")
+                .ok("agent-core forge view", "{}")
+                .ok("agent-core pr-ci line", "OPEN - abc PASS MERGEABLE")
+                .ok("logger", "");
+            let pr = Pr {
+                slug: "t",
+                head: "abc",
+                ci,
+                mergeable: "MERGEABLE",
+                runs: "-",
+                jobs: "-",
+            };
+            let read = Read {
+                session,
+                fields: "state",
+                snap: RefCell::new(snap.into()),
+                validating: "",
+                held: Held {
+                    why: "",
+                    remote: false,
+                },
+            };
+            runner_cut(&pr, &it, &read).map(String::from)
+        };
+        assert_eq!(
+            cut("PASS", "gone", "OPEN - abc FAIL MERGEABLE"),
+            Ok("PASS".into())
+        );
+        // An item with no session recorded, or a run with nothing to rerun, goes on as a plain red.
+        assert_eq!(
+            cut("INFRA", "unrecorded", "OPEN - abc FAIL MERGEABLE"),
+            Ok("FAIL".into())
+        );
+        assert_eq!(cut("INFRA", "gone", ""), Ok("FAIL".into()));
+        // The PR moved since the reap read it: the next pass acts on its own reading.
+        assert_eq!(
+            cut("INFRA", "gone", "OPEN - abc INFRA MERGEABLE"),
+            Err(None)
         );
     }
 }

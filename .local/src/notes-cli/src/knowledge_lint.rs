@@ -273,10 +273,8 @@ fn broken_hub_links(p: &Profile, reg: Option<&Registry>) -> Vec<String> {
 /// Project map `map` places a `.repos/<checkout>` link's clone, so a doc its origin has that this
 /// machine's export predates is re-exported and never counts ([`crate::agent_sheet::refresh_export`]).
 fn broken_links(p: &Profile, map: Option<&project_map::Registry>) -> Result<Vec<String>> {
-    // The index scan resolves links between scanned notes; a target it cannot place may still be
-    // a real file (a journal note, a `_log`), which is not broken, and a `.repos` link may name a
-    // doc the clone's origin has that this machine's export predates (the hub synced from a machine
-    // that fetched later), which is not broken either.
+    // A dead `.repos` link may name a doc the clone's origin has that this machine's export
+    // predates (the hub synced from a machine that fetched later), which is not broken.
     // SCHEMA.md is the contract, not an article: its example links name pages no vault must have.
     let schema = p.knowledge.join(crate::knowledge::SCHEMA_FILE);
     let scan = index::scan(p)?;
@@ -291,11 +289,7 @@ fn broken_links(p: &Profile, map: Option<&project_map::Registry>) -> Result<Vec<
         if !knowledge_links.contains(src.as_str()) || p.root.join(format!("{src}.md")) == schema {
             continue;
         }
-        let on_disk = [p.root.join(format!("{target}.md")), p.root.join(target)]
-            .iter()
-            .any(|f| f.is_file());
-        if !on_disk && !map.is_some_and(|m| crate::agent_sheet::refresh_export(m, &p.vault, target))
-        {
+        if !map.is_some_and(|m| crate::agent_sheet::refresh_export(m, &p.vault, target)) {
             out.push(format!("{src}.md -> [[{target}]]"));
         }
     }

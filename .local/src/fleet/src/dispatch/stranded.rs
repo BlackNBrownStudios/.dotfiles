@@ -73,3 +73,39 @@ pub(super) fn closed(r: &Row, line: &str) -> bool {
     eprintln!("closed {project}: {key} (PR {pr} already merged, nothing to promote)");
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fleet_base::test_util::calls::Script;
+
+    #[test]
+    fn a_stranded_row_promotes_unless_its_pr_reads_merged() {
+        let row = Row {
+            project: "p".into(),
+            lane: "agent".into(),
+            key: "a-1".into(),
+            ..Row::default()
+        };
+        const LINE: &str = "- [ ] chore(land): land or close stranded PR o/r#4 #high";
+        let closed = |line: &str, rc: i32, view: &str| {
+            let s = Script::new();
+            s.ok("agent-core forge dir", "")
+                .on("agent-core forge view", rc, view, "")
+                .ok("logger", "");
+            // A close is a notes call, which this script does not answer.
+            let done = closed(&row, line);
+            let said = ["forge view o/r#4", "could not be read", "reads merged, but"];
+            (done, said.map(|n| s.count(n)))
+        };
+        assert_eq!(closed(LINE, 0, "OPEN \n"), (false, [1, 0, 0]));
+        assert_eq!(closed(LINE, 0, "CLOSED \n"), (false, [1, 0, 0]));
+        assert_eq!(closed(LINE, 0, ""), (false, [1, 1, 0]));
+        assert_eq!(closed(LINE, 1, "MERGED abc\n"), (false, [1, 1, 0]));
+        // Merged, with no checkout here to prove its commit in.
+        assert_eq!(closed(LINE, 0, "MERGED abc\n"), (false, [1, 0, 1]));
+        // NEGATIVE CONTROL: a row that only speaks of one is never looked up
+        let other = "- [ ] fix(land): land or close stranded PR o/r#4 and its twin #high";
+        assert_eq!(closed(other, 0, "OPEN \n"), (false, [0, 0, 0]));
+    }
+}

@@ -1222,4 +1222,20 @@ mod tests {
         assert!(!in_sprint(b, &row("web", "ap-1")));
         assert!(!in_sprint(b, &row("app", "ap-11")));
     }
+
+    #[test]
+    fn a_row_is_the_agents_once_notes_retags_it_and_needs_no_retag_when_it_was() {
+        let moved = |owner: &str, rc: i32| {
+            let s = fleet_base::test_util::calls::Script::new();
+            s.on("notes --profile bnb ptask p owner a-1 agent", rc, "", "no");
+            (
+                to_agent_lane("bnb", "p", "a-1", "approved", owner),
+                s.count("notes"),
+            )
+        };
+        assert_eq!(moved("human", 0), (true, 1));
+        // A refused retag leaves the row the human's, so the caller starts nothing on it.
+        assert_eq!(moved("human", 1), (false, 1));
+        assert_eq!(moved("agent", 1), (true, 0));
+    }
 }

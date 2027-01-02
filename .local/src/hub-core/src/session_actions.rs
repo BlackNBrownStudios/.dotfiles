@@ -662,6 +662,9 @@ mod children;
 pub use children::limit_children;
 use children::{left_running, place, Slots, CHILDREN};
 
+mod items;
+pub use items::with_items;
+
 mod native;
 
 impl Runner for System {
@@ -808,37 +811,6 @@ pub fn execute(steps: &[Step], runner: &dyn Runner) -> Result<String, Failure> {
         }
     }
     Ok(said.join("\n"))
-}
-
-/// Name each session's queue items once they have started, by fleet-sessions' `item_of` rule:
-/// an item whose `sessions` (Claude session ids) holds this session's id is its own, and so is one
-/// whose `session` (`<server>:<tmux-session>`) names this tmux session, narrowed to the `window`
-/// it recorded. An item added by hand records only `sessions`.
-pub fn with_items(sessions: &mut [Session], items: &[queue::Item]) {
-    for i in items {
-        if i.slug.is_empty() || i.state == queue::State::Queued {
-            continue;
-        }
-        let ids: Vec<&str> = i.session_ids().collect();
-        let tmux = i
-            .session
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .and_then(|s| s.split_once(':'));
-        let window = i.window.as_deref().filter(|w| !w.is_empty());
-        for s in sessions.iter_mut() {
-            if s.parked {
-                continue;
-            }
-            let by_id = !s.session_id.is_empty() && ids.contains(&s.session_id.as_str());
-            let by_tmux = tmux.is_some_and(|(srv, sess)| {
-                s.server == srv && s.tmux_session == sess && window.is_none_or(|w| w == s.window_id)
-            });
-            if by_id || by_tmux {
-                s.item_ids.push(i.slug.clone());
-            }
-        }
-    }
 }
 
 /// Every session and account as they are now.
@@ -1132,7 +1104,7 @@ mod tests {
         }
     }
 
-    fn live() -> Session {
+    pub(super) fn live() -> Session {
         Session {
             target: "lab/dotfiles-agent-3:2".into(),
             server: "lab".into(),
@@ -1145,7 +1117,7 @@ mod tests {
         }
     }
 
-    fn parked() -> Session {
+    pub(super) fn parked() -> Session {
         Session {
             target: "lab/dotfiles-agent-9:1".into(),
             server: "lab".into(),
@@ -1286,94 +1258,6 @@ mod tests {
         let all = [live(), parked()];
         assert!(plan(Action::Stop, &parked().target, None, &all, &accounts()).is_err());
         assert!(plan(Action::Unpark, &live().target, None, &all, &accounts()).is_err());
-    }
-
-    #[test]
-    fn a_queue_item_names_its_running_session_on_its_server() {
-        let mut s = vec![live(), parked()];
-        let mut other = live();
-        other.server = "hub".into();
-        s.push(other);
-        with_items(
-            &mut s,
-            &queue::parse(
-                "{\"slug\":\"a\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"running\"}\n\
-                 {\"slug\":\"b\",\"session\":\"lab:dotfiles-agent-9\",\"state\":\"running\"}\n\
-                 {\"slug\":\"c\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"queued\"}\n\
-                 {\"slug\":\"e\",\"session\":\"dotfiles-agent-3\",\"state\":\"running\"}\n",
-            ),
-        );
-        assert_eq!(s[0].item_ids, ["a"]);
-        assert!(
-            s[1].item_ids.is_empty(),
-            "a parked row is unparked, not cancelled"
-        );
-        assert!(s[2].item_ids.is_empty(), "same name on another server");
-
-        with_items(
-            &mut s,
-            &queue::parse(
-                "{\"slug\":\"d\",\"session\":\"hub:dotfiles-agent-3\",\"state\":\"running\"}\n",
-            ),
-        );
-        assert_eq!(s[2].item_ids, ["d"], "<server>:<session> names its server");
-        assert_eq!(s[0].item_ids, ["a"]);
-    }
-
-    #[test]
-    fn a_shared_session_lists_every_item_and_cancel_takes_the_last() {
-        let mut s = vec![live()];
-        with_items(
-            &mut s,
-            &queue::parse(
-                "{\"slug\":\"a\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"review\"}\n\
-                 {\"slug\":\"b\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"running\"}\n",
-            ),
-        );
-        assert_eq!(s[0].item_ids, ["a", "b"]);
-        assert_eq!(s[0].item_ids.last().map(String::as_str), Some("b"));
-    }
-
-    #[test]
-    fn an_item_that_recorded_its_window_joins_only_that_pane() {
-        let mut other = live();
-        other.window_id = "@8".into();
-        let mut s = vec![live(), other];
-        with_items(
-            &mut s,
-            &queue::parse(
-                "{\"slug\":\"a\",\"session\":\"lab:dotfiles-agent-3\",\"window\":\"@8\",\"state\":\"review\"}\n\
-                 {\"slug\":\"b\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"review\"}\n",
-            ),
-        );
-        assert_eq!(
-            s[0].item_ids,
-            ["b"],
-            "no window recorded: every pane of the session"
-        );
-        assert_eq!(s[1].item_ids, ["a", "b"]);
-    }
-
-    #[test]
-    fn an_item_added_by_hand_joins_the_session_it_names_by_id() {
-        let mut mine = live();
-        mine.session_id = "sid-9".into();
-        let mut other = live();
-        other.window_id = "@8".into();
-        other.session_id = "sid-8".into();
-        let mut s = vec![mine, other];
-        with_items(
-            &mut s,
-            &queue::parse(
-                "{\"slug\":\"h\",\"sessions\":\"sid-1 sid-9\",\"state\":\"running\"}\n\
-                 {\"slug\":\"q\",\"sessions\":\"sid-9\",\"state\":\"queued\"}\n",
-            ),
-        );
-        assert_eq!(s[0].item_ids, ["h"], "its id among the item's sessions");
-        assert!(
-            s[1].item_ids.is_empty(),
-            "another Claude session in the same tmux session"
-        );
     }
 
     #[test]

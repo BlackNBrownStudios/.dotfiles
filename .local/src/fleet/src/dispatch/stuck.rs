@@ -337,7 +337,7 @@ pub(super) fn park_on_ask(slug: &str, why: &str, states: &[&str]) -> Option<Stri
     let open = crate::ask::cli::list_open().ok()?;
     let tag = item_ask(slug, &it, &open);
     if tag.is_empty() {
-        return ask_answered_requeue(slug, &it, &state);
+        return ask_answered_requeue(&root(), slug, &it, &state);
     }
     ask_home(
         slug,
@@ -359,9 +359,14 @@ pub(super) fn park_on_ask(slug: &str, why: &str, states: &[&str]) -> Option<Stri
 /// answer to release: ar-8863 sat in review and was asked "retry or close?" every pass, each answered
 /// retry within seconds and none delivered (ar-9893). None, moving nothing, on an ask still pending,
 /// unread, or already delivered, or when the move was refused (its tag then comes off again).
-fn ask_answered_requeue(slug: &str, it: &Value, state: &str) -> Option<String> {
+fn ask_answered_requeue(
+    asked: &std::path::Path,
+    slug: &str,
+    it: &Value,
+    state: &str,
+) -> Option<String> {
     let id = key_text(it, "ask");
-    let ask = asks::read(&root(), &id)?;
+    let ask = asks::read(asked, &id)?;
     if ask.get("status") != "answered" {
         return None;
     }
@@ -480,5 +485,52 @@ mod tests {
             "approve+hold"
         );
         assert_eq!(option_words(&[]), "");
+    }
+
+    /// ask_answered_requeue of item t in review on ask a1, its file holding MORE, and the calls it made.
+    fn requeue(more: &str, item: &str, move_rc: i32) -> (Option<String>, Vec<String>) {
+        let d = fleet_base::test_util::Scratch::new("stuck-answered");
+        let text = format!("id: a1\nproject: p\nquestion: go?\noptions: retry|close\n{more}\n");
+        fleet_base::test_util::write(&d.join("p/a1.md"), &text);
+        let s = fleet_base::test_util::calls::Script::new();
+        s.ok("agent-queue set t", "")
+            .on("agent-queue move t queued", move_rc, "", "");
+        let it = fleet_base::json::parse(item).unwrap();
+        (ask_answered_requeue(&d.0, "t", &it, "review"), s.log())
+    }
+
+    const ANSWERED: &str =
+        "status: answered\nanswer: retry\nanswered_at: 2026-12-02T00:00:00Z\nanswered_by: judge";
+
+    #[test]
+    fn an_answer_no_run_has_heard_sends_the_item_back_with_its_ask() {
+        let (did, log) = requeue(ANSWERED, r#"{"ask":"a1"}"#, 0);
+        assert_eq!(
+            did.as_deref(),
+            Some("requeued with ask a1's answer (retry)")
+        );
+        let moved = "agent-queue move t queued --cause blocked --if review --why on ask a1";
+        assert_eq!(log[0], "agent-queue set t tags=ask/a1/retry/close");
+        assert_eq!(log[1], moved);
+        // A requeue from before the answer delivered nothing.
+        let early = r#"{"ask":"a1","requeued":"2026-12-01T00:00:00Z"}"#;
+        assert!(requeue(ANSWERED, early, 0).0.is_some());
+    }
+
+    #[test]
+    fn an_ask_still_open_or_already_heard_moves_nothing() {
+        let heard = r#"{"ask":"a1","requeued":"2026-12-03T00:00:00Z"}"#;
+        for (ask, item) in [
+            ("status: pending", r#"{"ask":"a1"}"#),
+            (ANSWERED, heard),
+            (ANSWERED, r#"{"ask":"a2"}"#),
+            (ANSWERED, "{}"),
+        ] {
+            assert_eq!(requeue(ask, item, 0), (None, vec![]), "{item}");
+        }
+        // A move the queue refused takes its tag off again: the item did not go back.
+        let (did, log) = requeue(ANSWERED, r#"{"ask":"a1","tags":"fix"}"#, 1);
+        assert_eq!(did, None);
+        assert_eq!(log.last().unwrap(), "agent-queue set t tags=fix");
     }
 }

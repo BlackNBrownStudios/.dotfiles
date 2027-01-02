@@ -840,4 +840,87 @@ mod tests {
         // NEGATIVE CONTROL: a machine with no room read has none
         assert_eq!(host_free(&pass, "x"), 0);
     }
+
+    #[test]
+    fn a_runners_own_room_is_read_afresh_with_nothing_taken() {
+        let mut pass = Pass {
+            fleet_host: "me".into(),
+            ..Pass::default()
+        };
+        pass.host_taken.insert("me".into(), 3);
+        fill_own_row(&mut pass, "4 1 50 2 ok");
+        assert_eq!(pass.host_room["me"], "4 1 50 2 ok");
+        // Filling the row keeps what this pass took; own_room is the start of a pass, so it clears it.
+        assert_eq!(host_free(&pass, "me"), 1);
+        assert_eq!(own_room(&mut pass, "4 1 50 2 ok"), Ok(0));
+        assert_eq!((pass.pace.units_free, pass.host_taken["me"]), (4, 0));
+    }
+
+    #[test]
+    fn a_kick_caches_its_reads_under_its_scratch_and_any_other_pass_does_not() {
+        let mut pass = Pass::default();
+        pass.run.kick = true;
+        assert_eq!(kick_cache(&pass, "room"), "");
+        pass.pace.scratch = "/s".into();
+        assert_eq!(kick_cache(&pass, "room"), "/s/kick-room");
+        pass.run.kick = false;
+        assert_eq!(kick_cache(&pass, "room"), "");
+    }
+
+    #[test]
+    fn the_account_rows_of_the_pick_are_read_once_and_the_gates_own_come_first() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.ok("room --json", "fresh\n");
+        let mut pass = Pass::default();
+        assert_eq!(acct_rows(&pass), "fresh");
+        pass.pace.pick_acct_rows = "pick".into();
+        assert_eq!(acct_rows(&pass), "pick");
+        pass.pace.acct_rows = "gate".into();
+        assert_eq!(acct_rows(&pass), "gate");
+        assert_eq!(s.count("room --json"), 1, "{:?}", s.log());
+    }
+
+    #[test]
+    fn an_account_read_with_no_answer_is_unread_and_keeps_no_rows() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.on("room --json", 1, "", "");
+        let mut pass = Pass::default();
+        pass.pace.acct_dir = "/old".into();
+        pass.pace.acct_past_pace = true;
+        assert_eq!(acct_room(&mut pass), 2);
+        let p = &pass.pace;
+        assert_eq!(p.acct_why, "claude-acct room --json gave no answer");
+        // The last pick's account is gone with it: a start would land on an account no read backs.
+        assert!(p.acct_dir.is_empty() && !p.acct_past_pace && p.acct_rows.is_empty());
+    }
+
+    #[test]
+    fn a_floor_with_nothing_it_lifts_stays_shut_and_asks_no_gate() {
+        // Every gate asks the machine, and this script answers none.
+        let _s = fleet_base::test_util::calls::Script::new();
+        let mut pass = Pass::default();
+        let short = r#"{"slug":"a","short":true}"#;
+        let plain = r#"{"slug":"a","tags":"validate"}"#;
+        let why = "held (agent-hold dispatch) by x";
+        for room in ["0", "-1", ""] {
+            assert_eq!(
+                short_floor_start(&mut pass, short, room, why),
+                Ok(FLOOR_SHUT)
+            );
+        }
+        assert_eq!(
+            short_floor_start(&mut pass, plain, "2", why),
+            Ok(FLOOR_SHUT)
+        );
+        // A review starts past the dispatch hold alone, and only a review does.
+        let load = "load 9";
+        assert_eq!(
+            review_floor_start(&mut pass, plain, "2", load),
+            Ok(FLOOR_SHUT)
+        );
+        assert_eq!(
+            review_floor_start(&mut pass, short, "2", why),
+            Ok(FLOOR_SHUT)
+        );
+    }
 }

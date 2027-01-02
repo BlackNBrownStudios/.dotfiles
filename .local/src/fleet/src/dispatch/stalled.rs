@@ -31,7 +31,7 @@ use std::process::{Command, Stdio};
 
 pub(super) const OPS: &Ops = &[
     ("sprint-stalled", &[], 0, |c| {
-        answer(sprint_stalled(&c.stdin_text()?))
+        answer(sprint_stalled(&sys::dir(), &c.stdin_text()?))
     }),
     ("requested-stalled", &["--ingest"], 0, |c| {
         let ingest = need(c, "--ingest")?;
@@ -231,13 +231,16 @@ fn sprint_open(board_text: &str, input: &str) -> Result<Vec<Value>, String> {
         return Ok(Vec::new());
     }
     let mut open = walk(input, board_text).map_err(|()| "the candidates walk failed")?;
-    open.retain(|r| {
-        r.at("sprint").as_f64() == Some(0.0)
-            && field(r, "owner") == "agent"
-            && field(r, "gate_wait").is_empty()
-            && field(r, "off").is_empty()
-    });
+    open.retain(free_to_start);
     Ok(open)
+}
+
+/// Whether a listed row is an agent's in an open sprint with no gate and no switch it waits on.
+fn free_to_start(r: &Value) -> bool {
+    r.at("sprint").as_f64() == Some(0.0)
+        && field(r, "owner") == "agent"
+        && field(r, "gate_wait").is_empty()
+        && field(r, "off").is_empty()
 }
 
 /// What one sample makes of the open sprint rows.
@@ -293,11 +296,10 @@ fn report_sprint(stalled: &[(&Value, i64)], min: i64) {
     ));
 }
 
-fn sprint_stalled(input: &str) -> Result<i32, String> {
-    let dir = sys::dir();
+fn sprint_stalled(dir: &std::path::Path, input: &str) -> Result<i32, String> {
     let seen_file = dir.join("sprint-stalled.tsv");
     let cannot = |e: std::io::Error| format!("{}: {e}", seen_file.display());
-    std::fs::create_dir_all(&dir).map_err(cannot)?;
+    std::fs::create_dir_all(dir).map_err(cannot)?;
     if paused() {
         let _ = std::fs::remove_file(&seen_file);
         emit("promote or dispatch is held (agent-hold), so no sprint row is stalled");
@@ -428,17 +430,13 @@ fn listed_row(c: &Value, plan: &std::cell::OnceCell<String>) -> String {
     }
 }
 
-/// Each row that is a stall, as its key and its line.
+/// Each row that is a stall over the walk's `listed` rows, as its key and its line.
 fn requested_lines(
     rows: &[Aged],
     reads: &Reads,
-    input: &str,
+    listed: Vec<Value>,
 ) -> Result<Vec<(String, String)>, String> {
-    let cands: HashMap<Id, Value> = walk(input, &reads.board_text)
-        .map_err(|()| "fleet-dispatch candidates failed")?
-        .into_iter()
-        .map(|c| (id_of(&c), c))
-        .collect();
+    let cands: HashMap<Id, Value> = listed.into_iter().map(|c| (id_of(&c), c)).collect();
     let off = var("DISPATCH_OFF_PROJECTS");
     let rows: Vec<&Aged> = rows
         .iter()
@@ -487,7 +485,8 @@ fn requested_stalled(input: &str, ingest: &str) -> Result<i32, String> {
         ));
         return Ok(0);
     }
-    let found = requested_lines(&rows, &reads, input)?;
+    let listed = walk(input, &reads.board_text).map_err(|()| "fleet-dispatch candidates failed")?;
+    let found = requested_lines(&rows, &reads, listed)?;
     if found.is_empty() {
         emit(format!("every requested row past {REQUESTED_MAX_H}h is started, queued, held on purpose or on an off project"));
         return Ok(0);
@@ -536,8 +535,13 @@ mod tests {
         };
         let old = r#""requested":true,"since":"2026-01-01","tags":["requested","hold/x"]"#;
         let board = json::parse(&format!(
-            r#"{{"rows":[{},{},{},{}]}}"#,
+            r#"{{"rows":[{},{},{},{},{},{},{},{}]}}"#,
             row("old", old),
+            // A tag asks as the field does, and the limit itself is past it.
+            row("edge", r#""tags":["requested"],"since":"2026-01-02""#),
+            row("unasked", r#""tags":["hold/x"],"since":"2026-01-01""#),
+            row("human", old).replace(r#""owner":"agent""#, r#""owner":"human""#),
+            row("done", old).replace(r#""state":"open""#, r#""state":"done""#),
             row("new", r#""tags":["requested"],"since":"2026-01-04""#),
             row("nodate", r#""requested":true,"since":"soon""#),
             row("theirs", old),
@@ -550,7 +554,13 @@ mod tests {
             .iter()
             .map(|a| (a.id.1.as_str(), a.hours, a.tags.join(" ")))
             .collect();
-        assert_eq!(ids, [("old", 96, "requested hold/x".to_string())]);
+        assert_eq!(
+            ids,
+            [
+                ("old", 96, "requested hold/x".to_string()),
+                ("edge", 72, "requested".to_string())
+            ]
+        );
         assert!(aged(&board, &askers, "q", now).is_empty());
     }
 
@@ -568,5 +578,229 @@ mod tests {
         got.sort();
         let want = [("g", "k-1"), ("g", "k-2"), ("h", "k-3")];
         assert_eq!(got, want.map(|(p, k)| (p.to_string(), k.to_string())));
+    }
+
+    fn v(s: &str) -> Value {
+        json::parse(s).unwrap()
+    }
+
+    fn ids(pairs: &[(&str, &str)]) -> HashSet<Id> {
+        let own = |(p, k): &(&str, &str)| (p.to_string(), k.to_string());
+        pairs.iter().map(own).collect()
+    }
+
+    #[test]
+    fn a_row_stalls_once_unowned_for_the_whole_window_since_its_first_sighting() {
+        let open = [
+            v(r#"{"project":"g","key":"old"}"#),
+            v(r#"{"project":"g","key":"young"}"#),
+            v(r#"{"project":"g","key":"new"}"#),
+            v(r#"{"project":"g","key":"taken"}"#),
+            v(r#"{"project":"g"}"#),
+        ];
+        let before = "g\told\t6400\ng\tyoung\t6401\ng\ttaken\t1\ng\tgone\t1\n";
+        let s = sight(&open, &ids(&[("g", "taken")]), before, 10_000, 60);
+        let stalled: Vec<(&str, i64)> = s
+            .stalled
+            .iter()
+            .map(|(r, age)| (field(r, "key"), *age))
+            .collect();
+        assert_eq!(stalled, [("old", 60)]);
+        // A row with a live item, and one that left the walk, count again from their next sighting.
+        assert_eq!(s.seen, "g\told\t6400\ng\tyoung\t6401\ng\tnew\t10000\n");
+    }
+
+    #[test]
+    fn a_sprint_line_names_what_keeps_the_row_and_its_last_verdict() {
+        let none = HashMap::new();
+        let line = |row: &str, last| sprint_line(&v(row), 90, "PLAN", last);
+        assert_eq!(
+            line(r#"{"project":"g","key":"k"}"#, Some(&none)),
+            "  k (g, 90 min); never judged"
+        );
+        assert_eq!(
+            line(
+                r#"{"project":"g","key":"k","uncommitted":1,"nobody":"tier 3","plan":true}"#,
+                None
+            ),
+            "  k (g, uncommitted, 90 min); no worker takes it: tier 3; PLAN; last verdict unread"
+        );
+        // NEGATIVE CONTROL: a committed row that is no plan names neither.
+        assert_eq!(
+            line(
+                r#"{"project":"g","key":"k","uncommitted":0,"plan":false}"#,
+                Some(&none)
+            ),
+            "  k (g, 90 min); never judged"
+        );
+    }
+
+    #[test]
+    fn only_an_agents_row_of_an_open_sprint_with_nothing_to_wait_on_is_free_to_start() {
+        let free = |more: &str| free_to_start(&v(&format!(r#"{{"owner":"agent"{more}}}"#)));
+        assert!(free(r#","sprint":0"#));
+        assert!(!free(""));
+        assert!(!free(r#","sprint":1"#));
+        assert!(!free(r#","sprint":0,"gate_wait":"waits on hold/x""#));
+        assert!(!free(r#","sprint":0,"off":"the stage is off""#));
+        assert!(!free_to_start(&v(r#"{"owner":"human","sprint":0}"#)));
+    }
+
+    #[test]
+    fn a_row_is_held_on_purpose_by_an_open_gate_a_switch_or_a_hold_tag() {
+        assert!(on_purpose(&v(r#"{"gate_wait":"waits on ask/a"}"#)));
+        assert!(on_purpose(&v(r#"{"off":"project off"}"#)));
+        assert!(on_purpose(&v(r#"{"gated":true,"gates":"hold/x"}"#)));
+        // NEGATIVE CONTROL: a gate that cleared, and a hold tag no gate reads, hold nothing.
+        assert!(!on_purpose(&v(r#"{"gated":true,"gates":"ask/a"}"#)));
+        assert!(!on_purpose(&v(r#"{"gated":false,"gates":"hold/x"}"#)));
+        assert!(!on_purpose(&v("{}")));
+    }
+
+    /// One gate clear, one pending and a hold, as `store gates` prints them.
+    const GATES: &str =
+        "\x1eask/ok\x1fclear\x1f\x1f\x1f\nask/open\x1fpending\x1f\x1f\x1f\nhold/x\x1fclear\x1f\x1f\x1f\n";
+
+    fn aged_row(key: &str, tags: &[&str]) -> Aged {
+        Aged {
+            id: ("g".into(), key.into()),
+            hours: 96,
+            tags: tags.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    #[test]
+    fn an_unlisted_row_is_a_stall_unless_its_own_gate_holds_it() {
+        let gates = candidates::Gates::parse(GATES);
+        let why = |tags: &[&str], project| unlisted_row(&aged_row("k", tags), &gates, project);
+        assert_eq!(why(&["requested", "ask/open"], None), None);
+        assert_eq!(why(&["hold/x"], None), None);
+        let listed = "dispatch does not list it, though it lists its project";
+        assert_eq!(why(&["requested", "ask/ok"], None).unwrap(), listed);
+        // A tag no gate line names is no gate, so it holds nothing.
+        assert_eq!(why(&["hold/unknown"], None).unwrap(), listed);
+        assert_eq!(
+            why(&[], Some("it is off")).unwrap(),
+            "dispatch does not list project g: it is off"
+        );
+    }
+
+    #[test]
+    fn a_plan_row_says_why_inbox_plan_is_off_only_when_it_is() {
+        let plain = "#plan, waits on inbox-plan";
+        let said = |rc: i32, err: &str| {
+            let s = fleet_base::test_util::calls::Script::new();
+            s.on("agentctl enabled inbox-plan", rc, "", err);
+            plan_wait()
+        };
+        assert_eq!(said(0, "warned"), plain);
+        assert_eq!(said(2, "no such runner"), plain);
+        assert_eq!(said(1, "off; by me\n"), format!("{plain}, but off, by me"));
+    }
+
+    #[test]
+    fn a_listed_row_reads_its_plan_runner_once_and_only_for_a_plan_row() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.on("agentctl enabled inbox-plan", 0, "", "");
+        let plan = std::cell::OnceCell::new();
+        let why = |row: &str| listed_row(&v(row), &plan);
+        assert_eq!(why("{}"), "listed and runnable, no pass started it");
+        assert_eq!(
+            why(r#"{"nobody":"tier 3","plan":true}"#),
+            "no worker takes it: tier 3"
+        );
+        assert_eq!(s.count("agentctl"), 0);
+        assert_eq!(why(r#"{"plan":true}"#), "#plan, waits on inbox-plan");
+        assert_eq!(why(r#"{"plan":true}"#), "#plan, waits on inbox-plan");
+        assert_eq!(s.count("agentctl"), 1);
+    }
+
+    #[test]
+    fn a_requested_row_queued_held_on_purpose_or_on_an_off_project_is_no_stall() {
+        let d = fleet_base::test_util::Scratch::new("stalled-requested");
+        let s = fleet_base::test_util::calls::Script::new();
+        s.env("VERDICTS", &d.join("none.jsonl").to_string_lossy())
+            .env("DISPATCH_OFF_PROJECTS", "off other");
+        let reads = Reads {
+            items: Vec::new(),
+            linked: ids(&[("g", "queued")]),
+            board_text: String::new(),
+            board: Value::Null,
+            gates: candidates::Gates::parse(GATES),
+        };
+        let mut rows: Vec<Aged> = ["free", "queued", "gated", "nobody"]
+            .iter()
+            .map(|k| aged_row(k, &[]))
+            .collect();
+        rows.push(Aged {
+            id: ("off".into(), "switched".into()),
+            hours: 96,
+            tags: Vec::new(),
+        });
+        let listed = [
+            r#"{"project":"g","key":"free"}"#,
+            r#"{"project":"g","key":"queued"}"#,
+            r#"{"project":"g","key":"gated","gate_wait":"waits on ask/a"}"#,
+            r#"{"project":"g","key":"nobody","nobody":"tier 3"}"#,
+            r#"{"project":"off","key":"switched"}"#,
+        ];
+        let found = requested_lines(&rows, &reads, listed.map(v).into()).unwrap();
+        let lines: Vec<&str> = found.iter().map(|(_, l)| l.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "  free (g, 96h): listed and runnable, no pass started it; never judged",
+                "  nobody (g, 96h): no worker takes it: tier 3; never judged",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_hold_someone_set_trips_neither_read_and_forgets_the_sprint_sightings() {
+        let d = fleet_base::test_util::Scratch::new("stalled-paused");
+        let seen = d.join("sprint-stalled.tsv");
+        std::fs::write(&seen, "g\tk\t1\n").unwrap();
+        let s = fleet_base::test_util::calls::Script::new();
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/factory/factory"
+        );
+        s.env("AGENT_FACTORY_DIR", fixture).on(
+            "agent-hold check",
+            1,
+            "held: dispatch since 1 by me: load",
+            "",
+        );
+        assert_eq!(sprint_stalled(&d.0, ""), Ok(0));
+        assert!(!seen.exists());
+        assert_eq!(requested_stalled("", ""), Ok(0));
+        // Nothing past the hold was read.
+        assert_eq!(s.count("agent-queue") + s.count("notes"), 0);
+    }
+
+    #[test]
+    fn a_stalled_read_that_cannot_answer_is_unreadable_and_never_all_clear() {
+        let d = fleet_base::test_util::Scratch::new("stalled-reads");
+        let workers = d.join("workers.json");
+        let board = r#"{"rows":[]}"#;
+        let why = |gates: &str, list: i32, board: &str| {
+            let s = fleet_base::test_util::calls::Script::new();
+            s.env("GATES_FAILED", gates)
+                .env("DISPATCH_WORKERS", &workers.to_string_lossy())
+                .on("agent-queue list --json", list, "", "")
+                .ok("notes board --json --waiting", board);
+            reads("").err().unwrap_or_default()
+        };
+        assert_eq!(why("gates: locked", 0, board), "gates: locked");
+        assert_eq!(why("", 1, board), "agent-queue list --json failed");
+        let unread = "notes board --json failed or has no rows";
+        assert_eq!(why("", 0, "{}"), unread);
+        std::fs::write(&workers, "{}").unwrap();
+        assert!(why("", 0, board).starts_with("no workers in "));
+        // NEGATIVE CONTROL: with a worker, every read answers.
+        std::fs::write(&workers, r#"{"w":{"max_tier":3}}"#).unwrap();
+        assert_eq!(why("", 0, board), "");
+        assert_eq!(answer(Err("x".into())), Ok(2));
+        assert_eq!(answer(Ok(1)), Ok(1));
     }
 }

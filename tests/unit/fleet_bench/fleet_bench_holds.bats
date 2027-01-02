@@ -79,17 +79,26 @@ cleanup() {
   printf '%s\n' "${@:5}" > "$GHD/files.$4"
 }
 
-@test "hold: a repo schedules-sync lists on Forgejo with another base is read under that name and base" {
+@test "hold: a repo schedules-sync lists on Forgejo with another base is read under that name and base, its merge recorded with the host or without" {
   hold_setup
   echo '[{"forge":"github","repo":"O/other","base":"trunk","host":null,"clone":null},
     {"forge":"forgejo","repo":"O/R","base":"master","host":"git.example.test","clone":null}]' > "$GHD/repos"
   sed -i 's|\[ "$1 $3 $4" = "runs --branch main" \]|[ "$1 $2 $3 $4" = "runs forgejo:o/r --branch master" ]|' "$SS_FIXTURE/ss.script"
-  cleanup hit -7200 5 aaa11111 .local/bin/tool
   ci 1 success zzz00000 -7300; ci 2 failure aaa11111 -7201
+  # agent-land records the host form, which the ledger itself does not know (ar-13619)
+  for repo in o/r git.example.test/o/r; do
+    : > "$ITEMS"
+    red_item hit done 'chore(x): hit' -7260 -7200 "$repo#5" aaa11111 ok 'cleanup tier3'
+    run "$SUBJECT_TRIAGE" triage --dry-run
+    assert_success
+    refute_output --partial 'is not in the run ledger'
+    assert_output --partial 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge hit'
+  done
+  # one repo in both spellings is one red naming both merges
+  red_item bare done 'chore(x): bare' -7260 -7200 'o/r#6' aaa11111 ok 'cleanup tier3'
   run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  refute_output --partial 'is not in the run ledger'
-  assert_output --partial 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge hit'
+  assert_equal "$(grep -c 'fix(hold): ci-aaa11111' <<<"$output")" 1
+  assert_line --regexp 'went red after cleanup merges .*hit .*bare|went red after cleanup merges .*bare .*hit'
 }
 
 @test "hold: a merge recorded under a moved repo's old slug is held against the main the ledger lists" {
@@ -331,12 +340,20 @@ liveness_runner() {
   liveness_runner tool2 O/R y
   cleanup near -7200 5 aaa11111 x
   cleanup near2 -7100 6 bbb22222 y
+  # a Forgejo merge carries its host, which the runner's checkout does not name (ar-13619)
+  echo '[{"forge":"github","repo":"O/R","base":"main","host":null},
+    {"forge":"forgejo","repo":"O/P","base":"main","host":"git.example.test"}]' > "$GHD/repos"
+  liveness_runner tool3 o/p v
+  red_item near3 done 'chore(x): near3' -7110 -7050 'git.example.test/o/p#4' fff66666 ok 'cleanup tier3'
+  echo v > "$GHD/files.fff66666"
+  sed -i 's#^  \*repos/o/r/commits/\*)#  *repos/git.example.test/o/p/commits/*|*repos/o/r/commits/*)#' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
+  grep -q 'example.test/o/p/commits' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
   cleanup miss -7000 9 eee55555 .local/bin/other
   cleanup after -600 7 ccc33333 z
   cleanup old -100000 8 ddd44444 w
   watch fleet-liveness TRIP -3600 urgent
   run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_line "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merges near (PR 5 at aaa11111), near2 (PR 6 at bbb22222): fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness #high"
+  assert_line "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merges near (PR 5 at aaa11111), near2 (PR 6 at bbb22222), near3 (PR 4 at fff66666): fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness #high"
   assert_line --regexp '^  symptom: check\(watch\): fleet-liveness tripped since '
   assert_equal "${#lines[@]}" 2
 }
