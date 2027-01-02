@@ -176,6 +176,17 @@ settle_fixture() {
 
 @test "reap settles a row whose #ask/ gate was answered another way: the human's skip drops it, their hold dates it, their other answer starts it, the judge's skip puts it on the decision sheet, a cancel asks again" {
   settle_fixture
+  # ar-13568: an answer of drop on a gate that names it drops the row in either lane; the judge's goes on the sheet
+  local d="$HOME/.agent/asks/game"
+  ask drop1 answered human approval '' 'drop: the plan covers it'
+  ask drop2 answered judge question credential_or_account 'drop'
+  ask move1 answered human question credential_or_account 'move'
+  printf 'options: drop|move\noption_notes: close it|a new board\n' | tee -a "$d/drop1.md" "$d/drop2.md" >> "$d/move1.md"
+  row game agent gm-21 "- [ ] feat(game): the old board $T #ask/drop1/drop/move <!-- id:gm-21 -->"
+  row game agent gm-22 "- [ ] feat(game): judge dropped $T #ask/drop2/drop/move <!-- id:gm-22 -->"
+  row game agent gm-23 "- [ ] feat(game): moved board $T #ask/move1/drop/move <!-- id:gm-23 -->"
+  row game human hm-21 "- [ ] feat(game): their old board $T #ask/drop1/drop/move <!-- id:hm-21 -->"
+  row game human hm-22 "- [ ] feat(game): their judged board $T #ask/drop2/drop/move <!-- id:hm-22 -->"
   row game agent gm-1 "- [ ] feat(game): xbox p3 $T #ask/hold1/b <!-- id:gm-1 -->"
   row game agent gm-2 "- [ ] feat(game): posthog counts $T #ask/skip1/a <!-- id:gm-2 -->"
   row game agent gm-3 "- [ ] feat(game): judge answered $T #ask/judge1/a <!-- id:gm-3 -->"
@@ -252,6 +263,13 @@ settle_fixture() {
   # before P15 the judge's skip dropped gm-3 (ar-7844)
   ! grep -q 'dropped game row gm-3' "$FLEET_DISPATCH_JOURNAL" || fail "the judge's skip dropped a row"
   grep -q 'put game row gm-3 on decision sheet sheet1: the judge answered "b: skip it" to ask judge1' "$FLEET_DISPATCH_JOURNAL"
+  # NEGATIVE CONTROL: before ar-13568 drop1 cleared the gate that names it, and a session started on ar-12999
+  grep -q '^- \[x\] feat(game): the old board .*dropped: the human answered "drop: the plan covers it" to ask drop1, which #ask/drop1/drop/move waited on' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] feat(game): judge dropped .*#ask/sheet1/line <!-- id:gm-22 -->' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] feat(game): moved board .*#ask/move1/drop/move <!-- id:gm-23 -->' <<<"$rows" || fail "$rows"
+  local theirs; theirs=$(cut -f2 "$NOTES_FIXTURE/rows.game.human")
+  grep -q '^- \[x\] feat(game): their old board .*dropped: the human answered' <<<"$theirs" || fail "$theirs"
+  grep -q '^- \[ \] feat(game): their judged board .*#ask/drop2/drop/move <!-- id:hm-22 -->' <<<"$theirs" || fail "$theirs"
   # a gate the answer releases and a human-sheet row are left alone
   grep -q '^- \[ \] feat(game): still waits .*#ask/hold1/a' <<<"$rows"
   grep -q '^- \[ \] feat(game): the human' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"

@@ -11,7 +11,6 @@ setup() {
   sandbox_init basic
 
   CHECK="$REPO_ROOT/.local/bin/project-stage-check"
-  export LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
   export PROJECT_MAP_FILE="$HOME/project-map.json"
   printf '{"paths":{},"trackers":{"default":{"system":"board"}}}\n' > "$PROJECT_MAP_FILE"
 }
@@ -66,22 +65,29 @@ shape() { run "$CHECK" plain --system docs; }
   assert_line --regexp '^PASS +docs +A root .AGENTS.md. comes with'
 }
 
-@test "doc shape: a README that only says the word standards fails, a file over 15 rules fails, a link or a short file passes" {
-  doc_shape_repo 'A standards file of at most 15 rules'
+@test "doc shape: a README that only says the word standards fails, a file of 15 rules fails, a link or a short file passes" {
+  doc_shape_repo 'A standards file of under 15 rules'
   printf '# plain\n\nOur standards are high.\n' > "$PLAIN/README.md"
   shape
-  assert_line --regexp '^FAIL +docs +A standards file of at most 15 rules'
+  assert_line --regexp '^FAIL +docs +A standards file of under 15 rules'
   mkdir -p "$PLAIN/docs"
-  for i in $(seq 16); do printf -- '- rule %s. Why: a reason\n' "$i"; done > "$PLAIN/docs/standards.md"
+  for i in $(seq 15); do printf -- '- rule %s. Why: a reason\n' "$i"; done > "$PLAIN/docs/standards.md"
   shape
-  assert_line --regexp '^FAIL +docs +A standards file of at most 15 rules'
+  assert_line --regexp '^FAIL +docs +A standards file of under 15 rules'
   sed -i '1d' "$PLAIN/docs/standards.md"
   shape
-  assert_line --regexp '^PASS +docs +A standards file of at most 15 rules'
+  assert_line --regexp '^PASS +docs +A standards file of under 15 rules'
   rm "$PLAIN/docs/standards.md"
   printf '# plain\n\nRules: [standards](/home/u/.local/src/docs/standards.md)\n' > "$PLAIN/README.md"
   shape
-  assert_line --regexp '^PASS +docs +A standards file of at most 15 rules'
+  assert_line --regexp '^PASS +docs +A standards file of under 15 rules'
+  # The two standards files this repo ships hold the line the check draws for every project.
+  local own
+  for own in standards skills; do
+    { echo '# own'; grep -E '^(- |[0-9]+\. )' "$REPO_ROOT/.local/src/docs/$own.md"; } > "$PLAIN/docs/standards.md"
+    shape
+    assert_line --regexp '^PASS +docs +A standards file of under 15 rules'
+  done
 }
 
 @test "doc shape: a troubleshooting heading in the README or a doc passes, none fails" {

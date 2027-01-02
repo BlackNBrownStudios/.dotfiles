@@ -13,7 +13,6 @@ setup() {
 
   CHECK="$REPO_ROOT/.local/bin/project-stage-check"
   DOCTOR=("$REPO_ROOT/.local/bin/project-map" doctor)
-  export LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
   export AGENT_DIR="$HOME/agent"
   mkdir -p "$AGENT_DIR/plans" "$AGENT_DIR/lessons" "$AGENT_DIR/sessions"
   printf 'draft dev alpha beta prod\n' > "$NOTES_FIXTURE/stages"

@@ -8,19 +8,14 @@ the playground's ingest.yml on the runner pool, a test in its PR or `scripts/tes
 
 Denied: a simple command, walked by forge-guard (`cd`, `;`, `&&`, `bash -c`, `eval`, its
 wrappers), whose program is `Unity`, `Unity.exe` or `unity-editor` (any path) with `-batchmode` or
-`-runTests` (any case), when this host is in WORKSTATIONS. A PreToolUse hook runs only for an agent's tool call
+`-runTests` (any case), when this host is in hooklib.WORKSTATIONS. A PreToolUse hook runs only for an agent's tool call
 (Claude or Codex), so it reads no CLAUDECODE: run.sh's test of it is for a shell. Allowed: a script that starts Unity
 itself (scripts/editor/unity-session.sh, run.sh: no hook sees inside a script), an editor with no batch flag, any
 other host, `ssh <host> Unity ...` (run elsewhere), and a person's own shell or a pool runner, which no hook sees.
 Fail-open: any error allows the command.
 """
-import os
-import socket
-
 import hooklib
 
-# home-config ansible/inventory.yml, group desktop_workstations: the machine the person sits at.
-WORKSTATIONS = {"cachyos-x8664-main"}
 UNITY = {"unity", "unity.exe", "unity-editor"}
 BATCH_FLAGS = {"-batchmode", "-runtests"}
 MSG = (
@@ -41,17 +36,12 @@ def batch_start(head, argv, env, cwd):
     return MSG.format(what="%s %s" % (head, flag)) if flag else None
 
 
-def on_workstation():
-    """True on a WORKSTATIONS host; UNITY_BATCH_GUARD_HOST stands in for this host's name in tests."""
-    return (os.environ.get("UNITY_BATCH_GUARD_HOST") or socket.gethostname().split(".")[0]) in WORKSTATIONS
-
-
 # gate: hook-unity-batch-guard
 def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
     global FORGE
     cmd = hooklib.bash_command(data)
-    if cmd is None or "unity" not in cmd.lower() or not on_workstation():
+    if cmd is None or "unity" not in cmd.lower() or not hooklib.on_workstation():
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
     return FORGE.reason(cmd, hooklib.cwd_of(data), batch_start, remote=hooklib.local_only)

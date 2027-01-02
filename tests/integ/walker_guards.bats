@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, empty-var, gh-login, host-power, remote-build, unity-batch, ansible-play,
+# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, empty-var, gh-login, host-power, remote-build, unity-batch, privileged-init, ansible-play,
 # shared-state, block-pip, block-poll, python-write-guard, skip) run in one process, each still refusing what it refused as its own hook. Each guard's
 # own cases are in its <name>_guard.bats; this checks the dispatch. The repos, the gh dir and the
 # cache are fixtures under the test dir; the other session is a real process holding a fixture id,
@@ -72,8 +72,10 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   chmod +x "$T/bin/agent-core"
   PATH="$T/bin:$PATH" run at /tmp 'ssh w1 cargo test'
   denied_by remote-build-guard
-  UNITY_BATCH_GUARD_HOST=cachyos-x8664-main run at /tmp 'Unity -batchmode'
+  HOOK_HOSTNAME=cachyos-x8664-main run at /tmp 'Unity -batchmode'
   denied_by unity-batch-guard
+  HOOK_HOSTNAME=cachyos-x8664-main run at /tmp 'docker run --privileged no-such-image /sbin/init'
+  denied_by privileged-init-guard
   mkdir -p "$T/hc/ansible" && : >"$T/hc/ansible/play"
   run at "$T/hc" 'ansible-playbook site.yml'
   denied_by ansible-play-guard
@@ -91,7 +93,7 @@ wrapped() {
   mkdir -p "$T/bin" "$T/hc/ansible" && : >"$T/hc/ansible/play"
   printf '#!/bin/sh\necho %s\n' "'{\"name\":\"w1\",\"dest\":\"u@w1\"}'" >"$T/bin/agent-core"
   chmod +x "$T/bin/agent-core"
-  PATH="$T/bin:$PATH" UNITY_BATCH_GUARD_HOST=cachyos-x8664-main python3 -B -c '
+  PATH="$T/bin:$PATH" HOOK_HOSTNAME=cachyos-x8664-main python3 -B -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import hooklib
@@ -123,6 +125,7 @@ guard_table() {
     host-power-guard /tmp 'ssh h sudo reboot' '' \
     remote-build-guard /tmp 'ssh w1 cargo test' '' \
     unity-batch-guard /tmp 'Unity -batchmode' '' \
+    privileged-init-guard /tmp 'docker run --privileged debian /sbin/init' '' \
     ansible-play-guard "$T/hc" 'ansible-playbook site.yml' '' \
     shared-state-guard /srv/walker-guards-fake 'git stash pop' '' \
     block-pip /tmp 'pip install x' '' \
@@ -173,7 +176,7 @@ for row in sys.stdin:
     "cat <<'EOF' | bash\n{}\nEOF" "bash <<'EOF'\nsh <<'IN'\n{}\nIN\nEOF" 'bash <<< {q}' >"$T/table"
   run wrapped denied <"$T/table"
   assert_success
-  assert_output "$((15 * 49)) commands"
+  assert_output "$((16 * 49)) commands"
 }
 
 @test "a command sent to another host is denied by each guard whose rule holds there (ar-13575)" {
@@ -209,12 +212,13 @@ for row in sys.stdin:
     remote-build-guard /tmp 'fleet-host-run w1 agent-core build run -- cargo test' \
     remote-build-guard /tmp "ssh h <<'EOF'\ncargo test\nEOF" \
     unity-batch-guard /tmp 'ssh w1 Unity -batchmode' \
+    privileged-init-guard /tmp 'ssh w1 docker run --privileged debian /sbin/init' \
     ansible-play-guard /tmp "ssh w1 'cd $T/hc && ansible-playbook site.yml'" \
     python-write-guard /tmp "ssh w1 python3 - <<'EOF'\nopen(\"/w/.env\", \"w\").write(\"x\")\nEOF" \
     scratch-rm-guard /tmp "ssh w1 rm -rf $XDG_CACHE_HOME/tool" >"$T/table"
   run wrapped passes <"$T/table"
   assert_success
-  assert_output '18 commands'
+  assert_output '19 commands'
 }
 
 @test "a guard run alone, as a hook of its own, loads forge-guard and still denies" {

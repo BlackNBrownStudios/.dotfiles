@@ -23,7 +23,7 @@ look,ui                                     Look and UI
 
 tmux,fleet-sessions,fleet,fleet-shepherd,fleet-dispatch,agent-mqtt   Fleet boards and shepherd
 fleet-bench,briefing,agent-ask              Metrics, asks and briefing
-agentctl,agent-run,agent-proof,meeting-ingest  agentctl runners
+agentctl,agent-run,meeting-ingest  agentctl runners
 session-outcomes,hooks,stop-hook,dream,agent  Hooks, outcomes and dream
 skills,rules,claude,kb                      Skills and rules
 waybar,hypr                                 Desktop

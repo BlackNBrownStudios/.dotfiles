@@ -1207,7 +1207,7 @@ $(date -d '2026-10-28 07:00' +%s)"
   [ "$night" -eq $((asks + 1)) ]
 }
 
-@test "agents.runners headline: a night with no bad or waiting verdict says all ok; each flagged class counts in agent-proof.sh's order, a zero left out" {
+@test "agents.runners headline: a night with no bad or waiting verdict says all ok; each flagged class counts in the verdicts' order, a zero left out" {
   mkdir -p "$DAYLOG_AGENTS_DIR"
   run_row '2026-10-27 22:00' dream WORKED
   run_row '2026-10-28 03:00' inbox-triage NOOP

@@ -40,6 +40,16 @@ def cwd_of(data):
     return data.get("cwd") or os.getcwd()
 
 
+# home-config ansible/inventory.yml, group desktop_workstations: the machine the person sits at.
+WORKSTATIONS = {"cachyos-x8664-main"}
+
+
+def on_workstation():
+    """True on a WORKSTATIONS host; HOOK_HOSTNAME stands in for this host's name in tests."""
+    import socket
+    return (os.environ.get("HOOK_HOSTNAME") or socket.gethostname().split(".")[0]) in WORKSTATIONS
+
+
 _SCRATCH = None  # the scratch roots, normalised and resolved, built on first need
 
 

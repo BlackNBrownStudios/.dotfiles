@@ -489,6 +489,108 @@ fn a_gated_board_takes_the_persons_ci_row_and_shepherds_shared_red_row() {
     );
 }
 
+/// release-cut's row for its release PR, as `prepare_row` (fleet release_cut/cut.rs) words it.
+const PREPARE: &str = "run(release): prepare game v1.2.0: open and land its release PR from develop to main, up to the owner's ship command; main is at 1.1.0 #size/s";
+
+/// release-cut's one row per version passes on the direct door from release-cut alone, and under
+/// no other release title.
+#[test]
+fn a_gated_board_takes_release_cuts_release_pr_row_from_release_cut_alone() {
+    let h = Home::new("gate-release-pr");
+    h.gate();
+    let runner = |name| vec![("AGENTCTL_NAME", name), TRIAGE_OFF];
+    let add = |env: &[(&str, &str)], row: &str| {
+        add_as(
+            &h,
+            env,
+            &[
+                "--why",
+                "release-needs",
+                "--detail",
+                GOAL,
+                "--detail",
+                CHECK,
+            ],
+            row,
+        )
+    };
+    for (env, row) in [
+        // A session's title is held to 80 chars first, so its copy is a short one.
+        (
+            vec![HAND, TRIAGE_OFF],
+            "run(release): prepare game v1.2.0: open and land its release PR #size/s",
+        ),
+        (runner("release-window"), PREPARE),
+        (runner("shepherd"), PREPARE),
+        (
+            runner("release-cut"),
+            "run(release): ship game v1.2.0 to the default branch #size/s",
+        ),
+        (
+            runner("release-cut"),
+            "fix(release): prepare game v1.2.0 by hand #size/s",
+        ),
+    ] {
+        let o = add(&env, row);
+        assert_eq!(
+            o.status.code(),
+            Some(6),
+            "{env:?} {row}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    ok(&add(&runner("release-cut"), PREPARE));
+    let board = h.sheet();
+    assert_eq!(ids(&board).len(), 1, "{board}");
+    assert!(board.contains("prepare game v1.2.0"), "{board}");
+}
+
+/// Inbox-triage files the same row, as written, from a `#from/release-cut` line alone.
+#[test]
+fn a_gated_board_files_release_cuts_release_pr_line_and_no_other_writers() {
+    let h = Home::new("gate-release-pr-file");
+    h.gate();
+    // Each line as the outbox keeps it, its goal and check under it.
+    let line = |from: &str, row: &str| {
+        format!("- #agent #from/{from} {row} #why/release-needs #high\n  {GOAL}\n  {CHECK}\n")
+    };
+    let inbox = [
+        line("abcdef01", PREPARE),
+        line("fleet-bench", PREPARE),
+        line("release-cut", "run(release): ship game v1.2.0 #size/s"),
+        line("release-cut", PREPARE),
+    ]
+    .concat();
+    fs::write(
+        h.0.join("notes/projects/current/demo/README.md"),
+        format!("# demo\nVersion: v0.1.0\n\n## Inbox\n{inbox}\n## Tasks\n"),
+    )
+    .unwrap();
+    let file = |pick: &str| h.run(&["ptask", "demo", "file", pick, "--owner", "agent"]);
+    for pick in [
+        "abcdef01 run(release)",
+        "fleet-bench run(release)",
+        "release-cut run(release): ship",
+    ] {
+        let o = file(pick);
+        assert_eq!(
+            o.status.code(),
+            Some(6),
+            "{pick}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    ok(&file("release-cut run(release): prepare"));
+    let board = h.sheet();
+    assert_eq!(ids(&board).len(), 1, "{board}");
+    let inbox = board.split("## Tasks").next().unwrap();
+    assert!(
+        !inbox.contains("#from/release-cut run(release): prepare")
+            && inbox.contains("#from/abcdef01"),
+        "only release-cut's line left the inbox: {board}"
+    );
+}
+
 /// Inbox-triage filing a session's outbox line holds the same kinds: only the person's line and
 /// shepherd's shared-red line pass.
 #[test]

@@ -30,6 +30,17 @@ pub struct Event<'a> {
 /// chain_event: `notes ingest record --stage <stage> --action <action> --from <from> <flags> -- <text>`,
 /// stdout dropped; a failure is one stderr line naming notes' own why.
 pub fn chain_event(stage: &str, action: &str, from: &str, text: &str, flags: &[(&str, &str)]) {
+    chain_recorded(stage, action, from, text, flags);
+}
+
+/// chain_event, saying whether the record took: a caller that must say a fact once writes its mark on true.
+pub fn chain_recorded(
+    stage: &str,
+    action: &str,
+    from: &str,
+    text: &str,
+    flags: &[(&str, &str)],
+) -> bool {
     let or_dash = |s: &str| {
         if s.is_empty() {
             "-".to_string()
@@ -51,7 +62,7 @@ pub fn chain_event(stage: &str, action: &str, from: &str, text: &str, flags: &[(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     let err = match fleet_base::output(&mut cmd) {
-        Ok(o) if o.status.success() => return,
+        Ok(o) if o.status.success() => return true,
         Ok(o) => String::from_utf8_lossy(&o.stderr)
             .trim_end_matches('\n')
             .to_string(),
@@ -63,6 +74,7 @@ pub fn chain_event(stage: &str, action: &str, from: &str, text: &str, flags: &[(
         &err
     };
     eprintln!("chain_event: {stage} {action} not recorded: {err}");
+    false
 }
 
 /// The event's record, with the wake an add to the queue or a close sends: the fleet-dispatch kick's

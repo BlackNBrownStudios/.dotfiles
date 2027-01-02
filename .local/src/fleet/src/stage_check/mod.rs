@@ -526,7 +526,7 @@ pub(crate) fn front_page(lab: &str) -> R<String> {
     );
     let page = out.trim_end_matches('\n');
     if rc != 0 || page.is_empty() {
-        eprintln!("lab_front_page: notes projects --front-page printed no path for {lab}");
+        eprintln!("notes projects --front-page printed no path for {lab}");
         return Err(2);
     }
     Ok(page.to_string())

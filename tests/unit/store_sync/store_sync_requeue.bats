@@ -110,3 +110,29 @@ only_copy() { git -C "$1" ls-tree -r --name-only master -- queue | grep "/$2\.md
   run show "$ORIGIN" queue/running/back.md
   assert_line 'session: s'
 }
+
+# ar-12226: the workstation reopened the closed item for its session, which kept the started: of before the close, and
+# razer-laptop promoted its row again, so the merge conflicted on every sync and dispatch held every start for 9 minutes.
+@test "a closed item one host reopened to run and another to queued stays with its run, whichever host merges, and keeps both sides' edits (ar-13548)" {
+  local run=(started:\ 2026-12-22T10:25:43Z session:\ s) m day=done/2026-12-22 n
+  peer a
+  for n in first second; do stamped a "$day" "$n" "${run[@]}" 'status: cancelled' 'finished: 2026-12-22T10:30:00Z'; done
+  on a --now >/dev/null; peer b
+  rm "$SANDBOX"/{a,b}/queue/"$day"/{first,second}.md
+  # Each host holds the run of one item and the queued copy of the other.
+  stamped a queued first 'requeued: 2026-12-22T10:34:31Z' 'tags: asked'; stamped b running first "${run[@]}" 'open_pr: o/r#7'
+  stamped b queued second 'requeued: 2026-12-22T10:34:31Z' 'tags: asked'; stamped a review second "${run[@]}" 'open_pr: o/r#7'
+  on a --now >/dev/null
+  run on b --now
+  assert_success
+  for m in first:running second:review; do
+    n="${m%:*}"
+    run only_copy "$ORIGIN" "$n"
+    assert_output "queue/${m#*:}/$n.md"
+    run show "$ORIGIN" "queue/${m#*:}/$n.md"
+    assert_line 'session: s'
+    assert_line 'open_pr: o/r#7'
+    assert_line 'tags: asked'
+    refute_line --partial 'status:'
+  done
+}

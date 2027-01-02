@@ -331,8 +331,14 @@ pub(super) fn taken_mark(closes: &[&str]) -> String {
     }
 }
 
-fn is_mark(l: &str) -> bool {
+pub(super) fn is_mark(l: &str) -> bool {
     l.trim().starts_with(TAKEN_MARK)
+}
+
+/// A row's detail lines as its own words and the phase brief on it: apart after the last mark line, and with
+/// no mark all of them are the brief's.
+pub(super) fn split_taken(lines: &[String]) -> (&[String], &[String]) {
+    lines.split_at(lines.iter().rposition(|l| is_mark(l)).map_or(0, |i| i + 1))
 }
 
 /// The rows (space-separated ids) the last mark line in `task` says its phase closes, empty with none.
