@@ -79,12 +79,17 @@ mod tests {
 
     #[test]
     fn a_splice_writes_only_a_whole_block_that_differs() {
+        use std::os::unix::fs::MetadataExt;
         let dir = fleet_base::test_util::Scratch::new("lab-splice");
         let file = dir.join("s.md");
         std::fs::write(&file, "top\n<A>\nold\n</A>\nend\n").unwrap();
         let go = |block: &str| splice_block(&file, "<A>", "</A>", block);
         assert_eq!(go("<A>\nnew\n</A>\n"), Ok("changed"));
+        // a write renames a new file into place, so an unwritten one keeps its inode
+        let inode = || file.metadata().unwrap().ino();
+        let before = inode();
         assert_eq!(go("<A>\nnew\n</A>"), Ok("same"));
+        assert_eq!(inode(), before);
         for cut in ["", "<A>\nnew\n"] {
             assert!(go(cut).unwrap_err().contains("lacks"));
         }
