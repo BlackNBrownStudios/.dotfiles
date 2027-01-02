@@ -741,7 +741,6 @@ pub fn retext(
     systems: Option<&str>,
     writer: &Writer,
 ) -> Result<i32> {
-    let RowEdit { p, name, pick, .. } = e;
     let (text, append) = edit_words(text, append)?;
     let rewrite;
     let (text, details): (Option<&str>, &[String]) = if was {
@@ -771,11 +770,6 @@ pub fn retext(
     if let Some(t) = text {
         refuse_text_change(e, t)?;
     }
-    if has_details {
-        if let Some(rc) = write_details(e, details, no_words)? {
-            return Ok(rc);
-        }
-    }
     let new_row = |l: &str| {
         let new = match (text, append) {
             (Some(t), _) => carry_sizing(&md::task_text(l), t),
@@ -784,12 +778,29 @@ pub fn retext(
         };
         Some(md::retext_task(l, &new))
     };
-    refuse_rewrite(p, name, pick, writer, |l| new_row(l).unwrap_or_default())?;
+    if !no_words {
+        refuse_new_words(e, writer, |l| new_row(l).unwrap_or_default())?;
+    }
+    if has_details {
+        if let Some(rc) = write_details(e, details, no_words)? {
+            return Ok(rc);
+        }
+    }
     Ok(edit(e, "edited", None, new_row)?.0)
 }
 
+/// Every refusal of a row's new words, run before its details are written, so a refused edit
+/// writes nothing.
+fn refuse_new_words(e: RowEdit, writer: &Writer, new_row: impl Fn(&str) -> String) -> Result<()> {
+    refuse_rewrite(e.p, e.name, e.pick, writer, &new_row)?;
+    match picked_row(e.p, e.name, e.pick)? {
+        Some((_, row)) => refuse_row_edit(&row, &written(&row, new_row(&row))),
+        None => Ok(()),
+    }
+}
+
 /// The words of `--text` and `--append` ([`row_words`]). Checked here as well as in
-/// [`refuse_row_edit`], since the details and a `--link` epic are written before that guard runs.
+/// [`refuse_row_edit`], since a `--link` epic is written before that guard runs.
 fn edit_words<'a>(
     text: Option<&'a str>,
     append: Option<&'a str>,

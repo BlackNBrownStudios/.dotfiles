@@ -640,6 +640,9 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
         retext(v.row(&held), t, None, &[], false, None, w)
     };
     refused(words("fix(a): committed row #v0.1.1", &session));
+    // Nor does a detail given with the refused words.
+    let (t, why) = (Some("fix(a): committed row #v0.1.1"), ["why: late".into()]);
+    refused(retext(v.row(&held), t, None, &why, false, None, &session));
     assert_eq!(v.read(), before, "a refusal writes nothing");
     // New words that keep the priority and the version aim are an edit like any other.
     assert_eq!(words("fix(a): the committed row", &item).unwrap(), 0);
@@ -1002,6 +1005,35 @@ fn a_reopen_that_drops_holds_loses_the_at_gate_a_plain_one_keeps() {
 
 /// A line break ended the row early and left its `<!-- id: -->` on the next line, where no pick
 /// finds it.
+/// The detail is written before the row, so words the row may not hold are refused before both.
+#[test]
+fn a_refused_edit_writes_no_detail() {
+    let v = vault("edit-refused-detail", "", AT_ROW);
+    let before = v.read();
+    let one = Pick::Id("sc-1".into());
+    let why = ["why: a note".to_string()];
+    let go = |more: &str| {
+        retext(
+            v.row(&one),
+            None,
+            Some(more),
+            &why,
+            false,
+            None,
+            &Writer::human(),
+        )
+    };
+    go("#p1").expect_err("no such priority");
+    assert_eq!(v.read(), before, "a refused edit wrote nothing");
+    // NEGATIVE CONTROL: words the row may hold land with the detail.
+    assert_eq!(go("in the morning").unwrap(), 0);
+    let now = v.read();
+    assert!(
+        now.contains("in the morning") && now.contains("why: a note"),
+        "{now}"
+    );
+}
+
 #[test]
 fn an_edit_refuses_a_line_break_and_writes_nothing() {
     let v = vault("line-break", "", AT_ROW);
