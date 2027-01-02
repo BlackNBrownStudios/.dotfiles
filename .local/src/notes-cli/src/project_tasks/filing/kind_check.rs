@@ -43,7 +43,7 @@ pub(super) fn self_filed_refusal(
         Some(why) => Some(why),
         None => crate::gate::refusal(canon, row, want)?,
     };
-    Ok(why.filter(|_| !crate::gate::pass_admits(p, writer.from.as_deref(), row)))
+    Ok(why.filter(|_| !crate::gate::pass_admits(p, writer.from.as_deref(), row, None)))
 }
 
 /// The refusal of `row`, filed from the session line `line` of item `from` onto the board at

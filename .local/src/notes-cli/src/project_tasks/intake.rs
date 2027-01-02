@@ -305,7 +305,7 @@ fn board_or_nothing(p: &Profile, d: &Draft, row: &str, inbox: bool) -> Result<Op
             None => return Ok(None),
         },
     };
-    if crate::gate::pass_admits(p, writer.from.as_deref(), row) {
+    if crate::gate::pass_admits(p, writer.from.as_deref(), row, None) {
         return Ok(None);
     }
     eprintln!("{why}; it is --board-only, so it was not sent to the outbox either");

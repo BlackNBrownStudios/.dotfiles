@@ -534,7 +534,7 @@ pub(super) fn followup_refusal(
             health,
         )?;
         if let Some(why) = why {
-            if !crate::gate::pass_admits(p, from.as_deref(), row) {
+            if !crate::gate::pass_admits(p, from.as_deref(), row, Some(&line.text)) {
                 return Ok(Some(why));
             }
         }

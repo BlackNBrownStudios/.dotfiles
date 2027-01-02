@@ -43,7 +43,7 @@ use anyhow::Result;
 
 mod ask_gate;
 #[cfg(test)]
-pub(crate) use ask_gate::tests::with_gate;
+pub(crate) use ask_gate::tests::{said as gate_said, with_gate};
 pub(crate) use ask_gate::{is_ask_gate, waits_on_ask};
 
 /// What `ptask add` and `ptask file` exit with when the gate or the pause refuses a row: nothing was
@@ -357,10 +357,11 @@ const SPLIT: [&str; 1] = ["epic-turn"];
 /// on ([`waits_on_ask`]), whoever filed it. `from` is the queue
 /// item the row came from: an outbox line's `#from/` when triage files it, or the writer itself
 /// when it files its own row while inbox-triage is off, so both doors admit one set of rows.
-pub(crate) fn pass_admits(p: &Profile, from: Option<&str>, row: &str) -> bool {
+/// `line` is the outbox line being filed, none for a row its writer files now.
+pub(crate) fn pass_admits(p: &Profile, from: Option<&str>, row: &str, line: Option<&str>) -> bool {
     let from = from.map(str::to_lowercase);
     from.is_some_and(|f| split_admits(p, &f, row) || verify_gap(p, &f, row))
-        || waits_on_ask(row).unwrap_or_else(|e| {
+        || waits_on_ask(p, row, line).unwrap_or_else(|e| {
             eprintln!("its #ask/ gate was not read, so it admits nothing: {e:#}");
             false
         })
@@ -942,15 +943,16 @@ mod tests {
         let from = Some("pi5-master-cut-ci-api-load-p1");
         assert!(refusal_in(&t, &list(), "home-config", p1b, None).is_some());
         assert!(
-            pass_admits(&p, from, p1b),
+            pass_admits(&p, from, p1b, None),
             "the phase's own remainder is filed"
         );
         // NEGATIVE CONTROLS: the same line from an item no plan filed, and a fault from the phase.
-        assert!(!pass_admits(&p, Some("some-item"), p1b));
+        assert!(!pass_admits(&p, Some("some-item"), p1b, None));
         assert!(!pass_admits(
             &p,
             from,
-            "- [ ] fix(k3s): a flake #normal #why/fault"
+            "- [ ] fix(k3s): a flake #normal #why/fault",
+            None
         ));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -975,7 +977,7 @@ mod tests {
         let t = admission::fixture();
         let refused = |row: &str| {
             refusal_in(&t, &list(), "agent-runtime", row, None)
-                .filter(|_| !pass_admits(&p, Some("ar-5604"), row))
+                .filter(|_| !pass_admits(&p, Some("ar-5604"), row, None))
         };
         let fault = "- [ ] fix(hub): the clock test flakes #normal #why/fault";
         let why = refused(fault).expect("a plan phase's normal fault is admitted");
@@ -984,7 +986,7 @@ mod tests {
         // passes only by its plan phase, not from an item no plan filed.
         let epic_turn = "- [ ] feat(x): the next step #normal #why/epic-turn";
         assert_eq!(refused(epic_turn), None);
-        assert!(!pass_admits(&p, Some("ar-9"), epic_turn));
+        assert!(!pass_admits(&p, Some("ar-9"), epic_turn, None));
         assert_eq!(
             refused("- [ ] fix(hub): the clock stops every night #high #why/runtime-fault"),
             None

@@ -492,9 +492,9 @@ fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'st
     {
         return Ok(Some("a gap a verify pass found in its epic"));
     }
-    // So does a row held on an ask.
+    // So does a row held on an ask, filed when its session line was captured.
     for t in std::iter::once(text).chain(line) {
-        if crate::gate::waits_on_ask(t)? {
+        if crate::gate::waits_on_ask(p, t, line.or(Some(text)))? {
             return Ok(Some("it waits on the answer to its #ask/"));
         }
     }
