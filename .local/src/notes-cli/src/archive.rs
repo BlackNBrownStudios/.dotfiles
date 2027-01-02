@@ -101,8 +101,7 @@ fn process_month(p: &Profile, log: &Logger, year: i32, month: u32, dry_run: bool
     fs::create_dir_all(&archive_dir)
         .with_context(|| format!("creating archive dir {}", archive_dir.display()))?;
     for note in &notes {
-        let name = note.file_name().expect("a daily note is a named file");
-        let dest = archive_dir.join(name);
+        let dest = archive_dir.join(note.file_name().expect("a daily note is named"));
         move_file(note, &dest)?;
     }
 

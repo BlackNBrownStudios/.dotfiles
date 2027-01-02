@@ -137,11 +137,11 @@ pub fn field(row: &str, i: usize) -> &str {
 }
 
 /// What the tests of this crate and of its dependents share.
-#[cfg(any(test, feature = "fixtures"))]
 #[allow(
     clippy::unwrap_used,
     reason = "test code behind a feature, which clippy's test exemption does not reach"
 )]
+#[cfg(any(test, feature = "fixtures"))]
 pub mod test_util {
     pub mod calls;
     pub mod sub;
