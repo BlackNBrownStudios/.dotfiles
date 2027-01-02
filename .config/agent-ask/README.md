@@ -41,7 +41,7 @@ When the human types into a session, the UserPromptSubmit hook `agent-ask settle
 - An ask with no options takes the reply as its answer, unless it is a question or slash command.
 - Any other reply cancels the ask as `replied in session` and prints one `agent-ask: ask <id> ... was cancelled` line, which `settle-hook` hands the session; it answers in chat and posts again only when a later step changes the question.
 - A message sent while the turn that posted the ask still runs only answers it by picking an option: the human may not have seen it. Any other leaves it pending and says so.
-- Some asks stay as they are. A prompt the fleet typed (`.config/agent-panel/typed-prefixes.conf`: `/wind-down`, a restore, a dispatch brief, a resume, a board's `Answer to ask <id>:`) or one the harness submitted (`.config/agent-panel/harness-prefixes.conf`: a task notification, a peer's message, an idle or delivery notice) settles nothing. A parked ask settles only on a picked option. A reply that would cancel (the case above) leaves an ask a queue item waits on pending, and only takes this session off a shared blocker ask.
+- Some asks stay as they are. A prompt the fleet typed (`.config/agent-panel/typed-prefixes.conf`) or the harness submitted (`.config/agent-panel/harness-prefixes.conf`) settles nothing. A parked ask settles only on a picked option. A reply that would cancel leaves pending an ask that a queue item or an open `#ask/<id>` board row waits on (an unreadable board counts), and tells the session to record the human's answer in their words; cancelled, it was posted again (ar-13070). It only takes this session off a shared blocker ask.
 - It also reviews a judge answer ("The answer judge" below).
 
 ## Design: async is primary

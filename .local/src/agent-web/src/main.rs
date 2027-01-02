@@ -253,7 +253,10 @@ fn main() -> Result<()> {
             clippy::disallowed_methods,
             reason = "its children and libraries read it too; no thread has started yet"
         )]
-        std::env::remove_var(v);
+        // SAFETY: main has started no thread yet, so nothing else reads the environment.
+        unsafe {
+            std::env::remove_var(v)
+        };
     }
     heap::runtime()?.block_on(serve())
 }

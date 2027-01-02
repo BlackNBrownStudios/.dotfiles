@@ -11,6 +11,7 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 
 /// The longest title a view shows, in chars.
+// limit(size): one title on a page; a longer one is cut, never refused
 pub const TITLE_MAX: usize = 100;
 
 /// The most words a [`title`] keeps before it is cut.

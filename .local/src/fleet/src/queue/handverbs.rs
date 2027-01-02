@@ -22,7 +22,7 @@ const REQUEUE_USAGE: &str = "usage: agent-queue requeue <slug> --hold <resource>
 const HANDOFF_USAGE: &str = "usage: agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]";
 const HANDOFF_START_USAGE: &str = "usage: agent-queue handoff-start <session id>";
 /// AGENT_HANDOFF_MAX unset: the handoffs one item may make before its run finishes where it is.
-const HANDOFF_MAX: u64 = 2; // mechanism: the bash body's default, AGENT_HANDOFF_MAX overrides it
+const HANDOFF_MAX: u64 = 2; // limit(cost): each handoff buys one more session start; past it the run goes on where it is
 
 /// requeue's tags: `hold/<res>` added once (a hold on `res` already there counts), and with a class,
 /// every desk: class replaced by that one (one class per item).

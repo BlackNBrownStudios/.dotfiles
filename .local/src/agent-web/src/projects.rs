@@ -84,7 +84,7 @@ const PAGE_WAIT: Duration = Duration::from_millis(1500);
 
 /// The most projects kept at once; past it the kept pages are dropped, so a name typed into the
 /// URL cannot grow the map without bound.
-const PAGES_MAX: usize = 64; // mechanism: a memory bound above the project count
+const PAGES_MAX: usize = 64; // limit(size): pages kept in memory, above the project count
 
 /// What one read of a page keeps: the JSON the page route answers, and the `Page` the project's
 /// lists (`project_lists`) narrow, so a keystroke in a list's search box never re-runs the page's reads.

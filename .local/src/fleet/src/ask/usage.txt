@@ -121,7 +121,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       close every pending ask a Claude session owns (the
                                       UserPromptSubmit hook): answered when the text picks an
                                       option (ask/reply.rs picked_option) or the ask has none, pending when
-                                      it only names one, else cancelled
+                                      it only names one or a queue item or board row waits on it, else
+                                      cancelled
   agent-ask settle-hook answered      the UserPromptSubmit hook: settle-session for the session in
                                       the payload on stdin, skipping a prompt the transcript records
                                       as scheduled; prints only the cancel notices, always exits 0

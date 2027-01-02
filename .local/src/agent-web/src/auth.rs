@@ -35,6 +35,7 @@ pub const NEXT_COOKIE: &str = "__Host-agent_web_next";
 /// The nonce a host sets as it sends a signed-out browser to the front site; its handoff code is
 /// bound to it, so only the browser that asked can redeem the code.
 pub const HANDOFF_COOKIE: &str = "__Host-agent_web_handoff";
+// limit(size): one path kept in a cookie; a longer one signs in to `/`
 pub const NEXT_MAX: usize = 512;
 const SESSION_TTL_SECS: u64 = 90 * 24 * 3600;
 const STATE_TTL_SECS: u64 = 600;

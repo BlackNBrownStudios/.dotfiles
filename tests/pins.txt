@@ -3,8 +3,8 @@
 # (tests/pr-files.sh). List only tests that pin the path's own calls (a stub that asserts
 # its exact gh or git command text) or run its code through a program they name instead (agent-land runs
 # agent-core forge), which a change there breaks without the PR editing them. Keep it small: a line costs every
-# PR that changes its path. Every path and target must exist (unit/ci_gate.bats). A `!<tier>/<file>.bats` target never runs: it
-# names the path only to stub it or assert its text, and it answers unit/ci_gate.bats's every-file-that-names-it case.
+# PR that changes its path. Every path and target must exist (unit/pins.bats). A `!<tier>/<file>.bats` target never runs: it
+# names the path only to stub it or assert its text, and it answers unit/pins.bats's every-file-that-names-it case.
 # Why: #7249 changed forge-pr.sh's PR files jq (now src/forge_pr/files.rs), its PR ran no agent_land file, and the merge queue failed
 # agent_land_body_shape.bats (run 52521015586, ar-11991).
 .local/src/fleet/src/forge_pr/  unit/agent_land/ unit/fleet_dispatch/fleet_dispatch_adopt.bats unit/fleet_dispatch/fleet_dispatch_rank.bats unit/fleet_dispatch/fleet_dispatch_skip_events.bats unit/fleet_bench/fleet_bench_review.bats unit/fleet_dispatch/fleet_dispatch_start_rollup.bats unit/fleet_bench/fleet_bench_rules_changed.bats integ/agent_queue/agent_queue_forge.bats integ/forge_failover.bats unit/origin_repo.bats unit/session_outcomes/session_outcomes_scores.bats unit/fleet_bench/fleet_bench_epic_idle.bats unit/fleet_bench/fleet_bench_findings.bats unit/fleet_bench/fleet_bench_holder.bats unit/fleet_bench/fleet_bench_improve.bats unit/fleet_bench/fleet_bench_kpi.bats unit/fleet_bench/fleet_bench_ledger.bats unit/fleet_bench/fleet_bench_models.bats unit/fleet_bench/fleet_bench_ready_unstarted.bats unit/fleet_bench/fleet_bench_bottleneck.bats unit/worktree/worktree_new.bats
@@ -74,9 +74,16 @@ tests/fixtures/advisories/  unit/ci_advisories.bats
 .local/src/fleet/src/sessions/  unit/fleet_stages.bats
 # Why: #7757 cut the triage ops from ops.rs while triage.sh still called them; its PR ran no triage test, and it failed the merge queue twice (run 52893459916, ar-12255).
 .local/src/fleet/src/bench/native/ops.rs  unit/fleet_bench/fleet_bench_triage_rows.bats
+# Why: #8182 made a triage pass's last line its timing, its PR ran no triage test, and the merge queue failed it (run 53119630468, ar-13002).
+.local/src/fleet/src/triage/  unit/fleet_bench/fleet_bench_triage_fixes.bats
 # Why: hub_kept_views_mod.bats reads the mod lines in app.rs and tests.rs; without a pin a PR that drops one goes green and only the merge queue fails it (ar-12471). The two ! files only name a fixture tests.rs.
 .local/src/hub-tui/src/app.rs  unit/hub_kept_views_mod.bats
 .local/src/hub-tui/src/app/tests.rs  unit/hub_kept_views_mod.bats !unit/lint_policy_defaults.bats !unit/shape_grow.bats
+# Why: #8191 changed how the run watch asks gh, which the autopull stub answers; its PR did not run that file, and the merge queue failed it (run 53123680542, ar-13002).
+.local/src/fleet/src/gh_run_wait.rs  unit/gh_run_wait.bats integ/dotfiles_autopull_ci_bins.bats
+# Why: #8108 made apply_dotfiles source a lib the fixture checkout lacks, its PR did not run its test, and the merge queue failed it (run 53133832788, ar-13002).
+# The ! files read only its text or its tool list.
+.local/src/installation_scripts/base_functions.sh  integ/install_apply_dotfiles.bats unit/install_modules.bats unit/install_rust.bats unit/install_rust_tools.bats unit/setup_keyd.bats !unit/dotfiles_repos_owner.bats !unit/fleet_agent.bats !unit/fleet_node.bats
 # Why: #8267 added a gh call to the checks watch, its PR ran no agent_land file, and the merge queue failed it (run 53169639377, ar-13439); fleet_states_doc reads shepherd's checks.rs.
 .local/src/fleet/src/land/checks.rs  unit/agent_land/ !unit/fleet_states_doc.bats
 # Why, for each line below: two or more PRs broke the test by their own change and only the merge queue showed it, 2026-12-29 to 12-31 (ar-13158).
@@ -90,13 +97,12 @@ tests/fixtures/advisories/  unit/ci_advisories.bats
 .local/src/fleet/src/dispatch/heldrows.rs  unit/fleet_dispatch/fleet_dispatch_reap_settle_part4.bats
 # The row route (#7357, #7552).
 .local/src/fleet/src/dispatch/rowstate_contract.rs  unit/fleet_dispatch/fleet_dispatch_capability.bats
-# agent-queue's owner checks on another machine (#7575, #8012), its moves and returns (#7190, #7669), and what may enter the queue (#7523, #7575).
-.local/src/fleet/src/queue/  unit/fleet_hosts.bats integ/agent_queue/agent_queue_move.bats integ/agent_queue/agent_queue_intake.bats
+# agent-queue's owner checks on another machine (#7575, #8012), add --plan (#8281), its moves and returns (#7190, #7669), and what may enter the queue (#7523, #7575).
+.local/src/fleet/src/queue/  unit/fleet_hosts.bats integ/agent_queue/agent_queue_move.bats integ/agent_queue/agent_queue_intake.bats integ/agent_queue/agent_queue_set.bats
 # What a worker's panel read prints and how the sessions view asks for it.
 .local/src/fleet/src/sessions/worker_panel.rs  unit/worker_panel.bats unit/fleet_sessions/fleet_sessions_bucket.bats
 # The house rules run on fixture repos (#7817, #7876). The ! files only name lint.sh.
 tests/lint.sh  unit/prepush_hook.bats unit/lint_base.bats !integ/lint_files.bats !integ/shell_test_harness_replaces.bats !unit/fleet_dispatch/fleet_dispatch_start_harness.bats
 # Why: #8261 gave it a .local/lib import the fixture repo did not copy, its PR ran no prepush_hook.bats, and only the merge queue failed it (ar-8114).
 tests/lint-port-ratchet.py  unit/prepush_hook.bats integ/tree_scans.bats
-# Why: a file a crate newly embeds is listed in rust-inputs.txt and needs its @notes row here; #8161 added one with no row, its PR ran no ci_gate.bats, and only the merge queue failed it (ar-13136).
-tests/rust-inputs.txt  unit/ci_gate.bats integ/tree_scans.bats unit/prepush_hook.bats !unit/fleet_bin.bats !integ/dotfiles_autopull_ci_bins.bats !integ/dotfiles_autopull_part2.bats
+tests/rust-inputs.txt  integ/tree_scans.bats unit/prepush_hook.bats !unit/fleet_bin.bats !integ/dotfiles_autopull_ci_bins.bats !integ/dotfiles_autopull_part2.bats

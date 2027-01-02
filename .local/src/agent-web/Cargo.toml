@@ -1,7 +1,7 @@
 [package]
 name = "agent-web"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "Web view of the running Claude agents: read any session, type into it, answer asks"
 
 [[bin]]

@@ -12,6 +12,9 @@
 # carries #[allow(clippy::disallowed_methods, reason = "...")] naming what it moves.
 # The process environment is not written: every thread shares it, so a write beside one is undefined behaviour
 # (ar-13093). A write no thread can race carries the same allow, naming what rules the race out.
+# The workspace manifest turns unwrap_used on. A test may unwrap: `#[test]` functions and `cfg(test)` modules are exempt here; an
+# integration test's helpers and a fixture behind a feature are neither to clippy, so they carry an allow with its reason.
+allow-unwrap-in-tests = true
 disallowed-methods = [
     { path = "std::process::Command::output", reason = "use fleet_base::output, which retries ETXTBSY" },
     { path = "std::process::Command::status", reason = "use fleet_base::status, which retries ETXTBSY" },
