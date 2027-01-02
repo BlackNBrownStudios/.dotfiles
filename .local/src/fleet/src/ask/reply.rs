@@ -86,8 +86,11 @@ pub fn says_go(msg: &str) -> bool {
     let ends = |w: &str| GO_ENDS.split_whitespace().any(|e| e == w);
     msg.split(['.', ',', ';', ':', '!', '?', '\n'])
         .any(|clause| {
-            let first = words(clause).into_iter().find(|w| ends(w) || go(w));
-            first.is_some_and(|w| !ends(&w))
+            let ws = words(clause);
+            let first = ws.iter().position(|w| ends(w) || go(w));
+            // "do not go": a do right before such a word belongs to it.
+            let undone = |i: usize| ws[i] == "do" && ws.get(i + 1).is_some_and(|w| ends(w));
+            first.is_some_and(|i| !ends(&ws[i]) && !undone(i))
         })
 }
 
@@ -309,6 +312,7 @@ mod tests {
             "show me the ones I need to go through",
             "don't do it",
             "no, do not go",
+            "do not merge those",
             "",
         ] {
             assert!(!says_go(m), "{m}");
