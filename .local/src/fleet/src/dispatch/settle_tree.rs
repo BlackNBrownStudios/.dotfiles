@@ -481,15 +481,43 @@ pub fn merged_handoff(
     true
 }
 
+/// handoff_ended's witness for an item that ran on a peer host: its exit, or None when the run's own Claude is live there
+/// and its session is to be closed. The Claude is asked, not the tmux name, since lanes are recycled: a session of that name
+/// with that Claude gone is a later shell, left open once two reaps read it so (reap_confirm). Read by name alone, a
+/// handed-off PR sat a day with no owner (ar-11823). One the peer cannot answer for, or whose run is no Claude (codex: a
+/// peer's processes are not read), stays as it is.
+fn peer_ended(
+    pass: &mut Pass,
+    slug: &str,
+    host: &str,
+    held: &Value,
+) -> Result<Option<i32>, String> {
+    let sids = key_text(held, "sessions");
+    let Some(sid) = sids.split_whitespace().last() else {
+        return Ok(Some(1));
+    };
+    if !panel_lists(pass, &key_text(held, "agent")) {
+        return Ok(Some(1));
+    }
+    match host_claude(pass, host, sid) {
+        Ok(true) => Ok(None),
+        Ok(false) => {
+            reap_confirm(pass, slug, &format!("Claude is not running on {host}")).map(Some)
+        }
+        Err(_) => {
+            reap_seen(pass, slug)?;
+            Ok(Some(1))
+        }
+    }
+}
+
 /// lib/settle.sh `handoff_ended`: exit 0 for an item in review whose run handed it off awaiting its PR's
 /// checks: that run has ended whatever its pane does. Told to wind down, it may idle at its prompt for good, and reap_once
 /// leaves a live session parked on a PR to itself, so own_parked_pr never owned the PR (ar-7748). A session still open
 /// (`live` 0) is closed as its /wind-down would have, so the fix-ci or lander own_parked_pr starts is the PR's only agent;
 /// one that will not close leaves the item for the next pass. A session another item on this host records running, starting
-/// or started since is that item's: left open, and this item's own has ended. On a peer host the run's own Claude is the
-/// witness, asked there, since lanes are recycled: a tmux session of that name with that Claude gone is a later shell, left
-/// open once two reaps read it so (reap_confirm). Read by name alone, a handed-off PR sat a day with no owner (ar-11823).
-/// One the peer cannot answer for, or whose run is no Claude (codex: a peer's processes are not read), stays as it is.
+/// or started since is that item's: left open, and this item's own has ended. A peer host's goes by
+/// peer_ended.
 #[allow(clippy::too_many_arguments, reason = "the bash's positional arguments")]
 pub(super) fn handoff_ended(
     pass: &mut Pass,
@@ -530,22 +558,8 @@ pub(super) fn handoff_ended(
         return Ok(0);
     }
     if !host.is_empty() {
-        let sids = key_text(&held, "sessions");
-        let Some(sid) = sids.split_whitespace().last() else {
-            return Ok(1);
-        };
-        if !panel_lists(pass, &key_text(&held, "agent")) {
-            return Ok(1);
-        }
-        match host_claude(pass, host, sid) {
-            Ok(true) => {}
-            Ok(false) => {
-                return reap_confirm(pass, slug, &format!("Claude is not running on {host}"))
-            }
-            Err(_) => {
-                reap_seen(pass, slug)?;
-                return Ok(1);
-            }
+        if let Some(rc) = peer_ended(pass, slug, host, &held)? {
+            return Ok(rc);
         }
     }
     let close = ["tmux-close", "-L", server, "session", sess];
