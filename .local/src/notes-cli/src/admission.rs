@@ -22,11 +22,16 @@ pub const GATE_WHY: &str = "notes-gate-why";
 pub const GATE_SPLIT: &str = "notes-gate-split";
 /// The evidence gate: a verify pass's gap under its epic.
 pub const GATE_VERIFY_GAP: &str = "notes-gate-verify-gap";
+/// The evidence gate and the kind check: a row held on an ask the human has still to answer, or
+/// answered with an option its gate names.
+pub const GATE_ASK: &str = "notes-gate-ask";
 /// The evidence gate: fleet-dispatch's verify row of a landed epic, under that epic.
 pub const GATE_VERIFY_CHECK: &str = "notes-gate-verify-check";
 /// The evidence gate and the kind check: fleet-shepherd's one row for a test red on several
 /// branches at once.
 pub const GATE_SHARED_RED: &str = "notes-gate-shared-red";
+/// The evidence gate and the kind check: release-cut's one row per version for its release PR.
+pub const GATE_RELEASE_PR: &str = "notes-gate-release-pr";
 /// The evidence gate: a plan's phases or agent-queue's story row, by its carried origin on any writer path.
 pub const GATE_HAND_TOOL: &str = "notes-gate-hand-tool";
 /// The per-project pause: the person's `--want` on a human channel.
@@ -103,8 +108,10 @@ mod tests {
             GATE_WHY,
             GATE_SPLIT,
             GATE_VERIFY_GAP,
+            GATE_ASK,
             GATE_VERIFY_CHECK,
             GATE_SHARED_RED,
+            GATE_RELEASE_PR,
             GATE_HAND_TOOL,
             PAUSE_WANT,
             PAUSE_PERSON,

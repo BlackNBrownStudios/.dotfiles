@@ -218,18 +218,8 @@ fn passed(c: &Ctx, def: &Factory, facts: &mut Facts) -> Gate {
 /// A PR that changes a file `.config/agent-ask/protected-files.md` names merges only on the human's own yes, whatever
 /// else holds it (`land/protected.rs`, which posts the ask).
 pub fn protected(c: &Ctx) -> Gate {
-    let list = protected_list(c);
-    let project = c.of("project");
-    let ask = Ask {
-        pr: &c.pr,
-        pr_ref: &c.pr_ref,
-        base: &c.base,
-        remote: &c.remote,
-        item: &c.item,
-        project: &project,
-        list: &list,
-    };
-    let r = c.protected_gate(c.own(), &ask, &[]);
+    let names = [c.bare_ref(), c.of("project"), protected_list(c)];
+    let r = c.protected_gate(&protected_ask(c, &names), &[]);
     // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
     eprint!("{}", r.err);
     let said = r.out.trim_end_matches('\n');
@@ -246,6 +236,21 @@ pub fn protected(c: &Ctx) -> Gate {
         // gate: al-protected-gate
         HUMANS_TURN => fail("protected", why),
         _ => fail("protected-gate", why),
+    }
+}
+
+/// The protected-file ask of this landing; NAMES are its PR's ref, its project and the list. The ask is found again
+/// by the ref, so it is the bare one: an adopted PR's host prefix asked the human about one PR twice (ar-13537).
+fn protected_ask<'a>(c: &'a Ctx, [pr_ref, project, list]: &'a [String; 3]) -> Ask<'a> {
+    let [n, repo, fj, _] = c.own();
+    Ask {
+        of: [n, repo, fj, pr_ref],
+        token: &c.token,
+        base: &c.base,
+        remote: &c.remote,
+        item: &c.item,
+        project,
+        list,
     }
 }
 
@@ -476,6 +481,19 @@ fn by(desc: &str, vslug: &str, review_pr: &str, ours: &str, exact: bool) -> By {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One PR has one ask under both spellings of its ref (ar-13537).
+    #[test]
+    fn a_host_prefixed_pr_asks_by_its_bare_ref() {
+        for pr_ref in ["git.example/o/r#7", "o/r#7"] {
+            let c = Ctx {
+                pr_ref: pr_ref.into(),
+                ..Ctx::default()
+            };
+            let names = [c.bare_ref(), String::new(), String::new()];
+            assert_eq!(protected_ask(&c, &names).of[3], "o/r#7");
+        }
+    }
 
     #[test]
     fn a_fail_is_another_prs_when_it_names_another_item_or_pr() {

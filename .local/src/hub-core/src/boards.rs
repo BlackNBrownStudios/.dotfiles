@@ -90,7 +90,7 @@ pub fn is_proposal_file(dir: &Path, p: &Path) -> bool {
 /// (`ask_list`). The file is a pass behind (fleet-state.timer: a minute after the last pass, and a
 /// pass takes most of a minute under load), and an ask's one home is agent-ask's store, so a board
 /// shows what the questions panel shows. The sources only
-/// NEEDS YOU reads (janitor lines, budget stops, standing holds) join here too (`signals::join`).
+/// NEEDS YOU reads (janitor lines, budget stops, standing holds, asks that hold an idle epic) join here too (`signals::join`).
 pub fn state(path: &Path, r: &dyn Runner) -> Value {
     state_with(
         path,

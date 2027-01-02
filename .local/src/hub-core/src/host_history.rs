@@ -139,8 +139,8 @@ pub fn records(body: &str, from: u64) -> Result<Vec<Down>, String> {
         .as_array()
         .ok_or("Loki answer has no data.result")?;
     let unix = |s: &str| {
-        chrono::DateTime::parse_from_rfc3339(s)
-            .map(|t| t.timestamp() as u64)
+        s.parse::<jiff::Timestamp>()
+            .map(|t| t.as_second() as u64)
             .map_err(|e| format!("record time {s:?}: {e}"))
     };
     let mut out = vec![];

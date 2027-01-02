@@ -12,7 +12,6 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, SecondsFormat};
 use serde::Serialize;
 
 use crate::cards::Card;
@@ -34,14 +33,14 @@ pub const TTL_S: u32 = 1800;
 pub const TITLE: &str = "Fleet";
 
 // The schema's caps (maxLength, in characters).
-const TITLE_MAX: usize = 80;
-const VALUE_MAX: usize = 16;
-pub(crate) const UNIT_MAX: usize = 16;
-const LABEL_MAX: usize = 40;
-const ROW_MAX: usize = 200;
-const TEXT_MAX: usize = 500;
-const ID_MAX: usize = 64;
-const URL_MAX: usize = 2048;
+const TITLE_MAX: usize = 80; // limit(size): a widget's title
+const VALUE_MAX: usize = 16; // limit(size): the big number, or one part's
+pub(crate) const UNIT_MAX: usize = 16; // limit(size): the unit beside the big number
+const LABEL_MAX: usize = 40; // limit(size): one part's label
+const ROW_MAX: usize = 200; // limit(size): one row's text or sub line
+const TEXT_MAX: usize = 500; // limit(size): one line of prose
+const ID_MAX: usize = 64; // limit(size): a widget's id
+const URL_MAX: usize = 2048; // limit(size): one link; a longer one is left out
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -179,7 +178,7 @@ pub fn document(cards: &[Card], missing: &[&str], now: i64, base: Option<&str>) 
     Document {
         version: VERSION,
         title: TITLE,
-        updated_at: rfc3339(now),
+        updated_at: fleet_base::clock::utc_z(now),
         state,
         ttl_s: TTL_S,
         actions: open(&Link::tab("home"), base),
@@ -349,12 +348,6 @@ fn open(link: &Link, base: Option<&str>) -> Vec<Action> {
         return vec![];
     }
     vec![Action { kind: "open", url }]
-}
-
-fn rfc3339(t: i64) -> String {
-    DateTime::from_timestamp(t, 0)
-        .unwrap_or_default()
-        .to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 #[cfg(test)]

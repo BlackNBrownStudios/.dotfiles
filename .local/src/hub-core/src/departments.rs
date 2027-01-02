@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::display::Shown;
+use fleet_base::clock;
 use project_map::Registry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -498,7 +499,7 @@ pub fn read(runner: &(dyn Runner + Sync), paths: &Paths) -> Coverage {
         numbers,
         ci,
         grafana: crate::infra::grafana(),
-        now: chrono::Utc::now().timestamp(),
+        now: agent_core::now(),
     };
     build(&inputs, paths, &|url: &str| probe(runner, url))
 }
@@ -955,8 +956,8 @@ fn pipe(r: &Source, f: &Found) -> Pipe {
         found: f.found.into(),
         last: f.last,
         last_says: Shown::note(&match (f.found, f.last) {
-            (FOUND, Some(t)) if r.kind == "file" => format!("changed {}", reading::hm(t)),
-            (FOUND, Some(t)) => format!("ran {}", reading::hm(t)),
+            (FOUND, Some(t)) if r.kind == "file" => format!("changed {}", clock::local_md_hm(t)),
+            (FOUND, Some(t)) => format!("ran {}", clock::local_md_hm(t)),
             (FOUND, None) if matches!(r.kind.as_str(), "runner" | "workflow") => {
                 "no run yet".into()
             }

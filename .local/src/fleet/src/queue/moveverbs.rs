@@ -38,7 +38,7 @@ use std::process::{Command, Stdio};
 const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state] [--plan file]";
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
-const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
+pub(super) const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract the callers of move --if and drop --if read
 /// A store op's exit as the wrapper's store_rc ended the verb: a busy lock keeps its 75, any other is 1.
 pub(super) fn fatal(rc: i32) -> i32 {
     if rc == EX_TEMPFAIL {
@@ -694,12 +694,13 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str, ends: &Ends) -> Resul
     Ok(end)
 }
 
-/// A start's writes: `started` once, the plan phases found again, and the last run's end, place and hold
-/// tags gone (a new run has not ended yet; a place, ar-8246, ends with the start).
+/// A start's writes: `started` once, the factory stamp (factorystamp), the plan phases found again, and the
+/// last run's end, place and hold tags gone (a new run has not ended yet; a place, ar-8246, ends with the start).
 fn start_write(s: &Setting, f: &Path, now: &str) -> Result<(), i32> {
     if store::field(f, "started").is_empty() {
         write(f, &[pair("started", now)], &[])?;
     }
+    super::factorystamp::stamp(f)?;
     phases_resolve(s, &f.to_string_lossy(), false)?;
     match start_holds(&store::field(f, "tags")) {
         Some((desk, tags)) if tags.is_empty() => write(
@@ -1323,6 +1324,14 @@ mod tests {
         assert_eq!(
             of("review", "queued", "", "", "fix-ci"),
             t("redo", "fix-ci", "")
+        );
+        assert_eq!(
+            of("review", "queued", "", "", "conflict"),
+            t("redo", "conflict", "")
+        );
+        assert_eq!(
+            of("review", "queued", "", "", "late-conflict"),
+            t("unrated", "late-conflict", "")
         );
         assert_eq!(
             of("running", "queued", "", "", "land"),

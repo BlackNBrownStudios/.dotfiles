@@ -1,11 +1,14 @@
 [package]
 name = "project-map"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "The one Rust lookup of project-map.json: any spelling of a project to its key, and its tracker wiring"
 
 [lib]
 path = "src/lib.rs"
+
+[lints]
+workspace = true
 
 [dependencies]
 serde_json.workspace = true

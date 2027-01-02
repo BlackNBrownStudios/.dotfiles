@@ -286,6 +286,14 @@ not json'
   assert_success
   assert_output --partial 'has no open_of'
   refute_output --partial '"key":'
+  # The judge's policy names every kind the shipped registry turns off, and no kind it leaves on.
+  local kinds="$REPO_ROOT/.config/fleet-dispatch/kinds.json" line off
+  line=$(grep -F 'never reach you: today that is' "$REPO_ROOT/.config/fleet-dispatch/policy.md")
+  off=${line#*never reach you: today that is }; off=${off%%, which*}
+  assert_equal "$(grep -o '`[a-z]*`' <<<"$off" | tr -d '`' | sort | paste -sd,)" \
+    "$(jq -r 'to_entries[] | select(.value.enabled | not) | .key' "$kinds" | sort | paste -sd,)"
+  jq -e '.research.enabled' "$kinds" >/dev/null || fail 'research is off in kinds.json'
+  [[ "$line" == *'`research` is enabled on that rung, so its rows do reach you.'* ]] || fail "$line"
 }
 
 @test "size_back: the judge's size goes onto an unsized row, and the verdict holds for the tagged text" {

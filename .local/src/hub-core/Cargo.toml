@@ -1,7 +1,7 @@
 [package]
 name = "hub-core"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "What the hub boards read and the session actions they offer, for agent-web and the hub TUI"
 
 [lib]
@@ -16,12 +16,14 @@ path = "src/bin/hub-cases.rs"
 # (`links::web_templates`), for a dependent crate's tests.
 fixtures = []
 
+[lints]
+workspace = true
+
 [dependencies]
 agent-core = { path = "../agent-core", features = ["day"] }
 # fleet-triage's route lookup (reds::routes); renamed, as this crate has its own `fleet` module.
 # Without its `front` feature, so a bash tool edit does not rebuild this crate (fleet/Cargo.toml).
 fleet-tools = { package = "fleet", path = "../fleet", default-features = false }
-chrono.workspace = true
 jiff.workspace = true
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true

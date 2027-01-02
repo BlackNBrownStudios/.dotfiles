@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # .claude/rules: the repo's path-scoped rules (CLAUDE.md "Path-scoped rules"). Each file opens with
 # `paths:` frontmatter, every glob still matches a file in the repo (a rename would otherwise turn a
-# rule off without a word), and stow never deploys the directory as user rules.
+# rule off without a word), and stow never deploys the directory, AGENTS.md or CLAUDE.md as user rules.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -45,7 +45,10 @@ dead_globs() {
   refute_output --partial "src/**"
 }
 
-@test "stow never deploys .claude/rules as user rules" {
-  run grep -qxF '^/\.claude/rules$' "$ROOT/.stow-local-ignore"
-  assert_success
+@test "stow never deploys AGENTS.md, CLAUDE.md or .claude/rules, which would load in every session" {
+  local line
+  for line in '^/AGENTS\.md$' '^/CLAUDE\.md$' '^/\.claude/rules$'; do
+    run grep -xF -- "$line" "$ROOT/.stow-local-ignore"
+    assert_output "$line"
+  done
 }

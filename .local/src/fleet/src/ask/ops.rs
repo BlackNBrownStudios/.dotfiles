@@ -54,6 +54,7 @@ pub fn table(c: &fleet_base::call::Call) -> Result<Out, String> {
         "unpark" => Ok(due::unpark(&env()?, &rest(c))),
         "recommend" => Ok(due::recommend(&env()?, &rest(c))),
         "line" => Ok(due::line(&env()?, &rest(c))),
+        "unline" => Ok(super::sheetline::unline(&env()?, &rest(c))),
         "check" => Ok(check::check(&env()?, &rest(c))),
         "card" => Ok(view::card(&env()?, &rest(c))),
         "trace" => Ok(trace::trace(&env()?, &rest(c))),

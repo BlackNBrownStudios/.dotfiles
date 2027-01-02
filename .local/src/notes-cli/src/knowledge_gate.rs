@@ -771,7 +771,7 @@ mod tests {
             "journal/refs/2026-11-18/ingest.md",
             "- [ ] confirm flow is clean #c1118\n  details under it\n- [/] seeded facility preview\n- [x] already done\n- [ ] \n",
         );
-        let gen = put(
+        let generated = put(
             &root,
             "journal/refs/2026-11-18/briefing.md",
             "---\ngenerated: true\n---\n# briefing\n",
@@ -801,7 +801,7 @@ mod tests {
         let srcs: Vec<(PathBuf, Option<String>)> = vec![
             (daily, None),
             (todo, None),
-            (gen, None),
+            (generated, None),
             (index, None),
             (empty, None),
             (paste, None),

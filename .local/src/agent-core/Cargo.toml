@@ -1,11 +1,14 @@
 [package]
 name = "agent-core"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "The agent session layer: live Claude/Codex sessions and their transcript facts, no UI"
 
 [lib]
 path = "src/lib.rs"
+
+[lints]
+workspace = true
 
 [dependencies]
 serde.workspace = true

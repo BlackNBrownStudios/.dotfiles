@@ -224,3 +224,48 @@ F
   assert_failure
   assert_output --partial 'runs on a copy'
 }
+
+# unit_runs <"cpu mem" per run>: the journal as those runs of x.service, beside a costly run of a unit whose name holds it
+unit_runs() {
+  { echo '2026-12-07T11:00:00 host systemd[1]: big-x.service: Consumed 90s CPU time over 90s wall clock time, 9G memory peak.'
+    for r in "$@"; do echo "2026-12-07T11:00:00 host systemd[1]: x.service: Consumed ${r% *} CPU time over 2s wall clock time, ${r#* } memory peak."; done
+  } > "$SANDBOX/unit.txt"
+  export QB_JOURNAL="$SANDBOX/unit.txt"
+}
+
+@test "unit-cost passes while the median run is under both budgets, one slow run or not" {
+  unit_runs '1.5s 200M' '2s 210M' '40s 3G'
+  run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M --hours 3
+  assert_success
+  assert_output 'x.service: 3 runs in 3h, median 2.0s CPU (max 3), 210M peak (max 400M): ok'
+}
+
+@test "unit-cost fails when the median run is over its CPU or its memory budget, and names which" {
+  unit_runs '9.6s 200M' '9.1s 210M' '1s 220M'
+  run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M
+  assert_failure 1
+  assert_output --partial '210M peak (max 400M): over on CPU'
+  unit_runs '1s 1.4G' '1s 900M' '1s 100M'
+  run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M --json
+  assert_failure 1
+  [ "$(jq -c '[.runs, .over]' <<<"$output")" = '[3,["memory"]]' ]
+}
+
+@test "unit-cost with no run to judge, or a run with no memory peak, is exit 2 and never a pass" {
+  unit_runs
+  run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M
+  assert_failure 2
+  assert_output --partial 'no run of x.service'
+  echo '2026-12-07T11:00:00 host systemd[1]: x.service: Consumed 1s CPU time.' > "$SANDBOX/unit.txt"
+  run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M
+  assert_failure 2
+  assert_output --partial 'no memory peak'
+}
+
+@test "unit-cost counts no run from before the watch's fix (SENTINEL_SINCE)" {
+  unit_runs '9s 1G' '9s 1G'
+  echo '2026-12-07T11:30:00 host systemd[1]: x.service: Consumed 1s CPU time over 2s wall clock time, 200M memory peak.' >> "$QB_JOURNAL"
+  SENTINEL_SINCE="$(date -d 2026-12-07T11:15:00 +%s)" run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M
+  assert_success
+  assert_output --partial 'x.service: 1 runs'
+}

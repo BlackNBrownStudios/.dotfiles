@@ -215,17 +215,17 @@ pub fn run(args: &[String]) -> i32 {
         .map(String::as_str)
         .filter(|s| !s.is_empty())
         .unwrap_or("1h");
-    let secs = age_seconds(age);
-    if args.first().map(String::as_str) != Some("check") || secs.is_none() {
+    let check = args.first().is_some_and(|a| a == "check");
+    let Some(secs) = age_seconds(age).filter(|_| check) else {
         eprintln!("usage: agent-usage export check [<age e.g. 1h>]");
         return 64;
-    }
+    };
     let proc =
         agent_core::paths::env_path("AGENT_USAGE_PROC").unwrap_or_else(|| PathBuf::from("/proc"));
     let live = match queue_sessions(
         &agent_core::session::home(),
         &proc,
-        secs.unwrap(),
+        secs,
         fleet_base::clock::now(),
     ) {
         Ok(rows) => rows,

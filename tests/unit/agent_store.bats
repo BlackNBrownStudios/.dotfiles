@@ -115,7 +115,7 @@ writer() {
   stage
   run "$CHECK" check --paths --root "$R"
   assert_failure
-  assert_output --partial "2 files spell a ~/.agent path, pinned 1: resolve the store with store_dir"
+  assert_output --partial '2 files spell a ~/.agent path, pinned 1: resolve the store with `agent-core store dir`'
   assert_output --partial "store_dir (.local/lib/agent_store.py)"
   git -C "$R" rm -q --cached .local/bin/new-reader .local/bin/agent-hold
   run "$CHECK" check --paths --root "$R"
@@ -507,7 +507,7 @@ for f in (lambda: store_dir("holds"), lambda: store_under("/h", "holds")):
 }
 
 @test "agent-store.sh loads even when _AGENT_STORE_LIB is inherited with no functions behind it (ar-8600)" {
-  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$REPO_ROOT/.local/lib/runners-hold.sh' && declare -F store_dir _as_real"
+  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$LIB' && declare -F store_dir _as_real"
   assert_success
 }
 

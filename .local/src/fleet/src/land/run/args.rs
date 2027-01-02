@@ -228,7 +228,9 @@ impl Land {
             [one] => {
                 self.c.repo = one.to_string();
                 if !slug(one) {
-                    let (_, bare) = one.split_once('/').unwrap();
+                    let (_, bare) = one
+                        .split_once('/')
+                        .expect("the filter above kept refs with a /");
                     self.c.fj = one.to_string();
                     self.c.pr_ref = format!("{one}{tail}");
                     self.c.repo = bare.to_string();
@@ -355,7 +357,7 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
 }
 
 /// Why `--admin` (or `--outage`, OUTAGE) is refused to CALLER on ITEM of ORIGIN; None for the human's own session.
-fn not_human(
+pub(in crate::land) fn not_human(
     outage: bool,
     item: &str,
     origin: &str,
