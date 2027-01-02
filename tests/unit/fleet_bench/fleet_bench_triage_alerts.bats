@@ -339,7 +339,7 @@ EOS
   assert_output --regexp "^--agent --project agent-runtime --tags red alert cause:[0-9a-f]+ --raw .*nas/mirror"
   refute_output --partial "cause:$cause"
   assert_equal "${#lines[@]}" 1
-  cp "$SANDBOX/one-label" "$o"
+  cp "$SANDBOX/one-label" "$o"; : > "$BOARD"
   # no fix, and the board holds the row back: the pass says the whole key has no row
   : > "$ITEMS"
   printf '#!/usr/bin/env bash\nif [ "$5" = add ] && [[ "$6" == *"trader-kalshi"* ]]; then echo "inboxed earlier: #from/fleet-bench $6"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
