@@ -345,6 +345,12 @@ fn a_line_joins_a_pending_asks_context_and_never_an_answered_ones() {
     assert_eq!(context("A1"), "first - also this");
     assert_eq!(line(&env, &words(&["D1", "late"])).1, 1);
     assert_eq!(context("D1"), "");
+    assert_eq!(line(&env, &words(&["nope99", "late"])).1, 1);
+    // No text is a usage error, and so is a flag: a line adds no option to a sheet (ar-12140).
+    assert_eq!(line(&env, &words(&["A1"])).1, 2);
+    let option = ["--options", "gm start=start it", "A1", "more"];
+    assert_eq!(line(&env, &words(&option)).1, 2);
+    assert_eq!(context("A1"), "first - also this");
 }
 
 #[test]
