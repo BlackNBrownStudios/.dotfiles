@@ -143,10 +143,9 @@ impl ScoreArgs {
 
 /// A `YYYY-MM-DD` as the unix second its day starts, UTC.
 fn day(s: &str) -> Result<i64, String> {
-    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .ok()
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .map(|t| t.and_utc().timestamp())
+    use agent_core::day;
+    day::parse(s)
+        .map(|d| day::between(day::EPOCH, d) * 86_400)
         .ok_or(format!("{s}: not a day (YYYY-MM-DD)"))
 }
 

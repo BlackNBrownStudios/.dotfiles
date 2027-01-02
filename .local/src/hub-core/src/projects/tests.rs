@@ -416,7 +416,7 @@ fn a_card_carries_the_sheet_prio() {
         json!([{"profile": "bnb", "name": "a", "prio": "focus"}, {"profile": "bnb", "name": "b"}]),
     )
     .unwrap();
-    let p = build(&s, None, &json!({}), None, chrono::Utc::now());
+    let p = build(&s, None, &json!({}), None, agent_core::now());
     let prio = |n: &str| {
         p.cards
             .iter()
@@ -443,7 +443,7 @@ fn prog(open_w: u32, done_w: u32, closed_28: u32) -> Progress {
 
 #[test]
 fn the_card_scores_its_window_and_never_the_backlog() {
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
+    let today = agent_core::day::new(2026, 11, 19).unwrap();
     let window = |due: Option<&str>, delivered, interrupted| Window {
         version: "v0.5.3".into(),
         opened: "2026-11-18".into(),
@@ -514,8 +514,8 @@ fn the_card_scores_its_window_and_never_the_backlog() {
 
 const STATE_DAY: (i32, u32, u32) = (2026, 11, 19);
 
-fn state_today() -> chrono::NaiveDate {
-    chrono::NaiveDate::from_ymd_opt(STATE_DAY.0, STATE_DAY.1, STATE_DAY.2).unwrap()
+fn state_today() -> agent_core::day::Day {
+    agent_core::day::new(STATE_DAY.0, STATE_DAY.1, STATE_DAY.2).unwrap()
 }
 
 /// A v0.2.0 window of 20 rows opened 11-10, due `due`, with `open` still open.
@@ -697,7 +697,7 @@ fn an_unread_queue_states_no_card() {
         idle_days: 28,
         ..Stats::default()
     };
-    let at = chrono::Utc::now();
+    let at = agent_core::now();
     let state_with = |q: Option<&Queue>| {
         build(std::slice::from_ref(&s), None, &Value::Null, q, at).cards[0]
             .state
@@ -852,7 +852,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         }),
         ..Feed::default()
     };
-    let now = chrono::Utc::now();
+    let now = agent_core::now();
     let p = build(&stats, Some(&feed), &json!({}), Some(&q), now);
     let names: Vec<&str> = p.cards.iter().map(|c| c.project.as_str()).collect();
     // trader runs one and waits one; agent-runtime runs one; notes-cockpit closed most.
@@ -893,7 +893,7 @@ fn an_item_held_on_a_date_is_said_and_puts_no_project_in_flight() {
         ..Queue::default()
     };
     let stats = [st("notes-cockpit", 0)];
-    let p = build(&stats, None, &json!({}), Some(&q), chrono::Utc::now());
+    let p = build(&stats, None, &json!({}), Some(&q), agent_core::now());
     let c = &p.cards[0];
     assert_eq!((c.waiting, c.held, c.queued), (0, 1, 0));
     assert!(!c.in_flight());
@@ -902,9 +902,8 @@ fn an_item_held_on_a_date_is_said_and_puts_no_project_in_flight() {
 
 #[test]
 fn a_card_counts_its_board_slice_and_its_queue_slice() {
-    use chrono::TimeZone;
-    let now = chrono::Utc.with_ymd_and_hms(2026, 11, 7, 20, 0, 0).unwrap();
-    let ago = |h: i64| (now - chrono::Duration::hours(h)).to_rfc3339();
+    let now = crate::fleet::ts("2026-11-07T20:00:00Z").unwrap();
+    let ago = |h: i64| fleet_base::clock::utc_iso(now - h * 3600);
     // Queued 50h ago, released from its hold 30h ago: it has been ready 30h.
     let mut ready_old = task("r1", State::Queued, "trader");
     ready_old.filed = Some(ago(50));
@@ -913,11 +912,7 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     ready_new.filed = Some(ago(2));
     let mut today = task("t", State::Done, "trader");
     // An older minute stamp, no seconds and no zone, still reads as UTC.
-    today.finished = Some(
-        (now - chrono::Duration::minutes(30))
-            .format("%Y-%m-%dT%H:%M")
-            .to_string(),
-    );
+    today.finished = Some(fleet_base::clock::utc_z(now - 1800)[..16].to_string());
     today.status = Some("ok".into());
     today.merged = Some("abc123".into());
     today.result = Some("landed".into());
@@ -1076,7 +1071,7 @@ fn targeted(on: &str, open: u32, closed: u32, filed: u32) -> Stats {
 
 #[test]
 fn a_target_reads_on_track_late_never_or_no_target() {
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+    let today = agent_core::day::new(2026, 11, 18).unwrap();
     let card = |s: &Stats| Card::from_stats(s, today);
     // 28 open at 28 net per 28 days: 28 days, so 12-16.
     let on = card(&targeted("2026-12-16", 28, 40, 12));
@@ -1128,7 +1123,7 @@ fn a_target_reads_on_track_late_never_or_no_target() {
 
 #[test]
 fn room_is_what_the_net_rate_closes_by_the_target_less_the_work_aimed_at_it() {
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+    let today = agent_core::day::new(2026, 11, 18).unwrap();
     let room = |s: &Stats| Card::from_stats(s, today).on_time.unwrap().room_weight;
     // 28 net per 28 days for 28 days closes 28; 10 is aimed already, so 18 fits.
     assert_eq!(room(&targeted("2026-12-16", 10, 40, 12)), Some(18));
@@ -1315,7 +1310,7 @@ fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
         items: vec![task("a", State::Running, "trader").row("trader:tr-1")],
         ..Queue::default()
     };
-    let mut p = build(&[stats], None, &json!({}), Some(&q), chrono::Utc::now());
+    let mut p = build(&[stats], None, &json!({}), Some(&q), agent_core::now());
     let c = &mut p.cards[0];
     assert!(c.window.as_ref().unwrap().days_left.is_some() && c.on_time.is_some());
     assert!(c.status.headline.is_some() && !c.status.rows.is_empty() && !c.versions.is_empty());

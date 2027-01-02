@@ -454,7 +454,7 @@ fn reopen_locked(s: &Setting, r: &Reopen, returned: bool) -> Result<PathBuf, i32
     let dest = store::move_to(&s.dir, &f, to, "")
         .map_err(|_| die(format!("could not move {}", f.display())))?;
     let why = format!("done ({status}) -> {to}: reopened{}", colon(&r.why));
-    event(s, "item-moved", &dest, to, &why);
+    event("item-moved", &dest, to, &why);
     println!("{}: done -> {to} (reopened, was {status})", r.slug);
     Ok(dest)
 }

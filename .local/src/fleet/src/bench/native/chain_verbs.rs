@@ -149,7 +149,7 @@ fn check(cache: &Cache, kpis: &Value, counts: &str) -> i32 {
 /// its bound, epic_idle_h prints `RED epic <project>/<id>: ...` for each epic idle past it as
 /// evidence; its manifest's fault: '^RED (epic) ' keeps one cause, so its alert route's one ask owns
 /// every line (ar-10498). Past its bound, ready_unstarted_h prints `RED ready <project>:<key>: ...`
-/// for each ready row past it, with dispatch's reason.
+/// for each ready row past it, with dispatch's reason. Past its bound, dry_room_h prints one `RED dry: ...`.
 fn evidence(cache: &Cache, kpis: &Value) {
     let past = |k: &str| kpis.at(k).at("status").as_str() == Some("past");
     let threshold = |k: &str| kpis.at(k).at("threshold").text();
@@ -178,6 +178,9 @@ fn evidence(cache: &Cache, kpis: &Value) {
         .flatten()
     {
         io::out(&chain_run::ready_reds(io::now(), b));
+    }
+    if let Some(b) = past("dry_room_h").then(|| bound("dry_room_h")).flatten() {
+        io::out(&chain_run::dry_reds(io::now(), b));
     }
 }
 

@@ -126,7 +126,7 @@ fn staged(p: &Paths, bin: &Path, stage: &Path, here: Here, s: &mut Said) {
             "rules: {SPLICE} failed (exit {rc}); nothing written"
         ));
     }
-    let mut gen = capped(
+    let mut generate = capped(
         p.child_secs,
         &bin.to_string_lossy(),
         &[
@@ -137,8 +137,8 @@ fn staged(p: &Paths, bin: &Path, stage: &Path, here: Here, s: &mut Said) {
             "rules,mcp",
         ],
     );
-    gen.current_dir(stage).stdout(Stdio::null());
-    let rc = ran(&mut gen, s);
+    generate.current_dir(stage).stdout(Stdio::null());
+    let rc = ran(&mut generate, s);
     if rc != 0 {
         return s.fail(format!(
             "rules: {} generate failed (exit {rc}); nothing written",

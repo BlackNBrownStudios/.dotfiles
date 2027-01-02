@@ -628,6 +628,7 @@ pub(crate) fn want_channel(s: &str) -> anyhow::Result<&'static str> {
 }
 
 /// A title longer than this belongs on a detail line under the row.
+// limit(size): one title on a board line; the rest goes on a detail line, no work waits on it
 pub(crate) const TITLE_MAX: usize = 80;
 
 /// Does `text` open with a well-formed `type(area): ` (notes-cli docs/board.md, "The task row")?

@@ -103,7 +103,8 @@ old_jobs() {
 # one job still queued, as a PR cut before #5113 waited on it (ar-8382). The rollup lists that job
 # pending; gh run view lists it queued, gh api names its workflow file, and gh run cancel turns the
 # rollup green, as the merged-up head's new run would. merged_at: the merged_at gh api prints for a base
-# commit's PR (no merged PR when absent); pulls.fail: that read fails.
+# commit's PR (no merged PR when absent); pulls.fail: that read fails. The base commit 9a07c38c69 moves that job from
+# the label no runner has to ubuntu-24.04.
 skill_lint_run() {
   local made
   made=$(date -u -d '-20 min' +%FT%TZ)
@@ -125,6 +126,15 @@ esac
 EOF
   printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"
   chmod +x "$SANDBOX/bin/timeout"
+  lint_workflow '^' no-such-label 2
+  lint_workflow '' ubuntu-24.04 2
+}
+
+# lint_workflow <^ or nothing> <runner> <workers>: skill-lint.yml at 9a07c38c69's parent or at it, skill lint on RUNNER
+# and another job, copies, whose step runs WORKERS
+lint_workflow() {
+  printf 'jobs:\n  lint:\n    name: skill lint\n    runs-on: %s\n    steps:\n      - run: lint\n  copies:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: jscpd --workers %s\n' "$2" "$3" \
+    >"$NOTES_FIXTURE/show.9a07c38c69aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$1:.github_workflows_skill-lint.yml"
 }
 
 @test "a first run whose job sat queued past the budget on a workflow the base fixed since: it is cancelled and the base merged up and pushed, then the new run lands (ar-8382)" {
@@ -137,7 +147,7 @@ EOF
   fake_sleep
   run "$LAND" 42 --item ship
   assert_success
-  assert_output --partial 'checks: skill lint run 48000000001 on the head has had its job skill lint queued 20m, past the 9.5m CI budget, and origin/main changed .github/workflows/skill-lint.yml after the run was created (9a07c38c69 fix(ci): skill lint runs on the ubuntu-24.04 label (#5113)): merging origin/main up for a run on the fixed workflow'
+  assert_output --partial 'checks: skill lint run 48000000001 on the head has had its job skill lint queued 20m, past the 9.5m CI budget, and origin/main changed that job in .github/workflows/skill-lint.yml or what it calls after the run was created (9a07c38c69 fix(ci): skill lint runs on the ubuntu-24.04 label (#5113)): merging origin/main up for a run on the fixed workflow'
   assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
   assert_line 'checks: pushed the merge 0123456789abcdef of origin/main for skill lint run 48000000001, and cancelled it'
   assert_line 'landed #42'
@@ -153,17 +163,26 @@ EOF
   assert_line --index 1 --regexp ':gh run cancel 48000000001'
 }
 
-@test "a first run whose job sat queued past the budget on a workflow the base has not touched: no cancel, no merge, it waits on (ar-8382, negative control)" {
+# playground #4255 lost two Checks runs, one with five of six jobs green, to #4257 (jscpd workers), which moved no job's
+# runner (2026-12-31).
+@test "a first run whose job sat queued past the budget while the base changed another job's step: no cancel, no merge, it waits on (ar-8382, ar-13309, negative control)" {
   skill_lint_run
+  lint_workflow '^' ubuntu-24.04 2
+  lint_workflow '' ubuntu-24.04 4
+  mkdir -p "$NOTES_FIXTURE/msg..github/workflows"
+  printf '9a07c38c69aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa %s fix(ci): jscpd runs four workers (#4257)\n' "$(date -d '-5 min' +%s)" >"$NOTES_FIXTURE/msg..github/workflows/skill-lint.yml"
+  date -u -d '-5 min' +%FT%TZ >"$NOTES_FIXTURE/merged_at"
   printf '%s\n' 0 2 >"$NOTES_FIXTURE/behind.seq"
   fake_sleep
   AGENT_LAND_CHECKS_WAIT_TIMEOUT=2 run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'the watch timed out with checks still pending; continuing'
   assert_output --partial 'checks failed: timed out waiting for checks after 2s'
   refute_output --partial 'merging origin/main up'
   run grep -c '^git log --format=%H %ct %s HEAD..origin/main -- .github/workflows/skill-lint.yml$' "$LOG"
   assert_output 1
+  # both sides of the commit were read, so the run stands on the comparison and not on a failed read
+  run grep -cE '^git show 9a07c38c69a+\^?:.github/workflows/skill-lint.yml$' "$LOG"
+  assert_output 2
   run grep -cE '^gh run cancel|^git merge -q|^git push|^gh pr merge' "$LOG"
   assert_output 0
 }
@@ -180,7 +199,7 @@ EOF
   # bounded, so on the base, where the fix reads as before the run, the case fails rather than waits on
   AGENT_LAND_CHECKS_WAIT_TIMEOUT=30 run "$LAND" 42 --item ship
   assert_success
-  assert_output --partial 'and origin/main changed .github/workflows/skill-lint.yml after the run was created (9a07c38c69 fix(ci): skill lint runs on the ubuntu-24.04 label (#6990)): merging origin/main up'
+  assert_output --partial 'and origin/main changed that job in .github/workflows/skill-lint.yml or what it calls after the run was created (9a07c38c69 fix(ci): skill lint runs on the ubuntu-24.04 label (#6990)): merging origin/main up'
   assert_line 'checks: pushed the merge 0123456789abcdef of origin/main for skill lint run 48000000001, and cancelled it'
   assert_line 'landed #42'
   refute_output --partial 'dating it by its commit time'

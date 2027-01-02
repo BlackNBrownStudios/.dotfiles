@@ -197,21 +197,30 @@ fn orphan_settle_by(row: &BoardRow, done: &[Value], ingest: &std::path::Path) ->
 /// orphan_item_ended: the row's newest failed or cancelled item was settled now, as settle_row would
 /// have. reap_done_rows reads only today's and yesterday's items, so one that ended before then was
 /// never settled and its row waited the whole timer (ar-8775). False when no such item exists, when
-/// its failure is on record already (charging it twice would hold the row early), or when the row is
-/// still started.
+/// its failure is on record already (charging it twice would hold the row early) or the record does not
+/// read (said), or when the row is still started.
 fn orphan_item_ended(row: &BoardRow, done: &[Value]) -> bool {
     let Some(slug) = ended_item(done, &format!("{}:{}", row.project, row.key)) else {
         return false;
     };
-    let charged = format!("\"reason\":\"queue item {slug} ended");
-    let verdicts = std::fs::read_to_string(crate::dispatch_conf::verdicts_file());
-    if verdicts.is_ok_and(|v| v.contains(&charged)) {
-        return false;
+    match charged(&crate::dispatch_conf::verdicts_file(), &slug) {
+        Ok(false) => (),
+        Ok(true) => return false,
+        Err(why) => {
+            say(TOOL, &format!("orphan_item_ended: {slug}: {why}"));
+            return false;
+        }
     }
     if let Some(it) = sys::show(&slug) {
         tell(&slug, &it, closers::settle_row(&slug, &it));
     }
     !started(&row.line())
+}
+
+/// Whether the verdicts log at `file` holds the failure item `slug`'s own end wrote.
+fn charged(file: &std::path::Path, slug: &str) -> Result<bool, String> {
+    let end = format!("\"reason\":\"queue item {slug} ended");
+    Ok(crate::dispatch_conf::verdicts_read_raw(file)?.contains(&end))
 }
 
 /// The newest agent item of the row that ended not ok, `done` oldest first.
@@ -435,6 +444,19 @@ mod tests {
         assert_eq!(ended_item(&done, "p:1").as_deref(), Some("b"));
         assert_eq!(ended_item(&done, "p:2"), None);
         assert_eq!(ended_item(&done[2..3], "p:1"), None);
+    }
+
+    #[test]
+    fn an_items_end_is_charged_by_its_line_and_a_log_that_does_not_read_says_neither() {
+        let d = Scratch::new("orphan-charged");
+        let file = d.join("verdicts.jsonl");
+        assert_eq!(charged(&file, "a"), Ok(false));
+        write(&file, "{\"reason\":\"queue item a ended failed\"}\n");
+        assert_eq!(charged(&file, "a"), Ok(true));
+        assert_eq!(charged(&file, "b"), Ok(false));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(charged(&file, "a").is_err());
     }
 
     #[test]

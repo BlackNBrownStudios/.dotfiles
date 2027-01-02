@@ -72,6 +72,8 @@ The `item` driver's full order, including requeues, two moves to one state and t
 
 `dispatch/panes/`, `compact/` and `spin-down/` are in the store's `.gitignore`: each names a pane or transcript on this machine only. Untracking a path is a commit on every peer before they next merge (`git rm -r --cached <dir>` plus the same `.gitignore` line), or each peer's adds meet the other's deletes as conflicts.
 
+A git checkout under the store (a worktree or a clone) is never committed: no peer holds the commit its gitlink would name. The commit step (`.local/src/fleet/src/store_sync/stage.rs`) leaves it on disk, takes out a gitlink a past sync committed, and logs `WARN: <path> is a nested git checkout, left out of the store`. It does not count as a change, so a background sync of an otherwise clean store still does nothing. Files at that path sync again once the checkout is gone.
+
 ## sync.log and the watch
 
 `.sync/sync.log` ends each sync with one line:
@@ -84,7 +86,7 @@ The `item` driver's full order, including requeues, two moves to one state and t
 | ERROR | a conflict, an unjoined clone, or origin did not take HEAD |
 | JOIN | a join |
 
-`store-sync-age` (`.local/src/fleet/src/checks/store_sync_age.rs`, the `store-sync-fresh` watch) reads only the newest COMPLETE line, red past 30 minutes. It reads the `.sync/conflict` file, and any file in `.sync/lost/`, as red at once. `--peers` asks each joined worker the same over ssh and counts the store's commits: over 10,000 in 24 h with more than 416 in the last hour is red. `--notes` judges the notes store too.
+`store-sync-age` (`.local/src/fleet/src/checks/store_sync_age.rs`, the `store-sync-fresh` watch) reads only the newest COMPLETE line, red past 30 minutes. It reads the `.sync/conflict` file, and any file in `.sync/lost/`, as red at once. `--peers` asks each joined worker the same over ssh and counts the store's commits: over 10,000 in 24 h with more than 416 in the last hour is red. It also adds up, per file, the size of each version over the segment cap (`seglog.cap_bytes`): a file that stored over 2 GiB in 24 h and is still at that rate in the last hour is red by name (`.local/src/fleet/src/checks/store_churn.rs`). `--notes` judges the notes store too.
 
 ## The notes store
 

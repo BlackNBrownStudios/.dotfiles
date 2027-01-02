@@ -299,7 +299,7 @@ impl<'a> Engine<'a> {
     fn board(&mut self) -> Option<&Board> {
         if !self.board_read {
             self.board_read = true;
-            self.board = board::read(NOTES, "", &[]);
+            self.board = board::read_live(NOTES, "");
         }
         self.board.as_ref()
     }
@@ -364,7 +364,9 @@ impl<'a> Engine<'a> {
 
     /// An `after/<slug>` gate on a queue item with no row, which a return writes for what it waits on
     /// (writers.rs after_gates): the queue is that item's only record, so it reads as an `after:` on it
-    /// does (Eval::after_status). None for no such item, and for one with a row, whose row answers.
+    /// does (Eval::after_status), but for one returned with its new row still on its way, in the outbox or
+    /// filed and not linked yet: pending, or route would take the gate off and the row would start ahead of
+    /// the work it waits on (ar-13420). None for no such item, and for one with a row, whose row answers.
     fn item_line(&mut self, slug: &str) -> Option<(State, String)> {
         let f = self.e.item_of(slug)?;
         let file = f.display().to_string();
@@ -379,6 +381,19 @@ impl<'a> Engine<'a> {
             });
         }
         let st = store::header(&f, "status").unwrap_or_default();
+        if st == "cancelled" && store::field(&f, "end_reason") == "returned" {
+            match self.board() {
+                None => {
+                    let why = format!("after {slug} (returned; notes board --json failed)");
+                    return Some((State::Pending, why));
+                }
+                Some(b) if board::row_coming(b, slug) => {
+                    let why = format!("after {slug} (returned; its row waits for triage)");
+                    return Some((State::Pending, why));
+                }
+                Some(_) => {}
+            }
+        }
         Some(match st.as_str() {
             "ok" => (State::Clear, String::new()),
             "cancelled" => (
@@ -978,6 +993,33 @@ mod tests {
             line("none-such").1,
             "after none-such: no board row has that id"
         );
+    }
+
+    #[test]
+    fn an_after_on_a_returned_item_is_pending_until_its_row_is_linked_or_its_line_dropped() {
+        use crate::queue::fixture::{done, world};
+        let s = fleet_base::test_util::Scratch::new("gate-after-returned");
+        let w = world(&s);
+        for slug in ["lined", "filed", "gone"] {
+            done(&w, slug, "cancelled", "end_reason: returned\n");
+        }
+        let read = |b: Option<Board>, slug: &str| {
+            let mut g = Engine::new(&w);
+            (g.board_read, g.board) = (true, b);
+            let l = g.line(&format!("after/{slug}")).unwrap();
+            (l.state.word(), l.why.contains(ITEM_CANCELLED))
+        };
+        let feed = || {
+            board::parse(
+                r#"{"rows":[{"id":"ar-1","state":"open","details":["item: filed"]}],
+                    "inbox":{"lines":[{"raw":"- [ ] x","item":"lined"}]}}"#,
+            )
+        };
+        assert_eq!(read(feed(), "lined"), ("pending", false));
+        assert_eq!(read(feed(), "filed"), ("pending", false));
+        assert_eq!(read(None, "lined"), ("pending", false));
+        // NEGATIVE CONTROL: triage dropped its line, so no row ever comes and route may take the gate off.
+        assert_eq!(read(feed(), "gone"), ("dead", true));
     }
 
     // ar-11365: a landing waited 20 hours on an open row whose red test another PR had fixed.

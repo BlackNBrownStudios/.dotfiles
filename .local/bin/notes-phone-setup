@@ -28,9 +28,7 @@ set -uo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
-# shellcheck source=../lib/agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"   # notes_root
-NOTES_DIR="$(notes_root)"
+NOTES_DIR="${NOTES_DIR:-$HOME/.notes}"
 NOTES_VAULT="${NOTES_VAULT:-}"
 BIN="$HOME/.local/bin"
 GITUSER="${NOTES_GIT_USER:-kblack0610}"
@@ -68,12 +66,12 @@ wrap() {
 }
 wrap notes-mobile "$PUB/.local/bin/notes-mobile"
 wrap notes-mirror-shared "$PUB/.local/bin/notes-mirror-shared"
-# notes-sync is the Rust store-sync, which termux-bins builds into $BIN (docs/phone.md).
+# notes-sync is the Rust store-sync, which phone-bins builds into $BIN (docs/phone.md).
 rm -f "$BIN/notes-sync"
 printf '#!%s/bin/sh\nexec "%s/store-sync" --store notes "$@"\n' "$PREFIX" "$BIN" > "$BIN/notes-sync"
 chmod +x "$BIN/notes-sync"
-[ -x "$BIN/store-sync" ] || "$PUB/.local/bin/termux-bins" store-sync ||
-    die "no store-sync in $BIN, so notes-sync cannot run: fix the build host, then run $PUB/.local/bin/termux-bins store-sync"
+[ -x "$BIN/store-sync" ] ||
+    die "no store-sync in $BIN, so notes-sync cannot run: fetch it with phone-bins (docs/phone.md, Rust binaries on the phone), then re-run"
 
 # 2b. Shared storage for home-screen widgets. On Android 11+ termux-setup-storage
 #     opens the "All files access" page; the person turns it on and comes back.

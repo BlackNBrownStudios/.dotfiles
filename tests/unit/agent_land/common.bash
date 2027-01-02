@@ -27,6 +27,8 @@ case "$1 $2" in
   case "$*" in
   # labels.json: the PR's labels, as gh pr view --json labels prints them (none when absent)
   *'--json labels '*) { cat "$NOTES_FIXTURE/labels.json" 2>/dev/null || echo '{"labels":[]}'; } | jq -r "${@: -1}" || exit 1 ;;
+  # title: the PR's title
+  *'--json title '*) jq -n --arg t "$(cat "$NOTES_FIXTURE/title" 2>/dev/null || echo 'a change')" '{title: $t}' | jq -r "${@: -1}" || exit 1 ;;
   # pr41.state: the state of #41, an earlier PR an item records as open (OPEN by default)
   'pr view 41 --json state '*) cat "$NOTES_FIXTURE/pr41.state" 2>/dev/null || echo OPEN ;;
   # head.oid / head.ref / head.cross: the PR's head commit, branch and fork-ness (this checkout's HEAD, branch pr-42, same repo, by default)
@@ -213,10 +215,10 @@ push) [ ! -f "$NOTES_FIXTURE/push.fail" ] || { cat "$NOTES_FIXTURE/push.fail" >&
 # merge commit's (rev-parse <m>^{tree}, 0123456789abcdef): a merge carrying a resolution or an edit
 merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; }
   [ "$2" != --write-tree ] || cat "$NOTES_FIXTURE/merge.tree" 2>/dev/null || echo 0123456789abcdef ;;
-# after-merge: the base's .agent-land/after-merge (none when absent); any other show prints nothing
+# after-merge: the base's .agent-land/after-merge (none when absent); show.<rev>:<path, / as _>: any other file (nothing when absent)
 # role-targets: the merged commit's .agent-land/role-targets (none when absent)
 show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2>/dev/null || exit 128 ;;
-  *:.agent-land/role-targets) cat "$NOTES_FIXTURE/role-targets" 2>/dev/null || exit 128 ;; esac ;;
+  *:.agent-land/role-targets) cat "$NOTES_FIXTURE/role-targets" 2>/dev/null || exit 128 ;; *) cat "$NOTES_FIXTURE/show.${2//\//_}" 2>/dev/null || true ;; esac ;;
 # tree/: the files of the commit git archive packs (an empty tar when absent)
 archive) mkdir -p "$NOTES_FIXTURE/tree"; out=-; [ "$3" != -o ] || out=$4; tar -C "$NOTES_FIXTURE/tree" -cf "$out" . ;;
 # diff.status: what `git diff --name-status` prints (nothing when absent)
@@ -228,7 +230,8 @@ archive) mkdir -p "$NOTES_FIXTURE/tree"; out=-; [ "$3" != -o ] || out=$4; tar -C
 # --name-only (the files a reviewed head's merges moved: ancestry's reviewed_files_kept): the files of the PR, so a merge the
 # author resolved by hand changes a file the review read; base.diff: the files HEAD and the base differ by (nothing when absent).
 # <merge base> HEAD is catch-up's own_files, which head.files below answers.
-diff) case "$*" in *' 5eedbase5eedbase HEAD') ;; *' --name-only '*)
+# --diff-filter=D (the overlay gate's read of the files a landing deletes, docs::gone): none, as this PR deletes no file.
+diff) case "$*" in *' --diff-filter=D '*) exit 0 ;; *' 5eedbase5eedbase HEAD') ;; *' --name-only '*)
   case "${*: -1}" in origin/main) cat "$NOTES_FIXTURE/base.diff" 2>/dev/null ;; *) echo .local/lib/judge.sh ;; esac; exit 0 ;; esac
   # --no-renames -U0 --no-color is the overlay gate's read of the definitions a landing deletes (docs::gone); overlay.patch answers it
   case "$*" in *' --no-renames -U0 --no-color '*) cat "$NOTES_FIXTURE/overlay.patch" 2>/dev/null; exit 0 ;; esac
@@ -486,3 +489,25 @@ review_json() {
   jq -nc --arg s "$1" --arg d "$2" --arg c "$(sed -n 's/^REVIEW_CONTEXT=//p' "$REPO_ROOT/.local/src/fleet/src/pr_ci/defaults.conf")" \
     '[{state: $s, context: $c, description: $d}]' >"$NOTES_FIXTURE/review.json"
 }
+
+# protected_change <old> <new>: the item cap, and a git whose read of the protected change (consent.rs DIFF, by path from
+# the repo's top) prints slots: <old> -> <new>; no words, no change
+protected_change() {
+  [ -e "$SANDBOX/bin/git.land" ] || { item cap; mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.land"; }
+  : >"$NOTES_FIXTURE/protected.diff"
+  [ $# -eq 0 ] || printf '%s\n' ":100644 100644 blob$1 blob$2 M s" '' 'diff --git a/s b/s' '@@ -1 +1 @@' "-slots: $1" "+slots: $2" >"$NOTES_FIXTURE/protected.diff"
+  cat >"$SANDBOX/bin/git" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+*' --raw '*' :(top,literal)'*) cat "$NOTES_FIXTURE/protected.diff" ;;
+'diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/main...HEAD') tr '\n' '\0' <"$NOTES_FIXTURE/files" ;;
+*) exec "$0.land" "$@" ;;
+esac
+EOF
+  chmod +x "$SANDBOX/bin/git"
+}
+
+# the asks a landing posted, one path a line, and an answer written to one as agent-ask records it
+asks() { find "$AGENT_ASK_ROOT" -mindepth 2 -name '*.md' 2>/dev/null | sort; }
+ask_count() { asks | wc -l; }
+ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'status: answered\nanswer: %s\nanswered_by: %s\n' "$2" "$3" >>"$1"; }

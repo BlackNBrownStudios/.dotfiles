@@ -107,6 +107,18 @@ FAKE
   assert_output 0
 }
 
+@test "TEST_IMAGE_BASE takes a stage from a built image, and a plain build names none" {
+  TEST_IMAGE_KIND=rust TEST_IMAGE_BASE=editors=docker-image://reg:5000/i:t run "$T/tests/docker.sh" --build
+  assert_success
+  run grep -c '^build .*--build-context editors=docker-image://reg:5000/i:t .*--target rust ' "$LOG"
+  assert_output 1
+  : > "$LOG"
+  TEST_IMAGE_KIND=rust run "$T/tests/docker.sh" --build
+  assert_success
+  run grep -c '^build .*--build-context' "$LOG"
+  assert_output 0
+}
+
 @test "an image named by COCKPIT_TEST_IMAGE is always built" {
   touch "$BATS_TEST_TMPDIR/present"
   COCKPIT_TEST_IMAGE=mine:latest run "$T/tests/docker.sh" --build
@@ -223,7 +235,7 @@ FAKE
   assert_failure
 }
 
-# The rust job's pod books 4 cores (LINUX_RUNNER_RUST): every crate's run gates 4 at once with 1
+# The rust job's runner has 4 cores: every crate's run gates 4 at once with 1
 # rustc each, a pick of fewer units gives each its share, and a 1-CPU pod gates one (ar-9048). Two
 # members of one workspace are one unit: they share its target/ (tests/rust.sh --units, ar-10965).
 @test "on CI the crate gate runs as many units at once as the pod books CPUs, at most the picked ones" {

@@ -109,11 +109,12 @@ fn split_tab(line: &str) -> (&str, &str) {
     }
 }
 
-/// The `(pid, command line)` of each process the wait reads: the lines of `procs` (wp_procs' pick,
+/// The `(pid, command line)` of each process the wait reads: the lines of `procs` (probes::procs_of's pick,
 /// running in the session's checkout or below its claude), or with `wait` the procs its worker
-/// read for the row (wp_wait's `.procs`, each `[pid, cwd, args]`). Not read: a claude (its argv
+/// read for the row (worker_panel's `wait.procs`, each `[pid, cwd, args]`). Not read: a claude (its argv
 /// carries a dispatch prompt naming agent-land), and a shell's `-c` line, which holds unevaluated
-/// command text (git's `-c` sets configuration on a real git process, so a git_checkout stays).
+/// command text (git's `-c` sets configuration on a real git process, so a git_checkout stays). A
+/// marked run stays whatever it runs: its own argv names it, and its command is often a `bash -c` (ar-13449).
 pub fn wait_procs(procs: &str, wait: &str) -> Vec<(String, String)> {
     let worker: Vec<String> = match (!wait.is_empty()).then(|| json::parse(wait)).flatten() {
         Some(w) => w
@@ -133,7 +134,10 @@ pub fn wait_procs(procs: &str, wait: &str) -> Vec<(String, String)> {
         .iter()
         .map(|l| split_tab(l))
         .filter(|(_, cmd)| {
-            !cmd.is_empty() && !is_claude(cmd) && (!cmd.contains(" -c ") || git_checkout(cmd))
+            marked_run(cmd)
+                || (!cmd.is_empty()
+                    && !is_claude(cmd)
+                    && (!cmd.contains(" -c ") || git_checkout(cmd)))
         })
         .map(|(p, c)| (p.to_string(), c.to_string()))
         .collect()
@@ -475,6 +479,11 @@ mod tests {
         let got = wait_procs(procs, "");
         let pids: Vec<&str> = got.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(pids, ["4", "5"]);
+        // ar-13449: the marked run stays, the shell it runs does not
+        let marked = "1\tfleet-sessions gate-run 14h bash -c gh event listen; x \n2\ttimeout 14h bash -c gh event listen; x \n";
+        let got = wait_procs(marked, "");
+        assert_eq!(got.len(), 1);
+        assert_eq!(live_wait(&got, GATES, "/no/conf"), Some("marked"));
         let w = r#"{"procs":[[9,"/w","make test"],"bad",[10,"/w","claude x"]]}"#;
         assert_eq!(
             wait_procs("1\tmake test\n", w),
@@ -572,7 +581,7 @@ mod tests {
     #[test]
     fn a_worker_rows_live_wait_reads_from_the_processes_its_worker_listed() {
         // ar-7461: a worker session read STALLED while its gate ran under a Monitor. A worker's own
-        // /proc read: fleet_hosts.bats wp_wait.
+        // /proc read: worker_panel.bats.
         let s = Scratch::new("waits-worker");
         let conf = s.0.join("time-use.conf");
         write(&conf, "gate gate-run.sh\n");

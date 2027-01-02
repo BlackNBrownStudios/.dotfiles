@@ -464,7 +464,7 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
 
 # adopt_closed <tags> <comment> [from] -- pr_item's fix-crash as adopt-prs files it (from <from>, default auto:adopt,
 # its row game gm-7 started, tags <tags>), its PR o/game#12 closed with <comment> made a second before the close, an older and a
-# later comment that each cite a decision; gh runs its real -q filter for the close read. Ask ywriLY is answered
+# later comment that each cite a decision. Ask ywriLY is answered
 # close, ask keepIT answered keep, ask pendNG pending, ask othrPR answered close about #99.
 adopt_closed() {
   pr_item CLOSED
@@ -480,8 +480,6 @@ adopt_closed() {
     {body: "an earlier note: superseded by #77", createdAt: "2026-11-25T18:40:34Z"},
     {body: $b, createdAt: "2026-11-28T14:25:04Z"},
     {body: "a later comment, superseded by #99", createdAt: "2026-11-29T09:00:00Z"}]}' > "$NOTES_FIXTURE/pr.close.json"
-  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
-case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
 }
 
 # ar-7876: pr-kblack0610-dotfiles-3595's session closed #3595 as superseded on ask ywriLY, reap failed the
@@ -497,7 +495,7 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   grep -qF -- '- [x] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7 dropped: PR o/game#12 closed unmerged by decision: Closing as superseded.' \
     "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started, so dispatch would promote it again"
-  ! grep -qs '"verdict":"failed"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a close by decision was recorded failed"
+  ! grep -qs '"verdict":"failed"' <(verdicts_log) || fail "a close by decision was recorded failed"
   run cmd_reap
   refute_output --partial 'dropped'
   refute_output --partial 'un-started'

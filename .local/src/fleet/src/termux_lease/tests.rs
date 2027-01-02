@@ -20,8 +20,21 @@ fn unreachable(s: &Script, host: &str) {
     );
 }
 
+/// Typed lines in place of the terminal.
+struct Typed<'a>(&'a [u8]);
+
+impl Answers for Typed<'_> {
+    fn line(&mut self, out: &mut dyn Write, prompt: &str) -> Option<String> {
+        ask(&mut self.0, out, prompt)
+    }
+
+    fn yes(&mut self, question: &str) -> bool {
+        self.line(&mut std::io::sink(), question).as_deref() == Some("y")
+    }
+}
+
 fn pin_with(typed: &str) -> (i32, String) {
-    let mut input = typed.as_bytes();
+    let mut input = Typed(typed.as_bytes());
     let mut out = Vec::new();
     let rc = pin(&list(&["workstation", "razer"]), &mut input, &mut out);
     (rc, String::from_utf8(out).unwrap())
@@ -117,7 +130,7 @@ fn pin_picks_a_home_and_pins_it_after_a_yes() {
 
 #[test]
 fn pin_pins_nothing_without_a_yes_or_on_quit() {
-    for typed in ["1\nn\n", "q\n", "\n"] {
+    for typed in ["1\nn\n", "1\n", "q\n", "\n"] {
         let s = Script::new();
         homes(&s);
         let (rc, out) = pin_with(typed);
@@ -144,7 +157,7 @@ fn pin_refuses_a_choice_off_the_list_and_stops_at_end_of_input() {
     let s = Script::new();
     homes(&s);
     assert_eq!(pin_with("3\ny\n").0, 1);
-    assert_eq!(pin_with("1\n").0, 1);
+    assert_eq!(pin_with("").0, 1);
     assert_eq!(s.count(" pin "), 0);
 }
 

@@ -15,7 +15,8 @@ use std::process::Command;
 pub(crate) const ASK_RUNNER: &[&str] = &["agent-ask"];
 
 /// `agent-ask`'s `AGENT_ASK_QUESTION_MAX`: a longer question is refused there, so here first.
-const QUESTION_MAX: usize = 150; // mechanism: agent-ask's own limit, refused here first to say why
+// limit(size): one question, read on a phone; no work waits on it
+const QUESTION_MAX: usize = 150;
 
 /// The answers a row that names none gets: every choice can be taken or left.
 const DEFAULT_OPTIONS: &str = "yes=go ahead|no=leave it as it is";
@@ -44,8 +45,9 @@ fn detail<'a>(details: &'a [String], key: &str) -> Option<&'a str> {
 }
 
 /// The `agent-ask post` arguments for the row `text` of project `name`. The title is the
-/// question, with its `?` put on; `options:`, `recommend:`, `why:` and `context:` detail lines
-/// become the flags of the same name. A question past [`QUESTION_MAX`] is refused.
+/// question, with its `?` put on; `options:`, `recommend:`, `no-recommend:`, `why:` and
+/// `context:` detail lines become the flags of the same name; a session's post with neither of the
+/// second and third is refused. A question past [`QUESTION_MAX`] is refused.
 fn post_args(name: &str, text: &str, details: &[String]) -> Result<Vec<String>> {
     let mut words: Vec<&str> = text.split_whitespace().collect();
     while words.last().is_some_and(|w| w.starts_with('#')) {
@@ -70,7 +72,7 @@ fn post_args(name: &str, text: &str, details: &[String]) -> Result<Vec<String>> 
             .unwrap_or(DEFAULT_OPTIONS)
             .to_string(),
     );
-    for key in ["recommend", "why", "context"] {
+    for key in ["recommend", "no-recommend", "why", "context"] {
         if let Some(v) = detail(details, key) {
             args.extend([format!("--{key}"), v.to_string()]);
         }
@@ -269,6 +271,16 @@ mod tests {
                 "rename the chip?"
             ]
         );
+    }
+
+    #[test]
+    fn a_taste_row_says_why_it_names_no_pick() {
+        let v = vault("decide-taste", "", "");
+        let row = ["options: a=blue|b=red", "no-recommend: taste"];
+        let (r, args) = run(&v, 0, "decide(ui): which panel colour?", &row);
+        assert_eq!(r.unwrap(), 0);
+        assert!(args.contains("--no-recommend\ntaste\n"), "{args}");
+        assert!(!args.contains("--recommend\n"), "{args}");
     }
 
     #[test]

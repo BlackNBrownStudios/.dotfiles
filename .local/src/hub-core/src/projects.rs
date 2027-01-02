@@ -24,6 +24,7 @@ use crate::table::{Sum, Val};
 use crate::tasks::Feed;
 use crate::vocab::Level;
 use agent_core::board_count::{BoardCount, Entry};
+use agent_core::day::{self, Day};
 /// The row-throughput arithmetic (net rate, days at a rate, pace, the row forecast) is
 /// fleet-bench's; every reader here and in hub-tui calls it through this path.
 pub use fleet_tools::bench::throughput;
@@ -503,7 +504,7 @@ pub fn card_tabs(kind: Option<&str>) -> Vec<Cow<'static, str>> {
 impl Card {
     /// The card's own numbers, before the feed and the queue join in: the one Stats -> Card
     /// mapping, which `build` and `page::status` share. `today` dates the on-time check.
-    pub fn from_stats(s: &Stats, today: chrono::NaiveDate) -> Card {
+    pub fn from_stats(s: &Stats, today: Day) -> Card {
         Card {
             profile: s.profile.clone(),
             project: s.project.clone(),
@@ -519,8 +520,8 @@ impl Card {
                 w.days_left = w
                     .due
                     .as_deref()
-                    .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-                    .map(|d| (d - today).num_days());
+                    .and_then(day::parse)
+                    .map(|d| day::between(today, d));
                 w
             }),
             last_window: s.last_window.clone(),
@@ -538,13 +539,13 @@ impl Card {
     }
 
     /// One queued item into its part: waiting on an ask, held on anything else, or up next.
-    fn count_queued(&mut self, i: &Item, now: chrono::DateTime<chrono::Utc>) {
+    fn count_queued(&mut self, i: &Item, now: i64) {
         match i.waits_on() {
             Some(Wait::Ask) => self.waiting += 1,
             Some(_) => self.held += 1,
             None => {
                 self.queued += 1;
-                self.oldest_ready_min = self.oldest_ready_min.max(i.ready_min(now.timestamp()));
+                self.oldest_ready_min = self.oldest_ready_min.max(i.ready_min(now));
             }
         }
     }
@@ -774,8 +775,8 @@ pub fn state_says(c: &Card) -> String {
 /// state": the first of [`STATES`] whose rule matches. Every input is counted: the window and
 /// its due day, the net weight rate ([`throughput::net_rate`]), the target's on-time check, the newest close,
 /// and the queue's running and waiting items.
-pub fn state(c: &Card, today: chrono::NaiveDate) -> &'static str {
-    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+pub fn state(c: &Card, today: Day) -> &'static str {
+    let day = day::parse;
     let target_past = c
         .on_time
         .as_ref()
@@ -808,7 +809,7 @@ pub fn state(c: &Card, today: chrono::NaiveDate) -> &'static str {
         .last_closed
         .as_deref()
         .and_then(day)
-        .is_some_and(|d| (today - d).num_days() < c.idle_days);
+        .is_some_and(|d| day::between(d, today) < c.idle_days);
     if closed_lately || c.in_flight() {
         FLOW
     } else if c.stage == "draft" {
@@ -928,9 +929,9 @@ pub fn on_time_words(c: &Card) -> String {
 
 /// `s`'s target against the day the work through it closes at the net rate, from `today`; None
 /// when no target is set.
-pub fn on_time(s: &Stats, today: chrono::NaiveDate) -> Option<OnTime> {
+pub fn on_time(s: &Stats, today: Day) -> Option<OnTime> {
     let version = s.target_version.clone()?;
-    let on = chrono::NaiveDate::parse_from_str(s.target_on.as_deref()?, "%Y-%m-%d").ok()?;
+    let on = day::parse(s.target_on.as_deref()?)?;
     let mut o = OnTime {
         version,
         target_on: on.to_string(),
@@ -941,10 +942,10 @@ pub fn on_time(s: &Stats, today: chrono::NaiveDate) -> Option<OnTime> {
         return Some(o);
     };
     let eta = net_eta(w.open_weight, w.closed_weight_28d, w.filed_weight_28d)
-        .map(|d| today + chrono::Days::new(u64::from(d)));
-    o.late_days = eta.map_or(0, |e| (e - on).num_days().max(0));
+        .map(|d| day::add(today, i64::from(d)));
+    o.late_days = eta.map_or(0, |e| day::between(on, e).max(0));
     o.eta_on = eta.map(|e| e.to_string());
-    o.room_weight = net_room(&w, (on - today).num_days());
+    o.room_weight = net_room(&w, day::between(today, on));
     o.state = match eta {
         None => NEVER,
         Some(_) if o.late_days > 0 => "late",
@@ -1045,11 +1046,11 @@ pub fn build(
     feed: Option<&Feed>,
     state: &Value,
     queue: Option<&Queue>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: i64,
 ) -> Projects {
     let mut out = Projects::default();
     let labs: Vec<&str> = stats.iter().map(|s| s.project.as_str()).collect();
-    let today = now.with_timezone(&chrono::Local).date_naive();
+    let today = crate::text::local_date(now);
     let mut cards: Vec<Card> = stats.iter().map(|s| Card::from_stats(s, today)).collect();
     if let Some(f) = feed {
         add_feed(&mut cards, f);
@@ -1118,7 +1119,7 @@ fn add_queue(
     cards: &mut [Card],
     labs: &[&str],
     read: (&Value, &Queue, Option<&Feed>),
-    now: chrono::DateTime<chrono::Utc>,
+    now: i64,
 ) {
     let (state, q, feed) = read;
     out.errors.extend(q.errors.iter().cloned());
@@ -1130,7 +1131,7 @@ fn add_queue(
             None => out.unlinked.push(unlinked(&r.project, r.title.full())),
         }
     }
-    let midnight = crate::text::local_day_start(now.timestamp());
+    let midnight = crate::text::local_day_start(now);
     let mut closed: HashMap<usize, Vec<&Item>> = HashMap::new();
     for i in q.items.iter().filter(|i| i.state == State::Done) {
         if let Some(k) = owner(i, labs).and_then(|o| card_at(cards, &o)) {
@@ -1300,7 +1301,7 @@ fn gather_read<R: Runner + Sync>(
                 &state,
                 Some(&queue),
                 &flows,
-                chrono::Utc::now(),
+                agent_core::now(),
             )
         }
         Err(e) => Projects {
@@ -1313,7 +1314,7 @@ fn gather_read<R: Runner + Sync>(
 /// The 7-day board flow ending today from the day-log records in `daylog`
 /// (`boards::daylog_dir`): one read per projects load, never per draw.
 pub fn board_flow(daylog: &std::path::Path) -> crate::board_flow::Flows {
-    crate::board_flow::read(daylog, agent_core::day::today())
+    crate::board_flow::read(daylog, day::today())
 }
 
 /// The cards ([`build`]) with the board's 7-day flow joined, which the Projects card's Growing
@@ -1324,7 +1325,7 @@ pub fn build_with_flow(
     state: &Value,
     queue: Option<&Queue>,
     flows: &crate::board_flow::Flows,
-    now: chrono::DateTime<chrono::Utc>,
+    now: i64,
 ) -> Projects {
     let mut p = build(stats, feed, state, queue, now);
     attach_board_flow(&mut p, flows);

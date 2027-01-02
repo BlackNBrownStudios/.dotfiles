@@ -243,7 +243,7 @@ fn unpage(ctx: &Ctx, file: &Path) {
 
 /// The ledger's lines less the page lines whose session worked again, joined by newlines.
 fn unpaged(doc: &Doc, ledger: &str) -> String {
-    let gen = doc.doc.at("generated_epoch").as_f64();
+    let generated = doc.doc.at("generated_epoch").as_f64();
     let mut rows: Vec<(&str, &Value)> = Vec::new();
     for r in doc.sessions() {
         if let Some(sid) = r.at("session_id").as_str() {
@@ -272,7 +272,7 @@ fn unpaged(doc: &Doc, ledger: &str) -> String {
             let at = f
                 .get(3)
                 .filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()));
-            match (gen, r.at("idle_min").as_f64(), at) {
+            match (generated, r.at("idle_min").as_f64(), at) {
                 (Some(g), Some(idle), Some(at)) => {
                     g - idle * 60.0 <= at.parse::<f64>().unwrap_or(f64::MAX)
                 }

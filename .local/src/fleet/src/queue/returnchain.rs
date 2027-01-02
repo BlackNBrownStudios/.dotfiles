@@ -1,6 +1,7 @@
 //! A return's chain (was settle.sh return_chain, return_row_back, filed_afters and return_file_row): the item and
 //! the queued items after it close cancelled with end_reason: returned, each with what it still waits on, and then,
-//! the lock let go, each goes back to its board row, or to a new row when it has none (its item then names it as row:), gated the same: a close-out
+//! the lock let go, each goes back to its board row, or to a new row when it has none (its item then names it as row:; a row notes
+//! sends to the outbox names its item, and triage links the two when it files it), gated the same: a close-out
 //! phase without its plan's serial order (real_after), and never by a gate that closes a cycle (acyclic, ar-10491). The native
 //! `return` verb (returnverbs.rs) and settle-after (settleafter.rs) run it under their own lock.
 //!
@@ -303,7 +304,8 @@ fn add_word(out: &mut String, g: &str) {
 fn back(s: &Setting, r: &Ret, links: &[Link], why: &str) -> Result<i32, i32> {
     let did = if r.drop { "dropped" } else { "un-started" };
     let mut rc = 0;
-    // The id of the row each fresh item got, `-` when it got none.
+    // What an item after each fresh one waits on: the id of its new row, its own slug while that row waits in
+    // the outbox, `-` when none was filed.
     let mut filed: HashMap<String, String> = HashMap::new();
     for l in links {
         // A row the item took goes back to its sheet un-started, never dropped (a human's row is not the item's to
@@ -346,7 +348,8 @@ fn takes_back(s: &Setting, rows: &[String]) -> Result<bool, i32> {
     }
 }
 
-/// filed_afters: `gates` plus after/<id> for each slug of `after` that got its new row here (`filed`):
+/// filed_afters: `gates` plus after/<id> for each slug of `after` that got its new row here (`filed`), or
+/// after/<slug> for one whose row waits in the outbox with no id yet, which `gate` reads through the item:
 /// pending_gates leaves out an after: item of the chain with no row, and one that got its row is waited on by
 /// that row's id (chain_of names an item before the items after it). False when one of them was to get a row
 /// and did not (`-`), so nothing can carry that wait.
@@ -413,7 +416,8 @@ fn row_back(r: &Ret, l: &Link, gates: &str, why: &str, did: &str) -> bool {
 
 /// return_file_row: a returned item with no row, closed to `f`, filed as a new row on its project's board, kept
 /// un-started and gated by `gates`, as an add held on the board is (add's overflow_row): dispatch promotes it
-/// once they clear. Says where it went. The new row's id, `-` when none was filed, and whether one was (when
+/// once they clear. Says where it went. The new row's id, the item's slug when notes sent it to the outbox
+/// (the line names the item, so triage links the row it files), `-` when none was filed, and whether one was (when
 /// not, the command to file it by hand is said). The human's work is filed as their want, as add's keep files it.
 fn file_row(s: &Setting, f: &Path, gates: &str) -> Result<(String, bool), i32> {
     let field = |k: &str| store::field(f, k);
@@ -436,6 +440,7 @@ fn file_row(s: &Setting, f: &Path, gates: &str) -> Result<(String, bool), i32> {
         gates,
         tags: &tags,
         plan: &field("plan"),
+        item: &slug,
         ..Filing::default()
     };
     let out = filed_out(s, &filing)?;
@@ -458,7 +463,7 @@ fn file_row(s: &Setting, f: &Path, gates: &str) -> Result<(String, bool), i32> {
         eprintln!(
             "agent-queue: {slug} is returned to the outbox: notes sent its row there for triage"
         );
-        return Ok(("-".into(), true));
+        return Ok((slug, true));
     }
     let on = if proj.is_empty() {
         "its project"
@@ -502,12 +507,17 @@ mod tests {
 
     #[test]
     fn filed_afters_waits_on_a_new_row_and_fails_on_one_never_filed() {
-        let f = filed(&[("a", "ar-9"), ("b", "-")]);
+        let f = filed(&[("a", "ar-9"), ("b", "-"), ("c", "c")]);
         assert_eq!(
             filed_afters(&f, "a", "ask/x"),
             ("ask/x after/ar-9".into(), true)
         );
-        assert_eq!(filed_afters(&f, "a,a c", ""), ("after/ar-9".into(), true));
+        assert_eq!(filed_afters(&f, "a,a d", ""), ("after/ar-9".into(), true));
+        // c's row waits in the outbox: the wait names the item until triage links the row.
+        assert_eq!(
+            filed_afters(&f, "c", "ask/x"),
+            ("ask/x after/c".into(), true)
+        );
         assert_eq!(
             filed_afters(&f, "a b", "after/ar-9"),
             ("after/ar-9".into(), false)

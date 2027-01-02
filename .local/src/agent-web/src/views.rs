@@ -94,9 +94,9 @@ pub(super) async fn log_changes(
     let noisy = q.noisy == "1";
     tokio::task::spawn_blocking(move || {
         let all = boards::transitions(&boards::watch_log());
-        let now = chrono::Local::now().naive_local();
+        let now = agent_core::now();
         let kept = hub_core::changes::kept(&all, noisy, now);
-        let today = now.date().to_string();
+        let today = fleet_base::clock::local_day(now);
         let vocab = hub_core::vocab::Vocab::read();
         let sec = hub_core::changes::feed(&kept, noisy, &today, &vocab);
         serde_json::json!({ "page": [sec] })

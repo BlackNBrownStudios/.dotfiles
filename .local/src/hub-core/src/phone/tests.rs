@@ -197,13 +197,10 @@ fn merged(n: usize) -> Vec<String> {
 }
 
 fn done_item(slug: &str, project: &str, finished: i64) -> Item {
-    let at = chrono::DateTime::from_timestamp(finished, 0)
-        .unwrap()
-        .to_rfc3339();
     item(slug, State::Done)
         .project(project)
         .status("ok")
-        .finished(at.as_str())
+        .finished(fleet_base::clock::utc_iso(finished).as_str())
 }
 
 /// The chain beside a queue, as the caller of `build` gives it: the fixture registry and a snapshot that reads.
@@ -435,8 +432,8 @@ fn every_card_figure_reads_the_same_on_every_surface() {
             ..Default::default()
         })
         .collect();
-    let at = chrono::DateTime::from_timestamp(NOW, 0).unwrap();
-    let projects = crate::projects::build(&stats, None, &s, Some(&q), at);
+
+    let projects = crate::projects::build(&stats, None, &s, Some(&q), NOW);
     let home = home::build(Some(&s), Some(&q), None, Some(&inf), NOW);
     let vocab = Vocab::from_state(&s);
     let sessions = crate::session_table::rows(
@@ -578,10 +575,7 @@ fn the_heuristics_are_counted_and_keep_their_baselines() {
     let s = state();
     let inf = infra(vec![("bench", bench())]);
     let agents = texts(&phone(&s, None, Some(&inf)), "agents");
-    let next = chrono::DateTime::from_timestamp(NOW + 600, 0)
-        .unwrap()
-        .with_timezone(&chrono::Local)
-        .format("%H:%M");
+    let next = fleet_base::clock::local_clock(NOW + 600);
     assert_eq!(
         agents,
         [

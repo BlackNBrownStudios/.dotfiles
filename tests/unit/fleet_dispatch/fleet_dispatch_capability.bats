@@ -85,7 +85,7 @@ moves() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | select(
   c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", owner: "agent", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
   run judge "$(c a; c b; c c)"
   assert_success
-  assert_equal "$(jq -r '"\(.key)=\(.capability)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'a=physical,b=,c='
+  assert_equal "$(jq -r '"\(.key)=\(.capability)"' <(verdicts_log) | paste -sd,)" 'a=physical,b=,c='
   assert_equal "$(capability_names)" '["","external","knowledge","pay","physical","taste"]'
   # each class (judging.rs HUMAN_CLASSES) is a bullet of the ask policy's "The human's", so a renamed class fails here
   local cl classes
