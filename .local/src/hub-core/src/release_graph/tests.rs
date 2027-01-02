@@ -1280,6 +1280,107 @@ fn the_store_keeps_one_row_per_pr_the_newest_updated() {
     assert!(missing[0].contains("schedules-sync prs writes it"));
 }
 
+/// A repo moved from GitHub to a forge that numbers its PRs from 1 again, in the store.
+fn moved_repo_prs(name: &str) -> Vec<Pr> {
+    let d = std::env::temp_dir().join(format!("hub-moved-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let old = |n: u32, at: &str| {
+        format!(
+            r#"{{"repo":"Acme/app","number":{n},"state":"MERGED","author":"kb","updated_at":"{at}","merged_at":"{at}"}}"#
+        )
+    };
+    let gh = [
+        old(5, "2026-11-06T08:00:00Z"),
+        old(6, "2026-11-20T08:00:00Z"),
+    ];
+    std::fs::write(d.join("Acme__app.jsonl"), gh.join("\n")).unwrap();
+    std::fs::write(
+        d.join("git.example.com__acme__app.jsonl"),
+        [
+            r#"{"repo":"git.example.com/acme/app","number":5,"state":"OPEN","author":"kb","updated_at":"2027-01-02T10:49:16Z"}"#,
+            r#"{"repo":"git.example.com/acme/app","number":6,"state":"MERGED","author":"kb","updated_at":"2027-01-02T11:00:00Z","merged_at":"2027-01-02T11:00:00Z"}"#,
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let (prs, errors) = read_prs(&d);
+    std::fs::remove_dir_all(&d).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    prs
+}
+
+#[test]
+fn a_ref_names_the_pr_of_the_forge_it_spells() {
+    let prs = moved_repo_prs("ref");
+    assert_eq!(prs.len(), 4, "one PR per forge and number");
+    let of = |repo: &str| find_pr(&prs, repo, 6).map(|p| p.repo.as_str());
+    assert_eq!(of("Acme/app"), Some("Acme/app"));
+    assert_eq!(of("acme/app"), Some("git.example.com/acme/app"));
+    assert_eq!(
+        of("git.example.com/acme/app"),
+        Some("git.example.com/acme/app")
+    );
+    assert_eq!(of("Acme/other"), None);
+}
+
+#[test]
+fn a_tag_from_before_a_forge_move_holds_the_old_forges_prs() {
+    // ar-5591: the new forge's open #5 took the place of the old #5 in a tag cut before the move,
+    // and read as a PR shipped with no board row.
+    let since = 1_794_384_000; // 2026-11-11
+    let at = |s: &str| crate::fleet::ts(s).unwrap();
+    let mut before = tag("v0.2.1", "0.2.1", at("2026-12-18T03:24:56Z"));
+    before.prs = vec![5, 6];
+    let mut after = tag("v0.2.2", "0.2.2", at("2027-01-02T12:00:00Z"));
+    after.prs = vec![6];
+    let line = Line {
+        kind: "release".into(),
+        repo: Some("git.example.com/acme/app".into()),
+        tags: vec![after, before],
+        ..Default::default()
+    };
+    let lines = HashMap::from([("app".to_string(), line)]);
+    let prs = moved_repo_prs("tag");
+    let live = HashMap::new();
+    let mut links = Links {
+        since,
+        ..Default::default()
+    };
+    links.versions.insert("app".into(), Versions::default());
+    let facts = Facts {
+        links: Some(&links),
+        ..Default::default()
+    };
+    let read = |items: &[Item]| {
+        let g = Graph::new(Inputs {
+            lines: &lines,
+            channels: &[],
+            items,
+            prs: &prs,
+            live: &live,
+            registry: None,
+            since,
+            run_tags: &[],
+        });
+        let mut reds = g.check(&facts, at("2027-01-02T12:30:00Z"));
+        reds.retain(|l| l.contains("board row"));
+        let rows: Vec<_> = g
+            .history("app", &[])
+            .into_iter()
+            .map(|s| s.row_ids)
+            .collect();
+        (reds, rows)
+    };
+    let gh = item("old-6", "app", "Acme/app#6", "lab:s", "app:a-1");
+    let fj = item("new-6", "app", "acme/app#6", "lab:s", "app:a-2");
+    let (reds, rows) = read(&[gh.clone(), fj]);
+    assert!(reds.is_empty(), "{reds:?}");
+    assert_eq!(rows, [["app:a-2"], ["app:a-1"]]);
+    // Negative control: the old forge's row is no row of the new forge's #6.
+    let (reds, _) = read(&[gh]);
+    assert_eq!(reds, ["app v0.2.2: acme/app#6 has no board row"]);
+}
+
 #[test]
 fn a_train_member_lands_at_its_close_and_a_merge_wins_over_it() {
     let member = pr(

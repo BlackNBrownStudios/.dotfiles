@@ -362,12 +362,7 @@ impl Graph<'_> {
     fn unrowed_prs(&self, p: &str, t: &Tag, repo: &str, since: i64) -> Vec<String> {
         let mut out = vec![];
         for n in &t.prs {
-            let Some(pr) = self
-                .i
-                .prs
-                .iter()
-                .find(|x| x.number == *n && repo_key(&x.repo) == repo)
-            else {
+            let Some(pr) = self.shipped_pr(repo, *n, t.at) else {
                 continue;
             };
             // A PR landed before the date is history nobody recorded, never a red.
@@ -375,7 +370,7 @@ impl Graph<'_> {
                 .landed_at()
                 .and_then(crate::fleet::ts)
                 .is_some_and(|t| t < since);
-            if !history && !pr.by_bot() && self.pr_rows(repo, *n).is_empty() {
+            if !history && !pr.by_bot() && self.pr_rows(&pr.repo, *n).is_empty() {
                 out.push(format!("{p} {}: {repo}#{n} has no board row", t.tag));
             }
         }

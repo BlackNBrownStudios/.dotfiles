@@ -447,7 +447,8 @@ pub fn prs_dir() -> PathBuf {
 }
 
 /// Every PR in the store, one per repo and number (the later line wins), and a line per file
-/// or row that did not read.
+/// or row that did not read. A repo on two forges is two repos here: each forge numbers its own
+/// PRs, so #53 on one is another PR than #53 on the other.
 pub fn read_prs(dir: &Path) -> (Vec<Pr>, Vec<String>) {
     let mut errors = vec![];
     let entries = match std::fs::read_dir(dir) {
@@ -483,7 +484,7 @@ pub fn read_prs(dir: &Path) -> (Vec<Pr>, Vec<String>) {
                     // A PR's row is its newest by updated_at, an equal time keeping the later line
                     // unless it is OPEN over a closed one (schedules-sync `older`): store-sync's
                     // union merge can put a peer's older OPEN row after the MERGED one.
-                    let k = (repo_key(&p.repo), p.number);
+                    let k = (p.repo.to_lowercase(), p.number);
                     let older = by.get(&k).is_some_and(|had| {
                         matches!((&p.updated_at, &had.updated_at), (Some(new), Some(old))
                             if new < old || new == old && p.state == "OPEN" && had.state != "OPEN")
@@ -517,20 +518,44 @@ pub fn repo_key(repo: &str) -> String {
 }
 
 /// One PR ref as an item or a marker writes it: `owner/repo#N`, a forge URL to the PR, or a bare
-/// `N` / `#N`, which names no repo.
+/// `N` / `#N`, which names no repo. The repo is its [`repo_key`].
 pub fn pr_ref(s: &str) -> Option<(Option<String>, u64)> {
+    let (repo, n) = pr_ref_written(s)?;
+    Some((repo.map(|r| repo_key(&r)), n))
+}
+
+/// [`pr_ref`] with the repo as the ref spells it, which [`named_pr`] tells two forges apart by.
+pub fn pr_ref_written(s: &str) -> Option<(Option<String>, u64)> {
     let s = s.trim().trim_start_matches("pr:");
     if s.starts_with("https://") || s.starts_with("http://") {
         let segs: Vec<&str> = s.trim_end_matches('/').split('/').collect();
         let at = segs.iter().rposition(|x| *x == "pull" || *x == "pulls")?;
         let n = segs.get(at + 1)?.parse().ok()?;
         let repo = segs.get(at.checked_sub(2)?..at)?.join("/");
-        return Some((Some(repo_key(&repo)), n));
+        return Some((Some(repo), n));
     }
     match s.rsplit_once('#') {
-        Some((repo, n)) if !repo.is_empty() => Some((Some(repo_key(repo)), n.parse().ok()?)),
+        Some((repo, n)) if !repo.is_empty() => Some((Some(repo.to_string()), n.parse().ok()?)),
         _ => Some((None, s.trim_start_matches('#').parse().ok()?)),
     }
+}
+
+/// The PR a ref to `repo` means, of `same`: the PRs with its number in repos of its [`repo_key`].
+/// A repo moved to another forge has one on each, and the ref's own spelling says which: the
+/// store's name for the repo, with or without its host.
+pub fn named_pr<'p>(same: impl Iterator<Item = &'p Pr>, repo: &str) -> Option<&'p Pr> {
+    same.max_by_key(|p| {
+        p.repo == repo || p.repo.split_once('/').is_some_and(|(_, tail)| tail == repo)
+    })
+}
+
+/// PR `n` of `repo` in `prs`, by [`named_pr`].
+pub fn find_pr<'p>(prs: &'p [Pr], repo: &str, n: u64) -> Option<&'p Pr> {
+    let key = repo_key(repo);
+    let same = prs
+        .iter()
+        .filter(|p| p.number == n && repo_key(&p.repo) == key);
+    named_pr(same, repo)
 }
 
 /// The repo and run id a run's page names: `.../<owner>/<repo>/actions/runs/<id>[/...]`.
@@ -596,11 +621,14 @@ struct Bare {
 /// The joins over one read of the stores.
 pub struct Graph<'a> {
     i: Inputs<'a>,
-    pr_at: HashSet<(String, u64)>,
+    /// The PRs of each number, by [`repo_key`]: one per forge the repo has been on.
+    pr_at: HashMap<(String, u64), Vec<usize>>,
     on_branch: HashMap<(String, String), Vec<usize>>,
     merged_as: HashMap<(String, String), usize>,
+    /// The item that landed each PR, by [`Graph::pr_id`].
     item_of: HashMap<(String, u64), usize>,
-    /// Every item that names the PR: on its record or by the PR body's `Item:` line.
+    /// Every item that names the PR, on its record or by the PR body's `Item:` line, by
+    /// [`Graph::pr_id`].
     items_of: HashMap<(String, u64), Vec<usize>>,
     item_refs: Vec<(usize, String, u64)>,
     bare: Vec<Bare>,
@@ -612,7 +640,7 @@ pub struct Graph<'a> {
 impl<'a> Graph<'a> {
     pub fn new(i: Inputs<'a>) -> Graph<'a> {
         let mut g = Graph {
-            pr_at: HashSet::new(),
+            pr_at: HashMap::new(),
             on_branch: HashMap::new(),
             merged_as: HashMap::new(),
             item_of: HashMap::new(),
@@ -634,7 +662,7 @@ impl<'a> Graph<'a> {
         }
         for (n, p) in g.i.prs.iter().enumerate() {
             let repo = repo_key(&p.repo);
-            g.pr_at.insert((repo.clone(), p.number));
+            g.pr_at.entry((repo.clone(), p.number)).or_default().push(n);
             if let Some(b) = p.branch.as_deref().filter(|b| !b.is_empty()) {
                 g.on_branch
                     .entry((repo.clone(), b.to_string()))
@@ -713,10 +741,40 @@ impl<'a> Graph<'a> {
         })
     }
 
+    /// The store's PRs numbered `n` in `repo`, one per forge.
+    fn numbered(&self, repo: &str, n: u64) -> impl Iterator<Item = &Pr> {
+        let at = self.pr_at.get(&(repo_key(repo), n));
+        at.into_iter().flatten().map(|&i| &self.i.prs[i])
+    }
+
+    /// What the item index keys PR `n` of `repo` by: the store's own name for the repo of the PR
+    /// the ref means, so a number two forges share is two PRs.
+    fn pr_id(&self, repo: &str, n: u64) -> (String, u64) {
+        let pr = named_pr(self.numbered(repo, n), repo);
+        (
+            pr.map_or_else(|| repo_key(repo), |p| p.repo.to_lowercase()),
+            n,
+        )
+    }
+
+    /// The PR a release's number `n` means. The line names the repo where it is now and the number
+    /// is from where the PR merged, so it is the last one merged by the release's time `at`; with
+    /// none (a tag dated by its commit is a moment older than the merge), the first merged after.
+    fn shipped_pr(&self, repo: &str, n: u64, at: Option<i64>) -> Option<&Pr> {
+        let Some(at) = at else {
+            return named_pr(self.numbered(repo, n), repo);
+        };
+        self.numbered(repo, n)
+            .min_by_key(|p| match p.landed_at().and_then(crate::fleet::ts) {
+                Some(t) => (u8::from(t > at), (at - t).abs()),
+                None => (2, 0),
+            })
+    }
+
     /// The item that names PR `n` of `repo`.
     fn item(&self, repo: &str, n: u64) -> Option<&Item> {
         self.item_of
-            .get(&(repo_key(repo), n))
+            .get(&self.pr_id(repo, n))
             .map(|&i| &self.i.items[i])
     }
 
@@ -815,11 +873,12 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// release -> rows: the board rows of the items that name the tag's PRs.
-    fn rows(&self, repo: Option<&str>, prs: &[u64]) -> Vec<String> {
+    /// release -> rows: the board rows of the items that name the PRs of a release made `at`.
+    fn rows(&self, repo: Option<&str>, prs: &[u64], at: Option<i64>) -> Vec<String> {
         let mut out: Vec<String> = vec![];
         let Some(repo) = repo else { return out };
         for n in prs {
+            let repo = self.shipped_pr(repo, *n, at).map_or(repo, |p| &p.repo);
             for (p, id) in self.pr_rows(repo, *n) {
                 let row = format!("{p}:{id}");
                 if !out.contains(&row) {
@@ -837,7 +896,7 @@ impl<'a> Graph<'a> {
         };
         let mut h = history(line, channels);
         for s in &mut h {
-            s.row_ids = self.rows(line.repo.as_deref(), &s.prs);
+            s.row_ids = self.rows(line.repo.as_deref(), &s.prs, s.at);
             s.rows_text = Shown::note_kept(&if !s.row_ids.is_empty() {
                 cell(s.row_ids.iter().map(|r| {
                     r.split_once(':')
@@ -929,7 +988,7 @@ impl<'a> Graph<'a> {
                 .as_deref()
                 .and_then(crate::fleet::ts)
                 .is_some_and(|f| f >= since);
-            if recent && held.contains(repo) && !self.pr_at.contains(&(repo.clone(), *num)) {
+            if recent && held.contains(repo) && !self.pr_at.contains_key(&(repo.clone(), *num)) {
                 out.push(format!(
                     "item {}: {repo}#{num} is not in the PR store",
                     it.slug
@@ -988,7 +1047,7 @@ impl<'a> Graph<'a> {
                 for n in t
                     .prs
                     .iter()
-                    .filter(|n| !self.pr_at.contains(&(repo.clone(), **n)))
+                    .filter(|n| !self.pr_at.contains_key(&(repo.clone(), **n)))
                 {
                     out.push(format!(
                         "{project} {}: {repo}#{n} is not in the PR store",
