@@ -984,6 +984,7 @@ grow() {
   rm "$RULES_REGISTER"
   grow "$SANDBOX/global.md" 'Do not hard-wrap prose or bullets to a column' '{"applies":"all"}'
   grow "$SANDBOX/repo.md" 'Do not hard-wrap prose or bullets to a column, here too.' '{"layer_waiver":"teammates read this file alone"}'
+  grow "$SANDBOX/repo.md" 'Keep tables narrow in this repo' '{}'
   run "$SUBJECT" rules --check
   assert_success
 }
