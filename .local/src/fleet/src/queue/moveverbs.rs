@@ -76,6 +76,9 @@ pub(crate) struct Ends {
     unrated_causes: Vec<String>,
     /// RETURN_CLASSES: why a return sent its item back (backs.rs).
     pub(super) returns: Vec<String>,
+    /// OUTSIDE_RETURNS and OUTSIDE_CANCELS: the cancels whose reason lies outside the row.
+    outside_returns: Vec<String>,
+    outside_cancels: Vec<String>,
     /// LAND_STOPS: why a session-free landing stopped (backs.rs).
     pub(super) land_stops: Vec<String>,
     /// END_SAID_<end>, by end.
@@ -93,6 +96,8 @@ impl Ends {
                 "MOVE_CAUSES",
                 "UNRATED_CAUSES",
                 "RETURN_CLASSES",
+                "OUTSIDE_RETURNS",
+                "OUTSIDE_CANCELS",
                 "LAND_STOPS",
             ],
             &home,
@@ -116,6 +121,8 @@ impl Ends {
             causes: list("MOVE_CAUSES"),
             unrated_causes: list("UNRATED_CAUSES"),
             returns: list("RETURN_CLASSES"),
+            outside_returns: list("OUTSIDE_RETURNS"),
+            outside_cancels: list("OUTSIDE_CANCELS"),
             land_stops: list("LAND_STOPS"),
         }
     }
@@ -148,6 +155,12 @@ impl Ends {
     /// unrated_end: an end that says nothing about the model (no end is none).
     pub(crate) fn unrated_end(&self, end: &str) -> bool {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
+    }
+
+    /// outside_cancel: a cancel whose return_class: or cancel_as: gives a reason outside the row.
+    pub(crate) fn outside_cancel(&self, class: &str, as_: &str) -> bool {
+        self.outside_returns.iter().any(|c| c == class)
+            || self.outside_cancels.iter().any(|c| c == as_)
     }
 
     /// UNRATED_ENDS: the ends that say nothing about the model.
