@@ -301,4 +301,25 @@ mod tests {
             "restored from a drop as moot: the loader went: it came back"
         );
     }
+
+    #[test]
+    fn a_restored_item_loses_its_close_keeps_its_place_and_says_where_it_ran() {
+        let s = fleet_base::test_util::Scratch::new("restore-fields");
+        let f = s.0.join("x.md");
+        fleet_base::test_util::write(
+            &f,
+            "slug: x\nhost: ws\norigin: run\nstarted: 2026-12-01T00:00:00Z\npos: 3\ncancel_as: moot\ncancel_why: gone\n---\nbrief\n",
+        );
+        let (pairs, drops) = restore_fields(&f, "still needed");
+        for want in [
+            pair("ran_on", "ws"),
+            pair("last_origin", "run"),
+            pair("first_started", "2026-12-01T00:00:00Z"),
+            pair("note", "restored from a drop as moot: gone: still needed"),
+        ] {
+            assert!(pairs.contains(&want), "{want:?} in {pairs:?}");
+        }
+        assert!(drops.contains(&"status") && drops.contains(&"end_reason"));
+        assert!(drops.contains(&"cancel_why") && !drops.contains(&"pos"));
+    }
 }

@@ -87,4 +87,4 @@ The fleet-wide list is in `fleet-lead`; this is this role's own.
 - `one-shot`: what every dispatched code session runs (a kind's `entry` in `kinds.json` names any other).
 - `session-snapshot`: the reboot restore that calls `start --resume`.
 - `fleet-pace`: load, holds and bulk wakes. `shepherd`: a session once it runs.
-- `~/.config/agentctl/QUEUE.md`: the queue's states and the Board contract.
+- `~/.local/src/agent-queue/docs/item.md` "States" and `~/.local/src/agent-queue/docs/board.md` "Board contract".

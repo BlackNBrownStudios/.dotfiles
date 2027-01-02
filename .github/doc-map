@@ -1,7 +1,7 @@
 # gate-guard docs: a PR that changes a path on the left changes the doc on the right too, or its body has a
 # line `Docs: none, <why>`. One `<glob> <doc>` a line; `*` matches across `/`; every matching line applies.
 # Read at the merge base, so a new line binds the next PR. Rules: .local/bin/gate-guard. List only a doc
-# that describes the path's behavior; PIPELINES.md, QUEUE.md and skills have their own checks.
+# that describes the path's behavior; PIPELINES.md and skills have their own checks.
 # The intake gate: its doors, pause and holds are the intake rows of the settings doc.
 .local/src/notes-cli/src/gate.rs .local/src/docs/settings.md
 # The settings registry and its readers.
@@ -22,3 +22,9 @@
 .local/src/fleet/src/lease/* .local/src/agent-queue/docs/lease.md
 .local/bin/store-sync .local/src/agent-queue/docs/store.md
 .local/src/fleet/src/store_sync/* .local/src/agent-queue/docs/store.md
+# The queue's design docs, each beside the code that decides what it says.
+.local/src/fleet/src/queue/admit.rs .local/src/agent-queue/docs/admission.md
+.local/src/fleet/src/queue/order.rs .local/src/agent-queue/docs/order.md
+.local/src/fleet/src/queue/hold/* .local/src/agent-queue/docs/order.md
+.local/src/fleet/src/dispatch/rowstate_contract.rs .local/src/agent-queue/docs/board.md
+.local/src/fleet/src/dispatch/jobs.rs .local/src/agent-queue/docs/jobs.md

@@ -1,7 +1,7 @@
 //! agent-queue's reads and writes for the Flow tab: the kept list, adding, cancelling and
 //! re-ranking items. Flow's tables read the task list per stage (`tasks::stage`).
 //!
-//! agent-queue is the only writer of `~/.agent/queue` (design: `~/.config/agentctl/QUEUE.md`).
+//! agent-queue is the only writer of `~/.agent/queue` (design: `~/.local/src/agent-queue/docs/item.md`).
 //! The list, add and bump go through `hub_core::queue`, which the hub TUI uses too. A backlog
 //! row's verbs use the `board-write` action row, and an item's row actions go through
 //! `/api/action`. Every call is plain arguments, never a shell, and

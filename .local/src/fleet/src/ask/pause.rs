@@ -144,4 +144,12 @@ mod tests {
             "not for a machine caller",
         );
     }
+
+    #[test]
+    fn a_pause_answer_counts_for_exactly_a_day() {
+        let me = caller("session", "sid-1", true);
+        let at = |ago: i64| refusal(&ask("pause", "human", ago, ""), "x", "r", &me, NOW);
+        assert_eq!(at(PAUSE_ASK_SECS), None);
+        assert!(at(PAUSE_ASK_SECS + 1).is_some());
+    }
 }

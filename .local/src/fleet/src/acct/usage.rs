@@ -1166,4 +1166,31 @@ mod tests {
         ];
         assert_eq!(text(&fleet(&low, NOW), "runs_out"), NOW.to_string());
     }
+
+    #[test]
+    fn a_time_zone_offset_reads_as_seconds_either_side_of_utc() {
+        assert_eq!(offset_in("+05:30"), 19_800);
+        assert_eq!(offset_in("+12:45"), 45_900);
+        assert_eq!(offset_in("-05:30"), -19_800);
+    }
+
+    #[test]
+    fn an_account_burning_all_it_can_carry_has_nothing_left_to_lose() {
+        let c = Calc {
+            used: Some(50.0),
+            gone: None,
+            resets: None,
+            window: 100.0 * 3600.0,
+            paced: true,
+            five: None,
+            five_resets: None,
+            reached: false,
+            burn: 0.5,
+            live: 1.0,
+            max_live: None,
+            now: 0.0,
+        };
+        // 50 points over 100 hours carries 0.5 an hour, exactly the burn: nothing is left to lose.
+        assert_eq!(c.rank(10.0), 1e3 + 0.5 / 50.0);
+    }
 }

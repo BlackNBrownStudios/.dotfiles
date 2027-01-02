@@ -1119,4 +1119,13 @@ mod tests {
         assert_eq!(lands, ["2026-12-29T11:00:00Z", "", landing::NO_ESTIMATE]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn days_back_count_from_today() {
+        let today = clock::day_num(&clock::local_day(clock::now())).unwrap();
+        let week = clock::utc_z((today - 7) * 86400)[..10].to_string();
+        assert_eq!(since_day("7d"), Ok(week.clone()));
+        assert_eq!(since_day("7"), Ok(week));
+        assert!(since_day("").is_err());
+    }
 }

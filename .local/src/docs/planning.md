@@ -50,7 +50,7 @@ Client work adds the rows in `~/.config/agentctl/PLANNING-CLIENT.md`, kept priva
 
 | Area | Read |
 | --- | --- |
-| Agent runtime | `~/.local/src/docs/standards.md`, `~/.local/src/docs/fleet-states.md`, `~/.config/agentctl/ARCHITECTURE.md`, `~/.config/agentctl/QUEUE.md` |
+| Agent runtime | `~/.local/src/docs/standards.md`, `~/.local/src/docs/fleet-states.md`, `~/.config/agentctl/ARCHITECTURE.md`, `~/.local/src/agent-queue/docs/item.md` |
 | Monitoring | `~/.config/agentctl/SENTINEL.md`, skill `sentinel` |
 | CI | `~/.local/src/docs/ci.md`, skill `ci-cleanup` |
 | Dashboards | `~/.local/src/docs/dashboards.md` |

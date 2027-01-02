@@ -1272,4 +1272,32 @@ mod tests {
         let it = obj(&[("after", "x"), ("priority", "low"), ("plan", "p")]);
         assert!(!chain_high(&it).unwrap());
     }
+
+    const MIX: &str = r#"{"classes":[{"name":"a","tags":["a"],"share":1,"default":true}]}"#;
+
+    #[test]
+    fn a_listing_of_the_queue_alone_still_reads_the_mix_from_the_queues_window() {
+        let s = fleet_base::test_util::Scratch::new("order-mix-base");
+        let started = format!("slug: r\nstarted: {}\n---\n", clock::utc_z(clock::now()));
+        fleet_base::test_util::write(&s.0.join("running/1-r.md"), &started);
+        let dir = s.0.display().to_string();
+        let base = mix_base(&dir, MIX, "", &["queued"], &[]).unwrap();
+        assert_eq!(base.and_then(|b| b.live.get("a").copied()), Some(1.0));
+    }
+
+    #[test]
+    fn a_day_still_being_written_is_not_cached() {
+        let s = fleet_base::test_util::Scratch::new("order-window-files");
+        let day = s.0.join("done/2026-12-01");
+        fleet_base::test_util::write(&day.join("1-a.md"), "slug: a\n---\n");
+        let wrote = fs::metadata(&day).unwrap().mtime();
+        let (dir, cache) = (s.0.display().to_string(), s.0.join("cache"));
+        let cached = |wall: i64| {
+            let w = window_files(&dir, "2026-12-01", cache.to_str(), MIX, wall).unwrap();
+            assert_eq!(w.files.len(), 1, "read either way");
+            w.keep.len()
+        };
+        assert_eq!(cached(wrote), 0);
+        assert_eq!(cached(wrote + 10), 1);
+    }
 }

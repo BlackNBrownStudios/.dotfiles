@@ -221,7 +221,7 @@ pub(super) fn merge_proof_branch(rem: &str, dir: &str) -> String {
         .unwrap_or_default()
 }
 
-/// `dir`'s origin may be a GitHub repo (origin-repo.sh origin_on_github): its host is one
+/// `dir`'s origin may be a GitHub repo: its host is one
 /// `host_is_github` names. False for any other host, or no origin.
 pub fn origin_on_github(dir: &str) -> bool {
     remote::name_url(dir).is_some_and(|u| remote::host_is_github(&remote::url_host(&u)))

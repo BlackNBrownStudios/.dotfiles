@@ -1,5 +1,5 @@
 //! `fleet-dispatch route` (P229 of the port plan): each open agent row with no live owner moved to the
-//! owner its row-state names, and each open item's unlinked story row linked to it (QUEUE.md, Board
+//! owner its row-state names, and each open item's unlinked story row linked to it (agent-queue/docs/board.md, Board
 //! contract), so its owner is live on the next record. Each run pass takes the same moves over its own
 //! record (pass.sh exits_pass, the `route-rows` op).
 //!

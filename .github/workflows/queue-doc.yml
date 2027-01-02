@@ -1,11 +1,12 @@
 name: queue doc
 
-# The one CI run of tests/unit/agent_queue/queue_doc.bats and of settings_registry.bats's private case: QUEUE.md (its Doors table above all) lives
-# in the private overlay, which this repo's CI cannot see, so every case skips here. The private
+# The one CI run of tests/unit/agent_queue/queue_doc_overlay.bats and of settings_registry.bats's private case: the runner
+# confs, triage routes and doors the queue's docs name live in the private overlay, which this repo's CI cannot see, so
+# every case skips here (queue_doc.bats, the docs against this repo's own code, runs in tests.yml). The private
 # repo calls this workflow on its PRs, its pushes to main and a daily schedule; the daily run
 # catches an intake caller that landed in this repo (ar-4243). A case that skips fails the run.
 # It also runs tests/unit/agent_queue/admission_table.bats on the overlay's admission.json, the table of
-# every intake exemption (ar-6692): its ids against the code that reads them, skipped here like QUEUE.md.
+# every intake exemption (ar-6692): its ids against the code that reads them, skipped here the same way.
 # And tests/unit/agent_queue/flow_registry.bats on the pipeline of the overlay's factory/factory.json, the one list of the
 # work flow's states, arrows, loops and exits (ar-7245, ar-7261, ar-11657): the overlay's copy against this repo's fixture,
 # skipped here the same way.
@@ -86,11 +87,11 @@ jobs:
           fronts: agent-core
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      - name: QUEUE.md against both checkouts
+      - name: the queue's docs against both checkouts
         run: |
-          rc=0; QUEUE_DOC_PRIVATE_REPO="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/queue_doc.bats > "$RUNNER_TEMP/tap" || rc=$?
+          rc=0; QUEUE_DOC_PRIVATE_REPO="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/queue_doc_overlay.bats > "$RUNNER_TEMP/tap" || rc=$?
           cat "$RUNNER_TEMP/tap"
-          if grep -q '# skip' "$RUNNER_TEMP/tap"; then echo "::error::a queue_doc.bats case skipped: the private checkout is not where QUEUE_DOC_PRIVATE_REPO points"; exit 1; fi
+          if grep -q '# skip' "$RUNNER_TEMP/tap"; then echo "::error::a queue_doc_overlay.bats case skipped: the private checkout is not where QUEUE_DOC_PRIVATE_REPO points"; exit 1; fi
           exit "$rc"
       # The settings registry is private too, and the public fixture CI reads must stay its copy:
       # settings_registry.bats skips that case without the private checkout, so a skip fails here.

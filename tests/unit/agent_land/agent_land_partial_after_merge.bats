@@ -656,15 +656,25 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_output 1
   run grep -c 'Check only: deploy-step runs it with --check --diff on every host and applies nothing' "$SANDBOX/aq.task"
   assert_output 1
-  # an After deploy: job does not wait on the all check, added or still queued: it applies nothing, and a dirty host
-  # closes it failed, which would hold the job dead
+  # an After deploy: job waits on the all check: a dirty host closes it failed, and its -fix session, which applies,
+  # takes the wait (queue_job_item.bats, ar-11973)
   local sd
   sd=after-deploy-42-$(printf '%s' true | sha1sum | cut -c1-7)-r
   printf '%s\n' 'The change.' '' 'After deploy: true' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: after-merge-$sha-42-r already queued: apply ansible role all"
-  assert_line "deploy: added $sd as a job (deploy-step $sd): true"
+  assert_line "deploy: added $sd as a job (deploy-step $sd), after after-merge-$sha-42-r: true"
+  # a later merge of one role, carried by that queued all check, waits on it too. Why: home-config#3005's probe of a
+  # forgejo-host change was filed waiting on nothing and failed before any host had the change
+  : >"$SANDBOX/aq.slugs"
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-38-r" $'check(deploy): all\n\nRoles: all\nCommand: play' >/dev/null
+  printf '%s\n' ansible/roles/ci-host/tasks/main.yml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: after-merge-$sha-38-r still queued, applying ci-host, so it carries #42 too: apply ansible role ci-host"
+  assert_line "deploy: added $sd as a job (deploy-step $sd), after after-merge-$sha-38-r: true"
+  "$SANDBOX/bin/agent-queue.real" drop "after-merge-$sha-38-r" --why "the case is over" >/dev/null
   printf 'The change and why.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   rm "$NOTES_FIXTURE/role-targets"
   printf '%s\n' "ansible/roles/,ansible/inventory.yml $tpl" >"$NOTES_FIXTURE/after-merge"

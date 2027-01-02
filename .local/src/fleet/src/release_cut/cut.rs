@@ -853,7 +853,7 @@ impl Cut {
                 .actions
                 .push(format!("would file {name} {tag} promotion"));
         }
-        // An automated filer: exit 0 queued, 5 filed as a board row (QUEUE.md "Admission"), 4 the
+        // An automated filer: exit 0 queued, 5 filed as a board row (agent-queue/docs/admission.md "Admission"), 4 the
         // slug already finished; each means the item exists, so the marker stops a second one.
         let slug = format!("steam-default-{name}-{tag}");
         let head = [
