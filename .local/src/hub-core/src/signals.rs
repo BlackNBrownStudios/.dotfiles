@@ -412,8 +412,8 @@ mod tests {
     /// never an empty list.
     #[test]
     fn the_idle_epics_file_answers_only_while_it_is_fresh_and_whole() {
-        let dir = tempfile::tempdir().unwrap();
-        let f = dir.path().join("epic-idle.json");
+        let dir = agent_core::scratch::Scratch::new("signals-epic-idle");
+        let f = dir.join("epic-idle.json");
         let now = 1_000_000;
         let holds = json!([{"ask": "a2", "epic": "e1", "idle_h": 30}]);
         let read_at = |at: i64| {
@@ -426,6 +426,30 @@ mod tests {
         assert_eq!(epic_holds(&f, now), None);
         std::fs::remove_file(&f).unwrap();
         assert_eq!(epic_holds(&f, now), None);
+    }
+
+    /// A hold dir under `dir` with one standing hold of the human's, and two that are not theirs to end.
+    fn put_holds(dir: &std::path::Path, now: i64) -> PathBuf {
+        let holds = dir.join("holds");
+        std::fs::create_dir_all(&holds).unwrap();
+        let since = |days: i64| {
+            chrono::DateTime::from_timestamp(now - days * 86400, 0)
+                .unwrap()
+                .format("%Y-%m-%dT%H:%M:%S%z")
+                .to_string()
+        };
+        let put = |name: &str, kind: &str, by: &str, days: i64| {
+            let text = format!(
+                "kind: {kind}\nsince: {}\nby: {by}\nreason: why {name}\n",
+                since(days)
+            );
+            std::fs::write(holds.join(name), text).unwrap();
+        };
+        put("critical", "resource", "human", 8);
+        // Negative controls: an agent's standing hold is Alerts' alone, and a fresh one stands not yet.
+        put("row-x-1", "resource", "fleet-dispatch", 3);
+        put("fresh", "resource", "human", 0);
+        holds
     }
 
     #[test]
@@ -453,25 +477,7 @@ mod tests {
         .unwrap();
         let posted = json!({"time": now - 60, "event": "message", "title": "cluster-janitor",
                             "message": "NEEDS YOU: pvc stuck"});
-        let holds = dir.join("holds");
-        std::fs::create_dir_all(&holds).unwrap();
-        let since = |days: i64| {
-            chrono::DateTime::from_timestamp(now - days * 86400, 0)
-                .unwrap()
-                .format("%Y-%m-%dT%H:%M:%S%z")
-                .to_string()
-        };
-        let put = |name: &str, kind: &str, by: &str, days: i64| {
-            let text = format!(
-                "kind: {kind}\nsince: {}\nby: {by}\nreason: why {name}\n",
-                since(days)
-            );
-            std::fs::write(holds.join(name), text).unwrap();
-        };
-        put("critical", "resource", "human", 8);
-        // Negative controls: an agent's standing hold is Alerts' alone, and a fresh one stands not yet.
-        put("row-x-1", "resource", "fleet-dispatch", 3);
-        put("fresh", "resource", "human", 0);
+        let holds = put_holds(&dir, now);
         let p = Paths {
             comms: comms.clone(),
             confs,
