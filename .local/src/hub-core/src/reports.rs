@@ -16,6 +16,9 @@ use agent_core::fmt::counted;
 
 /// The archive days listed before the rest fold into "+N older days": the layout's fold.
 pub const ARCHIVE_DAYS: usize = crate::layout::FOLD_ROWS;
+/// The longest id `notes report read` is handed: a date, a dash and a slug.
+// limit(size): one id, the only bound on it before it is an argument
+const MAX_ID: usize = 200;
 
 /// One line of `notes report list --json`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -412,7 +415,8 @@ fn count_of(day: &[&Entry]) -> String {
 /// What marking report `id` read runs, or why it is refused first: an id is a date and a
 /// lowercase slug (notes-cli checks the rest), so nothing else reaches the CLI.
 pub fn read_argv(id: &str) -> Result<Vec<String>, &'static str> {
-    let ok = id.len() > 11
+    let ok = id.len() <= MAX_ID
+        && id.len() > 11
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
