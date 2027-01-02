@@ -25,7 +25,7 @@ ready_fixture() {
 # room <live> <free> -> the dispatch pass's room line, 5 minutes before T0
 room() {
   jq -cn --arg ts "$(date -d "@$((T0 - 300))" +%FT%T%z)" --argjson l "$1" --argjson f "$2" \
-    '{ts: $ts, runnable: 4, room: $f, live: $l, free: $f, wake: null}' >> "$BENCH_ROOM_LOG"
+    '{ts: $ts, runnable: 4, units: 4, room: $f, live: $l, free: $f, wake: null}' >> "$BENCH_ROOM_LOG"
 }
 
 @test "chain: ready_unstarted_h trips past its bound with a RED line naming the oldest ready row and dispatch's reason, and reads 0 once no unit is free (negative control); dry_room_h trips on more room than work, not under a dispatch hold or with work enough" {
@@ -51,7 +51,7 @@ room() {
   rm -f "$BENCH_ROOM_LOG"; room 3 7
   printf 'dry_room_h_max=2\n' >> "$KPI_THRESHOLDS"
   dry_since() { rm -f "$FLEET_BENCH_DIR"/chain.*.counts; printf '%s\ndry\t%s\n' $((T0 - 600)) $((T0 - $1)) > "$FLEET_BENCH_DIR/chain.dry.tsv"; }
-  jq -c '.rows += [{project: "game", key: "g-1", state: "waits", reason: "row", on: "g-9"}, {project: "game", key: "g-2", state: "human", reason: "ask", on: "FzxQO2"}]' \
+  jq -c '.rows += [{project: "game", key: "g-1", state: "waits", group: "planned", reason: "row", on: "g-9"}] | .waiting = [{project: "game", key: "g-2", group: "planned", reason: "ask", on: "FzxQO2"}]' \
     "$FLEET_DISPATCH_STATE/row-state.json" > "$SANDBOX/rs.json"
   mv "$SANDBOX/rs.json" "$FLEET_DISPATCH_STATE/row-state.json"
   touch -d "@$((T0 - 300))" "$FLEET_DISPATCH_STATE/row-state.json"
@@ -60,7 +60,7 @@ room() {
   assert_failure 1
   assert_line 'dry_room_h 3 (max 2)'
   assert_line 'RED dry: dispatch has more room than work'
-  assert_line 'reason: room for 7 more, 6 able to start; 2 wait: 1 on another task, 1 on you; asks holding the most: FzxQO2 (1)'
+  assert_line 'reason: room for 7, work for 6; 2 cannot start (1 waiting on another row, 1 waiting on your answer); asks holding the most: FzxQO2 (1)'
   # dispatch held on purpose
   dry_since 10800
   printf '#!/usr/bin/env bash\n[ "$1" = dispatch ] || exit 0\necho "held: dispatch since 2026-12-18T00:00:00-0800 by test: load"\nexit 1\n' > "$SANDBOX/bin/hold-stub"

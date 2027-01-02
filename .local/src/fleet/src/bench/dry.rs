@@ -5,28 +5,30 @@
 
 use crate::bench::orphans::{self, Sight};
 use crate::bench::ready::{hours, ready_rows, room, Inputs};
-use agent_core::board_count::{ASK, DEAD_GATE};
+use agent_core::board_count::{says, ASK, NEXT, OFF_BOARD, STARTED};
 use fleet_base::json::{self, Value};
 
-/// How many asks the line names, the ones most rows wait on first.
-// mechanism: what fits on a page beside the counts.
-const ASKS_NAMED: usize = 3;
+/// How many reasons, and how many asks, the line names, the ones most rows wait on first.
+// mechanism: what fits on a page.
+const NAMED: usize = 3;
 
-/// Whether the last room read had more units free than there is work: its `runnable` queue items and the
-/// ready rows not queued yet. None when a source could not be read.
-fn dry(i: &Inputs) -> Option<bool> {
-    let free = room(i)?;
-    let runnable = i.room.as_ref()?.at("runnable").as_f64()?;
-    Some(free > runnable + ready_rows(i)?.len() as f64)
+/// The last room read's free units and the units there is work for: what its runnable queue items take (a
+/// heavy one 2) and one for each ready row not queued yet. None when a source could not be read.
+fn room_and_work(i: &Inputs) -> Option<(f64, f64)> {
+    let units = i.room.as_ref()?.at("units").as_f64()?;
+    Some((room(i)?, units + ready_rows(i)?.len() as f64))
 }
 
 /// The hours the room has been dry, 0 when it is not or while `held` (someone stopped dispatch on purpose);
 /// `keep` as orphans::seen takes it.
 fn age(i: &Inputs, held: bool, keep: Option<u64>) -> Result<Option<f64>, String> {
-    let Some(dry) = dry(i) else {
+    let Some((free, work)) = room_and_work(i) else {
         return Ok(None);
     };
-    let rows: Vec<String> = (dry && !held).then(|| "dry".into()).into_iter().collect();
+    let rows: Vec<String> = (free > work && !held)
+        .then(|| "dry".into())
+        .into_iter()
+        .collect();
     let s = Sight {
         dir: i.dir,
         name: "dry",
@@ -45,17 +47,46 @@ pub fn chain_line(i: &Inputs, held: bool, wait: u64) -> Result<String, String> {
     Ok(format!("dry_room_h={h}\n"))
 }
 
-/// What a row that cannot start waits on, in the reader's words, from its row-state `reason`.
-fn waits_on(row: &Value) -> &'static str {
-    match row.at("reason").as_str().unwrap_or_default() {
-        _ if row.at("state").as_str() == Some("human") => "you",
-        ASK | DEAD_GATE | "secret" | "held" => "you",
-        "date" => "a date",
-        "row" => "another task",
-        "file" => "a file another task is changing",
-        "area" => "a task ahead of it in its area",
-        "pr" => "a PR",
-        _ => "something else",
+/// The rows that cannot start: those on a sheet's Tasks and those parked in its Waiting, which carry no
+/// `state`. A project that is off is left out, as no answer there gives dispatch work.
+fn stuck(state: &Value) -> Vec<&Value> {
+    let rows = state.at("rows").items().iter();
+    rows.chain(state.at("waiting").items())
+        .filter(|r| !matches!(r.str_at("group"), "" | STARTED | NEXT | OFF_BOARD))
+        .collect()
+}
+
+/// Why a row cannot start, in the words every surface uses; a date alone has none there without its day.
+fn why(row: &Value) -> &str {
+    match row.str_at("reason") {
+        "date" => "waiting for a set date",
+        reason => says(reason),
+    }
+}
+
+/// Adds to `out` the asks `row` waits on, its own or those of the rows it waits behind, each once. `seen` holds
+/// the rows already followed, so two that wait on each other end.
+fn asks_behind<'a>(
+    row: &'a Value,
+    stuck: &[&'a Value],
+    seen: &mut Vec<&'a str>,
+    out: &mut Vec<&'a str>,
+) {
+    let on = row.str_at("on").split(", ").filter(|o| !o.is_empty());
+    match row.str_at("reason") {
+        ASK => out.extend(on),
+        "row" => {
+            for key in on {
+                if seen.contains(&key) {
+                    continue;
+                }
+                seen.push(key);
+                if let Some(next) = stuck.iter().find(|r| r.str_at("key") == key) {
+                    asks_behind(next, stuck, seen, out);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -79,42 +110,37 @@ pub fn reds(i: &Inputs, held: bool, bound: f64) -> Result<String, String> {
     if age(i, held, None)?.is_none_or(|h| h <= bound) {
         return Ok(String::new());
     }
-    let (Some(free), Some(ready), Some(state), Some(last)) =
-        (room(i), ready_rows(i), i.state.as_ref(), i.room.as_ref())
-    else {
+    let (Some((free, work)), Some(state)) = (room_and_work(i), i.state.as_ref()) else {
         return Ok(String::new());
     };
-    let work = last.at("runnable").as_f64().unwrap_or(0.0) + ready.len() as f64;
-    let stuck: Vec<&Value> = state
-        .at("rows")
-        .items()
-        .iter()
-        .filter(|r| matches!(r.at("state").as_str(), Some("waits" | "human")))
-        .collect();
-    let on = tally(stuck.iter().map(|r| waits_on(r).to_string()));
-    let on: Vec<String> = on.iter().map(|(k, n)| format!("{n} on {k}")).collect();
-    let asks = tally(
-        stuck
-            .iter()
-            .filter(|r| r.at("reason").as_str() == Some(ASK))
-            .flat_map(|r| r.at("on").as_str().unwrap_or_default().split(", "))
-            .filter(|a| !a.is_empty())
-            .map(str::to_string),
+    let stuck = stuck(state);
+    let top = |names: Vec<String>, line: fn(&str, usize) -> String| {
+        let most = tally(names.into_iter());
+        let most: Vec<String> = most.iter().take(NAMED).map(|(k, n)| line(k, *n)).collect();
+        most.join(", ")
+    };
+    let on = top(
+        stuck.iter().map(|r| why(r).to_string()).collect(),
+        |k, n| format!("{n} {k}"),
     );
-    let asks: Vec<String> = asks
-        .iter()
-        .take(ASKS_NAMED)
-        .map(|(a, n)| format!("{a} ({n})"))
-        .collect();
+    let mut asks = Vec::new();
+    for r in &stuck {
+        let mut on = Vec::new();
+        asks_behind(r, &stuck, &mut vec![r.str_at("key")], &mut on);
+        on.sort_unstable();
+        on.dedup();
+        asks.extend(on.into_iter().map(str::to_string));
+    }
+    let asks = top(asks, |k, n| format!("{k} ({n})"));
     let (mut waits, mut most) = (String::new(), String::new());
     if !on.is_empty() {
-        waits = format!("; {} wait: {}", stuck.len(), on.join(", "));
+        waits = format!("; {} cannot start ({on})", stuck.len());
     }
     if !asks.is_empty() {
-        most = format!("; asks holding the most: {}", asks.join(", "));
+        most = format!("; asks holding the most: {asks}");
     }
     Ok(format!(
-        "RED dry: dispatch has more room than work\nreason: room for {} more, {} able to start{waits}{most}\n",
+        "RED dry: dispatch has more room than work\nreason: room for {}, work for {}{waits}{most}\n",
         json::num(free),
         json::num(work)
     ))
@@ -128,40 +154,60 @@ mod tests {
 
     const T0: i64 = 1_797_600_000;
 
-    /// A read at `now` of `runnable` items and `free` units, over one ready row and five that wait.
-    fn inputs(dir: &Path, now: i64, runnable: u32, free: u32) -> Inputs<'_> {
+    /// A read at `now` of items that take `units` and of `free` units, over one ready row, five on Tasks or in
+    /// Waiting that cannot start, and two of a project that is off.
+    fn inputs(dir: &Path, now: i64, units: u32, free: u32) -> Inputs<'_> {
         let ts = fleet_base::clock::utc_iso(now);
-        let row = |st: &str, reason: &str, on: &str| {
-            format!(r#"{{"project":"p","key":"k","state":"{st}","reason":"{reason}","on":"{on}"}}"#)
+        let row = |key: &str, st: &str, group: &str, reason: &str, on: &str| {
+            format!(
+                r#"{{"project":"p","key":"{key}"{st},"group":"{group}","reason":"{reason}","on":"{on}"}}"#
+            )
         };
         let rows = [
-            row("ready", "", ""),
-            row("started", "", ""),
-            row("waits", "date", "2027-01-11/0900"),
-            row("waits", "date", "2027-01-12/0900"),
-            row("waits", "row", "p-1"),
-            row("human", "ask", "bbbbbb, aaaaaa"),
-            row("human", "ask", "bbbbbb"),
+            row("p-3", r#","state":"ready""#, "next", "", ""),
+            row("p-4", r#","state":"started""#, "started", "", ""),
+            row(
+                "p-5",
+                r#","state":"waits""#,
+                "scheduled",
+                "date",
+                "2027-01-11/0900",
+            ),
+            row(
+                "p-6",
+                r#","state":"human""#,
+                "planned",
+                "ask",
+                "bbbbbb, aaaaaa",
+            ),
+            row("p-7", r#","state":"human""#, "off", "off", ""),
         ];
+        let waiting = [
+            row("p-8", "", "planned", "row", "p-1"),
+            row("p-9", "", "planned", "row", "p-8"),
+            row("p-1", "", "planned", "ask", "bbbbbb"),
+            row("p-0", "", "off", "off", ""),
+        ];
+        let (rows, waiting) = (rows.join(","), waiting.join(","));
         Inputs {
             dir,
             now,
             gap: 6600,
-            state: json::parse(&format!(r#"{{"rows":[{}]}}"#, rows.join(","))),
+            state: json::parse(&format!(r#"{{"rows":[{rows}],"waiting":[{waiting}]}}"#)),
             room: json::parse(&format!(
-                r#"{{"ts":"{ts}","runnable":{runnable},"free":{free}}}"#
+                r#"{{"ts":"{ts}","runnable":1,"units":{units},"free":{free}}}"#
             )),
             candidates: vec![],
         }
     }
 
-    /// The reading after an hourly count of each `(runnable, free)`, the last at `T0`.
+    /// The reading after an hourly count of each `(units, free)`, the last at `T0`.
     fn after(s: &Scratch, hourly: &[(u32, u32)]) -> String {
         let n = hourly.len() as i64;
         let mut last = String::new();
-        for (k, (runnable, free)) in hourly.iter().enumerate() {
+        for (k, (units, free)) in hourly.iter().enumerate() {
             let now = T0 - (n - 1 - k as i64) * 3600;
-            last = chain_line(&inputs(&s.0, now, *runnable, *free), false, 5).unwrap();
+            last = chain_line(&inputs(&s.0, now, *units, *free), false, 5).unwrap();
         }
         last
     }
@@ -197,8 +243,8 @@ mod tests {
         assert_eq!(
             reds(&inputs(&s.0, T0, 6, 20), false, 2.0).unwrap(),
             "RED dry: dispatch has more room than work\n\
-             reason: room for 20 more, 7 able to start; 5 wait: 2 on a date, 2 on you, 1 on another task; \
-             asks holding the most: bbbbbb (2), aaaaaa (1)\n"
+             reason: room for 20, work for 7; 5 cannot start (2 waiting on another row, \
+             2 waiting on your answer, 1 waiting for a set date); asks holding the most: bbbbbb (4), aaaaaa (1)\n"
         );
         assert_eq!(reds(&inputs(&s.0, T0, 6, 20), false, 3.0).unwrap(), "");
     }
@@ -206,10 +252,16 @@ mod tests {
     #[test]
     fn work_enough_for_the_room_is_not_dry_and_one_short_is() {
         let s = Scratch::new("dry-edge");
+        let dry = |units, free| {
+            let (free, work) = room_and_work(&inputs(&s.0, T0, units, free)).unwrap();
+            free > work
+        };
         // the ready row not queued yet is work too
-        assert_eq!(dry(&inputs(&s.0, T0, 4, 5)), Some(false));
-        assert_eq!(dry(&inputs(&s.0, T0, 4, 6)), Some(true));
-        assert_eq!(dry(&inputs(&s.0, T0, 0, 0)), Some(false));
+        assert!(!dry(4, 5));
+        assert!(dry(4, 6));
+        assert!(!dry(0, 0));
+        // six heavy items fill ten units: it is their units that count, not the one item the read names
+        assert!(!dry(12, 10));
     }
 
     #[test]

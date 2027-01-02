@@ -354,9 +354,11 @@ fn ready_inputs(dir: &Path, t: i64) -> ready::Inputs<'_> {
     }
 }
 
-/// Whether someone holds dispatch: what it does not start then is on purpose.
+/// Whether someone holds dispatch, or every runner here (a paused pass starts nothing and writes no room
+/// line): what does not start then is on purpose.
 fn dispatch_held() -> bool {
-    super::bottleneck::hold_line("dispatch").is_some()
+    let held = |res: &str| super::bottleneck::hold_line(res).is_some();
+    held("dispatch") || crate::agentctl::unit::holds().iter().any(|r| held(r))
 }
 
 /// The ready_unstarted_h and dry_room_h lines, keeping the sightings in `chain.ready.tsv` and `chain.dry.tsv` of
