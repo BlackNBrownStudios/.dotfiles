@@ -323,6 +323,7 @@ route_board() {
   run grep '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
   assert_equal "${#lines[@]}" 1
   assert_output --partial '--kind approval'
+  assert_output --partial '--human-yes'
   assert_output --partial '--options recs=take\ each\ line'
   refute_output --partial 'drop='
   grep -q '^context: Decision sheet terms: .* - gr-2 (sheet, capability: physical): judge: needs-person: r (physical); fix(game): a device run' "$HOME/.agent/asks/game/sheet1.md" ||

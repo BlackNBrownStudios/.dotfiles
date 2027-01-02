@@ -1,5 +1,5 @@
 //! The decision sheet (plan naur P4, ar-7826): every agent row only the human can decide is one line on
-//! its board's one open sheet, an approval ask that offers start or sheet per line
+//! its board's one open sheet, an approval ask (`--human-yes`) that offers start or sheet per line
 //! and never drop, since only the human drops a row (notes ptask drop). SHEET_Q opens its question, which
 //! is how a reader tells a sheet from any other ask (ask/due.rs owns it). A row on it is gated
 //! #ask/<sheet>/line, a gate no answer clears (line is no option), so every answer is settled line by
@@ -125,6 +125,8 @@ fn post(prof: &str, p: &str, line: &str) -> Option<String> {
         SHEET_OPTS,
         "--recommend",
         "recs",
+        // `sheet_answered` frees the rows on the human's own answer only.
+        "--human-yes",
         "--why",
         "each line's recommendation follows the rule that put its row here",
         "--context",

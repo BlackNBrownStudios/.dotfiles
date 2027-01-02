@@ -551,7 +551,7 @@ decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
 post) printf "agent-ask" >> "$L"; printf " %q" "$@" >> "$L"; echo >> "$L"
   shift; q='' ctx='' kind=question opts=''
   while [ $# -gt 0 ]; do
-    case $1 in --) shift; q="$*"; break ;; --context) ctx=$2 ;; --kind) kind=$2 ;; --options) opts=$2 ;; --*) ;; *) q="$*"; break ;; esac
+    case $1 in --) shift; q="$*"; break ;; --human-yes) shift; continue ;; --context) ctx=$2 ;; --kind) kind=$2 ;; --options) opts=$2 ;; --*) ;; *) q="$*"; break ;; esac
     shift 2
   done
   pre=rep; [[ $q != "Decision sheet:"* ]] || pre=sheet

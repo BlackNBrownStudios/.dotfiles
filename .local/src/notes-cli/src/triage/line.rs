@@ -729,7 +729,7 @@ pub(super) fn or<'a>(s: &'a str, dflt: &'a str) -> &'a str {
 }
 
 /// The which-project question, the line cut to 100 characters.
-fn project_question(text: &str) -> String {
+pub(super) fn project_question(text: &str) -> String {
     let t = if text.chars().count() <= 100 {
         text.to_string()
     } else {
@@ -755,7 +755,8 @@ fn post_project_ask(first: &str, why: &str, context: &str, projects: &[String], 
 }
 
 /// `agent-ask post` of an approval the sweep resumes with `--answer`. Not this runner's session or
-/// pane: the ask is the lines', and the runner must not read as blocked on it.
+/// pane: the ask is the lines', and the runner must not read as blocked on it. One that recommends
+/// dropping lines waits for the human's own yes: only they know what their words meant.
 pub(super) fn post_ask(p: &str, opts: &str, rec: &str, why: &str, context: &str, q: &str) -> Out {
     let mut c = Command::new("agent-ask");
     c.env_remove("CLAUDE_CODE_SESSION_ID")
@@ -772,6 +773,9 @@ pub(super) fn post_ask(p: &str, opts: &str, rec: &str, why: &str, context: &str,
         opts,
     ]);
     c.args(["--recommend", rec, "--why", why, "--context", context]);
+    if rec == "drop" {
+        c.arg("--human-yes");
+    }
     c.args(["--resume", "run:notes inbox-triage --answer", "--", q]);
     run_cmd(&mut c, None)
 }

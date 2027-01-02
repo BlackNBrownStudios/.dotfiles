@@ -5,7 +5,7 @@
 //! `## Inbox`, files the typed and the kept-answer lines, and routes one batch through the model.
 //! `--answer` applies the human's answer to a which-project ask a sweep posted.
 
-use super::line::{ask_project_of, is_session, ID_LINE_RE, SESSION_RE};
+use super::line::{ask_project_of, is_session, project_question, ID_LINE_RE, SESSION_RE};
 use super::model::jstr;
 use super::seen::Seen;
 use super::vague::first_word;
@@ -618,7 +618,7 @@ impl Pass {
         );
     }
 
-    /// `--answer <id>`: the human's answer to a which-project ask (ask-resume runs this, no model).
+    /// `--answer <id>`: the answer to a which-project ask (ask-resume runs this, no model).
     /// A project moves the line to its inbox, where the next sweep files it; `drop` takes it out
     /// of the outbox. Any other answer leaves it, with why. A vague ask answers per line.
     pub(super) fn answer_ask(&mut self, id: &str) -> i32 {
@@ -631,7 +631,8 @@ impl Pass {
             self.say(&format!("ask {id}: no answer yet"));
             return 1;
         }
-        let Some((raw, text)) = self.asked_line(id) else {
+        let question = agent_core::line_value(&show.out, "question");
+        let Some((raw, text)) = self.asked_line(id, question) else {
             return 1;
         };
         if raw.is_empty() {
@@ -657,22 +658,23 @@ impl Pass {
     }
 
     /// The outbox line ask `id` was put about, `(raw, text)`; raw is empty when the line has left
-    /// the outbox (said), and None (said) when no line was asked about with it.
-    fn asked_line(&mut self, id: &str) -> Option<(String, String)> {
+    /// the outbox (said), and None (said) when no line was asked about with it. An ask the judge
+    /// answers inside its own post resumes before the sweep records its line, so a line with no
+    /// record yet is found by the ask's `question`.
+    fn asked_line(&mut self, id: &str, question: &str) -> Option<(String, String)> {
         let events = self.events();
         let text = events
             .into_iter()
             .filter(|e| e.action == "asked" && e.why.as_deref() == Some(id))
             .map(|e| e.text)
-            .next_back()
-            .unwrap_or_default();
-        if text.is_empty() {
-            self.say(&format!("ask {id}: no outbox line was asked about with it"));
-            return None;
-        }
+            .next_back();
         let ob: Vec<Value> = self
             .notes_json(&["outbox", "list", "--json"])
             .unwrap_or_default();
+        let Some(text) = text.or_else(|| line_of_question(&ob, question)) else {
+            self.say(&format!("ask {id}: no outbox line was asked about with it"));
+            return None;
+        };
         let raw = ob.iter().find(|o| field(o, "text") == text);
         let raw = raw.map(|o| field(o, "raw").to_string()).unwrap_or_default();
         if raw.is_empty() {
@@ -703,6 +705,13 @@ impl Pass {
     }
 }
 
+/// The text of the outbox line a which-project `question` asks about.
+fn line_of_question(ob: &[Value], question: &str) -> Option<String> {
+    let mut texts = ob.iter().map(|o| field(o, "text"));
+    let text = texts.find(|t| project_question(t) == question)?;
+    Some(text.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -715,6 +724,16 @@ mod tests {
             keyed("#from/x check(alert): disk full"),
             Ere::new(BOARD_KEY_ERE).is_match("check(alert): disk full")
         );
+    }
+
+    #[test]
+    fn an_ask_with_no_record_yet_finds_its_line_by_its_question() {
+        let long = "x".repeat(120);
+        let ob = [json!({"text": "the menu flickers"}), json!({"text": long})];
+        let found = |q: &str| line_of_question(&ob, q);
+        assert_eq!(found(&project_question(&long)), Some(long.clone()));
+        assert_eq!(found(&project_question("a line that left")), None);
+        assert_eq!(found(""), None);
     }
 
     #[test]

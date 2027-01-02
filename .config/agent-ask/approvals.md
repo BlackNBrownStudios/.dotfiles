@@ -4,7 +4,7 @@ An `approval` with a `--recommend` is judged like a question. The judge answers 
 
 These approvals are the human's own whatever the judge thinks (`human_approval` in fleet's `ask/judge.rs`). The judge scores their level only, and they read `judge: human`, rule `gate`:
 
-- One posted with `--human-yes`: what reads the answer acts only on the human's own, such as a PR merge or a parked item. Without the flag a judge's yes there would leave the work asking again on every pass.
+- One posted with `--human-yes`: what reads the answer acts only on the human's own, such as a PR merge, a parked item or a decision sheet. Without the flag a judge's yes there would leave the work asking again on every pass.
 - One whose context names a `capability: <key>`: the act is theirs alone. Every approval a session files names one (README, "Ask or act").
 - An audit of the judge (`--audit-of`).
 - One with no recommendation.
