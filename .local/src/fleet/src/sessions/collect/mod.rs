@@ -22,6 +22,7 @@ use super::row::AskPass;
 use super::{facts, fills, git, gitfacts, rows};
 use crate::queue;
 use crate::shepherd::marks::Ledger;
+use agent_core::human_wait::Approvals;
 use fleet_base::clock;
 use fleet_base::json::{self, truthy_text, Value};
 use std::collections::HashMap;
@@ -107,7 +108,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
         panel: &src.panel_rows,
         off: &src.off,
         asks: AskPass::read(Path::new(p.cache)),
-        consent: crate::ask::consent::waiting(Path::new(cfg.asks)),
+        consent: Approvals::read(Path::new(cfg.asks)),
         qblind: src.qblind,
         now,
         home: &home,

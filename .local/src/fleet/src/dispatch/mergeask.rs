@@ -18,7 +18,7 @@ use super::stuck::{ask_post, board_of, posting};
 use super::sys::logline;
 use crate::queue::asks;
 use crate::queue::asktool::Post;
-use crate::row_tags::human_approves;
+use agent_core::human_wait::{human_approves, human_merges};
 use fleet_base::call::need;
 use fleet_base::json::Value;
 
@@ -41,10 +41,10 @@ const MERGE_OPTS: &str = "approve=a lander merges the PR while the lines it chan
 /// fix after a fix-ci run, so the stamp alone would let a lander merge it; its green PR gets one once the
 /// human answered approve on its merge ask (`approved`, stand), which own_parked_pr
 /// files (merge_ask) instead of leaving it parked with nobody asked (platform#1896 sat 28h green). A red
-/// one still gets fix-ci, which merges nothing. Any other item: a green PR stamped pr_owner human or held
-/// on the human's no (held_prs, agent-ask consent.rs hold), which a fix-ci restamp of pr_owner leaves,
-/// until the human answers approve on the merge ask the protected-file gate recorded at this head
-/// (consent.rs record): it then lands headless at that head, agent-land's gate still the judge (ar-12395).
+/// one still gets fix-ci, which merges nothing. Any other item: a green PR the human merges
+/// (agent_core::human_wait; a fix-ci restamp of pr_owner leaves held_prs), until the human answers approve
+/// on the merge ask the protected-file gate recorded at this head (consent.rs record): it then lands
+/// headless at that head, agent-land's gate still the judge (ar-12395).
 /// The case table is tests/fixtures/human-merges-pr.tsv.
 pub(super) fn human_merges_pr(
     it: &Value,
@@ -52,11 +52,12 @@ pub(super) fn human_merges_pr(
     color: &str,
     approved: impl FnOnce() -> bool,
 ) -> bool {
-    if human_approves(&key_text(it, "tags")) {
+    let tags = key_text(it, "tags");
+    if human_approves(&tags) {
         return owner == "land" && !(color == "green" && approved());
     }
     color == "green"
-        && (key_text(it, "pr_owner") == "human" || !key_text(it, "held_prs").trim().is_empty())
+        && human_merges(&tags, &key_text(it, "pr_owner"), &key_text(it, "held_prs"))
         && !approved()
 }
 

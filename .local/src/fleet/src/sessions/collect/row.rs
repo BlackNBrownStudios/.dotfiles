@@ -16,6 +16,7 @@ use super::super::{fills, git, items, own_prs, probes, runs, waits};
 use super::reads::Real;
 use super::{note_or_say, Cfg, Cpu, Prof, QueueIndex};
 use crate::text::dash;
+use agent_core::human_wait::Approvals;
 use fleet_base::json::{self, truthy_text, Value};
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -32,8 +33,8 @@ pub(super) struct Ctx<'a> {
     /// The deployed checkouts off their default branch.
     pub(super) off: &'a [String],
     pub(super) asks: AskPass,
-    /// The pending protected-file asks, by the PR each holds (ask/consent.rs waiting).
-    pub(super) consent: HashMap<String, String>,
+    /// The pending approval asks: a protected-file one holds the PR it names.
+    pub(super) consent: Approvals,
     /// The queue read failed: each row's item is unknown.
     pub(super) qblind: bool,
     /// The pass's clock, one for every row.
@@ -646,12 +647,11 @@ impl<'a> Row<'a> {
     /// The pending ask the open PR's protected file waits on, or "-": looked up by the checkout's
     /// origin, which agent-land's ask names it by (`owner/repo#N`).
     fn consent_ask(&self, gd: &str) -> String {
-        if self.ctx.consent.is_empty() || gd == "-" {
+        if !self.ctx.consent.names_a_pr() || gd == "-" {
             return "-".into();
         }
         let of = format!("{}#{}", git::origin_repo(gd), self.v("pr"));
-        let id = self.ctx.consent.get(&of.to_ascii_lowercase());
-        id.map_or_else(|| "-".into(), String::clone)
+        self.ctx.consent.of_pr(&of).unwrap_or("-").to_string()
     }
 
     /// What an open PR waits on (landing.rs pr_wait), and for a session waiting its
