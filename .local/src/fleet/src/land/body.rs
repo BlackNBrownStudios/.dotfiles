@@ -16,6 +16,7 @@
 //! - `drop_scratch`: deletes each ~/.cache copy of the merged body, saying what went.
 //! - `is_cmd`: whether a step is one shell command line, not prose (deploy_steps).
 //! - `deploy_cmds`: every `After deploy:` step is one command line (the deploy-cmd gate), so each runs as a job.
+//! - `human_sets`: the `After deploy:` steps that set or promote a `who: human` key, which only the human does.
 //!
 //! Why each piece is here:
 //! - Only the review gate enforced a body line before; Subtract First ("the PR body names what went, or
@@ -518,10 +519,41 @@ pub fn alert_watch_steps(body: &str, watch: &str) -> Vec<String> {
         .collect()
 }
 
-/// STEP runs `watch-companion-loop resolve|recheck` naming WATCH in any of its commands: quotes are dropped, not their
-/// text, and `;`, `&`, `|` and parens end a command, so `"alertmanager-fleet"`, `alertmanager-fleet;` and a second call
-/// after `&&` all count; the verb is the call's first word that is no option.
-fn calls_watch(step: &str, watch: &str) -> bool {
+/// Each `After deploy:` step of BODY that sets or promotes a key HUMAN says is `who: human`, with the key. Only the
+/// human sets one: the step would run with no human and be refused once merged (`Settings::refusal`), so the landing
+/// says so first. An end only drops an override, so it is no such step (ar-13590).
+pub fn human_sets(body: &str, human: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
+    let found = |step: &str| {
+        setting_words(step)
+            .into_iter()
+            .find(|w| human(w))
+            .map(|key| (step.to_string(), key))
+    };
+    steps(body)
+        .iter()
+        .filter_map(|s| found(s.rsplit('\x1f').next()?))
+        .collect()
+}
+
+/// The words after `settings set|promote` (`kblab setting`, `agent-core settings` too) in each of STEP's commands.
+fn setting_words(step: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for words in commands(step) {
+        for (i, w) in words.iter().enumerate() {
+            let mut rest = words[i + 1..].iter().filter(|r| !r.starts_with('-'));
+            if matches!(w.rsplit('/').next(), Some("settings" | "setting"))
+                && matches!(rest.next().map(String::as_str), Some("set" | "promote"))
+            {
+                out.extend(rest.cloned());
+            }
+        }
+    }
+    out
+}
+
+/// STEP's commands, each its words: quotes are dropped, not their text, `;`, `&`, `|` and parens end a command, and a
+/// word that starts with `#` ends the line.
+fn commands(step: &str) -> Vec<Vec<String>> {
     let plain: String = step
         .chars()
         .filter(|c| !matches!(c, '\'' | '"'))
@@ -533,19 +565,27 @@ fn calls_watch(step: &str, watch: &str) -> bool {
             }
         })
         .collect();
-    plain.lines().any(|cmd| {
-        let words: Vec<&str> = cmd
-            .split_whitespace()
-            .take_while(|w| !w.starts_with('#'))
-            .collect();
+    plain
+        .lines()
+        .map(|cmd| {
+            cmd.split_whitespace()
+                .take_while(|w| !w.starts_with('#'))
+                .map(String::from)
+                .collect()
+        })
+        .collect()
+}
+
+/// STEP runs `watch-companion-loop resolve|recheck` naming WATCH in any of its [`commands`], so `"alertmanager-fleet"`,
+/// `alertmanager-fleet;` and a second call after `&&` all count; the verb is the call's first word that is no option.
+fn calls_watch(step: &str, watch: &str) -> bool {
+    commands(step).iter().any(|words| {
         words.iter().enumerate().any(|(i, w)| {
             let rest = &words[i + 1..];
+            let verb = rest.iter().find(|r| !r.starts_with('-'));
             w.rsplit('/').next() == Some("watch-companion-loop")
-                && matches!(
-                    rest.iter().find(|r| !r.starts_with('-')),
-                    Some(&"resolve" | &"recheck")
-                )
-                && rest.contains(&watch)
+                && matches!(verb.map(String::as_str), Some("resolve" | "recheck"))
+                && rest.iter().any(|r| r == watch)
         })
     })
 }
@@ -974,6 +1014,34 @@ mod tests {
             ]
         );
         assert!(alert_watch_steps(body, "").is_empty());
+    }
+
+    #[test]
+    fn human_sets_names_each_set_or_promote_of_a_human_key_and_no_end() {
+        let body = "After deploy: settings set cap.HUMAN 5\n\
+                    After deploy: at:09:30 kblab setting set cap.HUMAN value=5 --yes\n\
+                    After deploy: true && ~/.local/bin/settings promote 'cap.HUMAN'\n\
+                    After deploy: settings set cap.ANY 5; settings set --ask x cap.HUMAN 5\n\
+                    After deploy: settings end cap.HUMAN\n\
+                    After deploy: settings get cap.HUMAN | grep -qx 5\n\
+                    After deploy: settings set cap.ANY 5; settings end cap.HUMAN\n\
+                    ```\nAfter deploy: settings set cap.HUMAN 5\n```\n";
+        let steps: Vec<String> = human_sets(body, &|k| k == "cap.HUMAN")
+            .into_iter()
+            .map(|(step, key)| {
+                assert_eq!(key, "cap.HUMAN");
+                step
+            })
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                "settings set cap.HUMAN 5",
+                "kblab setting set cap.HUMAN value=5 --yes",
+                "true && ~/.local/bin/settings promote 'cap.HUMAN'",
+                "settings set cap.ANY 5; settings set --ask x cap.HUMAN 5",
+            ]
+        );
     }
 
     #[test]

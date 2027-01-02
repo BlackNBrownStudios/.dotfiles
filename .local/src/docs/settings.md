@@ -49,7 +49,7 @@ Only the human sets or ends a `who: human` key, on agent-web's Settings page; an
 
 An ask names the set per option, `kblab ask add --options 'on=...|off=...' --set 'KEY=VALUE|'`, and the human's answer applies the picked option (`setting` in `.local/src/fleet/src/ask/answer.rs`), its `by` reading `agent-web (ask <id>)`; a refused set leaves the ask pending. Post refuses a `--check` on a `who: human` key with no `--set` for it. Only the human's own answer on a pending ask applies a set: the judge, an agent, a standing order, a relayed answer or a pick in chat applies nothing, so the session gives the human the `kblab setting set` command.
 
-`set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) refuse a caller with an `AGENT_ENV` variable set (a shell that inherited one too) or an agent CLI above it in the process tree (`agent_core::caller::current`), and one that tree does not show (a sandbox, a Mac), and log op `refused`. agent-web has neither, so its clicks pass, unless an agent session started it. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
+`set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) refuse a caller with an `AGENT_ENV` variable set (a shell that inherited one too) or an agent CLI above it in the process tree (`agent_core::caller::current`), and one that tree does not show (a sandbox, a Mac), and log op `refused`. agent-web has neither, so its clicks pass, unless an agent session started it. An unattended run with no agent above it (a unit, a dispatched deploy step) may `end` such a key, as a promote's `After deploy: settings end` does, but not `set` or `promote` one; agent-land's `deploy-cmd` gate refuses a PR whose `After deploy:` line would. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
 
 A locked key is refused to everyone: `kblab setting show` prints nothing for it, an override row of it is ignored, and changing one is a PR to its `file`.
 
@@ -148,6 +148,7 @@ The feature flags of the apps we run are not registry keys: their home is `apps/
 | --- | --- | --- |
 | A reader exits 1 naming a row "in ~/.agent/settings/overrides is not key\|value\|from\|until\|by" | a hand edit left a malformed row, which stops its readers (fleet-dispatch exits 78) | `kblab setting end KEY` |
 | `kblab setting set` says "the process tree does not show who runs this" | a sandbox or a Mac | agent-web's Settings page, or a terminal on a Linux fleet machine |
+| `kblab setting set` says "this is an unattended run", or agent-land "changes KEY, a who: human key" | a unit or an `After deploy:` line sets a human key | `kblab ask add --set`; a step may only end one |
 | `kblab setting set` says "KEY is who: human, and this is an agent session" | an agent session tried a human key | `kblab ask add`; a key agents keep needing may become `who: any` by PR |
 | `kblab setting set` says "KEY above its default of N needs an end" | the row has `raise_needs_end` | add `--for` or `--until`; a lasting change is a PR to the default |
 | A reader exits 1 with "cannot read the settings registry ..." | the private repo is not stowed | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |

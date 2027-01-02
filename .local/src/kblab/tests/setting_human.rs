@@ -138,10 +138,10 @@ fn a_caller_the_process_tree_does_not_show_cannot_set_a_human_key() {
     assert!(history.contains(r#""unknown""#), "{history}");
 }
 
-/// The hub's audited route on the human's click sets a human key as agent-web, and a machine's own
-/// run ends it.
+/// The hub's audited route on the human's click sets a human key as agent-web, and a machine's or a
+/// dispatched run may only end it.
 #[test]
-fn the_hub_sets_a_human_key_and_a_machine_run_ends_it() {
+fn the_hub_sets_a_human_key_and_an_unattended_run_only_ends_it() {
     let b = Sandbox::new("hub");
     let settings = |caller: &str, words: &[&str]| {
         b.run(
@@ -158,6 +158,32 @@ fn the_hub_sets_a_human_key_and_a_machine_run_ends_it() {
     assert!(
         row.starts_with("cap.HUMAN|5|") && row.trim_end().ends_with("|agent-web"),
         "{row}"
+    );
+    for kind in ["machine", "dispatch"] {
+        let caller = format!(r#"{{"kind":"{kind}"}}"#);
+        for words in [
+            &["set", "cap.HUMAN", "7"][..],
+            &["promote", "cap.HUMAN", "--dry-run"],
+        ] {
+            let out = settings(&caller, words);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{kind} {words:?} went through");
+            assert!(
+                err.contains(&format!("this is an unattended run ({kind})")),
+                "{kind} {words:?}: {err}"
+            );
+            assert_eq!(b.file("overrides"), row, "{kind} {words:?}");
+        }
+        // NEGATIVE CONTROL: it sets a who: any key.
+        let out = settings(&caller, &["set", "cap.ANY", "7"]);
+        assert!(out.status.success(), "{kind}: {out:?}");
+        let out = settings(&caller, &["end", "cap.ANY"]);
+        assert!(out.status.success(), "{kind}: {out:?}");
+    }
+    let history = b.file("history.jsonl");
+    assert!(
+        history.contains(r#""machine""#) && history.contains(r#""dispatch""#),
+        "{history}"
     );
     let out = settings(r#"{"kind":"machine"}"#, &["end", "cap.HUMAN"]);
     assert!(out.status.success(), "{out:?}");

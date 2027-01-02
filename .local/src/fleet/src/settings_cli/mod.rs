@@ -17,7 +17,7 @@ mod promote;
 
 use agent_core::caller;
 use agent_core::settings::write::{self as w, Kept, NoRow, Row};
-use agent_core::settings::{self, Paths, Settings};
+use agent_core::settings::{self, Change, Paths, Settings};
 
 const SETTINGS_USAGE: &str = include_str!("usage.txt");
 const TOOL: &str = "settings";
@@ -153,15 +153,24 @@ impl Cx {
         }
     }
 
-    /// Nothing when this run may change KEY; else the refusal logged, by the agent session it came from,
-    /// `unknown` when the process tree does not show who runs it, or BY, and its words.
-    fn allowed(&self, s: &Settings, key: &str, v: &str, by: &str) -> Result<(), Stop> {
-        let Some(why) = s.refusal(key) else {
+    /// Nothing when this run may make the change to KEY; else the refusal logged, by the agent session it
+    /// came from, the kind of caller that is no human (`machine`, `unknown`), or BY, and its words.
+    fn allowed(
+        &self,
+        s: &Settings,
+        (key, change): (&str, Change),
+        v: &str,
+        by: &str,
+    ) -> Result<(), Stop> {
+        let Some(why) = s.refusal(key, change) else {
             return Ok(());
         };
         let who = settings::agent_session().unwrap_or_else(|| {
-            let hidden = caller::current().kind == caller::Kind::Unknown;
-            if hidden { "unknown" } else { by }.to_string()
+            match caller::current().kind {
+                caller::Kind::Human => by,
+                other => other.as_str(),
+            }
+            .to_string()
         });
         self.log("refused", key, v, "", "", &who);
         die(why)
@@ -216,7 +225,7 @@ impl Cx {
         let [from, until, dur, ask] = set_flags(opts)?;
         let s = self.known(key)?;
         let mut by = Self::actor();
-        self.allowed(&s, key, value, &by)?;
+        self.allowed(&s, (key, Change::Set), value, &by)?;
         s.check(key, value).map_err(Stop::Die)?;
         if !ask.is_empty() {
             by.push_str(&format!(" (ask {ask})"));
@@ -319,7 +328,7 @@ impl Cx {
             })
         });
         if s.override_of(key).is_ok() || named {
-            self.allowed(&s, key, "", &by)?;
+            self.allowed(&s, (key, Change::End), "", &by)?;
         }
         self.drop_row(&s, key, from)?;
         let f = from.map_or_else(String::new, |f| f.to_string());

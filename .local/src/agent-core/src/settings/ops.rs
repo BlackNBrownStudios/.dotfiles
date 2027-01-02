@@ -40,14 +40,32 @@ fn session_of(var: impl Fn(&str) -> Option<String>, c: &Caller) -> Option<String
         })
 }
 
-/// Why the caller `c`, whose agent session is `session`, may not change a who: human key; None when
-/// it may: no agent is above it, and the process tree shows that.
-fn not_the_human(session: Option<String>, c: &Caller) -> Option<String> {
+/// What a caller does to a key: `end` only takes a value away, back to the default a PR gave it, while
+/// `set` and `promote` choose one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Set,
+    Promote,
+    End,
+}
+
+/// Why the caller `c`, whose agent session is `session`, may not make `change` to a who: human key; None
+/// when it may: the human any, and a run with no agent above it that is not the human's (a unit, a
+/// dispatched deploy step) an end alone.
+fn not_the_human(session: Option<String>, c: &Caller, change: Change) -> Option<String> {
     match session {
         Some(s) => Some(format!("this is an agent session ({s})")),
         None if c.kind == Kind::Unknown => {
             Some("the process tree does not show who runs this".into())
         }
+        None if c.kind != Kind::Human && change != Change::End => Some(format!(
+            "this is an unattended run ({}), which may only end it",
+            if c.unit.is_empty() {
+                c.kind.as_str()
+            } else {
+                &c.unit
+            }
+        )),
         None => None,
     }
 }
@@ -152,10 +170,11 @@ impl Settings {
         &self.window_max_days
     }
 
-    /// Why this process may not set or end KEY; None when it may. A locked key is refused to everyone,
-    /// a who: human key to an agent session and to a caller the process tree does not show
-    /// (settings.md, "Who may set a key"). agent-web passes as any human does: no agent is above it.
-    pub fn refusal(&self, key: &str) -> Option<String> {
+    /// Why this process may not make `change` to KEY; None when it may. A locked key is refused to
+    /// everyone, a who: human key to an agent session and to a caller the process tree does not show, and
+    /// its set and promote to an unattended run too (settings.md, "Who may set a key"). agent-web passes
+    /// as any human does: it is a human unit with no agent above it.
+    pub fn refusal(&self, key: &str, change: Change) -> Option<String> {
         let r = self.row(key)?;
         // gate: settings-authority
         if self.locked(key) {
@@ -164,7 +183,7 @@ impl Settings {
         if r.who != "human" {
             return None;
         }
-        let why = not_the_human(agent_session(), &caller::current())?;
+        let why = not_the_human(agent_session(), &caller::current(), change)?;
         let rule = if r.rule.is_empty() {
             "settings-who-human"
         } else {
@@ -400,7 +419,10 @@ mod tests {
         ] {
             let got = session_of(none, &c);
             assert_eq!(got.as_deref(), Some(want));
-            assert!(not_the_human(got, &c).unwrap().contains(want));
+            for change in [Change::Set, Change::Promote, Change::End] {
+                let why = not_the_human(got.clone(), &c, change).unwrap();
+                assert!(why.contains(want), "{why}");
+            }
         }
         // With no agent above, the environment still names one; an empty variable does not.
         let hand = caller("human", false, "", "");
@@ -410,15 +432,26 @@ mod tests {
     }
 
     #[test]
-    fn a_caller_the_process_tree_does_not_show_is_not_the_human() {
-        let why = |kind| {
+    fn only_the_human_sets_a_human_key_and_an_unattended_run_ends_one() {
+        let why = |kind, change| {
             let c = caller(kind, false, "", "");
-            not_the_human(session_of(|_| None, &c), &c)
+            not_the_human(session_of(|_| None, &c), &c, change)
         };
-        assert!(why("unknown").unwrap().contains("does not show who"));
-        // NEGATIVE CONTROL: a terminal or the hub, and a unit's deploy step, have no agent above them.
-        assert_eq!(why("human"), None);
-        assert_eq!(why("machine"), None);
+        for change in [Change::Set, Change::Promote] {
+            for kind in ["machine", "dispatch", "land", "session"] {
+                let no = why(kind, change).unwrap();
+                assert!(no.contains(&format!("unattended run ({kind})")), "{no}");
+            }
+            assert_eq!(why("human", change), None);
+        }
+        for change in [Change::Set, Change::Promote, Change::End] {
+            let no = why("unknown", change).unwrap();
+            assert!(no.contains("does not show who"), "{no}");
+        }
+        // NEGATIVE CONTROL: the human, and a deploy step's run, end one.
+        for kind in ["human", "machine", "dispatch"] {
+            assert_eq!(why(kind, Change::End), None, "{kind}");
+        }
     }
 
     #[test]
