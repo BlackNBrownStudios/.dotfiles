@@ -9,7 +9,6 @@ use agent_core::day;
 use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 
 /// A session's own follow-up: a `#from/<by>` word.
 pub(super) const SESSION_RE: &str = "(^|[[:space:]])#from/[^[:space:]]";
@@ -766,7 +765,8 @@ impl Pass {
         self.post_ask(first, &opts, first, why, &context, q)
     }
 
-    /// `agent-ask post` of an approval the sweep resumes with `--answer`.
+    /// `agent-ask post` of an approval the sweep resumes with `--answer`. Not this runner's session or
+    /// pane: the ask is the lines', and the runner must not read as blocked on it.
     pub(super) fn post_ask(
         &self,
         p: &str,
@@ -776,20 +776,6 @@ impl Pass {
         context: &str,
         q: &str,
     ) -> Out {
-        run_cmd(&mut self.ask_cmd(p, opts, rec, why, context, q), None)
-    }
-
-    /// Not this runner's session or pane: the ask is the lines', and the runner must not read as
-    /// blocked on it.
-    fn ask_cmd(
-        &self,
-        p: &str,
-        opts: &str,
-        rec: &str,
-        why: &str,
-        context: &str,
-        q: &str,
-    ) -> Command {
         let mut c = self.tool("agent-ask");
         c.env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("TMUX")
@@ -807,7 +793,7 @@ impl Pass {
         c.args(["--recommend", rec, "--why", why, "--context", context]);
         c.args(["--agent", ASKER]);
         c.args(["--resume", "run:notes inbox-triage --answer", "--", q]);
-        c
+        run_cmd(&mut c, None)
     }
 }
 
@@ -833,14 +819,6 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
-    }
-
-    #[test]
-    fn an_ask_names_its_poster_and_never_the_runner() {
-        let c = Pass::default().ask_cmd("demo", "a=b", "a", "why", "context", "q?");
-        let args: Vec<_> = c.get_args().collect();
-        assert!(args.windows(2).any(|w| w == ["--agent", ASKER]));
-        assert_ne!(ASKER, super::super::NAME);
     }
 
     #[test]

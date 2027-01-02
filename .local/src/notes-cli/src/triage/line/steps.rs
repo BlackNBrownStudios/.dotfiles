@@ -450,3 +450,13 @@ fn a_line_is_on_the_project_of_the_asks_it_names_when_they_agree() {
     assert_eq!(of("nobody asked abc999"), None);
     assert_eq!(of("x-abc123"), None); // a word that only holds one
 }
+
+/// A runner with a pending ask under its own name reads as blocked on it.
+#[test]
+fn an_ask_names_its_poster_and_never_the_runner() {
+    let (p, s) = stubbed("");
+    p.post_ask("nc", "a=b", "a", "why", "context", "q?");
+    let want = "post --kind approval --project nc --options a=b --recommend a --why why --context context --agent inbox-triage-ask --resume run:notes inbox-triage --answer -- q?";
+    assert_eq!(s.after("agent-ask "), [want]);
+    assert_ne!(ASKER, super::super::NAME);
+}
