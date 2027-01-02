@@ -202,13 +202,13 @@ the prediction once it does. Model-free; the shepherd only reads it.
                                plans, rows, items, PRs and step; no ETA
   fleet-bench queue [--json]   the agent queue over BENCH_QUEUE_DAYS: done by outcome, PRs, per
                                day, wait and time to PR, from `agent-queue stats`
-  fleet-bench models [--by class,role,lane,harness,account] [--json] landed rate (real work only; canaries in their own column), redo rate, first-attempt approval, escaped per landed (escape days, 30), cost, CI reds, first-pass
+  fleet-bench models [--by class,role,lane,harness,account,factory] [--json] landed rate (real work only; canaries in their own column), redo rate, first-attempt approval, escaped per landed (escape days, 30), cost, CI reds, first-pass
                                share and window points per PR by model over BENCH_QUEUE_DAYS: queue
                                model= joined to outcomes, model-lane runs, pr-ci.jsonl and sources;
                                --by class splits each pairing by the task class on its outcome rows,
                                --by role by the system of the item's board row (fix(ci) is ci; _unscoped when none),
                                each subagent run by its agent type and each runner's calls under its conf name,
-                               --by lane by the model-lane lane its run logged under, or any of them together
+                               --by lane by its run's model-lane lane, --by factory by its factory hash, or any together
   fleet-bench skills [--days N] [--json]
                                per skill, the queue items finished in the last N days (BENCH_QUEUE_DAYS)
                                whose sessions ran it, and how they turned out: landed rate, held
