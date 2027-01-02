@@ -38,13 +38,11 @@ pub fn next(slug: &str, root: &Value, def: &Factory, target: &str) -> Result<u32
     Err(format!("{why}; waits on ask {id}"))
 }
 
-/// Whether the human answered ask `id` with `continue` and no run has used it. The answer's own words are read:
-/// `agent-ask decision` opens with the question, so its first word never was the option.
+/// Whether the human's answer on ask `id` picks `continue` and no run has used it.
 fn authorized(asks: &Path, id: &str, used: &str) -> bool {
     !id.is_empty()
         && id != used
-        && crate::ask::cli::human_answer(asks, id)
-            .is_some_and(|a| a.split_whitespace().next() == Some("continue"))
+        && crate::ask::cli::human_pick(asks, id).as_deref() == Some("continue")
 }
 
 fn post(slug: &str, root: &Value, target: &str, count: u32, why: &str) -> Result<String, String> {
@@ -85,6 +83,22 @@ mod tests {
                 "judge",
                 "status: answered\nanswered_by: judge\nanswer: continue\n",
             ),
+            (
+                "typed",
+                "status: answered\nanswered_by: human\nanswer: Continue.\n",
+            ),
+            (
+                "over",
+                "status: answered\nanswered_by: judge\nanswer: inspect\nhuman_answer: continue\n",
+            ),
+            (
+                "stopped",
+                "status: answered\nanswered_by: judge\nanswer: continue\nhuman_answer: inspect\n",
+            ),
+            (
+                "asks",
+                "status: answered\nanswered_by: human\nanswer: continue with what?\n",
+            ),
             ("open", "status: pending\nanswer: \n"),
         ] {
             write(
@@ -92,13 +106,17 @@ mod tests {
                 &format!("id: {id}\nproject: demo\nkind: approval\nquestion: One more?\noptions: inspect|continue\noption_notes: look|one run\n{rest}"),
             );
         }
-        assert!(authorized(&s.0, "yes", ""));
+        for id in ["yes", "typed", "over"] {
+            assert!(authorized(&s.0, id, ""), "{id}");
+        }
         assert!(authorized(&s.0, "yes", "an-earlier-ask"));
         for (id, used) in [
             ("yes", "yes"),
             ("", ""),
             ("look", ""),
             ("judge", ""),
+            ("stopped", ""),
+            ("asks", ""),
             ("open", ""),
             ("gone", ""),
         ] {
