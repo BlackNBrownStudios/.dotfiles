@@ -173,13 +173,13 @@ pub fn sweep_all(log: &Logger, dry_run: bool) -> Result<i32> {
         let Ok(p) = crate::config::resolve(Some(&profile)) else {
             continue;
         };
-        let _lock = (!dry_run).then(|| p.lock(LOCK)).transpose()?;
         for (_, summary) in crate::daily::discover_project_dirs(&p) {
             let Some(dir) = summary.parent() else {
                 continue;
             };
             if let Some(sheet) = task_sheet(dir) {
-                match sweep_one(&sheet, dry_run) {
+                let held = (!dry_run).then(|| p.lock(LOCK)).transpose();
+                match held.and_then(|_lock| sweep_one(&sheet, dry_run)) {
                     Ok(None) => {}
                     Ok(Some(t)) => {
                         println!("{}", sheet.display());
