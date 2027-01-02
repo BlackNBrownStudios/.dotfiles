@@ -419,7 +419,7 @@ EOF
   assert_equal "$(merges)" 1
 }
 
-@test "protected: an edited change drops the PR's old open ask and posts the new one, in one session" {
+@test "protected: an edited change drops the PR's old open ask and posts the new one, in one session, which alone stays open (ar-12346)" {
   protected_change 46 19
   echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
   export CLAUDE_CODE_SESSION_ID=sid-p
@@ -429,14 +429,14 @@ EOF
   protected_change 46 5
   run "$LAND" 42 --item cap
   assert_failure 1
-  assert_output --partial 'posted ask '
+  asks | xargs -d '\n' grep -l '^status: pending' | xargs -d '\n' grep -q '^context: .*+slots: 5.* (change [0-9a-f]\{12\} of [^ ]*#42)$' || fail "$output"
   assert_equal "$(ask_count)" 2
-  assert_equal "$(asks | xargs -d '\n' grep -h '^status:' | sort | paste -sd' ')" 'status: cancelled status: pending'
+  assert_equal "$(asks | xargs -d '\n' grep -h -e '^status:' -e '^closed_reason:' | sort | paste -sd'|')" 'closed_reason: superseded: the PR changed|status: cancelled|status: pending'
   # The protected edit gone, the ask left for it would approve nothing.
   echo README.md >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item cap
   assert_success
-  assert_equal "$(asks | xargs -d '\n' grep -h '^status:' | sort -u)" 'status: cancelled'
+  assert_equal "$(asks | xargs -d '\n' grep -h '^closed_reason:' | sort | paste -sd'|')" 'closed_reason: moot: the PR changes no protected file now|closed_reason: superseded: the PR changed'
 }
 
 @test "protected: each file that sizes CI or checks its size asks alone, and the CI inventory alone does not" {
