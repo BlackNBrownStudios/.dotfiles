@@ -15,6 +15,7 @@
 
 use crate::config::{self, Profile};
 use crate::daily;
+use crate::focus::take_first;
 use crate::md;
 use crate::project_tasks::Pick;
 use agent_core::cli::Logger;
@@ -103,20 +104,6 @@ fn retag(text: &str, tag: Option<&str>) -> String {
     }
 }
 
-/// Remove the first OPEN `## Focus` task `pick` names (words its normalised text contains,
-/// or its whole line),
-/// returning `(content_without_it, the_removed_line)`. Only the authored region is
-/// scanned ([`md::section_span`]: it ends at the next H2, [`md::ROLLUP_START`] or the footer),
-/// so a mirrored job task is never moved out from under its owning profile.
-fn take_first(content: &str, pick: &Pick) -> Option<(String, String)> {
-    md::edit_first_in_section(
-        content,
-        md::FOCUS,
-        |l| md::is_open_task(l) && pick.hits(l),
-        |_| None,
-    )
-}
-
 /// The line a moved task lands as: retagged, re-stamped from its ORIGINAL origin date so the
 /// age survives the move, and still in progress when it was.
 fn moved_line(line: &str, tag: Option<&str>, untag: bool, today: Day) -> Result<String> {
@@ -140,6 +127,11 @@ fn moved_line(line: &str, tag: Option<&str>, untag: bool, today: Day) -> Result<
     Ok(md::stamp_line(&core, today, origin))
 }
 
+/// `content` with the moved `block`, the task and the lines under it, filed in its `## Focus`.
+fn landed(content: &str, block: &[String]) -> String {
+    crate::focus_sweep::filed(md::insert_under_heading(content, md::FOCUS, block))
+}
+
 /// `notes focus mv <query> [--to <profile>] [--tag <project> | --untag]`
 pub fn mv(
     p: &Profile,
@@ -154,11 +146,12 @@ pub fn mv(
         bail!("no daily note yet — run: notes today");
     }
     let src_content = fs::read_to_string(&src_note)?;
-    let Some((src_without, line)) = take_first(&src_content, pick) else {
+    let Some((src_without, mut block)) = take_first(&src_content, pick) else {
         bail!("no open focus item matches '{pick}'");
     };
 
-    let new_line = moved_line(&line, tag, untag, day::today())?;
+    let new_line = moved_line(&block[0], tag, untag, day::today())?;
+    block[0].clone_from(&new_line);
 
     let dest_name = to.map(str::trim).filter(|d| !d.is_empty());
     match dest_name {
@@ -171,9 +164,7 @@ pub fn mv(
                 daily::run(&dp, log)?; // bootstrap the destination's note
             }
             let dcontent = fs::read_to_string(&dnote)?;
-            let dnew =
-                md::insert_under_heading(&dcontent, md::FOCUS, std::slice::from_ref(&new_line));
-            fs::write(&dnote, crate::focus_sweep::filed(dnew))?;
+            fs::write(&dnote, landed(&dcontent, &block))?;
             fs::write(&src_note, src_without)?;
             log.info("focus", &format!("moved to {d}: {}", new_line.trim()));
             crate::ingest::record(
@@ -184,9 +175,7 @@ pub fn mv(
         }
         // same profile: a re-tag in place
         _ => {
-            let updated =
-                md::insert_under_heading(&src_without, md::FOCUS, std::slice::from_ref(&new_line));
-            fs::write(&src_note, crate::focus_sweep::filed(updated))?;
+            fs::write(&src_note, landed(&src_without, &block))?;
             log.info("focus", &format!("retagged in {}", src_note.display()));
             crate::ingest::record(
                 p,
@@ -285,11 +274,28 @@ after
 
     #[test]
     fn take_first_pulls_the_matching_open_line_only() {
-        let (rest, line) = take_first(NOTE, &Pick::Words("ship the thing".into())).unwrap();
-        assert!(line.contains("pmp: ship the thing"));
+        let (rest, block) = take_first(NOTE, &Pick::Words("ship the thing".into())).unwrap();
+        assert_eq!(block.len(), 1);
+        assert!(block[0].contains("pmp: ship the thing"));
         assert!(!rest.contains("ship the thing"));
         assert!(rest.contains("plain task")); // sibling untouched
         assert!(rest.ends_with("after\n"));
+    }
+
+    #[test]
+    fn a_moved_task_takes_the_lines_under_it_and_no_others() {
+        let src = "## Focus\n- [ ] ship it #high\n  - [x] build\n  a note\n- [ ] other #high\n  other note\n\n## Notes\n";
+        let (rest, block) = take_first(src, &Pick::Words("ship it".into())).unwrap();
+        assert_eq!(
+            rest,
+            "## Focus\n- [ ] other #high\n  other note\n\n## Notes\n"
+        );
+        let out = landed("## Focus\n- [ ] theirs #high\n\n## Notes\n", &block);
+        assert!(
+            out.contains("- [ ] ship it #high\n  - [x] build\n  a note\n"),
+            "{out}"
+        );
+        assert!(out.contains("- [ ] theirs #high"), "{out}");
     }
 
     #[test]
@@ -304,10 +310,10 @@ after
 
     #[test]
     fn moved_line_keeps_its_original_age() {
-        let (_rest, line) = take_first(NOTE, &Pick::Words("ship the thing".into())).unwrap();
+        let (_rest, block) = take_first(NOTE, &Pick::Words("ship the thing".into())).unwrap();
         let today = day::new(2026, 7, 21).unwrap();
         // re-stamped from the ORIGINAL origin, so the created date survives the move
-        let out = moved_line(&line, None, true, today).unwrap();
+        let out = moved_line(&block[0], None, true, today).unwrap();
         assert!(out.contains("#c0718"));
         assert!(!out.contains("(3d)"));
         assert!(out.contains("#high"));
