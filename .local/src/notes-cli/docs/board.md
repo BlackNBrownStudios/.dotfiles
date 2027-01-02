@@ -130,7 +130,7 @@ A writer that files rows for causes it watches (a red, a failing check) passes `
 - Each run, `retire --origin <writer> --keep <cause>...` closes that writer's open `[ ]` rows whose cause is no longer live, with `--proof <ref>` or `run:<writer>-<date>`. `--within <prefix>` narrows it; `--dry-run` prints what it would retire. Only the writer itself may retire.
 - An older row gets its cause once with `edit <row> --cause <id> --origin <writer>`.
 - Before such an add, `agent-queue owner-check` is asked about the cause, any `--pr <owner>/<repo>#<N>` and every row with the same cause. When another live item owns one, the add prints the queue's answer line on stdout, writes nothing and exits 3 (a twin prints nothing there).
-- A vouched machine `--origin` with no `--cause` exits 1 (~/.local/src/agent-queue/docs/admission.md "Admission"). A person, an unvouched origin and an origin whose rows another record owns (each a `notes-cause-*` row of `admission.json`) pass.
+- A vouched machine `--origin` with no `--cause` exits 1 (~/.local/src/agent-queue/docs/admission.md "Machine rows and causes"). A person, an unvouched origin and an origin whose rows another record owns (each a `notes-cause-*` row of `admission.json`) pass.
 
 ## Closing
 

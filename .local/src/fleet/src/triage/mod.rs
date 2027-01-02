@@ -222,7 +222,7 @@ fn show(as_json: bool) -> Result<i32, i32> {
 /// improve file <kpi> <text>: add the row tagged #kpi/<kpi> with its check as a detail line, and
 /// claim it with the KPI's 7d value now as the baseline. A KPI past its bar is a measured fault, so
 /// the row carries --why runtime-fault, one of the reasons the agent-runtime admission gate takes
-/// from a session (private .config/agentctl/agent-queue/docs/admission.md, "Admission").
+/// from a session (agent-queue/docs/admission.md "The intake gate").
 fn file(kpi: &str, text: &str) -> Result<i32, i32> {
     let k = kpis()?;
     let t = target(&k, kpi)?;

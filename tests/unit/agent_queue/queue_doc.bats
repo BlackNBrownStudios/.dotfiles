@@ -29,12 +29,21 @@ doc_states() {
   assert_success
 }
 
-@test "Admission: the section names admission.json, the table of every exemption" {
-  grep -qF '`admission.json`' <<<"$(doc_section "$DOCS/admission.md" Admission)" || { echo "admission.md does not name admission.json"; return 1; }
+@test "References: every queue doc heading this repo names exists, and one that does not is reported" {
+  local t="$BATS_TEST_TMPDIR/refs"
+  run doc_refs_broken "$PUB"; assert_success
+  mkdir -p "$t/.local/src/agent-queue/docs"
+  cp "$DOCS/order.md" "$t/.local/src/agent-queue/docs/"
+  printf 'agent-queue/docs/%s\n' 'order.md` "Gates" and "No such part"' > "$t/rules.md"
+  printf 'agent-queue/docs/%s\n' 'order.md \"Order and tags\")' > "$t/code.rs"
+  run doc_refs_broken "$t"; assert_failure
+  assert_output 'code.rs names order.md "Order and tags", a heading it does not have
+rules.md names order.md "No such part", a heading it does not have'
 }
 
-@test "Admission: the board-only exit the section names is agent-queue's" {
+@test "Admission: the section names admission.json, and its board-only exit is agent-queue's" {
   local body
+  grep -qF '`admission.json`' <<<"$(doc_section "$DOCS/admission.md" Admission)" || { echo "admission.md does not name admission.json"; return 1; }
   body=$(doc_section "$DOCS/admission.md" Admission)
   [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^pub const EX_HELD: i32 = ([0-9]+);.*/\1/p' "$AQ_ADMIT")" ]
 }

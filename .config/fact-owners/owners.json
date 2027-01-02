@@ -128,7 +128,7 @@
       "debt": "-"
     },
     {
-      "fact": "Who owns a piece of work: one live item per `cause:` (a red), PR, plan phase, board row or area, whoever files it (triage, fix-red by hand, a session's own claim); triage's `.local/src/fleet/src/bench/causes.rs` also counts a closed item whose PR has not merged, its retry rule, a wider check on purpose. A machine-filed board row follows the one rule in agent-queue/docs/admission.md \"Admission\" (it carries `--cause`, the board door refuses a cause a live item owns, and its writer retires it)",
+      "fact": "Who owns a piece of work: one live item per `cause:` (a red), PR, plan phase, board row or area, whoever files it (triage, fix-red by hand, a session's own claim); triage's `.local/src/fleet/src/bench/causes.rs` also counts a closed item whose PR has not merged, its retry rule, a wider check on purpose. A machine-filed board row follows the one rule in agent-queue/docs/admission.md \"Machine rows and causes\" (it carries `--cause`, the board door refuses a cause a live item owns, and its writer retires it)",
       "writer": "`.local/src/fleet/src/queue/addcheck.rs:check` over `.local/src/fleet/src/queue/owners.rs:owners` (add reaches it in process, set, reopen and area_held through addcheck::held, link_row and file_story's taken rows through `.local/src/fleet/src/queue/story.rs:row_owner`, and the board door's agent-queue owner-check (notes-cli project_tasks/owner.rs) through `.local/src/fleet/src/queue/tallies.rs:owner_check`; add, set and reopen run them under the queue lock)",
       "home": "the live item's `cause:` tag; `kblab triage run --causes` prints the tags of each red fix triage would queue",
       "copy": "`--state active[^#]*cause:` (a second owner check over the live items)",

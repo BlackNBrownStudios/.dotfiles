@@ -5,6 +5,22 @@ doc_section() {
   awk -v h="$2" '/^##+ / {n = index($0, " ") - 1; if (f && n <= l) exit; if (substr($0, n + 2) == h) {f = 1; l = n; next}} f' "$1"
 }
 
+# doc_refs_broken <repo>: each `agent-queue/docs/<file>.md "<Heading>"` reference in <repo>, `"<A>" and "<B>"` too,
+# whose heading that file does not have; 1 when there is one. A quote may be escaped (a Rust or JSON string).
+doc_refs_broken() {
+  local refs at doc head bad=0
+  refs=$(cd "$1" && grep -rIoE --exclude-dir={.git,target,node_modules,vendor} \
+    'agent-queue/docs/[a-z-]+\.md`?\)?,? \\?"[A-Z][^"\]+\\?"((,| and|, and) \\?"[A-Z][^"\]+\\?")*' . |
+    perl -ne 'next unless m{^\./(.*?):agent-queue/docs/([a-z-]+\.md)(.*)}; my ($f, $d, $r) = ($1, $2, $3); print "$f\t$d\t$1\n" while $r =~ /"([A-Z][^"\\]+)/g' | sort -u)
+  [ -n "$refs" ] || { echo "no reference to a queue doc's heading found in $1: the pattern this check reads moved"; return 1; }
+  while IFS=$'\t' read -r at doc head; do
+    grep -qE '^##+ ' "$1/.local/src/agent-queue/docs/$doc" 2>/dev/null &&
+      sed -nE 's/^##+ //p' "$1/.local/src/agent-queue/docs/$doc" | grep -qxF -- "$head" ||
+      { echo "$at names $doc \"$head\", a heading it does not have"; bad=1; }
+  done <<<"$refs"
+  return "$bad"
+}
+
 # rust_const <NAME>: the value of fleet-lease's `const NAME: <type> = <value>;` ($FL).
 rust_const() {
   sed -nE "s/^const $1: [^=]+ = (.*);( *\/\/.*)?$/\1/p" "$FL"

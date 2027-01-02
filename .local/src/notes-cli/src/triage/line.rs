@@ -14,7 +14,7 @@ use std::process::Command;
 pub(super) const SESSION_RE: &str = "(^|[[:space:]])#from/[^[:space:]]";
 /// An outbox line answering a row by id: `<id>: <words>`.
 pub(super) const ID_LINE_RE: &str = "^([a-z][a-z0-9]*-[0-9]+):[[:space:]]";
-/// `notes ptask file`: the intake gate refused the row (agent-queue/docs/admission.md "Admission").
+/// `notes ptask file`: the intake gate refused the row (agent-queue/docs/admission.md "The intake gate").
 pub(super) const GATE_RC: i32 = fleet::board_keys::NOTES_ADD_GATED; // mechanism: the exit notes documents
 /// `notes ptask file`: the board's door refused a row not ready (agent-queue/docs/board.md "Board contract").
 pub(super) const DOOR_RC: i32 = fleet::board_keys::NOTES_ADD_OUTBOX; // mechanism: the exit notes documents

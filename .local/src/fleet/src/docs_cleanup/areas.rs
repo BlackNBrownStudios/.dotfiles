@@ -362,7 +362,7 @@ fn add(a: &str, slug: &str, task: &str, t: &mut Tally) {
     match ran.rc {
         0 => t.filed.push(format!("queued {slug}")),
         5 => held_line(a, slug, out, t),
-        // Exit 6 is the board's intake gate or the board's own refusal (agent-queue/docs/admission.md "Admission"), told
+        // Exit 6 is the board's intake gate or the board's own refusal (agent-queue/docs/admission.md "The intake gate"), told
         // apart by the gate's notes-cli gate.rs wording. The gate says the board takes a session's
         // row only as an evidenced fault: that is the human's standing policy since 11-29
         // ("docs-cleanup passes included"), which a pass with no #why/ reason can never clear, so it
