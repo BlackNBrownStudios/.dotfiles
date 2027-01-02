@@ -96,6 +96,8 @@ def codes(cmd, cwd, forge):
     found = []
 
     def check(head, argv, env, d):
+        if forge.nested(argv):
+            return  # ssh or a shell: its code is walked on its own, or is another host's
         kind, payload = source(argv) or (None, None)
         code = argv.stdin if kind == "stdin" else payload
         if code:
