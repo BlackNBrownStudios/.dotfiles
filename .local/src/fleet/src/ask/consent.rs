@@ -41,8 +41,11 @@ fn tails(name: &str) -> [String; 2] {
 
 /// What the human reads first: the PR by its title, which is cut only when it is too long even with no file name.
 fn question(pr: &str, title: &str, name: &str) -> String {
-    // A `#` in the title would read as a second PR the ask is about (prs.rs `refs`).
-    let title = visible(&oneline(&title.replace('#', " ")));
+    // In the title these would read as a second PR the ask is about, or as a link to one (prs.rs).
+    let plain = ["#", "://", "/pull"]
+        .iter()
+        .fold(title.to_string(), |t, mark| t.replace(mark, " "));
+    let title = visible(&oneline(&plain));
     let tails = tails(name);
     let ask = |title: &str, tail: &str| format!("Merge {pr} ({title}){tail}");
     let long = |q: &str| q.chars().count().saturating_sub(QUESTION_MAX);
@@ -770,6 +773,10 @@ mod tests {
         assert_eq!(
             question("o/r#7", "undo #6\t\u{202e}now", "a"),
             "Merge o/r#7 (undo 6 \\u{202e}now), which changes the protected file a?"
+        );
+        assert_eq!(
+            question("o/r#7", "undo https://x.y/o/r/pull/5", "a"),
+            "Merge o/r#7 (undo https x.y/o/r /5), which changes the protected file a?"
         );
     }
 
