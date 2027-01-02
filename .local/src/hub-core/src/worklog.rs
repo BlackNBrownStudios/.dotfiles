@@ -3,7 +3,7 @@
 //! is a row here. The terminal's list adds the PRs no task claims ([`prs`]). [`page`] describes the
 //! section both hubs draw. This module stores nothing.
 
-use chrono::NaiveDate;
+use agent_core::day::{self, Day};
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
@@ -87,19 +87,16 @@ pub enum Window {
 
 impl Window {
     /// `today`, `7d`, `30d`, `all` or a `YYYY-MM-DD`; anything else is the default, 7d.
-    pub fn parse(asked: &str, today: NaiveDate) -> Window {
-        let since = |days: u64| {
-            let d = today - chrono::Days::new(days - 1);
-            Window::Since(d.format("%Y-%m-%d").to_string())
-        };
+    pub fn parse(asked: &str, today: Day) -> Window {
+        let since = |days: i64| Window::Since(day::text(day::add(today, 1 - days)));
         match asked {
             "today" => since(1),
             "30d" => since(30),
             "all" => Window::All,
-            d => match NaiveDate::parse_from_str(d, "%Y-%m-%d") {
-                Ok(day) if day == today => since(1),
-                Ok(_) => Window::Day(d.to_string()),
-                Err(_) => since(7),
+            d => match day::parse(d) {
+                Some(day) if day == today => since(1),
+                Some(_) => Window::Day(d.to_string()),
+                None => since(7),
             },
         }
     }
@@ -133,8 +130,8 @@ mod tests {
         }
     }
 
-    fn today() -> NaiveDate {
-        NaiveDate::from_ymd_opt(2026, 11, 9).unwrap()
+    fn today() -> Day {
+        day::new(2026, 11, 9).unwrap()
     }
 
     #[test]

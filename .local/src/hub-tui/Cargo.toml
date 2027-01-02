@@ -16,7 +16,6 @@ agent-core = { path = "../agent-core", features = ["day"] }
 hub-core = { path = "../hub-core" }
 # Running a program: fleet_base::status and spawn retry ETXTBSY (the workspace clippy.toml bans the raw call).
 fleet-base = { path = "../fleet-base" }
-chrono.workspace = true
 jiff.workspace = true
 notify.workspace = true
 ratatui.workspace = true

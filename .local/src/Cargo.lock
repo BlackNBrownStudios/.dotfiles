@@ -38,7 +38,6 @@ dependencies = [
  "agent-core",
  "anyhow",
  "axum",
- "chrono",
  "fleet-base",
  "hub-core",
  "jiff",
@@ -910,7 +909,6 @@ name = "hub-core"
 version = "0.1.0"
 dependencies = [
  "agent-core",
- "chrono",
  "fleet",
  "fleet-base",
  "jiff",
@@ -926,7 +924,6 @@ name = "hub-tui"
 version = "0.1.0"
 dependencies = [
  "agent-core",
- "chrono",
  "fleet-base",
  "hub-core",
  "jiff",
