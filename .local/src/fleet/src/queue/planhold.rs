@@ -784,11 +784,10 @@ mod tests {
 
     fn item(slug: &str, row: &str, plan: &str, phases: &str) -> Item {
         Item {
-            slug: slug.into(),
             row: format!("agent-runtime:{row}"),
             plan: plan.into(),
             phases: phases.into(),
-            ..Item::default()
+            ..crate::queue::fixture::owned(slug, "")
         }
     }
 

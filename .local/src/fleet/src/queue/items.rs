@@ -1029,9 +1029,11 @@ mod tests {
     #[test]
     fn a_queued_land_step_names_the_prs_it_awaits() {
         let s = fleet_base::test_util::Scratch::new("items-awaits");
-        fleet_base::test_util::write(
+        crate::queue::fixture::item_file(
             &s.0.join("done/2026-12-01/1-v.md"),
-            "slug: v\ntags: validate\nreview_pr: o/r#7\nstatus: ok\n---\nt\n",
+            "v",
+            "tags: validate\nreview_pr: o/r#7\nstatus: ok\n",
+            "t\n",
         );
         let dir = s.0.display().to_string();
         let of = |title: &str| {

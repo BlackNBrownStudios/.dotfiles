@@ -124,10 +124,10 @@ impl Eval<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{script, world};
     use super::super::{Hold, World};
     use super::*;
-    use fleet_base::test_util::{write, Scratch};
+    use crate::queue::fixture::{script, world};
+    use fleet_base::test_util::Scratch;
 
     const WHY: &str = "settings_answers.bats passes on main since run 9 (5e0ca856)";
     const RED: &str = "fix(tests): settings_answers.bats is red on main #why/red-main";
@@ -152,11 +152,11 @@ mod tests {
     }
 
     fn red_item(w: &World, state: &str, head: &str, text: &str) {
-        write(
+        crate::queue::fixture::item_file(
             &w.dir.join(state).join("1-ar-1.md"),
-            &format!(
-                "slug: ar-1\nproject: runtime\nqueued: 2026-12-21T19:56:14Z\n{head}---\n{text}\n"
-            ),
+            "ar-1",
+            &format!("project: runtime\nqueued: 2026-12-21T19:56:14Z\n{head}"),
+            &format!("{text}\n"),
         );
     }
 

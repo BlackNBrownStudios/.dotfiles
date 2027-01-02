@@ -39,12 +39,10 @@ fn prs_piled(mut p: Pipeline) -> Pipeline {
 
 /// Two items on a PR, the older parked two days before the rail's clock (0).
 fn with_prs(mut q: Queue) -> Queue {
-    let on_pr = |slug: &str, pr: &str, at: &str| Item {
-        slug: slug.into(),
-        state: State::Review,
-        pr: Some(pr.into()),
-        review: Some(at.into()),
-        ..Item::default()
+    let on_pr = |slug: &str, pr: &str, at: &str| {
+        crate::queue::fixture::item(slug, State::Review)
+            .pr(pr)
+            .review(at)
     };
     q.items.extend([
         on_pr(
@@ -134,12 +132,8 @@ fn the_head_names_on_a_pr_when_more_piled_there_and_it_lists_land_failures_by_ca
 #[test]
 fn the_oldest_on_a_pr_with_no_pr_is_said_by_its_slug() {
     let mut q = with_prs(queue());
-    q.items.push(Item {
-        slug: "ar-0".into(),
-        state: State::Review,
-        review: Some("1969-12-27T00:00:00Z".into()),
-        ..Item::default()
-    });
+    q.items
+        .push(crate::queue::fixture::item("ar-0", State::Review).review("1969-12-27T00:00:00Z"));
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
     let oldest = node_at(&r, "review").subs.last().unwrap();
     assert_eq!(

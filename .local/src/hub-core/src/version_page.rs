@@ -540,6 +540,7 @@ pub fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::fixture::item;
     use crate::release_graph::{Reached, RunRelease};
 
     fn ship(tag: &str, version: &str, at: i64, reached: bool) -> Shipment {
@@ -601,17 +602,6 @@ mod tests {
             {"id":"ucp-3","text":"wip","state":"doing","priority":"low","prs":[]}]}]}"##,
         )
         .unwrap()
-    }
-
-    fn item(slug: &str, row: &str, state: State, session: Option<&str>, pr: Option<&str>) -> Item {
-        Item {
-            slug: slug.into(),
-            row_id: Some(row.into()),
-            state,
-            session: session.map(String::from),
-            pr: pr.map(String::from),
-            ..Default::default()
-        }
     }
 
     fn page(
@@ -752,30 +742,19 @@ mod tests {
     fn rows_carry_state_assignee_and_prs_and_the_bar_counts_them() {
         let own = app("ucp", "o/ucp", vec![ship("v0.5.3", "0.5.3", 10, false)]);
         let items = [
-            item("ar-9", "ucp:ucp-2", State::Done, None, None),
-            item(
-                "ar-10",
-                "ucp:ucp-2",
-                State::Running,
-                Some("agent:agent-28"),
-                Some("o/ucp#14"),
-            ),
+            item("ar-9", State::Done).row("ucp:ucp-2"),
+            item("ar-10", State::Running)
+                .row("ucp:ucp-2")
+                .session("agent:agent-28")
+                .pr("o/ucp#14"),
             // A row id that only ends the same must not match.
-            item(
-                "ar-11",
-                "ucp:xucp-3",
-                State::Running,
-                Some("agent-29"),
-                None,
-            ),
+            item("ar-11", State::Running)
+                .row("ucp:xucp-3")
+                .session("agent-29"),
             // Nor the same id on another project's board.
-            item(
-                "ar-12",
-                "other:ucp-3",
-                State::Running,
-                Some("agent-30"),
-                None,
-            ),
+            item("ar-12", State::Running)
+                .row("other:ucp-3")
+                .session("agent-30"),
         ];
         let prs = [Pr {
             repo: "o/ucp".into(),

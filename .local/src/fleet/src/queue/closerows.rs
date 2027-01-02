@@ -507,8 +507,11 @@ mod tests {
     }
 
     fn item(slug: &str, row: &str, takes: &str) -> Item {
-        let text = format!("slug: {slug}\nrow: {row}\ntakes: {takes}\n---\nx\n");
-        Item::parse("running", &text).unwrap()
+        crate::queue::fixture::parsed(
+            "running",
+            &format!("slug: {slug}\nrow: {row}\ntakes: {takes}\n"),
+            "x\n",
+        )
     }
 
     #[test]
@@ -780,11 +783,17 @@ mod tests {
     #[test]
     fn landed_plans_reads_the_header_and_the_brief() {
         let done = "status: ok\npr: o/r#1\n";
-        let text = format!("slug: s\n{done}---\nPhase 2 of the plan /p/b.md: do it\n");
+        let text = crate::queue::fixture::text(
+            &format!("slug: s\n{done}"),
+            "Phase 2 of the plan /p/b.md: do it\n",
+        );
         let both = landed_plans(&head(&[("plan", "/p/a.md")]), &text, "/nohome");
         assert_eq!(both, ["/p/a.md", "/p/b.md"]);
         assert_eq!(landed_plans(&head(&[]), &text, "/nohome"), ["/p/b.md"]);
-        let same = format!("slug: s\nplan: /p/a.md\nphases: 1\n{done}---\nt\n");
+        let same = crate::queue::fixture::text(
+            &format!("slug: s\nplan: /p/a.md\nphases: 1\n{done}"),
+            "t\n",
+        );
         let one = landed_plans(&head(&[("plan", "/p/a.md")]), &same, "/nohome");
         assert_eq!(one, ["/p/a.md"]);
     }

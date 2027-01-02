@@ -43,6 +43,7 @@ fn a_draft_project_is_not_queueable_unless_another_profile_has_it_past_draft() {
 }
 
 use super::*;
+use crate::queue::fixture::task;
 use crate::tasks::{Project, Row};
 use agent_core::board_feed;
 use serde_json::json;
@@ -800,23 +801,12 @@ fn st(name: &str, closed_7d: u32) -> Stats {
     }
 }
 
-fn item(slug: &str, state: State, project: &str, row: Option<&str>) -> Item {
-    Item {
-        slug: slug.into(),
-        state,
-        project: project.into(),
-        item_text: format!("Do {slug}."),
-        row_id: row.map(String::from),
-        ..Default::default()
-    }
-}
-
 /// A queued item its own tag `gate` holds, as agent-queue lists it.
 fn held(slug: &str, project: &str, row: &str, gate: &str) -> Item {
     Item {
         tags: gate.into(),
         extra: [("hold".to_string(), gate.into())].into_iter().collect(),
-        ..item(slug, State::Queued, project, Some(row))
+        ..task(slug, State::Queued, project).row(row)
     }
 }
 
@@ -829,12 +819,12 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
     ];
     let q = Queue {
         items: vec![
-            item("a", State::Running, "dotfiles", Some("agent-runtime:ar-1")),
-            item("b", State::Running, "trader", None),
+            task("a", State::Running, "dotfiles").row("agent-runtime:ar-1"),
+            task("b", State::Running, "trader"),
             held("c", "freqtrade", "trader:tr-2", "ask:a1"),
-            item("d", State::Queued, "dotfiles", None),
-            item("f", State::Queued, "freqtrade", None),
-            item("e", State::Done, "trader", None),
+            task("d", State::Queued, "dotfiles"),
+            task("f", State::Queued, "freqtrade"),
+            task("e", State::Done, "trader"),
         ],
         ..Queue::default()
     };
@@ -915,12 +905,12 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     let now = crate::fleet::ts("2026-11-07T20:00:00Z").unwrap();
     let ago = |h: i64| fleet_base::clock::utc_iso(now - h * 3600);
     // Queued 50h ago, released from its hold 30h ago: it has been ready 30h.
-    let mut ready_old = item("r1", State::Queued, "trader", None);
+    let mut ready_old = task("r1", State::Queued, "trader");
     ready_old.filed = Some(ago(50));
     ready_old.ready = Some(ago(30));
-    let mut ready_new = item("r2", State::Queued, "trader", None);
+    let mut ready_new = task("r2", State::Queued, "trader");
     ready_new.filed = Some(ago(2));
-    let mut today = item("t", State::Done, "trader", None);
+    let mut today = task("t", State::Done, "trader");
     // An older minute stamp, no seconds and no zone, still reads as UTC.
     today.finished = Some(fleet_base::clock::utc_z(now - 1800)[..16].to_string());
     today.status = Some("ok".into());
@@ -928,13 +918,13 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     today.result = Some("landed".into());
     // Closed today too: a check (ok, no merge) and a failed run with a merge, which counts
     // in neither.
-    let mut check = item("k", State::Done, "trader", None);
+    let mut check = task("k", State::Done, "trader");
     (check.finished, check.status) = (Some(ago(0)), Some("ok".into()));
-    let mut failed = item("f", State::Done, "trader", None);
+    let mut failed = task("f", State::Done, "trader");
     (failed.finished, failed.status) = (Some(ago(0)), Some("failed".into()));
     failed.merged = Some("def456".into());
     failed.result = Some("failed".into());
-    let mut before = item("y", State::Done, "trader", None);
+    let mut before = task("y", State::Done, "trader");
     before.finished = Some(ago(48));
     let q = Queue {
         items: vec![ready_old, ready_new, today, check, failed, before],
@@ -1317,7 +1307,7 @@ fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
     stats.target_on = Some("2026-12-16".into());
     stats.target_work = targeted("2026-12-16", 28, 40, 12).target_work;
     let q = Queue {
-        items: vec![item("a", State::Running, "trader", Some("trader:tr-1"))],
+        items: vec![task("a", State::Running, "trader").row("trader:tr-1")],
         ..Queue::default()
     };
     let mut p = build(&[stats], None, &json!({}), Some(&q), agent_core::now());

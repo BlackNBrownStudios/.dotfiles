@@ -668,8 +668,8 @@ pub fn prior_story(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::fixture::{done, world};
     use crate::queue::storytest::{reg, Fake};
-    use crate::queue::writers::fixture::{done, world};
     use fleet_base::test_util::Scratch;
 
     fn filing<'a>() -> Filing<'a> {

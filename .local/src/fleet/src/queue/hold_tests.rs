@@ -1,6 +1,6 @@
 //! Hold words and releases hold.rs's own tests do not pin; a sibling, as hold.rs is at its size.
 
-use super::hold::tests::{item, world};
+use super::fixture::{item, world};
 use super::hold::{rbw_pending, Eval, Hold, World};
 use fleet_base::test_util::{write, Scratch};
 use std::fs;
@@ -10,10 +10,7 @@ fn a_live_slug_holds_its_after_past_an_old_done_record_and_a_failed_close_is_dea
     let s = Scratch::new("hold-tests-after");
     let w = world(&s);
     let done = |status: &str| {
-        write(
-            &w.dir.join("done/2026-12-01/1-1-first.md"),
-            &format!("slug: first\nstatus: {status}\nfinished: 2026-12-01T00:00:00Z\n---\n"),
-        );
+        crate::queue::fixture::done(&w, "first", status, "");
     };
     let x = item(&w, "queued", "x", "from: shepherd\n");
     let hold = || Eval::new(&w).hold("first", "", &x, "", false);

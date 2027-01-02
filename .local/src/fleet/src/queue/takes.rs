@@ -370,7 +370,7 @@ pub fn shape_sig(n: &dyn Notes, project: &str, key: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::queue::storytest::Fake;
-    use fleet_base::test_util::{write, Scratch};
+    use fleet_base::test_util::Scratch;
 
     const FEED: &str = r#"{"rows":[
         {"project":"ar","id":"ar-1","state":"open","owner":"agent"},
@@ -500,9 +500,11 @@ mod tests {
     fn mark_row_marks_the_taken_rows_then_its_own_and_warns_on_a_miss() {
         let s = Scratch::new("takes-mark-row");
         let f = s.0.join("i.md");
-        write(
+        crate::queue::fixture::item_file(
             &f,
-            "slug: i\nrow: ar:ar-7\ntakes: ar:ar-7 ar:ar-1 ar:ar-2 ar:ar-4\nprofile: home\n---\nt\n",
+            "i",
+            "row: ar:ar-7\ntakes: ar:ar-7 ar:ar-1 ar:ar-2 ar:ar-4\nprofile: home\n",
+            "t\n",
         );
         let f = f.to_str().unwrap();
         assert_eq!(item_takes(f), ["ar:ar-1", "ar:ar-2", "ar:ar-4"]);

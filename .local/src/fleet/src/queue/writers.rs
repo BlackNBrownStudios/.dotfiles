@@ -600,57 +600,8 @@ pub fn outbox_filed(
 }
 
 #[cfg(test)]
-pub(crate) mod fixture {
-    use super::*;
-    use fleet_base::test_util::{write, Scratch};
-
-    /// A program at `p` that runs `body` under sh.
-    pub fn script(p: &Path, body: &str) -> String {
-        agent_core::exec_stub::write_exec(p, &format!("#!/bin/sh\n{body}\n"));
-        p.display().to_string()
-    }
-
-    pub fn world(s: &Scratch) -> World {
-        let d = &s.0;
-        World {
-            dir: d.join("q"),
-            asks: d.join("asks"),
-            hold_bin: script(&d.join("bin/agent-hold"), "case $1 in check) exit 0;; esac"),
-            presence: script(&d.join("bin/presence"), "echo here"),
-            schedules: script(&d.join("bin/schedules"), "exit 0"),
-            cases: script(&d.join("bin/hub-cases"), "exit 1"),
-            pr_cache: d.join("pr"),
-            pr_ttl: 120,
-            desk_start_min: 10,
-            prio_words: ["urgent", "high", "normal", "low"]
-                .map(String::from)
-                .to_vec(),
-            now: Some("2026-12-08T12:00".into()),
-            glue: script(
-                &d.join("bin/glue"),
-                "case $2 in pr-state) echo OPEN;; *) exit 0;; esac",
-            ),
-            stale_pr: false,
-        }
-    }
-
-    pub fn item(w: &World, state: &str, slug: &str, head: &str) -> String {
-        let f = w.dir.join(state).join(format!("1-{slug}.md"));
-        write(&f, &format!("slug: {slug}\n{head}---\nbrief\n"));
-        f.display().to_string()
-    }
-
-    pub fn done(w: &World, slug: &str, status: &str, head: &str) {
-        write(
-            &w.dir.join(format!("done/2026-12-01/1-1-{slug}.md")),
-            &format!("slug: {slug}\nstatus: {status}\n{head}finished: 2026-12-01T00:00:00Z\n---\n"),
-        );
-    }
-}
-
-#[cfg(test)]
 mod tests {
-    use super::fixture::*;
+    use super::super::fixture::*;
     use super::*;
     use fleet_base::test_util::{write, Scratch};
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::queue::{fixture::item, State};
 use crate::table::View;
 
 #[test]
@@ -417,31 +418,24 @@ fn only_failed_and_stalled_runs_are_actions() {
     assert_eq!(a[0].text, "fleet-dispatch FAILED: result exit-code, exit 1");
 }
 
-fn item(slug: &str, from: Option<&str>, queued: &str, finished: Option<&str>) -> Item {
-    Item {
-        slug: slug.into(),
-        project: "dotfiles".into(),
-        from: from.map(String::from),
-        filed: Some(queued.into()),
-        started: Some(queued.into()),
-        finished: finished.map(String::from),
-        status: finished.map(|_| "ok".into()),
-        item_text: "Do the thing\nmore".into(),
-        ..Item::default()
-    }
+/// A dotfiles item queued and started at `at`, its task two lines long.
+fn filed(slug: &str, at: &str) -> Item {
+    item(slug, State::Queued)
+        .project("dotfiles")
+        .queued(at)
+        .started(at)
+        .text("Do the thing\nmore")
 }
 
 #[test]
 fn queue_items_give_queued_by_source_and_finished_but_not_started() {
     let items = [
-        item("a", None, "2026-11-04T10:00:00Z", None),
-        item("b", Some("board:dotfiles:x"), "2026-11-04T11:00:00Z", None),
-        item(
-            "c",
-            Some("shepherd"),
-            "2026-11-04T12:00:00Z",
-            Some("2026-11-04T13:00:00Z"),
-        ),
+        filed("a", "2026-11-04T10:00:00Z"),
+        filed("b", "2026-11-04T11:00:00Z").origin("board:dotfiles:x"),
+        filed("c", "2026-11-04T12:00:00Z")
+            .origin("shepherd")
+            .finished("2026-11-04T13:00:00Z")
+            .status("ok"),
     ];
     let a = from_queue(&items);
     let got: Vec<(&str, &str)> = a
@@ -632,7 +626,7 @@ fn gather_merges_every_ledger_newest_first_from_the_cutoff() {
     std::fs::write(&p.notify_log, NOTIFY).unwrap();
     std::fs::write(&p.runs, RUNS).unwrap();
     std::fs::write(&p.audit, AUDIT).unwrap();
-    let items = [item("a", None, "2026-11-04T16:30:00Z", None)];
+    let items = [filed("a", "2026-11-04T16:30:00Z")];
     let g = gather(&p, 0, &items);
     assert!(
         g.actions.windows(2).all(|w| w[0].at >= w[1].at),

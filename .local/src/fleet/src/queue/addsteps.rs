@@ -359,7 +359,7 @@ pub fn land_priority(dir: &Path, parent: &str, current: &str) -> Option<String> 
 
 #[cfg(test)]
 mod tests {
-    use super::super::writers::fixture::{done, item, world};
+    use super::super::fixture::{done, item, world};
     use super::*;
     use fleet_base::test_util::{write, Scratch};
 

@@ -54,8 +54,8 @@ impl Eval<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{script, world};
     use super::*;
+    use crate::queue::fixture::{script, world};
     use fleet_base::test_util::Scratch;
 
     const TAG: &str = "ci/o/r/tests.yml/0a1b2c3";

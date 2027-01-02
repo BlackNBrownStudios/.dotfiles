@@ -192,11 +192,7 @@ fn a_row_shows_the_state_of_the_active_item_that_names_it() {
     f.rows[0].wire.id = Some("de-1".into());
     f.rows[1].wire.id = Some("de-2".into());
     f.rows[2].wire.id = Some("de-1".into());
-    let item = |row: &str, state| crate::queue::Item {
-        row_id: Some(row.into()),
-        state,
-        ..Default::default()
-    };
+    let item = |row: &str, state| crate::queue::fixture::item("", state).row(row);
     f.queue_states(&[
         item("demo:de-1", crate::queue::State::Running),
         item("demo:de-2", crate::queue::State::Done),
@@ -213,11 +209,10 @@ fn a_row_worked_by_an_open_item_says_when_it_lands_over_its_forecast() {
     f.rows[0].forecast = Some("2027-01-04".into());
     f.rows[1].wire.id = Some("de-2".into());
     f.rows[1].forecast = Some("2027-01-04".into());
-    let item = |row: &str, lands: &str| crate::queue::Item {
-        row_id: Some(row.into()),
-        state: crate::queue::State::Queued,
-        lands: Some(lands.into()),
-        ..Default::default()
+    let item = |row: &str, lands: &str| {
+        crate::queue::fixture::item("", crate::queue::State::Queued)
+            .row(row)
+            .lands(lands)
     };
     f.queue_states(&[
         item("demo:de-1", "2000-01-01T00:00:00Z"),

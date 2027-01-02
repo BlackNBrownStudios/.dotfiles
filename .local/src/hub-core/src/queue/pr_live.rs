@@ -212,6 +212,7 @@ pub fn kept(runner: &dyn Runner, items: &[Item]) -> Option<Result<Arc<Prs>, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::fixture::item;
     use std::cell::RefCell;
 
     /// The store's answer as `schedules-sync prs --checks` prints it (gh's PR fields, the run
@@ -222,15 +223,6 @@ mod tests {
       {"forge":"github","repo":"acme/game","number":3706,"state":"OPEN","draft":true,"url":"https://github.com/acme/game/pull/3706","ci":"PENDING","red":"-"},
       {"forge":"github","repo":"acme/game","number":3707,"state":"OPEN","draft":null,"url":"https://github.com/acme/game/pull/3707"}
     ]"#;
-
-    fn item(slug: &str, state: State, pr: &str, queued: &str) -> Item {
-        let mut i: Item = serde_json::from_value(serde_json::json!({
-            "slug": slug, "state": "queued", "project": "dotfiles", "queued": queued, "pr": pr,
-        }))
-        .unwrap();
-        i.state = state;
-        i
-    }
 
     struct Fake {
         out: Result<&'static str, &'static str>,
@@ -257,26 +249,23 @@ mod tests {
     #[test]
     fn a_review_item_reads_its_prs_state_and_ci_from_the_store() {
         let items = [
-            item(
-                "a",
-                State::Review,
-                "Kblack0610/.dotfiles#5108",
-                "2026-12-05T10:00:00Z",
-            ),
-            item("b", State::Review, "acme/game#3706", "2026-12-03T08:00:00Z"),
-            item(
-                "c",
-                State::Review,
-                "Kblack0610/.dotfiles#5100",
-                "2026-12-06T08:00:00Z",
-            ),
+            item("a", State::Review)
+                .project("dotfiles")
+                .queued("2026-12-05T10:00:00Z")
+                .pr("Kblack0610/.dotfiles#5108"),
+            item("b", State::Review)
+                .project("dotfiles")
+                .queued("2026-12-03T08:00:00Z")
+                .pr("acme/game#3706"),
+            item("c", State::Review)
+                .project("dotfiles")
+                .queued("2026-12-06T08:00:00Z")
+                .pr("Kblack0610/.dotfiles#5100"),
             // Running: its PR is the session's, not read here.
-            item(
-                "d",
-                State::Running,
-                "Kblack0610/.dotfiles#5108",
-                "2026-11-01T00:00:00Z",
-            ),
+            item("d", State::Running)
+                .project("dotfiles")
+                .queued("2026-11-01T00:00:00Z")
+                .pr("Kblack0610/.dotfiles#5108"),
         ];
         let f = fake(Ok(STORE));
         let prs = read(&f, &items).expect("review items name PRs").unwrap();
@@ -298,7 +287,10 @@ mod tests {
             None,
             "only a review item reads its PR here"
         );
-        let odd = item("e", State::Review, "acme/game#3707", "2026-12-05T10:00:00Z");
+        let odd = item("e", State::Review)
+            .project("dotfiles")
+            .queued("2026-12-05T10:00:00Z")
+            .pr("acme/game#3707");
         assert_eq!(
             prs.of(&odd),
             None,
@@ -310,11 +302,23 @@ mod tests {
     fn a_moved_repos_new_name_finds_its_pr_by_the_url_and_a_bare_number_never_guesses() {
         let prs = Prs::parse(STORE).unwrap();
         let at = "2026-12-05T10:00:00Z";
-        let moved = item("a", State::Review, "kblack0610-lab/.dotfiles#5108", at);
+        let moved = item("a", State::Review)
+            .project("dotfiles")
+            .queued(at)
+            .pr("kblack0610-lab/.dotfiles#5108");
         assert_eq!(prs.of(&moved).and_then(Live::word).as_deref(), Some("fail"));
-        assert_eq!(prs.of(&item("b", State::Review, "#5108", at)), None);
         assert_eq!(
-            prs.of(&item("c", State::Review, "Kblack0610/.dotfiles#9", at)),
+            prs.of(&item("b", State::Review)
+                .project("dotfiles")
+                .queued(at)
+                .pr("#5108")),
+            None
+        );
+        assert_eq!(
+            prs.of(&item("c", State::Review)
+                .project("dotfiles")
+                .queued(at)
+                .pr("Kblack0610/.dotfiles#9")),
             None
         );
     }
@@ -323,14 +327,15 @@ mod tests {
     fn of_two_prs_the_open_one_is_shown_and_open_pr_counts_as_a_ref() {
         let prs = Prs::parse(STORE).unwrap();
         let at = "2026-12-05T10:00:00Z";
-        let both = item(
-            "a",
-            State::Review,
-            "Kblack0610/.dotfiles#5100 Kblack0610/.dotfiles#5108",
-            at,
-        );
+        let both = item("a", State::Review)
+            .project("dotfiles")
+            .queued(at)
+            .pr("Kblack0610/.dotfiles#5100 Kblack0610/.dotfiles#5108");
         assert_eq!(prs.of(&both).unwrap().number, 5108);
-        let mut open_pr = item("b", State::Review, "", at);
+        let mut open_pr = item("b", State::Review)
+            .project("dotfiles")
+            .queued(at)
+            .pr("");
         open_pr
             .extra
             .insert("open_pr".into(), serde_json::json!("acme/game#3706"));
@@ -340,16 +345,17 @@ mod tests {
     #[test]
     fn no_review_item_with_a_pr_runs_nothing_and_a_failed_read_says_so() {
         let f = fake(Ok(STORE));
-        let items = [item("a", State::Review, "", "2026-12-05T10:00:00Z")];
+        let items = [item("a", State::Review)
+            .project("dotfiles")
+            .queued("2026-12-05T10:00:00Z")
+            .pr("")];
         assert!(read(&f, &items).is_none());
         assert!(kept(&f, &items).is_none());
         assert!(f.calls.borrow().is_empty());
-        let items = [item(
-            "a",
-            State::Review,
-            "Kblack0610/.dotfiles#1",
-            "2026-12-05T10:00:00Z",
-        )];
+        let items = [item("a", State::Review)
+            .project("dotfiles")
+            .queued("2026-12-05T10:00:00Z")
+            .pr("Kblack0610/.dotfiles#1")];
         let err = read(&fake(Err("schedules-sync: boom")), &items).unwrap();
         assert_eq!(err, Err("schedules-sync: boom".into()));
         assert!(read(&fake(Ok("not json")), &items).unwrap().is_err());

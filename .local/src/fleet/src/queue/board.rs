@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn rows_state_keeps_the_open_rows_it_read_through_a_fold() {
-        use crate::queue::writers::fixture::script;
+        use crate::queue::fixture::script;
         let s = fleet_base::test_util::Scratch::new("rows-state");
         let notes = script(
             &s.0.join("notes"),

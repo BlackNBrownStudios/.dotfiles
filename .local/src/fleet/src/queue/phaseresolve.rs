@@ -412,6 +412,7 @@ pub(super) fn behind(f: &Path, plan: &str, list: &[Phase], sib: &[&str]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::super::cli::run;
+    use super::super::fixture::item_file;
     use fleet_base::test_util::{write, Scratch};
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -480,15 +481,12 @@ mod tests {
             } else {
                 format!("after: {after}\n")
             };
-            let f = self.q().join(format!("{state}/20261206-100000-{slug}.md"));
-            write(
-                &f,
-                &format!(
-                    "slug: {slug}\nproject: game\n{after}plan: {}\nphases: {phases}\nrow: game:ar-{num}\nqueued: 2026-12-06T10:00:00Z\n---\nphase\nafter: body\n",
-                    self.plan,
-                ),
+            let head = format!(
+                "project: game\n{after}plan: {}\nphases: {phases}\nrow: game:ar-{num}\nqueued: 2026-12-06T10:00:00Z\n",
+                self.plan,
             );
-            f
+            let f = self.q().join(format!("{state}/20261206-100000-{slug}.md"));
+            item_file(&f, slug, &head, "phase\nafter: body\n")
         }
 
         fn field(&self, state: &str, slug: &str, k: &str) -> String {
@@ -721,7 +719,7 @@ mod tests {
         assert_eq!(w.exit(&[f, "--held"]), super::EX_NO, "no item mp-p3");
         w.item("queued", "mp-p3", "3", "P3: the return path", "");
         let twin = w.q().join("running/20261207-100000-mp-p3.md");
-        write(&twin, "slug: mp-p3\n---\n");
+        crate::queue::fixture::item_file(&twin, "mp-p3", "", "");
         assert_eq!(w.exit(&[f, "--held"]), super::EX_DATAERR);
         assert_eq!(w.field("queued", "mp-p4", "after"), "");
         fs::remove_file(twin).unwrap();

@@ -1286,16 +1286,15 @@ fn the_day_rows_count_landed_items_and_the_fleet_share_of_the_day() {
 /// both hold: an item that landed after the older list was read still reads landed.
 #[test]
 fn the_older_list_fills_only_the_items_the_memo_missed() {
-    let item = |slug: &str, landed: bool| queue::Item {
-        slug: slug.into(),
-        project: "p".into(),
-        state: if landed {
+    let item = |slug: &str, landed: bool| {
+        let state = if landed {
             queue::State::Done
         } else {
             queue::State::Running
-        },
-        result: landed.then(|| "landed".into()),
-        ..queue::Item::default()
+        };
+        queue::fixture::item(slug, state)
+            .project("p")
+            .result(landed.then_some("landed"))
     };
     let named: BTreeSet<String> = ["now", "old"].iter().map(|s| s.to_string()).collect();
     let mut items = Items::new();

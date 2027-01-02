@@ -174,9 +174,11 @@ mod tests {
         let s = Scratch::new("events");
         let d = &s.0;
         for (state, slug) in [("queued", "ar-1"), ("running", "ar-2")] {
-            file(
+            crate::queue::fixture::item_file(
                 &d.join(state).join(format!("20261221T100000-{slug}.md")),
-                &format!("slug: {slug}\n---\nx\n"),
+                slug,
+                "",
+                "x\n",
             );
         }
         let pull = |id: &str, queue_only| Ask::Pull {

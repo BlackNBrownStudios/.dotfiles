@@ -517,7 +517,7 @@ fn filed_out(s: &Setting, f: &Filing) -> Result<String, i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::queue::writers::fixture::{done, world};
+    use crate::queue::fixture::{done, world};
 
     fn filed(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs

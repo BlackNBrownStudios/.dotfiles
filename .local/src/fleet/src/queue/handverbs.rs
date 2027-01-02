@@ -743,8 +743,12 @@ mod tests {
             ("wt", "review", "handoff", "older sid-1"),
         ] {
             let f = d.0.join(format!("{state}/20261230T100000-{slug}.md"));
-            let head = format!("slug: {slug}\nend_reason: {end}\nsessions: {sessions}\n---\nx\n");
-            fleet_base::test_util::write(&f, &head);
+            crate::queue::fixture::item_file(
+                &f,
+                slug,
+                &format!("end_reason: {end}\nsessions: {sessions}\n"),
+                "x\n",
+            );
         }
         let slugs = |sid: &str| -> Vec<String> {
             let items = handed_off(&d.0, sid);

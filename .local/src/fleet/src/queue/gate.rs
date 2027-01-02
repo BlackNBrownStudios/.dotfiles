@@ -911,7 +911,7 @@ mod tests {
 
     #[test]
     fn an_after_row_reads_through_its_folds_and_names_what_it_found() {
-        use crate::queue::writers::fixture::{item, world};
+        use crate::queue::fixture::{item, world};
         let s = fleet_base::test_util::Scratch::new("gate-after");
         let w = world(&s);
         item(&w, "running", "z", "row: ar:ar-4\nopen_pr: o/r#1\n");
@@ -965,7 +965,7 @@ mod tests {
     /// ar-12084: a row whose work waits on an item with no row had no gate to wait by, so the item sat queued.
     #[test]
     fn an_after_on_an_items_slug_reads_its_row_or_the_item_when_it_has_none() {
-        use crate::queue::writers::fixture::{done, item, world};
+        use crate::queue::fixture::{done, item, world};
         let s = fleet_base::test_util::Scratch::new("gate-after-item");
         let w = world(&s);
         item(&w, "running", "live", "");
@@ -1012,7 +1012,7 @@ mod tests {
 
     #[test]
     fn an_after_on_a_returned_item_is_pending_until_its_row_is_linked_or_its_line_dropped() {
-        use crate::queue::writers::fixture::{done, world};
+        use crate::queue::fixture::{done, world};
         let s = fleet_base::test_util::Scratch::new("gate-after-returned");
         let w = world(&s);
         for slug in ["lined", "filed", "gone"] {
@@ -1040,7 +1040,7 @@ mod tests {
     // ar-11365: a landing waited 20 hours on an open row whose red test another PR had fixed.
     #[test]
     fn an_open_row_whose_red_test_passes_on_main_again_is_clear_and_says_why() {
-        use crate::queue::writers::fixture::{script, world};
+        use crate::queue::fixture::{script, world};
         let s = fleet_base::test_util::Scratch::new("gate-red");
         let mut w = world(&s);
         w.cases = script(
@@ -1080,7 +1080,7 @@ mod tests {
     // ar-10219: a plan phase item that took ar-10166 started past its open #after/ar-10159.
     #[test]
     fn a_taken_row_holds_its_item_on_each_gate_that_is_not_clear() {
-        use crate::queue::writers::fixture::world;
+        use crate::queue::fixture::world;
         let s = fleet_base::test_util::Scratch::new("gate-taken");
         let w = world(&s);
         let mut t = Taken::with_rows(
@@ -1128,7 +1128,7 @@ mod tests {
 
     #[test]
     fn a_gate_answered_with_the_drop_it_names_is_dead_and_holds_an_item_taking_its_row() {
-        use crate::queue::writers::fixture::world;
+        use crate::queue::fixture::world;
         let s = fleet_base::test_util::Scratch::new("gate-dropped");
         let w = world(&s);
         for (id, answer) in [("Dr1", "drop"), ("Mv1", "move")] {
@@ -1157,7 +1157,7 @@ mod tests {
     // A held hold/ gate waits, unless the hold grants it to the row's epic, as promote reads it.
     #[test]
     fn a_read_made_ahead_answers_for_its_rows() {
-        use crate::queue::writers::fixture::world;
+        use crate::queue::fixture::world;
         let s = fleet_base::test_util::Scratch::new("gate-ahead");
         let w = world(&s);
         let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -1182,8 +1182,8 @@ mod tests {
 
     #[test]
     fn a_taken_rows_hold_gate_clears_when_the_hold_grants_it_to_the_row() {
-        use crate::queue::writers::fixture::script;
-        use crate::queue::writers::fixture::world;
+        use crate::queue::fixture::script;
+        use crate::queue::fixture::world;
         let s = fleet_base::test_util::Scratch::new("gate-taken-grant");
         let mut w = world(&s);
         // gpu is held by plan-x, which grants it to epic ar-9.
@@ -1214,7 +1214,7 @@ mod tests {
 
     #[test]
     fn a_grant_reads_every_name_agent_hold_answers_for() {
-        use crate::queue::writers::fixture::{script, world};
+        use crate::queue::fixture::{script, world};
         let s = fleet_base::test_util::Scratch::new("gate-granted");
         let mut w = world(&s);
         w.hold_bin = script(

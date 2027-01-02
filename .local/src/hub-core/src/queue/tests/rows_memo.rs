@@ -337,10 +337,7 @@ fn an_unread_fleet_state_never_says_no_session() {
 #[test]
 fn the_hold_cell_says_what_every_held_or_review_row_waits_on() {
     let item = |state: State, f: &dyn Fn(&mut Item)| {
-        let mut i = Item {
-            state,
-            ..Item::default()
-        };
+        let mut i = crate::queue::fixture::item("", state);
         f(&mut i);
         i
     };

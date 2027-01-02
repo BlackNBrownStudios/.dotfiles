@@ -155,7 +155,9 @@ mod tests {
     #[test]
     fn a_requeue_of_a_started_item_is_a_classed_back() {
         let f = std::env::temp_dir().join(format!("queue-backs-{}.q", std::process::id()));
-        let at = |head: &str| std::fs::write(&f, format!("slug: s\n{head}---\nx\n")).unwrap();
+        let at = |head: &str| {
+            crate::queue::fixture::item_file(&f, "s", head, "x\n");
+        };
         let m = |cause: &str, end: &str| Move {
             to: "queued".into(),
             cause: cause.into(),
@@ -191,7 +193,7 @@ mod tests {
     #[test]
     fn a_requeue_behind_an_open_after_is_deferred() {
         let f = std::env::temp_dir().join(format!("queue-backs-after-{}.q", std::process::id()));
-        std::fs::write(&f, "slug: s\nstarted: then\nafter: ucp-5030\n---\nx\n").unwrap();
+        crate::queue::fixture::item_file(&f, "s", "started: then\nafter: ucp-5030\n", "x\n");
         let m = |cause: &str, end: &str| Move {
             to: "queued".into(),
             cause: cause.into(),

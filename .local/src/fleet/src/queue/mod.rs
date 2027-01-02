@@ -33,6 +33,8 @@ pub mod epicplans;
 pub mod events;
 pub mod factorystamp;
 pub mod firstedit;
+#[cfg(test)]
+pub(crate) mod fixture;
 pub mod front;
 pub mod gate;
 pub mod gateops;

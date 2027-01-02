@@ -2,6 +2,7 @@ use super::*;
 use crate::display::Shown;
 use crate::home;
 use crate::prom;
+use crate::queue::fixture::item;
 use crate::queue::{Item, State};
 use serde_json::json;
 
@@ -173,12 +174,7 @@ fn state() -> Value {
 fn queue_of(items: Vec<(State, &str)>) -> Queue {
     let items = items
         .into_iter()
-        .map(|(state, slug)| Item {
-            slug: slug.into(),
-            project: "p".into(),
-            state,
-            ..Item::default()
-        })
+        .map(|(state, slug)| item(slug, state).project("p"))
         .collect();
     Queue {
         items,
@@ -201,14 +197,10 @@ fn merged(n: usize) -> Vec<String> {
 }
 
 fn done_item(slug: &str, project: &str, finished: i64) -> Item {
-    Item {
-        slug: slug.into(),
-        project: project.into(),
-        state: State::Done,
-        status: Some("ok".into()),
-        finished: Some(fleet_base::clock::utc_iso(finished)),
-        ..Item::default()
-    }
+    item(slug, State::Done)
+        .project(project)
+        .status("ok")
+        .finished(fleet_base::clock::utc_iso(finished).as_str())
 }
 
 /// The chain beside a queue, as the caller of `build` gives it: the fixture registry and a snapshot that reads.

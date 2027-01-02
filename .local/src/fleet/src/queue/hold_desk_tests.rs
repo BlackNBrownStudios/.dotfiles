@@ -1,7 +1,7 @@
 //! The desk turn's tests (hold.rs desk_wait): one waiter per release on a desk, by class, and none on a
 //! pause (ar-11679). Its own file, as hold.rs sits near the 1500-line cap.
 
-use super::hold::tests::{item, script, world};
+use super::fixture::{item, script, world};
 use super::hold::Eval;
 use fleet_base::test_util::Scratch;
 use std::fs;

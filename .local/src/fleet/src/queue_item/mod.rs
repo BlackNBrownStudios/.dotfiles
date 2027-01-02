@@ -452,7 +452,7 @@ mod tests {
     use super::*;
 
     fn item(head: &str, task: &str) -> Item {
-        Item::parse("queued", &format!("{head}\n---\n{task}\n")).unwrap()
+        crate::queue::fixture::parsed("queued", &format!("{head}\n"), &format!("{task}\n"))
     }
 
     fn items_of(list: &str) -> Vec<Item> {
@@ -558,7 +558,7 @@ mod tests {
         let held = |task: &str| {
             let it = Item {
                 task: task.into(),
-                ..Item::default()
+                ..crate::queue::fixture::owned("", "")
             };
             it.holds_plan("/b/p.md")
         };

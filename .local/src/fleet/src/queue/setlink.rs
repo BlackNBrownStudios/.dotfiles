@@ -1094,7 +1094,7 @@ pub fn link(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::hold::tests::{item as item_file, pr_glue, world as hold_world};
+    use super::super::fixture::{item as item_file, pr_glue, world as hold_world};
     use super::super::moveverbs::owned;
     use super::*;
     use fleet_base::test_util::Scratch;
@@ -1105,11 +1105,9 @@ mod tests {
 
     fn item(slug: &str, row: &str, takes: &str) -> Item {
         Item {
-            slug: slug.into(),
-            state: "running".into(),
             row: row.into(),
             takes: takes.into(),
-            ..Item::default()
+            ..crate::queue::fixture::owned(slug, "running")
         }
     }
 
@@ -1443,13 +1441,16 @@ mod tests {
     fn a_set_pr_keeps_the_items_after_hold() {
         let s = Scratch::new("set-pr-after");
         let f = s.0.join("ar-2.md");
-        let head = "slug: ar-2\nafter: ar-1 base-p1\nafter_by_hand: yes\nplan: /p.md\nopen_pr: o/r#7\n---\nthe task\n";
+        let head = crate::queue::fixture::text(
+            "slug: ar-2\nafter: ar-1 base-p1\nafter_by_hand: yes\nplan: /p.md\nopen_pr: o/r#7\n",
+            "the task\n",
+        );
         for set in [
             "pr=o/r#7",
             "pr=o/r#7 open_pr=o/r#7",
             "pr=https://github.com/o/r/pull/7 session=x",
         ] {
-            std::fs::write(&f, head).unwrap();
+            std::fs::write(&f, &head).unwrap();
             let pairs = writes(&words(set), "", &["x".to_string()], "o/r#7", true);
             write_header(&f, &pairs, &[]).unwrap();
             let text = std::fs::read_to_string(&f).unwrap();
@@ -1458,7 +1459,7 @@ mod tests {
             assert!(text.contains("\npr: o/r#7\n"), "{set}: {text}");
         }
         // NEGATIVE CONTROL: a set that names after= changes the hold, so the asserts above read the field.
-        std::fs::write(&f, head).unwrap();
+        std::fs::write(&f, &head).unwrap();
         let pairs = writes(&words("after=ar-9"), "", &[], "", false);
         write_header(&f, &pairs, &[]).unwrap();
         let text = std::fs::read_to_string(&f).unwrap();

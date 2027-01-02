@@ -1,16 +1,13 @@
 //! The card's running rows title by a phase's words.
 use super::*;
+use crate::queue::fixture::task;
 use crate::queue::{Item, Queue, State};
 use serde_json::json;
 
 fn running_item(slug: &str, title: &str) -> Item {
     Item {
-        slug: slug.into(),
-        state: State::Running,
-        project: "p".into(),
-        item_text: format!("Do {slug}."),
         title: crate::display::Shown::name(title),
-        ..Default::default()
+        ..task(slug, State::Running, "p")
     }
 }
 

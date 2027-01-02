@@ -66,7 +66,7 @@ impl Graph<'_> {
 mod tests {
     use super::super::{read_prs, Facts, Inputs, Line, Links, Tag, Versions};
     use super::*;
-    use crate::queue::Item;
+    use crate::queue::{fixture, Item, State};
     use std::collections::HashMap;
 
     fn tag(t: &str, at: i64) -> Tag {
@@ -79,13 +79,10 @@ mod tests {
     }
 
     fn item(slug: &str, pr: &str, row: &str) -> Item {
-        Item {
-            slug: slug.into(),
-            project: "app".into(),
-            pr: Some(pr.into()),
-            row_id: Some(row.into()),
-            ..Default::default()
-        }
+        fixture::item(slug, State::default())
+            .project("app")
+            .pr(pr)
+            .row(row)
     }
 
     /// A repo moved from GitHub to a forge that numbers its PRs from 1 again, in the store.

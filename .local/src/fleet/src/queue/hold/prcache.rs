@@ -181,8 +181,8 @@ impl PrCache<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{item, script, world};
     use super::*;
+    use crate::queue::fixture::{item, script, world};
     use crate::queue::gate;
     use fleet_base::test_util::{write, Scratch};
 

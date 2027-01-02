@@ -1,6 +1,7 @@
 use super::*;
 use crate::display::{grader, Shown};
 use crate::jobs::{Source, State as JobState};
+use crate::queue::fixture::item;
 use serde_json::json;
 
 /// 2026-11-07T06:45:00-0800.
@@ -203,12 +204,7 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
     assert_eq!(v["rows"][0]["fix"]["project"], FIX_PROJECT);
     assert_eq!(fix.queue_item, None);
 
-    let open = |slug: &str, state, task: &str| queue::Item {
-        slug: slug.into(),
-        state,
-        item_text: task.into(),
-        ..Default::default()
-    };
+    let open = |slug: &str, state, task: &str| item(slug, state).text(task);
     i.queue.as_mut().unwrap().items = vec![
         open("old", queue::State::Done, &fix.item_text),
         open(
@@ -243,7 +239,9 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
 fn a_night_row_cuts_its_line_and_details_and_counts_the_rest() {
     let mut i = green();
     let failed = |n: usize| {
-        let mut it = item(&format!("fail-{n}"), "orbit:orb-1", "normal");
+        let mut it = item(&format!("fail-{n}"), State::Queued)
+            .row("orbit:orb-1")
+            .priority("normal");
         it.project = "orbit".into();
         it.title = crate::display::Shown::name(&format!("fix(orb): {}", "long words ".repeat(40)));
         it.status = Some("failed".into());
@@ -759,15 +757,6 @@ fn pr(title: &str, area: &str, by: Option<&str>) -> Value {
     json!({"title": title, "area": area, "by": by, "repo": "r"})
 }
 
-fn item(slug: &str, row: &str, priority: &str) -> Item {
-    Item {
-        slug: slug.into(),
-        priority: priority.into(),
-        row_id: Some(row.into()),
-        ..Default::default()
-    }
-}
-
 /// `green()` with yesterday's record carrying `merged`.
 fn with_merged(merged: Vec<Value>) -> Inputs {
     let mut i = green();
@@ -794,8 +783,12 @@ fn an_urgent_fix_outranks_a_feature_and_the_fleets_own_tooling_is_one_count_line
         pr("fix(hub): a panic", "Fleet tooling", Some("ar-6")),
     ]);
     i.landed_items = Some(vec![
-        item("drone-stash", "unity-core-playground:ucp-391", "urgent"),
-        item("tmux-fav", "agent-runtime:ar-5", "urgent"),
+        item("drone-stash", State::Queued)
+            .row("unity-core-playground:ucp-391")
+            .priority("urgent"),
+        item("tmux-fav", State::Queued)
+            .row("agent-runtime:ar-5")
+            .priority("urgent"),
     ]);
     let b = build(&i);
     // A line is a Shown, so its `type(area):` head goes as it goes from every text the hub draws.
@@ -1118,7 +1111,9 @@ fn projects_say_when_nothing_moved_and_never_read_a_missing_record_as_quiet() {
 #[test]
 fn overnight_names_failed_product_work_and_a_red_product_watch() {
     let mut i = green();
-    let mut bad = item("orb-fix", "orbit:orb-1", "normal");
+    let mut bad = item("orb-fix", State::Queued)
+        .row("orbit:orb-1")
+        .priority("normal");
     bad.project = "orbit".into();
     bad.title = crate::display::Shown::name("fix(orb): login (orb-1)");
     bad.status = Some("failed".into());
@@ -1248,7 +1243,9 @@ fn plain_title_drops_only_an_id_shaped_suffix() {
 #[test]
 fn an_urgent_fix_still_counts_in_the_headline_fixes() {
     let mut i = with_merged(vec![pr("Orbit login loop", "Games", Some("orb-fix"))]);
-    let mut it = item("orb-fix", "orbit:orb-1", "urgent");
+    let mut it = item("orb-fix", State::Queued)
+        .row("orbit:orb-1")
+        .priority("urgent");
     it.kind = Some("fix".into());
     i.landed_items = Some(vec![it]);
     let (_, summary) = landed(&i);
@@ -1258,7 +1255,7 @@ fn an_urgent_fix_still_counts_in_the_headline_fixes() {
 #[test]
 fn overnight_says_who_cancelled_how_many_and_how_many_the_human_asked_for() {
     let cancelled = |slug: &str, by: Option<&str>, why: Option<&str>, from: &str| {
-        let mut it = item(slug, "p:1", "normal");
+        let mut it = item(slug, State::Queued).row("p:1").priority("normal");
         it.state = State::Done;
         it.status = Some("cancelled".into());
         it.cancelled_by = by.map(Into::into);
@@ -1282,7 +1279,7 @@ fn overnight_says_who_cancelled_how_many_and_how_many_the_human_asked_for() {
         ]
     );
     // negative control: a run that ended ok is no cancel
-    let mut ok = item("e", "p:2", "normal");
+    let mut ok = item("e", State::Queued).row("p:2").priority("normal");
     ok.state = State::Done;
     ok.status = Some("ok".into());
     let mut j = green();
@@ -1362,7 +1359,9 @@ fn overnight_folds_a_flood_of_one_kind_after_three() {
     i.done = Some(
         (0..7)
             .map(|k| {
-                let mut it = item(&format!("orb-{k}"), &format!("orbit:orb-{k}"), "normal");
+                let mut it = item(&format!("orb-{k}"), State::Queued)
+                    .row(format!("orbit:orb-{k}").as_str())
+                    .priority("normal");
                 it.project = "orbit".into();
                 it.title = crate::display::Shown::name(&format!("fix(orb): step {k} (orb-{k})"));
                 it.status = Some("failed".into());

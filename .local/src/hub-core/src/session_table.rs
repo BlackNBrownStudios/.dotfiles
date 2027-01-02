@@ -673,17 +673,14 @@ fn stray_row(a: &Agent, s: &Session, feed: &Feed, items: &HashMap<&str, &Item>) 
 mod tests {
     use super::*;
     use crate::links::{Kind, Link};
+    use crate::queue::fixture::parsed;
     use crate::table::View;
     use agent_core::account::GATEWAY;
     use agent_core::day;
     use serde_json::json;
 
-    fn item(line: Value) -> Item {
-        queue::parse(&line.to_string()).remove(0)
-    }
-
     fn done(slug: &str, sid: &str, finished: &str) -> Item {
-        item(
+        parsed(
             json!({"slug":slug,"project":"apociseum","state":"done","task":"ucp-394 the fix",
             "sessions":sid,"pr":"Kblack0610/x#1915","merged":"abc","status":"ok",
             "finished":finished,"account":"b","cost_usd":"1.60"}),
@@ -714,12 +711,12 @@ mod tests {
     fn feed() -> Feed {
         Feed {
             items: vec![
-                item(
+                parsed(
                     json!({"slug":"own","project":"dotfiles","state":"running","task":"the item title"}),
                 ),
                 done("ucp-394", "s9", "2026-11-06T17:00:00Z"),
                 done("still-here", "s4", "2026-11-06T18:00:00Z"),
-                item(
+                parsed(
                     json!({"slug":"no-session","project":"p","state":"done","task":"t","status":"ok"}),
                 ),
             ],
@@ -1116,7 +1113,7 @@ mod tests {
     #[test]
     fn a_failed_item_says_so_where_idle_goes() {
         let mut f = feed();
-        f.items.push(item(
+        f.items.push(parsed(
             json!({"slug":"bad","project":"p","state":"done","task":"t",
             "sessions":"s7","status":"failed","finished":"2026-11-06T19:00:00Z"}),
         ));
@@ -1244,9 +1241,7 @@ mod tests {
     #[test]
     fn a_done_item_that_landed_a_pr_shows_with_no_session_and_one_that_never_ran_does_not() {
         let mut f = feed();
-        f.items.push(item(
-            json!({"slug":"landed","project":"p","state":"done","task":"t","pr":"o/r#7","status":"ok"}),
-        ));
+        f.items.push(parsed(json!({"slug":"landed","project":"p","state":"done","task":"t","pr":"o/r#7","status":"ok"})));
         let r = rows(&state(), &vocab(), &f, &[]);
         let landed = r.iter().find(|x| x.key == "landed").unwrap();
         assert_eq!(landed.source, Source::Queue);

@@ -116,18 +116,15 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::fixture::item;
     use crate::queue::{Item, State};
 
     pub(super) fn done(slug: &str, at: &str, status: &str) -> Item {
-        Item {
-            slug: slug.into(),
-            state: State::Done,
-            project: "p".into(),
-            item_text: format!("fix(x): {slug}"),
-            finished: Some(at.into()),
-            status: Some(status.into()),
-            ..Item::default()
-        }
+        item(slug, State::Done)
+            .project("p")
+            .text(format!("fix(x): {slug}"))
+            .finished(at)
+            .status(status)
     }
 
     fn today() -> Day {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::queue::{Item, State};
+use crate::queue::State;
 use crate::table::View;
 
 // Flow's `active` chip is one preset over the one list: up next, running and on a PR
@@ -18,12 +18,7 @@ fn the_active_preset_lists_every_in_progress_stage_and_counts_their_sum() {
         })],
         ..Feed::default()
     };
-    let item = |slug: &str, state| Item {
-        slug: slug.into(),
-        state,
-        project: "dotfiles".into(),
-        ..Item::default()
-    };
+    let item = |slug: &str, state| crate::queue::fixture::item(slug, state).project("dotfiles");
     let items = [
         item("q", State::Queued),
         item("r1", State::Running),

@@ -1274,7 +1274,7 @@ mod tests {
     fn a_requeue_keeps_its_runs_host_as_ran_on_and_its_origin_as_last_origin() {
         let f = std::env::temp_dir().join(format!("moveverbs-ran-on-{}.q", std::process::id()));
         let stamps = |head: &str| -> Vec<(String, String)> {
-            std::fs::write(&f, format!("slug: s\n{head}---\nx\n")).unwrap();
+            crate::queue::fixture::item_file(&f, "s", head, "x\n");
             queued_stamps(&f, "now")
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -1406,7 +1406,7 @@ mod tests {
         let s = fleet_base::test_util::Scratch::new("unowned-review");
         let item = |head: &str| {
             let f = s.0.join("queued/1-a.md");
-            fleet_base::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
+            crate::queue::fixture::item_file(&f, "a", head, "b\n");
             f
         };
         let bare = item("pr: o/r#1\n");
@@ -1435,7 +1435,7 @@ mod tests {
         let s = fleet_base::test_util::Scratch::new("start-held");
         let item = |head: &str| {
             let f = s.0.join("queued/1-a.md");
-            fleet_base::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
+            crate::queue::fixture::item_file(&f, "a", head, "b\n");
             f
         };
         let judged = |refused: Option<&str>| Judged {
@@ -1464,10 +1464,7 @@ mod tests {
         assert_eq!(held(&on_row, "queued", Some(&j)).as_deref(), changed);
         j.rows = vec!["ar-1".into()];
         assert_eq!(held(&on_row, "queued", Some(&j)), None);
-        fleet_base::test_util::write(
-            &s.0.join("running/2-o.md"),
-            "slug: o\nrow: ar:ar-1\n---\nb\n",
-        );
+        crate::queue::fixture::item_file(&s.0.join("running/2-o.md"), "o", "row: ar:ar-1\n", "b\n");
         assert_eq!(
             held(&on_row, "queued", Some(&j)).as_deref(),
             Some("a waits: row ar:ar-1: o is running on it")

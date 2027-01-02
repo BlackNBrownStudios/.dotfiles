@@ -476,9 +476,9 @@ fn an_edit_that_unticks_a_box_is_denied_and_a_done_item_path_is_taken() {
     // A path a done item still names is denied; a path no item names is a new plan like any other.
     write(
         &h.at(".agent/queue/done/2026-12-18/a-ar-1.md"),
-        &format!(
-            "slug: ar-1\nplan: {}/gone.md\nphases: 1\n---\nP1 one\n",
-            live.display()
+        &crate::queue::fixture::text(
+            &format!("slug: ar-1\nplan: {}/gone.md\nphases: 1\n", live.display()),
+            "P1 one\n",
         ),
     );
     let one = "# new\n\n## Phases\n\n- [ ] P1 other\n";

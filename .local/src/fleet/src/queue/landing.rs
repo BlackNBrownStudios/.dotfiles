@@ -267,14 +267,7 @@ mod tests {
     const H: i64 = 3600;
     const NOW: i64 = 1_800_000_000;
 
-    fn item(queued: i64, took: Option<i64>, landed: bool) -> Item {
-        Item {
-            project: "p".into(),
-            queued,
-            finished: took.map(|t| queued + t),
-            landed,
-        }
-    }
+    use crate::queue::fixture::landing_item as item;
 
     #[test]
     fn the_estimate_reads_the_week_before_counts_open_ones_at_their_age_and_drops_unlanded() {

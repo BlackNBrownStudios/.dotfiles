@@ -412,6 +412,7 @@ fn put_queue(r: &mut Row, q: &crate::queue::QueueRow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::fixture::item;
     use crate::table::{Row as _, View};
 
     const MIDNIGHT: &str = "2026-12-07T00:00:00Z";
@@ -433,15 +434,13 @@ mod tests {
         })
     }
 
-    fn item(slug: &str, state: State, row: Option<&str>) -> Item {
-        Item {
-            slug: slug.into(),
-            state,
-            project: "dotfiles".into(),
-            row_id: row.map(|r| format!("dotfiles:{r}")),
-            item_text: format!("task {slug}"),
-            ..Item::default()
-        }
+    /// An item of `dotfiles`, on `row` of its board when one is given.
+    fn wired(slug: &str, state: State, row: Option<&str>) -> Item {
+        let row = row.map(|r| format!("dotfiles:{r}"));
+        item(slug, state)
+            .project("dotfiles")
+            .row(row.as_deref())
+            .text(format!("task {slug}"))
     }
 
     fn line(raw: &str) -> Line {
@@ -496,7 +495,7 @@ mod tests {
     #[test]
     fn a_board_row_with_a_live_item_is_one_row_at_the_items_stage() {
         let f = feed(vec![board("ar-1", "open")], vec![]);
-        let mut i = item("s1", State::Running, Some("ar-1"));
+        let mut i = wired("s1", State::Running, Some("ar-1"));
         i.session = Some("lab:s1".into());
         i.pr = Some("12".into());
         i.account = Some("bnb".into());
@@ -526,9 +525,9 @@ mod tests {
             vec![],
         );
         let items = [
-            item("a", State::Queued, Some("ar-3")),
-            item("b", State::Running, Some("ar-4")),
-            item("c", State::Review, Some("ar-5")),
+            wired("a", State::Queued, Some("ar-3")),
+            wired("b", State::Running, Some("ar-4")),
+            wired("c", State::Review, Some("ar-5")),
         ];
         let rows = run(&f, &items, &[], &[]);
         let at = |k| stage(&rows, k).stage.as_str();
@@ -544,7 +543,7 @@ mod tests {
         let mut closed = board("ar-9", "done");
         closed.wire.closed = Some("2026-12-06".into());
         let f = feed(vec![], vec![closed]);
-        let mut d = item("old", State::Done, Some("ar-9"));
+        let mut d = wired("old", State::Done, Some("ar-9"));
         d.pr = Some("77".into());
         d.finished = Some("2026-12-06T10:00:00Z".into());
         let rows = run(&f, &[d], &[], &[]);
@@ -556,7 +555,7 @@ mod tests {
     #[test]
     fn an_open_row_whose_item_finished_is_backlog_again_with_no_item() {
         let f = feed(vec![board("ar-1", "open")], vec![]);
-        let mut d = item("failed", State::Done, Some("ar-1"));
+        let mut d = wired("failed", State::Done, Some("ar-1"));
         d.finished = Some("2026-12-07T09:00:00Z".into());
         let rows = run(&f, &[d], &[], &[]);
         assert_eq!(rows.len(), 1);
@@ -579,7 +578,7 @@ mod tests {
                 .map(|r| r.key())
                 .collect()
         };
-        let solo = item("solo", State::Running, None);
+        let solo = wired("solo", State::Running, None);
         let before = run(
             &feed(vec![human.clone(), board("ar-2", "open")], vec![]),
             std::slice::from_ref(&solo),
@@ -631,7 +630,7 @@ mod tests {
     #[test]
     fn an_item_with_no_row_is_a_row_of_its_own_keyed_by_its_slug() {
         let f = feed(vec![], vec![]);
-        let mut running = item("solo", State::Running, None);
+        let mut running = wired("solo", State::Running, None);
         running.kind = Some("fix".into());
         running.area = Some("ci".into());
         running.priority = "high".into();
@@ -657,9 +656,9 @@ mod tests {
     #[test]
     fn a_done_item_with_no_row_is_listed_only_when_it_finished_today() {
         let f = feed(vec![], vec![]);
-        let mut today = item("today", State::Done, None);
+        let mut today = wired("today", State::Done, None);
         today.finished = Some("2026-12-07T08:00:00Z".into());
-        let mut old = item("old", State::Done, None);
+        let mut old = wired("old", State::Done, None);
         old.finished = Some("2026-12-05T08:00:00Z".into());
         let rows = run(&f, &[today, old], &[], &[]);
         assert_eq!(rows.len(), 1);
@@ -670,7 +669,7 @@ mod tests {
     fn a_done_item_carries_the_facts_log_work_draws_and_its_window_keeps_it() {
         use crate::worklog::Window;
         let f = feed(vec![], vec![]);
-        let mut i = item("shipped", State::Done, None);
+        let mut i = wired("shipped", State::Done, None);
         i.item_text = "fix(hub): the jump arc".into();
         i.finished = Some("2026-12-03T08:30:00Z".into());
         i.status = Some("failed".into());
@@ -710,13 +709,13 @@ mod tests {
 
     #[test]
     fn finished_lists_every_run_of_a_row_even_an_open_one_and_one_with_no_stamp() {
-        let mut bad = item("bad", State::Done, Some("ar-7"));
+        let mut bad = wired("bad", State::Done, Some("ar-7"));
         bad.status = Some("failed".into());
         bad.finished = Some("2026-12-07T01:00:00Z".into());
-        let mut retry = item("retry", State::Done, Some("ar-7"));
+        let mut retry = wired("retry", State::Done, Some("ar-7"));
         retry.finished = Some("2026-12-07T05:00:00Z".into());
-        let timeless = item("timeless", State::Done, None);
-        let live = item("live", State::Running, Some("ar-7"));
+        let timeless = wired("timeless", State::Done, None);
+        let live = wired("live", State::Running, Some("ar-7"));
         let rows = finished(&[bad, retry, timeless, live]);
         let ids: Vec<_> = rows
             .iter()
@@ -730,9 +729,9 @@ mod tests {
     #[test]
     fn an_item_whose_row_left_the_feed_keeps_the_rows_id_once() {
         let f = feed(vec![], vec![]);
-        let mut a = item("a", State::Done, Some("ar-7"));
+        let mut a = wired("a", State::Done, Some("ar-7"));
         a.finished = Some("2026-12-07T01:00:00Z".into());
-        let mut b = item("b", State::Done, Some("ar-7"));
+        let mut b = wired("b", State::Done, Some("ar-7"));
         b.finished = Some("2026-12-07T05:00:00Z".into());
         let rows = run(&f, &[a, b], &[], &[]);
         assert_eq!(rows.len(), 1, "one task, not one per run");
@@ -783,7 +782,7 @@ mod tests {
             why: crate::display::Shown::note("stale"),
             ..Candidate::default()
         };
-        let running = [item("a", State::Running, Some("ar-1"))];
+        let running = [wired("a", State::Running, Some("ar-1"))];
         let rows = run(&f, &running, &[], std::slice::from_ref(&c));
         assert_eq!(rows[0].why, None, "a candidate snapshot may lag the queue");
     }
@@ -810,7 +809,7 @@ mod tests {
     #[test]
     fn a_stage_query_on_the_one_list_keeps_that_stages_rows() {
         let f = feed(vec![board("ar-1", "open"), board("ar-2", "open")], vec![]);
-        let items = [item("a", State::Running, Some("ar-2"))];
+        let items = [wired("a", State::Running, Some("ar-2"))];
         let rows = run(&f, &items, &[line("- x")], &[]);
         let v = View::new::<Row>("stage:running", "", "", "");
         let keys: Vec<String> = v.apply(&rows).iter().map(|r| r.key()).collect();
@@ -828,11 +827,11 @@ mod tests {
             vec![board("ar-3", "done")],
         );
         let items = [
-            item("q", State::Queued, None),
-            item("r", State::Running, Some("ar-2")),
-            item("v", State::Review, None),
+            wired("q", State::Queued, None),
+            wired("r", State::Running, Some("ar-2")),
+            wired("v", State::Review, None),
             {
-                let mut d = item("d", State::Done, None);
+                let mut d = wired("d", State::Done, None);
                 d.finished = Some("2026-12-07T08:00:00Z".into());
                 d
             },
@@ -861,9 +860,9 @@ mod tests {
     fn a_stage_count_is_the_queues_count_of_that_state() {
         let f = feed(vec![board("ar-1", "open")], vec![]);
         let items = [
-            item("a", State::Running, Some("ar-1")),
-            item("b", State::Running, None),
-            item("c", State::Queued, None),
+            wired("a", State::Running, Some("ar-1")),
+            wired("b", State::Running, None),
+            wired("c", State::Queued, None),
         ];
         let rows = run(&f, &items, &[], &[]);
         for (state, stage) in [(State::Running, "running"), (State::Queued, "queued")] {

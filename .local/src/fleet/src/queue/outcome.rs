@@ -225,7 +225,7 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fleet_base::test_util::{write, Scratch};
+    use fleet_base::test_util::Scratch;
 
     fn rule() -> Rule {
         Rule {
@@ -365,9 +365,11 @@ mod tests {
     fn a_repeated_key_reads_its_last_value_as_the_record_does() {
         let s = Scratch::new("outcome-last");
         let f = s.0.join("done/2026-12-19/1-a.md");
-        write(
+        crate::queue::fixture::item_file(
             &f,
-            "slug: a\nstatus: failed\nstatus: ok\npr: o/r#2\n---\nstatus: cancelled\n",
+            "a",
+            "status: failed\nstatus: ok\npr: o/r#2\n",
+            "status: cancelled\n",
         );
         let (slug, want) = stale(&f.to_string_lossy(), &rule()).unwrap();
         assert_eq!(
@@ -382,7 +384,7 @@ mod tests {
         let s = Scratch::new("outcome-stamp");
         let f = s.0.join("done/2026-12-19/1-a.md");
         let p = f.to_string_lossy().into_owned();
-        write(&f, "slug: a\nstatus: ok\ntype: fix\n---\nbody\n");
+        crate::queue::fixture::item_file(&f, "a", "status: ok\ntype: fix\n", "body\n");
         stamp(&p, &rule()).unwrap();
         assert_eq!(header_last(&p).unwrap()["outcome"], "no-pr");
         let before = std::fs::metadata(&f).unwrap().modified().unwrap();
@@ -392,7 +394,7 @@ mod tests {
             before,
             "an unchanged item is not rewritten"
         );
-        write(&f, "slug: a\noutcome: no-pr\n---\nbody\n");
+        crate::queue::fixture::item_file(&f, "a", "outcome: no-pr\n", "body\n");
         stamp(&p, &rule()).unwrap();
         let text = std::fs::read_to_string(&f).unwrap();
         assert_eq!(text, "slug: a\n---\nbody\n");
@@ -410,7 +412,7 @@ mod tests {
             "done/.tmp/3-c.md",
             "done/2000-01-01/4-d.md",
         ] {
-            write(&s.0.join(p), "slug: x\n---\n");
+            crate::queue::fixture::item_file(&s.0.join(p), "x", "", "");
         }
         let got: Vec<String> = done_since(&s.0, "2026-12-01")
             .iter()

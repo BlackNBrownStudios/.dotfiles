@@ -258,17 +258,8 @@ fn cells(r: &LaneRow) -> Vec<Cell> {
 mod tests {
     use super::*;
     use crate::pipeline::Lane;
+    use crate::queue::fixture::item;
     use crate::queue::Item;
-
-    fn item(slug: &str, state: State) -> Item {
-        Item {
-            slug: slug.into(),
-            state,
-            filed: Some("2026-12-08T10:00:00Z".into()),
-            project: "agent-runtime".into(),
-            ..Item::default()
-        }
-    }
 
     fn lane(item: &str, step: &str, here_min: i64, min: &[(&str, i64)]) -> Lane {
         Lane {
@@ -283,13 +274,21 @@ mod tests {
     fn each_live_item_gets_a_row_longest_in_its_step_first() {
         let q = Queue {
             items: vec![
-                item("a", State::Running),
-                item("b", State::Review),
-                item("gone", State::Done),
-                item("old", State::Queued),
+                item("a", State::Running)
+                    .queued("2026-12-08T10:00:00Z")
+                    .project("agent-runtime"),
+                item("b", State::Review)
+                    .queued("2026-12-08T10:00:00Z")
+                    .project("agent-runtime"),
+                item("gone", State::Done)
+                    .queued("2026-12-08T10:00:00Z")
+                    .project("agent-runtime"),
+                item("old", State::Queued)
+                    .queued("2026-12-08T10:00:00Z")
+                    .project("agent-runtime"),
                 Item {
                     filed: Some("2026-12-08T12:00:00Z".into()),
-                    ..item("new", State::Queued)
+                    ..item("new", State::Queued).project("agent-runtime")
                 },
             ],
             ..Queue::default()

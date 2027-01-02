@@ -268,17 +268,15 @@ fn a_review_rows_ci_cell_is_its_settled_pr_else_its_sessions_ci_else_the_stores(
 
 #[test]
 fn the_harness_is_the_items_agent_else_claude_with_its_model_alias() {
-    let item = |kv: &[(&str, &str)]| Item {
-        model: kv
-            .iter()
-            .find(|(k, _)| *k == "model")
-            .map(|(_, v)| v.to_string()),
-        extra: kv
+    let item = |kv: &[(&str, &str)]| {
+        let extra = kv
             .iter()
             .filter(|(k, _)| *k != "model")
             .map(|(k, v)| (k.to_string(), Value::from(*v)))
-            .collect(),
-        ..Item::default()
+            .collect();
+        crate::queue::fixture::item("", State::Queued)
+            .model(kv.iter().find(|(k, _)| *k == "model").map(|(_, v)| *v))
+            .headers(Value::Object(extra))
     };
     assert_eq!(
         item(&[]).harness(),
@@ -300,10 +298,10 @@ fn the_harness_is_the_items_agent_else_claude_with_its_model_alias() {
 
 #[test]
 fn a_title_is_the_header_or_the_tasks_first_sentence_with_paths_as_names() {
-    let item = |title: &str, task: &str| Item {
-        header_text: title.into(),
-        item_text: task.into(),
-        ..Item::default()
+    let item = |title: &str, task: &str| {
+        crate::queue::fixture::item("", State::Queued)
+            .header(title)
+            .text(task)
     };
     assert_eq!(item("Fix the page", "long task").title(), "Fix the page");
     assert_eq!(
@@ -656,10 +654,7 @@ fn a_candidate_starts_through_the_boards_start() {
 /// The repo a hold scopes: the first ref that names one, its forge name as written.
 #[test]
 fn an_items_repo_is_its_first_refs_forge_name() {
-    let pr = |p: &str| Item {
-        pr: Some(p.into()),
-        ..Default::default()
-    };
+    let pr = |p: &str| crate::queue::fixture::item("", State::Queued).pr(p);
     assert_eq!(
         pr("Kblack0610-lab/.dotfiles#1225").repo(),
         Some(".dotfiles")
