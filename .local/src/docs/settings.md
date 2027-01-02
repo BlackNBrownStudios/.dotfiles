@@ -51,6 +51,8 @@ An ask names the set per option, `kblab ask add --options 'on=...|off=...' --set
 
 `set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) treat any caller with one of its `AGENT_ENV` variables set as an agent session, `kblab` calls included, and log the refusal as op `refused`; `agent_core::caller::who` reads the same list for agent-queue writes. agent-web's audited path drops those variables. A shell that inherited one (a tmux server an agent started) is refused too. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
 
+Over ssh the caller's process tree and variables stay behind, so `fleet-host-run` sends `AGENT_SSH_CALLER` with every command an agent runs: its queue item, else its session id, Codex thread or CLI name (`caller::over_ssh`). `settings` on the peer refuses by it and names it. The gate cannot see an agent that reaches a peer by bare `ssh`, or one that unsets the variable there: it reads as a person logged in. The gate stops an accident, not a hostile session, so an agent runs a peer's command through `fleet-host-run`.
+
 A locked key is refused to everyone, agent-web included: `kblab setting show` prints nothing for it, an override row of it is ignored, and changing one is a PR to its `file`, under its rule.
 
 ## Coverage

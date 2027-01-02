@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::account::env_of;
 use crate::procmap::HARNESSES;
-use crate::settings::AGENT_ENV;
+use crate::settings::{AGENT_ENV, SSH_CALLER};
 
 /// The hub's web unit: its exit record's writer (`agent-web-exit`) and reader share this name.
 pub const AGENT_WEB_UNIT: &str = "agent-web.service";
@@ -159,7 +159,7 @@ const MARKERS: &[(&str, &str)] = &[
 
 /// The name a session's own record carries (a queue comment's author, a close's `cancelled_by:`):
 /// the first [`AGENT_ENV`] variable set, so the calling session's id, else the item it works, else a
-/// Codex thread, else the CLI a bare marker names; empty at a terminal. Every agent CLI counts, so a
+/// Codex thread, else the CLI a bare marker names, else the caller over ssh; empty at a terminal. Every agent CLI counts, so a
 /// hand-started Codex, Gemini or opencode is no human (ar-11224). A bare `CLAUDECODE` counts too: the
 /// hub drops every AGENT_ENV variable from a click's command (ar-11240). It reads the caller's
 /// environment, so it names an author and never decides a [`Kind`].
@@ -171,6 +171,8 @@ pub fn who() -> String {
 pub fn who_in(var: impl Fn(&str) -> Option<String>) -> String {
     AGENT_ENV
         .iter()
+        .filter(|k| **k != SSH_CALLER)
+        .chain([&SSH_CALLER])
         .find_map(|k| {
             let v = var(k).filter(|v| !v.is_empty())?;
             Some(
@@ -181,6 +183,28 @@ pub fn who_in(var: impl Fn(&str) -> Option<String>) -> String {
             )
         })
         .unwrap_or_default()
+}
+
+/// The name this process's agent goes by on another machine ([`SSH_CALLER`]); empty when no agent runs it.
+pub fn over_ssh() -> String {
+    over_ssh_of(|k| std::env::var(k).ok(), current)
+}
+
+/// [`over_ssh`] of the environment `var` reads: the item, else the caller an earlier hop named, else
+/// [`who_in`]; else, for an agent whose environment was cleared, what the process tree `tree` shows.
+fn over_ssh_of(var: impl Fn(&str) -> Option<String>, tree: impl FnOnce() -> Caller) -> String {
+    let set = |v: String| Some(v).filter(|v| !v.is_empty());
+    ["AGENT_QUEUE_ITEM", SSH_CALLER]
+        .iter()
+        .find_map(|k| set(var(k)?))
+        .or_else(|| set(who_in(&var)))
+        .unwrap_or_else(|| {
+            let c = tree();
+            set(c.item)
+                .or_else(|| set(c.session))
+                .or_else(|| c.claude.then(|| "agent".into()))
+                .unwrap_or_default()
+        })
 }
 
 /// The one word a drop is stamped by (an ask's `closed_by:`, a notes line store's `## Dropped`
@@ -623,6 +647,33 @@ mod tests {
         for var in AGENT_ENV {
             assert_ne!(who_with(&[(var, "1")]), "", "{var}");
         }
+    }
+
+    #[test]
+    fn over_ssh_an_agent_is_named_by_its_item_else_its_session_else_the_process_tree() {
+        let name = |env: &[(&str, &str)], tree: &str| {
+            over_ssh_of(
+                |k| env.iter().find(|(n, _)| *n == k).map(|(_, v)| (*v).into()),
+                || serde_json::from_str(tree).unwrap(),
+            )
+        };
+        let human = r#"{"kind":"human"}"#;
+        let sid = ("CLAUDE_CODE_SESSION_ID", "s-1");
+        assert_eq!(name(&[sid, ("AGENT_QUEUE_ITEM", "ar-1")], human), "ar-1");
+        // A second hop keeps the first caller's item.
+        assert_eq!(name(&[sid, (SSH_CALLER, "ar-2")], human), "ar-2");
+        assert_eq!(name(&[sid], human), "s-1");
+        assert_eq!(name(&[("GEMINI_CLI", "1")], human), "gemini");
+        // A cleared environment: the tree still shows the agent.
+        let tree = r#"{"kind":"session","claude":true,"item":"ar-3","session":"s-3"}"#;
+        assert_eq!(name(&[], tree), "ar-3");
+        assert_eq!(name(&[], r#"{"kind":"machine","claude":true}"#), "agent");
+        // NEGATIVE CONTROL: no agent, so nothing is sent for a human or a unit.
+        assert_eq!(name(&[], human), "");
+        assert_eq!(name(&[], r#"{"kind":"machine","unit":"x.service"}"#), "");
+        // On the far side the session's own id still signs its records.
+        assert_eq!(who_with(&[(SSH_CALLER, "ar-1"), sid]), "s-1");
+        assert_eq!(who_with(&[(SSH_CALLER, "ar-1")]), "ar-1");
     }
 
     #[test]

@@ -40,6 +40,8 @@ pub struct Env {
     pub lang: String,
     pub queue_session: String,
     pub queue_item: String,
+    /// The agent this call comes from (`caller::over_ssh`), empty for the human or a unit.
+    pub caller: String,
     /// A document written to the call's stdin, then closed; `stdin` is set with it.
     pub feed: Option<String>,
 }
@@ -70,6 +72,7 @@ impl Env {
             lang: var("LANG"),
             queue_session: var("CLAUDE_CODE_SESSION_ID"),
             queue_item: var("AGENT_QUEUE_ITEM"),
+            caller: agent_core::caller::over_ssh(),
             feed: None,
         }
     }
@@ -135,9 +138,14 @@ fn is_queue(cmd: &[String]) -> bool {
 /// cancel there is not refused as the human's (ar-5070). The session goes with every call: a script file,
 /// a script on stdin or agent-land reaches agent-queue without naming it, and read as the human (ar-11256).
 /// The item goes only with a call that names the queue (`is_queue`): a process that holds it reads as that
-/// item's worker (dispatch closers, agent-land's implied item). A tmux server a call boots drops both (.tmux.conf).
+/// item's worker (dispatch closers, agent-land's implied item). AGENT_SSH_CALLER names the agent, by its item
+/// when it has one, to every call and every agent CLI: `settings` there refuses a who: human key by it
+/// (ar-13591), and nothing takes it for the item's worker. A tmux server a call boots drops all three (.tmux.conf).
 pub fn identity(cmd: &[String], e: &Env) -> String {
     let mut ids = vec![];
+    if !e.caller.is_empty() {
+        ids.push(format!("{}={}", agent_core::settings::SSH_CALLER, e.caller));
+    }
     if !e.queue_session.is_empty() {
         ids.push(format!("CLAUDE_CODE_SESSION_ID={}", e.queue_session));
     }
@@ -555,6 +563,20 @@ mod tests {
             "'CLAUDE_CODE_SESSION_ID=s1' "
         );
         assert_eq!(identity(&w(&["agent-queue"]), &env()), "");
+    }
+
+    #[test]
+    fn the_caller_goes_with_every_call_and_a_caller_that_is_no_agent_sends_none() {
+        let e = Env {
+            caller: "ar-1".into(),
+            queue_item: "ar-1".into(),
+            ..env()
+        };
+        for cmd in [&["settings", "set", "k", "1"][..], &["bash", "-s"]] {
+            assert_eq!(identity(&w(cmd), &e), "'AGENT_SSH_CALLER=ar-1' ", "{cmd:?}");
+        }
+        // NEGATIVE CONTROL: the human's call, or a unit's
+        assert_eq!(identity(&w(&["settings"]), &env()), "");
     }
 
     #[test]

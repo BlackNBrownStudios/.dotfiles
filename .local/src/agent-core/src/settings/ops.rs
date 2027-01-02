@@ -3,12 +3,18 @@
 use super::{conf_line, num, Conf, Paths, Settings};
 use std::path::{Path, PathBuf};
 
+/// The agent a call from another machine came from, set by `fleet-host-run` (fleet's `host_ssh`) from
+/// [`crate::caller::over_ssh`]: over ssh no process above the command shows it. It can only make a
+/// caller an agent, never the human.
+pub const SSH_CALLER: &str = "AGENT_SSH_CALLER";
+
 /// The env a session's harness sets in its shell, one place for every CLI: Claude Code, Codex,
 /// Gemini, opencode, and a dispatched queue item. Any one of them set makes the run an agent
-/// session's (`agent-core settings shell` prints it as SETTINGS_AGENT_ENV). The order is
-/// `caller::who`'s: the ids that name a session or item first, then the markers that only say a CLI
-/// runs (`1`).
+/// session's (`agent-core settings shell` prints it as SETTINGS_AGENT_ENV). The order is the one a
+/// refusal names them in: the caller over ssh, the ids that name a session or item, then the markers
+/// that only say a CLI runs (`1`). `caller::who` reads the caller over ssh last.
 pub const AGENT_ENV: &[&str] = &[
+    SSH_CALLER,
     "CLAUDE_CODE_SESSION_ID",
     "AGENT_QUEUE_ITEM",
     "CODEX_THREAD_ID",

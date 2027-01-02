@@ -275,6 +275,33 @@ fleet_host() { agent-core hosts list | jq -ce --arg n "$1" 'select(.name == $n)'
   done
 }
 
+@test "settings on a worker refuses a who: human key to an agent session and names the caller's item, from a script too (ar-13591)" {
+  # The far side: only what the wrapper's words carry, none of the caller's own variables.
+  eval "$(agent-core settings shell)"
+  local v far=exec\ env k=pace.RESERVE_PCT
+  for v in $SETTINGS_AGENT_ENV; do far+=" -u $v"; done
+  stub_bin ssh "$far"' sh -c "${*: -2}"'
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  local st="$REPO_ROOT/.local/bin/settings"
+  printf '%s set %s 30\n' "$st" "$k" > "$SANDBOX/set.sh"
+
+  AGENT_QUEUE_ITEM=caller-item CLAUDE_CODE_SESSION_ID=s1 run fleet-host-run hp-victus "$st" set $k 30
+  assert_failure 1
+  assert_output --partial "$k is who: human, and this is an agent session (AGENT_SSH_CALLER=caller-item)"
+  # a script file names no tool
+  AGENT_QUEUE_ITEM=caller-item run fleet-host-run hp-victus bash "$SANDBOX/set.sh"
+  assert_failure 1
+  assert_output --partial "(AGENT_SSH_CALLER=caller-item)"
+  # an agent CLI with no session id or item
+  CODEX_THREAD_ID=thread-1 run fleet-host-run hp-victus "$st" set $k 30
+  assert_failure 1
+  assert_output --partial "(AGENT_SSH_CALLER=thread-1)"
+  [ ! -s "$SETTINGS_OVERRIDES" ]
+  # NEGATIVE CONTROL: a bare ssh carries no name, the limit settings.md states
+  AGENT_QUEUE_ITEM=caller-item run ssh hp-victus env "$st set $k 30"
+  refute_output --partial AGENT_SSH_CALLER
+}
+
 @test "a worker command gets a UTF-8 LANG when the worker's ssh shell set none, and keeps one it set" {
   # A tmux client with no UTF-8 locale prints a -F format's tabs as `_`: agent-panel on razer-laptop
   # then parsed no pane, and worker-panel.json listed none of its 8 sessions (2026-11-18).
