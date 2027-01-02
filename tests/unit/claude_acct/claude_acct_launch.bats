@@ -131,6 +131,29 @@ seen_claude() {
   CLAUDE_CONFIG_DIR="$HOME/.claude-spent" run --separate-stderr "$ACCT" run -r sid-1
   assert_success
   assert_output "$ALT|--settings $HAND -r sid-1"
+  # Spent on every account, a start by hand still execs claude with the same arguments: no refusal, no other
+  # model, no lower effort.
+  usage main 100 100
+  usage alt 100 100
+  run --separate-stderr "$ACCT" run -r sid-1
+  assert_success
+  [[ "$output" == *"|--settings $HAND -r sid-1" ]] || fail "$output"
+  [[ "$stderr" == *'this start goes ahead'* && "$stderr" == *'every account is spent'* ]] || fail "$stderr"
+  run --separate-stderr "$ACCT" run --acct alt -c
+  assert_success
+  assert_output "$ALT|--settings $HAND -c"
+  # A running session far past its spend alert is paged about and never stopped: its Stop hook exits 0 with no block.
+  printf '#!/usr/bin/env bash\necho \047{"status":"success","data":{"result":[{"value":[0,"5000"]}]}}\047\n' > "$SANDBOX/bin/curl"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/notify.log"\n' "$SANDBOX" > "$SANDBOX/bin/agent-notify"
+  chmod +x "$SANDBOX/bin/agent-notify"
+  unset AGENT_QUEUE_ITEM
+  CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_PROJECT_DIR="$SANDBOX" run "$REPO_ROOT/.local/bin/fleet-sessions" stop \
+    <<< "{\"session_id\":\"sid-x\",\"cwd\":\"$SANDBOX\"}"
+  assert_success
+  refute_output --partial '"decision"'
+  run cat "$SANDBOX/notify.log"
+  assert_output --partial 'Session sid-x has spent $5000'
+  assert_output --partial 'Nothing was stopped.'
 }
 
 @test "run on main drops an inherited alt account; --acct forces one" {

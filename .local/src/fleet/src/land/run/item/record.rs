@@ -118,6 +118,15 @@ fn a_merge_commit_not_on_origin_base_is_refused_the_item_stays_open_and_no_row_c
     assert_eq!(s.count("notes ptask"), 0);
     assert_eq!(s.count("agent-queue set"), 0);
     assert_eq!(s.count("agent-queue move"), 0);
+    // NEGATIVE CONTROL: the same merge proven on the base closes the row, with the PR and the commit as its proof
+    let s = checkout();
+    s.ok("agent-queue owner-check", "").ok("notes ", "");
+    around(&s, "fix", r#"{"row":"game:fix it"}"#);
+    let mut l = merged(&s, "fix", r#"{"row":"game:fix it"}"#);
+    assert_eq!(l.finish(), Ok(()));
+    let proof = format!("--proof pr:o/r#42 commit:{}", &MERGE[..12]);
+    let closed = format!("notes ptask game done fix it {proof}");
+    assert_eq!(s.count(&closed), 1, "{:?}", s.log());
 }
 
 #[test]

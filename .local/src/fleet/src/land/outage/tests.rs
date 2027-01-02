@@ -1,3 +1,6 @@
+//! The gate, run and record of an `--outage` land. Who may ask for one is refused before any of them, in
+//! `run/args.rs`: `a_dispatched_outage_land_is_refused_before_any_call`.
+
 use agent_core::git_fixture::git as sh;
 
 use super::*;

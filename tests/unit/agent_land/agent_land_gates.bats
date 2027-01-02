@@ -1387,11 +1387,42 @@ EOF
   refute_output --partial 'agent-hold grant'
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
+  # A changed-file list or a switch that cannot be read refuses, never reads as free.
+  touch "$NOTES_FIXTURE/files.fail"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "hold failed: could not read #42's changed files"
+  rm "$NOTES_FIXTURE/files.fail"
+  local definition="$AGENT_FACTORY_DIR"
+  factory_with '(.arrows[] | select(.id == "land") | .hold) = ""'
+  run "$LAND" 42 --item ship
+  assert_failure
+  refute_output --partial 'landed #42'
+  export AGENT_FACTORY_DIR="$definition"
+  assert_equal "$(merges)" 0
   # Negative control: the same PR lands once the hold grants the item by a name grant-names gives it.
   "$HOLD" grant lock "$(agent-queue grant-names ship | cut -d' ' -f1)"
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'landed #42'
+  # A grant of its epic, its plan or the landing's own session lets its files through too, each on its own.
+  local by
+  for by in ar-900 pelsae; do
+    item "ship-$by"
+    sed -i "s|^---$|plan: $HOME/plans/pelsae.md\n---\npart #of/ar-900|" "$(find "$AGENT_QUEUE_DIR/running" -name "*-ship-$by.md")"
+    "$HOLD" set lock --kind resource --by coordinator --scope 'R:apps/gov,other' "the human locked the governor"
+    run "$HOLD" covers r --for $(agent-queue grant-names "ship-$by") <<<'apps/gov/main.go'
+    assert_failure 1
+    "$HOLD" grant lock "$by"
+    run "$HOLD" covers r --for $(agent-queue grant-names "ship-$by") <<<'apps/gov/main.go'
+    assert_success
+  done
+  "$HOLD" set lock --kind resource --by coordinator --scope 'R:apps/gov,other' "the human locked the governor"
+  "$HOLD" grant lock sid-h
+  CLAUDE_CODE_SESSION_ID=sid-g run "$HOLD" covers r <<<'apps/gov/main.go'
+  assert_failure 1
+  CLAUDE_CODE_SESSION_ID=sid-h run "$HOLD" covers r <<<'apps/gov/main.go'
+  assert_success
 }
 
 # The land stage's one switch is its hold (the pipeline, stage_held land): no merge while it stands, but one it grants

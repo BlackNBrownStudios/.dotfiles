@@ -698,6 +698,16 @@ churn_fixture() {
   run "$SUBJECT" kpi --check '^churn_'
   assert_failure 1
   assert_output 'churn_filed_per_closed 3 (max 1)'
+  echo churn_reopens_per_day_max=0.1 >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" kpi --check '^churn_reopens'
+  assert_failure 1
+  assert_output 'churn_reopens_per_day 0.143 (max 0.1)'
+  # improve never picks a churn row: with two of them past it names the one other KPI past its threshold
+  printf '%s\n' buzzes_per_day_max=15 >> "$KPI_THRESHOLDS"
+  echo '{"buzzes_per_day":{"7d":15.1,"28d":15.1},"date":"2026-11-05"}' > "$COMMSKPI"
+  run "$SUBJECT_TRIAGE" improve --json
+  assert_success
+  assert_equal "$(jq -r .kpi <<<"$output")" buzzes_per_day
   # the trend carries the columns, dated like the other rows
   run "$SUBJECT" kpi --trend 2 --json
   run jq -sc 'map(.churn_filed_per_closed)' <<<"$output"
