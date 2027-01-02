@@ -7,8 +7,11 @@
 //! Sentinel watch human-backlog's, which runs this. A red line leads with the biggest asker, the watch's
 //! `fault:`, so each asker that floods the list gets its own fix item: `RED <asker>: ...`.
 //! The asker is the ask's `agent:` (the code that posted it, queue/asktool.rs), else the sessions of its
-//! project. Exit 0 within both bounds, 1 over one, 2 with `unreadable: ...` when a count cannot be read.
+//! project. The day starts no earlier than the watch's fix watermark, SENTINEL_SINCE: what a merged fix
+//! answered is not counted again. Exit 0 within both bounds, 1 over one, 2 with `unreadable: ...` when a
+//! count cannot be read.
 
+use crate::bench::native::conf::fix_since;
 use agent_core::asks::{self, Ask, Scope};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
@@ -74,8 +77,14 @@ fn asker(a: &Ask) -> String {
     }
 }
 
-/// The asker of each ask that reached the human in the day before `now`, and of every ask by id.
-fn askers(root: &Path, now: i64) -> Result<(Vec<String>, HashMap<String, String>), String> {
+/// The asker of each ask that reached the human in the day before `now`, after `since`, and of every
+/// ask by id.
+fn askers(
+    root: &Path,
+    now: i64,
+    since: i64,
+) -> Result<(Vec<String>, HashMap<String, String>), String> {
+    let from = since.max(now - DAY_SECS);
     let files = asks::files(root, Scope::All);
     if files.is_empty() {
         return Err(format!("no ask file under {}", root.display()));
@@ -85,7 +94,7 @@ fn askers(root: &Path, now: i64) -> Result<(Vec<String>, HashMap<String, String>
         // A file gone since the listing is an ask archived meanwhile.
         let Some(a) = Ask::read(&f) else { continue };
         let who = asker(&a);
-        if reached_at(&a).is_some_and(|t| t > now - DAY_SECS && t <= now) {
+        if reached_at(&a).is_some_and(|t| t > from && t <= now) {
             day.push(who.clone());
         }
         by_id.insert(a.id_or(&f).to_string(), who);
@@ -163,7 +172,7 @@ fn hub_needs() -> Result<String, String> {
 }
 
 fn check(max: Bounds) -> Result<(String, i32), String> {
-    let (day, by_id) = askers(&asks::root(), clock::now())?;
+    let (day, by_id) = askers(&asks::root(), clock::now(), fix_since())?;
     let (open, from) = waiting(&hub_needs()?, &by_id)?;
     Ok(verdict(&day, open, &from, max))
 }
@@ -224,7 +233,7 @@ mod tests {
 
     /// The whole check over the files in `d` and that many open asks of `agent`.
     fn run(d: &Scratch, now: i64, agent: &str, open: usize) -> (String, i32) {
-        let (day, by_id) = askers(&d.0, now).unwrap();
+        let (day, by_id) = askers(&d.0, now, 0).unwrap();
         let ids: Vec<String> = (0..open).map(|i| format!("{agent}{i}")).collect();
         let (n, from) = waiting(&hub(&ids), &by_id).unwrap();
         verdict(&day, n, &from, MAX)
@@ -258,6 +267,15 @@ mod tests {
             line.starts_with("RED triage: 21 of what waits; 0 asks"),
             "{line}"
         );
+    }
+
+    #[test]
+    fn what_came_before_the_fix_watermark_is_not_counted_again() {
+        let d = Scratch::new("human-backlog-since");
+        flood(&d, "dispatch-merge", 11);
+        let at = clock::iso_epoch(AT).unwrap();
+        assert_eq!(askers(&d.0, now(), at - 1).unwrap().0.len(), 11);
+        assert!(askers(&d.0, now(), at).unwrap().0.is_empty());
     }
 
     #[test]
@@ -321,7 +339,7 @@ mod tests {
             assert!(waiting(bad, &none).is_err(), "{bad}");
         }
         let d = Scratch::new("human-backlog-empty");
-        assert!(askers(&d.0, now()).is_err());
+        assert!(askers(&d.0, now(), 0).is_err());
     }
 
     #[test]
