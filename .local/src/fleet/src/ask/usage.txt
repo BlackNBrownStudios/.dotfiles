@@ -75,7 +75,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       default is agent and --by human is refused, except
                                       an attended session's relay: --by human --quote
                                       '<their words>' (ask/relay.rs checks the transcript, and on
-                                      an ask with options that the words pick the answer);
+                                      an ask with options that the words pick the answer;
+                                      words with no option and no go answer one ask);
                                       an agent answer to an approval, a judge human-only ask, one
                                       the judge sent to the human (judge: human) or one at the
                                       human floor is refused, exit 4 (exit 1 when the floor

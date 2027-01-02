@@ -46,7 +46,7 @@ Whether to ask at all, and what the human's reply in chat does to the ask: `~/.c
 
 ## Relay the human's answer
 
-- In an attended session, when the human's message says go ("do it", "go off your recs"), post each pick you hold with `kblab ask answer <id> by=human quote='<their words>' answer='<option>'` and report what was done; never ask for a separate yes (their words must follow the ask's creation and need not name it). Only an ask at the `human_floor` (the judge's own authority, or work the human asked for) is shown back as an `<id> <option>` line and waits for a yes given after it. Why: 2026-12-01 a go on recs took three more yeses (ar-7270).
+- In an attended session, when the human's message says go ("do it", "go off your recs"), post each pick you hold with `kblab ask answer <id> by=human quote='<their words>' answer='<option>'` and report what was done; never ask for a separate yes (their words must follow the ask's creation and need not name it). Words that say no go ("only show me the ones that need me") are an instruction, never a yes: show each ask and take its answer; the relay refuses them past one ask. Only an ask at the `human_floor` (the judge's own authority, or work the human asked for) is shown back as an `<id> <option>` line and waits for a yes given after it. Why: 2026-12-01 a go on recs took three more yeses (ar-7270).
 - If the reply changes or drops one ("but skip Xbox"), post the rest and show the corrected line. Never explain the matcher or the wording it needs to the human.
 
 ## Review the backlog
