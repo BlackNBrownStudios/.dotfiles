@@ -3,9 +3,12 @@
 //! to run a program. A module that names a queue, an ask, an account or a lane belongs above this
 //! crate; it depends on agent-core alone.
 #![warn(unused_crate_dependencies)]
-#![allow(
-    dead_code_pub_in_binary,
-    reason = "this library's test build is an executable, where a pub item no test calls would be reported"
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
 )]
 
 pub mod call;

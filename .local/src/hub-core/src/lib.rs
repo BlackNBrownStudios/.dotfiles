@@ -4,9 +4,12 @@
 //! claude-acct, agent-queue, tmux); an async caller wraps it in `spawn_blocking`.
 // The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
-#![allow(
-    dead_code_pub_in_binary,
-    reason = "this library's test build is an executable, where a pub item no test calls would be reported"
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
 )]
 
 // fleet comes in without its `front` feature, whose build embeds a hash of every fleet bash tool:

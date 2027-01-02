@@ -1,9 +1,12 @@
 //! The fleet tools in Rust. Each tool keeps its old name as a `[[bin]]`.
 // The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
-#![allow(
-    dead_code_pub_in_binary,
-    reason = "this library's test build is an executable, where a pub item no test calls would be reported"
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
 )]
 
 pub mod acct;

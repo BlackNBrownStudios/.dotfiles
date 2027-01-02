@@ -50,7 +50,7 @@ yaml-rust2 = { version = "0.13", default-features = false }
 
 # Lint levels for every crate, which takes them with `[lints] workspace = true`; tests/rust.sh's clippy -D warnings makes
 # each an error. A binary exports nothing, so a pub item only tests call is dead. A library root allows
-# dead_code_pub_in_binary: its test build is an executable too, where every pub item its tests skip would be reported.
+# dead_code_pub_in_binary under test: that build is an executable too, where every pub item its tests skip would be reported.
 # unused_crate_dependencies stays an attribute on each crate root: Cargo sets a level for every target of a package, and
 # a package's other bins and tests each use only some of its dependencies.
 [workspace.lints.rust]
