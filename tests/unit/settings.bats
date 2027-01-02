@@ -845,6 +845,10 @@ ROWS
   CLAUDECODE=1 run "$ST" set runner.ask-judge.ENABLED no
   assert_success
   assert_equal "$(agent-core settings get runner.ask-judge.ENABLED)" no
+  # and so does a registry row marked who: any, which bounds no spend or intake
+  CLAUDECODE=1 run "$ST" set dispatch.YOUNG_SESSION_MIB 900
+  assert_success
+  assert_equal "$(agent-core settings get dispatch.YOUNG_SESSION_MIB)" 900
 }
 
 # locked_registry -> a registry with the locked rows the cases below read, one row a line (SETTINGS_REGISTRY):
