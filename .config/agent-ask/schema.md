@@ -18,6 +18,7 @@ option_notes: hosted, SSO later|email links, nothing to run   # optional, aligne
 context: the login screen is blocked on this                   # optional, the card's why: line
 recommend: oauth          # optional, one of options
 recommend_why: SSO is on the roadmap and oauth gets it free     # optional, the card's because: line
+human_yes: yes            # optional, an approval only the human answers (approvals.md)
 answer:                   # filled by `answer`
 answered_at:
 answered_by:              # human | judge | shepherd | agent | hold (a routed action's sheet row or the board row it waits on closed, `agent-ask released`; on a record written before 2026-11-24, the hold that settled it)

@@ -29,7 +29,7 @@ human_hold() {
   grep -qx 'status: pending' "$(ask_file "$id")"
 }
 
-@test "judge scores the level of an approval with no recommendation and never answers it: the judge stays the human, the rule gate" {
+@test "judge scores an approval's level and never answers it: the judge stays the human, the rule gate" {
   fake_judge "$(SCORE_LEVEL=repo score ship_deploy approve "fine to merge")"
   local id; id="$("$AGENT_ASK" post --project demo --kind approval 'merge #1?')"
   run "$AGENT_ASK" judge "$id"
