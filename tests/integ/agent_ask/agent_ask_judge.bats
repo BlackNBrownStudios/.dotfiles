@@ -134,32 +134,6 @@ ASK-JUDGE-END'
   assert_line 'judge_rule: engineering_design'
 }
 
-@test "judge: the policy, the schema and the derive name the same criteria and types" {
-  . "$REPO_ROOT/.local/lib/judge.sh"
-  local policy schema derive="$REPO_ROOT/.local/lib/judge.sh" file="$REPO_ROOT/.config/agent-ask/policy.md"
-  local verdict="$REPO_ROOT/.config/agent-ask/verdict.schema.json"
-  policy=$(agent-core judge rules "$file" | grep -vx gate | sort)
-  schema=$(jq -r '.properties.decisions.items.properties | keys[] | select(. != "decision" and . != "impact")' "$verdict" | sort)
-  assert_equal "$policy" "$schema"
-  assert_equal "$(printf '%s\n' $JUDGE_HUMAN_CRITERIA $JUDGE_NEEDED_CRITERIA grounded | sort)" "$schema"
-  types() { sed -n 's/^- `\([a-z_]*\)`: .*/\1/p' "$1" | sort; }
-  assert_equal "$(types "$file")" "$(jq -r '.properties.type.enum[]' "$verdict" | sort)"
-  assert [ "$(types "$file" | wc -l)" -ge 13 ]
-  # negative control: a type dropped from the policy no longer matches the schema
-  sed '/^- `ship_deploy`/d' "$file" > "$BATS_TEST_TMPDIR/policy.md"
-  refute [ "$(types "$BATS_TEST_TMPDIR/policy.md")" = "$(jq -r '.properties.type.enum[]' "$verdict" | sort)" ]
-}
-
-@test "judge: every policy rule id is a hard stop, so no DELAY_RULES row can name one" {
-  . "$REPO_ROOT/.local/lib/judge.sh"
-  local id; for id in $(agent-core judge rules "$REPO_ROOT/.config/agent-ask/policy.md"); do
-    [[ " $JUDGE_HARD_STOPS " == *" $id "* ]] || fail "$id is not in JUDGE_HARD_STOPS"
-  done
-  local t; for t in product_taste human_fact human_physical_action credential_or_account ci_capacity_ops other; do
-    [[ " $JUDGE_HARD_STOPS " == *" $t "* ]] || fail "$t is not in JUDGE_HARD_STOPS"
-  done
-}
-
 @test "judge: impact is recorded as judge_level, a bundle takes its widest item, external or irreversible is human-only beside it" {
   local id
   id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'open the PR?')"

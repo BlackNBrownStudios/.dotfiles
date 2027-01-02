@@ -118,7 +118,7 @@ load 'common'
 
 @test "protected: the human's yes does not stand in for a second agent on the PR's other files" {
   protected_change 46 19
-  printf '%s\n' apps/actions-runner-controller/org-pool/heavy/kustomization.yaml .local/lib/judge.sh >"$NOTES_FIXTURE/files"
+  printf '%s\n' apps/actions-runner-controller/org-pool/heavy/kustomization.yaml .local/src/fleet/src/judge.rs >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item cap
   assert_failure 1
   assert_output --partial 'posted ask '
@@ -126,7 +126,7 @@ load 'common'
   run "$LAND" 42 --item cap
   assert_failure 5
   assert_output --partial 'the human approved it'
-  assert_output --partial 'review (it is critical work: the diff touches .local/lib/judge.sh'
+  assert_output --partial 'review (it is critical work: the diff touches .local/src/fleet/src/judge.rs'
   assert_equal "$(merges)" 0
 }
 
@@ -318,10 +318,10 @@ load 'common'
 
 @test "validate: a diff touching a Judge authority name does not merge; it queues one validate item and exits 5, and a re-run waits on it" {
   item crit
-  printf '%s\n' README.md .local/lib/judge.sh >"$NOTES_FIXTURE/files"
+  printf '%s\n' README.md .local/src/fleet/src/judge.rs >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
   assert_failure 5
-  assert_output --partial 'review (it is critical work: the diff touches .local/lib/judge.sh, a Judge authority name in'
+  assert_output --partial 'review (it is critical work: the diff touches .local/src/fleet/src/judge.rs, a Judge authority name in'
   assert_output --partial 'queued validate-crit-01234567'
   assert_equal "$(merges)" 0
   run agent-queue show validate-crit-01234567 --json
@@ -345,7 +345,7 @@ load 'common'
 # ar-9051: exit 5 parks the author's item in review, and the pass's landing takes it from there to done.
 @test "validate: exit 5 parks the author's item in review, and the landing after the validate item's pass lands it from review" {
   item crit
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   CLAUDE_CODE_SESSION_ID=s-author AGENT_QUEUE_ITEM=crit run "$LAND" 42 --item crit
   assert_failure 5
   run agent-queue show crit --json
@@ -367,7 +367,7 @@ load 'common'
 @test "validate: a lander's exit 5 on another session's item leaves that item running" {
   item crit
   fm crit 'sessions: s-author'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   CLAUDE_CODE_SESSION_ID=s-lander AGENT_QUEUE_ITEM=land-crit run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'queued validate-crit-01234567'
@@ -378,7 +378,7 @@ load 'common'
   forgejo
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
   item crit
-  echo '[{"filename":"README.md"},{"filename":".local/lib/judge.sh"}]' >"$NOTES_FIXTURE/fj.files"
+  echo '[{"filename":"README.md"},{"filename":".local/src/fleet/src/judge.rs"}]' >"$NOTES_FIXTURE/fj.files"
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'queued validate-crit-01234567'
@@ -424,10 +424,10 @@ load 'common'
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
   review_json success 'validate-crit-01234567: read the diff, tests green'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
   assert_success
-  assert_line --partial 'validate: pass from validate-crit-01234567 on 01234567 (it is critical work: the diff touches .local/lib/judge.sh'
+  assert_line --partial 'validate: pass from validate-crit-01234567 on 01234567 (it is critical work: the diff touches .local/src/fleet/src/judge.rs'
   assert_line 'landed #42'
   assert_equal "$(merges)" 1
 }
@@ -437,7 +437,7 @@ load 'common'
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
   review_json success 'validate-crit-01234567: fine'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   CLAUDE_CODE_SESSION_ID=s-coord run "$LAND" 42 --item crit
   assert_success
   run agent-queue show crit --json
@@ -448,7 +448,7 @@ load 'common'
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff, tests green'
   assert_success
   assert_line 'validate: posted review pass on 01234567 for validate-crit-01234567'
@@ -467,7 +467,7 @@ load 'common'
   fm crit 'sessions: s-author' 'validate: validate-crit-89abcdef'
   # fm's sed takes the value between slashes, so the slash in a PR ref is escaped
   vitem validate-crit-89abcdef crit 'review_pr: o\/r#43'
-  printf '%s\n' README.md .local/lib/judge.sh >"$NOTES_FIXTURE/files"
+  printf '%s\n' README.md .local/src/fleet/src/judge.rs >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit --partial
   assert_failure 5
   assert_output --partial 'queued validate-crit-01234567'
@@ -491,7 +491,7 @@ load 'common'
 # NEGATIVE CONTROL for the above: a lone PR (no --partial) files the bare brief.
 @test "validate: a PR run without --partial files a validate brief without it" {
   item crit
-  printf '%s\n' README.md .local/lib/judge.sh >"$NOTES_FIXTURE/files"
+  printf '%s\n' README.md .local/src/fleet/src/judge.rs >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'queued validate-crit-01234567'
@@ -505,7 +505,7 @@ load 'common'
   fm crit 'sessions: s-author' 'validate: validate-crit-89abcdef'
   vitem validate-crit-89abcdef crit 'review_pr: o\/r#43'
   vitem validate-crit-01234567 crit 'sessions: s-validator' 'review_pr: o\/r#42'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff, tests green'
   assert_success
   assert_line 'validate: posted review pass on 01234567 for validate-crit-01234567'
@@ -517,7 +517,7 @@ load 'common'
   local long=red-arc-org-light-no-data-the-home-healt v=validate-red-arc-org-lig-fd5f28-01234567
   item "$long"
   fm "$long" 'sessions: s-author'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item "$long"
   assert_failure 5
   assert_output --partial "queued $v"
@@ -549,7 +549,7 @@ EOF
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --note 'judge_conf drops an empty override'
   assert_failure 1
   assert_output --partial 'validate failed: validate-crit-01234567 failed #42 on 01234567; #42 stays open and crit is back in the queue'
@@ -572,7 +572,7 @@ EOF
   fm ar-1 'open_pr: o\/r#42'
   mv "$AGENT_QUEUE_DIR"/running/*-ar-1.md "$AGENT_QUEUE_DIR/review/"
   vitem validate-pr-o-r-42-01234567 pr-o-r-42 'sessions: s-validator'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-pr-o-r-42-01234567 run "$LAND" 42 --item pr-o-r-42 --verdict fail --note 'a stale cap'
   assert_failure 1
   assert_output --partial 'ar-1 is back in the queue with its findings (it owns #42 over pr-o-r-42, which stays as it is)'
@@ -590,7 +590,7 @@ EOF
   mkdir -p "$AGENT_QUEUE_DIR/done"
   mv "$AGENT_QUEUE_DIR"/running/*-validate-crit-aaaaaaaa.md "$AGENT_QUEUE_DIR/done/"
   vitem validate-crit-01234567 crit 'sessions: s-validator'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --note 'a stale cap'
   assert_failure 1
   assert_output --partial "validate: crit's validate: named validate-crit-aaaaaaaa, now validate-crit-01234567"
@@ -605,7 +605,7 @@ EOF
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-old'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   touch "$NOTES_FIXTURE/head.foreign"
   CLAUDE_CODE_SESSION_ID=s-old AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict fail --note old
   assert_failure 2
@@ -621,7 +621,7 @@ EOF
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   printf '%s' '[{"number":43,"repository":{"nameWithOwner":"o/p"},"body":"Work.\nItem: crit\n"},{"number":42,"repository":{"nameWithOwner":"o/r"},"body":"Item: crit"}]' >"$NOTES_FIXTURE/search.json"
   local plan="$SANDBOX/crit-plan.md"
   printf '## Phases\n- [-] 1. first: deferred\n- [ ] 2. second\n' >"$plan"
@@ -655,7 +655,7 @@ EOF
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   agent-queue set crit pr=o/p#43 >/dev/null
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff'
   assert_failure 2
@@ -670,7 +670,7 @@ EOF
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
   review_json failure 'validate-crit-01234567: judge_conf drops an empty override'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
   assert_failure 1
   assert_output --partial 'validate-crit-01234567 failed #42 on 01234567 (judge_conf drops an empty override): a fix is a new head'
@@ -681,7 +681,7 @@ EOF
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   AGENT_QUEUE_ITEM=crit run "$LAND" 42 --item crit --verdict pass --note ok
   assert_failure 2
   assert_output --partial "--verdict comes from the session of crit's validate item (validate-crit-01234567), not crit"
@@ -718,7 +718,7 @@ EOF
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
   review_json failure 'validate-crit-aaaaaaaa: keep one slug rule'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   # HEAD 01234567 is aaaaaaaa plus one merge of main, which git made itself
   printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
   run "$LAND" 42 --item crit
@@ -739,7 +739,7 @@ EOF
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   # HEAD 01234567 is aaaaaaaa plus one merge of main, which git made itself: the review still covers it
   printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
   run "$LAND" 42 --item crit
@@ -763,7 +763,7 @@ EOF
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
   review_json success 'validate-crit-aaaaaaaa: read the diff'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   # HEAD 01234567 is aaaaaaaa plus one merge of main whose tree is not git's own: the author resolved it by hand
   printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
   printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
@@ -787,7 +787,7 @@ EOF
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   printf 'Item: crit\nThe merge note names moved_map.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword the merge note'
   assert_failure 1
@@ -818,7 +818,7 @@ EOF
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   printf 'Item: crit\nbefore\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword'
   assert_failure 1
@@ -841,7 +841,7 @@ EOF
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   printf 'Item: crit\nbefore\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword'
   assert_failure 1
@@ -868,7 +868,7 @@ EOF
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   # HEAD 01234567 holds aaaaaaaa plus only main's commits (rev-list counts 0 of its own)
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict pass --note 'read the diff'
   assert_success
@@ -892,7 +892,7 @@ EOF
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'waits on validate-crit-01234567'
@@ -947,7 +947,7 @@ EOF
   vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
   review_json success 'validate-crit-aaaaaaaa: fine'
   touch "$NOTES_FIXTURE/head.foreign"
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'queued validate-crit-01234567'
@@ -973,7 +973,7 @@ EOF
   vitem validate-crit-01234567 crit
   mkdir -p "$AGENT_QUEUE_DIR/done"
   mv "$AGENT_QUEUE_DIR"/running/*-validate-crit-01234567.md "$AGENT_QUEUE_DIR/done/"
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'queued validate-crit-01234567'
@@ -987,7 +987,7 @@ EOF
   fm crit 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-hand'
   review_json success 'validate-crit-01234567: fine'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '.local/src/fleet/src/judge.rs\n' >"$NOTES_FIXTURE/files"
   CLAUDE_CODE_SESSION_ID=s-hand AGENT_QUEUE_ITEM=crit run "$LAND" 42 --item crit
   assert_failure 1
   assert_output --partial 'was worked by session s-hand, which also worked crit'

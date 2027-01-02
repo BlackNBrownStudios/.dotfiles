@@ -1,5 +1,5 @@
-//! A board row's `#<namespace>/<value>` tags, as `.local/lib/row-tags.sh` reads them for the bash
-//! tools (fleet-triage, project-stage-check and the bash walks): the Rust tools' one reader, which
+//! A board row's `#<namespace>/<value>` tags: their one reader, which
+//! fleet-triage, project-stage-check,
 //! the shepherd's budgets and fleet-dispatch's board walk share; and the `reopened:` stamp on its
 //! marker, which fleet-bench and the queue's already-finished check share. A row's owner is not read
 //! here: agent_core::rows::owner, the one parser notes-cli and fleet share.

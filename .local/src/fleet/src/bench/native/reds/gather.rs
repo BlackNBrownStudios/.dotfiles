@@ -66,7 +66,7 @@ fn quarantined(now: i64) -> Vec<String> {
         .collect()
 }
 
-/// board-keys.sh cause_key: a row's `cause:` token back to its key (`t.a:r`, `=HH` a byte, `+` a
+/// A row's `cause:` token back to its key (`t.a:r`, `=HH` a byte, `+` a
 /// space in r), as `<t>(<a>): <r>`; None for a token that is no cause.
 pub fn cause_key(c: &str) -> Option<String> {
     let re = Ere::new(r"^([a-z0-9A-F=-]+)\.([a-z0-9A-F=-]+):(.*)$");

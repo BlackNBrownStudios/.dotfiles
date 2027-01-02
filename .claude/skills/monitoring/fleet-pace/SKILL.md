@@ -65,7 +65,7 @@ The class column tells you how each consumer can be stopped:
 
 | Verdict | Meaning |
 |---|---|
-| HOLD | Over the high mark (load at 1.75x cores, or memory under 10% free, or memory stall (PSI some avg10) at 20% or more, which is swapping while MemAvailable still reads fine, or Tctl at 95 with load at 1.5x, or Tctl at 100 C (`FLEET_CRIT_TCTL`, `.local/lib/cpu-temp.sh`) at any load), or between the marks while a load hold is set (`agent-hold list --kind load`: a resource hold such as a dispatch pause or another host's bad RAM, and a desktop claim, say nothing about load) |
+| HOLD | Over the high mark (load at 1.75x cores, or memory under 10% free, or memory stall (PSI some avg10) at 20% or more, which is swapping while MemAvailable still reads fine, or Tctl at 95 with load at 1.5x, or Tctl at 100 C (`FLEET_CRIT_TCTL`) at any load), or between the marks while a load hold is set (`agent-hold list --kind load`: a resource hold such as a dispatch pause or another host's bad RAM, and a desktop claim, say nothing about load) |
 | CLEAR | A hold is set and the machine is under the low mark (load under 1x cores, memory at 25% free or more, stall under 5%, Tctl under 95 C, so a host held at the critical mark does not flap). Safe to send GO |
 | OK | Nothing held, nothing over the line |
 

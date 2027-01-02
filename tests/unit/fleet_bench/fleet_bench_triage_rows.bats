@@ -671,88 +671,6 @@ EOF
   assert_output 1
 }
 
-# key_of <row text>: group 1 of BOARD_KEY_ERE, the key board_upsert and the retire pass find the row by
-key_of() {
-  # shellcheck source=../../../.local/lib/board-keys.sh
-  . "$REPO_ROOT/.local/lib/board-keys.sh"
-  [[ $1 =~ $BOARD_KEY_ERE ]] && printf '%s\n' "${BASH_REMATCH[1]}"
-}
-
-@test "board keys: a watch row's key is its name and 'tripped since'" {
-  assert_equal "$(key_of 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy. #high')" 'check(watch): spend tripped since'
-}
-
-@test "board keys: an alert row's key is its alert, host and 'firing'" {
-  assert_equal "$(key_of 'check(alert): NodeDown hp-victus firing, alertmanager-fleet tripped since 2026-11-01, expected: -')" 'check(alert): NodeDown hp-victus firing'
-  assert_equal "$(key_of 'check(alert): NodeDown hp-victus firing since 2026-10-31, alertmanager-fleet tripped since 2026-11-01, expected: -')" 'check(alert): NodeDown hp-victus firing'
-}
-
-@test "board keys: a red row's key is its item, one word or two, and 'is red'" {
-  assert_equal "$(key_of 'check(red): watch voice-puck is red')" 'check(red): watch voice-puck is red'
-  assert_equal "$(key_of 'check(red): voice-puck is red')" 'check(red): voice-puck is red'
-  assert_equal "$(key_of 'check(red): watch voice-puck is red since 2026-12-14 #low')" 'check(red): watch voice-puck is red'
-}
-
-@test "board keys: a flipped-red watch row's key carries its row prefix, name and trip day" {
-  assert_equal "$(key_of 'fix(tests): flake-json-stale flipped red 2026-11-30, expected: flake.json is fresh. #high')" 'fix(tests): flake-json-stale flipped red 2026-11-30'
-}
-
-@test "board keys: key_watch names the watch in either watch row shape, and nothing in another row" {
-  . "$REPO_ROOT/.local/lib/board-keys.sh"
-  assert_equal "$(key_watch 'check(watch): spend tripped since 2026-11-01, expected: -')" spend
-  assert_equal "$(key_watch 'fix(tests): playground-false-red flipped red 2026-11-30, expected: -')" playground-false-red
-  run key_watch 'fix(hold): liveness-179 went red after cleanup merges nc-76'
-  assert_failure
-}
-
-@test "board keys: key_cause writes a key as a readable cause that cause_key reads back, and refuses one past CAUSE_MAX" {
-  . "$REPO_ROOT/.local/lib/board-keys.sh"
-  assert_equal "$(key_cause 'check(watch): spend tripped since')" 'check.watch:spend+tripped+since'
-  assert_equal "$(key_cause 'fix(unit): agentctl@gc.service failed')" 'fix.unit:agentctl@gc.service+failed'
-  local k
-  for k in 'check(watch): spend tripped since' 'fix(logs): fleet-dispatch error 5311afbe:' 'check(alert): a+b=c x--y h\xc3\xa9llo firing'; do
-    k=$(printf '%b' "$k")
-    assert_equal "$(cause_key "$(key_cause "$k")")" "$k"
-  done
-  # no cause carries "--", the notes marker's end
-  run key_cause 'check(alert): x--y firing'
-  refute_output --partial -- '--'
-  run key_cause "check(watch): $(printf 'x%.0s' {1..130}) tripped since"
-  assert_failure
-  # one key is one cause in every locale: a UTF-8 process lowercases no byte the C locale keeps
-  k=$(printf '%b' 'check(alert): \xc3\x89t\xc3\xa9 x firing')
-  assert_equal "$(LC_ALL=en_US.UTF-8 key_cause "$k")" "$(LC_ALL=C key_cause "$k")"
-}
-
-@test "board keys: a lesson guard row's key ends at its hash's colon" {
-  assert_equal "$(key_of 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps')" 'check(lesson): guard 0a1b2c3d:'
-}
-
-@test "board keys: a hold row's key is its name and 'went red'" {
-  assert_equal "$(key_of 'fix(hold): liveness-179 went red after cleanup merges nc-76 (pr 1 at abc)')" 'fix(hold): liveness-179 went red'
-}
-
-@test "board keys: a log row's key ends at its signature's colon" {
-  assert_equal "$(key_of 'fix(logs): alpha error 8b645240: alpha: queue item x may not spill')" 'fix(logs): alpha error 8b645240:'
-}
-
-@test "board keys: a unit row's key is its unit and 'failed'" {
-  assert_equal "$(key_of 'fix(unit): foo.service failed: exit-code #high')" 'fix(unit): foo.service failed'
-}
-
-@test "board keys: a runner row's key is its name and 'is'" {
-  assert_equal "$(key_of 'fix(runner): beta is FAILED: 2026-10-30 why: no answer block #high')" 'fix(runner): beta is '
-}
-
-@test "board keys: a typed row someone wrote is no key, so the triager may rewrite it" {
-  run key_of 'fix(logs): rotate the dream logs weekly #size/s'
-  assert_failure
-  run key_of 'fix(unit): the pane timer misses a beat'
-  assert_failure
-  run key_of 'fix(unit): tests failed on CI and nobody noticed'
-  assert_failure
-}
-
 @test "triage: a runner row keeps a reason whose cause sits past 100 characters (ar-9301)" {
   triage_setup
   mkdir -p "$AGENTCTL_STATE_DIR/beta"
@@ -782,7 +700,7 @@ key_of() {
   local line n=0
   while IFS= read -r line; do
     [[ $line == fleet-bench:* ]] && continue
-    [ -n "$(key_of "$line")" ] || fail "fleet-bench filed a row the triager would rewrite: $line"
+    [[ $(caused "$line" ar-1) == *' cause:'* ]] || fail "fleet-bench filed a row the triager would rewrite: $line"
     n=$((n + 1))
   done <<<"$output"
   assert_equal "$n" 4

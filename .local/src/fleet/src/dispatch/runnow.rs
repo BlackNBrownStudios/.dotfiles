@@ -1,4 +1,4 @@
-//! The queue reads of fleet-dispatch that jq decided (lib/human-ask.sh's `fresh_ask`, `runs_now`) and
+//! The queue reads of fleet-dispatch that jq once decided (`fresh_ask`, `runs_now`) and
 //! the chain test (plan P130): the order a pass starts items in and the high items queued too long.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); each reads the queue

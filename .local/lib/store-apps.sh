@@ -9,6 +9,8 @@
 #   store_fetch <url> <token> <out> [query-body-file]
 #                                  the HTTP status of a read, its body in <out>, 429 and 5xx retried
 #   store_api_error <file>         the error text Apple or Google answered with, else empty
+#   uri_enc <text>                 the text percent-encoded for one URL query value or path segment
+#   JQ_EPOCH                       a jq `epoch` def: an ISO time with its offset, to epoch seconds
 #   tool_mode [arg]                MODE of a tool whose one argument is [--json] or publish: json, or
 #                                  publish; help is the tool's `usage 0`, anything else its `usage`
 #   tool_scratch                   TMP, a scratch dir the EXIT trap removes
@@ -22,6 +24,18 @@
 # Each product's store targets (`trackers.<p>.targets[].live`: steam.app, play.package,
 # testflight.app), the list release-state probes. store-reviews and store-sales read their
 # stores for exactly these apps. A product not visible on this machine's profile is left out.
+
+uri_enc() { jq -rn --arg s "$1" '$s|@uri'; }
+
+# JQ_EPOCH: a jq def, an ISO time with its offset (Z, +HH:MM, or +HHMM; fractional seconds too)
+# to epoch seconds. A time with no offset reads as UTC; null when its first 19 characters are not a date and
+# time. jq's own date parsers ignore the offset. The `iso-time` row in .config/fact-owners/owners.json fails a hand-built
+# offset sum anywhere else.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+JQ_EPOCH='def epoch: if . == null or . == "" then null else
+    (.[0:19] + "Z" | fromdateiso8601? // null) as $u | if $u == null then null else
+    $u - ((.[19:] | capture("(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2})")
+           | (if .s == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60)) // 0) end end;'
 
 store_apps() {
   local map

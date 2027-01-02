@@ -56,7 +56,7 @@ judge_fixture() {
   export AGENT_ASK_ROOT="$HOME/.agent/asks" SO_VERDICTS="$HOME/.agent/dispatch/verdicts.jsonl"
   export AGENTCTL_CALLS="$HOME/.local/state/agentctl/calls.jsonl"
   mkdir -p "$AGENT_ASK_ROOT/demo" "${SO_VERDICTS%/*}" "${AGENTCTL_CALLS%/*}"
-  # judged_at as agent-ask writes it (fmt.sh now_iso): a basic offset, no colon
+  # judged_at as agent-ask writes it (now_iso): a basic offset, no colon
   printf '%s\n' 'id: ask-1' 'project: demo' 'question: open the PR?' 'judge: take-recommend' \
     'judge_rule: ship_deploy' 'judge_reason: landing is standing authorization' 'judge_level: repo' \
     'judge_call: c1' 'judged_at: 2026-10-19T10:00:00-0700' > "$AGENT_ASK_ROOT/demo/ask-1.md"

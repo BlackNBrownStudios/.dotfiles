@@ -16,8 +16,8 @@ use std::process::Command;
 const LOW_CPU_WEIGHT: &str = "CPUWeight=1";
 
 /// The user units that are agent batch work: the tmux pane scopes, the agent session scopes
-/// (claude-acct scope) and the agentctl units, as `prefix*suffix` globs: lib/agent-units.sh
-/// AGENT_BATCH_UNITS for the bash readers, held equal by tests/unit/agent_units.bats.
+/// (claude-acct scope) and the agentctl units, as `prefix*suffix` globs. The
+/// scopes `host_marks::PANE_SCOPES` names are among them.
 const BATCH_UNITS: &[(&str, &str)] = &[
     ("tmux-spawn-", ".scope"),
     ("agent-", ".scope"),
@@ -253,6 +253,14 @@ pub(super) fn lower(ctx: &Ctx, args: &[String]) -> Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_pane_scope_is_batch_work() {
+        for g in crate::host_marks::PANE_SCOPES {
+            assert!(batch_unit(&g.replace('*', "1")), "{g}");
+        }
+        assert!(!batch_unit("foot.service"));
+    }
 
     #[test]
     fn the_batch_unit_on_the_path_wins_over_an_inner_one() {

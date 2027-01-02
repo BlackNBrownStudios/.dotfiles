@@ -272,7 +272,7 @@ have_toolchain() { "$REPO/tests/rust.sh" --toolchain-ready; }
 # The tests/ files realrepo copies beside tests/lint*: what the lint helpers import or run, and the fixtures they read.
 REALREPO_TESTS=(cpus.sh ratchet_git.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-changed.sh rust-inputs.txt rust-toolchain)
 # The tree files outside tests/ the real lint reads or imports.
-REALREPO_TREE=(.config/fleet-dispatch/gates.tsv .local/lib/dotfiles-repos.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/dotfiles_tree.py .local/lib/shape_conf.py)
+REALREPO_TREE=(.config/fleet-dispatch/gates.tsv .local/lib/dotfiles-repos.sh .config/agent-stores/stores.json .local/lib/rust_tests.py .local/lib/dotfiles_tree.py .local/lib/shape_conf.py)
 # realrepo: the repo's real lint and rust tools over a one-crate fixture.
 realrepo() {
   mkrepo
@@ -498,10 +498,10 @@ PY
   git -C "$W" add committed.sh && git -C "$W" commit -qm branch
   printf '#!/usr/bin/env bash\necho staged\n' >"$W/staged.sh"
   git -C "$W" add staged.sh
-  printf '# edited\n' >>"$W/.local/lib/fmt.sh"
+  printf '# edited\n' >>"$W/.local/lib/dotfiles-repos.sh"
   (cd "$W" && LINT_SHELLCHECK_BIN="$W/sc" tests/lint.sh --changed)
   run bash -c 'grep -v "^-" "$1" | LC_ALL=C sort' _ "$CALLS"
-  assert_output $'.local/lib/fmt.sh\ncommitted.sh\nstaged.sh'
+  assert_output $'.local/lib/dotfiles-repos.sh\ncommitted.sh\nstaged.sh'
   : >"$CALLS"
   run --separate-stderr bash -c 'cd "$1" && LINT_SHELLCHECK_BIN="$1/sc" tests/lint.sh committed.sh' _ "$W"
   assert_failure 2

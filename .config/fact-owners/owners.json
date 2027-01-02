@@ -201,7 +201,7 @@
     },
     {
       "fact": "`admission`: Whether a `kblab item add` may start an item or only files a board row (only the board fills the queue; agent-queue/docs/admission.md \"Admission\" says who may add)",
-      "writer": "`.local/src/fleet/src/queue/add.rs:pulls` (also `.local/src/fleet/src/queue/admission.rs:pull_ok`, `.local/lib/caller.sh:caller_pull`, `.local/lib/caller.sh:caller_start`, `.local/lib/caller.sh:caller_land`, `.local/src/fleet/src/queue/addrun.rs:story_owed`, `.local/src/fleet/src/queue/addsteps.rs:landing_after`)",
+      "writer": "`.local/src/fleet/src/queue/add.rs:pulls` (also `.local/src/fleet/src/queue/admission.rs:pull_ok`, `.local/src/fleet/src/queue/addrun.rs:story_owed`, `.local/src/fleet/src/queue/addsteps.rs:landing_after`)",
       "home": "`~/.local/src/agent-queue/docs/admission.md` \"Admission\", its May add list",
       "copy": "`^[[:space:]]*(pull_ok|caller_pull|caller_hand|caller_land)\\(\\)|\\$\\{AGENT_QUEUE_PULL` (a second admission function, or a second reader of the pull flag; an inline test under another name is left to the caller test below, and skill-drift's ADMIT is pinned to this one)",
       "lock": "-",
@@ -210,11 +210,11 @@
     },
     {
       "fact": "`caller`: Who is calling right now: human, session, dispatch, land, machine or unknown, derived by agent-core's `agent-panel caller --json` from the process cgroup and the nearest agent ancestor's `/proc` environ (a claude's `sessions/<pid>.json` too; Codex, opencode and agy are agents, never the human), so a caller cannot set it; a mac-mini (no /proc) and a walk that did not see every ancestor (a sandbox with its own PID namespace, or `docker exec`; what a container's own systemd started is seen whole) are unknown, which is board-only and never falls back to the environment",
-      "writer": "`.local/src/agent-core/src/caller.rs:current` (`.local/lib/caller.sh:caller_load` caches it for shell; notes-cli's ptask writer calls the crate)",
+      "writer": "`.local/src/agent-core/src/caller.rs:current` (notes-cli's ptask writer calls the crate)",
       "home": "the process tree and cgroup, through those",
-      "copy": "`\"\\$\\{CLAUDE_CODE_ENTRYPOINT:-\\}\" *!?=|^[[:space:]]*(hand_caller|headless_run|human_at_hand|human_session)\\(\\)` (a second test of how claude was started, or a decider of its own beside caller.sh)",
+      "copy": "`\"\\$\\{CLAUDE_CODE_ENTRYPOINT:-\\}\" *!?=|^[[:space:]]*(hand_caller|headless_run|human_at_hand|human_session)\\(\\)` (a second test of how claude was started, or a decider of its own)",
       "lock": "-",
-      "pinned": "`caller: the board's own pull is dispatch, land, or the human running a board tool by hand`, `a_session_a_headless_run_and_an_unknown_caller_are_never_the_humans_hand`, `a_codex_or_opencode_ancestor_is_an_agent_never_the_human`, `a_walk_that_ends_at_another_namespaces_pid_1_is_unknown`",
+      "pinned": "`the_caller_predicates_read_kind_and_tool`, `a_session_a_headless_run_and_an_unknown_caller_are_never_the_humans_hand`, `a_codex_or_opencode_ancestor_is_an_agent_never_the_human`, `a_walk_that_ends_at_another_namespaces_pid_1_is_unknown`",
       "debt": "-"
     },
     {
@@ -227,12 +227,12 @@
       "debt": "-"
     },
     {
-      "fact": "Whether the human asked for this work, or is the one adding: `from` human, a #requested row whose `asker` is not an agent, the caller kind (`agent-panel caller`; the item tests live in jq for dispatch and in Rust for agent-queue's cancel guard)",
-      "writer": "`.local/lib/human-ask.sh:HUMAN_ASK_JQ` (its jq defs requested, human_ask and fresh_ask; also `.local/src/fleet/src/queue/hold.rs:human_work` and `.local/src/fleet/src/queue/tags.rs:requested`; a missing from is the human's in `.local/src/fleet/src/queue/order.rs:human_from`)",
+      "fact": "Whether the human asked for this work, or is the one adding: `from` human, a #requested row whose `asker` is not an agent, the caller kind (`agent-panel caller`)",
+      "writer": "`.local/src/fleet/src/queue/order.rs:human_ask` (also `.local/src/fleet/src/queue/hold.rs:human_work`, `.local/src/fleet/src/queue/tags.rs:requested` and `.local/src/fleet/src/dispatch/runnow.rs:fresh_ask`; a missing from is the human's in `.local/src/fleet/src/queue/order.rs:human_from`)",
       "home": "an item's `from`, `tags`, `asker` and `asked`, and the add's caller kind (`caller_at_hand`)",
       "copy": "`^[[:space:]]*(human_at_hand|human_work|requested_tag|human_session)\\(\\)|def (human_ask|fresh_ask|human_from|human_urgent_item|human_plan_item)\\b|\\(\\.from // \"human\"\\) == \"human\"` (a second answer to who asked: a shell function or a jq def of its own, or an inline from-human test)",
       "lock": "-",
-      "pinned": "`human_ask: the jq requested def and Rust tags::requested answer one tag table`, `requested_answers_the_shared_tag_table`, `human_ask: negative control, a jq def that drifts from the truth table fails it`",
+      "pinned": "`requested_answers_the_shared_tag_table`, `a_fresh_ask_is_a_human_ask_asked_inside_the_window`",
       "debt": "-"
     },
     {
@@ -308,12 +308,12 @@
       "debt": "-"
     },
     {
-      "fact": "`end-reasons`: Which run ends say nothing about the model (`UNRATED_ENDS`; the other ends and the move causes are in the same lib)",
-      "writer": "`.local/src/fleet/src/queue/moveverbs.rs:unrated_end` (bash reads the list from end-reasons.sh)",
+      "fact": "`end-reasons`: Which run ends say nothing about the model (`UNRATED_ENDS`; the other ends and the move causes are in the same file)",
+      "writer": "`.local/src/fleet/src/queue/moveverbs.rs:unrated_end`",
       "home": "`UNRATED_ENDS` in `.local/lib/end-reasons.conf`",
       "copy": "generated: a quoted list of 3 or more of its words outside that file (the private model-lane's `VOIDABLE`, a classifier's own list of ends)",
       "lock": "-",
-      "pinned": "`end-reasons.sh: the ends that say nothing about the model, one list for every reader`",
+      "pinned": "`end-reasons.conf: the ends that say nothing about the model, one list for every reader`",
       "debt": "-"
     },
     {
@@ -417,7 +417,7 @@
     },
     {
       "fact": "`priority`: A row's priority word and rank (`#urgent` 0, `#high` 1, bare normal 2, `#low` 3)",
-      "writer": "`.local/lib/priority.sh:prio_rank`",
+      "writer": "`.local/src/agent-core/src/priority.rs:rank`",
       "home": "`.config/priority/priorities.json` (the words in rank order and the default of an untagged row)",
       "copy": "`\\*['\"]#(urgent|high)['\"]\\*|urgent\\) [^;]*;; *(high|normal|low)\\)|(high[|]urgent|urgent[|]high)\\) echo` (a second tag-to-rank or word-to-rank map; agent-notify's page level and watch-companion-loop's level_rank share the words and are a separate fact, a notify level)",
       "lock": "-",
@@ -453,7 +453,7 @@
     },
     {
       "fact": "`iso-time`: An ISO time with its UTC offset read back to epoch seconds in jq (`now_iso` writes `-0800`, `date -Iseconds` `-08:00`, Rust stamps and Claude a `Z`); jq's own date parsers ignore the offset",
-      "writer": "`.local/lib/fmt.sh:now_iso` (the stamp it reads back)",
+      "writer": "`.local/lib/store-apps.sh:JQ_EPOCH`",
       "home": "`JQ_EPOCH` in that file",
       "copy": "`tonumber\\) ?\\* ?3600|\\+00:00\\$\"; ?\"Z\"` (an offset sum built by hand, or a parse that takes only UTC: the copies split on `-0800` against `-08:00`, one drops a `Z`, one reads `-0800` 8 hours off)",
       "lock": "-",

@@ -107,7 +107,7 @@ pub(super) fn row_id(v: &Value) -> [String; 3] {
     ["project", "owner", "key"].map(|f| v.at(f).to_json())
 }
 
-/// The row-key regexes of lib/board-keys.sh.
+/// The row-key regexes of `crate::board_keys`.
 pub(super) struct Keys {
     key: Ere,
     tags: Ere,

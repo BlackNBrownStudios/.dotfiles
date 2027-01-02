@@ -232,7 +232,7 @@ archive) mkdir -p "$NOTES_FIXTURE/tree"; out=-; [ "$3" != -o ] || out=$4; tar -C
 # <merge base> HEAD is catch-up's own_files, which head.files below answers.
 # --diff-filter=D (the overlay gate's read of the files a landing deletes, docs::gone): none, as this PR deletes no file.
 diff) case "$*" in *' --diff-filter=D '*) exit 0 ;; *' 5eedbase5eedbase HEAD') ;; *' --name-only '*)
-  case "${*: -1}" in origin/main) cat "$NOTES_FIXTURE/base.diff" 2>/dev/null ;; *) echo .local/lib/judge.sh ;; esac; exit 0 ;; esac
+  case "${*: -1}" in origin/main) cat "$NOTES_FIXTURE/base.diff" 2>/dev/null ;; *) echo .local/src/fleet/src/judge.rs ;; esac; exit 0 ;; esac
   # --no-renames -U0 --no-color is the overlay gate's read of the definitions a landing deletes (docs::gone); overlay.patch answers it
   case "$*" in *' --no-renames -U0 --no-color '*) cat "$NOTES_FIXTURE/overlay.patch" 2>/dev/null; exit 0 ;; esac
   case "$*" in *' -U0 '*)

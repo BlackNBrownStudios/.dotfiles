@@ -431,10 +431,10 @@ FAKE
   # An ask naming the judge's own authority is the human's, whatever a check says: one posted before
   # that rule (its question edited in here, since post now makes it an approval) is refused too.
   id="$("$AGENT_ASK" post --project demo 'may I widen the gate?' 2>/dev/null)"
-  sed -i 's/^question: .*/question: may I widen judge.sh so it answers approvals?/' "$(ask_file "$id")"
+  sed -i 's/^question: .*/question: may I widen judge.rs so it answers approvals?/' "$(ask_file "$id")"
   AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md" run "$AGENT_ASK" check "$id" true
   assert_failure 2
-  assert_output --partial "names judge.sh"
+  assert_output --partial "names judge.rs"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
   # An ask that only waits on a build is refused, naming the ci/ gate; one only a person can end files (ar-13254).

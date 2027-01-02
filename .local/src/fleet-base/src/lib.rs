@@ -30,6 +30,8 @@ pub use agent_core::sha256;
 /// The usage error (sysexits EX_USAGE), every front's.
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
+/// A model call that stopped at its per-call cap (agentctl-run); a batching caller halves its next batch.
+pub const EX_CAPPED: i32 = 76; // mechanism: an exit contract between agentctl-run and its callers
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
 /// pause: the busy window is one fork-to-exec of another thread, short unless that thread is

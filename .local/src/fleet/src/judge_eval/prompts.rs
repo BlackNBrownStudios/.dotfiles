@@ -152,7 +152,7 @@ impl Ctx {
             )
         };
         let ctx = Ctx {
-            hard_stops: agent_core::shlib::judge_words("HARD_STOPS"),
+            hard_stops: crate::judge::hard_stops(),
             call_dirs,
         };
         (ctx, note)

@@ -1,4 +1,4 @@
-//! `agent-core judge <verb>`: the verbs judge.sh's functions wrap, over [`crate::judge`].
+//! `agent-core judge <verb>`: a policy's reads for the bats, over [`crate::judge`].
 //!
 //! - `rules POLICY`: the policy's rule ids, one a line
 

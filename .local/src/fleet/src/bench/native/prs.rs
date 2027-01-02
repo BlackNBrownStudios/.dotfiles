@@ -518,7 +518,7 @@ fn prs_json(t: i64) -> Result<Value, String> {
 
 /// `fleet-bench prs [--json | --check stranded|blocked|queued|aged|branches]`: the fleet's open PRs and
 /// which ones stall. --check prints one `RED <line>` per PR or branch in that class, so a Sentinel
-/// quarantine covers each one (sentinel-watch.sh watch_uncovered, ar-9657), and exits 1 when any
+/// quarantine covers each one (`fleet-bench store watch-uncovered`, ar-9657), and exits 1 when any
 /// is; 2 when GitHub, Forgejo or the queue cannot be read, or (blocked) GitHub has not yet computed
 /// whether a PR that would be blocked on a conflict conflicts and no PR is RED.
 pub fn prs(args: &[String]) -> i32 {

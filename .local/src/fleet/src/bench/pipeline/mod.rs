@@ -70,7 +70,7 @@ use crate::bench::vals::{n as num, s as st};
 use fleet_base::json::{self, num_or_null as or_null, Value};
 use std::cmp::Ordering;
 
-/// fmt.sh's `epoch` (live.rs) on a value: None for null or a non-string.
+/// JQ_EPOCH's `epoch` (live.rs) on a value: None for null or a non-string.
 pub(crate) fn epoch(v: &Value) -> Option<i64> {
     v.as_str().and_then(fleet_base::clock::epoch)
 }

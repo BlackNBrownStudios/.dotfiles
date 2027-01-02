@@ -380,9 +380,9 @@ calls() { { grep -vc "$PROBES" "$BATS_TEST_TMPDIR/real.log" || true; } 2>/dev/nu
   assert_success
 }
 
-@test "budget: the reserve is lib/gh-budget.sh's, GH_BUDGET_RESERVE wins, and one not a number defers nothing and says so" {
+@test "budget: the reserve is 1000, GH_BUDGET_RESERVE wins, and one not a number defers nothing and says so" {
   echo "40 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
-  # the lib's 1000 holds when the env names none: 40 calls left is under it
+  # the default holds when the env names none: 40 calls left is under it
   run -75 as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
   assert_output --partial 'under the 1000 kept'
   # the env wins: 10 puts 40 above the reserve, so the read goes through

@@ -1,5 +1,5 @@
-//! The priority words, read from `.config/priority/priorities.json`, the one table the shell
-//! (`.local/lib/priority.sh`) reads too (docs priority.md). A rank is the index of the word, so 0
+//! The priority words, read from `.config/priority/priorities.json`, the one table
+//! (docs priority.md). A rank is the index of the word, so 0
 //! is the most urgent. A caller that wants the other order flips the comparison, never the table.
 //!
 //! The scales that keep their own words are not this table: a watch severity, a runner's

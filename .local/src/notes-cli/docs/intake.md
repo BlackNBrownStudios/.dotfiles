@@ -128,7 +128,7 @@ A later sweep replays a kept answer too. The agent-web Intake view is the human'
 - Per line, oldest first, one model call reads the line, its board's open rows and, read-only, the project's code, and writes the row with `goal:`, `approach:` and `check:` lines and a size. `ptask file --as` files it under the epic the plan names; work of more than one PR becomes rows under it.
 - A line the model names the twin of one of those open rows (`twin: <id>`) joins that row through `ptask file --dup` and leaves the Inbox, recorded planned, once the board's own twin check (`project_tasks::twins`) finds that row for the line too; a held line, or a twin the check does not confirm, is never joined.
 - A plan it cannot write, or a row the gate refuses, is recorded refused and not asked again until its words change. A session's line refused by the door, the gate and `notes improve`, or briefless (`needs info`), is dropped from the Inbox as `refused: <why>`.
-- A line sized L, XL or `#plan` stays for its shaping session (`SHAPE_TAG_ERE`, `lib/board-keys.sh`).
+- A line sized L, XL or `#plan` stays for its shaping session (`shaped`, notes-cli `src/triage/route.rs`).
 - A line typed `#plan` with no `#go` is filed planned and unsplit, then held: dispatch opens it as a plan-mode session that waits on the person's approval.
 - `--backfill` writes only the missing brief keys of the feed's `unbriefed` rows.
 

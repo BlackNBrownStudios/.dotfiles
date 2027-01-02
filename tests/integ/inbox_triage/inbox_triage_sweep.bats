@@ -101,7 +101,7 @@ load 'common'
 @test "a call stopped at its per-call cap halves the batch and the next pass asks again at that size" {
   sheet '- one\n- two\n- three\n- four\n- five\n' ''
   answer '{"n": 1, "action": "skip", "why": "a note"}' '{"n": 2, "action": "skip", "why": "a note"}'
-  # Capped (exit-codes.sh's EX_CAPPED) on any call of more than two lines.
+  # Capped (fleet-base's EX_CAPPED) on any call of more than two lines.
   printf '%s\n' '#!/usr/bin/env bash' 'echo called >> "$NOTES_FIXTURE/model.log"' 'cat > "$NOTES_FIXTURE/prompt.txt"' \
     'if [ "$(grep -cE "^[0-9]+\. \[" "$NOTES_FIXTURE/prompt.txt")" -gt 2 ]; then exit 76; fi' \
     'cat "$NOTES_FIXTURE/model.out"' >"$SANDBOX/bin/model-stub"

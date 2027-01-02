@@ -3,7 +3,7 @@
 //! `triage --route` and `--coverage` readers fleet-triage answers with. The route table
 //! (`TRIAGE_ROUTES`) and a watch's `fault:` are POSIX EREs, matched by libc's regcomp as bash's `=~`
 //! matched them (fleet_base::ere). fleet-triage, native/reds and hub-core
-//! call them in process; sentinel-manifest asks `store watch-fault` (cli).
+//! call them in process; sentinel-manifest asks `store watch-row` (cli).
 
 mod coverage;
 
@@ -60,6 +60,12 @@ fn reads_back(row: &str) -> bool {
         && md::row_title(&line) == "x"
 }
 
+/// Whether a manifest's `row:` may name the row a trip files: a type and area the row grammar reads back,
+/// and not a prefix another row kind owns.
+pub fn row_admits(row: &str) -> bool {
+    !Ere::new(WATCH_ROW_RESERVED_ERE).is_match(row) && reads_back(row)
+}
+
 /// The rest of a manifest's first line opening `<key>:`, the leading space dropped (each awk reader's
 /// `/^key:/ { sub(/^key:[[:space:]]*/, "") ... exit }`).
 pub(crate) fn manifest_value(path: &str, key: &str) -> Option<String> {
@@ -95,7 +101,6 @@ pub struct Ctx {
     pub alert_watch: String,
     pub notes: String,
     pub key_ere: Ere,
-    pub reserved_ere: Ere,
     table: Option<Vec<Line>>,
     notes_cache: HashMap<String, String>,
 }
@@ -111,7 +116,6 @@ impl Ctx {
         alert_watch: &str,
         notes: &str,
         key_ere: &str,
-        reserved_ere: &str,
     ) -> Ctx {
         Ctx {
             routes: routes.into(),
@@ -122,7 +126,6 @@ impl Ctx {
             alert_watch: alert_watch.into(),
             notes: notes.into(),
             key_ere: Ere::new(key_ere),
-            reserved_ere: Ere::new(reserved_ere),
             table: None,
             notes_cache: HashMap::new(),
         }
@@ -146,7 +149,6 @@ impl Ctx {
             &s("TRIAGE_ALERT_WATCH")?,
             &s("BENCH_NOTES_CMD")?,
             WATCH_KEY_ERE,
-            WATCH_ROW_RESERVED_ERE,
         ))
     }
 
@@ -183,7 +185,7 @@ impl Ctx {
     }
 
     /// watch_row: a manifest's `row: <type>(<area>)`, quotes and a comment dropped; nothing when it
-    /// has none or watch_row_ok refuses it (a reserved prefix, or not read back as that type and
+    /// has none or `row_admits` refuses it (a reserved prefix, or not read back as that type and
     /// area by the row grammar).
     pub fn watch_row(&self, watch: &str) -> String {
         let Some(v) = manifest_value(&self.manifest(watch), "row") else {
@@ -194,10 +196,7 @@ impl Ctx {
             .filter(|c| *c != '"' && *c != '\'')
             .collect();
         let r = r.trim_end_matches(is_space).to_string();
-        if r.is_empty() || self.reserved_ere.is_match(&r) {
-            return String::new();
-        }
-        if reads_back(&r) {
+        if row_admits(&r) {
             r
         } else {
             String::new()
@@ -785,9 +784,9 @@ mod tests {
             Some("deploy")
         );
         assert_eq!(c.key_watch("fix(x): deploy failed"), None);
-        assert!(c.reserved_ere.is_match("check(watch)"));
-        assert!(c.reserved_ere.is_match("fix(hold)"));
-        assert!(!c.reserved_ere.is_match("fix(spend)"));
+        assert!(!row_admits("check(watch)"));
+        assert!(!row_admits("fix(hold)"));
+        assert!(row_admits("fix(spend)"));
     }
 
     fn routes(s: &Scratch, lines: &[&str]) {

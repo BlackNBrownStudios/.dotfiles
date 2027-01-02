@@ -1,6 +1,6 @@
 # Admission
 
-What may go into the queue, what may go onto a board, and what pauses or exempts either. The code is `.local/src/fleet/src/queue/{add,addrun,admit,admission,tallies}.rs` (the queue side), `.local/lib/caller.sh` (the shell side of the caller test) and `.local/src/notes-cli/src/{gate,admission}.rs` and `project_tasks/{cause,intake,filing,continues}.rs` (the board side). The board it feeds is [board.md](board.md); the writer classes are in [doors.md](doors.md).
+What may go into the queue, what may go onto a board, and what pauses or exempts either. The code is `.local/src/fleet/src/queue/{add,addrun,admit,admission,tallies}.rs` (the queue side) and `.local/src/notes-cli/src/{gate,admission}.rs` and `project_tasks/{cause,intake,filing,continues}.rs` (the board side). The board it feeds is [board.md](board.md); the writer classes are in [doors.md](doors.md).
 
 ## Admission
 

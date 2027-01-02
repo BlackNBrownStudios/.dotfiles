@@ -329,7 +329,7 @@ fn a_look_with_no_answer_is_recorded_so_it_waits_for_the_person() {
         asked("why", &arm("agentctl-run", "echo hm")),
         (1, 0, 1, none)
     );
-    let capped = super::super::capped();
+    let capped = fleet_base::EX_CAPPED;
     let (rc, answered, _, why) = asked("why", &arm("agentctl-run", &format!("exit {capped}")));
     let want = noted("the answer call stopped at the per-call cap");
     assert_eq!((rc, answered, why), (capped, 0, want));

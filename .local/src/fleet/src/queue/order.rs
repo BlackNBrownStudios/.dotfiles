@@ -23,7 +23,7 @@
 //! The human's own place (`pos:`, a number on a queued item, set by a drag in agent-web's table)
 //! ranks right after the reds and before urgent: placed items by pos, then every item never placed in
 //! the order below. A red outranks a place and urgent on purpose: the human's rule is that anything
-//! broken goes first. The human's own asks (human_ask, lib/human-ask.sh: a #requested item whose asker
+//! broken goes first. The human's own asks (human_ask: a #requested item whose asker
 //! is not an agent) rank after urgent and sprint and before every unasked high, whatever priority they
 //! carry (plan snug-bentley P3, the human's 2026-11-28 start order: urgent, then requested, then high).
 //! Inside its tier a ready urgent or high chain successor (chain_high, by the
@@ -225,7 +225,8 @@ pub(crate) fn human_from(it: &Value) -> bool {
     it.or("from", &Value::Str("human".into())).as_str() == Some("human")
 }
 
-/// lib/human-ask.sh `human_ask`: a #requested item whose asker is not an agent.
+/// The human asked for this item: a #requested one whose asker is not an agent (an agent's own
+/// proposal the human never said yes to carries `asker: agent`).
 pub(crate) fn human_ask(it: &Value) -> Result<bool, String> {
     let tags = format!(" {} ", str_or_empty(it, "tags")?);
     if !(tags.contains(" requested ") || tags.contains(" #requested ")) {
@@ -1258,16 +1259,6 @@ mod tests {
         assert!(!count_line(r#"{"a":1.5}"#));
         assert!(!count_line(r#"{"":1}"#));
         assert!(!count_line("{"));
-    }
-
-    /// The port of human_ask mirrors the jq def fleet-dispatch still reads; this fails when the
-    /// def changes, so both change together.
-    #[test]
-    fn the_ported_jq_defs_are_unchanged() {
-        let ask = include_str!("../../../../lib/human-ask.sh");
-        assert!(ask
-            .contains(r#"def requested: ((" " + (.tags // "") + " ") | test(" #?requested "));"#));
-        assert!(ask.contains(r#"def human_ask: requested and (.asker // "") != "agent";"#));
     }
 
     #[test]

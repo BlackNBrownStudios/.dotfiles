@@ -62,9 +62,6 @@ const PSTORE_SLACK: i64 = 300; // mechanism: the journal can stop flushing minut
                                // A last sample on battery at or under this percent is battery-exhausted.
 const BATTERY_LOW: i64 = 5; // mechanism: where laptops cut power on their own
 
-/// FLEET_HOT_TCTL's default, embedded by build.rs from cpu-temp.sh, its one home (fleet-assess holds at it in bash).
-const HOT_DEFAULT: &str = env!("FLEET_HOT_TCTL");
-
 /// A shutdown the system finished ends its log on these; a boot that merely contained a journald
 /// restart has "Journal stopped" far from the end, which is why only the last lines count.
 const REBOOT_RE: &str = r"Reached target (System )?Reboot|Rebooting\.";
@@ -231,7 +228,7 @@ pub(crate) fn tctl() -> String {
     )
 }
 
-/// The one CPU temperature reader (`boot-cause tctl`, which cpu-temp.sh's `read_tctl` runs): Tctl from the k10temp hwmon (AMD), else the hottest thermal zone,
+/// The one CPU temperature reader (`boot-cause tctl`): Tctl from the k10temp hwmon (AMD), else the hottest thermal zone,
 /// else `-`, in C to one decimal. An AMD desktop has no thermal zones, only hwmon. A zone that answers
 /// a read with EINVAL reads as empty, and some ACPI zones report a negative sentinel: both are skipped.
 fn read_tctl(hwmon: &Path, thermal: &Path) -> String {
@@ -626,7 +623,8 @@ struct Found {
 /// The FLEET_HOT_TCTL threshold, checked here and not at the top of the run: a bad one must not
 /// stop the sample timer too.
 fn hot_threshold() -> Result<String, String> {
-    let hot = crate::env_set("FLEET_HOT_TCTL").unwrap_or_else(|| HOT_DEFAULT.to_string());
+    let hot =
+        crate::env_set("FLEET_HOT_TCTL").unwrap_or_else(|| crate::host_marks::HOT_TCTL.to_string());
     if !degrees(&hot) {
         return Err(format!(
             "FLEET_HOT_TCTL must be a number of degrees C, not '{hot}'"
@@ -1011,8 +1009,8 @@ mod tests {
     use fleet_base::test_util::{write, Scratch};
 
     #[test]
-    fn the_throttle_point_default_comes_from_cpu_temp_sh() {
-        assert!(degrees(HOT_DEFAULT), "{HOT_DEFAULT:?}");
+    fn the_throttle_point_default_is_a_number_of_degrees() {
+        assert!(degrees(crate::host_marks::HOT_TCTL));
     }
 
     #[test]

@@ -74,7 +74,7 @@ pub fn card(d: &Dialog, who: &str, plan: Plan, color: bool, width: usize) -> Str
     // The heading is the needs-you yellow, as the same ask's card in agent-ask.
     let code = |name: &str| {
         if color {
-            agent_core::shlib::palette_code(name)
+            agent_core::palette::palette_code(name)
         } else {
             String::new()
         }

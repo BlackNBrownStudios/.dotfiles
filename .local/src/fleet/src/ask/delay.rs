@@ -478,7 +478,7 @@ mod tests {
 
     #[test]
     fn the_judges_own_hard_stops_refuse_other_and_ci_sizing_while_the_row_beside_them_stands() {
-        let stops = agent_core::shlib::judge_words("HARD_STOPS");
+        let stops = crate::judge::hard_stops();
         let stops: Vec<&str> = stops.split_whitespace().collect();
         let mut said = Vec::new();
         let c = cells(

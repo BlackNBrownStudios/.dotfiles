@@ -1,6 +1,6 @@
 //! One queue item's history, for the opened Queue row on both hub surfaces: what happened to it,
 //! one line per step, from the chain event log (`notes log --item <slug> --json`, written by
-//! `chain-event.sh`). Read only when a row is opened; the record is never written here.
+//! `notes ingest record`). Read only when a row is opened; the record is never written here.
 
 use crate::display::Shown;
 use crate::projects::safe_name;

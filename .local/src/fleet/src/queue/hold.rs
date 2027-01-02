@@ -44,7 +44,7 @@ pub struct World {
     pub pr_cache: PathBuf,
     pub pr_ttl: i64,
     pub desk_start_min: i64,
-    /// The priority words in rank order (priority.sh PRIO_WORDS).
+    /// The priority words in rank order.
     pub prio_words: Vec<String>,
     /// AGENT_QUEUE_NOW: `HH:MM` (today) or `YYYY-MM-DDTHH:MM`, local; none reads the wall clock.
     pub now: Option<String>,

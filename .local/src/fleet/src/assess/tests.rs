@@ -14,7 +14,7 @@ use fleet_base::test_util::calls::Script;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The default marks, cpu-temp.sh's 95 and 100 C included.
+/// The default marks, Tctl's 95 and 100 C included.
 fn marks() -> Marks {
     let m = |s: &str| s.to_string();
     Marks {
@@ -1087,13 +1087,4 @@ fn fleet_lines_unanswered_host_is_unconfirmed() {
         Some("tmux-spawn-a.scope 0-15\ndropin 2-15\n".into())
     });
     assert!(fail && out[1].starts_with("cap: ws NOT live"));
-}
-
-#[test]
-fn tctl_marks_are_cpu_temps() {
-    let lib = include_str!("../../../../lib/cpu-temp.sh");
-    assert!(
-        lib.contains(&format!(": \"${{FLEET_HOT_TCTL:={HOT_TCTL}}}\""))
-            && lib.contains(&format!(": \"${{FLEET_CRIT_TCTL:={CRIT_TCTL}}}\""))
-    );
 }

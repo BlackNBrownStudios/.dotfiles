@@ -15,4 +15,4 @@ fleet-assess - is this machine overloaded, by whom, and can each consumer hear a
 Verdicts: HOLD (over the high mark, or between the marks while a hold is set), CLEAR (under the low mark while a hold
 is set: safe to send GO), OK (nothing to do). Load is the primary signal; Tctl holds alone only at FLEET_CRIT_TCTL.
 Thresholds (env overrides): FLEET_HOLD_LOAD_X FLEET_CLEAR_LOAD_X FLEET_HOLD_MEM_PCT FLEET_CLEAR_MEM_PCT
-FLEET_HOLD_STALL_PCT FLEET_CLEAR_STALL_PCT FLEET_EXTREME_LOAD_X; FLEET_HOT_TCTL and FLEET_CRIT_TCTL are cpu-temp.sh's.
+FLEET_HOLD_STALL_PCT FLEET_CLEAR_STALL_PCT FLEET_EXTREME_LOAD_X; FLEET_HOT_TCTL (95) and FLEET_CRIT_TCTL (100).

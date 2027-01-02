@@ -205,8 +205,6 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   LAUNCH_ENV=$("$REPO_ROOT/.local/bin/agent-core" telemetry launch-env "$PWD" 2>/dev/null)
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
-  # capabilities.md's reader (capability_keys)
-  source_untraced "$REPO_ROOT/.local/lib/capabilities.sh"
   fd_entry_env
   # A sandboxed launch line runs claude under the built agent-core, named by its real path.
   AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")

@@ -29,10 +29,6 @@ fn program(var: &str, default: &str) -> String {
 /// between the read and the kill leaves a child the next round ends.
 const KILL_ROUNDS: usize = 3; // mechanism: a bound on a retry that ends on its own once nothing forks
 
-/// The unit globs a pane's scope can match: tmux's own (`tmux-spawn-*`) and the one `claude-acct scope`
-/// moves an agent session into (`agent-*`), `AGENT_PANE_SCOPES` of `.local/lib/agent-units.sh`.
-const PANE_SCOPES: [&str; 2] = ["tmux-spawn-*.scope", "agent-*.scope"];
-
 fn comm(proc: &str, pid: &str) -> String {
     fs::read_to_string(Path::new(proc).join(pid).join("comm"))
         .unwrap_or_default()
@@ -96,7 +92,7 @@ fn live_panes() -> Vec<(String, String)> {
 fn pane_scopes() -> Vec<(String, String, String, String)> {
     let mut c = Command::new(program("WT_SYSTEMCTL", "systemctl"));
     c.args(["--user", "show", "--property=Id,Description,ControlGroup"])
-        .args(PANE_SCOPES)
+        .args(crate::host_marks::PANE_SCOPES)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     let Ok(o) = fleet_base::output(&mut c) else {

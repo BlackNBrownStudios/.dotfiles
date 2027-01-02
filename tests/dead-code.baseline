@@ -1,9 +1,8 @@
 # What tests/lint-dead-code.py (tests/lint.sh rule 15) finds that stays, one '<kind> <name>  # why' a line. It only
 # shrinks: an item that loses its last caller is deleted, never added here, unless its caller lives where this lint
 # cannot read (the private repo, a dynamic name) or it is a tool someone runs by hand.
-sh-fn stow_link  # ar-12985: test oracle only since first-link.sh went: dotfiles_deploy.bats builds its fixtures with it and deploy/tests.rs holds stow.rs equal to it
-sh-fn caller_pull  # ar-8003: the admission parity gate (agent_queue_admission.bats) compares it with the Rust port
-sh-fn watch_uncovered  # private: .local/src/watch-companion-loop/quarantine.sh
+bin vendor-check  # private: .claude/skills/ops/cred-status/SKILL.md and .config/agentctl/triage-routes
+verb fleet-bench:store:watch-uncovered  # private: .local/src/watch-companion-loop/quarantine.sh
 bin mercury-auth-probe  # run by hand: why an app's api pod cannot authenticate to Mercury
 bin sysz  # run by hand: the fzf picker for systemd units (it left `.bin/`, whose alias and abbr named it)
 verb agent-core:git-release:shipping-next  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh

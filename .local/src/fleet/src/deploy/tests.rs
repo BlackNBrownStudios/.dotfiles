@@ -135,7 +135,7 @@ fn the_public_list_does_not_swallow_a_real_deploy_path() {
     for p in [
         ".local/bin/dotfiles-deploy",
         ".local/bin/dotfiles-drift",
-        ".local/lib/judge.sh",
+        ".local/lib/say.sh",
         ".config/shared-hooks/lab-roots.sh",
         ".local/src/tmux/editor.sh",
     ] {
@@ -506,11 +506,11 @@ fn members_and_bins_read_as_the_bash_reads_them() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-/// Parity: stow-link.sh's stow_link_text is link_text_for:
-/// a link beside its source, one under a folded (linked) parent, one into a sibling tree, one unresolvable.
+/// The link stow itself writes, relative from the directory the kernel resolves it in: a link into the clone, one
+/// under a folded (linked) parent, one at the top of home, and one whose source directory is missing.
 #[test]
-fn the_bootstrap_stow_link_answers_as_stow_rs_does() {
-    let d = std::env::temp_dir().join(format!("deploy-parity-stow-{}", std::process::id()));
+fn a_link_is_written_relative_from_its_physical_parent() {
+    let d = std::env::temp_dir().join(format!("deploy-link-text-{}", std::process::id()));
     let home = d.join("h");
     for dir in [
         ".local/bin",
@@ -520,20 +520,27 @@ fn the_bootstrap_stow_link_answers_as_stow_rs_does() {
         std::fs::create_dir_all(home.join(dir)).unwrap();
     }
     std::os::unix::fs::symlink(".dotfiles/.config/x", home.join(".xfold")).unwrap();
-    for (link, src) in [
-        (".local/bin/t", ".dotfiles/.local/bin/t"),
-        (".xfold/t", ".dotfiles-private/.config/x/t"),
-        ("AGENTS.md", ".dotfiles-private/AGENTS.md"),
-        (".local/bin/t", "no-such-dir/t"),
+    for (link, src, want) in [
+        (
+            ".local/bin/t",
+            ".dotfiles/.config/x/t",
+            Some("../../.dotfiles/.config/x/t"),
+        ),
+        (
+            ".xfold/t",
+            ".dotfiles-private/.config/x/t",
+            Some("../../../.dotfiles-private/.config/x/t"),
+        ),
+        (
+            "AGENTS.md",
+            ".dotfiles-private/AGENTS.md",
+            Some(".dotfiles-private/AGENTS.md"),
+        ),
+        (".local/bin/t", "no-such-dir/t", None),
     ] {
-        let (link, src) = (home.join(link), home.join(src));
-        let (link, src) = (link.to_string_lossy(), src.to_string_lossy());
-        let (ok, out) = bash_rule("stow-link.sh", "stow_link_text", &[&link, &src]);
-        assert_eq!(
-            ok.then_some(out),
-            link_text_for(&link, &src),
-            "stow_link_text {link} {src}"
-        );
+        let (at, to) = (home.join(link), home.join(src));
+        let text = link_text_for(&at.to_string_lossy(), &to.to_string_lossy());
+        assert_eq!(text.as_deref(), want, "{link} {src}");
     }
     std::fs::remove_dir_all(&d).unwrap();
 }

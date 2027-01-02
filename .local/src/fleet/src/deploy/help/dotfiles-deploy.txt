@@ -46,7 +46,7 @@ WHAT IT DOES
      shows the diff against the tracked source and replaces the file with a link to it.
      A submodule (one gitlink, one deploy path) that stow laid out as a real directory of
      per-file links becomes one directory link; a directory holding anything else is refused.
-  4. Every link it writes is the RELATIVE link stow writes (lib/stow-link.sh). An absolute
+  4. Every link it writes is the RELATIVE link stow writes. An absolute
      link resolves the same but stow does not own it, and one aborts the whole `stow .`
      run, so a new file never deploys. Such a link reads ABSLINK and --apply rewrites it.
   5. A MISSING path gets a link per file, as `stow --no-folding` writes it, except where

@@ -94,7 +94,7 @@ pub fn utc_iso(t: i64) -> String {
     format!("{}+00:00", iso(t, false))
 }
 
-/// `date -u +%Y-%m-%dT%H:%M:%SZ` for `t` (fmt.sh `now_utc`): the stamp the admission log keeps and
+/// `date -u +%Y-%m-%dT%H:%M:%SZ` for `t` (UTC, a `Z`): the stamp the admission log keeps and
 /// compares as a string.
 pub fn utc_z(t: i64) -> String {
     format!("{}Z", iso(t, false))
@@ -370,7 +370,7 @@ fn span(s: &str) -> Option<i64> {
 }
 
 /// jq's `strflocaltime("%Y-%m-%dT%H:%M:%S%z")` for `t`: `2026-12-07T13:00:05-0800`, also the stamp
-/// fmt.sh `now_iso` writes into an ask.
+/// agent-ask writes into an ask.
 pub fn local_iso(t: i64) -> String {
     format!("{}{}", iso(t, true), offset(t, ""))
 }
@@ -544,7 +544,7 @@ pub fn jq_epoch(s: &str) -> Option<i64> {
     from_utc_iso(&String::from_utf8_lossy(&b)).ok()
 }
 
-/// fmt.sh JQ_EPOCH's `epoch` on a string: `fromdateiso8601` of its first 19 characters and a `Z`,
+/// store-apps.sh JQ_EPOCH's `epoch` on a string: `fromdateiso8601` of its first 19 characters and a `Z`,
 /// less the first `+hh:mm` or `-hhmm` offset after them; `None` for "" or a head that does not
 /// parse. jq_epoch cuts a `.digits`, which `epoch` does not, so a head holding one is `None`.
 pub fn epoch(s: &str) -> Option<i64> {

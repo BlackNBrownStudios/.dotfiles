@@ -104,7 +104,8 @@ item_tier() { dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<
 record_read() { dispatch_store chain-record --scratch "${SCRATCH:-}" --ingest "$NOTES_INGEST"; }
 item_state() { if [ $# -ge 2 ]; then jq -r '.state // empty' <<<"$2"; else agent-queue show "$1" --json | jq -r '.state // empty'; fi; }
 note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }
-dispatch_event() { (SPLIT_BIN=$REPO_ROOT/.local/bin; . "$REPO_ROOT/.local/lib/chain-event.sh"; chain_event dispatch "$@" --by fleet-dispatch); }
+# dispatch_event <action> <from> <text> [notes ingest record flag]...: one dispatch event, as switch.rs records it
+dispatch_event() { notes ingest record --stage dispatch --action "$1" --from "$2" "${@:4}" --by fleet-dispatch -- "$3" >/dev/null; }
 # The pass's store ops a case drives one at a time, each over the frame the deleted entry built for it: the gates, a
 # middle field, the idle pools (walk.rs, rowstate.rs, approved.rs, fill.rs, promote.rs read it).
 load_pool_idle() { [ -n "${POOL_IDLE_LOADED:-}" ] || { POOL_IDLE_LOADED=1; POOL_IDLE=$(PROM_TIMEOUT=5 dispatch_store idle-repos "$DISPATCH_CLASSES") || POOL_IDLE=''; }; }

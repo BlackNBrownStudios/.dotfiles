@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Only the board fills the queue: agent-queue's pull signals (fleet src/queue/add.rs `pulls`, plus the land step in addrun.rs;
-# each a row of admission.json), its Caller::hand and lib/caller.sh's caller_pull, caller_start and caller_land decide
+# each a row of admission.json), its Caller's hand, pull, start and land decide
 # which adds may go in (the caller's kind is derived by agent-panel caller, never claimed in an env var), and every other
 # add files a board row and exits 5. Three things depend on that rule and drift from it silently, so this file pins each:
 #   (a) every script that calls `agent-queue add` is one the rule admits (--running, a tool that runs under
@@ -18,7 +18,6 @@ setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
   AQ="$REPO_ROOT/.local/src/fleet/src/queue/add.rs"
   AQ_RUN="$REPO_ROOT/.local/src/fleet/src/queue/addrun.rs"
-  CLIB="$REPO_ROOT/.local/lib/caller.sh"
   DRIFT="$REPO_ROOT/.local/src/fleet/src/skill_drift/statics.rs"  # check_admit lives in this module
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
   QDOC="$REPO_ROOT/.local/src/agent-queue/docs/admission.md"
@@ -128,23 +127,18 @@ COND=(
   'pull_ok;caller.hand(&a.from, a.from_given);and the human;-'
   'pull_ok;!phase.plan.is_empty();a plan'"'"'s phases;--plan'
   'land_step;&["land-step"];`land_step`;-'
-  'caller_pull;[ "$CALLER_KIND" = dispatch ];kind `dispatch`;-'
-  'caller_pull;caller_land;-;-'
-  'caller_pull;caller_start;-;-'
-  'caller_start;[ "$CALLER_KIND" = human ];kind `human`;-'
-  'caller_start;[ "$CALLER_TOOL" = fleet-dispatch ];tool `fleet-dispatch`;-'
-  'caller_land;[ "$CALLER_KIND" = land ];kind `land`;-'
-  'caller_land;[ "$CALLER_KIND" = human ];-;-'
-  'caller_land;[ "$CALLER_TOOL" = agent-land ];tool agent-land;-'
+  'pull;self.kind == "dispatch";kind `dispatch`;-'
+  'pull;self.land();-;-'
+  'pull;self.start();-;-'
+  'start;self.human();kind `human`;-'
+  'start;self.tool == "fleet-dispatch";tool `fleet-dispatch`;-'
+  'land;self.kind == "land";kind `land`;-'
+  'land;self.human();-;-'
+  'land;self.tool == "agent-land";tool agent-land;-'
   'hand;self.human();-;-'
   'hand;!from_given;no `--from`;--from'
   'hand;from == "human";other than `human`;"human"'
 )
-
-# fn_body <file> <function> -> its lines, from `name() {` to the first unindented `}`, or the one line
-fn_body() {
-  awk -v f="$2" 'index($0, f "() {") == 1 {on = 1} on {print} on && (/^}/ || /; }$/) {exit}' "$1"
-}
 
 # rs_fn_body <file.rs> <function> -> its lines, from `pub(super) fn name(` to the first unindented `}`
 rs_fn_body() {
@@ -152,8 +146,7 @@ rs_fn_body() {
 }
 
 # conds <add.rs> -> "<function>;<condition>" for each test: the `(<test>, "<signal>")` rows of `pulls` in add.rs, the
-# signal list addrun.rs asks for the land step ($AQ_RUN), each `&&` or `||` term of add.rs's Caller::hand, and each
-# `[ ... ]` or call of another caller predicate in caller_pull, caller_start and caller_land (lib/caller.sh, $CLIB)
+# signal list addrun.rs asks for the land step ($AQ_RUN), and each `&&` or `||` term of add.rs's Caller::hand, pull, start and land
 conds() {
   local fn
   {
@@ -161,18 +154,16 @@ conds() {
     sed -nE 's/^[[:space:]]*\((.+), "[a-z-]+"\),$/pull_ok;\1/p'
   grep -oE '&\["land-step"\]' "$AQ_RUN" | sed 's/^/land_step;/'
   # one term a line, then the parens a split left unmatched trimmed: `(!a || b)` reads `!a` and `b`
-  awk '/^    fn hand\(/ {on = 1; next} on && /^    }/ {exit} on' "$1" | sed -E 's/^ +//; s/ (&&|\|\|) /\n/g' |
-    awk '{o = gsub(/\(/, "("); c = gsub(/\)/, ")"); while (o > c && sub(/^\(/, "")) o--; while (c > o && sub(/\)$/, "")) c--; print "hand;" $0}'
-  for fn in caller_pull caller_start caller_land; do
-    fn_body "$CLIB" "$fn" | grep -vE '^[[:space:]]*#' | sed -E 's/^[a-z_]+\(\) \{//' |
-      grep -oE '\[ [^]]+ \]|caller_(pull|start|land)' | sed -E "s/^/$fn;/"
+  for fn in hand pull start land; do
+    awk -v f="    fn $fn(" 'index($0, f) == 1 {on = 1; next} on && /^    }/ {exit} on' "$1" | sed -E 's/^ +//; s/ (&&|\|\|) /\n/g' |
+      awk -v f="$fn" '{o = gsub(/\(/, "("); c = gsub(/\)/, ")"); while (o > c && sub(/^\(/, "")) o--; while (c > o && sub(/\)$/, "")) c--; print f ";" $0}'
   done
   } | sort -u
 }
 
 check_conds() { # <add.rs>
   diff <(printf '%s\n' "${COND[@]}" | cut -d';' -f1-2 | sort -u) <(conds "$1") ||
-    { echo "COND (<) and pulls/caller_* (>) differ: update agent-queue/docs/admission.md \"Admission\" and skill-drift's check_admit, then COND"; return 1; }
+    { echo "COND (<) and pulls or Caller's predicates (>) differ: update agent-queue/docs/admission.md \"Admission\" and skill-drift's check_admit, then COND"; return 1; }
 }
 
 # may_add <admission.md> -> the "May add" bullet of its ## Admission section
@@ -229,7 +220,7 @@ check_admit_names() { # <statics.rs>
   sed -i 's/ no `--from` other than `human`//; s/kind `land`, //' "$BATS_TEST_TMPDIR/q.md"
   run check_doc "$BATS_TEST_TMPDIR/q.md"
   assert_failure
-  assert_output --partial 'May add does not name kind `land` (caller_land: [ "$CALLER_KIND" = land ])'
+  assert_output --partial 'May add does not name kind `land` (land: self.kind == "land")'
 }
 
 @test "negative control: an ADMIT that stops reading --running fails" {

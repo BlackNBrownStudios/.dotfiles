@@ -173,7 +173,7 @@ pub(super) fn hold_line(res: &str) -> Option<String> {
 /// [`hold_line`]; None when neither `runners` nor
 /// `runners.<host>` holds, a check could not run, or the hold began after the sampler had already gone
 /// stale (its `since` past the newest sample plus the gap cap): a sampler dead for another cause stays
-/// red. The two agentctl@.service and .local/lib/runners-hold.sh read, and as there only check's exit 1
+/// red. The two agentctl reads (`agentctl::unit::holds`), and as there only check's exit 1
 /// is a hold, so a broken agent-hold never reads held.
 fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
     let holds = crate::runners_hold::holds();

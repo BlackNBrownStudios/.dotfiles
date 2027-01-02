@@ -546,8 +546,8 @@ fn run_errors(out: &mut Vec<u8>, range: &[u8], lead: &str, errs: &Errs) {
 
 /// What the watch half of triage_rows, watch_keys and watch_tripped_since read beside the routes
 /// settings: the store's quarantine dir (empty when it could not be found), the off projects
-/// (`None` when switches::off_list could not read them), the priority words (priority.sh's
-/// PRIO_WORDS, most urgent first), the patience at TRIP (TRIAGE_WATCH_AFTER, and
+/// (`None` when switches::off_list could not read them), the priority words
+/// (most urgent first), the patience at TRIP (TRIAGE_WATCH_AFTER, and
 /// TRIAGE_WATCH_HIGH_AFTER at high) and the alerts the aggregate watch lists (triage_alerts' lines).
 pub struct WatchReds {
     pub ctx: Ctx,
@@ -1300,7 +1300,6 @@ mod tests {
                 "alertmanager-fleet",
                 "no-such-notes-command",
                 r"^check\(watch\): ([A-Za-z0-9._-]+)",
-                r"^check\([a-z0-9-]+\)$",
             ),
             quarantine: format!("{d}/quarantine"),
             off: Some("game".into()),

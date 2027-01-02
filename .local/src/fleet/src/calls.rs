@@ -217,16 +217,12 @@ fn is_error(r: &Value) -> Value {
 }
 
 /// A print call's reply printed, its line appended, and the exit the call ends
-/// with: exit-codes.sh's EX_CAPPED for one that stopped at its per-call cap, else `rc`.
+/// with: EX_CAPPED for one that stopped at its per-call cap, else `rc`.
 pub fn record(made: Made, ms: i64, rc: i32, out: &str) -> (String, i32) {
     let (text, r) = reply(out);
     append(&print_line(made, ms, rc, &r, &text));
     let capped = r.at("subtype") == &Value::Str("error_max_budget_usd".into());
-    let rc = if capped {
-        agent_core::shlib::exit_code("EX_CAPPED")
-    } else {
-        rc
-    };
+    let rc = if capped { fleet_base::EX_CAPPED } else { rc };
     (text, rc)
 }
 

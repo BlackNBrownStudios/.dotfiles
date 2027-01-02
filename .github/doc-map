@@ -12,7 +12,7 @@
 .local/src/fleet/src/stage_hold.rs .local/src/docs/settings.md
 # The priority words, their ranks and their reader.
 .config/priority/priorities.json .local/src/docs/priority.md
-.local/lib/priority.sh .local/src/docs/priority.md
+.local/src/agent-core/src/priority.rs .local/src/docs/priority.md
 # gate-guard's own rules are summed up in ci.md, Gate correctness.
 .local/bin/gate-guard .local/src/docs/ci.md
 # The list store verbs: the registry and its check.

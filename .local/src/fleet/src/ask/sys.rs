@@ -141,12 +141,13 @@ impl Ctx {
                 vars.insert(k, v);
             }
         }
-        use agent_core::shlib::{colour, judge_words};
+        use crate::judge;
+        use agent_core::palette::colour;
         let shared = [
             ("EX_BUDGET", fleet_base::EX_TEMPFAIL.to_string()),
-            ("JUDGE_HARD_STOPS", judge_words("HARD_STOPS")),
-            ("JUDGE_HUMAN_CRITERIA", judge_words("HUMAN_CRITERIA")),
-            ("JUDGE_LEVELS", judge_words("LEVELS")),
+            ("JUDGE_HARD_STOPS", judge::hard_stops()),
+            ("JUDGE_HUMAN_CRITERIA", judge::HUMAN_CRITERIA.to_string()),
+            ("JUDGE_LEVELS", judge::LEVELS.to_string()),
             ("FLEET_HOST", crate::hosts::this_host()),
             (
                 "AGENTCTL_CALLS",
@@ -297,7 +298,7 @@ impl Env {
         clock::now()
     }
 
-    /// The stamp an ask holds for now, `fmt.sh` `now_iso`.
+    /// The stamp an ask holds for now: local time with its UTC offset, `-0800`.
     pub fn now_iso(&self) -> String {
         clock::local_iso(self.now())
     }

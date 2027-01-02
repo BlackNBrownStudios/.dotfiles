@@ -739,7 +739,7 @@ mod tests {
         assert!(refuse("at:09:00 hold:.. needs:gpu").starts_with("a hold tag"));
     }
 
-    /// tests/fixtures/requested-tags.tsv: the table human_ask.bats holds the jq `requested` def to.
+    /// tests/fixtures/requested-tags.tsv: which tags say the human asked for the row.
     #[test]
     fn requested_answers_the_shared_tag_table() {
         let rows = std::fs::read_to_string(concat!(

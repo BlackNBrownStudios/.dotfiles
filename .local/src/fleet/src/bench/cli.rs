@@ -1,10 +1,9 @@
-//! `fleet-bench store <op> ...`: the reads of this crate's stores that sentinel-watch.sh,
+//! `fleet-bench store <op> ...`: the reads of this crate's stores that watch-companion-loop,
 //! sentinel-manifest and the bats ask for. Not a user verb. A call the op does not know exits EX_USAGE; a store the
 //! op cannot read exits 1 with nothing printed, as the jq it replaced failed.
 //!
 //! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
-//! - `watch-fault W` (routes.rs), with its settings (`--routes --watches --state --skills --system-skills
-//!   --alert-watch --notes --key-ere --reserved-ere`).
+//! - `watch-row PREFIX` (routes.rs): exit 0 when a trip may file its row under it, 1 when not.
 //! - `findings-run --now EPOCH --dir DIR --kpi FILE --prom FILE --merges FILE
 //!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
@@ -132,37 +131,13 @@ fn moved(c: &Call) -> Result<json::Value, Fail> {
     }
 }
 
-/// The settings watch-fault reads.
-const ROUTE_FLAGS: [&str; 9] = [
-    "--routes",
-    "--watches",
-    "--state",
-    "--skills",
-    "--system-skills",
-    "--alert-watch",
-    "--notes",
-    "--key-ere",
-    "--reserved-ere",
-];
-
-/// watch-fault: the fault a watch's manifest names, over the routes settings its caller passes.
-fn watch_fault(c: &Call) -> Result<(), Fail> {
-    known_flags(c, &ROUTE_FLAGS)?;
-    let [watch] = c.words.as_slice() else {
-        return Err(Fail::Usage("watch-fault takes 1 word".into()));
+/// watch-row: whether a trip may file its row under this prefix (routes.rs `row_admits`): 0 yes, 1 no.
+fn watch_row(c: &Call) -> Result<i32, Fail> {
+    known_flags(c, &[])?;
+    let [row] = c.words.as_slice() else {
+        return Err(Fail::Usage("watch-row takes 1 word".into()));
     };
-    let ctx = routes::Ctx::new(
-        need(c, "--routes")?,
-        need(c, "--watches")?,
-        need(c, "--state")?,
-        need(c, "--skills")?,
-        whole(c, "--system-skills")?,
-        need(c, "--alert-watch")?,
-        need(c, "--notes")?,
-        need(c, "--key-ere")?,
-        need(c, "--reserved-ere")?,
-    );
-    print(&ctx.watch_fault(watch))
+    Ok(i32::from(!routes::row_admits(row)))
 }
 
 pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
@@ -184,7 +159,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "sizes" => return sources_cmd::sizes(c),
         _ if queue_requests_op(c)? => {}
         "flow" => flow_cmd(c)?,
-        "watch-fault" => watch_fault(c)?,
+        "watch-row" => return watch_row(c),
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(0)
@@ -496,19 +471,19 @@ mod tests {
     }
 
     #[test]
-    fn a_routes_op_without_its_settings_or_words_is_a_usage_error() {
-        assert_eq!(
-            run_args(&["watch-fault", "w"]),
-            EX_USAGE,
-            "needs the settings"
-        );
-        let mut all: Vec<&str> = vec!["watch-fault"];
-        for f in ROUTE_FLAGS {
-            all.extend([f, "1"]);
+    fn watch_row_admits_one_free_type_and_area_prefix() {
+        for (row, rc) in [
+            ("fix(tests)", 0),
+            ("fix(logs)", 1),
+            ("check(watch)", 1),
+            ("Fix tests", 1),
+            ("", 1),
+        ] {
+            assert_eq!(run_args(&["watch-row", row]), rc, "{row:?}");
         }
-        assert_eq!(run_args(&all), EX_USAGE, "watch-fault takes one word");
-        all.extend(["w", "--agents", "/d"]);
-        assert_eq!(run_args(&all), EX_USAGE, "watch-fault has no --agents");
+        assert_eq!(run_args(&["watch-row"]), EX_USAGE, "needs the prefix");
+        assert_eq!(run_args(&["watch-row", "a", "b"]), EX_USAGE, "takes one");
+        assert_eq!(run_args(&["watch-row", "a", "--x", "1"]), EX_USAGE);
     }
 
     #[test]
