@@ -249,11 +249,11 @@ fn main() -> Result<()> {
     // process would run `settings` as that session, which refuses it. They go from the
     // process, as its children and the libraries it calls read them too; no thread has started yet.
     for v in agent_core::settings::AGENT_ENV {
-        // SAFETY: main has started no thread yet, so nothing else reads the environment.
         #[allow(
             clippy::disallowed_methods,
             reason = "its children and libraries read it too; no thread has started yet"
         )]
+        // SAFETY: main has started no thread yet, so nothing else reads the environment.
         unsafe {
             std::env::remove_var(v)
         };

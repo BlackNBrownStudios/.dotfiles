@@ -26,11 +26,11 @@ pub(super) fn enter(dir: &str) -> std::io::Result<()> {
         return Ok(());
     }
     std::env::set_current_dir(dir)?;
-    // SAFETY: a landing has one thread, so nothing else reads the environment.
     #[allow(
         clippy::disallowed_methods,
         reason = "moves with the process directory; a landing has one thread"
     )]
+    // SAFETY: a landing has one thread, so nothing else reads the environment.
     unsafe {
         std::env::set_var("PWD", std::env::current_dir()?)
     };
