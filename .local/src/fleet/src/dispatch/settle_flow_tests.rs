@@ -517,3 +517,53 @@ fn claude_is_gone_only_when_a_panel_that_reads_lacks_it() {
     r.pass.reap_panel = Some(vec![]);
     assert!(!gone(&mut r.pass, "s1", "claude", ""));
 }
+
+/// handoff_ended on an item in review whose run on worker `far` handed it off, its tmux session name still there:
+/// whether it reads ended, and the closes asked of that worker. `claudes` is the worker's live list, None for no answer.
+fn peer_handoff(name: &str, claudes: Option<&str>, more: &str, others: &str) -> (bool, usize) {
+    let mut r = reap(name);
+    let item = format!(
+        r#"{{"slug":"t","state":"review","agent":"claude","host":"far","session":"lab:lane-1","started":"2026-12-31T21:00:00Z","sessions":"c0 c1","awaiting":"o/r#1"{more}}}"#
+    );
+    match claudes {
+        Some(ids) => r.s.ok("host-claudes", ids),
+        None => r.s.on("host-claudes", 255, "", ""),
+    };
+    r.s.ok("agent-queue show", &item)
+        .ok("agent-queue list", &format!("[{item}{others}]"))
+        .ok("tmux-close", "");
+    r.quiet();
+    r.pass.panel_secs = "5".into();
+    let ended = handoff_ended(
+        &mut r.pass,
+        "t",
+        "review",
+        "lab",
+        "lane-1",
+        "far",
+        "0",
+        "2026-12-31T21:00:00Z",
+    )
+    .unwrap()
+        == 0;
+    assert_eq!(r.s.count("tmux-close"), r.s.count("far tmux-close"));
+    (ended, r.s.count("tmux-close"))
+}
+
+/// ar-11823: #8034 sat a day with no owner, its lane on the peer reused by an idle shell.
+#[test]
+fn a_peers_handed_off_item_ends_by_its_claude_not_its_session_name() {
+    const HANDED: &str = r#","end_reason":"handoff""#;
+    let is = peer_handoff;
+    // Its Claude is gone: ended, and the later shell of that name is left open. An earlier Claude is not its run.
+    assert_eq!(is("peer-gone", Some("x\n"), HANDED, ""), (true, 0));
+    assert_eq!(is("peer-older", Some("c0\n"), HANDED, ""), (true, 0));
+    // Its Claude idles at the prompt: closed on that worker.
+    assert_eq!(is("peer-idle", Some("c1\n"), HANDED, ""), (true, 1));
+    // Another item runs on the lane there: ended, never closed.
+    let other = r#",{"slug":"u","state":"running","host":"far","session":"lab:lane-1","started":"2026-12-31T22:00:00Z"}"#;
+    assert_eq!(is("peer-taken", Some("c1\n"), HANDED, other), (true, 0));
+    // NEGATIVE CONTROL: a worker that does not answer, and a review that is no handoff, are left as they are.
+    assert_eq!(is("peer-mute", None, HANDED, ""), (false, 0));
+    assert_eq!(is("peer-review", Some("x\n"), "", ""), (false, 0));
+}
