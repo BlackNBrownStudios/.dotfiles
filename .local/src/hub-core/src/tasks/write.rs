@@ -2,6 +2,7 @@
 //! is refused.
 
 use super::OWNERS;
+pub use agent_core::sheet_rows::is_row_id;
 
 /// What a write does to one row, or the row it adds.
 #[derive(Clone, Debug, PartialEq)]
@@ -168,13 +169,6 @@ fn with_priority(text: &str, priority: &str) -> String {
 
 fn is_row(s: &str) -> bool {
     one_line(s) && s.starts_with("- [")
-}
-
-/// A row id as `notes` reads one: 2-4 lowercase letters, a hyphen, a number (`ar-142`).
-pub fn is_row_id(s: &str) -> bool {
-    crate::text::is_id(s)
-        && s.split_once('-')
-            .is_some_and(|(c, n)| c.len() >= 2 && c.len() <= 4 && !n.contains('-'))
 }
 
 /// A value a form left blank is no value.

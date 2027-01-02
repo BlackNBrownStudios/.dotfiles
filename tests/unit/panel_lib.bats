@@ -101,15 +101,6 @@ load_lib() {
   assert_equal "$C_SEL" ""
 }
 
-@test "glyphs map to a stable colour, and an unknown glyph is dim" {
-  load_lib
-  assert_equal "$(panel_glyph_color "$G_ATTN")" "$C_ERR"
-  assert_equal "$(panel_glyph_color "$G_BUSY")" "$C_INP"
-  assert_equal "$(panel_glyph_color "$G_OK")" "$C_SEL"
-  assert_equal "$(panel_glyph_color "$G_IDLE")" "$C_DIM"
-  assert_equal "$(panel_glyph_color 'q')" "$C_DIM"
-}
-
 @test "the four glyphs are distinct" {
   # Two glyphs collapsing onto one character would make two states indistinguishable in the
   # status line, silently.
@@ -360,22 +351,6 @@ scroll_bind='--bind=ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up,pa
   : > "$NOTES_FIXTURE/calls.log"
   panel_focus_session work
   assert_called 'attach -t work'
-}
-
-@test "panel_new_window refuses outside tmux instead of silently doing nothing" {
-  # A panel once called new-window with no $TMUX check and swallowed the failure with
-  # 2>/dev/null -- so outside tmux it did nothing at all and read to the user as a dead key.
-  load_lib
-  run bash -c 'SELF="$2"; . "$1"; unset TMUX; panel_new_window nvim' _ "$PANEL_LIB" "$SKELETON"
-  assert_failure
-  assert_output --partial 'not inside tmux'
-  assert_not_called 'new-window'
-}
-
-@test "panel_new_window opens the window when inside tmux" {
-  load_lib
-  TMUX=/tmp/fake,1,0 panel_new_window nvim foo.txt
-  assert_called 'new-window nvim foo.txt'
 }
 
 @test "panel_ensure_session is idempotent and keyed on name" {

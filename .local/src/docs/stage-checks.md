@@ -11,7 +11,7 @@ How a `Check` cell of the `stages.md` Requirements table is written and run, and
 
 ## Helpers
 
-The helpers read the default branch of the remote the checkout lands on (`so_forge_remote`) as last fetched, so a doc on an unmerged branch is not met; a repo without that remote reads its working tree.
+The helpers read the default branch of the remote the checkout lands on (`fleet-forge forge-remote`) as last fetched, so a doc on an unmerged branch is not met; a repo without that remote reads its working tree.
 
 - `doc <path>...`, `doc_text <path>`, `doc_files` and `doc_grep <pattern> <path>...` read the docs folder: `trackers.<name>.docs` (a playground game sets it), else `ROOT`.
 - `repo_files`, `repo_text <path>` and `repo_grep <ERE> <path>...` read the repo root. Never read `"$REPO"/...`, which is the working tree.

@@ -39,7 +39,7 @@ setup() {
 }
 
 # net CMD...: run with the two remote URLs mapped to the local bare repos, for the git calls that
-# would reach a forge. Everything else (the guard, forge_canonical) sees the real-looking URLs.
+# would reach a forge. Everything else (the guard, fleet-forge canonical) sees the real-looking URLs.
 net() {
   GIT_CONFIG_COUNT=2 \
   GIT_CONFIG_KEY_0="url.$T/gh.git.insteadOf" GIT_CONFIG_VALUE_0="$GH_URL" \
@@ -68,9 +68,9 @@ commit() { g -C "$T/hc" commit --allow-empty -m "$1"; }
   # While on: GitHub is where it lands. The guard allows the push, and agent-land's forge pick is GitHub.
   run guard 'git push origin master'
   assert_output ''
-  run bash -c ". '$REPO_ROOT/.local/lib/origin-repo.sh'; forge_canonical '$T/hc'"
+  run bash -c ". '$REPO_ROOT/.local/lib/origin-repo.sh'; fleet_forge canonical '$T/hc'"
   assert_failure
-  run bash -c ". '$REPO_ROOT/.local/lib/origin-repo.sh'; so_forge_remote '$T/hc'"
+  run bash -c ". '$REPO_ROOT/.local/lib/origin-repo.sh'; fleet_forge forge-remote '$T/hc'"
   assert_failure 1
   run net "$FF" status hc
   assert_output --partial 'on since'
@@ -89,7 +89,7 @@ commit() { g -C "$T/hc" commit --allow-empty -m "$1"; }
   # Negative control: off again, the guard denies GitHub and the repo is Forgejo-canonical.
   run guard 'git push origin master'
   assert_output --partial '"deny"'
-  run bash -c ". '$REPO_ROOT/.local/lib/origin-repo.sh'; forge_canonical '$T/hc'"
+  run bash -c ". '$REPO_ROOT/.local/lib/origin-repo.sh'; fleet_forge canonical '$T/hc'"
   assert_success
 }
 
@@ -98,7 +98,7 @@ commit() { g -C "$T/hc" commit --allow-empty -m "$1"; }
   run net "$FF" on "$T/wt"
   assert_success
   [ -f "$FORGE_STATE_DIR/hc" ]
-  run bash -c ". '$REPO_ROOT/.local/lib/origin-repo.sh'; forge_canonical '$T/hc'"
+  run bash -c ". '$REPO_ROOT/.local/lib/origin-repo.sh'; fleet_forge canonical '$T/hc'"
   assert_failure
 }
 
