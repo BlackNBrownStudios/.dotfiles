@@ -238,7 +238,7 @@ fn widest<'a>(ds: &'a [Value], levels: &[String]) -> &'a Value {
 /// harm reaches someone who was not asked, outside the fleet or in the work that loses something.
 const HUMAN_ONLY: [&str; 2] = ["external", "takes-away"];
 
-/// The human criterion an undoable ask's recommendation may go against (`past_only`, `first_call`):
+/// The human criterion an undoable ask's recommendation may go against (`past_said`, `past_yields`):
 /// what they decided before. The answer is listed for them to reverse (`ask::list::past_rulings`).
 pub const PAST_RULING: &str = "against-precedent";
 
@@ -273,6 +273,20 @@ fn rule_said(ds: &[Value], by: Option<&String>, is_human: impl Fn(&str) -> bool)
     )
 }
 
+/// Every quote that shows the act goes against what the human decided before, when `only` that
+/// stands in its way; "" otherwise, and when one decision meets it with no quote.
+fn past_said(ds: &[Value], only: bool) -> String {
+    let said: Vec<&str> = ds
+        .iter()
+        .filter(|d| only && met(d, PAST_RULING).truthy())
+        .map(|d| d.at(PAST_RULING).at("evidence").as_str().unwrap_or(""))
+        .collect();
+    if said.contains(&"") {
+        return String::new();
+    }
+    said.join("; ")
+}
+
 /// An ask-judge reply (verdict.schema.json) as its verdict: `rule`, what decides it (the human
 /// criterion met, or the needed one missing; else the ask's type), `answerable`, `type`, the
 /// criteria that held (`met`), `evidence`, `level` and `level_evidence` (the widest impact),
@@ -302,9 +316,8 @@ pub fn derive(reply: &str) -> Option<Value> {
         .or_else(|| needed.iter().find(|c| !holds(c)));
     let top = widest(ds, &levels);
     let human_only = HUMAN_ONLY.iter().any(|c| holds(c)) || !holds("reversible");
-    let past_only = holds(PAST_RULING)
-        && human.iter().all(|c| c == PAST_RULING || !holds(c))
-        && needed.iter().all(|c| holds(c));
+    let past_only =
+        human.iter().all(|c| c == PAST_RULING || !holds(c)) && needed.iter().all(|c| holds(c));
     let evidence = rule_said(ds, by, is_human);
     let human_only_evidence = if human_only {
         human_only_said(ds)
@@ -321,7 +334,7 @@ pub fn derive(reply: &str) -> Option<Value> {
     Some(Value::obj(vec![
         ("rule", by.map_or_else(|| v.at("type").clone(), |b| s(b))),
         ("answerable", Value::Bool(by.is_none())),
-        ("past_only", Value::Bool(past_only)),
+        ("past_said", s(&past_said(ds, past_only))),
         ("type", v.at("type").clone()),
         ("met", s(&met_all.join(" "))),
         ("evidence", evidence),
@@ -663,7 +676,7 @@ mod tests {
         let v = derive(&ok).unwrap();
         assert_eq!(
             v.to_json(),
-            r#"{"rule":"session_status","answerable":true,"past_only":false,"type":"session_status","met":"reversible grounded","evidence":"grounded ev","level":"repo","level_evidence":"repo ev","human_only":false,"human_only_evidence":"","reason":"r","answer":"","settled_by":""}"#
+            r#"{"rule":"session_status","answerable":true,"past_said":"","type":"session_status","met":"reversible grounded","evidence":"grounded ev","level":"repo","level_evidence":"repo ev","human_only":false,"human_only_evidence":"","reason":"r","answer":"","settled_by":""}"#
         );
         let ext = format!(
             "{{\"type\":\"t\",\"decisions\":[{},{}]}}",
@@ -753,8 +766,19 @@ mod tests {
                 1,
             )
         };
-        let past_only = |d: &str| derive(&one(d)).unwrap().at("past_only").truthy();
+        let said = |d: &str| derive(&one(d)).unwrap().at("past_said").text();
+        let past_only = |d: &str| !said(d).is_empty();
         let past = met(&clear, PAST_RULING);
+        let (quote, second) = (
+            "against-precedent ev",
+            past.replace("against-precedent ev", "P4"),
+        );
+        assert_eq!(
+            said(&format!("{past},{clear},{second}")),
+            format!("{quote}; P4")
+        );
+        // one quote missing leaves the whole ask the human's
+        assert!(!past_only(&format!("{past},{}", past.replace(quote, ""))));
         assert!(past_only(&past) && !past_only(&clear));
         assert!(!past_only(&met(&irreversible, PAST_RULING)));
         for c in words("HUMAN_CRITERIA") {
