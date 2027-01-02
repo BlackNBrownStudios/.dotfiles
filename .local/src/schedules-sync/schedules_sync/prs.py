@@ -13,7 +13,7 @@ import sys
 from datetime import timezone
 
 from .base import GhDeferred, GhError, iso, older, parse_iso, past_stale, read_sync, when, write_json
-from .config import FAILED, FJ_PAGE, LIB_DIR, OVERLAP, PER_PAGE, PRS_ONLY, STALE, WAKE_LIB
+from .config import AGENT_CORE, FAILED, FJ_PAGE, LIB_DIR, OVERLAP, PER_PAGE, PRS_ONLY, STALE
 from .forge import fj, gh, gh_graphql, gh_page
 from .ledger import newest_attempts, read_jobs, read_ledger, run_id_pick, stale_why, write_ledger
 from .workflows import has_prs, read_repos
@@ -213,12 +213,11 @@ def newest_prs(name, rows, last):
 
 
 def dispatch_wake(why, green=False):
-    """Wake a fleet-dispatch kick through the one wake signal, dispatch-wake.sh's dispatch_wake (it writes
-    .wake in the dispatch store), or with `green` its dispatch_wake_green, which also leaves the marker the
+    """Wake a fleet-dispatch kick through the one wake signal, `agent-core dispatch-wake wake` (it writes
+    .wake in the dispatch store), or with `green` its green verb, which also leaves the marker the
     kick's reap clears (store green-reap, greenreap.rs). Never fails: a wake not written is read by the next timed pass."""
-    fn = "dispatch_wake_green" if green else "dispatch_wake"
     try:
-        subprocess.run(["bash", "-c", f'. "$1" && {fn} "$2"', "_", WAKE_LIB, why], timeout=10, check=False)
+        subprocess.run([AGENT_CORE, "dispatch-wake", "green" if green else "wake", why], timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         pass
 

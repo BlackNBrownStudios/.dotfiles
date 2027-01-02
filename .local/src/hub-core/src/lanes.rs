@@ -38,7 +38,7 @@ const DEFAULT_WINDOW: usize = 1;
 /// workflows fold into that one lane, so a long tail of one-off workflows still reads on one
 /// screen. A declared stage always has its lane, so a project declaring this many or more draws
 /// them all plus one `other` lane.
-pub const MAX_CI_LANES: usize = 10;
+pub const MAX_CI_LANES: usize = 10; // limit(size): bounds the lanes drawn on one screen, no work waits on it
 /// Runs of one state closer than a window / MERGE_PARTS apart are one segment: below that the
 /// chart cannot draw them apart, and a week of a busy repo (6000 runs) stays a small answer.
 const MERGE_PARTS: i64 = 600;

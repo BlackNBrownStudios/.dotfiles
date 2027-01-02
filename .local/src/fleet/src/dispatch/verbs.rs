@@ -9,7 +9,7 @@
 //! P270's (promote.rs).
 
 use super::reads;
-use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
+use crate::dispatch_conf::{verdicts_file, verdicts_read, Conf, EX_CONFIG};
 use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use crate::front::Verb;
 use crate::stage_hold::{stage_held, stage_line, stages, HOLD_BIN};
@@ -125,12 +125,13 @@ pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
         say("fleet-dispatch", &e);
         EX_CONFIG
     };
-    let Ok(text) = std::fs::read(file.unwrap_or_else(verdicts_file)) else {
+    let text = verdicts_read(&file.unwrap_or_else(verdicts_file)).map_err(refuse)?;
+    if text.is_empty() {
         return Ok(Vec::new());
-    };
+    }
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
     let cut = Some((fleet_base::clock::now() - DISPATCH_SKIP_TTL_HOURS * 3600) as f64);
-    super::records::latest_verdicts(&String::from_utf8_lossy(&text), tries, cut).map_err(|e| {
+    super::records::latest_verdicts(&text, tries, cut).map_err(|e| {
         say("fleet-dispatch", &e);
         1
     })

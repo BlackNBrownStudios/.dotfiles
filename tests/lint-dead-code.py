@@ -3,8 +3,8 @@
 
     lint-dead-code.py [--root DIR] [--callers DIR]... [--baseline FILE] [--write-baseline]
 
-rustc already fails a Rust crate on what it can see (dead_code, and the unused_crate_dependencies and
-dead_code_pub_in_binary each crate root turns on, through tests/rust.sh's clippy -D warnings). This lint
+rustc already fails a Rust crate on what it can see (dead_code, the unused_crate_dependencies each crate
+root turns on and the dead_code_pub_in_binary of the workspace lints, through tests/rust.sh's clippy -D warnings). This lint
 covers the rest, one kind per line of output:
 
   sh-fn    a function in a tracked .local/lib/**/*.sh that no file outside tests/ names.

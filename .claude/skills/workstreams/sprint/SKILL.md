@@ -49,7 +49,7 @@ Not for fixing or re-sending a release the system cut (builds, Steam upload, the
    notes projects --commit <project> --hours <h>
    ```
 
-   `--hours` runs from one minute up to 720 hours. The command prints the rows committed, the capacity they filled, how many rows the earlier snapshot held, and the pinned rows left out. What it does:
+   `--hours` is one minute or more. The command prints the rows committed, the capacity they filled, how many rows the earlier snapshot held, and the pinned rows left out. What it does:
    - The capacity is what the agent lane shipped over its budget window, scaled to `h` hours.
    - Rows fill it in this order: `#urgent`, then in progress, then the release's blockers, then `#requested` and fault (`fix(area):`) rows, then the rest, smallest first within each. A blocker is a row under an epic tagged for this version or an earlier one (`#of/<epic>` at any depth); to make a row a blocker, file it under that epic, since there is no blocker tag. A row too heavy for what is left is skipped.
    - A row that cannot land by the cut is left out: one behind `#after/<id>` of a row still open, or one held by an `#at/` gate that opens at or after the cut or cannot be read (a malformed `#at/9pm` keeps a row out).

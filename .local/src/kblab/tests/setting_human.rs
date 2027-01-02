@@ -1,5 +1,10 @@
 //! `kblab setting set` and `end` on a `who: human` key: the real kblab and `settings` CLI, on a registry and a store in a temp dir (ar-11144).
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use agent_core::scratch::Scratch;
 use std::os::unix::fs::symlink;
 use std::path::Path;

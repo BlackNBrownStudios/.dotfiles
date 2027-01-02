@@ -143,10 +143,28 @@ jobs:
           fronts: fleet-bench
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # .local/bin/fleet-bench, the link into the binary.
+      # .local/bin/fleet-bench, the link into the binary. The clauses dropped from the register are read
+      # in their sources (ar-13473): RULES_DROPPED_HOME holds the two checkouts under their ~ names, and a
+      # source in any other repo is named and skipped. The review rows this PR removes are those of the
+      # merge base's register, never the base tip's, where a row added since would read as removed; its
+      # blob is fetched lazily, so the token goes to that one git call, as in the gate files step.
       - name: Rules register (fleet-bench rules --check)
         if: inputs.overlay
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          GH_TOKEN: ${{ github.token }}
+          SERVER_URL: ${{ github.server_url }}
         run: |
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          unset GH_TOKEN
+          base=$(mktemp)
+          from=$(git -C repo merge-base "origin/$BASE_REF" HEAD)
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${SERVER_URL%/}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git -C repo show "$from:.config/agentctl/rules.jsonl" > "$base"
+          trees=$(mktemp -d)
+          ln -s "$PWD/guard" "$trees/.dotfiles"
+          ln -s "$PWD/repo" "$trees/.dotfiles-private"
           reg=$(mktemp)
           jq -c --arg guard "$PWD/guard/" --arg repo "$PWD/repo/" 'del(.measure)
             | if .enforced_by then .enforced_by |= (sub(":~/\\.dotfiles/"; ":" + $guard)
@@ -154,4 +172,6 @@ jobs:
             repo/.config/agentctl/rules.jsonl > "$reg"
           HOME=$(mktemp -d) RULES_REGISTER="$reg" \
             RULES_PROSE_BASELINE="$PWD/repo/.config/agentctl/rules-prose-baseline" \
+            RULES_DROPPED="$PWD/repo/.config/agentctl/rules-dropped.jsonl" \
+            RULES_DROPPED_HOME="$trees" RULES_BASE_REGISTER="$base" \
             guard/.local/bin/fleet-bench rules --check

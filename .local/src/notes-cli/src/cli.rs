@@ -569,7 +569,7 @@ pub(crate) struct ProjectsArgs {
     /// earlier snapshot with the rows that fit that many hours of the agent lane's shipped
     /// weight, #urgent and in-progress rows first, then the release's blockers (rows under an
     /// epic aimed at the version or earlier), and records the cut (`cut=` in the head).
-    /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its end the project is off focus
+    /// With --prio --set focus: how long the focus lasts (default 4); past its end the project is off focus
     #[arg(long, value_name = "H", requires = "hours_with")]
     pub(crate) hours: Option<f64>,
     /// With --commit --hours: queue a sprint behind the open one while it runs: the patch after

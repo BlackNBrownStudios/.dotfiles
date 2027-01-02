@@ -120,7 +120,11 @@ pub fn list(proc: &Path, root: &str, uid: u32) -> Vec<Browser> {
         let Some(act) = newest.or_else(|| mtime(&d)) else {
             continue;
         };
-        let pid = d.file_name().unwrap().to_string_lossy().into_owned();
+        let pid = d
+            .file_name()
+            .expect("the filter above kept named dirs")
+            .to_string_lossy()
+            .into_owned();
         out.push(Browser { act, pid, profile });
     }
     out

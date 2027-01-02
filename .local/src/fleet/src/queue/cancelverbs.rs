@@ -429,7 +429,6 @@ pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
         why: &why,
         by: c.by,
         aq_by: c.aq_by,
-        wake_lib: &s.wake_lib(),
     });
     // Close what the item owns, after its event is written, so a close that ends the caller cannot lose the
     // record (ar-4902: four cancels that killed their caller left no item-cancelled line).
