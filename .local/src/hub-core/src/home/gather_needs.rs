@@ -8,14 +8,14 @@ use serde_json::Value;
 
 use super::{
     ask_need, day_start, has_decision, held_item, item_row, machine_can_answer, needs_the_human,
-    no_ask_of_its_own, pr_item_failed, short, str_of, worked_rows, works, Kind, Need, NeedKind,
-    Score, NIGHT_WINDOW_SECS,
+    no_ask_of_its_own, pr_item_failed, short, str_of, worked_rows, Kind, Need, NeedKind, Score,
+    NIGHT_WINDOW_SECS,
 };
 use crate::boards;
 use crate::display::Shown;
 use crate::fleet::ts;
 use crate::infra::Infra;
-use crate::queue::{Item, State};
+use crate::queue::{worked, Item, State};
 use crate::tasks::Feed;
 
 /// What `needs` reads once: the state's clock, its session rows, plan progress and live queue items.
@@ -104,11 +104,14 @@ impl<'a> Ctx<'a> {
             .map_or(0, |p| p.total.saturating_sub(p.done))
     }
 
-    /// The live queue item session row `s` works.
+    /// The live queue item session row `s` works, the first it names when it works several.
     fn item_of(&self, s: &Value) -> Option<&'a Item> {
-        let live = |i: &&Item| matches!(i.state, State::Running | State::Review);
-        let mut items = self.items.iter().copied().filter(live);
-        items.find(|i| works(s, &i.slug))
+        let live = |i: &Item| matches!(i.state, State::Running | State::Review);
+        let named = |slug: &str| {
+            let mut items = self.items.iter().copied();
+            items.find(|i| i.slug == slug && live(i))
+        };
+        worked(s).find_map(named)
     }
 
     /// The item in review whose `merge_ask:` names ask `id`. It is the ask's item for the row's
@@ -178,7 +181,9 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             .iter()
             .find(|s| !owner.is_empty() && str_of(s, "session_id") == owner);
         let target = row.map(|s| str_of(s, "target").to_string());
-        claimed.shown.extend(target.clone());
+        claimed
+            .shown
+            .extend(target.clone().filter(|t| !t.is_empty()));
         let since = a["created"].as_i64();
         // An ask's `task` is its queue item's slug, which for an item promoted from the board
         // is the row's id.

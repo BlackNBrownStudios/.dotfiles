@@ -910,17 +910,6 @@ fn short(s: &str) -> String {
     format!("{}...", cut.trim_end())
 }
 
-/// Whether session row `s` works queue item `slug`, by the item fleet-sessions wrote on the row
-/// (and its `also`, the others the session runs). The tmux name is no fallback: a later session
-/// reuses it, and the windows of one tmux session share it.
-pub(crate) fn works(s: &Value, slug: &str) -> bool {
-    let item = &s["item"];
-    let mut also = item["also"].as_array().into_iter().flatten();
-    str_of(item, "is") != "moved"
-        && !slug.is_empty()
-        && (str_of(item, "slug") == slug || also.any(|x| x == slug))
-}
-
 /// The session's PR as (label, page): fleet-sessions writes a bare number for the branch's own PR
 /// and `owner/repo#N` for one in another repo. With no session PR, the item's own (`agent-land`'s).
 fn pr_of(live: Option<&Value>, item: &Item) -> Option<(String, Option<String>)> {
@@ -958,7 +947,10 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
     let phases = boards::phases(state);
     q.in_state(State::Running)
         .map(|i| {
-            let live = sessions.iter().copied().find(|s| works(s, &i.slug));
+            // Of two sessions on one item, one that is not stalled, as `queue::sessions` picks.
+            let on_it = |s: &&Value| crate::queue::worked(s).any(|slug| slug == i.slug);
+            let live = (sessions.iter().copied().filter(on_it))
+                .min_by_key(|s| str_of(s, "bucket") == "STALLED");
             let target = live
                 .map(|s| str_of(s, "target").to_string())
                 .filter(|t| !t.is_empty());

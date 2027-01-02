@@ -524,10 +524,11 @@ fn sessions(i: &Inputs) -> Area {
         .filter_map(|s| {
             let idle = s["idle_min"].as_i64().filter(|m| *m >= STALL_MIN)?;
             let tmux = home::tmux_name(s["target"].as_str().unwrap_or(""));
-            let name = items
-                .iter()
-                .find(|it| it.state == State::Running && home::works(s, &it.slug))
-                .map_or_else(|| tmux.to_string(), |it| it.slug.clone());
+            let running = |slug: &&str| {
+                let mut on = items.iter().filter(|it| it.state == State::Running);
+                on.any(|it| it.slug == *slug)
+            };
+            let name = queue::worked(s).find(running).unwrap_or(tmux).to_string();
             Some((name, idle))
         })
         .collect();

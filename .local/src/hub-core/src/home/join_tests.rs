@@ -57,8 +57,9 @@ fn two_windows_of_one_tmux_session_are_two_waits_with_an_item_each() {
         waiting(1, json!({"slug": "a", "is": "own"})),
         waiting(2, json!({"slug": "b", "is": "own", "also": ["c"]})),
     ]);
+    // The queue lists c first: the row's first item still names the session.
     let items = || {
-        ["a", "b", "c"]
+        ["a", "c", "b"]
             .map(|s| item(s, State::Running, "lab:repo-agent-1"))
             .to_vec()
     };
@@ -83,8 +84,8 @@ fn two_windows_of_one_tmux_session_are_two_waits_with_an_item_each() {
         at,
         [
             ("a", Some("lab/repo-agent-1:1")),
-            ("b", Some("lab/repo-agent-1:2")),
-            ("c", Some("lab/repo-agent-1:2"))
+            ("c", Some("lab/repo-agent-1:2")),
+            ("b", Some("lab/repo-agent-1:2"))
         ]
     );
     // An ask of the first window stands for that window alone: the second still waits.
@@ -94,4 +95,19 @@ fn two_windows_of_one_tmux_session_are_two_waits_with_an_item_each() {
     let mut ids: Vec<&str> = n.iter().map(|n| n.id.as_str()).collect();
     ids.sort();
     assert_eq!(ids, ["a1", "lab/repo-agent-1:2"]);
+}
+
+#[test]
+fn a_stalled_session_never_stands_for_an_item_another_works() {
+    let on = |w: u8, bucket: &str| {
+        let mut s = waiting(w, json!({"slug": "a", "is": "own"}));
+        s["bucket"] = json!(bucket);
+        s
+    };
+    let a = || vec![item("a", State::Running, "lab:repo-agent-1")];
+    let (_, run) = needs(json!([on(1, "STALLED"), on(2, "WORKING")]), json!([]), a());
+    assert_eq!(run[0].target.as_deref(), Some("lab/repo-agent-1:2"));
+    // NEGATIVE CONTROL: with no other, the stalled one is its session.
+    let (_, run) = needs(json!([on(1, "STALLED")]), json!([]), a());
+    assert_eq!(run[0].target.as_deref(), Some("lab/repo-agent-1:1"));
 }
