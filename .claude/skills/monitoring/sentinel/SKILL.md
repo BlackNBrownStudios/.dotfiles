@@ -40,7 +40,7 @@ manifest CRUD; the running service does the watching.
 | Diagnose a trip / judge a fuzzy watch | the service's bounded agent tier (observe-only) |
 | Act on a notification (fix, roll back, restart) | the **human** - Sentinel only recommends |
 
-- Registry: `~/.agent/watches/*.yaml` (one manifest = one watch; in the agent store, which store-sync carries to every peer, not in a dotfiles repo). The loop runs only on the fleet-lease holder (`kblab lease show`).
+- Registry: `~/.agent/watches/*.yaml` (one manifest = one watch, in the agent store that store-sync carries to every peer). The loop runs only on the fleet-lease holder (`kblab lease show`).
   Paused watches are renamed `*.yaml.paused` (excluded by the loop's glob).
 - Runtime log: `~/.local/state/agentctl/sentinel/activity.log`; per-watch state in
   `~/.local/state/watch-companion/<name>.state`.
