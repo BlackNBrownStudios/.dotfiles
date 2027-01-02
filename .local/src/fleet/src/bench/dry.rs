@@ -21,7 +21,7 @@ fn room_and_work(i: &Inputs) -> Option<(f64, f64)> {
 
 /// The hours the room has been dry, 0 when it is not or while `held` (someone stopped dispatch on purpose);
 /// `keep` as orphans::seen takes it.
-fn age(i: &Inputs, held: bool, keep: Option<u64>) -> Result<Option<f64>, String> {
+fn dry_hours(i: &Inputs, held: bool, keep: Option<u64>) -> Result<Option<f64>, String> {
     let Some((free, work)) = room_and_work(i) else {
         return Ok(None);
     };
@@ -43,7 +43,7 @@ fn age(i: &Inputs, held: bool, keep: Option<u64>) -> Result<Option<f64>, String>
 /// The dry_room_h line, `?` when a source could not be read. It keeps the sightings, waiting `wait` seconds
 /// for their lock.
 pub fn chain_line(i: &Inputs, held: bool, wait: u64) -> Result<String, String> {
-    let h = age(i, held, Some(wait))?.map_or("?".into(), json::num);
+    let h = dry_hours(i, held, Some(wait))?.map_or("?".into(), json::num);
     Ok(format!("dry_room_h={h}\n"))
 }
 
@@ -107,7 +107,7 @@ fn tally(names: impl Iterator<Item = String>) -> Vec<(String, usize)> {
 /// watch's page carries: the units free, the work there is, and what the rest waits on, with the asks that
 /// hold the most rows.
 pub fn reds(i: &Inputs, held: bool, bound: f64) -> Result<String, String> {
-    if age(i, held, None)?.is_none_or(|h| h <= bound) {
+    if dry_hours(i, held, None)?.is_none_or(|h| h <= bound) {
         return Ok(String::new());
     }
     let (Some((free, work)), Some(state)) = (room_and_work(i), i.state.as_ref()) else {
