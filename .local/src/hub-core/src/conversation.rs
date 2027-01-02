@@ -13,9 +13,10 @@ use std::path::Path;
 
 use agent_core::transcript::{str_of, tool_input};
 use fleet_tools::hosts;
+use fleet_tools::outcome_rows::plain_id;
 use fleet_tools::session_outcomes::headless::agy::ExitCode;
 use fleet_tools::session_outcomes::headless::opencode::{self, Message};
-use fleet_tools::session_outcomes::headless::{plain_id, Stores};
+use fleet_tools::session_outcomes::headless::Stores;
 use serde_json::Value;
 
 use crate::session_table;
@@ -259,8 +260,10 @@ fn message(m: &Message) -> Vec<Event> {
     let Ok(v) = serde_json::from_str::<Value>(&m.data) else {
         return vec![];
     };
-    let ts = chrono::DateTime::from_timestamp_millis(m.at_ms)
-        .map_or_else(String::new, |t| t.to_rfc3339());
+    let ts = jiff::Timestamp::from_millisecond(m.at_ms).map_or_else(
+        |_| String::new(),
+        |t| t.strftime("%Y-%m-%dT%H:%M:%S%.f+00:00").to_string(),
+    );
     match m.kind.as_str() {
         "user" => vec![Event::said(&ts, "user", &str_of(v.get("text")))],
         "assistant" => {

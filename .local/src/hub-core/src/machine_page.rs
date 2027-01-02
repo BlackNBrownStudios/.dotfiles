@@ -6,7 +6,6 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 
-use chrono::{Local, TimeZone};
 use serde::Serialize;
 
 use crate::alerts::Alert;
@@ -386,10 +385,7 @@ fn runners(infra: &Infra, host: &str) -> HashSet<String> {
 
 /// A unix time as a date and clock: `Nov 11 18:15`.
 fn when(epoch: i64) -> String {
-    Local
-        .timestamp_opt(epoch, 0)
-        .single()
-        .map_or("?".into(), |t| t.format("%b %d %H:%M").to_string())
+    crate::text::local_text(epoch, "%b %d %H:%M")
 }
 
 /// Its row as labelled parts: Now, CI, Up since, Grafana.

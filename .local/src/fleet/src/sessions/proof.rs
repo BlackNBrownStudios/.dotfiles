@@ -3,11 +3,12 @@
 //! `validate_failed_here`), read as agent-land's validate gate reads them.
 
 use super::git::{self, Base};
-use super::prs_store::{each, field, values};
+use super::prs_store::{field, values};
 use crate::ancestry::adds_only_merges;
 use crate::plans;
 use fleet_base::ere::re_quote;
 use fleet_base::ere::Ere;
+use fleet_base::json::each_strict;
 use fleet_base::json::{self, Value};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -75,7 +76,7 @@ fn opened_here(prs: &str, repo: &str, n: &str) -> bool {
     let (Some(list), Some(n)) = (json::parse(prs), json::parse(n)) else {
         return false;
     };
-    let Ok(items) = each(&list) else {
+    let Ok(items) = each_strict(&list) else {
         return false;
     };
     let repo = repo.to_ascii_lowercase();

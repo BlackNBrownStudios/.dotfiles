@@ -19,10 +19,6 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-apps.sh"   # store_fetch, store_creds
 # shellcheck source=../lib/fmt.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc
-# shellcheck source=../lib/prom-textfile.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
-# shellcheck source=../lib/agent-proof.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
 
 # Timeout guard on every external call, in seconds.
 PROBE_TIMEOUT=15 # mechanism: a guard on each external call
@@ -48,7 +44,7 @@ PAGES=30
 # A die in a $( ) subshell leaves the outcome to its caller's die, so a pass declares once.
 die() {
   echo "sentry-issues: $*" >&2
-  [ "$BASHPID" != "$$" ] || proof_runner_outcome FAILED "$*"
+  [ "$BASHPID" != "$$" ] || "$AGENT_CORE" proof runner-outcome FAILED "$*"
   exit 2
 }
 usage() { sed -n '4,5p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
@@ -57,8 +53,8 @@ for t in jq curl; do
   command -v "$t" >/dev/null 2>&1 || die "$t is not installed"
 done
 
-prom_tool_mode "$@"
-prom_tool_scratch
+tool_mode "$@"
+tool_scratch
 NOW="$(now_epoch)"
 
 # slugs -> one {project, sentry} per line: every product's Sentry project slugs, each pair once.
@@ -160,7 +156,7 @@ doc="$(cat "$TMP"/row.* 2>/dev/null | jq -sc --argjson now "$NOW" --argjson w "$
 # prom_lines <doc>: per product the counts, summed over its Sentry projects, and whether every
 # slug read. A product with an unread slug writes no count; a slug with no project adds nothing.
 prom_lines() {
-  jq -r "$PROM_JQ"'
+  jq -c "$GAUGE_JQ"'
     def per($k; $w): .projects | group_by(.project)[] | select(all(.error == null))
       | map(select(.listed)) | select(length > 0)
       | [{project: .[0].project} + $w, (map(.[$k]) | add)];
@@ -177,20 +173,18 @@ prom_lines() {
 if [ "$MODE" = publish ]; then
   # The runner's outcome: under agentctl a pass that declares none reads STALLED. An unread slug is
   # in the file (sentry_issues_up 0), so one bad slug is not a failed pass; a pass that published
-  # nothing or read no slug at all is. prom_textfile skips a machine with no collector silently,
-  # but this runner's only product is that file, so there a run under agentctl is FAILED.
+  # nothing or read no slug at all is. This runner's only product is that file, so a
+  # machine with no collector is FAILED too.
   read -r n unread < <(jq -r '"\(.projects | length) \([.projects[] | select(.error)] | length)"' <<<"$doc") || n=""
   why="" verdict=FAILED
-  if ! prom_textfile_target >/dev/null; then why="no textfile directory $PROM_TEXTFILE_DIR"
-  elif ! [[ "$n" =~ ^[0-9]+$ && "$unread" =~ ^[0-9]+$ ]]; then why="could not count the projects in its own report"
-  elif ! prom_textfile sentry_issues.prom prom_lines "$doc"; then
-    why="could not write sentry_issues.prom"
+  if ! [[ "$n" =~ ^[0-9]+$ && "$unread" =~ ^[0-9]+$ ]]; then why="could not count the projects in its own report"
+  elif ! why="$(tool_publish sentry_issues.prom prom_lines "$doc" 2>&1)"; then
     echo "sentry-issues: $why" >&2
   elif [ "$n" = 0 ]; then verdict=NOOP why="no Sentry project is visible on this machine"
   elif [ "$unread" = "$n" ]; then why="no Sentry project could be read ($n slugs)"
   else verdict=WORKED why="$n slugs, $unread unread"
   fi
-  proof_runner_outcome "$verdict" "$why"
+  "$AGENT_CORE" proof runner-outcome "$verdict" "$why"
 fi
 printf '%s\n' "$doc"
 # Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

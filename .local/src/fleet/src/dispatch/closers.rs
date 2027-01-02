@@ -19,7 +19,7 @@ use super::op::{item, lines, text_out, verdict, Ops};
 use super::stuck::reap_stuck;
 use super::sys::{self, TOOL};
 use super::{candidates, key_text, verbs};
-use crate::ask::sys::{run, Opt, Ran};
+use crate::child::{run, Opt, Ran};
 use crate::queue::itemevent::chain_event;
 use crate::runtypes::RunTypes;
 use agent_core::merge_proof;
@@ -468,7 +468,7 @@ fn counts_against_row(end: &str, line: &str) -> bool {
         return !Ere::new("(^|[[:space:]])#(at|after|ask|hold|pr|rbw|nightly|outbox)/")
             .is_match(words);
     }
-    !sys::end_lists()
+    !crate::queue::moveverbs::Ends::local()
         .map_err(|e| say(TOOL, &e))
         .is_ok_and(|e| e.unrated_end(end))
 }

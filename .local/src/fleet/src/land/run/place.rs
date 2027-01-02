@@ -30,7 +30,10 @@ pub(super) fn enter(dir: &str) -> std::io::Result<()> {
         clippy::disallowed_methods,
         reason = "moves with the process directory; a landing has one thread"
     )]
-    std::env::set_var("PWD", std::env::current_dir()?);
+    // SAFETY: a landing has one thread, so nothing else reads the environment.
+    unsafe {
+        std::env::set_var("PWD", std::env::current_dir()?)
+    };
     Ok(())
 }
 
@@ -182,7 +185,7 @@ fn unlock((top, file): &(String, String)) {
 fn make_clone(c: &Ctx, repo: &str, dir: &str) -> Result<(), String> {
     if !Path::new(dir).join(".git").exists() {
         let url = format!("https://github.com/{repo}.git");
-        let crate::ask::sys::Ran { code, out, err } = c.forge(&[
+        let crate::child::Ran { code, out, err } = c.forge(&[
             "creds",
             "git",
             "clone",

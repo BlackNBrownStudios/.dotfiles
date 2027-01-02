@@ -19,10 +19,6 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc; JQ_EPOCH reads createdDate ("2026-11-14T09:30:00-08:00")
 # A createdDate JQ_EPOCH cannot read fails the count, so the row says so instead of dropping the review.
 ASC_AT=' def at: epoch // error("createdDate is no time");'
-# shellcheck source=../lib/prom-textfile.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
-# shellcheck source=../lib/agent-proof.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
 
 # Timeout guard on every external call, in seconds.
 PROBE_TIMEOUT=15 # mechanism: a guard on each external call
@@ -44,7 +40,7 @@ PAGES=5
 # A die in a $( ) subshell leaves the outcome to its caller's die, so a pass declares once.
 die() {
   echo "store-reviews: $*" >&2
-  [ "$BASHPID" != "$$" ] || proof_runner_outcome FAILED "$*"
+  [ "$BASHPID" != "$$" ] || "$AGENT_CORE" proof runner-outcome FAILED "$*"
   exit 2
 }
 usage() { sed -n '4,5p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
@@ -53,8 +49,8 @@ for t in jq curl openssl; do
   command -v "$t" >/dev/null 2>&1 || die "$t is not installed"
 done
 
-prom_tool_mode "$@"
-prom_tool_scratch
+tool_mode "$@"
+tool_scratch
 NOW="$(now_epoch)"
 SINCE=$((NOW - WINDOW_DAYS * 86400))
 
@@ -172,7 +168,7 @@ doc="$(cat "$TMP"/row.* 2>/dev/null | jq -sc --argjson now "$NOW" --argjson w "$
 # game and its demo), and per store whether every app read. A product and store with an unread app
 # write no count, and hold the store at 0; an app with no public page yet adds nothing.
 prom_lines() {
-  jq -r "$PROM_JQ"'
+  jq -c "$GAUGE_JQ"'
     def per($k; $w): .apps | group_by([.project, .store])[] | select(all(.error == null))
       | map(select(.listed and .[$k] != null)) | select(length > 0)
       | [{project: .[0].project, store: .[0].store, window: $w}, (map(.[$k]) | add)];
@@ -191,15 +187,12 @@ if [ "$MODE" = publish ]; then
   # store), so a locked vault on one store is not a failed pass; a pass that published nothing or
   # read no app at all is.
   read -r n unread < <(jq -r '"\(.apps | length) \([.apps[] | select(.error)] | length)"' <<<"$doc")
-  why=""
-  if [ ! -d "$PROM_TEXTFILE_DIR" ]; then why="no textfile directory $PROM_TEXTFILE_DIR"
-  elif ! prom_textfile store_reviews.prom prom_lines "$doc"; then
-    why="could not write store_reviews.prom"
+  if ! why="$(tool_publish store_reviews.prom prom_lines "$doc" 2>&1)"; then
     echo "store-reviews: $why" >&2
   elif [ "${unread:-0}" = "${n:-0}" ]; then why="no store app could be read (${n:-0} apps)"
   fi
-  if [ -n "$why" ]; then proof_runner_outcome FAILED "$why"
-  else proof_runner_outcome WORKED "$n apps, $unread unread"; fi
+  if [ -n "$why" ]; then "$AGENT_CORE" proof runner-outcome FAILED "$why"
+  else "$AGENT_CORE" proof runner-outcome WORKED "$n apps, $unread unread"; fi
 fi
 printf '%s\n' "$doc"
 # Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

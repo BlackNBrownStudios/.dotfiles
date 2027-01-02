@@ -139,6 +139,8 @@ pub(super) struct Run {
     pub down: HashSet<String>,
     pub why: HashMap<String, String>,
     pub merge_err: String,
+    /// How this run's last merge of each remote ended: why it was refused, or none (track_refused).
+    pub merges: HashMap<String, Option<String>>,
     pub conflict_files: String,
     pub push_err: String,
     pub fetch_err: String,
@@ -341,7 +343,7 @@ pub(super) fn stamp() -> String {
 /// (2026-11-18), and a detached auto gc holding the sync lock held every later sync (ar-10933). Files this
 /// process opens are close-on-exec already.
 pub(super) fn close_inherited() {
-    extern "C" {
+    unsafe extern "C" {
         fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     }
     const F_SETFD: i32 = 2; // mechanism: the kernel's fcntl command number

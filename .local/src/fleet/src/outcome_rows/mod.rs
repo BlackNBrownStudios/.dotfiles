@@ -134,6 +134,13 @@ pub fn session(prefix: &str) -> Result<Value, Refused> {
     card::row(&Stores::load(), prefix)
 }
 
+/// Whether `id` can be a session's, whichever harness made it (`ses_...`, `agy_...`, a uuid). It
+/// becomes a file name, a query's text and a command's argument, so nothing else reaches one.
+pub fn plain_id(id: &str) -> bool {
+    let fits = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    !id.is_empty() && !id.starts_with('-') && id.bytes().all(fits)
+}
+
 /// How much of the session's tokens came after its last edit, in percent; none for a session with
 /// no edit or no count.
 fn after_last_edit(row: &Value) -> Option<String> {

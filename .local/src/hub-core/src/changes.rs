@@ -7,7 +7,6 @@ use crate::layout::FOLD_ROWS;
 use crate::table::PhoneTable;
 use crate::view::{Cell, Col, Opt, Part, Row, Section, Switch, Table, Tone};
 use crate::vocab::Vocab;
-use chrono::NaiveDateTime;
 
 /// How far back the feed reaches.
 pub const HOURS: i64 = 24; // mechanism: the section is "the last day" by definition, as Actions keeps ACTIONS_HOURS; older lines are the Day tab's
@@ -15,13 +14,11 @@ pub const HOURS: i64 = 24; // mechanism: the section is "the last day" by defini
 /// Fields that move on almost every tick; a line that changes only these is listed with `noisy`.
 const NOISY: [&str; 2] = ["sync", "tree"];
 
-/// The transitions the feed lists, newest first: those of the last `HOURS` before `now` (watch.log
+/// The transitions the feed lists, newest first: those of the last `HOURS` before the epoch `now` (watch.log
 /// writes the host's local `YYYY-MM-DD HH:MM`, so the cut is a string compare), and a line that
 /// changes only `NOISY` fields only when `noisy`.
-pub fn kept(all: &[Transition], noisy: bool, now: NaiveDateTime) -> Vec<&Transition> {
-    let from = (now - chrono::Duration::hours(HOURS))
-        .format("%Y-%m-%d %H:%M")
-        .to_string();
+pub fn kept(all: &[Transition], noisy: bool, now: i64) -> Vec<&Transition> {
+    let from = crate::fleet::local_minute(now - HOURS * 3600);
     all.iter()
         .rev()
         .filter(|t| t.ts >= from)
@@ -142,8 +139,8 @@ mod tests {
         lines.iter().filter_map(|l| parse_transition(l)).collect()
     }
 
-    fn at(s: &str) -> NaiveDateTime {
-        NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()
+    fn at(s: &str) -> i64 {
+        fleet_base::clock::epoch_of(s).unwrap()
     }
 
     fn table(s: &Section) -> &Table {

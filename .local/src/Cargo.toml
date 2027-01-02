@@ -5,7 +5,7 @@
 # hub-core's build and fails it), where the .local/bin links point. Why one tree: nine lockfiles and target dirs built fleet and agent-core
 # again in hub-core, hub-tui and agent-web (ar-10965).
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "agent-core",
     "agent-panel",
@@ -21,6 +21,10 @@ members = [
     "timebox-core",
 ]
 
+# The one Rust edition, which each member takes with `edition.workspace = true`.
+[workspace.package]
+edition = "2024"
+
 # The one home of every outside crate's version, and of the features all its users share; a member adds its own.
 # A member names it `<crate>.workspace = true` or `{ workspace = true, ... }`. Crates here stay `path` dependencies in the
 # member: they have no version, and fleet-bin.sh and the crate tests read those lines.
@@ -28,7 +32,6 @@ members = [
 [workspace.dependencies]
 anyhow = "1"
 axum = "0.8"
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 clap = { version = "4", features = ["derive"] }
 jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 libc = "0.2"
@@ -57,7 +60,10 @@ yaml-rust2 = { version = "0.13", default-features = false }
 dead_code_pub_in_binary = "warn"
 
 # The unsafe and unwrap rules of docs/rust.md. The two clippy.toml files exempt `#[test]` and `cfg(test)` code from unwrap_used.
+# collapsible_if is off: on edition 2024 it also asks for each nested `if let` to become a let chain, hundreds of rewrites
+# under open PRs; the row that makes them (queued from ar-13094) drops the allow.
 [workspace.lints.clippy]
+collapsible_if = "allow"
 undocumented_unsafe_blocks = "warn"
 unwrap_used = "warn"
 

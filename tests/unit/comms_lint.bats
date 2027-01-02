@@ -163,6 +163,15 @@ overview() { # NEEDS_ITEMS_FILE_CONTENT -> $SANDBOX/b.md
   assert_output --partial "emoji"
   run "$SUBJECT" --channel client-eod - <<< "Hey team! Wrapping up for the day. Shipped the fix 🚀"
   assert_success
+  # Every channel of the shipped registry: only the two client ones take an emoji.
+  local c allowed='' all
+  all=$(sed -n 's/^\[channel\.\([a-z-]*\)\]$/\1/p' "$COMMS_CHANNELS")
+  [ "$(wc -w <<<"$all")" -ge 20 ] || fail "read too few channels: $all"
+  for c in $all; do
+    run "$SUBJECT" --channel "$c" - <<< "Shipped the fix 🚀"
+    [[ "$output" == *emoji* ]] || allowed+="$c "
+  done
+  assert_equal "$allowed" 'client-eod client-weekly '
 }
 
 @test "prose channels run the prose checker: hard rules fail, suspect words do not" {

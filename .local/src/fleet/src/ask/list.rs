@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// The row's columns, in order (append new ones at the end only). `parked_until` is filled only
 /// while the ask is parked, so no reader compares it with the clock.
-pub const COLUMNS: [&str; 34] = [
+pub const COLUMNS: [&str; 35] = [
     "id",
     "project",
     "profile",
@@ -42,6 +42,7 @@ pub const COLUMNS: [&str; 34] = [
     "previews",
     "audit_of",
     "judge_level",
+    "batch_taken",
 ];
 
 /// Which asks a listing keeps.
@@ -134,6 +135,54 @@ pub fn rows(root: &Path, scope: Scope, f: &Filter, now: u64) -> Vec<String> {
         .collect()
 }
 
+/// A judge's answer that went against what the human decided before, which they can still reverse.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PastRuling {
+    pub id: String,
+    pub project: String,
+    pub answer: String,
+    pub question: String,
+}
+
+/// The [`PastRuling`]s since the start of yesterday, newest first: the batch and the briefing list
+/// them. One the human has reviewed (kept, overridden, or answered in words that name no option;
+/// `none` is silence) is off the list, and a standing order's answer was never the judge's.
+pub fn past_rulings(root: &Path, now: i64) -> Vec<PastRuling> {
+    let since = clock::local_day(now - 86_400);
+    let mut asks: Vec<Ask> = files(root, Scope::All)
+        .iter()
+        .filter_map(|p| Ask::read(p))
+        .filter(|a| past_ruling(a, &since))
+        .collect();
+    asks.sort_by(|a, b| b.get("answered_at").cmp(a.get("answered_at")));
+    let got = |a: &Ask, k: &str| a.get(k).to_string();
+    asks.iter()
+        .map(|a| PastRuling {
+            id: got(a, "id"),
+            project: got(a, "project"),
+            answer: got(a, "answer"),
+            question: got(a, "question"),
+        })
+        .collect()
+}
+
+/// Whether the judge scored the ask as going against what the human decided before.
+pub(crate) fn against_past(a: &Ask) -> bool {
+    a.get("judge_met")
+        .split_whitespace()
+        .any(|c| c == crate::judge::PAST_RULING)
+}
+
+fn past_ruling(a: &Ask, since: &str) -> bool {
+    a.get("status") == "answered"
+        && a.get("answered_by") == "judge"
+        && a.get("standing_order").is_empty()
+        && against_past(a)
+        && matches!(a.get("judge_override"), "" | "none")
+        && a.get("human_answer").is_empty()
+        && a.get("answered_at") >= since
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,7 +224,7 @@ mod tests {
     /// fleet-bench, the hub and agent-web cut by number, so a column never moves.
     #[test]
     fn the_columns_readers_cut_by_number_stay_in_place() {
-        assert_eq!(COLUMNS.len(), 34);
+        assert_eq!(COLUMNS.len(), 35);
         for (n, name) in [
             (1, "id"),
             (2, "project"),
@@ -196,6 +245,7 @@ mod tests {
             (32, "previews"),
             (33, "audit_of"),
             (34, "judge_level"),
+            (35, "batch_taken"),
         ] {
             assert_eq!(COLUMNS[n - 1], name, "column {n}");
         }
@@ -273,6 +323,32 @@ mod tests {
                 keep(&ask(&format!("status: answered\ndelivery: {d}\n")), &alone),
                 "{d}"
             );
+        }
+    }
+
+    #[test]
+    fn a_past_ruling_is_a_judges_answer_against_an_earlier_one_until_the_human_reviews_it() {
+        let took = "status: answered\nanswered_by: judge\nanswered_at: 2026-12-02T09:00:00-0800\n\
+                    judge_met: against-precedent reversible\n";
+        let on = |base: &str, more: &str| past_ruling(&ask(&format!("{base}{more}")), "2026-12-01");
+        assert!(on(took, ""));
+        assert!(on(took, "judge_override: none\n"));
+        for more in [
+            "judge_override: kept\n",
+            "judge_override: no\n",
+            "human_answer: put it back as it was\n",
+            "judge_override: none\nhuman_answer: put it back as it was\n",
+            "standing_order: s1\n",
+        ] {
+            assert!(!on(took, more), "{more}");
+        }
+        for (was, is) in [
+            ("answered_by: judge", "answered_by: human"),
+            ("status: answered", "status: pending"),
+            ("against-precedent ", ""),
+            ("2026-12-02", "2026-11-30"),
+        ] {
+            assert!(!on(&took.replace(was, is), ""), "{is}");
         }
     }
 

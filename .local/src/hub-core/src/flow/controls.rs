@@ -7,8 +7,8 @@
 //! controls. The fleet-wide switch is the dispatch hold on the rail, not a row here.
 
 use agent_core::fmt;
+use fleet_base::clock;
 
-use crate::capacity;
 use crate::dispatch_now::{DispatchNow, Limit, Waiting};
 use crate::display::Shown;
 use crate::pass_health::Pass;
@@ -31,7 +31,7 @@ pub const FOCUS_PICK: &str = "project-focus";
 /// A waiting project's name: the web puts it in the switch table's search.
 pub const FIND: &str = "dispatch-find";
 
-/// An outcome's tone by its class in agent-proof.sh: a waiting pass is amber, a failed one red.
+/// An outcome's tone by its verdict class: a waiting pass is amber, a failed one red.
 fn outcome_tone(outcome: &str) -> Tone {
     if agent_core::verdicts::is_bad(outcome) {
         Tone::Bad
@@ -46,7 +46,7 @@ fn outcome_tone(outcome: &str) -> Tone {
 /// gate that held it and its slowest step.
 fn pass(p: &Pass, now: i64) -> Vec<Part> {
     let when = p.epoch.map_or("time unknown".to_string(), |e| {
-        format!("{}, {} ago", capacity::clock(e), fmt::age(now - e))
+        format!("{}, {} ago", clock::local_clock(e), fmt::age(now - e))
     });
     let (word, tone, verb, extra) = if p.stopped {
         let extra = if p.red {

@@ -1,7 +1,7 @@
 [package]
 name = "agent-core"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "The agent session layer: live Claude/Codex sessions and their transcript facts, no UI"
 
 [lib]
@@ -15,7 +15,6 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 project-map = { path = "../project-map" }
-chrono = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
@@ -27,7 +26,7 @@ cli = ["dep:jiff", "dep:libc"]
 # The board row and task-line grammar (`md`): notes-cli writes rows with it, fleet reads them in process.
 md = ["day"]
 # Calendar days (`day`): the one module that names the date library. Off for the views that hold no day.
-day = ["dep:chrono", "dep:jiff"]
+day = ["dep:jiff"]
 # The sample dialog panes (`dialog::fixtures`) and the stage registry fixture (`stages::fixture`), the throwaway git repo helper (`git_fixture`) and the fake program writer (`exec_stub`), for a dependent crate's tests.
 fixtures = ["git_fixture", "exec_stub"]
 # The throwaway git repo helper (`git_fixture`) alone, likewise without the fake caller: fleet-base's `fixtures` takes it for fleet's tests.

@@ -48,14 +48,7 @@ pub(crate) async fn current() -> Result<Arc<Scorecard>, String> {
     // rather than showing "unread" for the whole TTL after the source is back.
     READ.get_if(
         (),
-        off(move || {
-            scorecard::of(
-                &System,
-                hub_core::vitals::bench(),
-                lanes,
-                chrono::Utc::now().timestamp(),
-            )
-        }),
+        off(move || scorecard::of(&System, hub_core::vitals::bench(), lanes, agent_core::now())),
         |c: &Scorecard| c.errors().is_empty(),
     )
     .await

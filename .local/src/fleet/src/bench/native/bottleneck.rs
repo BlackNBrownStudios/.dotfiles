@@ -176,14 +176,13 @@ pub(super) fn hold_line(res: &str) -> Option<String> {
 /// red. The two agentctl@.service and .local/lib/runners-hold.sh read, and as there only check's exit 1
 /// is a hold, so a broken agent-hold never reads held.
 fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
-    let holds = crate::agentctl::unit::holds();
-    let held = holds.iter().find_map(|r| {
+    let holds = crate::runners_hold::holds();
+    holds.iter().find_map(|r| {
         let mark = format!("held: {r} since ");
         let line = hold_line(r)?;
         let since = io::epoch(line[mark.len()..].split_whitespace().next()?)?;
         (since as f64 <= newest + cap_s).then_some(line)
-    });
-    held
+    })
 }
 
 /// `--check stalled` and `--check waiting`: the line naming each session whose unbroken run up to the

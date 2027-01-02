@@ -6,26 +6,17 @@
 //! dispatch's project map, each the way their bash reached it. Every queue call runs in this process
 //! (`queue`), as every landing does (land/landing.rs).
 
-use crate::ask::sys::{run, Opt, Ran};
+use crate::child::{run, Opt, Ran, USER_SCOPE};
 use crate::kept::Call;
 use crate::planlinks::{Commands, Feeds};
-use crate::queue::moveverbs::Ends;
 use fleet_base::json::{self, Value};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-pub const TOOL: &str = "fleet-dispatch";
+pub use crate::dispatch_constants::{logline, map_path, TOOL};
+pub use crate::queue::calls::{call_ran, last_line, queue, queue_read, show};
 pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is missing or lost a key
-
-/// The systemd-run options that run a command as given in a transient user scope, collected when it ends.
-pub(crate) const USER_SCOPE: [&str; 5] = [
-    "--user",
-    "--scope",
-    "--expand-environment=no",
-    "--quiet",
-    "--collect",
-];
 
 /// `argv` set up to outlive this process: a child that can (a tmux server, a pull, a worktree's
 /// session) runs in a systemd scope of its own when this runs in a unit, whose cgroup is killed when
@@ -78,25 +69,31 @@ pub(crate) fn no_inherit(argv: &[&str]) -> Command {
 /// Marks every descriptor from `first` up close-on-exec: one close_range call on Linux.
 #[cfg(target_os = "linux")]
 unsafe fn cloexec_from(first: u32) {
-    extern "C" {
+    unsafe extern "C" {
         fn close_range(first: u32, last: u32, flags: i32) -> i32;
     }
     const CLOSE_RANGE_CLOEXEC: i32 = 4; // mechanism: the kernel's flag bit, linux/close_range.h
-    close_range(first, u32::MAX, CLOSE_RANGE_CLOEXEC);
+
+    // SAFETY: close_range takes integers only, and with this flag it closes nothing before the exec.
+    unsafe { close_range(first, u32::MAX, CLOSE_RANGE_CLOEXEC) };
 }
 
 /// Marks every descriptor from `first` up close-on-exec: macOS has no close_range, so fcntl on each
 /// descriptor under the table size.
 #[cfg(not(target_os = "linux"))]
 unsafe fn cloexec_from(first: u32) {
-    extern "C" {
+    unsafe extern "C" {
         fn getdtablesize() -> i32;
         fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     }
     const F_SETFD: i32 = 2; // mechanism: POSIX fcntl.h
     const FD_CLOEXEC: i32 = 1; // mechanism: POSIX fcntl.h
-    for fd in first as i32..getdtablesize() {
-        fcntl(fd, F_SETFD, FD_CLOEXEC);
+
+    // SAFETY: getdtablesize takes nothing and cannot fail.
+    let end = unsafe { getdtablesize() };
+    for fd in first as i32..end {
+        // SAFETY: F_SETFD on an fd number only sets its flag; a closed number returns EBADF.
+        unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) };
     }
 }
 
@@ -170,14 +167,6 @@ pub fn run_types() -> String {
             .display()
             .to_string()
     })
-}
-
-/// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
-pub(crate) fn end_lists() -> Result<Ends, String> {
-    let p = fleet_base::checkout::local()?.join("lib/end-reasons.conf");
-    std::fs::read_to_string(&p)
-        .map(|t| Ends::parse(&t))
-        .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
 pub use agent_core::store::dispatch_dir as dir;
@@ -291,8 +280,6 @@ pub fn own_tool() -> String {
         .map_or_else(|_| TOOL.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
-/// logline: one journal line under fleet-dispatch's tag; a logger that fails drops it, as the
-/// bash's `|| :` did.
 /// The systemd-run words that start CMD in the transient user unit UNIT, collected when it ends, from `/`, with this
 /// PATH and each `NAME=value` of ENV: it returns once started and outlives the pass's oneshot cgroup, and a second
 /// start while UNIT runs fails.
@@ -317,35 +304,9 @@ pub fn unit_words(unit: &str, env: &[String], cmd: &[&str]) -> Vec<String> {
     w
 }
 
-pub fn logline(msg: &str) {
-    run(&["logger", "-t", TOOL, "--", msg], &Opt::silent());
-}
-
 /// `claude-acct <args>`, run in this process: its exit and both streams.
 pub fn acct(args: &[&str]) -> Ran {
     call_ran(crate::acct::TOOL.call(args))
-}
-
-/// `agent-queue <args>`, run in this process and not started yet.
-pub fn queue(args: &[&str]) -> Call {
-    crate::queue::TOOL.call(args)
-}
-
-/// What a call left, both streams kept, as a child's.
-pub fn call_ran(call: Call) -> Ran {
-    let r = call.run();
-    Ran {
-        code: r.rc,
-        out: r.out,
-        err: r.err,
-    }
-}
-
-/// `$(agent-queue <args> 2>/dev/null)`: its stdout, the trailing newlines cut, and its exit.
-pub fn queue_read(args: &[&str]) -> Ran {
-    let mut r = call_ran(queue(args));
-    r.out.truncate(r.out.trim_end_matches('\n').len());
-    r
 }
 
 /// The items of one `agent-queue list --json`, None when the list was not read whole.
@@ -379,15 +340,6 @@ pub fn cancel_item(slug: &str, why: &str) -> i32 {
     ]))
 }
 
-/// `agent-queue show <slug> --json`: the item, None when the queue has none or answers no JSON.
-pub fn show(slug: &str) -> Option<Value> {
-    let r = queue_read(&["show", slug, "--json"]);
-    if !r.ok() {
-        return None;
-    }
-    json::parse(&r.out)
-}
-
 /// `agent-queue show <slug> --json --sizes`: the item with the size of the board row it
 /// works (a trainee row's may live on its board row alone), None as `show` is.
 pub fn show_sized(slug: &str) -> Option<Value> {
@@ -402,29 +354,6 @@ pub fn item_state(slug: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The last line a failed child printed, as `${out##*$'\n'}` reads its `2>&1`: stderr's when it
-/// said anything there, else stdout's.
-pub fn last_line(r: &Ran) -> String {
-    let text = if r.err.trim().is_empty() {
-        &r.out
-    } else {
-        &r.err
-    };
-    let text = text.trim_end_matches('\n');
-    text.rsplit('\n').next().unwrap_or("").to_string()
-}
-
-/// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
-/// else `$PROJECT_MAP_FILE` (`agent-core project map-file`), else the stowed one.
-pub fn map_path() -> PathBuf {
-    let set = |k: &str| crate::env_set(k).map(PathBuf::from);
-    set("DISPATCH_PROJECT_MAP")
-        .or_else(|| set("PROJECT_MAP_FILE"))
-        .unwrap_or_else(|| {
-            agent_core::session::home().join(".config/shared-hooks/project-map.json")
-        })
-}
-
 /// The project map (project-map.json), null when unreadable.
 pub(crate) fn project_map() -> fleet_base::json::Value {
     let text = std::fs::read_to_string(map_path()).unwrap_or_default();
@@ -433,7 +362,7 @@ pub(crate) fn project_map() -> fleet_base::json::Value {
 
 /// The project's checkout (`agent-core project repo-path`), None when the map names none.
 pub(super) fn checkout(project: &str) -> Option<String> {
-    Some(super::trainee_gate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
+    Some(crate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
 }
 
 /// `agent-core forge <words>` in process, over dispatch's map. `loud` passes its stderr on, which

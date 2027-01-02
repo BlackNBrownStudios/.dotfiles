@@ -8,7 +8,7 @@ use super::op::Ops;
 use super::startrun::{detached, env, lock, start_wait, St};
 use super::sys::{self, TOOL};
 use super::{key_text, stack};
-use crate::ask::sys::{run, Opt, Ran};
+use crate::child::{run, Opt, Ran};
 use crate::dispatch_constants::{
     setting, DISPATCH_START_SSH_S, DISPATCH_START_WAIT, WORKER_PULL_SECS,
 };
@@ -108,7 +108,7 @@ impl St {
     fn placed(&mut self) -> Result<String, i32> {
         let project = self.a.project.clone();
         if self.a.cwd.is_empty() {
-            self.a.cwd = super::trainee_gate::repo_path(&sys::project_map(), &project);
+            self.a.cwd = crate::repo_path(&sys::project_map(), &project);
         }
         self.cut_at(&project)?;
         // A placed start's checkout is the worker's (host_why), so the lease holder needs none: razer-laptop

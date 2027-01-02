@@ -1,7 +1,7 @@
 //! This machine's name: the kernel's, its short form, and the fleet name a start, a lease and a log
 //! segment ([`crate::seglog`]) carry.
 
-extern "C" {
+unsafe extern "C" {
     fn gethostname(name: *mut std::ffi::c_char, len: usize) -> i32;
 }
 

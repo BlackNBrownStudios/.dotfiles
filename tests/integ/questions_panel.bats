@@ -22,7 +22,7 @@ setup() {
   chmod +x "$QUESTIONS_NEEDS"
 }
 
-ask() { "$AGENT_ASK" post --project "$1" --session "$2" --options "$3" "$4"; }
+ask() { "$AGENT_ASK" post --no-recommend knowledge --project "$1" --session "$2" --options "$3" "$4"; }
 ask_file() { find "$HOME/.agent/asks" -name "$1.md"; }
 # park_ask <id> <date offset>: parked until then, as agent-web's Park button leaves it (no agent-ask verb).
 park_ask() { printf 'parked_until: %s\n' "$(date -u -d "$2" +%Y-%m-%dT%H:%M:%SZ)" >> "$(ask_file "$1")"; }

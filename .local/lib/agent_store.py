@@ -1,6 +1,6 @@
 """agent_store - the one place Python gets the path of a ~/.agent store.
 
-The Python side of .local/lib/agent-store.sh (store_dir) and agent-core's `store` module: the
+The Python side of agent-core's `store` module (`agent-core store dir` for a shell): the
 registry .config/agent-stores/stores.json names every store and the file that writes it, and this
 resolves a name against it, so a store nobody registered has no path, and a write path goes only to
 that writer. How to add a store: ARCHITECTURE.md, "Stores".
@@ -13,8 +13,8 @@ that writer. How to add a store: ARCHITECTURE.md, "Stores".
     load_json(path)               the parsed JSON file (a str or Path), None when it is missing, unreadable
                                   or not JSON: the read of a snapshot or a record in a store
 
-The writer is the file whose code calls store_dir, matched by its path inside its repo, as in the
-shell helper: `private:<path>` names one in the private overlay, and `skill:<name>` no script.
+The writer is the file whose code calls store_dir, matched by its path inside its repo, as in
+agent-core: `private:<path>` names one in the private overlay, and `skill:<name>` no script.
 """
 import json
 import os

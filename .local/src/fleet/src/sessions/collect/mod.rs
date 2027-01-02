@@ -107,6 +107,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
         panel: &src.panel_rows,
         off: &src.off,
         asks: AskPass::read(Path::new(p.cache)),
+        consent: crate::ask::consent::waiting(Path::new(cfg.asks)),
         qblind: src.qblind,
         now,
         home: &home,
@@ -704,6 +705,7 @@ mod tests {
             oid: "abc",
             chain: "",
             islugs: "a",
+            consent: "-",
             base_reds: &[],
         };
         let wait = landing::pr_wait(&q.row("a"), &pr, "", &base, std::path::Path::new("/none"));

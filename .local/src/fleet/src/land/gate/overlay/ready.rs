@@ -59,8 +59,8 @@ fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<
     let c = t.c;
     let (list, project) = (protected_list(c), c.of("project"));
     let ask = Ask {
-        pr: them[0],
-        pr_ref: them[3],
+        of: them,
+        token: &c.token,
         base: "main",
         remote: "overlay",
         item: &c.item,
@@ -72,7 +72,7 @@ fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<
         ("GIT_DIR", git_dir.as_str()),
         ("GIT_WORK_TREE", rows.as_str()),
     ];
-    let r = c.protected_gate(them, &ask, &env);
+    let r = c.protected_gate(&ask, &env);
     let said = lastline(r.out.trim_end_matches('\n')).to_string();
     Ok(match r.rc {
         0 => None,

@@ -234,7 +234,7 @@ try_json() { run_json "$2" "${3:-}" | sed "s/^{/{\"run_attempt\":$1,/"; }
   assert_success
   assert_output --partial 'run 42: run 42 success https://git.example/o/r/actions/runs/42'
   assert_equal "$(cat "$BATS_TEST_TMPDIR/sleep.log")" $'60\n60'
-  assert_equal "$(grep -c 'api/v1/repos/o/r/actions/runs?run_number=42&limit=1' "$BATS_TEST_TMPDIR/curl.log")" 3
+  assert_equal "$(grep -c 'api/v1/repos/o/r/actions/runs?run_number=42&limit=1&page=1$' "$BATS_TEST_TMPDIR/curl.log")" 3
   assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
   replies "$(fj_json failure)"
   GH_REPO=git.example/o/r run "$WAIT" 42

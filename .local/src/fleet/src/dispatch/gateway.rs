@@ -13,7 +13,7 @@ use super::op::{item, Ops};
 use super::routing::Router;
 use super::{key_text, ladder, launch, ready, sys};
 use crate::acct::park::text::account_env;
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::queue::planscan::{expand_home, realpath_m};
 use crate::sandbox;
 use agent_core::conf::shell_quote as q;

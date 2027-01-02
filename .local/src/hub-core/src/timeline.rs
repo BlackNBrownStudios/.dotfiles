@@ -112,7 +112,7 @@ struct Event {
 impl Event {
     /// The drawn line: the event's time stamp ahead of its words.
     fn stamped(self, at: i64, now: i64) -> Line {
-        let line = format!("{}  {}", crate::pipeline::stamp(at, now), self.line);
+        let line = format!("{}  {}", crate::view::clock(at, now), self.line);
         Line {
             line: Shown::note_lines(&line),
             level: self.level,
@@ -353,17 +353,13 @@ pub fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     fn at(h: u32, m: u32) -> i64 {
-        chrono::Local
-            .with_ymd_and_hms(2026, 11, 8, h, m, 0)
-            .unwrap()
-            .timestamp()
+        fleet_base::clock::epoch_of(&format!("2026-11-08 {h:02}:{m:02}")).unwrap()
     }
 
     fn iso(t: i64) -> String {
-        chrono::DateTime::from_timestamp(t, 0).unwrap().to_rfc3339()
+        fleet_base::clock::utc_iso(t)
     }
 
     fn run(sha: &str, branch: &str, conclusion: Option<&str>, t: i64) -> Run {

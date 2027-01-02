@@ -37,7 +37,10 @@ fn git_config(pairs: &[(&str, &str)]) {
             clippy::disallowed_methods,
             reason = "gits other programs start read it too; a landing has one thread"
         )]
-        std::env::set_var(key, value);
+        // SAFETY: a landing has one thread, so nothing else reads the environment.
+        unsafe {
+            std::env::set_var(key, value)
+        };
     }
 }
 
@@ -291,7 +294,10 @@ impl Land {
                 clippy::disallowed_methods,
                 reason = "gits other programs start read it too; a landing has one thread"
             )]
-            std::env::set_var("GIT_TERMINAL_PROMPT", "0");
+            // SAFETY: a landing has one thread, so nothing else reads the environment.
+            unsafe {
+                std::env::set_var("GIT_TERMINAL_PROMPT", "0")
+            };
         }
         git_config(&forge_config(&self.c.fj));
         Ok(())
@@ -374,6 +380,7 @@ impl Land {
         self.c.head = next();
         self.c.cross = next() == "true";
         self.c.head_ref = next();
+        self.approved_head()?;
         self.head_wt()?;
         self.hold();
         if self.c.pr_ref.is_empty() {
