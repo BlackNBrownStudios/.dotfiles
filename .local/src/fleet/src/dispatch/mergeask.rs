@@ -34,8 +34,9 @@ pub(crate) const OPS: &Ops = &[
     }),
 ];
 
-/// The choice a merge ask offers; merge_approved reads approve alone as the go.
-const MERGE_OPTS: &str = "approve=a lander merges the PR while the lines it changes stay as they are|hold=it stays parked: merge it yourself, or say what to change";
+/// The choice a merge ask offers; merge_approved reads approve alone as the go. Its meaning holds no condition
+/// word (after, while, if): ask/earlier.rs reads an approve that waits on something as no yes.
+const MERGE_OPTS: &str = "approve=a lander merges the PR, for the lines it changes now|hold=it stays parked: merge it yourself, or say what to change";
 
 /// human_merges_pr: own_parked_pr gives the PR no `owner` (fix or land) at `color` (green, red, or empty
 /// for a conflict). A human_approves item's PR gets no lander, green or in conflict: its pr_owner reads

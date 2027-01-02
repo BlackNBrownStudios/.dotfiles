@@ -131,7 +131,7 @@ pub(super) fn merge_asked(question: &str) -> Option<&str> {
         return None;
     }
     let mut rest = rest.trim_start();
-    while let Some((w, after)) = rest.split_once(' ').filter(|(w, _)| is(w, ["the", "pr"])) {
+    while let Some((_, after)) = rest.split_once(' ').filter(|(w, _)| is(w, ["the", "pr"])) {
         rest = after.trim_start();
     }
     let rest = rest.trim_end_matches(['?', '.', ' ']);
