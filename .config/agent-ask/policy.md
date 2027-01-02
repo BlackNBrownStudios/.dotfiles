@@ -67,7 +67,7 @@ The same list gates landing, apart from anything you score: a PR with a changed 
 
 ### Second review
 
-Landing alone reads this list, and it changes no ask: a PR with a changed path that contains one of these names is critical work too, and merges only on a second agent's pass. They decide what merges or what CI runs, or keep a view the human asked for, and the human's own yes is not needed (`protected-files.md` names the files that need it).
+Landing alone reads this list, and it changes no ask: a changed path containing one of these names makes the PR critical work too. `protected-files.md` names what needs the human.
 
 - `fleet/src/ask/consent.rs`
 - `agentctl/factory/`
