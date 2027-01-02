@@ -17,6 +17,7 @@ pub mod adopt;
 pub mod ahead;
 pub mod approved;
 pub mod askhome;
+mod askverdict;
 pub mod board;
 pub mod brief;
 pub mod candidates;
