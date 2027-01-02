@@ -219,8 +219,7 @@ fn passed(c: &Ctx, def: &Factory, facts: &mut Facts) -> Gate {
 /// else holds it (`land/protected.rs`, which posts the ask).
 pub fn protected(c: &Ctx) -> Gate {
     let names = [c.bare_ref(), c.of("project"), protected_list(c)];
-    let ask = protected_ask(c, &names);
-    let r = c.protected_gate(c.own(), &ask, &[]);
+    let r = c.protected_gate(&protected_ask(c, &names), &[]);
     // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
     eprint!("{}", r.err);
     let said = r.out.trim_end_matches('\n');
@@ -243,9 +242,10 @@ pub fn protected(c: &Ctx) -> Gate {
 /// The protected-file ask of this landing; NAMES are its PR's ref, its project and the list. The ask is found again
 /// by the ref, so it is the bare one: an adopted PR's host prefix asked the human about one PR twice (ar-13537).
 fn protected_ask<'a>(c: &'a Ctx, [pr_ref, project, list]: &'a [String; 3]) -> Ask<'a> {
+    let [n, repo, fj, _] = c.own();
     Ask {
-        pr: &c.pr,
-        pr_ref,
+        of: [n, repo, fj, pr_ref],
+        token: &c.token,
         base: &c.base,
         remote: &c.remote,
         item: &c.item,
@@ -491,7 +491,7 @@ mod tests {
                 ..Ctx::default()
             };
             let names = [c.bare_ref(), String::new(), String::new()];
-            assert_eq!(protected_ask(&c, &names).pr_ref, "o/r#7");
+            assert_eq!(protected_ask(&c, &names).of[3], "o/r#7");
         }
     }
 
