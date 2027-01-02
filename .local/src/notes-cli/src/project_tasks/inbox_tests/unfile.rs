@@ -64,3 +64,18 @@ fn unfile_refuses_a_started_row_a_parent_and_a_row_with_no_id() {
         0
     );
 }
+
+#[test]
+fn unfile_keeps_the_brief_past_a_blank_line() {
+    let rows = "- [ ] feat(ui): the map <!-- id:sc-1 -->\n  the first part\n\n  the second part\n    - a step\n  - \\[ ] P1 a check\n\
+                - [ ] feat(ui): next <!-- id:sc-2 -->\n  its own brief\n";
+    let v = vault("unfile-brief", "", rows);
+    let code = unfile(v.row(&Pick::new("sc-1", false).unwrap()), "needs shaping").unwrap();
+    assert_eq!(code, 0);
+    let sheet = v.read();
+    assert!(
+        sheet.contains("(was sc-1)\n  the first part\n\n  the second part\n    - a step\n  - \\[ ] P1 a check\n"),
+        "{sheet}"
+    );
+    assert_eq!(sheet.matches("its own brief").count(), 1, "{sheet}");
+}

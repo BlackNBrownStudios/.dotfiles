@@ -61,7 +61,7 @@ pub fn unfile(e: RowEdit, why: &str) -> Result<i32> {
         );
     }
     let mut block = vec![inbox_line(row, id)];
-    block.extend(md::detail_lines("", &md::row_details(&lines, n - 1)));
+    block.extend(md::brief_lines("", &md::brief_details(&lines, n - 1)));
     let (_, held) = inbox_put(p, &dir, name, &block)?;
     let moved = format!("moved: inbox ({why}); reopen {id} to take it back");
     let code = drop(e, Some(&moved), None, None)?;
