@@ -674,7 +674,7 @@ impl Progress {
         let Some(day) = on else {
             return;
         };
-        let age = (today - day).num_days();
+        let age = day::between(day, today);
         let iso = day.to_string();
         if age >= 0 && self.last_closed.as_ref().is_none_or(|l| *l < iso) {
             self.last_closed = Some(iso);
@@ -703,7 +703,7 @@ impl Progress {
         let on = project_tasks::filed_on(line)
             .and_then(|d| day::parse(&d))
             .or_else(|| md::find_since(line, today));
-        if on.is_some_and(|d| (0..28).contains(&(today - d).num_days())) {
+        if on.is_some_and(|d| (0..28).contains(&day::between(d, today))) {
             self.filed_weight_28d += weight;
             let kind = kind.map_or_else(|| row_kind(line), str::to_string);
             self.kind(&kind).filed_28d += 1;
@@ -1002,7 +1002,7 @@ pub(super) fn cut_days(dir: &Path) -> Vec<Day> {
 /// Median days between the last `window` cuts; None with fewer than two dated cuts.
 pub(super) fn measured_cadence(days: &[Day], window: usize) -> Option<i64> {
     let tail = &days[days.len().saturating_sub(window + 1)..];
-    let mut gaps: Vec<i64> = tail.windows(2).map(|w| (w[1] - w[0]).num_days()).collect();
+    let mut gaps: Vec<i64> = tail.windows(2).map(|w| day::between(w[0], w[1])).collect();
     if gaps.is_empty() {
         return None;
     }
