@@ -26,7 +26,7 @@ pub const NOOP_RE: &str =
     "no new facts|nothing to capture|nothing met the bar|no new material|nothing to promote";
 
 /// How many distinct reasons one outcome line carries; the rest are counted.
-const WHY_MAX: usize = 3; // mechanism: the width of one outcome line, a display limit
+const WHY_MAX: usize = 3; // limit(size): the reasons on one outcome line; no work waits on it
 
 /// What a report reads from the runner's environment, each empty value read as unset.
 #[derive(Default, Clone)]
