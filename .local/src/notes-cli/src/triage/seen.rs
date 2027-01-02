@@ -21,7 +21,6 @@ use crate::ingest::Event;
 use agent_core::day;
 use fleet_base::ere::Ere;
 use std::collections::{HashMap, HashSet};
-use std::process::Command;
 
 /// `(row <id>)` or `(row <id>, <words>)` at the end of a line, before its tags and marker only.
 const ROW_REF: &str = "[(]row ([a-z][a-z0-9]*-[0-9]+)(,[^)]*)?[)]([[:space:]]+#[^[:space:]]+)*[[:space:]]*(<!--.*-->)?[[:space:]]*$";
@@ -188,7 +187,7 @@ impl Pass {
                 rest.push(l);
                 continue;
             }
-            match validate_item_why(&l.text, &l.details) {
+            match self.validate_item_why(&l.text, &l.details) {
                 Ok(Some(why)) => {
                     if !self.drop_session(&l.from, &l.raw, &l.text, &why) {
                         self.kept += 1;
@@ -236,51 +235,53 @@ fn validate_line(l: &Line) -> bool {
             }))
 }
 
-/// Why a validate line is dropped: its item, else any item reviewing its PR, live or done in
-/// agent-queue. Ok(None): none is; Err: agent-queue did not read, so the line is held.
-fn validate_item_why(text: &str, details: &[String]) -> Result<Option<String>, String> {
-    let (slug, pr) = validate_refs(text, details);
-    let q = |args: &[&str]| super::run_cmd(Command::new("agent-queue").args(args), None);
-    if !slug.is_empty() {
-        let o: Out = q(&["show", &slug, "--json"]);
-        match o.code {
-            0 => {
-                let v: serde_json::Value = serde_json::from_str(&o.out)
-                    .map_err(|_| format!("agent-queue show {slug} did not parse"))?;
-                if pr_ok(&v, &pr) {
-                    return Ok(Some(why_line(&v)));
+impl Pass {
+    /// Why a validate line is dropped: its item, else any item reviewing its PR, live or done in
+    /// agent-queue. Ok(None): none is; Err: agent-queue did not read, so the line is held.
+    fn validate_item_why(&self, text: &str, details: &[String]) -> Result<Option<String>, String> {
+        let (slug, pr) = validate_refs(text, details);
+        let q = |args: &[&str]| super::run_cmd(self.tool("agent-queue").args(args), None);
+        if !slug.is_empty() {
+            let o: Out = q(&["show", &slug, "--json"]);
+            match o.code {
+                0 => {
+                    let v: serde_json::Value = serde_json::from_str(&o.out)
+                        .map_err(|_| format!("agent-queue show {slug} did not parse"))?;
+                    if pr_ok(&v, &pr) {
+                        return Ok(Some(why_line(&v)));
+                    }
                 }
+                1 => {}
+                c => return Err(format!("agent-queue show {slug} failed (exit {c})")),
             }
-            1 => {}
-            c => return Err(format!("agent-queue show {slug} failed (exit {c})")),
         }
-    }
-    if pr.is_empty() {
-        return Ok(None);
-    }
-    let o = q(&[
-        "list",
-        "--json",
-        "--state",
-        "all",
-        "--since",
-        "2000-01-01",
-        "--keys",
-        "slug,status,review_pr",
-    ]);
-    if !o.ok() {
-        return Err(format!("agent-queue list failed (exit {})", o.code));
-    }
-    let mut items = Vec::new();
-    for v in serde_json::Deserializer::from_str(&o.out).into_iter::<serde_json::Value>() {
-        match v.map_err(|_| "agent-queue list did not parse".to_string())? {
-            serde_json::Value::Array(a) => items.extend(a),
-            v => items.push(v),
+        if pr.is_empty() {
+            return Ok(None);
         }
+        let o = q(&[
+            "list",
+            "--json",
+            "--state",
+            "all",
+            "--since",
+            "2000-01-01",
+            "--keys",
+            "slug,status,review_pr",
+        ]);
+        if !o.ok() {
+            return Err(format!("agent-queue list failed (exit {})", o.code));
+        }
+        let mut items = Vec::new();
+        for v in serde_json::Deserializer::from_str(&o.out).into_iter::<serde_json::Value>() {
+            match v.map_err(|_| "agent-queue list did not parse".to_string())? {
+                serde_json::Value::Array(a) => items.extend(a),
+                v => items.push(v),
+            }
+        }
+        items.retain(|v| pr_ok(v, &pr));
+        items.sort_by_key(|v| v["state"] == "done");
+        Ok(items.first().map(why_line))
     }
-    items.retain(|v| pr_ok(v, &pr));
-    items.sort_by_key(|v| v["state"] == "done");
-    Ok(items.first().map(why_line))
 }
 
 /// Does item `v` review `pr` (any PR when empty) and stand queued, running, in review or done?

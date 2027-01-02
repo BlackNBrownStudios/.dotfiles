@@ -17,6 +17,8 @@ mod priority;
 mod route;
 mod rows;
 mod seen;
+#[cfg(test)]
+mod stub;
 mod sweep;
 mod vague;
 mod watch;
@@ -35,10 +37,8 @@ const NAME: &str = "inbox-triage";
 fn capped() -> i32 {
     agent_core::shlib::exit_code("EX_CAPPED")
 }
-/// A batch function's return when a read of its own did not parse; only the asked-again retry keeps it.
-/// The notes CLI the sweep writes through (a test puts its own first on PATH).
+/// The notes CLI the sweep writes through (a test sets `Pass::bin`).
 const NOTES: &str = "notes"; // mechanism: the binary's name on PATH
-const READ_RC: i32 = 77; // mechanism: distinct from every agentctl-run exit
 /// `notes outbox move`: the name matches no current project.
 const EX_NO_PROJECT: i32 = 3; // mechanism: notes EXIT_NO_PROJECT
 
@@ -160,6 +160,8 @@ pub(super) fn run_cmd(c: &mut Command, stdin: Option<&str>) -> Out {
 /// One pass's counters and settings; the functions of every pass are methods on it.
 #[derive(Default)]
 pub(super) struct Pass {
+    /// The directory the pass's programs are looked up in; empty is PATH.
+    bin: PathBuf,
     dry: bool,
     only: String,
     reasons: bool,
@@ -405,7 +407,7 @@ impl Pass {
     /// `notes <args>` of this binary under the runner's name, with `stdin`.
     fn notes_in(&self, args: &[&str], stdin: Option<&str>) -> Out {
         run_cmd(
-            Command::new(NOTES).args(args).env("AGENTCTL_NAME", NAME),
+            self.tool(NOTES).args(args).env("AGENTCTL_NAME", NAME),
             stdin,
         )
     }
@@ -465,7 +467,7 @@ impl Pass {
     /// `notes board --json [flags]`, rows of a profile with `automation = false` dropped; None
     /// (the reason said and recorded) when the read fails.
     fn board(&mut self, flags: &[&str]) -> Option<Value> {
-        let out = fleet_base::output(Command::new(NOTES).args(["board", "--json"]).args(flags));
+        let out = fleet_base::output(self.tool(NOTES).args(["board", "--json"]).args(flags));
         let why = match out {
             Ok(o) if o.status.success() => match serde_json::from_slice::<Value>(&o.stdout) {
                 Ok(v) => return Some(managed(v)),
@@ -505,7 +507,7 @@ impl Pass {
         // The pass runs as a machine, so the chain event log names the runner, not a session:
         // judge-eval reads a tag by inbox-triage as the pass's, and fleet-bench finds the last pass by it.
         let ok = fleet_base::succeeds(
-            Command::new(NOTES)
+            self.tool(NOTES)
                 .args(&argv)
                 .env("AGENTCTL_NAME", NAME)
                 .stdout(Stdio::null()),
@@ -518,10 +520,21 @@ impl Pass {
         ok
     }
 
+    /// A call of one of the programs the pass works through.
+    fn tool(&self, name: &str) -> Command {
+        Command::new(self.bin.join(name))
+    }
+
+    /// The system list of the project `p`; None when it did not read.
+    fn systems(&self, p: &str) -> Option<Vec<crate::standing::System>> {
+        let bin = self.bin.join(crate::standing::SYSTEMS_BIN);
+        crate::standing::systems(&bin.to_string_lossy(), p)
+    }
+
     /// Tell the runner which project the pass is on (`agentctl report`), a best effort.
     fn report_item(&self, p: &str) {
         let item = format!("item={p}");
-        let mut c = Command::new("agentctl");
+        let mut c = self.tool("agentctl");
         let _ = fleet_base::status(
             c.args(["report", "--name", NAME, &item])
                 .stdout(Stdio::null())

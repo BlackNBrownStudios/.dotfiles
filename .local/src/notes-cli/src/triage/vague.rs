@@ -10,11 +10,10 @@
 //! and an outbox edit write the first themselves, an inbox edit has vague_edit write it, and
 //! vague_answer leaves the line with the second.
 
-use super::line::{is_session, post_ask};
+use super::line::is_session;
 use super::model::clean;
 use super::{now, run_cmd, Line, Pass};
 use std::collections::{BTreeMap, HashSet};
-use std::process::Command;
 
 /// The project of a vague ask whose lines are all the outbox's: this runner's own.
 const ASK_PROJECT: &str = "agent-runtime";
@@ -220,7 +219,7 @@ impl Pass {
         let opts =
             "drop=drop every line listed|reply=answer one entry per line: its new words, or drop";
         let why = "a line nobody can read is cheaper dropped than guessed at";
-        let o = post_ask(&proj, opts, "drop", why, &ctx, &q);
+        let o = self.post_ask(&proj, opts, "drop", why, &ctx, &q);
         let id = o.out.lines().last().unwrap_or("").to_string();
         if !o.ok() || id.is_empty() {
             self.say(&format!(
@@ -374,7 +373,7 @@ impl Pass {
             println!("would close ask {id} ({why})");
             return true;
         }
-        let o = run_cmd(Command::new("agent-ask").args(["drop", id, why]), None);
+        let o = run_cmd(self.tool("agent-ask").args(["drop", id, why]), None);
         if !o.ok() {
             self.say(&format!(
                 "ask {id}: not closed: {}",
@@ -404,7 +403,7 @@ impl Pass {
             return;
         }
         let o = run_cmd(
-            Command::new("agent-ask").args(["list", "--all", "--open"]),
+            self.tool("agent-ask").args(["list", "--all", "--open"]),
             None,
         );
         if !o.ok() {
@@ -429,7 +428,7 @@ impl Pass {
     /// answer names no entry for, or repeats the words of, is left with why. 1 when a line could
     /// not be settled; the next sweep's vague_expire tries it again.
     pub(super) fn vague_answer(&mut self, id: &str) -> i32 {
-        let o = run_cmd(Command::new("agent-ask").args(["show", id]), None);
+        let o = run_cmd(self.tool("agent-ask").args(["show", id]), None);
         if !o.ok() {
             self.say(&format!("ask {id}: cannot read it"));
             return 1;
@@ -490,7 +489,7 @@ impl Pass {
             if !r.open || !done.insert(r.id.clone()) {
                 continue;
             }
-            let show = run_cmd(Command::new("agent-ask").args(["show", &r.id]), None).out;
+            let show = run_cmd(self.tool("agent-ask").args(["show", &r.id]), None).out;
             let mut status = agent_core::line_value(&show, "status").to_string();
             if status == "cancelled"
                 && agent_core::line_value(&show, "closed_reason")

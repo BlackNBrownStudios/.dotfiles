@@ -9,7 +9,7 @@
 use super::cache::key;
 use super::model::{answered, clean, jstr, numbered};
 use super::{by_line, field, grouped, Pass};
-use crate::standing::{self, system_of, System};
+use crate::standing::{system_of, System};
 use serde_json::Value;
 
 /// An open epic: its id, project and the `id<TAB>project<TAB>title` line the prompt lists.
@@ -327,7 +327,7 @@ impl Pass {
             if p.is_empty() {
                 continue;
             }
-            let systems = standing::systems(standing::SYSTEMS_BIN, &p).unwrap_or_default();
+            let systems = self.systems(&p).unwrap_or_default();
             if systems.is_empty() {
                 self.say(&format!("{p}: no system list, passed over"));
                 continue;
