@@ -46,8 +46,8 @@ pub(crate) struct Params {
     pub wm: f64,
     /// JUDGE_HARD_STOPS, its words.
     pub hard: Vec<String>,
-    /// UNRATED_ENDS.
-    pub unrated: Vec<String>,
+    /// The queue's end lists: which ends and cancels label nothing.
+    pub ends: crate::queue::moveverbs::Ends,
     /// JUDGE_LEVELS, narrowest first.
     pub levels: Vec<String>,
     /// AGENT_ASK_LIVE_BAR: the scored rows a lane's 7-day percent needs.
@@ -305,7 +305,7 @@ fn within(since: Option<f64>, e: Option<f64>) -> bool {
 fn truth(sc: &str, hours: String) -> (Option<&'static str>, String) {
     match sc {
         "ask-answers" => (Some("agree"), "the human answer to the ask, and the review of a live answer (kept or another option; none is not scored)".to_string()),
-        "dispatch-queue" => (Some("merged"), "the queue item a dispatched row became: done ok landed, failed or cancelled did not; a skip is a false defer when the row is then started by hand".to_string()),
+        "dispatch-queue" => (Some("merged"), "the queue item a dispatched row became: done ok landed, failed or cancelled did not, except a cancel for a reason outside the row (a hold, an ask, other work), which is not scored; a skip is a false defer when the row is then started by hand".to_string()),
         "triage-untouched" => (Some("untouched"), format!("the chain event log: a filed row is right when nothing edits, drops, moves or re-tags it for {hours}h")),
         "plan-dispatched" => (Some("dispatched"), "the chain event log and the queue: a planned row is right when it starts before anyone re-splits it".to_string()),
         "sweep-untouched" => (Some("untouched"), format!("the chain event log: a row the sweep model filed is right when nothing edits, drops, moves or re-tags it for {hours}h")),
@@ -545,8 +545,8 @@ impl<'p> Build<'p> {
 
     /// Dispatch: an error line is one verdict each (the row is judged again); otherwise the newest
     /// verdict per row, labelled by its queue item: done ok landed, done otherwise or a later
-    /// `failed` line did not. A run that ended for a cause outside the model (UNRATED_ENDS) labels
-    /// nothing. A `cleared` does not undo a failure, so the newest `failed` per row counts.
+    /// `failed` line did not. A run that ended for a cause outside the model (UNRATED_ENDS), or
+    /// an item cancelled for a reason outside the row (OUTSIDE_RETURNS, OUTSIDE_CANCELS), labels nothing. A `cleared` does not undo a failure, so the newest `failed` per row counts.
     fn dispatch_rows(&self, src: &Sources) -> Vec<Value> {
         let verdict = |w: &'static str| move |v: &&Value| s(v, "verdict") == w;
         let row_of = |v: &Value| format!("{}:{}", v.at("project").text(), v.at("key").text());
@@ -607,8 +607,14 @@ impl<'p> Build<'p> {
         first
             .or_else(|| work().next_back())
             .map_or(String::new(), |v| {
-                let unrated = v.at("status").as_str() != Some("ok")
-                    && self.p.unrated.iter().any(|u| u == s(v, "end_reason"));
+                let ends = &self.p.ends;
+                let unrated = match s(v, "status") {
+                    "ok" => false,
+                    "cancelled" if ends.outside_cancel(s(v, "return_class"), s(v, "cancel_as")) => {
+                        true
+                    }
+                    _ => ends.unrated_end(s(v, "end_reason")),
+                };
                 let state = tern(v.at("state").is_null(), String::new(), v.at("state").text());
                 let status = tern(unrated, "unrated".into(), or_empty(v, "status").text());
                 format!("{state}/{status}")
@@ -1089,5 +1095,66 @@ mod tests {
         let other = ev(r##"{"action":"tagged","by":"inbox-triage","why":"+#high +#idea"}"##);
         assert!(!pass_only(&other));
         assert!(!pass_word("+#size/") && pass_word("+#why/x") && !pass_word("#high"));
+    }
+
+    /// ar-12120: a hold or an ask that sent a started item back counted as a wrong start.
+    #[test]
+    fn a_cancel_for_a_reason_outside_the_row_scores_no_start() {
+        let ends = include_str!("../../../../lib/end-reasons.conf");
+        let p = Params {
+            src: vec![("dispatch-judge".into(), "dispatch-queue".into())],
+            settle: 0.0,
+            live: vec![],
+            now: 0.0,
+            wm: 0.0,
+            hard: vec![],
+            ends: crate::queue::moveverbs::Ends::parse(ends),
+            levels: vec![],
+            bar: 0.0,
+            nmiss: 0,
+            nverdicts: 0,
+        };
+        let verdict = |w: &str, at: &str| {
+            ev(&format!(
+                r#"{{"verdict":"{w}","project":"p","key":"r","at":"{at}"}}"#
+            ))
+        };
+        let start = verdict("dispatch", "2026-12-29T00:00:00Z");
+        let outcome = |item: &str, verdicts: Vec<Value>| {
+            let src = Sources {
+                verdicts,
+                queue: vec![ev(&format!(
+                    r#"{{"from":"board:p:r","state":"done",{item}}}"#
+                ))],
+                ..Sources::default()
+            };
+            let rows = Build::new(Sources::default(), &p).dispatch_rows(&src);
+            rows[0].at("outcome").text()
+        };
+        let class = |c: &str| {
+            format!(r#""status":"cancelled","end_reason":"returned","return_class":"{c}""#)
+        };
+        let drop = |a: &str| format!(r#""status":"cancelled","cancel_as":"{a}""#);
+        for c in ["ask", "wait", "chain", "upstream", "dead"] {
+            assert_eq!(outcome(&class(c), vec![start.clone()]), "pending", "{c}");
+        }
+        for a in ["done", "duplicate"] {
+            assert_eq!(outcome(&drop(a), vec![start.clone()]), "pending", "{a}");
+        }
+        // negative controls: the row was the reason, or none was recorded, or the item failed
+        for c in ["shaped", "dropped", "hand"] {
+            assert_eq!(outcome(&class(c), vec![start.clone()]), "fp", "{c}");
+        }
+        for item in [
+            drop("moot").as_str(),
+            r#""status":"cancelled""#,
+            r#""status":"failed","return_class":"wait""#,
+        ] {
+            assert_eq!(outcome(item, vec![start.clone()]), "fp", "{item}");
+        }
+        assert_eq!(outcome(r#""status":"ok""#, vec![start.clone()]), "tp");
+        // a later failed line stands whatever the item says
+        let failed = verdict("failed", "2026-12-29T01:00:00Z");
+        assert_eq!(outcome(&class("wait"), vec![start.clone(), failed]), "fp");
     }
 }
