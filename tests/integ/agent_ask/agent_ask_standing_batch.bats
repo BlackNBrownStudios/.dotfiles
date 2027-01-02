@@ -170,8 +170,9 @@ batch_ask() {
   j="$(batch_ask demo repo 'move j?' yes)"
   k="$(batch_ask demo repo 'move k?' yes)"
   for id in "$j" "$k"; do
-    sed -i 's/^status: pending/status: answered/' "$(ask_file "$id")"
-    printf 'answered_by: judge\nanswered_at: %s\nanswer: yes\njudge: take-recommend\njudge_met: against-precedent reversible\n' "$now" >> "$(ask_file "$id")"
+    sed -i -e 's/^status: .*/status: answered/' -e 's/^answered_by:.*/answered_by: judge/' \
+      -e "s/^answered_at:.*/answered_at: $now/" -e 's/^answer:.*/answer: yes/' "$(ask_file "$id")"
+    printf 'judge: take-recommend\njudge_met: against-precedent reversible\n' >> "$(ask_file "$id")"
   done
   run "$AGENT_ASK" batch
   assert_output --partial "$k"
