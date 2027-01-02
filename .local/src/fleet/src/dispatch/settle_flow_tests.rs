@@ -518,34 +518,60 @@ fn claude_is_gone_only_when_a_panel_that_reads_lacks_it() {
     assert!(!gone(&mut r.pass, "s1", "claude", ""));
 }
 
-/// handoff_ended on an item in review whose run on worker `far` handed it off, its tmux session name still there:
-/// whether it reads ended, and the closes asked of that worker. `claudes` is the worker's live list, None for no answer.
-fn peer_handoff(name: &str, claudes: Option<&str>, more: &str, others: &str) -> (bool, usize) {
+/// handoff_ended on an item in review whose run on worker `far` handed it off, read by two reaps in a row: which of them
+/// read it ended, and the closes asked of that worker. `claudes` is the worker's live list, None for no answer; `live`
+/// is `0` while its tmux session name is there; `close` is the exit of a close.
+struct Peer {
+    claudes: Option<&'static str>,
+    item: &'static str,
+    others: &'static str,
+    live: &'static str,
+    close: i32,
+}
+
+const HANDED: &str = r#","agent":"claude","sessions":"c0 c1","end_reason":"handoff""#;
+
+fn peer(claudes: Option<&'static str>) -> Peer {
+    Peer {
+        claudes,
+        item: HANDED,
+        others: "",
+        live: "0",
+        close: 0,
+    }
+}
+
+fn peer_handoff(name: &str, p: &Peer) -> ([bool; 2], usize) {
+    const STARTED: &str = "2026-12-31T21:00:00Z";
     let mut r = reap(name);
     let item = format!(
-        r#"{{"slug":"t","state":"review","agent":"claude","host":"far","session":"lab:lane-1","started":"2026-12-31T21:00:00Z","sessions":"c0 c1","awaiting":"o/r#1"{more}}}"#
+        r#"{{"slug":"t","state":"review","host":"far","session":"lab:lane-1","started":"{STARTED}","awaiting":"o/r#1"{}}}"#,
+        p.item
     );
-    match claudes {
+    match p.claudes {
         Some(ids) => r.s.ok("host-claudes", ids),
         None => r.s.on("host-claudes", 255, "", ""),
     };
     r.s.ok("agent-queue show", &item)
-        .ok("agent-queue list", &format!("[{item}{others}]"))
-        .ok("tmux-close", "");
+        .ok("agent-queue list", &format!("[{item}{}]", p.others))
+        .on("tmux-close", p.close, "", "");
     r.quiet();
     r.pass.panel_secs = "5".into();
-    let ended = handoff_ended(
-        &mut r.pass,
-        "t",
-        "review",
-        "lab",
-        "lane-1",
-        "far",
-        "0",
-        "2026-12-31T21:00:00Z",
-    )
-    .unwrap()
-        == 0;
+    r.pass.reap_confirm = Some(0);
+    let ended = [(); 2].map(|()| {
+        handoff_ended(
+            &mut r.pass,
+            "t",
+            "review",
+            "lab",
+            "lane-1",
+            "far",
+            p.live,
+            STARTED,
+        )
+        .unwrap()
+            == 0
+    });
     assert_eq!(r.s.count("tmux-close"), r.s.count("far tmux-close"));
     (ended, r.s.count("tmux-close"))
 }
@@ -553,17 +579,44 @@ fn peer_handoff(name: &str, claudes: Option<&str>, more: &str, others: &str) -> 
 /// ar-11823: #8034 sat a day with no owner, its lane on the peer reused by an idle shell.
 #[test]
 fn a_peers_handed_off_item_ends_by_its_claude_not_its_session_name() {
-    const HANDED: &str = r#","end_reason":"handoff""#;
-    let is = peer_handoff;
-    // Its Claude is gone: ended, and the later shell of that name is left open. An earlier Claude is not its run.
-    assert_eq!(is("peer-gone", Some("x\n"), HANDED, ""), (true, 0));
-    assert_eq!(is("peer-older", Some("c0\n"), HANDED, ""), (true, 0));
-    // Its Claude idles at the prompt: closed on that worker.
-    assert_eq!(is("peer-idle", Some("c1\n"), HANDED, ""), (true, 1));
+    const NO: [bool; 2] = [false, false];
+    // Its Claude is gone: ended at the second reap, and the later shell of that name is left open. An earlier Claude of
+    // the item is not its run.
+    let gone = || peer(Some("x\n"));
+    assert_eq!(peer_handoff("peer-gone", &gone()), ([false, true], 0));
+    let older = peer(Some("c0\n"));
+    assert_eq!(peer_handoff("peer-older", &older), ([false, true], 0));
+    // Its Claude idles at the prompt: closed on that worker, and left for the next pass when it will not close.
+    let idle = || peer(Some("c1\n"));
+    assert_eq!(peer_handoff("peer-idle", &idle()), ([true, true], 2));
+    let stuck = Peer { close: 1, ..idle() };
+    assert_eq!(peer_handoff("peer-stuck", &stuck), (NO, 2));
     // Another item runs on the lane there: ended, never closed.
-    let other = r#",{"slug":"u","state":"running","host":"far","session":"lab:lane-1","started":"2026-12-31T22:00:00Z"}"#;
-    assert_eq!(is("peer-taken", Some("c1\n"), HANDED, other), (true, 0));
-    // NEGATIVE CONTROL: a worker that does not answer, and a review that is no handoff, are left as they are.
-    assert_eq!(is("peer-mute", None, HANDED, ""), (false, 0));
-    assert_eq!(is("peer-review", Some("x\n"), "", ""), (false, 0));
+    let taken = Peer {
+        others: r#",{"slug":"u","state":"running","host":"far","session":"lab:lane-1","started":"2026-12-31T22:00:00Z"}"#,
+        ..idle()
+    };
+    assert_eq!(peer_handoff("peer-taken", &taken), ([true, true], 0));
+    // NEGATIVE CONTROL: a worker that does not answer, a run that is no Claude or records none, a review that is no
+    // handoff, and a session name that is gone (the rest of the ladder reads that one) are left as they are.
+    assert_eq!(peer_handoff("peer-mute", &peer(None)), (NO, 0));
+    for (name, item) in [
+        (
+            "peer-codex",
+            r#","agent":"codex","sessions":"c1","end_reason":"handoff""#,
+        ),
+        ("peer-no-sid", r#","agent":"claude","end_reason":"handoff""#),
+        ("peer-review", r#","agent":"claude","sessions":"c1""#),
+    ] {
+        assert_eq!(
+            peer_handoff(name, &Peer { item, ..gone() }),
+            (NO, 0),
+            "{name}"
+        );
+    }
+    let unnamed = Peer {
+        live: "1",
+        ..gone()
+    };
+    assert_eq!(peer_handoff("peer-unnamed", &unnamed), (NO, 0));
 }

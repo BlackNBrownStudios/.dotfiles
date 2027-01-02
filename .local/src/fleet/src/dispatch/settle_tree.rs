@@ -39,7 +39,9 @@ pub(super) const PARTIAL_LAND_TITLE: &str = "chore(land): ";
 pub(super) const PEER_AHEAD_TITLE: &str = "chore(review): the worker store holding this item";
 /// The queue states an item is live in (live_validate).
 pub(super) const LIVE_STATES: &[&str] = &["queued", "running", "review"];
-use super::settle::{host_claude, host_lost, panel_lists, past_reap_grace, reap_seen};
+use super::settle::{
+    host_claude, host_lost, panel_lists, past_reap_grace, reap_confirm, reap_seen,
+};
 use super::settle_state::Settle;
 
 /// lib/settle.sh `open_asks`: the open asks, one TSV line each (a parked ask still holds its item and its session). Fails when agent-ask cannot be read.
@@ -486,8 +488,8 @@ pub fn merged_handoff(
 /// one that will not close leaves the item for the next pass. A session another item on this host records running, starting
 /// or started since is that item's: left open, and this item's own has ended. On a peer host the run's own Claude is the
 /// witness, asked there, since lanes are recycled: a tmux session of that name with that Claude gone is a later shell, left
-/// open. Read by name alone, a handed-off PR sat a day with no owner (ar-11823). One the peer cannot answer for, or that
-/// records no Claude, waits for the next pass.
+/// open once two reaps read it so (reap_confirm). Read by name alone, a handed-off PR sat a day with no owner (ar-11823).
+/// One the peer cannot answer for, or whose run is no Claude (codex: a peer's processes are not read), stays as it is.
 #[allow(clippy::too_many_arguments, reason = "the bash's positional arguments")]
 pub(super) fn handoff_ended(
     pass: &mut Pass,
@@ -504,7 +506,8 @@ pub(super) fn handoff_ended(
         return Ok(1);
     }
     if live != "0" || sess.is_empty() {
-        return Ok(0);
+        // A peer's goes on to run_moved and host_item_gone, which know a renamed session from a gone one.
+        return Ok(verdict(host.is_empty()));
     }
     // Read again before closing, since the snapshot is minutes old: this item may have started again (ar-9667), or another
     // taken the session name (ar-11265). A failed read closes nothing.
@@ -536,8 +539,13 @@ pub(super) fn handoff_ended(
         }
         match host_claude(pass, host, sid) {
             Ok(true) => {}
-            Ok(false) => return Ok(0),
-            Err(_) => return Ok(1),
+            Ok(false) => {
+                return reap_confirm(pass, slug, &format!("Claude is not running on {host}"))
+            }
+            Err(_) => {
+                reap_seen(pass, slug)?;
+                return Ok(1);
+            }
         }
     }
     let close = ["tmux-close", "-L", server, "session", sess];
