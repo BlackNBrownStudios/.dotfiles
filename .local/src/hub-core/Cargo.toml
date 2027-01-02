@@ -16,6 +16,9 @@ path = "src/bin/hub-cases.rs"
 # (`links::web_templates`), for a dependent crate's tests.
 fixtures = []
 
+[lints]
+workspace = true
+
 [dependencies]
 agent-core = { path = "../agent-core", features = ["day"] }
 # fleet-triage's route lookup (reds::routes); renamed, as this crate has its own `fleet` module.

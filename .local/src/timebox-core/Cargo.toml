@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "Pure logic for the timebox stopwatch/timeboxing tool: state machine, computed elapsed, recurring laps, stats, and the JSONL event log. No I/O side effects beyond the store module."
 
+[lints]
+workspace = true
+
 [dependencies]
 agent-core = { path = "../agent-core" }
 jiff.workspace = true

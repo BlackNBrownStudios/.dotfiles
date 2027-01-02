@@ -3,6 +3,10 @@
 //! to run a program. A module that names a queue, an ask, an account or a lane belongs above this
 //! crate; it depends on agent-core alone.
 #![warn(unused_crate_dependencies)]
+#![allow(
+    dead_code_pub_in_binary,
+    reason = "this library's test build is an executable, where a pub item no test calls would be reported"
+)]
 
 pub mod call;
 pub mod checkout;
@@ -134,6 +138,10 @@ pub fn field(row: &str, i: usize) -> &str {
 
 /// What the tests of this crate and of its dependents share.
 #[cfg(any(test, feature = "fixtures"))]
+#[allow(
+    clippy::unwrap_used,
+    reason = "test code behind a feature, which clippy's test exemption does not reach"
+)]
 pub mod test_util {
     pub mod calls;
     pub mod sub;

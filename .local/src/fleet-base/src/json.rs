@@ -1005,6 +1005,10 @@ impl Parser<'_> {
 /// one JSON model of the fleet crates, and each runs this over itself in a test. `floor` is the count
 /// of sources the walk must pass, so a walk that finds too few files fails instead of proving nothing.
 #[cfg(any(test, feature = "fixtures"))]
+#[allow(
+    clippy::unwrap_used,
+    reason = "test code behind a feature, which clippy's test exemption does not reach"
+)]
 pub fn assert_only_model(dir: &std::path::Path, floor: usize) {
     fn rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {

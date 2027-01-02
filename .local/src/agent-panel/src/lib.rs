@@ -3,6 +3,10 @@
 //! read too, so the panel only renders.
 // The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
+#![allow(
+    dead_code_pub_in_binary,
+    reason = "this library's test build is an executable, where a pub item no test calls would be reported"
+)]
 
 pub mod callbacks;
 pub mod card;
