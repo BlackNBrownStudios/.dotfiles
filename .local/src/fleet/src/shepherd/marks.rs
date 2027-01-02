@@ -39,7 +39,11 @@ use std::process::{Command, Stdio};
 
 /// The ledger sweep's keep in days: `FLEET_LEDGER_KEEP_D`, else defaults.conf (ar-10961).
 pub fn keep_d() -> Result<i64, String> {
-    let v = super::conf::value("FLEET_LEDGER_KEEP_D");
+    days(&super::conf::value("FLEET_LEDGER_KEEP_D"))
+}
+
+/// [`keep_d`] of the conf's value `v`.
+fn days(v: &str) -> Result<i64, String> {
     v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
         "prune-ledger: FLEET_LEDGER_KEEP_D {v:?} is not a whole number above 0"
     ))
@@ -1436,5 +1440,16 @@ mod tests {
 
     fn now() -> i64 {
         agent_core::now()
+    }
+
+    #[test]
+    fn a_keep_is_a_whole_number_of_days_above_zero() {
+        assert_eq!(days(" 1\n"), Ok(1));
+        for bad in ["0", "-3", "1.5", "", "a week"] {
+            assert!(
+                days(bad).unwrap_err().contains("FLEET_LEDGER_KEEP_D"),
+                "{bad}"
+            );
+        }
     }
 }

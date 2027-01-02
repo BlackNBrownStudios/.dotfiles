@@ -225,17 +225,11 @@ fn ensure_session(ctx: &Ctx) -> bool {
         return true;
     }
     let shown = sys::run(sys::cmd(&["systemctl", "--user", "show-environment"])).out;
-    let escaped = |l: &str| {
-        l.split_once('=').is_some_and(|(k, v)| {
-            k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && v.starts_with("$'")
-        })
-    };
-    let uenv: Vec<&str> = shown.lines().filter(|l| !escaped(l)).collect();
-    if !uenv.iter().any(|l| l.starts_with("PATH=")) {
+    let Some(uenv) = user_env(&shown) else {
         let (n, s) = (&ctx.name, &ctx.server);
         eprintln!("{n}: no user manager environment (systemctl --user show-environment); the {s} server is not started");
         return false;
-    }
+    };
     let tmx = which("tmx")
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -255,15 +249,34 @@ fn ensure_session(ctx: &Ctx) -> bool {
     true
 }
 
+/// The `NAME=value` lines of `systemctl --user show-environment` a server can start with, an escaped
+/// one left out; None when they hold no PATH, which no user manager's environment is without.
+fn user_env(shown: &str) -> Option<Vec<&str>> {
+    let escaped = |l: &str| {
+        l.split_once('=').is_some_and(|(k, v)| {
+            k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && v.starts_with("$'")
+        })
+    };
+    let env: Vec<&str> = shown.lines().filter(|l| !escaped(l)).collect();
+    env.iter().any(|l| l.starts_with("PATH=")).then_some(env)
+}
+
+/// One pane on the pass server: see [`pass_panes`].
+type PassPane = (String, String, String, bool);
+
 /// `(pane, session, window name, is a pass)` for every pane on the pass server a pass was launched
 /// in: launch marks each with @shepherd_pass, which respawn-pane keeps, so a pane id reused after a
 /// server restart, or a window that only carries the name, does not have it. A marked pane is still
 /// a pass while its start command is the launcher; only the launcher's name is matched, because
 /// tmux re-quotes the command and a ledger path with a space never matched whole.
-fn pass_panes(ctx: &Ctx) -> Vec<(String, String, String, bool)> {
+fn pass_panes(ctx: &Ctx) -> Vec<PassPane> {
     let fmt =
         "#{pane_id}\t#{session_name}\t#{window_name}\t#{@shepherd_pass}\t#{pane_start_command}";
-    let out = sys::run(tmux(ctx, &["list-panes", "-a", "-F", fmt])).out;
+    marked_panes(&sys::run(tmux(ctx, &["list-panes", "-a", "-F", fmt])).out)
+}
+
+/// The marked panes of [`pass_panes`]' `list-panes` output.
+fn marked_panes(out: &str) -> Vec<PassPane> {
     out.lines()
         .filter_map(|l| {
             let f: Vec<&str> = l.splitn(5, '\t').collect();
@@ -311,16 +324,21 @@ fn one_pass(ctx: &Ctx, pane: &str) {
     }
 }
 
+/// The first pane still running a pass in `window` of `session`, "" for none.
+fn pane_in_window(panes: Vec<PassPane>, session: &str, window: &str) -> String {
+    panes
+        .into_iter()
+        .find(|(_, s, w, is)| *is && s == session && w == window)
+        .map(|r| r.0)
+        .unwrap_or_default()
+}
+
 /// The pane the pass starts in: `pane` (the last pass's) or a pass pane already in the pass window,
 /// respawned, else a new window in the pass session. Empty when tmux refused.
 fn open_pane(ctx: &Ctx, pane: &str, cmd: &str) -> String {
     let cwd = ctx.pass_cwd.to_string_lossy();
     let pane = if pane.is_empty() {
-        pass_panes(ctx)
-            .into_iter()
-            .find(|(_, s, w, is)| *is && *s == ctx.session && *w == ctx.window)
-            .map(|r| r.0)
-            .unwrap_or_default()
+        pane_in_window(pass_panes(ctx), &ctx.session, &ctx.window)
     } else {
         pane.to_string()
     };
@@ -453,6 +471,8 @@ pub fn launch_pass(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shepherd::cli::tests::ctx;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_tool_list_is_comma_separated_words() {
@@ -461,5 +481,97 @@ mod tests {
         assert!(!telemetry::tool_list("Bash, Read"));
         assert!(!telemetry::tool_list("Bash,,Read"));
         assert!(!telemetry::tool_list(""));
+    }
+
+    #[test]
+    fn a_skipped_escape_still_leaves_a_servers_environment_a_path() {
+        let shown = "PATH=/bin\nA_1=$'x\\n'\nB=$HOME\nno-name=$'kept'\nnot a pair";
+        assert_eq!(
+            user_env(shown),
+            Some(vec![
+                "PATH=/bin",
+                "B=$HOME",
+                "no-name=$'kept'",
+                "not a pair"
+            ])
+        );
+        assert_eq!(user_env("A=1\nXPATH=/bin"), None);
+        assert_eq!(user_env("PATH=$'/bin'"), None);
+    }
+
+    #[test]
+    fn a_pass_pane_is_marked_and_still_runs_the_launcher() {
+        let out = "%1\thub\tshepherd\t\tbash /l/.pass.sh\n\
+                   %2\thub\tshepherd\t1\tvim notes\n\
+                   %3\tlab\tshepherd\t1\tbash '/a b/.pass.sh'\n\
+                   %4\thub\tother\t1\tbash /l/.pass.sh\n\
+                   %5\thub\tshepherd\t1\tbash /l/.pass.sh\twith a tab";
+        let panes = marked_panes(out);
+        let read: Vec<(&str, bool)> = panes.iter().map(|p| (p.0.as_str(), p.3)).collect();
+        assert_eq!(
+            read,
+            [("%2", false), ("%3", true), ("%4", true), ("%5", true)]
+        );
+        assert_eq!(pane_in_window(panes.clone(), "hub", "shepherd"), "%5");
+        assert_eq!(pane_in_window(panes, "none", "shepherd"), "");
+    }
+
+    #[test]
+    fn commands_are_the_md_files_at_any_depth_under_sixteen() {
+        let d = Scratch::new("launch-md");
+        std::fs::create_dir_all(d.0.join("a/b")).unwrap();
+        std::fs::create_dir_all(d.0.join("dir.md")).unwrap();
+        for f in ["top.md", "a/one.md", "a/b/two.md", "a/skip.txt"] {
+            std::fs::write(d.0.join(f), "").unwrap();
+        }
+        let read = |depth: usize| {
+            let mut out = Vec::new();
+            md_files(&d.0, "", depth, &mut out);
+            out.sort();
+            out
+        };
+        assert_eq!(read(0), ["a/b/two", "a/one", "top"]);
+        assert_eq!(read(15), ["a/one", "top"]);
+        assert_eq!(read(16), ["top"]);
+    }
+
+    #[test]
+    fn the_prompt_names_the_lines_and_the_handover() {
+        let d = Scratch::new("launch-prompt");
+        let c = ctx(&d.0);
+        let p = prompt(
+            &c,
+            "fleet-lead",
+            "nightly red: a\n",
+            Some(Path::new("/l/.hand")),
+        );
+        assert!(p.starts_with("/fleet-lead pass\n\n"), "{p}");
+        assert!(
+            p.ends_with("\nDue this pass (from fleet-shepherd due):\nnightly red: a\n\n\nHandover: /l/.hand"),
+            "{p}"
+        );
+        let p = prompt(&c, "fleet-lead", "", None);
+        assert!(
+            p.ends_with("\nDue this pass (from fleet-shepherd due):\nnothing"),
+            "{p}"
+        );
+    }
+
+    #[test]
+    fn the_launcher_exports_the_account_the_model_and_the_lease() {
+        let d = Scratch::new("launch-script");
+        let c = ctx(&d.0);
+        let s = launcher(&c, "sid", "", "", "agentctl-run x\n");
+        assert!(
+            s.starts_with("#!/usr/bin/env bash\n# fleet-shepherd pass sid, "),
+            "{s}"
+        );
+        assert!(s.contains("\nexport FLEET_SHEPHERD_LEASE_MIN=30\n"), "{s}");
+        assert!(s.contains("\nexport AGENTCTL_ACCOUNT=default\n"), "{s}");
+        assert!(!s.contains("export MODEL="), "{s}");
+        assert!(s.ends_with("exec agentctl-run x\n"), "{s}");
+        let s = launcher(&c, "sid", "opus", "work", "x");
+        assert!(s.contains("\nexport MODEL=opus\n"), "{s}");
+        assert!(s.contains("\nexport AGENTCTL_ACCOUNT=work\n"), "{s}");
     }
 }

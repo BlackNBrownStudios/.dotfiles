@@ -23,8 +23,13 @@ pub(crate) fn infra_now() -> Option<String> {
         }
         Err(prom::Unread::Failed) => return Some("infra: Prometheus not answering".into()),
     };
+    cluster_line(&json)
+}
+
+/// [`infra_now`]'s line for a Prometheus answer, None when every component is well.
+fn cluster_line(json: &str) -> Option<String> {
     let unreadable = Some("infra: Prometheus answer unreadable".into());
-    let Some(doc) = fleet_base::json::parse(&json) else {
+    let Some(doc) = fleet_base::json::parse(json) else {
         return unreadable;
     };
     let series: Vec<&Value> = match doc.at("data").at("result") {
@@ -78,15 +83,7 @@ pub fn infra_op() -> i32 {
 pub fn infra_sample(ctx: &Ctx) -> i32 {
     let mut lines: Vec<String> = infra_now().into_iter().collect();
     let tripped = sys::run(sys::cmd(&["watch-companion-loop", "tripped"]));
-    let heard: Vec<(&str, &str)> = tripped
-        .out
-        .lines()
-        .filter_map(|row| {
-            let f: Vec<&str> = row.split('\t').collect();
-            let at = |i: usize| f.get(i).copied().unwrap_or("");
-            (at(2) != "ERROR" && matches!(at(1), "high" | "urgent")).then(|| (at(0), at(1)))
-        })
-        .collect();
+    let heard = heard_trips(&tripped.out);
     if !heard.is_empty() {
         let owned = owned_watches();
         for (watch, sev) in heard.into_iter().filter(|(w, _)| !owned.contains(*w)) {
@@ -103,16 +100,32 @@ pub fn infra_sample(ctx: &Ctx) -> i32 {
     0
 }
 
-/// The watches a live red item or an unexpired quarantine owns.
-fn owned_watches() -> HashSet<String> {
+/// The `(watch, severity)` trips the shepherd hears in `watch-companion-loop tripped`'s rows.
+fn heard_trips(rows: &str) -> Vec<(&str, &str)> {
+    rows.lines()
+        .filter_map(|row| {
+            let f: Vec<&str> = row.split('\t').collect();
+            let at = |i: usize| f.get(i).copied().unwrap_or("");
+            (at(2) != "ERROR" && matches!(at(1), "high" | "urgent")).then(|| (at(0), at(1)))
+        })
+        .collect()
+}
+
+/// The watches whose red item in `agent-queue list --json` runs, or is queued with no hold.
+fn red_watches(list: &str) -> HashSet<String> {
     let ere = fleet_base::ere::Ere::new(WATCH_KEY_ERE);
-    let queue = sys::tool(crate::queue::TOOL.call(&["list", "--json"]));
-    let mut owned: HashSet<String> = values(&queue.out)
+    values(list)
         .iter()
         .filter(|i| format!(" {} ", s(i.at("tags"))).contains(" red "))
         .filter(|i| s(i.at("state")) != "queued" || s(i.at("hold")).is_empty())
         .filter_map(|i| key_watch(&ere, &tostring(i.at("task"))))
-        .collect();
+        .collect()
+}
+
+/// The watches a live red item or an unexpired quarantine owns.
+fn owned_watches() -> HashSet<String> {
+    let queue = sys::tool(crate::queue::TOOL.call(&["list", "--json"]));
+    let mut owned = red_watches(&queue.out);
     let q = sys::run(sys::cmd(&[
         "timeout",
         "20",
@@ -156,4 +169,77 @@ pub fn blocked_sample(ctx: &Ctx) -> i32 {
         eprintln!("fleet-shepherd: cannot write {}: {e}", now.display());
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(series: &[(&str, &str)]) -> String {
+        let rows: Vec<String> = series
+            .iter()
+            .map(|(c, v)| format!(r#"{{"metric":{{"component":{c}}},"value":[1,{v}]}}"#))
+            .collect();
+        format!(r#"{{"data":{{"result":[{}]}}}}"#, rows.join(","))
+    }
+
+    #[test]
+    /// The watches series alone held cluster work as "k3s domain red" (ar-1608).
+    fn a_node_is_red_at_one_and_any_other_component_at_two() {
+        let line = |series: &[(&str, &str)]| cluster_line(&answer(series));
+        assert_eq!(
+            line(&[(r#""nodes""#, r#""0""#), (r#""pods""#, r#""1""#)]),
+            None
+        );
+        assert_eq!(
+            line(&[
+                (r#""pods""#, r#""2""#),
+                (r#""nodes""#, r#""1""#),
+                (r#""pods""#, r#""3""#),
+                (r#""watches""#, r#""2""#),
+            ])
+            .as_deref(),
+            Some("infra: k3s nodes, pods red")
+        );
+        assert_eq!(
+            line(&[("null", r#""bad""#)]).as_deref(),
+            Some("infra: k3s unnamed red"),
+            "a value not read is red"
+        );
+    }
+
+    #[test]
+    fn an_answer_with_nothing_to_read_is_a_line() {
+        let silent = Some("infra: no k3s component series");
+        assert_eq!(cluster_line("{}").as_deref(), silent);
+        let watches = answer(&[(r#""watches""#, r#""0""#)]);
+        assert_eq!(cluster_line(&watches).as_deref(), silent);
+        for bad in ["not json", r#"{"data":{"result":"x"}}"#] {
+            assert_eq!(
+                cluster_line(bad).as_deref(),
+                Some("infra: Prometheus answer unreadable"),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_high_or_urgent_trip_is_heard() {
+        let rows = "a\thigh\tTRIP\nb\turgent\tTRIP\nc\tnormal\tTRIP\nd\thigh\tERROR\ne\n";
+        assert_eq!(heard_trips(rows), [("a", "high"), ("b", "urgent")]);
+    }
+
+    #[test]
+    fn a_held_or_untagged_item_owns_no_watch() {
+        let owned = |over: &str| {
+            let item = format!(
+                r#"{{"tags":"x red","state":"queued","hold":"","task":"check(watch): disk-full"{over}}}"#
+            );
+            red_watches(&item).len()
+        };
+        assert_eq!(owned(""), 1);
+        assert_eq!(owned(r#","hold":"at:x""#), 0);
+        assert_eq!(owned(r#","hold":"at:x","state":"running""#), 1);
+        assert_eq!(owned(r#","tags":"reds x""#), 0);
+    }
 }

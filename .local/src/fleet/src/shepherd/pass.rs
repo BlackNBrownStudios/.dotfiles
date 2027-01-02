@@ -54,25 +54,11 @@ fn age_min(start: &str) -> i64 {
 /// its start, a holder's from its lease.
 fn sweeping(ctx: &Ctx, r: &Reader) -> Option<Busy> {
     let lease = sys::slurp(&ctx.ledger.join(".lease"));
-    let mut lf = lease
-        .lines()
-        .next()
-        .unwrap_or("")
-        .split_whitespace()
-        .skip(1);
-    let (at, hid) = (lf.next().unwrap_or(""), lf.next().unwrap_or(""));
     let pass = stats::read_pass(&ctx.ledger);
-    let mut cands = Vec::new();
-    if !pass.id.is_empty() {
-        cands.push((pass.id.as_str(), pass.start.as_str()));
-    }
-    if !hid.is_empty() && hid != "-" && hid != pass.id {
-        cands.push((hid, at));
-    }
-    for (id, start) in cands {
+    for (id, start) in sweepers(&lease, &pass) {
         let st = r.status(id);
         let age = age_min(start);
-        if st == "idle" || st == "gone" || age >= ctx.pass_max_min || talking(ctx, id) {
+        if !mid_sweep(&st, age, ctx.pass_max_min) || talking(ctx, id) {
             continue;
         }
         return Some(Busy {
@@ -82,6 +68,36 @@ fn sweeping(ctx: &Ctx, r: &Reader) -> Option<Busy> {
         });
     }
     None
+}
+
+/// The sessions that may be mid-sweep, each with its start: the last pass, then the lease's holder
+/// (`<role> <epoch> <session>`) when it is another.
+fn sweepers<'a>(lease: &'a str, pass: &'a stats::Pass) -> Vec<(&'a str, &'a str)> {
+    let mut lf = lease
+        .lines()
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .skip(1);
+    let (at, hid) = (lf.next().unwrap_or(""), lf.next().unwrap_or(""));
+    let mut cands = Vec::new();
+    if !pass.id.is_empty() {
+        cands.push((pass.id.as_str(), pass.start.as_str()));
+    }
+    if !hid.is_empty() && hid != "-" && hid != pass.id {
+        cands.push((hid, at));
+    }
+    cands
+}
+
+/// Whether a pass of this claude status and age is still at work and under its `max` minutes.
+fn mid_sweep(st: &str, age: i64, max: i64) -> bool {
+    st != "idle" && st != "gone" && age < max
+}
+
+/// Whether replacing a pass the human is talking to would cut them off ([`with_human`]).
+fn cuts_off(st: &str, age: i64, max: i64) -> bool {
+    st != "gone" && (st != "idle" || age < max)
 }
 
 /// The pass running now when the human is talking to it and replacing it would cut them off: it is
@@ -95,7 +111,7 @@ fn with_human(ctx: &Ctx, r: &Reader) -> Option<Busy> {
     }
     let st = r.status(&pass.id);
     let age = age_min(&pass.start);
-    if st == "gone" || (st == "idle" && age >= ctx.pass_max_min) {
+    if !cuts_off(&st, age, ctx.pass_max_min) {
         return None;
     }
     Some(Busy {
@@ -114,6 +130,26 @@ struct Replaced {
     sd: String,
 }
 
+/// What a replaced pass's pane comes to.
+#[derive(Debug, PartialEq)]
+enum Settle {
+    Reuse,
+    Kill,
+    Leave,
+}
+
+/// A pane is the last pass's to settle while its session lives in it or the pane is dead: reused in
+/// the pass session, closed elsewhere. Any other runs something else, or may.
+fn settle(st: &str, dead: bool, in_session: bool) -> Settle {
+    if !dead && matches!(st, "gone" | "unknown") {
+        Settle::Leave
+    } else if in_session {
+        Settle::Reuse
+    } else {
+        Settle::Kill
+    }
+}
+
 /// Score the pass the run replaces (STALLED when it is still working: sweeping and with_human
 /// already let a young one be) and settle its pane. In the pass session, alive or dead, the pane is
 /// reused; elsewhere (a pass resumed into another session) it closes. A gone pass whose pane runs
@@ -130,12 +166,12 @@ fn replace_pass(ctx: &Ctx, r: &Reader, pass: &stats::Pass) -> Replaced {
     };
     let mut out = Replaced::default();
     if let Some(row) = r.place_row(&ctx.server, id, &pass.pane) {
-        if !matches!(st.as_str(), "gone" | "unknown") || row[4] == "1" {
-            if row[1] == ctx.session {
-                out.reuse = row[0].clone();
-            } else {
+        match settle(&st, row[4] == "1", row[1] == ctx.session) {
+            Settle::Reuse => out.reuse = row[0].clone(),
+            Settle::Kill => {
                 sys::quiet(launch::tmux(ctx, &["kill-pane", "-t", &row[0]]));
             }
+            Settle::Leave => {}
         }
     }
     let start = pass.start.parse().unwrap_or(0);
@@ -459,4 +495,109 @@ fn cmd_run(ctx: &Ctx, table: &Table) -> i32 {
         short(new)
     );
     outcome(ctx, &rep.sv, trouble, &detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shepherd::cli::tests::ctx;
+    use fleet_base::test_util::Scratch;
+
+    fn pass(id: &str) -> stats::Pass {
+        stats::Pass {
+            id: id.into(),
+            start: "100".into(),
+            due: "2".into(),
+            pane: "%1".into(),
+        }
+    }
+
+    #[test]
+    fn the_last_pass_and_another_lease_holder_may_be_mid_sweep() {
+        let p = pass("p1");
+        assert_eq!(
+            sweepers("runner 200 s2\nold 1 s9", &p),
+            [("p1", "100"), ("s2", "200")]
+        );
+        assert_eq!(sweepers("runner 200 p1", &p), [("p1", "100")]);
+        assert_eq!(sweepers("runner 200 -", &p), [("p1", "100")]);
+        assert!(sweepers("runner 200", &pass("")).is_empty());
+        assert_eq!(sweepers("hand 200 s2", &pass("")), [("s2", "200")]);
+    }
+
+    #[test]
+    fn a_pass_is_mid_sweep_while_it_works_and_is_young() {
+        for st in ["busy", "shell", "waiting", "unknown"] {
+            assert!(mid_sweep(st, 29, 30), "{st}");
+            assert!(!mid_sweep(st, 30, 30), "{st}");
+        }
+        assert!(!mid_sweep("idle", 1, 30));
+        assert!(!mid_sweep("gone", 1, 30));
+    }
+
+    #[test]
+    fn a_talk_holds_a_pass_until_it_is_idle_and_old() {
+        assert!(cuts_off("idle", 29, 30));
+        assert!(!cuts_off("idle", 30, 30));
+        assert!(cuts_off("busy", 300, 30), "it is answering");
+        assert!(!cuts_off("gone", 1, 30));
+    }
+
+    #[test]
+    fn only_a_pane_the_pass_still_holds_is_settled() {
+        assert_eq!(settle("idle", false, true), Settle::Reuse);
+        assert_eq!(settle("busy", false, false), Settle::Kill);
+        for st in ["gone", "unknown"] {
+            assert_eq!(settle(st, false, true), Settle::Leave, "{st}");
+            assert_eq!(settle(st, false, false), Settle::Leave, "{st}");
+            assert_eq!(settle(st, true, true), Settle::Reuse, "{st}, a dead pane");
+            assert_eq!(settle(st, true, false), Settle::Kill, "{st}, a dead pane");
+        }
+    }
+
+    #[test]
+    fn age_counts_whole_minutes_from_the_start() {
+        assert_eq!(age_min(&(sys::now() - 150).to_string()), 2);
+        assert!(age_min("no epoch") > 1_000_000);
+    }
+
+    #[test]
+    fn a_score_line_leads_the_detail_only_when_there_is_one() {
+        assert_eq!(joined(""), "");
+        assert_eq!(joined("scored"), "scored; ");
+    }
+
+    #[test]
+    fn a_pass_is_handed_the_key_of_each_line_it_starts_with() {
+        let d = Scratch::new("pass-hand");
+        let c = ctx(&d.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        hand_due(&c, "nightly red: a\n\nnightly red: b");
+        let k = Keyer::new();
+        assert_eq!(
+            sys::slurp(&c.ledger.join(".handed"))
+                .lines()
+                .collect::<Vec<_>>(),
+            [k.key("nightly red: a"), k.key("nightly red: b")]
+        );
+    }
+
+    #[test]
+    fn with_no_last_pass_nothing_is_replaced_and_an_empty_handover_is_none() {
+        let d = Scratch::new("pass-over");
+        let c = ctx(&d.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        let r = Reader::new(c.ledger.clone());
+        let hand = c.ledger.join(".handover-new");
+        let over = || {
+            let (rep, hand) = hand_over(&c, &r, "new");
+            assert_eq!([rep.reuse, rep.sv, rep.sd], ["", "", ""]);
+            hand
+        };
+        assert_eq!(over(), None);
+        std::fs::write(&hand, "").unwrap();
+        assert_eq!(over(), None);
+        std::fs::write(&hand, "what they said").unwrap();
+        assert_eq!(over(), Some(hand));
+    }
 }
