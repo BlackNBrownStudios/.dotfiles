@@ -11,15 +11,13 @@ verb agent-core:git-release:tag-date  # private: .claude/skills/memory/lab-statu
 verb agent-core:git-release:tag-version  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 verb agent-core:git-release:version-ge  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh and regen-project-index.sh
 verb agent-core:git-release:version-max  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh and regen-project-index.sh
-verb agent-core:lab:fields  # private: .claude/skills/memory/lab-status/regen-project-index.sh, from ar-13413 on
-verb agent-core:lab:front-page  # private: .claude/skills/memory/lab-status/regen-project-index.sh, from ar-13413 on
-verb agent-core:lab:head-tag  # private: .claude/skills/memory/lab-status/regen-project-index.sh, from ar-13413 on
 verb agent-core:lab:splice  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh, regen-project-index.sh and write-lab-status.sh, from ar-13413 on
 verb agent-core:merge-proof:check  # private: .local/src/ticket/ticket
 verb agent-core:merge-proof:readback  # private: .local/src/ticket/ticket
 verb agent-core:project:dir-key  # private: .local/bin/agentctl-dream
 verb agent-core:project:repo-name  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 verb agent-core:project:work-machine  # private: .config/agentctl/QUEUE.md, the command that says why an add was refused
+verb agent-core:proof:changed  # private: .local/bin/agentctl-project-index and agentctl-lab-sync
 verb agent-core:prompt:render  # private: .local/bin/agentctl-dream
 verb agent-core:prompt:vars  # private: .local/bin/agentctl-dream
 verb agent-core:telemetry:launch  # dynamic: the claude_telemetry_launch function that `agent-core telemetry env` prints calls it, for .ai-rc
