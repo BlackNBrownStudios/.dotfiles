@@ -7,7 +7,7 @@
 //!
 //! `pr-merged/<slug>` in the dispatch dir holds the refs already announced, so a pass says each merge once.
 
-use super::adopt::row_key;
+use crate::queue::items::row_key;
 use super::sys;
 use crate::queue::itemevent::chain_recorded;
 use fleet_base::json::{self, Value};
