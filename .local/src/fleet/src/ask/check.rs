@@ -119,7 +119,8 @@ pub fn settle(env: &Env, file: &Path, keep_err: bool) -> bool {
 
 /// `agent-ask check <id> '<command>'`: give a pending ask the command that proves what it asks for
 /// is done, run on this machine, and settle it at once when it passes; assume-due runs it each pass
-/// after. The asker that finds the act done gives the proof, not a claim (`recommend` records a
+/// after. On an ask with options a command that passes already is refused, as `post` refuses one: it
+/// proves no act since the ask, and the pick among the options is not the asker's. The asker that finds the act done gives the proof, not a claim (`recommend` records a
 /// claim, which leaves an ask the judge sent to the human waiting on them). A check that makes the ask a wait on a
 /// machine is refused as `post` refuses one (`heldwait`).
 pub fn check(env: &Env, words: &[String]) -> Out {
@@ -167,7 +168,14 @@ pub fn check(env: &Env, words: &[String]) -> Out {
     if let Some(why) = wait.refusal("check") {
         return bad(&why, EX_BAD_CALL);
     }
-    fm_set(&f, &[("check", cmd), ("host", env.ctx.s("FLEET_HOST"))]);
+    let host = env.ctx.s("FLEET_HOST");
+    if !a.get("options").is_empty() && passes(env, host, cmd) {
+        return bad(
+            &format!("agent-ask check: {id} has options and its check passes on {host} already ({cmd}), so the pick stays the human's and the ask stays pending; agent-ask recommend {id} <option> '<the fact>' sets yours"),
+            EX_BAD_CALL,
+        );
+    }
+    fm_set(&f, &[("check", cmd), ("host", host)]);
     env.changed();
     if settle(env, &f, true) {
         return (String::new(), 0);
