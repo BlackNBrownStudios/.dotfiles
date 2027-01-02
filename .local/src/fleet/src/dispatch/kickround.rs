@@ -791,4 +791,68 @@ mod tests {
         pass.place.probe.clear();
         assert_eq!(probed_workers(&mut pass).unwrap(), "");
     }
+
+    #[test]
+    fn an_account_pick_set_aside_comes_back_whole() {
+        let mut pass = Pass::default();
+        pass.pace.acct_rows = "rows".into();
+        pass.pace.acct_dir = "/d".into();
+        pass.pace.acct_why = "why".into();
+        pass.pace.acct_past_pace = true;
+        pass.round.acct_rc = 1;
+        let read = |p: &Pass| {
+            let a = &p.pace;
+            let words = [&a.acct_rows, &a.acct_dir, &a.acct_why].map(String::clone);
+            (words, a.acct_past_pace, p.round.acct_rc)
+        };
+        let before = read(&pass);
+        let kept = Acct::clear(&mut pass);
+        assert_eq!(read(&pass), (Default::default(), false, 0));
+        pass.pace.acct_dir = "/other".into();
+        kept.restore(&mut pass);
+        assert_eq!(read(&pass), before);
+    }
+
+    #[test]
+    fn a_round_with_no_item_or_no_room_left_picks_nothing() {
+        // A pick asks the machine and the accounts first, and this script answers neither.
+        let _s = fleet_base::test_util::calls::Script::new();
+        let item = v(r#"{"slug":"a"}"#);
+        let pick = |items: usize, pool: usize, n: i64, pending: i64, room: i64| {
+            let mut pass = Pass::default();
+            pass.round.items = vec![item.clone(); items];
+            (pass.round.n, pass.round.room) = (n, room);
+            pick_ready(&mut pass, &vec![item.clone(); pool], pending, 0)
+        };
+        assert_eq!(pick(0, 1, 0, 0, 2), Ok(Some(0)));
+        // A pool its launches emptied waits for them.
+        assert_eq!(pick(1, 0, 0, 1, 9), Ok(Some(0)));
+        // What started and what is launching both take room, up to the bound itself.
+        assert_eq!(pick(1, 1, 1, 1, 2), Ok(Some(0)));
+        assert_eq!(pick(1, 1, 2, 0, 2), Ok(Some(0)));
+    }
+
+    #[test]
+    fn a_pick_cut_short_holds_the_round_and_names_the_read_that_failed() {
+        let pick = |text: &str| {
+            let mut pass = Pass {
+                dry: true,
+                ..Pass::default()
+            };
+            pick_records(&mut pass, text).unwrap()
+        };
+        let whole = ["0", "a", "b", "c", "1", "d"];
+        assert_eq!(pick(&format!("pick\0{}", whole.join("\0"))), whole);
+        // A skip's own words are its record's, never read as the pick's.
+        let skip = "skip\0{\"slug\":\"x\"}\0room\0\0no room\0pick\0";
+        assert_eq!(pick(&format!("{skip}{}", whole.join("\0"))), whole);
+        for cut in ["", "pick\x000\0a"] {
+            let got = pick(cut);
+            assert_eq!(got[0], "1", "{cut:?}");
+            assert_eq!(
+                got[3],
+                "held: store pick-item failed, so no item can be picked"
+            );
+        }
+    }
 }

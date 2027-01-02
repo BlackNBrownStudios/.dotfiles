@@ -182,7 +182,7 @@ fn orphan_settle_by(row: &BoardRow, story: &str, done: &[Value], ingest: &std::p
     }
     let ingest = std::fs::read_to_string(ingest).unwrap_or_default();
     if !promote_cut(&ingest, p, id) {
-        return orphan_item_ended(row, done);
+        return orphan_item_ended(&crate::dispatch_conf::verdicts_file(), row, done);
     }
     if !closers::notes(row, &["unstart", id], &Opt::silent()).ok() {
         sys::logline(&format!(
@@ -242,11 +242,11 @@ fn story_of(row: &Value) -> String {
 /// never settled and its row waited the whole timer (ar-8775). False when no such item exists, when
 /// its failure is on record already (charging it twice would hold the row early) or the record does not
 /// read (said), or when the row is still started.
-fn orphan_item_ended(row: &BoardRow, done: &[Value]) -> bool {
+fn orphan_item_ended(log: &std::path::Path, row: &BoardRow, done: &[Value]) -> bool {
     let Some(slug) = ended_item(done, &format!("{}:{}", row.project, row.key)) else {
         return false;
     };
-    match charged(&crate::dispatch_conf::verdicts_file(), &slug) {
+    match charged(log, &slug) {
         Ok(false) => (),
         Ok(true) => return false,
         Err(why) => {
@@ -704,5 +704,55 @@ mod tests {
         assert_eq!(land(0, "CLOSED -\n", "landed", false), Land::No);
         assert_eq!(land(3, "", "landed", false), Land::No);
         assert_eq!(land(1, "", "landed", false), Land::Unread);
+    }
+
+    #[test]
+    fn a_rows_landing_stops_at_the_item_that_holds_it_or_cannot_be_read() {
+        let two = r#"{"slug":"a","project":"p","row":"p:a-1","pr":"o/r#1","outcome":"landed","finished":"2026-01-01"}
+                     {"slug":"b","project":"p","row":"p:a-1","pr":"o/r#2","outcome":"landed","finished":"2026-01-02"}"#;
+        let land = |view: i32, line: &str| {
+            let s = Script::new();
+            s.on("agent-core forge view", view, "{}", "")
+                .ok("agent-core forge dir", "")
+                .ok("agent-core pr-ci line", line);
+            (land_row(all(two), "p:a-1"), s.count("forge view"))
+        };
+        assert_eq!(land(0, "OPEN -\n"), (0, 1));
+        assert_eq!(land(1, ""), (2, 1));
+        // NEGATIVE CONTROL: a PR closed unmerged holds nothing, so the older item is asked too, and none landed it
+        assert_eq!(land(0, "CLOSED -\n"), (1, 2));
+        assert_eq!(land_row(all(two), "p:a-2"), 1);
+    }
+
+    #[test]
+    fn a_row_whose_item_ended_is_settled_unless_it_still_reads_started() {
+        let d = Scratch::new("orphan-ended");
+        let row = BoardRow {
+            profile: String::new(),
+            project: "p".into(),
+            lane: "agent".into(),
+            key: "a-1".into(),
+        };
+        let done = all(r#"{"slug":"a","row":"p:a-1","status":"failed"}"#);
+        let ended = |log: &str, line: &str| {
+            let file = d.join("verdicts.jsonl");
+            write(&file, log);
+            let s = Script::new();
+            s.ok("agent-queue show a", "{}")
+                .ok("agent-hold", "")
+                .ok("list --all", &format!("a\tb\ta-1\t{line} fix it"));
+            (
+                orphan_item_ended(&file, &row, &done),
+                s.count("agent-queue show"),
+            )
+        };
+        assert_eq!(ended("", "- [ ]"), (true, 1));
+        assert_eq!(ended("", "- [/]"), (false, 1));
+        // An end already charged is settled once: a second charge would fail the row twice for one run.
+        let charged = "{\"reason\":\"queue item a ended failed\"}\n";
+        assert_eq!(ended(charged, "- [ ]"), (false, 0));
+        // NEGATIVE CONTROL: no ended item, and nothing is read
+        let _none = Script::new();
+        assert!(!orphan_item_ended(&d.join("verdicts.jsonl"), &row, &[]));
     }
 }

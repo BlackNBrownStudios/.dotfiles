@@ -1147,6 +1147,10 @@ pub fn follow_moved_gates(pass: &mut Pass) -> Result<i32, String> {
 }
 
 #[cfg(test)]
+#[path = "reconcile_tests.rs"]
+mod row_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

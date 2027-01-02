@@ -735,14 +735,16 @@ mod tests {
         json::parse(text).unwrap()
     }
 
+    /// The stages `agent-hold` is asked about: with none, every stage reads as held.
+    const FACTORY: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/factory/factory"
+    );
+
     #[test]
     fn a_row_whose_un_start_failed_is_left_for_the_next_reap() {
         let s = fleet_base::test_util::calls::Script::new();
-        let factory = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../tests/fixtures/factory/factory"
-        );
-        s.env("AGENT_FACTORY_DIR", factory)
+        s.env("AGENT_FACTORY_DIR", FACTORY)
             .ok("agent-hold check", "")
             .ok("agent-queue list", "")
             .ok("list --all", "a\tb\tgo-1\t- [/] fix the crash")
@@ -944,5 +946,70 @@ mod tests {
         assert_eq!(done_rows(), ["fix-a", "fix-b", "fix-e"]);
         // NEGATIVE CONTROL: one read per board, not one per done item (ar-8430).
         assert_eq!(s.count("ptask game"), 1, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_row_still_open_or_already_closed_is_not_closed_again() {
+        let it = v(r#"{"slug":"x","state":"done","status":"ok","row":"game:go-1","pr":"o/r#1"}"#);
+        for (line, open) in [
+            ("- [ ] fix the crash", false),
+            ("- [x] fix the crash", true),
+        ] {
+            let s = Script::new();
+            s.env("AGENT_FACTORY_DIR", FACTORY)
+                .ok("agent-hold check", "")
+                .ok("list --all", &format!("a\tb\tgo-1\t{line}"));
+            // Any read of the queue or the forge is a call this script does not answer.
+            assert_eq!(close_row("x", &it, open), Did::Nothing, "{line}");
+            assert_eq!(s.count("list --all"), 1, "{line}: the board was read");
+        }
+    }
+
+    #[test]
+    fn a_row_is_left_to_the_item_that_works_it_and_the_dispatchers_hold_closes_none() {
+        let it = v(r#"{"slug":"x","state":"done","status":"ok","row":"game:go-1","pr":"o/r#1"}"#);
+        // 3: another item works it. Any other failure is an unread answer, which closes nothing either.
+        for rc in [3, 1] {
+            let s = Script::new();
+            s.env("AGENT_FACTORY_DIR", FACTORY)
+                .ok("agent-hold check", "")
+                .ok("list --all", "a\tb\tgo-1\t- [/] fix the crash")
+                .on("owner-check --self x --row game:go-1", rc, "", "");
+            assert_eq!(close_row("x", &it, false), Did::Nothing, "{rc}");
+            assert_eq!(s.count("owner-check"), 1);
+        }
+        let s = Script::new();
+        s.env("AGENT_FACTORY_DIR", FACTORY)
+            .on("agent-hold check", 1, "land held", "");
+        assert_eq!(close_row("x", &it, false), Did::Nothing);
+        assert_eq!(s.count("notes"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn an_open_row_that_reads_as_other_work_is_left_and_a_started_one_goes_to_its_proof() {
+        // The PR's repo has no checkout here, so the proof is where each close stops.
+        for (mark, title, want) in [
+            (" ", "paint the shed", "reads as other work than the item"),
+            (" ", "fix the crash", "left open, no merge proof"),
+            ("/", "paint the shed", "left started, no merge proof"),
+        ] {
+            let it = v(&format!(
+                r#"{{"slug":"x","state":"done","status":"ok","row":"game:go-1","pr":"o/r#1","merged":"abc","title":"{title}"}}"#
+            ));
+            let s = Script::new();
+            s.env("AGENT_FACTORY_DIR", FACTORY)
+                .ok("agent-hold check", "")
+                .ok(
+                    "list --all",
+                    &format!("a\tb\tgo-1\t- [{mark}] fix the crash"),
+                )
+                .ok("owner-check", "")
+                .ok("agent-core forge dir", "");
+            let did = close_row("x", &it, true);
+            assert!(
+                matches!(&did, Did::Stuck { reason, .. } if reason.contains(want)),
+                "{mark} {title}: {did:?}"
+            );
+        }
     }
 }

@@ -469,6 +469,7 @@ fn merged(pr: &str, here: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn the_pre_commit_is_the_deployed_checkouts_never_the_runs() {
@@ -524,5 +525,29 @@ mod tests {
         assert_eq!(row_key(&it), "ar-1:x");
         // NEGATIVE CONTROL: no row, no key
         assert_eq!(row_key(&fleet_base::json::parse("{}").unwrap()), "");
+    }
+
+    #[test]
+    fn a_direct_run_that_cannot_go_back_to_the_queue_keeps_its_worktree() {
+        let run = Run {
+            slug: "s",
+            drc: "codex:m".into(),
+            unproven: false,
+            base: "abc".into(),
+        };
+        // Neither refusal resets the tree: its diff is the only copy of the run's work.
+        for (set, moved) in [(1, 0), (0, 1)] {
+            let s = Script::new();
+            s.on("agent-queue set", set, "", "")
+                .on("agent-queue move", moved, "", "");
+            assert_eq!(run.back("red"), 1);
+            assert_eq!(s.count("git"), 0, "{:?}", s.log());
+        }
+        let s = Script::new();
+        s.ok("agent-queue", "").ok("git", "");
+        assert_eq!(run.back("red"), 0);
+        assert_eq!(s.count("note=direct run codex:m did not land: red"), 1);
+        assert_eq!(s.count("agent-queue move s queued --cause reject"), 1);
+        assert_eq!(s.count("reset -q --hard abc"), 1, "{:?}", s.log());
     }
 }

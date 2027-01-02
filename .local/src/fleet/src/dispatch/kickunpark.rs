@@ -128,4 +128,19 @@ mod tests {
         assert_eq!(pr_ref(""), None);
         assert_eq!(pr_event("not a ref"), "wait");
     }
+
+    #[test]
+    fn a_field_is_the_numbered_prs_own_and_empty_when_the_list_does_not_read() {
+        let field = |out: &str, n: f64| {
+            let s = fleet_base::test_util::calls::Script::new();
+            s.ok("gh pr list", out);
+            pr_field(&["gh", "pr", "list"], n, "title")
+        };
+        let prs = r#"[{"number":1,"title":"one"},{"number":2,"title":"two"}]"#;
+        assert_eq!(field(prs, 2.0), "two");
+        // NEGATIVE CONTROL
+        assert_eq!(field(prs, 3.0), "");
+        assert_eq!(field("rate limited", 1.0), "");
+        assert_eq!(field(r#"{"number":1,"title":"one"}"#, 1.0), "");
+    }
 }

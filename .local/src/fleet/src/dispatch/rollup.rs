@@ -704,4 +704,18 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn a_trainee_cause_counts_its_failed_and_redone_runs_since_the_day() {
+        // A stamp is read to the second, with no zone letter.
+        const AT: &str = "2026-12-02T00:00:00";
+        let redo = run("a", AT, "m", "left no diff");
+        let rows = |log: &str| trainee(log, AT, &stamps("{}")).unwrap().len();
+        assert_eq!(rows(&redo), 1, "a run at the bound counts");
+        assert_eq!(rows(&redo.replace("redo", "failed")), 1);
+        // NEGATIVE CONTROL: a run that landed, another lane's, and one before the day
+        assert_eq!(rows(&redo.replace("redo", "landed")), 0);
+        assert_eq!(rows(&redo.replace("trainee", "claude")), 0);
+        assert_eq!(rows(&redo.replace("12-02", "12-01")), 0);
+    }
 }

@@ -620,3 +620,111 @@ fn a_peers_handed_off_item_ends_by_its_claude_not_its_session_name() {
     };
     assert_eq!(peer_handoff("peer-unnamed", &unnamed), (NO, 0));
 }
+
+/// partial_validate_held of partial t, its validate item v1 in state V: whether it is held, and the reap.
+fn validate_held(v: &str, st: &str, merged: &str, refused: &str) -> (bool, Reap) {
+    let r = reap("flow-partial-validate");
+    if !refused.is_empty() {
+        r.s.on(refused, 1, "", "no");
+    }
+    r.s.ok(
+        "agent-queue show v1",
+        &format!(r#"{{"slug":"v1","state":"{v}"}}"#),
+    );
+    r.quiet();
+    let item = it(r#"{"slug":"t","validate":"v1"}"#);
+    let held = partial_validate_held(&r.pass, "t", "s1", &item, st, merged);
+    (held, r)
+}
+
+#[test]
+fn a_partial_its_validate_item_still_lands_waits_in_review_for_it() {
+    let (held, r) = validate_held("running", "running", "", "");
+    assert!(held);
+    r.one("agent-queue move t review --if running");
+    r.one("session s1 ended; v1 lands its final landing");
+    drop(r);
+    let (held, r) = validate_held("queued", "review", "", "");
+    assert!(held);
+    r.none("agent-queue move");
+    drop(r);
+    // The item moved on meanwhile: held this pass, and its new run's note is left alone.
+    let (held, r) = validate_held("running", "running", "", "agent-queue move");
+    assert!(held);
+    r.none("note=");
+    drop(r);
+    // NEGATIVE CONTROL: a validate item that ended holds nothing
+    let (held, r) = validate_held("done", "running", "", "");
+    assert!(!held);
+    r.none("agent-queue move");
+}
+
+#[test]
+fn a_validate_item_whose_pr_merged_without_it_is_dropped_as_moot() {
+    let (held, r) = validate_held("running", "review", "o/r#4", "");
+    assert!(!held, "the partial settles by its merge");
+    r.one("agent-queue drop v1 --as moot --why its author t's PR o/r#4 merged without its verdict");
+    drop(r);
+    // One that will not drop still works the PR, so the partial stays.
+    let (held, r) = validate_held("running", "review", "o/r#4", "agent-queue drop");
+    assert!(held);
+    r.none("agent-queue move");
+}
+
+/// handoff_ended on this machine of item t, in STATE and session lab:s1, the queue's second read of it and its list as
+/// given: its exit, and the closes of its session.
+fn own_handoff(state: &str, again: &str, list: &str, close: i32) -> (i32, usize) {
+    let mut r = reap("flow-own-handoff");
+    r.pass.reap_item.insert("t".into(), it(AWAITS));
+    r.s.ok("agent-queue show t", again)
+        .ok("agent-queue list", list)
+        .on("tmux-close -L lab session s1", close, "", "");
+    r.quiet();
+    let rc = handoff_ended(
+        &mut r.pass,
+        "t",
+        state,
+        "lab",
+        "s1",
+        "",
+        "0",
+        "2026-01-01T00:00:00Z",
+    );
+    (rc.unwrap(), r.s.count("tmux-close"))
+}
+
+const AWAITS: &str =
+    r#"{"slug":"t","state":"review","session":"lab:s1","awaiting":"o/r#1","end_reason":"handoff"}"#;
+
+#[test]
+fn a_handed_off_session_is_closed_only_while_its_item_still_awaits_checks() {
+    assert_eq!(own_handoff("review", AWAITS, AWAITS, 0), (0, 1));
+    assert_eq!(own_handoff("review", AWAITS, AWAITS, 1), (1, 1));
+    // A run is no hand-off, whatever its last one left on the item.
+    assert_eq!(own_handoff("running", AWAITS, AWAITS, 0), (1, 0));
+    // The item started again since the snapshot: its session is a live run's.
+    let again = r#"{"slug":"t","state":"running","session":"lab:s1"}"#;
+    assert_eq!(own_handoff("review", again, AWAITS, 0), (1, 0));
+    // A list that did not read says nothing about who holds the session.
+    assert_eq!(own_handoff("review", AWAITS, "", 0), (1, 0));
+    // Another item runs in it: this one is done with it, and it is left open.
+    let other =
+        r#"{"slug":"u","state":"running","session":"lab:s1","started":"2026-01-02T00:00:00Z"}"#;
+    assert_eq!(
+        own_handoff("review", AWAITS, &format!("{AWAITS}\n{other}"), 0),
+        (0, 0)
+    );
+}
+
+#[test]
+fn an_item_stuck_on_its_pr_is_unstuck_when_the_pr_reads_open() {
+    for (line, stays) in [("OPEN -", false), ("CLOSED -", true)] {
+        let mut r = reap("flow-unstick").ended("stopped");
+        let mark = r.pass.dir.join("stuck/t");
+        write(&mark, "1 0\nold\n");
+        r.pass.pr_snap.insert("o/r#4".into(), line.into());
+        r.s.ok("agent-core forge", "");
+        r.settle(&far(r#","pr":"o/r#4""#));
+        assert_eq!(mark.exists(), stays, "{line}");
+    }
+}
