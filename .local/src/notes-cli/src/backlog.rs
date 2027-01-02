@@ -194,45 +194,53 @@ pub fn stale(content: &str, today: Day) -> (Vec<String>, String) {
     (returned, rest)
 }
 
-/// Move checked items into the `## Done` section; recompute day-counts on the
-/// remaining active items.
+/// An open line that carries an origin date, its day-count made new; any other line as it is.
+fn restamp(line: &str, today: Day) -> String {
+    if md::is_task(line) && !md::is_checked(line) && md::find_since(line, today).is_some() {
+        // origin_if_new is unused because the line already carries a since: date
+        return md::stamp_line(line, today, today);
+    }
+    line.to_string()
+}
+
+/// Move each finished top-level task into the `## Done` section, with the lines indented under it,
+/// and recompute day-counts on the rest. An indented line never moves on its own: a finished
+/// subtask of an open task stays with it, as in Focus. A section below Done stays below it.
 fn sweep(content: &str, today: Day) -> String {
     let mut before: Vec<String> = Vec::new();
     let mut done: Vec<String> = Vec::new();
     let mut moved: Vec<String> = Vec::new();
+    let mut after: Vec<String> = Vec::new();
     let mut in_done = false;
+    let mut moving = false; // the task above is finished, so the lines under it go too
 
     for line in content.lines() {
+        let child = line.starts_with(char::is_whitespace) && !line.trim().is_empty();
+        moving = if child { moving } else { md::is_checked(line) };
         if line.trim() == "## Done" {
             in_done = true;
-            continue;
-        }
-        if in_done {
+        } else if !after.is_empty() || (in_done && line.starts_with("## ")) {
+            after.push(line.to_string());
+        } else if in_done {
             if !line.trim().is_empty() {
                 done.push(line.to_string());
             }
-            continue;
-        }
-        if md::is_checked(line) {
+        } else if moving && child {
+            moved.push(line.to_string());
+        } else if moving {
             moved.push(ensure_done_stamp(line, today));
-        } else if md::is_task(line) && md::find_since(line, today).is_some() {
-            // origin_if_new is unused because the line already carries a since: date
-            before.push(md::stamp_line(line, today, today));
         } else {
-            before.push(line.to_string());
+            before.push(restamp(line, today));
         }
     }
 
-    let mut out = String::new();
-    out.push_str(before.join("\n").trim_end());
-    out.push_str("\n\n## Done\n");
-    for d in done {
-        out.push_str(&d);
+    let mut out = format!("{}\n\n## Done\n", before.join("\n").trim_end());
+    for l in done.iter().chain(&moved) {
+        out.push_str(l);
         out.push('\n');
     }
-    for m in moved {
-        out.push_str(&m);
-        out.push('\n');
+    if !after.is_empty() {
+        out.push_str(&format!("\n{}\n", after.join("\n").trim_end()));
     }
     out
 }
@@ -277,6 +285,24 @@ mod tests {
         // finished no longer in the active region (before ## Done)
         let active_region = &out[..out.find("## Done").unwrap()];
         assert!(!active_region.contains("finished"));
+    }
+
+    /// A task and the lines under it stay one block, and a section below Done is not done.
+    #[test]
+    fn sweep_moves_whole_blocks() {
+        let c = "## Active\n- [ ] open\n  its note\n  - [x] step one\n- [x] shipped #d260601\n  \
+                 what it did\n  - [ ] step two\n- [ ] last\n\n## Done\n- [x] old #d260501\n  \
+                 old note\n\n## Ideas\n\n- [x] tried\n- a thought\n";
+        let want = "## Active\n- [ ] open\n  its note\n  - [x] step one\n- [ ] last\n\n## Done\n\
+                    - [x] old #d260501\n  old note\n- [x] shipped #d260601\n  what it did\n  \
+                    - [ ] step two\n\n## Ideas\n\n- [x] tried\n- a thought\n";
+        let out = sweep(c, d("2026-06-05"));
+        assert_eq!(out, want);
+        assert_eq!(
+            sweep(&out, d("2026-06-05")),
+            want,
+            "a second sweep changes nothing"
+        );
     }
 
     const FILE: &str = "# Backlog\n\n## Active\n- [ ] old one #b260801 #c0801 #low\n- [ ] kept #b261101 #high\n\n## Done\n- [x] gone #b250101 #d250301\n";
