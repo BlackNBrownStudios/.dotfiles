@@ -1307,4 +1307,6 @@ fn ask_context(lines: &[Line], n: usize, text: &str) -> String {
 }
 
 #[cfg(test)]
+mod steps;
+#[cfg(test)]
 mod tests;
