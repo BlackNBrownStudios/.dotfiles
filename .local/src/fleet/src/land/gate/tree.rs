@@ -539,4 +539,45 @@ mod tests {
             "a grew; b copied"
         );
     }
+
+    fn dotfiles(pr_ref: &str) -> Ctx {
+        Ctx {
+            pr: "42".into(),
+            pr_ref: pr_ref.into(),
+            remote: "origin".into(),
+            base: "main".into(),
+            stowed: ["/pub".into(), "/priv".into()],
+            ..Ctx::default()
+        }
+    }
+
+    #[test]
+    fn a_repo_outside_the_dotfiles_pair_is_read_for_no_restated_line() {
+        for pr_ref in ["o/r#42", "42"] {
+            let s = Script::new();
+            assert_eq!(dups(&dotfiles(pr_ref)), Ok(()));
+            assert!(s.log().is_empty(), "{pr_ref}");
+        }
+    }
+
+    #[test]
+    fn a_checkout_that_is_neither_stowed_one_nor_a_worktree_of_it_is_refused() {
+        // another clone, and a checkout git cannot place beside two that it cannot either
+        for (here, rc) in [("/clone/.git", 0), ("", 1)] {
+            let s = Script::new();
+            s.ok("git merge-base", "abc")
+                .ok("--show-toplevel", "/clone")
+                .on("git -C . rev-parse", rc, here, "")
+                .on("--git-common-dir", rc, "/stowed/.git", "");
+            match dups(&dotfiles("o/.dotfiles#42")) {
+                Err(Stop::Fail("dups", why)) => assert!(
+                    why.starts_with(
+                        "/clone is neither /pub, /priv nor a worktree of one, so skill-drift"
+                    ),
+                    "{why}"
+                ),
+                other => panic!("not refused: {other:?}"),
+            }
+        }
+    }
 }

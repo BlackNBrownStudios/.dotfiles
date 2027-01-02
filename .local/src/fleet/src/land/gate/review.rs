@@ -483,6 +483,7 @@ fn failed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
@@ -534,5 +535,233 @@ mod tests {
     fn the_sample_is_the_cksum_programs() {
         // printf 'review:a\n' | cksum
         assert_eq!(sample("a"), Ok(235_584_747));
+    }
+
+    const VSLUG: &str = "validate-ship-abcd1234";
+    const SHIP: &str = r#"{"sessions":"s-author","validate":"validate-ship-00000000"}"#;
+    const LIVE: &str = r#"{"state":"running","tags":"validate red","after":"ship"}"#;
+
+    /// Item ship, whose validate: names an older head's item.
+    fn ship() -> Ctx {
+        Ctx {
+            pr: "42".into(),
+            pr_ref: "o/r#42".into(),
+            item: "ship".into(),
+            review: "agent-review".into(),
+            remote: "origin".into(),
+            base: "main".into(),
+            it: v(SHIP),
+            ..Ctx::default()
+        }
+    }
+
+    /// A session ME of queue item ITEM.
+    fn session(s: &Script, item: &str, me: &str) {
+        s.env("AGENT_QUEUE_ITEM", item)
+            .env("CLAUDE_CODE_SESSION_ID", me);
+    }
+
+    #[test]
+    fn the_live_validate_item_of_the_head_in_the_pr_takes_the_pointer() {
+        let s = Script::new();
+        session(&s, VSLUG, "s-rev");
+        s.ok("agent-queue show validate-ship-abcd1234 --json", LIVE)
+            .ok("agent-queue set ship validate=validate-ship-abcd1234", "")
+            .ok(
+                "agent-queue show ship --json",
+                r#"{"validate":"validate-ship-abcd1234"}"#,
+            );
+        let mut c = ship();
+        assert_eq!(repoint(&mut c, "abcd1234ffff"), Ok(()));
+        assert_eq!(c.of("validate"), VSLUG);
+    }
+
+    #[test]
+    fn any_other_session_or_item_leaves_the_pointer_as_it_is() {
+        // (queue item, session, the head now in the PR, the validate item's record)
+        for (item, me, head, vit) in [
+            ("", "s-rev", "abcd1234ffff", LIVE),
+            ("validate-other-abcd1234", "s-rev", "abcd1234ffff", LIVE),
+            (VSLUG, "s-rev", "99999999ffff", LIVE),
+            (VSLUG, "", "abcd1234ffff", LIVE),
+            (VSLUG, "s-author", "abcd1234ffff", LIVE),
+            (
+                VSLUG,
+                "s-rev",
+                "abcd1234ffff",
+                r#"{"state":"done","tags":"validate","after":"ship"}"#,
+            ),
+            (
+                VSLUG,
+                "s-rev",
+                "abcd1234ffff",
+                r#"{"state":"running","tags":"red","after":"ship"}"#,
+            ),
+            (
+                VSLUG,
+                "s-rev",
+                "abcd1234ffff",
+                r#"{"state":"running","tags":"validate","after":"other"}"#,
+            ),
+        ] {
+            let s = Script::new();
+            session(&s, item, me);
+            s.on("merge-base --is-ancestor", 1, "", "")
+                .ok("agent-queue show", vit);
+            let mut c = ship();
+            assert_eq!(repoint(&mut c, head), Ok(()));
+            assert_eq!(s.count("agent-queue set"), 0, "{item} {me} {head} {vit}");
+            assert_eq!(c.of("validate"), "validate-ship-00000000");
+        }
+    }
+
+    #[test]
+    fn a_pointer_that_cannot_be_moved_or_read_back_refuses_the_verdict() {
+        for (set, show) in [(1, 0), (0, 1)] {
+            let s = Script::new();
+            session(&s, VSLUG, "s-rev");
+            s.ok("agent-queue show validate-ship-abcd1234", LIVE)
+                .on("agent-queue set ship", set, "", "")
+                .on("agent-queue show ship", show, "{}", "");
+            let end = repoint(&mut ship(), "abcd1234ffff");
+            assert!(matches!(end, Err(Stop::Die(_))), "{end:?}");
+        }
+    }
+
+    /// Who reviews the head abcd1234ffff for item ITEM's session ME, or the refusal.
+    fn by(item: &str, me: &str) -> Result<String, String> {
+        let s = Script::new();
+        session(&s, item, me);
+        s.ok("agent-queue show", "{}");
+        let mut c = ship();
+        c.it = v(r#"{"sessions":"s-author","validate":"validate-ship-abcd1234"}"#);
+        reviewer(&mut c, "abcd1234ffff").map_err(|e| match e {
+            Stop::Die(why) => why,
+            other => panic!("{other:?}"),
+        })
+    }
+
+    #[test]
+    fn a_verdict_comes_from_the_validate_items_session_and_not_the_authors() {
+        assert_eq!(by(VSLUG, "s-rev").as_deref(), Ok(VSLUG));
+        let no = |item: &str, me: &str| by(item, me).unwrap_err();
+        assert!(no("ship", "s-rev").ends_with("(validate-ship-abcd1234), not ship"));
+        assert!(no("", "s-rev").ends_with("not a session with no queue item"));
+        assert!(no(VSLUG, "").starts_with("--verdict needs CLAUDE_CODE_SESSION_ID"));
+        assert!(no(VSLUG, "s-author").starts_with("session s-author also worked ship"));
+    }
+
+    #[test]
+    fn a_verdict_goes_on_the_head_its_item_names_or_is_refused() {
+        let s = Script::new();
+        s.ok(
+            "git rev-parse --verify -q abcd1234^{commit}",
+            "abcd1234ffff",
+        )
+        .ok("agent-core forge fetch", "")
+        .on("merge-base --is-ancestor", 1, "", "");
+        let c = ship();
+        assert_eq!(
+            verdict_sha(&c, VSLUG, "abcd1234ffff"),
+            Ok("abcd1234ffff".into())
+        );
+        let Err(Stop::Die(why)) = verdict_sha(&c, VSLUG, "99999999ffff") else {
+            panic!("a head the item does not review took its verdict");
+        };
+        assert!(
+            why.contains("but HEAD is 99999999, which is more than a merge of main into it"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_verdict_is_posted_up_to_the_forges_description_limit_and_refused_past_it() {
+        let def = agent_core::factory::load(&agent_core::stages::fixture_dir(), None)
+            .unwrap()
+            .factory;
+        // the name, ": " and one character of the note fit in 140
+        for (len, posts) in [(137, 1), (138, 0)] {
+            let vslug = format!("{}-abcd1234", "v".repeat(len - 9));
+            let s = Script::new();
+            session(&s, &vslug, "s-rev");
+            s.ok("git rev-parse HEAD", "abcd1234ffff")
+                .ok("agent-queue show", "{}")
+                .on("pr-post-status", 1, "", "down\n");
+            let mut c = ship();
+            c.it = v(&format!(
+                r#"{{"sessions":"s-author","validate":"{vslug}"}}"#
+            ));
+            (c.verdict, c.vnote) = ("pass".into(), "xyz".into());
+            let end = verdict(&mut c, 0, &def);
+            assert_eq!(s.count("pr-post-status"), posts, "{len}");
+            // a status that did not post records no verdict on the item
+            assert_eq!(s.count("agent-queue set"), 0);
+            if posts == 1 {
+                assert!(
+                    matches!(&end, Err(Stop::Fail("validate", why)) if why.starts_with("could not post the agent-review status on abcd1234: down")),
+                    "{end:?}"
+                );
+                assert_eq!(s.count(&format!("success agent-review {vslug}: x")), 1);
+                assert_eq!(s.count(&format!("{vslug}: xy")), 0);
+            } else {
+                assert!(
+                    matches!(&end, Err(Stop::Die(why)) if why.contains("is too long")),
+                    "{end:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_heads_status_is_this_reviews_newest_and_an_unread_list_is_an_error() {
+        let read = |rc: i32, out: &str, err: &str| {
+            let s = Script::new();
+            s.on("pr-statuses", rc, out, err);
+            status(&ship(), "abcd1234ffff")
+        };
+        let one = r#"[{"id":1,"context":"agent-review","state":"success","description":"ok"}]"#;
+        assert_eq!(read(0, one, ""), Ok(Some(("success".into(), "ok".into()))));
+        assert_eq!(read(0, "[]", ""), Ok(None));
+        assert_eq!(
+            read(0, "<html>", ""),
+            Err("the statuses are not JSON".into())
+        );
+        assert_eq!(read(1, "", "down\n"), Err("down".into()));
+    }
+
+    #[test]
+    fn findings_go_to_the_item_that_owns_the_pr_and_back_to_the_queue_from_review_only() {
+        let owner = |rc: i32, out: &str| {
+            let s = Script::new();
+            s.on(
+                "agent-queue owner-check --self ship --twin --pr o/r#42",
+                rc,
+                out,
+                "",
+            );
+            findings_owner(&ship())
+        };
+        assert_eq!(owner(0, ""), ("ship".into(), true));
+        assert_eq!(owner(1, "OWNED\tother\treview\n"), ("ship".into(), true));
+        assert_eq!(owner(3, "OWNED\tother\treview\n"), ("other".into(), true));
+        assert_eq!(owner(3, "OWNED\tother\trunning\n"), ("other".into(), false));
+    }
+
+    #[test]
+    fn a_failed_dequeue_tells_the_author_the_pr_can_still_merge() {
+        let left = |rc: i32, fj: &str| {
+            let s = Script::new();
+            s.on("pr-dequeue", rc, "out of the queue\n", "");
+            let c = Ctx {
+                fj: fj.into(),
+                ..ship()
+            };
+            (dequeue(&c, VSLUG, 0), s.count("pr-dequeue"))
+        };
+        assert_eq!(left(0, ""), ("out of the queue".into(), 1));
+        let (said, _) = left(1, "");
+        assert!(said.starts_with("#42 can still merge"), "{said}");
+        // a forge with no merge queue has nothing to take it out of
+        assert_eq!(left(0, "h/o/r"), (String::new(), 0));
     }
 }

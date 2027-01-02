@@ -937,4 +937,10 @@ mod tests {
             ("90m", "shared-N_s_x")
         );
     }
+
+    #[test]
+    fn a_line_splits_on_runs_of_tabs_and_its_last_field_keeps_the_rest() {
+        assert_eq!(fields("a\t\tb\tc\td\nnext", 3), ["a", "b", "c\td"]);
+        assert_eq!(fields("a", 3), ["a", "", ""]);
+    }
 }

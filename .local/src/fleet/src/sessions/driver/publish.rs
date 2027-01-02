@@ -458,4 +458,13 @@ mod tests {
             .collect();
         assert_eq!(reached(&roster, &doc(DOC), "holder"), ["razer-laptop"]);
     }
+
+    #[test]
+    fn a_target_that_names_no_tmux_session_or_no_server_is_no_window() {
+        let d = doc(r#"{"sessions":[
+            {"target":"lab/:1"},{"target":"/a:1"},{"target":"h@lab/a:1"},{"target":"lab/a"},{"target":"lab/a:1"}
+        ]}"#);
+        let at: Vec<&str> = windows(&d).iter().map(|w| w.at).collect();
+        assert_eq!(at, ["a:1"]);
+    }
 }
