@@ -516,7 +516,7 @@ impl Pass {
     }
 
     /// A file verdict's `file_line` args and its checked rows; None when the line was left, or
-    /// left for a plan: work that needs one is planned before it reaches a board (QUEUE.md "Board
+    /// left for a plan: work that needs one is planned before it reaches a board (agent-queue/docs/board.md "Board
     /// contract"), so the line stays in its project's Inbox for the planner.
     fn file_args(
         &mut self,

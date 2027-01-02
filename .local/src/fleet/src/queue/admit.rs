@@ -14,7 +14,7 @@ pub const EX_HELD: i32 = 5; // mechanism: the exit contract agent-queue add's ca
 pub const EX_GATED: i32 = 6; // mechanism: the exit contract agent-queue add's callers read
 
 /// The one line every add the board takes instead prints first.
-pub const BOARD_ONLY: &str = "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")";
+pub const BOARD_ONLY: &str = "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (agent-queue/docs/admission.md \"Admission\")";
 
 /// The days the admission log and its counts keep; the `_7d` keys of `admission --json` name it.
 pub const HELD_DAYS: i64 = 7; // mechanism: its JSON keys say 7d, so it was never a value to set

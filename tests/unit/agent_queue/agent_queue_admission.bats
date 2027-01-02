@@ -6,8 +6,8 @@
 #   (a) every script that calls `agent-queue add` is one the rule admits (--running, a tool that runs under
 #       fleet-dispatch or agent-land so its kind is the board's own pull, the human) or one that handles exit 5. A new
 #       caller that does neither reads its add as failed, or as an item that never exists.
-#   (b) the conditions in those places are the COND table below, and QUEUE.md's
-#       "Admission" "May add" bullet names each of them (QUEUE.md is private: skipped without it).
+#   (b) the conditions in those places are the COND table below, and the "May add" bullet of
+#       agent-queue/docs/admission.md "Admission" names each of them.
 #   (c) skill-drift's ADMIT check names the conditions it can decide statically.
 # Each check takes its files or roots as arguments, so the negative controls run it on a planted copy.
 
@@ -21,7 +21,7 @@ setup() {
   CLIB="$REPO_ROOT/.local/lib/caller.sh"
   DRIFT="$REPO_ROOT/.local/src/fleet/src/skill_drift/statics.rs"  # check_admit lives in this module
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
-  QDOC="$PRIVATE/.config/agentctl/QUEUE.md"
+  QDOC="$REPO_ROOT/.local/src/agent-queue/docs/admission.md"
 }
 
 
@@ -77,7 +77,7 @@ check_callers() { # <root>...
     while IFS=$'\t' read -r f n text; do
       seen=$((seen + 1))
       [ -n "$(classify "$root" "$f" "$n" "$text")" ] && continue
-      echo "${f#"$root/"}:$n: an agent-queue add that is neither --running, a fleet-dispatch or agent-land tool's own, the human, nor handles exit 5 (QUEUE.md \"Admission\"); handle 5 or add it to KNOWN"
+      echo "${f#"$root/"}:$n: an agent-queue add that is neither --running, a fleet-dispatch or agent-land tool's own, the human, nor handles exit 5 (agent-queue/docs/admission.md \"Admission\"); handle 5 or add it to KNOWN"
       bad=1
     done < <(calls "$root")
   done
@@ -116,9 +116,9 @@ check_callers() { # <root>...
   assert_success
 }
 
-# --- (b) and (c): pull_ok and the caller predicates against QUEUE.md and ADMIT ------------------
+# --- (b) and (c): pull_ok and the caller predicates against admission.md and ADMIT ------------------
 
-# <function>;<condition as the code writes it (pull_ok: a `pulls` signal's test; land_step: addrun.rs's signal list)>;<phrase QUEUE.md's "May add" names it by, - none>;<string skill-drift's check_admit decides it by, - when ADMIT cannot>
+# <function>;<condition as the code writes it (pull_ok: a `pulls` signal's test; land_step: addrun.rs's signal list)>;<phrase admission.md's "May add" names it by, - none>;<string skill-drift's check_admit decides it by, - when ADMIT cannot>
 # `;` separates because a case arm (`in hand | resume)`) holds a `|`.
 COND=(
   'pull_ok;a.running;`--running`;--running'
@@ -135,7 +135,7 @@ COND=(
   'caller_start;[ "$CALLER_TOOL" = fleet-dispatch ];tool `fleet-dispatch`;-'
   'caller_land;[ "$CALLER_KIND" = land ];kind `land`;-'
   'caller_land;[ "$CALLER_KIND" = human ];-;-'
-  'caller_land;[ "$CALLER_TOOL" = agent-land ];tool `agent-land`;-'
+  'caller_land;[ "$CALLER_TOOL" = agent-land ];tool agent-land;-'
   'hand;self.human();-;-'
   'hand;!from_given;no `--from`;--from'
   'hand;from == "human";other than `human`;"human"'
@@ -172,13 +172,13 @@ conds() {
 
 check_conds() { # <add.rs>
   diff <(printf '%s\n' "${COND[@]}" | cut -d';' -f1-2 | sort -u) <(conds "$1") ||
-    { echo "COND (<) and pulls/caller_* (>) differ: update QUEUE.md \"Admission\" and skill-drift's check_admit, then COND"; return 1; }
+    { echo "COND (<) and pulls/caller_* (>) differ: update agent-queue/docs/admission.md \"Admission\" and skill-drift's check_admit, then COND"; return 1; }
 }
 
-# may_add <QUEUE.md> -> the "May add" bullet of its ## Admission section
+# may_add <admission.md> -> the "May add" bullet of its ## Admission section
 may_add() { awk '/^## /{on = ($0 == "## Admission")} on && /^- May add:/' "$1"; }
 
-check_doc() { # <QUEUE.md>
+check_doc() { # <admission.md>
   local e fn c p bullet bad=0
   bullet="$(may_add "$1")"
   [ -n "$bullet" ] || { echo "no \"- May add:\" bullet under ## Admission in $1"; return 1; }
@@ -205,8 +205,7 @@ check_admit_names() { # <statics.rs>
   assert_success
 }
 
-@test "QUEUE.md Admission's May add names every condition" {
-  has_private || skip "private: $PRIVATE is not a checkout, QUEUE.md unchecked"
+@test "admission.md's May add names every condition" {
   run check_doc "$QDOC"
   assert_success
 }
@@ -224,7 +223,7 @@ check_admit_names() { # <statics.rs>
 }
 
 @test "negative control: a May add bullet that drops a condition fails" {
-  printf '%s\n' '## Admission' '' '- May add: `--running`, the board'"'"'s own pull (kind `dispatch`, kind `land`, kind `human` with tool `fleet-dispatch` or tool `agent-land`), a queue item'"'"'s landing of an open PR (`land_step`), a plan'"'"'s phases and the human: no `--from` other than `human`.' '## Next' > "$BATS_TEST_TMPDIR/q.md"
+  printf '%s\n' '## Admission' '' '- May add: `--running`, the board'"'"'s own pull (kind `dispatch`, kind `land`, kind `human` with tool `fleet-dispatch` or tool agent-land), a queue item'"'"'s landing of an open PR (`land_step`), a plan'"'"'s phases and the human: no `--from` other than `human`.' '## Next' > "$BATS_TEST_TMPDIR/q.md"
   run check_doc "$BATS_TEST_TMPDIR/q.md"
   assert_success
   sed -i 's/ no `--from` other than `human`//; s/kind `land`, //' "$BATS_TEST_TMPDIR/q.md"

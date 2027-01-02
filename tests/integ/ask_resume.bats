@@ -411,7 +411,7 @@ EOF
 }
 
 # -- its queue item --
-# A model resume used to run with no queue item (QUEUE.md "Doors", ar-4154): its work
+# A model resume used to run with no queue item (agent-queue/docs/doors.md "Doors", ar-4154): its work
 # and its adds were nobody's, and a session that had answered the ask lent it its own identity.
 
 @test "a model resume runs as a queue item from ask:<id>, not as the answering session" {

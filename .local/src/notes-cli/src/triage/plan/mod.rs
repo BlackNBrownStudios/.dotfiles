@@ -1,7 +1,7 @@
 //! `notes inbox-plan`: plan each Inbox line that needs a plan, and file it planned, before any
 //! board holds it; `--backfill` briefs the open agent rows that have no brief instead.
 //!
-//! Planning is upstream of the board (QUEUE.md "Board contract"): triage leaves a line that needs a
+//! Planning is upstream of the board (agent-queue/docs/board.md "Board contract"): triage leaves a line that needs a
 //! plan (more than one small change, or a #plan the person typed) in its project's `## Inbox`,
 //! recorded `left` with the why `plan: lane <lane>[; project <name>]; ...`. Per line, oldest first,
 //! until the budget stops a call, one model call (`INBOX_PLAN_CMD`, default `agentctl-run --agent
