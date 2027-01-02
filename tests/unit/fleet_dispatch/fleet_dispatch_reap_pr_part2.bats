@@ -52,8 +52,8 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_output --partial 'review queue item fix-crash (PR o/game#12 open'
   # NEGATIVE CONTROL: an untagged ask from a session that never ran it, or its run's ask filed for another task, holds nothing
-  x=$(CLAUDE_CODE_SESSION_ID=else-9 agent-ask post --project game --options 'a=yes|b=no' 'something else?')
-  o=$(CLAUDE_CODE_SESSION_ID=run-2 agent-ask post --project game --task other-x --options 'a=yes|b=no' 'about other-x?')
+  x=$(CLAUDE_CODE_SESSION_ID=else-9 agent-ask post --no-recommend knowledge --project game --options 'a=yes|b=no' 'something else?')
+  o=$(CLAUDE_CODE_SESSION_ID=run-2 agent-ask post --no-recommend knowledge --project game --task other-x --options 'a=yes|b=no' 'about other-x?')
   it=$(agent-queue show fix-crash --json)
   run open_ask_of fix-crash "$it"
   assert_success
@@ -63,7 +63,7 @@ load 'fleet_dispatch_reap_pr'
   # Its run's own untagged ask holds it, on whatever project the run filed it (yaEAMh was home-config, its item agent-runtime).
   # post checks --project against the map agent-queue reads, so the other project is registered there.
   jq '.trackers.tools = {repo: null}' "$DISPATCH_PROJECT_MAP" > "$DISPATCH_PROJECT_MAP.tmp" && mv "$DISPATCH_PROJECT_MAP.tmp" "$DISPATCH_PROJECT_MAP"
-  id=$(CLAUDE_CODE_SESSION_ID=run-2 agent-ask post --project tools --options 'land=land it|close=close it' 'land or close o/game#12?')
+  id=$(CLAUDE_CODE_SESSION_ID=run-2 agent-ask post --no-recommend knowledge --project tools --options 'land=land it|close=close it' 'land or close o/game#12?')
   run open_ask_of fix-crash "$it"
   assert_output "$id=land+close"
   # An ask the item names (ask:) still comes before an untagged one.

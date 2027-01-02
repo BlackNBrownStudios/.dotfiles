@@ -124,12 +124,12 @@ fn is_yes(answer: &str) -> bool {
 pub(super) const APPROVE: &str = "this change merges";
 pub(super) const HOLD: &str = "nothing merges and the PR stays open";
 
-/// The human's stand on a change among the asks whose question is QUESTION and whose context is
+/// The human's stand on a change among the asks whose question ASKS_IT accepts and whose context is
 /// CONTEXT. A no outranks a yes; a judge's or an agent's answer, and an ask closed with none, is no
 /// stand. The whole ask must be what `post` writes: one that words the change another way is no yes to it.
-pub(super) fn stand_in(asks: &[Ask], question: &str, context: &str) -> Stand {
+pub(super) fn stand_in(asks: &[Ask], asks_it: impl Fn(&str) -> bool, context: &str) -> Stand {
     let ours = |a: &Ask| {
-        a.get("question") == question
+        asks_it(a.get("question"))
             && a.get("context") == context
             && a.get("option_notes") == format!("{APPROVE}|{HOLD}")
             && ["recommend", "recommend_why", "previews"]
@@ -205,15 +205,16 @@ mod tests {
         let ask = |id: &str, status: &str, by: &str, said: &str| {
             Ask::parse(&format!("id: {id}\nstatus: {status}\nquestion: q?\noption_notes: {APPROVE}|{HOLD}\ncontext: x (change abc)\nanswer: {said}\nanswered_by: {by}\n"))
         };
-        let at = |asks: &[Ask]| stand_in(asks, "q?", "x (change abc)");
+        let asked = |q: &str| q == "q?";
+        let at = |asks: &[Ask]| stand_in(asks, asked, "x (change abc)");
         let yes = ask("Y", "answered", "human", "approve");
         assert_eq!(at(std::slice::from_ref(&yes)), Stand::Yes(Yes("Y".into())));
         assert_eq!(
-            stand_in(std::slice::from_ref(&yes), "q?", "x (change abd)"),
+            stand_in(std::slice::from_ref(&yes), asked, "x (change abd)"),
             Stand::Unasked
         );
         assert_eq!(
-            stand_in(std::slice::from_ref(&yes), "other?", "x (change abc)"),
+            stand_in(std::slice::from_ref(&yes), |_| false, "x (change abc)"),
             Stand::Unasked
         );
         // An ask with the right token but other words is not the one `post` writes.

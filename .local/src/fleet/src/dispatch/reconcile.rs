@@ -7,6 +7,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), one a reap step each, so the reap's
 //! pass_mark times each on its own:
 //! shaped-away       each queued shaping item whose row closed, cancelled as moot, a line each (cancel_shaped_away)
+//! sheets            each pending decision sheet tidied: no open row -> cancelled, finished lines off, one a board (sheettidy.rs tidy_sheets)
 //! failed-rows       each open agent row its failures hold, on its board's decision sheet, a line each (ask_failed_rows)
 //! answered-gates    each open agent row on a dead #ask/ gate, settled by its ask (settle_answered_gates)
 //! moved-gates       each open row gated #after/ on a dead row, moved to the rows its work went to (follow_moved_gates)
@@ -34,6 +35,7 @@ use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
     ("shaped-away", &[], 0, |_| Ok(cancel_shaped_away())),
+    ("sheets", &[], 0, |_| Ok(super::sheettidy::tidy_sheets())),
     ("failed-rows", &[], 0, |_| Ok(ask_failed_rows())),
     ("answered-gates", &[], 0, |_| {
         settle_answered_gates(&mut Pass::default())
@@ -264,7 +266,7 @@ pub(super) fn ask_failed_rows() -> i32 {
             profile: &prof,
             project: &p,
         };
-        if !sheets.join(at, &key, rec, &line, &board, "") {
+        if !sheets.join(at, &key, rec, &line, "") {
             sys::logline(&format!(
                 "ask_failed_rows: {p} agent row {key} did not join its board's decision sheet"
             ));
@@ -437,11 +439,10 @@ impl Line<'_> {
     }
 }
 
-/// What one settle reads and keeps across rows: the pass's gates, the board, the sheet each board joined this run,
-/// and the done items.
+/// What one settle reads and keeps across rows: the pass's gates, the sheet each board joined this run, and the
+/// done items.
 struct Gates<'a> {
     pass: &'a mut Pass,
-    board: Value,
     sheets: Sheets,
     done: Done,
 }
@@ -471,7 +472,6 @@ pub fn settle_answered_gates(pass: &mut Pass) -> Result<i32, String> {
         .collect();
     let mut gs = Gates {
         pass,
-        board,
         sheets: Sheets::default(),
         done: Done::default(),
     };
@@ -855,7 +855,7 @@ impl Gates<'_> {
         } else {
             why.to_string()
         };
-        if self.sheets.join(l.at(), id, &rec, &text, &self.board, l.g) {
+        if self.sheets.join(l.at(), id, &rec, &text, l.g) {
             sys::logline(&format!(
                 "decision sheet {}: {} row {} -> the next sheet ({why})",
                 l.aid, l.p, l.id
@@ -886,10 +886,7 @@ impl Gates<'_> {
     /// sheet, the gate off in the same write: never a start or a drop, and never hidden for good on a gate that cannot
     /// clear (ar-8874). A sheet that will not take it leaves the gate for the next pass.
     fn sheet_dead(&mut self, l: &Line, why: &str) {
-        if self
-            .sheets
-            .join(l.at(), l.id, "sheet", why, &self.board, l.g)
-        {
+        if self.sheets.join(l.at(), l.id, "sheet", why, l.g) {
             let aid = self.sheets.of(l.at());
             sys::logline(&format!(
                 "put {} row {} on decision sheet {aid}: {why}",

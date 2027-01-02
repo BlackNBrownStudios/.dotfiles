@@ -6,18 +6,22 @@ use serde_json::{json, Value};
 
 use super::{diff, leaves, load, projects};
 
-/// The definition `project` runs on, a leaf per line with the file that set it.
+/// The definition `project` runs on, a leaf per line with the file that set it, after a line with its
+/// hash ([`super::hash`]).
 pub fn show(dir: &Path, project: Option<&str>, as_json: bool) -> Result<Vec<String>, String> {
     let e = load(dir, project)?;
     if as_json {
-        let all = json!({"project": project, "definition": e.value, "set_by": e.set_by});
+        let all = json!({"project": project, "hash": e.hash(), "definition": e.value, "set_by": e.set_by});
         return Ok(vec![all.to_string()]);
     }
     let line = |(path, v): (String, Value)| {
         let file = e.set_by.get(&path).map_or("", String::as_str);
         format!("{path} = {v}  ({file})")
     };
-    Ok(leaves(&e.value).into_iter().map(line).collect())
+    let head = format!("hash = {}", e.hash());
+    Ok(std::iter::once(head)
+        .chain(leaves(&e.value).into_iter().map(line))
+        .collect())
 }
 
 /// What `project` changes from the base.
