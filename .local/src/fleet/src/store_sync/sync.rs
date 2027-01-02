@@ -188,6 +188,8 @@ impl Run {
             return Ok(1);
         }
         if self.mode == "now" && self.clean() && self.at_head("origin") {
+            self.merges.insert("origin".into(), None);
+            self.track_refused(false);
             return Ok(0);
         }
         self.prepare()?;
@@ -196,6 +198,7 @@ impl Run {
         let sig = signals::caught();
         signals::ending();
         self.finish(&base);
+        self.track_refused(sig.is_some());
         sig.map_or(rc, |n| Ok(128 + n))
     }
 
@@ -227,7 +230,6 @@ impl Run {
     /// What a pull brought in, read after every sync that got this far, however it ended.
     fn finish(&mut self, base: &str) {
         self.write_unlock();
-        self.track_refused();
         self.wake_on_pull(base);
         super::feed::pulled(&self.ctx, base);
         super::renumber::follow_since(&self.ctx);

@@ -83,8 +83,8 @@ fn named<S: AsRef<str>>(paths: &[S]) -> String {
     const SHOWN: usize = 5; // mechanism: what fits a page and a log line
     let first: Vec<&str> = paths.iter().take(SHOWN).map(AsRef::as_ref).collect();
     match paths.len().saturating_sub(SHOWN) {
-        0 => first.join(" "),
-        n => format!("{} and {n} more", first.join(" ")),
+        0 => first.join(", "),
+        n => format!("{} and {n} more", first.join(", ")),
     }
 }
 
@@ -266,19 +266,14 @@ impl Run {
     /// pair (nothing to retry). A refused merge leaves its cause in push_err.
     pub fn commit_and_merge(&mut self, r: &str, rf: &str) -> Option<Merged> {
         let m = self.try_merge(r, rf);
-        // sync_one records a clean one, also when there was nothing to merge.
-        self.merges.remove(r);
-        match m {
-            Some(Merged::Refused) => {
-                self.push_err = format!("merging {r}: {}", self.merge_err);
-                if self.merge_err != STOPPED {
-                    self.merges
-                        .insert(r.to_string(), Some(self.merge_err.clone()));
-                }
-            }
-            None => self.conflict_files.clear(),
-            Some(_) => {}
+        let refused = (m == Some(Merged::Refused)).then(|| self.merge_err.clone());
+        if let Some(err) = &refused {
+            self.push_err = format!("merging {r}: {err}");
         }
+        if m.is_none() {
+            self.conflict_files.clear();
+        }
+        self.merges.insert(r.to_string(), refused);
         m
     }
 
@@ -314,17 +309,17 @@ impl Run {
     }
 
     /// Count the runs in a row a remote's merge was refused, in `merge-refused-<remote>`, and page once at the second:
-    /// one run can lose to a write under it and the next merges, two in a row mean it waits on someone. A run a signal
-    /// cut short counts for nothing. A conflict pages by itself, on the first (sync_one).
-    pub(super) fn track_refused(&self) {
+    /// one run can lose to a write under it and the next merges, two in a row mean it waits on someone. In a run a
+    /// signal cut short (`cut`) a refusal counts for nothing. A conflict pages by itself, on the first (sync_one).
+    pub(super) fn track_refused(&self, cut: bool) {
         for (r, err) in &self.merges {
             let mark = self.sync_file(&format!("merge-refused-{r}"));
             let Some(err) = err else {
-                // lossy: there is no mark after a clean run.
+                // lossy: there is no mark after a run that was not refused.
                 let _ = std::fs::remove_file(&mark);
                 continue;
             };
-            if signals::caught().is_some() {
+            if cut {
                 continue;
             }
             // lossy: an unread mark counts from one again, which pages a run later.
@@ -339,7 +334,7 @@ impl Run {
             if n == REFUSED_PAGE_AT {
                 let (name, h, s) = (&self.ctx.name, &self.ctx.host, self.store());
                 let log = self.sync_file("sync.log");
-                self.notify("high", &format!("The {name} store on {h} could not merge {r} in {n} syncs in a row and stopped syncing with {r}: {err}. Local commits are kept. Fix it in {s}; see {}", log.display()));
+                self.notify("high", &format!("The {name} store on {h} could not merge {r} in {n} syncs in a row: {err}. Local commits are kept and each sync tries again. Fix it in {s}; see {}", log.display()));
             }
         }
     }
@@ -409,11 +404,11 @@ mod tests {
             git_error(&format!(
                 "{e}\n\tqueue/a.md\n\tasks/b.md\nPlease commit them.\nAborting"
             )),
-            format!("{e} queue/a.md asks/b.md")
+            format!("{e} queue/a.md, asks/b.md")
         );
         assert_eq!(
             named(&["1", "2", "3", "4", "5", "6", "7"]),
-            "1 2 3 4 5 and 2 more"
+            "1, 2, 3, 4, 5 and 2 more"
         );
     }
 }

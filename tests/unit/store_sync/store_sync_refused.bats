@@ -5,7 +5,8 @@
 load 'common'
 
 # refused_ff <machine>: a git whose fast-forward finds queue/item.md edited under it, as a write that lands mid-sync
-# does; the edit is gone again after, so each round meets the same refusal and never a conflict.
+# does; the edit is gone again after, so each round meets the same refusal and never a conflict. With CUT set, the sync
+# gets a TERM as it merges.
 refused_ff() {
   local real f="$SANDBOX/$1/queue/item.md"; real=$(command -v git)
   mkdir -p "$SANDBOX/shim"
@@ -14,6 +15,7 @@ refused_ff() {
 case " \$* " in *" --ff-only "*) ;; *) exec "$real" "\$@" ;; esac
 cp "$f" "$SANDBOX/item.was"
 echo 'mid-sync edit' > "$f"
+[ -z "\${CUT:-}" ] || kill -TERM "\$PPID"
 "$real" "\$@"; rc=\$?
 cp "$SANDBOX/item.was" "$f"
 exit \$rc
@@ -46,13 +48,21 @@ SH
   assert_equal "$(show "$ORIGIN" lessons/b.md)" mine
   [ ! -e "$SANDBOX/b/.sync/merge-refused-origin" ]
   assert_equal "$(pages)" 1
+  # Merged by hand since: a --now sync with nothing to do resets the count too.
+  echo 1 > "$SANDBOX/b/.sync/merge-refused-origin"
+  run on b --now
+  assert_success
+  [ ! -e "$SANDBOX/b/.sync/merge-refused-origin" ]
 }
 
-@test "a refused fast-forward with no local commit names its file too (ar-13549)" {
+@test "a refused fast-forward with no local commit names its file too, and a sync a TERM cut short is not counted (ar-13549)" {
   peer a; peer b
   echo 'state: queued' > "$SANDBOX/a/queue/item.md"; on a >/dev/null; on b >/dev/null
   echo 'state: done' > "$SANDBOX/a/queue/item.md"; on a >/dev/null
   refused_ff b
+  CUT=1 PATH="$SANDBOX/shim:$PATH" run on b
+  assert_failure 143
+  [ ! -e "$SANDBOX/b/.sync/merge-refused-origin" ]
   PATH="$SANDBOX/shim:$PATH" run on b
   assert_failure
   assert_output --partial "would be overwritten by merge: queue/item.md"
