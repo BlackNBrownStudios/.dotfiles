@@ -450,6 +450,34 @@ fn a_note_goes_the_way_of_its_task() {
     assert_eq!(out, lines[2..]);
 }
 
+/// Runs that start together make one note, and a due row that left the schedule is in it.
+#[test]
+fn runs_at_once_keep_the_due_rows() {
+    let dir = std::env::temp_dir().join(format!("notes-at-once-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let p = profile(dir.to_str().unwrap());
+    std::fs::create_dir_all(&p.daily).unwrap();
+    let today = day::today();
+    let due = format!("## Active\n- [ ] renew passport [{}]\n", day::text(today));
+    std::fs::write(&p.schedule, due).unwrap();
+    let note = today_path(&p);
+    let start = std::sync::Barrier::new(8);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                let log = Logger::new(dir.join("log"), false);
+                start.wait();
+                ensure_note(&p, &log, today, &note).unwrap();
+            });
+        }
+    });
+    let out = std::fs::read_to_string(&note).unwrap();
+    assert_eq!(out.matches("renew passport").count(), 1, "{out}");
+    let left = std::fs::read_to_string(&p.schedule).unwrap();
+    assert!(!left.contains("renew passport"), "{left}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A day's Focus opens on the lanes, Parked and Done, nothing above them.
 #[test]
 fn a_new_note_opens_on_the_lanes() {
