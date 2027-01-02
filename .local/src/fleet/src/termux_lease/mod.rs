@@ -47,12 +47,10 @@ const TERMUX_BASH: &str = "/data/data/com.termux/files/usr/bin/bash";
 
 /// The CLI: `status`, `pin` or `install`; anything else prints the usage and exits 2.
 pub fn run(args: &[String]) -> i32 {
-    let stdin = std::io::stdin();
-    let mut input = stdin.lock();
     let mut out = std::io::stdout();
     match args {
         [v] if v == "status" => with_hosts(|h| status(h, &mut out)),
-        [v] if v == "pin" => with_hosts(|h| pin(h, &mut input, &mut out)),
+        [v] if v == "pin" => with_hosts(|h| pin(h, &mut Terminal, &mut out)),
         [v] if v == "install" => install(&mut out),
         _ => {
             eprint!("{LEASE_USAGE}");
@@ -166,6 +164,27 @@ pub(crate) fn ask(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str) ->
     }
 }
 
+/// What answers `pin`'s prompts: the terminal, or a test's typed lines.
+trait Answers {
+    /// One typed answer, as `ask` reads it.
+    fn line(&mut self, out: &mut dyn Write, prompt: &str) -> Option<String>;
+    /// A y/N; no answer is no.
+    fn yes(&mut self, question: &str) -> bool;
+}
+
+/// Stdin, locked per prompt: `tty::yes` takes the lock itself, so one held across `pin` would hang it.
+struct Terminal;
+
+impl Answers for Terminal {
+    fn line(&mut self, out: &mut dyn Write, prompt: &str) -> Option<String> {
+        ask(&mut std::io::stdin().lock(), out, prompt)
+    }
+
+    fn yes(&mut self, question: &str) -> bool {
+        fleet_base::tty::yes(question)
+    }
+}
+
 /// The names fleet-lease pin itself accepts; anything else would reach a remote shell.
 fn host_name(s: &str) -> bool {
     let mut b = s.bytes();
@@ -175,7 +194,7 @@ fn host_name(s: &str) -> bool {
 
 /// `termux-lease pin`: pick a home from `fleet-lease homes` (or type a host), confirm, and run `fleet-lease pin`
 /// on the host that listed the homes; then the new status. The human's emergency switch (docs/phone.md).
-fn pin(hosts: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
+fn pin(hosts: &[String], answers: &mut dyn Answers, out: &mut dyn Write) -> i32 {
     let listed = match reach(hosts, "homes") {
         Ok(r) if r.rc == 0 => r,
         Ok(r) => return fail(&format!("fleet-lease homes failed on {}", r.host)),
@@ -201,12 +220,12 @@ fn pin(hosts: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         let _ = writeln!(out, "  {}) {h}", i + 1);
     }
     let _ = writeln!(out, "  o) another host (type its name)\n  q) quit");
-    let Some(choice) = ask(input, out, "> ") else {
+    let Some(choice) = answers.line(out, "> ") else {
         return 1;
     };
     let to = match choice.as_str() {
         "q" | "Q" | "" => return nothing(out),
-        "o" | "O" => match ask(input, out, "host: ") {
+        "o" | "O" => match answers.line(out, "host: ") {
             Some(t) => t,
             None => return 1,
         },
@@ -219,11 +238,8 @@ fn pin(hosts: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         return fail(&format!("not a host name: {to}"));
     }
     let via = &listed.host;
-    let prompt = format!("Pin the fleet lease to {to} (run on {via})? [y/N] ");
-    match ask(input, out, &prompt).as_deref() {
-        None => return 1,
-        Some("y" | "Y" | "yes") => {}
-        Some(_) => return nothing(out),
+    if !answers.yes(&format!("Pin the fleet lease to {to} (run on {via})?")) {
+        return nothing(out);
     }
     let (rc, said, err) = remote(via, &format!("pin {to}"));
     let _ = write!(out, "{said}");

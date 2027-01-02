@@ -786,6 +786,33 @@ rule_one_key_bind() {
   fi
 }
 
+# RULE 27: a y/N at the terminal is asked through fleet_base::tty::yes, which drops the keys typed before the prompt
+# shows; a hand-written prompt took a typed-ahead Enter or y as its answer (ar-12945, ar-12948). tty.rs is the helper.
+# phone/setup.rs and kblab's main.rs still ask their own way: the cleanup row filed from ar-12948 moves them and drops
+# their two exclusions here.
+rule_yes_no() {
+  local yn_re='\[(y/N|Y/n)\]' yn_hits yn_rc=0
+  if ! grep -qE "$yn_re" <<<'    eprint!("{q} [y/N] ");' || grep -qE "$yn_re" <<<'    if !tty::yes("archive it?") {'; then
+    echo "house-rules: FAILED - the y/N match misread a planted line (tests/lint.sh rule 27 is broken)" >&2
+    rc=1
+    return
+  fi
+  yn_hits=$(git grep -nE "$yn_re" -- '*.rs' ':!.local/src/fleet-base/src/tty.rs' \
+    ':!.local/src/fleet/src/phone/setup.rs' ':!.local/src/kblab/src/main.rs') || yn_rc=$?
+  # git grep exits 1 for no match; above that the scan itself failed, which is no pass.
+  if [ "$yn_rc" -gt 1 ]; then
+    echo "house-rules: FAILED - the y/N scan did not run cleanly (git grep status $yn_rc)" >&2
+    rc=1
+  elif [ "$yn_rc" -eq 0 ]; then
+    echo "house-rules: FAILED - Rust asks its own y/N, which a key typed before it shows answers:" >&2
+    printf '%s\n' "$yn_hits" | sed 's/^/  /' >&2
+    echo "  Ask it with fleet_base::tty::yes(question), which adds the [y/N]. See tests/lint.sh rule 27." >&2
+    rc=1
+  else
+    echo "house-rules: every Rust y/N asks through fleet_base::tty::yes"
+  fi
+}
+
 # RULE 24: Rust test code writes a fake program through agent_core::exec_stub::write_exec (fleet-base's `fixtures`
 # turns it on for fleet), never by setting an exec mode itself: a stub written by hand races another test's fork into
 # ETXTBSY (seen on #6257), which write_exec waits out (P36 of ar-12361 folded about twenty copies). It reads every
@@ -837,7 +864,7 @@ rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules untraced-source
 py_rules mktemp-owner
-rules redirect-order fork-loop built-copy linux-ffi scratch-copy raw-git one-key-bind exec-stub
+rules redirect-order fork-loop built-copy linux-ffi scratch-copy raw-git one-key-bind exec-stub yes-no
 py_rules dead-code port-ratchet old-names layers doc-paths helpers lost-io
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))

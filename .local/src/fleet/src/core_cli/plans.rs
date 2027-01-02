@@ -16,7 +16,6 @@
 //! failed, WORKED when one moved, NOOP otherwise.
 
 use std::fs;
-use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -75,7 +74,12 @@ fn archive(args: &[String]) -> i32 {
         println!("no plans dir: {}", root.display());
         return 0;
     }
-    let mut j = Janitor::new(root, if yes { None } else { Some(Box::new(ask_tty)) });
+    let ask: Option<Ask> = if yes {
+        None
+    } else {
+        Some(Box::new(fleet_base::tty::yes))
+    };
+    let mut j = Janitor::new(root, ask);
     if let Err(e) = fs::create_dir_all(&j.archive) {
         eprintln!("archive-plans: {}: {e}", j.archive.display());
         return 1;
@@ -101,14 +105,6 @@ fn report(archived: usize, failed: usize, idle: usize) -> i32 {
     };
     fleet_store::proof::runner_outcome(verdict, &words);
     i32::from(verdict == "FAILED")
-}
-
-/// Asks on stderr and reads stdin: `y` or `Y` agrees.
-fn ask_tty(q: &str) -> bool {
-    eprint!("{q} [y/N] ");
-    let mut ans = String::new();
-    let _ = std::io::stdin().lock().read_line(&mut ans);
-    matches!(ans.trim_end_matches('\n'), "y" | "Y")
 }
 
 type Ask = Box<dyn FnMut(&str) -> bool>;
