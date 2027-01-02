@@ -153,8 +153,8 @@ impl Cx {
         }
     }
 
-    /// Nothing when this run may make the change to KEY; else the refusal logged, by the agent session it
-    /// came from, the kind of caller that is no human (`machine`, `unknown`), or BY, and its words.
+    /// Nothing when this run may CHANGE KEY; else the refusal logged, by the agent session it came from, the caller's
+    /// kind when that is why (it is not the human; a locked key is refused to everyone), or BY, and its words.
     fn allowed(
         &self,
         s: &Settings,
@@ -167,8 +167,8 @@ impl Cx {
         };
         let who = settings::agent_session().unwrap_or_else(|| {
             match caller::current().kind {
-                caller::Kind::Human => by,
-                other => other.as_str(),
+                other if other != caller::Kind::Human && !s.locked(key) => other.as_str(),
+                _ => by,
             }
             .to_string()
         });
