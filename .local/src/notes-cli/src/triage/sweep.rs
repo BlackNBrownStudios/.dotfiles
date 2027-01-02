@@ -27,17 +27,25 @@ fn keyed(text: &str) -> bool {
     Ere::new(BOARD_KEY_ERE).is_match(&bare)
 }
 
-/// The save times of the `README.md` sheets in `dirs`, one word: it moves when any sheet is saved
-/// or replaced, whoever wrote it.
+/// The `## Inbox` sections of the `README.md` sheets in `dirs`, one word of hashes: it moves when
+/// a sheet's inbox gains, loses or changes a line, whoever wrote it, and not for a save elsewhere
+/// on the sheet.
 fn sheet_stamps<'a>(dirs: impl Iterator<Item = &'a str>) -> String {
+    use std::hash::{Hash, Hasher};
     dirs.map(|d| {
-        std::fs::metadata(std::path::Path::new(d).join("README.md"))
-            .ok()
-            .and_then(|m| Some((m.modified().ok()?, m.len())))
-            .and_then(|(t, len)| Some((t.duration_since(std::time::UNIX_EPOCH).ok()?, len)))
-            .map_or((0, 0), |(t, len)| (t.as_nanos(), len))
+        let sheet =
+            std::fs::read_to_string(std::path::Path::new(d).join("README.md")).unwrap_or_default();
+        let mut inbox = sheet
+            .lines()
+            .skip_while(|l| l.trim_end() != "## Inbox")
+            .skip(1)
+            .take_while(|l| !l.starts_with("## "))
+            .collect::<Vec<_>>();
+        inbox.retain(|l| !l.trim().is_empty());
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        inbox.hash(&mut h);
+        format!("{:016x}", h.finish())
     })
-    .map(|(n, len)| format!("{n:x}.{len:x}"))
     .collect::<Vec<_>>()
     .join(",")
 }
@@ -738,30 +746,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_sheet_save_moves_the_stamps_and_a_still_sheet_does_not() {
+    fn an_inbox_line_moves_the_stamps_and_a_save_elsewhere_does_not() {
         let d = std::env::temp_dir().join(format!("triage-stamps-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let dir = d.to_str().unwrap();
         let sheet = d.join("README.md");
-        std::fs::write(&sheet, "## Inbox\n").unwrap();
-        let t0 = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
-        std::fs::File::options()
-            .write(true)
-            .open(&sheet)
-            .unwrap()
-            .set_modified(t0)
-            .unwrap();
+        std::fs::write(&sheet, "## Open\n- a\n\n## Inbox\n\n## Done\n- x\n").unwrap();
         let before = sheet_stamps([dir].into_iter());
+        std::fs::write(&sheet, "## Open\n- a\n- b\n\n## Inbox\n\n## Done\n- x\n").unwrap();
         assert_eq!(before, sheet_stamps([dir].into_iter()));
-        std::fs::File::options()
-            .write(true)
-            .open(&sheet)
-            .unwrap()
-            .set_modified(t0 + std::time::Duration::from_secs(5))
-            .unwrap();
+        std::fs::write(&sheet, "## Open\n- a\n\n## Inbox\n- new row\n\n## Done\n").unwrap();
         assert_ne!(before, sheet_stamps([dir].into_iter()));
-        // NEGATIVE CONTROL: a project with no sheet reads as 0, never an error
-        assert_eq!(sheet_stamps(["/nonexistent-dir"].into_iter()), "0.0");
+        // NEGATIVE CONTROL: a project with no sheet reads as an empty inbox, never an error
+        assert_eq!(sheet_stamps(["/nonexistent-dir"].into_iter()).len(), 16);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
