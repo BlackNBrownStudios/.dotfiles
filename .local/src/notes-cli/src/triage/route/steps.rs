@@ -6,7 +6,6 @@ use super::*;
 use agent_core::cmd::argv;
 use serde_json::json;
 
-const GATED: &str = "echo \"nc takes a session's row only as an evidenced fault\" >&2; exit 6";
 const EPIC: &str = "echo '  - [ ] epic(menu): one outcome <!-- id:nc-9 -->'";
 
 fn says(v: Value) -> Answer {
