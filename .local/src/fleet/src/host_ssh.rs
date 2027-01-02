@@ -40,6 +40,8 @@ pub struct Env {
     pub lang: String,
     pub queue_session: String,
     pub queue_item: String,
+    /// The agent this call comes from (`caller::over_ssh`), empty for the human or a unit.
+    pub caller: String,
     /// A document written to the call's stdin, then closed; `stdin` is set with it.
     pub feed: Option<String>,
 }
@@ -70,6 +72,7 @@ impl Env {
             lang: var("LANG"),
             queue_session: var("CLAUDE_CODE_SESSION_ID"),
             queue_item: var("AGENT_QUEUE_ITEM"),
+            caller: agent_core::caller::over_ssh(),
             feed: None,
         }
     }
@@ -131,13 +134,21 @@ fn is_queue(cmd: &[String]) -> bool {
     })
 }
 
+/// The assignment that names the calling agent to the command; None for the human or a unit.
+fn caller_word(e: &Env) -> Option<String> {
+    let name = agent_core::settings::SSH_CALLER;
+    (!e.caller.is_empty()).then(|| format!("{name}={}", e.caller))
+}
+
 /// The caller's queue identity as quoted env assignments, so a worker add lists this session and its own
 /// cancel there is not refused as the human's (ar-5070). The session goes with every call: a script file,
 /// a script on stdin or agent-land reaches agent-queue without naming it, and read as the human (ar-11256).
 /// The item goes only with a call that names the queue (`is_queue`): a process that holds it reads as that
-/// item's worker (dispatch closers, agent-land's implied item). A tmux server a call boots drops both (.tmux.conf).
+/// item's worker (dispatch closers, agent-land's implied item). AGENT_SSH_CALLER names the agent, by its item
+/// when it has one, to every call and every agent CLI: `settings` there refuses a who: human key by it
+/// (ar-13591), and nothing takes it for the item's worker. A tmux server a call boots drops all three (.tmux.conf).
 pub fn identity(cmd: &[String], e: &Env) -> String {
-    let mut ids = vec![];
+    let mut ids: Vec<String> = caller_word(e).into_iter().collect();
     if !e.queue_session.is_empty() {
         ids.push(format!("CLAUDE_CODE_SESSION_ID={}", e.queue_session));
     }
@@ -181,7 +192,7 @@ pub fn ssh_argv(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> Vec<Str
 
 /// The call on this machine, as ssh runs it on a worker: ~/.local/bin first on PATH, a UTF-8 LANG when none
 /// is set, outside the caller's tmux client (a login over ssh is in none), and the queue identity as
-/// `identity` sends it: the session always, the item only for a call that names the queue.
+/// `identity` sends it: the session and the caller's name always, the item only for a call that names the queue.
 pub fn here_argv(cmd: &[String], e: &Env) -> Vec<String> {
     let mut v: Vec<String> = ["env", "-u", "TMUX", "-u", "TMUX_PANE"]
         .map(String::from)
@@ -196,6 +207,7 @@ pub fn here_argv(cmd: &[String], e: &Env) -> Vec<String> {
     };
     v.push(format!("PATH={}/.local/bin:{}", e.home, e.path));
     v.push(format!("LANG={lang}"));
+    v.extend(caller_word(e));
     v.extend(cmd.iter().cloned());
     v
 }
@@ -555,6 +567,23 @@ mod tests {
             "'CLAUDE_CODE_SESSION_ID=s1' "
         );
         assert_eq!(identity(&w(&["agent-queue"]), &env()), "");
+    }
+
+    #[test]
+    fn the_caller_goes_with_every_call_and_a_caller_that_is_no_agent_sends_none() {
+        let e = Env {
+            caller: "ar-1".into(),
+            queue_item: "ar-1".into(),
+            ..env()
+        };
+        for cmd in [&["settings", "set", "k", "1"][..], &["bash", "-s"]] {
+            assert_eq!(identity(&w(cmd), &e), "'AGENT_SSH_CALLER=ar-1' ", "{cmd:?}");
+        }
+        // This machine as the worker drops the item, so the name goes there too.
+        let here = here_argv(&w(&["settings"]), &e).join(" ");
+        assert!(here.ends_with("AGENT_SSH_CALLER=ar-1 settings"), "{here}");
+        // NEGATIVE CONTROL: the human's call, or a unit's
+        assert_eq!(identity(&w(&["settings"]), &env()), "");
     }
 
     #[test]

@@ -361,6 +361,7 @@ fn file_item(env: &Env, ask: &Ask, slug: &str) -> Option<String> {
     let bare = [
         ("CLAUDE_CODE_SESSION_ID", ""),
         ("AGENT_QUEUE_ITEM", ""),
+        (agent_core::settings::SSH_CALLER, ""),
         ("TMUX", ""),
     ];
     let r = sys::run(

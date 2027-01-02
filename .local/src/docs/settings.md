@@ -53,13 +53,15 @@ An ask names the set per option, `kblab ask add --options 'on=...|off=...' --set
 
 A locked key is refused to everyone, agent-web included: `kblab setting show` prints nothing for it, an override row of it is ignored, and changing one is a PR to its `file`, under its rule.
 
+Over ssh, `fleet-host-run` sends `AGENT_SSH_CALLER` with every command an agent runs: its queue item, else its session id, Codex thread or CLI name (`caller::over_ssh`), and `settings` on the peer refuses by it. The gate cannot see an agent that reaches the peer by bare `ssh` or unsets the variable there: it reads as the human. So an agent runs a peer's command through `fleet-host-run`.
+
 ## Coverage
 
 A switch needs no registry row: a runner's budget and tunables are lines of its conf, the KPI bars and the buzz budget lines of `kpi-thresholds`, hooks and source caps their own files, each changed by a PR (ar-11759); a runner's on/off is the implicit switch in Runners below. `tests/unit/settings_registry.bats` fails on a `runner.`, `notify.` or `kpi.` row. The `pending` list is empty and goes with the rest of the override layer (ar-11762).
 
 ## Hard-coded policy lint
 
-`tests/lint-policy-defaults.py` holds these rules (its docstring is the full spec) and `tests/lint.sh` runs it on every PR. A policy-shaped default in code is a registry row of its tool or carries `# mechanism: <reason>`; a limit-named one (MAX, CAP, LIMIT, QUOTA, RESERVE, SLOTS) carries `# limit(<class>): <reason>` instead, since work waits only for load or cost; a start-path time limit carries `# measured: <where> p99 <N>s` and is at least twice that p99; and a setting nothing in the tree sets (any env read in Rust; a limit, time or count switch in shell and Python) is a constant, names its outside setter with `# set-by:`, or, in Rust, is named in a tracked doc (`.md` or `usage.txt`) that tells the human to set it. What predates the lint only shrinks (counted against the PR's base; `tests/start-path-limits.baseline`).
+`tests/lint-policy-defaults.py` holds these rules (its docstring is the full spec) and `tests/lint.sh` runs it on every PR. A policy-shaped default in code is a registry row of its tool or carries a marker with its reason (`mechanism:`, `limit(<class>):`, `measured:`), and a setting nothing in the tree sets is a constant or names its outside setter (`set-by:`). What predates the lint only shrinks (counted against the PR's base; `tests/start-path-limits.baseline`).
 
 ## Hooks
 
