@@ -167,7 +167,7 @@ pub fn precedents(env: &Env, before: &str, cap: usize) -> Vec<String> {
             a.get("status") == "answered"
                 && !a.get("options").is_empty()
                 && !a.get("recommend").is_empty()
-                && a.get("kind") != "approval"
+                && (a.get("kind") != "approval" || a.get("answered_by") == "judge")
         })
         .collect();
     let picks = answer_picks(&asks.iter().collect::<Vec<_>>());

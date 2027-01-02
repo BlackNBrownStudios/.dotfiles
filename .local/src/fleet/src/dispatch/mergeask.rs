@@ -136,6 +136,7 @@ fn post(slug: &str, it: &Value, pr: &str, h: &str) -> Option<String> {
         profile: &key_text(it, "profile"),
         options: MERGE_OPTS,
         recommend: "approve",
+        human_yes: true, // merge_approved reads no one else's
         why: "its checks are green at this head; approve once its text reads right to you",
         context: &context,
         question: &format!("Merge PR {pr} at {h}?"),

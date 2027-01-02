@@ -69,6 +69,8 @@ struct Post {
     previews: String,
     /// --file-answer: the asker reads no answer, so one given at post goes out through delivery.
     file_answer: bool,
+    /// --human-yes: what reads the answer acts on the human's alone, so the judge gives none.
+    human_yes: bool,
     wait: bool,
     question: String,
     owner: String,
@@ -197,6 +199,10 @@ fn parse(words: &[String]) -> Res<Post> {
             }
             "--file-answer" => {
                 p.file_answer = true;
+                i += 1;
+            }
+            "--human-yes" => {
+                p.human_yes = true;
                 i += 1;
             }
             "--" => {
@@ -896,6 +902,9 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
     if p.file_answer {
         rows.push(("file_answer", "yes".into()));
     }
+    if p.human_yes {
+        rows.push(("human_yes", "yes".into()));
+    }
     if !p.check.is_empty() {
         rows.push(("check", p.check.clone()));
         rows.push(("host", env.ctx.s("FLEET_HOST").into()));
@@ -1124,6 +1133,12 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     one_per_session(env, &p.owner, &p.blocker)?;
     settle_kind(env, &mut p, &all)?;
     check_recommend(&p.options, &p.recommend, &p.why)?;
+    if p.human_yes && p.kind != "approval" {
+        return no(
+            "post: --human-yes is for --kind approval: the judge answers a question or a gate",
+            EX_BAD_CALL,
+        );
+    }
     machine_wait(&p)?;
     session_recommend(&p)?;
     post_check(env, &mut p)?;

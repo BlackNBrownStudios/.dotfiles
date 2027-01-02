@@ -141,6 +141,7 @@ fn plan_epic_ask(g: &Gate, plan: &str, state: &str) -> String {
         kind: "approval",
         options: "approve=file the epic and queue the plan's phases|drop=leave the plan unqueued",
         recommend: "approve",
+        human_yes: true, // plan-epic-answer files it in the ledger of plans the human approved
         why: "its open phases are work nobody queued",
         context: &context,
         resume: &resume,

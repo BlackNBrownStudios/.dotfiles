@@ -29,7 +29,7 @@ human_hold() {
   grep -qx 'status: pending' "$(ask_file "$id")"
 }
 
-@test "judge scores an approval's level and never answers it: the judge stays the human, the rule gate" {
+@test "judge scores the level of an approval with no recommendation and never answers it: the judge stays the human, the rule gate" {
   fake_judge "$(SCORE_LEVEL=repo score ship_deploy approve "fine to merge")"
   local id; id="$("$AGENT_ASK" post --project demo --kind approval 'merge #1?')"
   run "$AGENT_ASK" judge "$id"
@@ -41,7 +41,7 @@ human_hold() {
   assert_line 'judge_rule: gate'
   assert_line 'judge_level: repo'
   assert_line --partial 'judge_call:'
-  assert_line --partial 'judge_reason: an approval is the human'
+  assert_line --partial 'judge_reason: an approval with no recommendation is the human's'
   refute_line --partial 'answer: approve'
   refute_line --partial 'judge_settled_by:'
   # A level once scored stands: another pass makes no second call.

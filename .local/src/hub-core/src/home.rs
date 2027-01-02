@@ -492,8 +492,8 @@ mod score;
 pub use score::Score;
 
 /// An ask the judge said a machine could answer (`take-recommend`, `answer:<text>`). An approval
-/// is the human's whatever the verdict says, and a gate is judged like a question; an error or no
-/// verdict is the human's.
+/// still pending is the human's whatever the verdict says (the judge answers the ones it may at
+/// post), and a gate is judged like a question; an error or no verdict is the human's.
 fn machine_can_answer(kind: &str, judge: &str) -> bool {
     kind != "approval" && (judge == "take-recommend" || judge.starts_with("answer:"))
 }

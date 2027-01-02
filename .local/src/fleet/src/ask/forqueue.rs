@@ -68,6 +68,9 @@ fn post(p: &Post) -> Result<String, String> {
             cmd.args([flag, val]);
         }
     }
+    if p.human_yes {
+        cmd.arg("--human-yes");
+    }
     cmd.args(["--", p.question])
         .env("AGENT_ASK_ROOT", p.root)
         .env("PROJECT_MAP_FILE", p.map)

@@ -201,14 +201,65 @@ load 'common'
   fake_judge "$(SCORE_LEVEL=repo score knowledge)"
   id="$(CLAUDE_CODE_SESSION_ID=sid-g3 "$AGENT_ASK" post "${gate[@]}" 'merge #7?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge_rule: knowledge'
-  # Negative control: the same repo verdict on an approval is scored for its level and never answers it.
-  fake_judge "$(SCORE_LEVEL=repo score ship_deploy)"
-  rm -f "$BATS_TEST_TMPDIR/judge.calls"
-  local approval=(--project demo --kind approval --options 'approve=merge the PR|hold=leave it open' --recommend approve
-    --context 'the PR is the change under test. capability: protected-file')
-  id="$(CLAUDE_CODE_SESSION_ID=sid-g4 "$AGENT_ASK" post "${approval[@]}" 'merge #8?' 2>/dev/null)"
-  run "$AGENT_ASK" show "$id"; assert_line 'kind: approval'; assert_line 'status: pending'; assert_line 'judge_rule: gate'
-  assert_line 'judge: human'; assert_line 'judge_level: repo'
+}
+
+# approve_post <question> [post flag...]: a script's approval that recommends its first option.
+approve_post() {
+  local q="$1"
+  shift
+  env -u CLAUDE_CODE_SESSION_ID "$AGENT_ASK" post --project demo --kind approval \
+    --options 'approve=merge the PR|hold=leave it open' --recommend approve \
+    --context 'the PR is the change under test' "$@" "$q" 2>/dev/null
+}
+
+# The human, 2027-01-02: "go off your recs".
+@test "an approval with a recommendation is answered with it at post; the human keeps --human-yes, no recommendation, external and a judge's other pick" {
+  export AGENT_ASK_DELAY_RULES=ship_deploy@fleet=0
+  local id
+  fake_judge "$(SCORE_LEVEL=fleet score ship_deploy)"
+  id="$(approve_post 'merge #8?')"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'kind: approval'; assert_line 'status: answered'; assert_line 'answer: approve'; assert_line 'answered_by: judge'
+  # The reader of this one acts on the human's yes alone: levelled, never answered.
+  id="$(approve_post 'merge #9?' --human-yes)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'human_yes: yes'; assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_rule: gate'; assert_line 'judge_level: fleet'
+  # So is one that names an act only the human does (every session's approval names one).
+  id="$(approve_post 'pay the invoice?' --context 'the week 51 bill. capability: money')"
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_rule: gate'
+  id="$("$AGENT_ASK" post --project demo --kind approval 'merge #10?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge: human'
+  # The judge may take the recommendation, never put its own pick in its place.
+  fake_judge "$(SCORE_LEVEL=fleet score ship_deploy hold)"
+  id="$(approve_post 'merge #11?')"
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge: human'
+  # Public, legal and paid acts are external.
+  fake_judge "$(SCORE_LEVEL=fleet score external)"
+  id="$(approve_post 'publish the post?')"
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge_human_only: true'
+}
+
+@test "post refuses --human-yes on a question and a gate, and files nothing" {
+  local k
+  for k in question gate; do
+    run "$AGENT_ASK" post --project demo --kind "$k" --human-yes --options 'a=do it|b=leave it' "which for $k?"
+    assert_failure 2
+    assert_output --partial '--human-yes is for --kind approval'
+  done
+  [ ! -d "$HOME/.agent/asks/demo" ] || [ -z "$(the_ask)" ]
+}
+
+@test "grace: a wait of 0 takes the recommendation at post, on a question and an approval; a criterion with no row waits" {
+  export AGENT_ASK_DELAY_RULES=ship_deploy@fleet=0 AGENT_ASK_GRACE_RULES=taste@fleet=0
+  local id
+  fake_judge "$(SCORE_LEVEL=repo score taste)"
+  id="$(live_post sid-t1 'which colour?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"; assert_line 'status: answered'; assert_line 'answer: fix'; assert_line 'answered_by: judge'
+  id="$(approve_post 'ship this look?')"
+  run "$AGENT_ASK" show "$id"; assert_line 'status: answered'; assert_line 'answer: approve'
+  fake_judge "$(SCORE_LEVEL=repo score knowledge)"
+  id="$(live_post sid-t3 'what did they say?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge_rule: knowledge'
 }
 
 # judged_ask <id> <level>: a pending ship_deploy ask the judge would answer `fix`, at <level>.

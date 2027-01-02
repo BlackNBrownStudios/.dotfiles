@@ -102,7 +102,7 @@ Pick the one that fits the whole ask, or the main decision of a bundle. A type s
 
 ## Gates
 
-- (gate) An approval is the human's by rule: you are asked for its impact level only, and your call is never an answer.
+- (gate) Judge an approval as you would a question: the one answer you can give it is its recommendation, and any other pick leaves it to the human. One with `human_yes`, `audit_of` or no recommendation is the human's own: you are asked for its impact level only, and your call is never an answer.
 
 ## Answer
 

@@ -1098,6 +1098,7 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
         why: field(l.ask, "recommend_why"),
         context: &context,
         question: q,
+        human_yes: kind == "approval" && field(l.ask, "human_yes") == "yes",
         ..posting()
     };
     match ask_post(&post) {

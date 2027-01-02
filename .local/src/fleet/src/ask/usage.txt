@@ -32,6 +32,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                       agent-web from its page); the judge, an agent and a relay leave it to them
     --file-answer     the asker reads no answer (a script with no session): one the judge
                       gives at post goes out through delivery, which files its board row
+    --human-yes       on --kind approval: what reads the answer acts only on the human's own, so
+                      the judge scores its level and never answers it
     A knowledge ask is routed at post, once the judge names its type (README "Knowledge asks"):
     a credential we hold is refused (exit 2, the mint path on stderr), and an action (a
     physical one, or a credential we do not hold) becomes a `run(` human-sheet row at #high and
@@ -217,6 +219,7 @@ dispatch pass starts the asker first (ar-10567).
 
 A gate/approval is just an ask with kind=gate or kind=approval (options default approve|hold),
 e.g. "PR #1036 is green, merge it?". A gate is a session's own stop, and the judge rules on it as
-on a question; an approval (a plan, an outbox line's project, the judge's own authority:
-human_floor) is the human's by rule, so a session's approval names its human-only act in
---context as `capability: <key>` and post refuses one that names none (README "Ask or act").
+on a question, and on an approval too, whose only answer from the judge is its --recommend. An
+approval is the human's with --human-yes, --audit-of or no --recommend, when it names the judge's
+own authority (human_floor), and when its --context names the human-only act as
+`capability: <key>`, which post asks of every approval a session files (README "Ask or act").
