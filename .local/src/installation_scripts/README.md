@@ -1,7 +1,7 @@
 # Dotfiles Installation Scripts
 
 A modular, function-based system for **provisioning** development environments across operating
-systems: packages, dotfiles, services. "bootstrap" refers specifically to the no-clone one-liner
+systems: packages, dotfiles, services. "Bootstrap" refers to the no-clone one-liner
 entry points, and "install" to the per-OS setup runs.
 
 ## Quick Start
