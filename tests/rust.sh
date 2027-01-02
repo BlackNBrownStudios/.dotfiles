@@ -186,6 +186,28 @@ fi
   exit 1
 }
 
+# PROBE (ar-13094), dropped before landing: every 2024 finding as JSON, in the lint part's failure artifact.
+if [ "$RUST_TESTS" = 1 ]; then exit 1; fi
+mkdir -p tests/artifacts/phone
+probe() { # <name> <extra clippy lints...>
+  local name=$1 r i=0; shift
+  while read -ra r; do
+    i=$((i + 1))
+    read -ra p <<<"$(packages "${r[@]}")"
+    for t in "" "--target $MAC_TARGET"; do
+      # shellcheck disable=SC2086
+      timeout 420 cargo clippy --manifest-path .local/src/Cargo.toml "${p[@]}" $t --locked --keep-going --all-targets --all-features --message-format=json -- "$@" \
+        >"tests/artifacts/phone/$name-$i${t:+-mac}.json" 2>"tests/artifacts/phone/$name-$i${t:+-mac}.err"
+      echo "probe $name $i $t rc=$?"
+    done
+  done < <(cargo_runs "${CRATES[@]}")
+}
+probe e2024
+sed -i 's/^edition = "2024"/edition = "2021"/' .local/src/Cargo.toml
+probe compat -W rust-2024-compatibility
+sed -i 's/^edition = "2021"/edition = "2024"/' .local/src/Cargo.toml
+exit 1
+
 # RUST_JOBS: how many build units (build_unit_of) gate at once. One crate's build leaves most of a runner's cores idle
 # (its own crate compiles alone at the end), and the CI rust job is the critical path of a picked
 # run: 3 crates one after another were 197 s of a 284 s job (run 44958645304). CI sets it; a
