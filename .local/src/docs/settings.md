@@ -49,7 +49,7 @@ Only the human sets a `who: human` key, on agent-web's Settings page; an agent a
 
 An ask names the set per option, `kblab ask add --options 'on=...|off=...' --set 'KEY=VALUE|'`, and the human's answer applies the picked option (`setting` in `.local/src/fleet/src/ask/answer.rs`), its `by` reading `agent-web (ask <id>)`; a refused set leaves the ask pending. Post refuses a `--check` on a `who: human` key with no `--set` for it. Only the human's own answer on a pending ask applies a set: the judge, an agent, a standing order, a relayed answer or a pick in chat applies nothing, so the session gives the human the `kblab setting set` command.
 
-`Settings::refusal` (`.local/src/agent-core/src/settings/ops.rs`) checks the caller of a `set`, `end` or `promote` on a `who: human` key, and logs op `refused`:
+`Settings::refusal` (`.local/src/agent-core/src/settings/ops.rs`) checks the caller of a `set`, `end` or `promote` on a `who: human` key, and logs a refused `set` or `end`:
 
 - refused all three: an agent session (an `AGENT_ENV` variable set, or an agent CLI above it by `agent_core::caller::current`), and a caller the process tree does not show (a sandbox, a Mac);
 - may only `end`: an unattended run (a unit, a deploy step). agent-land's `deploy-cmd` gate refuses an `After deploy:` line that sets or promotes one;

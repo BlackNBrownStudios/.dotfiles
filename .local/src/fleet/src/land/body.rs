@@ -16,7 +16,7 @@
 //! - `drop_scratch`: deletes each ~/.cache copy of the merged body, saying what went.
 //! - `is_cmd`: whether a step is one shell command line, not prose (deploy_steps).
 //! - `deploy_cmds`: every `After deploy:` step is one command line (the deploy-cmd gate), so each runs as a job.
-//! - `human_sets`: the `After deploy:` steps that set or promote a `who: human` key, which only the human does.
+//! - `setting_changes`: the `After deploy:` calls that set or promote a setting; a `who: human` one only the human changes.
 //!
 //! Why each piece is here:
 //! - Only the review gate enforced a body line before; Subtract First ("the PR body names what went, or
@@ -519,32 +519,22 @@ pub fn alert_watch_steps(body: &str, watch: &str) -> Vec<String> {
         .collect()
 }
 
-/// Each `After deploy:` step of BODY that sets or promotes a key HUMAN says is `who: human`, with the key. Only the
-/// human sets one: the step would run with no human and be refused once merged (`Settings::refusal`), so the landing
-/// says so first. An end only drops an override, so it is no such step (ar-13590).
-pub fn human_sets(body: &str, human: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
-    let found = |step: &str| {
-        setting_words(step)
-            .into_iter()
-            .find(|w| human(w))
-            .map(|key| (step.to_string(), key))
-    };
-    steps(body)
-        .iter()
-        .filter_map(|s| found(s.rsplit('\x1f').next()?))
-        .collect()
-}
-
-/// The words after `settings set|promote` (`kblab setting`, `agent-core settings` too) in each of STEP's commands.
-fn setting_words(step: &str) -> Vec<String> {
+/// Each `settings set|promote` call (`kblab setting`, `agent-core settings` too) in BODY's `After deploy:` steps: the
+/// step, and the call's words after the verb that are no option, its key first. Only the human sets a `who: human` key:
+/// the step would run with no human and be refused once merged (`Settings::refusal`), so the landing says so first. An
+/// end only drops an override, so it is no such call (ar-13590).
+pub fn setting_changes(body: &str) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
-    for words in commands(step) {
-        for (i, w) in words.iter().enumerate() {
-            let mut rest = words[i + 1..].iter().filter(|r| !r.starts_with('-'));
-            if matches!(w.rsplit('/').next(), Some("settings" | "setting"))
-                && matches!(rest.next().map(String::as_str), Some("set" | "promote"))
-            {
-                out.extend(rest.cloned());
+    for s in steps(body) {
+        let step = s.rsplit('\x1f').next().unwrap_or_default();
+        for words in commands(step) {
+            for (i, w) in words.iter().enumerate() {
+                let mut rest = words[i + 1..].iter().filter(|r| !r.starts_with('-'));
+                if matches!(w.rsplit('/').next(), Some("settings" | "setting"))
+                    && matches!(rest.next().map(String::as_str), Some("set" | "promote"))
+                {
+                    out.push((step.to_string(), rest.cloned().collect()));
+                }
             }
         }
     }
@@ -1017,30 +1007,33 @@ mod tests {
     }
 
     #[test]
-    fn human_sets_names_each_set_or_promote_of_a_human_key_and_no_end() {
-        let body = "After deploy: settings set cap.HUMAN 5\n\
-                    After deploy: at:09:30 kblab setting set cap.HUMAN value=5 --yes\n\
-                    After deploy: true && ~/.local/bin/settings promote 'cap.HUMAN'\n\
-                    After deploy: settings set cap.ANY 5; settings set --ask x cap.HUMAN 5\n\
-                    After deploy: settings end cap.HUMAN\n\
-                    After deploy: settings get cap.HUMAN | grep -qx 5\n\
-                    After deploy: settings set cap.ANY 5; settings end cap.HUMAN\n\
-                    ```\nAfter deploy: settings set cap.HUMAN 5\n```\n";
-        let steps: Vec<String> = human_sets(body, &|k| k == "cap.HUMAN")
+    fn setting_changes_names_each_set_or_promote_with_its_words_and_no_end() {
+        let body = "After deploy: settings set cap.A 5\n\
+                    After deploy: at:09:30 kblab setting set cap.A value=5 --yes\n\
+                    After deploy: true && ~/.local/bin/settings promote 'cap.A'\n\
+                    After deploy: settings set cap.B 5; settings set --dry-run cap.A 5\n\
+                    After deploy: k=cap.A; settings set \"$k\" 5\n\
+                    After deploy: echo cap.A 5 | xargs settings set\n\
+                    After deploy: settings end cap.A\n\
+                    After deploy: settings get cap.A | grep -qx 5\n\
+                    ```\nAfter deploy: settings set cap.A 5\n```\n";
+        let calls: Vec<(String, String)> = setting_changes(body)
             .into_iter()
-            .map(|(step, key)| {
-                assert_eq!(key, "cap.HUMAN");
-                step
-            })
+            .map(|(step, words)| (step, words.join(" ")))
             .collect();
+        let two = "settings set cap.B 5; settings set --dry-run cap.A 5";
         assert_eq!(
-            steps,
+            calls,
             [
-                "settings set cap.HUMAN 5",
-                "kblab setting set cap.HUMAN value=5 --yes",
-                "true && ~/.local/bin/settings promote 'cap.HUMAN'",
-                "settings set cap.ANY 5; settings set --ask x cap.HUMAN 5",
+                ("settings set cap.A 5", "cap.A 5"),
+                ("kblab setting set cap.A value=5 --yes", "cap.A value=5"),
+                ("true && ~/.local/bin/settings promote 'cap.A'", "cap.A"),
+                (two, "cap.B 5"),
+                (two, "cap.A 5"),
+                ("k=cap.A; settings set \"$k\" 5", "$k 5"),
+                ("echo cap.A 5 | xargs settings set", ""),
             ]
+            .map(|(step, words)| (step.to_string(), words.to_string()))
         );
     }
 

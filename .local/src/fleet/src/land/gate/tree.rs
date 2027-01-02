@@ -126,20 +126,34 @@ pub fn deploy_cmd(c: &Ctx) -> Gate {
     Ok(())
 }
 
-/// No After deploy: step sets or promotes a `who: human` key (body::human_sets). REGISTRY is read only for a body with
-/// a step that sets some key, and one that cannot be read fails the gate: the key could be the human's.
+/// No After deploy: step sets or promotes a `who: human` key, and each names its key as plain text: a `$k`, an
+/// expansion or an xargs hides which key it is (body::setting_changes). REGISTRY is read only for a body with such a
+/// call, and one that cannot be read fails the gate: the key could be the human's. A plain key REGISTRY has no row for
+/// passes, since the PR may add it; `Settings::refusal` still decides when the step runs.
 // gate: al-deploy-cmd-gate
 fn human_keys(body: &str, registry: impl FnOnce() -> Result<Settings, String>) -> Gate {
-    if body::human_sets(body, &|_| true).is_empty() {
+    let calls = body::setting_changes(body);
+    if calls.is_empty() {
         return Ok(());
     }
     let s = registry().or_else(|e| {
         // gate: al-deploy-cmd-gate
         fail("deploy-cmd", format!("an After deploy: step sets a setting, and whether the key is the human's cannot be read: {e}"))
     })?;
-    let bad: Vec<String> = body::human_sets(body, &|k| s.who_human(k))
+    let plain = |k: &String| {
+        k.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+    };
+    let bad: Vec<String> = calls
         .iter()
-        .map(|(step, key)| format!("\"After deploy: {step}\" changes {key}"))
+        .filter_map(|(step, words)| {
+            if let Some(key) = words.iter().find(|w| s.who_human(w)) {
+                return Some(format!("\"After deploy: {step}\" changes {key}, a who: human key"));
+            }
+            (!words.first().is_some_and(plain)).then(|| {
+                format!("\"After deploy: {step}\" does not write its key out right after set or promote, so it could be a who: human key")
+            })
+        })
         .collect();
     if bad.is_empty() {
         return Ok(());
@@ -148,7 +162,7 @@ fn human_keys(body: &str, registry: impl FnOnce() -> Result<Settings, String>) -
     fail(
         "deploy-cmd",
         format!(
-            "{}, a who: human key, which only the human sets or promotes: a step may end one (`settings end <key>`), never set it. Drop the line and ask with kblab ask add --set '<key>=<value>|', then edit the PR body (gh pr edit <N> --body-file <file>; no new commit) and re-run agent-land",
+            "{}. Only the human sets or promotes a who: human key; a step may end one (`settings end <key>`). Write the key out, or for a who: human key drop the line and ask with kblab ask add --set '<key>=<value>|', then edit the PR body (gh pr edit <N> --body-file <file>; no new commit) and re-run agent-land",
             bad.join("; ")
         ),
     )
@@ -465,9 +479,22 @@ mod tests {
                 other => panic!("not a deploy-cmd failure: {other:?}"),
             }
         }
-        // NEGATIVE CONTROL: an end of it, and a set of a who: any key, land
+        for step in [
+            "k=cap.HUMAN; settings set $k 5",
+            "settings set cap.{HUMAN,ANY} 5",
+            "settings promote $(echo cap.HUMAN)",
+            "echo cap.HUMAN 5 | xargs settings set",
+        ] {
+            assert!(
+                matches!(gate(step), Err(Stop::Fail("deploy-cmd", why)) if why.contains("does not write its key out")),
+                "{step}"
+            );
+        }
+        // NEGATIVE CONTROL: an end of it, a set of a who: any key, a value from the shell, and a key the PR adds, land
         assert_eq!(gate("settings end cap.HUMAN"), Ok(()));
         assert_eq!(gate("settings set cap.ANY 5"), Ok(()));
+        assert_eq!(gate("settings set cap.ANY $n"), Ok(()));
+        assert_eq!(gate("settings set cap.NEW 5"), Ok(()));
         // A registry that cannot be read refuses a set, and is not read for a body with none.
         let unread = |body: &str| human_keys(body, || Err("no registry".into()));
         assert!(matches!(
