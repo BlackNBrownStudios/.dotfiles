@@ -38,6 +38,10 @@ pub struct Config {
     pub repage_after_min: i64,
     /// The re-page's end: an ask waiting this many minutes or more does not page again.
     pub repage_before_min: i64,
+    /// A pass whose fleet state shows the same asks and sessions waiting as the last one is
+    /// skipped (`due`), but never for longer than this: what the fingerprint cannot see (an
+    /// ask's age crossing the re-page window, a board row) is read again by then.
+    pub rebuild_max_min: i64,
     /// The priorities that buzz (`[report] buzz`).
     #[serde(skip)]
     pub buzz: Vec<String>,
@@ -253,10 +257,18 @@ pub struct Paths {
     /// lease: only the holder runs `hub needs --page` (fleet-state.service), and a new holder that
     /// read its own last-tenure copy paged again what the old one had paged.
     pub paged: PathBuf,
+    /// The fleet state document the fingerprint reads (`FLEET_STATE_FILE`).
+    pub state: PathBuf,
+    /// `<epoch> <fingerprint>` of the last pass that ran to its end, in the `pager` store
+    /// beside `paged`: it moves with the lease for the same reason.
+    pub stamp: PathBuf,
 }
 
 /// The paged file's name in the `pager` store.
 const PAGED: &str = "needs-paged";
+
+/// The stamp's file name in the `pager` store.
+const STAMP: &str = "needs-stamp";
 
 impl Paths {
     /// The live paths. Err when this file is not the `pager` store's registered writer.
@@ -267,16 +279,78 @@ impl Paths {
                 .map(PathBuf::from)
         };
         let home = agent_core::paths::home_or_empty();
-        let paged = agent_core::store_write_dir!("pager")
-            .map_err(|e| e.to_string())?
-            .join(PAGED);
+        let dir = agent_core::store_write_dir!("pager").map_err(|e| e.to_string())?;
         Ok(Paths {
             config: var("COMMS_CHANNELS")
                 .unwrap_or_else(|| home.join(".config/comms-lint/channels.toml")),
             ledger: crate::actions::Paths::from_env().notify_log,
-            paged,
+            paged: dir.join(PAGED),
+            stamp: dir.join(STAMP),
+            state: crate::boards::fleet_state(),
         })
     }
+}
+
+/// What of the fleet state document decides the NEEDS list cheaply: every open ask and every
+/// session in the NEEDS bucket. The document is rewritten each pass with a new clock, so the
+/// whole of it never matches; these two parts match until someone asks or waits.
+pub fn fingerprint(state: &serde_json::Value) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    state["asks"].to_string().hash(&mut h);
+    let waiting = (state["sessions"].as_array().into_iter().flatten())
+        .filter(|s| s["bucket"] == "NEEDS")
+        .map(|s| format!("{}|{}", s["target"], s["reason"]));
+    let mut waiting: Vec<String> = waiting.collect();
+    waiting.sort();
+    waiting.hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// Whether a pass is due: the stamp is missing or unreadable, the fingerprint moved, or the
+/// stamp is `rebuild_max_min` old. Pure; `hub needs --due` reads the files around it.
+pub fn due(stamp: &str, fp: &str, now: i64, cfg: &Config) -> bool {
+    let mut it = stamp.split_whitespace();
+    let at = it.next().and_then(|t| t.parse::<i64>().ok());
+    match (at, it.next()) {
+        (Some(at), Some(last)) => last != fp || now - at >= cfg.rebuild_max_min * 60,
+        _ => true,
+    }
+}
+
+/// `due` over the pager's files. Any unreadable file is due: a fault never silences the pager.
+pub fn is_due(p: &Paths, now: i64) -> bool {
+    let read = crate::jobs::read_or_empty;
+    let Ok(cfg_text) = read(&p.config) else {
+        return true;
+    };
+    let Ok(cfg) = config(&cfg_text) else {
+        return true;
+    };
+    let Some(state) = std::fs::read_to_string(&p.state)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    else {
+        return true;
+    };
+    due(
+        &read(&p.stamp).unwrap_or_default(),
+        &fingerprint(&state),
+        now,
+        &cfg,
+    )
+}
+
+/// Record that a pass over the document fingerprinted `fp` ran to its end. Taken before the
+/// pass reads, so a change during it is due again.
+pub fn stamp(p: &Paths, fp: &str, now: i64) -> std::io::Result<()> {
+    std::fs::write(&p.stamp, format!("{now} {fp}\n"))
+}
+
+/// The fingerprint of the document now, for `stamp`; None when it cannot be read.
+pub fn current_fingerprint(p: &Paths) -> Option<String> {
+    let state = serde_json::from_str(&std::fs::read_to_string(&p.state).ok()?).ok()?;
+    Some(fingerprint(&state))
 }
 
 /// Decide and send. A missing paged file or ledger is empty; one that cannot be read is an
@@ -359,7 +433,7 @@ mod tests {
     fn cfg() -> Config {
         config(
             "[report]\nbuzz = [\"high\", \"urgent\"]\n\
-             [pager.needs]\nmin_score = 60\nmax_buzz_day = 6\ntop = 3\nrepage_after_min = 1440\nrepage_before_min = 20160\n",
+             [pager.needs]\nmin_score = 60\nmax_buzz_day = 6\ntop = 3\nrepage_after_min = 1440\nrepage_before_min = 20160\nrebuild_max_min = 10\n",
         )
         .unwrap()
     }
@@ -681,13 +755,15 @@ mod tests {
         let config = dir.join("channels.toml");
         std::fs::write(
             &config,
-            "[report]\nbuzz = [\"high\", \"urgent\"]\n[pager.needs]\nmin_score = 60\nmax_buzz_day = 6\ntop = 3\nrepage_after_min = 1440\nrepage_before_min = 20160\n",
+            "[report]\nbuzz = [\"high\", \"urgent\"]\n[pager.needs]\nmin_score = 60\nmax_buzz_day = 6\ntop = 3\nrepage_after_min = 1440\nrepage_before_min = 20160\nrebuild_max_min = 10\n",
         )
         .unwrap();
         Paths {
             config,
             ledger: dir.join("log"),
             paged: dir.join("state/needs-paged"),
+            state: dir.join("state.json"),
+            stamp: dir.join("state/needs-stamp"),
         }
     }
 
@@ -828,5 +904,52 @@ mod tests {
         let r = Record(Default::default(), None);
         assert!(run(&needs, true, 0, &p, &r).is_err());
         assert!(r.0.into_inner().is_empty());
+    }
+
+    #[test]
+    fn a_pass_is_due_only_when_the_asks_or_waiting_sessions_moved_or_the_stamp_is_old() {
+        let doc = |asks: &str, bucket: &str, clock: i64| {
+            serde_json::json!({
+                "generated_epoch": clock,
+                "asks": [{"id": asks}],
+                "sessions": [{"target": "s:1", "reason": "r", "bucket": bucket}],
+            })
+        };
+        let fp = fingerprint(&doc("a1", "NEEDS", 1));
+        assert_eq!(
+            fp,
+            fingerprint(&doc("a1", "NEEDS", 2)),
+            "a new clock alone moves nothing"
+        );
+        assert_ne!(fp, fingerprint(&doc("a2", "NEEDS", 1)));
+        assert_ne!(fp, fingerprint(&doc("a1", "WORKING", 1)));
+        let c = cfg();
+        let stamp = format!("1000 {fp}");
+        assert!(
+            !due(&stamp, &fp, 1000 + 60, &c),
+            "same list, fresh stamp: skip"
+        );
+        assert!(due(&stamp, "other", 1000 + 60, &c), "a changed list pages");
+        assert!(
+            due(&stamp, &fp, 1000 + c.rebuild_max_min * 60, &c),
+            "an old stamp rereads"
+        );
+        assert!(due("", &fp, 1000, &c), "no stamp is due");
+        assert!(due("junk", &fp, 1000, &c));
+    }
+
+    #[test]
+    fn an_unreadable_state_document_is_due_and_a_stamp_skips_the_next_pass() {
+        let p = paths("due");
+        assert!(is_due(&p, 0), "no document: read it");
+        let doc = serde_json::json!({"asks": [], "sessions": []});
+        std::fs::write(&p.state, doc.to_string()).unwrap();
+        assert!(is_due(&p, 0), "no stamp yet");
+        let fp = current_fingerprint(&p).unwrap();
+        std::fs::create_dir_all(p.stamp.parent().unwrap()).unwrap();
+        stamp(&p, &fp, 0).unwrap();
+        assert!(!is_due(&p, 60));
+        std::fs::write(&p.state, r#"{"asks":[{"id":"x"}],"sessions":[]}"#).unwrap();
+        assert!(is_due(&p, 60), "a new ask is due");
     }
 }

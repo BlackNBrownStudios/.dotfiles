@@ -64,7 +64,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub cards --json
        hub vitals [--json]
        hub scorecard --md | --json
-       hub needs --json | --page
+       hub needs --json | --page | --due
        hub ui-text --json
        hub conversation ID [--before N | --after N] --limit N
        hub bar --json
@@ -121,6 +121,8 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           bar in channels.toml [pager.needs], and once more for an ask still open in its
           repage window (hub-needs-page.service runs it after every fleet-state pass); an ask below
           critical or a plan approval is listed and never pages
+          --due exits 0 when a --page pass is worth running: the asks or waiting sessions in the fleet
+          state changed since the last pass, or it is `rebuild_max_min` old (the unit's ExecCondition)
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
   conversation
@@ -508,6 +510,7 @@ fn needs(args: Vec<String>) -> i32 {
     let page = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--json"] => false,
         ["--page"] => true,
+        ["--due"] => return needs_due(),
         _ => die(USAGE),
     };
     let (state, queue, board, infra) = hub_core::home::gather(!page);
@@ -544,23 +547,46 @@ fn needs(args: Vec<String>) -> i32 {
         }
     };
     let now = chrono::Utc::now().timestamp();
-    match hub_core::pager::run(
+    // Fingerprint before the read: a change during the build is due again on the next pass.
+    let fp = hub_core::pager::current_fingerprint(&paths);
+    let out = hub_core::pager::run(
         &home.needs,
         home.errors.is_empty(),
         now,
         &paths,
         &hub_core::session_actions::System,
-    ) {
-        Ok(Some(p)) => {
-            println!("paged ({}): {}", p.priority, p.text.full());
+    );
+    match out {
+        Ok(page) => {
+            // A pass over a partial read is not a pass: the next one reads again.
+            if let (true, Some(fp)) = (home.errors.is_empty(), fp) {
+                if let Err(e) = hub_core::pager::stamp(&paths, &fp, now) {
+                    eprintln!("hub needs --page: {}: {e}", paths.stamp.display());
+                }
+            }
+            if let Some(p) = page {
+                println!("paged ({}): {}", p.priority, p.text.full());
+            }
             0
         }
-        Ok(None) => 0,
         Err(e) => {
             eprintln!("hub needs --page: {e}");
             1
         }
     }
+}
+
+/// `hub needs --due`: exit 0 when a `--page` pass is worth its read (hub-needs-page.service's
+/// ExecCondition), 1 when the asks and waiting sessions are as the last pass left them. A fault
+/// says due: the pager is never silenced by one.
+fn needs_due() -> i32 {
+    let Ok(paths) = hub_core::pager::Paths::from_env() else {
+        return 0;
+    };
+    i32::from(!hub_core::pager::is_due(
+        &paths,
+        chrono::Utc::now().timestamp(),
+    ))
 }
 
 /// `hub ci pass`: the pass rate of the ledger's runs over a window, by repo and workflow.
