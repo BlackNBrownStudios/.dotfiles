@@ -43,7 +43,7 @@ impl Here {
 
 /// A row a merge's board driver gave a new id: its project, both ids, each side's words, the epics an `epic(` row's
 /// `#plan/<slug>` tags name (space-separated), each side's brief (a phase row's `Phase N of the plan <path>: ...`
-/// detail line); `-` for a field it lacks.
+/// detail line); `-` for a field it lacks; and whether the other host's row came in open.
 #[derive(Debug, PartialEq)]
 struct Moved {
     proj: String,
@@ -54,6 +54,7 @@ struct Moved {
     epics: String,
     mine: String,
     other: String,
+    open: bool,
 }
 
 /// The patterns a sheet is read with, as the bash awk wrote them.
@@ -168,6 +169,7 @@ impl Sheet {
                             epics: self.plans(one[x]),
                             mine: side(0),
                             other: side(1),
+                            open: theirs.trim_start().starts_with("- [ ]"),
                         });
                     }
                 }
@@ -271,19 +273,19 @@ fn follow_renumbered(ctx: &Ctx, here: &Here, merges: &[&str]) -> i32 {
     rc
 }
 
-/// Points one item at its row's new id with agent-queue rehome, a done one by its file. 1 when that failed, and the
-/// log then names the command to run.
+/// Points one item at its row's new id with agent-queue rehome. 1 when that failed, and the log then names the
+/// command to run.
 fn rehome_item(ctx: &Ctx, aq: &Path, r: &Moved, item: &Value, hint: &str, short: &str) -> i32 {
     let (p, x, y) = (&r.proj, &r.old, &r.new);
-    let (slug, file) = (&text_at(item, "slug"), text_at(item, "file"));
+    let slug = &text_at(item, "slug");
+    let more = rehome_flags(r, item);
     let mut words = vec![
         "rehome", x, "--from", p, "--board", p, "--to", y, "--slug", slug,
     ];
-    let mut run = hint.replace("<slug>", slug);
-    if done(item) {
-        words.extend(["--file", &file]);
-        run += &format!(" --file {file}");
-    }
+    words.extend(more.iter().map(String::as_str));
+    let run = [&[hint.replace("<slug>", slug)], &more[..]]
+        .concat()
+        .join(" ");
     let said = fleet_base::output(Command::new(aq).args(words).stdin(Stdio::null()))
         .map(|o| [o.stdout, o.stderr].concat())
         .unwrap_or_default();
@@ -294,7 +296,25 @@ fn rehome_item(ctx: &Ctx, aq: &Path, r: &Moved, item: &Value, hint: &str, short:
         format!("renumber: {slug} works {p}:{x}, now {y}, and rehome failed; run {run}")
     };
     ctx.log(true, &line);
+    // The item moved, so no retry reaches the row it left: what rehome warned of that row is said here.
+    for warn in String::from_utf8_lossy(&said).lines() {
+        if moved && warn.starts_with("agent-queue: ") {
+            ctx.log(true, &format!("renumber: {warn}"));
+        }
+    }
     i32::from(!moved)
+}
+
+/// What an item's rehome takes beside its ids: a done one is named by its file. An active one whose old id came in
+/// as an open row takes back the mark it may have put there since (ar-13156); a row that came in started is the
+/// other host's, whose item may not be synced yet.
+fn rehome_flags(r: &Moved, item: &Value) -> Vec<String> {
+    let flag = |k: &str, v: String| vec![k.to_string(), v];
+    match (done(item), r.open) {
+        (true, _) => flag("--file", text_at(item, "file")),
+        (false, true) => flag("--left", "open".into()),
+        (false, false) => Vec::new(),
+    }
 }
 
 /// The items that can be on a row merge `m` renumbered, or why they could not be read.
@@ -548,6 +568,7 @@ mod tests {
             epics: "sync-fix".into(),
             mine: "Phase 2 of the plan x.md: go".into(),
             other: "-".into(),
+            open: true,
         };
         assert_eq!(rows, vec![want]);
         assert!(renumbered_rows(&ctx(&s), &format!("{m}^1")).is_empty());
@@ -566,6 +587,7 @@ mod tests {
             epics: "-".into(),
             mine: "-".into(),
             other: "-".into(),
+            open: false,
         };
         let items = fleet_base::json::values(
             r#"{"slug":"a","after":"zz ab-1"} {"slug":"b","after":"ab-10"} {"slug":"c","after":"ab-1"}"#,
@@ -583,6 +605,28 @@ mod tests {
     }
 
     #[test]
+    fn an_active_item_takes_its_mark_back_only_off_a_row_that_came_in_open() {
+        let moved = |open: bool| Moved {
+            proj: "p".into(),
+            old: "ab-1".into(),
+            new: "ab-2".into(),
+            ours: "-".into(),
+            theirs: "-".into(),
+            epics: "-".into(),
+            mine: "-".into(),
+            other: "-".into(),
+            open,
+        };
+        let items = fleet_base::json::values(
+            r#"{"slug":"a","state":"running"} {"slug":"b","state":"done","file":"/q/b.md"}"#,
+        );
+        assert_eq!(rehome_flags(&moved(true), &items[0]), ["--left", "open"]);
+        // NEGATIVE CONTROL: the other host started its row, and a done item marks none.
+        assert!(rehome_flags(&moved(false), &items[0]).is_empty());
+        assert_eq!(rehome_flags(&moved(true), &items[1]), ["--file", "/q/b.md"]);
+    }
+
+    #[test]
     fn an_item_follows_the_row_its_words_share_more_with() {
         let r = Moved {
             proj: "P".into(),
@@ -593,6 +637,7 @@ mod tests {
             epics: "-".into(),
             mine: "-".into(),
             other: "-".into(),
+            open: false,
         };
         let items = fleet_base::json::values(
             r#"{"slug":"a","row":"p:AB-1","title":"fix sync"} {"slug":"b","from":"board:p:ab-1","title":"host row"} {"slug":"c","row":"p:ab-3","title":"fix sync"}"#,
