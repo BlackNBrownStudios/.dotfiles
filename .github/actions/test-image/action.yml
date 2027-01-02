@@ -15,7 +15,8 @@ description: >-
   registry (a pool pod) a load is a pull (up to 3 attempts in one 300 s budget) and a pull that fails FAILS the step in about 6 minutes at
   most: it never falls back to the Actions cache (943 MB at 1 to 2 MB/s over the shared WAN, 509 s
   of a 10 minute job on 2026-11-25) or to a build (25 minutes under a hang guard that kills it
-  silently), since the seed job ran first and the registry holds the image (ar-5959). Without a
+  silently), since the seed job ran first and the registry holds the image (ar-5959). It pulls the
+  digest the seed gave (the image input), never the tag, so a run has one image throughout. Without a
   registry the load is the Actions cache, else a build. `seed: true` is the tests.yml `image` job's: it
   ENSURES the registry holds the image and loads nothing, building and pushing it when it is
   missing, so the one job that runs first per run is the only place a pool pod builds (a
@@ -40,6 +41,11 @@ inputs:
       The tree whose tests/docker.sh names and builds the image: '.' (the checkout) by default, the
       merge base's copy for fail-before's base image (tests.yml, ar-11846)
     default: '.'
+  image:
+    description: >-
+      The image by digest, a seed run's ref output. Required of a load that has the registry; a seed and a load
+      without one do not read it.
+    default: ''
   registry:
     description: host:port of the LAN registry (tests.yml passes vars.CI_REGISTRY); empty turns the registry off
     default: ''
@@ -48,8 +54,8 @@ inputs:
     default: ''
 outputs:
   ref:
-    description: a seed run's registry ref when the registry holds the image (found or pushed), else empty
-    value: ${{ inputs.seed == 'true' && (steps.reg.outputs.pulled == 'true' || steps.push.outputs.pushed == 'true') && steps.reg.outputs.ref || '' }}
+    description: a seed run's registry ref by digest (repo@sha256:...) when the registry holds the image (found or pushed), else empty
+    value: ${{ steps.reg.outputs.ref || steps.push.outputs.ref }}
 runs:
   using: composite
   steps:
@@ -81,7 +87,7 @@ runs:
     # the LAN, not the shared WAN the Actions cache comes over (ar-5632). Plain HTTP, login for
     # push and pull; the pool's dind has --insecure-registry for it. The name is the image's own
     # tag plus the week, never a moving tag; only kblab-ci/dotfiles/* accepts a push from this
-    # login. A seed run only asks the registry whether the tag exists (a manifest read, no layers)
+    # login. A seed run only asks the registry for the tag's digest (registry-digest.sh, no layers)
     # and a miss there is what makes it build. A load run on a pool pod pulls, and a failed login or
     # pull ends the job at once: the seed job ran first, so the image is there and the pull is what
     # failed (a saturated registry host, 2026-11-25), and a slower path behind it (the cache's WAN
@@ -96,41 +102,46 @@ runs:
         REGISTRY: ${{ inputs.registry }}
         PASSWORD: ${{ inputs.registry-password }}
         SEED: ${{ inputs.seed }}
+        IMAGE: ${{ inputs.image }}
       run: |
-        ref="$REGISTRY/kblab-ci/dotfiles/test-image:${TAG#*:}-$WEEK"
-        echo "ref=$ref" >> "$GITHUB_OUTPUT"
+        tag_ref="$REGISTRY/kblab-ci/dotfiles/test-image:${TAG#*:}-$WEEK"
+        echo "tag-ref=$tag_ref" >> "$GITHUB_OUTPUT"
         # A failed login stops either mode: the seed builds nothing without one, and a load has no other source.
         if ! timeout 30 docker login "$REGISTRY" -u ci --password-stdin <<<"$PASSWORD" >/dev/null; then
           echo "::error::registry login failed; no job can load the image (no cache restore, no build)"
           exit 1
         fi
         echo login=true >> "$GITHUB_OUTPUT"
-        # Everything below shares one 300 s budget. A seed reads the manifest once, and a miss is its
-        # cue to build. A load pulls, up to 3 attempts inside the budget: a pull that fails on a dropped
+        if [ "$SEED" = true ]; then
+          if ref=$("$GITHUB_ACTION_PATH/registry-digest.sh" "$tag_ref"); then
+            echo "$tag_ref is $ref"
+            { echo "ref=$ref"; echo pulled=true; } >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::registry has no $tag_ref (or did not answer); the seed job builds it"
+          fi
+          exit 0
+        fi
+        if [[ "$IMAGE" != *@sha256:* ]]; then
+          echo "::error::the image input is '$IMAGE', not a ref by digest: the caller passes the seed's ref output"
+          exit 1
+        fi
+        # A load pulls, up to 3 attempts that share one 300 s budget: a pull that fails on a dropped
         # connection starts again with the layers already unpacked, a pull that is merely slow runs to
         # the cap and ends the job (the backoff sleep is a retry delay, there is no event to wait for).
         start=$SECONDS ok=
         for attempt in 1 2 3; do
           left=$((300 - (SECONDS - start)))
           [ "$left" -gt 0 ] || break
-          if [ "$SEED" = true ]; then
-            timeout "$left" docker manifest inspect --insecure "$ref" >/dev/null && ok=1
-            break
-          fi
-          timeout "$left" docker pull -q "$ref" >/dev/null && { ok=1; break; }
+          timeout "$left" docker pull -q "$IMAGE" >/dev/null && { ok=1; break; }
           [ "$attempt" -eq 3 ] || sleep "${PULL_RETRY_DELAY:-5}"
         done
         if [ -n "$ok" ]; then
-          if [ "$SEED" != true ]; then
-            docker tag "$ref" "$TAG"
-            docker image inspect "$TAG" >/dev/null
-            echo "pulled $ref in $((SECONDS - start)) s"
-          fi
+          docker tag "$IMAGE" "$TAG"
+          docker image inspect "$TAG" >/dev/null
+          echo "pulled $IMAGE ($TAG) in $((SECONDS - start)) s"
           echo pulled=true >> "$GITHUB_OUTPUT"
-        elif [ "$SEED" = true ]; then
-          echo "::warning::registry has no $ref (or did not answer in $((SECONDS - start)) s); the seed job builds it"
         else
-          echo "::error::registry did not serve $ref in $((SECONDS - start)) s (cap 300 s); this job loads from the registry only (no cache restore, no build)"
+          echo "::error::registry did not serve $IMAGE ($TAG) in $((SECONDS - start)) s (cap 300 s); this job loads from the registry only (no cache restore, no build)"
           exit 1
         fi
     # The Actions cache is the loader for a run with no registry (a hosted runner, a fork); a seed run
@@ -182,22 +193,28 @@ runs:
         tests/docker.sh --build
     # Only a seed run pushes: every job that loads the image waits for it (tests.yml `image`), so a
     # load job never pushes, where twenty pushes of one tag at once were the 2026-11-25 burst. A
-    # failed push fails the seed job, since every load job behind it pulls from the registry and has
-    # no other source.
+    # push that leaves no tag fails the seed job, since every load job behind it pulls from the registry
+    # and has no other source. Runs that start together build one tag, and the registry may refuse the
+    # later push: the tag is there, so the seed is done. The digest is read back from the registry, as
+    # the copy it kept may be another run's build.
     - id: push
       if: inputs.seed == 'true' && steps.build.outcome == 'success'
       shell: bash
       env:
         TAG: ${{ steps.tag.outputs.tag }}
-        REF: ${{ steps.reg.outputs.ref }}
+        TAG_REF: ${{ steps.reg.outputs.tag-ref }}
+        PASSWORD: ${{ inputs.registry-password }}
       run: |
-        docker tag "$TAG" "$REF"
-        if timeout 600 docker push -q "$REF" >/dev/null; then
-          echo pushed=true >> "$GITHUB_OUTPUT"
-        else
-          echo "::error::push of $REF failed; the jobs behind the seed load from the registry only"
+        docker tag "$TAG" "$TAG_REF"
+        rc=0
+        timeout 600 docker push -q "$TAG_REF" >/dev/null || rc=$?
+        if ! ref=$("$GITHUB_ACTION_PATH/registry-digest.sh" "$TAG_REF"); then
+          echo "::error::the registry gives no digest for $TAG_REF after its push (exit $rc); the jobs behind the seed load from the registry only"
           exit 1
         fi
+        [ "$rc" = 0 ] || echo "the push ended $rc and the registry holds the tag, so its copy is the seed"
+        echo "$TAG_REF is $ref"
+        { echo "ref=$ref"; echo pushed=true; } >> "$GITHUB_OUTPUT"
     # The Actions cache is saved from a build unless the registry took the image (a seed run's
     # push): a 943 MB upload per build is the transfer this action exists to avoid, so only a build
     # on a runner with no registry (hosted) saves it, as that runner's one source.
