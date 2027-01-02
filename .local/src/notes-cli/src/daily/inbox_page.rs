@@ -515,7 +515,7 @@ fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str) -> String) -> Vec<S
                 name(n),
                 words.join(" "),
                 md::PRIORITIES[rank].0,
-                (today - since).num_days()
+                day::between(since, today)
             );
             found.push((rank, since, id, n.as_str(), line));
         }
