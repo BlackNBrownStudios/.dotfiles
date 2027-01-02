@@ -2,7 +2,7 @@
 //! setlink.rs), which queued items follow a returned one (chain_of), and the order native `place` writes (step_target,
 //! place_plan; src/queue/rowverbs.rs).
 
-use super::{hold, store, writers};
+use super::{hold, store};
 use fleet_base::json::{self, Value};
 use std::path::Path;
 
