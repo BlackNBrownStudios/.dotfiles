@@ -35,6 +35,11 @@ const MIRROR_REF: &str = "refs/stage-check/tip";
 /// An exit code: Err carries the code a failed step exits with, its reason already said.
 type R<T> = Result<T, i32>;
 
+/// The title project-stage-check files `target`'s rollup row under, the one `rollup` knows it by.
+pub(crate) fn rollup_title(target: &str) -> String {
+    format!("chore(stage): meet the {target} stage standard")
+}
+
 /// Say `msg` as this tool's error and give exit 2.
 fn die(msg: &str) -> i32 {
     crate::die("project-stage-check", 2, msg)

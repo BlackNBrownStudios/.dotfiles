@@ -83,7 +83,7 @@ fn die(code: i32, msg: impl std::fmt::Display) -> i32 {
 fn field(f: &Path, key: &str) -> String {
     std::fs::read(f).map_or_else(
         |_| String::new(),
-        |b| text::field_of(&String::from_utf8_lossy(&b), key),
+        |b| agent_core::line_value(&String::from_utf8_lossy(&b), key).to_string(),
     )
 }
 

@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use fleet_base::signals::{self, SIGHUP, SIGINT, SIGTERM};
 
-use crate::dispatch::sys::USER_SCOPE;
+use crate::child::USER_SCOPE;
 use crate::shepherd::sys::quiet;
 
 use super::engine::{die, last_line, stamp, Exit, Run, EXIT_NO_COMMIT, R};
@@ -456,7 +456,7 @@ impl Run {
         if lifted.is_empty() {
             crate::wake_signal::wake("store-sync pulled a change in queue/");
         } else {
-            crate::ask::sys::dispatch_release_wake(&format!(
+            crate::wake_signal::wake_release(&format!(
                 "store-sync pulled a hold release: {}",
                 lifted.replace('\n', " ")
             ));

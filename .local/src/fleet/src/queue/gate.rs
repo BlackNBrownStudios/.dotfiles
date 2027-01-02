@@ -335,7 +335,11 @@ impl<'a> Engine<'a> {
         }
         for t in keys {
             let h = self.e.hold("", &self.qtags[&t], "", "", false);
-            self.holds.insert(t, (h.why, h.dead));
+            let read = match self.dropped(&t).filter(|_| h.why.is_empty()) {
+                Some(why) => (why, true),
+                None => (h.why, h.dead),
+            };
+            self.holds.insert(t, read);
         }
         let mut ids: Vec<String> = tags
             .iter()
@@ -351,6 +355,17 @@ impl<'a> Engine<'a> {
             self.open.extend(r.open);
             self.unread |= r.unread;
         }
+    }
+
+    /// Why the `ask/` gate `t` never starts its row though its answer is one it names: that answer drops
+    /// the row (asks::drops), which reap closes (reconcile.rs other_answer).
+    /// Read off the board tag, never in asks::pending: an item's own `ask:<id>=<every option>` wakes the
+    /// session that asked on any answer, a drop too, and a bare `ask/<id>` has that same queue tag.
+    fn dropped(&self, t: &str) -> Option<String> {
+        let id = super::gatetag::ask_id(t).filter(|_| t.starts_with("ask/"))?;
+        let named = asks::answer_names(&self.w.asks, &id);
+        asks::drops(t, &named)
+            .then(|| format!("ask:{id} answered {}, which drops the row", named[0]))
     }
 
     /// The id of the row the queue item `slug` has, for a slug that is no row's id.
@@ -1109,6 +1124,34 @@ mod tests {
                 false
             ))
         );
+    }
+
+    #[test]
+    fn a_gate_answered_with_the_drop_it_names_is_dead_and_holds_an_item_taking_its_row() {
+        use crate::queue::writers::fixture::world;
+        let s = fleet_base::test_util::Scratch::new("gate-dropped");
+        let w = world(&s);
+        for (id, answer) in [("Dr1", "drop"), ("Mv1", "move")] {
+            fleet_base::test_util::write(
+                &w.asks.join(format!("game/{id}.md")),
+                &format!("id: {id}\nstatus: answered\nanswered_by: human\noptions: drop|move\nanswer: {answer}\n"),
+            );
+        }
+        let tags = ["ask/Dr1/drop/move", "ask/Dr1", "ask/Mv1/drop/move"].map(String::from);
+        let mut g = Engine::new(&w);
+        g.prepare(&tags);
+        let l = g.line("#ask/Dr1/drop/move").unwrap();
+        assert!(l.state == State::Dead, "{}", l.why);
+        assert_eq!(l.why, "ask Dr1 answered drop, which drops the row");
+        // NEGATIVE CONTROLS: a bare gate clears on any answer, and another option starts the row.
+        for t in ["ask/Dr1", "ask/Mv1/drop/move"] {
+            let l = g.line(t).unwrap();
+            assert!(l.state == State::Clear, "{t}: {}", l.why);
+        }
+        let mut t = Taken::with_rows(&w, &[("ar-1", Some(&["ask/Dr1/drop/move"]))], &[]);
+        t.g.prepare(&tags);
+        let (why, dead) = t.wait(&["ar-1".to_string()], &[]).unwrap();
+        assert!(dead, "{why}");
     }
 
     // A held hold/ gate waits, unless the hold grants it to the row's epic, as promote reads it.

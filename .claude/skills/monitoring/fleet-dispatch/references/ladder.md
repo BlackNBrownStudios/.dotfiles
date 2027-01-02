@@ -4,7 +4,7 @@ The model ladder: a cheaper harness and model earns work by its record. Trainee 
 
 ## Who a trainee takes
 
-- A queued row is offered first to the `trainee:` candidates in `lanes.yaml` when it is in a size band of `trainee: sizes` and either at a tier in `trainee: tiers` (default tier 1) or a tier-3 row the cleanup verdict accepts whose slug's cksum is a multiple of `tier3_share`; its kind opens a PR (not a plan, verify or review item); it has no model of its own and no ladder run before.
+- A queue item is offered first to the `trainee:` candidates in `lanes.yaml` when it is in a size band of `trainee: sizes` and either at a tier in `trainee: tiers` (default tier 1) or a tier-3 row the cleanup verdict accepts whose slug's cksum is a multiple of `tier3_share`; its kind opens a PR (not a plan, verify or review item); it has no model of its own and no ladder run before.
 - One model per harness gets it: of its pairs short of the promotion bar's sample in the row's class, the one with the most rated runs, so one pair reaches the bar.
 - Each harness is bound by its `projects` allowlist, its source's room (`kblab acct room --source`) and `max_waiting` waiting diffs (2 when unset). An approved diff waiting on CI holds no place.
 - A trainee's provider is a free key, so the public check (`public_why` in `trainee_gate.rs`) refuses a row whose repo is not in `DISPATCH_TRAINEE_REPOS`, whose words match that repo's `.githooks/sensitive-tokens.txt`, or that names a file the repo does not track. In a repo with a Cargo.toml or package.json it also refuses a row that names no file the sandbox can work (markdown, or shell and bats outside a cargo or npm tree), because the gateway sandbox builds no cargo or npm. `direct-land` rejects a diff that touches such a file.

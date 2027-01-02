@@ -561,7 +561,7 @@ impl Land {
     fn merge_of(&self, r: &str) -> Gate<String> {
         let dir = self.c.forge_pr(&["dir", r]).unwrap_or_default();
         let (fields, query) = ("state,mergeCommit", ".mergeCommit.oid // .state");
-        let crate::ask::sys::Ran { code: rc, out, err } =
+        let crate::child::Ran { code: rc, out, err } =
             self.c.forge(&["view", r, &dir, fields, query]);
         if !err.is_empty() {
             eprintln!("{err}");

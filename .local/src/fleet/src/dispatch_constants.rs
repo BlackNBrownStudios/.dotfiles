@@ -3,6 +3,8 @@
 //! of these has a second default in bash.
 //! constants [--name NAME]    all constants and settings as NAME TAB VALUE, or one value; unknown names refuse
 
+// mechanism: the program name fleet-dispatch says its lines as and is started by (ask reopen, land validate).
+pub const TOOL: &str = "fleet-dispatch";
 // mechanism: fixed grace before escalating stuck items or expiring budget parks.
 pub const DISPATCH_ORPHAN_HOURS: i64 = 72;
 
@@ -190,6 +192,26 @@ pub fn output(name: Option<&str>) -> Result<String, String> {
             .collect::<Vec<_>>()
             .join("\n")),
     }
+}
+
+/// logline: one journal line under fleet-dispatch's tag; a logger that fails drops it, as the
+/// bash's `|| :` did.
+pub fn logline(msg: &str) {
+    crate::child::run(
+        &["logger", "-t", TOOL, "--", msg],
+        &crate::child::Opt::silent(),
+    );
+}
+
+/// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
+/// else `$PROJECT_MAP_FILE` (`agent-core project map-file`), else the stowed one.
+pub fn map_path() -> std::path::PathBuf {
+    let set = |k: &str| crate::env_set(k).map(std::path::PathBuf::from);
+    set("DISPATCH_PROJECT_MAP")
+        .or_else(|| set("PROJECT_MAP_FILE"))
+        .unwrap_or_else(|| {
+            agent_core::session::home().join(".config/shared-hooks/project-map.json")
+        })
 }
 
 #[cfg(test)]

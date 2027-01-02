@@ -10,8 +10,8 @@
 use super::ladder::{harness_launcher, harness_map, harness_run_dbs, item_rollout};
 use super::op::{item, text_out, Ops};
 use super::sys::{self, EndPaths, TOOL};
+use crate::opencode_db;
 use crate::runtypes::RunTypes;
-use crate::session_outcomes::headless::opencode;
 use agent_core::paths::readable;
 use fleet_base::call::{need, say, Call};
 use fleet_base::json::{self, Value};
@@ -147,7 +147,7 @@ fn oc_end(ids: &[String], t: &str, p: &EndPaths, map: &Value) -> Option<String> 
     }) {
         let sql = format!("SELECT type, time_created, time_updated, json_extract(data, '$.finish') AS finish,\n        json_extract(data, '$.error.type') AS etype FROM session_message WHERE session_id = '{id}' ORDER BY seq");
         for db in dbs.iter().filter(|d| readable(Path::new(d))) {
-            let rows = match opencode::read(db, &sql) {
+            let rows = match opencode_db::read(db, &sql) {
                 Ok(rows) if rows.is_empty() => continue,
                 Ok(rows) => rows,
                 Err(e) => {

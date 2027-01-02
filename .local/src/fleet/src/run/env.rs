@@ -29,12 +29,18 @@ impl CallEnv {
         self.over.insert(k.into(), None);
     }
 
-    /// `$k` as a child of the call reads it, empty when unset.
-    pub fn get(&self, k: &str) -> String {
+    /// `$k` as a child of the call reads it, None when unset; an empty value is set.
+    pub fn var(&self, k: &str) -> Option<String> {
         match self.over.get(k) {
-            Some(v) => v.clone().unwrap_or_default(),
-            None => fleet_base::var(k),
+            Some(v) => v.clone(),
+            None => Some(fleet_base::var(k))
+                .filter(|v| !v.is_empty() || fleet_base::exported::var_os(k).is_some()),
         }
+    }
+
+    /// [`CallEnv::var`], empty when unset.
+    pub fn get(&self, k: &str) -> String {
+        self.var(k).unwrap_or_default()
     }
 
     /// [`CallEnv::get`], an empty value read as unset.
@@ -100,6 +106,9 @@ mod tests {
         env.set("RUN_ENV_D", "");
         assert_eq!(env.get("RUN_ENV_A"), "mine");
         assert_eq!(env.filled("RUN_ENV_B"), None);
+        assert_eq!(env.var("RUN_ENV_B"), None);
+        assert_eq!(env.var("RUN_ENV_C"), None);
+        assert_eq!(env.var("RUN_ENV_D"), Some(String::new()));
         let cmd = env.command("x");
         assert_eq!(given(&cmd, "RUN_ENV_A"), Some(Some("mine".into())));
         assert_eq!(given(&cmd, "RUN_ENV_B"), Some(None));

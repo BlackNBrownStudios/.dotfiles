@@ -9,7 +9,7 @@
 use super::closers::{self, BoardRow};
 use super::key_text;
 use super::sys::{self, TOOL};
-use crate::ask::sys::Opt;
+use crate::child::Opt;
 use crate::links_rules::open_rows;
 use fleet_base::call::say;
 use fleet_base::ere::Ere;

@@ -486,8 +486,10 @@ test("a failed proposals read does not say nothing is proposed", () => {
 // Since last night as /api/briefing sends it: the night's fields and `page`, its section
 // (home_view::night), built here the way it builds it.
 const area = (name, level, o) => ({ name, level, line: note(`${name} line`), details: [], link: "#fleet?s=failed", fix: null, ...o });
+// One clock read: two night() calls are the same window even when a second passes between them.
+const NIGHT_AT = now();
 function night(o = {}) {
-  const n = { at: now(), since: now() - 3600, since_label: { epoch: now() - 3600, text: "Thu 18:00" }, rows: [], ok_line: note("all 6 areas ok"), errors: [], ...o };
+  const n = { at: NIGHT_AT, since: NIGHT_AT - 3600, since_label: { epoch: NIGHT_AT - 3600, text: "Thu 18:00" }, rows: [], ok_line: note("all 6 areas ok"), errors: [], ...o };
   const bad = n.rows.some((r) => r.level === "bad");
   const parts = n.errors.map((e) => ({ kind: "line", runs: [{ text: note(e), tone: "warn" }] }));
   if (n.rows.length) parts.push({ kind: "table", pre: "", id: "home-night", hint: "", cols: [col("area", { lead: true }), col("state", { name: "level", pill: true }), col("what", { flex: 20 }), col("fix"), col("details", { clamp: true })],
@@ -559,7 +561,10 @@ test("a fix the queue already holds shows its item, and a new window offers fixe
   assert.match(html, /queued 20261106-fix-nightly/);
   assert.doesNotMatch(html, /data-fix=/, "a reload or the hub TUI does not queue it twice");
   const before = ctx.fetch;
+  const clock = Date.now;
+  Date.now = () => clock() + 1000; // the second read lands a second later, as it can on a busy runner
   let answer = night({ rows: [area("Nightly", "bad", { fix: { project: "agent-runtime", task: "Fix the nightly" } })] });
+  Date.now = clock;
   ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? answer : home()) });
   const tab = vm.runInContext("st.tab", ctx);
   try {

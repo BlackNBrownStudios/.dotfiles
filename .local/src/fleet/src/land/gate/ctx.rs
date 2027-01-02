@@ -1,17 +1,16 @@
 //! The landing a gate runs for, and what every step runs its programs with.
 
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 use super::Stop;
-use crate::dispatch::adopt::row_key;
-pub(crate) use crate::dispatch::key_text as text;
 use crate::kept::Ran;
 use crate::land::plumb::lastline;
 use crate::land::pr::Pr;
 pub(crate) use crate::queue::hold::has_word;
 use crate::queue::itemevent::chain_event;
+use crate::queue::items::row_key;
 use crate::rc_of;
+pub(crate) use fleet_base::json::key_text as text;
 use fleet_base::json::{self, Value};
 
 /// The land steps whose failure is no landing that stopped: a wrong checkout, an unfinished body and
@@ -233,9 +232,9 @@ impl Ctx {
     /// `agent-core forge <args>`, in process, its stdout less the trailing newline as a program's read
     /// gave it: a `dir` answer is a path, and a view's sha or state is matched whole (a merge commit
     /// read with its newline was no sha, so every earlier PR of a --partial item refused).
-    pub fn forge(&self, args: &[&str]) -> crate::ask::sys::Ran {
+    pub fn forge(&self, args: &[&str]) -> crate::child::Ran {
         let r = crate::forge_pr::call(args, &self.forge_sys());
-        crate::ask::sys::Ran {
+        crate::child::Ran {
             out: r.out.trim_end_matches('\n').to_string(),
             ..r
         }
@@ -420,19 +419,7 @@ fn answer(cmd: &Command, got: std::io::Result<std::process::Output>) -> (i32, St
 /// CMD fed TEXT on stdin: as [`run`]. A program that answers before it reads all of TEXT closes the pipe, and its
 /// exit is the answer.
 pub fn piped(cmd: &mut Command, text: &str) -> (i32, String, String) {
-    #[cfg(test)]
-    if let Some(o) = fleet_base::test_util::calls::ran(cmd) {
-        return answer(cmd, Ok(o));
-    }
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let got = fleet_base::spawn(cmd).and_then(|mut child| {
-        if let Some(mut w) = child.stdin.take() {
-            let _ = w.write_all(text.as_bytes());
-        }
-        child.wait_with_output()
-    });
+    let got = fleet_base::output_fed(cmd, text);
     answer(cmd, got)
 }
 

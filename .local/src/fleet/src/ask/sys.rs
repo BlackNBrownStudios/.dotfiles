@@ -3,163 +3,13 @@
 //! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
 use super::state;
+use crate::child::{run, Opt, Ran, EX_NO_RUN};
 use crate::store::{drop, set};
 use agent_core::asks::{find, Ask};
 use fleet_base::clock;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-
-/// The exit a child that could not start gives, as a shell does.
-pub const EX_NO_RUN: i32 = 127; // mechanism: sh's command-not-found exit
-/// The lowest exit that says the program did not run, not that it answered no.
-const EX_UNRUN: i32 = 126; // mechanism: sh's found-but-not-executable exit
-
-/// What a child printed on stdout, and how it ended.
-pub struct Ran {
-    pub code: i32,
-    pub out: String,
-    /// The child's stderr, kept only when `Opt::capture_err` asked for it.
-    pub err: String,
-}
-
-impl Ran {
-    pub fn ok(&self) -> bool {
-        self.code == 0
-    }
-
-    /// The program did not run, so it answered nothing: no shell or no such file (127), a lib it
-    /// sources would not load (127), not runnable (126), or a signal ended it (128 and up). One that
-    /// ran answers below that.
-    pub fn failed(&self) -> bool {
-        self.code >= EX_UNRUN
-    }
-
-    /// The stdout as lines, none empty.
-    pub fn lines(&self) -> Vec<&str> {
-        self.out.lines().filter(|l| !l.is_empty()).collect()
-    }
-}
-
-/// How a child runs: its stdin (none: /dev/null), whether its stderr is dropped or kept, the
-/// directory it runs in and the variables it gets beside this process's.
-#[derive(Default)]
-pub struct Opt<'a> {
-    pub stdin: Option<&'a str>,
-    pub quiet: bool,
-    /// Stdout dropped: a child that detaches work keeps a pipe open, and a read would wait on it.
-    pub mute: bool,
-    /// Stdout sent to this process's stderr (`cmd >&2`): what the child says is shown, never read.
-    pub err_out: bool,
-    pub capture_err: bool,
-    pub cwd: Option<&'a Path>,
-    pub env: &'a [(&'a str, &'a str)],
-}
-
-impl<'a> Opt<'a> {
-    pub fn quiet() -> Opt<'a> {
-        Opt {
-            quiet: true,
-            ..Opt::default()
-        }
-    }
-
-    /// Stderr and stdout both dropped: a child read only by its exit.
-    pub fn silent() -> Opt<'a> {
-        Opt {
-            quiet: true,
-            mute: true,
-            ..Opt::default()
-        }
-    }
-}
-
-impl Ran {
-    pub fn none(code: i32) -> Ran {
-        Ran {
-            code,
-            out: String::new(),
-            err: String::new(),
-        }
-    }
-}
-
-/// Run `words` (a program and its arguments); stdout captured, stderr passed through unless quiet. A test's held
-/// script answers it as it answers `fleet_base::output` (test_util::calls).
-pub fn run(words: &[&str], o: &Opt) -> Ran {
-    let Some((prog, args)) = words.split_first() else {
-        return Ran::none(EX_NO_RUN);
-    };
-    let mut cmd = Command::new(prog);
-    if let Some(d) = o.cwd {
-        cmd.current_dir(d);
-    }
-    cmd.args(args)
-        .envs(o.env.iter().copied())
-        .stdin(if o.stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(if o.mute {
-            Stdio::null()
-        } else if o.err_out {
-            err_pipe()
-        } else {
-            Stdio::piped()
-        })
-        .stderr(if o.capture_err {
-            Stdio::piped()
-        } else if o.quiet {
-            Stdio::null()
-        } else {
-            Stdio::inherit()
-        });
-    #[cfg(test)]
-    if let Some(o) = fleet_base::test_util::calls::ran(&mut cmd) {
-        return ran_of(o);
-    }
-    let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
-        return Ran::none(EX_NO_RUN);
-    };
-    // A thread feeds stdin, so a child that answers before it has read all of it cannot stall.
-    let feeder = o.stdin.and_then(|s| {
-        let (mut w, s) = (child.stdin.take()?, s.to_string());
-        Some(std::thread::spawn(move || {
-            let _ = w.write_all(s.as_bytes());
-        }))
-    });
-    let done = child.wait_with_output();
-    if let Some(t) = feeder {
-        let _ = t.join();
-    }
-    done.map_or(Ran::none(EX_NO_RUN), ran_of)
-}
-
-/// A finished child's exit (128 plus the signal that killed it), stdout and stderr.
-pub(crate) fn ran_of(o: std::process::Output) -> Ran {
-    use std::os::unix::process::ExitStatusExt;
-    Ran {
-        code: o
-            .status
-            .code()
-            .or_else(|| o.status.signal().map(|s| 128 + s))
-            .unwrap_or(1),
-        out: String::from_utf8_lossy(&o.stdout).into_owned(),
-        err: String::from_utf8_lossy(&o.stderr).into_owned(),
-    }
-}
-
-/// This process's stderr as a child's stdout; dropped when it cannot be shared.
-fn err_pipe() -> Stdio {
-    use std::os::fd::AsFd;
-    std::io::stderr()
-        .as_fd()
-        .try_clone_to_owned()
-        .map_or_else(|_| Stdio::null(), Stdio::from)
-}
 
 /// `run` with nothing else set.
 pub fn plain(words: &[&str]) -> Ran {
@@ -178,22 +28,6 @@ pub fn mem0(args: &[&str], o: &Opt) -> Ran {
     let mut words = vec![file.as_str()];
     words.extend_from_slice(args);
     run(&words, o)
-}
-
-/// A lifted hold starts back what it held: the wake, and a touch of fleet-dispatch's promote wake
-/// (DISPATCH_PROMOTE_WAKE, else the notes state's board.changed), which fleet-promote.path watches, so the board
-/// rows it readies are promoted now. Best effort, as the wake is.
-pub fn dispatch_release_wake(why: &str) {
-    crate::wake_signal::wake(why);
-    let f = agent_core::paths::state_dir("DISPATCH_PROMOTE_WAKE", "notes/board.changed");
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::File::options()
-        .create(true)
-        .append(true)
-        .open(&f)
-        .and_then(|w| w.set_modified(std::time::SystemTime::now()));
 }
 
 /// The sessions waiting on `ask`, the asker first.
@@ -548,19 +382,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_finished_child_reads_its_exit_or_128_plus_its_signal() {
-        use std::os::unix::process::ExitStatusExt;
-        let out = |raw| std::process::Output {
-            status: std::process::ExitStatus::from_raw(raw),
-            stdout: b"o".to_vec(),
-            stderr: b"e".to_vec(),
-        };
-        let r = ran_of(out(3 << 8));
-        assert_eq!((r.code, r.out.as_str(), r.err.as_str()), (3, "o", "e"));
-        assert_eq!(ran_of(out(9)).code, 137, "killed by signal 9");
-    }
-
-    #[test]
     fn defaults_fill_paths_and_earlier_keys_and_keep_quoted_edge_spaces() {
         let paths = vec![("home".to_string(), "/h".to_string())];
         let got = parse_defaults(
@@ -621,47 +442,10 @@ mod tests {
     }
 
     #[test]
-    fn a_program_that_could_not_run_is_not_a_no() {
-        assert!(Ran::none(EX_NO_RUN).failed());
-        assert!(Ran::none(128 + 9).failed());
-        assert!(!Ran::none(1).failed());
-        assert!(!Ran::none(0).failed());
-    }
-
-    #[test]
-    fn a_child_answers_on_stdout_and_reports_its_exit() {
-        let r = run(
-            &["sh", "-c", "cat; exit 3"],
-            &Opt {
-                stdin: Some("hello\n"),
-                ..Opt::default()
-            },
-        );
-        assert_eq!((r.code, r.out.as_str()), (3, "hello\n"));
-        assert_eq!(
-            run(&["no-such-program-here"], &Opt::default()).code,
-            EX_NO_RUN
-        );
-    }
-
-    #[test]
     fn a_command_line_splits_on_blanks_and_takes_more_words() {
         assert_eq!(
             with("agent-queue  --x", &["show"]),
             ["agent-queue", "--x", "show"]
         );
-    }
-
-    #[test]
-    fn a_big_stdin_does_not_stall_a_child_that_answers_at_once() {
-        let big = "x\n".repeat(400_000);
-        let r = run(
-            &["sh", "-c", "echo done"],
-            &Opt {
-                stdin: Some(&big),
-                ..Opt::default()
-            },
-        );
-        assert_eq!(r.out, "done\n");
     }
 }

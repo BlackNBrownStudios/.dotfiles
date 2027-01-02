@@ -1,5 +1,4 @@
 //! The state one settle_item carries, [`Settle`]: the bash's locals (st, it, end, why) that its helpers read by dynamic scope.
-use super::adopt::row_key;
 use super::ahead::after_cleared;
 use super::askhome::{ask_home, queue_on_ask, Wait};
 use super::board::item_ask;
@@ -21,6 +20,7 @@ use super::takeover::{item_with_branch_pr, pushed, takeover_branch};
 use crate::dispatch_constants::{
     setting, DISPATCH_ORPHAN_HOURS, PR_STATE_JSON, REAP_DIED_NOTE, REAP_WATCH_WAIT_S,
 };
+use crate::queue::items::row_key;
 use fleet_base::json::Value;
 
 use super::settle_tree::*;

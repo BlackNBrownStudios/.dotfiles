@@ -3,7 +3,7 @@
 //! off the holder it read days-old numbers as current (2026-12-07, ar-7982).
 
 use super::sys;
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::hosts;
 use fleet_base::call::{emit, say};
 

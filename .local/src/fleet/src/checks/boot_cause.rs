@@ -957,15 +957,15 @@ fn render(v: &Value, out: &mut Vec<String>) -> Result<(), String> {
             utc_stamp(last)?
         ));
     }
-    for e in crate::sessions::prs_store::each(json::index(v, "evidence")?)? {
+    for e in fleet_base::json::each_strict(json::index(v, "evidence")?)? {
         out.push(plus("  evidence: ", e)?);
     }
-    for g in crate::sessions::prs_store::each(json::index(v, "gaps")?)? {
+    for g in fleet_base::json::each_strict(json::index(v, "gaps")?)? {
         out.push(plus("  gap: ", g)?);
     }
     let log = json::index(v, "last_log")?;
     if log.truthy() {
-        for l in crate::sessions::prs_store::each(log)? {
+        for l in fleet_base::json::each_strict(log)? {
             out.push(plus("  | ", l)?);
         }
     }

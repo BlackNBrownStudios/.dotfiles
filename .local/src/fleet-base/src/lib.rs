@@ -114,6 +114,28 @@ pub fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::C
     busy_retry(BUSY_BUDGET, || cmd.spawn())
 }
 
+/// CMD fed TEXT on stdin, its output as [`output`] takes it. A program that answers before it reads all of
+/// TEXT closes the pipe, and its exit is the answer.
+pub fn output_fed(
+    cmd: &mut std::process::Command,
+    text: &str,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    #[cfg(any(test, feature = "fixtures"))]
+    if let Some(o) = test_util::calls::ran(cmd) {
+        return Ok(o);
+    }
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = spawn(cmd)?;
+    if let Some(mut w) = child.stdin.take() {
+        let _ = w.write_all(text.as_bytes());
+    }
+    child.wait_with_output()
+}
+
 /// `cmd.status()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {

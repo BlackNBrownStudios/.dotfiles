@@ -5,7 +5,7 @@
 //! worst first are that tool's `worst`, which the hub does not draw.
 
 use fleet_tools::outcome_rows;
-use fleet_tools::session_outcomes::headless::plain_id;
+use fleet_tools::outcome_rows::plain_id;
 
 use crate::session_actions::{argv, Runner};
 use crate::text::cap;
