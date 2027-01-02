@@ -724,8 +724,8 @@ mod tests {
         ] {
             let said = misuse(&args(bad)).unwrap_or("");
             assert!(said.starts_with(want), "{bad}: {said:?}");
+            assert_eq!(run(&args(bad)), 2, "{bad}");
         }
-        assert_eq!(run(&args("--json")), 2);
     }
 
     #[test]

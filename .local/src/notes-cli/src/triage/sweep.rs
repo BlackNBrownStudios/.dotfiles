@@ -716,10 +716,8 @@ mod tests {
     #[test]
     fn a_key_is_read_past_the_lines_leading_tags() {
         assert!(!keyed("#from/x just words"));
-        assert_eq!(
-            keyed("#from/x check(alert): disk full"),
-            Ere::new(BOARD_KEY_ERE).is_match("check(alert): disk full")
-        );
+        assert!(!keyed("#from/x check(alert): disk full"));
+        assert!(keyed("#from/x #high check(alert): disk-full prod firing"));
     }
 
     #[test]
@@ -782,7 +780,10 @@ mod tests {
         };
         assert_eq!(mark("a nicer menu"), (false, false));
         assert_eq!(mark("#from/s1 a nicer menu"), (true, false));
-        assert_eq!(mark("#from/s1 check(alert): disk full"), (false, false));
+        assert_eq!(
+            mark("#from/s1 check(alert): disk-full prod firing"),
+            (false, false)
+        );
         assert_eq!(mark("a nicer menu #Plan"), (false, true));
         assert_eq!(mark("a nicer menu #planned"), (false, false));
     }
