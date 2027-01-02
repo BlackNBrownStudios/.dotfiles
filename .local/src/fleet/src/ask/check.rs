@@ -117,12 +117,40 @@ pub fn settle(env: &Env, file: &Path, keep_err: bool) -> bool {
     answer::answer(env, "judge", a.get("id"), &[ans], !keep_err) == 0
 }
 
+/// Why the pending ask in `file` may not take `cmd` as its check, or None. With options a command
+/// that passes already is refused, as `post` refuses one: the pick is not the asker's.
+fn refusal(env: &Env, a: &Ask, file: &Path, cmd: &str) -> Option<String> {
+    let id = a.get("id");
+    if a.get("kind") == "approval" || !a.get("audit_of").is_empty() {
+        return Some(format!("agent-ask check: {id} is an approval or an audit, the human's own review; a check settles a question or gate"));
+    }
+    if let Some(floor) = floor(env, a, file, None) {
+        return Some(format!(
+            "agent-ask check: {id} {floor}, so only the human answers it"
+        ));
+    }
+    let wait = Wait {
+        kind: a.get("kind"),
+        options: a.get("options"),
+        question: a.get("question"),
+        context: a.get("context"),
+        blocker: a.get("blocker"),
+        check: cmd,
+    };
+    if let Some(why) = wait.refusal("check") {
+        return Some(why);
+    }
+    let host = env.ctx.s("FLEET_HOST");
+    (!a.get("options").is_empty() && passes(env, host, cmd)).then(|| {
+        format!("agent-ask check: {id} has options and its check passes on {host} already ({cmd}), so the pick stays the human's and the ask stays pending; agent-ask recommend {id} <option> '<the fact>' sets yours")
+    })
+}
+
 /// `agent-ask check <id> '<command>'`: give a pending ask the command that proves what it asks for
 /// is done, run on this machine, and settle it at once when it passes; assume-due runs it each pass
-/// after. On an ask with options a command that passes already is refused, as `post` refuses one: it
-/// proves no act since the ask, and the pick among the options is not the asker's. The asker that finds the act done gives the proof, not a claim (`recommend` records a
-/// claim, which leaves an ask the judge sent to the human waiting on them). A check that makes the ask a wait on a
-/// machine is refused as `post` refuses one (`heldwait`).
+/// after. The asker that finds the act done gives the proof, not a claim (`recommend` records a
+/// claim, which leaves an ask the judge sent to the human waiting on them). `refusal` says which checks
+/// an ask may not take.
 pub fn check(env: &Env, words: &[String]) -> Out {
     let bad = |m: &str, rc: i32| {
         eprintln!("{m}");
@@ -145,36 +173,10 @@ pub fn check(env: &Env, words: &[String]) -> Out {
             EX_MISSING,
         );
     }
-    if a.get("kind") == "approval" || !a.get("audit_of").is_empty() {
-        return bad(
-            &format!("agent-ask check: {id} is an approval or an audit, the human's own review; a check settles a question or gate"),
-            EX_BAD_CALL,
-        );
-    }
-    if let Some(floor) = floor(env, &a, &f, None) {
-        return bad(
-            &format!("agent-ask check: {id} {floor}, so only the human answers it"),
-            EX_BAD_CALL,
-        );
-    }
-    let wait = Wait {
-        kind: a.get("kind"),
-        options: a.get("options"),
-        question: a.get("question"),
-        context: a.get("context"),
-        blocker: a.get("blocker"),
-        check: cmd,
-    };
-    if let Some(why) = wait.refusal("check") {
+    if let Some(why) = refusal(env, &a, &f, cmd) {
         return bad(&why, EX_BAD_CALL);
     }
     let host = env.ctx.s("FLEET_HOST");
-    if !a.get("options").is_empty() && passes(env, host, cmd) {
-        return bad(
-            &format!("agent-ask check: {id} has options and its check passes on {host} already ({cmd}), so the pick stays the human's and the ask stays pending; agent-ask recommend {id} <option> '<the fact>' sets yours"),
-            EX_BAD_CALL,
-        );
-    }
     fm_set(&f, &[("check", cmd), ("host", host)]);
     env.changed();
     if settle(env, &f, true) {
