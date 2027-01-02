@@ -538,7 +538,7 @@ impl Pass {
             let size = fleet::budget::batch(&self.env, NAME, self.max).max(1) as usize;
             let end = (off + size).min(rows.len());
             let r = f(self, &rows[off..end]).err().unwrap_or(0);
-            if r == capped() && size > 1 {
+            if r == fleet_base::EX_CAPPED && size > 1 {
                 continue;
             }
             if r == fleet_base::EX_TEMPFAIL {
@@ -827,7 +827,7 @@ mod tests {
         let end = p.walk(&rows, |p, b| {
             sizes.push(b.len());
             let rc = call(sizes.len(), b.len());
-            if rc == capped() {
+            if rc == fleet_base::EX_CAPPED {
                 fleet::budget::batch_note(&p.env, NAME, true, b.len() as i64);
             }
             if rc == 0 {
@@ -843,10 +843,10 @@ mod tests {
     #[test]
     fn a_walk_asks_every_row_and_retries_a_capped_batch_smaller() {
         assert_eq!(walked("ok", |_, _| 0), (vec![4, 2], (false, false)));
-        let big = |_, n| if n > 2 { capped() } else { 0 };
+        let big = |_, n| if n > 2 { fleet_base::EX_CAPPED } else { 0 };
         assert_eq!(walked("cap", big), (vec![4, 2, 2, 2], (false, false)));
         // a row that caps alone is a failure, and the rows after it are still asked
-        let all = walked("alone", |_, _| capped());
+        let all = walked("alone", |_, _| fleet_base::EX_CAPPED);
         assert_eq!(all, (vec![4, 2, 1, 1, 1, 1, 1, 1], (true, false)));
     }
 

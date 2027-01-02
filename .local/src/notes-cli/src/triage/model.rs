@@ -2,7 +2,7 @@
 //! from an empty directory (so no repo's Stop hook answers in place of the model), and read the
 //! answer block back.
 
-use super::{capped, Pass, NAME};
+use super::{Pass, NAME};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -144,12 +144,12 @@ impl Pass {
         match rc {
             0 if sized => fleet::budget::batch_note(&self.env, NAME, false, n),
             0 => {}
-            _ if rc == capped() && sized => {
+            _ if rc == fleet_base::EX_CAPPED && sized => {
                 fleet::budget::batch_note(&self.env, NAME, true, n);
                 let next = fleet::budget::batch(&self.env, NAME, self.max);
                 return Err(self.cap(rc, &format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}")));
             }
-            _ if rc == capped() => {
+            _ if rc == fleet_base::EX_CAPPED => {
                 return Err(self.cap(
                     rc,
                     &format!("{label}: the call stopped at its per-call cap"),
@@ -367,12 +367,12 @@ mod tests {
 
     #[test]
     fn a_capped_call_halves_the_next_batch_but_not_for_an_ask() {
-        let (mut p, dir) = modelled("cap", &format!("exit {}", capped()), None);
+        let (mut p, dir) = modelled("cap", &format!("exit {}", fleet_base::EX_CAPPED), None);
         let own = p.cmd.clone();
         let asked = p.call_model("t.md", &[("rows", "one")], 8, "ask", Some(&own));
-        assert_eq!((asked, next_batch(&p)), (Err(capped()), 8));
+        assert_eq!((asked, next_batch(&p)), (Err(fleet_base::EX_CAPPED), 8));
         let routed = p.ask("t.md", &[("rows", "one")], 8, "route");
-        assert_eq!((routed, next_batch(&p)), (Err(capped()), 4));
+        assert_eq!((routed, next_batch(&p)), (Err(fleet_base::EX_CAPPED), 4));
         assert!(
             p.whys[1].ends_with("with 8 items; the next carries 4"),
             "{:?}",
