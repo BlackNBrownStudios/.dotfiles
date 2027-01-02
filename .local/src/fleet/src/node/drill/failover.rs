@@ -1,7 +1,7 @@
 //! `fleet-node drill failover [--taker HOST] [--dry-run]`: prove another peer can hold the fleet lease,
 //! then pin it back. It was the bash program `fleet-failover-drill`.
 //!
-//! The human runs it on the lease holder; an agent session is refused, since the drill moves the lease by
+//! The human runs it on the lease holder; any other caller is refused (`settings::not_the_human`), since the drill moves the lease by
 //! `fleet-lease pin`, which only the human runs. It pins the lease to the taker (pin renews on both
 //! machines, so the holder's singletons stop and the taker's start within a minute); nothing running is
 //! touched, because a session needs no lease. Then it checks, on the taker, that the lease is held, a
@@ -14,7 +14,9 @@
 
 use super::sleep_s;
 use crate::child::{run as sh, Opt, Ran};
+use crate::core_cli::settings::UNKNOWN_CALLER;
 use crate::node::Ctx;
+use agent_core::settings::NotHuman;
 use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::path::PathBuf;
@@ -192,23 +194,22 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
     checks.err().unwrap_or(0)
 }
 
-/// Err(1) unless a human runs the drill on the lease holder.
+/// Err(1) for an agent session, a caller nothing shows, or a machine that does not hold the lease.
 fn human_on_holder(d: &Drill) -> Result<(), i32> {
-    // Exit 1 is the only "no agent session": a verb that fails otherwise (no agent-core on PATH) refuses too.
+    // Exit 1 alone says neither (the human's run, or a unit's no agent started): a verb that fails otherwise (no agent-core on PATH) refuses too.
     let who = sh(
         &["agent-core", "settings", "agent-session"],
         &Opt::default(),
     );
-    if who.code == 0 {
+    let why = match who.code {
+        1 => None,
+        0 => Some(NotHuman::Session(who.out.trim_end_matches('\n').into()).to_string()),
+        UNKNOWN_CALLER => Some(NotHuman::Unknown.to_string()),
+        rc => Some(format!("cannot tell whether this is an agent session (agent-core settings agent-session exit {rc})")),
+    };
+    if let Some(why) = why {
         return Err(d.fail(&format!(
-            "an agent session ({}) never moves the lease: the human runs the drill (ask with capability: fleet-lease-pin)",
-            who.out.trim_end_matches('\n')
-        )));
-    }
-    if who.code != 1 {
-        return Err(d.fail(&format!(
-            "cannot tell whether this is an agent session (agent-core settings agent-session exit {}), so the drill moves nothing",
-            who.code
+            "{why}, and only the human moves the lease: they run the drill from their own shell on the holder (ask with capability: fleet-lease-pin)"
         )));
     }
     let (h, me) = (holder(), &d.me);

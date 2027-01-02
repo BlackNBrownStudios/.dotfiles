@@ -4,7 +4,7 @@ How the fleet picks the one machine that runs each singleton lane: `fleet-lease`
 
 ## Two leases
 
-- `fleet` holds the portable lanes. It is pinned (`FLEET_LEASE_PINNED`, default `fleet`): it stays on its holder, lapsed or not, until the human runs `fleet-lease pin <host>`. An agent session's pin is refused. No code moves it. The private overlay's `agentctl/lease-homes` lists the hosts the human pins to; nothing reads it to move the lease.
+- `fleet` holds the portable lanes. It is pinned (`FLEET_LEASE_PINNED`, default `fleet`): it stays on its holder, lapsed or not, until the human runs `fleet-lease pin <host>`. A pin by an agent session, or by a caller the process tree does not show, is refused. No code moves it. The private overlay's `agentctl/lease-homes` lists the hosts the human pins to; nothing reads it to move the lease.
 - `tools` holds the lanes that need what only some machines have. `fleet-node tools` lists what a machine lacks: rbw installed and unlocked, a codex login, ansible-playbook, the sops age key, each kubeconfig context in the overlay's `fleet/tools-contexts`, and each mount in `fleet/tools-mounts`. It has no pin: a free or lapsed `tools` lease goes to any machine `fleet-node tools` passes.
 - A lane picks its lease with `LEASE=fleet|tools` in its conf; no conf, no `SCOPE` or no `LEASE` is a singleton on `fleet`. The `tools` lanes are comms, fleet-budget, knowledge-engine, lfs-store, nightly-sync, product-metrics and release-state. lfs-store also needs the workstation's LFS store, which `fleet-node tools` does not check, so it works only while `tools` sits on the workstation.
 - comms keeps its dedup ledger per machine (`~/.local/state/notes-comms`), so its first run after `tools` moves may surface messages it already surfaced.

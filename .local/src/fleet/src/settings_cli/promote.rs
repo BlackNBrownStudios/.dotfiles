@@ -59,7 +59,7 @@ pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
     let s = cx.known(key)?;
     // a promote makes an override the default, so who may set the key may promote it; not logged as a
     // refused set or end, which it is not
-    if let Some(why) = s.refusal(key, &Cx::actor()) {
+    if let Some(why) = s.refusal(key) {
         return die(why);
     }
     let val = standing(&cx.live()?, key);

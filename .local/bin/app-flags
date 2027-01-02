@@ -121,7 +121,7 @@ cmd_set() {
     [[ "$old" != "$value" ]] || { echo "$app $name is already $value on $REF"; return 0; }
     # shellcheck disable=SC2001 # a whole-line replace by anchored pattern, not a substring
     new=$(sed "s/^$name=.*/$name=$value/" <<< "$cur")
-    # the test `settings` makes (its actor): exit 1 alone says no agent session
+    # exit 1 alone says no agent session, and 3 that nothing shows who runs it
     local rc=0
     [[ "${AGENT_AUDITED:-}" != "$PPID" ]] || agent-core settings agent-session > /dev/null || rc=$?
     if ((rc == 1)); then by=agent-web; else by=hand; fi

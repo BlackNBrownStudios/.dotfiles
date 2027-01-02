@@ -16,7 +16,7 @@ mod list;
 mod promote;
 
 use agent_core::settings::write::{self as w, Kept, NoRow, Row};
-use agent_core::settings::{self, Paths, Settings};
+use agent_core::settings::{self, NotHuman, Paths, Settings};
 
 const SETTINGS_USAGE: &str = include_str!("usage.txt");
 const TOOL: &str = "settings";
@@ -130,7 +130,8 @@ impl Cx {
 
     /// Who runs this: agent-web for a run by the hub's audited routes (AGENT_AUDITED is the runner's
     /// pid, this tool's parent, the same test as audit_append in lib/audit.sh) that carries no agent
-    /// session (kblab uses that runner too, and leaves its caller's session ids on), else hand.
+    /// session (kblab uses that runner too, for the caller it finds), else hand. It names the writer
+    /// and grants nothing: `Settings::refusal` decides.
     pub(crate) fn actor() -> String {
         let audited =
             fleet_base::var("AGENT_AUDITED") == std::os::unix::process::parent_id().to_string();
@@ -151,16 +152,17 @@ impl Cx {
         }
     }
 
-    /// Nothing when BY may change KEY; else the refusal logged, by agent-web or else the agent
-    /// session it came from, and its words.
+    /// Nothing when this run may change KEY; else the refusal logged, by the agent session it came from,
+    /// `unknown` when that is why (the process tree does not show who runs it; a locked key is refused to
+    /// everyone), or BY, and its words.
     fn allowed(&self, s: &Settings, key: &str, v: &str, by: &str) -> Result<(), Stop> {
-        let Some(why) = s.refusal(key, by) else {
+        let Some(why) = s.refusal(key) else {
             return Ok(());
         };
-        let who = if by == "agent-web" {
-            by.to_string()
-        } else {
-            settings::agent_session().unwrap_or_else(|| by.to_string())
+        let who = match settings::not_the_human() {
+            Some(NotHuman::Session(id)) => id,
+            Some(NotHuman::Unknown) if !s.locked(key) => "unknown".into(),
+            _ => by.into(),
         };
         self.log("refused", key, v, "", "", &who);
         die(why)

@@ -13,7 +13,7 @@
 mod ops;
 pub mod promote;
 pub mod write;
-pub use ops::{agent_session, live_rows, stale, text_if_there, AGENT_ENV};
+pub use ops::{agent_session, live_rows, not_the_human, stale, text_if_there, NotHuman, AGENT_ENV};
 pub use write::log;
 
 use crate::digits;
@@ -928,7 +928,7 @@ mod tests {
             s.check(KEY, "maybe").unwrap_err(),
             "runner.kick.ENABLED takes one of yes, no, not 'maybe'"
         );
-        assert_eq!(s.refusal(KEY, "hand"), None);
+        assert_eq!(s.refusal(KEY), None);
         assert!(!s.keys("runner").contains(&KEY));
         put("runners/kick.conf", "ENABLED='no '\n");
         assert_eq!(s.get(KEY).unwrap(), "no");
