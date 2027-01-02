@@ -39,7 +39,7 @@ pub struct Rule {
 ///                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
 ///                 handed:<slug> pr <n> when another open item names the open PR in its pr: or open_pr: or is its land step, or the PR's Item: lines name items none of which is a moved-on session's own (handed.rs handed_item), handed:row:<id> pr <n>
 ///                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
-///                [<landing wait: "after: <item>" (its chain), the item's validate wait or "failed <validate slug>", "GitHub's merge queue",
+///                [<landing wait: "after: <item>" (its chain), the item's validate wait or "failed <validate slug>", "GitHub's merge queue", "consent <id>", the human's yes its protected file waits on,
 ///                 or "base red, owned by <item>" (landing.rs pr_wait), or ->]
 ///                [<cron: yes when a recurring cron the session scheduled is still live (wakes.rs wake_facts), or ->]
 ///                [<merged PRs: work_blockers' 23rd, - here>]
@@ -459,8 +459,8 @@ fn open_bucket(f: &Facts) -> String {
     if let Some(v) = wait.strip_prefix("failed ") {
         return validate_failed_bucket(pr, v, item, dirty, in_pr);
     }
-    if wait != "-" {
-        return format!("WORKING PR #{pr} waiting on {wait}");
+    if let Some(b) = wait_bucket(pr, wait, f.ci()) {
+        return b;
     }
     if pr_left(item, pr, f.ci(), dirty, in_pr, f.job()) {
         let s = item.strip_prefix("moved:").unwrap_or(item);
@@ -483,6 +483,21 @@ fn open_bucket(f: &Facts) -> String {
         "NONE" => format!("STALLED PR #{pr} open, no checks, not merged"),
         _ => format!("STALLED PR #{pr} green, not merged"),
     }
+}
+
+/// The bucket of an open PR's landing wait (pr_wait), or None when it waits on nothing.
+fn wait_bucket(pr: &str, wait: &str, ci: &str) -> Option<String> {
+    if wait == "-" {
+        return None;
+    }
+    // Only the human's yes lands it, so a nudge to merge it is noise (agent-23, PR #7086, ar-12226).
+    Some(match wait.strip_prefix("consent ") {
+        Some(id) => {
+            let ci = if ci == "PASS" { "green" } else { "open" };
+            format!("NEEDS PR #{pr} {ci}, not merged: its protected file waits on pending ask {id}")
+        }
+        None => format!("WORKING PR #{pr} waiting on {wait}"),
+    })
 }
 
 /// An open draft PR whose CI is green or unknown: a draft is not for merging, so it is no
@@ -1257,6 +1272,16 @@ pub(crate) mod tests {
         assert_eq!(
             w("failed v-1", "own:s,t"),
             "STALLED PR #9 failed validation (v-1): fix its findings (agent-queue show s) and push"
+        );
+        // a green PR held on a pending protected-file ask waits on the human, not the session
+        assert_eq!(
+            w("consent XIurjr", "own:s"),
+            "NEEDS PR #9 green, not merged: its protected file waits on pending ask XIurjr"
+        );
+        // an agent's answered ask hold (proof.rs ask_hold) stays the session's, not the human's
+        assert_eq!(
+            w("ask eD0bNA, answered", "own:s"),
+            "WORKING PR #9 waiting on ask eD0bNA, answered"
         );
     }
 

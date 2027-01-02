@@ -1,0 +1,6 @@
+# cargo-deny's settings for this workspace, read by tests/advisories.sh (~/.local/src/docs/rust-advisories.md).
+# An exception is one advisory ID with the reason it cannot be fixed by an upgrade and the work that removes it.
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no safe version and no known fault; removed when the crates move to jiff or time (a row on the agent-runtime board)" },
+]

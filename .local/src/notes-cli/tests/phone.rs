@@ -2,6 +2,11 @@
 //! the exit 3 miss that leaves the note byte-identical, two adds started together, carry-over by
 //! `notes today` and the `notes doctor` lines (phone section, daily headings).
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use agent_core::day;
 use agent_core::scratch::Scratch;
 use std::fs;

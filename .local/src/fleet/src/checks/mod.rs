@@ -9,6 +9,7 @@ pub mod boot_cause;
 pub mod pool_failures;
 pub mod provider_status;
 pub mod runner_dark;
+mod store_churn;
 pub mod store_sync_age;
 pub mod tailnet_key_expiry;
 pub mod token_expiry;

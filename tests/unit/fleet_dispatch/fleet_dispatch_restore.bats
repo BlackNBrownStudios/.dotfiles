@@ -209,7 +209,7 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   compgen -G "$FLEET_SSH_WEDGED_DIR/*" >/dev/null || fail "a call past its deadline left no wedge mark"
 }
 
-# ar-8320: a worker's close wakes the holder's kick itself (dispatch_wake_holder) and marks it there, so the minute
+# ar-8320: a worker's close wakes the holder's kick itself (wake_holder) and marks it there, so the minute
 # record that reads the same close wakes nothing more; a close the worker could not bring still wakes.
 # ar-6548: a worker's close wakes only its own dispatch dir, where no kick runs, so the holder's minute record
 # carries it to a wake here; 18 of the 91 closes no kick read within 60 s on 2026-11-28 were razer-laptop's.
@@ -225,7 +225,7 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   local f="$HOME/.local/state/notes/ingest.jsonl" wake="$FLEET_DISPATCH_DIR/.wake"
   echo '{"ts":"2026-11-28T10:01:00.000000000-08:00","action":"item-moved","to":"done","stage":"queue","item":"a"}' > "$f"
   # The worker's own call, as fleet-host-run runs it on the holder, a moment after the close's line.
-  run bash -c '. "$1" && dispatch_wake_worker hp "$(date -d 2026-11-28T10:01:00.5-08:00 +%s%N)" "hp: item-moved a"' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh"
+  run agent-core dispatch-wake worker hp "$(date -d 2026-11-28T10:01:00.5-08:00 +%s%N)" "hp: item-moved a"
   assert_success
   run cat "$wake"
   assert_output --regexp '^[0-9]+ hp: item-moved a$'
@@ -243,7 +243,7 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" record
   [ ! -e "$wake" ] || fail "record woke twice for one close: $(cat "$wake")"
   # A worker name that is not a file name marks nothing.
-  run bash -c '. "$1" && dispatch_wake_worker ../x 99999999999999999 why' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh"
+  run agent-core dispatch-wake worker ../x 99999999999999999 why
   [ ! -e "$SANDBOX/x.woke" ] || fail "a worker name wrote outside the cursor dir"
 }
 

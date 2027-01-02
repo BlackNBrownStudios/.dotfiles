@@ -169,8 +169,8 @@ mod tests {
 
     #[test]
     fn a_file_over_36_hours_old_trips_the_stale_check_and_a_fresh_one_does_not() {
-        let read = |gen: i64| Reading {
-            file: Some(std::sync::Arc::new(parse(&fixture(gen)).unwrap())),
+        let read = |generated: i64| Reading {
+            file: Some(std::sync::Arc::new(parse(&fixture(generated)).unwrap())),
             ..Default::default()
         };
         let old = stale_problems(&read(NOW - 40 * 3600), NOW);

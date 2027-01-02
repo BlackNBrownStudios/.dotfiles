@@ -149,14 +149,20 @@ fn line_args(mut argv: Vec<String>, verb: &str, a: &Args) -> Vec<String> {
 
 /// A line of a store with no project: the outbox, or the captures, whose noun is `notes inbox`.
 fn own_line(d: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
-    let (store, verb) = d.name.split_once('-').unwrap();
+    let (store, verb) = d
+        .name
+        .split_once('-')
+        .expect("every own_line action is <store>-<verb>");
     let noun = if store == "captures" { "inbox" } else { store };
     let argv = sa::argv(&["notes", noun, verb, "--exact"]);
     Ok(one(line_args(argv, verb, a)))
 }
 
 fn inbox_line(d: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
-    let verb = d.name.strip_prefix("inbox-").unwrap();
+    let verb = d
+        .name
+        .strip_prefix("inbox-")
+        .expect("every inbox_line action is inbox-<verb>");
     let mut argv = sa::argv(&["notes"]);
     if let Some(profile) = a.get("profile") {
         argv.extend(sa::argv(&["--profile", profile]));

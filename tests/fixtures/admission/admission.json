@@ -291,6 +291,16 @@
       "reason": "a closed row for a PR already merged is a record, not new work, so triage has nothing to decide; without it a session or hand-queued item's PR is named by no row and hub releases check reds on it (ar-10649).",
       "owner": "human",
       "active": true
+    },
+    {
+      "id": "notes-gate-ask",
+      "layer": "notes-cli",
+      "who": "any agent row held on an ask (#ask/<id>[/<option>]), on either filing door",
+      "trigger": "agent-queue gate reads each #ask/ gate of the row as pending, or as clear by an option the gate names; a bare #ask/<id> already answered is no trigger",
+      "skips": "evidence gate, kind check",
+      "reason": "the row starts only on the human's answer, and kept in improvements.md the answer releases nothing (ask OXXNbh, ar-13504)",
+      "owner": "human",
+      "active": true
     }
   ]
 }

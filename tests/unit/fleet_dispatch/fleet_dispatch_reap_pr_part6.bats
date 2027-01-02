@@ -144,6 +144,22 @@ load 'fleet_dispatch_reap_pr'
   assert_output 1
   run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
   assert_output 1
+  # What ended it may have passed: an hour on, the same merge is tried again, once (2026-12-31, #8265: its item stayed open 11 hours).
+  local hour=$(( $(date +%s) - 3700 ))
+  sed -i "1s/^[0-9]*/$hour/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  run cmd_reap
+  run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
+  assert_output 1   # NEGATIVE CONTROL: stuck an hour, its last start is not an hour old
+  agent-queue set fix-crash "headless_at=$hour" >/dev/null
+  run cmd_reap
+  assert_success
+  run cmd_reap
+  run grep -c -- '--unit fleet-land-fix-crash .* -- agent-land 12 --repo o/game --item fix-crash$' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
+  run grep -c 'queue item fix-crash: headless agent-land of PR o/game#12 merged at .* started again, hourly until it does' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  # The hold keeps its clock through the try, so the human is still asked at DISPATCH_ORPHAN_HOURS.
+  assert_equal "$(head -n1 "$FLEET_DISPATCH_DIR/stuck/fix-crash" | cut -d' ' -f1)" "$hour"
 }
 
 # ar-11665: a PR got its one headless agent-land at its head; that try failed,

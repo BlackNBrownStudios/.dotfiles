@@ -510,6 +510,22 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   z="$(grep -rl "za (a) closed failed" "$HOME/.agent/asks" | awk 'NR<=1')"
   grep -q "^recommend: drop" "$z"
   grep -qx "options: retry|drop" "$z"
+  # Tries that do not read recommend nothing: no ask until they do (ar-13447).
+  export DISPATCH_FIX_TRIES=2 FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  mkdir -p "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  "$AQ" add --project game --from shepherd --slug ua "a"
+  legacy ub "after: ua" --project game --from shepherd "b"
+  "$AQ" set ua row=game:gm-6
+  "$AQ" move ua done --status failed >/dev/null
+  run "$AQ" settle-after ua
+  assert_failure 1
+  assert_output --partial "verdicts.jsonl could not be read"
+  assert_output --partial "no ask is filed for the 1 items after it"
+  [ -z "$(field "$(item queued ub)" dead_ask)" ]
+  rmdir "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run "$AQ" settle-after ua
+  assert_success
+  grep -q "^recommend: retry" "$HOME/.agent/asks/game/$(field "$(item queued ub)" dead_ask).md"
   # An ask filed before ar-10081 and answered keep leaves the waits and takes the stamp off, so the next settle asks again.
   "$AQ" add --project game --from shepherd --slug ka "a"
   "$AQ" add --project game --from shepherd --slug ko "other"

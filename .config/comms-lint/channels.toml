@@ -58,6 +58,8 @@ max_buzz_day = 2
 top = 3
 repage_after_min = 1440
 repage_before_min = 20160
+# A pass is skipped while the asks and waiting sessions in the fleet state are unchanged, for at most this long (hub needs --due).
+rebuild_max_min = 10
 
 # A push to the phone. The lock screen shows the title and about two lines.
 [channel.page]

@@ -231,12 +231,7 @@ pub(super) fn starved(pass: &mut Pass, _words: &[&str]) -> Result<i32, String> {
 pub(super) fn hosts_live(pass: &mut Pass, words: &[&str]) -> Result<i32, String> {
     let json = words.contains(&"--json");
     let cfg = crate::hosts::Cfg::from_env();
-    match &cfg.timing {
-        Ok(t) => {
-            crate::hosts::fetch(&cfg, t.fetch_secs);
-        }
-        Err(e) => say(sys::TOOL, e),
-    }
+    crate::hosts::fetch(&cfg, crate::hosts::FETCH_SECS);
     if !json {
         lease_status();
     }
