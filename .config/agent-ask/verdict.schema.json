@@ -142,7 +142,7 @@
                 "type": "boolean"
               }
             },
-            "description": "A listed past disagreement covers this same decision"
+            "description": "The answer goes against what the human decided before: a listed past disagreement covers this same decision, or the act breaks an earlier answer, wish or rule of theirs"
           },
           "fleet-scope": {
             "type": "object",
@@ -160,7 +160,7 @@
                 "type": "boolean"
               }
             },
-            "description": "The answer adds a machine, host or role to the fleet, or breaks a rule the human set"
+            "description": "The answer adds a machine, host or role to the fleet, or gets past a hold, pause, stop or deny rule the human set that is still in force"
           },
           "ci-capacity": {
             "type": "object",

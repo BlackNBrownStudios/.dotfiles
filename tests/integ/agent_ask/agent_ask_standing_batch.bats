@@ -160,13 +160,24 @@ batch_ask() {
   f="$("$AGENT_ASK" post --project demo --kind approval 'approve f?')"
   g="$(batch_ask demo fleet 'audit g?' yes)"
   printf 'audit_of: %s\n' "$a" >> "$(ask_file "$g")"
-  local h i
+  local h i id
   h="$(batch_ask demo fleet 'cut h?' yes)"
   printf 'judge_rule: takes-away\n' >> "$(ask_file "$h")"
   i="$(batch_ask demo fleet 'host i?' yes)"
   printf 'judge_rule: fleet-scope\n' >> "$(ask_file "$i")"
+  # a judge's answer that went against an earlier one is listed to reverse, until the human has
+  local j k now; now="$(date +%Y-%m-%dT%H:%M:%S%z)"
+  j="$(batch_ask demo repo 'move j?' yes)"
+  k="$(batch_ask demo repo 'move k?' yes)"
+  for id in "$j" "$k"; do
+    sed -i 's/^status: pending/status: answered/' "$(ask_file "$id")"
+    printf 'answered_by: judge\nanswered_at: %s\nanswer: yes\njudge: take-recommend\njudge_met: against-precedent reversible\n' "$now" >> "$(ask_file "$id")"
+  done
+  "$AGENT_ASK" answer --by human "$k" no
   run "$AGENT_ASK" batch
   assert_success
+  assert_output --partial "$j"$'\tdemo\tyes\tAnswered for you: move j?'
+  refute_output --partial "$k"
   assert_output --partial "$i"
   assert_output --partial "$h"
   assert_output --partial "$a"

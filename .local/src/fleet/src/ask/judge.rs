@@ -496,7 +496,9 @@ struct Decided {
 
 /// The call and the rule the verdict gives before the floor looks at it: an approval is never
 /// answered, only scored, under the gate rule, or under takes-away, which keeps its
-/// `judge_human_only` and keeps `batch --take` off it.
+/// `judge_human_only` and keeps `batch --take` off it. An ask that only goes against what the human
+/// decided before takes its recommendation under its type, so the type's own cell still decides
+/// whether that goes out; with an answer of the judge's own beside it, the human picks.
 fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
     let (rule, answer) = (v("rule"), v("answer"));
     if ask.get("kind") == "approval" {
@@ -508,6 +510,10 @@ fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
         return ("human".into(), kept.into());
     }
     if v("answerable") != "true" {
+        let rec = ask.get("recommend");
+        if v("past_only") == "true" && !rec.is_empty() && (answer.is_empty() || answer == rec) {
+            return ("take-recommend".into(), v("type"));
+        }
         return ("human".into(), rule);
     }
     if !answer.is_empty() {
@@ -882,6 +888,29 @@ mod tests {
         assert_eq!(call(rec, "true", ""), t("take-recommend", "t"));
         assert_eq!(call("", "true", ""), t("human", "grounded"));
         assert_eq!(call(rec, "false", "no"), t("human", "t"));
+    }
+
+    #[test]
+    fn an_ask_held_only_by_a_past_decision_takes_its_recommendation_under_its_type() {
+        let call = |ask: &str, past_only: &str, answer: &str| {
+            let v = |k: &str| match k {
+                "rule" => "against-precedent".to_string(),
+                "answerable" => "false".to_string(),
+                "past_only" => past_only.to_string(),
+                "type" => "ship_deploy".to_string(),
+                "answer" => answer.to_string(),
+                _ => String::new(),
+            };
+            first_call(&Ask::parse(ask), &v)
+        };
+        let t = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let (rec, human) = ("recommend: yes\n", t("human", "against-precedent"));
+        let take = t("take-recommend", "ship_deploy");
+        assert_eq!(call(rec, "true", ""), take);
+        assert_eq!(call(rec, "true", "yes"), take);
+        assert_eq!(call(rec, "true", "no"), human);
+        assert_eq!(call("", "true", ""), human);
+        assert_eq!(call(rec, "false", ""), human);
     }
 
     #[test]

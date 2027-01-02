@@ -135,6 +135,48 @@ pub fn rows(root: &Path, scope: Scope, f: &Filter, now: u64) -> Vec<String> {
         .collect()
 }
 
+/// A judge's answer that went against what the human decided before, which they can still reverse.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PastRuling {
+    pub id: String,
+    pub project: String,
+    pub answer: String,
+    pub question: String,
+}
+
+/// The [`PastRuling`]s since the start of yesterday, newest first: the batch and the briefing list
+/// them. One the human has reviewed (kept or overridden; `none` is silence) is off the list, and a
+/// standing order's answer was never the judge's.
+pub fn past_rulings(root: &Path, now: i64) -> Vec<PastRuling> {
+    let since = clock::local_day(now - 86_400);
+    let mut asks: Vec<Ask> = files(root, Scope::All)
+        .iter()
+        .filter_map(|p| Ask::read(p))
+        .filter(|a| past_ruling(a, &since))
+        .collect();
+    asks.sort_by(|a, b| b.get("answered_at").cmp(a.get("answered_at")));
+    let got = |a: &Ask, k: &str| a.get(k).to_string();
+    asks.iter()
+        .map(|a| PastRuling {
+            id: got(a, "id"),
+            project: got(a, "project"),
+            answer: got(a, "answer"),
+            question: got(a, "question"),
+        })
+        .collect()
+}
+
+fn past_ruling(a: &Ask, since: &str) -> bool {
+    a.get("status") == "answered"
+        && a.get("answered_by") == "judge"
+        && a.get("standing_order").is_empty()
+        && a.get("judge_met")
+            .split_whitespace()
+            .any(|c| c == crate::judge::PAST_RULING)
+        && matches!(a.get("judge_override"), "" | "none")
+        && a.get("answered_at") >= since
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +317,30 @@ mod tests {
                 keep(&ask(&format!("status: answered\ndelivery: {d}\n")), &alone),
                 "{d}"
             );
+        }
+    }
+
+    #[test]
+    fn a_past_ruling_is_a_judges_answer_against_an_earlier_one_until_the_human_reviews_it() {
+        let took = "status: answered\nanswered_by: judge\nanswered_at: 2026-12-02T09:00:00-0800\n\
+                    judge_met: against-precedent reversible\n";
+        let on = |base: &str, more: &str| past_ruling(&ask(&format!("{base}{more}")), "2026-12-01");
+        assert!(on(took, ""));
+        assert!(on(took, "judge_override: none\n"));
+        for more in [
+            "judge_override: kept\n",
+            "judge_override: no\n",
+            "standing_order: s1\n",
+        ] {
+            assert!(!on(took, more), "{more}");
+        }
+        for (was, is) in [
+            ("answered_by: judge", "answered_by: human"),
+            ("status: answered", "status: pending"),
+            ("against-precedent ", ""),
+            ("2026-12-02", "2026-11-30"),
+        ] {
+            assert!(!on(&took.replace(was, is), ""), "{is}");
         }
     }
 

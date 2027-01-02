@@ -238,6 +238,10 @@ fn widest<'a>(ds: &'a [Value], levels: &[String]) -> &'a Value {
 /// harm reaches someone who was not asked, outside the fleet or in the work that loses something.
 const HUMAN_ONLY: [&str; 2] = ["external", "takes-away"];
 
+/// The human criterion an undoable ask's recommendation may go against (`past_only`, `first_call`):
+/// what they decided before. The answer is listed for them to reverse (`ask::list::past_rulings`).
+pub const PAST_RULING: &str = "against-precedent";
+
 /// The first evidence said for a `HUMAN_ONLY` criterion met or a `reversible` not met, over the
 /// decisions.
 fn human_only_said(ds: &[Value]) -> Value {
@@ -298,6 +302,9 @@ pub fn derive(reply: &str) -> Option<Value> {
         .or_else(|| needed.iter().find(|c| !holds(c)));
     let top = widest(ds, &levels);
     let human_only = HUMAN_ONLY.iter().any(|c| holds(c)) || !holds("reversible");
+    let past_only = holds(PAST_RULING)
+        && human.iter().all(|c| c == PAST_RULING || !holds(c))
+        && needed.iter().all(|c| holds(c));
     let evidence = rule_said(ds, by, is_human);
     let human_only_evidence = if human_only {
         human_only_said(ds)
@@ -314,6 +321,7 @@ pub fn derive(reply: &str) -> Option<Value> {
     Some(Value::obj(vec![
         ("rule", by.map_or_else(|| v.at("type").clone(), |b| s(b))),
         ("answerable", Value::Bool(by.is_none())),
+        ("past_only", Value::Bool(past_only)),
         ("type", v.at("type").clone()),
         ("met", s(&met_all.join(" "))),
         ("evidence", evidence),
@@ -655,7 +663,7 @@ mod tests {
         let v = derive(&ok).unwrap();
         assert_eq!(
             v.to_json(),
-            r#"{"rule":"session_status","answerable":true,"type":"session_status","met":"reversible grounded","evidence":"grounded ev","level":"repo","level_evidence":"repo ev","human_only":false,"human_only_evidence":"","reason":"r","answer":"","settled_by":""}"#
+            r#"{"rule":"session_status","answerable":true,"past_only":false,"type":"session_status","met":"reversible grounded","evidence":"grounded ev","level":"repo","level_evidence":"repo ev","human_only":false,"human_only_evidence":"","reason":"r","answer":"","settled_by":""}"#
         );
         let ext = format!(
             "{{\"type\":\"t\",\"decisions\":[{},{}]}}",
@@ -714,6 +722,24 @@ mod tests {
             assert_eq!(v.at("rule").text(), "reversible");
             assert_eq!(v.at("answerable"), &Value::Bool(false));
             assert_eq!(v.at("human_only"), &Value::Bool(true));
+        }
+        // what they decided before, alone on an act that can be undone, is the one that may yield
+        let met = |d: &str, c: &str| {
+            d.replacen(
+                &format!("\"{c}\":{{\"met\":false"),
+                &format!("\"{c}\":{{\"met\":true"),
+                1,
+            )
+        };
+        let past_only = |d: &str| derive(&one(d)).unwrap().at("past_only").truthy();
+        let past = met(&clear, PAST_RULING);
+        assert!(past_only(&past) && !past_only(&clear));
+        assert!(!past_only(&met(&irreversible, PAST_RULING)));
+        for c in words("HUMAN_CRITERIA") {
+            if c != PAST_RULING {
+                assert!(!past_only(&met(&past, &c)), "{c}");
+                assert!(!past_only(&format!("{past},{}", met(&clear, &c))), "{c}");
+            }
         }
         // grounded is noted, never a stop
         let ungrounded = clear.replacen(

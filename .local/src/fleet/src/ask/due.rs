@@ -1292,7 +1292,9 @@ fn batch_take(env: &Env, file: &str) {
 pub(crate) const SHEET_Q: &str = "Decision sheet:";
 
 /// Today's batch rows, `<day> TAB id TAB project TAB recommend TAB question`: each pending ask the
-/// judge levelled below critical, that is no audit. An approval is listed but never answered.
+/// judge levelled below critical, that is no audit. An approval is listed but never answered. Then
+/// each judge's answer against what the human decided before ([`list::past_rulings`]), for them to
+/// reverse; `--take` skips it, being answered.
 fn batch_cut(env: &Env, today: &str) -> String {
     let rows = list::rows(
         &env.root,
@@ -1308,15 +1310,23 @@ fn batch_cut(env: &Env, today: &str) -> String {
         let c: Vec<&str> = r.split('\t').collect();
         let col = |i: usize| c.get(i - 1).copied().unwrap_or("");
         if list::batched(&r) {
-            let q: String = col(6)
-                .chars()
-                .map(|ch| if matches!(ch, '\t' | '\n') { ' ' } else { ch })
-                .take(300)
-                .collect();
+            let q = batch_q(col(6));
             text += &format!("{today}\t{}\t{}\t{}\t{q}\n", col(1), col(2), col(11));
         }
     }
+    for p in list::past_rulings(&env.root, env.now()) {
+        let q = batch_q(&format!("Answered for you: {}", p.question));
+        text += &format!("{today}\t{}\t{}\t{}\t{q}\n", p.id, p.project, p.answer);
+    }
     text
+}
+
+/// A question as one batch cell.
+fn batch_q(q: &str) -> String {
+    q.chars()
+        .map(|ch| if matches!(ch, '\t' | '\n') { ' ' } else { ch })
+        .take(300)
+        .collect()
 }
 
 #[cfg(test)]
