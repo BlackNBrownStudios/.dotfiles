@@ -20,6 +20,23 @@ const HUMAN: &str = r#"{"kind":"human"}"#;
 const UNKNOWN: &str = r#"{"kind":"unknown"}"#;
 const AGENT: &str = r#"{"kind":"session","claude":true,"session":"s-1"}"#;
 
+/// `built` as the program of a checkout, which fleet-node finds from its own path: a hard link, so the tree
+/// is beside the build, in cargo's folder for a test's files. Its fleet-host-run reaches no machine.
+fn in_checkout(built: &Path, tag: &str) -> PathBuf {
+    let local = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("lease-{tag}/.local"));
+    for dir in ["lib", "bin", "src/target/release"] {
+        std::fs::create_dir_all(local.join(dir)).unwrap();
+    }
+    write_exec(&local.join("bin/fleet-host-run"), "#!/bin/sh\nexit 0\n");
+    let exe = local.join("src/target/release/fleet-node");
+    // One an earlier run linked is an older build.
+    if exe.exists() {
+        std::fs::remove_file(&exe).unwrap();
+    }
+    std::fs::hard_link(built, &exe).unwrap();
+    exe
+}
+
 struct Fleet(Scratch);
 
 impl Fleet {
@@ -36,7 +53,11 @@ impl Fleet {
                 built.display()
             );
             std::fs::create_dir_all(f.0.join("bin")).unwrap();
-            symlink(built, f.0.join("bin").join(name)).unwrap();
+            let run = match name {
+                "fleet-node" => in_checkout(&built, tag),
+                _ => built,
+            };
+            symlink(run, f.0.join("bin").join(name)).unwrap();
         }
         for r in ["origin.git", "backup.git"] {
             git(&*f.0, &["init", "-q", "--bare", "-b", "master", r]);

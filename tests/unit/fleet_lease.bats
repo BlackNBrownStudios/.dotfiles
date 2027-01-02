@@ -55,7 +55,7 @@ pinned() {
   for r in "$ORIGIN" "$BACKUP"; do
     tree=$(printf 'holder=%s\nexpires=%s\n' "$2" $((FLEET_LEASE_NOW + 300)) | git -C "$r" hash-object -w --stdin)
     tree=$(printf '100644 blob %s\tlease\n' "$tree" | git -C "$r" mktree)
-    at=$(git -C "$r" -c user.name=fleet-lease -c user.email="$who" commit-tree "$tree" -p lease/fleet -m "$2 holds fleet until x, pinned by $1")
+    at=$(git -C "$r" -c user.name=fleet-lease -c user.email="$who" commit-tree "$tree" -p lease/fleet -m "$2 holds fleet until 08:05, pinned by $1")
     git -C "$r" update-ref refs/heads/lease/fleet "$at"
   done
 }

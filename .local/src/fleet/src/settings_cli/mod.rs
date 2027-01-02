@@ -153,15 +153,16 @@ impl Cx {
     }
 
     /// Nothing when this run may change KEY; else the refusal logged, by the agent session it came from,
-    /// `unknown` when the process tree does not show who runs it, or BY, and its words.
+    /// `unknown` when that is why (the process tree does not show who runs it; a locked key is refused to
+    /// everyone), or BY, and its words.
     fn allowed(&self, s: &Settings, key: &str, v: &str, by: &str) -> Result<(), Stop> {
         let Some(why) = s.refusal(key) else {
             return Ok(());
         };
         let who = match settings::not_the_human() {
-            Some(NotHuman::Session(s)) => s,
-            Some(NotHuman::Unknown) => "unknown".into(),
-            None => by.into(),
+            Some(NotHuman::Session(id)) => id,
+            Some(NotHuman::Unknown) if !s.locked(key) => "unknown".into(),
+            _ => by.into(),
         };
         self.log("refused", key, v, "", "", &who);
         die(why)
