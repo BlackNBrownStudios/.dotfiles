@@ -320,7 +320,7 @@ struct Rlimit {
 
 const RLIMIT_CORE: i32 = 4; // mechanism: the kernel resource number, 4 on every Linux arch the fleet runs
 
-extern "C" {
+unsafe extern "C" {
     fn getrlimit(resource: i32, rlim: *mut Rlimit) -> i32;
     fn setrlimit(resource: i32, rlim: *const Rlimit) -> i32;
 }

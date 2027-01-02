@@ -219,7 +219,7 @@ impl Logs {
         let runners = self
             .runs
             .iter()
-            .filter(|(_, &n)| n >= recur)
+            .filter(|&(_, &n)| n >= recur)
             .map(|(name, _)| [&b"runner "[..], name].concat());
         let keys = self
             .sigs

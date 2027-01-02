@@ -691,7 +691,7 @@ pub fn commondir_release(common: &str, lock: &str) {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn dup(fd: i32) -> i32;
 }
 

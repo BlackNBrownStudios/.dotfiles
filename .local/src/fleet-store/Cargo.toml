@@ -1,7 +1,7 @@
 [package]
 name = "fleet-store"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "The fleet's records: the agent queue and its ask store, plans, board keys, lane runs, hosts and the dispatch settings they read"
 build = "build.rs"
 

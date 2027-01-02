@@ -177,13 +177,12 @@ pub(super) fn hold_line(res: &str) -> Option<String> {
 /// is a hold, so a broken agent-hold never reads held.
 fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
     let holds = fleet_store::stage_hold::runner_holds();
-    let held = holds.iter().find_map(|r| {
+    holds.iter().find_map(|r| {
         let mark = format!("held: {r} since ");
         let line = hold_line(r)?;
         let since = io::epoch(line[mark.len()..].split_whitespace().next()?)?;
         (since as f64 <= newest + cap_s).then_some(line)
-    });
-    held
+    })
 }
 
 /// `--check stalled` and `--check waiting`: the line naming each session whose unbroken run up to the

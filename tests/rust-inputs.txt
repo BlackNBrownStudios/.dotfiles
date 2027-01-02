@@ -142,3 +142,17 @@
 .local/src/project-map  .local/src/agent-core/clippy.toml
 .local/src/timebox      .local/src/agent-core/clippy.toml
 .local/src/timebox-core .local/src/agent-core/clippy.toml
+# The format every member is checked in (ar-13094).
+.local/src/agent-core   .local/src/rustfmt.toml
+.local/src/agent-panel  .local/src/rustfmt.toml
+.local/src/agent-web    .local/src/rustfmt.toml
+.local/src/fleet        .local/src/rustfmt.toml
+.local/src/fleet-base   .local/src/rustfmt.toml
+.local/src/fleet-store  .local/src/rustfmt.toml
+.local/src/hub-core     .local/src/rustfmt.toml
+.local/src/hub-tui      .local/src/rustfmt.toml
+.local/src/kblab        .local/src/rustfmt.toml
+.local/src/notes-cli    .local/src/rustfmt.toml
+.local/src/project-map  .local/src/rustfmt.toml
+.local/src/timebox      .local/src/rustfmt.toml
+.local/src/timebox-core .local/src/rustfmt.toml

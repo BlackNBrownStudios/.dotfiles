@@ -342,7 +342,7 @@ pub(super) fn stamp() -> String {
 /// (2026-11-18), and a detached auto gc holding the sync lock held every later sync (ar-10933). Files this
 /// process opens are close-on-exec already.
 pub(super) fn close_inherited() {
-    extern "C" {
+    unsafe extern "C" {
         fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     }
     const F_SETFD: i32 = 2; // mechanism: the kernel's fcntl command number

@@ -166,7 +166,7 @@ struct Rusage {
     rest: [std::os::raw::c_long; 14],
 }
 
-extern "C" {
+unsafe extern "C" {
     fn wait4(pid: i32, status: *mut i32, options: i32, usage: *mut Rusage) -> i32;
 }
 

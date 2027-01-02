@@ -22,7 +22,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 /// The window a read covers, in days: the record keeps a week.
-pub const DAYS_MAX: u32 = 7;
+pub const DAYS_MAX: u32 = 7; // limit(fact): the record keeps a week, so a read covers no more
 pub const DAYS_DEFAULT: u32 = 2;
 
 /// The phases of a line's path, in order. A line's `reached` is the last one it has a step in.
@@ -136,8 +136,8 @@ fn plain(text: &str) -> String {
 }
 
 /// How much of a line's words the id and the shown line keep: a check's brief runs to paragraphs.
-const ID_MAX: usize = 60;
-const LINE_MAX: usize = 200;
+const ID_MAX: usize = 60; // limit(size): bounds the id one line yields
+const LINE_MAX: usize = 200; // limit(size): bounds one shown line
 
 fn clip(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {

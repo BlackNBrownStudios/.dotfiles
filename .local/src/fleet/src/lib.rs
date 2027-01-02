@@ -205,7 +205,7 @@ pub(crate) fn nth(row: &[String], i: usize) -> &str {
     row.get(i).map_or("", String::as_str)
 }
 
-extern "C" {
+unsafe extern "C" {
     fn getuid() -> u32;
 }
 

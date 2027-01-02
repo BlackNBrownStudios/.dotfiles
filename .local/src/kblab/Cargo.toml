@@ -1,7 +1,7 @@
 [package]
 name = "kblab"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "The one front door: kblab <noun> <verb>, a typed tree over the action table rows and the verbs other tools still own"
 
 [[bin]]

@@ -449,7 +449,7 @@ fn flag_value<'a>(cmd: &'a str, flag: &str) -> Option<&'a str> {
 fn item_repo(queue: &str, slug: &str, pr: &str) -> String {
     let text = text_of(queue).unwrap_or_default();
     let end = format!("#{pr}");
-    let repo = records(&text)
+    records(&text)
         .filter(|l| l.contains(slug))
         .filter_map(json::parse)
         .filter(|v| v.get("slug").and_then(Value::as_str) == Some(slug))
@@ -458,8 +458,7 @@ fn item_repo(queue: &str, slug: &str, pr: &str) -> String {
             let hit = prs.split(' ').find(|p| p.ends_with(&end))?;
             Some(hit.split('#').next().unwrap_or("").to_string())
         })
-        .unwrap_or_default();
-    repo
+        .unwrap_or_default()
 }
 
 /// The repo and PR a queue gate's `cmd` lands, agent-land's own order for the repo: --repo, else
