@@ -159,8 +159,7 @@ struct Move {
 /// (ar-4101); two moves settle to the furthest state (ar-7188), whole when it is a close, merged when both are open
 /// (ar-9075). A closed item both sides reopened settles to the furthest state too, since every open state ranks below
 /// its base and that is no move back (ar-13548: ar-12226, queued/ on one host and running/ on the other, held every
-/// dispatch fill). That copy stays whole: the close still holds the last run's session:, so a merge reads the queued
-/// side's cleared one as the change and leaves a running item with no session. A move back toward queued, or two
+/// dispatch fill), merged against the close less its run headers ([`put_merged`]). A move back toward queued, or two
 /// copies in one state, is a decision: `None`.
 fn move_winner(ctx: &Ctx, rf: &str, mb: &str, name: &str, paths: &[String]) -> Option<Move> {
     let hp = item_path(ctx, "HEAD", name)?;
@@ -199,7 +198,7 @@ fn move_winner(ctx: &Ctx, rf: &str, mb: &str, name: &str, paths: &[String]) -> O
     if rh == rr || !reopened && (rb >= rh || rb >= rr) {
         return None;
     }
-    mv(reopened || rh == 3 || rr == 3, rh > rr)
+    mv(rh == 3 || rr == 3, rh > rr)
 }
 
 /// settle_closes: the merge commit of HEAD and `rf` whose every conflict is either:
@@ -208,8 +207,8 @@ fn move_winner(ctx: &Ctx, rf: &str, mb: &str, name: &str, paths: &[String]) -> O
 /// - a queue item one side moved and the other edited in place where git's rename detector missed the move (ar-4101):
 ///   the two copies go through merge-item with the moved one as ours;
 /// - a queue item both sides moved off its base path: the furthest state wins (done > review > running > queued), a
-///   close whole, an open copy through merge-item as ours (hc-1428, ar-7188; ar-9075), or whole when both sides
-///   reopened a closed item (ar-13548);
+///   close whole, an open copy through merge-item as ours (hc-1428, ar-7188; ar-9075), a closed item both sides
+///   reopened included (ar-13548);
 /// - a queued twin one side kept as slug_twins' oldest name, whose dropped copy the other side started or closed
 ///   (twins::conflict_twins): the twin goes and the moved copy stays whole (ar-11323).
 ///
@@ -352,11 +351,16 @@ fn merged_moves(
 }
 
 /// An open move's two copies merged by merge-item with the winner as ours, the result added at the winner's path to
-/// the index `i`.
+/// the index `i`. Of a closed item both sides reopened, the base goes in less the headers a requeue drops: the close
+/// still names its last run, so the queued side's cleared `session:` would read as the change and leave a running item
+/// with no session (ar-13548).
 fn put_merged(ctx: &Ctx, i: &Path, m: &Move, mb: &str) -> Option<()> {
     let tmp = ctx.scratch()?;
     let f = |n: &str| tmp.join(n);
-    let base = ctx.cat(&format!("{mb}:{}", m.bp)).unwrap_or_default();
+    let mut base = ctx.cat(&format!("{mb}:{}", m.bp)).unwrap_or_default();
+    if state_rank(&m.bp)? == 3 && state_rank(&m.lose)? < 3 {
+        base = twins::drop_headers(b"", &base);
+    }
     let ours = ctx.cat(&format!("{}:{}", m.side, m.win))?;
     let theirs = ctx.cat(&format!("{}:{}", m.other, m.lose))?;
     for (n, b) in [("base", &base), ("ours", &ours), ("theirs", &theirs)] {
@@ -580,16 +584,24 @@ mod tests {
     }
 
     /// A closed item a that still names its last session, which HEAD and branch `other` each reopen at a path: a
-    /// queued copy clears the session, as the queue does, and one further along keeps it.
+    /// queued copy clears the session and takes a tag, and one further along keeps the session and takes a PR.
     fn reopened(tag: &str, head: &str, other: &str) -> (Repo, String) {
         const CLOSED: &str = "queue/done/2026-12-31/a.md";
-        let text = |f: &str| format!("slug: a\n{f}---\n{LONG}");
-        let open = |p: &str| match p.contains("/queued/") {
-            true => text("note: promoted again\n"),
-            false => text("session: s\nnote: resumed\n"),
+        // A body longer than the headers, so git pairs both moves as renames.
+        let text = |f: &str| format!("slug: a\n{f}---\n{}", LONG.repeat(5));
+        let open = |p: &str| {
+            match p.contains("/queued/") {
+            true => text("tags: x asked\nnote: promoted again\nrequeued: 2027-01-02T08:04:11Z\n"),
+            false => text(
+                "tags: x\nnote: resumed\nsession: s\nstarted: 2026-12-31T23:20:46Z\nopen_pr: o/r#7\n",
+            ),
+        }
         };
         let r = Repo::new(tag);
-        r.write(CLOSED, &text("session: s\nstatus: cancelled\n"));
+        r.write(
+            CLOSED,
+            &text("tags: x\nsession: s\nstarted: 2026-12-31T23:20:46Z\nstatus: cancelled\n"),
+        );
         let base = r.commit("base");
         r.git(&["checkout", "-qb", "other"]);
         r.mv(CLOSED, other);
@@ -603,7 +615,7 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_item_two_hosts_reopened_keeps_the_furthest_copy_whole() {
+    fn a_closed_item_two_hosts_reopened_settles_to_the_furthest_with_both_sides_edits() {
         let (q, run, rev) = (
             "queue/queued/a.md",
             "queue/running/a.md",
@@ -619,13 +631,21 @@ mod tests {
             let m = move_winner(&c, "other", &base, "a.md", &[]).unwrap();
             assert_eq!(
                 (m.whole, m.side.as_str(), m.win.as_str()),
-                (true, side, win)
+                (false, side, win)
             );
             let out = r.merge_tree("other");
             let commit = settle_closes(&c, "other", &out, "merge").expect("settled");
             assert_eq!(c.paths(&commit, "queue/"), [win], "one copy is left");
             let kept = r.git(&["show", &format!("{commit}:{win}")]);
-            assert!(kept.contains("session: s"), "its session stays: {kept}");
+            for l in [
+                "session: s",
+                "started: 2026-12-31T23:20:46Z",
+                "open_pr: o/r#7",
+                "tags: x asked",
+            ] {
+                assert!(kept.lines().any(|k| k == l), "{tag} lost {l}: {kept}");
+            }
+            assert!(!kept.contains("status:"), "{tag} is open: {kept}");
         }
     }
 
