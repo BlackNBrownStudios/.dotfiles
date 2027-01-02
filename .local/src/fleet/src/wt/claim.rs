@@ -1,5 +1,5 @@
 //! The queue's claim on a tree: a running item of this host names its session, or has its open PR
-//! checked out in it. Ported from worktree-state.sh's wt_queue_claim and wt_pr_claim (P7b, ar-12270).
+//! checked out in it.
 //! A queue or PR store that cannot answer claims the tree: a reaper that fails open is the bug this
 //! check exists for.
 
@@ -95,8 +95,8 @@ fn pr_claim(path: &str, items: &[Running]) -> Option<String> {
     if !Path::new(path).join(".git").exists() {
         return None;
     }
-    let head = super::git(path, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
-    let branch = super::git(path, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
+    let head = remote::git(path, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+    let branch = remote::git(path, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
     let mut up = super::state::upstream(path)
         .map(|u| u.split_once('/').map_or(u.clone(), |(_, b)| b.to_string()))
         .unwrap_or_default();

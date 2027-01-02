@@ -173,12 +173,12 @@ fn runner_present(series: &[Value]) -> bool {
         .any(|s| s.at("metric").at("agentctl_runner").as_str() == Some("fleet-dispatch"))
 }
 
-fn rule_present(runners: &[Value], age: &str, rc: i32) -> Result<bool, String> {
+fn rule_present(prom: &check::Prom, runners: &[Value], age: &str, rc: i32) -> Result<bool, String> {
     if !runners.is_empty() {
         return Ok(runner_present(runners));
     }
     let query = format!("count(last_over_time(cc:claude_code_cost_24h_usd:by_runner{{agentctl_runner=\"fleet-dispatch\"}}[{age}]))");
-    let history = check::vector(&query, "by_runner rule history")?;
+    let history = prom.vector(&query, "by_runner rule history")?;
     if !history.is_empty() && rc == 0 {
         return Err(format!("Prometheus by_runner rule (no series now, a fleet-dispatch one within {age}: its evaluations missed)"));
     }
@@ -186,20 +186,20 @@ fn rule_present(runners: &[Value], age: &str, rc: i32) -> Result<bool, String> {
 }
 
 fn inspect(live: &[QueueSession], age: &str) -> Result<i32, String> {
-    check::setup()?;
+    let prom = check::setup()?;
     let ids = live
         .iter()
         .map(|s| s.sid.as_str())
         .collect::<Vec<_>>()
         .join("|");
     let query = format!("count by (session_id, __name__) (last_over_time({{__name__=~\"claude_code_cost_usage_USD_total|claude_code_session_count_total\", session_id=~\"{ids}\"}}[{age}]))");
-    let series = check::vector(&query, "session series")?;
-    let runners = check::vector(
+    let series = prom.vector(&query, "session series")?;
+    let runners = prom.vector(
         "count by (agentctl_runner) (cc:claude_code_cost_24h_usd:by_runner)",
         "by_runner rule",
     )?;
     let (mut rc, idle) = report_sessions(live, &series, age);
-    if !rule_present(&runners, age, rc)? {
+    if !rule_present(&prom, &runners, age, rc)? {
         super::put("no agentctl_runner=\"fleet-dispatch\" series in cc:claude_code_cost_24h_usd:by_runner\n");
         rc = 1;
     }
@@ -215,17 +215,17 @@ pub fn run(args: &[String]) -> i32 {
         .map(String::as_str)
         .filter(|s| !s.is_empty())
         .unwrap_or("1h");
-    let secs = age_seconds(age);
-    if args.first().map(String::as_str) != Some("check") || secs.is_none() {
+    let check = args.first().is_some_and(|a| a == "check");
+    let Some(secs) = age_seconds(age).filter(|_| check) else {
         eprintln!("usage: agent-usage export check [<age e.g. 1h>]");
         return 64;
-    }
+    };
     let proc =
         agent_core::paths::env_path("AGENT_USAGE_PROC").unwrap_or_else(|| PathBuf::from("/proc"));
     let live = match queue_sessions(
         &agent_core::session::home(),
         &proc,
-        secs.unwrap(),
+        secs,
         fleet_base::clock::now(),
     ) {
         Ok(rows) => rows,

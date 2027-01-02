@@ -12,3 +12,4 @@ sketchybar --add item calendar_app right \
                  icon.padding_right=4 \
                  label.drawing=off \
                  click_script="open -a Calendar"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

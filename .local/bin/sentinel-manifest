@@ -97,7 +97,8 @@ names an admin context other than home-k3s, read from `~/.config/fleet/tools-con
 `validate --strict` checks its shape; fleet-triage files a value of another shape as the plain row.
 
 `fault: '<ERE>'` is optional: for a watch that many unrelated faults trip, `fleet-triage triage` adds the
-first capture group of the ERE, matched on the first red line of its evidence, to the red's cause, so
+first capture group of the ERE, matched on the first red line of its evidence (its first `RED` line, else a
+credential status row, else its last line: src/bench/watch.rs red_lines), to the red's cause, so
 each fault gets its own fix ladder and spent ask (fleet-liveness: `'^([^:]+):'`, the runner). Evidence the
 ERE does not match keeps the one cause it had. A watch without one is keyed on its first `RED` line, a
 hex id H and each number N (src/bench/routes.rs watch_red_sig), else on its name. A watch whose RED lines
@@ -203,7 +204,7 @@ LEADING_REDIRECT = re.compile(r"^\s*[|<>]")
 # match would miss `timeout 60 /usr/bin/codex exec`, codex-auth's own form, and an over-match only
 # asks for a lease line.
 TOOLS_CALL = re.compile(r"(?:^|[\s;|&(`{'\"!=])(?:[^\s;|&(`{'\"]*/)?(rbw|codex|sops)(?=$|[\s;|&)`}'\"])")
-# Sentinel's units read home-k3s with the fleet lanes' scoped kubeconfig (lib/fleet-kubeconfig.sh): its
+# Sentinel's units read home-k3s with the fleet lanes' scoped kubeconfig (`fleet-node kubeconfig`): its
 # account cannot exec into a pod, list every workload kind, or hand over a client certificate. With the
 # fleet lease on razer-laptop, binks-search-quota and pmp-mercury-preview-auth (`kubectl exec`),
 # home-k3s-kubeconfig-cert (`kubectl config view --raw`) and home-k3s-trivy-criticals (its helper lists
@@ -712,7 +713,7 @@ def row_errors(doc):
     """--strict only: `row:`, when present, is one prefix lib/board-keys.sh watch_row_ok admits.
 
     That is a type and area `notes row parse` (the grammar's home) reads back, and not a check(...)
-    or fix(hold|logs|unit|runner) prefix that triage_retire closes on that kind's own signal.
+    or fix(hold|logs|unit|runner) prefix that fleet-triage's retire (src/triage/retire.rs) closes on that kind's own signal.
     fleet-triage files a refused value as a plain check(watch) row, so a typo costs the fix row,
     never a key no reader parses; this lint says so when writing.
     """
@@ -903,7 +904,7 @@ def tools_lease_errors(doc):
 # from a variable or inside a helper is not seen; such a helper carries TOOLS_HELPER_MARK, or the watch
 # writes `lease: tools` by hand.
 KUBE_CONTEXT = re.compile(r"(?:--(?:kube-)?context[\s=]+|\buse-context\s+)['\"]?([A-Za-z0-9._-]+)")
-# The context the fleet lanes' scoped kubeconfig carries on every peer (lib/fleet-kubeconfig.sh). Its
+# The context the fleet lanes' scoped kubeconfig carries on every peer (`fleet-node kubeconfig`). Its
 # read-only grants still cannot exec or read secrets, which this lint does not judge.
 FLEET_CONTEXTS = tuple(os.environ.get("SENTINEL_FLEET_CONTEXTS", "home-k3s").split())
 

@@ -41,8 +41,9 @@ the git branch on every prompt, so a name-based marker never survives.
   `x` clear, `l` list. It is a native one-shot key table, so one key and you
   are back to normal.
 - Status bar shows `*` for important and `+` for pinned.
-- `Prefix+w` is the window chooser with a tag column; `Prefix+C-w` filters to
-  tagged windows only.
+- `Prefix+w` is the window chooser with a tag column, then each session's stage and labels
+  (`../fleet/docs/fleet-state.md`, "Labels and stages on screen"); `Prefix+C-w` filters to tagged or
+  labelled windows only.
 - `tmux-tags pick` is an fzf picker over **every** window where you tag the row **under
   the cursor**: `C-i` important, `C-p` pinned, `C-a` agent, `C-x` clear, `Enter`
   jumps. The list reloads in place so the tag column updates as you go.
@@ -94,7 +95,7 @@ Each world owns a socket, so one `tmux kill-server` takes out exactly one world.
 
 | Keys / command | What |
 |---|---|
-| `Prefix+w` | **the sessions of the current world** - choose-tree, unchanged |
+| `Prefix+w` | **the sessions of the current world** - choose-tree |
 | `Prefix+P` | **every world as a tree**: opens collapsed to the worlds; Enter goes to a world, session or window, Tab folds or unfolds a world (also bare `tmx`) |
 | `Prefix+C-h` | **the other world**: hub goes to lab, anywhere else goes to hub, back on the window you left (`tmx toggle`) |
 | `Prefix+N` | **the hub notes as you left them**, on whatever note was open (`tmx page hub`) |
@@ -104,8 +105,8 @@ Each world owns a socket, so one `tmux kill-server` takes out exactly one world.
 | `tmx recent [--list \| <session>]` | **reopen a session closed in the last 7 days**: pick from the list (or give a name, or `--list` to print it, newest first, with its age); it comes back under the same name on the same server, in the directory it started in. A new shell: what ran in its windows is not restored. Every arrival (`tmx mark`) refreshes one record per session in `~/.local/state/tmx/sessions/`, so it lists sessions you have been in, and its age is the last visit. A session running now, one whose directory is gone, one on a hidden world and one older than 7 days are not listed, and a closed session's record past 7 days is deleted on the next run. A session the world manifest declares comes back as the manifest builds it. A name on two servers takes the newest; `<server>/<session>` picks one |
 | `tmx ensure hub` | build/repair the set without attaching |
 | `tmx goto <world> <session>` | land on ONE named session in another world (what `Prefix+f` uses to route) |
-| `tmx goto <host>@<server>/<session>[:<window>]` | attach to a fleet session on another machine: a `fleet-sessions` or agent-panel row target, over the one ssh path in `.local/lib/fleet-hosts.sh`. Inside tmux this client detaches and the ssh attach takes its terminal, so the worker's tmux never nests in a pane. A host not in the fleet roster is refused before anything dials |
-| `tmx ssh <host>` | **a login shell on a fleet machine**, over the one ssh path in `.local/lib/fleet-hosts.sh`. Prefix+P lists each fleet host as `<host>  (fleet ssh)`; Enter opens a session named after the host on the current world (hub outside tmux), in `$HOME`, whose one window is this login. The session ends with the login; a failed ssh shows its exit code and waits for Enter. A session of that name that is not a fleet ssh (no `@tmx_ssh`) is left alone, with a message |
+| `tmx goto <host>@<server>/<session>[:<window>]` | attach to a fleet session on another machine: a `fleet-sessions` or agent-panel row target, over the one ssh path, `fleet-host-run` (`fleet/src/host_ssh.rs`). Inside tmux this client detaches and the ssh attach takes its terminal, so the worker's tmux never nests in a pane. A host not in the fleet roster is refused before anything dials |
+| `tmx ssh <host>` | **a login shell on a fleet machine**, over the one ssh path, `fleet-host-run` (`fleet/src/host_ssh.rs`). Prefix+P lists each fleet host as `<host>  (fleet ssh)`; Enter opens a session named after the host on the current world (hub outside tmux), in `$HOME`, whose one window is this login. The session ends with the login; a failed ssh shows its exit code and waits for Enter. A session of that name that is not a fleet ssh (no `@tmx_ssh`) is left alone, with a message |
 | `tmx client` | `<server> <client>` of the terminal you typed in last, for `display-popup -c` from outside tmux |
 | `tmx popup <cmd>` | run `<cmd>` in a popup on that terminal and focus it (what the Super+A agents keys use) |
 
@@ -226,8 +227,7 @@ fails with "can't find pane", which silently no-ops every startup command.
 renames, moves or kills - so it is both the boot path and the repair path.
 
 `Prefix+w` needs no configuration to respect this: `choose-tree` is server-scoped
-by construction and can only ever list the sessions of the server its client is
-attached to. That is the entire mechanism behind "completely different lists".
+by construction, listing only the sessions of its client's server.
 
 Reaching outside the current world is not lost, it just moves keys: `Prefix+f`
 (`sessionizer.sh`) sees every repo and worktree on the machine, whatever world
@@ -395,7 +395,7 @@ Three shapes are not work, so they never make a tree `held`: a submodule left on
 
 A plain file in `~/.worktrees` is not listed. The picker and `wt --list` show their own work column (`dirty`, `unlanded`, `reapable`), not these words.
 
-`wt reap` is the only code that removes a landed tree: `done`, `gc`, wind-down and the WorktreeRemove hook (`worktree-remove.sh`) all call it, so a refusal means the same thing everywhere. `wt archive` is the only code that removes a held one, and only once its bundle verifies. After its pass `gc` deletes, with `git branch -d`, the merged `agent-N*` and `worktree-agent-*` branches that no worktree has checked out, and lists them under `branches:`. The `gc` runner deletes a bundle older than `ARCHIVE_KEEP_DAYS` only when `wt bundle-state` says `landed`; a bundle with unlanded commits stays and is one row in the morning briefing.
+`wt reap` is the only code that removes a landed tree: `done`, `gc`, wind-down and `wt hook remove` all call it, so a refusal means the same thing everywhere. `wt archive` is the only code that removes a held one, and only once its bundle verifies. After its pass `gc` deletes, with `git branch -d`, the merged `agent-N*` and `worktree-agent-*` branches that no worktree has checked out, and lists them under `branches:`. The `gc` runner deletes a bundle older than `ARCHIVE_KEEP_DAYS` only when `wt bundle-state` says `landed`; a bundle with unlanded commits stays and is one row in the morning briefing.
 
 **Reaping is the load-bearing half.** `reap` refuses, with the reason, never `--force`, a tree that is dirty, unpushed or in a live tmux session, and a main checkout outside the root. A detached agent is clean and pushed for a moment after every push, so the live-session rule stops `gc` deleting its tree mid-turn.
 
@@ -456,7 +456,7 @@ The git and git-lfs behaviour these steps are built around, none of it obvious:
 | symptom | cause | fix |
 |---|---|---|
 | Nothing on screen for seconds after `Prefix+F` | step 3 doing git work on busy slots | fixed in #463; if it comes back, time `agent-core wt next-slot` (below) |
-| fleet-dispatch: `fleet-hosts: <worker> did not finish in 90s \| worktree: could not open a session on <worker>`, with the worker answering ssh | the slot scan read the whole PR store (11 MB) once per held tree, so a remote `wt new` passed dispatch's 90s ssh deadline under load (hp-victus when quiet: those reads were 13.6s of a 28s `wt new`); then each held tree still read its branch's PRs and walked all 16,796 merged heads, 0.65s a tree and starts of 85 to 148s (2026-12-15) | fixed in ar-9172: one store read per scan (`agent-core wt scan-warm`, into the scan file `WT_SCAN_FILE` names), and in ar-9795: one walk of those heads per scan, so a tree with unmerged work is ruled out in 10ms with no branch read (`wt_head_pass_fails`); if it comes back, time `agent-core wt next-slot` on the worker (below) |
+| fleet-dispatch: `fleet-hosts: <worker> did not finish in 90s \| worktree: could not open a session on <worker>`, with the worker answering ssh | the slot scan read the whole PR store (11 MB) once per held tree, so a remote `wt new` passed dispatch's 90s ssh deadline under load (hp-victus when quiet: those reads were 13.6s of a 28s `wt new`); then each held tree still read its branch's PRs and walked all 16,796 merged heads, 0.65s a tree and starts of 85 to 148s (2026-12-15) | fixed in ar-9172: one store read per scan (`wt/merged.rs` `Scan::read`, kept in the run), and in ar-9795: one walk of those heads per scan, so a tree with unmerged work is ruled out in 10ms with no branch read (`wt_head_pass_fails`); if it comes back, time `agent-core wt next-slot` on the worker (below) |
 | A local `wt new` runs for hours in `git rev-list --ignore-missing --stdin --not --remotes`, its `git fetch --filter=blob:none --stdin` children changing every second; fleet-dispatch's timed passes all read NOOP "another pass is running" | a walk over the store's merged PR heads ran without `GIT_NO_LAZY_FETCH=1`, so a blob:none clone (unity-core-playground, platform) fetched each missing head from GitHub one at a time, and the kick waiting on that `wt new` held the pass lock (ar-9889) | fixed by `walk_heads` (`.local/src/fleet/src/wt/merged.rs`), the one walk over merged heads; a stuck one is safe to stop (`systemctl --user stop <its run-*.scope>`), its lock is a pid link |
 | Pane sits on `fetching and checking out...` for 20s or more | bare `git lfs checkout` over asset-library | fixed in #456 and #460 |
 | `git: 'credential-osxkeychain' is not a git command` (4 times) | the macOS keychain helper set for every OS in `.gitconfig`, and again per host in the private `private.inc` | fixed in #465 and the private repo's #222; the helper is now a no-op off macOS |

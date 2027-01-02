@@ -14,7 +14,7 @@ use super::super::row::{self, AskPass, AskRow, ItemRow, WaitRow};
 use super::super::tail::{self, first_of, Cells, Tail, CELLS};
 use super::super::{fills, git, items, own_prs, probes, runs, waits};
 use super::reads::Real;
-use super::{append, Cfg, Cpu, Prof, QueueIndex};
+use super::{note_or_say, Cfg, Cpu, Prof, QueueIndex};
 use crate::text::dash;
 use fleet_base::json::{self, truthy_text, Value};
 use std::cell::OnceCell;
@@ -66,7 +66,7 @@ pub(super) fn build(ctx: &Ctx, p: &Pass, real: &Real, line: &str, prof: &Prof) -
     step(prof, &mut r, "wait", Row::wait);
     let out = prof.step("tail", Cpu::Thread, || r.tail(real));
     if blind.exists() {
-        let _ = append(&p.file("blind"), r.v("sid"));
+        note_or_say(&p.file("blind"), r.v("sid"));
     }
     Some(out)
 }
@@ -97,6 +97,7 @@ impl<'a> Row<'a> {
             m.insert(k, "-".into());
         }
         m.insert("parkn", "0".into());
+        m.insert("outn", "0".into());
         m.insert("now", ctx.now.to_string());
         Row {
             ctx,
@@ -264,7 +265,9 @@ impl<'a> Row<'a> {
         let a = row::row_asks(&ctx.asks, &r, Path::new(cfg.asks), &ctx.host, ctx.home);
         let n = a.ids.len();
         self.set_all(
-            &["item", "ownask", "askids", "asks", "hv", "parkn", "askfor"],
+            &[
+                "item", "ownask", "askids", "asks", "hv", "parkn", "outn", "askfor",
+            ],
             vec![
                 a.item,
                 a.own.to_string(),
@@ -272,6 +275,7 @@ impl<'a> Row<'a> {
                 n.to_string(),
                 bit(a.heavy),
                 a.parked.to_string(),
+                a.outside.to_string(),
                 a.waited.join(" "),
             ],
         );
@@ -649,6 +653,11 @@ impl<'a> Row<'a> {
             if !k.is_empty() {
                 fills::prs_fill(p, &gd, &k);
             }
+            let base_reds = if self.is("ci", "FAIL") && self.is("mh", "RED") {
+                health::red_workflows(p, &gd, &cfg.rules)
+            } else {
+                Vec::new()
+            };
             let o = OpenPr {
                 g: self.v("g"),
                 state: self.v("state"),
@@ -659,7 +668,7 @@ impl<'a> Row<'a> {
                 oid: self.v("oid"),
                 chain: self.v("chain"),
                 islugs: dash(self.v("islugs")),
-                health: dash(self.v("mh")),
+                base_reds: &base_reds,
             };
             let wait = landing::pr_wait(&self.qrow, &o, &k, &p.base(), Path::new(cfg.asks));
             self.set("wait_on", wait);
@@ -703,16 +712,14 @@ impl<'a> Row<'a> {
 
     /// One line appended to the pass file `name`; a write that fails says so.
     fn append(&self, name: &str, line: &str) {
-        if let Err(e) = append(&self.p.file(name), line) {
-            eprintln!("fleet-sessions: {e}");
-        }
+        note_or_say(&self.p.file(name), line);
     }
 }
 
 /// The panel row's own cells, in panel_cells' order.
-const PANEL_CELLS: [&str; 18] = [
+const PANEL_CELLS: [&str; 19] = [
     "target", "pane", "status", "plan", "sid", "cwd", "since", "ctx", "planf", "started", "cpid",
-    "host", "cwin", "shown", "mman", "wwait", "wend", "asked",
+    "host", "cwin", "shown", "mman", "wwait", "wend", "asked", "dialog",
 ];
 
 /// The panel row's own cells (PANEL_CELLS): a number a source left empty or null is 0, a text a
@@ -732,7 +739,7 @@ fn panel_cells(v: &Value) -> Vec<String> {
     } else {
         or_dash(s(v.at("plan_file")))
     };
-    // wwait: a worker row's live processes, read on the worker (wp_wait); empty for a local
+    // wwait: a worker row's live processes, read on the worker (worker_panel.rs); empty for a local
     // row, which reads /proc here.
     let wwait = match v.at("wait") {
         w @ Value::Obj(_) if worker => w.to_json(),
@@ -762,6 +769,7 @@ fn panel_cells(v: &Value) -> Vec<String> {
         wwait,
         wend,
         bit(v.at("asks_human").truthy()),
+        or_dash(s(v.at("dialog"))),
     ]
 }
 

@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::process::{Command, Stdio};
 
-use super::{lines_of, Ctx};
+use super::Ctx;
 use crate::text::records;
 
 /// What a merge left to fast-forward to after its twins and requeues (`None`: a requeue it could not keep, so no
@@ -343,8 +343,9 @@ fn item_slug(ctx: &Ctx, spec: &str) -> String {
 /// The merge commit of HEAD and `rf` with `tree` less the `twins` paths: the close or the kept copy wins, as
 /// settle_closes keeps a close on a conflict.
 fn drop_twins(ctx: &Ctx, rf: &str, tree: &str, twins: &[String], msg: &str) -> Option<String> {
-    let idx = ctx.scratch(false)?;
-    let i = Some(idx.0.as_path());
+    let idx = ctx.scratch()?;
+    let idx_file = idx.join("index");
+    let i = Some(idx_file.as_path());
     ctx.run(&["read-tree", tree], i)?;
     let mut rm = vec!["update-index", "--force-remove", "--"];
     rm.extend(twins.iter().map(String::as_str));
@@ -441,7 +442,7 @@ fn from_body(b: &[u8]) -> Vec<u8> {
 /// the headers a requeue drops. With no copy in the base, the body lines both hold are the base. Bodies that
 /// conflict keep the queued one, and merge-item saves the running copy under lost/.
 fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<String> {
-    let d = ctx.scratch(true)?;
+    let d = ctx.scratch()?;
     let (q, r) = (ctx.cat(q)?, ctx.cat(r)?);
     let mut b = Vec::new();
     for st in ["queued", "running"] {
@@ -449,7 +450,7 @@ fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<Strin
             b = ctx.cat(&format!("{mb}:queue/{st}/{n}")).unwrap_or_default();
         }
     }
-    let f = |name: &str| d.0.join(name);
+    let f = |name: &str| d.join(name);
     let write = |name: &str, data: &[u8]| std::fs::write(f(name), data).ok();
     if b.is_empty() {
         write("qb", &from_body(&q))?;
@@ -541,8 +542,9 @@ fn keep_requeues(
     mb: &str,
     runs: &[(String, String)],
 ) -> Option<String> {
-    let idx = ctx.scratch(false)?;
-    let i = Some(idx.0.as_path());
+    let idx = ctx.scratch()?;
+    let idx_file = idx.join("index");
+    let i = Some(idx_file.as_path());
     ctx.run(&["read-tree", tree], i)?;
     for (side, n) in runs {
         let other = if side == "HEAD" { rf } else { "HEAD" };
@@ -580,13 +582,6 @@ fn keep_requeues(
         }
     }
     ctx.text(&["write-tree"], i).filter(|t| !t.is_empty())
-}
-
-/// The answer lines of `settle`: the merge to fast-forward to (empty for none), then each dropped copy.
-pub fn settle_lines(merged: Option<String>, dropped: Vec<String>) -> Vec<u8> {
-    let mut all = vec![merged.unwrap_or_default()];
-    all.extend(dropped);
-    lines_of(&all.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 #[cfg(test)]
@@ -636,11 +631,5 @@ mod tests {
             drop_headers(q, out),
             b"slug: x\nrequeued: 2026-12-22T05:00:00Z\nhost: a\nopen_pr: 4\n---\nsession: in body\n".to_vec()
         );
-    }
-
-    #[test]
-    fn the_answer_is_the_merge_then_the_drops() {
-        assert_eq!(settle_lines(Some("c".into()), vec!["p".into()]), b"c\np\n");
-        assert_eq!(settle_lines(None, vec![]), b"\n");
     }
 }

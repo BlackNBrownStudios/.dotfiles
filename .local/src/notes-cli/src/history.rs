@@ -7,6 +7,7 @@
 
 use crate::config::Profile;
 use crate::md;
+use agent_core::day::{self, Day};
 use agent_core::forge::remote::git;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -95,19 +96,11 @@ pub(crate) fn board_changes(vault: &Path, scope: &Path, id: &str) -> Vec<Change>
 /// `scope`), and from the day before its `filed:` day, since a pickaxe over every sheet of every
 /// year is slow. A row moved from another project shows from its move on; a row on no sheet now
 /// is searched for under all of `scope`, all time.
-fn row_home(
-    vault: &Path,
-    scope: &Path,
-    id: &str,
-    marker: &str,
-) -> (PathBuf, Option<chrono::NaiveDate>) {
+fn row_home(vault: &Path, scope: &Path, id: &str, marker: &str) -> (PathBuf, Option<Day>) {
     let scope = scope.strip_prefix(vault).unwrap_or(scope);
     let grep = ["grep", "-l", "--untracked", "-E", marker, "--"];
     let scope_arg = scope.to_string_lossy();
-    let found = git(
-        &vault.to_string_lossy(),
-        &[&grep[..], &[&*scope_arg]].concat(),
-    );
+    let found = git(vault, &[&grep[..], &[&*scope_arg]].concat());
     let Some(hit) = found.as_deref().and_then(|o| o.lines().next()) else {
         return (scope.to_path_buf(), None);
     };
@@ -124,9 +117,9 @@ fn row_home(
         .ok()
         .and_then(|s| {
             let line = s.lines().find(|l| md::row_id(l).as_deref() == Some(id))?;
-            chrono::NaiveDate::parse_from_str(md::marker_token(line, "filed:")?, "%Y-%m-%d").ok()
+            day::parse(md::marker_token(line, "filed:")?)
         })
-        .and_then(|d| d.pred_opt());
+        .map(|d| day::add(d, -1));
     (project, since)
 }
 
@@ -206,8 +199,7 @@ fn item_slugs(store: &Path, id: &str) -> Vec<String> {
         &takes,
         "--",
     ];
-    let found =
-        git(&store.to_string_lossy(), &[&grep[..], &["queue"]].concat()).unwrap_or_default();
+    let found = git(store, &[&grep[..], &["queue"]].concat()).unwrap_or_default();
     let mut slugs: Vec<String> = found
         .lines()
         .filter_map(|l| item_of(l).map(|(_, s)| s.to_string()))
@@ -220,17 +212,14 @@ fn item_slugs(store: &Path, id: &str) -> Vec<String> {
 
 /// `done:<status>` from the item file as commit `sha` added it, `done` when it names none.
 fn done_stage(store: &Path, sha: &str, path: &str) -> String {
-    git(
-        &store.to_string_lossy(),
-        &["show", &format!("{sha}:{path}")],
-    )
-    .and_then(|f| {
-        f.lines()
-            .find_map(|l| l.strip_prefix("status:"))
-            .map(|s| s.trim().to_string())
-    })
-    .filter(|s| !s.is_empty())
-    .map_or_else(|| "done".to_string(), |s| format!("done:{s}"))
+    git(store, &["show", &format!("{sha}:{path}")])
+        .and_then(|f| {
+            f.lines()
+                .find_map(|l| l.strip_prefix("status:"))
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| "done".to_string(), |s| format!("done:{s}"))
 }
 
 /// `git log --no-merges <args> -- <paths>` in `repo`, one `(sha, author time, host, body)` per
@@ -241,7 +230,7 @@ fn commits(repo: &Path, args: &[&str], paths: &[PathBuf]) -> Vec<(String, String
     all.push("--");
     let paths: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
     all.extend(paths.iter().map(|p| &**p));
-    let out = git(&repo.to_string_lossy(), &all).unwrap_or_default();
+    let out = git(repo, &all).unwrap_or_default();
     out.split('\x1e')
         .filter_map(|c| {
             let (head, body) = c.split_once('\n').unwrap_or((c, ""));
@@ -302,7 +291,7 @@ fn change(
 /// commit the same move, and a sheet edit that keeps the checkbox is no stage change.
 fn sort(changes: &mut Vec<Change>) {
     changes.sort_by(|a, b| {
-        let at = |c: &Change| chrono::DateTime::parse_from_rfc3339(&c.at).ok();
+        let at = |c: &Change| crate::moment::instant(&c.at);
         (at(a), a.source, &a.name).cmp(&(at(b), b.source, &b.name))
     });
     let mut last: std::collections::HashMap<(&'static str, String), String> = Default::default();

@@ -1,12 +1,10 @@
 //! The fleet roster: home-config's `ansible/inventory.yml` read as the fleet's hosts, its fetch, and
-//! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The
-//! panel walk stays in that lib: it runs ssh and tmux; the ssh path is `host_ssh.rs`.
+//! the worker panel file. The ssh path is `host_ssh.rs`, the panel's read and walk
+//! `worker_rows.rs` and `sessions/collect/remote.rs`, the verbs `core_cli/hosts.rs`.
 //!
-//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS and _FH_PANEL_SECS) are [`DEFAULTS`];
+//! The defaults (FLEET_HOSTS_GROUP and FLEET_CI_HOSTS_GROUP) are [`DEFAULTS`];
 //! [`Cfg::from_env`] reads each from the environment and falls back to it, so a Rust caller
-//! (fleet-bench's worktrees op) reads the roster with no bash. The lib keeps its own copies of the
-//! two other bash tools read (FLEET_HOSTS_GROUP, FLEET_FETCH_SECS); `agent-core hosts default NAME`
-//! is what tests/unit/fleet_hosts.bats holds them to.
+//! (fleet-bench's worktrees op) reads the roster with no bash.
 
 use agent_core::files::{flock_within, Mode};
 use agent_core::files::{touch, with_suffix};
@@ -18,35 +16,23 @@ use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 use yaml_rust2::{Yaml, YamlLoader};
 
-extern "C" {
-    fn gethostname(name: *mut std::ffi::c_char, len: usize) -> i32;
-}
+pub use agent_core::host::{host_name, short_name, this_host};
 
-/// The kernel's name for this machine, as `uname -n` prints it. gethostname(2), not /proc, so the mac-mini
-/// (no /proc) names itself too.
-pub fn host_name() -> String {
-    // mechanism: past the longest name the kernels give (64, 255 on macOS)
-    let mut buf = [0u8; 256];
-    // SAFETY: gethostname writes at most `buf.len()` bytes into the buffer we own.
-    if unsafe { gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
-        return String::new();
+/// The `host:` a start on this machine records: its fleet name ([`this_host`]) when the roster lists it,
+/// whoever holds the lease, else nothing. A start with no host: reads as whichever machine reads it: the
+/// holder's reap judged a live worker session gone (ar-5957), and a return from another machine killed
+/// that machine's session of the same name (ar-13004). A host the reap cannot reach (not on the roster)
+/// stays off the item, since reap reads an unlisted host as a gone session.
+pub fn start_host() -> String {
+    let me = this_host();
+    let listed = roster()
+        .iter()
+        .any(|h| h.get("name").and_then(Value::as_str) == Some(me.as_str()));
+    if listed {
+        me
+    } else {
+        String::new()
     }
-    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
-    String::from_utf8_lossy(&buf[..end]).into_owned()
-}
-
-/// [`host_name`] up to its first dot, as `hostname -s` prints it.
-pub fn short_name() -> String {
-    let name = host_name();
-    name.split('.').next().unwrap_or_default().to_string()
-}
-
-/// This machine's fleet name: FLEET_HOST, else its short name (fleet-hosts.sh).
-pub fn this_host() -> String {
-    std::env::var("FLEET_HOST")
-        .ok()
-        .filter(|h| !h.is_empty())
-        .unwrap_or_else(short_name)
 }
 
 /// Another machine holds the fleet lease: `fleet-lease held` says 1 only then, 2 with no holder known.
@@ -108,33 +94,36 @@ pub struct Timing {
 }
 
 /// Each roster setting's environment name and default.
-pub const DEFAULTS: [(&str, &str); 4] = [
+pub const DEFAULTS: [(&str, &str); 2] = [
     ("FLEET_HOSTS_GROUP", "fleet_workers"),
     // home-config's group of hosts that run CI
     ("FLEET_CI_HOSTS_GROUP", "ci_hosts"),
-    // seconds a fetch may take before the roster stays as last fetched
-    ("FLEET_FETCH_SECS", "20"),
-    // seconds a worker's panel read may run, which a `ran past` note names (fleet-hosts.sh's own line)
-    ("_FH_PANEL_SECS", "45"),
 ];
 
-/// A roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence.
 /// The prefix of what the roster reads say (`crate::said`).
 const TOOL: &str = "fleet-hosts";
+/// A roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence.
 const ROSTER_FRESH_SECS: u64 = 900; // mechanism: a roster younger than one pass cadence is read as it is
 /// Seconds after a failed fetch before a read tries again.
 const ROSTER_RETRY_SECS: u64 = 60; // mechanism: one retry a minute
+/// What a roster read fetches by.
+pub const TIMING: Timing = Timing {
+    fetch_secs: FETCH_SECS,
+    max_secs: ROSTER_FRESH_SECS,
+    retry_secs: ROSTER_RETRY_SECS,
+};
+
+/// Seconds a fetch may take before the roster stays as last fetched.
+// measured: 75 fetches on the workstation, 2027-01-01, p99 1.07s
+pub const FETCH_SECS: u64 = 20;
+/// The seconds a worker's panel read may run, which a `ran past` note names: fleet-sessions' walk, a
+/// dispatch pass and an ask's lookup bound it alike. Text, as `timeout`'s argument.
+// measured: 23 reads of ctl-hel1, the slowest worker, 2027-01-01, p99 4.98s
+pub const PANEL_SECS: &str = "45";
 
 /// The default of the setting named `name`.
 pub fn default_of(name: &str) -> Option<&'static str> {
     crate::table_default(&DEFAULTS, name)
-}
-
-/// The seconds a worker's panel read may run: `_FH_PANEL_SECS` from the environment when set, else its
-/// default, so fleet-sessions' walk and a dispatch start bound it alike with no bash export.
-pub fn panel_secs() -> String {
-    crate::env_set("_FH_PANEL_SECS")
-        .unwrap_or_else(|| default_of("_FH_PANEL_SECS").unwrap_or_default().to_string())
 }
 
 /// What the roster verbs read from the environment.
@@ -143,8 +132,6 @@ pub struct Cfg {
     pub inventory: Option<PathBuf>,
     pub group: String,
     pub ci_group: String,
-    /// Err names the time variable that is not a whole number of seconds.
-    pub timing: Result<Timing, String>,
 }
 
 /// The variable's value, else its default.
@@ -155,12 +142,6 @@ fn env_or(k: &str) -> String {
     }
 }
 
-fn env_secs(k: &str) -> Result<u64, String> {
-    let v = env_or(k);
-    v.parse()
-        .map_err(|_| format!("{k} is {v}, not a whole number of seconds"))
-}
-
 impl Cfg {
     pub fn from_env() -> Cfg {
         Cfg {
@@ -169,13 +150,6 @@ impl Cfg {
                 .map(PathBuf::from),
             group: env_or("FLEET_HOSTS_GROUP"),
             ci_group: env_or("FLEET_CI_HOSTS_GROUP"),
-            timing: (|| {
-                Ok(Timing {
-                    fetch_secs: env_secs("FLEET_FETCH_SECS")?,
-                    max_secs: ROSTER_FRESH_SECS,
-                    retry_secs: ROSTER_RETRY_SECS,
-                })
-            })(),
         }
     }
 }
@@ -183,7 +157,7 @@ impl Cfg {
 /// The home-config checkout project-map names, the roster's home. None when no map names one; a
 /// malformed map says so on stderr (project-map's own warning).
 pub fn inventory_repo() -> Option<String> {
-    let reg = project_map::Registry::load()?;
+    let reg = project_map::Registry::from_path(&crate::map_path())?;
     reg.repo_path("home-config")
         .filter(|p| !p.is_empty())
         .map(str::to_string)
@@ -247,7 +221,7 @@ fn due(stamp: &Path, t: &Timing) -> bool {
 pub fn fetch_into(hc: &str, rf: &str, secs: u64) -> bool {
     let st = stamp(hc);
     let (remote, branch) = rf.split_once('/').unwrap_or((rf, rf));
-    let ok = fleet_base::status(
+    let ok = fleet_base::succeeds(
         Command::new("timeout")
             .arg(secs.to_string())
             .args([
@@ -266,8 +240,7 @@ pub fn fetch_into(hc: &str, rf: &str, secs: u64) -> bool {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success());
+    );
     if ok {
         if let Some(st) = &st {
             touch(st);
@@ -347,16 +320,9 @@ pub fn text(cfg: &Cfg) -> Option<String> {
         );
         return None;
     };
-    match &cfg.timing {
-        Ok(t) => fresh(&hc, &rf, t),
-        Err(e) => {
-            crate::said::say(TOOL, e);
-            return None;
-        }
-    }
+    fresh(&hc, &rf, &TIMING);
     let out = fleet_base::output(
-        Command::new("git")
-            .args(["-C", &hc, "show", &format!("{rf}:ansible/inventory.yml")])
+        agent_core::forge::remote::git_cmd(&hc, &["show", &format!("{rf}:ansible/inventory.yml")])
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     )
@@ -645,8 +611,8 @@ pub fn list(cfg: &Cfg, group: &str) -> Vec<Value> {
     text(cfg).map_or_else(Vec::new, |t| hosts_of(&t, group))
 }
 
-/// The fleet roster, one JSON object a line: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's
-/// once-per-shell copy, or a test's) when it holds one, else read now. A caller that starts others
+/// The fleet roster, one JSON object a line: the caller's FLEET_HOSTS_JSON (a parent's read,
+/// or a test's) when it holds one, else read now. A caller that starts others
 /// that read it hands them this text as their FLEET_HOSTS_JSON.
 pub fn roster_text() -> String {
     std::env::var("FLEET_HOSTS_JSON").unwrap_or_else(|_| {
@@ -689,7 +655,7 @@ pub fn but(rows: &[Value], me: &str) -> Vec<String> {
     names.filter(|n| n != me).collect()
 }
 
-/// The names on the roster but this machine's (fleet-hosts.sh fleet_peers). A machine with no
+/// The names on the roster but this machine's. A machine with no
 /// home-config has no peers; a roster that does not read is an error, so it is not taken for that.
 pub fn peers(cfg: &Cfg) -> Result<Vec<String>, String> {
     Ok(but(&rows(cfg)?, &this_host()))
@@ -740,15 +706,42 @@ fn refused(host: &str, agent: i32) -> String {
 /// login, host key or address problem a retry will not fix) or passing. `agent` is `ssh-add -l`'s
 /// exit status (2: no agent, 1: an agent with no key), asked only for a refused login.
 pub fn ssh_why(host: &str, err: &str, group: &str, agent: impl FnOnce() -> i32) -> (String, bool) {
+    match ssh_cause(err, group) {
+        SshCause::Refused => (refused(host, agent()), true),
+        SshCause::HostKey => (format!("{host}'s ssh host key is not the one this machine knows (home-config docs/host-access.md)"), true),
+        SshCause::Unresolved => (format!("{host}'s roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host)"), true),
+        SshCause::Deadline => (format!("{host} did not finish within the ssh deadline (FLEET_SSH_DEADLINE)"), false),
+        SshCause::OffRoster => (format!("{host} is not on the fleet roster ({group})"), false),
+        SshCause::Unanswered => (format!("{host} did not answer ssh"), false),
+        SshCause::Unknown => (format!("{host} failed over ssh, and no ssh line says why"), false),
+    }
+}
+
+/// What ssh's stderr says went wrong, so a caller decides on the cause and not on the words of
+/// [`ssh_why`]'s text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SshCause {
+    Refused,
+    HostKey,
+    Unresolved,
+    Deadline,
+    OffRoster,
+    Unanswered,
+    /// No ssh line says why: the failure may be the remote command's own exit.
+    Unknown,
+}
+
+/// The cause `err`, a call's ssh stderr, names; `group` is the roster the host should be in.
+pub fn ssh_cause(err: &str, group: &str) -> SshCause {
     let after = |a: &str, tails: &[&str]| {
         err.match_indices(a)
             .any(|(i, _)| tails.iter().any(|t| err[i + a.len()..].contains(t)))
     };
     if err.contains("Permission denied (") {
-        return (refused(host, agent()), true);
+        return SshCause::Refused;
     }
     if err.contains("Host key verification failed") {
-        return (format!("{host}'s ssh host key is not the one this machine knows (home-config docs/host-access.md)"), true);
+        return SshCause::HostKey;
     }
     // A name that does not resolve is the roster's address, lasting; a resolver that timed out is
     // passing, and falls to "did not answer" below.
@@ -760,38 +753,27 @@ pub fn ssh_why(host: &str, err: &str, group: &str, agent: impl FnOnce() -> i32) 
             ": nodename nor servname",
         ],
     ) {
-        return (format!("{host}'s roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host)"), true);
+        return SshCause::Unresolved;
     }
     if after(
         "fleet-hosts: ",
         &[" did not finish in ", "a call to it ran past "],
     ) {
-        return (
-            format!("{host} did not finish within the ssh deadline (FLEET_SSH_DEADLINE)"),
-            false,
-        );
+        return SshCause::Deadline;
     }
     if err.contains(&format!("is not in {group}")) {
-        return (
-            format!("{host} is not on the fleet roster ({group})"),
-            false,
-        );
+        return SshCause::OffRoster;
     }
-    if [
+    let passing = [
         "Connection timed out",
         "Connection refused",
         "No route to host",
         "Could not resolve",
-    ]
-    .iter()
-    .any(|p| err.contains(p))
-    {
-        return (format!("{host} did not answer ssh"), false);
+    ];
+    if passing.iter().any(|p| err.contains(p)) {
+        return SshCause::Unanswered;
     }
-    (
-        format!("{host} failed over ssh, and no ssh line says why"),
-        false,
-    )
+    SshCause::Unknown
 }
 
 /// `ssh-add -l`'s exit status; 2 (no agent) when it cannot run.
@@ -1010,10 +992,7 @@ all:
     #[test]
     fn each_setting_has_one_default_and_an_unknown_name_has_none() {
         assert_eq!(default_of("FLEET_HOSTS_GROUP"), Some("fleet_workers"));
-        assert_eq!(default_of("FLEET_FETCH_SECS"), Some("20"));
-        assert!(DEFAULTS
-            .iter()
-            .all(|(k, v)| !k.ends_with("_SECS") || v.parse::<u64>().is_ok()));
+        assert_eq!(default_of("FLEET_CI_HOSTS_GROUP"), Some("ci_hosts"));
         assert_eq!(default_of("FLEET_NOT_A_SETTING"), None);
     }
 
@@ -1026,10 +1005,31 @@ all:
             inventory: Some(inv),
             group: "fleet_workers".into(),
             ci_group: "ci_hosts".into(),
-            timing: Err(String::new()),
         };
         assert_eq!(names(&cap(&cfg)), ["here"]);
         assert_eq!(ci_only(&cfg, "fleet_workers", "ci_hosts"), ["builder"]);
+    }
+
+    #[test]
+    fn ssh_cause_names_the_failure_without_its_text() {
+        let c = |e: &str| ssh_cause(e, "fleet_workers");
+        assert_eq!(c("Permission denied (publickey)."), SshCause::Refused);
+        assert_eq!(c("Host key verification failed."), SshCause::HostKey);
+        assert_eq!(c("ssh: connect: Connection refused"), SshCause::Unanswered);
+        assert_eq!(
+            c("ssh: Could not resolve hostname x: Name or service not known"),
+            SshCause::Unresolved
+        );
+        assert_eq!(
+            c("fleet-hosts: h did not finish in 30s"),
+            SshCause::Deadline
+        );
+        assert_eq!(
+            c("fleet-hosts: h is not in fleet_workers"),
+            SshCause::OffRoster
+        );
+        assert_eq!(c(""), SshCause::Unknown);
+        assert_eq!(c("the remote command said no"), SshCause::Unknown);
     }
 
     #[test]

@@ -1,29 +1,24 @@
-//! What a kick waits for beside its round's launches (queue.sh round_next): the first of them to end,
+//! What a kick waits for beside its round's launches (kicklaunch.rs `serve_wait`): the first of them to end,
 //! or a move of the wake file. Why not bash's `wait -n`: it scans for a child already ended and then
 //! blocks, so one that ends in between is reaped unseen, and beside a watch that never ends without a
 //! wake it waited for good (bash 5.2 and 5.3, ar-11333). A pidfd stays readable once its process has
 //! ended, so none is missed.
 //!
-//! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
-//! round-next --of SHELL --wake FILE --served MTIME PID...   block until a child of the shell SHELL has ended or FILE's mtime is not MTIME (as `stat -c %y` prints it, empty for no file), and print `wake` and each ended PID, one a line; nothing when SHELL itself ended (queue.sh round_next)
-//!
-//! Linux only: pidfd and inotify have no macOS symbol, so the module is not built there (hc-2515).
+//! Linux only: pidfd and inotify have no macOS symbol, so the module is not built there, where
+//! kicklaunch.rs has a twin that says it cannot watch (hc-2515, ar-13239).
 #![cfg(target_os = "linux")]
 
-use super::op::{text_out, Ops};
 use crate::procs::ppid_of;
-use fleet_base::call::{need, say, Call};
-use fleet_base::clock::local_iso;
+use crate::wake_signal::mtime;
 use fleet_base::signals::{poll, PollFd};
 use std::ffi::{c_char, CString, OsStr};
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-extern "C" {
+unsafe extern "C" {
     fn syscall(number: i64, ...) -> i64;
     fn inotify_init1(flags: i32) -> i32;
     fn inotify_add_watch(fd: i32, path: *const c_char, mask: u32) -> i32;
@@ -37,37 +32,6 @@ const IN_FLAGS: i32 = 0o2_004_000; // mechanism: IN_CLOEXEC | IN_NONBLOCK, linux
 const IN_WRITTEN: u32 = 0x8 | 0x80; // mechanism: IN_CLOSE_WRITE | IN_MOVED_TO, linux/inotify.h
 const EVENT_HEAD: usize = 16; // mechanism: struct inotify_event before its name, linux/inotify.h
 const EVENTS: usize = 4096; // mechanism: a read's buffer, room for more than one longest event
-
-const FLAGS: &[&str] = &["--of", "--wake", "--served"];
-pub(crate) const OPS: &Ops = &[("round-next", FLAGS, usize::MAX, op)];
-
-fn op(c: &Call) -> Result<i32, String> {
-    let shell = pid(need(c, "--of")?)?;
-    let wake = Path::new(need(c, "--wake")?);
-    let served = need(c, "--served")?;
-    let pids = c
-        .words
-        .iter()
-        .map(|w| pid(w))
-        .collect::<Result<Vec<_>, _>>()?;
-    if pids.is_empty() {
-        return Err("round-next: no pid to wait on".into());
-    }
-    match next(shell, &pids, wake, served) {
-        Ok(next) => Ok(text_out(&next.join("\n"))),
-        Err(e) => {
-            say("fleet-dispatch", &format!("round-next: cannot watch: {e}"));
-            Ok(2)
-        }
-    }
-}
-
-fn pid(word: &str) -> Result<i32, String> {
-    word.parse()
-        .ok()
-        .filter(|p| *p > 0)
-        .ok_or_else(|| format!("round-next: no pid {word}"))
-}
 
 pub(super) fn next(shell: i32, pids: &[i32], wake: &Path, served: &str) -> io::Result<Vec<String>> {
     let Some(parent) = open(shell)? else {
@@ -179,16 +143,6 @@ fn written(watch: &mut File, wake: &Path) -> io::Result<bool> {
             left = rest;
         }
     }
-}
-
-/// The file's mtime as `stat -c %y` prints it (dispatch-wake.sh dispatch_wake_mtime), empty for none.
-pub(super) fn mtime(file: &Path) -> String {
-    let Ok(m) = file.metadata() else {
-        return String::new();
-    };
-    let at = local_iso(m.mtime());
-    let (day, clock, zone) = (&at[..10], &at[11..19], &at[19..]);
-    format!("{day} {clock}.{:09} {zone}", m.mtime_nsec())
 }
 
 #[cfg(test)]
@@ -306,19 +260,6 @@ mod tests {
         let mut shell = child();
         shell.wait().unwrap();
         assert!(next(id(&shell), &[me()], &w, "").unwrap().is_empty());
-        done(&w);
-    }
-
-    #[test]
-    fn the_mtime_reads_as_stat_prints_it() {
-        let w = wake("stat");
-        assert_eq!(mtime(&w), "");
-        std::fs::write(&w, "x").unwrap();
-        let stat = fleet_base::output(Command::new("stat").args(["-c", "%y"]).arg(&w)).unwrap();
-        assert_eq!(
-            mtime(&w),
-            String::from_utf8(stat.stdout).unwrap().trim_end()
-        );
         done(&w);
     }
 }

@@ -1,10 +1,11 @@
-//! The notes rows of the admission table (`admission.json`, plan fleet-code P3, QUEUE.md "Admission"):
-//! the ids the code names at the place it would skip a check (the constants below), and the table every
-//! check reads, loaded once. The table type and its one reader are agent-core's
-//! [`admission`](agent_core::admission), which the fleet crate's `src/queue/admission.rs` reads too: a row
-//! that is absent or not `active: true` is no exemption, so the check runs, and with no readable table
-//! nothing is exempt and one stderr line says so. A unit test with no `$AGENT_ADMISSION_FILE` reads the
-//! fixture `tests/fixtures/admission/admission.json`; a test that spawns the binary sets the variable to it.
+//! The notes rows of the admission table (`admission.json`, QUEUE.md "Admission"): the ids the code
+//! names at the place it would skip a check (the constants below), and the table every check reads,
+//! loaded once. The table type and its one reader are agent-core's
+//! [`admission`](agent_core::admission), which the fleet crate's `src/queue/admission.rs` reads
+//! too: a row that is absent or not `active: true` is no exemption, so the check runs, and with no
+//! readable table nothing is exempt and one stderr line says so. A unit test with no
+//! `$AGENT_ADMISSION_FILE` reads the fixture `tests/fixtures/admission/admission.json`; a test that
+//! spawns the binary sets the variable to it.
 
 pub use agent_core::admission::Table;
 use std::sync::OnceLock;
@@ -21,8 +22,14 @@ pub const GATE_WHY: &str = "notes-gate-why";
 pub const GATE_SPLIT: &str = "notes-gate-split";
 /// The evidence gate: a verify pass's gap under its epic.
 pub const GATE_VERIFY_GAP: &str = "notes-gate-verify-gap";
+/// The evidence gate and the kind check: a row held on an ask the human has still to answer, or
+/// answered with an option its gate names.
+pub const GATE_ASK: &str = "notes-gate-ask";
 /// The evidence gate: fleet-dispatch's verify row of a landed epic, under that epic.
 pub const GATE_VERIFY_CHECK: &str = "notes-gate-verify-check";
+/// The evidence gate and the kind check: fleet-shepherd's one row for a test red on several
+/// branches at once.
+pub const GATE_SHARED_RED: &str = "notes-gate-shared-red";
 /// The evidence gate: a plan's phases or agent-queue's story row, by its carried origin on any writer path.
 pub const GATE_HAND_TOOL: &str = "notes-gate-hand-tool";
 /// The per-project pause: the person's `--want` on a human channel.
@@ -52,10 +59,10 @@ pub const ADMIT_WALK: &str = "notes-admit-walk";
 /// once so the plan's chain is not held behind inbox-triage.
 pub const PLAN_APPROVED_EPIC: &str = "notes-plan-approved-epic";
 /// The outbox: a plan's phase row `agent-queue add --plan` files, filed at once so the next phase's
-/// row can wait on its id (`#after/<id>`) and only the first phase is queued (ar-10518).
+/// row can wait on its id (`#after/<id>`) and only the first phase is queued.
 pub const ADMIT_PLAN_PHASE: &str = "notes-admit-plan-phase";
 /// The outbox, evidence gate, pause and cause door: the record row agent-land files and closes for a
-/// PR it merged for an item with no board row, so the PR is named by a closed row (ar-10649).
+/// PR it merged for an item with no board row, so the PR is named by a closed row.
 pub const ADMIT_LANDED: &str = "notes-admit-landed";
 
 /// The fixture's table: every row active.
@@ -99,7 +106,9 @@ mod tests {
             GATE_WHY,
             GATE_SPLIT,
             GATE_VERIFY_GAP,
+            GATE_ASK,
             GATE_VERIFY_CHECK,
+            GATE_SHARED_RED,
             GATE_HAND_TOOL,
             PAUSE_WANT,
             PAUSE_PERSON,

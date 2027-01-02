@@ -64,19 +64,28 @@ pub const FZF_BASE: [&str; 8] = [
 ];
 
 /// `$HOME/.local/bin` on PATH, as every panel's children (agent-panel, kblab) need under a popup.
+/// The process's own environment, as [`crate::which`] and every child at any depth read it: a panel
+/// calls this first, before it starts a thread.
 pub fn ensure_local_bin() {
     let home = fleet_base::var("HOME");
     let bin = format!("{home}/.local/bin");
     let path = fleet_base::var("PATH");
     if !path.split(':').any(|d| d == bin) {
-        std::env::set_var(
-            "PATH",
-            if path.is_empty() {
-                bin
-            } else {
-                format!("{path}:{bin}")
-            },
-        );
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "`which` and every descendant read it; no thread has started yet"
+        )]
+        // SAFETY: a panel calls this before it starts a thread, so nothing else reads the environment.
+        unsafe {
+            std::env::set_var(
+                "PATH",
+                if path.is_empty() {
+                    bin
+                } else {
+                    format!("{path}:{bin}")
+                },
+            );
+        };
     }
 }
 

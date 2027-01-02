@@ -100,9 +100,8 @@ fi
 # The crate gate gates as many build units at once as the run has CPUs, never more than its picked
 # crates make (its CRATES= argument; none means every crate; tests/rust.sh --units: the .local/src
 # workspace is one), and gives each cargo its share of the CPUs, so one unit on a
-# 4-CPU pod builds with 4 rustc. The CI rust job runs on a set that books
-# 4 cores (tests.yml, LINUX_RUNNER_RUST), so cpus.sh reads 4 there (ar-9048, after ar-8963's
-# floor of 4 crates on a pod that booked 1).
+# 4-CPU runner builds with 4 rustc. The CI rust job runs on a 4-core hosted runner (tests.yml), so
+# cpus.sh reads 4 there (ar-9048, after ar-8963's floor of 4 crates on a pod that booked 1).
 if [ -n "${CI:-}" ] && { [ "${1:-}" = "--run" ] || [ "${1:-}" = "test-rust" ]; }; then
   cpus="$("$HERE/cpus.sh")"
   if [ "$1" = "test-rust" ]; then
@@ -169,11 +168,15 @@ else
   # The build's stderr streams to the log as before and is kept to match the fault on. A retry
   # keeps the layers already built, and is a warning on the run's summary, so a registry that
   # keeps failing is seen, not absorbed.
+  # TEST_IMAGE_BASE=<stage>=docker-image://<ref> (the test-image action) takes that Dockerfile stage
+  # from a built image, so the stages up to it are not built again.
+  base_args=()
+  [ -z "${TEST_IMAGE_BASE:-}" ] || base_args=(--build-context "$TEST_IMAGE_BASE")
   build_tries=3
   build_transient='502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out|TLS handshake timeout|i/o timeout|connection reset by peer'
   for attempt in $(seq "$build_tries"); do
     rc=0
-    build_err=$("$DOCKER" build --pull \
+    build_err=$("$DOCKER" build --pull "${base_args[@]}" \
       --build-arg "TMUX_REF=$TMUX_REF" \
       --build-arg "TMUX_STOCK=$TMUX_STOCK" \
       --build-arg "FZF_REF=$FZF_REF" \
@@ -245,9 +248,8 @@ fi
 # CI turns a missing prerequisite (the agent-panel build session_send.bats drives) from a skip
 # into a failure, so a red cannot hide as a skip there. JUNIT=1 writes the JUnit reports CI
 # uploads (tests/Makefile). RUST_JOBS and CARGO_BUILD_JOBS are cargo's (tests/rust.sh; set above on CI), as is each
-# name in tests/cargo-ci.env (CARGO_CI_VARS, CI only),
-# TILECAST_READ_TOKEN the Tilecast schema check's (tests/agent-web/tilecast-schema.sh). CI_CPU_MILLI
-# is the runner pod's CPU request: the container sees the host's cores, so tests/cpus.sh needs it.
+# name in tests/cargo-ci.env (CARGO_CI_VARS, CI only).
+# CI_CPU_MILLI is the runner pod's CPU request: the container sees the host's cores, so tests/cpus.sh needs it.
 # SHARD_DEADLINE is the epoch second a full-run fast shard stops its bats run (tests/Makefile test-files),
 # SHARD_TREE_AT the one a fast shard still running prints its process tree at (tests/run-bats.sh),
 # LINT_DEADLINE the one the lint job's shellcheck pass stops at (tests/lint.sh shellcheck_batch), LINT_PR_TITLE
@@ -257,7 +259,7 @@ fi
 # is passed relative to the checkout's root.
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
-for v in BATS_FLAGS CI CI_CPU_MILLI GITHUB_EVENT_NAME JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE SHARD_TREE_AT TILECAST_READ_TOKEN UI_FILES "${CARGO_CI_VARS[@]}"; do
+for v in BATS_FLAGS CI CI_CPU_MILLI GITHUB_EVENT_NAME JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE SHARD_TREE_AT UI_FILES "${CARGO_CI_VARS[@]}"; do
   [ -n "${!v:-}" ] && export "${v?}" && run_args+=(--env "$v")
 done
 

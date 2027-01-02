@@ -97,3 +97,4 @@ section "signature-echo docblocks"
 scan "${PCRE[@]}" -i '@(param|returns?)\s+\{?[\w<>\[\]| ]*\}?\s*(\w+\s+)?(the|a|an)\s+\w+\s*$'
 
 printf '\n# candidates only. Read each in context; see SKILL.md for the keep list.\n'
+# Rust or bash: Bash: not agent system (a code-review grep any repo runs, the work Mac's code-hygiene skill included) | carried by: stays | system: none

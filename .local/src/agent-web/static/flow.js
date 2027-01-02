@@ -6,8 +6,8 @@
 // picked entry's figures (`railFigures`) do. The head's entry (`open`) starts picked; a click
 // picks another, the same one again shuts it. A state is amber past its bound and red when nothing
 // can leave it; a link is red when a hold stops it and amber when a gate paused it. A link's switch
-// holds or releases its stage (`hold-set`, `hold-release`), asked first and undone from its toast;
-// a running link's panel also offers a hold until released, for a stage the human closes until they
+// holds or releases its stage (`hold-set`, `hold-release`), asked first over the rail (actbar.js)
+// and undone from its toast; a running link's panel also offers a hold until released, for a stage the human closes until they
 // say so (ar-7723). The hub draws the same builder (`flowline.rs`) and writes no hold.
 
 // A step's view: the Flow tab's one table under its state's chip, or the tab it names on its chip. A tab can carry its section (`flow/inbox`), so
@@ -59,7 +59,7 @@ const RAIL_HOLD = { hours: 4, reason: "held from Flow" };
 // The panel's other span: no end, so only a release ends it (hub-core `UNTIL_RELEASED`); the
 // hold-age watch pages it after a week (agent-hold `HUMAN_RELEASED_AGE_DAYS`).
 const RAIL_UNTIL = "released";
-// The last write's refusal and the toast of the last one with its Undo. One rail write runs at a
+// The last Undo's refusal and the toast of the last write with its Undo. One rail write runs at a
 // time: every switch is locked on `rail` while one is pending, and only the clicked one spins.
 const rsw = { msg: "", toast: null };
 const railPend = (key, what = "") => pendingAttrs(`rail:${key}${what}`, { lock: "rail" });
@@ -70,13 +70,18 @@ function railToast(t, paint) {
   if (t) railToastTimer = setTimeout(() => { rsw.toast = null; paint(); }, TOAST_MS);
 }
 
-// One hold write (the action table's `hold-set` or `hold-release`), asked first unless it is an
-// Undo, then the rail read again.
-async function railWrite(key, name, body, ask, toast, paint, pending = `rail:${key}`) {
-  if (mutating("rail") || (ask && !confirm(ask))) return;
+// A switch's hold or release (the action table's `hold-set` or `hold-release`), asked in the note
+// over the rail, then the rail read again.
+const RAIL_BAR = "rail";
+function railAsk(pending, name, body, ask, toast, paint) {
   rsw.msg = ""; railToast(null, paint);
-  paint();
-  try { await mutate({ action: name, params: body, ask: true, pending, throws: true }); railToast(toast, paint); } catch (e) { rsw.msg = `${key}: ${e.message}`; }
+  actAsk(RAIL_BAR, name, body, refreshFlow, { ask, pending, lock: "rail", draw: paint, done: () => railToast(toast, paint) });
+}
+// A toast's Undo, which its own click confirms.
+async function railUndo(u, paint) {
+  if (mutating("rail")) return;
+  rsw.msg = ""; paint();
+  try { await actSend({ action: u.name, params: u.body, pending: `rail:${u.key}`, throws: true }); } catch (e) { rsw.msg = `${u.key}: ${e.message}`; }
   paint();
   refreshFlow();
 }
@@ -86,7 +91,7 @@ function railClick(t, r, paint) {
   if (t.closest("[data-rail-undo]")) {
     const u = rsw.toast?.undo;
     railToast(null, paint);
-    if (u) railWrite(u.key, u.name, u.body, null, null, paint); else paint();
+    if (u) railUndo(u, paint); else paint();
     return true;
   }
   if (t.closest("[data-rail-x]")) { rsw.msg = ""; railToast(null, paint); paint(); return true; }
@@ -97,22 +102,23 @@ function railClick(t, r, paint) {
   const name = shownFull(l.label);
   const held = { target: l.hold, hours: String(RAIL_HOLD.hours), reason: RAIL_HOLD.reason }, free = { target: l.hold };
   if (l.switch === "hold" && b.dataset.until === RAIL_UNTIL) {
-    railWrite(l.key, "hold-set", { ...held, hours: RAIL_UNTIL },
+    railAsk(b.dataset.pending, "hold-set", { ...held, hours: RAIL_UNTIL },
       `Hold ${name} until you release it? Nothing moves ${l.path} until you release it here or with kblab hold release ${l.hold}; the hold-age watch reminds you after 7 days.`,
-      { text: `${name} held until released (was ${l.state}).`, undo: { key: l.key, name: "hold-release", body: free } }, paint, `rail:${l.key}:until`);
+      { text: `${name} held until released (was ${l.state}).`, undo: { key: l.key, name: "hold-release", body: free } }, paint);
   } else if (l.switch === "hold") {
-    railWrite(l.key, "hold-set", held, `Hold ${name} for ${RAIL_HOLD.hours} hours? Nothing moves ${l.path} until the hold ends or is released.`,
+    railAsk(b.dataset.pending, "hold-set", held, `Hold ${name} for ${RAIL_HOLD.hours} hours? Nothing moves ${l.path} until the hold ends or is released.`,
       { text: `${name} held for ${RAIL_HOLD.hours} hours (was ${l.state}).`, undo: { key: l.key, name: "hold-release", body: free } }, paint);
   } else if (l.switch === "release") {
-    railWrite(l.key, "hold-release", free, `Release ${name}? Work moves ${l.path} again.`,
+    railAsk(b.dataset.pending, "hold-release", free, `Release ${name}? Work moves ${l.path} again.`,
       // Its Undo is a new hold of Flow's own span: the old hold's end and reason are gone with it.
       { text: `${name} released (was held by ${l.held?.by || "?"}).`, again: `Hold again for ${RAIL_HOLD.hours} hours`, undo: { key: l.key, name: "hold-set", body: held } }, paint);
   }
   return true;
 }
 
-// The last switch's refusal until dismissed, or its toast with an Undo that posts the opposite.
-const railNote = () => (rsw.msg ? errPanel(rsw.msg) + `<button class="btn sm" data-rail-x>Dismiss</button>` : "") + (rsw.toast
+// The switch's question, then an Undo's refusal until dismissed, or the last write's toast with an
+// Undo that posts the opposite.
+const railNote = () => actSlot(RAIL_BAR) + (rsw.msg ? errPanel(rsw.msg) + `<button class="btn sm" data-rail-x>Dismiss</button>` : "") + (rsw.toast
   ? `<div class="toast" role="status"><span>${esc(rsw.toast.text)}</span> <button class="btn sm primary" data-rail-undo>${esc(rsw.toast.again || "Undo")}</button> <button class="btn sm" data-rail-x>Dismiss</button></div>`
   : "");
 
@@ -157,10 +163,13 @@ function railWalk(r) {
   return r.order.map((k) => at.get(k)).filter(Boolean);
 }
 
-// The rail's head (hub-core `worst`): where work stops or piles up, in its tone.
+// The rail's head (hub-core `worst`): where work stops or piles up, a panel in red or amber, a plain
+// line for a deliberate hold.
 function railHeadLine(r) {
   const h = r?.head;
-  return h ? `<div class="cline ${toneClass(h.tone)}">${esc(shownFull(h.text))}</div>` : "";
+  if (!h) return "";
+  const text = shownFull(h.text);
+  return h.tone === "bad" ? errPanel(text) : h.tone === "warn" ? errPanel(text, { cls: "warn" }) : `<div class="cline">${esc(text)}</div>`;
 }
 
 // The rail alone, on both inner tabs (picking an entry is how either moves between stages); its

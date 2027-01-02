@@ -59,9 +59,13 @@ pub(super) fn take_held() -> Option<String> {
 /// AQ_EX_FINISHED: the slug's work already finished ok.
 pub(crate) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-queue add's callers read
 
+/// agent-queue add --plan's exit when every phase it names is already queued or filed: nothing was added, and
+/// what it printed is where each one is (whereis.rs).
+pub(crate) const EX_PLACED: i32 = 9; // mechanism: the exit contract agent-queue add's callers read
+
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
-pub(super) const FLAGS: [&str; 41] = [
+pub(super) const FLAGS: [&str; 40] = [
     "--map",
     "--project",
     "--mode",
@@ -102,7 +106,6 @@ pub(super) const FLAGS: [&str; 41] = [
     "--admission-log",
     "--sid",
     "--aq-by",
-    "--wake-lib",
 ];
 
 /// How a step ends the add: with an exit it has said, a failure the caller reports, or the row's returned
@@ -845,7 +848,6 @@ impl Add<'_> {
             why: "",
             by: "",
             aq_by: self.f("--aq-by"),
-            wake_lib: self.f("--wake-lib"),
         });
         if self.under_way {
             self.log("under-way")?;
@@ -892,7 +894,7 @@ impl Add<'_> {
         };
         warned.iter().for_each(|l| eprintln!("{l}"));
         // A row filed before this add takes the --priority the human's own add named, since the order
-        // reads the row (storyprio::row_prios). A session's add leaves a linked row as it is: every session names
+        // reads the row (storyprio::RowsRead). A session's add leaves a linked row as it is: every session names
         // a priority (ar-2943), and its "low" would demote the human's #urgent row.
         if self.has_story() && self.priority_given && !on(self.c, "--in-session") {
             if let Some(l) = storyprio::row_prio_write(self.n, path, &self.priority) {

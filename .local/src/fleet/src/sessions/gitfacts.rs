@@ -1,4 +1,4 @@
-//! The git facts a session's row reads (once lib/facts.sh `git_facts` and what it calls): HEAD's PR out
+//! The git facts a session's row reads: HEAD's PR out
 //! of the pass's PR store (`pr_of_head`, `pr_for_head`, `pr_holding_head`), how far the branch is
 //! behind its base (`sync_facts`), the dirty names a reason lists (`dirty_names`), whether a HEAD
 //! past its merged PR is nothing new (`merged_inpr`), a worker's checkout read from the row it
@@ -6,7 +6,7 @@
 //! (`off_default_checkouts`).
 //!
 //! The dirty paths and the unlanded-file count are [`crate::checkout_work`]'s, the rule a fleet
-//! worker's panel reads too (`agent-core checkout work`). The superproject's base, which the count
+//! worker's panel reads too (`agent-core hosts worker-panel`). The superproject's base, which the count
 //! reads for a submodule, is this pass's (`pass_base`: its fetch, then the default base).
 
 use super::git::{self, git_ok, NO_LAZY_FETCH};
@@ -17,14 +17,14 @@ use crate::checkout_work;
 use crate::text::dash;
 use agent_core::cmd::stdout_of;
 use agent_core::files::nonempty;
-use agent_core::forge::remote::{self, url_repo};
+use agent_core::forge::remote::{self, git_cmd, url_repo};
 use fleet_base::field;
 use fleet_base::json::{self, Value};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
-/// `dir` has the commit `sha` (once facts.sh has_commit), without a lazy fetch of a missing one.
+/// `dir` has the commit `sha`, without a lazy fetch of a missing one.
 pub fn has_commit(dir: &str, sha: &str) -> bool {
     git::git_ok_env(
         dir,
@@ -100,13 +100,13 @@ pub fn sync_facts(dir: &str, base: &str, head: &str) -> String {
     let mut conflicts = "no";
     if behind.parse::<i64>().is_ok_and(|n| n > 0) {
         let code = fleet_base::status(
-            Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["merge-tree", "--write-tree", "--no-messages", base, head])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
+            git_cmd(
+                dir,
+                &["merge-tree", "--write-tree", "--no-messages", base, head],
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
         )
         .ok()
         .and_then(|s| s.code());
@@ -139,7 +139,7 @@ fn sync_head<'a>(dir: &str, pr_state: &str, oid: &'a str) -> &'a str {
     }
 }
 
-// A PR-store row is the TSV "branch number state ci head_oid red draft": `field` reads one cell.
+// A PR-store row is the TSV "branch number state ci head_oid red draft base": `field` reads one cell.
 
 fn is_open(row: &str) -> bool {
     field(row, 2) == "OPEN"
@@ -336,13 +336,7 @@ fn holding_head(p: &Pass, dir: &str, head: &str, keep: impl Fn(&str) -> bool) ->
 }
 
 fn no_lazy_out(dir: &str, args: &[&str]) -> Option<String> {
-    stdout_of(
-        Command::new("git")
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .arg("-C")
-            .arg(dir)
-            .args(args),
-    )
+    stdout_of(git_cmd(dir, args).env("GIT_NO_LAZY_FETCH", "1"))
 }
 
 /// Which of `shas` are commits `dir` has: one `cat-file --batch-check`, not a call a sha.
@@ -360,13 +354,10 @@ fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
 
 /// git `args` in `dir` with `input` on stdin and no lazy fetch: its stdout, None when it would
 /// not start or exited non-zero.
-fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
+pub(crate) fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
     let mut child = fleet_base::spawn(
-        Command::new("git")
+        git_cmd(dir, args)
             .env("GIT_NO_LAZY_FETCH", "1")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
@@ -415,6 +406,8 @@ struct Pr {
     red: String,
     /// "1" for a draft PR (the store's `draft` is true), else "0".
     draft: &'static str,
+    /// The branch it merges into: another PR's head for a stacked PR.
+    base: String,
 }
 
 impl Pr {
@@ -428,6 +421,7 @@ impl Pr {
             oid: f(4),
             red: f(5),
             draft: if f(6) == "true" { "1" } else { "0" },
+            base: f(7),
         }
     }
 
@@ -451,6 +445,20 @@ impl Pr {
         } else {
             self.branch.clone()
         }
+    }
+
+    /// The ref `dir`'s sync cells are measured against: the base branch of an open PR on the
+    /// canonical remote, else `default`. A stacked PR merges into another PR's branch, and that
+    /// PR's conflict with the default branch is not its own (ar-13408: #8158 on #8058). A base
+    /// this clone has not fetched reads unknown (`sync_facts`), never the default branch's answer.
+    fn sync_base(&self, dir: &str, cache: &str, default: &str) -> String {
+        if self.state != "OPEN"
+            || self.base.is_empty()
+            || self.base == crate::text::after_slash(default)
+        {
+            return default.to_string();
+        }
+        format!("{}/{}", git::canonical_remote(dir, cache), self.base)
     }
 
     /// The CI cell: an open PR's reads its red jobs (`open_pr_ci`), any other keeps the store's.
@@ -542,7 +550,11 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
         dash(&ci),
         u8::from(inpr),
         dash(&branch),
-        sync_facts(d, &base, sync_head(d, &pr.state, &pr.oid)),
+        sync_facts(
+            d,
+            &pr.sync_base(d, p.cache, &base),
+            sync_head(d, &pr.state, &pr.oid)
+        ),
         dash(&pr.oid),
         pr.draft,
         pr.held(
@@ -557,18 +569,21 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
 
 /// The path of this machine's clone of the repo a worker's checkout is in, or None: the worker's
 /// main checkout `dir` (a worker clones each repo where this machine has it, the roster's
-/// fleet_repos) when it is here with the same origin repo (`url_repo`, so an https and an ssh
-/// spelling match). Repo-wide reads (the PR store, main health, the run ledger) go through it;
+/// fleet_repos) when it is here with the same origin repo (`url_repo` in any case, so an https and
+/// an ssh spelling, and a Forgejo repo and its GitHub mirror, match). Repo-wide reads (the PR store,
+/// main health, the run ledger) go through it;
 /// nothing reads its tree as the worker's.
 pub fn worker_clone(dir: &str, url: &str) -> Option<String> {
     if dir.is_empty() || url.is_empty() {
         return None;
     }
     let here = agent_core::forge::remote::name_url(dir)?;
-    (here == url || url_repo(&here) == url_repo(url)).then(|| dir.to_string())
+    url_repo(&here)
+        .eq_ignore_ascii_case(&url_repo(url))
+        .then(|| dir.to_string())
 }
 
-/// The cells of a worker's `git` read (fleet-worker-panel.sh): host, in, origin, branch, head,
+/// The cells of a worker's `git` read (worker_panel.rs): host, in, origin, branch, head,
 /// upstream, unpushed, ahead, based (1/0), then each dirty path. None for a row that is not
 /// the JSON the lib writes, which jq read as no fields.
 fn worker_cells(row: &str) -> Option<Vec<String>> {
@@ -629,7 +644,7 @@ fn worker_head_in_pr(p: &Pass, clone: &str, head: &str, pr: &Pr, unpushed: i64) 
 }
 
 /// `git_facts`' line for a session on a fleet worker, from the `git` the worker read
-/// (fleet-worker-panel.sh) in its `row`, its PR looked up in `clone`'s PR store (`-` for none) by
+/// (worker_panel.rs) in its `row`, its PR looked up in `clone`'s PR store (`-` for none) by
 /// its head and branch as `pr_of_head` does; a checkout with no commit has no PR. HEAD is in the PR
 /// as git_facts reads it when this clone has HEAD (it was pushed); a HEAD only the worker has is in
 /// it unless it carries commits no remote holds. behind, conflicts and fork are not read on a
@@ -1065,7 +1080,7 @@ mod tests {
         assert_eq!(pr_holding_head(&p, &s.dir, &s.shas[0]), None);
     }
 
-    /// A worker's `git` read as fleet-worker-panel.sh's wp_git writes it, on branch feat/x.
+    /// A worker's `git` read as worker_panel.rs writes it, on branch feat/x.
     fn worker_row(main: &str, origin: &str, head: &str, unpushed: u32) -> String {
         format!(
             r#"{{"host":"w1","git":{{"in":1,"main":"{main}","origin":"{origin}","branch":"feat/x","head":"{head}","upstream":"feat/x","unpushed":{unpushed},"ahead":2,"dirty":[]}}}}"#

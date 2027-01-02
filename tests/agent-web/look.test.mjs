@@ -124,6 +124,21 @@ test("a state word is a pill with a dot, never hand-hued text (rule 4)", () => {
   assert.equal(hits.length, 0, `draw it with statePill(word, level) from ui.js:\n${hits.join("\n")}`);
 });
 
+// What writes class names: agent-web's scripts and pages and the kit's own scripts. Comments do not count.
+const WRITERS = [...JS.map((f) => `agent-web/static/${f}`), "agent-web/src/index.html", "web-kit/kb-ui.js", "web-kit/kb-shell.js"]
+  .map((f) => readFileSync(new URL(f, root), "utf8").replace(/(^|\s)\/\/.*$/gm, "")).join("\n");
+// Classes built from a word the hub sends: a Needs you card's kind (`k-${k}`) and a session's status (`dot ${status}`).
+const SENT = /^(k-\w+|shell)$/;
+const unwritten = (css, text) => [...new Set(css.flatMap(([, sel]) => [...sel.matchAll(/\.([A-Za-z_][\w-]*)/g)].map((m) => m[1])))]
+  .filter((c) => !SENT.test(c) && !new RegExp(`(?<![\\w-])${c}(?![\\w-])`).test(text));
+
+test("every class app.css styles is one a script or page writes", () => {
+  const css = ALL.filter(([s]) => s === "agent-web/static/app.css");
+  assert.ok(css.length > 300, `read ${css.length} rules`);
+  assert.deepEqual(unwritten(css, WRITERS), [], "delete the rule with the markup it styled");
+  // NEGATIVE CONTROL: a class only a longer name or nothing carries is found, one a script writes is not.
+  assert.deepEqual(unwritten([["", ".gone .kept", ""]], 'class="kept gone-by"'), ["gone"]);
+});
 
 test("the shared opening figures use nine columns on a desk and three on a phone", () => {
   const css = readFileSync(new URL("web-kit/components.css", root), "utf8");
@@ -132,4 +147,24 @@ test("the shared opening figures use nine columns on a desk and three on a phone
   const js = readFileSync(new URL("agent-web/static/opening.js", root), "utf8");
   assert.match(js, /d \? openingStrip\(d.strip\)/, "the figures precede the lead and cards");
   assert.match(js, /tile\(esc\(shownFull\(t.label\)\)/, "each figure uses the shared linked tile");
+});
+
+// Small text (`.cline`, 12px muted) is for a plain sentence. A figure is a tile, a state is a pill or a tile's tone, an error is
+// errPanel: so a `.cline` template holds no tone class and no state-pill helper, and no stylesheet hues a `.cline`.
+// A line still to convert is a "file: text" entry here with its row and expiry; an entry that matches no line fails.
+const CLINE_DEBT = [];
+const CLINE_STATE = /class="cline[^"]*(?:\s(?:warn|bad|down|ok|vital|capwarn)\b|\s\$\{)|\b(?:statePill|overallPill)\(|levelClass\(|toneClass\(|viewCls\(/;
+test("small text holds a plain sentence, never a figure or a state (ui.md rule 8)", () => {
+  const hits = JS.flatMap((f) => readFileSync(new URL(f, static_), "utf8").split("\n").flatMap((line, n) => {
+    const at = line.indexOf('class="cline');
+    if (at < 0) return [];
+    const one = line.slice(at).split("</div>")[0];
+    return CLINE_STATE.test(one) ? [`${f}:${n + 1}: ${one.trim().slice(0, 140)}`] : [];
+  }));
+  const owes = (h, d) => { const [f, key] = d.split(": "); return h.startsWith(f + ":") && h.includes(key); };
+  const left = hits.filter((h) => !CLINE_DEBT.some((d) => owes(h, d)));
+  assert.equal(left.length, 0, `a figure or state in a .cline; draw it as a tile, a pill or errPanel:\n${left.join("\n")}`);
+  assert.deepEqual(CLINE_DEBT.filter((d) => !hits.some((h) => owes(h, d))), [], "a listed .cline debt is gone: delete its CLINE_DEBT entry");
+  const hued = ALL.filter(([, sel]) => /\.cline\.(warn|bad|down|ok|vital|capwarn)\b/.test(sel));
+  assert.equal(hued.length, 0, `a hued .cline; draw the line as errPanel or stateLine:\n${where(hued)}`);
 });

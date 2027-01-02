@@ -4,14 +4,16 @@
 
 use super::driver::{self, Mode};
 use super::views::{self, Shown};
-use super::{cli, close as chain, conf::Conf, held};
+use super::{cli, close as chain, conf::Conf, gone_coordinators, held};
 use crate::shepherd::marks::{Live, Refused};
+use agent_core::seglog;
 use fleet_base::clock::now;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 /// What `fleet-sessions --help` prints.
 const SYNOPSIS: &str = include_str!("usage.txt");
-const VERBS: &str = "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages|gate-run";
+const VERBS: &str = "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages|gone-coordinators|gate-run";
 /// A call no verb takes.
 const EX_USAGE: i32 = 2; // mechanism: the usage exit the ledger verbs refuse with too
 
@@ -31,6 +33,10 @@ pub fn main(args: &[String]) -> i32 {
     // gate-run reads no conf: it only marks a run (waits.rs marked_run).
     if verb == "gate-run" {
         return gate_run(words);
+    }
+    // Nor does gone-coordinators: a setting it never uses would exit 1 here, its "a coordinator is gone".
+    if verb == "gone-coordinators" {
+        return shown(&gone_coordinators::probe(now()));
     }
     // --fresh runs the pass whatever it is before: the table, --json or --write.
     let (verb, words) = match (verb, words.first()) {
@@ -151,16 +157,35 @@ fn judge(conf: &Conf, sid: &str) -> Result<i32, String> {
     }))
 }
 
-/// watch.log replayed over a window.
+/// watch.log, every machine's lines in time order, replayed over a window by fleet-stages.py.
 fn stages(conf: &Conf, words: &[String]) -> i32 {
+    let log = match seglog::watch_log(&conf.ledger.dir).read() {
+        Ok(text) => text,
+        // The script's own help needs no log.
+        Err(_) if words.iter().any(|w| matches!(w.as_str(), "-h" | "--help")) => String::new(),
+        Err(e) => {
+            eprintln!("fleet-sessions: stages: watch.log: {e}");
+            return 1;
+        }
+    };
+    let mut log = seglog::by_stamp(log.lines(), seglog::WATCH_STAMP).join("\n");
+    log.push('\n');
     let mut cmd = Command::new("python3");
     cmd.arg(conf.local.join("lib/fleet-stages.py"))
         .arg("--log")
-        .arg(conf.ledger.dir.join("watch.log"))
+        .arg("/dev/stdin")
         .arg("--state")
         .arg(&conf.state)
-        .args(words);
-    match fleet_base::status(&mut cmd) {
+        .args(words)
+        .stdin(Stdio::piped());
+    let ran = fleet_base::spawn(&mut cmd).and_then(|mut child| {
+        if let Some(mut w) = child.stdin.take() {
+            // One that stops before it reads the log (a bad argument) says why by its exit code.
+            let _ = w.write_all(log.as_bytes());
+        }
+        child.wait()
+    });
+    match ran {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("fleet-sessions: stages: {e}");

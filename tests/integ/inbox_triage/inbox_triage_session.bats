@@ -408,6 +408,52 @@ propose() {
   assert_success
 }
 
+# ask_line <status lines>: an outbox line gated on ask AbC12x=approve, CI work with no reason, which both
+# the kind check and the evidence gate refuse, and the model's improvement verdict on it.
+ask_line() {
+  ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"   # the gate check calls it by name
+  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/scratch"
+  ask_state "$1"
+  agent_board ''
+  outbox '- [ ] #agent #from/ab12cd34 fix(ci): open the big job room #ask/AbC12x/approve #normal #p:scratch\n'
+  answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "nice to have", "goal": "the room is open", "check": "a big job runs in it"}'
+}
+ask_state() { printf 'id: AbC12x\noptions: approve|hold\n%b' "$1" >"$AGENT_ASK_ROOT/scratch/AbC12x.md"; }
+
+@test "ask line: a line gated on a pending ask is filed with its gate, and the answer releases the row (ar-13504)" {
+  ask_line 'status: pending\n'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 1'
+  assert_output --partial 'improvements 0'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "the line was kept: $(cat "$PROJ/scratch/improvements.md")"
+  row="$(grep 'open the big job room' "$(agent_rows)" | grep -v '^ ')" || fail "no row: $(cat "$(agent_rows)")"
+  [[ "$row" == *' #ask/AbC12x/approve '* ]] || fail "the row lost its gate: $row"
+  run agent-queue gate --json ask/AbC12x/approve
+  assert_failure 3
+  assert_output --partial '"state":"pending"'
+  ask_state 'status: answered\nanswer: approve\nanswered_by: human\n'
+  run agent-queue gate --json ask/AbC12x/approve
+  assert_success
+  assert_output --partial '"state":"clear"'
+}
+
+@test "ask line: an answer that rules the gate out, or the admission row off, keeps the line as an improvement (ar-13504)" {
+  ask_line 'status: answered\nanswer: hold\nanswered_by: human\n'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 0'
+  assert_output --partial 'improvements 1'
+  ask_state 'status: pending\n'
+  outbox '- [ ] #agent #from/ab12cd34 fix(ci): widen the small job room #ask/AbC12x/approve #normal #p:scratch\n'
+  jq '(.exemptions[] | select(.id == "notes-gate-ask") | .active) = false' "$AGENT_ADMISSION_FILE" >"$SANDBOX/admission-off.json"
+  AGENT_ADMISSION_FILE="$SANDBOX/admission-off.json" run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 0'
+  assert_output --partial 'improvements 1'
+}
+
 @test "blocker line: a dup verdict joins the open row and still moves the gated row onto it; a skip verdict on an unbriefed blocker leaves it for the planner and its row held (ar-9162)" {
   ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"   # regate_outbox and the gate check call it by name
   agent_board '- [ ] feat(x): P2 of the plan #size/s #outbox/ar-1 <!-- id:sc-5 -->\n- [ ] ci(ci): restart the proof chain #high #why/blocks-work #size/s <!-- id:sc-6 -->\n- [ ] feat(y): P3 of the plan #size/s #outbox/ar-2 <!-- id:sc-7 -->\n'
@@ -485,7 +531,7 @@ blocker_and_nice() {
     >"$HOME/.local/state/notes/ingest.jsonl"
   sheet '- [ ] fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(rest): focus pass, views and the rest: 43 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): the notes focus pass once more #agent #from/sc-9\n- [ ] chore(ui): a nicer empty state for the lobby #agent #from/sc-9\n- [ ] fix(ui): the lobby list is slow #agent #from/sc-7\n- [ ] fix(hub): the clock shows the wrong hour #agent #from/sc-9\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
-    '{"n": 2, "action": "file", "rows": ["fix(ci): focus pass over the 65 CI rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["fix(ci): focus pass over the 65 CI rows, reds first #normal #why/epic-turn #size/m"], "lane": "agent"}' \
     '{"n": 3, "action": "file", "rows": ["fix(views): focus pass over the 43 views rows, reds first #normal #why/epic-turn #size/m"], "lane": "agent"}' \
     '{"n": 4, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
     '{"n": 5, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #low #why/upkeep #size/s"], "lane": "agent"}' \

@@ -23,6 +23,8 @@ pub(super) struct Args {
     pub admin: bool,
     pub outage: bool,
     pub ran_checks: bool,
+    /// Wait for the PR's checks and stop there.
+    pub checks_only: bool,
     pub verdict: String,
     pub note: String,
     pub body_only: bool,
@@ -83,6 +85,7 @@ impl Args {
             "--admin" => self.admin = true,
             "--outage" => (self.outage, self.admin) = (true, true),
             "--ran-checks" => self.ran_checks = true,
+            "--checks-only" => self.checks_only = true,
             "--body-only" => self.body_only = true,
             "--dry-run" => self.dry = true,
             "-h" | "--help" => {
@@ -101,7 +104,18 @@ impl Args {
     // gate: none
     fn check(&mut self) -> Gate {
         let phased = !self.plan.is_empty() || !self.phase.is_empty();
+        let lands = phased
+            || [&self.sup, &self.verdict].iter().any(|v| !v.is_empty())
+            || [
+                self.partial,
+                self.merge_commit,
+                self.admin,
+                self.ran_checks,
+                self.dry,
+            ]
+            .contains(&true);
         let rules = [
+            (!self.checks_only || !lands, "--checks-only lands nothing: it takes only --repo and --item".to_string()),
             (digits(&self.pr), "a PR number is required (try --help)".to_string()),
             (
                 self.sup.is_empty() || digits(&self.sup) && self.sup != self.pr,
@@ -214,7 +228,9 @@ impl Land {
             [one] => {
                 self.c.repo = one.to_string();
                 if !slug(one) {
-                    let (_, bare) = one.split_once('/').unwrap();
+                    let (_, bare) = one
+                        .split_once('/')
+                        .expect("the filter above kept refs with a /");
                     self.c.fj = one.to_string();
                     self.c.pr_ref = format!("{one}{tail}");
                     self.c.repo = bare.to_string();
@@ -325,6 +341,7 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
         partial: a.partial,
         dry: a.dry,
         outage: a.outage,
+        checks_only: a.checks_only,
         hold_bin: format!("{bin}/agent-hold"),
         land_bin: bin,
         plan_store: crate::planlinks::store(),
@@ -439,6 +456,31 @@ mod tests {
         }
         assert!(stop_of(&["1", "--supersedes", "1"]).starts_with("--supersedes takes the number"));
         assert_eq!(stop_of(&["--help"]), "Exit(2)");
+    }
+
+    #[test]
+    fn a_checks_only_wait_takes_no_word_of_a_landing() {
+        assert!(
+            read(&["42", "--checks-only", "--item", "x", "--repo", "o/r"])
+                .is_ok_and(|a| a.checks_only)
+        );
+        for words in [
+            &["--partial"][..],
+            &["--admin"],
+            &["--outage"],
+            &["--ran-checks"],
+            &["--merge-commit"],
+            &["--dry-run"],
+            &["--supersedes", "7"],
+            &["--verdict", "pass", "--note", "n"],
+            &["--plan", "/p.md", "--phase", "P1"],
+        ] {
+            let all = [&["42", "--checks-only"], words].concat();
+            assert!(
+                stop_of(&all).starts_with("--checks-only lands nothing"),
+                "{words:?}"
+            );
+        }
     }
 
     /// --outage merges past the gate, so a validate item's verdict, which waits for the checks, never takes it.

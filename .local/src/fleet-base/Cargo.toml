@@ -1,19 +1,22 @@
 [package]
 name = "fleet-base"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "What the fleet's Rust tools share that holds no fleet fact: JSON, EREs, clock strings, hashes, the store call, running a program"
 
 [lib]
 path = "src/lib.rs"
+
+[lints]
+workspace = true
 
 [dependencies]
 # The one clock (`now`) and the settings reader `checkout::settings` opens.
 agent-core = { path = "../agent-core" }
 
 [dev-dependencies]
-agent-core = { path = "../agent-core", features = ["scratch", "exec_stub"] }
+agent-core = { path = "../agent-core", features = ["git_fixture", "exec_stub"] }
 
 [features]
 # `test_util`, for a dependent crate's tests; its `Scratch` is agent-core's, agent-core's `git_fixture` builds a test's git repos and its `exec_stub` writes a test's fake programs.
-fixtures = ["agent-core/scratch", "agent-core/git_fixture", "agent-core/exec_stub"]
+fixtures = ["agent-core/git_fixture", "agent-core/exec_stub"]

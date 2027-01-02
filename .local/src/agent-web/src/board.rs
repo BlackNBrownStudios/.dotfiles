@@ -18,10 +18,13 @@
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
+use hub_core::display::Shown;
+use hub_core::home::Home;
 use hub_core::layout;
 use hub_core::projects::{self, Stats};
 use hub_core::session_actions::{Runner, System};
 use hub_core::table::{self, View};
+use hub_core::tasks::needs::Listed;
 use hub_core::tasks::{self, Feed, Row};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -147,6 +150,11 @@ pub struct BoardQuery {
     pg: String,
 }
 
+/// Home's Needs you as rows of this board, from Home as its own page reads it.
+pub(crate) fn needs_of(home: &Result<Arc<Home>, String>, f: &Feed) -> Listed {
+    Listed::of(home.as_deref().map_err(String::as_str), f)
+}
+
 /// The feed with its rows narrowed to the scope and the view, one page of them (`layout`'s
 /// `board` size), and the controls that drew them. Each row carries the hub's words for it:
 /// `label`, its section cell (`NEXT UP (10)` over a section's first row, and over a page's first
@@ -156,11 +164,13 @@ pub struct BoardQuery {
 /// while the tree chip keeps its own order, else 0. `rows` is the page and nothing else, so a
 /// write's row index is into it.
 /// `tiers` is the scope's agent board and epic counts, the words the hub's Board heading shows.
+/// `needs` is Home's Needs you, the `human` chip's rows, and what it could not read joins `errors`.
 /// The release windows are Projects' Sprints inner tab's (`crate::sprints`), not the board's.
-fn shown(f: &Feed, q: &BoardQuery) -> Value {
-    let rows = f.board_rows(q.scope.split_once('/'));
+fn shown(f: &Feed, needs: &Listed, q: &BoardQuery) -> Value {
+    let rows = f.board_with(&needs.rows, q.scope.split_once('/'));
     let view = View::new::<Row>(&q.q, &q.s, &q.sort, &q.dir);
     let (mut kept, mut table) = view.summary(&rows);
+    table.states = needs.chips(table.states);
     let all: Vec<&Row> = kept.iter().map(|r| **r).collect();
     let mut labels = tasks::section_labels(&all, view.sorted::<Row>());
     let page = q.pg.parse().unwrap_or(1);
@@ -193,12 +203,13 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
             v
         })
         .collect();
+    let errors: Vec<Shown> = f.unread().into_iter().chain(needs.unread.clone()).collect();
     json!({
         "today": f.day,
         "projects": f.projects,
         "rows": rows,
         "focus": f.focus,
-        "errors": f.unread(),
+        "errors": errors,
         "totals": f.totals,
         "tiers": f.agent_tiers(q.scope.split_once('/')),
         "inbox": f.inbox(q.scope.split_once('/')),
@@ -216,9 +227,12 @@ fn scope_ok(q: &BoardQuery) -> ApiResult<()> {
 
 pub async fn feed(State(s): State<Shared>, Query(q): Query<BoardQuery>) -> ApiResult<Json<Value>> {
     scope_ok(&q)?;
-    let f = joined(s.queue.reads().await).await;
+    let (f, home) = tokio::join!(
+        async { joined(s.queue.reads().await).await },
+        crate::home::home_read(&s)
+    );
     let f = f.map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
-    off(move || shown(&f, &q))
+    off(move || shown(&f, &needs_of(&home, &f), &q))
         .await
         .map(Json)
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -227,19 +241,22 @@ pub async fn feed(State(s): State<Shared>, Query(q): Query<BoardQuery>) -> ApiRe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::board_feed;
 
     fn fixture() -> Feed {
-        let row = |project: &str, priority: &str, text: &str| Row {
-            section_id: Some(if priority == "low" { "board" } else { "next" }.into()),
-            rank: text.len() as u64,
-            profile: "bnb".into(),
-            project: Some(project.into()),
-            owner: Some("agent".into()),
-            state: "open".into(),
-            priority: priority.into(),
-            row_text: text.into(),
-            raw_line: format!("- [ ] {text}"),
-            ..Default::default()
+        let row = |project: &str, priority: &str, text: &str| {
+            Row::from(board_feed::Row {
+                section: Some(if priority == "low" { "board" } else { "next" }.into()),
+                rank: text.len() as u64,
+                profile: "bnb".into(),
+                project: Some(project.into()),
+                owner: Some("agent".into()),
+                state: "open".into(),
+                priority: priority.into(),
+                text: text.into(),
+                raw: format!("- [ ] {text}"),
+                ..Default::default()
+            })
         };
         Feed {
             day: "2026-11-06".into(),
@@ -248,12 +265,13 @@ mod tests {
                 row("demo", "urgent", "ship"),
                 row("garden", "high", "water"),
             ],
-            done: vec![Row {
-                state: "done".into(),
-                section_id: Some("done".into()),
-                closed: Some("2026-11-05".into()),
-                prs: vec!["63".into()],
-                ..row("demo", "high", "lint")
+            done: vec![{
+                let mut r = row("demo", "high", "lint");
+                r.wire.state = "done".into();
+                r.wire.section = Some("done".into());
+                r.wire.closed = Some("2026-11-05".into());
+                r.wire.prs = vec!["63".into()];
+                r
             }],
             ..Default::default()
         }
@@ -299,7 +317,7 @@ mod tests {
             s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
-        assert_eq!(texts(&shown(&again, &q)), ["ship"]);
+        assert_eq!(texts(&shown(&again, &Listed::default(), &q)), ["ship"]);
         let moved = joined_in(&c, counted.clone(), reads("b")).await.unwrap();
         assert!(!Arc::ptr_eq(&first, &moved), "a queue move joins again");
         assert_eq!(counted.0.lock().unwrap().len(), 2, "and runs no notes");
@@ -343,7 +361,7 @@ mod tests {
             s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
-        let all = shown(&f, &every);
+        let all = shown(&f, &Listed::default(), &every);
         // The agent sheet's order: Next up by rank, then Board. A closed row is on its own chip.
         assert_eq!(texts(&all), ["ship", "water", "tidy"]);
         let labels: Vec<&str> = all["rows"]
@@ -355,6 +373,7 @@ mod tests {
         assert_eq!(labels, ["NEXT UP (2)", "", "BOARD (1)"]);
         let done = shown(
             &f,
+            &Listed::default(),
             &BoardQuery {
                 s: "done".into(),
                 ..Default::default()
@@ -377,7 +396,7 @@ mod tests {
             ..f.clone()
         };
         assert_eq!(
-            shown(&tiered, &every)["tiers"],
+            shown(&tiered, &Listed::default(), &every)["tiers"],
             "Open 3 | Release epics 0 | Epic backlog 0 | Filed today 0",
             "the CLI's words, as the feed carries them, and the day's filing"
         );
@@ -393,7 +412,7 @@ mod tests {
             s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
-        let one = shown(&f, &q);
+        let one = shown(&f, &Listed::default(), &q);
         assert_eq!(texts(&one), ["tidy"]);
         assert_eq!(one["table"]["total"], 3, "the total is the scope's");
         assert_eq!(one["table"]["shown"], 1);
@@ -415,9 +434,14 @@ mod tests {
             let rows = v["rows"].as_array().unwrap().clone();
             rows.iter().map(|r| r["depth"].as_u64().unwrap()).collect()
         };
-        assert_eq!(depth(shown(&f, &q(""))).iter().sum::<u64>(), 1);
+        assert_eq!(
+            depth(shown(&f, &Listed::default(), &q("")))
+                .iter()
+                .sum::<u64>(),
+            1
+        );
         // NEGATIVE CONTROL: a sort the human picks reorders the rows, so no title steps in.
-        assert_eq!(depth(shown(&f, &q("text"))), [0, 0, 0]);
+        assert_eq!(depth(shown(&f, &Listed::default(), &q("text"))), [0, 0, 0]);
     }
 
     #[test]
@@ -427,9 +451,12 @@ mod tests {
         f.done.clear();
         f.rows = (0..per + 5)
             .map(|i| Row {
-                rank: i as u64,
-                row_text: format!("row {i}"),
-                raw_line: format!("- [ ] row {i}"),
+                wire: board_feed::Row {
+                    rank: i as u64,
+                    text: format!("row {i}"),
+                    raw: format!("- [ ] row {i}"),
+                    ..f.rows[1].wire.clone()
+                },
                 ..f.rows[1].clone()
             })
             .collect();
@@ -437,7 +464,7 @@ mod tests {
             s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
-        let one = shown(&f, &every);
+        let one = shown(&f, &Listed::default(), &every);
         assert_eq!(texts(&one).len(), per);
         assert_eq!(one["table"]["pager"]["page"], 1);
         assert_eq!(one["table"]["shown"], per + 5, "the count is every page's");
@@ -447,7 +474,7 @@ mod tests {
             s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
-        let two = shown(&f, &q);
+        let two = shown(&f, &Listed::default(), &q);
         let rest: Vec<String> = (per..per + 5).map(|i| format!("row {i}")).collect();
         assert_eq!(texts(&two), rest);
         assert_eq!(two["table"]["pager"]["pages"], 2);
@@ -455,8 +482,38 @@ mod tests {
         assert_eq!(two["rows"][0]["label"], n.as_str());
         assert_eq!(two["rows"][1]["label"], "");
 
-        let small = shown(&fixture(), &q);
+        let small = shown(&fixture(), &Listed::default(), &q);
         assert!(small["table"].get("pager").is_none(), "one page is unpaged");
         assert_eq!(texts(&small).len(), 3);
+    }
+
+    /// The Board's Human number is Home's Needs you number: both come from one `Home`.
+    #[test]
+    fn the_human_chip_is_homes_needs_you_and_a_home_not_read_says_so() {
+        let state = json!({
+            "generated_epoch": 1_793_900_000,
+            "sessions": [{"target": "lab/demo-agent-1:1", "bucket": "NEEDS", "asks": 0, "idle_min": 3,
+                          "cwd": "/w/demo", "project": "demo",
+                          "reason": "waiting on a prompt or permission"}],
+        });
+        let home = hub_core::home::build(Some(&state), None, None, None, 1_793_900_000);
+        let waiting = home.waiting().count;
+        assert!(waiting > 0);
+        let f = fixture();
+        let q = BoardQuery {
+            s: hub_core::tasks::needs::ON_YOU.into(),
+            ..Default::default()
+        };
+        let v = shown(&f, &needs_of(&Ok(Arc::new(home)), &f), &q);
+        let chips = v["table"]["states"].as_array().unwrap();
+        let human = chips.iter().find(|c| c["name"] == "human").unwrap();
+        assert_eq!(human["n"], waiting);
+        assert_eq!(v["rows"].as_array().unwrap().len(), waiting);
+        let v = shown(&f, &needs_of(&Err("timed out".into()), &f), &q);
+        assert!(v["rows"].as_array().unwrap().is_empty());
+        assert!(
+            v["errors"].to_string().contains("Needs you was not read"),
+            "{v}"
+        );
     }
 }

@@ -586,8 +586,7 @@ fn step(cmd: &mut Command) -> bool {
     if let Ok(out) = std::io::stdout().as_fd().try_clone_to_owned() {
         cmd.stderr(Stdio::from(out));
     }
-    signals::caught().is_none()
-        && fleet_base::status(cmd.stdin(Stdio::null())).is_ok_and(|s| s.success())
+    signals::caught().is_none() && fleet_base::succeeds(cmd.stdin(Stdio::null()))
 }
 
 /// The run's worktree and private refs, removed on drop.
@@ -599,9 +598,7 @@ struct Scratch {
 
 impl Scratch {
     fn git(&self) -> Command {
-        let mut c = Command::new("git");
-        c.args(["-C", &self.clone]);
-        c
+        remote::git_cmd(&self.clone, &[])
     }
 
     fn remove_worktree(&self) {
@@ -712,9 +709,8 @@ fn merged(s: &Scratch, job: &Job) -> Result<(), String> {
             .arg(&s.dir)
             .arg(job.base_sha),
     )?;
-    let mut merge = Command::new("git");
+    let mut merge = remote::git_cmd("", &["-c", "user.name=agent-land"]);
     merge.current_dir(&s.dir);
-    merge.args(["-c", "user.name=agent-land"]);
     merge.args(["-c", "user.email=agent-land@localhost"]);
     merge.args(["merge", "-q", "--no-ff", "--no-edit", job.head]);
     if !step(&mut merge) {

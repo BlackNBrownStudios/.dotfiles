@@ -129,7 +129,7 @@ fn u_folds_and_opens_the_tokens_fold_on_costs_and_goes_to_it_and_big_u_switches_
     assert_eq!(a.seek, None, "the section is on the page, so seek lands");
     a.handle(k(KeyCode::Char('U')));
     assert!(a.cv.tokens.day);
-    assert!(screen(&mut a, 100, 60).contains("yesterday:"));
+    assert!(screen(&mut a, 100, 60).contains("yesterday; snapshot"));
     a.handle(k(KeyCode::Char('u')));
     assert_eq!(a.cv.tokens.open, Some(false));
     // x clears the view, not the folds.
@@ -235,11 +235,11 @@ fn a_failed_watch_or_socket_is_on_screen_and_the_tick_reads_the_boards() {
     a.fleet_read.busy = true;
     a.handle(Msg::Tick);
     assert!(
-        !a.boards_read.busy && a.boards_stale,
+        !a.board_reads.full.busy && a.board_reads.stale,
         "on Runners the tick only marks the boards to read"
     );
     a.sessions_go("sessions");
-    assert!(a.boards_read.busy, "the tick stood in for the watch");
+    assert!(a.board_reads.full.busy, "the tick stood in for the watch");
 }
 
 #[test]
@@ -248,26 +248,91 @@ fn a_board_file_change_reads_the_boards_only_where_they_are_drawn() {
     // that does, which reads it once on showing.
     let mut a = runners_app();
     a.handle(Msg::BoardFiles);
-    assert!(!a.boards_read.busy && a.boards_stale, "Runners");
+    assert!(!a.board_reads.full.busy && a.board_reads.stale, "Runners");
     a.sessions_go("shepherd");
-    assert!(!a.boards_read.busy, "Shepherd");
+    assert!(!a.board_reads.full.busy, "Shepherd");
     a.sessions_go("sessions");
     assert!(
-        a.boards_read.busy && !a.boards_stale,
+        a.board_reads.full.busy && !a.board_reads.stale,
         "the Sessions inner tab reads it"
     );
     // Negative control: on Home a change is read at once.
     let mut h = app(Tab::Home);
     h.handle(Msg::BoardFiles);
-    assert!(h.boards_read.busy && !h.boards_stale);
+    assert!(h.board_reads.full.busy && !h.board_reads.stale);
     // Flow's done detail draws today's merges by hour from the day record.
     let mut f = app(Tab::Flow);
     f.handle(Msg::BoardFiles);
-    assert!(f.boards_read.busy && !f.boards_stale, "Flow");
+    assert!(f.board_reads.full.busy && !f.board_reads.stale, "Flow");
     let mut i = app(Tab::Infra);
     i.handle(Msg::BoardFiles);
     i.go(Tab::Log);
-    assert!(i.boards_read.busy, "a tab switch catches up");
+    assert!(i.board_reads.full.busy, "a tab switch catches up");
+}
+
+#[test]
+fn a_session_or_ask_change_reads_the_watch_alone_at_most_once_per_gap() {
+    // A Claude session writes its status file every few seconds, and the whole boards read
+    // (18 MB of day records) ran back to back on those writes: half a core while idle.
+    let mut a = app(Tab::Home);
+    a.boards = Some(boards());
+    a.handle(Msg::SessionFiles);
+    assert!(
+        a.board_reads.watch.busy && !a.board_reads.full.busy,
+        "the watch alone"
+    );
+    a.handle(Msg::Watch(Box::new(boards().watch)));
+    assert!(!a.board_reads.watch.busy, "the read landed");
+    // Changes inside the gap arm one wake and start nothing.
+    a.handle(Msg::FleetFiles);
+    a.handle(Msg::SessionFiles);
+    assert!(
+        !a.board_reads.watch.busy && a.board_reads.watch.armed,
+        "held to the gap"
+    );
+    // The wake, once the gap has passed, reads once.
+    a.board_reads.watch.last = a
+        .board_reads
+        .watch
+        .last
+        .and_then(|t| t.checked_sub(WATCH_GAP));
+    a.handle(Msg::WatchDue);
+    assert!(
+        a.board_reads.watch.busy && !a.board_reads.watch.armed,
+        "read at the gap's end"
+    );
+    // Negative control: a page that draws no boards reads nothing and catches up on showing.
+    let mut r = runners_app();
+    r.boards = Some(boards());
+    r.handle(Msg::FleetFiles);
+    assert!(!r.board_reads.watch.busy && !r.board_reads.full.busy && r.board_reads.stale);
+}
+
+#[test]
+fn the_fleet_state_and_asks_route_to_the_watch_and_day_records_to_the_boards() {
+    let f = BoardFiles {
+        state: "/s/state.json".into(),
+        asks: "/a/asks".into(),
+        shepherd: "/sh".into(),
+        daylog: "/d".into(),
+        ..BoardFiles::from_env()
+    };
+    for p in [
+        "/s/state.json",
+        "/sh/watch.d/live-razer.log",
+        "/a/asks/dotfiles/x1.md",
+    ] {
+        assert!(
+            f.is_fleet_file(Path::new(p)) && !f.is_board_file(Path::new(p)),
+            "{p}"
+        );
+    }
+    for p in ["/d/2026-12-31.json", "/sh/rundowns/r.md"] {
+        assert!(
+            f.is_board_file(Path::new(p)) && !f.is_fleet_file(Path::new(p)),
+            "{p}"
+        );
+    }
 }
 
 #[test]
@@ -477,7 +542,7 @@ fn the_alerts_keys_switch_inner_tabs_move_open_filter_and_follow_a_fix_to_its_qu
     assert!(a.hints().contains("Enter open"), "{}", a.hints());
     // Enter opens the selected row's watch under it; j moves to the next row.
     a.handle(enter());
-    assert!(screen(&mut a, 160, 60).contains("What it checks the nightly on main"));
+    assert!(screen(&mut a, 160, 60).contains("What it checks: the nightly on main"));
     a.handle(key('j'));
     assert_eq!(
         a.av.selected(a.alerts.as_ref().unwrap())
@@ -1310,16 +1375,16 @@ fn an_open_log_shows_its_tail_and_scrolls_back() {
         ci: None,
     });
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
-    let gen = a.jv.log.as_ref().unwrap().gen;
+    let generation = a.jv.log.as_ref().unwrap().generation;
     let text: String = (1..=100).map(|n| format!("line {n}\n")).collect();
-    a.handle(Msg::Log(gen, Ok(text)));
+    a.handle(Msg::Log(generation, Ok(text)));
     let s = screen(&mut a, 60, 20);
     assert!(s.contains("line 100") && !s.contains("line 92 "), "{s}");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Char('K')))));
     let s = screen(&mut a, 60, 20);
     assert!(!s.contains("line 100") && s.contains("line 92 "), "{s}");
     // A read for a pane since reopened is dropped.
-    a.handle(Msg::Log(gen + 5, Ok("stale".into())));
+    a.handle(Msg::Log(generation + 5, Ok("stale".into())));
     assert!(!screen(&mut a, 60, 20).contains("stale"));
 }
 

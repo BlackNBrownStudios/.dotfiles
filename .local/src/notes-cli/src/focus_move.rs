@@ -18,8 +18,8 @@ use crate::daily;
 use crate::md;
 use crate::project_tasks::Pick;
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::{bail, Result};
-use chrono::Local;
 use std::fs;
 
 /// The human text of a task line — checkbox, `#c1026` created tag (or a legacy `(Nd)`
@@ -31,11 +31,10 @@ fn task_text(line: &str) -> (String, Option<String>) {
     // Priority FIRST: `stamp_line` pins it after the comment (`... <!-- since --> #high`),
     // so truncating at `<!--` before lifting it would silently drop the tag.
     //
-    // Through `md::split_priority`, NOT an end-anchored match. This used to test
-    // `t.ends_with(p)`, which was true while a priority tag was always last - but a release tag
-    // now follows it (`#high #v0.0.2`), and an anchored match reads such a line as untagged
-    // and drops the tag on the way through `mv`. The same trap the nvim `strip_priority`
-    // already had to be un-anchored for.
+    // Through `md::split_priority`, NOT an end-anchored match. A release tag may follow the
+    // priority (`#high #v0.0.2`), and an anchored match reads such a line as untagged and drops
+    // the tag on the way through `mv`. The nvim `strip_priority` is un-anchored for the same
+    // reason.
     let (cleaned, prio) = md::split_priority_pub(&t);
     let prio = prio.map(str::to_string);
     // The created tag sits between the day count and the priority, so it must go before the
@@ -119,13 +118,8 @@ fn take_first(content: &str, pick: &Pick) -> Option<(String, String)> {
 }
 
 /// The line a moved task lands as: retagged, re-stamped from its ORIGINAL origin date so the
-/// age survives the move, and still in progress when it was (human, 2026-11-17).
-fn moved_line(
-    line: &str,
-    tag: Option<&str>,
-    untag: bool,
-    today: chrono::NaiveDate,
-) -> Result<String> {
+/// age survives the move, and still in progress when it was.
+fn moved_line(line: &str, tag: Option<&str>, untag: bool, today: Day) -> Result<String> {
     let origin = md::find_since(line, today).unwrap_or(today);
     let (text, prio) = task_text(line);
     let new_text = if untag {
@@ -164,7 +158,7 @@ pub fn mv(
         bail!("no open focus item matches '{pick}'");
     };
 
-    let new_line = moved_line(&line, tag, untag, Local::now().date_naive())?;
+    let new_line = moved_line(&line, tag, untag, day::today())?;
 
     let dest_name = to.map(str::trim).filter(|d| !d.is_empty());
     match dest_name {
@@ -208,9 +202,8 @@ pub fn mv(
 mod tests {
     use super::*;
 
-    // The bug this parser had: it matched a priority tag only at END of line, which was true
-    // while a priority tag was always last. A release tag now follows it, and an anchored match
-    // read such a line as untagged and dropped the tag on the way through `mv`.
+    // A release tag may follow the priority tag, so a match only at END of line would read such
+    // a line as untagged and drop the tag on the way through `mv`.
     #[test]
     fn a_priority_tag_survives_a_release_tag_following_it() {
         let (text, prio) = task_text("- [ ] a thing #high #v0.12.1");
@@ -312,7 +305,7 @@ after
     #[test]
     fn moved_line_keeps_its_original_age() {
         let (_rest, line) = take_first(NOTE, &Pick::Words("ship the thing".into())).unwrap();
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 7, 21).unwrap();
+        let today = day::new(2026, 7, 21).unwrap();
         // re-stamped from the ORIGINAL origin, so the created date survives the move
         let out = moved_line(&line, None, true, today).unwrap();
         assert!(out.contains("#c0718"));
@@ -324,7 +317,7 @@ after
 
     #[test]
     fn moved_line_stays_in_progress() {
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        let today = day::new(2026, 11, 18).unwrap();
         let out = moved_line("- [/] wire it up #c1117 #high", None, false, today).unwrap();
         assert_eq!(out, "- [/] wire it up #c1117 #high");
     }

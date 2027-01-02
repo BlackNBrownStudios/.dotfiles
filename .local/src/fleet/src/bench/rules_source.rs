@@ -13,12 +13,12 @@ use super::rules::{home_sub, text_or_empty};
 use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 /// A git command in `dir` that ran, its stderr dropped.
 fn run(dir: &Path, args: &[&str]) -> Option<Output> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir).args(args).stderr(Stdio::null());
+    let mut cmd = agent_core::forge::remote::git_cmd(dir, args);
+    cmd.stderr(Stdio::null());
     fleet_base::output(&mut cmd).ok()
 }
 
@@ -51,13 +51,13 @@ fn tip(top: &Path) -> Option<String> {
         [one] => one,
         _ => {
             let all = names.join(", ");
-            eprintln!("fleet-bench rules: {at} has the remotes {all} and none is origin, so its working tree is read");
+            crate::stream::err_line(&format!("fleet-bench rules: {at} has the remotes {all} and none is origin, so its working tree is read"));
             return None;
         }
     };
     let head = format!("refs/remotes/{remote}/HEAD");
     if git(top, &["rev-parse", "-q", "--verify", &head]).is_none() {
-        eprintln!("fleet-bench rules: {at} has {remote} but no {remote}/HEAD, so its working tree is read; git -C {at} remote set-head {remote} -a fixes it");
+        crate::stream::err_line(&format!("fleet-bench rules: {at} has {remote} but no {remote}/HEAD, so its working tree is read; git -C {at} remote set-head {remote} -a fixes it"));
         return None;
     }
     Some(format!("{remote}/HEAD"))
@@ -87,6 +87,20 @@ fn resolve(path: &Path) -> Option<PathBuf> {
     }
 }
 
+/// The checkout `real` (a resolved path) is in, None outside one.
+fn top_of(real: &Path) -> Option<PathBuf> {
+    real.ancestors()
+        .skip(1)
+        .find(|d| d.is_dir())
+        .and_then(|d| line(d, &["rev-parse", "--show-toplevel"]))
+        .map(PathBuf::from)
+}
+
+/// The checkout the file at `path` is in, its links followed; None outside one.
+pub(super) fn checkout(path: &str) -> Option<PathBuf> {
+    resolve(Path::new(path)).as_deref().and_then(top_of)
+}
+
 /// The text of the source at `path`, None when it has no checkout here. `tips` keeps each checkout's
 /// tip, so it is read, and warned about, once.
 fn text(
@@ -96,13 +110,7 @@ fn text(
     let Some(real) = resolve(Path::new(path)).filter(|r| !r.is_dir()) else {
         return Ok(None);
     };
-    let top = real
-        .ancestors()
-        .skip(1)
-        .find(|d| d.is_dir())
-        .and_then(|d| line(d, &["rev-parse", "--show-toplevel"]))
-        .map(PathBuf::from);
-    if let Some(top) = top {
+    if let Some(top) = top_of(&real) {
         let tip = tips.entry(top.clone()).or_insert_with(|| tip(&top)).clone();
         let rel = real.strip_prefix(&top).unwrap_or(&real).to_string_lossy();
         let at = tip.as_ref().map(|t| format!("{t}:{rel}"));
@@ -146,22 +154,43 @@ fn text(
         .then(|| std::fs::read(&real).unwrap_or_default()))
 }
 
-/// Whether each register row's anchor is still in its source (None: no such source here), its anchor matched as `grep -F` would, a line at a
-/// time. A `~` source is under `home`.
-pub(super) fn anchored(register: &[Value], home: &str) -> Result<Vec<Option<bool>>, String> {
-    let mut tips = HashMap::new();
-    let mut texts: HashMap<String, Option<String>> = HashMap::new();
-    let mut out = Vec::new();
-    for row in register {
-        let source = home_sub(&text_or_empty(row, "source")?, home);
-        let anchor = text_or_empty(row, "anchor")?.replace('\n', " ");
-        if !texts.contains_key(&source) {
-            let t = text(&source, &mut tips)?;
+/// The sources one run reads, each once, and the tip of each checkout they are in.
+#[derive(Default)]
+pub(super) struct Sources {
+    tips: HashMap<PathBuf, Option<String>>,
+    texts: HashMap<String, Option<String>>,
+}
+
+impl Sources {
+    /// The text of the source at `path` (its `~` replaced), None when no such source is here.
+    pub(super) fn text(&mut self, path: &str) -> Result<Option<&str>, String> {
+        if !self.texts.contains_key(path) {
+            let t = text(path, &mut self.tips)?;
             let t = t.map(|t| String::from_utf8_lossy(&t).into_owned());
-            texts.insert(source.clone(), t);
+            self.texts.insert(path.to_string(), t);
         }
-        let held = |t: &String| t.lines().any(|l| l.contains(&anchor));
-        out.push(texts[&source].as_ref().map(held));
+        Ok(self.texts[path].as_deref())
     }
-    Ok(out)
+
+    /// Whether each register row's anchor is still in its source (None: no such source here), its anchor
+    /// matched as `grep -F` would, a line at a time. A `~` source is under `home`.
+    pub(super) fn anchored(
+        &mut self,
+        register: &[Value],
+        home: &str,
+    ) -> Result<Vec<Option<bool>>, String> {
+        let mut out = Vec::new();
+        for row in register {
+            let source = home_sub(&text_or_empty(row, "source")?, home);
+            let anchor = anchor(row)?;
+            let held = |t: &str| t.lines().any(|l| l.contains(&anchor));
+            out.push(self.text(&source)?.map(held));
+        }
+        Ok(out)
+    }
+}
+
+/// A row's anchor as it is matched against one line.
+pub(super) fn anchor(row: &Value) -> Result<String, String> {
+    Ok(text_or_empty(row, "anchor")?.replace('\n', " "))
 }

@@ -166,8 +166,7 @@ pub fn plain(words: &[&str]) -> Ran {
     run(words, &Opt::default())
 }
 
-/// Run the shared bash file `rel` (`lib/mem0.sh`, `bin/fleet-host-panel`, under this checkout's
-/// `.local`) as a program, so what stays bash keeps one home.
+/// Run the shared bash file `rel` (`lib/mem0.sh`, under this checkout's `.local`) as a program, so what stays bash keeps one home.
 pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
     let file = match fleet_base::checkout::local() {
         Ok(l) => l.join(rel).to_string_lossy().into_owned(),
@@ -194,18 +193,20 @@ pub fn mem0(lib: Option<&str>, args: &[&str], o: &Opt) -> Ran {
     }
 }
 
-/// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
-pub fn dispatch_wake(why: &str) {
-    dispatch_lib("wake", why);
-}
-
-/// `dispatch-wake.sh <verb> <arg>`; its failures are its own.
-pub fn dispatch_lib(verb: &str, arg: &str) {
-    use crate::queue::itemevent::{wake, WAKE_LIB};
-    match fleet_base::checkout::local() {
-        Ok(l) => wake(&l.join("lib").join(WAKE_LIB).to_string_lossy(), verb, arg),
-        Err(e) => eprintln!("dispatch wake: {e}"),
+/// A lifted hold starts back what it held: the wake, and a touch of fleet-dispatch's promote wake
+/// (DISPATCH_PROMOTE_WAKE, else the notes state's board.changed), which fleet-promote.path watches, so the board
+/// rows it readies are promoted now. Best effort, as the wake is.
+pub fn dispatch_release_wake(why: &str) {
+    crate::wake_signal::wake(why);
+    let f = agent_core::paths::state_dir("DISPATCH_PROMOTE_WAKE", "notes/board.changed");
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
     }
+    let _ = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(&f)
+        .and_then(|w| w.set_modified(std::time::SystemTime::now()));
 }
 
 /// The sessions waiting on `ask`, the asker first.
@@ -635,7 +636,10 @@ mod tests {
             },
         );
         assert_eq!((r.code, r.out.as_str()), (3, "hello\n"));
-        assert_eq!(plain(&["no-such-program-here"]).code, EX_NO_RUN);
+        assert_eq!(
+            run(&["no-such-program-here"], &Opt::default()).code,
+            EX_NO_RUN
+        );
     }
 
     #[test]

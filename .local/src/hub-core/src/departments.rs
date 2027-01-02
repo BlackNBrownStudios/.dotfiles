@@ -336,6 +336,7 @@ impl Row for Product {
     ];
     const STATES: &'static [&'static str] = &["all", "red", "amber", "off"];
     const FACETS: &'static [&'static str] = &["type", "stage"];
+    const KEY: &'static [&'static str] = &["project"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage", "legal", "money"];
     const STATUS: &'static str = "stage";

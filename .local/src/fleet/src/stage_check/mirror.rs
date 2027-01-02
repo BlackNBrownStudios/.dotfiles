@@ -69,12 +69,13 @@ fn fetch(m: &str, url: &str, refspec: &str, forgejo: &str) -> bool {
     let Ok(Some(_turn)) = flock_within(lock, Mode::Exclusive, WAIT_S) else {
         return false;
     };
-    let quiet = |c: &mut Command| {
-        fleet_base::status(c.stdin(Stdio::null()).stdout(std::io::stderr()))
-            .is_ok_and(|s| s.success())
-    };
+    let quiet =
+        |c: &mut Command| fleet_base::succeeds(c.stdin(Stdio::null()).stdout(std::io::stderr()));
     if !Path::new(&format!("{m}/HEAD")).is_file()
-        && !quiet(Command::new("git").args(["init", "-q", "--bare", m]))
+        && !quiet(&mut agent_core::forge::remote::git_cmd(
+            "",
+            &["init", "-q", "--bare", m],
+        ))
     {
         return false;
     }

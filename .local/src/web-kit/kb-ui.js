@@ -22,7 +22,8 @@ const kbUi = (() => {
     `<summary${o.sum || ""}>${summary}</summary>${inner}</details>`;
 
   // An error block: msg (text) in the error hue. card sizes it as a kb-card (components.css),
-  // tag "span" draws it inline, id keeps an empty one as a live region, cls adds classes. An
+  // tag "span" draws it inline, id keeps an empty one as a live region, cls adds classes
+  // ("warn" draws it amber: it needs a look, nothing failed). An
   // empty msg draws the empty block.
   const errPanel = (msg, o = {}) => {
     const tag = o.tag || "div";

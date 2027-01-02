@@ -19,6 +19,7 @@
 
 use std::collections::HashSet;
 
+use agent_core::day;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -52,8 +53,7 @@ pub const SHEET_PRIORITIES: [&str; 2] = ["urgent", "high"];
 pub(crate) const ALWAYS: [&str; 3] = ["k3s", "ci", "projects"];
 /// How much of a question or reason a row keeps.
 pub const TEXT_MAX: usize = 160;
-/// How many rows of a list Home shows: a glance, not the list. The TUI folds the rest under "+N
-/// more"; agent-web sends this many rows a Needs you or Proposals page, and ends Running in a link
+/// How many rows of a list Home shows: a glance, not the list. agent-web sends this many rows a Needs you or Proposals page, and ends Running in a link
 /// to all of it on Queue.
 pub const SHOWN: usize = 6;
 /// fleet-state.timer rewrites `state.json` every minute; past this many seconds without a
@@ -347,11 +347,11 @@ impl Need {
         }
     }
 
-    /// Whether the daily Decisions batch lists it, and Needs you and the needs pager leave it
-    /// out: a levelled ask (`levelled`) that holds no board row (`Score::rows`) and no security
-    /// fix (`Score::security`), or a session waiting on a plan approval. What is not a decision
-    /// waits on the human today.
-    pub fn is_decision(&self) -> bool {
+    /// Whether it can wait a day: a levelled ask (`levelled`) that holds no board row
+    /// (`Score::rows`) and no security fix (`Score::security`), or a session waiting on a plan
+    /// approval. Needs you lists and counts it like any row, ranked after the rows that cannot
+    /// wait (`rank_needs`), and it never pages.
+    pub fn can_wait(&self) -> bool {
         match self.kind {
             Kind::Ask => self.levelled() && self.rows() == 0 && !self.security(),
             Kind::Session => self.need == NeedKind::Plan,
@@ -374,14 +374,21 @@ impl Need {
     }
 
     /// Whether the needs pager may page it: an ask that is not levelled and holds a session, a
-    /// queue item, an idle epic or later work, or any other row that is not a decision (a session at a
-    /// dialog, a queue item). A decision waits for the briefing's daily batch. The board rows an
+    /// queue item, an idle epic or later work, or any other row that cannot wait (a session at a
+    /// dialog, a queue item). The board rows an
     /// ask holds count in Needs you but page nothing, so neither test here reads them.
     pub fn pages(&self) -> bool {
         match self.kind {
             Kind::Ask => !self.levelled() && !self.held().is_empty(),
-            _ => !self.is_decision(),
+            _ => !self.can_wait(),
         }
+    }
+
+    /// Whether Take all picks (`agent-ask batch --take`) answers it: an ask levelled below critical
+    /// that carries a recommendation and is no approval or cut (`Ask::bulk_takes`).
+    pub fn takeable(&self) -> bool {
+        self.recommend.as_ref().is_some_and(|r| !r.is_empty())
+            && (self.ask.as_ref()).is_some_and(|a| a.batchable() && a.bulk_takes())
     }
 
     /// Its key, `<kind>:<id>`, as the pages key the rows they have open.
@@ -442,6 +449,7 @@ impl crate::table::Row for Need {
         "Stopped",
     ];
     const FACETS: &'static [&'static str] = &["project"];
+    const KEY: &'static [&'static str] = &["kind", "project", "what"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["kind", "project", "waited"];
@@ -631,12 +639,8 @@ pub struct Home {
     /// Main red card and the Queue and Alerts tabs can name what they own.
     #[serde(skip)]
     pub routed: Vec<Need>,
-    /// The human's rows that can wait a day (`Need::is_decision`): the briefing's daily Decisions
-    /// batch lists them, and Needs you, its count and the pager never do.
-    #[serde(serialize_with = "need_rows")]
-    pub decisions: Vec<Need>,
     /// The asks the human parked until a date (agent-web's Park button), soonest back first: Needs you's
-    /// Parked part counts them, and none is a row of `needs` or `decisions`. One that came back
+    /// Parked part counts them, and none is a row of `needs`. One that came back
     /// is a pending ask again and is counted there, never here.
     pub parked: Vec<Parked>,
     /// What analysis streams propose, newest first, and their count worded once.
@@ -681,6 +685,18 @@ impl Home {
         }
     }
 
+    /// What Take all picks would answer, one `<pick>: <question> (<project>, ask <id>)` a row, so
+    /// its confirm names every ask before the human answers them all at once.
+    pub fn picks(&self) -> Vec<Shown> {
+        (self.needs.iter().filter(|n| n.takeable()))
+            .map(|n| {
+                let pick = n.recommend.as_ref().map_or("", Shown::full);
+                let (text, project) = (n.text.full(), &n.project);
+                Shown::note(&format!("{pick}: {text} ({project}, ask {})", n.id))
+            })
+            .collect()
+    }
+
     /// The sessions the rows stand for, by tmux target: one at a dialog, or one whose pending ask
     /// is a row, of those the Sessions card counts (`live_sessions`). That card's Need you counts
     /// its rows in this set (`cards::sessions`), so it and the Sessions part are one number.
@@ -708,10 +724,9 @@ impl Home {
 
     /// The Needs you rows that stand for queue item `slug` (each of its pending asks, its session's
     /// dialog), in the list's order and as the pages receive a row, for a surface that lists the
-    /// item and answers it in place (the Flow tab's waiting part); empty when none does. A
-    /// day's decision stands for its item too, listed after the rows to act on now.
+    /// item and answers it in place (the Flow tab's waiting part); empty when none does.
     pub fn needs_for(&self, slug: &str) -> Vec<Value> {
-        (self.needs.iter().chain(&self.decisions))
+        (self.needs.iter())
             .filter(|n| n.queue_item.as_deref() == Some(slug))
             .filter_map(|n| serde_json::to_value(NeedRow::of(n)).ok())
             .collect()
@@ -741,10 +756,8 @@ impl Home {
         let w = self.waiting();
         parts.push((ONLY_YOU, w.human));
         parts.push((SESSIONS, w.sessions));
-        // Every pending ask is in exactly one of Question (the kind split), Decide or Parked
-        // (a test fails when one is in none or two), so the parts add up to the open asks plus
-        // the plans waiting on approval, which Decide also counts (`Need::is_decision`).
-        parts.push((DECIDE, self.decisions.len()));
+        // Every pending ask is in exactly one of Question (the kind split) or Parked (a test
+        // fails when one is in neither or both).
         parts.push((PARKED, self.parked.len()));
         parts
     }
@@ -759,11 +772,6 @@ pub const ONLY_YOU: &str = "Only you";
 /// The Needs you part that counts the sessions its rows stand for (`Waiting::sessions`), the
 /// number the Sessions card's Need you reads; always there, 0 included, like `ONLY_YOU`.
 pub const SESSIONS: &str = "Sessions";
-
-/// The Needs you part that counts the day's decisions (`Home::decisions`): pending asks the judge
-/// levelled below critical and plans waiting on approval. Listed on Home's Decide fold, never in
-/// the headline.
-pub const DECIDE: &str = "Decide";
 
 /// The Needs you part that counts the asks parked until a date (`Home::parked`), kept out of the
 /// headline so a parked ask never pages.
@@ -787,10 +795,7 @@ impl Home {
             .filter(|u| !u.is_empty())
             .min()?;
         let day = at.get(..10).unwrap_or(at);
-        Some(
-            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                .map_or_else(|_| day.to_string(), |d| d.format("%b %-d").to_string()),
-        )
+        Some(day::parse(day).map_or_else(|| day.to_string(), |d| day::text_as(d, "%b %-d")))
     }
 }
 
@@ -855,12 +860,9 @@ fn worked_rows(items: &[&Item]) -> HashSet<String> {
 
 /// Unix seconds at the local start of a `YYYY-MM-DD` day, a sheet row's `since`.
 pub(crate) fn day_start(day: &str) -> Option<i64> {
-    use chrono::TimeZone;
-    let d = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
-    chrono::Local
-        .from_local_datetime(&d.and_hms_opt(0, 0, 0)?)
-        .earliest()
-        .map(|t| t.timestamp())
+    let midnight = day::at(day::parse(day)?, jiff::civil::Time::midnight());
+    let at = jiff::tz::TimeZone::system().to_timestamp(midnight).ok()?;
+    Some(at.as_second())
 }
 
 /// A tier-3 queue item (tag `tier3`, merging behind the red-fix gate) that finished failed: it ran unattended, so its failure is the human's.
@@ -877,21 +879,24 @@ fn pr_item_failed(i: &Item) -> bool {
 /// [`human_only`] type.
 fn needs_the_human(r: &Row) -> bool {
     r.who() == "human"
-        && r.state == "open"
+        && r.wire.state == "open"
         && !r.held()
-        && SHEET_PRIORITIES.contains(&r.priority.as_str())
-        && r.r#type.as_deref().is_some_and(human_only)
+        && SHEET_PRIORITIES.contains(&r.wire.priority.as_str())
+        && r.wire.r#type.as_deref().is_some_and(human_only)
 }
 
 pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
 
-/// A session row (fleet-sessions state.json) whose every ask the human parked (`parked_asks`):
-/// it waits on the human's later step, so it is not a Needs you row, and no live read flips it.
-pub(crate) fn waits_on_parked(s: &Value) -> bool {
-    let parked = s["parked_asks"].as_i64().unwrap_or(0);
-    parked > 0 && parked >= s["asks"].as_i64().unwrap_or(0)
+/// A session row (fleet-sessions state.json) whose every ask is parked (`parked_asks`) or filed by a
+/// session outside its item (`outside_asks`, whose own row shows the decision): it is not a Needs you
+/// row, and no live read flips it, since its agent shows neither kind. A dialog open in its own
+/// terminal is its own wait, whatever asks it has.
+pub(crate) fn no_ask_of_its_own(s: &Value) -> bool {
+    let n = |k: &str| s[k].as_i64().unwrap_or(0);
+    !boards::at_dialog(s)
+        && agent_core::asks::none_its_own(n("asks"), n("parked_asks"), n("outside_asks"))
 }
 
 /// The first line, whitespace squeezed, capped at `TEXT_MAX` chars.
@@ -964,11 +969,11 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
             let board_row = i.board_row();
             let epic = board_row
                 .zip(board)
-                .and_then(|((p, id), f)| f.row(p, id)?.parent.clone());
+                .and_then(|((p, id), f)| f.row(p, id)?.wire.parent.clone());
             let area = board_row
                 .zip(board)
                 .zip(epic.as_deref())
-                .and_then(|(((p, _), f), e)| f.row(p, e)?.area.clone());
+                .and_then(|(((p, _), f), e)| f.row(p, e)?.wire.area.clone());
             let (pr, pr_url) = pr_of(live, i).map_or((None, None), |(l, u)| (Some(l), u));
             let ci = said_lower(live, "ci").filter(|_| pr.is_some());
             Running {
@@ -1078,11 +1083,13 @@ pub fn needs(
 }
 
 /// `needs`' rows in their final order, each ranked from 1. Stable: equal waits keep their read
-/// order (asks, sessions, sheet rows); conditions last, but a Stopped row first.
+/// order (asks, sessions, sheet rows); conditions after them, but a Stopped row first; then the
+/// rows that can wait (`Need::can_wait`), so none of them pushes down a row that cannot.
 fn rank_needs(mut out: Vec<Need>) -> Vec<Need> {
     out.sort_by_key(|n| {
         (
             n.kind != Kind::Stopped,
+            n.can_wait(),
             n.score.is_none(),
             n.score
                 .as_ref()
@@ -1109,19 +1116,6 @@ fn by_owner(all: Vec<Need>) -> (Vec<Need>, Vec<Need>) {
     (human, agent)
 }
 
-/// The human's rows split into what needs them now and the day's decisions
-/// (`Need::is_decision`), each ranked from 1 like `by_owner`'s lists.
-fn by_decision(human: Vec<Need>) -> (Vec<Need>, Vec<Need>) {
-    let (mut now, mut day): (Vec<Need>, Vec<Need>) =
-        human.into_iter().partition(|n| !n.is_decision());
-    for list in [&mut now, &mut day] {
-        for (i, n) in list.iter_mut().enumerate() {
-            n.rank = i + 1;
-        }
-    }
-    (now, day)
-}
-
 impl Home {
     /// The proposals agent-propose holds open; a failed read says so among the errors.
     pub fn set_proposals(&mut self, open: &Result<Vec<Proposal>, String>) {
@@ -1142,41 +1136,24 @@ impl Home {
 /// the board feed and, when asked, infra, the slow one, read beside the others.
 pub fn gather(with_infra: bool) -> (Value, Queue, Result<Feed, String>, Option<Infra>) {
     use crate::session_actions::System;
-    let mut state = boards::state(&boards::fleet_state(), &System);
-    let (queue, board, infra, holds) = std::thread::scope(|s| {
+    let state = boards::state(&boards::fleet_state(), &System);
+    let (queue, board, infra) = std::thread::scope(|s| {
         let infra = with_infra.then(|| s.spawn(crate::infra::gather));
-        let holds = s.spawn(|| epic_holds(&System));
         let queue = Queue::read(&System);
         let board = crate::tasks::feed(&System);
-        (
-            queue,
-            board,
-            infra.map(|i| i.join().unwrap_or_default()),
-            holds.join().unwrap_or_default(),
-        )
+        (queue, board, infra.map(|i| i.join().unwrap_or_default()))
     });
-    if state.is_object() {
-        state["epic_holds"] = serde_json::to_value(holds).unwrap_or_default();
-    }
     (state, queue, board, infra)
 }
 
-/// The asks that block an epic idle past `kpi.epic_idle_h_max` (`epics::idle_asks`), for the
-/// state's `epic_holds`. A read that fails holds nothing: the ask stays a decision, as before.
-fn epic_holds(runner: &dyn crate::session_actions::Runner) -> Vec<crate::epics::IdleAsk> {
-    let max = runner
-        .run(&[
-            "settings".into(),
-            "get".into(),
-            "kpi.epic_idle_h_max".into(),
-        ])
-        .ok()
-        .and_then(|t| t.trim().parse::<f64>().ok());
-    let chains = crate::epics::all(runner);
-    match (max, chains) {
-        (Some(m), Ok(c)) => crate::epics::idle_asks(&c, m),
-        _ => Vec::new(),
-    }
+/// Home for the needs pager over `state` (`boards::state`): the queue's items and the board feed are
+/// all it reads. No row it pages comes from Prometheus, the queue's stats or the PR store, so none is
+/// read, and `errors` holds only the reads that failed: with none, the pass is complete.
+pub fn for_pager(state: &Value, runner: &dyn crate::session_actions::Runner, now: i64) -> Home {
+    let items = crate::queue::list(runner, "all");
+    let queue = Queue::from_reads(items, Ok(Default::default()));
+    let board = crate::tasks::feed(runner);
+    read_parts(Some(state), Some(&queue), Some(&board), None, now)
 }
 
 /// The Hold rows of `state["holds"]` (`signals::join`: the standing holds the human set), one a
@@ -1221,6 +1198,7 @@ fn unread_sources(state: Option<&Value>) -> Vec<String> {
             "ntfy" => "no janitor lines are shown",
             "agentctl" => "no budget stops are shown",
             "holds" => "no standing holds are shown",
+            "epic-idle" => "no ask is marked as holding an idle epic",
             _ => return None,
         };
         Some(format!("{u} could not be read, so {what}"))
@@ -1232,6 +1210,30 @@ fn unread_sources(state: Option<&Value>) -> Vec<String> {
 /// Home from fleet-sessions' `state.json` (null when missing), the queue, the board feed,
 /// and infra: NEEDS YOU in `needs` order, the vitals and the chips.
 pub fn build(
+    state: Option<&Value>,
+    queue: Option<&Queue>,
+    board: Option<&Result<Feed, String>>,
+    infra: Option<&Infra>,
+    now: i64,
+) -> Home {
+    let mut h = read_parts(state, queue, board, infra, now);
+    match infra {
+        None => h.errors.note("Prometheus: reading"),
+        Some(i) if !i.ok => h.errors.note(format!(
+            "Prometheus: {}",
+            i.error_text().unwrap_or("did not answer")
+        )),
+        Some(i) => {
+            h.health = i.health();
+            h.vitals = crate::vitals::read(i);
+        }
+    }
+    h
+}
+
+/// `build` without its word on infra, the vitals and the health: the needs, and what the other reads
+/// could not say.
+fn read_parts(
     state: Option<&Value>,
     queue: Option<&Queue>,
     board: Option<&Result<Feed, String>>,
@@ -1259,28 +1261,14 @@ pub fn build(
         h.errors
             .note(format!("{e}, so no human-sheet rows are shown"));
     }
-    let (human, routed) = by_owner(needs(
+    (h.needs, h.routed) = by_owner(needs(
         state,
         queue,
         board.and_then(|b| b.as_ref().ok()),
         infra,
     ));
-    (h.needs, h.decisions) = by_decision(human);
-    h.routed = routed;
     if let Some(q) = queue {
         h.errors.extend(q.errors.iter().cloned());
-    }
-
-    match infra {
-        None => h.errors.note("Prometheus: reading"),
-        Some(i) if !i.ok => h.errors.note(format!(
-            "Prometheus: {}",
-            i.error_text().unwrap_or("did not answer")
-        )),
-        Some(i) => {
-            h.health = i.health();
-            h.vitals = crate::vitals::read(i);
-        }
     }
     h
 }

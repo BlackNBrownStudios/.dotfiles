@@ -29,6 +29,13 @@ pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
         eprintln!("store-sync: {verb} needs <base> <ours> <theirs> <path>");
         return Some(2);
     };
+    // The drivers read a side they cannot open as an empty one, and would merge its lines away.
+    for side in [b, o, t] {
+        if let Err(e) = std::fs::read(side) {
+            eprintln!("store-sync: {verb}: {p}: cannot read a side: {e}");
+            return Some(1);
+        }
+    }
     Some(f(ctx, Path::new(b), Path::new(o), Path::new(t), p))
 }
 
@@ -68,13 +75,16 @@ fn derived(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
     if generated(o) || generated(t) {
         return 0;
     }
-    let Some(tmp) = ctx.scratch(true) else {
+    let Some(tmp) = ctx.scratch() else {
         return 1;
     };
     let mut sides = Vec::new();
     for (n, f) in [("base", b), ("ours", o), ("theirs", t)] {
-        let p = tmp.0.join(n);
-        let _ = std::fs::write(&p, collapse(&read(f)));
+        let p = tmp.join(n);
+        // An unwritten side would merge as an empty one and drop its lines: git keeps the conflict.
+        if !agent_core::files::report_write(&p, std::fs::write(&p, collapse(&read(f)))) {
+            return 1;
+        }
         sides.push(p);
     }
     let merged = clean(&sides[0], &sides[1], &sides[2]);
@@ -168,8 +178,8 @@ fn block<'a>(l: &'a str, edge: &str) -> Option<&'a str> {
 /// stays unless the base holds it as it is (the other side ended it); a row both sides hold differently is the side
 /// that changed it from the base, else the newer start, else this side's. A line that is no row is kept unless one
 /// side removed it. Sorted by key, then start, so two hosts' merges match. Why: two hosts each setting a key between
-/// syncs added one line each at the end, a text conflict. The row test is `agent-core settings row-ok`'s shape, less
-/// the type, which needs the registry.
+/// syncs added one line each at the end, a text conflict. The row test leaves out the type,
+/// which needs the registry.
 fn overrides(_ctx: &Ctx, b: &Path, o: &Path, t: &Path, _path: &str) -> i32 {
     let texts = [read(b), read(o), read(t)];
     let mut rows: [HashMap<String, String>; 3] = Default::default();
@@ -485,11 +495,7 @@ mod tests {
             N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&d).unwrap();
-        assert!(
-            fleet_base::status(Command::new("git").args(["init", "-q"]).arg(&d))
-                .unwrap()
-                .success()
-        );
+        agent_core::git_fixture::git(&d, &["init", "-q"]);
         let p = |n: &str, s: &str| {
             let f = d.join(n);
             std::fs::write(&f, s).unwrap();
@@ -517,7 +523,31 @@ mod tests {
             name: "agent".into(),
         };
         assert_eq!(run(&ctx, "merge-note", &["a"]), Some(2));
-        assert_eq!(run(&ctx, "keep-ours", &["a", "b"]), None);
+        assert_eq!(run(&ctx, "settle-twins", &["a", "b"]), None);
+    }
+
+    #[test]
+    fn a_side_that_cannot_be_read_is_a_conflict_and_ours_stays() {
+        let d = fleet_base::test_util::Scratch::new("drivers-unread");
+        let ours = d.0.join("ours");
+        std::fs::write(&ours, "- kept\n").unwrap();
+        let ctx = Ctx {
+            store: d.0.clone(),
+            sync_dir: d.0.clone(),
+            host: "h".into(),
+            name: "agent".into(),
+        };
+        let (o, gone) = (ours.to_string_lossy(), d.0.join("gone"));
+        let gone = gone.to_string_lossy();
+        for verb in ["merge-derived", "merge-lesson", "merge-ids", "merge-item"] {
+            let rc = run(&ctx, verb, &[&o, &o, &gone, "lessons/p.md"]);
+            assert_eq!(rc, Some(1), "{verb}");
+            assert_eq!(
+                std::fs::read_to_string(&ours).unwrap(),
+                "- kept\n",
+                "{verb}"
+            );
+        }
     }
 
     #[test]

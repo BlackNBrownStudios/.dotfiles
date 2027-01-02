@@ -25,13 +25,13 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use crate::release_state::scope;
-use agent_core::files::with_suffix;
+use agent_core::files::{append, report_write, with_suffix};
+use agent_core::scratch::RunDir;
 
 const TOOL: &str = "pool-test-failures";
 const WORKFLOW: &str = "test.yml"; // the pool repo's test workflow, the runs this reads
@@ -55,7 +55,7 @@ pub fn cli(args: &[String]) -> i32 {
                 }
                 0
             }
-            _ => crate::die(TOOL, "usage: pool-test-failures cases <artifact dir>"),
+            _ => crate::die(TOOL, 2, "usage: pool-test-failures cases <artifact dir>"),
         },
         Some("drop") => drop_ledger(),
         _ => {
@@ -182,9 +182,7 @@ impl Sync {
             .iter()
             .map(|c| format!("{}\t{wt}\t{}\t{c}\n", run.end, run.branch))
             .collect();
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(ledger) {
-            let _ = f.write_all(text.as_bytes());
-        }
+        report_write(ledger, append(ledger, text));
         let _ = fs::remove_dir_all(&dir);
         true
     }
@@ -303,8 +301,7 @@ fn worktrees_of(porcelain: &str) -> Vec<(String, String)> {
 
 fn worktrees(checkout: &str) -> Vec<(String, String)> {
     let (_, out) = fleet_base::code_and_out(
-        Command::new("git")
-            .args(["-C", checkout, "worktree", "list", "--porcelain"])
+        agent_core::forge::remote::git_cmd(checkout, &["worktree", "list", "--porcelain"])
             .stderr(Stdio::null()),
     );
     worktrees_of(&out)
@@ -328,9 +325,7 @@ fn count_lines(path: &Path, key: &str) -> usize {
 }
 
 fn append_line(path: &Path, line: &str) {
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{line}");
-    }
+    report_write(path, append(path, format!("{line}\n")));
 }
 
 /// `tail -n <n> f`, replaced whole.
@@ -339,7 +334,7 @@ fn keep_tail(path: &Path, n: usize) {
     let text = String::from_utf8_lossy(&b);
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let tail = lines[lines.len().saturating_sub(n)..].concat();
-    let _ = agent_core::files::replace(path, tail);
+    report_write(path, agent_core::files::replace(path, tail));
 }
 
 /// The ledger lines whose epoch is at least `cut`, as `awk -F'\t' '$1 >= cut'` keeps them: a field
@@ -364,6 +359,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     if checkout.is_empty() || !Path::new(&checkout).is_dir() {
         return Err(crate::die(
             TOOL,
+            2,
             &format!("no checkout of {project} in project-map.json"),
         ));
     }
@@ -372,6 +368,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     if store.is_empty() {
         return Err(crate::die(
             TOOL,
+            2,
             &format!("{project} declares no artifactStore in project-map.json"),
         ));
     }
@@ -379,6 +376,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     if repo.is_empty() {
         return Err(crate::die(
             TOOL,
+            2,
             &format!("{project} has an artifactStore but no github slug in project-map.json"),
         ));
     }
@@ -386,6 +384,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     if !Path::new(&store_cmd).is_file() {
         return Err(crate::die(
             TOOL,
+            2,
             &format!("artifact lister {store_cmd} is missing"),
         ));
     }
@@ -449,7 +448,8 @@ fn read_new_runs(
 fn trim_ledger(ledger: &Path) {
     if let Ok(b) = fs::read(ledger) {
         let cut = fleet_base::clock::now() - KEEP_DAYS * crate::outcome_rows::DAY;
-        let _ = agent_core::files::replace(ledger, kept(&String::from_utf8_lossy(&b), cut));
+        let rows = kept(&String::from_utf8_lossy(&b), cut);
+        report_write(ledger, agent_core::files::replace(ledger, rows));
     }
 }
 
@@ -459,7 +459,7 @@ fn sync() -> i32 {
     let ledger = ledger();
     let seen = beside(&ledger, "pool-runs.seen");
     let Some(scratch) = Scratch::open(TOOL) else {
-        return crate::die(TOOL, "cannot make a scratch dir");
+        return crate::die(TOOL, 2, "cannot make a scratch dir");
     };
     let (checkout, store_cmd, repo) = match target(&project) {
         Ok(t) => t,
@@ -470,7 +470,13 @@ fn sync() -> i32 {
     }
     let lock = match File::create(with_suffix(&seen, ".lock")) {
         Ok(f) => f,
-        Err(e) => return crate::die(TOOL, &format!("cannot open {}.lock: {e}", seen.display())),
+        Err(e) => {
+            return crate::die(
+                TOOL,
+                2,
+                &format!("cannot open {}.lock: {e}", seen.display()),
+            )
+        }
     };
     if lock.try_lock().is_err() {
         return 0; // another sync is reading the same runs
@@ -514,56 +520,31 @@ fn drop_ledger() -> i32 {
     0
 }
 
-/// This run's scratch dir, `${TMPDIR:-/tmp}/<tool>.XXXXXX` with a pid file, as scratch.sh's
-/// scratch_open makes it: removed when the sync returns, and the dirs a kill left this tool are
-/// removed by the next open (scratch_sweep).
+/// This run's scratch dir, `${TMPDIR:-/tmp}/<tool>.<pid>.<n>` with a pid file: removed when the sync
+/// returns, and the dirs a kill left this tool are removed by the next open (scratch_sweep).
 struct Scratch {
-    root: PathBuf,
+    root: RunDir,
     n: std::cell::Cell<u32>,
 }
 
 impl Scratch {
     fn open(tool: &str) -> Option<Scratch> {
-        use std::hash::{BuildHasher, RandomState};
-        use std::os::unix::fs::DirBuilderExt;
         let tmp = PathBuf::from(crate::var_or("TMPDIR", "/tmp"));
-        const ALNUM: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-        // mechanism: a few names, as mktemp tries, before a clash is a failure
-        for _ in 0..8 {
-            let mut h = RandomState::new().hash_one(std::process::id());
-            let suffix: String = (0..6) // mechanism: mktemp's XXXXXX, which scratch_sweep matches
-                .map(|_| {
-                    let c = ALNUM[(h % ALNUM.len() as u64) as usize] as char;
-                    h /= ALNUM.len() as u64;
-                    c
-                })
-                .collect();
-            let root = tmp.join(format!("{tool}.{suffix}"));
-            match fs::DirBuilder::new().mode(0o700).create(&root) {
-                Ok(()) => {
-                    if fs::write(root.join("pid"), format!("{}\n", std::process::id())).is_err() {
-                        let _ = fs::remove_dir_all(&root);
-                        return None;
-                    }
-                    let s = Scratch {
-                        root,
-                        n: std::cell::Cell::new(0),
-                    };
-                    s.sweep(&tmp, tool);
-                    return Some(s);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(_) => return None,
-            }
-        }
-        None
+        let root = RunDir::under(&tmp, tool).ok()?;
+        fs::write(root.join("pid"), format!("{}\n", std::process::id())).ok()?;
+        let s = Scratch {
+            root,
+            n: std::cell::Cell::new(0),
+        };
+        s.sweep(&tmp, tool);
+        Some(s)
     }
 
     /// The scratch dirs of `tool` a kill left: this user's, whose pid file names a process that is
     /// gone. A dir with no pid file is kept (a run inside its open).
     fn sweep(&self, tmp: &Path, tool: &str) {
         use std::os::unix::fs::MetadataExt;
-        let Ok(me) = fs::metadata(&self.root).map(|m| m.uid()) else {
+        let Ok(me) = fs::metadata(&*self.root).map(|m| m.uid()) else {
             return;
         };
         let Ok(rd) = fs::read_dir(tmp) else { return };
@@ -571,11 +552,14 @@ impl Scratch {
         for e in rd.flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
-            let ours = name
-                .strip_prefix(&prefix)
-                .is_some_and(|s| s.chars().count() == 6);
+            // `<pid>.<n>` is a RunDir's name; six characters is the mktemp name an older run made
+            let ours = name.strip_prefix(&prefix).is_some_and(|s| {
+                s.chars().count() == 6
+                    || s.split_once('.')
+                        .is_some_and(|(a, b)| a.parse::<u32>().is_ok() && b.parse::<u32>().is_ok())
+            });
             let mine = fs::metadata(&p).is_ok_and(|m| m.is_dir() && m.uid() == me);
-            if !ours || !mine || p == self.root {
+            if !ours || !mine || p == *self.root {
                 continue;
             }
             let pid = fs::read_to_string(p.join("pid")).unwrap_or_default();
@@ -593,12 +577,6 @@ impl Scratch {
         self.n.set(n);
         let d = self.root.join(format!("tmp.{n}"));
         fs::create_dir(&d).ok().map(|()| d)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 

@@ -200,12 +200,20 @@ impl Sites {
     }
 
     pub fn current(&self) -> Option<Arc<SiteList>> {
-        self.state.read().unwrap().list.clone()
+        self.state
+            .read()
+            .expect("no holder of this lock panics")
+            .list
+            .clone()
     }
 
     /// Why the last read failed, None when it worked or there is nothing to read.
     pub fn failed(&self) -> Option<String> {
-        self.state.read().unwrap().failed.clone()
+        self.state
+            .read()
+            .expect("no holder of this lock panics")
+            .failed
+            .clone()
     }
 
     /// Reads the list now: a good one replaces the list in use and is kept as the copy; a bad one
@@ -220,13 +228,16 @@ impl Sites {
                 if let Err(e) = crate::auth::write_private(&self.copy, text.as_bytes()) {
                     eprintln!("agent-web: could not keep the site list: {e:#}");
                 }
-                let mut st = self.state.write().unwrap();
+                let mut st = self.state.write().expect("no holder of this lock panics");
                 st.list = Some(Arc::new(list));
                 st.failed = None;
             }
             Err(e) => {
                 eprintln!("agent-web: could not read the site list from {url}: {e:#}");
-                self.state.write().unwrap().failed = Some(format!("{e:#}"));
+                self.state
+                    .write()
+                    .expect("no holder of this lock panics")
+                    .failed = Some(format!("{e:#}"));
             }
         }
     }

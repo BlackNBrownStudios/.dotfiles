@@ -20,7 +20,10 @@ use fleet_base::json::{self, Value};
 /// agent-queue handoff --await): a fix or land brief reads it after the comments. A plain handoff's
 /// note is not a lander's or a fix-ci session's plan, and `handoff:` outlives the run it was written for.
 pub(crate) fn awaiting_line(it: &Value) -> Option<String> {
-    if key_text(it, "awaiting").is_empty() {
+    // A PR its merge queue dropped reads green, so "re-run the landing" is the one thing its fix session must not do.
+    let dropped =
+        key_text(it, "pr_owner") == "fix" && key_text(it, "fix_tries").ends_with(" queue");
+    if key_text(it, "awaiting").is_empty() || dropped {
         None
     } else {
         handoff_line(it)
@@ -41,8 +44,13 @@ pub(super) fn start_origin(caller: &Caller) -> &'static str {
 /// The harness a start with no --harness runs (a hand start, or a run pass that routed the item to
 /// claude): its agent when that is a pin (core.sh item_pinned: neither claude nor claude-cloud, nor
 /// the harness a route recorded), else claude. One a routed start recorded is no pin (ar-5957
-/// failed 5 passes in a row relaunching the trainee its ladder had spent, ar-5747).
+/// failed 5 passes in a row relaunching the trainee its ladder had spent, ar-5747). The harness the
+/// item's worker names (stage_worker.rs) comes first: it is laid only on an item with no pin.
 pub fn start_harness(it: &Value) -> String {
+    let worker = super::stage_worker::harness(it);
+    if !worker.is_empty() {
+        return worker;
+    }
     let claude = Value::Str("claude".into());
     let agent = it.or("agent", &claude);
     let routed = it.or("routed", &Value::Null);
@@ -162,8 +170,8 @@ pub struct JobFix {
 }
 
 /// The session item a failed job files (JOB_FAIL=session): its project, priority (high when it
-/// has none), slug and tags less at: (that hold was the job's), and the task: the job's own, why
-/// it is the session's, and the run's last output when any.
+/// has none), slug and tags less at: (that hold was the job's), and the task: the job's own under
+/// [`failed_title`], why it is the session's, and the run's last output when any.
 pub(crate) fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str) -> JobFix {
     let slug = shell_text(it.at("slug"));
     let tags = match it.or("tags", &Value::Null) {
@@ -180,7 +188,9 @@ pub(crate) fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str)
     } else {
         "high".into()
     };
-    let mut task = format!("{}\n\nIts job item {slug} (runner {runner}) ended {ended}, so it is yours: find why, fix it, run the step and prove what it changed.", key_text(it, "task"));
+    let own = key_text(it, "task");
+    let (title, rest) = own.split_at(own.find('\n').unwrap_or(own.len()));
+    let mut task = format!("{}{rest}\n\nIts job item {slug} (runner {runner}) ended {ended}, so it is yours: find why, fix it, run the step and prove what it changed.", failed_title(title, &slug));
     if !output.is_empty() {
         task += &format!(
             "\nThe run's output, last 40 lines:\n{}",
@@ -193,6 +203,17 @@ pub(crate) fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str)
         slug,
         tags,
         task,
+    }
+}
+
+/// The job's title with its slug ahead of the words, after the `type(area): ` when it has one. Why: the
+/// board cuts a row's title to 80 characters, so the after-merge jobs of two merges, whose titles differ
+/// only in the PR at their end, got one title: while the first one's -fix ran, the second's joined its
+/// row and was refused, and its apply had no owner (home-config#2952, ar-13421).
+fn failed_title(title: &str, slug: &str) -> String {
+    match title.split_once(": ") {
+        Some((kind, words)) if !kind.contains(' ') => format!("{kind}: {slug} failed: {words}"),
+        _ => format!("{slug} failed: {title}"),
     }
 }
 
@@ -461,9 +482,12 @@ mod tests {
     #[test]
     fn awaiting_line_is_the_handoff_line_only_of_an_item_that_awaits() {
         let aw = awaiting_line(&v(r#"{"handoff":"/n.md","awaiting":"o/r#5"}"#)).unwrap();
-        assert!(aw.starts_with("An earlier run of this item ended its wait on the checks of o/r#5"));
+        assert!(aw.starts_with("An earlier run of this item left o/r#5 to its checks"));
         // NEGATIVE CONTROL: a plain handoff, or an await with no handoff note, gives none
         assert_eq!(awaiting_line(&v(r#"{"handoff":"/n.md"}"#)), None);
+        let dropped =
+            r#"{"handoff":"/n.md","awaiting":"o/r#5","pr_owner":"fix","fix_tries":"1 abc queue"}"#;
+        assert_eq!(awaiting_line(&v(dropped)), None);
         assert_eq!(awaiting_line(&v(r#"{"awaiting":"o/r#5"}"#)), None);
     }
 
@@ -627,7 +651,7 @@ mod tests {
         let fix = job_fail_item(&it, "deploy-step", "failed", "line 1\nline 2");
         let head = [&fix.project, &fix.priority, &fix.slug, &fix.tags];
         assert_eq!(head, ["web", "high", "deploy-1", "deploy x"]);
-        assert_eq!(fix.task, "Run it\n\nIts job item deploy-1 (runner deploy-step) ended failed, so it is yours: find why, fix it, run the step and prove what it changed.\nThe run's output, last 40 lines:\nline 1\nline 2");
+        assert_eq!(fix.task, "deploy-1 failed: Run it\n\nIts job item deploy-1 (runner deploy-step) ended failed, so it is yours: find why, fix it, run the step and prove what it changed.\nThe run's output, last 40 lines:\nline 1\nline 2");
         // NEGATIVE CONTROL: no output adds no output section; its own priority is kept
         let quiet = job_fail_item(
             &v(r#"{"slug":"j","project":"p","priority":"low"}"#),
@@ -636,8 +660,24 @@ mod tests {
             "",
         );
         assert_eq!((quiet.priority.as_str(), quiet.tags.as_str()), ("low", ""));
-        assert!(quiet.task.starts_with("\n\nIts job item j"));
+        assert!(quiet.task.starts_with("j failed: \n\nIts job item j"));
         assert!(!quiet.task.contains("last 40 lines"));
+    }
+
+    #[test]
+    fn failed_jobs_whose_titles_differ_only_at_the_end_differ_in_the_board_s_80_characters() {
+        let title = |n: u32| {
+            let it = format!(
+                r#"{{"slug":"after-merge-928dc4d-{n}-home-config","project":"home-config","task":"check(deploy): apply ansible at master to the hosts that run roles: all, by apps/ansible-runner/README.md (left by kblack0610/home-config#{n})\n\nRoles: all"}}"#
+            );
+            let task = job_fail_item(&v(&it), "deploy-step", "failed", "").task;
+            assert!(task.contains("\n\nRoles: all\n\nIts job item"), "{task}");
+            task.chars().take(80).collect::<String>()
+        };
+        assert!(
+            title(2952).starts_with("check(deploy): after-merge-928dc4d-2952-home-config failed: ")
+        );
+        assert_ne!(title(2951), title(2952));
     }
 
     #[test]

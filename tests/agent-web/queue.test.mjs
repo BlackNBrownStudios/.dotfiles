@@ -21,8 +21,6 @@ const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
 const parts = { "qt-head": part(), "qt-facets": part(), "qt-tiles": part(), "qt-body": part(), "q-list": part(), ...Object.fromEntries(["head", "facets", "tiles", "body", "tail", "fold"].map((k) => [`qc-${k}`, part()])) };
 const doc = { getElementById: (id) => (id === "flow" ? box : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
 let asked = [], posted = [];
-// The browser's confirm: each prompt it showed, and the answer it gives.
-let prompts = [], yes = true;
 let reply = {};
 // Which reads a server cache answered from before a write (cache.rs `stamped`): their answer
 // carries x-before-write.
@@ -48,12 +46,11 @@ const ctx = vm.createContext({
   clearInterval() {},
   setTimeout: (f) => timers.push(f),
   clearTimeout: (i) => { timers[i - 1] = null; },
-  confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: (h) => (h === "x-before-write" ? (beforeWrite(url) ? "1" : null) : "application/json") }, json: async () => (url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow/stats") ? { ...noRows(), error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { error: null, tally: { window_max_days: 30 }, groups: [] } : url === "/api/settings/projects" ? { error: null, intake: { page: [] }, dispatch: { page: [] } } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "page.js", "jobs.js", "waiting.js", "triage.js", "queue.js", "settings-live.js", "setrow.js", "settings.js", "intake.js", "dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "select.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "page.js", "jobs.js", "waiting.js", "triage.js", "queue.js", "settings-live.js", "setrow.js", "settings.js", "intake.js", "dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -171,41 +168,55 @@ test("a link a gate paused is amber and says why; held is red; on says nothing",
   assert.doesNotMatch(on, /rsub">(held|paused)</);
 });
 
-// A click on a link's switch, or on the toast's Undo.
+// A click on a link's switch, or on the toast's Undo. The switch asks on the rail's own bar
+// (actbar.js): its question, and the presses on its Yes and Cancel.
+ctx.railRows = [
+  { name: "hold-set", label: "Hold", describe: "hold it", confirm: "no", on: "hold", params: [{ name: "target", required: true }, { name: "hours" }, { name: "reason" }] },
+  { name: "hold-release", label: "Release", describe: "end the hold", confirm: "once", on: "hold", params: [{ name: "target", required: true }] },
+];
+const railBar = (on) => run(on ? "AB.rows = railRows" : 'AB.rows = null; abForget("rail"); delete AB.bars.rail; rsw.toast = null; rsw.msg = ""');
+const railAsks = () => run("AB.armed.rail ? AB.bars.rail.opts.ask : null");
+const railYes = () => run('abPress("rail", { abgo: "" })');
+const railNo = () => run('abPress("rail", { abno: "" })');
 const flip = (key) => fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-switch]" ? { dataset: { switch: key } } : null) } });
 const undo = () => fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-rail-undo]" ? {} : null) } });
 
 test("a link's switch holds its stage for Flow's own span and reason, asks first, and its toast undoes it", async () => {
   const on = rail({ links: { dispatch: { state: "on", tone: "plain", word: "on", switch: "hold", held: null, stop: null } } });
+  railBar(true);
   drawStrip(on);
-  posted = []; prompts = []; yes = false;
+  posted = [];
   flip("dispatch");
   await settle();
-  assert.equal(prompts.length, 1);
-  assert.match(prompts[0], /^Hold dispatch for 4 hours\? Nothing moves queued -> running/);
-  assert.deepEqual(posted, [], "NEGATIVE CONTROL: a prompt said no to posts nothing");
-  yes = true;
+  assert.match(railAsks(), /^Hold dispatch for 4 hours\? Nothing moves queued -> running/);
+  assert.match(drawStrip(on), /data-abar="rail"><span class="capask">Hold dispatch for 4 hours\?[^]*data-abgo[^>]*>Yes, hold</, "asked in the page, over the rail");
+  railNo();
+  await settle();
+  assert.equal(railAsks(), null);
+  assert.deepEqual(posted, [], "NEGATIVE CONTROL: a question said no to posts nothing");
   flip("dispatch");
+  railYes();
   await settle(); await settle();
-  assert.deepEqual(posted, [`/api/action/hold-set ${JSON.stringify({ target: "dispatch", hours: "4", reason: "held from Flow", confirm: true })}`]);
+  assert.deepEqual(posted, [`/api/action/hold-set ${JSON.stringify({ confirm: true, target: "dispatch", hours: "4", reason: "held from Flow" })}`]);
   const shown = drawStrip(on);
   assert.match(shown, /<div class="toast" role="status"><span>dispatch held for 4 hours \(was on\)\.<\/span> <button class="btn sm primary" data-rail-undo>Undo<\/button>/);
   // The Undo posts the opposite at once: the hold was already asked for.
-  posted = []; prompts = [];
+  posted = [];
   undo();
   await settle(); await settle();
   assert.deepEqual(posted, [`/api/action/hold-release ${JSON.stringify({ target: "dispatch", confirm: true })}`]);
-  assert.deepEqual(prompts, []);
+  assert.equal(railAsks(), null);
   assert.doesNotMatch(drawStrip(on), /class="toast"/);
   posted = [];
   drawStrip(rail());
   flip("dispatch");
+  assert.match(railAsks(), /^Release dispatch\? Work moves queued -> running again\.$/);
+  railYes();
   await settle(); await settle();
-  assert.match(prompts[0], /^Release dispatch\? Work moves queued -> running again\.$/);
-  assert.deepEqual(posted, [`/api/action/hold-release ${JSON.stringify({ target: "dispatch", confirm: true })}`]);
+  assert.deepEqual(posted, [`/api/action/hold-release ${JSON.stringify({ confirm: true, target: "dispatch" })}`]);
   // Its Undo says it is a new hold: the released one's end and reason are not restored.
   assert.match(drawStrip(rail()), /dispatch released \(was held by human\)\.<\/span> <button class="btn sm primary" data-rail-undo>Hold again for 4 hours<\/button>/);
-  run("rsw.toast = null");
+  railBar(false);
 });
 
 test("a running link's panel says what gets through its hold and holds it until released; each move names its switch (ar-7723)", async () => {
@@ -219,27 +230,40 @@ test("a running link's panel says what gets through its hold and holds it until 
   assert.doesNotMatch(held, /data-until=/);
   assert.doesNotMatch(held, /gets through/);
   const moves = drawStats(on, null, "running");
-  posted = []; prompts = []; yes = true;
+  railBar(true);
+  drawStrip(on);
+  posted = [];
   fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-switch]" ? { dataset: { switch: "promote", until: "released" } } : null) } });
+  assert.match(railAsks(), /^Hold promote until you release it\? .*kblab hold release promote; the hold-age watch reminds you after 7 days\.$/);
+  railYes();
   await settle(); await settle();
-  assert.match(prompts[0], /^Hold promote until you release it\? .*kblab hold release promote; the hold-age watch reminds you after 7 days\.$/);
-  assert.deepEqual(posted, [`/api/action/hold-set ${JSON.stringify({ target: "promote", hours: "released", reason: "held from Flow", confirm: true })}`]);
+  assert.deepEqual(posted, [`/api/action/hold-set ${JSON.stringify({ confirm: true, target: "promote", hours: "released", reason: "held from Flow" })}`]);
   assert.match(drawStrip(on), /promote held until released \(was on\)\./);
-  run("rsw.toast = null");
+  railBar(false);
 });
 
-test("a refused switch write stays above the rail until dismissed", async () => {
+test("a refused switch write stays above the rail on its question until Cancel, and a refused Undo until dismissed", async () => {
   const on = rail({ links: { dispatch: { state: "on", tone: "plain", word: "on", switch: "hold", held: null, stop: null } } });
+  railBar(true);
   drawStrip(on);
   const real = ctx.fetch;
   ctx.fetch = async (url, o) => (url.startsWith("/api/action/") ? { ok: false, status: 409, statusText: "Conflict", text: async () => "dispatch is already held" } : real(url, o));
   try {
     flip("dispatch");
+    railYes();
+    await settle(); await settle();
+    assert.match(drawStrip(on), /data-abar="rail"><span class="capask">Hold dispatch[^]*Hold \(dispatch\) failed\. [^<]*already held/);
+    assert.doesNotMatch(drawStrip(on), /class="toast"/, "a refused hold is not told as held");
+    railNo();
+    assert.doesNotMatch(drawStrip(on), /already held/);
+    run('rsw.toast = { text: "dispatch held.", undo: { key: "dispatch", name: "hold-release", body: { target: "dispatch" } } }');
+    undo();
     await settle(); await settle();
   } finally { ctx.fetch = real; }
   assert.match(drawStrip(on), /dispatch: .*already held.*<button class="btn sm" data-rail-x>Dismiss<\/button>/s);
   fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-rail-x]" ? {} : null) } });
   assert.doesNotMatch(drawStrip(on), /already held/);
+  railBar(false);
 });
 
 test("a stage a session claimed reads held with no switch, and its panel names who lifts it", () => {
@@ -248,9 +272,9 @@ test("a stage a session claimed reads held with no switch, and its panel names w
   assert.match(html, /<span class="rsw held" title="its holder releases it">held<\/span>/);
   assert.doesNotMatch(html, /data-switch="dispatch"/);
   // A click that lands on no switch is the rail's pick.
-  posted = []; prompts = [];
+  posted = [];
   flip("gone");
-  assert.deepEqual([posted, prompts], [[], []]);
+  assert.deepEqual([posted, railAsks()], [[], null]);
 });
 
 // A table as hub-core describes it (hub_core::view::Table) in a page of one section; the cells'
@@ -343,7 +367,7 @@ test("a stale or ageless snapshot is red, a failed read says why, and no data ye
 test("Flow is said once: the rail's head is Stats' first line in its tone, and a rail with nothing wrong has none", () => {
   try {
     const h = drawStats(rail());
-    assert.match(h, /<\/div><\/div><div data-in="stats"><div id="sec-stats"><div class="cline bad">Bottleneck: dispatch held\.<\/div>/, "the head, under the rail");
+    assert.match(h, /<\/div><\/div><div data-in="stats"><div id="sec-stats"><div class="err">Bottleneck: dispatch held\.<\/div>/, "the head, under the rail");
     assert.doesNotMatch(drawStrip(rail()), /Bottleneck/, "Work draws no head line");
     assert.equal((h.match(/id="sec-flow"/g) || []).length, 1, "one anchor for the page, the head's");
     // The head names the held link; the hold's sentence is said once, in the figures the head opens.
@@ -351,7 +375,7 @@ test("Flow is said once: the rail's head is Stats' first line in its tone, and a
     assert.equal((open.match(/verify \(kblab hold release dispatch/g) || []).length, 1, "the hold once");
     assert.match(open, /Held by human since Dec 01 10:00/, "in the open figures");
     const hot = drawStats(rail({ head: { text: sh("note", "Bottleneck: up next, 272 items."), tone: "warn", key: "queued" } }));
-    assert.match(hot, /<div class="cline warn">Bottleneck: up next, 272 items\.<\/div>/, "an amber head");
+    assert.match(hot, /<div class="warn err">Bottleneck: up next, 272 items\.<\/div>/, "an amber head");
     assert.match(drawStats(rail({ head: null })), /<div id="sec-stats"><div id="flow-stats">.*<\/div><div class="muted fnote">Pick a stage/s, "the control: no head, no line");
   } finally { run("qfl.data = null; qfl.node = null"); }
 });
@@ -822,7 +846,7 @@ test("a link to a finished item opens it alone over the table, and keeps the URL
     assert.match(h, /<div class="panel"><div class="kb-card qitem done">/);
     assert.match(h, /PR <a[^>]*>r#7<\/a> merged/);
     assert.ok(h.indexOf("qitem done") < h.indexOf('id="qt-q"'), "the opened item, then the table");
-    assert.doesNotMatch(h, /data-abar|data-bump/, "an ok finish has no actions");
+    assert.doesNotMatch(h, /data-abar="(item|repo):|data-bump/, "an ok finish has no actions");
   } finally { reply = {}; }
 });
 
@@ -1263,7 +1287,7 @@ test("an opened item carries the row actions the server says it offers, and a fi
   try {
     load(answer([item("a1", { state: "running", actions: acts.running })], "running"), { sel: "a1" });
     let h = draw();
-    assert.match(h, /<span class="abar" data-abar="item:a1"><button class="btn sm danger" data-abn="item-cancel" title="cancel it" >Stop and cancel<\/button><\/span>/, "a running item's Cancel says it stops the session");
+    assert.match(h, /<span class="abar" data-abar="item:a1"><button class="btn sm danger" data-abn="item-cancel" title="cancel it">Stop and cancel<\/button><\/span>/, "a running item's Cancel says it stops the session");
     assert.doesNotMatch(h, /data-abn="stop"/, "a session's row is not an item's");
     assert.match(h, /data-bump="a1"/);
     load(answer([item("q1", { actions: acts.queued })], "ready"), { sel: "q1" });
@@ -1282,7 +1306,7 @@ test("an opened item carries the row actions the server says it offers, and a fi
     assert.match(draw(), /data-abar="item:f1"><button class="btn sm" data-abn="item-reopen"/);
     opened(item("d1", { state: "done", status: "ok", pr: "o/r#7", pr_label: "r#7", pr_merged: true, cost_label: "$6.10", actions: [] }));
     h = draw();
-    assert.doesNotMatch(h, /data-abar|data-bump/, "an ok finish is not reopened from here");
+    assert.doesNotMatch(h, /data-abar="(item|repo):|data-bump/, "an ok finish is not reopened from here");
     // A detail drawn before /api/action answered fills in when the rows arrive.
     run("AB.rows = null; AB.err = null");
     load(answer([item("q2", { actions: acts.queued })], "ready"), { sel: "q2" });
@@ -1471,7 +1495,7 @@ test("each flow verdict line is drawn on Stats as hub-core describes it, named b
   run(`AB.rows = [{ name: "runner-run", label: "Run now", describe: "start a pass", danger: false, confirm: "once", on: "runner", params: [] }]`);
   try {
     const hold = sayLine("dispatch", "Dispatch hold 3h00m.", "bad", "", "fleet-dispatch");
-    assert.match(drawStats(rail(), null, "", hold), /<span class="bad">Dispatch hold 3h00m\.<\/span><\/div><span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass" >Run fleet-dispatch now<\/button><\/span>/);
+    assert.match(drawStats(rail(), null, "", hold), /<span class="bad">Dispatch hold 3h00m\.<\/span><\/div><span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass">Run fleet-dispatch now<\/button><\/span>/);
   } finally { run("AB.rows = null"); }
 });
 
@@ -1546,7 +1570,7 @@ test("the rail's head is its own sentence over the verdict lines; a stage's ques
   const r = rail({ links: { dispatch: { question: sh("note", "What starts a session on a ready item?") } }, head: { text: sh("note", HEAD), tone: "warn", key: "review" } });
   const w = drawStrip(r, null, "dispatch", "", said), h = drawStats(r, null, "dispatch", said);
   assert.doesNotMatch(w, /Bottleneck|An urgent item/, "the head and the verdict lines are Stats'");
-  assert.match(h, /<div class="cline warn">Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier \(19\)\. Owner: agent-land\.<\/div><div class="flow"><div class="cline cbody">dispatch:/, "the head, in its tone, with no links, over the verdict lines");
+  assert.match(h, /<div class="warn err">Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier \(19\)\. Owner: agent-land\.<\/div><div class="flow"><div class="cline cbody">dispatch:/, "the head, in its tone, with no links, over the verdict lines");
   assert.equal(h.split(LINE).length - 1, 1, "the verdict line is said once");
   assert.equal((h.match(/data-abar="flow:fleet-dispatch"/g) || []).length, 1, "and its Run now, once");
   assert.match(h, /dispatch: <span class="warn">22 more could start\.<\/span>/, "the other lines stay");

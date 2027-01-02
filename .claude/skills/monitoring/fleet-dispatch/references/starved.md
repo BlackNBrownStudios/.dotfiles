@@ -5,7 +5,7 @@
 No project ranks another's work. Two levers steer the fleet, each in one place.
 
 - A row's own priority orders its work: board picks rank by the feed rank (due, priority, age), the queue by `kblab item list --order` (`.local/src/fleet/src/queue/order.rs`). There is no project ladder: `kblab project focus` takes only `prio=focus` and `prio=normal`.
-- `#prio/focus` turns a project's sprints on and ranks nothing. Set it with `kblab project focus <p> prio=focus` or `P` on the hub Projects tab; clear it with `prio=normal`. A focus always ends: setting it writes a `Focus until:` head line (`hours=`, default 4, at most 24). agent-web's Projects list shows it in its Focus strip.
+- `#prio/focus` turns a project's sprints on and ranks nothing. Set it with `kblab project focus <p> prio=focus` or `P` on the hub Projects tab; clear it with `prio=normal`. A focus always ends: setting it writes a `Focus until:` head line (`hours=`, default 4). agent-web's Projects list shows it in its Focus strip.
 - `headroom` names the focus projects and how many runnable items they hold; `stats` publishes `focus_projects`.
 
 ## The queue order
@@ -45,7 +45,7 @@ After the reason, it lists the stuck rows of the last pass's row-state record (`
 
 ## `fleet-dispatch row-state`
 
-`fleet-dispatch row-state --dry-run [--json]` gives each open agent row its Board contract state (`~/.config/agentctl/QUEUE.md`, Board contract), its group (next, planned, scheduled, human, stuck, started) with the reason, and the owner that moves it; unowned rows first, then counts per state and owner and `board_unowned_rows=N`. It exits 1 above 0, 0 at 0, 2 on a failed read.
+`fleet-dispatch row-state --dry-run [--json]` gives each open agent row its Board contract state (`~/.config/agentctl/QUEUE.md`, Board contract), its group (next, planned, scheduled, stuck, started) with the reason, and the owner that moves it; unowned rows first, then counts per state and owner and `board_unowned_rows=N`. It exits 1 above 0, 0 at 0, 2 on a failed read.
 
 - Off the lease holder it runs on the holder, whose checkouts decide which projects dispatch lists. When the hop fails it exits 2 and adds the last pass's count from the synced KPI log (`unowned_last`).
 - Each real pass appends its count to `~/.agent/dispatch/unowned.jsonl` after route, so a row the pass moved counts as moved (`unowned_record` in `rowstate.rs`). It is a report: `route` moves the rows.

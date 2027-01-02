@@ -66,3 +66,4 @@ waybar_unknown() {
   emit "$(paint "$C_YEL" "$1 ?")" "$2"$'\n'"$(pango_esc "$3")" warn
   exit 0
 }
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

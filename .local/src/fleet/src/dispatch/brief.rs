@@ -13,10 +13,10 @@ use super::locks::{partial_rest, words};
 use super::op::{item, text_out, verdict, Ops};
 use super::reapclose::red_retried;
 use super::routing::last_thread;
+use super::stage::{fj_pr_read, plan_land_args};
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::{kind_or, Gate};
-use super::validate::{fj_pr_read, plan_land_args};
 use super::walkload::{Kinds, RowHead};
 use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::ask::cli;
@@ -230,10 +230,15 @@ fn host_repo(fj: &str) -> (&str, &str) {
     fj.split_once('/').unwrap_or((fj, fj))
 }
 
-/// How to check out Forgejo PR `n`'s head branch to push to.
+/// Each step stops the next: a local branch that holds other commits than the PR's head fails the merge.
+const FJ_CHECKOUT: &str = "git fetch <remote> <head> && { git show-ref -q --verify refs/heads/<head> || git branch --track <head> <remote>/<head>; } && git worktree add ~/.worktrees/<repo>-<dir> <head> && git -C ~/.worktrees/<repo>-<dir> merge --ff-only <remote>/<head>";
+
+/// How to check out Forgejo PR `n`'s head branch to push to, whether or not this clone has the branch: an
+/// earlier run's is reused and brought up to the PR's head, never cut again. Worktrees are flat, so a slash
+/// in the branch is a dash in the directory.
 fn fj_checkout(fj: &str, n: &str) -> String {
     format!(
-        "git fetch <remote> <head> && git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>, where <remote> is this checkout's remote on {} (git remote -v) and <head> is .head.ref from {}",
+        "{FJ_CHECKOUT}, where <remote> is this checkout's remote on {} (git remote -v), <dir> is <head> with each / made a - and <head> is .head.ref from {} (when git says <head> is already used by a worktree, work in that one, after git -C <that worktree> merge --ff-only <remote>/<head>)",
         host_repo(fj).0,
         fj_pr_read(fj, n)
     )
@@ -299,12 +304,14 @@ fn pr_line(it: &Value) -> Option<String> {
     Some(format!("An earlier run of this item merged {said} as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on {last}."))
 }
 
-/// What a `fix_tries:` or `land_tries:` stamp (`<n> <head> [conflict]`) and its item say of the PR.
+/// What a `fix_tries:` or `land_tries:` stamp (`<n> <head> [conflict|queue]`) and its item say of the PR.
 struct Try {
     pr: String,
     n: String,
     head: String,
     conflict: bool,
+    /// Its merge queue dropped it on failed checks.
+    dropped: bool,
     /// The head its forge read at this start, when it moved off the stamped one (now_head).
     moved: Option<String>,
 }
@@ -315,7 +322,7 @@ impl Try {
         let stamp = key_text(it, key);
         let mut w = stamp.split(' ');
         let mut next = || w.next().unwrap_or("").to_string();
-        let (n, head, conflict) = (next(), next(), next() == "conflict");
+        let (n, head, why) = (next(), next(), next());
         let pr = if own.is_empty() {
             key_text(it, "pr")
         } else {
@@ -326,7 +333,8 @@ impl Try {
             pr,
             n,
             head,
-            conflict,
+            conflict: why == "conflict",
+            dropped: why == "queue",
             moved,
         }
     }
@@ -465,6 +473,13 @@ fn no_human(slug: &str) -> String {
     format!("If a step needs a decision from the human, file it with agent-ask post --task {slug} (your recommendation in --recommend) and stop: reap puts the item back on its board row behind the ask, and the answer starts it again. Nobody watches this run, and one that stops with its item still running and no ask counts as failed.")
 }
 
+/// How a headless run that stops at its open PR ends: on green checks, its own red fixed by it. The run is gone once
+/// it stops, so a red after that cost a fix-ci session (7 of 24 codex misses, ar-13459). agent-land's wait gives up at
+/// 3600 s (CHECKS_WAIT_TIMEOUT, measured: the slowest PR run took 42 min); the `timeout` over it also bounds a gh that sits out a rate limit.
+fn checks_wait(slug: &str) -> String {
+    format!("Once the PR is open, its body carrying the Item: line and its pr= set on the item (both below), wait for its checks, from its checkout, in the foreground (a background command dies when this run exits): timeout 65m agent-land <N> --checks-only. It merges nothing. Exit 0 is green: agent-queue move {slug} review (fleet-dispatch reap closes it once the PR merges), and never before green. A red your diff caused is yours: read the failed job's log, fix it, commit, push and run the same command again. After two fixes that leave it red, or on a red your diff did not cause (a lost runner, a red base, an outage), put the check and its cause on the item (agent-queue set {slug} note=\"<check>: <cause>\") and stop without the move. If it exits 124 or names a rate limit, do not poll gh: read the PR store once, schedules-sync prs <owner>/<repo> --branch <branch> --checks, and trust its ci only when its head_sha is your HEAD: PASS is green, FAIL is a red, anything else goes on the note as checks unread, and stop without the move.")
+}
+
 /// What a headless plan item does first: write the plan, post it as an approval ask and stop. The
 /// answer resumes the run with the decision in its brief, where a Claude plan item waits in its pane at
 /// the plan. A start that cannot resume, after the human decided, builds on that decision instead.
@@ -572,7 +587,12 @@ impl Start<'_> {
 
     fn brief(&self) -> Result<Vec<String>, String> {
         let it = self.it;
-        if self.tagged("validate") {
+        if self.tagged("validate")
+            || self
+                .tags
+                .split_whitespace()
+                .any(|t| t.starts_with("factory-stage:"))
+        {
             return Ok(vec![self.task()]);
         }
         if self
@@ -603,7 +623,10 @@ impl Start<'_> {
                 return Ok(out);
             }
         }
-        self.work()
+        let kinds = Kinds::load(Path::new(
+            &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
+        ))?;
+        Ok(self.work(&kinds))
     }
 
     /// The board row's key as a brief names it, empty for an item with no row.
@@ -683,6 +706,12 @@ impl Start<'_> {
                 "conflict",
                 " Merge its base into its branch and resolve the conflicts first, then fix any red.",
             )
+        } else if t.dropped {
+            (
+                format!("green on its own checks, but its base's merge queue dropped it on failed checks{at}"),
+                "red",
+                " The red is in the queue's run of it, not in its own checks: read that run (gh run list --event merge_group, the branch gh-readonly-queue/<base>/pr-<number>-...), which tested the PR on its base and the PRs ahead of it. Merge the base in, fix what then fails, and push: the queue never takes this same head again.",
+            )
         } else {
             (format!("red{at}"), "red", "")
         };
@@ -752,7 +781,7 @@ impl Start<'_> {
             String::new(),
             format!("1. Read the PR ({how}), the item (agent-queue show {slug}) and its board row. Give it one verdict as ~/.claude/skills/ingest-prs/SKILL.md defines them: LAND, FIX-THEN-LAND, or CLOSE when it is superseded, already on its base, or no longer wanted. A draft, or a PR waiting on a human approval, is the human's call (below)."),
             format!("2. LAND or FIX-THEN-LAND: work on the PR's own branch ({checkout}; when another worktree has the branch, work in that one), merge its base in only to resolve a conflict, never a second PR. A tier-3 item (fleet-dispatch item-tier {slug} prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land {num}{land_repo} --item {slug}{} in the foreground.", plan_land_args(it)),
-            format!("3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, \"ask <id>\" for an answered ask, or why it is no longer wanted){close}, never deleting the branch, and end: reap fails the item on its closed PR, except an adopt item whose comment cites a decision (any of those but the last), which it closes as done, dropping its row."),
+            format!("3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, \"ask <id>\" for an answered ask, or why it is no longer wanted){close}, never deleting the branch, and end: reap closes the item as landed by the PR a \"superseded by #<n>\" names once that PR merged, and fails it on its closed PR otherwise, except an adopt item whose comment cites a decision (any of those but the last), which it closes as done, dropping its row."),
             if self.headless() {
                 no_human(slug)
             } else {
@@ -779,7 +808,7 @@ impl Start<'_> {
         reads::item_tier(self.it, &self.cleanup) == 3
     }
 
-    fn shape(&self) -> Result<Shape, String> {
+    fn shape(&self, kinds: &Kinds) -> Shape {
         let mut pr_only = "";
         // A tier-3 item that is no red stops at its PR on a headless harness (pinned there: route sends
         // it no routed one), which cannot run the red-fix gate's review.
@@ -791,9 +820,6 @@ impl Start<'_> {
             human = if tag == "legal-pr" { "legal" } else { "auth" };
             pr_only = " --pr-only";
         }
-        let kinds = Kinds::load(Path::new(
-            &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
-        ))?;
         let mut kind = kind_or(self.it, |text| RowHead::of(text).kind);
         let known = kinds.get(&kind);
         let mut entry = known.map(|k| k.entry.clone()).unwrap_or_default();
@@ -817,19 +843,19 @@ impl Start<'_> {
         if matches!(exit.as_str(), "doc+ask" | "proof") {
             pr_only = "";
         }
-        Ok(Shape {
+        Shape {
             entry,
             exit,
             kind,
             pr_only,
             human,
-        })
+        }
     }
 
     /// The brief of a run that does the item's work from its start or from where the last one left it.
-    fn work(&self) -> Result<Vec<String>, String> {
+    fn work(&self, kinds: &Kinds) -> Vec<String> {
         let (it, slug, headless) = (self.it, &self.slug, self.headless());
-        let s = self.shape()?;
+        let s = self.shape(kinds);
         let plan = key_text(it, "mode") == "plan";
         let mut out = vec![];
         let mut task = self.task();
@@ -860,7 +886,7 @@ impl Start<'_> {
             "proof" => out.extend(self.proof(&s.kind, row)),
             _ => self.pr_close(&s, plan, &row, &mut out),
         }
-        Ok(out)
+        out
     }
 
     /// What a red, one of its later tries, or a tier-3 item is told before its close.
@@ -913,7 +939,11 @@ impl Start<'_> {
             } else {
                 format!("This is agent-queue item {slug}, and that item is its only record: touch no board or sheet row for it.")
             });
-            out.push(format!("When the PR is open, its body carrying the Item: line below: agent-queue set {slug} pr=<owner>/<repo>#<N>{owner}; agent-queue move {slug} review (fleet-dispatch reap closes it once the PR merges)"));
+            if self.headless() {
+                out.push(checks_wait(slug));
+            } else {
+                out.push(format!("When the PR is open, its body carrying the Item: line below: agent-queue set {slug} pr=<owner>/<repo>#<N>{owner}; agent-queue move {slug} review (fleet-dispatch reap closes it once the PR merges)"));
+            }
         }
         out.push(format!(
             "The PR body carries the line \"Item: {slug}\"{}.",
@@ -997,6 +1027,10 @@ fn task_line(key: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "brief_tests.rs"]
+mod start_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use fleet_base::json::parse;
@@ -1007,8 +1041,44 @@ mod tests {
 
     const MAP: &str = r#"{"harnesses":{"claude":{},"codex":{"headless":true,"resume":true}}}"#;
 
+    #[test]
+    fn the_forgejo_checkout_takes_a_new_or_an_existing_branch_with_a_slash() {
+        let tmp = fleet_base::test_util::Scratch::new("brief-fj-checkout");
+        let root = &tmp.0;
+        let sh = |script: &str| {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-ec", script]).current_dir(root).env("HOME", root);
+            for k in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+                c.env_remove(k);
+            }
+            let o = fleet_base::output(&mut c).unwrap();
+            let said = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            assert!(o.status.success(), "{script}: {o:?}");
+            said
+        };
+        let commit = "git -C up -c user.name=t -c user.email=t@t commit -q --allow-empty -m";
+        sh(&format!(
+            "git init -q -b main up; {commit} one; git -C up branch fix/new; git -C up branch fix/old
+             git clone -q -o forge up clone; git -C clone branch fix/old forge/fix/old
+             git -C up checkout -q fix/old; {commit} two"
+        ));
+        // fix/old is here already, a commit behind the PR's head; fix/new is only on the remote
+        for (head, dir) in [("fix/new", "fix-new"), ("fix/old", "fix-old")] {
+            let words = FJ_CHECKOUT
+                .replace("<remote>", "forge")
+                .replace("<repo>", "game")
+                .replace("<head>", head)
+                .replace("<dir>", dir);
+            sh(&format!("cd clone && {words}"));
+            let at = format!("git -C .worktrees/game-{dir}");
+            assert_eq!(sh(&format!("{at} branch --show-current")), head);
+            let tip = sh(&format!("git -C up rev-parse {head}"));
+            assert_eq!(sh(&format!("{at} rev-parse HEAD")), tip, "{head}");
+        }
+    }
+
     /// The brief `f` builds of `it` on `harness`, its lines joined.
-    fn said(it: &str, harness: &str, f: impl Fn(&Start) -> Vec<String>) -> String {
+    pub(super) fn said(it: &str, harness: &str, f: impl Fn(&Start) -> Vec<String>) -> String {
         let (it, map) = (v(it), v(MAP));
         let s = Start {
             it: &it,
@@ -1060,6 +1130,10 @@ mod tests {
         assert!(out.starts_with("/fix-ci 7\n"));
         assert!(out.contains("Its PR 7 is red at 0123456789ab and"));
         assert!(out.contains("fix-ci try 1 of 2."));
+        let dropped = r#"{"slug":"s","pr":"7","fix_tries":"1 abc queue"}"#;
+        let out = said(dropped, "codex", |s| s.fix_ci());
+        assert!(out.contains("its base's merge queue dropped it on failed checks at abc"));
+        assert!(out.contains("gh run list --event merge_group"));
         let conflict = r#"{"slug":"s","pr":"7","own_pr":"8","fix_tries":"2 abc conflict"}"#;
         let out = said(conflict, "codex", |s| s.fix_ci());
         assert!(out.starts_with("Read ~/.claude/skills/fix-ci/SKILL.md and follow it for PR 8."));
@@ -1104,8 +1178,38 @@ mod tests {
     }
 
     #[test]
+    fn a_measure_item_closes_on_proof_by_its_tag_or_a_headline_that_opens_with_measure() {
+        let brief = |title: &str, tags: &str| {
+            let it = format!(
+                r#"{{"slug":"m","mode":"oneshot","project":"agent-runtime","title":"{title}","task":"Read the window.","type":"perf","tags":"{tags}","owner":"agent"}}"#
+            );
+            said(&it, "claude", |s| s.brief().unwrap())
+        };
+        for (title, tags) in [
+            ("perf(claude): re-measure startup after the fix", ""),
+            ("perf(claude): Measure startup", ""),
+            ("perf(ci): the 24h numbers after #812", "measure"),
+        ] {
+            let out = brief(title, tags);
+            assert!(out.starts_with("Read the window.\n"), "{out}");
+            assert!(out.contains("a measure row: it ends on live proof, never a PR or agent-land"));
+            for absent in ["/one-shot", "red-fix gate"] {
+                assert!(!out.contains(absent), "{title}: {absent}");
+            }
+        }
+        // NEGATIVE CONTROL: a headline that only names a measure lands a PR.
+        for title in [
+            "perf(ci): settle burst slots on measured load",
+            "perf(ci): measured load settles burst slots",
+        ] {
+            assert!(brief(title, "").starts_with("/one-shot"), "{title}");
+        }
+    }
+
+    #[test]
     fn a_pr_line_continues_an_open_pr_and_a_partial_finishes_the_part_left() {
         assert_eq!(pr_line(&v(r#"{"pr":null}"#)), None);
+        assert_eq!(pr_line(&v("{}")), None);
         // A red item reap requeued because its merged fix did not clear the red (red_retry) makes a new PR.
         let retry = pr_line(&v(
             r#"{"pr":"o/r#7","merged":"abc","red_retry":"o/r#7 abc"}"#,
@@ -1160,6 +1264,112 @@ mod tests {
         // NEGATIVE CONTROL: without the tag the same check item is a /one-shot that lands a PR.
         let plain = it.replace(r#""tags":"verify","#, "");
         assert!(said(&plain, "claude", |s| s.brief().unwrap()).starts_with("/one-shot"));
+    }
+
+    fn kinds() -> Kinds {
+        Kinds::parse(
+            r#"{"fix":{"entry":"/fix-skill","exit":"pr"},"decide":{"entry":"","exit":"ask"},
+            "research":{"entry":"/dig","exit":"doc+ask"},"release":{"entry":"/release","exit":"proof"}}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_session_starts_on_its_kinds_entry_and_on_one_shot_when_it_names_none() {
+        let first = |title: &str, ty: &str, harness: &str| {
+            let it = format!(
+                r#"{{"slug":"s","mode":"oneshot","title":"{title}","task":"{title}","type":"{ty}"}}"#
+            );
+            let out = said(&it, harness, |s| {
+                let shape = s.shape(&kinds());
+                // the doc and ask close reads the board for its docs dir: its entry is enough here
+                if shape.exit == "doc+ask" {
+                    vec![format!("{} {}", shape.entry, s.task())]
+                } else {
+                    s.work(&kinds())
+                }
+            });
+            out.lines().next().unwrap_or("").to_string()
+        };
+        // the title's prefix names the kind, and the item's own type outranks it
+        assert_eq!(
+            first("fix(game): x", "", "claude"),
+            "/fix-skill fix(game): x"
+        );
+        assert_eq!(
+            first("fix(game): x", "research", "claude"),
+            "/dig fix(game): x"
+        );
+        for title in ["decide(game): which", "feat(game): a mode", "plain task"] {
+            assert_eq!(first(title, "", "claude"), format!("/one-shot {title}"));
+        }
+        assert_eq!(
+            first("fix(game): x", "", "codex"),
+            "Read ~/.claude/skills/fix-skill/SKILL.md and follow it for this task:"
+        );
+    }
+
+    #[test]
+    fn a_pr_the_human_approves_or_a_headless_tier_3_one_stops_open() {
+        let stop = |tags: &str, harness: &str, title: &str| {
+            let it = format!(
+                r#"{{"slug":"s","project":"game","title":"{title}","task":"x","tags":"{tags}"}}"#
+            );
+            said(&it, harness, |s| {
+                let shape = s.shape(&kinds());
+                vec![format!("{}|{}", shape.pr_only, shape.human)]
+            })
+        };
+        assert_eq!(
+            stop("legal-pr", "claude", "fix(game): x"),
+            " --pr-only|legal"
+        );
+        assert_eq!(stop("auth-pr", "claude", "fix(game): x"), " --pr-only|auth");
+        assert_eq!(stop("tier3", "codex", "fix(game): x"), " --pr-only|");
+        for (tags, harness, title) in [
+            ("tier3", "claude", "fix(game): x"),
+            ("tier3 red", "codex", "fix(game): x"),
+            ("", "codex", "fix(game): x"),
+            // a kind that opens no PR has none to stop at
+            ("tier3", "codex", "release(game): x"),
+        ] {
+            assert_eq!(stop(tags, harness, title), "|", "{tags} {harness} {title}");
+        }
+    }
+
+    #[test]
+    fn a_pr_item_is_told_to_land_it_and_how_a_headless_run_does() {
+        let it = r#"{"slug":"f","mode":"oneshot","project":"game","title":"fix(game): x","task":"fix(game): x"}"#;
+        let out = said(it, "claude", |s| s.work(&kinds()));
+        assert!(out.contains("Merge with agent-land <N> (AGENT_QUEUE_ITEM=f is set)"));
+        // work a merged PR already did closes landed_by_other, not ok with no PR (ar-8838)
+        assert!(out.contains(r#"agent-queue move f done --status ok --end landed_by_other --why "landed by <owner>/<repo>#N"#));
+        assert!(out.contains(r#"The PR body carries the line "Item: f"."#));
+        // with no board row an ask has nothing to reopen, so the window stays open
+        assert!(out.contains("leaving this window open"));
+        assert!(!out.contains("Run agent-land in the foreground"));
+        let out = said(it, "codex", |s| s.work(&kinds()));
+        assert!(out.contains("Right after the PR opens, run: agent-queue set f pr="));
+        assert!(out.contains("Run agent-land in the foreground"));
+    }
+
+    #[test]
+    fn a_release_ends_on_live_proof_with_no_merge_gate_and_no_row_to_close() {
+        let it = r#"{"slug":"rel","mode":"oneshot","project":"agent-runtime","title":"release(steam): x","task":"release(steam): x","tags":"tier3"}"#;
+        let out = said(it, "claude", |s| s.work(&kinds()));
+        assert!(out.starts_with("/release release(steam): x\n"), "{out}");
+        assert!(out.contains(r#"agent-queue set rel note="<proof>"; agent-queue move rel done --status ok; then /wind-down auto"#));
+        for absent in [
+            "red-fix gate",
+            "Merge with agent-land",
+            "Item: rel",
+            "notes ptask",
+        ] {
+            assert!(!out.contains(absent), "{absent}");
+        }
+        let out = said(it, "codex", |s| s.work(&kinds()));
+        assert!(out.contains("agent-queue move rel done --status ok."));
+        assert!(!out.contains("wind-down"));
     }
 
     #[test]

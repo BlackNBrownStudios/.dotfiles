@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{
     ask_need, day_start, has_decision, held_item, item_row, machine_can_answer, needs_the_human,
-    pr_item_failed, short, str_of, tmux_name, waits_on_parked, worked_rows, Kind, Need, NeedKind,
+    no_ask_of_its_own, pr_item_failed, short, str_of, tmux_name, worked_rows, Kind, Need, NeedKind,
     Score, NIGHT_WINDOW_SECS,
 };
 use crate::boards;
@@ -30,14 +30,14 @@ pub(super) struct Ctx<'a> {
 
 /// How many agent board rows wait on each ask, by its id lowercased, since the feed lowercases a
 /// row's tags and an ask id is mixed case (`fleet/src/ask/board.rs` `gates_of`). Dispatch puts a
-/// row behind `#ask/<id>` in the human group with reason `ask` and the ask ids in `on`,
+/// row behind `#ask/<id>` in the planned group with reason `ask` and the ask ids in `on`,
 /// comma-joined; a started row has no such group, so these are the rows an answer would let start.
 pub(super) fn rows_by_ask(board: Option<&Feed>) -> HashMap<String, u64> {
     let mut out = HashMap::new();
     let groups = board
         .map_or(&[][..], |f| f.rows.as_slice())
         .iter()
-        .filter_map(|r| r.group.as_ref());
+        .filter_map(|r| r.wire.group.as_ref());
     for g in groups.filter(|g| g.reason == "ask") {
         for id in g.on.split(", ").filter(|id| !id.is_empty()) {
             *out.entry(id.to_lowercase()).or_insert(0) += 1;
@@ -223,7 +223,7 @@ pub(super) fn session_needs(ctx: &Ctx, claimed: &mut Claimed) -> Vec<Need> {
     for s in &ctx.sessions {
         let target = str_of(s, "target");
         let name = tmux_name(target);
-        if str_of(s, "bucket") != "NEEDS" || waits_on_parked(s) || claimed.shown.contains(name) {
+        if str_of(s, "bucket") != "NEEDS" || no_ask_of_its_own(s) || claimed.shown.contains(name) {
             continue;
         }
         claimed.shown.insert(name.to_string());
@@ -260,16 +260,17 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
     let mut out = Vec::new();
     let rows = board.map_or(&[][..], |f| f.rows.as_slice());
     for r in rows.iter().filter(|r| needs_the_human(r)) {
-        let project = r.project.clone().unwrap_or_default();
-        if r.id
+        let project = r.wire.project.clone().unwrap_or_default();
+        if r.wire
+            .id
             .as_ref()
             .is_some_and(|id| claimed.worked.contains(&format!("{project}:{id}")))
         {
             continue;
         }
-        let since = r.since.as_deref().and_then(day_start);
+        let since = r.wire.since.as_deref().and_then(day_start);
         let mut score = Score::new(true, false, 0, 0, ctx.age_min(since));
-        score.priority = Some(r.priority.clone());
+        score.priority = Some(r.wire.priority.clone());
         out.push(Need {
             queue_item: None,
             kind: Kind::Sheet,
@@ -277,8 +278,8 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
             rank: 0,
             ask: None,
             project,
-            text: Shown::note(&short(&r.row_text)),
-            id: r.id.clone().unwrap_or_else(|| short(&r.row_text)),
+            text: Shown::note(&short(&r.wire.text)),
+            id: r.wire.id.clone().unwrap_or_else(|| short(&r.wire.text)),
             target: None,
             since,
             recommend: None,

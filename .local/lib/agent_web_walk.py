@@ -95,8 +95,9 @@ CLAUDE_MODEL = "haiku"
 CLAUDE_ASK, CLAUDE_SAID = "Reply with only the text sum= followed by the sum of 20 and 22 in digits.", "sum=42"
 # A guard on each queue or notes call, so a hung one cannot hold the cleanup.
 CALL_TIMEOUT_S = 60
-# The newest audit lines on agent-web's host, the store path resolved there by store_dir, never spelled.
-AUDIT_TAIL = """bash -c '. "$HOME/.local/lib/agent-store.sh" && tail -n 2000 "$(store_dir audit)/actions.jsonl"'"""
+# The newest audit lines on agent-web's host, the store path resolved there by store_dir, never spelled. Each
+# machine's lines are in its own segments and lead with `{"at":<epoch>`, so a plain sort puts the newest last.
+AUDIT_TAIL = """bash -c '. "$HOME/.local/lib/agent-store.sh" && "$HOME/.local/bin/agent-core" seglog read "$(store_dir audit)/actions.jsonl" | sort | tail -n 2000'"""
 
 
 def walk_line(word, control, reason, png):
@@ -174,7 +175,7 @@ class Record:
         # Set before the add, so a signal during it still runs undo, which looks for the item.
         self.added = True
         # With no Claude session id the item records no `sessions:`, so session outcomes never join the caller's
-        # session (its cost, its items) to this throwaway, as settle.sh and plan.sh add for another's work.
+        # session (its cost, its items) to this throwaway.
         rc, out, err = self.run(["env", "-u", "CLAUDE_CODE_SESSION_ID", "agent-queue", "add", "--project", WALK_PROJECT,
                                  "--priority", WALK_FROM, *how,
                                  "--slug", self.slug, "--title", title,

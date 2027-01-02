@@ -21,7 +21,7 @@ const DELIVERY_STALE: i64 = 600; // mechanism: past any delivery's length, so on
 
 /// A delivery waiting this many seconds on a session the panel could not show ends failed, unless
 /// AGENT_ASK_UNSEEN_MAX says otherwise.
-const UNSEEN_MAX: i64 = 1800; // mechanism: a guard on a panel that never reads; past it the failed note shows the human
+const UNSEEN_MAX: i64 = 1800; // limit(fact): a delivery waits on the panel showing its session; past this the failed note shows the human
 
 /// The queue's one change signal: a post, answer or cancel refreshes the fleet state document (and
 /// the phone) within seconds, not at the next pass. The asks sit a directory down, where a watch on

@@ -7,6 +7,7 @@
 
 use agent_core::conf::shell_quote;
 use agent_core::settings::{model_ok, MODEL_WORDS};
+use fleet_base::clock;
 use std::path::{Path, PathBuf};
 
 /// The bash entry's `EX_CONFIG`. // mechanism: sysexits.h's code for a conf fault, no operator choice
@@ -51,7 +52,7 @@ impl Conf {
 
     /// `$DISPATCH_CONF`, else `~/.config/agentctl/agents/fleet-dispatch.conf`.
     pub fn path() -> PathBuf {
-        std::env::var_os("DISPATCH_CONF")
+        fleet_base::exported::var_os("DISPATCH_CONF")
             .filter(|v| !v.is_empty())
             .map_or_else(
                 || agent_core::session::home().join(".config/agentctl/agents/fleet-dispatch.conf"),
@@ -158,14 +159,121 @@ pub fn fleet_started(origin: &str) -> bool {
     matches!(origin, "run" | "hand" | "ask" | "resume")
 }
 
-/// The dispatch store's verdicts file.
+/// The dispatch store's verdicts log, by its one-file path. It is kept as per-host segments in
+/// `verdicts.d/` ([`agent_core::seglog`]); read and write it only through [`verdicts_read`],
+/// [`verdicts_append`] and [`verdicts_touch`], never as a file (ar-13271).
 pub fn verdicts_file() -> PathBuf {
     agent_core::store::dispatch_dir().join("verdicts.jsonl")
+}
+
+/// `text` (whole lines) added to this machine's live segment of the verdicts log at `file`.
+pub fn verdicts_append(file: &Path, text: &str) -> std::io::Result<()> {
+    let log = agent_core::seglog::Log::at(file)?;
+    log.append(
+        &crate::hosts::this_host(),
+        text,
+        agent_core::seglog::cap_bytes(),
+    )
+}
+
+/// The verdicts log at `file` as it is stored, every machine's lines in [`agent_core::seglog`] order,
+/// for a reader that only searches it. Empty when there is no such log; any other fault is an Err that
+/// names the log, so no reader takes one for a row with no failures (ar-13447).
+pub fn verdicts_read_raw(file: &Path) -> Result<String, String> {
+    match agent_core::seglog::Log::at(file).and_then(|log| log.read()) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        read => read.map_err(|e| format!("the verdicts {} could not be read: {e}", file.display())),
+    }
+}
+
+/// The verdicts log at `file`, every machine's lines, oldest first by each line's own `at` (every
+/// writer stamps one; a line with none, a fixture's, takes the stamp of the line before it), for a
+/// reader that takes the last line of a row. Empty and Err as [`verdicts_read_raw`] has them.
+pub fn verdicts_read(file: &Path) -> Result<String, String> {
+    let text = verdicts_read_raw(file)?;
+    let stamp = |l: &str| fleet_base::json::parse(l).and_then(|v| clock::epoch_of(v.str_at("at")));
+    let mut last = i64::MIN;
+    let mut rows: Vec<(i64, &str)> = text
+        .lines()
+        .map(|l| {
+            last = stamp(l).unwrap_or(last);
+            (last, l)
+        })
+        .collect();
+    rows.sort_by_key(|r| r.0);
+    Ok(rows.iter().map(|r| format!("{}\n", r.1)).collect())
+}
+
+/// When a verdict was last written to the log at `file`; none for a log not there.
+pub fn verdicts_modified(file: &Path) -> Option<std::time::SystemTime> {
+    agent_core::seglog::Log::at(file).ok()?.modified()
+}
+
+/// [`verdicts_modified`] in epoch seconds; 0 for a log not there.
+pub fn verdicts_mtime(file: &Path) -> i64 {
+    verdicts_modified(file)
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The verdicts log at `file` marked as written now, with no line added (a budget stop leaves no
+/// verdict, yet the pass tail must read the log as newer than its candidates snapshot).
+pub fn verdicts_touch(file: &Path) -> std::io::Result<()> {
+    agent_core::seglog::Log::at(file)?.touch(&crate::hosts::this_host())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::Scratch;
+
+    #[test]
+    fn the_verdicts_log_reads_every_machines_lines_oldest_first_and_a_touch_adds_none() {
+        let d = Scratch::new("verdicts-log");
+        let file = d.join("verdicts.jsonl");
+        std::fs::write(
+            &file,
+            "{\"k\":\"old\",\"at\":\"2026-12-01T10:00:00-08:00\"}\n",
+        )
+        .unwrap();
+        verdicts_append(
+            &file,
+            "{\"k\":\"new\",\"at\":\"2026-12-03T10:00:00-08:00\"}\n",
+        )
+        .unwrap();
+        let peer = agent_core::seglog::Log::at(&file).unwrap();
+        peer.append(
+            "a-peer",
+            "{\"k\":\"mid\",\"at\":\"2026-12-02T10:00:00-08:00\"}\n{\"k\":\"bare\"}",
+            1 << 20,
+        )
+        .unwrap();
+        let keys: Vec<String> = verdicts_read(&file)
+            .unwrap()
+            .lines()
+            .map(|l| fleet_base::json::parse(l).unwrap().str_at("k").to_string())
+            .collect();
+        assert_eq!(keys, ["old", "mid", "bare", "new"]);
+        let at = verdicts_mtime(&file);
+        assert!(at > 0);
+        verdicts_touch(&file).unwrap();
+        assert_eq!(verdicts_read(&file).unwrap().lines().count(), 4);
+        // NEGATIVE CONTROL: a log nobody wrote reads empty, and as never written
+        let none = d.join("none.jsonl");
+        assert_eq!(verdicts_read(&none).as_deref(), Ok(""));
+        assert_eq!(verdicts_mtime(&none), 0);
+    }
+
+    #[test]
+    fn a_verdicts_log_that_does_not_read_is_an_err_that_names_it() {
+        let d = Scratch::new("verdicts-fault");
+        let file = d.join("verdicts.jsonl");
+        std::fs::create_dir(&file).unwrap();
+        for read in [verdicts_read(&file), verdicts_read_raw(&file)] {
+            let e = read.unwrap_err();
+            assert!(e.contains(&file.display().to_string()), "{e}");
+        }
+    }
 
     #[test]
     fn a_pinned_name_is_on_the_launch_line_and_an_unset_one_is_not() {

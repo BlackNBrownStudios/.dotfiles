@@ -1,12 +1,12 @@
 # fleet-triage: acting on the numbers
 
-`fleet-triage` (`.local/src/fleet-triage/`, Rust parts in `.local/src/fleet/src/triage/`) is the acting half of fleet-bench: it files board rows and queues fixes, where fleet-bench only counts. It sources fleet-bench's entry, so every `BENCH_*` and `TRIAGE_*` setting reads the same; the defaults are in `.local/src/fleet-bench/fleet-bench`. Flags: `fleet-triage --help`. `kblab triage run` and `kblab triage list` wrap `triage` and `improve list`.
+`fleet-triage` (a Rust binary, `.local/src/fleet/src/triage/`) is the acting half of fleet-bench: it files board rows and queues fixes, where fleet-bench only counts. It reads every `BENCH_*` and `TRIAGE_*` setting the way fleet-bench does: the environment when set, else the default in `.local/src/fleet/src/bench/native/conf.rs` or `triage/defaults.conf`. Flags: `fleet-triage --help`. `kblab triage run` and `kblab triage list` wrap `triage` and `improve list`.
 
 ## improve: one KPI at a time
 
 `fleet-triage improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]`
 
-- Bare, it names the KPI furthest past its threshold (by its gap relative to the threshold) that no live claim owns, as `{kpi, value, threshold, bound, last}`, `last` the newest verdict on it; exit 1 when none is past. It never picks `board_days`, `board_open`, `systems_no_skill` or a churn row.
+- Bare, it names the KPI furthest past its threshold (by its gap relative to the threshold) that no live claim owns, as `{kpi, value, threshold, bound, last}`, `last` the newest verdict on it; exit 1 when none is past. It never picks `board_days`, `board_open`, `dry_room_h`, `systems_no_skill` or a churn row.
 - `file` adds the row `<text> #kpi/<kpi>` with a `check:` detail line (the KPI, its value now, read 14 days after the PR lands) and claims it; exit 3 when its twin is open.
 - `claim` records an existing row or queue item as the owner, writing nothing to the board. One row may claim each KPI its lever moves.
 - `list` prints the live claims with their age and the 20 newest verdicts. The shepherd's `improve:` due line reads `improve --json` instead.
@@ -45,4 +45,4 @@ A watch or alert row below `#high` goes through the intake gate like any add, so
 - A merged fix stands for its cause for `TRIAGE_WATCH_AFTER` after it closed, or until its `proves_at` when the probe reads it later (a CronJob's next run), at most `TRIAGE_PROVES_MAX` (a day) after the close.
 - A fix that closed cancelled, failed, or merged with its red still here is retried, tagged `retry:<earlier slugs>`, up to `TRIAGE_FIX_TRIES` (2) per cause. Then one `escalate` item on `TRIAGE_ESCALATE_MODEL` (opus), a fix-red root-cause pass; then one `final` item. After that no more items, and an ask only when the final item named a human-only action (`capability: <key>`), one per family through `--blocker fleet-bench/triage:<family>`.
 - A red that came back after 2 closes of its family in `TRIAGE_FIX_DAYS` is a loop: on any route but `alert` or `owned:` it gets one `cause` item on the escalate model, whose brief (dispatch's `brief.rs`) lists every earlier close from `kblab triage run --backs <cause> <epoch> [<watch>]`. While it is open the family queues nothing; if the red is back after it closed, one loop ask goes on the family's blocker.
-- An open `check(watch)`, `check(alert)`, `fix(hold)`, `fix(logs)` or `fix(unit)` row nobody works closes itself with a `run:fleet-bench-triage-<date>` proof once a reading says its fault cleared (`triage_retire`). A started row a live item holds stays open.
+- An open `check(watch)`, `check(alert)`, `fix(hold)`, `fix(logs)` or `fix(unit)` row nobody works closes itself with a `run:fleet-bench-triage-<date>` proof once a reading says its fault cleared (`src/triage/retire.rs`). A started row a live item holds stays open.

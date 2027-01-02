@@ -23,7 +23,8 @@ pub const TREE: &str = "tree";
 pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
-use agent_core::board_count::unstarted;
+use agent_core::board_count::{unstarted, ASK};
+use agent_core::board_feed;
 
 pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
@@ -42,65 +43,15 @@ impl Children {
     }
 }
 
-/// One open row. `raw` is the line as it stands, what a write passes back.
+/// One board row: the feed's own fields in `wire`, and what hub-core adds to draw and join it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Row {
-    pub profile: String,
-    /// None on a focus row.
-    pub project: Option<String>,
-    /// Who does it: `human` or `agent` (its `#owner/` tag, else the human's), which a write
-    /// names; None on a focus row.
-    pub owner: Option<String>,
-    pub version: Option<String>,
-    /// The row's `type(area):` type (`feat`, `run`, ...), when its title has a well-formed one.
-    pub r#type: Option<String>,
-    /// That prefix's area (`ci`, `gameplay`, ...).
-    pub area: Option<String>,
-    pub state: String,
-    /// `YYYY-MM-DDTHH:MM` while an open row's `#at/` gate is ahead: dispatch will not start it
-    /// before then (notes-cli `at_gate::held_until`, read off the tag on each feed).
-    pub held_until: Option<String>,
-    /// An open row nothing is working and dispatch will not take: parked by the human's
-    /// `#hold/row-<id>` (notes-cli `dispatch_hold`).
-    pub parked: bool,
-    /// An open agent row's place in the board's one count (`Totals::board`): its group, one of
-    /// [`GROUPS`](agent_core::board_count::GROUPS), and why. None on any other row, and while
-    /// dispatch's record is unread.
-    pub group: Option<RowGroup>,
-    pub priority: String,
-    pub tier: Option<u8>,
+    /// What `notes board --json` sends, declared once for its writer and this reader.
+    #[serde(flatten)]
+    pub wire: board_feed::Row,
     pub worker: Option<String>,
-    /// The row's `#size/<s|m|l>`, without the prefix.
-    pub size: Option<String>,
-    pub requested: bool,
-    /// The row's `<code>-<n>` id, when its project has a code.
-    pub id: Option<String>,
-    /// The row's words as typed, tags and all: its title and summary are read from them. Sent as
-    /// `text`.
-    #[serde(rename = "text")]
-    pub row_text: String,
-    pub tags: Vec<String>,
-    pub marker: Option<String>,
-    pub since: Option<String>,
-    /// `YYYY-MM-DD` the triager filed it from an inbox (its `filed:` marker token).
-    pub filed: Option<String>,
-    pub sheet: String,
-    pub line: usize,
-    #[serde(rename = "raw")]
-    pub raw_line: String,
-    /// The sheet section it is in (`epics`, `now`, `next`, `backlog`, `waiting`, `done`);
-    /// None on a row no sheet section holds. With `rank` it is the one order a view draws (notes-cli rank.rs).
-    /// Sent as `section`.
-    #[serde(rename = "section")]
-    pub section_id: Option<String>,
-    /// Smaller is sooner; comparable across sheets.
-    pub rank: u64,
-    /// `#dueMMDD` as `YYYY-MM-DD`.
-    pub due: Option<String>,
-    /// The id its `#of/<id>` names.
-    pub parent: Option<String>,
-    /// What a board leads the row with, a few words (`row_title`); set by [`feed`].
+    /// What a board leads the row with, a few words of `wire.text` (`row_title`); set by [`feed`].
     #[serde(deserialize_with = "crate::display::read::name")]
     pub title: Shown,
     /// What the title leaves out of the text (`row_title`); set by [`feed`].
@@ -118,16 +69,6 @@ pub struct Row {
     /// project's tree (`tree_order`); set by [`Feed::titles`].
     pub depth: usize,
     pub tree: String,
-    /// The `#size/` weight, 1 unsized.
-    pub weight: u32,
-    /// The day a closed row closed.
-    pub closed: Option<String>,
-    /// The PRs its marker names.
-    pub prs: Vec<String>,
-    /// The id of the row a dup close folded it into, which owns the work now (`notes board
-    /// --json --id` and the feed send it on a closed row).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dup: Option<String>,
     /// Its detail lines as written (`was: <words>`), which only a row's page reads.
     #[serde(
         default,
@@ -208,6 +149,20 @@ pub struct Row {
     pub start: Option<Shown>,
     #[serde(skip_deserializing)]
     pub answer: Option<Shown>,
+    /// Set on a row of Home's Needs you list ([`needs::rows`]), which is on the `human` chip alone
+    /// and is answered on Home; None on every task.
+    #[serde(skip)]
+    pub need: Option<needs::Waits>,
+}
+
+/// A feed row with nothing added to it yet.
+impl From<board_feed::Row> for Row {
+    fn from(wire: board_feed::Row) -> Row {
+        Row {
+            wire,
+            ..Row::default()
+        }
+    }
 }
 
 /// The sections in sheet order, then a row in none. `board` is the agent
@@ -234,6 +189,7 @@ pub fn section_title(section: Option<&str>) -> &'static str {
         Some("backlog") => "BACKLOG",
         Some(WAITING) => "WAITING",
         Some("done") => "DONE",
+        Some(needs::SECTION) => "NEEDS YOU",
         _ => "OTHER",
     }
 }
@@ -246,8 +202,8 @@ pub fn section_title(section: Option<&str>) -> &'static str {
 pub fn section_labels(rows: &[&Row], sorted: bool) -> Vec<String> {
     /// A row's run: its section and, on a closed row, the day it closed (None: no marker).
     fn of(r: &Row) -> (Option<&str>, Option<Option<&str>>) {
-        let day = (r.state == "done").then_some(r.closed.as_deref());
-        (r.section_id.as_deref(), day)
+        let day = (r.wire.state == "done").then_some(r.wire.closed.as_deref());
+        (r.wire.section.as_deref(), day)
     }
     rows.iter()
         .enumerate()
@@ -255,11 +211,11 @@ pub fn section_labels(rows: &[&Row], sorted: bool) -> Vec<String> {
             let title = match of(r).1 {
                 Some(Some(d)) => format!(
                     "{} {}",
-                    section_title(r.section_id.as_deref()),
+                    section_title(r.wire.section.as_deref()),
                     crate::text::short_day(d)
                 ),
-                Some(None) => format!("{} no day", section_title(r.section_id.as_deref())),
-                None => section_title(r.section_id.as_deref()).to_string(),
+                Some(None) => format!("{} no day", section_title(r.wire.section.as_deref())),
+                None => section_title(r.wire.section.as_deref()).to_string(),
             };
             if sorted {
                 return title;
@@ -284,21 +240,25 @@ impl Row {
     /// and a row with no id takes none. An open row takes done and drop, and can also be started
     /// (when `open`, not yet doing, and not [`Row::held`]), moved a release, edited,
     /// re-prioritised and re-tagged. An open human row with an id can be sent to the AI lane.
+    /// A need's row takes none: it is answered where it links.
     pub fn actions(&self) -> Vec<&'static str> {
-        if self.state == "done" {
-            return if self.id.as_deref().is_some_and(is_row_id) {
+        if self.need.is_some() {
+            return Vec::new();
+        }
+        if self.wire.state == "done" {
+            return if self.wire.id.as_deref().is_some_and(is_row_id) {
                 vec![ACTION_REOPEN]
             } else {
                 Vec::new()
             };
         }
         let mut a = Vec::new();
-        if self.state == "open" && !self.held() {
+        if self.wire.state == "open" && !self.held() {
             a.push("start");
         }
         a.push(ACTION_DONE);
         a.extend(["promote", "demote", "move", "edit", "prio", "tag"]);
-        if self.who() == OWNERS[0] && self.id.as_deref().is_some_and(is_row_id) {
+        if self.who() == OWNERS[0] && self.wire.id.as_deref().is_some_and(is_row_id) {
             a.push(ACTION_LANE);
         }
         a.push(ACTION_DROP);
@@ -317,9 +277,14 @@ impl Row {
     /// on fewer rows than the board does.
     pub fn when_with(&self, forecast: Option<&str>) -> String {
         use crate::text::short_day;
-        let words: Vec<String> = if self.state == "done" {
-            let prs = (!self.prs.is_empty()).then(|| format!("pr {}", self.prs.join(" ")));
-            self.closed
+        if let Some(n) = &self.need {
+            return n.words.full().into();
+        }
+        let words: Vec<String> = if self.wire.state == "done" {
+            let prs =
+                (!self.wire.prs.is_empty()).then(|| format!("pr {}", self.wire.prs.join(" ")));
+            self.wire
+                .closed
                 .as_deref()
                 .map(|d| short_day(d).to_string())
                 .into_iter()
@@ -349,23 +314,26 @@ impl Row {
 
     /// Its place on the sheet: the section, then the feed's rank within it.
     pub fn sheet_key(&self) -> (usize, u64) {
-        (section_order(self.section_id.as_deref()), self.rank)
+        (section_order(self.wire.section.as_deref()), self.wire.rank)
     }
 
     /// Who does the row: its `#owner/` tag, else the human (notes-cli docs/board.md, "The task row",
     /// owner). The `mine` and `open` chips and the OWNER column read this.
     pub fn who(&self) -> &str {
-        self.owner.as_deref().unwrap_or_default()
+        self.wire.owner.as_deref().unwrap_or_default()
     }
 
     /// The key the task's page (`links::Kind::Row`, `task_page::read`) opens it by: the row's
     /// id, else the slug of the queue item that works it; an empty value counts as none. None for
-    /// a row with neither.
+    /// a row with neither, and for a need's row, which has no task page.
     pub fn task_key(&self) -> Option<&str> {
+        if self.need.is_some() {
+            return None;
+        }
         fn set(v: &Option<String>) -> Option<&str> {
             v.as_deref().filter(|s| !s.is_empty())
         }
-        set(&self.id).or_else(|| set(&self.queue_item))
+        set(&self.wire.id).or_else(|| set(&self.queue_item))
     }
 
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
@@ -374,8 +342,10 @@ impl Row {
     /// The Tasks card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.who() {
-            "human" => self.state != "done" && !self.is_epic() && !self.held(),
-            "agent" => self.on_agent_board() && !self.group.as_ref().is_some_and(RowGroup::is_off),
+            "human" => self.wire.state != "done" && !self.is_epic() && !self.held(),
+            "agent" => {
+                self.on_agent_board() && !self.wire.group.as_ref().is_some_and(RowGroup::is_off)
+            }
             _ => false,
         }
     }
@@ -383,36 +353,36 @@ impl Row {
     /// An open row an agent owns: what `Totals::board` counts and the `open` chip lists
     /// (notes-cli `FeedRow::on_agent_board`).
     pub fn on_agent_board(&self) -> bool {
-        self.who() == OWNERS[1] && self.state != "done" && !self.is_epic()
+        self.who() == OWNERS[1] && self.wire.state != "done" && !self.is_epic()
     }
 
     /// An agent-board row nobody has started: the one open count ([`agent_core::board_count::unstarted`]).
     pub fn unstarted(&self) -> bool {
-        self.on_agent_board() && unstarted(&self.state, self.group.as_ref())
+        self.on_agent_board() && unstarted(&self.wire.state, self.wire.group.as_ref())
     }
 
     /// An epic: a row the sweep lays out in the `epics` section. It lists on its own chip, never
     /// among the tasks, unless an `id:=` term names it (`PIN`).
     pub fn is_epic(&self) -> bool {
-        self.section_id.as_deref() == Some("epics")
+        self.wire.section.as_deref() == Some("epics")
     }
 
     /// Open, and out of its owner's list for now: its `#at/` gate is still ahead, or it is a human
     /// row its sheet keeps in Waiting.
     pub fn held(&self) -> bool {
         let waiting = self.who() == OWNERS[0] && self.in_waiting();
-        self.state == "open" && (self.held_until.is_some() || waiting)
+        self.wire.state == "open" && (self.wire.held_until.is_some() || waiting)
     }
 
     /// In its sheet's `## Waiting`: open work, and off the sheet's own lists until its gate clears.
     pub fn in_waiting(&self) -> bool {
-        self.section_id.as_deref() == Some(WAITING)
+        self.wire.section.as_deref() == Some(WAITING)
     }
 
     /// Which of [`GROUPS`](agent_core::board_count::GROUPS) an open agent row is in; None on any
     /// other row, and on one dispatch has not sorted.
     pub fn in_group(&self) -> Option<&str> {
-        let g = self.group.as_ref().map(|g| g.group.as_str());
+        let g = self.wire.group.as_ref().map(|g| g.group.as_str());
         g.filter(|_| self.on_agent_board())
     }
 
@@ -420,7 +390,7 @@ impl Row {
     /// row goes on with where its open rows are.
     pub fn waits_on(&self) -> Option<String> {
         self.in_group()?;
-        let words = (self.group.as_ref().map(RowGroup::words)).filter(|w| !w.is_empty())?;
+        let words = (self.wire.group.as_ref().map(RowGroup::words)).filter(|w| !w.is_empty())?;
         if self.under.is_empty() {
             return Some(words);
         }
@@ -428,20 +398,29 @@ impl Row {
         Some(format!("{words}: {}", under.join("; ")))
     }
 
-    /// The STATE cell: an agent row's group, `held` or `parked` for an open row in none, else the
+    /// The asks an agent row waits on, none when it waits on anything else.
+    pub fn asks(&self) -> impl Iterator<Item = &str> {
+        let on = (self.in_group().and(self.wire.group.as_ref()))
+            .filter(|g| g.reason == ASK)
+            .map_or("", |g| &g.on);
+        on.split(", ").filter(|id| !id.is_empty())
+    }
+
+    /// The STATE cell: a need's chip, an agent row's group, `held` or `parked` for an open row in none, else the
     /// sheet's state.
     pub fn state_word(&self) -> &str {
         match self.in_group() {
+            _ if self.need.is_some() => needs::ON_YOU,
             Some(group) => group,
             None if self.held() => "held",
-            None if self.parked && self.state == "open" => "parked",
-            None => &self.state,
+            None if self.wire.parked && self.wire.state == "open" => "parked",
+            None => &self.wire.state,
         }
     }
 
     /// `held to 12-01 02:00`: what a board draws for a held row, None for any other.
     pub fn held_words(&self) -> Option<String> {
-        let at = self.held_until.as_deref().filter(|_| self.held())?;
+        let at = self.wire.held_until.as_deref().filter(|_| self.held())?;
         let (day, time) = at.split_once('T').unwrap_or((at, ""));
         Some(
             format!("held to {} {time}", crate::text::short_day(day))
@@ -452,14 +431,17 @@ impl Row {
 
     /// The task's key, the one every view and its page open it by: the board row's id, else its
     /// queue item's slug, else an inbox line's own (`<project or outbox>:<raw line>`, so one line
-    /// waiting in two inboxes is two tasks).
+    /// waiting in two inboxes is two tasks). A need's row keeps its key on Home.
     pub fn key(&self) -> String {
+        if let Some(n) = &self.need {
+            return n.key.clone();
+        }
         match self.task_key() {
             Some(key) => key.to_string(),
             None => format!(
                 "{}:{}",
-                self.project.as_deref().unwrap_or("outbox"),
-                self.raw_line
+                self.wire.project.as_deref().unwrap_or("outbox"),
+                self.wire.raw
             ),
         }
     }
@@ -467,26 +449,26 @@ impl Row {
     /// When a closed task finished: its item's local minute, else the day its row closed. None
     /// for a task that is not done, or one no day is known for.
     pub fn done_at(&self) -> Option<&str> {
-        (self.stage == "done" || self.state == "done")
-            .then(|| self.finished.as_deref().or(self.closed.as_deref()))
+        (self.stage == "done" || self.wire.state == "done")
+            .then(|| self.finished.as_deref().or(self.wire.closed.as_deref()))
             .flatten()
     }
 
     /// When a PR no task claims was opened, what Work's `when` shows for it while it is open.
     fn pr_opened(&self) -> Option<&str> {
         let open = self.status.as_deref() == Some("open");
-        self.since.as_deref().filter(|_| open)
+        self.wire.since.as_deref().filter(|_| open)
     }
 
     /// Started (`[/]`).
     pub fn doing(&self) -> bool {
-        self.state == "doing"
+        self.wire.state == "doing"
     }
 
     /// Tagged `#urgent` or `#high`. Never an epic: its priority is its most urgent open row's
     /// (notes-cli `epics::Index::epic_priority`), so counting it would count that row twice.
     pub fn hot(&self) -> bool {
-        !self.is_epic() && matches!(self.priority.as_str(), "urgent" | "high")
+        !self.is_epic() && matches!(self.wire.priority.as_str(), "urgent" | "high")
     }
 }
 
@@ -538,6 +520,7 @@ pub use join::{
     all, candidate_row, finished, preset, queue_counts, queue_row, stage_counts, stage_of,
     with_queue, Sources, ACTIVE, LABELS, PRESET_STAGES, SOURCED,
 };
+pub mod needs;
 mod sprints;
 pub use sprints::*;
 #[cfg(test)]
@@ -557,4 +540,8 @@ mod tests;
 mod tree;
 mod under;
 pub use under::Under;
+#[cfg(test)]
+mod tree_tests;
 pub mod waiting;
+#[cfg(test)]
+mod wire_tests;

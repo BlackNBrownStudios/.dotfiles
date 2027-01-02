@@ -1,17 +1,20 @@
 [package]
 name = "kblab"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "The one front door: kblab <noun> <verb>, a typed tree over the action table rows and the verbs other tools still own"
 
 [[bin]]
 name = "kblab"
 path = "src/main.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 hub-core = { path = "../hub-core" }
 project-map = { path = "../project-map" }
-serde_json = "1"
+serde_json.workspace = true
 
 [dev-dependencies]
 # The `settings` CLI `kblab setting` calls (examples/settings.rs, for tests/setting_human.rs);
@@ -19,5 +22,4 @@ serde_json = "1"
 fleet-tools = { package = "fleet", path = "../fleet", default-features = false }
 # Running a program in a test: fleet_base::output retries ETXTBSY (the workspace clippy.toml bans the raw call).
 fleet-base = { path = "../fleet-base" }
-# The one test temp dir (`agent_core::scratch::Scratch`).
-agent-core = { path = "../agent-core", features = ["scratch"] }
+agent-core = { path = "../agent-core" }

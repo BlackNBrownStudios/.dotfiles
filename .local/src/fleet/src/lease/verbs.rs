@@ -7,6 +7,7 @@ use super::{
     TTL_S, UNITS, VERBS,
 };
 use crate::core_cli::print_lines;
+use agent_core::forge::remote::git_cmd;
 use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -47,7 +48,7 @@ fn systemctl(args: &[&str]) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    fleet_base::status(&mut s).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut s)
 }
 
 /// One remote as status read it: None when it did not answer, else whether it has a lease, its holder
@@ -701,15 +702,8 @@ impl Lease {
             std::process::id(),
             fleet_base::clock::nanos()
         )));
-        let git = || {
-            let mut g = Command::new("git");
-            g.arg("-C").arg(&tmp.0);
-            g
-        };
-        if !ok(Command::new("git")
-            .args(["init", "-q", "--bare"])
-            .arg(&tmp.0))
-        {
+        let git = || git_cmd(&tmp.0, &[]);
+        if !ok(git_cmd("", &["init", "-q", "--bare"]).arg(&tmp.0)) {
             return die("cannot make a scratch repo");
         }
         let refspec = format!("+{}:refs/log", self.refname());

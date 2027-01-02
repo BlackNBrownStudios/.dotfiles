@@ -13,7 +13,6 @@ setup() {
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
   export FLEET_BENCH_DIR="$HOME/.agent/bench"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
-  export BENCH_LIB_DIR="$REPO_ROOT/.local/lib"
   export LEDGER_CONF_DIR="$SANDBOX/confs"
   export LEDGER_SRC="$SANDBOX/src" LEDGER_BASELINE="$SANDBOX/baseline"
   export BENCH_BOARD_CMD=board-stub BENCH_PROFILE=personal

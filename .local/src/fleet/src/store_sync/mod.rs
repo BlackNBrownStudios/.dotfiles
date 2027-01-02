@@ -1,26 +1,43 @@
-//! store-sync's rules that read and write git objects, for the bash engine (`.local/bin/store-sync`), which calls
-//! them through `agent-core store-sync` (its `rs`): the ask and hold merge drivers ([`merge_ask`], [`merge_hold`]), the lost-copy
-//! last resort of every driver ([`keep_ours`]), and the queue twins and requeues a merge settles ([`twins`]).
-//!
-//! The engine passes its state in the environment: STORE (the clone), SYNC_DIR (its `.sync`, where `sync.log`
-//! and `lost/` live), HOST_TAG (the log's host) and STORE_NAME (`agent` or `notes`). Its lock fds are closed for this process (`rs`), so a git here holds none of them.
+//! store-sync: one engine keeps a machine's clone of a store and the shared remote one in step (`cli`, the
+//! `store-sync` binary; usage.txt says what each verb does). The sync itself: `sync` (commit, merge origin,
+//! push, then a snapshot to backup by `backup`), with its locks in `turn`, the clone's setup and repair in
+//! `setup`, the merge in `merge`, how often a background one commits in `pace`; `join` and `fresh` are their verbs, [`remote`] how a remote is reached.
+//! The rules that read and write git objects run in the same process: the merge drivers git calls back through
+//! this binary ([`drivers`]), the lost-copy last resort of every driver ([`keep_ours`]), the settles of a
+//! conflicted merge ([`settle`]), the queue twins and requeues a merge settles ([`twins`]), the pull feed
+//! ([`feed`]) and the renumber follow ([`renumber`]).
 
+mod backup;
+mod cli;
 pub mod drivers;
+mod engine;
 pub mod feed;
+mod fresh;
+mod git_lock;
+mod join;
+mod merge;
 pub mod merge_ask;
 pub mod merge_hold;
 pub mod merge_item;
 pub mod merge_plan;
+mod pace;
 pub mod renumber;
 pub mod settle;
+mod setup;
+mod sync;
+mod turn;
 pub mod twins;
 
 use crate::hold::text::field_of as field;
+use agent_core::forge::remote::git_cmd;
+use agent_core::scratch::RunDir;
+pub use cli::run;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// One store-sync run's state.
+#[derive(Default)]
 pub struct Ctx {
     pub store: PathBuf,
     pub sync_dir: PathBuf,
@@ -30,27 +47,11 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// The engine's state from the environment; an error naming what is unset.
-    pub fn from_env() -> Result<Ctx, String> {
-        let need = |k: &str| {
-            crate::env_set(k).ok_or_else(|| format!("{k} is not set (store-sync's rs passes it)"))
-        };
-        Ok(Ctx {
-            store: need("STORE")?.into(),
-            sync_dir: need("SYNC_DIR")?.into(),
-            host: fleet_base::var("HOST_TAG"),
-            name: crate::env_set("STORE_NAME").unwrap_or_else(|| "agent".into()),
-        })
-    }
-
     /// A git in the store. Plumbing only, which starts no auto maintenance, so the engine's NO_DETACHED_EXPIRE
     /// is not needed here.
     fn git(&self) -> Command {
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(&self.store)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
+        let mut c = git_cmd(&self.store, &[]);
+        c.stdin(Stdio::null()).stderr(Stdio::null());
         c
     }
 
@@ -96,23 +97,15 @@ impl Ctx {
             .collect()
     }
 
-    /// A temp path inside the clone's git dir, removed when dropped: a name only (`mk_dir` false, for an index
-    /// read-tree writes), or a fresh directory.
-    fn scratch(&self, mk_dir: bool) -> Option<Scratch> {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static N: AtomicUsize = AtomicUsize::new(0);
+    /// A temp dir inside the clone's git dir, removed when dropped (an index read-tree writes goes in it as
+    /// a file of its own).
+    fn scratch(&self) -> Option<RunDir> {
         let dir = self.text(&["rev-parse", "--absolute-git-dir"], None)?;
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let p = PathBuf::from(dir).join(format!("store-sync-rs.{}.{n}", std::process::id()));
-        if mk_dir {
-            std::fs::create_dir(&p).ok()?;
-        }
-        Some(Scratch(p))
+        RunDir::under(Path::new(&dir), "store-sync-rs").ok()
     }
 
-    /// A line in sync.log as the engine's `log` writes it (`[date] [host] msg`); `loud` also prints it on
-    /// stderr, as the engine prints a line that is not QUIET (stdout is this verb's answer). The engine's next
-    /// line rotates the log.
+    /// A line in sync.log (`[date] [host] msg`), then the log rotated; `loud` also prints it on stderr unless the
+    /// run is quiet (a driver's stdout is git's).
     pub fn log(&self, loud: bool, msg: &str) {
         let at = fleet_base::clock::local_is(fleet_base::clock::now());
         let at = at.get(..19).unwrap_or(&at).replacen('T', " ", 1);
@@ -122,32 +115,75 @@ impl Ctx {
             .append(true)
             .open(self.sync_dir.join("sync.log"))
         {
+            // lossy: one log line; a loud one is on stderr too.
             let _ = writeln!(f, "[{at}] [{}] {msg}", self.host);
         }
-        if loud {
+        rotate(&self.sync_dir.join("sync.log"));
+        if loud && !quiet() {
             eprintln!("{msg}");
         }
     }
 }
 
-/// A temp path removed on drop, file or directory.
-struct Scratch(PathBuf);
+/// How big sync.log grows before [`rotate`] cuts it to its last [`LOG_KEEP`] lines.
+const LOG_MAX: u64 = 1_048_576; // limit(size): a log file's size cap, no operator choice
+const LOG_KEEP: usize = 1000; // mechanism: the lines a cut keeps, with the cap above
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-        let _ = std::fs::remove_file(&self.0);
+/// Cut a log past LOG_MAX to its last LOG_KEEP lines, NULs dropped. The newest COMPLETE line survives the cut,
+/// since store-sync-age reads it: on 2026-11-18 a flood of commit errors rotated it out, and the stale store
+/// read as unreadable instead of stale. A NUL run from an unclean shutdown made grep read it as binary.
+fn rotate(log: &Path) {
+    if std::fs::metadata(log).map_or(true, |m| m.len() <= LOG_MAX) {
+        return;
     }
+    // lossy: a log that cannot be read is left whole.
+    let Ok(raw) = std::fs::read(log) else { return };
+    // lossy: a failed cut leaves the whole log, and the next line written cuts it.
+    let _ = agent_core::files::replace(log, cut(&String::from_utf8_lossy(&raw).replace('\0', "")));
+}
+
+/// [`rotate`]'s text: the last LOG_KEEP lines, after the newest COMPLETE line when they lack it.
+fn cut(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .collect();
+    let complete = |l: &str| {
+        l.strip_prefix('[')
+            .and_then(|r| r.split_once("] ["))
+            .and_then(|(_, r)| r.split_once("] "))
+            .is_some_and(|(h, m)| !h.contains(']') && m.starts_with("COMPLETE:"))
+    };
+    let last = lines.iter().rev().find(|l| complete(l));
+    let keep = &lines[lines.len().saturating_sub(LOG_KEEP)..];
+    let mut out = String::new();
+    if let Some(l) = last.filter(|l| !keep.contains(l)) {
+        out.push_str(l);
+        out.push('\n');
+    }
+    for l in keep {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
+}
+
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The run prints no log line (`--bg`, a whole-store fresh): bash's QUIET.
+pub(crate) fn quiet() -> bool {
+    QUIET.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn set_quiet(on: bool) {
+    QUIET.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// `git hash-object` of a file in the working directory (a driver's temp file), as git would store it.
 fn hash_file(f: &Path) -> Option<String> {
-    let mut c = Command::new("git");
-    c.arg("hash-object")
-        .arg("--")
-        .arg(f)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+    let mut c = git_cmd("", &["hash-object", "--"]);
+    c.arg(f).stdin(Stdio::null()).stderr(Stdio::null());
     let o = fleet_base::output(&mut c).ok()?;
     let h = String::from_utf8_lossy(&o.stdout).trim().to_string();
     (o.status.success() && !h.is_empty()).then_some(h)
@@ -167,9 +203,8 @@ fn merge_file_rc(
     ours: &Path,
     theirs: &Path,
 ) -> Option<(i32, Vec<u8>)> {
-    let mut c = Command::new("git");
-    c.args(["merge-file", "-q", "-p"])
-        .args(extra)
+    let mut c = git_cmd("", &["merge-file", "-q", "-p"]);
+    c.args(extra)
         .arg(ours)
         .arg(base)
         .arg(theirs)
@@ -239,6 +274,18 @@ pub fn keep_ours(ctx: &Ctx, theirs: &Path, path: &str, keys: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cut_keeps_the_tail_and_the_newest_complete_line() {
+        let mut t = String::from("[d] [h] COMPLETE: old\n[d] [h] COMPLETE: new\n");
+        for i in 0..LOG_KEEP {
+            t.push_str(&format!("[d] [h] ERROR: {i}\n"));
+        }
+        let c = cut(&t);
+        assert!(c.starts_with("[d] [h] COMPLETE: new\n[d] [h] ERROR: 0\n"));
+        assert_eq!(c.lines().count(), LOG_KEEP + 1);
+        assert_eq!(cut("[d] [h] COMPLETE: a\nb\n"), "[d] [h] COMPLETE: a\nb\n");
+    }
 
     #[test]
     fn lines_end_each_in_a_newline() {

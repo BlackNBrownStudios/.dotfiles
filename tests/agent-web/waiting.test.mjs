@@ -20,7 +20,7 @@ const ctx = vm.createContext({
   window: { addEventListener() {} },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "waiting.js", "actions.js", "page.js", "triage.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "select.js", "waiting.js", "actions.js", "page.js", "triage.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const now = () => Math.floor(Date.now() / 1000);
 const KINDS = { perm: "Permission", turn: "Your turn", plan: "Plan to approve" };
@@ -226,7 +226,7 @@ test("a plan's Approve is the approve-plan row on the action bar, one bar per se
   run(`AB.rows = [{ name: "approve-plan", label: "Approve plan", describe: "accept the plan", danger: false, confirm: "once", on: "session", params: [{ name: "target", kind: "target", required: true }] }]`, {});
   try {
     const html = run("approveButtons(input)", a);
-    assert.equal(html, '<span class="abar" data-abar="approve:lab:w-1"><button class="btn sm" data-abn="approve-plan" title="accept the plan" >Approve plan</button></span>');
+    assert.equal(html, '<span class="abar" data-abar="approve:lab:w-1"><button class="btn sm" data-abn="approve-plan" title="accept the plan">Approve plan</button></span>');
     assert.equal(run("approveButtons(input)", a), html, "the Waiting card and the Queue row draw the same bar, so they share its confirm and result");
     run(`abPress("approve:lab:w-1", { abn: "approve-plan" })`, {});
     assert.match(run("approveButtons(input)", a), /Approve plan\? This will accept the plan\..*data-abgo/s, "a press arms the confirm; nothing is sent yet");

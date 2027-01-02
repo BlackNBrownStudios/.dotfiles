@@ -2,8 +2,8 @@
 //! with it and fleet reads them in process. These are the historically fragile bits
 //! (section extraction, day-count stamping, `type(area): title`) so they carry unit tests.
 
+use crate::day::{self, Day, Weekday};
 use anyhow::{Context, Result};
-use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use std::path::Path;
 
 mod grammar;
@@ -21,8 +21,8 @@ pub fn is_match(line: &str, query: &str) -> bool {
 /// A `YYYY-MM-DD` test date; panics on any other text. A dependent crate's tests read it through
 /// the `fixtures` feature.
 #[cfg(any(test, feature = "fixtures"))]
-pub fn date(s: &str) -> NaiveDate {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+pub fn date(s: &str) -> Day {
+    day::parse(s).expect("a test date is YYYY-MM-DD")
 }
 
 /// `s` in kebab case: lowercase ASCII letters and digits, every other run one `-`, none at
@@ -446,14 +446,14 @@ pub fn drop_tag(line: &str, tag: &str) -> String {
 /// `<!-- since:YYYY-MM-DD -->` comment. The legacy form is still read because archived notes
 /// are never rewritten; only live lines migrate, on their next [`stamp_line`]. `today`
 /// supplies the year a month-day tag leaves off ([`tag_date`]).
-pub fn find_since(line: &str, today: NaiveDate) -> Option<NaiveDate> {
+pub fn find_since(line: &str, today: Day) -> Option<Day> {
     if let (_, Some(tag)) = split_created(line) {
         return created_date(&tag, today);
     }
     let marker = "since:";
     let i = line.find(marker)?;
     let tail: String = line[i + marker.len()..].chars().take(10).collect();
-    NaiveDate::parse_from_str(&tail, "%Y-%m-%d").ok()
+    day::parse(&tail)
 }
 
 /// Parse a bracket's inner text as a due date. Accepts a few human-friendly forms
@@ -467,7 +467,7 @@ pub fn find_since(line: &str, today: NaiveDate) -> Option<NaiveDate> {
 /// Two-part first group of length 4 means ISO (year-first); otherwise month-first with
 /// the year last (US ordering — the author's convention). Returns None on anything
 /// that isn't three all-numeric groups with a 2- or 4-digit year.
-fn parse_due_token(inner: &str) -> Option<NaiveDate> {
+fn parse_due_token(inner: &str) -> Option<Day> {
     let sep = if inner.contains('/') { '/' } else { '-' };
     let parts: Vec<&str> = inner.split(sep).collect();
     if parts.len() != 3
@@ -488,13 +488,13 @@ fn parse_due_token(inner: &str) -> Option<NaiveDate> {
     if ys.len() == 2 {
         year += 2000;
     }
-    NaiveDate::from_ymd_opt(year, ms.parse().ok()?, ds.parse().ok()?)
+    day::new(year, ms.parse().ok()?, ds.parse().ok()?)
 }
 
 /// Locate the first inline due-date token: returns `(open, close, date)` as byte
 /// indices of the `[` and `]`. Skips the `- [ ]`/`- [x]` checkbox and `[[wikilinks]]`
 /// (a `[` adjacent to another `[`). Accepts the formats `parse_due_token` handles.
-fn find_due_span(line: &str) -> Option<(usize, usize, NaiveDate)> {
+fn find_due_span(line: &str) -> Option<(usize, usize, Day)> {
     let bytes = line.as_bytes();
     let mut i = 0;
     while let Some(rel) = line[i..].find('[') {
@@ -520,7 +520,7 @@ fn find_due_span(line: &str) -> Option<(usize, usize, NaiveDate)> {
 
 /// The due date a task line carries: its `#due1031` tag, else the legacy `[YYYY-MM-DD]`
 /// bracket token (still read; [`stamp_line`] rewrites it as the tag).
-pub fn find_due(line: &str, today: NaiveDate) -> Option<NaiveDate> {
+pub fn find_due(line: &str, today: Day) -> Option<Day> {
     if let (_, Some(tag)) = split_due(line) {
         return due_date(&tag, today);
     }
@@ -582,13 +582,13 @@ const LONG_FMT: &str = "%y%m%d";
 const SHORT_SPAN_DAYS: i64 = 150; // mechanism: how a month-day date reads back, no operator choice
 
 /// The digits a date tag carries for `date`: `MMDD` near `today`, else `YYMMDD`.
-fn date_digits(date: NaiveDate, today: NaiveDate) -> String {
-    let fmt = if (date - today).num_days().abs() <= SHORT_SPAN_DAYS {
+fn date_digits(date: Day, today: Day) -> String {
+    let fmt = if day::between(today, date).abs() <= SHORT_SPAN_DAYS {
         SHORT_FMT
     } else {
         LONG_FMT
     };
-    date.format(fmt).to_string()
+    day::text_as(date, fmt)
 }
 
 /// True when `digits` is `MMDD` or `YYMMDD` naming a real day (Feb 29 checked against a leap
@@ -598,8 +598,8 @@ fn valid_date_digits(digits: &str) -> bool {
         return false;
     }
     match digits.len() {
-        4 => NaiveDate::parse_from_str(&format!("00{digits}"), LONG_FMT).is_ok(),
-        6 => NaiveDate::parse_from_str(digits, LONG_FMT).is_ok(),
+        4 => day::parse_as(&format!("00{digits}"), LONG_FMT).is_some(),
+        6 => day::parse_as(digits, LONG_FMT).is_some(),
         _ => false,
     }
 }
@@ -607,31 +607,32 @@ fn valid_date_digits(digits: &str) -> bool {
 /// The date `digits` names: `YYMMDD` as written; `MMDD` in whichever of last, this or next
 /// year lies nearest `today`, so `1020` read on 10-26 is overdue and `0103` read on 12-28 is
 /// next January.
-fn tag_date(digits: &str, today: NaiveDate) -> Option<NaiveDate> {
+fn tag_date(digits: &str, today: Day) -> Option<Day> {
     if !valid_date_digits(digits) {
         return None;
     }
     if digits.len() == 6 {
-        return NaiveDate::parse_from_str(digits, LONG_FMT).ok();
+        return day::parse_as(digits, LONG_FMT);
     }
     let (m, d) = (digits[..2].parse().ok()?, digits[2..].parse().ok()?);
+    let (year, _, _) = day::parts(today);
     (-1..=1)
-        .filter_map(|k| NaiveDate::from_ymd_opt(today.year() + k, m, d))
-        .min_by_key(|c| (*c - today).num_days().abs())
+        .filter_map(|k| day::new(year + k, m, d))
+        .min_by_key(|c| day::between(today, *c).abs())
 }
 
 /// The created tag for `date`, e.g. `#c1026`. THE stamp a task carries for its origin day.
-pub fn created_tag(date: NaiveDate, today: NaiveDate) -> String {
+pub fn created_tag(date: Day, today: Day) -> String {
     format!("#c{}", date_digits(date, today))
 }
 
 /// The date a bare created tag (`c1026`, no `#`) names.
-fn created_date(tag: &str, today: NaiveDate) -> Option<NaiveDate> {
+fn created_date(tag: &str, today: Day) -> Option<Day> {
     tag_date(tag.strip_prefix('c')?, today)
 }
 
 /// The day a task line was created: its first `#cMMDD` tag.
-pub fn find_created(line: &str, today: NaiveDate) -> Option<NaiveDate> {
+pub fn find_created(line: &str, today: Day) -> Option<Day> {
     created_date(&split_created(line).1?, today)
 }
 
@@ -648,7 +649,7 @@ pub fn split_created(line: &str) -> (String, Option<String>) {
 }
 
 /// The due tag for `date`, e.g. `#due1031`.
-pub fn due_tag(date: NaiveDate, today: NaiveDate) -> String {
+pub fn due_tag(date: Day, today: Day) -> String {
     format!("#due{}", date_digits(date, today))
 }
 
@@ -660,7 +661,7 @@ fn due_digits(tag: &str) -> Option<&str> {
 }
 
 /// The date a bare due tag (`due1031`, no `#`) names.
-fn due_date(tag: &str, today: NaiveDate) -> Option<NaiveDate> {
+fn due_date(tag: &str, today: Day) -> Option<Day> {
     tag_date(due_digits(tag)?, today)
 }
 
@@ -678,8 +679,8 @@ pub fn split_due(line: &str) -> (String, Option<String>) {
 /// The done tag for `date`, e.g. `#d261112`: the stamp `notes backlog` gives a checked item it
 /// moves under `## Done`. Always `YYMMDD`, never the short form: a Done line is kept for months,
 /// so the nearest-`today` read of `MMDD` would put an old one in the wrong year.
-pub fn done_tag(date: NaiveDate) -> String {
-    format!("#d{}", date.format(LONG_FMT))
+pub fn done_tag(date: Day) -> String {
+    format!("#d{}", day::text_as(date, LONG_FMT))
 }
 
 /// True when `tag` (bare, no `#`) is a done tag.
@@ -699,8 +700,8 @@ pub fn has_done_tag(line: &str) -> bool {
 
 /// The backlog tag for `date`, e.g. `#b261118`: the day a task entered the backlog, which the
 /// 90-day return reads. `YYMMDD` like the done tag, because it is read a quarter later.
-pub fn backlog_tag(date: NaiveDate) -> String {
-    format!("#b{}", date.format(LONG_FMT))
+pub fn backlog_tag(date: Day) -> String {
+    format!("#b{}", day::text_as(date, LONG_FMT))
 }
 
 /// True when `tag` (bare, no `#`) is a backlog tag.
@@ -710,9 +711,9 @@ pub fn is_backlog_tag(tag: &str) -> bool {
 }
 
 /// Strip every backlog tag from `line`; return the cleaned line plus the day the first names.
-pub fn split_backlog(line: &str) -> (String, Option<NaiveDate>) {
+pub fn split_backlog(line: &str) -> (String, Option<Day>) {
     let (cleaned, found) = cut_tags(line, is_backlog_tag);
-    let date = found.and_then(|t| NaiveDate::parse_from_str(&t[1..], LONG_FMT).ok());
+    let date = found.and_then(|t| day::parse_as(&t[1..], LONG_FMT));
     (cleaned, date)
 }
 
@@ -1124,23 +1125,23 @@ fn weekday_from(term: &str) -> Option<Weekday> {
 /// Does a single cadence term fire on `date`? Understands: `day` (always), `weekday`
 /// (Mon–Fri), `weekend` (Sat/Sun), weekday names (`fri`, `friday`), `last` (last day
 /// of the month), and day-of-month (`1st`, `15th`, or a bare `15`). Unknown → false.
-fn term_matches(term: &str, date: NaiveDate) -> bool {
+fn term_matches(term: &str, date: Day) -> bool {
     let t = term.trim().to_lowercase();
     match t.as_str() {
         "" => false,
         "day" | "daily" => true,
-        "weekday" => !matches!(date.weekday(), Weekday::Sat | Weekday::Sun),
-        "weekend" => matches!(date.weekday(), Weekday::Sat | Weekday::Sun),
+        "weekday" => !matches!(day::weekday(date), Weekday::Sat | Weekday::Sun),
+        "weekend" => matches!(day::weekday(date), Weekday::Sat | Weekday::Sun),
         // last day of the month: tomorrow rolls into a new month.
-        "last" => (date + Duration::days(1)).month() != date.month(),
+        "last" => day::parts(day::add(date, 1)).1 != day::parts(date).1,
         _ => {
             if let Some(wd) = weekday_from(&t) {
-                return date.weekday() == wd;
+                return day::weekday(date) == wd;
             }
             // Day-of-month: leading digits of `1st` / `15th` / bare `15`.
             let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
             match digits.parse::<u32>() {
-                Ok(n) => date.day() == n,
+                Ok(n) => day::parts(date).2 == n,
                 Err(_) => false,
             }
         }
@@ -1149,7 +1150,7 @@ fn term_matches(term: &str, date: NaiveDate) -> bool {
 
 /// True when the line carries an `(every:…)` token whose cadence fires on `date`.
 /// Comma-separated terms are OR'd (`every:mon,thu`). No token → false.
-pub fn recurs_on(line: &str, date: NaiveDate) -> bool {
+pub fn recurs_on(line: &str, date: Day) -> bool {
     match find_every_span(line) {
         Some((_, _, inner)) => inner.split(',').any(|term| term_matches(term, date)),
         None => false,

@@ -151,8 +151,7 @@ fn last_pick(picks: &[Value], facet: &str) -> Option<i64> {
 /// Commits touching `paths` of `repo` over the churn window, 0 when git cannot say.
 fn churn(repo: &str, paths: &[String]) -> i64 {
     let (rc, out) = fleet_base::code_and_out(
-        Command::new("git")
-            .args(["-C", repo, "rev-list", "--count"])
+        agent_core::forge::remote::git_cmd(repo, &["rev-list", "--count"])
             .arg(format!("--since={RESEARCH_CHURN_DAYS} days ago"))
             .args(["HEAD", "--"])
             .args(paths)
@@ -561,7 +560,7 @@ fn cover(ctx: &Ctx, roster: &Value) {
     if ctx.dry {
         retire.arg("--dry-run");
     }
-    if !fleet_base::status(&mut retire).is_ok_and(|s| s.success()) {
+    if !fleet_base::succeeds(&mut retire) {
         say("coverage: the roster rows of covered projects were not all retired");
     }
     let Some((name, path)) = gap.first() else {

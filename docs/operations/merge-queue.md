@@ -19,10 +19,34 @@ What to do when PRs stop merging into `main` of a GitHub repo with a merge queue
 | The read shows | Cause | Fix |
 | --- | --- | --- |
 | jobs waiting for a machine, none running | no free runner | find what holds the runners (home-config `apps/actions-runner-controller/README.md`); PRs that are not urgent can wait. A forced merge helps only when the PR itself gives runners back |
-| the front build has failed jobs | the front PR is red on the combined tree | GitHub removes that PR and builds the rest again; its session fixes it (`fix-ci`) |
+| the front build has failed jobs | the front PR is red on the combined tree | GitHub removes that PR and builds the rest again; dispatch starts a `fix-ci` session on its item at the next pass |
 | the same job fails for one front PR after another | `main` is broken | land the fix or the revert; this is the case a forced merge is for |
 | no job has been created | GitHub has not started the run | check for a GitHub Actions incident; with one open, `kblab land merge <pr> --outage` is the path |
 | `bypass: ON` with nobody merging | a forced run was killed before it could close it | the human runs `kblab land unjam --close --repo BlackNBrownStudios/.dotfiles` |
+
+## First in line
+
+An urgent item's PR goes to the front of the queue and is still tested there. Nothing is asked and there is no flag: `kblab land merge` reads the item's `priority:`, and [priority.md](../../.local/src/docs/priority.md) says what may be urgent. The landing prints `merge: queued first (urgent)` and the item keeps `queued_first: <head>`.
+
+- A PR that is queued already when its item turns urgent: run `kblab land merge <pr> --item <slug>` again. It takes the PR out and puts it back first. Another run moves nothing.
+- It keeps its place when it is first already, when GitHub will not let it go (it is being merged), or while `main` reads red on a test the PR does not fix: at the front it would fail on that test.
+- When GitHub refuses the jump, as it does while a required check is pending, the landing says so and queues the PR as any other.
+- Each jump restarts the builds in flight, up to 5 PRs at about 15 minutes each. Why urgent stays rare: if most PRs jump, none is first.
+- Two urgent PRs close together: GitHub does not document which goes first, and it is not measured yet.
+
+## Who waits on a queued PR
+
+Nobody. `kblab land merge` puts the PR in the queue and ends at exit 6 with its item in review. Dispatch's pass reads where the PR stands (`.local/src/fleet/src/dispatch/parked.rs`):
+
+| The PR is | Dispatch does |
+| --- | --- |
+| in the queue | nothing |
+| held, main is red on a test it does not fix | asks each pass whether main is still red, and lands it with no session once it is green; a fix pushed to the PR lands without the wait |
+| merged | records it with no session: After deploy steps, item, board row, plan phase |
+| dropped on failed checks | starts a `fix-ci` session once the window that landed it has closed; this head is never queued again |
+| taken out by a person | leaves it parked, with a note, until a person runs `kblab land merge` |
+
+A queued PR whose item does not close after it merged: `kblab item show <slug>` names the ask or the hold.
 
 ## Merge window
 
@@ -41,10 +65,12 @@ For when the human sits down to force-merge a batch (`/fix merge`). Steps 1, 6 a
 
 - A PR is skipped unless it is named as `--anyway <pr>` when its checks are red or unfinished, a check `main` requires has not passed, or its review failed. The same goes for a PR with no review status that is not in the queue: a landing queues a PR only after it has settled whether the PR needs a review.
 - A PR that changes `.github/workflows`, `.github/actions` or `tests/` is always skipped, `--anyway` or not, until its own `tests.yml` run has passed the required check; a run by hand never counts for or against that. When CI itself is broken, revert the change that broke it: the revert runs the old CI, so its own check can pass. Why: #7129 was merged red on 2026-12-28 and no PR could merge for 96 minutes.
+- Critical work (a changed path that matches a `Judge authority` name in the ask policy, such as `judge.rs`) is always skipped, `--anyway` or not, until its head's `review` status is a success. Land it with `kblab land merge <pr>`, which queues the review. When the policy cannot be read the run says so and holds nothing on it. Why: #7544 was forced on 2026-12-31 before its review ran, and the review then found a bug.
 - Every PR needs a green full run on its exact head, or `--anyway`, whatever it changes: the merge skips the queue, where a PR otherwise gets the full suite. Start one with `gh workflow run tests.yml -R <owner>/<repo> --ref <branch>`; since 2026-12-17 a green one took 17 minutes at the median and 56 at p90. Use `--anyway` when that cannot pass or cannot wait: `main` has a second break, or the home runners are down. A PR's own run tests a small fixed set. Why: #7656 passed it, was merged past the queue on 2026-12-30 and broke the full suite, and almost nothing merged for three hours.
+- A PR is also skipped unless named as `--anyway <pr>` when `main` took a commit after the PR's head was committed that changes a file the PR changes too: the two merge clean but were never built together, so merge `main` into its branch and let its checks run. Re-running its checks does not help: a re-run builds the same old base, which is why the head's commit time is the mark and not when the checks started. Each forced merge moves `main`, so this is asked again just before each merge of a batch. The moves come from GitHub's activity API, by when they landed. Why: #7645 went green at 11:47 on 2026-12-31, #7589 changed `planfile.rs` at 12:15, and the forced merge at 12:43 left `main` unable to compile for 28 minutes, so fleet-bench on the lease holder refused the newer bash with exit 3 (ar-13043).
 - A draft, a conflict, a closed PR or a head that moved after it was shown is always skipped. So is a PR that merges a history from outside `main`, since a squash would drop that history: only `kblab land merge <pr>` lands it.
 - It does not start while a bypass is already on, and `--close` asks before it removes a bypass this command did not add.
-- The merge skips the test against the latest `main`. A bad one breaks `main` for every PR behind it.
+- Before the y/N, and to an agent too, one line says whether the queue is moving, what the forced merge throws away, and that it skips the test against the latest `main`. Only a merge the queue made itself counts as moving, within the last hour, and a queue whose front PR came in within the hour is not stuck. In both cases leave it alone: the forced merge restarts every build in flight. Why: on 2026-12-31 forcing #8017 restarted a front build with 44 jobs passed and 1 running, 2 minutes after the queue had merged a PR.
 
 Why the human's alone: every session uses the human's GitHub login, so an open bypass lets any of them merge past the tests.
 

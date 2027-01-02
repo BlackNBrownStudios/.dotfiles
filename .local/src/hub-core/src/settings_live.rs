@@ -2,8 +2,8 @@
 //! page reads it and calls that writer instead of keeping a registry row. Holds (`agent-hold`, the
 //! `runners` hold included; a stage's hold is its switch on the Flow tab's connector, so Settings
 //! names it there and lists only the rest) and the machine mode (`machine-mode`); and the checks
-//! behind a Sentinel watch's pause and quarantine (`watch-companion-loop pause|resume|quarantine|unquarantine`),
-//! whose buttons are on Alerts > Watches. Each section is
+//! behind a Sentinel watch's quarantine (`watch-companion-loop quarantine|unquarantine`), whose
+//! buttons are on Alerts > Watches (its pause is the action table's `watch-pause`). Each section is
 //! read on its own and carries its own error, so one unreadable store never hides the rest; a write is checked here against what was just
 //! read (a hold that exists and is not a claim, a mode the modes file lists, a watch that is there)
 //! before an argv is built. The page is drawn once for agent-web and the hub TUI.
@@ -23,6 +23,7 @@ pub const HOLD_HOURS: [u32; 4] = [1, 4, 12, 24];
 /// The `hours` of a hold the human keeps until they release it (`agent-hold set --until released`).
 pub const UNTIL_RELEASED: &str = "released";
 /// The longest a reason runs, in characters.
+// limit(size): one line on a card, and the maxlength of the page's reason inputs
 const REASON_MAX: usize = 200;
 /// Who the page signs a reason as when none is typed.
 const DEFAULT_REASON: &str = "set from agent-web Settings";
@@ -338,32 +339,6 @@ pub(crate) fn mode_argv(m: &Mode, req: &ModeReq) -> Result<Vec<String>, String> 
     Ok(argv_of(&["machine-mode", &req.mode]))
 }
 
-/// A request to pause or resume one Sentinel watch.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WatchReq {
-    #[serde(rename = "name")]
-    pub watch: String,
-    pub paused: bool,
-}
-
-/// `watch-companion-loop pause|resume NAME` for a watch that is in the asked state's opposite.
-pub fn watch_argv(w: &[Watch], req: &WatchReq) -> Result<Vec<String>, String> {
-    let row = watch_named(w, &req.watch)?;
-    if row.paused == req.paused {
-        return Err(format!(
-            "{} is already {}",
-            req.watch,
-            if req.paused { "paused" } else { "watching" }
-        ));
-    }
-    Ok(argv_of(&[
-        "watch-companion-loop",
-        if req.paused { "pause" } else { "resume" },
-        &req.watch,
-    ]))
-}
-
 /// A request to quarantine a red watch for a span.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -449,11 +424,6 @@ pub fn unquarantine_argv(w: &[Watch], req: &UnquarantineReq) -> Result<Vec<Strin
 /// The holds in force now (`action_table`'s `hold-release` checks its target against them).
 pub fn holds_now() -> Holds {
     holds_of(&Paths::from_env(), chrono::Utc::now().timestamp())
-}
-
-pub fn watch(runner: &dyn Runner, req: &WatchReq) -> Result<String, String> {
-    let w = watches_now()?;
-    runner.run(&watch_argv(&w, req)?)
 }
 
 /// Every watch now, paused and quarantined included: what a control checks its target against.

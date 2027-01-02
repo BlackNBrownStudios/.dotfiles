@@ -544,7 +544,8 @@ pub(crate) const OPS: &Ops = &[
         } else {
             fits.to_string()
         };
-        emit(format!("{fits} {}", items.len()));
+        let units: u32 = items.iter().map(item_units).sum();
+        emit(format!("{fits} {} {units}", items.len()));
         Ok(0)
     }),
 ];
@@ -637,6 +638,8 @@ pub(super) mod tests {
         assert_eq!(p.takers(Some("claude")), ["w1"]);
         p.lease = Lease::held_by(None);
         assert_eq!(p.host_agent(), None);
+        // A plan item waits at its plan in a pane on any machine, so a worker may take it.
+        assert_eq!(agent(r#"{"mode":"plan"}"#), Some("claude".into()));
         // The cached verdict routes it.
         let mut p = placer("{}");
         p.cached = cands(&[("codex", "sol", 0.0)]);
@@ -695,6 +698,9 @@ pub(super) mod tests {
             p.own_checkout_why().unwrap(),
             "this machine has no checkout of /nowhere"
         );
+        // A repo this machine lacks goes to the worker that lists it.
+        p.t.roster[1] = v(r#"{"name":"w2","repos":["/nowhere"]}"#);
+        assert_eq!(p.takers(Some("claude")), ["w2"]);
     }
 
     #[test]
@@ -925,6 +931,9 @@ pub(super) mod tests {
         let here = vec![item(r#","tags":"cloud-ok""#); 4];
         assert_eq!(fits(&here, 99, "0"), 0);
         assert_eq!(fits(&here, 99, "1"), 1);
+        // One beside it that a worker takes is room for that one.
+        let mixed = [here[0].clone(), item("")];
+        assert_eq!(fits(&mixed, 99, "0"), 1);
         // A stacked item takes a worker's unit like any item (ar-11821).
         let stacked = vec![item(r#","stacked_on":"o/r#1""#); free as usize + 4];
         assert_eq!(fits(&stacked, 99, "0"), free);

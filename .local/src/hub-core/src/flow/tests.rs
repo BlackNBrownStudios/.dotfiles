@@ -4,6 +4,7 @@ use crate::pipeline::Reason;
 use crate::queue::{Item, Stats, LIST_FAILED};
 use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
+use agent_core::board_feed;
 
 mod feed_counts;
 mod figures;
@@ -23,7 +24,7 @@ pub(crate) fn agents(open: usize) -> BoardCount {
     serde_json::from_value(serde_json::json!({
         "open": open,
         "sorted": {"as_of": 1, "started": 70, "next": 5, "planned": planned, "scheduled": 0,
-            "human": 0, "stuck": 0, "off": 0,
+            "stuck": 0, "off": 0,
             "reasons": [{"group": "planned", "reason": "hold", "says": "under a hold", "n": planned}]},
     }))
     .unwrap()
@@ -88,9 +89,7 @@ pub(crate) fn queue() -> Queue {
 /// merge, all finished at `at`: shipped 1 and checks 1, against the 280 runs `recent.done_24h`
 /// counts, so a read of the rolling count fails every assert on the done node.
 pub(crate) fn shipped(mut q: Queue, at: i64) -> Queue {
-    let stamp = chrono::DateTime::from_timestamp(at, 0)
-        .unwrap()
-        .to_rfc3339();
+    let stamp = fleet_base::clock::utc_iso(at);
     let run = |slug: &str, status: &str, outcome: Option<&str>| Item {
         slug: slug.into(),
         state: State::Done,
@@ -1062,9 +1061,7 @@ fn on_a_pr_says_why_its_items_wait() {
 fn up_next_says_its_held_part_and_running_its_stuck_part() {
     let mut q = queue();
     q.items[0].started = Some("2026-11-06T10:00:00Z".into());
-    let now = chrono::DateTime::parse_from_rfc3339("2026-11-06T12:00:00Z")
-        .unwrap()
-        .timestamp();
+    let now = crate::fleet::ts("2026-11-06T12:00:00Z").unwrap();
     let at_rest = Rail::build(Some(&q), None, fed(), &stages(), now);
     assert!(node_at(&at_rest, "running").subs.is_empty());
     q.sessions = Some(std::collections::HashMap::from([(
@@ -1248,12 +1245,12 @@ fn home_problems(reg: &serde_json::Value) -> Vec<String> {
         }
         // The backlog is open agent board rows, so its actions are the Board's row verbs.
         let board = if id == "backlog" {
-            crate::tasks::Row {
+            crate::tasks::Row::from(board_feed::Row {
                 state: "open".into(),
                 owner: Some("agent".into()),
                 id: Some("ar-1".into()),
                 ..Default::default()
-            }
+            })
             .actions()
         } else {
             Vec::new()
@@ -1372,13 +1369,15 @@ fn intake_says_nothing_about_a_daily_cap() {
 /// Two agent board rows, a human one, one closed today and an item in each live queue state.
 fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
     use crate::tasks::{self, Feed, Row, Sources};
-    let row = |id: &str, owner: &str, state: &str| Row {
-        project: Some("dotfiles".into()),
-        owner: Some(owner.into()),
-        state: state.into(),
-        id: Some(id.into()),
-        closed: (state == "done").then(|| today.to_string()),
-        ..Row::default()
+    let row = |id: &str, owner: &str, state: &str| {
+        Row::from(board_feed::Row {
+            project: Some("dotfiles".into()),
+            owner: Some(owner.into()),
+            state: state.into(),
+            id: Some(id.into()),
+            closed: (state == "done").then(|| today.to_string()),
+            ..Default::default()
+        })
     };
     let feed = Feed {
         day: today.into(),

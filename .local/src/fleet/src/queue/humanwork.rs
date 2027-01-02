@@ -459,13 +459,15 @@ mod tests {
             &item("d.md", "project: nolab\nfrom: human"),
             false
         ));
-        // an adopt or validate item gets one only behind an ask (ar-12008)
-        let adopt = item(
+        // a validate item gets one only behind an ask (ar-12008), an adopt item behind any gate (ar-13416)
+        let validate = item(
             "e.md",
-            "project: ar\nfrom: auto:adopt\ntags: adopt ask:Ab1=x",
+            "project: ar\nfrom: auto:validate\ntags: validate ask:Ab1=x",
         );
-        assert!(files_row(&r, &adopt, true));
-        assert!(!files_row(&r, &adopt, false));
+        assert!(files_row(&r, &validate, true));
+        assert!(!files_row(&r, &validate, false));
+        let adopt = item("f.md", "project: ar\nfrom: auto:adopt\nafter: ar-1");
+        assert!(files_row(&r, &adopt, false));
         assert!(hold::ask_gated("after/ar-1 ask/Ab1/x"));
         assert!(!hold::ask_gated("after/ar-1 at/2026-12-30/0900"));
         std::fs::remove_dir_all(&d).unwrap();

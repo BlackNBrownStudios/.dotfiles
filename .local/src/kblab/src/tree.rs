@@ -578,8 +578,8 @@ mod tests {
         ("sessions", &["../fleet/src/session_registry/mod.rs"]),
         ("fleet-dispatch", &["../fleet/src/dispatch/usage.txt"]),
         ("fleet-shepherd", &["../fleet/src/shepherd/usage.txt"]),
-        ("fleet-triage", &["../fleet-triage/fleet-triage"]),
-        ("fleet-bench", &["../fleet-bench/fleet-bench"]),
+        ("fleet-triage", &["../fleet/src/triage/usage.txt"]),
+        ("fleet-bench", &["../fleet/src/bench/usage.txt"]),
         ("agent-usage", &["../fleet/src/usage/usage.txt"]),
         ("claude-acct", &["../fleet/src/acct/usage.txt"]),
         ("agent-land", &["../fleet/src/land/usage.txt"]),
@@ -842,7 +842,7 @@ mod tests {
     #[test]
     fn lists_reads_usage_lines_case_arms_and_verb_tables() {
         assert!(lists("  list [--json]", "x", "list"));
-        assert!(lists("#   fleet-bench eta [--json]", "fleet-bench", "eta"));
+        assert!(lists("  fleet-bench eta [--json]", "fleet-bench", "eta"));
         assert!(!lists("  improve [--json] | list [--json]", "x", "list"));
         assert!(lists("    a|move)", "x", "move"));
         assert!(lists("    (\"show\", f),", "x", "show"));
