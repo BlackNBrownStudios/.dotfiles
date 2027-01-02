@@ -81,7 +81,7 @@ impl Reads for Real<'_> {
     }
 
     fn repo_prs(&self, repo: &str) -> String {
-        fills::repo_prs(self.p, repo).unwrap_or_default()
+        fills::ref_prs(self.p, repo).unwrap_or_default()
     }
 
     fn watch_wait(&self, item_of: &str, text: &str, items: &str) -> String {

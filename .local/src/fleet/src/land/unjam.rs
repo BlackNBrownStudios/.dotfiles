@@ -36,6 +36,8 @@ const CI_PATHS: [&str; 3] = [".github/workflows/", ".github/actions/", "tests/"]
 const SUITE: &str = "tests.yml"; // mechanism: the repo layout
 const LISTED_FILES: usize = 3000; // mechanism: GitHub's cap on pulls/<n>/files
 const LISTED_COMMITS: usize = 250; // mechanism: GitHub's cap on pulls/<n>/commits
+const LISTED_MOVES: usize = 100; // mechanism: GitHub's cap on activity?per_page
+const LISTED_COMPARED: usize = 300; // mechanism: GitHub's cap on compare's files
 
 /// GitHub answers 405 while it works a PR's mergeable state out again after another merge, and sends no event when it
 /// is done, so a merge is tried again, MERGE_WAIT_S apart.
@@ -514,6 +516,12 @@ struct Facts {
     unpassed: Vec<String>,
     /// The first file its head changes that tests every PR, read at the first look.
     ci: Option<String>,
+    /// When its head was committed, read at the first look: its checks built the base as it stood at the push that
+    /// started them, which is no earlier. A start time is no such bound, since a re-run builds the merge ref it was
+    /// first given.
+    began: Option<String>,
+    /// The files its head changes, one a line, read at the first look.
+    files: String,
 }
 
 impl Facts {
@@ -533,14 +541,16 @@ impl Facts {
             f.lacks.push("it has no review status and is not in the queue, so no landing has settled whether it needs a review".into());
         }
         let path = format!("repos/{}/pulls/{n}/commits?per_page=100", at.repo);
-        let each = ".[] | {sha, parents: [.parents[].sha]}";
+        let each = ".[] | {sha, parents: [.parents[].sha], date: .commit.committer.date}";
         let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
         f.never.extend(unsquashable(&f.head, &ans, &at.base));
+        f.began = committed(&f.head, &ans);
         let path = format!("repos/{}/pulls/{n}/files?per_page=100", at.repo);
         let each = ".[] | .filename, (.previous_filename // empty)";
-        let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
-        f.hold_critical(critical(n, &ans));
-        f.read_ci(at, &pr, changes_ci(&ans))?;
+        f.files = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
+        f.hold_critical(critical(n, &f.files));
+        f.read_ci(at, &pr, changes_ci(&f.files))?;
+        f.read_base(at, &pr)?;
         Ok(f)
     }
 
@@ -558,6 +568,59 @@ impl Facts {
     fn read_ci(&mut self, at: &Place, pr: &Pr, ci: Option<String>) -> Result<(), String> {
         let suite = suite_runs(at, pr, &self.head)?;
         self.hold_ci(&at.repo, ci, suite);
+        Ok(())
+    }
+
+    /// Hold a PR when a commit the base took after its head was committed changes a file it changes too: the two merge clean
+    /// and were never built together. #7645's checks ran at 11:47, #7589 changed planfile.rs at 12:15, and the forced
+    /// merge at 12:43 left main unable to compile for 28 minutes (ar-13043). The base's moves come from the activity
+    /// API, by when they landed: a queued commit carries the time the queue built it, not when it reached the base.
+    /// Each forced merge moves the base, so the re-read before the merge asks this again.
+    fn read_base(&mut self, at: &Place, pr: &Pr) -> Result<(), String> {
+        let Some(began) = self.began.as_deref() else {
+            return Ok(());
+        };
+        let path = format!(
+            "repos/{}/activity?ref=refs/heads/{}&per_page={LISTED_MOVES}",
+            at.repo, at.base
+        );
+        let each = ".[] | {timestamp, before, after}";
+        let ans = gh_text(&strs(&["api", &path, "--jq", each]), pr)?;
+        let moves = json::values(&ans);
+        let since: Vec<&Value> = moves
+            .iter()
+            .take_while(|m| m.at("timestamp").as_str().is_some_and(|t| t > began))
+            .collect();
+        let (Some(newest), Some(oldest)) = (since.first(), since.last()) else {
+            return Ok(());
+        };
+        let rebuild = format!("merge {} into its branch so its checks build both", at.base);
+        if since.len() >= LISTED_MOVES {
+            self.lacks.push(format!(
+                "{} moved more than {LISTED_MOVES} times since its head was committed at {began}: {rebuild}",
+                at.base
+            ));
+            return Ok(());
+        }
+        let sha = |m: &Value, k: &str| m.at(k).as_str().unwrap_or_default().to_string();
+        let (from, to) = (sha(oldest, "before"), sha(newest, "after"));
+        let path = format!("repos/{}/compare/{from}...{to}", at.repo);
+        let each = ".files[] | .filename, (.previous_filename // empty)";
+        let theirs = gh_text(&strs(&["api", &path, "--jq", each]), pr)?;
+        let shared = theirs.lines().find(|f| self.files.lines().any(|g| g == *f));
+        let what = match shared {
+            Some(f) => format!("{f}, which it changes too"),
+            None if theirs.lines().count() >= LISTED_COMPARED => {
+                "more files than GitHub compares".into()
+            }
+            None => return Ok(()),
+        };
+        self.lacks.push(format!(
+            "{} changed {what}, after its head was committed at {began} ({}..{}): {rebuild}",
+            at.base,
+            &from[..from.len().min(8)],
+            &to[..to.len().min(8)]
+        ));
         Ok(())
     }
 
@@ -652,6 +715,13 @@ impl Facts {
         };
         format!("#{n} {}: {verdict}", self.title)
     }
+}
+
+/// When HEAD was committed, from the PR's own commits (one JSON object a line); None when they do not list it.
+fn committed(head: &str, commits: &str) -> Option<String> {
+    let rows = json::values(commits);
+    let row = rows.iter().find(|c| c.at("sha").as_str() == Some(head))?;
+    row.at("date").as_str().map(String::from)
 }
 
 /// Whether the head has a passed check NAME. A skipped one is no pass: GitHub takes it, but it tested nothing.
@@ -824,8 +894,12 @@ impl Force<'_> {
             if now.head != shown.head {
                 return Err("its head changed after it was shown".into());
             }
+            let pr = self.at.pr(&shown.n);
             now.hold_critical(shown.critical.clone());
-            now.read_ci(self.at, &self.at.pr(&shown.n), shown.ci.clone())?;
+            now.read_ci(self.at, &pr, shown.ci.clone())?;
+            now.files.clone_from(&shown.files);
+            now.began.clone_from(&shown.began);
+            now.read_base(self.at, &pr)?;
             if let Some(stop) = now.stop(self.anyway.contains(&shown.n)) {
                 return Err(stop);
             }

@@ -569,15 +569,18 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
 
 /// The path of this machine's clone of the repo a worker's checkout is in, or None: the worker's
 /// main checkout `dir` (a worker clones each repo where this machine has it, the roster's
-/// fleet_repos) when it is here with the same origin repo (`url_repo`, so an https and an ssh
-/// spelling match). Repo-wide reads (the PR store, main health, the run ledger) go through it;
+/// fleet_repos) when it is here with the same origin repo (`url_repo` in any case, so an https and
+/// an ssh spelling, and a Forgejo repo and its GitHub mirror, match). Repo-wide reads (the PR store,
+/// main health, the run ledger) go through it;
 /// nothing reads its tree as the worker's.
 pub fn worker_clone(dir: &str, url: &str) -> Option<String> {
     if dir.is_empty() || url.is_empty() {
         return None;
     }
     let here = agent_core::forge::remote::name_url(dir)?;
-    (here == url || url_repo(&here) == url_repo(url)).then(|| dir.to_string())
+    url_repo(&here)
+        .eq_ignore_ascii_case(&url_repo(url))
+        .then(|| dir.to_string())
 }
 
 /// The cells of a worker's `git` read (worker_panel.rs): host, in, origin, branch, head,
