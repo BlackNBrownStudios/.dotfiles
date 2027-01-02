@@ -34,8 +34,8 @@ SH
   PATH="$SANDBOX/shim:$PATH" run on b
   assert_failure
   assert_equal "$(pages)" 1
-  grep '^agent-notify' "$NOTES_FIXTURE/calls.log" | grep -q 'could not merge origin in 2 syncs in a row.*queue/item.md' \
-    || fail "the page names no file: $(cat "$NOTES_FIXTURE/calls.log")"
+  run grep '^agent-notify' "$NOTES_FIXTURE/calls.log"
+  assert_output --regexp 'could not merge origin in 2 syncs in a row.*queue/item\.md'
   PATH="$SANDBOX/shim:$PATH" run on b
   assert_failure
   assert_equal "$(pages)" 1
