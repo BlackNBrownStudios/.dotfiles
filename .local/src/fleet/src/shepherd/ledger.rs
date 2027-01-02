@@ -320,27 +320,11 @@ pub fn holds(ctx: &Ctx) -> i32 {
 pub(super) fn refusal(ctx: &Ctx) -> Option<String> {
     let me = env_set("CLAUDE_CODE_SESSION_ID")?;
     let lease = std::fs::read_to_string(ctx.ledger.join(".lease")).ok()?;
-    let first = lease.lines().next()?;
-    let f: Vec<&str> = first.split_whitespace().collect();
-    let at: i64 = f.get(1).and_then(|a| a.parse().ok()).unwrap_or(0);
-    let id = f.get(2).copied().unwrap_or("");
-    if id.is_empty() || id == "-" || id == me {
-        return None;
-    }
+    let pass = sys::slurp(&ctx.ledger.join(".pass"));
     // A registry that cannot be listed cannot say the holder is gone: its lease stands.
-    let holder_alive =
-        agent_core::live::rows().map_or(true, |r| agent_core::live::alive(&r, &[id]));
-    if !holder_alive {
-        let pass = sys::slurp(&ctx.ledger.join(".pass"));
-        let cur = pass
-            .lines()
-            .next()
-            .and_then(|l| l.split_whitespace().next())
-            .unwrap_or("");
-        if !(id == cur && now() - at < ctx.lease_min * 60) {
-            return None;
-        }
-    }
+    let alive =
+        |id: &str| agent_core::live::rows().map_or(true, |r| agent_core::live::alive(&r, &[id]));
+    let id = other_holder(&lease, &pass, &me, now() - ctx.lease_min * 60, alive)?;
     Some(format!(
         "fleet-shepherd: refused: pass {} holds the shepherd lease, not this session ({}), and only the holder acts. The pass running now is in window {} of session {} (Prefix P, its shepherd row); do nothing more here.",
         head8(id),
@@ -348,6 +332,28 @@ pub(super) fn refusal(ctx: &Ctx) -> Option<String> {
         ctx.window,
         ctx.session
     ))
+}
+
+/// The session whose lease (`<holder> <epoch> <session id>`) stands against `me`: another one that
+/// is alive, or the last pass while its lease was taken after `stale`.
+fn other_holder<'a>(
+    lease: &'a str,
+    pass: &str,
+    me: &str,
+    stale: i64,
+    alive: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    let f: Vec<&str> = lease.lines().next()?.split_whitespace().collect();
+    let at: i64 = f.get(1).and_then(|a| a.parse().ok()).unwrap_or(0);
+    let id = f.get(2).copied().filter(|i| !matches!(*i, "" | "-"))?;
+    if id == me {
+        return None;
+    }
+    let cur = pass
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().next());
+    (alive(id) || (cur == Some(id) && at > stale)).then_some(id)
 }
 
 fn head8(s: &str) -> &str {
@@ -484,5 +490,42 @@ mod tests {
     fn head8_cuts_an_id_to_eight() {
         assert_eq!(head8("0123456789"), "01234567");
         assert_eq!(head8("abc"), "abc");
+    }
+
+    #[test]
+    fn a_lease_stands_against_another_session_while_its_holder_lives_or_just_started() {
+        let held = |lease: &str, pass: &str, alive: bool| {
+            other_holder(lease, pass, "me", 100, |_| alive).map(String::from)
+        };
+        let them = Some("them".to_string());
+        assert_eq!(
+            held("runner 1 them\n", "", true),
+            them,
+            "alive, however old"
+        );
+        assert_eq!(held("runner 1 them\n", "", false), None);
+        assert_eq!(held("runner 101 them\n", "them 1 2 %1", false), them);
+        assert_eq!(held("runner 100 them\n", "them 1 2 %1", false), None);
+        assert_eq!(held("runner 101 them\n", "other 1 2 %1", false), None);
+        for free in ["", "runner 101 me", "hand 101 -", "hand 101"] {
+            assert_eq!(held(free, "me 1 2 %1", true), None, "{free:?}");
+        }
+    }
+
+    #[test]
+    fn a_lease_names_its_holder_time_and_session() {
+        let s = fleet_base::test_util::Scratch::new("ledger-lease");
+        let ctx = crate::shepherd::cli::tests::ctx(&s.0);
+        assert_eq!(
+            write_lease(&ctx, "runner", "sid"),
+            1,
+            "no ledger to write in"
+        );
+        std::fs::create_dir_all(&ctx.ledger).unwrap();
+        assert_eq!(write_lease(&ctx, "runner", "sid"), 0);
+        let text = sys::slurp(&ctx.ledger.join(".lease"));
+        let f: Vec<&str> = text.split_whitespace().collect();
+        assert_eq!((f[0], f[2]), ("runner", "sid"));
+        assert!(now() - f[1].parse::<i64>().unwrap() < 60);
     }
 }

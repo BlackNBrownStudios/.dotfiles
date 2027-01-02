@@ -531,7 +531,7 @@ impl Settle<'_> {
             context: ctx,
             resume: &format!("run: agent-queue settle-after {slug}"),
             question: q,
-            ..asktool::Post::to(&self.w.asks, &self.s.map)
+            ..asktool::Post::to(&self.w.asks, &self.s.map, "queue-settle-after")
         })
     }
 

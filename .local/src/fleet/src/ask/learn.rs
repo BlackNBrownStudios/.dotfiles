@@ -3,6 +3,7 @@
 
 use super::cli::picks;
 use super::sys::{self, Env};
+use crate::child;
 use agent_core::asks::{files, Ask, Scope};
 use fleet_base::clock;
 use std::collections::HashMap;
@@ -339,12 +340,12 @@ pub fn standing(env: &Env, words: &[String]) -> (String, i32) {
 
 /// File one standing row as an agent-propose, verb queue.
 fn propose_row(env: &Env, r: &Standing) {
-    let sha = sys::run(
+    let sha = child::run(
         &["sha256sum"],
-        &sys::Opt {
+        &child::Opt {
             stdin: Some(&r.shape),
             quiet: true,
-            ..sys::Opt::default()
+            ..child::Opt::default()
         },
     );
     let key = format!(
@@ -379,11 +380,11 @@ fn propose_row(env: &Env, r: &Standing) {
         &arg,
         &title,
     ]);
-    let filed = sys::run(
+    let filed = child::run(
         &words,
-        &sys::Opt {
+        &child::Opt {
             mute: true,
-            ..sys::Opt::default()
+            ..child::Opt::default()
         },
     );
     if !filed.ok() {

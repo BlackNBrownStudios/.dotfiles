@@ -1,9 +1,11 @@
 //! The judge verb: score one pending ask by the policy, and record the verdict on it. Shadow
 //! only; what answers on the verdict is `due`'s.
 
+use super::delay;
 use super::floor;
 use super::learn;
-use super::sys::{self, fm_drop, fm_set, Env, Opt};
+use super::sys::{self, fm_drop, fm_set, Env};
+use crate::child::{self, Opt};
 use crate::store::text::oneline;
 use crate::text::cut_bytes;
 use agent_core::asks::Ask;
@@ -186,7 +188,7 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
             },
         )
     } else {
-        sys::run(&sys::with(mem0, &[&q]), &Opt::quiet())
+        child::run(&sys::with(mem0, &[&q]), &Opt::quiet())
     };
     let floor = env.ctx.s("AGENT_ASK_MEM0_FLOOR");
     match floor.trim().parse::<f64>() {
@@ -201,7 +203,7 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
         ask.get("project")
     );
     if std::fs::File::open(&lf).is_ok() {
-        let r = sys::run(
+        let r = child::run(
             &sys::with(
                 env.ctx.s("AGENT_ASK_LESSONS_CMD"),
                 &["pick", "-n", "3", "--matched", &lf, &q],
@@ -296,7 +298,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
         eprintln!("agent-ask: no judge verdict for {id}");
         return 1;
     };
-    let d = decide(env, &f, &ask, &verdict, &said_in);
+    let d = decide(env, &f, &ask, &verdict, (&said_in, &precedents));
     let more: Vec<(&str, &str)> = d.kv.iter().map(|(k, v)| (*k, v.as_str())).collect();
     record(env, &f, &d.call, &d.rule, &d.reason, &cid, &more);
     if ask.get("kind") != "approval"
@@ -453,7 +455,7 @@ fn call_model(env: &Env, f: &Path, id: &str, prompt: &str, cid: &str) -> Result<
         env.now()
     ));
     let _ = std::fs::create_dir_all(&wd);
-    let r = sys::run(
+    let r = child::run(
         &sys::with(env.ctx.s("AGENT_ASK_JUDGE_CMD"), &["-p", prompt]),
         &Opt {
             cwd: Some(&wd),
@@ -496,8 +498,9 @@ struct Decided {
 
 /// The call and the rule the verdict gives before the floor looks at it: an approval is never
 /// answered, only scored, under the gate rule, or under takes-away, which keeps its
-/// `judge_human_only` and keeps `batch --take` off it.
-fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
+/// `judge_human_only` and keeps `batch --take` off it. An ask whose past decision `yields`
+/// (`past_yields`) takes its recommendation under its type.
+fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String, yields: bool) -> (String, String) {
     let (rule, answer) = (v("rule"), v("answer"));
     if ask.get("kind") == "approval" {
         let kept = if rule == "takes-away" {
@@ -508,6 +511,9 @@ fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
         return ("human".into(), kept.into());
     }
     if v("answerable") != "true" {
+        if yields {
+            return ("take-recommend".into(), v("type"));
+        }
         return ("human".into(), rule);
     }
     if !answer.is_empty() {
@@ -518,6 +524,28 @@ fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
         // nothing to take: no recommendation and no answer of its own
         ("human".into(), "grounded".into())
     }
+}
+
+/// Whether an ask held only by what the human decided before takes its recommendation: the judge
+/// has no other answer of its own, no quote names a listed disagreement (the human turned this very
+/// choice down, so they pick again), and the ask's type is `live`. With no live cell nobody could
+/// answer it, as an agent may not (`answer::agent_refused`), so it stays the human's.
+fn past_yields(
+    ask: &Ask,
+    v: &dyn Fn(&str) -> String,
+    precedents: &str,
+    live: &dyn Fn() -> bool,
+) -> bool {
+    let (said, rec, answer) = (v("past_said"), ask.get("recommend"), v("answer"));
+    let turned_down = || {
+        let mut ids = precedents.lines().filter_map(|l| l.split(' ').next());
+        ids.any(|id| has_word(&said, id))
+    };
+    !said.is_empty()
+        && !rec.is_empty()
+        && (answer.is_empty() || answer == rec)
+        && !turned_down()
+        && live()
 }
 
 /// The level: the judge's widest rating, raised to fleet by a policy floor name. The third
@@ -584,10 +612,15 @@ fn person_hold(
     ))
 }
 
-fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) -> Decided {
+/// `input` is what the prompt carried: what the human already said, and the past disagreements.
+fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, input: (&str, &str)) -> Decided {
+    let (said_in, precedents) = input;
     let v = |k: &str| field(verdict, k);
     let approval = ask.get("kind") == "approval";
-    let (mut call, mut rule) = first_call(ask, &v);
+    let (level, lev_ev, raised) = level_of(env, ask, &v);
+    let live = || delay::answers(&delay::live(env), ask, &v("type"), &level);
+    let yields = past_yields(ask, &v, precedents, &live);
+    let (mut call, mut rule) = first_call(ask, &v, yields);
     let mut reason = v("reason");
     // The answer the call would give, held for the human when it takes their work off the queue.
     // judge_held_answer names it, so an agent may still give an answer that drops nothing.
@@ -616,7 +649,6 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
         ("judge_met", oneline(&met)),
         ("judge_evidence", oneline(&evidence)),
     ]);
-    let (level, lev_ev, raised) = level_of(env, ask, &v);
     kv.push(("judge_level", level));
     kv.push(("judge_level_evidence", oneline(&lev_ev)));
     kv.push(("judge_level_raised", raised.to_string()));
@@ -816,7 +848,7 @@ pub fn guarded(env: &Env, file: &Path, reason: &str) -> i32 {
         .unwrap_or_else(|_| "agent-ask".into());
     let guard = env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT");
     let kill = format!("--kill-after={}", env.ctx.n("JUDGE_KILL_WAIT", 5));
-    let r = sys::run(
+    let r = child::run(
         &["timeout", &kill, guard, &exe, "store", "judge", "--", &id],
         &Opt {
             quiet: true,
@@ -861,7 +893,7 @@ mod tests {
                     "true".into()
                 }
             };
-            assert_eq!(first_call(&ask, &v), ("human".into(), kept.into()));
+            assert_eq!(first_call(&ask, &v, true), ("human".into(), kept.into()));
         }
     }
 
@@ -874,7 +906,7 @@ mod tests {
                 "answer" => answer.to_string(),
                 _ => String::new(),
             };
-            first_call(&Ask::parse(ask), &v)
+            first_call(&Ask::parse(ask), &v, false)
         };
         let t = |a: &str, b: &str| (a.to_string(), b.to_string());
         let rec = "recommend: yes\n";
@@ -882,6 +914,45 @@ mod tests {
         assert_eq!(call(rec, "true", ""), t("take-recommend", "t"));
         assert_eq!(call("", "true", ""), t("human", "grounded"));
         assert_eq!(call(rec, "false", "no"), t("human", "t"));
+    }
+
+    #[test]
+    fn an_ask_held_only_by_a_past_decision_takes_its_recommendation_under_its_type() {
+        let call = |yields: bool| {
+            let v = |k: &str| match k {
+                "rule" => "against-precedent".to_string(),
+                "answerable" => "false".to_string(),
+                "type" => "ship_deploy".to_string(),
+                _ => String::new(),
+            };
+            first_call(&Ask::parse("recommend: yes\n"), &v, yields)
+        };
+        let t = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(call(true), t("take-recommend", "ship_deploy"));
+        assert_eq!(call(false), t("human", "against-precedent"));
+    }
+
+    #[test]
+    fn a_past_decision_yields_once_and_never_over_a_listed_refusal_or_a_type_not_live() {
+        let yields = |ask: &str, said: &str, answer: &str, live: bool| {
+            let v = |k: &str| match k {
+                "past_said" => said.to_string(),
+                "answer" => answer.to_string(),
+                _ => String::new(),
+            };
+            let listed =
+                "P4 (demo): move it? | recommended: yes | the human chose: no\nQ7 (demo): x";
+            past_yields(&Ask::parse(ask), &v, listed, &|| live)
+        };
+        let (rec, said) = ("recommend: yes\n", "the human kept it on 12-01");
+        assert!(yields(rec, said, "", true));
+        assert!(yields(rec, said, "yes", true));
+        assert!(!yields(rec, said, "no", true));
+        assert!(!yields("", said, "", true));
+        assert!(!yields(rec, "", "", true));
+        assert!(!yields(rec, said, "", false));
+        assert!(!yields(rec, "kept; P4: the human chose no", "", true));
+        assert!(!yields(rec, "(Q7)", "", true));
     }
 
     #[test]

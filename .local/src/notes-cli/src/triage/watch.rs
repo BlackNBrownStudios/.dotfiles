@@ -240,4 +240,39 @@ mod tests {
         }
         assert!(!re.is_match("/a/notes.md") && !re.is_match("/h/cpu"));
     }
+
+    #[test]
+    fn a_save_is_read_and_an_ended_watch_is_no_timeout() {
+        for secs in [None, Some(60)] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send("/n/README.md".to_string()).unwrap();
+            drop(tx);
+            assert_eq!(next(&rx, secs), Ok("/n/README.md".to_string()));
+            assert_eq!(next(&rx, secs), Err(false), "{secs:?}");
+        }
+    }
+
+    #[test]
+    fn a_settled_burst_touches_the_board_flag() {
+        let dir = std::env::temp_dir().join(format!("triage-flag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = Pass {
+            board_flag: dir.join("board.changed"),
+            ..Default::default()
+        };
+        p.board_changed();
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+        let f = std::fs::File::options()
+            .append(true)
+            .open(&p.board_flag)
+            .unwrap();
+        f.set_modified(old).unwrap();
+        p.board_changed();
+        let at = std::fs::metadata(&p.board_flag)
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert!(at > old);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

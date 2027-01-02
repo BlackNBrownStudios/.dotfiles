@@ -202,13 +202,9 @@ fn check(c: &Ctx, res: &str, names: &[String]) -> Option<String> {
 }
 
 /// The item goes back to the queue behind hold RES, with this PR in `open_pr:` for the next run's brief: exit 6. The
-/// requeue is first, so one that fails leaves the item as it was; it is said, and the caller refuses as before.
+/// PR is recorded first, so a return to the board row keeps it for the next promote.
 fn requeue(c: &Ctx, res: &str, line: &str, why: &str) -> Gate {
     let item = &c.item;
-    if let Err(e) = c.aq_do(&["requeue", item, "--hold", res]) {
-        eprintln!("agent-land: requeueing {item} behind hold {res} failed: {e}");
-        return Ok(());
-    }
     let r = c.aq(&["set", item, &format!("open_pr=+{}", c.pr_ref)]);
     if r.rc != 0 {
         eprintln!(
@@ -216,6 +212,11 @@ fn requeue(c: &Ctx, res: &str, line: &str, why: &str) -> Gate {
             c.pr_ref,
             last(&r)
         );
+        return Ok(());
+    }
+    if let Err(e) = c.aq_do(&["requeue", item, "--hold", res]) {
+        eprintln!("agent-land: requeueing {item} behind hold {res} failed: {e}");
+        return Ok(());
     }
     eprintln!("agent-land: {why} while {}, so no re-run can pass: {item} is requeued behind hold {res} with {} in open_pr:, and dispatch restarts it on release; end this session now (/wind-down, not auto)", since(line), c.pr_ref);
     Err(Stop::Exit(6)) // mechanism: agent-land's handed-off exit
@@ -255,6 +256,7 @@ fn stands(c: &Ctx, res: &str, line: &str, what: &str, why: &str) -> Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn a_held_line_names_its_resource() {
@@ -271,5 +273,237 @@ mod tests {
         let c = Ctx::default();
         assert!(way_out(&c, "").contains("requeue <item> --hold <resource>)"));
         assert_eq!(held(&c, "land", &[]), None);
+    }
+
+    const HELD: &str = "held: land since 1 by x: a freeze\n";
+
+    /// Item ship's landing of o/r#42, run by hand, over a factory whose land stage has a hold; SCOPES is what
+    /// agent-hold scopes prints.
+    fn landing(s: &Script, scopes: &str) -> Ctx {
+        s.env(
+            "AGENT_FACTORY_DIR",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../tests/fixtures/factory/factory"
+            ),
+        );
+        s.env("AGENT_QUEUE_ITEM", "");
+        s.ok("agent-queue grant-names ship", "ship ar-1\n")
+            .ok("agent-hold scopes", scopes);
+        Ctx {
+            pr: "42".into(),
+            pr_ref: "o/r#42".into(),
+            item: "ship".into(),
+            hold_bin: "agent-hold".into(),
+            remote: "origin".into(),
+            ..Ctx::default()
+        }
+    }
+
+    /// The cause a hold gate failed with.
+    fn refusal(end: Gate) -> String {
+        match end {
+            Err(Stop::Fail("hold", why)) => why,
+            other => panic!("not held: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_scope_over_a_changed_file_refuses_the_merge_and_names_the_way_out() {
+        let s = Script::new();
+        s.on(
+            "agent-hold covers r ",
+            1,
+            "held: freeze since 1 by x: why\n",
+            "",
+        )
+        .ok("agent-hold check land", "")
+        .ok("gh-files", "src/a\n");
+        let c = landing(&s, "freeze\tR\tsrc\t\n");
+        let why = refusal(gate(&c));
+        assert!(
+            why.starts_with("held: freeze since 1 by x: why. Nothing merged: put ship behind it (agent-queue requeue ship --hold freeze)"),
+            "{why}"
+        );
+        // the grants know the item by every name of it
+        assert_eq!(s.count("agent-hold covers r --for ship ar-1"), 1);
+        // a hand session moves nothing
+        assert_eq!(s.count("agent-queue requeue"), 0);
+    }
+
+    #[test]
+    fn a_hold_that_covers_none_of_the_files_lets_the_merge_go_on() {
+        let s = Script::new();
+        s.ok("agent-hold check land", "")
+            .ok("gh-files", "src/a\n")
+            .ok("agent-hold covers r ", "");
+        let c = landing(&s, "freeze\tr\tdocs\t\n");
+        assert_eq!(gate(&c), Ok(()));
+        assert_eq!(s.count("agent-hold covers"), 1);
+    }
+
+    #[test]
+    fn a_repo_no_scope_names_costs_no_file_read() {
+        for scopes in ["", "freeze\tother\tsrc\t\n"] {
+            let s = Script::new();
+            s.ok("agent-hold check land", "");
+            let c = landing(&s, scopes);
+            assert_eq!(gate(&c), Ok(()));
+            assert_eq!(s.count("gh-files") + s.count("agent-hold covers"), 0);
+        }
+    }
+
+    #[test]
+    fn a_hold_or_a_file_list_that_cannot_be_read_refuses() {
+        let s = Script::new();
+        s.ok("agent-hold check land", "")
+            .on("agent-hold scopes", 1, "", "no registry\n");
+        let why = refusal(gate(&landing(&s, "")));
+        assert!(
+            why.starts_with("agent-hold scopes: no registry, so whether a hold locks #42's files"),
+            "{why}"
+        );
+        drop(s);
+        let s = Script::new();
+        s.ok("agent-hold check land", "")
+            .on("gh-files", 1, "", "no api\n");
+        let why = refusal(gate(&landing(&s, "freeze\tr\tsrc\t\n")));
+        assert!(
+            why.starts_with("could not read #42's changed files (no api)"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_held_land_stage_refuses_a_hand_session_and_parks_the_items_own() {
+        let s = Script::new();
+        s.on("agent-hold check land", 1, HELD, "");
+        let c = landing(&s, "");
+        let why = refusal(gate(&c));
+        assert!(
+            why.starts_with(
+                "land is held: land since 1 by x: a freeze. Nothing merged: put ship behind it"
+            ),
+            "{why}"
+        );
+        assert_eq!(s.count("agent-queue requeue"), 0);
+        // the item's own session goes behind the hold, its PR on record for the next run
+        s.env("AGENT_QUEUE_ITEM", "ship");
+        s.ok("agent-queue requeue ship --hold land", "")
+            .ok("agent-queue set ship open_pr=+o/r#42", "");
+        assert_eq!(gate(&c), Err(Stop::Exit(6)));
+        assert_eq!(s.count("agent-queue set ship open_pr=+o/r#42"), 1);
+    }
+
+    #[test]
+    fn the_pr_is_recorded_before_the_requeue_and_either_failing_refuses() {
+        // not recorded: the item stays where it is
+        let s = Script::new();
+        s.on("agent-hold check land", 1, HELD, "").on(
+            "agent-queue set ship open_pr=+o/r#42",
+            1,
+            "",
+            "locked\n",
+        );
+        let c = landing(&s, "");
+        s.env("AGENT_QUEUE_ITEM", "ship");
+        assert!(refusal(gate(&c)).starts_with("land is held: "));
+        assert_eq!(s.count("agent-queue requeue"), 0);
+        drop(s);
+        // recorded, then not requeued: refused, never handed off
+        let s = Script::new();
+        s.on("agent-hold check land", 1, HELD, "")
+            .ok("agent-queue set ship open_pr=+o/r#42", "")
+            .on("agent-queue requeue ship --hold land", 1, "", "locked\n");
+        let c = landing(&s, "");
+        s.env("AGENT_QUEUE_ITEM", "ship");
+        assert!(refusal(gate(&c)).starts_with("land is held: "));
+        assert_eq!(s.count("agent-queue set ship open_pr=+o/r#42"), 1);
+    }
+
+    #[test]
+    fn only_a_hold_that_stands_for_the_item_and_a_pr_with_a_repo_park_it() {
+        // free for the item as dispatch reads it
+        let s = Script::new();
+        s.ok("agent-hold check land --no-caller", "");
+        let mut c = landing(&s, "");
+        s.env("AGENT_QUEUE_ITEM", "ship");
+        assert_eq!(park(&c, HELD, &["ship".into()]), Ok(()));
+        drop(s);
+        // open_pr: could not name a bare number, so nothing is asked
+        let s = Script::new();
+        s.env("AGENT_QUEUE_ITEM", "ship");
+        c.pr_ref = "42".into();
+        assert_eq!(park(&c, HELD, &["ship".into()]), Ok(()));
+        assert!(s.log().is_empty());
+    }
+
+    #[test]
+    fn a_hold_read_that_fails_is_no_hold_and_looks_the_grants_up_once() {
+        let s = Script::new();
+        s.on("agent-hold check forgejo", 2, "", "no such verb\n");
+        let c = landing(&s, "");
+        assert_eq!(held(&c, "forgejo", &[]), None);
+        assert_eq!(
+            s.count("agent-hold check forgejo --no-caller --for ship ar-1"),
+            1
+        );
+        assert_eq!(held(&c, "forgejo", &["ship".into()]), None);
+        assert_eq!(s.count("agent-queue grant-names"), 1);
+    }
+
+    #[test]
+    fn an_item_whose_grant_names_cannot_be_read_is_known_by_its_own() {
+        let s = Script::new();
+        s.on("agent-queue grant-names", 1, "x y\n", "");
+        assert_eq!(grant_names(&landing(&s, "")), ["ship"]);
+    }
+
+    #[test]
+    fn the_repo_a_scope_is_matched_on_is_the_prs_own_else_the_one_asked_for() {
+        let name = |pr_ref: &str, repo: &str| {
+            repo_name(&Ctx {
+                pr_ref: pr_ref.into(),
+                repo: repo.into(),
+                ..Ctx::default()
+            })
+        };
+        assert_eq!(name("o/r#42", "o/asked"), "r");
+        assert_eq!(name("forge.x/o/r#42", ""), "r");
+        assert_eq!(name("42", "o/asked"), "asked");
+    }
+
+    #[test]
+    fn a_failed_forge_read_is_the_pair_hold_only_for_a_dotfiles_pr_it_stands_for() {
+        let s = Script::new();
+        s.on(
+            "agent-hold check forgejo",
+            1,
+            "held: forgejo since 1 by x: down\n",
+            "",
+        );
+        let mut c = landing(&s, "");
+        assert_eq!(pair_held(&c, "listing", "no cache"), Ok(()));
+        assert_eq!(s.count("agent-hold check"), 0);
+        for repo in ["o/.dotfiles", "o/.dotfiles-private"] {
+            c.pr_ref = format!("{repo}#42");
+            let Err(Stop::Die(why)) = pair_held(&c, "listing", "no cache") else {
+                panic!("{repo} not refused");
+            };
+            assert!(
+                why.starts_with("listing failed while forgejo since 1 by x: down"),
+                "{why}"
+            );
+            assert!(why.contains("no cache"), "{why}");
+            assert!(
+                why.contains("agent-queue requeue ship --hold forgejo"),
+                "{why}"
+            );
+        }
+        // the item's own session is parked, as at the gate
+        s.env("AGENT_QUEUE_ITEM", "ship");
+        s.ok("agent-queue requeue ship --hold forgejo", "")
+            .ok("agent-queue set ship", "");
+        assert_eq!(pair_held(&c, "listing", ""), Err(Stop::Exit(6)));
     }
 }

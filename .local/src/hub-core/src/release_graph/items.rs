@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::{pr_ref, repo_key, Bare, Graph};
+use super::{pr_ref_written, repo_key, Bare, Graph};
 use crate::queue::Item;
 
 impl Graph<'_> {
@@ -13,14 +13,14 @@ impl Graph<'_> {
         let items = self.i.items;
         for (n, it) in items.iter().enumerate() {
             for word in it.pr_refs() {
-                let Some((repo, num)) = pr_ref(word) else {
+                let Some((repo, num)) = pr_ref_written(word) else {
                     continue;
                 };
                 let Some(repo) = repo.or_else(|| self.one_repo(it)) else {
                     continue;
                 };
                 // A PR two items name is the one that landed it: the item that says merged.
-                let key = (repo.clone(), num);
+                let key = self.pr_id(&repo, num);
                 let keep = self
                     .item_of
                     .get(&key)
@@ -29,7 +29,7 @@ impl Graph<'_> {
                     self.item_of.insert(key.clone(), n);
                 }
                 self.items_of.entry(key).or_default().push(n);
-                self.item_refs.push((n, repo, num));
+                self.item_refs.push((n, repo_key(&repo), num));
             }
         }
         self.index_bodies();
@@ -69,7 +69,7 @@ impl Graph<'_> {
             .map(|(n, it)| (it.slug.as_str(), n))
             .collect();
         for p in self.i.prs {
-            let key = (repo_key(&p.repo), p.number);
+            let key = self.pr_id(&p.repo, p.number);
             let named: Vec<usize> = p
                 .item_ids
                 .iter()
@@ -131,7 +131,7 @@ impl Graph<'_> {
 
     /// The items that name PR `n` of `repo`.
     fn naming(&self, repo: &str, n: u64) -> impl Iterator<Item = &Item> {
-        let at = self.items_of.get(&(repo_key(repo), n));
+        let at = self.items_of.get(&self.pr_id(repo, n));
         at.into_iter().flatten().map(|&i| &self.i.items[i])
     }
 }

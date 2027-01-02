@@ -15,7 +15,8 @@
 //! close-out reads the item's JSON, which in bash took jq, and a verb here is the same code the tests
 //! build. A `run:` command stays `bash -c`, since it is shell text the asker wrote.
 
-use crate::ask::sys::{run, with, Env, Opt, Ran};
+use crate::ask::sys::{with, Env};
+use crate::child::{run, Opt, Ran};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, or_empty as field, Value};
 /// A model resume not run while the runner is off: it runs once the runner is on.
@@ -458,7 +459,7 @@ fn file_item(q: &str, id: &str, project: &str, slug: &str, cmd: &str) -> Option<
 /// A fresh session id, lower case.
 fn new_sid() -> String {
     std::fs::read_to_string("/proc/sys/kernel/random/uuid")
-        .unwrap_or_else(|_| crate::ask::sys::run(&["uuidgen"], &Opt::quiet()).out)
+        .unwrap_or_else(|_| crate::child::run(&["uuidgen"], &Opt::quiet()).out)
         .trim()
         .to_lowercase()
 }
@@ -633,7 +634,7 @@ fn exit_of(s: std::io::Result<std::process::ExitStatus>) -> i32 {
         Ok(s) => s
             .code()
             .unwrap_or_else(|| 128 + s.signal().unwrap_or_default()),
-        Err(_) => crate::ask::sys::EX_NO_RUN,
+        Err(_) => crate::child::EX_NO_RUN,
     }
 }
 

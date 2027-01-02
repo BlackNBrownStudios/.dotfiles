@@ -357,9 +357,9 @@ pub fn probe_hosts(pass: &mut Pass) -> Result<i32, String> {
     pass.host_room.clear();
     let grants = std::thread::spawn(|| {
         let me = super::sys::own_tool();
-        crate::ask::sys::run(
+        crate::child::run(
             &[me.as_str(), "store", "bot-grants"],
-            &crate::ask::sys::Opt::default(),
+            &crate::child::Opt::default(),
         );
     });
     super::kickcycle::trainee_load(pass)?;

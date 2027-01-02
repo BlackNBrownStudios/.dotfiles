@@ -117,8 +117,8 @@ store_name() { if host_is_github "$1"; then printf '%s\n' "$2"; else printf '%s/
 # fleet_forge <verb> [args...] -- the Forgejo client, one copy of its rules: the fleet crate's
 # fleet-forge bin over agent-core's forge module (its verbs: .local/src/fleet/src/forge.rs). Every
 # function below is one call of it. The env seams it reads are exported to it here, since callers set
-# them as plain variables: SO_FORGEJO_HOSTS, AGENTCTL_CONF_DIR, FORGE_STATE_DIR, SO_CURL, SO_RBW,
-# SO_FORGEJO_ENTRY, SO_FORGEJO_GATE_WAIT and SO_FORGEJO_GATE_TRIES (a local 1 tries a proxy refusal
+# them as plain variables: SO_FORGEJO_HOSTS, AGENTCTL_CONF_DIR, FORGE_STATE_DIR, SO_CURL,
+# SO_FORGEJO_GATE_WAIT and SO_FORGEJO_GATE_TRIES (a local 1 tries a proxy refusal
 # once). A token so_forgejo_auth already read (SO_FORGEJO_TOKEN) goes on its stdin, never into an
 # environment. A link dotfiles-autopull has not built yet exits 127,
 # and says so (fleet-node ready names it too). A caller that branches on a rule's exit code treats a code
@@ -131,7 +131,7 @@ SO_FORGEJO_TOKEN=""
 fleet_forge() (
   bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-forge"
   [ -x "$bin" ] || { echo "fleet-forge is not built at $bin: cargo build --release --manifest-path ${bin%/bin/fleet-forge}/src/fleet/Cargo.toml (dotfiles-autopull builds it)" >&2; exit 127; }
-  export SO_FORGEJO_HOSTS AGENTCTL_CONF_DIR FORGE_STATE_DIR SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES
+  export SO_FORGEJO_HOSTS AGENTCTL_CONF_DIR FORGE_STATE_DIR SO_CURL SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES
   # A pipe, never a here-string: bash before 5.1 writes a here-string to a temp file.
   exec "$bin" "$@" < <(printf '%s\n' "${SO_FORGEJO_TOKEN-}")
 )
@@ -234,9 +234,8 @@ repo_fetch() { "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-cor
 # role fleet-worker sets on its clones does not answer there. On razer-laptop every
 # unity-core-playground recycle failed on External/asset-library, "could not read Username"
 # (2026-11-29, ar-3218). The empty value first drops the global `store` helper, so the token is never
-# saved to ~/.git-credentials, the role's own reason. Nothing without the worker's token file: the
-# workstation's store answers, and forgejo-token's rbw fallback is no source for a headless git, so
-# the helper turns it off. Appends to GIT_CONFIG_COUNT, as github_over_https does. Forgejo takes the
+# saved to ~/.git-credentials, the role's own reason. Nothing without the bot's token file.
+# Appends to GIT_CONFIG_COUNT, as github_over_https does. Forgejo takes the
 # token whatever the username. Fails, with so_forgejo_hosts's code, when the hosts cannot be read (an
 # unbuilt fleet-forge); host_creds says so and runs git anyway, so a GitHub fetch still pulls the fix.
 so_forgejo_git_env() {
@@ -245,7 +244,7 @@ so_forgejo_git_env() {
   hosts=$(so_forgejo_hosts) || return
   bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/forgejo-token"
   bin="'${bin//\'/\'\\\'\'}'"   # git runs the helper under sh: single quotes, never bash's $'..'
-  helper="!f() { [ \"\$1\" = get ] || return 0; t=\$(FORGEJO_TOKEN_RBW=false $bin) || return 1;"
+  helper="!f() { [ \"\$1\" = get ] || return 0; t=\$($bin) || return 1;"
   helper+=" printf 'username=token\\npassword=%s\\n' \"\$t\"; }; f"
   for host in $hosts; do
     export "GIT_CONFIG_KEY_$n=credential.https://$host.helper" "GIT_CONFIG_VALUE_$n="

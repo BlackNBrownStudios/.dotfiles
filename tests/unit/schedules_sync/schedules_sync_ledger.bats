@@ -496,13 +496,15 @@ lrow() {
   assert_output 0
   run grep -c 'argv: .* https://fj.test/api/v1/repos/o/fj/actions/tasks?limit=50&page=1 |' "$FJD/calls"
   assert_output 1
+  run grep -c 'argv: .* https://fj.test/api/v1/repos/o/fj/actions/runs?run_number=4&page=1 |' "$FJD/calls"
+  assert_output 1
   run jq '.repos' "$STATE"
   assert_output '[]'
 }
 
 @test "forgejo: no token still reads a public repo; a private one is errored, naming the missing token" {
   fj_list o/fj o/private
-  touch "$FJD/locked"
+  rm "$HOME/.config/forgejo/token"
   fj_page "$(fj_task 7 4 success 2025-11-06T11:00:00Z)" | fj_serve 1
   fj_run 4 2025-11-06T11:00:00Z
   run "$SUBJECT"
@@ -512,18 +514,6 @@ lrow() {
   assert_output 0
   run jq -sc 'map([.repo, .id])' "$LEDGER"
   assert_output '[["o/fj",4]]'
-}
-
-@test "forgejo: a fleet worker's token file answers when rbw does not (a worker has none)" {
-  fj_list o/fj
-  touch "$FJD/locked"
-  mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
-  fj_page "$(fj_task 7 4 success 2025-11-06T11:00:00Z)" | fj_serve 1
-  fj_run 4 2025-11-06T11:00:00Z
-  run "$SUBJECT"
-  assert_success
-  run grep -c 'stdin: header = "Authorization: token worker-tok"' "$FJD/calls"
-  refute_output 0
 }
 
 @test "forgejo: a read the bouncer refuses (a plain Forbidden) is sent again; out of tries it names the proxy; Forgejo's own 403 is not sent again" {
@@ -625,7 +615,7 @@ lrow() {
   run jq -sc 'map([.id, .status, .ended_at])' "$LEDGER"
   assert_output '[[4,"completed","2025-11-06T10:05:00Z"]]'
   # the next pass keeps the recorded end and asks the run no more
-  rm "$FJD/$(echo 'repos/o/fj/actions/runs?run_number=4' | tr '/?&=' '____')"
+  rm "$FJD/$(echo 'repos/o/fj/actions/runs?run_number=4&page=1' | tr '/?&=' '____')"
   run "$SUBJECT"
   assert_success
   run grep -c 'run_number=4' "$FJD/calls"

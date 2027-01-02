@@ -311,4 +311,25 @@ mod tests {
         assert_eq!(closed.len(), 1);
         assert_eq!(closed[0].pid, "1", "the most recently used of the profile");
     }
+
+    #[test]
+    fn a_browsers_last_use_is_its_newest_profile_write_not_its_start() {
+        let s = Scratch::new("browsers-written");
+        let (root, proc) = (s.0.join("ms-playwright"), s.0.join("proc"));
+        write(
+            &proc.join("31/cmdline"),
+            &format!("firefox\0-profile\0{}/mcp-used\0", root.display()),
+        );
+        let at = |file: &str, secs: u64| {
+            let f = root.join("mcp-used").join(file);
+            write(&f, "");
+            let f = std::fs::File::options().write(true).open(&f).unwrap();
+            f.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                .unwrap();
+        };
+        at("places.sqlite", 1_700_000_000);
+        at("places.sqlite-wal", 1_700_000_600);
+        let got = list(&proc, root.to_str().unwrap(), euid());
+        assert_eq!(got[0].act, 1_700_000_600);
+    }
 }

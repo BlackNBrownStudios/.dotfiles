@@ -1,12 +1,12 @@
 //! Which items only the tools lease holder may start (pace.sh): it has the cluster login, the fleet ssh
-//! aliases and the human's forge token.
+//! aliases and the human's stored git login.
 
 use super::pace::{cluster_login, has_tag, words_name};
 use super::stack::cut_dir;
-use super::trainee_gate::repo_path;
 use super::{grants, key_text, sys};
 use crate::dispatch_constants::setting;
 use crate::hosts::lease_holder;
+use crate::repo_path;
 use fleet_base::json::Value;
 
 const CLUSTER: &str = "cluster login";

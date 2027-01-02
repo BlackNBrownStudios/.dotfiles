@@ -3,7 +3,7 @@
 //! commits. `store-sync-age --peers` reads it. On 2026-12-31 `sessions/dotfiles/sessions.jsonl` alone stored 34 GiB in
 //! a day, and the forge's nightly gc was the first thing to show it (ar-12696).
 
-use crate::sessions::gitfacts::git_stdin;
+use crate::child::git_stdin;
 use agent_core::forge::remote::git_cmd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

@@ -79,9 +79,34 @@ pub fn unlisted(key: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn a_cause_keeps_to_notes_alphabet() {
         assert_eq!(cause("h.x/o/a b--c"), "ledger:h.x/o/a_b-_c:unlisted");
+    }
+
+    #[test]
+    fn a_repo_the_ledger_reads_retires_its_row_and_one_it_does_not_files_it() {
+        let s = Script::new();
+        s.ok("notes ptask agent-runtime --owner agent ", "");
+        listed("o/a");
+        assert_eq!(
+            s.log(),
+            ["notes ptask agent-runtime --owner agent retire --origin agent-land --within ledger:o/a:unlisted --keep"]
+        );
+        unlisted("o/a");
+        assert_eq!(s.count("--owner agent add --why runtime-fault fix(ledger): o/a is in no schedules-sync repos list"), 1);
+        assert_eq!(
+            s.count("--origin agent-land --cause ledger:o/a:unlisted"),
+            1
+        );
+    }
+
+    #[test]
+    fn the_agent_store_files_no_row() {
+        let s = Script::new();
+        unlisted("o/.agent");
+        assert!(s.log().is_empty());
     }
 }

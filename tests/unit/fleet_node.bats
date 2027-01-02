@@ -529,15 +529,17 @@ exit 2
   assert_line --partial "agent-usage cannot say where its Langfuse key is"
 }
 
-@test "a Forgejo token is asked of forgejo-token, so one in rbw counts and none at all is a need" {
+@test "a Forgejo token is asked of forgejo-token, so the token file counts, and with none an rbw entry is still a need" {
   lease_ready_all
   unset FORGEJO_TOKEN
-  run "$FLEET_NODE" ready
-  assert_failure 1
-  assert_output --partial "forgejo-token finds no Forgejo token"
   printf '#!/bin/sh
 [ "$1" = get ] && echo fj-from-rbw
 ' >"$SANDBOX/bin/rbw"
+  export FORGEJO_TOKEN_FILE="$SANDBOX/forgejo-token"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "forgejo-token finds no Forgejo token"
+  echo fj-from-file >"$FORGEJO_TOKEN_FILE"
   run "$FLEET_NODE" ready
   assert_success
   assert_output ''

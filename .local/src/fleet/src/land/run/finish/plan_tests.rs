@@ -319,3 +319,20 @@ fn the_dry_run_names_the_plans_rows_on_its_last_phase_only_3466() {
         "# Plan\n\nSuperseded by #7\nrows: ucp-134\n## Phases\n- [ ] 1. first\n- [ ] 2. last\n";
     assert!(at("superseded.md", superseded).is_empty());
 }
+
+#[test]
+fn only_a_full_landing_that_joins_no_done_item_closes_it() {
+    let c = Script::new();
+    let mut l = landed(&c, "fix", "{}", "", "");
+    for (partial, done_as, closes) in [
+        (false, "", true),
+        (true, "", false),
+        (false, "more", false),
+        (false, "again", false),
+        (true, "more", false),
+    ] {
+        l.c.partial = partial;
+        l.c.done_as = done_as.into();
+        assert_eq!(l.closes(), closes, "partial {partial}, {done_as:?}");
+    }
+}

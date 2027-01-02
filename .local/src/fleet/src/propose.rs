@@ -500,7 +500,7 @@ impl Store {
     fn apply(&self, r: &Value) -> Result<String, String> {
         if r.at("verb").as_str() == Some("mem0") {
             let arg = r.at("arg").text();
-            let o = crate::ask::sys::Opt {
+            let o = crate::child::Opt {
                 capture_err: true,
                 ..Default::default()
             };
@@ -620,8 +620,8 @@ impl Store {
             .arg(format!(
                 "accept={does}|reject=drop it, it is not proposed again"
             ))
-            .arg("--context")
-            .arg(context)
+            .args(["--context", &context])
+            .args(["--agent", "agent-propose"])
             .args(["--resume", "run: agent-propose answered", "--"])
             .arg(q)
             .stderr(Stdio::piped());

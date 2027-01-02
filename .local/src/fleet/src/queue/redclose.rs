@@ -221,7 +221,7 @@ enum Said {
 /// line saying under whom (ar-5973). First, never refusing: an item that took over another red's cause (fix-red
 /// section 6 tags it cause:) resolves that red's watch with this PR too, so a watch probed daily reads the fix now
 /// (ar-9891); and an item adopt-prs filed (tag adopt) rechecks each of ADOPT_WATCHES, so the watch drops the PR it
-/// owned now (ar-9842); a recheck, since that merge is no fix of the watch. A failed unit's red refuses (redclose/unit.rs).
+/// owned now (ar-9842); a recheck, since that merge is no fix of the watch. A failed unit's fix refuses, red tag or not (redclose/unit.rs).
 /// Returns the refusal, if any, and the notes.
 fn watch_gate(
     item: &Value,
@@ -243,7 +243,7 @@ fn watch_gate(
             });
         }
     }
-    if let Some(why) = unit::gate(&tags, &json_red(item).1, p, &mut said) {
+    if let Some(why) = unit::gate(&json_red(item).1, p, &mut said) {
         return (Some(why), said);
     }
     if own.is_empty() {

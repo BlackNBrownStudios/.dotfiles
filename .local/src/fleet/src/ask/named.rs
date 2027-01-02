@@ -10,7 +10,8 @@ use super::board::task_row;
 use super::deliver::answer_row;
 use super::due::{project_codes, rows_named};
 use super::route::board_of;
-use super::sys::{self, Env, Opt};
+use super::sys::{self, Env};
+use crate::child::{self, Opt};
 use agent_core::asks::{leads_with_reopen, Ask};
 
 /// Every row `text` names right after a leading "reopen" (`rows_named`'s ids for the tracker
@@ -85,7 +86,7 @@ pub(super) fn board_of_row(ask: &Ask, row: &str) -> String {
 }
 
 /// `notes [--profile p] ptask <row's board> --owner agent <more...> <row>`.
-fn ptask(ask: &Ask, more: &[&str], row: &str) -> sys::Ran {
+fn ptask(ask: &Ask, more: &[&str], row: &str) -> child::Ran {
     let board = board_of_row(ask, row);
     let mut w = vec!["notes"];
     let profile = ask.get("profile");
@@ -99,8 +100,8 @@ fn ptask(ask: &Ask, more: &[&str], row: &str) -> sys::Ran {
 }
 
 /// Run `w`, its output and stderr captured, printing nothing.
-fn quiet_run(w: &[&str]) -> sys::Ran {
-    sys::run(
+fn quiet_run(w: &[&str]) -> child::Ran {
+    child::run(
         w,
         &Opt {
             quiet: true,
@@ -111,7 +112,7 @@ fn quiet_run(w: &[&str]) -> sys::Ran {
 }
 
 /// The last line a failed child printed, stderr first.
-fn why_not(r: &sys::Ran) -> String {
+fn why_not(r: &child::Ran) -> String {
     format!("{}\n{}", r.out, r.err)
         .lines()
         .rev()

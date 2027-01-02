@@ -1,9 +1,8 @@
 //! Stage prompt rendering and the landing arguments a review inherits.
 
 use super::Ask;
-use crate::dispatch::sys::split_ref;
-use crate::dispatch::{key_text, shell_text};
-use fleet_base::json::Value;
+use crate::forge_pr::split_ref;
+use fleet_base::json::{key_text, shell_text, Value};
 
 /// ` --plan <file> --phase '<line>'` when the item holds one open phase of a plan, else nothing.
 pub fn plan_land_args(it: &Value) -> String {

@@ -406,4 +406,15 @@ mod tests {
         assert_eq!(clean(&row(r#""""#)), None);
         assert_eq!(clean(&row(r#""ok""#)), Some("ok"));
     }
+
+    #[test]
+    fn only_an_opencode_eval_is_a_gateway_run() {
+        let run = |harness: &str, sid: &str| {
+            let r = format!(r#"{{"harness":"{harness}","session_id":"{sid}"}}"#);
+            gateway_run(&fleet_base::json::parse(&r).unwrap())
+        };
+        assert!(run("opencode", "ses_eval1"));
+        assert!(!run("opencode", "ses_1"));
+        assert!(!run("claude", "ses_eval1"));
+    }
 }

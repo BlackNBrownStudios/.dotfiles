@@ -17,7 +17,7 @@ use super::picks::{day_rows, unjudged_rows};
 use super::promote::{self, Rules};
 use super::sys;
 use super::{active, ledgers, snap, verbs};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
 use crate::queue::itemevent::chain_event;
 use fleet_base::call::{need, say, Call};
