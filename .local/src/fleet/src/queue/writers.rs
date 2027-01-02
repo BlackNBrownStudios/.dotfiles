@@ -953,4 +953,12 @@ mod tests {
             at_date("at:2026-12-08T12:00") && !at_date("at:2026-12-08") && !at_date("at:12:00")
         );
     }
+
+    #[test]
+    fn an_add_with_dispatch_running_is_held_by_nothing() {
+        let sc = fleet_base::test_util::calls::Script::new();
+        sc.ok("agent-hold", "").ok("systemctl", "");
+        let s = Scratch::new("dispatch-held-none");
+        assert_eq!(dispatch_held(&world(&s), "a", false), None);
+    }
 }

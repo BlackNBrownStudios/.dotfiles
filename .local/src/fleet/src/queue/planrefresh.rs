@@ -394,4 +394,23 @@ mod tests {
         let (_, board) = world(&s, LONG, LONG, "doing");
         assert!(plans_named(&board).is_empty());
     }
+
+    #[test]
+    fn a_skipped_row_is_left_and_a_renumbered_line_is_not_an_edited_one() {
+        let s = Scratch::new("planrefresh-skip");
+        let n = Fake::new(&[("edit", 0, "")]);
+        let (planf, board) = world(&s, LONG, "the 12 functions", "open");
+        let (items, _) = planrun::items(&planf).unwrap();
+        let skip = HashSet::from(["ar-9".to_string()]);
+        assert_eq!(
+            refresh(&n, &board, &planf, &items, &skip, false),
+            Done::default()
+        );
+        // The row was filed as P1, and the plan's line with its mark now reads P2.
+        let (planf, board) = world(&s, LONG, LONG, "open");
+        let text = std::fs::read_to_string(&planf).unwrap();
+        std::fs::write(&planf, text.replace("P1 ", "P2 ")).unwrap();
+        assert_eq!(pass(&n, &planf, &board, false), Done::default());
+        assert_eq!(n.count("edit"), 0);
+    }
 }

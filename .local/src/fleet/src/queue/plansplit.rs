@@ -298,4 +298,19 @@ mod tests {
             ("lv-30", vec!["after/lv-10".to_string()])
         );
     }
+
+    #[test]
+    fn a_row_with_no_id_is_no_waiter() {
+        let board = json::parse(
+            r#"{"rows":[{"id":"","state":"open","tags":["after/lv-9"]},{"state":"open","tags":["after/lv-9"]}]}"#,
+        )
+        .unwrap();
+        let got = waiters(
+            &map(&[("lv-9", "2 3")]),
+            &map(&[("lv-9", "2"), ("lv-10", "3")]),
+            &[part("2", Some("lv-9")), part("3", Some("lv-10"))],
+            &board,
+        );
+        assert_eq!(got, vec![]);
+    }
 }

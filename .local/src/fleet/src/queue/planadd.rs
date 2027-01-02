@@ -381,4 +381,20 @@ mod tests {
         assert!(picked("P2-b").is_err());
         assert!(picked("P").is_err());
     }
+
+    #[test]
+    fn a_plan_added_from_its_row_takes_the_row_and_any_other_source_stays() {
+        let of = |from: &str| {
+            let mut a = add::Args {
+                from: from.into(),
+                ..add::Args::default()
+            };
+            (plan_row_of(&mut a), a.from)
+        };
+        let pair = |id: &str, from: &str| (id.to_string(), from.to_string());
+        assert_eq!(of("board:ar:ar-9"), pair("ar-9", "auto:plan-row"));
+        for from in ["board::ar-9", "board:ar:", "human"] {
+            assert_eq!(of(from), pair("", from));
+        }
+    }
 }

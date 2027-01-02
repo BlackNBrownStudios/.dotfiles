@@ -843,6 +843,8 @@ fn probe(p: &dyn Progs, verb: &str, w: &str, pr: &str, errored: bool) -> (i32, S
 }
 
 #[cfg(test)]
+mod read_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;
@@ -1256,23 +1258,6 @@ mod tests {
         let err =
             item(r#"{"tags":"red watch","task":"check(watch): qa errored since 2026-12-31"}"#);
         assert!(json_errored(&err) && !json_errored(&titled));
-    }
-
-    #[test]
-    fn item_watch_reads_either_title_shape_and_nothing_else() {
-        let t = "check(watch): board-chain tripped";
-        assert_eq!(
-            item_watch("red watch cause:ab", t).as_deref(),
-            Some("board-chain")
-        );
-        let row = "fix(tests): flake-json-stale flipped red 2026-11-30, expected: -";
-        assert_eq!(
-            item_watch("red watch", row).as_deref(),
-            Some("flake-json-stale")
-        );
-        // NEGATIVE CONTROL: no red tag, or a title no watch red has, names nothing
-        assert_eq!(item_watch("watch", t), None);
-        assert_eq!(item_watch("red", "fix(hold): liveness-1 went red"), None);
     }
 
     #[test]

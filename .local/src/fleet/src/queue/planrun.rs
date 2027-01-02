@@ -1216,4 +1216,103 @@ mod tests {
             assert!(out.contains(&format!("<!-- row:{id} -->")), "{out}");
         }
     }
+
+    /// A [`Run`] over an empty queue in `s`, handed to `f`.
+    fn with_run<T>(s: &fleet_base::test_util::Scratch, f: impl FnOnce(&mut Run) -> T) -> T {
+        let set = add::Setting::with_tools(s.0.join("q"), s.0.join("bin"));
+        std::fs::create_dir_all(s.0.join("q/queued")).unwrap();
+        let (caller, args) = (Caller::parse(""), Args::default());
+        let n = super::super::storytest::Fake::new(&[]);
+        f(&mut Run::new(
+            (&set, &caller, &args, ""),
+            &n,
+            "/p/plan.md",
+            "",
+            "",
+            &[],
+        ))
+    }
+
+    fn queued(s: &fleet_base::test_util::Scratch, slug: &str, head: &str) {
+        fleet_base::test_util::write(
+            &s.0.join(format!("q/queued/1-{slug}.md")),
+            &format!("slug: {slug}\n{head}---\nbrief\n"),
+        );
+    }
+
+    #[test]
+    fn a_plan_with_every_box_settled_is_finished_and_one_with_no_phases_is_an_error() {
+        let phase = |st: &str| plan::Phase::new(st.into(), "P1 one".into(), Value::Num(1.0));
+        assert_eq!(
+            Run::no_phases(&[phase("done")], "/none/plan.md"),
+            addrun::EX_FINISHED
+        );
+        assert_ne!(Run::no_phases(&[], "/none/plan.md"), addrun::EX_FINISHED);
+        assert_ne!(
+            Run::no_phases(&[phase("open")], "/none/plan.md"),
+            addrun::EX_FINISHED
+        );
+    }
+
+    #[test]
+    fn a_kept_phase_starts_with_the_plan_only_under_its_own_slug() {
+        let s = fleet_base::test_util::Scratch::new("planrun-kept");
+        with_run(&s, |r| {
+            queued(&s, "pl-p1", "");
+            r.kept_holder("pl-p1", "other", "1");
+            assert!(r.added.is_empty(), "another item holds it");
+            r.kept_holder("pl-p2", "pl-p2", "2");
+            assert!(r.added.is_empty(), "it is not queued");
+            r.kept_holder("pl-p1", "pl-p1", "1");
+            assert_eq!(r.added, ["pl-p1"]);
+        });
+    }
+
+    #[test]
+    fn a_phases_row_is_the_one_filed_for_it_else_its_items_own() {
+        let s = fleet_base::test_util::Scratch::new("planrun-row-of");
+        let row = |id: &str, prof: &str, lane: &str| {
+            Some((id.to_string(), prof.to_string(), lane.to_string()))
+        };
+        with_run(&s, |r| {
+            assert_eq!(r.row_of_phase("pl-p1"), None);
+            queued(&s, "pl-p2", "row: ar:ar-2\nprofile: home\nowner: agent\n");
+            assert_eq!(r.row_of_phase("pl-p2"), row("ar:ar-2", "home", "agent"));
+            r.board = fleet_base::json::parse(
+                r#"{"rows":[{"id":"ar-1","project":"ar","profile":"work","owner":"me"}]}"#,
+            );
+            r.rowof.insert("pl-p1".into(), "ar-1".into());
+            assert_eq!(r.row_of_phase("pl-p1"), row("ar:ar-1", "work", "me"));
+            assert_eq!(r.row_where("ar-7"), Default::default(), "no such row");
+        });
+    }
+
+    #[test]
+    fn a_phase_another_item_holds_counts_and_is_not_filed_again() {
+        let s = fleet_base::test_util::Scratch::new("planrun-held-phase");
+        with_run(&s, |r| {
+            r.holder.insert("pl-p1".into(), "other".into());
+            let row = Row {
+                slug: "pl-p1".into(),
+                phases: "1".into(),
+                ..Row::default()
+            };
+            let mut t = Tally {
+                n: 0,
+                skipped: 0,
+                held: 0,
+                total: 1,
+            };
+            assert_eq!(r.queue_row(&row, &mut t, "", None), Ok(()));
+            assert_eq!((t.n, t.skipped), (1, 0));
+            assert!(r.added.is_empty() && r.filed.is_empty());
+        });
+    }
+
+    #[test]
+    fn a_plan_that_added_nothing_starts_nothing() {
+        let _no_program_runs = fleet_base::test_util::calls::Script::new();
+        let s = fleet_base::test_util::Scratch::new("planrun-start-none");
+        assert_eq!(with_run(&s, |r| r.start()), Ok(()));
+    }
 }

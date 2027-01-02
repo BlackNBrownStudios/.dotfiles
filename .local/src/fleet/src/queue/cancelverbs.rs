@@ -1133,4 +1133,90 @@ mod tests {
         assert_eq!(values("{\"a\":1}\n{\"a\":2}\n").len(), 2);
         assert!(values("").is_empty());
     }
+
+    #[test]
+    fn a_drop_takes_one_proof_and_evidence_needs_its_why() {
+        let read = |words: &str| {
+            let a: Vec<String> = words.split(' ').map(String::from).collect();
+            drop_args(&a)
+        };
+        let a = read("x --why gone --as moot").ok().unwrap();
+        assert_eq!((a.why.as_str(), a.as_.as_str()), ("gone", "moot"));
+        let a = read("x --dup-of t --why same").ok().unwrap();
+        assert_eq!((a.twin.as_str(), a.why.as_str()), ("t", "same"));
+        for bad in [
+            "x --as gone",
+            "x --why",
+            "x --bogus y",
+            "x --ask a --quote q",
+            "x --dup-of t --done-by o/r#1 --why w",
+            "x --dup-of t --why w --as moot",
+            "x --dup-of t",
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn one_quote_cancels_one_item() {
+        let s = Scratch::new("cancel-quote");
+        let claim = |slug: &str, quote: &str| quote_claim(&s.0, slug, quote);
+        assert_eq!(claim("a", "stop it"), Ok(()));
+        assert_eq!(claim("a", "stop it"), Ok(()), "the same item again");
+        assert!(claim("b", "stop it").is_err());
+        assert_eq!(claim("b", "other words"), Ok(()));
+    }
+
+    #[test]
+    fn an_item_with_a_window_of_its_own_closes_that_window_and_not_the_session() {
+        let s = Scratch::new("cancel-window");
+        let (bin, log) = (s.0.join("bin"), s.0.join("calls.log"));
+        agent_core::exec_stub::write_exec(
+            &bin.join("tmux-close"),
+            &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display()),
+        );
+        let w = world(&s);
+        let dest = item(&w, "done", "w1", "");
+        let owned = Owned {
+            server: "lab".into(),
+            session: "shared".into(),
+            window: "@3".into(),
+            host: this_host(),
+            origin: "run".into(),
+            started: "2026-12-31T20:29:56Z".into(),
+            was: "running".into(),
+        };
+        owned.close(&Setting::with_tools(s.0.join("q"), bin), Path::new(&dest));
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap_or_default(),
+            "-L lab window @3\n"
+        );
+    }
+
+    #[test]
+    fn a_dead_holds_cause_is_the_root_items_own_else_who_closed_it_and_why() {
+        let s = Scratch::new("cancel-dead-cause");
+        let w = world(&s);
+        let closed = |slug: &str, more: &str| {
+            fleet_base::test_util::write(
+                &w.dir.join(format!("done/2026-12-01/1-1-{slug}.md")),
+                &format!(
+                    "slug: {slug}\nstatus: cancelled\nfinished: 2026-12-01T00:00:00Z\n{more}---\n"
+                ),
+            );
+        };
+        closed("c", "cancelled_by: reap\ncancel_why: moot\n");
+        closed(
+            "d",
+            "cancel_cause: the plan was dropped\ncancelled_by: reap\n",
+        );
+        let cause = |after: &str| {
+            let f = item(&w, "queued", "x", &format!("after: {after}\n"));
+            dead_cause(&w, Path::new(&f))
+        };
+        assert_eq!(cause("c"), "after c closed cancelled by reap: moot");
+        assert_eq!(cause("d"), "the plan was dropped");
+        item(&w, "running", "live", "");
+        assert_eq!(cause("live"), "", "nothing it waits on is dead");
+    }
 }

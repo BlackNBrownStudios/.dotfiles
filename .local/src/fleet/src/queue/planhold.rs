@@ -899,4 +899,10 @@ mod tests {
     fn a_file_name_is_quoted_for_a_pattern() {
         assert_eq!(quote("a.b"), "a\\.b");
     }
+
+    #[test]
+    fn a_started_row_no_item_works_names_the_command_that_frees_it() {
+        let m = no_item_works("game", "gm-9");
+        assert!(m.contains("notes ptask game unstart gm-9"), "{m}");
+    }
 }
