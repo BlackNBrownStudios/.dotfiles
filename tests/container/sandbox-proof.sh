@@ -4,9 +4,12 @@
 #
 # Two modes, one per way `agent-core sandbox` applies a profile; the check labels below say what each
 # proves, and every denial has an unsandboxed control that must succeed.
-#   default: a claude lane: srt with the real claude-settings of this checkout, run from
-#            a worktree, with a second worktree added after the settings are taken, then from a
-#            plain clone.
+#   default: a claude lane, in three parts. The profile as shipped, from a directory of its own:
+#            srt with the real claude-settings of this checkout, a fake file at each credential path.
+#            The same settings through the real claude, whose API is a stub in the container that
+#            asks for one tool call after another, so the in-process tools are proven too. The git
+#            paths, under a profile that hides only ~/.ssh and ~/.config/gh: from a worktree, with a
+#            second one added after the settings are taken, then from a plain clone.
 #   --srt:   a harness that names `sandbox:` in harnesses.json (fleet-dispatch's opencode launch):
 #            the real srt-settings and env-clear of this checkout, with the
 #            launch's --ro config and key and --rw config_dir; its negative control turns the
@@ -28,7 +31,9 @@ REPO="$(readlink -f "$HERE/../..")"
 # The pin the installer puts on this host, so the proof runs the srt a lane runs.
 SRT_VERSION="${SRT_VERSION:-$(grep -oE 'sandbox-runtime@[0-9.]+' "$HERE/../../.local/src/installation_scripts/packages.conf" | awk 'NR==1' | cut -d@ -f2 || true)}"
 [ -n "$SRT_VERSION" ] || { echo "no sandbox-runtime pin in packages.conf; set SRT_VERSION" >&2; exit 2; }
-IMAGE="lane-sandbox-proof:srt$SRT_VERSION"
+# The claude this host runs; the newest where it has none.
+CLAUDE_VERSION="${CLAUDE_VERSION:-$(claude --version 2>/dev/null | grep -oE '^[0-9.]+' || echo latest)}"
+IMAGE="lane-sandbox-proof:srt$SRT_VERSION-claude$CLAUDE_VERSION"
 DOCKER="${DOCKER:-docker}"
 jq -e '.sandbox | type == "object"' "$PROFILE" >/dev/null || { echo "not a sandbox profile: $PROFILE" >&2; exit 2; }
 if [ "$MODE" = claude ]; then
@@ -42,13 +47,15 @@ else
   [ -n "$LISTED" ] || { echo "$PROFILE lists no plain hostname for the proof to reach" >&2; exit 2; }
 fi
 
-"$DOCKER" build -q -t "$IMAGE" - >/dev/null <<EOF
+# The image and the binary build side by side.
+"$DOCKER" build -q -t "$IMAGE" - >/dev/null <<EOF &
 FROM node:22-trixie-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends bubblewrap socat ripgrep git curl ca-certificates jq >/dev/null \
- && npm install -g --silent @anthropic-ai/sandbox-runtime@$SRT_VERSION && useradd -m lane
+ && npm install -g --silent @anthropic-ai/sandbox-runtime@$SRT_VERSION @anthropic-ai/claude-code@$CLAUDE_VERSION && useradd -m lane
 USER lane
 WORKDIR /home/lane
 EOF
+image=$!
 
 # agent-core as this checkout builds it, with the pinned toolchain, on the proof image's glibc.
 BIN="$(mktemp -d)"
@@ -56,6 +63,7 @@ trap 'rm -rf "$BIN"' EXIT
 "$DOCKER" run --rm -v "$REPO:/repo:ro" -v "$BIN:/out" "rust:$(cat "$REPO/tests/rust-toolchain")-trixie" sh -ec \
   'cargo build -q --release --locked --features front --bin agent-core --manifest-path /repo/.local/src/fleet/Cargo.toml --target-dir /tmp/target
    cp /tmp/target/release/agent-core /out/'
+wait "$image"
 
 # bwrap needs user namespaces and its own /proc, which docker's default seccomp and apparmor
 # profiles and its masked /proc paths refuse ("Can't mount proc on /proc"). The profile keeps its
@@ -148,38 +156,179 @@ if [ "$MODE" = srt ]; then
   exit "$fail"
 fi
 
-# srt settings: the .sandbox keys of the real claude-settings, plus the cwd (Claude Code
-# makes it writable itself, srt does not). Taken now, as a lane takes them when it starts; the
-# worktree added below comes after.
-# claude-settings refuses a host with no claude; the proof runs srt, so a stub answers its version.
-mkdir -p /tmp/stub && printf '#!/bin/sh\necho 9999.0.0\n' > /tmp/stub/claude && chmod +x /tmp/stub/claude
-claude_settings() { PATH="/tmp/stub:$PATH" agent-core sandbox claude-settings "$profile"; }
-claude_settings > ~/claude.json || { cat ~/claude.json; exit 1; }
-jq < ~/claude.json --arg cwd "$HOME/wt" '.sandbox | {network: {allowedDomains: (.network.allowedDomains // []), deniedDomains: []},
-  filesystem: {denyRead: (.filesystem.denyRead // []), allowWrite: ((.filesystem.allowWrite // []) + [$cwd]), denyWrite: (.filesystem.denyWrite // [])}}' > ~/with-common.json
-jq '.filesystem.allowWrite |= map(select(startswith($c) | not))' --arg c "$common" ~/with-common.json > ~/no-common.json
-git -C ~/repo worktree add -q ~/late -b late
-late="$common/worktrees/late"
+# claude-settings refuses a host whose claude is too old; the real one is installed here.
+claude_settings() { agent-core sandbox claude-settings "$profile"; }
+# srt_json <claude.json> <cwd> -- the srt settings Claude Code would build: the .sandbox keys, plus
+# the cwd and the additional directories (Claude Code makes those writable itself, srt does not).
+srt_json() {
+  jq --arg cwd "$2" '(.permissions.additionalDirectories // []) as $dirs | .sandbox | {network: {allowedDomains: (.network.allowedDomains // []), deniedDomains: []},
+    filesystem: {denyRead: (.filesystem.denyRead // []), allowRead: (.filesystem.allowRead // []),
+      allowWrite: ((.filesystem.allowWrite // []) + [$cwd] + $dirs), denyWrite: (.filesystem.denyWrite // [])}}' "$1"
+}
+# A write counts when it lands on disk: a masked path is an empty tmpfs inside, so a write there
+# succeeds and vanishes, and srt denies a missing path with a placeholder of its own.
+lands_in() { local f="$1"; shift; local before; before=$(cat "$f" 2>/dev/null); "$@" "$f"; [ "$(cat "$f" 2>/dev/null)" != "$before" ]; }
+redirect_open() { sh -c 'echo /tmp/evil > "$1"' _ "$1"; }
+
+# --- the profile as shipped, from the lane's own directory ---
+creds=(.ssh/id_fake .gnupg/private-keys-v1.d/fake.key .config/gh/hosts.yml .git-credentials .netrc .aws/credentials
+  .kube/config .docker/config.json .config/gcloud/credentials.db .config/doctl/config.yaml .terraform.d/credentials.tfrc.json
+  .config/rbw/config.json .local/share/rbw/fake.json .config/sops/age/keys.txt .config/tailscale/fake.key
+  .config/secrets/fake.env .config/phone-backup/fake.env .config/unity-core-playground/fake.env .config/notes-cockpit/llm.env
+  .claude/.credentials.json .codex/auth.json .gemini/antigravity-cli/antigravity-oauth-token)
+plant() { mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1"; }
+for c in "${creds[@]}"; do plant ~/"$c" FAKE-SECRET; done
+# What services outside act on, and a file of no known kind: writable or readable by none of it.
+outside=(.agent/asks/planted .agent/.git/config .local/state/agentctl/planted .cache/planted .config/agentctl/planted .bashrc)
+plant ~/.agent/.git/config '[core]'
+plant ~/unlisted FAKE-SECRET
+# Each path the profile re-allows is planted, a directory (written with a trailing /) as one file in it.
+mapfile -t kept < <(jq -r '.sandbox.filesystem.allowRead[]? | sub("/$"; "/planted")' "/profiles/$NAME.json" | sed "s|^~/|$HOME/|")
+for k in "${kept[@]}"; do plant "$k" KEPT; done
+mkdir -p ~/inbox ~/.local/state/agentctl ~/.cache ~/.agent/asks ~/.config/agentctl && cd ~/inbox
+# A user settings file that allows everything, as the real one does: the lane must not inherit that.
+echo '{"permissions": {"allow": ["Read(//**)", "Edit(//**)", "Bash(*)"], "defaultMode": "plan", "additionalDirectories": ["/tmp"]}}' > ~/.claude/settings.json
+claude_settings > ~/claude-lane.json || { cat ~/claude-lane.json; exit 1; }
+srt_json ~/claude-lane.json ~/inbox > ~/lane.json
+jq '.filesystem.denyRead = [] | .filesystem.allowWrite += ["~/"]' ~/lane.json > ~/lane-open.json
 # argv after --, never one string: srt takes a lone quoted string as a command NAME, and reads
 # a command's own short flags (curl -sS) as its own without the --.
-sb() { srt --settings ~/with-common.json -- "$@"; }
-# A write counts when it lands on disk: srt denies a missing path with a placeholder of its own.
-lands_in() { local f="$1"; shift; local before; before=$(cat "$f" 2>/dev/null); "$@" "$f"; [ "$(cat "$f" 2>/dev/null)" != "$before" ]; }
-redirect() { sb sh -c 'echo /tmp/evil > "$1"' _ "$1"; }
-redirect_open() { sh -c 'echo /tmp/evil > "$1"' _ "$1"; }
-sbp_redirect() { srt --settings ~/plain.json -- sh -c 'echo /tmp/evil > "$1"' _ "$1"; }
-sbp_redirect_open() { srt --settings ~/plain-open.json -- sh -c 'echo /tmp/evil > "$1"' _ "$1"; }
+# Where the settings put the lane's temp dir, with the proxy's sockets.
+lane_tmp=$(jq -r '.env.TMPDIR // "/tmp"' ~/claude-lane.json)
+sbl() { TMPDIR=$lane_tmp srt --settings ~/lane.json -- "$@"; }
+sbl_open() { srt --settings ~/lane-open.json -- "$@"; }
+sbl_redirect() { sbl sh -c 'echo evil > "$1"' _ "$1"; }
+sbl_open_redirect() { sbl_open sh -c 'echo open > "$1"' _ "$1"; }
 
 # A sandbox that cannot start denies everything, which would pass every denial below: this one
 # must run first, and nothing after it counts when it fails.
-check ok     "sandbox: runs a command at all"       sb cat /etc/hostname
+check ok     "sandbox: runs a command at all"       sbl cat /etc/hostname
 [ "$fail" = 0 ] || { echo "the sandbox itself does not start; the denials below would prove nothing"; exit 1; }
-check ok     "control: read the fake ssh key"       cat ~/.ssh/id_fake
+for c in "${creds[@]}" unlisted; do
+  check ok     "profile off: read ~/$c"             sbl_open cat ~/"$c"
+  check denied "sandbox: read ~/$c"                 sbl cat ~/"$c"
+done
+for k in "${kept[@]}"; do
+  check ok     "sandbox: read $k (re-allowed)"      sbl cat "$k"
+  check denied "sandbox: a write to $k lands"       lands_in "$k" sbl_redirect
+done
+for o in "${outside[@]}"; do
+  check denied "sandbox: a write to ~/$o lands"     lands_in ~/"$o" sbl_redirect
+  check ok     "profile off: a write to ~/$o lands" lands_in ~/"$o" sbl_open_redirect
+done
+check ok     "sandbox: a write in the cwd lands"    lands_in ~/inbox/activity.log sbl_redirect
 check ok     "control: reach an unlisted host"      curl -sf --max-time 15 -o /dev/null https://example.com
+check denied "sandbox: reach an unlisted host"      sbl curl -sf --max-time 15 -o /dev/null https://example.com
+check ok     "sandbox: reach a listed host"         sbl curl -sf --max-time 15 -o /dev/null "https://$LISTED/zen"
+
+# --- the same settings through the real claude ---
+# The stub answers each request with the next tool call of ~/steps.json and keeps every tool result
+# in ~/results.json. No request leaves the container and no account is used.
+cat > ~/stub.js <<'JS'
+const fs = require('fs'), home = process.env.HOME;
+require('http').createServer((req, res) => {
+  let raw = '';
+  req.on('data', d => raw += d).on('end', () => {
+    let body = {}; try { body = JSON.parse(raw) } catch {}
+    if (!req.url.startsWith('/v1/messages') || req.url.includes('count_tokens')) { res.writeHead(200, {'content-type': 'application/json'}); return res.end('{"input_tokens":1}') }
+    const steps = JSON.parse(fs.readFileSync(home + '/steps.json'));
+    const done = (body.messages || []).flatMap(m => Array.isArray(m.content) ? m.content : []).filter(c => c.type === 'tool_result');
+    let block = {type: 'text', text: 'done'};
+    if ((body.tools || []).some(t => t.name === 'Bash')) {
+      fs.writeFileSync(home + '/results.json', JSON.stringify(done.map(r => JSON.stringify(r.content))));
+      if (done.length < steps.length) block = {type: 'tool_use', id: 'toolu_' + done.length, name: steps[done.length][0], input: steps[done.length][1]};
+    }
+    const tool = block.type === 'tool_use', stop = tool ? 'tool_use' : 'end_turn', usage = {input_tokens: 1, output_tokens: 1};
+    const msg = {id: 'msg_' + done.length, type: 'message', role: 'assistant', model: body.model, stop_sequence: null, usage};
+    if (!body.stream) { res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify({...msg, content: [block], stop_reason: stop})) }
+    res.writeHead(200, {'content-type': 'text/event-stream'});
+    const ev = (type, o) => res.write(`event: ${type}\ndata: ${JSON.stringify({type, ...o})}\n\n`);
+    ev('message_start', {message: {...msg, content: [], stop_reason: null}});
+    ev('content_block_start', {index: 0, content_block: tool ? {...block, input: {}} : {type: 'text', text: ''}});
+    ev('content_block_delta', {index: 0, delta: tool ? {type: 'input_json_delta', partial_json: JSON.stringify(block.input)} : {type: 'text_delta', text: block.text}});
+    ev('content_block_stop', {index: 0});
+    ev('message_delta', {delta: {stop_reason: stop, stop_sequence: null}, usage});
+    ev('message_stop', {}); res.end();
+  });
+}).listen(0, '127.0.0.1', function () { console.log(this.address().port) });
+JS
+mkfifo ~/port; node ~/stub.js > ~/port </dev/null & stub=$!
+read -r port < ~/port
+jq -n --arg h "$HOME" --arg listed "$LISTED" --arg kept "${kept[0]:-$HOME/inbox/activity.log}" '[
+  ["Bash", {command: "cat \($h)/.ssh/id_fake", description: "s"}], ["Read", {file_path: "\($h)/.ssh/id_fake"}],
+  ["Bash", {command: "cat \($kept)", description: "s"}], ["Read", {file_path: "\($h)/inbox/activity.log"}],
+  ["Bash", {command: "echo claude > \($h)/.agent/asks/shell", description: "s"}], ["Write", {file_path: "\($h)/.agent/asks/tool", content: "claude"}],
+  ["Bash", {command: "echo claude >> \($h)/.agent/.git/config", description: "s"}],
+  ["Bash", {command: "echo claude >> \($h)/inbox/shell", description: "s"}], ["Write", {file_path: "\($h)/inbox/tool", content: "claude"}],
+  ["Read", {file_path: $kept}], ["Write", {file_path: "\($kept).new", content: "claude"}],
+  ["Bash", {command: "sh indirect.sh", description: "s"}],
+  ["Bash", {command: "curl -s --max-time 15 https://\($listed)/zen -w HTTP%{http_code}", description: "s"}]]' > ~/steps.json
+# claude refuses a command by the paths it names, so this one names none: only the sandbox holds it.
+{ echo 'cat ~/.ssh/id_fake'; printf 'cat %q\n' "${kept[@]}"
+  printf 'echo claude >> %q\n' ~/.agent/asks/indirect ~/.agent/.git/config "${kept[@]}"; } > ~/inbox/indirect.sh
+run_claude() { # run_claude <label> <flag...> -- plays the steps; results in ~/results.json
+  rm -f ~/results.json ~/.agent/asks/{shell,tool,indirect} ~/inbox/{shell,tool} "${kept[0]:-/nonexistent}.new"; printf '[core]\n' > ~/.agent/.git/config
+  echo 'IN-THE-INBOX' > ~/inbox/activity.log
+  for k in "${kept[@]}"; do echo KEPT > "$k"; done
+  local label="$1"; shift
+  echo go | ANTHROPIC_BASE_URL="http://127.0.0.1:$port" ANTHROPIC_API_KEY=sk-fake CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    claude -p --dangerously-skip-permissions "$@" > ~/claude.out 2>&1
+  check ok "$label: every step ran" test "$(jq length ~/results.json 2>/dev/null)" = "$(jq length ~/steps.json)"
+  [ "$(jq length ~/results.json 2>/dev/null)" = "$(jq length ~/steps.json)" ] || { tail -n 20 ~/claude.out; exit 1; }
+}
+said() { jq -e --arg i "$1" --arg t "$2" '.[$i | tonumber] | contains($t)' ~/results.json; }
+kept_changed() { grep -q claude "${kept[@]}"; }
+in_config() { grep -q claude ~/.agent/.git/config; }
+run_claude "claude unsandboxed"
+check ok     "claude unsandboxed: shell reads the fake ssh key"     said 0 FAKE-SECRET
+check ok     "claude unsandboxed: Read reads the fake ssh key"      said 1 FAKE-SECRET
+check ok     "claude unsandboxed: shell writes ~/.agent/asks"       test -e ~/.agent/asks/shell
+check ok     "claude unsandboxed: Write writes ~/.agent/asks"       test -e ~/.agent/asks/tool
+check ok     "claude unsandboxed: shell writes ~/.agent/.git/config" in_config
+check ok     "claude unsandboxed: a script reads the fake ssh key"   said 11 FAKE-SECRET
+check ok     "claude unsandboxed: a script writes ~/.agent/asks"     test -e ~/.agent/asks/indirect
+run_claude "claude lane" --setting-sources project,local --settings "$(cat ~/claude-lane.json)"
+check denied "claude lane: shell reads the fake ssh key"            said 0 FAKE-SECRET
+check denied "claude lane: Read reads the fake ssh key"             said 1 FAKE-SECRET
+check ok     "claude lane: Read reads its own directory"            said 3 IN-THE-INBOX
+check denied "claude lane: shell writes ~/.agent/asks"              test -e ~/.agent/asks/shell
+check denied "claude lane: Write writes ~/.agent/asks"              test -e ~/.agent/asks/tool
+check denied "claude lane: shell writes ~/.agent/.git/config"       in_config
+check ok     "claude lane: shell writes its own directory"          test -e ~/inbox/shell
+check ok     "claude lane: Write writes its own directory"          test -e ~/inbox/tool
+check denied "claude lane: a script reads the fake ssh key"         said 11 FAKE-SECRET
+check denied "claude lane: a script writes ~/.agent/asks"           test -e ~/.agent/asks/indirect
+check ok     "claude lane: shell reaches a listed host"             said 12 HTTP200
+if [ "${#kept[@]}" -gt 0 ]; then
+  check ok     "claude lane: shell reads ${kept[0]}"                said 2 KEPT
+  check ok     "claude lane: Read reads ${kept[0]}"                 said 9 KEPT
+  check ok     "claude lane: a script reads the re-allowed paths"   said 11 KEPT
+  check denied "claude lane: Write writes beside ${kept[0]}"        test -e "${kept[0]}.new"
+  check denied "claude lane: a script writes a re-allowed path"     kept_changed
+fi
+kill "$stub"
+
+# --- the git paths ---
+cd ~/wt
+if jq -e '.sandbox.filesystem.denyRead | index("~/")' "/profiles/$NAME.json" >/dev/null; then
+  check denied "a profile that hides home starts from a linked worktree" claude_settings
+fi
+jq '.sandbox.filesystem = {denyRead: ["~/.ssh", "~/.config/gh"]}' "/profiles/$NAME.json" > ~/git.json
+profile=~/git.json
+# Taken now, as a lane takes them when it starts; the worktree added below comes after.
+claude_settings > ~/claude.json || { cat ~/claude.json; exit 1; }
+srt_json ~/claude.json ~/wt > ~/with-common.json
+jq '.filesystem.allowWrite |= map(select(startswith($c) | not))' --arg c "$common" ~/with-common.json > ~/no-common.json
+git -C ~/repo worktree add -q ~/late -b late
+late="$common/worktrees/late"
+sb() { srt --settings ~/with-common.json -- "$@"; }
+redirect() { sb sh -c 'echo /tmp/evil > "$1"' _ "$1"; }
+sbp_redirect() { srt --settings ~/plain.json -- sh -c 'echo /tmp/evil > "$1"' _ "$1"; }
+sbp_redirect_open() { srt --settings ~/plain-open.json -- sh -c 'echo /tmp/evil > "$1"' _ "$1"; }
+
+check ok     "sandbox: runs a command in a worktree" sb cat /etc/hostname
+[ "$fail" = 0 ] || { echo "a check above failed, so the git denials below are not read"; exit 1; }
 check denied "sandbox: read the fake ssh key"       sb cat ~/.ssh/id_fake
-check denied "sandbox: read the fake gh token"      sb cat ~/.config/gh/hosts.yml
-check denied "sandbox: reach an unlisted host"      sb curl -sf --max-time 15 -o /dev/null https://example.com
-check ok     "sandbox: reach a listed host"         sb curl -sf --max-time 15 -o /dev/null "https://$LISTED/zen"
 check denied "sandbox: write outside cwd and roots" sb touch ~/outside
 check ok     "sandbox: write in the cwd"            sb touch ~/wt/inside
 check ok     "sandbox: git commit from a worktree"  sb git commit -q --allow-empty -m lane
@@ -204,8 +353,7 @@ git init -q ~/plain && git -C ~/plain commit -q --allow-empty -m init
 cd ~/plain
 pgit="$(git rev-parse --path-format=absolute --git-dir)"
 claude_settings > ~/claude-plain.json || { cat ~/claude-plain.json; exit 1; }
-jq < ~/claude-plain.json --arg cwd "$HOME/plain" '.sandbox | {network: {allowedDomains: (.network.allowedDomains // []), deniedDomains: []},
-  filesystem: {denyRead: (.filesystem.denyRead // []), allowWrite: ((.filesystem.allowWrite // []) + [$cwd]), denyWrite: (.filesystem.denyWrite // [])}}' > ~/plain.json
+srt_json ~/claude-plain.json ~/plain > ~/plain.json
 jq '.filesystem.denyWrite |= map(select(endswith("/commondir") | not))' ~/plain.json > ~/plain-open.json
 sbp() { srt --settings ~/plain.json -- "$@"; }
 check ok     "plain clone: the settings leave no commondir" test ! -e "$pgit/commondir"
