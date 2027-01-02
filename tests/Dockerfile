@@ -1,4 +1,4 @@
-# The disposable machine the tests run on, and the toolchain CI has, in four stages (lean, editors, rust, full): every tests.yml job that
+# The disposable machine the tests run on, and the toolchain CI has, in five stages (lean, editors, rust, browser, full): every tests.yml job that
 # runs tests (fast, ui, rust, notes, lint) runs in this image through tests/docker.sh, so a runner
 # needs only docker and a label (~/.local/src/docs/ci.md). A tool a test needs goes here, never in
 # a workflow step (tests/unit/ci_gate.bats).
@@ -29,13 +29,17 @@
 #
 # Built and run by tests/docker.sh; `make -C tests test-ui` is the entry point.
 #
-# THE STAGES: lean -> editors -> rust -> full. A CI job takes its image from the LAN registry as its job
+# Every apt install runs under eatmydata, which skips fsync: dpkg flushed 8571 times for lean's 451 packages, which
+# ran past the image job's 25 minutes on a CI host with a busy disk (run 53266252686; ar-10108).
+#
+# THE STAGES: lean -> editors -> rust -> browser -> full. A CI job takes its image from the LAN registry as its job
 # container, so a node unpacks it once for all its pods; loaded inside each pod's own docker it was
 # one copy a pod, and a full one ran out the pull budget on a slow disk (ar-11381). A job takes the
 # smallest stage that
 # has what it runs (TEST_IMAGE_KIND, tests/docker.sh): lean for most fast shards and lint, editors
 # for the fast shards whose files run bun or nvim (tests/editors.txt, 65 MB more), rust for the
-# queue-bin job, full for the ui and rust jobs and a local run. A tool goes in the earliest stage whose
+# queue-bin job, full for the ui and rust jobs and a local run; no job runs in browser, the base each
+# tmux version's full stage starts from. A tool goes in the earliest stage whose
 # jobs need it.
 
 # shellcheck is pinned, and that is not fussiness: a new shellcheck release finds new
@@ -60,7 +64,8 @@ FROM zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c
 # BASH_PATCHES and the patch sum together.
 FROM debian:trixie-slim AS bash
 ARG BASH_PATCHES=20
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get install -y --no-install-recommends eatmydata \
+    && eatmydata apt-get install -y --no-install-recommends \
       bison ca-certificates curl gcc libc6-dev libncurses-dev make patch \
     && rm -rf /var/lib/apt/lists/* \
     && printf 'retry = 8\nretry-delay = 15\nretry-all-errors\n' > /root/.curlrc \
@@ -79,9 +84,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM debian:trixie-slim AS lean
 
 # Pinned so a CI run and a laptop run agree, and so a distro bump cannot silently change
-# what is under test. The tmux and fzf pins are the full stage's (ARG TMUX_REF, ARG FZF_REF); they
-# are still in every kind's tag, because the tag hashes one set of inputs (tests/docker.sh), so a
-# lean image named tmux3.8 has no tmux.
+# what is under test. The tmux and fzf pins are the full stage's (ARG TMUX_REF, ARG FZF_REF).
 ENV DEBIAN_FRONTEND=noninteractive
 
 # ncurses-term supplies the xterm-256color terminfo entry the harness pins TERM to; without
@@ -99,7 +102,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # tilecast checker (tests/agent-web). unzip unpacks bun.
 # zstd: actions/cache packs with it when it is there, else with gzip, and never restores one as the other: without
 # it a cache main saved in a job pod was a miss in the merge queue, which runs on hosted runners (ar-13227).
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get install -y --no-install-recommends eatmydata \
+    && eatmydata apt-get install -y --no-install-recommends \
       bash ca-certificates coreutils curl gawk git jq less procps sed tar xz-utils unzip \
       ncurses-base ncurses-bin ncurses-term bsdextrautils \
       make \
@@ -206,7 +210,7 @@ ARG RUST_TOOLCHAIN
 
 # The C toolchain and tmux's build libraries, which lean leaves out: cargo links with cc, and the
 # full stage builds tmux from source.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && eatmydata apt-get install -y --no-install-recommends \
       gcc libc6-dev libevent-dev libncurses-dev bison pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
@@ -260,14 +264,8 @@ RUN case "$(dpkg --print-architecture)" in \
     && rm /tmp/cargo-deny.tar.gz \
     && cargo deny --version
 
-# --- full: the phone harness's chromium and tmux and fzf, for the ui and rust jobs ---
-FROM rust AS full
-# Pinned so a CI run and a laptop run agree. Override to sweep versions:
-#   docker build --build-arg TMUX_REF=3.4 ...
-# TMUX_STOCK=1 leaves 3.8 unpatched, for a regression test's negative control.
-ARG TMUX_REF=3.8
-ARG TMUX_STOCK=
-ARG FZF_REF=0.74.1
+# --- browser: the phone harness's chromium, below tmux so the drift sweep's five tmux builds share one install (7 minutes each on a slow disk; ar-10108) ---
+FROM rust AS browser
 # The phone render harness's playwright-core, passed by tests/docker.sh, which hashes it into the tag.
 ARG PLAYWRIGHT_CORE
 
@@ -278,8 +276,17 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     PLAYWRIGHT_CORE_DIR=/opt/agent-web-phone/node_modules/playwright-core
 RUN : "${PLAYWRIGHT_CORE:?build through tests/docker.sh, which passes the playwright-core pin}" \
     && HOME=/root npm install --silent --no-save --no-package-lock --no-audit --no-fund --prefix /opt/agent-web-phone "playwright-core@${PLAYWRIGHT_CORE}" \
-    && HOME=/root node "$PLAYWRIGHT_CORE_DIR/cli.js" install --with-deps chromium \
+    && HOME=/root eatmydata node "$PLAYWRIGHT_CORE_DIR/cli.js" install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/* /root/.npm
+
+# --- full: tmux and fzf, for the ui and rust jobs ---
+FROM browser AS full
+# Pinned so a CI run and a laptop run agree. Override to sweep versions:
+#   docker build --build-arg TMUX_REF=3.4 ...
+# TMUX_STOCK=1 leaves 3.8 unpatched, for a regression test's negative control.
+ARG TMUX_REF=3.8
+ARG TMUX_STOCK=
+ARG FZF_REF=0.74.1
 
 # tmux and fzf go in /opt/ui/bin, which only the ui tier puts on PATH (tests/Makefile
 # test-ui-inner): the unit and integ tiers must not need either, since they drive subjects through

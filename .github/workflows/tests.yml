@@ -157,7 +157,7 @@ jobs:
           echo "merge queue: cancelled $n run(s) of dropped groups" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   # Keeps the registry's copy of the image current, so the jobs behind it only pull (ar-5740): on a known tag
-  # three manifest reads; its timeout is a cold build of all three stages. Hosted and fork runs only check out.
+  # four manifest reads; its timeout is a cold build of all four stages. Hosted and fork runs only check out.
   # Its outputs are each consumer's one source of image and pool (editors-image, rust-image, job-pod for
   # &job-pod, ui-images per tmux, refs for a job that loads the image itself: a stage or a sweep tmux to its
   # ref); each ref is by digest, and a --failed rerun reuses them.
@@ -175,7 +175,7 @@ jobs:
       rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
       job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
       ui-images: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.full.outputs.ref != '' && format('{{"3.8":"{0}","3.4":"{1}","3.5a":"{2}","3.6a":"{3}","3.7b":"{4}"}}', steps.full.outputs.ref, steps.full34.outputs.ref, steps.full35.outputs.ref, steps.full36.outputs.ref, steps.full37.outputs.ref) || '' }}
-      refs: ${{ format('{{"editors":"{0}","rust":"{1}","3.8":"{2}","3.4":"{3}","3.5a":"{4}","3.6a":"{5}","3.7b":"{6}"}}', steps.editors.outputs.ref, steps.rust.outputs.ref, steps.full.outputs.ref, steps.full34.outputs.ref, steps.full35.outputs.ref, steps.full36.outputs.ref, steps.full37.outputs.ref) }}
+      refs: ${{ format('{{"editors":"{0}","rust":"{1}","3.8":"{2}","3.4":"{3}","3.5a":"{4}","3.6a":"{5}","3.7b":"{6}","browser":"{7}"}}', steps.editors.outputs.ref, steps.rust.outputs.ref, steps.full.outputs.ref, steps.full34.outputs.ref, steps.full35.outputs.ref, steps.full36.outputs.ref, steps.full37.outputs.ref, steps.browser.outputs.ref) }}
       sweep: ${{ env.SWEEP }}
       week: ${{ steps.week.outputs.week }}
       fail-before: ${{ steps.fix.outputs.fail-before }}
@@ -251,6 +251,16 @@ jobs:
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: rust
+        with:
+          seed: true
+          week: ${{ steps.week.outputs.week }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      - name: Seed the browser stage
+        id: browser
+        uses: ./.github/actions/test-image
+        env:
+          TEST_IMAGE_KIND: browser
         with:
           seed: true
           week: ${{ steps.week.outputs.week }}

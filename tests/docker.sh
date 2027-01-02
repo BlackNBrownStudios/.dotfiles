@@ -16,7 +16,7 @@
 #   ./docker.sh --build             # build the image if it is missing, and exit
 #   ./docker.sh --run <cmd> [args]  # one command in the image, from the repo root (CI's cargo builds)
 #   DOCKER_NETWORK=bridge ./docker.sh test-rust   # a run that needs the network (crates, npm)
-#   TEST_IMAGE_KIND=lean ./docker.sh ...          # a smaller image: lean, editors, rust or full (the default); see below
+#   TEST_IMAGE_KIND=lean ./docker.sh ...          # a smaller image: lean, editors, rust, browser or full (the default); see below
 #
 # Run inside the image (a CI job-pod job), it runs the target or --run command in place.
 #
@@ -40,37 +40,44 @@ DOCKER="${DOCKER:-docker}"
 # The suite needs no network; a run that fetches crates or npm packages asks for it by name.
 DOCKER_NETWORK="${DOCKER_NETWORK:-none}"
 
-# The image comes in four sizes, the Dockerfile's stages: lean (no CI job loads it alone),
+# The image comes in five sizes, the Dockerfile's stages: lean (no CI job loads it alone),
 # editors (lean plus bun and nvim: the fast shards and lint), rust
-# (editors plus the toolchain: queue-bin's builds) and full (plus chromium, tmux and fzf: the ui and
-# rust jobs, and every local run). A CI job takes the smallest stage that has what it runs, as its
+# (editors plus the toolchain: queue-bin's builds), browser (plus chromium: no job, the base of every
+# tmux version's full) and full (plus tmux and fzf: the ui and rust jobs, and every local run). A CI job takes the smallest stage that has what it runs, as its
 # job container or by TEST_IMAGE_KIND, because a node pulls and unpacks each stage its jobs take
 # (ar-5632). Each kind has its own tag, so its own cache entry and its own present check.
 KIND="${TEST_IMAGE_KIND:-full}"
 case "$KIND" in
-  lean | editors | rust | full) ;;
-  *) echo "docker.sh: TEST_IMAGE_KIND is lean, editors, rust or full, not '$KIND'" >&2; exit 2 ;;
+  lean | editors | rust | browser | full) ;;
+  *) echo "docker.sh: TEST_IMAGE_KIND is lean, editors, rust, browser or full, not '$KIND'" >&2; exit 2 ;;
 esac
 # The full image's tag has no kind in it: it is the one a local run and every older note know.
 KIND_TAG="${KIND}-"
 [ "$KIND" != full ] || KIND_TAG=
 
 # One build identity: the default tag ends in a hash of everything the image is built from
-# (the Dockerfile, the context and the build args), so an image already present under that
-# tag is that build and is not built again. CI restores it from the Actions cache keyed on
+# (the Dockerfile, the context and the build args its stages take), so an image already present
+# under that tag is that build and is not built again. CI restores it from the Actions cache keyed on
 # the same tag (.github/actions/test-image). An image named by COCKPIT_TEST_IMAGE carries no
 # hash, so it is always built.
+# A pin goes into the hash of the stage that takes it and the ones above, never below: with tmux in every
+# tag the drift sweep's tmux 3.4 build found no rust stage to start from and built all of them past the
+# job's limit (run 53247776139; ar-10108).
+FULL_REFS="tmux${TMUX_REF}${TMUX_STOCK:+-stock}-fzf${FZF_REF}-"
+[ "$KIND" = full ] || FULL_REFS=
 build_hash() {
   {
     cat "$HERE/Dockerfile"
     (cd "$CONTEXT" && find -L . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
-    printf '%s\n' "$TMUX_REF" "$TMUX_STOCK" "$FZF_REF" "$RUST_TOOLCHAIN" "$PLAYWRIGHT_CORE"
+    case "$KIND" in rust | browser | full) printf '%s\n' "$RUST_TOOLCHAIN" ;; esac
+    case "$KIND" in browser | full) printf '%s\n' "$PLAYWRIGHT_CORE" ;; esac
+    [ "$KIND" != full ] || printf '%s\n' "$TMUX_REF" "$TMUX_STOCK" "$FZF_REF"
   } | sha256sum | cut -c1-12
 }
 if [ -n "${COCKPIT_TEST_IMAGE:-}" ]; then
   IMAGE="$COCKPIT_TEST_IMAGE"
 else
-  IMAGE="cockpit-tests:${KIND_TAG}tmux${TMUX_REF}${TMUX_STOCK:+-stock}-fzf${FZF_REF}-$(build_hash)"
+  IMAGE="cockpit-tests:${KIND_TAG}${FULL_REFS}$(build_hash)"
 fi
 
 if [ "${1:-}" = "--image" ]; then
@@ -189,7 +196,7 @@ else
     sleep "${BUILD_RETRY_DELAY:-5}"
   done
   # A new hash leaves the old image tagged, and prune skips tagged images, so drop this
-  # tmux/fzf pair's older builds here. One another run is still using stays.
+  # kind's (the full one's tmux/fzf pair's) older builds here. One another run is still using stays.
   if [ -z "${COCKPIT_TEST_IMAGE:-}" ]; then
     "$DOCKER" image ls --format '{{.Repository}}:{{.Tag}}' cockpit-tests | grep -F "${IMAGE%-*}-" |
       grep -vxF "$IMAGE" | xargs -r "$DOCKER" rmi >/dev/null 2>&1 || true

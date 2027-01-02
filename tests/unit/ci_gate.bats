@@ -551,7 +551,7 @@ kinds() {
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job runs in editors: some of its files run bun or nvim. lint loads it too, the stage the hosted cache holds.
-  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full,chosen' 'lint editors' 'queue-bin rust' 'queue-bin-base rust' 'rust chosen' 'ui full')"
+  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,browser,full,full,full,full,full,chosen' 'lint editors' 'queue-bin rust' 'queue-bin-base rust' 'rust chosen' 'ui full')"
   # The fail-before kind is picked once, in the image job's fix step: editors, or rust when a changed file needs the toolchain (one that reads NOTES_BIN downloads queue-bin's notes instead). The fail-before job and the base's seed take it from there.
   run grep -cF 'fixkind=editors' "$WF"
   assert_output 1

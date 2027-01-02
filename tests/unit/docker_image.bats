@@ -144,13 +144,10 @@ FAKE
   [[ "$full" =~ ^cockpit-tests:tmux3\.8- ]]
   TEST_IMAGE_KIND=full run "$T/tests/docker.sh" --image
   assert_output "$full"
-  TEST_IMAGE_KIND=lean run "$T/tests/docker.sh" --image
-  [[ "$output" =~ ^cockpit-tests:lean-tmux3\.8-fzf[0-9.]+-[0-9a-f]{12}$ ]]
-  [ "${output#cockpit-tests:lean-}" = "${full#cockpit-tests:}" ]
-  TEST_IMAGE_KIND=editors run "$T/tests/docker.sh" --image
-  [[ "$output" =~ ^cockpit-tests:editors-tmux3\.8-fzf[0-9.]+-[0-9a-f]{12}$ ]]
-  TEST_IMAGE_KIND=rust run "$T/tests/docker.sh" --image
-  [[ "$output" =~ ^cockpit-tests:rust-tmux3\.8- ]]
+  for kind in lean editors rust browser; do
+    TEST_IMAGE_KIND=$kind run "$T/tests/docker.sh" --image
+    [[ "$output" =~ ^cockpit-tests:$kind-[0-9a-f]{12}$ ]] || fail "$output"
+  done
   TEST_IMAGE_KIND=lean run "$T/tests/docker.sh" --build
   assert_success
   run grep -c '^build .*--target lean ' "$LOG"
@@ -160,10 +157,50 @@ FAKE
   assert_output 1
 }
 
+@test "only the full image's tag depends on tmux and fzf, so each tmux of the drift sweep builds on the one browser stage (ar-10108)" {
+  for kind in lean editors rust browser; do
+    TEST_IMAGE_KIND=$kind run "$T/tests/docker.sh" --image
+    tag="$output"
+    TMUX_REF=3.4 TMUX_STOCK=1 FZF_REF=0.1 TEST_IMAGE_KIND=$kind run "$T/tests/docker.sh" --image
+    assert_output "$tag"
+  done
+  # True only while no earlier stage takes one of them: an ARG above its stage would leave a stale image under that tag.
+  run sed '/^FROM browser AS full$/,$d' "$BATS_TEST_DIRNAME/../Dockerfile"
+  assert_line 'FROM rust AS browser'
+  assert_line 'ARG PLAYWRIGHT_CORE'
+  refute_line --regexp '^[^#]*(TMUX_REF|TMUX_STOCK|FZF_REF)'
+  run sed '/^FROM rust AS browser$/,$d' "$BATS_TEST_DIRNAME/../Dockerfile"
+  assert_line 'FROM editors AS rust'
+  refute_line --regexp '^[^#]*PLAYWRIGHT_CORE'
+  run sed '/^FROM editors AS rust$/,$d' "$BATS_TEST_DIRNAME/../Dockerfile"
+  assert_line 'FROM lean AS editors'
+  refute_line --regexp '^[^#]*RUST_TOOLCHAIN'
+}
+
+# tags: every kind's tag, one a line, smallest stage first
+tags() { for kind in lean editors rust browser full; do TEST_IMAGE_KIND=$kind "$T/tests/docker.sh" --image; done; }
+
+@test "a playwright or rust bump makes a new tag for the stages that hold it, and no other" {
+  tags >"$BATS_TEST_TMPDIR/before"
+  sed -i 's/^PLAYWRIGHT_CORE=.*/PLAYWRIGHT_CORE=0.0.1/' "$T/tests/docker.sh"
+  tags >"$BATS_TEST_TMPDIR/playwright"
+  run grep -vxFf "$BATS_TEST_TMPDIR/before" "$BATS_TEST_TMPDIR/playwright"
+  assert_line --index 0 --regexp '^cockpit-tests:browser-'
+  assert_line --index 1 --regexp '^cockpit-tests:tmux'
+  [ "${#lines[@]}" -eq 2 ] || fail "$output"
+  echo 1.99.0 > "$T/tests/rust-toolchain"
+  tags >"$BATS_TEST_TMPDIR/rust"
+  run grep -vxFf "$BATS_TEST_TMPDIR/playwright" "$BATS_TEST_TMPDIR/rust"
+  assert_line --index 0 --regexp '^cockpit-tests:rust-'
+  assert_line --index 1 --regexp '^cockpit-tests:browser-'
+  assert_line --index 2 --regexp '^cockpit-tests:tmux'
+  [ "${#lines[@]}" -eq 3 ] || fail "$output"
+}
+
 @test "a kind that is not a Dockerfile stage is refused" {
   TEST_IMAGE_KIND=slim run "$T/tests/docker.sh" --image
   assert_failure 2
-  assert_output --partial 'lean, editors, rust or full'
+  assert_output --partial 'lean, editors, rust, browser or full'
 }
 
 @test "a new build of one kind leaves the other kinds' images alone" {
@@ -179,9 +216,25 @@ FAKE
 }
 
 @test "tests/Dockerfile defines every stage docker.sh can target" {
-  for kind in lean editors rust full; do
+  for kind in lean editors rust browser full; do
     grep -qE "^FROM .* AS $kind\$" "$BATS_TEST_DIRNAME/../Dockerfile" || fail "no stage named $kind in tests/Dockerfile"
   done
+}
+
+# flushing <Dockerfile>: each instruction line that installs packages with dpkg's fsyncs on
+flushing() {
+  grep -nE '^[^#]*(apt(-get)? [^|&;]*install|dpkg (-i|--install)|--with-deps)' "$1" | grep -vE 'eatmydata (apt-get install|node )|install -y --no-install-recommends eatmydata \\$'
+}
+
+@test "every package install in tests/Dockerfile skips fsync, so a busy disk cannot run the image job out of time (ar-10108)" {
+  run flushing "$BATS_TEST_DIRNAME/../Dockerfile"
+  assert_failure 1
+  assert_output ''
+  # Negative control: each install without eatmydata is named.
+  sed 's/eatmydata apt-get/apt-get/; s/eatmydata node/node/' "$BATS_TEST_DIRNAME/../Dockerfile" >"$BATS_TEST_TMPDIR/flushes"
+  run flushing "$BATS_TEST_TMPDIR/flushes"
+  assert_success
+  [ "${#lines[@]}" -eq 4 ] || fail "$output"
 }
 
 @test "tests/Dockerfile fetches GNU sources through the mirror redirector, never ftp.gnu.org alone" {
