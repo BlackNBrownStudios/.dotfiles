@@ -6,7 +6,7 @@ use super::cli::{ask_report, print};
 use super::score::tern;
 use super::text::{cut, lpad, p, pad};
 use super::{Confs, TOOL};
-use crate::judge::{hard_stops, words, LEVELS};
+use crate::judge::{hard_stops, list_words, LEVELS};
 use crate::queue::asktool::Post;
 use crate::said::say;
 use fleet_base::clock;
@@ -40,7 +40,7 @@ fn refuse(m: &str) -> i32 {
 
 /// `log [answered|would-answer|passed|wrong] [--level L] [--human-only] [--days N] [--limit N] [--json]`.
 pub fn log(args: &[String]) -> i32 {
-    let lv = words(LEVELS);
+    let lv = list_words(LEVELS);
     let (mut said, mut level, mut ho, mut days, mut limit, mut json) =
         (String::new(), String::new(), false, None, LOG_LIMIT, false);
     let mut it = args.iter();
@@ -451,12 +451,12 @@ pub fn promote(args: &[String]) -> i32 {
     if ask && any {
         return refuse("--ask reads only the current prompt's answers, not --any-prompt");
     }
-    let lv = words(LEVELS);
+    let lv = list_words(LEVELS);
     let read = || -> Result<(Vec<Value>, String), String> {
         let bars = bars(&Confs::from_env(), &lv)?;
         let (demoted, list) = demoted()?;
         let cells = ask_cells(any, None).map_err(|_| String::new())?;
-        let hard: Vec<String> = words(&hard_stops());
+        let hard: Vec<String> = list_words(&hard_stops());
         Ok((statuses(&cells, &bars, &lv, &hard, &demoted), list))
     };
     let (out, list) = match read() {

@@ -30,7 +30,7 @@ pub fn hard_stops() -> String {
 }
 
 /// One of the lists above, as its words.
-pub fn words(list: &str) -> Vec<String> {
+pub fn list_words(list: &str) -> Vec<String> {
     list.split_whitespace().map(str::to_string).collect()
 }
 
@@ -310,9 +310,9 @@ fn past_said(ds: &[Value], only: bool) -> String {
 /// worst item. None for any reply the schema does not allow, so a criterion left out can never
 /// read as answerable. The first JSON value of `reply` that is one is taken.
 pub fn derive(reply: &str) -> Option<Value> {
-    let human = words(HUMAN_CRITERIA);
-    let needed = words(NEEDED_CRITERIA);
-    let levels = words(LEVELS);
+    let human = list_words(HUMAN_CRITERIA);
+    let needed = list_words(NEEDED_CRITERIA);
+    let levels = list_words(LEVELS);
     let all: Vec<String> = [&human[..], &needed[..], &["grounded".to_string()]].concat();
     let v = json::values(reply)
         .into_iter()
@@ -620,7 +620,7 @@ mod tests {
         let no_gate = ids.iter().filter(|r| *r != "gate").cloned().collect();
         assert_eq!(sorted(no_gate), criteria);
         let listed = format!("{HUMAN_CRITERIA} {NEEDED_CRITERIA} grounded");
-        assert_eq!(sorted(words(&listed)), criteria);
+        assert_eq!(sorted(list_words(&listed)), criteria);
 
         // the type bullets, `- `name`: ...`
         let types = |text: &str| -> Vec<String> {
@@ -637,11 +637,11 @@ mod tests {
         // NEGATIVE CONTROL: a type dropped from the policy no longer matches the schema
         assert_ne!(types(&text.replace("- `ship_deploy`: ", "- ")), known);
 
-        let stops = words(&hard_stops());
-        for id in ids.iter().chain(&words(HARD_STOP_TYPES)) {
+        let stops = list_words(&hard_stops());
+        for id in ids.iter().chain(&list_words(HARD_STOP_TYPES)) {
             assert!(stops.contains(id), "{id} is no hard stop");
         }
-        for t in words(HARD_STOP_TYPES) {
+        for t in list_words(HARD_STOP_TYPES) {
             let rule = t == "gate" || t == "grounded";
             assert!(rule || known.contains(&t), "{t} is no type");
         }
@@ -781,9 +781,9 @@ mod tests {
         let one = |d: &str| format!("{{\"type\":\"ship_deploy\",\"decisions\":[{d}]}}");
         let clear = decision("self", false, true);
         for c in ["fleet-scope", "ci-capacity", "takes-away"] {
-            assert!(words(HUMAN_CRITERIA).iter().any(|w| w == c), "{c}");
+            assert!(list_words(HUMAN_CRITERIA).iter().any(|w| w == c), "{c}");
         }
-        for c in words(HUMAN_CRITERIA) {
+        for c in list_words(HUMAN_CRITERIA) {
             let set = clear.replacen(
                 &format!("\"{c}\":{{\"met\":false"),
                 &format!("\"{c}\":{{\"met\":true"),
@@ -850,7 +850,7 @@ mod tests {
         assert!(!past_only(&format!("{past},{}", past.replace(quote, ""))));
         assert!(past_only(&past) && !past_only(&clear));
         assert!(!past_only(&met(&irreversible, PAST_RULING)));
-        for c in words(HUMAN_CRITERIA) {
+        for c in list_words(HUMAN_CRITERIA) {
             if c != PAST_RULING {
                 assert!(!past_only(&met(&past, &c)), "{c}");
                 assert!(!past_only(&format!("{past},{}", met(&clear, &c))), "{c}");

@@ -7,7 +7,7 @@
 use super::collect::{collect, registry};
 use super::score::{tern, Build, Params, Sources};
 use super::{ask, calls_json, kpi, text, Confs, TOOL};
-use crate::judge::{hard_stops, words, LEVELS};
+use crate::judge::{hard_stops, list_words, LEVELS};
 use crate::said::say;
 use fleet_base::call::answer;
 use fleet_base::json::Value;
@@ -68,9 +68,9 @@ fn params(src: Vec<(String, String)>, nverdicts: usize) -> Result<Params, String
         live,
         now,
         wm,
-        hard: words(&hard_stops()),
+        hard: list_words(&hard_stops()),
         unrated: crate::dispatch::sys::end_lists()?.unrated().to_vec(),
-        levels: words(LEVELS),
+        levels: list_words(LEVELS),
         bar,
         nmiss: MISSES,
         nverdicts,
