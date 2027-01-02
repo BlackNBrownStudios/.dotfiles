@@ -7,8 +7,8 @@
   agent-store-check list             each store: its writers, synced or local, what it holds
 
 The registry .config/agent-stores/stores.json names every store (a top-level entry of ~/.agent),
-its writer and what it holds; .local/lib/agent-store.sh (store_dir), .local/lib/agent_store.py and
-agent-core's `store` module resolve a name against it. `check` runs every part unless some are named:
+its writer and what it holds; `agent-core store dir`, .local/lib/agent-store.sh (store_dir), .local/lib/agent_store.py
+and agent-core's `store` module resolve a name against it. `check` runs every part unless some are named:
   --registry  each entry says what it holds and names its writer (`writer`, or `writers`, a list
               that is debt when it is not one file): a repo path that exists, `private:<path>` in
               the private overlay (skipped where it is not checked out), or `skill:<name>`
@@ -17,7 +17,8 @@ agent-core's `store` module resolve a name against it. `check` runs every part u
               `store::dir`, `store::env_dir`, `store::under`, `store_write_dir!`) is in the
               registry; those resolvers panic on a name it lacks, so this is their check, and a
               call to `store::path`, `env_dir` or `under` with a name that is not a literal fails
-  --writes    each write-mode call with a literal name (`store_dir <name> --write`,
+  --writes    each write-mode call with a literal name (`store dir <name> --write`
+              after agent-core, `store_dir <name> --write`,
               `store_dir("<name>", write=True)`, `store_write_dir!("<name>")`) is in a file the
               store's writer(s) name, matched as the helpers match it at runtime (the path ends in
               the writer); the helpers refuse any other caller (exit 3, StoreError, Err), so this
@@ -96,6 +97,7 @@ PANICS = {"path", "env_dir", "under"}
 # store_write_dir! is read by RESOLVER_RE.
 WRITE_RES = [
     re.compile(r"""\bstore_dir\s+(["']?)""" + NAME + r"""\1\s+--write(?![\w=-])"""),
+    re.compile(r"""store\s+dir\s+(["']?)""" + NAME + r"""\1\s+--write(?![\w=-])"""),
     re.compile(r"""\bstore_dir\(\s*(?:name\s*=\s*)?(["'])""" + NAME + r"""\1\s*,\s*(?:write\s*=\s*)?True\s*,?\s*\)"""),
 ]
 
@@ -430,7 +432,7 @@ def check_readers(root, reg):
 
 def check_paths(reg, spelled):
     return check_pin(reg, "paths_pinned", len(spelled), "files spell a ~/.agent path",
-                     "resolve the store with store_dir (.local/lib/agent-store.sh), "
+                     "resolve the store with `agent-core store dir`, "
                      "store_dir (.local/lib/agent_store.py) or agent_core::store::dir; `agent-store-check files` lists them")
 
 

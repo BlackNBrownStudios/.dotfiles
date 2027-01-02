@@ -31,6 +31,8 @@ pub struct Change<'a> {
     pub project: &'a str,
     /// What git prints for it with `DIFF`.
     pub diff: &'a str,
+    /// The PR's head the gate reads it at, which a posted ask records on the item.
+    pub head: &'a str,
 }
 
 /// How the question may end: naming the file, or without it when that is too long (the context names it).
@@ -189,7 +191,7 @@ pub fn change(range: &str, paths: &[String]) -> Result<String, String> {
 /// The git words that print a change for a `Change`: a `:` line per file with its modes, blobs and
 /// status, then its lines. No attribute, textconv, rename read or git config can hide a line or
 /// change the token.
-const DIFF: [&str; 18] = [
+pub(crate) const DIFF: [&str; 18] = [
     "-c",
     "core.quotePath=false",
     "diff",
@@ -218,7 +220,7 @@ fn mark(of: &str) -> String {
 /// The token of a change to the PR `of`: each file's path, modes and status, and the lines it adds
 /// and removes. Not the blobs or a hunk's place: those move when the base or another PR changes other
 /// lines of the same file, and the human's yes was to these lines.
-fn token(diff: &str, of: &str) -> String {
+pub(crate) fn token(diff: &str, of: &str) -> String {
     let mut said: Vec<String> = diff
         .lines()
         .filter_map(|l| l.strip_prefix(':'))
@@ -457,7 +459,9 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
             Err(Refused::Human(why))
         }
         Stand::Waiting(id) => Err(Refused::Human(format!(
-            "{needs}: ask {id} is waiting on them. {THEN}"
+            "{needs}: ask {id} is waiting on them. {THEN}{}",
+            // at this head: a push that left the protected change alone keeps the ask, and their yes comes after it
+            record(c, &id)
         ))),
         Stand::Unasked => {
             let title = (c.title)().map_err(|why| {
@@ -467,12 +471,30 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
             drop_older(&held, c.of);
             lift(c.item, c.of);
             Err(match post(c, &question(c.of, &title, c.name)) {
-                Ok(id) => Refused::Human(format!("{needs}: posted ask {id}. {THEN}")),
+                Ok(id) => Refused::Human(format!(
+                    "{needs}: posted ask {id}. {THEN}{}",
+                    record(c, &id)
+                )),
                 Err(why) => {
                     Refused::Broken(format!("{needs}, and the ask could not be posted: {why}"))
                 }
             })
         }
+    }
+}
+
+/// Record ask ID, still open, on the item as its merge ask at the head the gate reads now (`merge_ask: <id> <head>`, the field
+/// dispatch's merge_approved reads): once the human answers approve, dispatch lands that head with no session and a
+/// push since needs a new yes (ar-12395). Empty when it recorded, else the sentence saying it did not: the ask stands
+/// either way, and a lander session re-runs this gate, which reads the answer from the ask itself.
+fn record(c: &Change, id: &str) -> String {
+    if c.item.is_empty() || c.head.is_empty() {
+        return String::new();
+    }
+    let at = format!("merge_ask={id} {}", c.head);
+    match queue_said(crate::queue::TOOL.call(&["set", c.item, &at]).run(), "set") {
+        Ok(_) => String::new(),
+        Err(fault) => format!(" It is not recorded on {} ({fault}), so its yes starts a session instead of landing it.", c.item),
     }
 }
 

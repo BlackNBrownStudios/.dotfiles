@@ -6,7 +6,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   GUARD="$BATS_TEST_DIRNAME/../../.claude/hooks/unity-batch-guard.py"
-  export UNITY_BATCH_GUARD_HOST=cachyos-x8664-main
+  export HOOK_HOSTNAME=cachyos-x8664-main
 }
 
 at() { jq -nc --arg c "$1" '{tool_name:"Bash", cwd:"/tmp", tool_input:{command:$c}}' | python3 "$GUARD"; }
@@ -47,12 +47,12 @@ allowed() { assert_success; assert_output ''; }
 }
 
 @test "the same command passes on another host" {
-  UNITY_BATCH_GUARD_HOST=razer-laptop run at 'Unity -batchmode'
+  HOOK_HOSTNAME=razer-laptop run at 'Unity -batchmode'
   allowed
 }
 
 @test "walker-guards.py runs it with the others" {
-  run env UNITY_BATCH_GUARD_HOST=cachyos-x8664-main bash -c "jq -nc '{tool_name:\"Bash\", cwd:\"/tmp\", tool_input:{command:\"Unity -batchmode\"}}' | python3 '$BATS_TEST_DIRNAME/../../.claude/hooks/walker-guards.py'"
+  run env HOOK_HOSTNAME=cachyos-x8664-main bash -c "jq -nc '{tool_name:\"Bash\", cwd:\"/tmp\", tool_input:{command:\"Unity -batchmode\"}}' | python3 '$BATS_TEST_DIRNAME/../../.claude/hooks/walker-guards.py'"
   assert_success
   assert_output --partial 'unity-batch-guard:'
 }

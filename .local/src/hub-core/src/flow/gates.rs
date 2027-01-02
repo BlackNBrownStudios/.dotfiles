@@ -4,7 +4,8 @@
 //! draws them with its Settings drawer. The writers (a setting, a board's switch) go through the
 //! action table, reached by the hubs' controls.
 
-use crate::capacity;
+use fleet_base::clock;
+
 use crate::display::Shown;
 use crate::intake_trace::Hour;
 use crate::settings_page::ProjectRow;
@@ -61,7 +62,7 @@ pub fn hours(hours: &[Hour], errors: &[Shown]) -> Section {
             .iter()
             .map(|h| {
                 Row::of(vec![
-                    Cell::new(&capacity::clock(h.at)),
+                    Cell::new(&clock::local_clock(h.at)),
                     figure(h.came_in, false),
                     figure(h.admitted, false),
                     figure(h.refused, true),
