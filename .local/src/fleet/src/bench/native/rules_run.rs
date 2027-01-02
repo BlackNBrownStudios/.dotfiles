@@ -323,7 +323,7 @@ fn print(lines: &[String]) {
 }
 
 /// How many rules have no row, and a line for each; with `check` a line too for each dropped clause.
-fn unrecorded(
+fn unsettled(
     register: &[Value],
     check: bool,
     sources: &mut Sources,
@@ -371,7 +371,7 @@ pub(super) fn read(mode: &str) -> i32 {
         _ => {}
     }
     let check = mode == "--check";
-    let (unregistered, settle) = match unrecorded(&register, check, &mut sources) {
+    let (unregistered, settle) = match unsettled(&register, check, &mut sources) {
         Ok(u) => u,
         Err(e) => return said(&e, "rules with no row"),
     };

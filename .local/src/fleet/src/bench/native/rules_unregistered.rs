@@ -86,17 +86,11 @@ pub(super) fn found(
         }
     }
     let globals: Vec<String> = globals.split(':').map(|g| home_sub(g, &rec.home)).collect();
-    let ours = rec
-        .base
-        .is_some()
-        .then(|| rules_source::checkout(&rec.at.to_string_lossy()));
+    let ours = rules_source::checkout(&rec.at.to_string_lossy());
     let mut out = Vec::new();
     for (source, anchors) in known {
         let path = home_sub(&source, &rec.home);
-        if ours
-            .as_ref()
-            .is_some_and(|o| *o != rules_source::checkout(&path))
-        {
+        if rec.base.is_some() && rules_source::checkout(&path) != ours {
             continue;
         }
         let text = sources.text(&path)?.unwrap_or_default();
