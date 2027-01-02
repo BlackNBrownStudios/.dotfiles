@@ -139,6 +139,11 @@ def config_write(args):
     return words[0].lower(), kind or "set"
 
 
+def full_ref(name):
+    """A push refspec's side with git's short `heads/<x>` and `tags/<x>` written out as `refs/...`."""
+    return "refs/" + name if name.startswith(("heads/", "tags/")) else name
+
+
 def forge_reason(guard, cmd, data):
     """forge-guard's walk of cmd through the guard's check. A guard passes its own globals(); FORGE
     there is loaded the first time: walker-guards.py sets it before decide, a hook run alone does not."""

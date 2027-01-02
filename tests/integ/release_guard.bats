@@ -38,6 +38,7 @@ allowed() { assert_success; assert_output ''; }
   for c in 'git tag v0.5.5' 'git tag -a v0.5.5 -m "cut"' 'git tag -am cut v0.5.5' 'git tag -s v0.5.5-dodginballs1' \
            'git tag someapp-v1.9.1' 'git tag --no-sign v0.5.5' 'git -C . tag v0.5.5' \
            'git push origin v0.5.5' 'git push origin refs/tags/v0.5.5' 'git push origin HEAD:refs/tags/v0.5.5' \
+           'git push origin tags/v0.5.5' 'git push origin :tags/v0.5.5' 'git push -d origin tags/v0.5.5' \
            'git push origin tag v0.5.5' 'git push --tags' 'git push origin main --follow-tags' 'git push --mirror' \
            'git push origin :refs/tags/v0.5.2' 'git push --delete origin v0.5.2' \
            'bash -c "git push origin v0.5.5"' 'cd /tmp && cd - && git push origin v0.5.5' 'timeout 60 git push --tags' \
@@ -225,7 +226,7 @@ allowed() { assert_success; assert_output ''; }
 
 @test "negative control: ordinary pushes, tags and reruns pass" {
   local c
-  for c in 'git push origin HEAD' 'git push -u origin feat/x' 'git push origin fix-v1.2-bug' 'git tag -l "v*"' 'git tag --contains HEAD' \
+  for c in 'git push origin HEAD' 'git push -u origin feat/x' 'git push origin fix-v1.2-bug' 'git push origin heads/fix-v1.2-bug' 'git tag -l "v*"' 'git tag --contains HEAD' \
            'git tag -d v0.5.5' 'git tag wip-snapshot' 'git tag --list' 'git ls-remote --tags origin' 'gh run rerun 44630195233 --failed' \
            'gh workflow run checks.yml --ref main' 'scripts/shots/publish.sh site v1' 'scripts/release/release-gate.sh v0.5.2' \
            'rg RELEASE_UNTESTED scripts/' 'gh release view v0.5.2' 'gh release create v0.5.2 --notes x' 'git log --tags' \

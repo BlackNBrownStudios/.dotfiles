@@ -257,6 +257,7 @@ def push_dests(top, args, remote):
         dst = s.split(":", 1)[1] if ":" in s else s
         if dst in ("HEAD", "@"):
             dst = branch
+        dst = hooklib.full_ref(dst)
         if dst.startswith("refs/heads/"):
             dst = dst[len("refs/heads/") :]
         elif dst.startswith("refs/"):
