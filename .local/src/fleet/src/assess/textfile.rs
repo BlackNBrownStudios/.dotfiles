@@ -3,6 +3,7 @@
 
 use super::gate::{base_name, branch_of, repo_of, Gate, Run, LEDGER_WINDOW_SECS};
 use super::{rows, run_out};
+use fleet_base::promtext::head;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -72,11 +73,6 @@ pub(crate) fn run_units(
     }
     let d = doc?;
     Some((number(d.at("live_runs"))?, Some(number(d.at("units_max"))?)))
-}
-
-/// A gauge's HELP and TYPE lines.
-fn head(out: &mut String, name: &str, help: &str) {
-    out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} gauge\n"));
 }
 
 /// What the file says, gathered: the gate lines, Tctl and its critical mark, the run units, the

@@ -1,4 +1,4 @@
-//! `fleet-bench models [--by class,role,lane,harness,account] [--json]` and `fleet-bench effect <T | owner/repo#N>
+//! `fleet-bench models [--by class,role,lane,harness,account,factory] [--json]` and `fleet-bench effect <T | owner/repo#N>
 //! [--days N] [--compare C] [--json]`, with the gathers they share.
 //!
 //! The counting is `bench::models` over what `models_in` gathers; `unrecorded` is
@@ -98,6 +98,30 @@ pub(super) fn unrecorded(now: i64, cache: &Cache) -> String {
     crate::bench::unrecorded::unrecorded_share(&narrow, &wide).to_json() + "\n"
 }
 
+/// The cells `by` adds before Model, in [`models::DIMS`] order, each with the note it puts above
+/// the table when it has one.
+fn split_cols(by: &str, o: &mut String) -> String {
+    type Note = Option<fn() -> String>;
+    let dims: [(&str, &str, Note); 6] = [
+        ("class", "Class", Some(models_text::class_note)),
+        ("role", "Role", Some(models_text::role_note)),
+        ("lane", "Lane", Some(models_text::lane_note)),
+        ("harness", "Harness", None),
+        ("account", "Account", None),
+        ("factory", "Factory", Some(models_text::factory_note)),
+    ];
+    let mut cols = String::new();
+    for (dim, title, note) in dims {
+        if by.split(',').any(|d| d == dim) {
+            if let Some(n) = note {
+                o.push_str(&format!("{}\n\n", n()));
+            }
+            cols.push_str(&format!("{title} | "));
+        }
+    }
+    cols
+}
+
 /// The "## Models" section: its prose, then the table `models::table` renders from `j`.
 /// The second answer says whether the report could be read; the text says so either way.
 fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
@@ -111,26 +135,8 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
             return (o, false);
         }
     };
-    let mut cols = String::new();
+    let cols = split_cols(by, &mut o);
     let split = |w: &str| by.split(',').any(|d| d == w);
-    if split("class") {
-        o.push_str(&format!("{}\n\n", models_text::class_note()));
-        cols.push_str("Class | ");
-    }
-    if split("role") {
-        o.push_str(&format!("{}\n\n", models_text::role_note()));
-        cols.push_str("Role | ");
-    }
-    if split("lane") {
-        o.push_str(&format!("{}\n\n", models_text::lane_note()));
-        cols.push_str("Lane | ");
-    }
-    if split("harness") {
-        cols.push_str("Harness | ");
-    }
-    if split("account") {
-        cols.push_str("Account | ");
-    }
     let scorecard = if models::scorecard::split(by) {
         o.push_str(&format!("{}\n\n", models_text::scorecard_note()));
         " | Ends | Tokens per item | Errors per item | Tested"
@@ -141,7 +147,7 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
     o.push_str(&format!("{}\n\n", models_text::unrated_note(&unrated)));
     o.push_str(&format!("{}\n\n", models_text::interval_note()));
     o.push_str(&format!("{}\n\n", models_text::escaped_note(esc)));
-    let (redo_h, runs_h) = if split("class") {
+    let (redo_h, runs_h) = if split("class") || split("factory") {
         ("", "")
     } else if split("role") {
         ("Redo | ", "Runs | ")
@@ -165,7 +171,7 @@ fn unrated_ends() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `fleet-bench models [--by class,role,lane,harness,account] [--json]`.
+/// `fleet-bench models [--by class,role,lane,harness,account,factory] [--json]`.
 pub fn models_verb(args: &[String]) -> i32 {
     let (mut by, mut json) = (String::new(), false);
     let mut it = args.iter();
@@ -175,13 +181,13 @@ pub fn models_verb(args: &[String]) -> i32 {
             "--by" => match by_dims(it.next().map_or("", String::as_str)) {
                 Some(b) => by = b,
                 None => {
-                    io::say("models: --by takes class, role, lane, harness, account or a comma list of them, each once");
+                    io::say("models: --by takes class, role, lane, harness, account, factory or a comma list of them, each once");
                     return 2;
                 }
             },
             _ => {
                 io::say(
-                    "usage: fleet-bench models [--by class,role,lane,harness,account] [--json]",
+                    "usage: fleet-bench models [--by class,role,lane,harness,account,factory] [--json]",
                 );
                 return 2;
             }

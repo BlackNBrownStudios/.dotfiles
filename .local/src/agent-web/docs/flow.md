@@ -22,9 +22,13 @@ The browser re-reads `/api/flow` every 60 s (`agent-web/static/queue.js FLOW_REF
 
 Pain is the stall the element can show when it is working; "none" marks a removal candidate for P3 and P4 of plan `nothign-is-running-parallel-shore` (Subtract First).
 
-### Inner tabs: Work and Stats
+### Inner tabs: Work, Stats and Factory
 
-The tab has two inner tabs (`hub-core/src/layout.rs TABS`), each under the rail, since picking a node or link is how either moves between stages. Work (`#flow`, `#flow/work`) is the picked entry's panel head, `agent-web/static/flow.js railPanel` (title, state pill, question, controls), then the stage table or the panel that replaces it, and the sections below. Stats (`#flow/stats`, `agent-web/static/queue.js qStats`) holds what Work used to show over the table: the head line and the verdict lines (`agent-web/static/flow.js railStats`), the stages table, the picked entry's snapshot figures (`agent-web/static/flow.js railFigures`) and the lanes fold. The verdict lines, the stages table and the lanes fold are described once in hub-core (`hub-core/src/flow/stats.rs`, `hub-core/src/flow/lanes.rs`); agent-web draws them with `agent-web/static/page.js viewParts` and the TUI queue page with `hub-tui/src/pagedraw.rs`, under a STATS heading. The stages and the lanes are read only while Stats shows. The Stats button carries a count of the red and amber lines it holds, red when any is red (`agent-web/static/flow.js railFlagged`), so a held dispatch still shows on Work. A section link (`#flow/candidates`) opens Work and scrolls there; an item link (`#flow/<slug>`) opens the item on Work.
+The tab has three inner tabs (`hub-core/src/layout.rs TABS`), each under the rail, since picking a node or link is how either moves between stages. A section link (`#flow/candidates`) opens Work and scrolls there; an item link (`#flow/<slug>`) opens the item on Work.
+
+- Work (`#flow`, `#flow/work`): the picked entry's panel head, `agent-web/static/flow.js railPanel` (title, state pill, question, controls), then the stage table or the panel that replaces it, and the sections below.
+- Stats (`#flow/stats`, `agent-web/static/queue.js qStats`): the head line and verdict lines (`flow.js railStats`), the stages table, the picked entry's snapshot figures (`flow.js railFigures`) and the lanes fold. The verdict lines, stages and lanes are described once in hub-core (`hub-core/src/flow/stats.rs`, `hub-core/src/flow/lanes.rs`); agent-web draws them with `page.js viewParts` and the TUI queue page with `hub-tui/src/pagedraw.rs`, under a STATS heading, read only while Stats shows. Its button counts its red and amber lines, red when any is red (`flow.js railFlagged`), so a held dispatch still shows on Work.
+- Factory (`#flow/factory`, `agent-web/static/factory.js factoryHtml`): each project's factory definition from `/api/factory`, read only while it shows (`.local/src/docs/factory.md`).
 
 ### Header and head line
 

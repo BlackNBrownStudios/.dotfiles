@@ -963,7 +963,7 @@ mod tests {
     #[test]
     fn a_forgejo_pr_reads_in_ghs_field_names() {
         let api = r#"{"number":4,"merged":false,"state":"open","base":{"ref":"main","repo":{"full_name":"o/r"}},
-            "head":{"sha":"abc","ref":"b","repo":{"full_name":"f/r"}},"html_url":"u","body":null,
+            "head":{"sha":"abc","ref":"b","repo":{"full_name":"f/r"}},"html_url":"u","title":"fix x","body":null,
             "mergeable":false,"created_at":"t","merged_at":null,"labels":[{"name":"x","id":1}],
             "merge_commit_sha":null}"#;
         let mut cl = fake(vec![reply(0, api, "")]);
@@ -972,9 +972,10 @@ mod tests {
         // Every field agent-land reads, as the shape this replaced gave it (land/pr.rs `shape`); the
         // one change is an unmerged mergeCommit, null as gh prints it, where `shape` gave {"oid":""}.
         let was = v(
-            r#"{"state":"OPEN","baseRefName":"main","url":"u","headRefOid":"abc","headRefName":"b","isCrossRepository":true,"body":"","mergeable":"UNKNOWN","createdAt":"t","mergedAt":null,"labels":[{"name":"x"}]}"#,
+            r#"{"state":"OPEN","baseRefName":"main","url":"u","headRefOid":"abc","headRefName":"b","isCrossRepository":true,"body":"","mergeable":"UNKNOWN","createdAt":"t","mergedAt":null,"labels":[{"name":"x"}],"title":"fix x"}"#,
         );
         for k in [
+            "title",
             "state",
             "baseRefName",
             "url",

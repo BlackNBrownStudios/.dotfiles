@@ -117,7 +117,7 @@ impl Scorecard {
 /// The scorecard now: fleet-bench's gauges from Prometheus, its bottleneck and queue reads, and
 /// the agent lanes as kept for this machine.
 pub fn read() -> Scorecard {
-    let now = chrono::Utc::now().timestamp();
+    let now = agent_core::now();
     of(
         &crate::session_actions::System,
         vitals::bench(),

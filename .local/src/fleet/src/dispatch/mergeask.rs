@@ -1,18 +1,19 @@
 //! The PRs only the human merges (ar-10621): a `legal-pr` or `auth-pr` item's PR (a privacy or terms draft,
 //! or login and access-control code) and one stamped `pr_owner: human` (agent-land's protected-gate on the
 //! human's hold). own_parked_pr (parked.rs) gives such a PR no lander (human_merges_pr) and asks the human to
-//! approve a green one at its head (merge_ask); reap cancels a merge ask its PR no longer needs.
+//! approve a green one, once for the lines it changes (merge_ask); reap cancels a merge ask its PR no longer needs.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! merge-ask-drop --why W < item   cancel the item's merge ask (`merge_ask: <id> <head>`) while it is pending (reapclose.rs reap_close_ok, settle_closed)
 //! ask-drop --why W ID             cancel that ask while it is pending (hosts.sh)
 
-use super::brief::merge_approved;
+use super::brief::approved;
 use super::closers::item_pr_state;
 use super::key_text;
 use super::marks::set;
 use super::op::{item, Ops};
 use super::parked::Read;
+use super::prtree::{NoTree, Tree};
 use super::stuck::{ask_post, board_of, posting};
 use super::sys::logline;
 use fleet_base::call::need;
@@ -33,12 +34,12 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 /// The choice a merge ask offers; merge_approved reads approve alone as the go.
-const MERGE_OPTS: &str = "approve=a lander merges the PR as it stands at this head|hold=it stays parked: merge it yourself, or say what to change";
+const MERGE_OPTS: &str = "approve=a lander merges the PR while the lines it changes stay as they are|hold=it stays parked: merge it yourself, or say what to change";
 
 /// human_merges_pr: own_parked_pr gives the PR no `owner` (fix or land) at `color` (green, red, or empty
 /// for a conflict). A human_approves item's PR gets no lander, green or in conflict: its pr_owner reads
 /// fix after a fix-ci run, so the stamp alone would let a lander merge it; its green PR gets one once the
-/// human answered approve on its merge ask at `head` (`approved`, merge_approved), which own_parked_pr
+/// human answered approve on its merge ask (`approved`, stand), which own_parked_pr
 /// files (merge_ask) instead of leaving it parked with nobody asked (platform#1896 sat 28h green). A red
 /// one still gets fix-ci, which merges nothing. Any other item: a green PR stamped pr_owner human or held
 /// on the human's no (held_prs, agent-ask consent.rs hold), which a fix-ci restamp of pr_owner leaves. The
@@ -56,9 +57,70 @@ pub(super) fn human_merges_pr(
         && (key_text(it, "pr_owner") == "human" || !key_text(it, "held_prs").trim().is_empty())
 }
 
-/// Whether the human answered approve on the merge ask the item records for `head`.
-pub(super) fn approved_at(it: &Value, head: &str) -> bool {
-    !head.is_empty() && merge_approved(it, head).is_some()
+/// Where the human stands on a human_approves item's PR at one head.
+#[derive(Debug, PartialEq)]
+pub(super) enum Stand {
+    /// They answered its merge ask approve.
+    Approved,
+    /// Its ask is open, or answered with anything else.
+    Asked,
+    /// No ask covers the lines the PR has now.
+    Unasked,
+    /// Whether the last ask covers them did not read: the next pass reads it again.
+    Unread,
+}
+
+/// The item's merge ask read at `head`. An ask is for the PR's own lines, so one recorded for another head
+/// stands, pending or answered, while those lines are the same (prtree.rs same_lines), and its stamp moves to
+/// this head. One the PR's lines left behind, cancelled (expire, or by hand) or gone asked nobody about these.
+pub(super) fn stand(slug: &str, it: &Value, head: &str) -> Stand {
+    let stamp = key_text(it, "merge_ask");
+    let mut w = stamp.split_whitespace();
+    let (Some(id), Some(at)) = (w.next(), w.next()) else {
+        return Stand::Unasked;
+    };
+    let root = agent_core::asks::root();
+    if agent_core::asks::find(&root, id).is_none() {
+        return Stand::Unasked;
+    }
+    let unread = |why: &str| {
+        logline(&format!("queue item {slug}: whether merge ask {id} covers {} did not read ({why}); the next pass reads it again", short(head)));
+        Stand::Unread
+    };
+    match status(id).as_str() {
+        "cancelled" => return Stand::Unasked,
+        "" => return unread("the ask has no status"),
+        _ => {}
+    }
+    if at != head {
+        let tree = match Tree::of(it) {
+            Ok(t) => t,
+            Err(NoTree::Unread(why)) => return unread(why),
+            Err(NoTree::Absent(why)) => {
+                logline(&format!("queue item {slug}: whether merge ask {id} covers {} cannot be told ({why}), so it does not", short(head)));
+                return Stand::Unasked;
+            }
+        };
+        if let Err(why) = tree.fetch(head) {
+            return unread(&why);
+        }
+        if !tree.same_lines(at, head) {
+            return Stand::Unasked;
+        }
+        if !set(slug, &[&format!("merge_ask={id} {head}")]) {
+            return Stand::Unread;
+        }
+        logline(&format!(
+            "queue item {slug}: merge ask {id} stands at {}: the PR's own lines are those of {}",
+            short(head),
+            short(at)
+        ));
+    }
+    if approved(id) {
+        Stand::Approved
+    } else {
+        Stand::Asked
+    }
 }
 
 /// An ask's status, empty when it cannot be read.
@@ -69,40 +131,36 @@ fn status(id: &str) -> String {
 }
 
 /// merge_ask: "merge ask <id> ..." once the human is asked to approve a green PR of a human_approves item
-/// at `head`: one approval ask per head (the judge answers no approval, judge.rs first_call), recorded as
-/// `merge_ask: <id> <head>`, where merge_approved reads it. A push needs a new approval, so a new head asks
-/// again and cancels the old head's ask while it is pending. Filed with no --task: item_ask would park the
+/// whose lines no ask covers (`unasked`, stand): one open approval ask per PR (the judge answers no approval,
+/// judge.rs first_call), recorded as `merge_ask: <id> <head>`, where merge_approved reads it. The ask about
+/// its older lines is cancelled first while it is pending. Filed with no --task: item_ask would park the
 /// review item on it (settle_item), off its PR, and an answer would restart it as a PR-only draft. No
 /// --check either: agent-ask refuses one on an approval, so reap cancels it when the PR merges or closes
-/// without it (merge_ask_drop). None for another color, an unrecorded session, a head whose ask is not
-/// cancelled, or a PR pr_open_at_filing's live read no longer finds open at `head`; a post no ask took is
-/// logged and asked again next pass.
+/// without it (merge_ask_drop). None for another color, an unrecorded session, or a PR pr_open_at_filing's
+/// live read no longer finds open at `head`; a post no ask took is logged and asked again next pass.
 pub(super) fn merge_ask(
     slug: &str,
     it: &Value,
     head: &str,
     color: &str,
+    unasked: impl FnOnce() -> bool,
     r: &Read,
 ) -> Option<String> {
     if color != "green"
         || head.is_empty()
         || r.session == "unrecorded"
         || !human_approves(&key_text(it, "tags"))
+        || !unasked()
+        || !pr_open_at_filing(slug, it, head, r.fields)
     {
         return None;
     }
     let pr = key_text(it, "pr");
-    let old = key_text(it, "merge_ask");
-    let mut w = old.split_whitespace();
-    let (old, at) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
-    // an ask cancelled at this head (expire, or by hand) asked nobody, so it asks again
-    if at == head && status(old) != "cancelled" {
-        return None;
-    }
-    if !pr_open_at_filing(slug, it, head, r.fields) {
-        return None;
-    }
     let h = short(head);
+    merge_ask_drop(
+        it,
+        &format!("PR {pr} changed its own lines by {h}: a new ask asks about those"),
+    );
     let id = post(slug, it, &pr, h)?;
     let noted = format!("note=PR {pr} green at {h}; it merges once you approve ask {id}");
     if !set(slug, &[&format!("merge_ask={id} {head}"), &noted]) {
@@ -113,11 +171,6 @@ pub(super) fn merge_ask(
         logline(&format!("queue item {slug}: merge ask {id} did not record, so it is cancelled; the next pass asks again"));
         return None;
     }
-    // the old head's ask asks about a head no lander can merge any more
-    merge_ask_drop(
-        it,
-        &format!("PR {pr} moved to {h}: ask {id} asks about that head"),
-    );
     logline(&format!(
         "queue item {slug}: PR {pr} green at {h}, merge ask {id}"
     ));
@@ -129,16 +182,16 @@ pub(super) fn merge_ask(
 /// The approval ask itself, its id; None, logged, when no ask took it.
 fn post(slug: &str, it: &Value, pr: &str, h: &str) -> Option<String> {
     let title = key_text(it, "title");
-    let context = format!("PR {pr} = the pull request of queue item {slug} ({title}), green at head {h}. It is a privacy or terms draft (legal-pr) or login or access-control code (auth-pr), so no agent merges it until you approve it. Approve lets dispatch's lander merge it as it stands; a push after this asks again.");
+    let context = format!("PR {pr} = the pull request of queue item {slug} ({title}), green at head {h}. It is a privacy or terms draft (legal-pr) or login or access-control code (auth-pr), so no agent merges it until you approve it. Approve lets dispatch's lander merge the lines it changes now; you are asked again only if those lines change, not when it takes in its base.");
     let posted = ask_post(&Post {
         kind: "approval",
         project: &board_of(&key_text(it, "project")),
         profile: &key_text(it, "profile"),
         options: MERGE_OPTS,
         recommend: "approve",
-        why: "its checks are green at this head; approve once its text reads right to you",
+        why: "its checks are green; approve once its text reads right to you",
         context: &context,
-        question: &format!("Merge PR {pr} at {h}?"),
+        question: &format!("Merge PR {pr}?"),
         ..posting()
     });
     posted
@@ -146,8 +199,8 @@ fn post(slug: &str, it: &Value, pr: &str, h: &str) -> Option<String> {
         .ok()
 }
 
-/// merge_ask_drop: cancel the item's merge ask while it is still pending: its PR moved on to another
-/// head (merge_ask), or merged or closed without it. Nothing for an item with none or an ask settled.
+/// merge_ask_drop: cancel the item's merge ask while it is still pending: its PR changed its own
+/// lines (merge_ask), or merged or closed without it. Nothing for an item with none or an ask settled.
 pub(super) fn merge_ask_drop(it: &Value, why: &str) {
     let ask = key_text(it, "merge_ask");
     ask_drop(ask.split_whitespace().next().unwrap_or(""), why);
@@ -198,7 +251,6 @@ pub(super) fn short(head: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fleet_base::json::parse;
 
     #[test]
     fn every_row_of_the_human_merges_pr_table() {
@@ -240,7 +292,5 @@ mod tests {
     fn the_short_head_is_its_first_twelve() {
         assert_eq!(short("1234567890abcdef"), "1234567890ab");
         assert_eq!(short("abc"), "abc");
-        let it = parse(r#"{"merge_ask":"a1 abc"}"#).unwrap();
-        assert!(!approved_at(&it, ""));
     }
 }

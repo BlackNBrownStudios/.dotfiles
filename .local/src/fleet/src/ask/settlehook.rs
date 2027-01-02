@@ -50,7 +50,8 @@ pub fn settle_hook(args: &[String]) -> i32 {
     let (out, _) = settle_session(&env, &[sid, "answered".into(), prompt]);
     fleet_store::store::sync_after(&env.root);
     // stdout is UserPromptSubmit context: the session is told which of its asks the reply
-    // cancelled, so it stops calling them pending. Only those notice lines pass.
+    // cancelled, so it stops calling them pending, or left pending and how to record the answer.
+    // Only those notice lines pass.
     for l in out.lines().filter(|l| l.starts_with(NOTICE)) {
         crate::out_line(l);
     }

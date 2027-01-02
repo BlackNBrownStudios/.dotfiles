@@ -23,7 +23,6 @@
 .local/lib/end-reasons.sh
 .local/lib/exit-codes.sh
 .local/lib/fmt.sh
-.local/lib/frontmatter.sh
 .local/lib/gh-budget.sh
 .local/lib/git-locks.sh
 .local/lib/human-ask.sh
@@ -34,7 +33,6 @@
 .local/lib/mem0.sh
 .local/lib/origin-repo.sh
 .local/lib/priority.sh
-.local/lib/prom-textfile.sh
 .local/lib/prom.sh
 .local/lib/row-tags.sh
 .local/lib/runners-hold.sh

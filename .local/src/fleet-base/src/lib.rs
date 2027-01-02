@@ -1,5 +1,5 @@
 //! What the fleet's Rust tools share that holds no fleet fact: the jq value model, bash's EREs, the
-//! `date` strings, sha1 and sha256, the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, the shell
+//! `date` strings, sha1 and sha256 (agent-core's, re-exported), the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, the shell
 //! idioms (`text`), a tool's word to its caller (`said`), a verb run in process (`kept`), where a verb reads and writes (`stream`), and the one way to run a program.
 //! A module that names a queue, an ask, an account or a lane belongs above this
 //! crate; it depends on agent-core alone.
@@ -25,12 +25,13 @@ pub mod kept;
 pub mod promtext;
 pub mod said;
 pub mod sha1;
-pub mod sha256;
 pub mod signals;
 pub mod stream;
 pub mod systemd;
 pub mod text;
 pub mod tty;
+
+pub use agent_core::sha256;
 
 /// The usage error (sysexits EX_USAGE), every front's.
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract

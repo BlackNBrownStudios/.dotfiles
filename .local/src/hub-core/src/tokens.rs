@@ -5,7 +5,7 @@
 //! takes minutes. `costs::read` parses the files once; this sums the parsed days, and the dollars
 //! per tool are the tool cut over the same days.
 
-use chrono::{Days, NaiveDate};
+use agent_core::day;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -333,9 +333,7 @@ pub fn from_snapshots(days: &[Snapshot], now: i64) -> Option<Tokens> {
     let newest = days.first()?;
     let (date, generated_at) = (newest.date.clone(), newest.generated_at);
     // A night the run missed leaves no file, and "7d" must not reach back past it.
-    let first =
-        NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok()? - Days::new(WEEK_DAYS as u64 - 1);
-    let first = first.format("%Y-%m-%d").to_string();
+    let first = day::text(day::add(day::parse(&date)?, 1 - WEEK_DAYS as i64));
     // Newest first, so the week is a prefix.
     let n = days
         .iter()
@@ -502,9 +500,7 @@ mod tests {
     }
 
     fn stamp(age: i64) -> String {
-        chrono::DateTime::from_timestamp(NOW - age, 0)
-            .unwrap()
-            .to_rfc3339()
+        fleet_base::clock::utc_iso(NOW - age)
     }
 
     fn day(d: &Scratch, date: &str, age: i64, bash: u64, sed: u64) {

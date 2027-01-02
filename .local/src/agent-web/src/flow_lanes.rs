@@ -17,12 +17,13 @@ use serde_json::{json, Value};
 
 use crate::{bad, ApiResult, Shared};
 
-/// Flow's reads: the rail, its lanes and its stages.
+/// Flow's reads: the rail, its lanes and its stages, and Factory's definitions (`crate::factory`).
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/flow", get(crate::tasks::rail))
         .route("/api/flow/lanes", get(get_lanes))
         .route("/api/flow/stats", get(get_stats))
+        .route("/api/factory", get(crate::factory::get))
 }
 
 async fn get_stats(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
@@ -47,7 +48,7 @@ async fn get_lanes(
             &queue,
             p.as_ref().map(Option::as_ref).map_err(String::as_str),
         );
-        let now = chrono::Utc::now().timestamp();
+        let now = agent_core::now();
         json!({ "page": [lanes::section(read, &Keys::of(&q, lanes::PRE), now, true)] })
     })
     .await

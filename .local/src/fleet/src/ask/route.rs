@@ -154,7 +154,7 @@ pub fn capability_unkeyed(env: &Env, ask: &Ask, keys: &[&str], note: bool) -> Op
 }
 
 /// The human-only table's keys (agent_core::capabilities), none when the doc cannot be read.
-fn keys_of(env: &Env) -> Vec<String> {
+pub(super) fn keys_of(env: &Env) -> Vec<String> {
     agent_core::capabilities::keys(std::path::Path::new(
         env.ctx.s("AGENT_ASK_CAPABILITIES_DOC"),
     ))

@@ -32,7 +32,7 @@ use super::headless::{headless_land, Held, Land};
 use super::key_text;
 use super::lateconflict;
 use super::marks::set;
-use super::mergeask::{approved_at, human_merges_pr, merge_ask, pr_open_at_filing, short};
+use super::mergeask::{human_merges_pr, merge_ask, pr_open_at_filing, short, stand, Stand};
 use super::op::{item, line, Ops};
 use super::prreds::{infra_rerun, pr_event, stack_held, unstarted_cut};
 use super::stuck::{ask_stuck, park_on_ask, Stuck};
@@ -40,7 +40,7 @@ use super::sys::{self, logline};
 use crate::land::queue::headred::Standing;
 use fleet_base::call::{need, Call};
 use fleet_base::json::Value;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 const FLAGS: &[&str] = &["--fields", "--snap", "--validating", "--held", "--remote"];
 pub(crate) const OPS: &Ops = &[("own-parked-pr", FLAGS, 7, own_parked_pr_op)];
@@ -193,8 +193,10 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
         return None;
     }
     // A green PR the human merges gets a merge ask (ar-10621); a red one still gets fix-ci.
-    if human_merges_pr(it, o.owner, o.color, || approved_at(it, head)) {
-        return merge_ask(slug, it, head, o.color, r);
+    let at = OnceCell::new();
+    let at = || at.get_or_init(|| stand(slug, it, head));
+    if human_merges_pr(it, o.owner, o.color, || *at() == Stand::Approved) {
+        return merge_ask(slug, it, head, o.color, || *at() == Stand::Unasked, r);
     }
     // A green critical PR waiting on its validate item has a lander: that item's session.
     let green = o.color == "green";

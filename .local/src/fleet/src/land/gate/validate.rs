@@ -221,15 +221,15 @@ pub fn protected(c: &Ctx) -> Gate {
     let list = protected_list(c);
     let project = c.of("project");
     let ask = Ask {
-        pr: &c.pr,
-        pr_ref: &c.pr_ref,
+        of: c.own(),
+        token: &c.token,
         base: &c.base,
         remote: &c.remote,
         item: &c.item,
         project: &project,
         list: &list,
     };
-    let r = c.protected_gate(c.own(), &ask, &[]);
+    let r = c.protected_gate(&ask, &[]);
     // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
     eprint!("{}", r.err);
     let said = r.out.trim_end_matches('\n');
