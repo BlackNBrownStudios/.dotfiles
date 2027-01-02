@@ -13,7 +13,7 @@
 
 use super::candidates::judged_keys;
 use super::closers::{self, BoardRow};
-use super::follows::follows;
+use super::follows::{follows, may_repose};
 use super::op::Ops;
 use super::reap::ask_read;
 use super::settle_tree::ask_show;
@@ -65,7 +65,7 @@ const SETTLE_GO: &str =
 
 /// What a cancelled ask posed again opens its context with, so it is posed once: posed again, it is cancelled for
 /// good and its row goes on the decision sheet. A cancel is nobody deciding (lesson 2026-09-16).
-const REPOSED_MARK: &str = "Re-posed by fleet-dispatch:";
+pub(super) const REPOSED_MARK: &str = "Re-posed by fleet-dispatch:";
 
 /// A row's own word on a sheet: "gm-4 sheet", "gm-4: start", "gm-4:start".
 const SHEET_WORD: &str =
@@ -674,9 +674,7 @@ impl Gates<'_> {
     /// again (posed once already, an ask for one protected change, or no question), so the caller puts the row on the sheet.
     fn repose(&mut self, l: &Line, rsn: &str) -> bool {
         let ctx = field(l.ask, "context");
-        // Nor an ask for one protected change: a copy holds content its PR may no longer have, and agent-land takes a
-        // yes only to the ask as it posted it (ask/consent.rs), so it could approve nothing (ar-12346).
-        if ctx.starts_with(REPOSED_MARK) || ask_read(self.pass, &["successor", l.aid]).is_ok() {
+        if !may_repose(l.ask) {
             return false;
         }
         let record = sys::dir().join("reposed").join(l.aid);
