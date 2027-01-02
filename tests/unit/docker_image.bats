@@ -144,13 +144,10 @@ FAKE
   [[ "$full" =~ ^cockpit-tests:tmux3\.8- ]]
   TEST_IMAGE_KIND=full run "$T/tests/docker.sh" --image
   assert_output "$full"
-  TEST_IMAGE_KIND=lean run "$T/tests/docker.sh" --image
-  [[ "$output" =~ ^cockpit-tests:lean-tmux3\.8-fzf[0-9.]+-[0-9a-f]{12}$ ]]
-  [ "${output#cockpit-tests:lean-}" = "${full#cockpit-tests:}" ]
-  TEST_IMAGE_KIND=editors run "$T/tests/docker.sh" --image
-  [[ "$output" =~ ^cockpit-tests:editors-tmux3\.8-fzf[0-9.]+-[0-9a-f]{12}$ ]]
-  TEST_IMAGE_KIND=rust run "$T/tests/docker.sh" --image
-  [[ "$output" =~ ^cockpit-tests:rust-tmux3\.8- ]]
+  for kind in lean editors rust; do
+    TEST_IMAGE_KIND=$kind run "$T/tests/docker.sh" --image
+    [[ "$output" =~ ^cockpit-tests:$kind-[0-9a-f]{12}$ ]] || fail "$output"
+  done
   TEST_IMAGE_KIND=lean run "$T/tests/docker.sh" --build
   assert_success
   run grep -c '^build .*--target lean ' "$LOG"
@@ -158,6 +155,23 @@ FAKE
   run "$T/tests/docker.sh" --build
   run grep -c '^build .*--target full ' "$LOG"
   assert_output 1
+}
+
+@test "only the full image's tag depends on tmux, fzf and playwright, so each tmux of the drift sweep builds on the one rust stage (ar-10108)" {
+  for kind in lean editors rust; do
+    TEST_IMAGE_KIND=$kind run "$T/tests/docker.sh" --image
+    tag="$output"
+    TMUX_REF=3.4 TMUX_STOCK=1 FZF_REF=0.1 TEST_IMAGE_KIND=$kind run "$T/tests/docker.sh" --image
+    assert_output "$tag"
+    echo 1.99.0 > "$T/tests/rust-toolchain"
+    TEST_IMAGE_KIND=$kind run "$T/tests/docker.sh" --image
+    refute_output "$tag"
+    echo 1.99.1 > "$T/tests/rust-toolchain"
+  done
+  # True only while no earlier stage takes one of them: an ARG above the full stage would leave a stale image under its tag.
+  run sed '/^FROM rust AS full$/,$d' "$BATS_TEST_DIRNAME/../Dockerfile"
+  assert_line 'FROM editors AS rust'
+  refute_line --regexp '^[^#]*(TMUX_REF|TMUX_STOCK|FZF_REF|PLAYWRIGHT_CORE)'
 }
 
 @test "a kind that is not a Dockerfile stage is refused" {

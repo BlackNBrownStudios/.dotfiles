@@ -56,21 +56,27 @@ KIND_TAG="${KIND}-"
 [ "$KIND" != full ] || KIND_TAG=
 
 # One build identity: the default tag ends in a hash of everything the image is built from
-# (the Dockerfile, the context and the build args), so an image already present under that
-# tag is that build and is not built again. CI restores it from the Actions cache keyed on
+# (the Dockerfile, the context and the build args its stages take), so an image already present
+# under that tag is that build and is not built again. CI restores it from the Actions cache keyed on
 # the same tag (.github/actions/test-image). An image named by COCKPIT_TEST_IMAGE carries no
 # hash, so it is always built.
+# tmux, fzf and playwright go into the full stage alone, so only its tag names them: with them in
+# every tag the drift sweep's tmux 3.4 build found no rust stage to start from and built all four
+# stages past the job's limit (run 53247776139; ar-10108).
+FULL_REFS="tmux${TMUX_REF}${TMUX_STOCK:+-stock}-fzf${FZF_REF}-"
+[ "$KIND" = full ] || FULL_REFS=
 build_hash() {
   {
     cat "$HERE/Dockerfile"
     (cd "$CONTEXT" && find -L . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
-    printf '%s\n' "$TMUX_REF" "$TMUX_STOCK" "$FZF_REF" "$RUST_TOOLCHAIN" "$PLAYWRIGHT_CORE"
+    printf '%s\n' "$RUST_TOOLCHAIN"
+    [ "$KIND" != full ] || printf '%s\n' "$TMUX_REF" "$TMUX_STOCK" "$FZF_REF" "$PLAYWRIGHT_CORE"
   } | sha256sum | cut -c1-12
 }
 if [ -n "${COCKPIT_TEST_IMAGE:-}" ]; then
   IMAGE="$COCKPIT_TEST_IMAGE"
 else
-  IMAGE="cockpit-tests:${KIND_TAG}tmux${TMUX_REF}${TMUX_STOCK:+-stock}-fzf${FZF_REF}-$(build_hash)"
+  IMAGE="cockpit-tests:${KIND_TAG}${FULL_REFS}$(build_hash)"
 fi
 
 if [ "${1:-}" = "--image" ]; then
@@ -189,7 +195,7 @@ else
     sleep "${BUILD_RETRY_DELAY:-5}"
   done
   # A new hash leaves the old image tagged, and prune skips tagged images, so drop this
-  # tmux/fzf pair's older builds here. One another run is still using stays.
+  # kind's (the full one's tmux/fzf pair's) older builds here. One another run is still using stays.
   if [ -z "${COCKPIT_TEST_IMAGE:-}" ]; then
     "$DOCKER" image ls --format '{{.Repository}}:{{.Tag}}' cockpit-tests | grep -F "${IMAGE%-*}-" |
       grep -vxF "$IMAGE" | xargs -r "$DOCKER" rmi >/dev/null 2>&1 || true
