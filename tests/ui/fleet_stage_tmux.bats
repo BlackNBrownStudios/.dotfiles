@@ -80,7 +80,7 @@ shown() { t display-message -p -t "$1" '#{E:@fleet_fmt}' | sed 's/#\[[^]]*\]//g'
   assert_equal "$(t show-options -wqv -t '=one:1' @fleet_labels)" ''
 }
 
-@test "Prefix+w and Prefix+C-w end a window's row in its stage and labels, and leave a bare row alone" {
+@test "Prefix+w and Prefix+C-w are one unfiltered list, its rows ending in stage and labels, a bare row left alone" {
   grep -E '^%hidden TREE_FMT=|^bind .*choose-tree' "$REPO_ROOT/.tmux.conf" > "$SANDBOX/tree.conf"
   assert_equal "$(wc -l < "$SANDBOX/tree.conf")" 3
   t source-file "$SANDBOX/tree.conf"
@@ -91,19 +91,16 @@ shown() { t display-message -p -t "$1" '#{E:@fleet_fmt}' | sed 's/#\[[^]]*\]//g'
   publish
 
   # Run the bind's own words through list-windows, which takes the same -F and -f as the tree.
-  local all tagged
-  all="$(t list-keys -T prefix | bind_cmd w)" tagged="$(t list-keys -T prefix | bind_cmd C-w)"
+  local all
+  all="$(t list-keys -T prefix | bind_cmd w)"
   assert_equal "${all%% *}" choose-tree
-  assert_equal "${tagged%% *}" choose-tree
+  # A Ctrl still down from the prefix sends C-w: a filter on it hid every session with no label (#8046).
+  assert_equal "$(t list-keys -T prefix | bind_cmd C-w)" "$all"
+  refute_regex "$all" ' -f '
   printf '%s\n' "${all/choose-tree -Zw/list-windows -t =one:}" > "$SANDBOX/all.conf"
-  printf '%s\n' "${tagged/choose-tree -Zw/list-windows -t =one:}" > "$SANDBOX/tagged.conf"
 
   run bash -c "sed 's/#\[[^]]*\]//g' <<<\"\$('$REAL_TMUX' -L '$SRV' source-file '$SANDBOX/all.conf')\""
   assert_line --regexp '^w0.* \(1 panes\) "busy" STALLED \[manual\] $'
   # Negative control: WORKING with no label adds nothing, not even a space.
   assert_line --regexp '^w1.* \(1 panes\) "quiet"$'
-
-  run bash -c "sed 's/#\[[^]]*\]//g' <<<\"\$('$REAL_TMUX' -L '$SRV' source-file '$SANDBOX/tagged.conf')\""
-  assert_line --partial '[manual]'
-  refute_line --partial '"quiet"'
 }
