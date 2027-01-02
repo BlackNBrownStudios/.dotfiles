@@ -879,7 +879,7 @@ pub mod tests {
 
     fn ended() -> Feed {
         let item = serde_json::json!({"slug": "ucp-394", "project": "apociseum", "state": "done",
-            "task": "ucp-394 fix", "finished": chrono::Local::now().to_rfc3339(),
+            "task": "ucp-394 fix", "finished": fleet_base::clock::local_is(agent_core::now()),
             "sessions": "sid-ended", "pr": "Kblack0610/x#1915", "merged": "abc", "status": "ok"});
         Feed {
             items: hub_core::queue::parse(&item.to_string()),
@@ -963,7 +963,7 @@ pub mod tests {
         let items: Vec<String> = (0..250)
             .map(|i| {
                 serde_json::json!({"slug": format!("end-{i}"), "project": "p", "state": "done",
-                    "task": format!("task {i}"), "finished": chrono::Local::now().to_rfc3339(),
+                    "task": format!("task {i}"), "finished": fleet_base::clock::local_is(agent_core::now()),
                     "sessions": format!("sid-{i}"), "status": "ok"})
                 .to_string()
             })

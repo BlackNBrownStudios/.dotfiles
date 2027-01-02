@@ -14,18 +14,14 @@
 # Readers, output and troubleshooting: docs/operations/event-catalogue.md.
 set -uo pipefail
 
-# shellcheck source=../lib/agent-proof.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
-AGENT_CORE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/agent-core"   # `merge-proof ref`: a repo's default branch
+AGENT_CORE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/agent-core"   # a repo's default branch, the store dir, the run's outcome
 
 DEPARTMENTS_TSV="${DEPARTMENTS_TSV:-$HOME/.config/agentctl/departments.tsv}"
-# shellcheck source=../lib/agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
-OUT_DIR="${EVENT_CATALOGUE_DIR:-$(store_dir event-catalogue --write)}" || exit 2
+OUT_DIR="${EVENT_CATALOGUE_DIR:-$("$AGENT_CORE" store dir event-catalogue --write "$0")}" || exit 2
 NO_EVENTS_MARKER='<!-- event-catalogue: sends no events -->'   # content: the one line a doc uses to declare it
 FETCH_TIMEOUT=60   # mechanism: seconds per repo fetch; a hung remote is no reason to skip the build
 
-die() { echo "event-catalogue: $*" >&2; proof_runner_outcome FAILED "$*"; exit 2; }
+die() { echo "event-catalogue: $*" >&2; "$AGENT_CORE" proof runner-outcome FAILED "$*"; exit 2; }
 usage() { sed -n '4,6p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 
 need_jq() { command -v jq >/dev/null 2>&1 || die "jq is not installed"; }
@@ -172,10 +168,10 @@ build() {
   # The runner's verdict: agentctl reads a run that declares none as STALLED (fleet-liveness).
   if [ "$n" -eq 0 ]; then
     echo "event-catalogue: no catalogue was written" >&2
-    proof_runner_outcome FAILED "no catalogue was written${fail:+; unreadable: $fail}"; return 1
+    "$AGENT_CORE" proof runner-outcome FAILED "no catalogue was written${fail:+; unreadable: $fail}"; return 1
   fi
-  [ -z "$fail" ] || { proof_runner_outcome FAILED "unreadable: $fail ($n written)"; return 1; }
-  proof_runner_outcome WORKED "$n catalogues"
+  [ -z "$fail" ] || { "$AGENT_CORE" proof runner-outcome FAILED "unreadable: $fail ($n written)"; return 1; }
+  "$AGENT_CORE" proof runner-outcome WORKED "$n catalogues"
 }
 
 # project_arg <name>: a project key, never a path.

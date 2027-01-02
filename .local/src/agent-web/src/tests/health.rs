@@ -147,9 +147,7 @@ async fn restarts(app: &Router) -> serde_json::Value {
 
 /// A record line `hours` ago, as `agent-web-exit` writes it.
 fn line(hours: i64, host: &str, event: &str, result: &str, reason: Option<&str>) -> String {
-    let at = (chrono::Utc::now() - chrono::TimeDelta::hours(hours))
-        .format("%Y-%m-%dT%H:%M:%SZ")
-        .to_string();
+    let at = fleet_base::clock::utc_z(agent_core::now() - hours * 3600);
     if event == "start" {
         return serde_json::json!({"at": at, "host": host, "event": "start"}).to_string();
     }

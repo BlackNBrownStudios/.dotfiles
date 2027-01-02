@@ -54,7 +54,7 @@ async fn page(Query(q): Query<Q>) -> ApiResult<Json<serde_json::Value>> {
         ));
     }
     let k = key.clone();
-    let read = off(move || task_page::read(&System, &k, chrono::Utc::now().timestamp()));
+    let read = off(move || task_page::read(&System, &k, agent_core::now()));
     // A page with a record unread is answered but not kept, so the next open reads it again.
     PAGE.get_if(key, read, |p: &TaskPage| p.errors.is_empty())
         .await

@@ -1,4 +1,5 @@
 use super::*;
+use fleet_base::clock::utc_z;
 
 const FILE: &str = r#"
 name: Tests (affected)
@@ -32,8 +33,8 @@ fn job(name: &str, conclusion: Option<&str>, start: i64) -> Job {
         id: start as u64 + 1,
         job: name.into(),
         result: conclusion.map(String::from),
-        started_at: Some(iso(1_800_000_000 + start)),
-        completed_at: conclusion.map(|_| iso(1_800_000_000 + start + 60)),
+        started_at: Some(utc_z(1_800_000_000 + start)),
+        completed_at: conclusion.map(|_| utc_z(1_800_000_000 + start + 60)),
         url: Some(format!("https://example.test/jobs/{start}")),
         ..Default::default()
     }
@@ -121,7 +122,7 @@ fn a_failing_step_and_an_unfinished_job_read_as_they_are() {
     assert_eq!((sj.step.as_str(), sj.log), ("PlayMode", true));
     let live = Job {
         status: Some("in_progress".into()),
-        started_at: Some(iso(1_800_000_000)),
+        started_at: Some(utc_z(1_800_000_000)),
         ..Default::default()
     };
     assert_eq!(state_of(&live), "running");

@@ -9,6 +9,11 @@
 #   store_fetch <url> <token> <out> [query-body-file]
 #                                  the HTTP status of a read, its body in <out>, 429 and 5xx retried
 #   store_api_error <file>         the error text Apple or Google answered with, else empty
+#   tool_mode [arg]                MODE of a tool whose one argument is [--json] or publish: json, or
+#                                  publish; help is the tool's `usage 0`, anything else its `usage`
+#   tool_scratch                   TMP, a scratch dir the EXIT trap removes
+#   tool_publish <f.prom> <cmd>    the gauges cmd prints with $GAUGE_JQ as this machine's textfile; a
+#                                  failure is said on stderr and leaves the last good file
 #
 # A credential or token reaches curl only on stdin and the caller only on a pipe: never argv,
 # never a file on disk. The caller sets PROBE_TIMEOUT (seconds, the guard on every external call;
@@ -33,6 +38,10 @@ store_apps() {
 }
 # The store APIs the tools read.
 PLAY_API=https://androidpublisher.googleapis.com/androidpublisher/v3
+AGENT_CORE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../bin/agent-core"
+# gauge($name; $help; series): one gauge for `agent-core prom publish`, series its [labels, value] pairs.
+GAUGE_JQ='def gauge($name; $help; series): {name: $name, help: $help, series: [series]};'
+
 ASC_API=https://api.appstoreconnect.apple.com/v1
 
 CREDS=""
@@ -92,4 +101,24 @@ store_fetch() {
 
 # store_api_error <file> -> Apple's or Google's error text in a store answer, else empty.
 store_api_error() { jq -r '[.errors[]?.detail, .error.message?] | map(select(. != null)) | first // empty' "$1" 2>/dev/null; }
+
+tool_mode() {
+  MODE=json
+  case "${1:-}" in
+    ""|--json) ;;
+    publish) MODE=publish ;;
+    -h|--help|help) usage 0 ;;
+    *) usage ;;
+  esac
+}
+tool_scratch() {
+  TMP="$(mktemp -d)" || die "cannot make a scratch dir"
+  trap 'rm -rf "$TMP"' EXIT
+}
+tool_publish() {
+  local name="$1" gauges
+  shift
+  gauges="$("$@")" || { echo "could not build $name" >&2; return 1; }
+  "$AGENT_CORE" prom publish "$name" <<<"$gauges"
+}
 # Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
