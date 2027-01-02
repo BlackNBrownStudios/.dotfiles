@@ -456,6 +456,13 @@ drop_items() {
   held against-precedent "$past"
   held against-precedent "$(score against-precedent no)" --recommend yes
   held product_taste "$(SCORE_TYPE=product_taste score against-precedent)" --recommend yes
+  # the judge leans to the recommendation there, and an agent may not answer it either
+  assert_line 'judge: take-recommend'
+  run "$AGENT_ASK" answer --by agent "$id" no
+  assert_failure
+  assert_output --partial 'it goes against what the human decided before'
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
 }
 
 @test "post runs the judge before it returns, unless runner.ask-judge.ENABLED is no" {

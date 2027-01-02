@@ -145,8 +145,8 @@ pub struct PastRuling {
 }
 
 /// The [`PastRuling`]s since the start of yesterday, newest first: the batch and the briefing list
-/// them. One the human has reviewed (kept or overridden; `none` is silence) is off the list, and a
-/// standing order's answer was never the judge's.
+/// them. One the human has reviewed (kept, overridden, or answered in words that name no option;
+/// `none` is silence) is off the list, and a standing order's answer was never the judge's.
 pub fn past_rulings(root: &Path, now: i64) -> Vec<PastRuling> {
     let since = clock::local_day(now - 86_400);
     let mut asks: Vec<Ask> = files(root, Scope::All)
@@ -166,14 +166,20 @@ pub fn past_rulings(root: &Path, now: i64) -> Vec<PastRuling> {
         .collect()
 }
 
+/// Whether the judge scored the ask as going against what the human decided before.
+pub(crate) fn against_past(a: &Ask) -> bool {
+    a.get("judge_met")
+        .split_whitespace()
+        .any(|c| c == crate::judge::PAST_RULING)
+}
+
 fn past_ruling(a: &Ask, since: &str) -> bool {
     a.get("status") == "answered"
         && a.get("answered_by") == "judge"
         && a.get("standing_order").is_empty()
-        && a.get("judge_met")
-            .split_whitespace()
-            .any(|c| c == crate::judge::PAST_RULING)
+        && against_past(a)
         && matches!(a.get("judge_override"), "" | "none")
+        && a.get("human_answer").is_empty()
         && a.get("answered_at") >= since
 }
 
@@ -330,6 +336,8 @@ mod tests {
         for more in [
             "judge_override: kept\n",
             "judge_override: no\n",
+            "human_answer: put it back as it was\n",
+            "judge_override: none\nhuman_answer: put it back as it was\n",
             "standing_order: s1\n",
         ] {
             assert!(!on(took, more), "{more}");

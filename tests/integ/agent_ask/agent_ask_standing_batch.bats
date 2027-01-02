@@ -166,21 +166,26 @@ batch_ask() {
   i="$(batch_ask demo fleet 'host i?' yes)"
   printf 'judge_rule: fleet-scope\n' >> "$(ask_file "$i")"
   # a judge's answer that went against an earlier one is listed to reverse, until the human has
-  local j k now; now="$(date +%Y-%m-%dT%H:%M:%S%z)"
+  local j k l now; now="$(date +%Y-%m-%dT%H:%M:%S%z)"
   j="$(batch_ask demo repo 'move j?' yes)"
   k="$(batch_ask demo repo 'move k?' yes)"
-  for id in "$j" "$k"; do
+  l="$(batch_ask demo repo 'move l?' yes)"
+  for id in "$j" "$k" "$l"; do
     sed -i -e 's/^status: .*/status: answered/' -e 's/^answered_by:.*/answered_by: judge/' \
       -e "s/^answered_at:.*/answered_at: $now/" -e 's/^answer:.*/answer: yes/' "$(ask_file "$id")"
     printf 'judge: take-recommend\njudge_met: against-precedent reversible\n' >> "$(ask_file "$id")"
   done
   run "$AGENT_ASK" batch
   assert_output --partial "$k"
+  assert_output --partial "$l"
   "$AGENT_ASK" answer --by human "$k" no
+  # words that name no option reverse it too
+  "$AGENT_ASK" answer --by human "$l" 'put it back where it was'
   run "$AGENT_ASK" batch
   assert_success
   assert_output --partial "$j"$'\tdemo\tyes\tAnswered for you: move j?'
   refute_output --partial "$k"
+  refute_output --partial "$l"
   assert_output --partial "$i"
   assert_output --partial "$h"
   assert_output --partial "$a"
