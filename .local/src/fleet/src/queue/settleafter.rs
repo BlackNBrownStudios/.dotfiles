@@ -876,10 +876,7 @@ impl Settle<'_> {
 /// review in its after: whose PR closed unmerged (ar-11105), with that PR. Empty when it has none.
 fn own_dead(ev: &mut Eval, f: &Path) -> (String, String) {
     let tags = store::field(f, "tags");
-    let ask = tags.split_whitespace().find(|t| {
-        crate::queue::gatetag::ask_spec(t).is_some_and(|spec| asks::dead(&ev.ask_pending(&spec)))
-    });
-    if let Some(t) = ask {
+    if let Some(t) = tags.split_whitespace().find(|t| ev.ask_tag_dead(t)) {
         return (t.to_string(), String::new());
     }
     let row = store::field(f, "after")

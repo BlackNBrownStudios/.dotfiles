@@ -762,6 +762,11 @@ impl<'a> Eval<'a> {
         )
     }
 
+    /// Whether `tag` is an ask gate that can never release (asks::dead).
+    pub(super) fn ask_tag_dead(&self, tag: &str) -> bool {
+        super::gatetag::ask_spec(tag).is_some_and(|spec| asks::dead(&self.ask_pending(&spec)))
+    }
+
     /// hold_for: the hold of an item with these `after` and `tags` header values. `file` is the
     /// item (it also names the human's work in a dead hold); `dep` names it for the review stack
     /// alone (empty: `file`, and with both empty the add under way). `desk_scan` skips the desk
