@@ -1199,7 +1199,7 @@ jobs:
     container:
       image: ${{ needs.image.outputs.fail-before-image || (needs.image.outputs.fail-before-kind == 'rust' && needs.image.outputs.rust-image || needs.image.outputs.editors-image) }}
       credentials: *registry-login
-    timeout-minutes: 10
+    timeout-minutes: 25   # the setup's step limits add up to 23 (ci_gate.bats); the verdict step has its own
     env:
       # editors, as the fast tier; rust when a changed file needs the toolchain (the image job's fix step)
       TEST_IMAGE_KIND: ${{ needs.image.outputs.fail-before-kind }}
@@ -1282,7 +1282,9 @@ jobs:
         uses: ./.github/actions/queue-bin
         with: *notes-with
       # The verdict lines go on the Summary page; each base run's TAP stays in the log.
+      # measured: 31 green jobs (120 pull request runs, 2027-01-02) took at most 259 s whole, the downloads included.
       - name: Each new or changed test on the merge base
+        timeout-minutes: 8
         env:
           FIX_NOTES: ${{ needs.image.outputs.fail-before-notes }}
         run: |

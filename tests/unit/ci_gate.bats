@@ -514,10 +514,14 @@ host_installs() {
 
 # unguarded_downloads <wf>...: each artifact download step, through a composite or not, with no timeout-minutes of its
 # own, and each queue-bin download that a stall fails: its first try goes on, and the next step is the same download,
-# run only when the first did not succeed. A composite's own steps take no limit, so its caller carries it.
+# run only when the first did not succeed. A composite's own steps take no limit, so its caller carries it. A job whose
+# step limits, up to its last queue-bin download, reach its own cap is named too: the cap would cut the second try.
 unguarded_downloads() {
   python3 -I - "$@" <<'PY'
-import os, sys, yaml
+import os, re, sys, yaml
+def minutes(v, hosted):   # the limit on a hosted runner, else the longest the expression gives
+    one = re.search(r"'github-hosted' && (\d+)", str(v)) if hosted else None
+    return int(one[1]) if one else max(map(int, re.findall(r"\d+", str(v))), default=0)
 QB = "./.github/actions/queue-bin"
 for wf in sys.argv[1:]:
     for job, j in yaml.safe_load(open(wf))["jobs"].items():
@@ -538,6 +542,14 @@ for wf in sys.argv[1:]:
                 tried = i + 1
             else:
                 print(at, "has no second try")
+        pulls = [i for i, s in enumerate(steps) if s.get("uses") == QB]
+        if pulls:
+            cap = str(j.get("timeout-minutes", 360))
+            own = re.search(r"'artifact' && (\d+)", cap)   # skill-lint's cap in the mode that downloads
+            cap = int(own[1] if own else re.findall(r"\d+", cap)[-1])
+            total = sum(minutes(s.get("timeout-minutes", 0), j.get("runs-on") == "ubuntu-24.04") for s in steps[:pulls[-1] + 1])
+            if total >= cap:
+                print("%s %s: %d minutes of step limits in a %d-minute job" % (os.path.basename(wf), job, total, cap))
 PY
 }
 
@@ -554,6 +566,12 @@ wf.yml probe: step 2 has no second try"
   sed "s/if: steps.fronts.outcome != 'success'/if: steps.fronts.outcome == 'cancelled'/" "$WF" >"$BATS_TEST_TMPDIR/tests.yml"
   run unguarded_downloads "$BATS_TEST_TMPDIR/tests.yml"
   assert_line --regexp '^tests.yml fast: step [0-9]+ has no second try$'
+  # And the caps #8340 first had, which cut a second try short.
+  sed "s/inputs.fronts == 'artifact' \&\& 14 || //" "${WF%/*}/skill-lint.yml" >"$BATS_TEST_TMPDIR/skill-lint.yml"
+  sed '/^  fail-before:$/,$ s/^    timeout-minutes: 25 .*/    timeout-minutes: 10/' "$WF" >"$BATS_TEST_TMPDIR/tests.yml"
+  run unguarded_downloads "$BATS_TEST_TMPDIR/skill-lint.yml" "$BATS_TEST_TMPDIR/tests.yml"
+  assert_output 'skill-lint.yml skills: 12 minutes of step limits in a 5-minute job
+tests.yml fail-before: 23 minutes of step limits in a 10-minute job'
 }
 
 # kinds <wf>: "<job> <kind>" for every job that loads the test image, kind "-" when it names none
