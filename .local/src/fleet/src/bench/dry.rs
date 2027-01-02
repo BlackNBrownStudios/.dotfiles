@@ -9,6 +9,7 @@ use agent_core::board_count::{ASK, DEAD_GATE};
 use fleet_base::json::{self, Value};
 
 /// How many asks the line names, the ones most rows wait on first.
+// mechanism: what fits on a page beside the counts.
 const ASKS_NAMED: usize = 3;
 
 /// Whether the last room read had more units free than there is work: its `runnable` queue items and the
