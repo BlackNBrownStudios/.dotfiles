@@ -120,8 +120,18 @@ jobs:
       # these put the binary. On a self-hosted runner it comes prebuilt: from this run's queue-bin (the
       # caller's root checkout is this repo, so its .github/actions has queue-bin), or from the LAN registry
       # keyed on the public checkout's HEAD (fleet-bin.sh, ar-9054). A hosted runner builds it (build).
+      # Two steps with a limit each, as in tests.yml's fast job (its comment has why and the times).
       - name: skill-drift (this run's queue-bin build)
+        id: drift
         if: inputs.fronts == 'artifact'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        continue-on-error: true
+        uses: ./.github/actions/queue-bin
+        with:
+          path: .skill-lint/.local/src/target/release
+      - name: skill-drift (this run's queue-bin build, again after a stalled pull)
+        if: inputs.fronts == 'artifact' && steps.drift.outcome != 'success'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
         uses: ./.github/actions/queue-bin
         with:
           path: .skill-lint/.local/src/target/release
