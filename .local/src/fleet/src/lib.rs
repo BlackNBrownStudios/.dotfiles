@@ -315,6 +315,11 @@ pub(crate) fn count(s: &str) -> Option<i64> {
     agent_core::digits(s).then(|| s.parse().ok()).flatten()
 }
 
+/// Sentinel's fix watermark (`SENTINEL_SINCE`) when it is an epoch, else 0: no watermark, so everything counts.
+pub(crate) fn fix_since() -> i64 {
+    count(&fleet_base::var("SENTINEL_SINCE")).unwrap_or(0)
+}
+
 /// Item `i` of a row or an argv, empty past its last, as a bash function reads `$i`.
 pub(crate) fn nth(row: &[String], i: usize) -> &str {
     row.get(i).map_or("", String::as_str)

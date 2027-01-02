@@ -78,7 +78,7 @@ fn post(slug: &str, root: &Value, target: &str, count: u32, why: &str) -> Result
         why: "the configured attempts have been spent; inspect the recorded results before authorizing more work",
         context: &format!("Queue item {slug}, factory stage {target}: {why}"),
         question: "A factory stage reached its run limit. Inspect the attempts or authorize one more?",
-        ..posting()
+        ..posting("dispatch-stage-limit")
     })
 }
 

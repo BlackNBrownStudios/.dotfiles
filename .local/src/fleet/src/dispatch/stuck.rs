@@ -81,7 +81,7 @@ pub(crate) const OPS: &Ops = &[
                 task: f("--task"),
                 blocker: f("--blocker"),
                 question: c.word(0, "the question")?,
-                ..posting()
+                ..posting(TOOL)
             })))
         },
     ),
@@ -265,7 +265,7 @@ pub(super) fn ask_stuck(slug: &str, it: &Value, ask: &Stuck) -> Result<String, S
         task: slug,
         blocker: &blocker,
         question: ask.question,
-        ..posting()
+        ..posting("dispatch-stuck")
     });
     let id = posted.map_err(|why| {
         say(

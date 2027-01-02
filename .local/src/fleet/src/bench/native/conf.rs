@@ -510,11 +510,6 @@ pub fn whole(key: &str) -> Result<i64, String> {
         .map_err(|_| format!("{key} is {v:?}, not a whole number"))
 }
 
-/// Sentinel's fix watermark (`SENTINEL_SINCE`) when it is an epoch, else 0.
-pub fn fix_since() -> i64 {
-    env_epoch("SENTINEL_SINCE")
-}
-
 /// The bench store (`FLEET_BENCH_DIR`, else `<store>/bench`): the progress samples and the estimates.
 pub fn bench_dir() -> Result<PathBuf, String> {
     match std::env::var_os("FLEET_BENCH_DIR").filter(|v| !v.is_empty()) {
