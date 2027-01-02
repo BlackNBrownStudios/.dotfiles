@@ -493,15 +493,14 @@ impl Land {
         }
     }
 
-    /// The item's `deploy_rows:` as the queue holds it now, since this landing may have just filed one.
-    fn rows_filed(&self) -> String {
+    /// The item's `deploy_rows:` as the queue holds it now, since this landing may have just filed one;
+    /// None for no item, or one the queue does not show.
+    fn rows_filed(&self) -> Option<String> {
         if self.c.item.is_empty() {
-            return String::new();
+            return None;
         }
-        self.c
-            .show(&self.c.item)
-            .and_then(|it| it.at("deploy_rows").as_str().map(String::from))
-            .unwrap_or_default()
+        let it = self.c.show(&self.c.item)?;
+        Some(it.at("deploy_rows").as_str().unwrap_or("").to_string())
     }
 
     /// The key `deploy_rows:` holds a row of STEP held until AT under.
@@ -509,24 +508,33 @@ impl Land {
         hash(&format!("{} {at} {step}", self.oid), 12)
     }
 
-    /// Whether an earlier landing of this merge filed STEP as a row, said when so.
+    /// Whether an earlier landing of this merge filed STEP as a row, said when so. An item that cannot be read knows none:
+    /// a step filed twice is seen on the board, one never filed is not.
     fn row_known(&self, at: &str, step: &str) -> bool {
         let id = self.row_id(at, step);
-        let known = self.rows_filed().split(' ').any(|k| k == id);
+        let known = self
+            .rows_filed()
+            .is_some_and(|f| f.split(' ').any(|k| k == id));
         if known {
             println!("deploy: row already filed: {step}");
         }
         known
     }
 
-    /// Record STEP's row beside the ones filed.
+    /// Record STEP's row beside the ones filed, never over ones that could not be read.
     fn row_filed(&self, at: &str, step: &str) {
         if self.c.item.is_empty() {
             return;
         }
-        let (filed, id) = (self.rows_filed(), self.row_id(at, step));
-        let field = format!("deploy_rows={}", format!("{filed} {id}").trim());
-        if let Err(e) = self.c.aq_do(&["set", &self.c.item, &field]) {
+        let id = self.row_id(at, step);
+        let set = match self.rows_filed() {
+            Some(filed) => {
+                let field = format!("deploy_rows={}", format!("{filed} {id}").trim());
+                self.c.aq_do(&["set", &self.c.item, &field])
+            }
+            None => Err("the item could not be read".into()),
+        };
+        if let Err(e) = set {
             eprintln!("deploy: row not recorded on {} ({e}): a second landing of this merge may file it again", self.c.item);
         }
     }
