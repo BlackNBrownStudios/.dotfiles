@@ -68,7 +68,8 @@ OVERRIDE_INPUT = "untested-reason"
 TAG_LIST = {"-l", "--list", "-d", "--delete", "-v", "--verify", "--contains", "--no-contains",
             "--merged", "--no-merged", "--points-at"}
 TAG_LIST_EQ = ("--list=", "--contains=", "--no-contains=", "--merged=", "--no-merged=", "--points-at=")
-TAG_OPT_ARG = {"-m", "--message", "-F", "--file", "-u", "--local-user", "--cleanup", "--trailer"}
+TAG_OPT_ARG = {"--message", "--file", "--local-user", "--cleanup", "--trailer"}
+TAG_SHORT_ARG = re.compile(r"-[^-mFu]*[mFu]")  # a short cluster whose value is the next word: in `-am` it is, in `-mfrom` it is attached
 PUSH_ALL_TAGS = {"--tags", "--follow-tags", "--mirror"}
 WF_FIELD = {"-f", "--raw-field", "-F", "--field"}
 WF_OPT_ARG = {"-R", "--repo", "-r", "--ref", "--json"} | WF_FIELD
@@ -109,7 +110,7 @@ def check_tag(argv, i):
         if a == "--":
             pos += args[j + 1 :]
             break
-        if a in TAG_OPT_ARG or (a[:1] == "-" and a[:2] != "--" and a[-1:] in "mFu" and len(a) > 1):
+        if a in TAG_OPT_ARG or TAG_SHORT_ARG.fullmatch(a):
             j += 2
             continue
         (opts if a.startswith("-") else pos).append(a)

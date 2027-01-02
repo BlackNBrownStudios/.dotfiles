@@ -44,6 +44,7 @@ allowed() { assert_success; assert_output ''; }
            'bash -c "git push origin v0.5.5"' 'cd /tmp && cd - && git push origin v0.5.5' 'timeout 60 git push --tags' \
            'gh release create v0.5.5' 'gh release create v0.5.5 --title x --notes y' \
            "git push origin 'refs/tags/*'" "git push origin 'refs/tags/*:refs/tags/*'" 'git tag -a v0.5.5 -m -l' \
+           'git tag -mfrom-vacuum v0.5.5' 'git tag -a -mmenu v0.5.5' 'git tag -fam cut v0.5.5' 'git tag -s -uteam v0.5.5' \
            "timeout 120 bash -c 'git tag v0.5.5 && git push origin v0.5.5'" 'nice -n 5 git push --tags' 'setsid git push origin v0.5.5' \
            'gh api repos/o/game/git/refs -f ref=refs/tags/v0.5.5 -f sha=abc' 'gh api -X PATCH repos/o/game/git/refs/tags/v0.5.2 -f sha=abc' \
            'gh api repos/o/game/git/tags -f tag=v0.5.5 -f object=abc' 'gh api repos/o/game/releases -f tag_name=v9.9.9' \
@@ -229,7 +230,7 @@ allowed() { assert_success; assert_output ''; }
   for c in 'git push origin HEAD' 'git push -u origin feat/x' 'git push origin fix-v1.2-bug' 'git push origin heads/fix-v1.2-bug' 'git tag -l "v*"' 'git tag --contains HEAD' \
            'git tag -d v0.5.5' 'git tag wip-snapshot' 'git tag --list' 'git ls-remote --tags origin' 'gh run rerun 44630195233 --failed' \
            'gh workflow run checks.yml --ref main' 'scripts/shots/publish.sh site v1' 'scripts/release/release-gate.sh v0.5.2' \
-           'rg RELEASE_UNTESTED scripts/' 'gh release view v0.5.2' 'gh release create v0.5.2 --notes x' 'git log --tags' \
+           'rg RELEASE_UNTESTED scripts/' 'gh release view v0.5.2' 'git tag -am v0.5.5 wip-snapshot' 'git tag -mfrom wip-snapshot v0.5.5' 'gh release create v0.5.2 --notes x' 'git log --tags' \
            "git push origin 'refs/heads/*'" 'timeout 60 git push origin HEAD' "timeout 60 bash -c 'git push origin HEAD'" 'gh workflow run checks' \
            'gh api repos/o/game/releases -f tag_name=v0.5.2 -f name=x' 'git tag -m "-l" wip-x'; do
     run at "$T/game" "$c"
