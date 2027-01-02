@@ -87,6 +87,7 @@ allowed() { assert_success; assert_output ''; }
   assert_output --partial 'agent-core build run -- cargo check'
   local c
   for c in "cargo test" "nice cargo build" "CARGO_BUILD_JOBS=2 cargo clippy" "bash -c 'cd x && cargo t'" "rustc -O a.rs" \
+    "cargo fix --allow-dirty" "cargo package" "cargo publish --dry-run" "cargo rustdoc --open" \
     "cargo metadata >/dev/null && cargo test"; do
     run at "$c"
     denied
@@ -147,7 +148,7 @@ ci_checkout() {
   refute_output --partial 'Put `agent-core build run --`'
   local c
   for c in "cargo check --tests" "nice cargo build --release -p fleet" "cargo test -p fleet --lib store_sync::" "cargo test --no-run" \
-    "cargo run --bin x" "cargo nextest run a" "agent-core build run -- cargo test a" "timeout 590 agent-core build run -- cargo check" \
+    "cargo fix --lib" "cargo package" "cargo run --bin x" "cargo nextest run a" "agent-core build run -- cargo test a" "timeout 590 agent-core build run -- cargo check" \
     "bash -c 'cargo t'" "ssh hp-victus 'cd $CI/src && agent-core build run -- cargo test'" \
     "cargo install --path ." "cargo install --path=." 'cd "$WT" && cargo test' 'cd "$(git rev-parse --show-toplevel)" && cargo clippy' \
     "agent-core build run -- nice cargo test" "agent-core build run -- timeout 600 cargo clippy" "agent-core build run -- env A=1 cargo test" "agent-core build run -- bash -c 'cargo test'" \
@@ -165,7 +166,7 @@ ci_checkout() {
 @test "in such a checkout fmt, reads and a tool install pass, and so does a build where no pull request runs cargo (negative control)" {
   ci_checkout
   local c
-  for c in "cargo fmt" "cargo fmt --check" "cargo metadata" "cargo clippy-driver-x" "cargo install ripgrep" "rg 'cargo test' ." \
+  for c in "cargo fmt" "cargo fmt --check" "cargo metadata" "cargo add fixedbitset" "cargo clippy-driver-x" "cargo install ripgrep" "rg 'cargo test' ." \
     "git commit -m 'cargo test'" "cd /tmp && cargo test" "cargo install --path /tmp/tool" \
     "ssh otherhost 'cd /srv/other && cargo build'" "ssh otherhost 'cd $CI && cargo build'"; do
     CWD="$CI/src" run at "$c"
