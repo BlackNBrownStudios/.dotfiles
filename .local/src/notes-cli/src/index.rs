@@ -533,18 +533,16 @@ mod tests {
         write(
             &root,
             "knowledge/a.md",
-            "[[knowledge/_log/2027/01/2027-01-01]] [[lab/p/docs/plan]] [[journal/daily/2027-01-01]] [[lab/p/board.svg]] [[lab/p/docs/gone]]\n",
+            "[[knowledge/_log/2027/01/2027-01-01]] [[lab/p/docs/plan]] [[journal/daily/2027-01-01]] [[lab/p/board.svg]] [[lab/p/docs/gone]] [[lab/p/docs]]\n",
         );
         write(&root, "knowledge/_log/2027/01/2027-01-01.md", "# l\n");
         write(&root, "lab/p/docs/plan.md", "# p\n");
         write(&root, "journal/daily/2027-01-01.md", "# d\n");
         write(&root, "lab/p/board.svg", "<svg/>\n");
         let s = scan(&crate::config::test_profile(root.to_str().unwrap())).unwrap();
-        // negative control: a lab doc that exists nowhere still counts
-        assert_eq!(
-            s.dead,
-            vec![("knowledge/a".to_string(), "lab/p/docs/gone".to_string())]
-        );
+        // negative controls: a lab doc that exists nowhere still counts, and so does a folder
+        let dead: Vec<&str> = s.dead.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(dead, vec!["lab/p/docs/gone", "lab/p/docs"]);
         let _ = fs::remove_dir_all(&root);
     }
 
