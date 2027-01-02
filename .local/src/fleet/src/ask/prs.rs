@@ -2,7 +2,7 @@
 //! question is about; the due pass withdraws an ask once every PR it names has merged or closed
 //! (ar-12903).
 
-use super::sys::{self, Opt};
+use crate::child::{self, Opt};
 use crate::schedules;
 use fleet_base::{clock, json};
 use std::collections::HashMap;
@@ -217,7 +217,7 @@ fn read(args: &[&str]) -> Option<json::Value> {
     let program = schedules::program();
     let mut cmd = vec![program.as_str()];
     cmd.extend_from_slice(args);
-    let got = sys::run(&cmd, &Opt::quiet());
+    let got = child::run(&cmd, &Opt::quiet());
     got.ok().then(|| json::parse(&got.out)).flatten()
 }
 

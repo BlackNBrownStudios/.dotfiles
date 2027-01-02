@@ -9,7 +9,7 @@ use super::op::{answer, item, Ops};
 use super::source_gate::Sources;
 use super::sys;
 use super::walkload::{row_kinds, Kinds};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::kinds::{kind_ok, read_kinds};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -258,22 +258,6 @@ pub(crate) struct Gate {
     cache: Mutex<Cache>,
 }
 
-/// The checkout of the repo that owns a project, in the project map (`agent-core project repo-path`): the
-/// project's tracker repo, else its own name, then the first path listed for it.
-pub(crate) fn repo_path(map: &Value, project: &str) -> String {
-    let tracked = map.at("trackers").at(project).at("repo");
-    let name = if tracked.truthy() {
-        super::shell_text(tracked)
-    } else {
-        project.to_string()
-    };
-    let paths = map.at("paths").entries();
-    let listed = paths
-        .iter()
-        .find(|(_, v)| v.as_str() == Some(name.as_str()));
-    listed.map(|(k, _)| k.clone()).unwrap_or_default()
-}
-
 impl Gate {
     pub(crate) fn load() -> Result<Gate, String> {
         let conf = crate::env_set("TRAINEE_CONF")
@@ -321,7 +305,7 @@ impl Gate {
     }
 
     pub(crate) fn repo_path(&self, project: &str) -> String {
-        repo_path(&self.projects, project)
+        crate::repo_path(&self.projects, project)
     }
 
     /// Parse the types of many row texts at once, so a pass over the board asks notes once.

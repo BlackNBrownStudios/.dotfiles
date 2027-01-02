@@ -4,8 +4,9 @@
 //! first once that check passes, so the human never ticks a row whose step is already done.
 
 use super::due::all_files;
-use super::sys::{self, Env, Opt};
+use super::sys::Env;
 use super::{answer, check, delay, named};
+use crate::child::{self, Opt};
 use agent_core::asks::{Ask, Scope};
 use std::path::Path;
 
@@ -58,7 +59,7 @@ fn close_on_check(env: &Env, a: &Ask, notes: &Path) -> bool {
         return false;
     }
     let words = close_words(a, &named::board_of_row(a, &rid), &rid);
-    let ran = sys::run(
+    let ran = child::run(
         &words.iter().map(String::as_str).collect::<Vec<_>>(),
         &Opt {
             quiet: true,

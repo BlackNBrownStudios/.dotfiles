@@ -13,7 +13,7 @@ use super::pick::oom_here;
 use super::stuck::{ask_stuck, park_on_ask, Stuck};
 use super::switch::{item_state, Pass};
 use super::sys;
-use crate::ask::sys::Opt;
+use crate::child::Opt;
 use fleet_base::call::{need, say, Call};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -247,7 +247,7 @@ fn review_mark(dir: &str, slug: &str, sess: &str, host: &str, it: &Value) -> Str
 }
 
 /// The journal line of a `wt archive` run: where it put the tree, else its exit and last line.
-fn archive_said(slug: &str, sess: &str, host: &str, r: &crate::ask::sys::Ran) -> String {
+fn archive_said(slug: &str, sess: &str, host: &str, r: &crate::child::Ran) -> String {
     let on = match host {
         "" => String::new(),
         h => format!(" on {h}"),

@@ -2,9 +2,11 @@
 
 use super::stage::{self, Ask};
 use super::stage_route::{completed, item_facts};
-use super::{key_text, sys};
+use crate::dispatch_constants::TOOL;
+use crate::forge_pr::split_ref;
+use crate::queue::calls::{call_ran, last_line, queue, show};
 use agent_core::factory::{Factory, Facts, DONE, LAND};
-use fleet_base::json::{self, Value};
+use fleet_base::json::{self, key_text, Value};
 
 #[derive(Debug, PartialEq)]
 pub enum Next {
@@ -16,7 +18,7 @@ pub enum Next {
 
 /// A completed worker's output. The original item's worker resumes on a loop back to its stage.
 pub fn advance(a: &Ask, source: &str, facts: &Facts, def: &Factory) -> Result<Next, String> {
-    let root = sys::show(&a.slug).ok_or_else(|| format!("no queue item {}", a.slug))?;
+    let root = show(&a.slug).ok_or_else(|| format!("no queue item {}", a.slug))?;
     let target = &completed(def, source, facts)?.stage;
     if target == DONE {
         return Ok(Next::Done);
@@ -72,7 +74,7 @@ pub fn verb(args: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            fleet_base::call::say(sys::TOOL, &format!("stage-finish: {e}"));
+            fleet_base::call::say(TOOL, &format!("stage-finish: {e}"));
             1
         }
     }
@@ -82,7 +84,7 @@ fn finish(args: &[String]) -> Result<String, String> {
     let [root, _, _, ..] = args else {
         return Err("needs ROOT STAGE OUTPUT [--pr REF --head SHA --why TEXT --facts JSON]".into());
     };
-    let it = sys::show(root).ok_or_else(|| format!("no queue item {root}"))?;
+    let it = show(root).ok_or_else(|| format!("no queue item {root}"))?;
     let def = stage::definition(&it)?;
     complete(args, &it, &def)
 }
@@ -156,7 +158,7 @@ fn apply_next(
 
 fn land_command(a: &Ask, it: &Value) -> Result<String, String> {
     let root = &a.slug;
-    let (repo, number) = sys::split_ref(&a.pr);
+    let (repo, number) = split_ref(&a.pr);
     if !agent_core::forge::pr_ref(&a.pr) {
         return Err("inline land needs --pr owner/repo#N".into());
     }
@@ -180,11 +182,11 @@ fn land_command(a: &Ask, it: &Value) -> Result<String, String> {
 fn move_root(root: &str, tail: &[&str]) -> Result<(), String> {
     let mut words = vec!["move", root];
     words.extend_from_slice(tail);
-    let r = sys::call_ran(sys::queue(&words));
+    let r = call_ran(queue(&words));
     if r.ok() {
         Ok(())
     } else {
-        Err(sys::last_line(&r))
+        Err(last_line(&r))
     }
 }
 
@@ -264,7 +266,7 @@ fn completed_worker(
         return Ok(String::new());
     }
     let worker = stage::next_worker(it, head);
-    let item = sys::show(&worker).ok_or_else(|| format!("no stage item {worker}"))?;
+    let item = show(&worker).ok_or_else(|| format!("no stage item {worker}"))?;
     if key_text(&item, "factory_stage") != source
         || key_text(&item, "factory_root") != root
         || key_text(&item, "factory_head") != head

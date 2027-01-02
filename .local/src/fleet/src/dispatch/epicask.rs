@@ -11,8 +11,8 @@
 
 use super::key_text;
 use super::op::text_out;
-use super::stuck::ask_post;
 use super::sys::{self, TOOL};
+use crate::ask::forqueue::ask_post;
 use crate::ask::post::ASK_ID;
 use crate::queue::asktool::Post;
 use crate::queue::story::project_board;

@@ -22,8 +22,9 @@
 
 use std::path::Path;
 
-use super::{field, hash_file, lines_of, merge_file, read, Ctx};
+use super::{hash_file, lines_of, merge_file, read, Ctx};
 use crate::text::records;
+use agent_core::line_value;
 
 /// The lists, merged as both sides' entries.
 const LISTS: [&str; 5] = ["granted", "granted_ask", "roster", "scope", "lowered"]; // mechanism: agent-hold's list keys, its file format
@@ -42,7 +43,7 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
     } else {
         (&ot, &tt)
     };
-    let f = |t: &str, k: &str| field(t, k);
+    let f = |t: &str, k: &str| line_value(t, k).to_string();
     let human = f(w, "by") == "human" && f(l, "by") != "human";
     let mut val: Vec<(&str, String)> = LISTS
         .iter()
@@ -64,7 +65,10 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
 
 /// The merged until: the human's own, else the later of two, else none (one side holds with no end).
 fn until(w: &str, l: &str, human: bool) -> String {
-    let (wu, lu) = (field(w, "until"), field(l, "until"));
+    let (wu, lu) = (
+        line_value(w, "until").to_string(),
+        line_value(l, "until").to_string(),
+    );
     if human {
         wu
     } else if !wu.is_empty() && !lu.is_empty() {
@@ -83,7 +87,7 @@ fn until(w: &str, l: &str, human: bool) -> String {
 /// The merged reason: the winner's, with the loser's appended unless it is a claim or already said; a claim
 /// held on two machines is logged.
 fn reason(ctx: &Ctx, w: &str, l: &str, path: &str) -> String {
-    let f = |t: &str, k: &str| field(t, k);
+    let f = |t: &str, k: &str| line_value(t, k).to_string();
     let (wr, lr, kind) = (f(w, "reason"), f(l, "reason"), f(w, "kind"));
     if kind == "claim" && f(w, "by") != f(l, "by") {
         ctx.log(
@@ -139,25 +143,25 @@ fn render(w: &str, val: &[(&str, String)]) -> Vec<u8> {
 /// Both are holds of one resource and one kind, each with a since a date reads.
 fn mergeable(a: &str, b: &str) -> bool {
     let hold = |t: &str| {
-        !field(t, "resource").is_empty()
-            && fleet_base::clock::epoch_of(&field(t, "since")).is_some()
+        !line_value(t, "resource").is_empty()
+            && fleet_base::clock::epoch_of(line_value(t, "since")).is_some()
     };
     hold(a)
         && hold(b)
-        && field(a, "resource") == field(b, "resource")
-        && field(a, "kind") == field(b, "kind")
+        && line_value(a, "resource") == line_value(b, "resource")
+        && line_value(a, "kind") == line_value(b, "kind")
 }
 
 /// `a` wins over `b`: the human's, else the earlier since, else the lower by, else the lower blob. Byte order, so
 /// every machine picks the same side.
 fn wins(a: &str, b: &str, af: &Path, bf: &Path) -> bool {
-    let (ah, bh) = (field(a, "by"), field(b, "by"));
+    let (ah, bh) = (line_value(a, "by"), line_value(b, "by"));
     if (ah == "human") != (bh == "human") {
         return ah == "human";
     }
     let (asn, bsn) = (
-        fleet_base::clock::epoch_of(&field(a, "since")),
-        fleet_base::clock::epoch_of(&field(b, "since")),
+        fleet_base::clock::epoch_of(line_value(a, "since")),
+        fleet_base::clock::epoch_of(line_value(b, "since")),
     );
     if asn != bsn {
         return asn < bsn;

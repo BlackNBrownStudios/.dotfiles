@@ -166,7 +166,7 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
 
 /// UNRATED_ENDS (lib/end-reasons.conf), the ends that say nothing about the model.
 fn unrated_ends() -> Vec<String> {
-    crate::dispatch::sys::end_lists()
+    crate::queue::moveverbs::Ends::local()
         .map(|e| e.unrated().to_vec())
         .unwrap_or_default()
 }
