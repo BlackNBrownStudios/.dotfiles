@@ -186,33 +186,6 @@ fi
   exit 1
 }
 
-# PROBE (ar-13094), dropped before landing: every 2024 finding, compressed into the log. The lint part lints on
-# 2024, the tests part on 2021 with the migration lints, side by side.
-probe() { # <name> <clippy lints...>
-  local name=$1 r i=0 o t
-  shift
-  while read -ra r; do
-    i=$((i + 1))
-    read -ra p <<<"$(packages "${r[@]}")"
-    for t in "" "$MAC_TARGET"; do
-      o=/tmp/$name-$i${t:+-mac}
-      cargo clippy --manifest-path .local/src/Cargo.toml "${p[@]}" ${t:+--target "$t"} --locked --keep-going --all-targets --all-features --message-format=json -- "$@" >"$o.json" 2>"$o.err"
-      echo "probe $name $i $t rc=$?"
-      grep '"reason":"compiler-message"' "$o.json" >"$o.msgs"
-    done
-  done < <(cargo_runs "${CRATES[@]}")
-  echo "PROBE-BEGIN $name"
-  (cd /tmp && tar -czf - "$name"-*.msgs "$name"-*.err) | base64 -w 4000
-  echo "PROBE-END $name"
-}
-if [ "$RUST_TESTS" = 1 ]; then
-  sed -i 's/^edition = "2024"/edition = "2021"/' .local/src/Cargo.toml
-  probe compat -W rust-2024-compatibility
-else
-  probe e2024
-fi
-exit 1
-
 # RUST_JOBS: how many build units (build_unit_of) gate at once. One crate's build leaves most of a runner's cores idle
 # (its own crate compiles alone at the end), and the CI rust job is the critical path of a picked
 # run: 3 crates one after another were 197 s of a 284 s job (run 44958645304). CI sets it; a
