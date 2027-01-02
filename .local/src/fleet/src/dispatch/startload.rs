@@ -371,6 +371,13 @@ const UNGATED: Held<'static> = Held {
 /// reap_stuck's title for a merged PR agent-land never recorded, which the reap's unstuck case matches (settle_state.rs).
 pub(super) const MERGE_UNRECORDED: &str = "agent-land never recorded its merge";
 
+/// The title a merged PR agent-land never recorded is held under, queued or in review: one text, since the stuck marker's
+/// clock (reap_stuck) and the hourly start again (headless.rs land_merged) both read it.
+pub(super) fn unrecorded(slug: &str, pr: &str) -> String {
+    let (repo, n) = split_ref(pr);
+    format!("chore(land): PR {pr} merged and {MERGE_UNRECORDED}, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land {n} --repo {repo} --item {slug} to record them, or close the item")
+}
+
 /// A partial that holds a fix or land try, own_parked_pr's stamp on a PR while it was open.
 fn stale_try(it: &Value) -> bool {
     let set = |k: &str| !key_text(it, k).is_empty();
@@ -519,25 +526,25 @@ fn close_merged(slug: &str, it: &Value, pr: &str, oid: &str, wait: &str) -> Merg
 
 /// start_merged's PR at merge commit OID, handed to a headless agent-land that records it and closes the item: Landing
 /// while that run is live or waits on its gate. A run at OID that ended without closing it (its stamp was on OID before
-/// this call) holds the item on an ask (reap_stuck, kept queued), as merged_handoff in lib/settle.sh holds a handed-off
-/// one, so a step agent-land would file is never dropped by a close that skips it. A start that failed (no stamp on OID
+/// this call) is started again hourly (land_merged), the item held stuck meanwhile and then on an ask (reap_stuck, kept
+/// queued), as merged_handoff holds a handed-off one, so a step agent-land would file is never dropped by a close that skips it. A start that failed (no stamp on OID
 /// before) is tried again next pass; one whose systemd-run failed after its stamp reads as ended then, and reap_stuck
 /// asks only once it has stood DISPATCH_ORPHAN_HOURS.
 fn landed_merged(slug: &str, it: &Value, pr: &str, oid: &str, held: &Held) -> Merged {
     let oid = oid.split_whitespace().last().unwrap_or(oid);
     let tried = key_text(it, "headless_land").split_whitespace().next() == Some(oid);
-    if let Land::Taken(said) = headless::headless_land(slug, it, pr, oid, held) {
+    let title = unrecorded(slug, pr);
+    if let Land::Taken(said) = headless::land_merged(slug, it, (pr, oid), held, &title) {
         return Merged::Landing(said);
     }
     if !tried {
         return Merged::Landing(None);
     }
-    let (repo, n) = split_ref(pr);
     let said = reap_stuck(
         slug,
         it,
         &format!("queue item {slug} held, not closed: PR {pr} merged and {MERGE_UNRECORDED}"),
-        &format!("chore(land): PR {pr} merged and {MERGE_UNRECORDED}, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land {n} --repo {repo} --item {slug} to record them, or close the item"),
+        &title,
         true,
     );
     Merged::Landing(said)

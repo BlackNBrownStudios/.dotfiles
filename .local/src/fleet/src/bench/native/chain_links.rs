@@ -27,6 +27,7 @@ struct Reads {
     done: Option<Value>,
     feed: Option<Vec<Value>>,
     ci: Option<Value>,
+    merged: Option<Value>,
 }
 
 /// The link KPIs at the run's clock, the started orphans counted as held; None when a source read
@@ -68,6 +69,7 @@ fn read(r: &Run, fix: i64) -> Option<chain::Links> {
             .feed
             .map(|f| f.into_iter().next().unwrap_or(Value::Null)),
         ci: src.ci,
+        merged: src.merged,
         reopens: json::parse(&reopens).unwrap_or(Value::Obj(vec![])),
         orphans,
         epics,
@@ -79,11 +81,15 @@ fn store_said(e: &str) {
     io::say(&format!("store: {e}"));
 }
 
-/// The queue's active items, the done items since the window opened, the board feed and the claimed
-/// CI rows.
+/// The queue's active items, the done items since the window opened, the board feed, the claimed
+/// CI rows and the PRs merged since the window opened.
 fn sources(r: &Run) -> Reads {
     let since = clock::local_day(r.t - (r.days() + 1) * 86400);
     let (rc, done) = r.read("BENCH_DONE_ITEMS_CMD", &["--since".into(), since]);
+    // the window's first day whole, so each reading of a day shares one cached read
+    let from = clock::utc_z((r.t / 86400 - r.days() - 1) * 86400);
+    // its exit is 1 when one repo's rows are behind, the rest still printed: no array is the unread answer
+    let (_, prs) = r.read("BENCH_MERGED_PRS_CMD", &["--since".into(), from]);
     let ci = PathBuf::from(bench_dir()).join("pr-ci.jsonl");
     Reads {
         items: owned(r.cache),
@@ -95,6 +101,7 @@ fn sources(r: &Run) -> Reads {
         ci: agent_core::paths::readable(&ci)
             .then(|| ci_claimed(&ci))
             .flatten(),
+        merged: json::parse(prs.trim()).filter(|v| matches!(v, Value::Arr(_))),
     }
 }
 
