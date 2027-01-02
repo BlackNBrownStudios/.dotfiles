@@ -81,7 +81,7 @@ An invalid definition is an error that names the file and the fault, never a def
 - an output no rule is sure to match;
 - a rule that is never taken, because the rules before it always match first;
 - no `land` stage, one with a worker or with no `ready` output, or a `land` rule that reads a fact outside `LAND_FACTS`;
-- a `land` stage whose rules let critical work, or a GitHub change under `.github/workflows/`, reach `done` before a passed review (`MUST_REVIEW`), or that send a head the review passed anywhere but `done` (agent-land merges a reviewed head only on a rule to `done`).
+- a `land` stage whose rules let critical work, a GitHub change under `.github/workflows/`, or a change to the approval code, the review gate and these rules, the release guard, the public copy of this definition or the kept-view tests, reach `done` before a passed review (`MUST_REVIEW`), or that send a head the review passed anywhere but `done` (agent-land merges a reviewed head only on a rule to `done`).
 
 Past those two, a project's file can change which work gets a second agent's review, down to none. Why: how much review a project needs is its own policy, and `protected` still holds a change to a protected file for the human; critical work (ask nkhNK3) and a workflow change (rule `al-workflow-gate`: a leaked secret, a widened grant or a `pull_request_target` checkout) are not a project's to waive.
 

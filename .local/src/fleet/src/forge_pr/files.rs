@@ -34,7 +34,7 @@ pub(super) fn files(sys: &Sys, args: &[&str]) -> Ran {
                 with,
                 repo,
                 n,
-                checkout: given,
+                checkout: &checkout,
                 remote,
             },
         ),
@@ -80,9 +80,13 @@ pub(super) struct Req<'a> {
     pub remote: &'a str,
 }
 
+/// The most files GitHub lists for a PR: it stops there with no error.
+const GH_FILES_CAP: usize = 3000; // limit(fact): GitHub's pulls/N/files API
+
 /// gh-files: the paths of GitHub PR N of REPO, as [`files`] prints them. A diff too big for
-/// GitHub to list (its `not_available` error) is read from CHECKOUT's git between the PR's base and
-/// head, fetched from REMOTE (origin when empty). Every failure says why on stdout.
+/// GitHub to list (its `not_available` error, or a list as long as its cap, which would hide the
+/// rest from a merge gate) is read from CHECKOUT's git between the PR's base and head, fetched from
+/// REMOTE (origin when empty). Every failure says why on stdout.
 pub(super) fn gh_files(sys: &Sys, req: Req) -> Ran {
     let Req { with, repo, n, .. } = req;
     let pre = if with {
@@ -96,15 +100,11 @@ pub(super) fn gh_files(sys: &Sys, req: Req) -> Ran {
     // stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
     let r = sys.run(&["gh", "api", &path, "--paginate", "--jq", &jq]);
     let out = r.out.trim_end_matches('\n');
-    if r.ok() {
-        return said(
-            0,
-            if out.is_empty() {
-                String::new()
-            } else {
-                format!("{out}\n")
-            },
-        );
+    // A rename prints two lines, so a list under the cap in lines is whole.
+    let capped = r.ok() && out.lines().count() >= GH_FILES_CAP;
+    if r.ok() && !capped {
+        let end = if out.is_empty() { "" } else { "\n" };
+        return said(0, format!("{out}{end}"));
     }
     if out.is_empty() {
         return said(
@@ -112,7 +112,7 @@ pub(super) fn gh_files(sys: &Sys, req: Req) -> Ran {
             format!("gh api failed for {repo}#{n} with no error body on stdout\n"),
         );
     }
-    if !out.contains("not_available") {
+    if !capped && !out.contains("not_available") {
         return said(1, format!("{out}\n"));
     }
     let remote = if req.remote.is_empty() {
@@ -175,7 +175,8 @@ fn from_git(sys: &Sys, req: Req) -> Result<Vec<String>, String> {
         &["--name-status", "-M"]
     };
     let range = format!("{base}...{head}");
-    let mut args = vec!["diff"];
+    // Unquoted, or a path that is not ASCII matches no rule.
+    let mut args = vec!["-c", "core.quotePath=false", "diff"];
     args.extend_from_slice(stat);
     args.push(&range);
     let diff = sys.git(checkout, &args);
