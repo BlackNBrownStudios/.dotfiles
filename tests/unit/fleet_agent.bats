@@ -348,7 +348,7 @@ key_repo() {
   for f in containers/fleet-agent/Containerfile containers/fleet-agent/collect-tools.sh .local/src/installation_scripts/packages.conf \
     .local/src/installation_scripts/base_functions.sh .local/src/installation_scripts/README.md .local/src/installation_scripts/linux/install_debian.sh \
     .local/src/installation_scripts/linux/install_arch.sh .local/src/agent-panel/Cargo.toml .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml \
-    .local/src/tmux/patched/p.patch .local/lib/say.sh .local/bin/fleet-bootstrap .local/lib/crate-links.sh .local/bin/fleet-node \
+    .local/src/tmux/patched/p.patch .local/lib/say.sh .local/bin/fleet-bootstrap .local/bin/fleet-node \
     containers/fleet-agent/os-packages.sh; do
     echo "$f v1" >"$KEYREPO/$f"
   done
@@ -356,7 +356,7 @@ key_repo() {
   printf 'ARG BASE_IMAGE=base\n# a comment\nFROM debian AS os\nRUN os-v1\nFROM ${OS_IMAGE} AS os-in\nFROM os-in AS base\nRUN base-v1\nFROM ${BASE_IMAGE} AS base-in\nFROM base-in AS tools-build\nRUN tools-v1\nFROM scratch AS tools\nFROM base-in AS image\nRUN image-v1\n' >"$KEYREPO/containers/fleet-agent/Containerfile"
   mkdir -p "$KEYREPO/tests" "$KEYREPO/.config/agent-stores"
   echo v1 >"$KEYREPO/.config/agent-stores/stores.json"
-  printf '# header\n.local/src/fleet  .config/agent-stores/stores.json\n.local/src/fleet  tests/fixtures/flow.json\n' >"$KEYREPO/tests/rust-inputs.txt"
+  printf '# header\ncrate .local/src/agent-panel\ncrate .local/src/fleet\ninput .local/src/Cargo.lock\ninput .config/agent-stores/stores.json\nbuild tests/deploy-bins.sh\n' >"$KEYREPO/tests/deploy-key-paths.txt"
   git -C "$KEYREPO" init -q && git -C "$KEYREPO" add -A && git -C "$KEYREPO" -c user.name=t -c user.email=t@t commit -qm init
   key() { (cd "$KEYREPO" && containers/fleet-agent/stage-key.sh "$1"); }
 }
@@ -424,7 +424,7 @@ STUB
   mkdir -p "$KEYREPO/tests/fixtures"; echo fixture >"$KEYREPO/tests/fixtures/flow.json"; git -C "$KEYREPO" add -A
   [ "$(key tools)" = "$t" ]
   for f in .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml .local/src/Cargo.lock .config/agent-stores/stores.json .local/src/installation_scripts/base_functions.sh \
-    .local/bin/fleet-bootstrap .local/lib/crate-links.sh .local/src/installation_scripts/packages.conf; do
+    .local/bin/fleet-bootstrap .local/src/installation_scripts/packages.conf; do
     echo changed >>"$KEYREPO/$f"; git -C "$KEYREPO" add -A
     [ "$(key tools)" != "$t" ] || fail "$f did not move the tools key"
     git -C "$KEYREPO" reset -q --hard HEAD
@@ -441,6 +441,10 @@ collect_tree() {
   cp -r "$REPO_ROOT/.local/lib" "$DOT/.local/"
   cp "$REPO_ROOT/.local/src/Cargo.toml" "$DOT/.local/src/"
   ln -s ../src/target/release/agent-queue "$DOT/.local/bin/agent-queue"
+  # agent-core stands in for the built one: `bins crate-links` names the one link and its binary
+  mkdir -p "$DOT/.local/src/target/release"
+  printf '#!/bin/sh\nprintf "agent-queue\\t%%s\\n" "%s/.local/src/target/release/agent-queue"\n' "$DOT" >"$DOT/.local/src/target/release/agent-core"
+  chmod +x "$DOT/.local/src/target/release/agent-core"
   local b
   for b in "$@"; do mkdir -p "$DOT/.local/src/${b%/*}" && echo bin >"$DOT/.local/src/$b" && chmod +x "$DOT/.local/src/$b"; done
 }

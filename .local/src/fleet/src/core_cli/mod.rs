@@ -6,6 +6,7 @@
 pub(crate) mod ai_sync;
 mod audit;
 mod autopull;
+mod bins;
 mod blind;
 mod budget;
 mod build;
@@ -46,7 +47,7 @@ use std::io::Write;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: ai-sync, audit, autopull, blind, budget, build, calls, capabilities, checkout, compact, conf, context-guard, dispatch-wake, factory, fleet-pulse, forge, git-release, hosts, judge, lab, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, store, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: ai-sync, audit, autopull, bins, blind, budget, build, calls, capabilities, checkout, compact, conf, context-guard, dispatch-wake, factory, fleet-pulse, forge, git-release, hosts, judge, lab, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, store, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -59,6 +60,7 @@ pub fn run(args: &[String]) -> i32 {
     let code = match group.as_str() {
         "audit" => audit::run(rest),
         "autopull" => autopull::run(rest),
+        "bins" => bins::run(rest),
         "blind" => blind::run(rest),
         "budget" => budget::run(rest),
         "build" => build::run(rest),

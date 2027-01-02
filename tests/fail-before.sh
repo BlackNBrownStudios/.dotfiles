@@ -109,14 +109,44 @@ git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # A tracked link into a crate's build (.local/bin/agent-queue -> ../src/target/release/) dangles in
 # a fresh worktree. The base runs its own build of each, never this checkout's, which would run a fix
 # to the crate on the base: FAIL_BEFORE_BASE_BUILD names a directory laid out as a checkout that holds
-# the base's builds (tests.yml's fail-before job puts them there, ar-8489), and crate_borrow copies
-# each in. A copy whose --version refuses still runs its exec'd verbs, so that only warns. Without a
-# base build the links dangle, the verdict says so, and a case that runs one fails from a missing piece.
-# shellcheck source=../.local/lib/crate-links.sh
-. "$ROOT/.local/lib/crate-links.sh"
+# the base's builds (tests.yml's fail-before job puts them there, ar-8489), and each is copied in. A
+# build whose --version exits 0 is kept; a copy whose --version refuses still runs its exec'd verbs, so
+# that only warns. Without a base build the links dangle, the verdict says so, and a case that runs one
+# fails from a missing piece. The base's own build has no `bins` verb, so this is the one bash copy of
+# `agent-core bins borrow`, which wt new runs (deploy::stow::crate_borrow).
+base_links=$(for l in "$tree"/base/.local/bin/*; do
+  [ -L "$l" ] || continue
+  case $(readlink "$l") in ../../*) ;; ../*/target/release/*) printf '%s\t%s\n' "${l##*/}" "$(readlink "$l")" ;; esac
+done)
 if [ -d "${FAIL_BEFORE_BASE_BUILD:-}" ]; then
-  crate_borrow "$FAIL_BEFORE_BASE_BUILD" "$tree/base" || echo "fail-before: the base tree's crate builds named above may not run there" >&2
-elif [ -n "$(crate_links "$tree/base")" ]; then
+  borrow_rc=0
+  while IFS=$'\t' read -r name text; do
+    [ -n "$name" ] || continue
+    t=.local/${text#../}
+    if own=$("$tree/base/$t" --version 2>/dev/null </dev/null); then
+      # keep it, unless it checks no bash ("bash none") and the base build runs with another line (ar-11282)
+      case $own in
+        *" bash none") src=$("$FAIL_BEFORE_BASE_BUILD/$t" --version 2>/dev/null </dev/null) || src=$own
+          [ "$src" = "$own" ] || own= ;;
+      esac
+      [ -z "$own" ] || continue
+    fi
+    if [ ! -f "$FAIL_BEFORE_BASE_BUILD/$t" ]; then
+      echo "fail-before: $name: $FAIL_BEFORE_BASE_BUILD has no build to copy" >&2
+      borrow_rc=1
+      continue
+    fi
+    # Through a temp name and a rename, so a binary a process still runs is replaced, never written into.
+    if ! { mkdir -p "$tree/base/${t%/*}" && cp -p "$FAIL_BEFORE_BASE_BUILD/$t" "$tree/base/$t.borrow.$$" && mv -f "$tree/base/$t.borrow.$$" "$tree/base/$t"; }; then
+      rm -f "$tree/base/$t.borrow.$$"
+      echo "fail-before: $name: could not copy $FAIL_BEFORE_BASE_BUILD/$t" >&2
+      borrow_rc=1
+      continue
+    fi
+    "$tree/base/$t" --version >/dev/null 2>&1 </dev/null || { echo "fail-before: $name: the copy's --version refused" >&2; borrow_rc=1; }
+  done <<<"$base_links"
+  [ "$borrow_rc" -eq 0 ] || echo "fail-before: the base tree's crate builds named above may not run there" >&2
+elif [ -n "$base_links" ]; then
   echo "fail-before: no base build at FAIL_BEFORE_BASE_BUILD (${FAIL_BEFORE_BASE_BUILD:-unset}), so the base's links into a crate's build dangle"
 fi
 

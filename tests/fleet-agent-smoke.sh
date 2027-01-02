@@ -19,12 +19,15 @@ probe=$(sed -n 's/^.*r#"\(st=.*\)"#;.*$/\1/p' "$repo/.local/src/fleet/src/dispat
 [ "${1:-}" != --probe ] || { printf '%s\n' "$probe"; exit 0; }
 
 # The Rust tools the image must carry, read from their own lists and never copied here: the installer's
-# (local_rust_tools) and the fronts .local/bin links into a crate's build (crate_links). A copy of the fronts
+# (local_rust_tools) and the fronts .local/bin links into a crate's build (crate-links). A copy of the fronts
 # made every PR that added one edit this file, and so run the whole image job (ar-10938).
-# shellcheck source=../.local/lib/crate-links.sh
-. "$repo/.local/lib/crate-links.sh"
 rust_tools=$(bash -c '. "$1/.local/src/installation_scripts/base_functions.sh" && local_rust_tools' _ "$repo" | cut -d: -f1 | tr '\n' ' ')
-fronts=$(crate_links "$repo" | cut -f1 | tr '\n' ' ')
+# A CI checkout has no agent-core to ask (`agent-core bins crate-links`), so the links are read as it does: a tracked
+# .local/bin link whose text is ../<dir>/target/release/<bin>, and not a link out of .local.
+fronts=$(for l in "$repo"/.local/bin/*; do
+  [ -L "$l" ] || continue
+  case $(readlink "$l") in ../../*) ;; ../*/target/release/*) echo "${l##*/}" ;; esac
+done | tr '\n' ' ')
 [ -n "$rust_tools" ] && [ -n "$fronts" ] || { echo "smoke: no Rust tools read from the installer or .local/bin" >&2; exit 1; }
 [ "${1:-}" != --tools ] || { tr ' ' '\n' <<<"$rust_tools$fronts" | sed '/^$/d'; exit 0; }
 

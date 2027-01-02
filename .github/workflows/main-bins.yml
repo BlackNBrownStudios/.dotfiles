@@ -1,10 +1,10 @@
 name: deploy binaries
 # Every Rust tool a deploy installs, built at the release profile (tests/deploy-bins.sh) and uploaded as
-# deploy-bin-<deploy_key>, which dotfiles-autopull installs, so no machine compiles after a merge. It starts with the
+# deploy-bin-<key>, which dotfiles-autopull installs, so no machine compiles after a merge. It starts with the
 # merge queue's own tests, so the build is there about when main moves; the queue waits only for tests.yml, never for
 # this. The run on main covers a merge around the queue, and finds the queue run's build otherwise: the two share a
 # commit, so the group makes it wait. A pull request runs it only when it changes how the build is made: the paths below,
-# which deploy_key also reads from here for the key, so the two never differ.
+# which are the `build` rows of tests/deploy-key-paths.txt, the file the key is made from (tree_scans.bats keeps them equal).
 on:
   merge_group:
   push:
@@ -17,6 +17,7 @@ on:
       - tests/cargo-ci.env
       - tests/deploy-bins.sh
       - tests/docker.sh
+      - tests/deploy-key-paths.txt
       - tests/rust-toolchain
 
 permissions:
@@ -67,13 +68,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          . .local/lib/crate-links.sh
-          key=$(deploy_key . HEAD) have=''
+          # The key of `agent-core bins deploy-key`, from the same rows: tests/deploy-key-paths.txt.
+          paths=$(awk '!/^#/ && NF > 1 { print $2 }' tests/deploy-key-paths.txt)
+          # shellcheck disable=SC2086 # paths is a list of names
+          key=$({ uname -sm; git ls-tree -r HEAD -- $paths; } | git hash-object --stdin) have=''
           while read -r id sha; do
             case $(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$GITHUB_SHA?per_page=1" --jq .status) in
               ahead | identical) have=$id; break ;;
             esac
-          done < <(deploy_runs "$GITHUB_REPOSITORY" "$key")
+          done < <(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=deploy-bin-$key&per_page=30" --jq '.artifacts[]
+            | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id)
+            | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"')
           { echo "key=$key"; echo "week=$(date -u +%G-W%V)"; echo "have=$have"; } >>"$GITHUB_OUTPUT"
           if [ -n "$have" ]; then what="built by run $have"; else what='not built yet'; fi
           echo "deploy-bin-$key: $what" | tee -a "$GITHUB_STEP_SUMMARY"

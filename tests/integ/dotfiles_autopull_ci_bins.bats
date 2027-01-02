@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# dotfiles-autopull installs the binaries CI built for a commit (lib/ci-bins.sh), and a machine whose machine.env says
+# dotfiles-autopull installs the binaries CI built for a commit (agent-core bins), and a machine whose machine.env says
 # DOTFILES_COMPILE=no never runs cargo: on 2026-12-30 each merge had the workstation compile what CI had just built.
 
 bats_require_minimum_version 1.5.0
@@ -7,12 +7,12 @@ bats_require_minimum_version 1.5.0
 load 'dotfiles_autopull'
 
 # inputs: origin's main lists f as a file the Rust reads, so each merge of f is another deploy build
-inputs() { add_upstream pub tests/rust-inputs.txt 'fleet f'; }
+inputs() { add_upstream pub tests/deploy-key-paths.txt 'input f'; }
 
 # ci_built <bin>: gh has CI's deploy build of origin's main, holding <bin>, from run 7 of the merge queue
 ci_built() {
   local key
-  key=$(. "$BATS_TEST_DIRNAME/../../.local/lib/crate-links.sh" && deploy_key "$SANDBOX/pub-up" HEAD)
+  key=$("$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins deploy-key "$SANDBOX/pub-up" HEAD)
   rm -rf "$SANDBOX/artifact" && mkdir -p "$SANDBOX/artifact/deploy-bin-$key"
   printf '#!/bin/sh\necho "CI %s"\n' "$1" >"$SANDBOX/artifact/deploy-bin-$key/$1"
 }
@@ -331,15 +331,95 @@ no_load() {
   assert_equal "$(cat "$PUB/f")" v1
 }
 
-@test "a merge that changes how the build is named is found by its new name, so a machine that waits for CI moves onto it" {
+# broken_setup [compile_no]: origin's main is a merge ahead, and this host's agent-core is broken
+broken_setup() {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  [ "${1:-}" != no ] || compile_no
+  merge pub v2
+  broken_core
+}
+
+@test "with DOTFILES_COMPILE=no and a broken agent-core the checkout stays on its old head and runs no cargo (code review, ar-12987)" {
+  broken_setup no
+  ci_built agent-queue
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp "no agent-core here can run a build or say whether CI's build of [0-9a-f]{8} is installable"
+  # The hold files no pass of its own, so awaiting the detached ones (bg.lock shared until each ends) leaves v1.
+  timeout 60 flock -x "$XDG_CACHE_HOME/dotfiles-autopull/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v1
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
+}
+
+@test "with DOTFILES_COMPILE=no a broken agent-core is replaced by the build tree's, with no cargo (code review, ar-12987)" {
+  broken_setup no
+  ci_built agent-queue
+  mkdir -p "$(build_dir)/target/.local/src/release"
+  cp "$SANDBOX/src/target/release/agent-core" "$(build_dir)/target/.local/src/release/agent-core"
+  run "$PULL" --now "$PUB"
+  assert_success
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
+@test "a broken agent-core on a host that compiles holds nothing: the checkout moves (code review, ar-12987)" {
+  broken_setup
+  run "$PULL" --now "$PUB"
+  refute_output --partial 'no agent-core here can run a build'
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
+# links_change <kind>: the merge ahead of a broken_setup host adds a tool link, or deletes a tool's bash entry
+links_change() {
+  local up="$SANDBOX/pub-up"
+  case $1 in
+    link) ln -s ../src/target/release/newt "$up/.local/bin/newt" ;;
+    entry) git -C "$up" rm -q .local/src/agent-queue/agent-queue ;;
+  esac
+  git -C "$up" add -A .local && git -C "$up" commit -qm "$1" && git -C "$up" push -q origin HEAD:main
+}
+
+@test "a move that changes tool links or bash entries is held when no agent-core can say what it would lose (ar-12987)" {
+  local kind up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/src/agent-queue" && echo 'echo q' >"$up/.local/src/agent-queue/agent-queue"
+  broken_setup
+  git -C "$PUB" pull -q --ff-only
+  for kind in link entry; do
+    local head; head=$(git -C "$PUB" rev-parse HEAD)
+    links_change "$kind"
+    run "$PULL" --now "$PUB"
+    assert_success
+    assert_line --regexp 'main stays at [0-9a-f]{8}: [0-9a-f]{8} changes tool links or bash entries, and no agent-core here can say'
+    assert_equal "$(git -C "$PUB" rev-parse HEAD)" "$head"
+    git -C "$PUB" pull -q --ff-only
+  done
+}
+
+@test "machine_compiles follows compiles_here: only an x86_64 Linux machine with DOTFILES_COMPILE=no and no --build compiles nothing (ar-12987)" {
+  compile_no
+  . "$REPO_ROOT/.local/lib/machine-role.sh"
+  uname() { echo "$HOST_KIND"; }
+  HOST_KIND='Linux x86_64'
+  run ! machine_compiles
+  DOTFILES_AUTOPULL_BUILD_NAMES=agent-queue machine_compiles
+  HOST_KIND='Darwin arm64' machine_compiles
+  HOST_KIND='Linux aarch64' machine_compiles
+  echo DOTFILES_COMPILE=yes >"$DOTFILES_MACHINE_ENV"
+  machine_compiles
+}
+
+@test "a merge that changes the build's key is found by its new key, so a machine that waits for CI moves onto it" {
   rust_tool fleet agent-queue 500 front
   inputs
   setup_gh
   compile_no
-  add_upstream pub .local/lib/crate-links.sh 'deploy_key() { echo renamed; }'
   merge pub v2
-  mkdir -p "$SANDBOX/artifact/deploy-bin-renamed"
-  printf '#!/bin/sh\necho CI\n' >"$SANDBOX/artifact/deploy-bin-renamed/agent-queue"
+  local key
+  key=$("$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins deploy-key "$SANDBOX/pub-up" HEAD)
+  rm -rf "$SANDBOX/artifact" && mkdir -p "$SANDBOX/artifact/deploy-bin-$key"
+  printf '#!/bin/sh\necho CI\n' >"$SANDBOX/artifact/deploy-bin-$key/agent-queue"
   run "$PULL" --now "$PUB"
   assert_line "~: installed agent-queue (CI's build)"
   assert_equal "$(cat "$PUB/f")" v2
@@ -356,6 +436,23 @@ no_load() {
   assert_line --partial "(gh could not list CI's builds, exit 4)"
   assert_equal "$(cat "$PUB/f")" v1
 }
+
+# ci_place <class> <state> <bin>...: `agent-core bins ci-place` for origin's main, in a build dir of its own. The key and the
+# kept copy's dir are the verb's own.
+ci_place() {
+  local class=$1 state=$2
+  shift 2
+  DOTFILES_AUTOPULL_BUILD_DIR="$SANDBOX/build" "$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins ci-place "$SANDBOX/pub-up" \
+    "$(git -C "$SANDBOX/pub-up" rev-parse HEAD)" "$class" "$state" "$SANDBOX/into" "$SANDBOX/stamp" k '' "$@"
+}
+
+# ci_have <bin>...: succeeds when ci_place put CI's build in place, else prints the why
+ci_have() {
+  local act msg
+  IFS=$'\t' read -r act msg _ < <(ci_place staged '' "$@")
+  [ "$act" = installed ] || { echo "${msg##*: }"; return 1; }
+}
+ci_key() { "$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins deploy-key "$SANDBOX/pub-up" HEAD; }
 
 # gh_refuses <stderr line>: gh counts the call, refuses it with that line and exits 75
 gh_refuses() {
@@ -405,64 +502,39 @@ gh_refuses() {
   inputs
   setup_gh
   gh_refuses 'gh: API rate limit exceeded for installation ID 1 (HTTP 403)'
-  ! ci_build_alone
-  assert_equal "$CI_BINS_WHY" "gh could not list CI's builds, exit 75: API rate limit exceeded for installation ID 1 (HTTP 403)"
-  assert [ ! -e "$BUILD_DIR/ci-gh-held" ]
+  run ci_place staged '' agent-queue
+  assert_output --partial "gh could not list CI's builds, exit 75: API rate limit exceeded for installation ID 1 (HTTP 403)"
+  assert [ ! -e "$SANDBOX/build/ci-gh-held" ]
 }
 
-@test "a clock time gh names is the nearest one, across midnight too, and one with no seconds ends its minute" {
-  # shellcheck source=/dev/null
-  . "$BATS_TEST_DIRNAME/../../.local/src/dotfiles-autopull/lib/ci-bins.sh"
-  local noon late early
-  noon=$(date -d '2026-12-15 12:00:00' +%s) late=$(date -d '2026-12-15 23:55:00' +%s) early=$(date -d '2026-12-16 00:00:05' +%s)
-  assert_equal "$(ci_clock 12:10:30 "$noon")" $((noon + 630))
-  assert_equal "$(ci_clock 12:10 "$noon")" $((noon + 660))
-  assert_equal "$(ci_clock 00:05:00 "$late")" $((late + 600))
-  assert_equal "$(ci_clock 23:59:55 "$early")" $((early - 10))
-}
-
-@test "DOTFILES_COMPILE=no on a machine CI builds nothing for is passed over, so it still moves" {
-  rust_tool fleet agent-queue 500 front
-  touch "$SANDBOX/cargo.builds"
-  inputs
-  setup_gh
-  compile_no
-  printf '#!/bin/sh\n[ "$*" = -sm ] && echo "Linux aarch64" || exec /usr/bin/uname "$@"\n' >"$SANDBOX/bin/uname"
-  chmod +x "$SANDBOX/bin/uname"
-  merge pub v2
-  run "$PULL" --now "$PUB"
-  assert_line '~: rebuilt agent-queue (cargo build --release)'
-  assert_equal "$(cat "$PUB/f")" v2
-}
-
-# a bare ci_build of origin's main, with the script's globals and libs
-ci_build_alone() {
-  # shellcheck source=/dev/null
-  . "$BATS_TEST_DIRNAME/../../.local/lib/crate-links.sh"
-  # shellcheck source=/dev/null
-  . "$BATS_TEST_DIRNAME/../../.local/src/dotfiles-autopull/lib/ci-bins.sh"
-  origin_repo() { echo o/r; }
-  REPOS=("$SANDBOX/pub-up") BUILD_DIR="$SANDBOX/build"
-  ci_build HEAD
-}
-
-@test "a build another pass downloaded while this one waited is taken as it is, and a killed download is cleared" {
+@test "a build another pass kept while this one waited is taken as it is, and a killed download is cleared" {
   inputs
   setup_gh
   ci_built agent-queue
-  # the pass before this one leaves its build as the lock is let go
-  flock() { mkdir -p "$CI_BINS_DIR" && echo theirs >"$CI_BINS_DIR/agent-queue"; }
-  ci_build_alone
-  assert_equal "$(ls "$CI_BINS_DIR")" agent-queue
-  assert_equal "$(cat "$CI_BINS_DIR/agent-queue")" theirs
+  # the pass before this one left its build in place
+  mkdir -p "$SANDBOX/build/ci/$(ci_key)" && echo theirs >"$SANDBOX/build/ci/$(ci_key)/agent-queue"
+  chmod +x "$SANDBOX/build/ci/$(ci_key)/agent-queue"
+  run ci_have agent-queue
+  assert_success
+  assert_equal "$(cat "$SANDBOX/build/ci/$(ci_key)/agent-queue")" theirs
   run ! grep -q '^gh run download ' "$NOTES_FIXTURE/calls.log"
-  unset -f flock
   # with none there it downloads: what a killed download left goes, and of the kept builds the one used last stays
-  rm -rf "$CI_BINS_DIR" && mkdir -p "$BUILD_DIR/ci/"{used,unused,dead.new}
-  touch -d '1 hour ago' "$BUILD_DIR/ci/unused"
-  CI_BINS_MISS=''
-  ci_build HEAD
-  assert_equal "$(ls "$BUILD_DIR/ci" | sort)" "$(printf '%s\n' "${CI_BINS_DIR##*/}" used | sort)"
+  rm -rf "$SANDBOX/build/ci/$(ci_key)" && mkdir -p "$SANDBOX/build/ci/"{used,unused,dead.new}
+  touch -d '1 hour ago' "$SANDBOX/build/ci/unused"
+  run ci_have agent-queue
+  assert_success
+  assert_equal "$(ls "$SANDBOX/build/ci" | sort)" "$(printf '%s\n' "$(ci_key)" used | sort)"
+}
+
+@test "CI's build is found once it lands: a miss is asked again by the next call" {
+  inputs
+  setup_gh
+  run ci_have agent-queue
+  assert_failure
+  assert_output 'CI has no build of it yet'
+  ci_built agent-queue
+  run ci_have agent-queue
+  assert_success
 }
 
 @test "a download its timeout kills leaves no partial zip, in TMPDIR or the build cache (ar-13492)" {
@@ -470,52 +542,40 @@ ci_build_alone() {
   setup_gh
   ci_built agent-queue
   export TMPDIR="$SANDBOX/host-tmp" && mkdir -p "$TMPDIR"
-  # gh's own: the zip goes to TMPDIR, and a TERM ends gh before it removes it
-  timeout() {
-    shift
-    [[ "$*" == 'gh run download '* ]] || { "$@"; return; }
-    echo partial >"$TMPDIR/gh-artifact.1.zip"
-    echo "$TMPDIR" >"$SANDBOX/zip-dir"
-    return 124
-  }
-  rc=0
-  ci_build_alone || rc=$?
-  assert_equal "$rc" 1
-  [ -s "$SANDBOX/zip-dir" ] # the download ran
+  # gh's own: the zip goes to TMPDIR, and a TERM ends gh before it removes it (`timeout` then exits 124)
+  cat >"$SANDBOX/bin/timeout" <<'STUB'
+#!/bin/bash
+shift
+[[ "$*" == 'gh run download '* ]] || exec "$@"
+echo partial >"$TMPDIR/gh-artifact.1.zip"
+cp "$TMPDIR/gh-artifact.1.zip" "$SANDBOX/zip-written"
+exit 124
+STUB
+  chmod +x "$SANDBOX/bin/timeout"
+  run ci_have agent-queue
+  assert_failure
+  assert_output --partial 'did not download'
+  assert [ -s "$SANDBOX/zip-written" ] # the download ran
   assert_equal "$(ls "$SANDBOX/host-tmp")" ''
-  assert_equal "$(ls "$BUILD_DIR/ci")" ''
+  assert_equal "$(ls "$SANDBOX/build/ci")" ''
 }
 
 @test "an after crate asks CI again when an earlier crate of its round found no build, a staged one does not (ar-12463)" {
   inputs
   setup_gh
-  ! ci_build_alone
-  assert_equal "$CI_BINS_WHY" 'CI has no build of it yet'
+  local act msg state
+  IFS=$'\t' read -r act msg state < <(ci_place staged '' agent-queue)
+  assert_equal "$act" cargo
+  assert_regex "$msg" 'CI has no build of it yet$'
   ci_built agent-queue
-  compiles_here() { :; }
-  log() { :; }
-  after_installed() { :; }
-  local rev=HEAD rel=q crate=q bins=agent-queue BUILD_TREE="$SANDBOX/tree"
-  ! ci_or_kept staged
-  ci_or_kept after
-  assert_equal "$("$BUILD_TREE/target/q/release/agent-queue")" 'CI agent-queue'
-}
-
-@test "the key covers each file a change to which runs the deploy build in a pull request" {
-  # shellcheck source=/dev/null
-  . "$BATS_TEST_DIRNAME/../../.local/lib/crate-links.sh"
-  local root="$BATS_TEST_DIRNAME/../.." p was
-  run build_paths "$root" HEAD
-  assert_line .github/workflows/main-bins.yml
-  assert_line tests/deploy-bins.sh
-  assert_line tests/Dockerfile
-  for p in $output; do [ -e "$root/$p" ] || fail "main-bins.yml names $p, which is not there"; done
-  add_upstream pub tests/rust-inputs.txt 'fleet f'
-  mkdir -p "$SANDBOX/pub-up/.github/workflows"
-  add_upstream pub .github/workflows/main-bins.yml "$(cat "$root/.github/workflows/main-bins.yml")"
-  was=$(deploy_key "$SANDBOX/pub-up" HEAD)
-  add_upstream pub tests/Dockerfile x
-  refute [ "$(deploy_key "$SANDBOX/pub-up" HEAD)" = "$was" ]
+  : >"$NOTES_FIXTURE/calls.log"
+  run ci_place staged "$state" agent-queue
+  assert_output --regexp $'^cargo\t.*CI has no build of it yet'
+  run ! grep -q '^gh ' "$NOTES_FIXTURE/calls.log"
+  run ci_place after "$state" agent-queue
+  assert_output --regexp $'^installed\t'
+  run "$SANDBOX/into/agent-queue"
+  assert_output 'CI agent-queue'
 }
 
 @test "with DOTFILES_COMPILE=no a local file a restore would clear does not let the checkout move without CI's build" {

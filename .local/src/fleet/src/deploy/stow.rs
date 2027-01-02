@@ -1,5 +1,5 @@
-//! The relative link stow writes (stow-link.sh) and the crate links of `.local/bin` (crate-links.sh):
-//! the one home of the crate-link rules, which dotfiles-autopull and fleet-node read too.
+//! The relative link stow writes (stow-link.sh) and the crate links of `.local/bin`:
+//! the one home of the crate-link rules, which dotfiles-autopull (`agent-core bins`) and fleet-node read too.
 
 use super::{basename, dirname, git, link_text, phys_dir};
 use crate::fs_path::is_link;
@@ -82,8 +82,8 @@ fn keeps(built: &Path, src: &Path) -> bool {
     })
 }
 
-/// Give `to` a working build of each of its crate links (crate-links.sh's crate_borrow, whose twin
-/// tests/fail-before.sh keeps in bash). A build whose `--version` exits 0 fits its checkout's bash
+/// Give `to` a working build of each of its crate links (`agent-core bins borrow`, which
+/// tests/fail-before.sh calls, and whose keep rule it mirrors in bash). A build whose `--version` exits 0 fits its checkout's bash
 /// (the front's contract, which fleet-node ready reads too) and is kept, unless it checks no bash
 /// (its line ends `bash none`, so exit 0 proves nothing) and `from`'s build runs with another line; any other, or
 /// none, is replaced by a copy of `from`'s. Why: a tree kept a fleet-shepherd from before
@@ -219,12 +219,28 @@ pub fn crate_links_at(checkout: &Path, rev: &str) -> Vec<(String, PathBuf)> {
 
 /// The members `.local/src/Cargo.toml` lists, one quoted name a line (`    "fleet",`).
 pub fn members(checkout: &str) -> Vec<String> {
-    let ws =
-        std::fs::read_to_string(format!("{checkout}/.local/src/Cargo.toml")).unwrap_or_default();
-    ws.lines().filter_map(member_line).collect()
+    members_at(checkout, None)
 }
 
-/// A members line, `    "fleet",`, as its name.
+/// A file of `checkout` as `git show <rev>:<path>` reads it when `rev` is given, else from disk.
+pub fn file_at(checkout: &str, path: &str, rev: Option<&str>) -> String {
+    match rev {
+        Some(r) => git(checkout, &["show", &format!("{r}:{path}")])
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default(),
+        None => std::fs::read_to_string(format!("{checkout}/{path}")).unwrap_or_default(),
+    }
+}
+
+/// The workspace members, as `members` but read at `rev` when given (a pull builds a head whose members the
+/// checkout lacks yet).
+pub fn members_at(checkout: &str, rev: Option<&str>) -> Vec<String> {
+    file_at(checkout, ".local/src/Cargo.toml", rev)
+        .lines()
+        .filter_map(member_line)
+        .collect()
+}
+
 fn member_line(line: &str) -> Option<String> {
     let l = line.trim();
     let l = l.strip_suffix(',').unwrap_or(l);
@@ -253,11 +269,18 @@ fn declares_bin(manifest: &str, bin: &str) -> bool {
 
 /// The workspace member (`.local/src/<d>`) whose Cargo.toml has a `[[bin]]` named `bin`.
 pub fn bin_crate(checkout: &str, bin: &str) -> Option<String> {
-    members(checkout)
+    bin_crate_at(checkout, bin, None)
+}
+
+/// `bin_crate` at `rev` when given.
+pub fn bin_crate_at(checkout: &str, bin: &str, rev: Option<&str>) -> Option<String> {
+    members_at(checkout, rev)
         .into_iter()
         .find(|d| {
-            std::fs::read_to_string(format!("{checkout}/.local/src/{d}/Cargo.toml"))
-                .is_ok_and(|m| declares_bin(&m, bin))
+            declares_bin(
+                &file_at(checkout, &format!(".local/src/{d}/Cargo.toml"), rev),
+                bin,
+            )
         })
         .map(|d| format!(".local/src/{d}"))
 }

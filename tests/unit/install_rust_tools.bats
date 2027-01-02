@@ -130,7 +130,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_output 1
   # Negative control: a build that fails for any other reason leaves the next tools their turn.
   : >"$LOG"
-  stub agent-core 'echo "agent-core $*" >>"'"$LOG"'"; exit 101'
+  stub agent-core 'echo "agent-core $*" >>"'"$LOG"'"; [ "$2" != run ] || exit 101'
   PATH="$BIN:$PATH" DOTFILES_AGENT_CORE="$BIN/agent-core" run build_local_rust_tools timebox agent-panel
   assert_success
   run grep -c '^agent-core build run ' "$LOG"
@@ -156,7 +156,6 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
 @test "with FLEET_PREBUILT_TOOLS a tool whose binary is in place is linked and not built; one without is built (ar-10569)" {
   rm "$HOME/.dotfiles/.local"
   mkdir -p "$HOME/.dotfiles/.local/src/target/release" "$HOME/.dotfiles/.local/src/timebox" "$HOME/.dotfiles/.local/src/agent-panel" "$HOME/.dotfiles/.local/lib" "$HOME/.dotfiles/.local/bin"
-  cp "$REPO_ROOT/.local/lib/crate-links.sh" "$HOME/.dotfiles/.local/lib/"
   printf '#!/bin/sh\n' >"$HOME/.dotfiles/.local/src/target/release/timebox"
   chmod +x "$HOME/.dotfiles/.local/src/target/release/timebox"
   PATH="$BIN:$PATH" FLEET_PREBUILT_TOOLS=1 DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox agent-panel
@@ -175,7 +174,6 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   rm "$HOME/.dotfiles/.local"
   local d="$HOME/.dotfiles/.local"
   mkdir -p "$d/src/target/release" "$d/src/timebox" "$d/src/agent-panel" "$d/lib"
-  cp "$REPO_ROOT/.local/lib/crate-links.sh" "$d/lib/"
   printf '#!/bin/sh\n' >"$d/src/target/release/timebox"
   chmod +x "$d/src/target/release/timebox"
   export DOTFILES_AGENT_CORE="$BATS_TEST_TMPDIR/none"
@@ -194,7 +192,6 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   rm "$HOME/.dotfiles/.local"
   local d="$HOME/.dotfiles/.local"
   mkdir -p "$HOME/.dotfiles/.git" "$d/lib" "$d/bin" "$d/src/timebox" "$d/src/agent-panel"
-  cp "$REPO_ROOT/.local/lib/crate-links.sh" "$d/lib/"
   ln -s ../src/target/release/agent-queue "$d/bin/agent-queue"
   # The stub builds timebox and the front, and fails agent-panel.
   cat >"$d/bin/dotfiles-autopull" <<STUB
@@ -233,25 +230,14 @@ STUB
 }
 
 @test "local_rust_tools names each tool's own crate dir, never the workspace root the fleet-worker install key would hash whole (ar-10965)" {
-  source "$REPO_ROOT/.local/lib/crate-links.sh"
   local entry name dir n=0
   while IFS= read -r entry; do
     name=${entry%%:*} dir=${entry#*:}
     [ -f "$REPO_ROOT/$dir/Cargo.toml" ] && [ "$dir" != .local/src ] || fail "$name lists $dir, not its crate"
     # The dir a build runs in is the listed one, whichever crate declares the bin.
-    [ "$(bin_build_dir "$REPO_ROOT" "$REPO_ROOT/$dir" "$name")" = "$REPO_ROOT/$dir" ] || fail "$dir does not declare $name"
+    [ "$("$DOTFILES_AGENT_CORE" bins bin-build-dir "$REPO_ROOT" "$REPO_ROOT/$dir" "$name")" = "$REPO_ROOT/$dir" ] || fail "$dir does not declare $name"
     n=$((n + 1))
   done < <(local_rust_tools)
   [ "$n" -gt 0 ]
 }
 
-@test "crate_target takes any crate's release build under .local, and nothing else (ar-11431)" {
-  source "$REPO_ROOT/.local/lib/crate-links.sh"
-  local t
-  for t in ../src/target/release/q ../src/fleet/target/release/q ../rust/target/release/q; do
-    crate_target "$t" || fail "$t is no crate link"
-  done
-  for t in ../src/tmux/tags.sh ../../elsewhere/target/release/q ../src/target/debug/q /x/src/target/release/q; do
-    ! crate_target "$t" || fail "$t is a crate link"
-  done
-}

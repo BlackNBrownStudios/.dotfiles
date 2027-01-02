@@ -10,11 +10,10 @@
 #          stages, the os key, the Debian installer and its package lists, say.sh, the patched tmux's patch. An OS
 #          this image is not (mac, windows, android, arch, wsl) and the installer's README are not inputs.
 #   tools  the Rust tools: the Containerfile's `base-in`, `tools-build` and `tools` stages, the base key (the
-#          binaries are built on that base and run on it), every crate dir under .local/src (one with a
-#          Cargo.toml; crates path-depend on one another), every file outside a crate that a crate embeds or
-#          reads (tests/rust-inputs.txt, which integ/tree_scans.bats keeps whole; test fixtures are no input),
-#          the installer's build functions, fleet-bootstrap (it builds agent-core, which builds the rest), crate-links.sh and the crate_links in .local/bin,
-#          and collect-tools.sh.
+#          binaries are built on that base and run on it), every crate dir under .local/src (crates path-depend on
+#          one another) and every file outside a crate that a crate embeds or reads (the `crate` and `input` rows of
+#          tests/deploy-key-paths.txt, which integ/tree_scans.bats keeps whole; test fixtures are no input),
+#          the installer's build functions, fleet-bootstrap (it builds agent-core, which builds the rest) and the crate links in .local/bin, and collect-tools.sh.
 # The Containerfile enters a key as its stage text without comments or blank lines, so an edit to the final
 # `image` stage, an entrypoint line or a comment moves neither key.
 set -euo pipefail
@@ -49,12 +48,12 @@ case ${1:-} in
   tools)
     text=$(stage_text base-in tools-build tools; "$self" base)
     paths=(containers/fleet-agent/collect-tools.sh "$src/installation_scripts/base_functions.sh"
-      .local/bin/fleet-bootstrap .local/lib/crate-links.sh .local/lib/say.sh "$src/Cargo.toml" "$src/Cargo.lock")
-    for toml in "$src"/*/Cargo.toml; do paths+=("${toml%/Cargo.toml}"); done
-    # what a crate embeds from outside its directory (a test fixture is read by its tests only)
-    while read -r _ p _; do
-      case $p in ''|'#'*|tests/*) ;; *) paths+=("${p%/}") ;; esac
-    done < <(grep -v '^#' tests/rust-inputs.txt)
+      .local/bin/fleet-bootstrap .local/lib/say.sh)
+    # each crate dir, and what a crate embeds from outside its directory: the rows of the deploy build's own key file
+    # (tests/deploy-key-paths.txt), less the `build` rows, which say how CI builds and not what the crates read
+    while read -r class p _; do
+      case $class in crate|input) paths+=("$p") ;; esac
+    done < <(grep -v '^#' tests/deploy-key-paths.txt)
     # every .local/bin link into a crate build: where a binary lands is part of what the stage makes
     while IFS= read -r l; do paths+=("$l"); done < <(git ls-files -s -- .local/bin | awk '{print $4}' | while read -r f; do
       case $(readlink "$f" 2>/dev/null) in ../src/target/release/*) echo "$f" ;; esac

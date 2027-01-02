@@ -385,7 +385,7 @@ LANDING
 
 @test "a merge that touches no Rust input leaves a built crate built, so a full slice never holds the checkout for it; one that does asks for a build's room (ar-11029)" {
   rust_tool fleet agent-queue 500 front
-  add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
+  add_upstream pub tests/deploy-key-paths.txt $'crate .local/src/fleet\ninput conf/embedded'
   add_upstream pub conf/embedded v1
   slice_fixture "$SANDBOX/cg" 9216 5800
   run "$PULL" --now "$PUB"
@@ -458,7 +458,8 @@ LANDING
   run command -v cargo rustc
   assert_failure
   printf '#!/bin/sh\ncat "%s/rustc.version"\n' "$SANDBOX" >"$HOME/.cargo/bin/rustc" && chmod +x "$HOME/.cargo/bin/rustc"
-  add_upstream pub tests/rust-inputs.txt '.local/src/agent-web conf/embedded'
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  add_upstream pub tests/deploy-key-paths.txt $'crate .local/src/agent-web\ninput conf/embedded'
   echo 'rustc 1' >"$SANDBOX/rustc.version"
   slice_fixture "$SANDBOX/cg" 9216 5800
   run "$PULL" --now "$PUB"
@@ -604,7 +605,7 @@ STUB
   touch "$SANDBOX/cargo.fail"
   run "$PULL" --after-round
   assert_success
-  assert_line --partial 'building it failed, agent-core not rebuilt'
+  assert_line --partial 'building it failed, the builds not rebuilt'
   assert_equal "$(grep -c -- '--bin agent-core in' "$NOTES_FIXTURE/calls.log")" 1
   rm "$SANDBOX/cargo.fail"
   run "$PULL" --now "$PUB"
@@ -694,7 +695,7 @@ BODY
 @test "a staged build with nothing to compile takes no turn and runs no cargo, so a merge with no Rust input moves while builds hold every job (ar-11118)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   rust_tool fleet agent-queue 500 front
-  add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
+  add_upstream pub tests/deploy-key-paths.txt $'crate .local/src/fleet\ninput conf/embedded'
   touch "$SANDBOX/cargo.builds"
   run "$PULL" --now "$PUB"
   assert_success
@@ -916,6 +917,22 @@ STUB
   assert_output 'at the switch: new q'
 }
 
+@test "a broken agent-core leaves the question of lost tools to the build tree's, which names them (ar-12987)" {
+  moved_q
+  local head
+  head=$(head_of "$PUB")
+  mkdir -p "$(build_dir)/target/.local/src/release"
+  cp "$SANDBOX/src/target/release/agent-core" "$(build_dir)/target/.local/src/release/agent-core"
+  broken_core
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp 'so main stays at [0-9a-f]{8} and a later pass tries again: q$'
+  assert_equal "$(head_of "$PUB")" "$head"
+  run "$HOME/.local/bin/q"
+  assert_output 'old q'
+}
+
 @test "a merge that moves a tool is built first even with a local file in the way, since a restore may let it through (ar-11431)" {
   moved_q
   merge pub v2
@@ -1093,7 +1110,7 @@ STUB
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
   rust_tool agent-web agent-web 500
-  add_upstream pub tests/rust-inputs.txt '.local/src/agent-web f'
+  add_upstream pub tests/deploy-key-paths.txt $'crate .local/src/agent-web\ninput f'
   git -C "$PUB" pull -q --ff-only
   touch "$SANDBOX/cargo.builds"
   # Another build holds every job, so the after build's turn waits in its poll; its waiting line is the event
