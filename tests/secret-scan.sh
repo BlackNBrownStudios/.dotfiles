@@ -18,8 +18,10 @@ done
 if [ "${1:-}" = --staged ]; then
   command -v gitleaks >/dev/null || { echo "secret-scan: gitleaks is not on PATH, so the staged lines cannot be scanned; install it (Brewfile, packages.conf)" >&2; exit 1; }
   # gitleaks reads `git diff --staged` itself: it finds nothing in a colored diff, and reports no leaks
-  # when git fails or warns. So color is off, and the same diff must first run clean.
-  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.diff GIT_CONFIG_VALUE_0=never
+  # when git fails or prints an unknown warning. So color is off, renames have no limit to warn about,
+  # and the same diff must first run clean.
+  export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=color.diff GIT_CONFIG_VALUE_0=never
+  export GIT_CONFIG_KEY_1=diff.renameLimit GIT_CONFIG_VALUE_1=0
   err="$(git diff -U0 --no-ext-diff --staged . 2>&1 >/dev/null)" && [ -z "$err" ] ||
     { echo "secret-scan: git cannot read the staged diff cleanly: $err" >&2; exit 1; }
   exec gitleaks git --no-banner --redact --verbose --log-level warn --staged .

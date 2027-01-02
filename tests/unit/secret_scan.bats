@@ -113,6 +113,19 @@ hook_commit() {
   assert_success
 }
 
+@test "pre-commit passes a commit that renames more files than diff.renameLimit" {
+  git -C "$O" config diff.renameLimit 1
+  for i in 1 2 3; do seq "$i" 7 300 >"$O/f$i"; done
+  commit files
+  for i in 1 2 3; do git -C "$O" mv "f$i" "moved$i"; printf 'more\n' >>"$O/moved$i"; done
+  git -C "$O" add -u
+  # the limit is passed: git warns on this diff
+  run git -C "$O" diff --staged
+  assert_output --partial 'rename detection was skipped'
+  hook_commit
+  assert_success
+}
+
 @test "the staged scan refuses when git cannot read the index, where gitleaks alone passes" {
   cd "$O"
   printf 'not an index\n' >"$BATS_TEST_TMPDIR/bad"
