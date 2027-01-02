@@ -97,39 +97,61 @@ pub(super) struct Ran {
     pub(super) out: String,
 }
 
-fn ran(cmd: &mut Command) -> Ran {
-    use std::os::unix::process::ExitStatusExt;
-    match fleet_base::output(cmd) {
-        Ok(o) => Ran {
-            code: o
-                .status
-                .code()
-                .unwrap_or_else(|| 128 + o.status.signal().unwrap_or(0)),
-            out: String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_string(),
-        },
-        Err(_) => Ran {
+impl Ran {
+    fn not_started() -> Ran {
+        Ran {
             code: 127,
             out: String::new(),
-        },
+        }
     }
+}
+
+fn ran(cmd: &mut Command) -> Ran {
+    tried(cmd).unwrap_or_else(|_| Ran::not_started())
+}
+
+/// [`ran`], a program that cannot start as its error.
+fn tried(cmd: &mut Command) -> std::io::Result<Ran> {
+    use std::os::unix::process::ExitStatusExt;
+    let o = fleet_base::output(cmd)?;
+    Ok(Ran {
+        code: o
+            .status
+            .code()
+            .unwrap_or_else(|| 128 + o.status.signal().unwrap_or(0)),
+        out: String::from_utf8_lossy(&o.stdout)
+            .trim_end_matches('\n')
+            .to_string(),
+    })
 }
 
 /// `agent-core forge <args>` (.local/bin): a forge read or a credentialed git call over the queue's
 /// map, stdin none, stderr the caller's unless `quiet`. A program, not fleet's forge_pr in process:
 /// fleet-store depends on no fleet crate, and forge_pr needs fleet's ask, dispatch and forge.
+/// One that cannot start is said on stderr, `quiet` or not: its empty answer would read as the forge's.
 pub(super) fn forge(s: &Setting, args: &[&str], quiet: bool) -> Ran {
-    ran(Command::new(s.tool("agent-core"))
-        .arg("forge")
-        .args(args)
-        .env("AGENT_QUEUE_PROJECT_MAP", &s.map)
-        .stdin(Stdio::null())
-        .stderr(if quiet {
-            Stdio::null()
-        } else {
-            Stdio::inherit()
-        }))
+    forge_tried(s, args, quiet).unwrap_or_else(|why| {
+        eprintln!("{why}");
+        Ran::not_started()
+    })
+}
+
+/// [`forge`], a program that cannot start as the line that says so.
+fn forge_tried(s: &Setting, args: &[&str], quiet: bool) -> Result<Ran, String> {
+    let tool = s.tool("agent-core");
+    tried(
+        Command::new(&tool)
+            .arg("forge")
+            .args(args)
+            .env("AGENT_QUEUE_PROJECT_MAP", &s.map)
+            .stdin(Stdio::null())
+            .stderr(if quiet {
+                Stdio::null()
+            } else {
+                Stdio::inherit()
+            }),
+    )
+    .map_err(|e| format!("agent-queue: forge: {} did not start: {e}", tool.display()))
 }
 
 /// fleet_host: `name` is on the roster.
@@ -513,6 +535,25 @@ mod tests {
 
     fn doc(s: &str) -> Value {
         json::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_forge_program_that_cannot_start_is_named_quiet_or_not() {
+        let s = Setting::with_tools(
+            PathBuf::from("/nonexistent"),
+            PathBuf::from("/nonexistent/bin"),
+        );
+        for quiet in [false, true] {
+            let why = forge_tried(&s, &["dir", "o/r#1", "p"], quiet)
+                .err()
+                .unwrap();
+            assert!(
+                why.contains("/nonexistent/bin/agent-core did not start: "),
+                "{why}"
+            );
+            let r = forge(&s, &["dir", "o/r#1", "p"], quiet);
+            assert_eq!((r.code, r.out.as_str()), (127, ""));
+        }
     }
 
     #[test]
