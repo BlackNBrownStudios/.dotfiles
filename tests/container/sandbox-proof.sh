@@ -276,7 +276,7 @@ run_claude() { # run_claude <label> <flag...> -- plays the steps; results in ~/r
   check ok "$label: every step ran" test "$(jq length ~/results.json 2>/dev/null)" = "$(jq length ~/steps.json)"
   [ "$(jq length ~/results.json 2>/dev/null)" = "$(jq length ~/steps.json)" ] || { tail -n 20 ~/claude.out; exit 1; }
 }
-said() { jq -e --argjson i "$1" --arg t "$2" '.[$i] | contains($t)' ~/results.json; }
+said() { jq -e --arg i "$1" --arg t "$2" '.[$i | tonumber] | contains($t)' ~/results.json; }
 kept_changed() { grep -q claude "${kept[@]}"; }
 in_config() { grep -q claude ~/.agent/.git/config; }
 run_claude "claude unsandboxed"

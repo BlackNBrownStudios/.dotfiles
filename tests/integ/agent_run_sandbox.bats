@@ -137,6 +137,10 @@ masked_profile() {
   run jq -c '[.env.TMPDIR, .env.CLAUDE_CODE_TMPDIR]' <<<"$(settings)"
   assert_output "[\"$(pwd -P)/.tmp\",\"$(pwd -P)/.tmp\"]"
   [ -d .tmp ] || fail "the temp dir was not made"
+  # It never shows in a checkout.
+  git init -q .
+  run git status --porcelain
+  assert_output ''
   SANDBOX_PROFILE=lane lane -p x
   run jq -c '.env' <<<"$(settings)"
   assert_output null
@@ -158,17 +162,19 @@ masked_profile() {
   assert_success
 }
 
-@test "a sandboxed claude lane leaves the user settings out and keeps their hooks, env and denies, never what they grant" {
-  mkdir -p "$SANDBOX/claude-home"
-  printf '%s\n' '{"hooks": {"Stop": []}, "env": {"K": "v"}, "permissions": {"allow": ["Edit(//**)"], "deny": ["Bash(halt)"], "additionalDirectories": ["/mnt/x"], "defaultMode": "plan"}, "sandbox": {"filesystem": {"allowWrite": ["/"]}}}' \
-    > "$SANDBOX/claude-home/settings.json"
+@test "a sandboxed claude lane leaves the user settings out and keeps their hooks, on/off env and denies, never what they grant or another env value" {
+  mkdir -p "$HOME/.claude" "$SANDBOX/claude-home"
+  printf '%s\n' '{"hooks": {"Stop": []}, "env": {"K": "1", "TOKEN": "v"}, "permissions": {"allow": ["Edit(//**)"], "deny": ["Bash(halt)"], "additionalDirectories": ["/mnt/x"], "defaultMode": "plan"}, "sandbox": {"filesystem": {"allowWrite": ["/"]}}}' \
+    > "$HOME/.claude/settings.json"
+  # The caller's own config dir is another account's: not read.
+  printf '{"hooks": {"Other": []}}\n' > "$SANDBOX/claude-home/settings.json"
   export CLAUDE_CONFIG_DIR="$SANDBOX/claude-home"
   SANDBOX_PROFILE=lane lane -p x
   assert_success
   run awk 'f { print; exit } $0 == "--setting-sources" { f = 1 }' "$SANDBOX/claude-argv.txt"
   assert_output 'project,local'
   run jq -c '[.hooks, .env, .permissions.allow, .permissions.defaultMode, .permissions.additionalDirectories, .sandbox.filesystem.allowWrite]' <<<"$(settings)"
-  assert_output "[{\"Stop\":[]},{\"K\":\"v\"},null,null,[\"$HOME/.agent\"],[\"~/.agent\"]]"
+  assert_output "[{\"Stop\":[]},{\"K\":\"1\"},null,null,[\"$HOME/.agent\"],[\"~/.agent\"]]"
   run jq -r '.permissions.deny[]' <<<"$(settings)"
   assert_line 'Bash(halt)'
   assert_line 'Bash(rm -rf /)'
