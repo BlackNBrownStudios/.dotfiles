@@ -398,8 +398,7 @@ real_notes_board() {
 # A Forgejo PR: curl answers the Forgejo API for o/r from the same fixtures gh reads (state, body,
 # head.oid, merge.oid), and fj.files the changed files. Each call logs as "curl METHOD <path under repos/o/r/> [data]".
 forgejo() {
-  export SO_FORGEJO_HOSTS=forgejo.example SO_RBW="$SANDBOX/bin/rbw"
-  printf '#!/usr/bin/env bash\necho tok\n' >"$SANDBOX/bin/rbw"
+  export SO_FORGEJO_HOSTS=forgejo.example FORGEJO_TOKEN=tok
   cat >"$SANDBOX/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 F=$NOTES_FIXTURE
@@ -462,7 +461,7 @@ case "$method $path" in
 *) echo "curl: (22) The requested URL returned error: 404" >&2 && exit 22 ;;
 esac
 EOF
-  chmod +x "$SANDBOX/bin/rbw" "$SANDBOX/bin/curl"
+  chmod +x "$SANDBOX/bin/curl"
 }
 
 # gate_alone <landing json> <name> [word...]: one gate of the shipped agent-land over this checkout (fleet src/land/run/one.rs).

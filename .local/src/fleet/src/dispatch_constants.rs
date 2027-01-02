@@ -110,7 +110,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     // validate start that succeeded), p99 41s
     ("DISPATCH_START_WT_S", "600"),
     // The critical Tctl (C) place.rs places nothing on a worker at. fleet-assess holds at it too.
-    ("FLEET_CRIT_TCTL", crate::assess::CRIT_TCTL),
+    ("FLEET_CRIT_TCTL", crate::host_marks::CRIT_TCTL),
     // An adopt item's close that cites a decision (ERE, case-blind: the land brief's close reasons) closes it
     // cancelled as done and drops its row (settle-closed, dispatch/reapclose.rs).
     (

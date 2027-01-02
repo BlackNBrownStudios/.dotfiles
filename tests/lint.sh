@@ -546,7 +546,8 @@ rule_old_names() {
 
 # RULE 18: a fleet tool's Rust module imports no tool in a higher layer of .config/shape-grow/coupling.conf, runs no
 # tool built from the crate, itself included, as a program and sources no bash lib, and no file of fleet or fleet-base runs sleep, date, uname,
-# hostname or a fixed jq filter, which std and the fleet and fleet-base modules do. The first three hold past the `upward`,
+# hostname or a fixed jq filter, which std and the fleet and fleet-base modules do, and no top modules of fleet import
+# each other in a circle. The first three hold past the `upward`,
 # `spawn`, `self` and `sourced` debt lines there; the max on such a line is read at rule 5's base too, so a PR cannot raise
 # its own. Once each tool is its own
 # crate an upward import is a cycle Cargo cannot build, and a spawn or sourced lib is that coupling by another road
@@ -556,12 +557,12 @@ rule_layers() {
     echo "house-rules: FAILED - the layer lint's controls (tests/lint-layers.py is broken)" >&2
     rc=1
   elif ! ly_hits=$(tests/lint-layers.py ${pd_base:+--base "$pd_base"}); then
-    echo "house-rules: FAILED - a fleet tool's Rust imports up a layer, runs a crate tool or a program std replaces, or sources a bash lib:" >&2
+    echo "house-rules: FAILED - a fleet tool's Rust imports up a layer, runs a crate tool or a program std replaces, sources a bash lib, or its modules import each other in a circle:" >&2
     printf '%s\n' "$ly_hits" | sed 's/^/  /' >&2
-    echo "  Import down a layer or move the shared piece down; call the tool's code, not its binary; port the lib's function or run it as a program; call the function a program's line names. See tests/lint.sh rule 18." >&2
+    echo "  Import down a layer or move the shared piece down; call the tool's code, not its binary; port the lib's function or run it as a program; call the function a program's line names; move what closes a circle down to a module both import. See tests/lint.sh rule 18." >&2
     rc=1
   else
-    echo "house-rules: no fleet tool's Rust imports up a layer, spawns a crate tool, itself or a program std replaces, or sources a bash lib"
+    echo "house-rules: no fleet tool's Rust imports up a layer, spawns a crate tool, itself or a program std replaces, or sources a bash lib, and its modules import in no circle"
   fi
 }
 

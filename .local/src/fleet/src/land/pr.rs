@@ -1239,4 +1239,24 @@ mod tests {
         assert_eq!(files(&gh_landing, "").rc, NO_ANSWER);
         assert_eq!(head_checks(&gh_landing, "", "abc").rc, NO_ANSWER);
     }
+
+    #[test]
+    fn a_github_prs_status_goes_to_its_own_repo_through_gh() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.env("GH_REPO", "")
+            .ok("gh api repos/o/r/statuses/abc", "{}")
+            .on("gh api repos/o/r/statuses/def", 1, "", "gh: no\n");
+        let pr = Pr::new(["42", "", "", "o/r#42"]);
+        let fields = [
+            ("state", "success"),
+            ("context", "agent-review"),
+            ("description", "ok"),
+        ];
+        assert_eq!(post_status(&pr, "abc", fields), 0);
+        assert_eq!(
+            s.count("gh api repos/o/r/statuses/abc -X POST -f state=success -f context=agent-review -f description=ok"),
+            1
+        );
+        assert_ne!(post_status(&pr, "def", fields), 0);
+    }
 }

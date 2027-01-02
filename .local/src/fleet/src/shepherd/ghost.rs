@@ -24,8 +24,13 @@ fn ghost_candidates(ctx: &Ctx) -> Result<Vec<(String, String)>, ()> {
         ctx.ghost_age_h * 3600
     );
     let json = agent_core::prom::q(&q, None).map_err(|_| ())?;
+    Ok(stuck_runs(&json))
+}
+
+/// The runs a Prometheus answer's series name by url, each once, in order.
+fn stuck_runs(json: &str) -> Vec<(String, String)> {
     let re = Ere::new(RUN_URL);
-    let doc = fleet_base::json::parse(&json).unwrap_or(Value::Null);
+    let doc = fleet_base::json::parse(json).unwrap_or(Value::Null);
     let mut runs: Vec<(String, String)> = doc
         .at("data")
         .at("result")
@@ -35,7 +40,7 @@ fn ghost_candidates(ctx: &Ctx) -> Result<Vec<(String, String)>, ()> {
         .collect();
     runs.sort_by(|a, b| format!("{} {}", a.0, a.1).cmp(&format!("{} {}", b.0, b.1)));
     runs.dedup();
-    Ok(runs)
+    runs
 }
 
 /// The run's age in hours (rc 0) when GitHub says it is still queued, was made `--ghost-age-h` or
@@ -52,17 +57,10 @@ fn ghost_check(ctx: &Ctx, slug: &str, id: &str) -> (String, i32) {
     if run.rc != 0 {
         return ("run unreadable".into(), 2);
     }
-    let (status, created) = run.out.split_once('\t').unwrap_or((&run.out, ""));
-    if status != "queued" {
-        return (format!("status {status}"), 1);
-    }
-    let Some(created) = epoch_of(created) else {
-        return ("no created_at".into(), 2);
+    let age = match queued_age(&run.out, sys::now(), ctx.ghost_age_h) {
+        Ok(age) => age,
+        Err(why) => return why,
     };
-    let age = (sys::now() - created) / 3600;
-    if age < ctx.ghost_age_h {
-        return (format!("queued {age}h"), 1);
-    }
     let jobs = sys::run(sys::cmd(&[
         "gh",
         "api",
@@ -70,13 +68,35 @@ fn ghost_check(ctx: &Ctx, slug: &str, id: &str) -> (String, i32) {
         "--jq",
         ".total_count",
     ]));
-    if jobs.rc != 0 {
-        return ("jobs unreadable".into(), 2);
+    jobless(jobs.rc, &jobs.out, age)
+}
+
+/// The hours a run has been queued, from GitHub's `<status>\t<created_at>`; else [`ghost_check`]'s
+/// answer for a run that is not queued, is younger than `age_h` or carries no readable time.
+fn queued_age(run: &str, now: i64, age_h: i64) -> Result<i64, (String, i32)> {
+    let (status, created) = run.split_once('\t').unwrap_or((run, ""));
+    if status != "queued" {
+        return Err((format!("status {status}"), 1));
     }
-    if jobs.out != "0" {
-        return (format!("{} jobs", jobs.out), 1);
+    let Some(created) = epoch_of(created) else {
+        return Err(("no created_at".into(), 2));
+    };
+    let age = (now - created) / 3600;
+    if age < age_h {
+        return Err((format!("queued {age}h"), 1));
     }
-    (format!("{age}h"), 0)
+    Ok(age)
+}
+
+/// [`ghost_check`]'s answer for a run queued `age` hours, from the call that counts its jobs.
+fn jobless(rc: i32, count: &str, age: i64) -> (String, i32) {
+    if rc != 0 {
+        ("jobs unreadable".into(), 2)
+    } else if count != "0" {
+        (format!("{count} jobs"), 1)
+    } else {
+        (format!("{age}h"), 0)
+    }
 }
 
 /// The last `(epoch, verdict)` of the run in ghost-runs.tsv.
@@ -118,18 +138,18 @@ fn gh_act(args: &[&str]) -> Result<(), String> {
 /// and no log to lose (2026-11-24, ask 44Ljyz). A delete cannot be undone, so GitHub is asked again
 /// just before it. A delete answered HTTP 403 "Could not delete the workflow run" is undeletable,
 /// which only GitHub support can clear (2026-11-27, ask VBMlNu); any other refusal is cancel-failed.
-/// Err(why) when GitHub did not answer the re-check.
+/// Err(why) when GitHub did not answer the re-check. `act` is a gh call that changes the run `run`
+/// ([`gh_act`]), `check` the re-check ([`ghost_check`]).
 fn ghost_end(
-    ctx: &Ctx,
-    slug: &str,
-    id: &str,
+    run: &str,
     why: &mut String,
+    act: impl Fn(&[&str]) -> Result<(), String>,
+    check: impl FnOnce() -> (String, i32),
 ) -> Result<(&'static str, String), String> {
-    let run = format!("repos/{slug}/actions/runs/{id}");
-    let out = match gh_act(&["-X", "POST", &format!("{run}/cancel")]) {
+    let out = match act(&["-X", "POST", &format!("{run}/cancel")]) {
         Ok(()) => return Ok(("cancelled", String::new())),
         Err(o) if !o.contains("HTTP 409") => return Ok(("cancel-failed", o)),
-        Err(_) => gh_act(&["-X", "POST", &format!("{run}/force-cancel")]),
+        Err(_) => act(&["-X", "POST", &format!("{run}/force-cancel")]),
     };
     match out {
         Ok(()) => return Ok(("force-cancelled", String::new())),
@@ -138,10 +158,10 @@ fn ghost_end(
         }
         Err(_) => {}
     }
-    let (w, rc) = ghost_check(ctx, slug, id);
+    let (w, rc) = check();
     *why = w;
     match rc {
-        0 => Ok(match gh_act(&["-X", "DELETE", &run]) {
+        0 => Ok(match act(&["-X", "DELETE", run]) {
             Ok(()) => ("deleted", String::new()),
             Err(o) if o.contains("HTTP 403") && o.contains("Could not delete the workflow run") => {
                 ("undeletable", format!("delete: {o}"))
@@ -221,13 +241,16 @@ pub fn ghost_runs(ctx: &Ctx) -> i32 {
         let (mut why, rc) = ghost_check(ctx, &slug, &id);
         let (verdict, out) = match rc {
             0 if !live => ("would-cancel", String::new()),
-            0 => match ghost_end(ctx, &slug, &id, &mut why) {
-                Ok(v) => v,
-                Err(w) => {
-                    unread += &format!(" {url} ({w})");
-                    continue;
+            0 => {
+                let run = format!("repos/{slug}/actions/runs/{id}");
+                match ghost_end(&run, &mut why, gh_act, || ghost_check(ctx, &slug, &id)) {
+                    Ok(v) => v,
+                    Err(w) => {
+                        unread += &format!(" {url} ({w})");
+                        continue;
+                    }
                 }
-            },
+            }
             1 => ("kept", String::new()),
             _ => {
                 unread += &format!(" {url} ({why})");
@@ -296,8 +319,12 @@ fn sweep_holder(pool: &str) -> Result<Option<Holder>, ()> {
     let q = format!(
         "github_runner_state{{state=\"running\"}} and on (name) label_replace(ci_runner_job{{kind=\"{pool}\"}}, \"name\", \"$1\", \"runner\", \"(.+)\")"
     );
-    let json = agent_core::prom::q(&q, None).map_err(|_| ())?;
-    let doc = fleet_base::json::parse(&json).ok_or(())?;
+    holder_in(&agent_core::prom::q(&q, None).map_err(|_| ())?)
+}
+
+/// The Holder in the exporter's answer, one series per busy runner of the pool.
+fn holder_in(json: &str) -> Result<Option<Holder>, ()> {
+    let doc = fleet_base::json::parse(json).ok_or(())?;
     let Value::Arr(result) = doc.at("data").at("result") else {
         return Err(());
     };
@@ -331,6 +358,20 @@ fn sweep_holder(pool: &str) -> Result<Option<Holder>, ()> {
 fn starved_pool(fact: &str) -> Option<String> {
     let re = Ere::new("^starved pool:([^ ]+) @[0-9]+$");
     re.is_match(fact).then(|| re.group(fact, 1))
+}
+
+/// The failed and the finished jobs of a run, from one conclusion a line.
+fn tally(conclusions: &str) -> (usize, usize) {
+    let finished = conclusions.lines().filter(|l| !l.is_empty());
+    (
+        finished.clone().filter(|l| *l == "failure").count(),
+        finished.count(),
+    )
+}
+
+/// A sweep is cancelled only when more than half its finished jobs failed.
+fn mostly_failed(failed: usize, finished: usize) -> bool {
+    failed * 2 > finished
 }
 
 /// `fleet-shepherd sweep-cancel <fact>`: a starved pool held by one failing sweep is the shepherd's
@@ -373,10 +414,9 @@ pub fn sweep_cancel(ctx: &Ctx, fact: &str) -> i32 {
             "sweep-cancel: run {id}'s jobs are unreadable, so it stays"
         ));
     }
-    let finished = jobs.out.lines().filter(|l| !l.is_empty()).count();
-    let failed = jobs.out.lines().filter(|l| *l == "failure").count();
+    let (failed, finished) = tally(&jobs.out);
     let tally = format!("{failed} of {finished} finished jobs failed");
-    if failed * 2 <= finished {
+    if !mostly_failed(failed, finished) {
         return say(format!("sweep-cancel: run {id} ({branch}) holds {held} of {busy} {pool} runners, but {tally}: it stays"));
     }
     if sys::quiet(sys::cmd(&["gh", "run", "cancel", &id, "-R", &slug])) != 0 {
@@ -396,6 +436,8 @@ pub fn sweep_cancel(ctx: &Ctx, fact: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shepherd::cli::tests::ctx;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_refusal_is_one_line_of_at_most_200_characters() {
@@ -420,5 +462,207 @@ mod tests {
         let got = run_of(&re, "https://github.com/o/r/actions/runs/42/job/7");
         assert_eq!(got, Some(("o/r".into(), "42".into())));
         assert_eq!(run_of(&re, "https://example.com/x"), None);
+    }
+
+    fn ledger_ctx(name: &str) -> (Scratch, Ctx) {
+        let d = Scratch::new(name);
+        let c = ctx(&d.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        (d, c)
+    }
+
+    #[test]
+    fn a_stuck_run_is_listed_once_however_many_series_it_has() {
+        let m = |run: &str| {
+            format!(r#"{{"metric":{{"url":"https://github.com/o/r/actions/runs/{run}"}}}}"#)
+        };
+        let json = format!(
+            r#"{{"data":{{"result":[{},{},{},{{"metric":{{}}}}]}}}}"#,
+            m("9"),
+            m("10"),
+            m("9")
+        );
+        let run = |id: &str| ("o/r".to_string(), id.to_string());
+        assert_eq!(stuck_runs(&json), [run("10"), run("9")]);
+        assert!(stuck_runs("no json").is_empty());
+    }
+
+    #[test]
+    fn a_ghost_is_queued_past_the_age_with_no_job() {
+        let now = epoch_of("2026-12-02T12:30:00Z").unwrap();
+        let age = |run: &str| queued_age(run, now, 24);
+        assert_eq!(age("queued\t2026-12-01T12:00:00Z"), Ok(24));
+        assert_eq!(
+            age("queued\t2026-12-01T13:00:00Z"),
+            Err(("queued 23h".into(), 1))
+        );
+        assert_eq!(
+            age("completed\t2026-11-01T12:00:00Z"),
+            Err(("status completed".into(), 1))
+        );
+        assert_eq!(age("queued"), Err(("no created_at".into(), 2)));
+        assert_eq!(jobless(0, "0", 30), ("30h".into(), 0));
+        assert_eq!(jobless(0, "2", 30), ("2 jobs".into(), 1));
+        assert_eq!(jobless(1, "0", 30), ("jobs unreadable".into(), 2));
+    }
+
+    type End = Result<(&'static str, String), String>;
+
+    /// Run ghost_end with gh's answers in order and the re-check's; gives the verdict, the reason and
+    /// the calls made.
+    fn end(answers: &[Result<(), &str>], check: (&str, i32)) -> (End, String, Vec<String>) {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let mut why = "30h".to_string();
+        let got = ghost_end(
+            "RUN",
+            &mut why,
+            |a| {
+                let mut calls = calls.borrow_mut();
+                calls.push(a[1..].join(" "));
+                answers[calls.len() - 1].map_err(str::to_string)
+            },
+            || (check.0.to_string(), check.1),
+        );
+        (got, why, calls.into_inner())
+    }
+
+    #[test]
+    fn a_ghost_is_deleted_only_when_both_cancels_answer_409_and_it_is_still_a_ghost() {
+        let conflict = Err("gh: no (HTTP 409)");
+        let ok = |v: &'static str, out: &str| -> End { Ok((v, out.to_string())) };
+        assert_eq!(
+            end(&[Ok(())], ("", 0)),
+            (
+                ok("cancelled", ""),
+                "30h".into(),
+                vec!["POST RUN/cancel".into()]
+            )
+        );
+        assert_eq!(
+            end(&[Err("HTTP 500")], ("", 0)).0,
+            ok("cancel-failed", "HTTP 500")
+        );
+        assert_eq!(
+            end(&[conflict, Ok(())], ("", 0)).0,
+            ok("force-cancelled", "")
+        );
+        assert_eq!(
+            end(&[conflict, Err("HTTP 502")], ("", 0)).0,
+            ok("cancel-failed", "force-cancel: HTTP 502")
+        );
+        let (got, why, calls) = end(&[conflict, conflict, Ok(())], ("31h", 0));
+        assert_eq!((got, why.as_str()), (ok("deleted", ""), "31h"));
+        assert_eq!(
+            calls,
+            ["POST RUN/cancel", "POST RUN/force-cancel", "DELETE RUN"]
+        );
+        let (got, _, calls) = end(&[conflict, conflict], ("1 jobs", 1));
+        assert_eq!((got, calls.len()), (ok("kept", ""), 2), "no delete");
+        let (got, _, calls) = end(&[conflict, conflict], ("run unreadable", 2));
+        assert_eq!((got, calls.len()), (Err("run unreadable".into()), 2));
+    }
+
+    #[test]
+    fn only_githubs_own_delete_refusal_is_undeletable() {
+        let conflict = Err("HTTP 409");
+        let end = |o: &'static str| end(&[conflict, conflict, Err(o)], ("30h", 0)).0.unwrap();
+        let full = "Could not delete the workflow run (HTTP 403)";
+        assert_eq!(end(full), ("undeletable", format!("delete: {full}")));
+        assert_eq!(end("rate limit (HTTP 403)").0, "cancel-failed");
+        assert_eq!(
+            end("Could not delete the workflow run (HTTP 500)").0,
+            "cancel-failed"
+        );
+    }
+
+    #[test]
+    fn a_judged_run_waits_out_its_age_unless_a_live_run_can_end_it() {
+        let (_d, c) = ledger_ctx("ghost-judged");
+        let now = sys::now();
+        let judged =
+            |h: i64, v: &str, live| ghost_judged(&c, Some(&(now - h * 3600, v.into())), live);
+        assert!(!ghost_judged(&c, None, false));
+        assert!(judged(23, "kept", true));
+        assert!(!judged(25, "kept", true));
+        assert!(judged(1, "would-cancel", false));
+        assert!(!judged(1, "would-cancel", true));
+        assert!(!judged(1, "cancel-failed", true));
+        assert!(judged(1, "undeletable", true));
+    }
+
+    #[test]
+    fn a_verdict_is_recorded_with_the_refusal_and_the_last_one_read_back() {
+        let (_d, c) = ledger_ctx("ghost-record");
+        assert_eq!(ghost_last(&c, "u1"), None);
+        ghost_record(&c, "u1", "kept", "2 jobs", "ignored", "");
+        ghost_record(&c, "u2", "kept", "3 jobs", "", "");
+        ghost_record(&c, "u1", "cancel-failed", "30h", "HTTP 500", "kept");
+        let rows = sys::slurp(&c.ledger.join("ghost-runs.tsv"));
+        let notes: Vec<&str> = rows.lines().filter_map(|l| l.split('\t').nth(3)).collect();
+        assert_eq!(notes, ["2 jobs", "3 jobs", "30h; HTTP 500"]);
+        let (at, v) = ghost_last(&c, "u1").unwrap();
+        assert_eq!(v, "cancel-failed");
+        assert!((sys::now() - at).abs() < 60);
+        let log = ledger::log_text(&c.ledger);
+        assert!(
+            log.contains("ghost run u1: cancel-failed, queued 30h"),
+            "{log}"
+        );
+        assert!(!log.contains("ghost run u2"), "a kept run is no act");
+    }
+
+    #[test]
+    fn an_end_is_logged_each_time_and_a_failure_once() {
+        let (_d, c) = ledger_ctx("ghost-log");
+        let logged = |v: &str, last: &str| ghost_log(&c, "u", v, "30h", "no", last).is_some();
+        for act in ["cancelled", "force-cancelled", "deleted"] {
+            assert!(logged(act, act), "{act}");
+        }
+        for fail in ["undeletable", "cancel-failed"] {
+            assert!(logged(fail, "kept"), "{fail}");
+            assert!(!logged(fail, fail), "{fail} again");
+        }
+        assert!(!logged("would-cancel", ""));
+        assert!(!logged("kept", ""));
+    }
+
+    #[test]
+    fn a_sweep_holds_a_pool_with_more_than_half_its_runners() {
+        let on = |event: &str, branch: &str, run: &str| {
+            format!(
+                r#"{{"metric":{{"event":"{event}","branch":"{branch}","url":"https://github.com/o/r/actions/runs/{run}/job/1"}}}}"#
+            )
+        };
+        let sweep = on("workflow_dispatch", "sweep/x", "7");
+        let pr = on("pull_request", "sweep/x", "8");
+        let other = on("workflow_dispatch", "main", "9");
+        let held = |rows: &[&String]| {
+            let rows: Vec<&str> = rows.iter().map(|r| r.as_str()).collect();
+            holder_in(&format!(r#"{{"data":{{"result":[{}]}}}}"#, rows.join(","))).unwrap()
+        };
+        assert_eq!(
+            held(&[&sweep, &pr, &sweep]),
+            Some(("o/r".into(), "7".into(), "sweep/x".into(), 2, 3))
+        );
+        assert_eq!(held(&[&sweep, &pr]), None, "half is not most");
+        let small = on("workflow_dispatch", "sweep/y", "9");
+        assert_eq!(
+            held(&[&sweep, &sweep, &sweep, &small]),
+            Some(("o/r".into(), "7".into(), "sweep/x".into(), 3, 4)),
+            "the largest run, whichever comes first"
+        );
+        assert_eq!(held(&[&pr, &pr]), None, "no dispatch");
+        assert_eq!(held(&[&other, &other]), None, "no sweep branch");
+        assert_eq!(held(&[]), None);
+        assert_eq!(holder_in("no json"), Err(()));
+        assert_eq!(holder_in(r#"{"data":{}}"#), Err(()));
+    }
+
+    #[test]
+    fn a_sweep_stays_until_more_than_half_its_finished_jobs_failed() {
+        assert_eq!(tally("failure\n\nsuccess\nfailure\n"), (2, 3));
+        assert!(mostly_failed(2, 3));
+        assert!(!mostly_failed(1, 2));
+        assert!(!mostly_failed(0, 0));
     }
 }

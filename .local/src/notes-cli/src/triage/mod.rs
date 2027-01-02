@@ -17,6 +17,8 @@ mod priority;
 mod route;
 mod rows;
 mod seen;
+#[cfg(test)]
+mod stub;
 mod sweep;
 mod vague;
 mod watch;
@@ -31,10 +33,8 @@ use std::process::{Command, Stdio};
 
 /// The runner's name: its conf, budget, chain events and last outcome.
 const NAME: &str = "inbox-triage";
-/// A batch function's return when a read of its own did not parse; only the asked-again retry keeps it.
-/// The notes CLI the sweep writes through (a test puts its own first on PATH).
+/// The notes CLI the sweep writes through (a test sets `Pass::bin`).
 const NOTES: &str = "notes"; // mechanism: the binary's name on PATH
-const READ_RC: i32 = 77; // mechanism: distinct from every agentctl-run exit
 /// `notes outbox move`: the name matches no current project.
 const EX_NO_PROJECT: i32 = 3; // mechanism: notes EXIT_NO_PROJECT
 
@@ -156,6 +156,8 @@ pub(super) fn run_cmd(c: &mut Command, stdin: Option<&str>) -> Out {
 /// One pass's counters and settings; the functions of every pass are methods on it.
 #[derive(Default)]
 pub(super) struct Pass {
+    /// The directory the pass's programs are looked up in; empty is PATH.
+    bin: PathBuf,
     dry: bool,
     only: String,
     reasons: bool,
@@ -401,7 +403,7 @@ impl Pass {
     /// `notes <args>` of this binary under the runner's name, with `stdin`.
     fn notes_in(&self, args: &[&str], stdin: Option<&str>) -> Out {
         run_cmd(
-            Command::new(NOTES).args(args).env("AGENTCTL_NAME", NAME),
+            self.tool(NOTES).args(args).env("AGENTCTL_NAME", NAME),
             stdin,
         )
     }
@@ -461,7 +463,7 @@ impl Pass {
     /// `notes board --json [flags]`, rows of a profile with `automation = false` dropped; None
     /// (the reason said and recorded) when the read fails.
     fn board(&mut self, flags: &[&str]) -> Option<Value> {
-        let out = fleet_base::output(Command::new(NOTES).args(["board", "--json"]).args(flags));
+        let out = fleet_base::output(self.tool(NOTES).args(["board", "--json"]).args(flags));
         let why = match out {
             Ok(o) if o.status.success() => match serde_json::from_slice::<Value>(&o.stdout) {
                 Ok(v) => return Some(managed(v)),
@@ -501,7 +503,7 @@ impl Pass {
         // The pass runs as a machine, so the chain event log names the runner, not a session:
         // judge-eval reads a tag by inbox-triage as the pass's, and fleet-bench finds the last pass by it.
         let ok = fleet_base::succeeds(
-            Command::new(NOTES)
+            self.tool(NOTES)
                 .args(&argv)
                 .env("AGENTCTL_NAME", NAME)
                 .stdout(Stdio::null()),
@@ -514,10 +516,21 @@ impl Pass {
         ok
     }
 
+    /// A call of one of the programs the pass works through.
+    fn tool(&self, name: &str) -> Command {
+        Command::new(self.bin.join(name))
+    }
+
+    /// The system list of the project `p`; None when it did not read.
+    fn systems(&self, p: &str) -> Option<Vec<crate::standing::System>> {
+        let bin = self.bin.join(crate::standing::SYSTEMS_BIN);
+        crate::standing::systems(&bin.to_string_lossy(), p)
+    }
+
     /// Tell the runner which project the pass is on (`agentctl report`), a best effort.
     fn report_item(&self, p: &str) {
         let item = format!("item={p}");
-        let mut c = Command::new("agentctl");
+        let mut c = self.tool("agentctl");
         let _ = fleet_base::status(
             c.args(["report", "--name", NAME, &item])
                 .stdout(Stdio::null())
@@ -865,5 +878,72 @@ mod tests {
         };
         let both = walked("both", fails_then_stops);
         assert_eq!(both, (vec![4, 2], (true, true)));
+    }
+
+    /// A board that does not read stops the pass, and the record says which read and why.
+    #[test]
+    fn a_board_that_does_not_read_is_named_by_its_call_and_reason() {
+        for (says, why) in [
+            (
+                "echo >&2; echo 'bad sheet' >&2; echo more >&2; exit 2",
+                "notes board --json --later failed (exit 2): bad sheet",
+            ),
+            (
+                "echo nope",
+                "notes board --json --later its output is not JSON: ",
+            ),
+        ] {
+            let (mut p, _s) = stub::stubbed(&stub::arm("notes board", says));
+            assert!(p.board(&["--later"]).is_none());
+            assert!(p.whys[0].starts_with(why), "{:?}", p.whys);
+        }
+        let (mut p, _s) = stub::stubbed("");
+        p.bin = "/nonexistent".into();
+        assert!(p.board(&[]).is_none());
+        let why = "notes board --json did not start: ";
+        assert!(p.whys[0].starts_with(why), "{:?}", p.whys);
+    }
+
+    #[test]
+    fn a_board_read_drops_what_automation_may_not_touch() {
+        let says = r#"echo '{"rows":[{"id":"a","automation":false},{"id":"b"}]}'"#;
+        let (mut p, _s) = stub::stubbed(&stub::arm("notes board", says));
+        let board = p.board(&[]).unwrap();
+        assert_eq!(board["rows"], serde_json::json!([{"id": "b"}]));
+    }
+
+    #[test]
+    fn an_edit_names_the_agent_lane_and_a_refused_one_is_counted() {
+        let (mut p, s) = stub::stubbed(&stub::arm("notes ptask ar", "exit 1"));
+        assert!(p.pt("nc", "human", &["tag", "x"]));
+        assert!(p.pt("nc", "agent", &["tag", "x"]));
+        assert!(!p.pt("ar", "agent", &["tag", "x"]));
+        let want = [
+            "nc tag x",
+            "nc --owner agent tag x",
+            "ar --owner agent tag x",
+        ];
+        assert_eq!(s.after("notes ptask "), want);
+        assert_eq!((p.failed, p.whys.len()), (1, 1));
+        p.dry = true;
+        assert!(p.pt("ar", "agent", &["tag", "x"]));
+        assert_eq!(s.calls().len(), 3);
+    }
+
+    /// Dry, so the verdict is the exit alone and nothing reaches the runner's record.
+    #[test]
+    fn a_board_pass_is_the_one_its_flag_names() {
+        for (words, read) in [
+            (
+                "--priority --dry-run",
+                "notes board --json --later --waiting",
+            ),
+            ("--link --dry-run", "notes board --json"),
+        ] {
+            let (mut p, s) = stub::stubbed(&stub::arm("notes board", "exit 2"));
+            p.dry = true;
+            assert_eq!(p.run(&args(words)), 1, "{words}");
+            assert_eq!(s.calls(), [read]);
+        }
     }
 }

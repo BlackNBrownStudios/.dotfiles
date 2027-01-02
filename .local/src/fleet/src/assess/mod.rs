@@ -158,18 +158,11 @@ fn beside(rel: &str) -> String {
 /// FLEET_HOT_TCTL and FLEET_CRIT_TCTL (the env wins) and the one Tctl reader, boot-cause's.
 pub(crate) fn tctl() -> (String, String, String) {
     (
-        crate::var_or("FLEET_HOT_TCTL", HOT_TCTL),
-        crate::var_or("FLEET_CRIT_TCTL", CRIT_TCTL),
+        crate::var_or("FLEET_HOT_TCTL", crate::host_marks::HOT_TCTL),
+        crate::var_or("FLEET_CRIT_TCTL", crate::host_marks::CRIT_TCTL),
         crate::checks::boot_cause::tctl(),
     )
 }
-/// The throttle point (C), which fleet-assess holds at and boot-cause calls thermal-suspect at: this Zen part
-/// boosts until Tctl reads 95, so low 90s under load are by design.
-pub(crate) const HOT_TCTL: &str = "95"; // mechanism: a property of the part
-/// The critical mark (C), past the boost ceiling: fleet-assess holds at any load and pages urgent, and
-/// fleet-dispatch places nothing on a worker reading it. tuf-b550 read 101-105 C at a load of 0.5-0.85x cores
-/// and powered off at 110 C (2026-11-25), under the hot rule's load bar.
-pub(crate) const CRIT_TCTL: &str = "100"; // mechanism: a property of the part
 
 /// Field `i` (0-based, split on single blanks as `cut -d' '`) of a file's first line, else "0".
 fn load_field(i: usize) -> String {

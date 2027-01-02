@@ -20,7 +20,7 @@ use crate::builds::{Paths, Run, RunKey};
 use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::queue::{Item, State};
-use crate::release_graph::{self, pr_ref, repo_key, Pr, Shipment};
+use crate::release_graph::{self, find_pr, pr_ref_written, repo_key, Pr, Shipment};
 use crate::release_page::{self, core, cuts_of, runs_of, worst};
 use crate::releases::{App, Level, Releases};
 use crate::run_detail::Record;
@@ -247,11 +247,10 @@ fn worker<'a>(items: &'a [Item], project: &str, id: &str) -> Option<&'a Item> {
 
 /// One PR ref as a cell, joined to the store: a bare number is the project's repo's.
 fn pr_cell(r: &str, home: &str, prs: &[Pr]) -> Option<PrCell> {
-    let (repo, n) = pr_ref(r)?;
-    let repo = repo.unwrap_or_else(|| home.to_string());
-    let hit = prs
-        .iter()
-        .find(|p| p.number == n && repo_key(&p.repo) == repo);
+    let (written, n) = pr_ref_written(r)?;
+    let written = written.unwrap_or_else(|| home.to_string());
+    let hit = find_pr(prs, &written, n);
+    let repo = repo_key(&written);
     Some(PrCell {
         pr_ref: if repo == home || repo.is_empty() {
             format!("#{n}")

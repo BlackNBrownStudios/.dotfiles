@@ -45,7 +45,7 @@ pub(crate) enum Cmd {
         all: bool,
     },
     /// Print a resolved profile path for editor/shell integration.
-    /// target: daily (default) | daily-dir | archive | refs | refs-today | root | backlog | scheduled | recurring | zettel | meetings | index | captures | captures-today | inbox
+    /// target: daily (default), or one of the list an unknown target prints
     Path {
         #[arg(default_value = "daily")]
         target: String,

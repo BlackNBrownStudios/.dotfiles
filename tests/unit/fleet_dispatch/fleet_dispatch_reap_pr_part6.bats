@@ -136,9 +136,14 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .merged] | join("|")')" "review|$OID"
   # It ended with the item still in review: one try per merge, then a hold on an ask, never a close without its steps (ar-11665).
+  # Its `pr:` names a second PR: the hold's command names the one it awaits, not both, which no shell could run (ar-5591).
+  agent-queue set fix-crash 'pr=o/game#11 o/game#12' >/dev/null
   rm "$NOTES_FIXTURE/land-unit.active"
   run cmd_reap
   assert_success
+  run cat "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  assert_output --partial 'run agent-land 12 --repo o/game --item fix-crash to record them'
+  agent-queue set fix-crash pr=o/game#12 >/dev/null
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
   run grep -c 'queue item fix-crash held, not closed: PR o/game#12 merged and agent-land never recorded its merge' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1

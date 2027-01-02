@@ -447,14 +447,7 @@ fn left_to_land(it: &Value) -> bool {
 /// and one that ended without that is started again hourly (land_merged) while the item is held stuck, then on an ask
 /// (reap_stuck, titled MERGE_UNRECORDED, which a merged PR read each pass keeps). False for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge it cannot read):
 /// it closes as before.
-pub fn merged_handoff(
-    pass: &mut Pass,
-    slug: &str,
-    sess: &str,
-    it: &Value,
-    pr: &str,
-    merge: &str,
-) -> bool {
+pub fn merged_handoff(pass: &mut Pass, slug: &str, sess: &str, it: &Value, merge: &str) -> bool {
     let apr = match key_text(it, "awaiting") {
         a if !a.is_empty() => a,
         _ => key_text(it, "pr"),
@@ -466,7 +459,7 @@ pub fn merged_handoff(
     if !matches!(sys::forge_pr(&["ref-forge", &apr, &dir], false).code, 1 | 2) {
         return false;
     }
-    let title = unrecorded(slug, pr);
+    let title = unrecorded(slug, &apr);
     let (why, remote) = land_gate(pass, it);
     let held = Held { why: &why, remote };
     let land = land_merged(slug, it, (&apr, merge), &held, &title);
@@ -474,7 +467,7 @@ pub fn merged_handoff(
         say_stuck(
             slug,
             it,
-            &format!("reaped {sess}: queue item {slug} held, not closed: PR {pr} merged and {MERGE_UNRECORDED}"),
+            &format!("reaped {sess}: queue item {slug} held, not closed: PR {apr} merged and {MERGE_UNRECORDED}"),
             &title,
             true,
         );

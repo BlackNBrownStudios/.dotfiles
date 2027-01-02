@@ -26,6 +26,7 @@ use super::{
     cli, closerows, gate, handplan, hold, outcome, owners, phaseresolve, plantick, redclose, store,
     story, takes, writers,
 };
+use crate::queue_item::Item;
 use crate::requeue::REQUEUE_DROPS;
 use crate::store::set::{pair, write_header, Pair};
 use fleet_base::call::{Call, EX_TEMPFAIL};
@@ -240,7 +241,7 @@ pub(super) fn start_held(
                 && j.rows == gate::taken_keys(&f.to_string_lossy()) =>
         {
             j.refused.clone().or_else(|| {
-                let mine = owners::Item::read("queued", f)?;
+                let mine = Item::read("queued", f)?;
                 let why = owners::row_wait(&owners::active_items(dir), &mine)?;
                 Some(format!("{} waits: {why}", mine.slug))
             })

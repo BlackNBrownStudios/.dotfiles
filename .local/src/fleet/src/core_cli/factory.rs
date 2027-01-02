@@ -7,7 +7,8 @@
 //!
 //! A definition that does not load is said on stderr, exit 1.
 
-use super::{print_lines, usage};
+use super::usage;
+use crate::print_lines;
 use agent_core::factory::{dir, view};
 
 pub fn run(args: &[String]) -> i32 {

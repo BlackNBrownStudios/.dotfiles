@@ -6,7 +6,7 @@ use super::{
     die, hm, lane_word, sibling, words, Lease, LAPSE_PAGE_S, MARGIN_S, TEXTFILES, TOOLS_TEXTFILES,
     TTL_S, UNITS, VERBS,
 };
-use crate::core_cli::print_lines;
+use crate::print_lines;
 use agent_core::forge::remote::git_cmd;
 use fleet_base::json::Value;
 use std::path::{Path, PathBuf};

@@ -48,11 +48,11 @@ brew install bash ruby bat chrome-cli figlet gh mise ripgrep
 Scripts
 -------
 
-### [_apps_](https://www.apple.com/macos)[.fzf](apps.fzf)
+### [_apps_](https://www.apple.com/macos)[.fzf](scripts/apps.fzf)
 
 * Select macOS applications to open
 
-### [_chrome_](https://www.google.com/chrome/)[.fzf](chrome.fzf)
+### [_chrome_](https://www.google.com/chrome/)[.fzf](scripts/chrome.fzf)
 
 * `chrome.fzf [t|h|b]`
     * `t` for open tabs (default; requires `chrome-cli`)
@@ -60,20 +60,20 @@ Scripts
     * `h` for history
     * `b` for bookmarks
 
-### [_claude_](https://www.claude.com/product/claude-code)[.fzf](claude.fzf)
+### [_claude_](https://www.claude.com/product/claude-code)[.fzf](scripts/claude.fzf)
 
 * Browse prompts from `~/.claude/history.jsonl`
 * Press enter to resume the session or switch to the tmux pane running the
   session
 
-### [_docker_](https://www.docker.com/)[.fzf](docker.fzf)
+### [_docker_](https://www.docker.com/)[.fzf](scripts/docker.fzf)
 
 * List running containers with memory usage
 * Preview container logs in the bottom pane
 * Press `CTRL-S` to stop a container, `CTRL-T` to show stats and top
 * Press `CTRL-O` to open full logs in your editor
 
-### [_figlet_](http://www.figlet.org/)[.fzf](figlet.fzf)
+### [_figlet_](http://www.figlet.org/)[.fzf](scripts/figlet.fzf)
 
 * Type in text, select a font, preview the result, and press enter to copy it
   to the clipboard.
@@ -81,7 +81,7 @@ Scripts
   (e.g. `hello / banner` to preview "hello" while filtering for fonts matching
   "banner"). If there is no `/`, the whole query is used as the text.
 
-### [_gist_](https://gist.github.com/)[.fzf](gist.fzf)
+### [_gist_](https://gist.github.com/)[.fzf](scripts/gist.fzf)
 
 * Press enter on a gist to edit it in your editor
 * To access gists on GitHub Enterprise, set the `GH_HOST` environment variable
@@ -89,7 +89,7 @@ Scripts
   alias giste.fzf='GH_HOST=git.evil.com gist.fzf'
   ```
 
-### [_jira_](https://www.atlassian.com/software/jira)[.fzf](jira.fzf)
+### [_jira_](https://www.atlassian.com/software/jira)[.fzf](scripts/jira.fzf)
 
 ```
 Usage: jira.fzf URL [JQL|PROJECT...]
@@ -104,7 +104,7 @@ jira.fzf --limit 1000 --lines 10 https://issues.apache.org/jira \
     'creator = junegunn order by updated desc'
 ```
 
-### [_kube_](https://kubernetes.io/)[.fzf](kube.fzf)
+### [_kube_](https://kubernetes.io/)[.fzf](scripts/kube.fzf)
 
 ```
 usage: kube.fzf [p|d|j|cj|sc|sn]
@@ -116,27 +116,27 @@ usage: kube.fzf [p|d|j|cj|sc|sn]
   sn  switch to a different namespace
 ```
 
-### [_maccy_](https://maccy.app/)[.fzf](maccy.fzf)
+### [_maccy_](https://maccy.app/)[.fzf](scripts/maccy.fzf)
 
 * You probably don't need this unless you really need to browse your clipboard
   history with more screen estate.
 * You can press `CTRL-E` to edit the selected item in your editor
 
-### [_make_](https://www.gnu.org/software/make/)[.fzf](make.fzf)
+### [_make_](https://www.gnu.org/software/make/)[.fzf](scripts/make.fzf)
 
 * Select Makefile targets to run
 
-### [_mise_](https://mise.jdx.dev/)[.fzf](mise.fzf)
+### [_mise_](https://mise.jdx.dev/)[.fzf](scripts/mise.fzf)
 
 * First select a tool, then select a version of it to use it
 
-### [_pr_](https://docs.github.com/en/pull-requests)[.fzf](pr.fzf)
+### [_pr_](https://docs.github.com/en/pull-requests)[.fzf](scripts/pr.fzf)
 
 * Browse and check out a GitHub pull request for the current repository
 * Press `CTRL-V` to view the pull request in Vim
 * Press `CTRL-O` to open the pull request in your browser
 
-### [_pr-by_](https://docs.github.com/en/pull-requests)[.fzf](pr-by.fzf)
+### [_pr-by_](https://docs.github.com/en/pull-requests)[.fzf](scripts/pr-by.fzf)
 
 * Search GitHub pull requests by a specific user across all repositories
 * Press `CTRL-V` to view the pull request in Vim
@@ -147,16 +147,16 @@ usage: kube.fzf [p|d|j|cj|sc|sn]
 pr-by.fzf junegunn
 ```
 
-### [_rg_](https://github.com/BurntSushi/ripgrep)[.fzf](rg.fzf)
+### [_rg_](https://github.com/BurntSushi/ripgrep)[.fzf](scripts/rg.fzf)
 
 * See https://junegunn.github.io/fzf/tips/ripgrep-integration/
 
-### [_ssh_](https://en.wikipedia.org/wiki/Secure_Shell)[.fzf](ssh.fzf)
+### [_ssh_](https://en.wikipedia.org/wiki/Secure_Shell)[.fzf](scripts/ssh.fzf)
 
 * Select known hosts to open SSH connections to them in a tiled tmux split
   panes
 
-### [_wiki_](https://www.atlassian.com/software/confluence)[.fzf](wiki.fzf)
+### [_wiki_](https://www.atlassian.com/software/confluence)[.fzf](scripts/wiki.fzf)
 
 * Browse recently viewed and modified pages in Confluence wiki
   ```

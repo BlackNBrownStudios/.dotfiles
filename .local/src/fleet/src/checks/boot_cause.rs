@@ -624,7 +624,7 @@ struct Found {
 /// stop the sample timer too.
 fn hot_threshold() -> Result<String, String> {
     let hot =
-        crate::env_set("FLEET_HOT_TCTL").unwrap_or_else(|| crate::assess::HOT_TCTL.to_string());
+        crate::env_set("FLEET_HOT_TCTL").unwrap_or_else(|| crate::host_marks::HOT_TCTL.to_string());
     if !degrees(&hot) {
         return Err(format!(
             "FLEET_HOT_TCTL must be a number of degrees C, not '{hot}'"
@@ -1010,7 +1010,7 @@ mod tests {
 
     #[test]
     fn the_throttle_point_default_is_a_number_of_degrees() {
-        assert!(degrees(crate::assess::HOT_TCTL));
+        assert!(degrees(crate::host_marks::HOT_TCTL));
     }
 
     #[test]

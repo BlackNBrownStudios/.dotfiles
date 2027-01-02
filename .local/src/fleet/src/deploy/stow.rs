@@ -1,7 +1,8 @@
 //! The relative link stow writes and the crate links of `.local/bin` (crate-links.sh):
 //! the one home of the crate-link rules, which dotfiles-autopull and fleet-node read too.
 
-use super::{basename, dirname, git, is_link, link_text, phys_dir};
+use super::{basename, dirname, git, link_text, phys_dir};
+use crate::fs_path::is_link;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

@@ -11,6 +11,8 @@ use super::hold::{Eval, World};
 use super::owners::own_refs;
 use super::takes::{slugify, word_list, SLUG_MAX, SLUG_TEXT_MAX};
 use super::{admit, store, writers};
+use crate::queue_item::refs::land_objects;
+use crate::queue_item::refs::pr_list;
 use project_map::Registry;
 use std::path::Path;
 
@@ -284,8 +286,8 @@ pub struct Admitted {
 pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<Admitted, String> {
     // The PRs that are the add's own work, as owners.rs own_refs reads them once it is an item.
     let head = if a.title.is_empty() { a.line } else { a.title };
-    let mut own = admit::pr_list(a.pr);
-    own.extend(admit::land_objects(head));
+    let mut own = pr_list(a.pr);
+    own.extend(land_objects(head));
     let own = own.join(" ");
     let mut out = Admitted {
         from: a.from.to_string(),

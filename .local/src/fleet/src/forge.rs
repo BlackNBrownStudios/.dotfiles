@@ -28,16 +28,6 @@ fn usage(msg: &str) -> i32 {
     EX_USAGE
 }
 
-/// The token sources an API verb reads, with the rbw seams origin-repo.sh sets (SO_RBW,
-/// SO_FORGEJO_ENTRY) in place of forgejo-token's own.
-fn token_sources() -> Sources {
-    Sources {
-        rbw: crate::var_or("SO_RBW", "rbw"),
-        entry: crate::var_or("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
-        ..Sources::from_env()
-    }
-}
-
 /// git's credential helper for a Forgejo host (`credential.<url>.helper = <bin>/fleet-forge credential`):
 /// answers `get` only, and only for an https host SO_FORGEJO_HOSTS lists, so a helper set too wide never
 /// sends the token elsewhere, with the token `forgejo-token` prints, as user fleet-worker (Forgejo takes a
@@ -87,7 +77,7 @@ fn client(repo: &str) -> Result<Client<Curl>, i32> {
 /// forgejo-token reads; the failed check when the host is not listed or no token is read. agent-land's
 /// Forgejo reads (land/open_prs.rs) build theirs here too, so the auth rules stay in one place.
 pub(crate) fn client_for(repo: &str, have: &str) -> Result<Client<Curl>, Fail> {
-    let token = api::auth(repo, &Hosts::from_env(), have, &token_sources())?;
+    let token = api::auth(repo, &Hosts::from_env(), have, &Sources::from_env())?;
     Ok(Client {
         net: Curl::from_env(),
         token,
@@ -194,7 +184,7 @@ fn api_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
 
 const TOKEN_USAGE: &str = "usage: forgejo-token
 Print the Forgejo API token on stdout, from FORGEJO_TOKEN, else the first line of
-~/.config/forgejo/token (FORGEJO_TOKEN_FILE), else rbw get forgejo_repo_admin (FORGEJO_TOKEN_ENTRY).
+~/.config/forgejo/token (FORGEJO_TOKEN_FILE).
 Takes no arguments. Exit 1 when no source answers.";
 
 /// `forgejo-token`: the token agent-core's `forge::token` reads, on stdout. It takes no arguments:

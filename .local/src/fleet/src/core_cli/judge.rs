@@ -12,7 +12,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     let a: Vec<&str> = rest.iter().map(String::as_str).collect();
     match (verb.as_str(), a.as_slice()) {
-        ("rules", [policy]) => super::print_lines(judge::rules(Path::new(policy))),
+        ("rules", [policy]) => crate::print_lines(judge::rules(Path::new(policy))),
         (v, _) => usage(&format!("judge: bad verb or arguments: {v}")),
     }
 }

@@ -2,16 +2,13 @@
 //!
 //! - `prom-snapshot` and `merge-rows`: throughput_run.rs.
 //! - `chain-counts`: chain_run.rs.
-//! - `board-upsert` and the board ops beside it (upsert_run.rs OPS): fleet-triage (src/triage/mod.rs).
 
 use super::io::Cache;
 use fleet_base::call::Call;
 
 /// The op's exit code, or None for an op that is not one of these.
 pub fn answer(c: &Call) -> Option<i32> {
-    super::chain_run::op(c)
-        .or_else(|| super::throughput_run::op(c))
-        .or_else(|| crate::triage::op(c))
+    super::chain_run::op(c).or_else(|| super::throughput_run::op(c))
 }
 
 pub(super) fn cache(c: &Call) -> Result<Cache, String> {

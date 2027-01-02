@@ -117,7 +117,7 @@ pub(crate) fn project() -> String {
                 .map(|d| d.to_string_lossy().into_owned())
                 .unwrap_or_default()
         });
-    crate::core_cli::project::for_path(crate::registry().as_ref(), &dir)
+    crate::project::for_path(crate::registry().as_ref(), &dir)
 }
 
 /// The tmux argv as `<tm...> <args...>`, its stderr dropped; stdout trimmed of its newline.

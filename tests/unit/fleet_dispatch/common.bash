@@ -964,7 +964,7 @@ fj_checkout() {
   git -C "$SANDBOX/repos/game" update-ref refs/remotes/forgejo/main "$OID"
   echo '[]' > "$NOTES_FIXTURE/fj.comments"
   export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test GIT_ALLOW_PROTOCOL=file
-  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  export FORGEJO_TOKEN=sekret-token
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; printf "%s %s\n" "$url" "$(cat)" >> "$NOTES_FIXTURE/fj.auth"
 case "$url" in */pulls/12) cat "$NOTES_FIXTURE/fj.pr" ;; */commits/*/statuses*) cat "$NOTES_FIXTURE/fj.status" ;;

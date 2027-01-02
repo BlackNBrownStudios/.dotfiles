@@ -17,7 +17,7 @@ const LOW_CPU_WEIGHT: &str = "CPUWeight=1";
 
 /// The user units that are agent batch work: the tmux pane scopes, the agent session scopes
 /// (claude-acct scope) and the agentctl units, as `prefix*suffix` globs. The
-/// scopes `wt::orphans::PANE_SCOPES` names are among them.
+/// scopes `host_marks::PANE_SCOPES` names are among them.
 const BATCH_UNITS: &[(&str, &str)] = &[
     ("tmux-spawn-", ".scope"),
     ("agent-", ".scope"),
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn every_pane_scope_is_batch_work() {
-        for g in crate::wt::orphans::PANE_SCOPES {
+        for g in crate::host_marks::PANE_SCOPES {
             assert!(batch_unit(&g.replace('*', "1")), "{g}");
         }
         assert!(!batch_unit("foot.service"));

@@ -19,7 +19,7 @@ pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
     }
     let here = std::path::Path::new(".");
     Ok(Held {
-        claude_settings: crate::sandbox::claude_settings(profile, here).to_json(),
+        claude_settings: crate::sandbox::claude_settings(profile, here)?.to_json(),
         ..Held::default()
     })
 }
@@ -75,6 +75,7 @@ fn flags(call: &Call, held: &Held, print: bool) -> Result<(Vec<String>, bool), E
         add(&["--mcp-config", &f.to_string_lossy(), "--strict-mcp-config"]);
     }
     if call.sandbox.is_some() {
+        add(&["--setting-sources", crate::sandbox::CLAUDE_SOURCES]);
         add(&["--settings", &held.claude_settings]);
     }
     let schema = call.env.get("AGENT_SCHEMA");

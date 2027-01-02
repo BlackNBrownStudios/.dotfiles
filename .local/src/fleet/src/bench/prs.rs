@@ -6,9 +6,9 @@
 use super::review::{epoch, number, split};
 use super::rollup;
 use super::vals::n;
-use crate::queue::admit::land_step_refs;
 use crate::queue::returned::returned;
 use crate::queue::store::headline;
+use crate::queue_item::refs::land_step_refs;
 use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};

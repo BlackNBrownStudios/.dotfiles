@@ -3,6 +3,10 @@ use crate::budget::{Budget, Share};
 use crate::burn::{Account, Burn, Total};
 use crate::table::Keys;
 
+mod blocks;
+mod spend;
+mod tokens;
+
 /// Costs over the shared fixture, by harness, the last 7 days.
 fn fixture() -> Board {
     crate::costs::board(
@@ -26,6 +30,70 @@ fn only_table(parts: &[Part]) -> &Table {
             _ => None,
         })
         .expect("a table")
+}
+
+/// Each row of `t` as its cells, ` | ` between them.
+fn cells(t: &Table) -> Vec<String> {
+    t.rows
+        .iter()
+        .map(|r| {
+            let v: Vec<&str> = r.cells.iter().map(|c| c.value.as_str()).collect();
+            v.join(" | ")
+        })
+        .collect()
+}
+
+/// Every word the lines of `parts` say, folds opened.
+fn said(parts: &[Part]) -> Vec<&str> {
+    parts
+        .iter()
+        .flat_map(|p| match p {
+            Part::Line { runs } => runs.iter().map(|r| r.text.full()).collect(),
+            Part::Fold { parts, .. } => said(parts),
+            _ => vec![],
+        })
+        .collect()
+}
+
+/// The tiles of `parts` as (label, value, tone).
+fn figures(parts: &[Part]) -> Vec<(&str, &str, Tone)> {
+    parts
+        .iter()
+        .flat_map(|p| match p {
+            Part::Tiles { tiles } => tiles
+                .iter()
+                .map(|t| (t.label.full(), t.value.full(), t.tone))
+                .collect(),
+            Part::Fold { parts, .. } => figures(parts),
+            _ => vec![],
+        })
+        .collect()
+}
+
+/// What a table needs for a person to search it, and for both hubs to keep its keys apart from
+/// the next one's: its own id and key prefix, its summary, a hint, and a cell for every column.
+#[track_caller]
+fn is_searchable(t: &Table, pre: &str, id: &str) {
+    assert_eq!((t.pre, t.id), (pre, id));
+    assert!(t.view.is_some(), "{id} has no summary to search by");
+    assert!(!t.hint.is_empty(), "{id} does not say what to search");
+    fits(t);
+}
+
+/// A table with rows, each as wide as its columns.
+#[track_caller]
+fn fits(t: &Table) {
+    assert!(!t.rows.is_empty(), "{} has no row", t.id);
+    for r in &t.rows {
+        assert_eq!(r.cells.len(), t.cols.len(), "{}", t.id);
+    }
+}
+
+/// Any table's summary, sorted by no column.
+fn summary() -> Summary {
+    let mut s = fixture().table;
+    s.columns.iter_mut().for_each(|c| c.sort = None);
+    s
 }
 
 #[test]

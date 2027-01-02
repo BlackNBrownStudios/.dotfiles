@@ -18,7 +18,7 @@ desk parts                   # every slot's parts and units
 
 From the keyboard: Super+A, then d, then `c` waybar-classic, `m` waybar-modern, `n` noctalia, `d` dunst or `s` swaync. Super+A, then b, opens the bar's panels (see "Panel keys"). desk's answer comes back as a notification. `tests/unit/desk.bats` checks that every part has a key and each key runs the part its label names.
 
-The choice lives in `~/.local/state/desk/parts` and survives logout: `desk.service` (wanted by `graphical-session.target`) runs `desk start` at login. A slot with no line runs its first part, the default: noctalia for the bar (the human's pick after a day on each, ask 217GgJ, 2026-11-20) and dunst for the notifier. A fresh install gets both, since `packages.conf` installs every part. <!-- skill-drift: ignore -->
+The choice lives in `~/.local/state/desk/parts` and survives logout: `desk.service` (wanted by `graphical-session.target`) runs `desk start` at login. A slot with no line runs its first part, the default: noctalia for the bar (the human's pick after a day on each, ask 217GgJ, 2026-11-20) and dunst for the notifier. A fresh install gets both, since `packages.conf` installs every part on Arch (Debian gets only waybar). <!-- skill-drift: ignore -->
 
 Scripts and binds never signal a part directly:
 

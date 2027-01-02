@@ -21,11 +21,11 @@ const TRIAGE_USAGE: &str = "usage: fleet-triage triage [--dry-run|--causes|--cov
 const BACKS_USAGE: &str =
     "usage: fleet-triage triage --backs <cause> <before epoch> [<watch> | <alert key>]";
 
-/// fleet-triage's `main`: `store` is fleet-bench's ops, which its bash callers use; the rest are verbs.
+/// fleet-triage's `main`: `store` is its own board ops and fleet-bench's, which its bash callers use; the rest are verbs.
 pub fn cli(args: &[String]) -> i32 {
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
-        Some("store") => crate::bench::cli::run(rest),
+        Some("store") => crate::bench::cli::run_with(rest, super::op),
         Some("improve") => super::verb(rest),
         Some("retro") => super::retro(rest),
         Some("triage") => triage(rest),

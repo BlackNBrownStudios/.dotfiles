@@ -3,7 +3,7 @@
 //! A queue or PR store that cannot answer claims the tree: a reaper that fails open is the bug this
 //! check exists for.
 
-use crate::queue::owners::Item;
+use crate::queue_item::Item;
 use agent_core::forge::remote::{self, Hosts};
 use std::path::Path;
 use std::process::{Command, Stdio};

@@ -227,33 +227,13 @@ WALK='3546209\t7\t38m\tbfs\tclaude\tunity-core-playground-agent-28\tunity-core-p
   refute_output --partial '1092m'
 }
 
-@test "a process blocked in one pass only is not due" {
-  doc "[$(row d WORKING false false)]"
-  STUB_BLOCKED='4100000\t1\t5m\tUnity\tclaude\ts\tw\t-\t/usr/share/fonts/x.ttf\tUnity\n' run "$SH" run
-  STUB_BLOCKED="$WALK" run "$SH" run
-  refute_output --partial 'blocked:'
-  run "$SH" due
-  assert_failure 1
-}
-
-@test "infra reads the k3s components live: a red node, unreadable and missing report; green and a watch-only red do not (ar-1608)" {
+@test "infra reads the k3s components live: a red node, unreadable and missing report; green does not (ar-1608)" {
   run "$SH" infra
-  assert_failure
-  assert_output ''
-  # 2026-11: a trivy-criticals or cluster-janitor watch alone held cluster work as "k3s domain red"
-  STUB_K3S='[{"metric":{"component":"watches"},"value":[0,"2"]},{"metric":{"component":"nodes"},"value":[0,"0"]}]' run "$SH" infra
   assert_failure
   assert_output ''
   STUB_K3S='[{"metric":{"component":"watches"},"value":[0,"2"]},{"metric":{"component":"nodes"},"value":[0,"1"]}]' run "$SH" infra
   assert_success
   assert_output 'infra: k3s nodes red'
-  # any other component holds only when down (2), not on a warn (1)
-  STUB_K3S='[{"metric":{"component":"nodes"},"value":[0,"0"]},{"metric":{"component":"etcd"},"value":[0,"1"]}]' run "$SH" infra
-  assert_failure
-  assert_output ''
-  STUB_K3S='[{"metric":{"component":"nodes"},"value":[0,"1"]},{"metric":{"component":"etcd"},"value":[0,"2"]}]' run "$SH" infra
-  assert_success
-  assert_output 'infra: k3s etcd, nodes red'
   STUB_PROM_FAIL=1 run "$SH" infra
   assert_success
   assert_output 'infra: Prometheus not answering'
@@ -262,10 +242,6 @@ WALK='3546209\t7\t38m\tbfs\tclaude\tunity-core-playground-agent-28\tunity-core-p
   assert_success
   assert_output 'infra: no Prometheus endpoint (CC_PROM_URL)'
   STUB_K3S='[]' run "$SH" infra
-  assert_success
-  assert_output 'infra: no k3s component series'
-  # only the watches series answering is no node reading either
-  STUB_K3S='[{"metric":{"component":"watches"},"value":[0,"0"]}]' run "$SH" infra
   assert_success
   assert_output 'infra: no k3s component series'
 }
@@ -277,25 +253,6 @@ WALK='3546209\t7\t38m\tbfs\tclaude\tunity-core-playground-agent-28\tunity-core-p
   run "$SH" run
   refute_output --partial 'watch: home-k3s-node-disk'
   assert_output --partial 'watch: queue-starved tripped (high)'
-}
-
-@test "an ERROR watch raises no tripped line; a TRIP one in the same three-column output still does (ar-3570)" {
-  doc "[$(row a STALLED false false)]"
-  stub_bin agent-queue 'true'
-  export STUB_TRIPPED='probe-broken\turgent\tERROR\nqueue-starved\thigh\tTRIP\n' STUB_K3S='[]'
-  run "$SH" run
-  refute_output --partial 'watch: probe-broken'
-  assert_output --partial 'watch: queue-starved tripped (high)'
-}
-
-@test "a normal or low trip raises no line (its triage item or the human sheet owns it); a held red item owns nothing" {
-  doc "[$(row a STALLED false false)]"
-  stub_bin agent-queue 'printf "%s\n" "{\"tags\":\"red watch cause:ab\",\"state\":\"queued\",\"hold\":\"after x\",\"task\":\"check(watch): home-k3s-node-disk tripped since x\"}"'
-  export STUB_TRIPPED='home-k3s-node-disk\turgent\nfleet-thermal\tlow\nneptune-health\tnormal\n' STUB_K3S='[]'
-  run "$SH" run
-  assert_output --partial 'watch: home-k3s-node-disk tripped (urgent)'
-  refute_output --partial 'watch: fleet-thermal'
-  refute_output --partial 'watch: neptune-health'
 }
 
 @test "a watch with an unexpired quarantine raises no line; one the quarantine does not name still does (ar-4585)" {

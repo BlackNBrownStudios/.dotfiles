@@ -13,7 +13,6 @@ use crate::reasons::Reason;
 use fleet_base::ere::Ere;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::process::Command;
 
 /// The longest row text route files, in characters.
 const ROW_CHARS: usize = 150; // mechanism: the row title length notes doctor holds rows to
@@ -1123,7 +1122,7 @@ impl Pass {
             String::new()
         };
         let epics: Vec<String> = epics_open(&board).into_iter().map(|e| e.line).collect();
-        let covered = run_cmd(Command::new("fleet-dispatch").arg("covered"), None);
+        let covered = run_cmd(self.tool("fleet-dispatch").arg("covered"), None);
         let unattended = covered
             .out
             .lines()
@@ -1136,7 +1135,7 @@ impl Pass {
         let (names, batch, systems, epics, shared) = (
             project_names(&board),
             route_batch(lines),
-            systems_of(&board, lines, wide),
+            self.systems_of(&board, lines, wide),
             epics.join("\n"),
             super::line::shared_repos(),
         );
@@ -1252,26 +1251,28 @@ fn newest_rows(board: &Value) -> String {
     open.join("\n")
 }
 
-/// The system lists of the projects a line can go to: its own, or every one for an outbox line.
-fn systems_of(board: &Value, lines: &[Line], wide: bool) -> String {
-    let mut sysp: Vec<String> = if wide {
-        let projects = board["projects"].as_array().into_iter().flatten();
-        projects.map(|p| field(p, "project").to_string()).collect()
-    } else {
-        let own = lines.iter().map(|l| l.from.clone());
-        own.filter(|f| f != "outbox").collect()
-    };
-    sysp.sort();
-    sysp.dedup();
-    let systems: Vec<String> = sysp
-        .iter()
-        .map(|p| {
-            let listed = crate::standing::systems(crate::standing::SYSTEMS_BIN, p);
-            systems_line(p, &listed.unwrap_or_default())
-        })
-        .filter(|s| !s.is_empty())
-        .collect();
-    systems.join("\n")
+impl Pass {
+    /// The system lists of the projects a line can go to: its own, or every one for an outbox line.
+    fn systems_of(&self, board: &Value, lines: &[Line], wide: bool) -> String {
+        let mut sysp: Vec<String> = if wide {
+            let projects = board["projects"].as_array().into_iter().flatten();
+            projects.map(|p| field(p, "project").to_string()).collect()
+        } else {
+            let own = lines.iter().map(|l| l.from.clone());
+            own.filter(|f| f != "outbox").collect()
+        };
+        sysp.sort();
+        sysp.dedup();
+        let systems: Vec<String> = sysp
+            .iter()
+            .map(|p| {
+                let listed = self.systems(p);
+                systems_line(p, &listed.unwrap_or_default())
+            })
+            .filter(|s| !s.is_empty())
+            .collect();
+        systems.join("\n")
+    }
 }
 
 /// The answer lines with any `by` removed: only --change (intake.rs) sets it, so a model's answer
@@ -1305,5 +1306,7 @@ fn ask_context(lines: &[Line], n: usize, text: &str) -> String {
     ctx
 }
 
+#[cfg(test)]
+mod steps;
 #[cfg(test)]
 mod tests;

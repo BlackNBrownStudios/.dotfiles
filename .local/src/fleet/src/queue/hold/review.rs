@@ -2,8 +2,8 @@
 //! `after:` on a review releases once that PR merged, not on the review's close (unmerged_review, ar-11105).
 
 use super::{has_word, head, Eval};
-use crate::queue::admit::pr_list;
 use crate::queue::{gate, owners, store};
+use crate::queue_item::refs::pr_list;
 use std::path::{Path, PathBuf};
 
 impl Eval<'_> {

@@ -15,6 +15,7 @@ use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
 use super::{gatetag, takes, writers};
+use crate::queue_item::refs::pr_list;
 use crate::store::caller::Caller;
 use agent_core::admission::Table;
 use agent_core::forge::pr_ref;
@@ -284,7 +285,7 @@ fn set(
 /// A --pr value as its refs, each shaped and known to its forge (setlink::pr_known_add says why it
 /// refuses). Err is the exit, its why said.
 fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
-    let pr = admit::pr_list(given).join(" ");
+    let pr = pr_list(given).join(" ");
     if !pr_ref(&pr) {
         return Err(die(format!(
             "--pr is <owner>/<repo>#<N> or its PR URL, not {given}"

@@ -71,7 +71,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )",
     ),
     // reds: days of red fixes the report and its KPIs read
-    ("REDS_DAYS", "7"), // set-by: a hand run or a test names another window
+    ("REDS_DAYS", crate::red_fix::DAYS), // set-by: a hand run or a test names another window
     // triage: given --since <date>
     ("TRIAGE_ITEMS_CMD", "queue_view --state all"),
     // triage: given the epoch, the cc:red_now items that stayed red

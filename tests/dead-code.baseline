@@ -19,4 +19,3 @@ verb agent-core:project:work-machine  # private: .config/agentctl/QUEUE.md, the 
 verb agent-core:proof:changed  # private: .local/bin/agentctl-project-index and agentctl-lab-sync
 verb agent-core:prompt:render  # private: .local/bin/agentctl-dream
 verb agent-core:prompt:vars  # private: .local/bin/agentctl-dream
-verb agent-core:telemetry:launch  # dynamic: the claude_telemetry_launch function that `agent-core telemetry env` prints calls it, for .ai-rc

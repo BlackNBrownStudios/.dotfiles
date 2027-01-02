@@ -297,6 +297,30 @@ fn a_claude_with_no_session_id_under_a_runner_never_takes_the_runners_name() {
 }
 
 #[test]
+fn a_follow_up_whose_reason_is_of_another_priority_is_refused_to_its_writer() {
+    let v = vault("reason-outbox", "", "");
+    let add = |text: &str| {
+        let w = Writer::of(None, Some("c1".into()), None, None, &[], false);
+        intake::file(&v.p, &v.log, &scratch_add(text, Lane::Agent, &w), None)
+    };
+    let err = add("feat(x): land it #high #why/epic-turn #size/s").unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("#why/epic-turn is a #normal reason, but the row is #high"),
+        "{err}"
+    );
+    assert!(add("feat(x): land it #normal #why/zzz #size/s").is_err());
+    assert!(add("feat(x): land it #normal #why/epic-turn #why/fault #size/s").is_err());
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
+    // NEGATIVE CONTROL: the reason's own priority goes to the outbox.
+    assert_eq!(
+        add("feat(x): land it #normal #why/epic-turn #size/s").unwrap(),
+        EXIT_INBOXED
+    );
+    assert_eq!(crate::outbox::lines(&v.p).unwrap().len(), 1);
+}
+
+#[test]
 fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
     let v = vault("keyed-outbox", "", "");
     let key = "check(watch): bench-stale tripped since";

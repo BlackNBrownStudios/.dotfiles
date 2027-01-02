@@ -412,12 +412,18 @@ const SWITCHES: [&str; 10] = [
 
 /// The store op `args` names: its status.
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &SWITCHES).map_err(Fail::Usage).and_then(
-        |c| match super::native::answer(&c) {
+    run_with(args, |_| None)
+}
+
+/// [`run`] for a tool above this one that answers ops of its own (`fleet-triage store`): `own` gives
+/// the exit code of an op it knows.
+pub fn run_with(args: &[String], own: impl Fn(&Call) -> Option<i32>) -> i32 {
+    match Call::parse(args, &SWITCHES)
+        .map_err(Fail::Usage)
+        .and_then(|c| match super::native::answer(&c).or_else(|| own(&c)) {
             Some(code) => Ok(code),
             None => dispatch(&c),
-        },
-    ) {
+        }) {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {
             stream::err_line(&format!("fleet-bench: store: {e}"));

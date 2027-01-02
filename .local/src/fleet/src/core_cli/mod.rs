@@ -39,27 +39,14 @@ pub mod telemetry;
 mod wake;
 mod wt;
 
-use std::io::Write;
-
 use fleet_base::EX_USAGE;
+use std::io::Write;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
         "agent-core: {msg} (groups: ai-sync, autopull, blind, budget, build, calls, checkout, compact, conf, context-guard, dispatch-wake, factory, fleet-pulse, forge, git-release, hosts, judge, lab, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, store, telemetry, wake, wt)"
     );
     EX_USAGE
-}
-
-/// Print each line, stopping quietly when the reader has gone.
-pub(crate) fn print_lines<I: IntoIterator<Item = String>>(lines: I) -> i32 {
-    let mut out = std::io::stdout().lock();
-    for l in lines {
-        if writeln!(out, "{l}").is_err() {
-            return 0;
-        }
-    }
-    let _ = out.flush();
-    0
 }
 
 /// One group's verb; its exit code.

@@ -58,7 +58,7 @@ pub fn cli(args: &[String]) -> i32 {
     if failed.is_empty() {
         return 0;
     }
-    crate::core_cli::print_lines(failed);
+    crate::print_lines(failed);
     1
 }
 

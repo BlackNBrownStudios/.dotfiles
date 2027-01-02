@@ -512,25 +512,66 @@ host_installs() {
   [[ "$output" == *apt-get* && "$output" == *"rustup toolchain"* && "$output" == *GITHUB_PATH* ]]
 }
 
-# unguarded_downloads <wf>: the line of every download-artifact step with no timeout-minutes of its own
+# unguarded_downloads <wf>...: each artifact download step, through a composite or not, with no timeout-minutes of its
+# own, and each queue-bin download that a stall fails: its first try goes on, and the next step is the same download,
+# run only when the first did not succeed. A composite's own steps take no limit, so its caller carries it. A job whose
+# step limits, up to its last queue-bin download, reach its own cap is named too: the cap would cut the second try.
 unguarded_downloads() {
-  awk '
-    function flush() { if (dl && !to) print start }
-    /^      - / { flush(); start = NR; dl = 0; to = 0 }
-    /^  [A-Za-z0-9_-]+:$/ { flush(); dl = 0; to = 0 }
-    /^ {8}uses: actions\/download-artifact|^      - uses: actions\/download-artifact/ { dl = 1 }
-    /^ {8}timeout-minutes:/ { to = 1 }
-    END { flush() }' "$1"
+  python3 -I - "$@" <<'PY'
+import os, re, sys, yaml
+def minutes(v, hosted):   # the limit on a hosted runner, else the longest the expression gives
+    one = re.search(r"'github-hosted' && (\d+)", str(v)) if hosted else None
+    return int(one[1]) if one else max(map(int, re.findall(r"\d+", str(v))), default=0)
+QB = "./.github/actions/queue-bin"
+for wf in sys.argv[1:]:
+    for job, j in yaml.safe_load(open(wf))["jobs"].items():
+        steps, tried = j.get("steps", []), None
+        for i, s in enumerate(steps):
+            uses = s.get("uses", "")
+            if not (uses in (QB, "./.github/actions/artifact-download") or uses.startswith("actions/download-artifact@")):
+                continue
+            at = "%s %s: step %d" % (os.path.basename(wf), job, i + 1)
+            if "timeout-minutes" not in s:
+                print(at, "has no limit")
+            if uses != QB or i == tried:
+                continue
+            again = steps[i + 1] if i + 1 < len(steps) else {}
+            if (s.get("continue-on-error") is True and s.get("id") and again.get("uses") == QB
+                    and again.get("with") == s.get("with") and not again.get("continue-on-error")
+                    and "steps.%s.outcome != 'success'" % s["id"] in again.get("if", "")):
+                tried = i + 1
+            else:
+                print(at, "has no second try")
+        pulls = [i for i, s in enumerate(steps) if s.get("uses") == QB]
+        if pulls:
+            cap = str(j.get("timeout-minutes", 360))
+            own = re.search(r"'artifact' && (\d+)", cap)   # skill-lint's cap in the mode that downloads
+            cap = int(own[1] if own else re.findall(r"\d+", cap)[-1])
+            total = sum(minutes(s.get("timeout-minutes", 0), j.get("runs-on") == "ubuntu-24.04") for s in steps[:pulls[-1] + 1])
+            if total >= cap:
+                print("%s %s: %d minutes of step limits in a %d-minute job" % (os.path.basename(wf), job, total, cap))
+PY
 }
 
-@test "every artifact download step carries its own hang guard (run 50746921403: a hung one ate the job's clock and red the gate)" {
-  run unguarded_downloads "$WF"
+@test "every artifact download step carries its own hang guard, and a stalled queue-bin pull runs once more (runs 50746921403, 53273663448)" {
+  run unguarded_downloads "${WF%/*}"/*.yml
   assert_success
   assert_output ''
-  # Negative control: a download step with no timeout-minutes is named by its line.
-  printf '  probe:\n    steps:\n      - name: dl\n        uses: actions/download-artifact@v4\n' >"$BATS_TEST_TMPDIR/wf.yml"
+  # Negative controls: a raw download and a composite one with no limit, and a retry that is not run after a stall.
+  printf 'jobs:\n  probe:\n    steps:\n      - uses: actions/download-artifact@v4\n      - uses: ./.github/actions/queue-bin\n' >"$BATS_TEST_TMPDIR/wf.yml"
   run unguarded_downloads "$BATS_TEST_TMPDIR/wf.yml"
-  assert_output '3'
+  assert_output "wf.yml probe: step 1 has no limit
+wf.yml probe: step 2 has no limit
+wf.yml probe: step 2 has no second try"
+  sed "s/if: steps.fronts.outcome != 'success'/if: steps.fronts.outcome == 'cancelled'/" "$WF" >"$BATS_TEST_TMPDIR/tests.yml"
+  run unguarded_downloads "$BATS_TEST_TMPDIR/tests.yml"
+  assert_line --regexp '^tests.yml fast: step [0-9]+ has no second try$'
+  # And the caps #8340 first had, which cut a second try short.
+  sed "s/inputs.fronts == 'artifact' \&\& 14 || //" "${WF%/*}/skill-lint.yml" >"$BATS_TEST_TMPDIR/skill-lint.yml"
+  sed '/^  fail-before:$/,$ s/^    timeout-minutes: 25 .*/    timeout-minutes: 10/' "$WF" >"$BATS_TEST_TMPDIR/tests.yml"
+  run unguarded_downloads "$BATS_TEST_TMPDIR/skill-lint.yml" "$BATS_TEST_TMPDIR/tests.yml"
+  assert_output 'skill-lint.yml skills: 12 minutes of step limits in a 5-minute job
+tests.yml fail-before: 23 minutes of step limits in a 10-minute job'
 }
 
 # kinds <wf>: "<job> <kind>" for every job that loads the test image, kind "-" when it names none
@@ -693,7 +734,7 @@ notes_bin_strays() {
   sed 's#tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES=#tests/docker.sh test-files FILES=#' "$WF" >"$BATS_TEST_TMPDIR/nobin.yml"
   run notes_bin_faults "$BATS_TEST_TMPDIR/nobin.yml"
   assert_output 'fast: the shard step passes no NOTES_BIN'
-  sed '/^  fast:$/,/^  ui:$/ {/^      - &test-bin$/,/^          path: /d}' "$WF" | sed 's/^      - \*test-bin$/      - uses: .\/.github\/actions\/queue-bin\n        with:\n          name: test-bin\n          path: .local\/src\/target\/debug/' >"$BATS_TEST_TMPDIR/nodl.yml"
+  sed '/^  fast:$/,/^  ui:$/ s/^          name: test-bin$/          name: other/' "$WF" >"$BATS_TEST_TMPDIR/nodl.yml"
   run notes_bin_faults "$BATS_TEST_TMPDIR/nodl.yml"
   assert_output 'fast: no test-bin download before the shard step'
   sed '\#^            .local/src/target/debug/notes$#d' "$WF" >"$BATS_TEST_TMPDIR/noup.yml"
