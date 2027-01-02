@@ -15,6 +15,7 @@ use crate::cache::{failed, off, Keep, ReadCache};
 const CACHE_SECS: u64 = 15;
 /// The longest history a request may ask for: the journal and the exporter hold about a day,
 /// the ledgers longer.
+// limit(size): the history one read folds; a longer window is cut to it, not refused
 const MAX_WINDOW_SECS: i64 = 7 * 24 * 3600;
 
 /// What to collect (`name`, `window`, `source`) and the table view over it (`q`, `s`,
