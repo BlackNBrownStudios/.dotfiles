@@ -138,7 +138,7 @@ fn section(t: i64) -> Result<String, String> {
 }
 
 /// The bar `name` in KPI_THRESHOLDS.
-fn bound(name: &str) -> Result<Value, String> {
+pub(super) fn bound(name: &str) -> Result<Value, String> {
     let bars = conf::get("KPI_THRESHOLDS");
     let lines = vals::bars(Path::new(&bars));
     vals::kv_last(&lines, name)
