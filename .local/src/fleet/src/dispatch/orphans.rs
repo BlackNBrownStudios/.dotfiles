@@ -1,7 +1,7 @@
 //! The orphan sweep of reap (plan P280): a board row started that no queue item owns. Its session never
 //! filed an item, or its item ended with the row left started. A row whose work merged closes by that
-//! PR (land_orphan), one whose item or promote says how it ended is settled past a grace
-//! (orphan_settle), and the rest go back unstarted at the timer.
+//! PR (land_orphan), one whose item or promote says how it ended, or whose item works another row, is
+//! settled past a grace (orphan_settle), and the rest go back unstarted at the timer.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); a stuck row prints as
 //! closers::tell prints it (stuck.rs reap_stuck):
@@ -155,15 +155,15 @@ fn promote_cut(ingest: &str, project: &str, id: &str) -> bool {
 
 /// orphan_settle: an agent orphan seen past the grace, settled before the timer; false leaves it to
 /// the timer. A row whose newest item closed ok with no PR lost the close its move wrote, so it closes
-/// on that item (agent-queue reclose). A row whose promote was cut owns no item and never will: it is
+/// on that item (agent-queue reclose). A second story row is dropped (second_story). A row whose promote was cut owns no item and never will: it is
 /// un-started with no failed verdict, since the pass that died failed, not the row.
-fn orphan_settle(row: &BoardRow, done: &[Value]) -> bool {
+fn orphan_settle(row: &BoardRow, story: &str, done: &[Value]) -> bool {
     let ingest = paths::home_state_dir("DISPATCH_NOTES_INGEST", "notes/ingest.jsonl");
-    orphan_settle_by(row, done, &ingest)
+    orphan_settle_by(row, story, done, &ingest)
 }
 
 /// orphan_settle with the notes ingest record it reads a cut promote from.
-fn orphan_settle_by(row: &BoardRow, done: &[Value], ingest: &std::path::Path) -> bool {
+fn orphan_settle_by(row: &BoardRow, story: &str, done: &[Value], ingest: &std::path::Path) -> bool {
     let (p, id) = (&row.project, &row.key);
     let closed = sys::queue_read(&["reclose", &format!("{p}:{id}")]);
     if closed.ok() {
@@ -175,6 +175,9 @@ fn orphan_settle_by(row: &BoardRow, done: &[Value], ingest: &std::path::Path) ->
         ));
         row.event(&format!("orphan row settled on its item: {how}"), "", &[]);
         emit(format!("settled {p}: {id} ({how})"));
+        return true;
+    }
+    if second_story(row, story, done) {
         return true;
     }
     let ingest = std::fs::read_to_string(ingest).unwrap_or_default();
@@ -192,6 +195,45 @@ fn orphan_settle_by(row: &BoardRow, done: &[Value], ingest: &std::path::Path) ->
     row.event(&format!("orphan row un-started: {why}"), "", &[]);
     emit(format!("un-started {p}: {id} ({why})"));
     true
+}
+
+/// second_story: the row is the story row of item `story`, which works another row, so it is a second copy
+/// and is dropped, as inbox-triage's link_item drops one it files for such an item. That check reads its own
+/// host's copy of the item: when two hosts each give the item a row, the store merge keeps one and the other
+/// stays started with no owner (ar-13509). False when a done item names this row (its own work, not a
+/// copy), when the item does not read, has no row or is on this one, or when the drop failed.
+fn second_story(row: &BoardRow, story: &str, done: &[Value]) -> bool {
+    let (p, id) = (&row.project, &row.key);
+    let here = format!("{p}:{id}");
+    if story.is_empty() || done.iter().any(|it| key_text(it, "row") == here) {
+        return false;
+    }
+    let had = sys::show(story)
+        .map(|it| key_text(&it, "row"))
+        .unwrap_or_default();
+    // The id alone is compared: a row that moved boards keeps its id.
+    let Some((_, other)) = had.split_once(':').filter(|(_, k)| !k.is_empty()) else {
+        return false;
+    };
+    if other.eq_ignore_ascii_case(id) {
+        return false;
+    }
+    let why = format!("a second story row of item {story}, which works {had}");
+    if !closers::notes(row, &["drop", "--why", &why, "--", id], &Opt::silent()).ok() {
+        sys::logline(&format!("orphan {p} agent row {id}: {why}; drop failed"));
+        return false;
+    }
+    sys::logline(&format!("dropped orphan {p} agent row {id}: {why}"));
+    row.event(&format!("orphan row dropped: {why}"), story, &[]);
+    emit(format!("dropped {p}: {id} ({why})"));
+    true
+}
+
+/// The item a row was filed as the story of: its last `item: <slug>` detail, empty with none.
+fn story_of(row: &Value) -> String {
+    let details = row.at("details").items().iter().rev().map(Value::text);
+    let mut slugs = details.filter_map(|d| Some(d.strip_prefix("item: ")?.trim().to_string()));
+    slugs.next().unwrap_or_default()
 }
 
 /// orphan_item_ended: the row's newest failed or cancelled item was settled now, as settle_row would
@@ -243,8 +285,9 @@ fn landed(done: &[Value]) -> HashMap<(String, String), String> {
 
 /// The started rows no owner holds that are the fleet's to settle. A human row is only while its marker
 /// carries the `run:` the queue writes when its item runs (unstart and done take it off): the human
-/// flips their own `[/]` in nvim with none. No human row of a profile with automation off is.
-fn orphans(board: &Value, owners: &[Value]) -> Vec<BoardRow> {
+/// flips their own `[/]` in nvim with none. No human row of a profile with automation off is. Each comes
+/// with its story item (story_of).
+fn orphans(board: &Value, owners: &[Value]) -> Vec<(BoardRow, String)> {
     let (marker, ran) = (Ere::new("<!--([^>]*)-->"), Ere::new("[[:space:]]run:[0-9]"));
     let ours = |r: &Value| match key_text(r, "owner").as_str() {
         "agent" => true,
@@ -261,12 +304,13 @@ fn orphans(board: &Value, owners: &[Value]) -> Vec<BoardRow> {
         .filter(|r| key_text(r, "state") == "doing" && ours(r) && !row_owned(r, owners))
         .map(|r| {
             let project = key_text(r, "project");
-            BoardRow {
+            let row = BoardRow {
                 key: row_key(r)[project.len() + 1..].to_string(),
                 profile: key_text(r, "profile"),
                 lane: key_text(r, "owner"),
                 project,
-            }
+            };
+            (row, story_of(r))
         })
         .collect()
 }
@@ -321,7 +365,7 @@ pub(super) fn unstart_orphans(limits: &Limits) {
         None => (String::new(), false),
     };
     let (now, mut seen) = (clock::now(), String::new());
-    for row in orphans(&board, &owners) {
+    for (row, story) in orphans(&board, &owners) {
         let id = (row.lane.clone(), format!("{}:{}", row.project, row.key));
         let item = landed
             .get(&id)
@@ -331,7 +375,7 @@ pub(super) fn unstart_orphans(limits: &Limits) {
         }
         let first = first_seen(&before, &row).unwrap_or(now);
         let age = now - first;
-        if row.lane == "agent" && age >= limits.grace && orphan_settle(&row, &done) {
+        if row.lane == "agent" && age >= limits.grace && orphan_settle(&row, &story, &done) {
             continue;
         }
         if age < limits.row_hours * 3600 {
@@ -463,7 +507,7 @@ mod tests {
     fn only_a_started_unowned_row_the_fleet_runs_is_an_orphan() {
         let board = json::parse(
             r#"{"rows":[
-            {"project":"p","owner":"agent","state":"doing","id":"a-1","text":"x"},
+            {"project":"p","owner":"agent","state":"doing","id":"a-1","text":"x","details":["item: s-1"]},
             {"project":"p","owner":"agent","state":"open","id":"a-2","text":"x"},
             {"project":"p","owner":"agent","state":"doing","id":"a-3","text":"fix(core): slots #tier/3 #size/m"},
             {"project":"p","owner":"agent","state":"doing","id":null,"text":"plan pp","details":["Run the open phases of the approved plan /plans/pp.md in order"]},
@@ -481,9 +525,11 @@ mod tests {
         let rows = orphans(&board, &owners);
         let keys: Vec<_> = rows
             .iter()
-            .map(|r| (r.profile.as_str(), r.key.as_str()))
+            .map(|(r, _)| (r.profile.as_str(), r.key.as_str()))
             .collect();
         assert_eq!(keys, [("", "a-1"), ("bnb", "legacy fix"), ("", "h-1")]);
+        let stories: Vec<_> = rows.iter().map(|(_, story)| story.as_str()).collect();
+        assert_eq!(stories, ["s-1", "", ""]);
         // NEGATIVE CONTROL: with no live item, the rows they held are orphans too.
         assert_eq!(orphans(&board, &[]).len(), 6);
     }
@@ -564,7 +610,7 @@ mod tests {
             s.on("agent-queue reclose p:ar-1", rc, "", "")
                 .ok("logger", "")
                 .ok("notes", "");
-            orphan_settle_by(&row, &[], &ingest)
+            orphan_settle_by(&row, "", &[], &ingest)
         };
         let s = Script::new();
         assert!(settle(&s, 0));
@@ -574,11 +620,63 @@ mod tests {
         assert!(settle(&s, 1));
         assert_eq!(s.count("unstart ar-1"), 1, "{:?}", s.log());
         drop(s);
+        // A second story row is dropped, not un-started, cut promote or not.
+        let s = Script::new();
+        s.on("agent-queue reclose p:ar-1", 1, "", "")
+            .ok("agent-queue show pr-7", r#"{"slug":"pr-7","row":"p:ar-2"}"#)
+            .ok("logger", "")
+            .ok("notes", "");
+        assert!(orphan_settle_by(&row, "pr-7", &[], &ingest));
+        assert_eq!((s.count("drop --why"), s.count("unstart")), (1, 0));
+        drop(s);
         // NEGATIVE CONTROL: with no cut promote and no ended item, the row waits for its timer
         write(&ingest, "");
         let s = Script::new();
         assert!(!settle(&s, 1));
         assert_eq!(s.count("unstart"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_story_row_whose_item_works_another_row_is_dropped() {
+        let row = BoardRow {
+            project: "p".into(),
+            key: "ar-1".into(),
+            lane: "agent".into(),
+            profile: String::new(),
+        };
+        // (what second_story said, the drops it made) for an item that shows as `item`.
+        let run = |story: &str, show: (i32, &str), done: &str| {
+            let s = Script::new();
+            s.on("agent-queue show pr-7", show.0, show.1, "")
+                .ok("logger", "")
+                .ok("notes", "");
+            let dropped = second_story(&row, story, &all(done));
+            (dropped, s.count("drop --why"))
+        };
+        let other = (0, r#"{"slug":"pr-7","row":"p:ar-2"}"#);
+        assert_eq!(run("pr-7", other, ""), (true, 1));
+        // NEGATIVE CONTROL: no story item, one that does not read, has no row or is on this row (its board
+        // renamed included), and a row a done item worked are each left to the other rules.
+        assert_eq!(run("", other, ""), (false, 0));
+        assert_eq!(run("pr-7", (1, ""), ""), (false, 0));
+        assert_eq!(run("pr-7", (0, r#"{"slug":"pr-7"}"#), ""), (false, 0));
+        for on in ["p:ar-1", "q:AR-1"] {
+            let item = format!(r#"{{"slug":"pr-7","row":"{on}"}}"#);
+            assert_eq!(run("pr-7", (0, &item), ""), (false, 0), "{on}");
+        }
+        let done = r#"{"slug":"old","row":"p:ar-1"}"#;
+        assert_eq!(run("pr-7", other, done), (false, 0));
+    }
+
+    #[test]
+    fn a_rows_story_is_its_last_item_detail() {
+        let of = |row: &str| story_of(&json::parse(row).unwrap());
+        assert_eq!(
+            of(r#"{"details":["PR o/r#7","item: old","item: pr-7","goal: item: x"]}"#),
+            "pr-7"
+        );
+        assert_eq!(of(r#"{"details":["see item: pr-7"]}"#), "");
+        assert_eq!(of("{}"), "");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use super::addsteps::project_resolve;
 use super::setlink::target_item;
 use super::setverbs::{exclusive, find, help_asked, item_set, set_header, synced};
 use super::story::{self, Notes};
-use super::{gate, hold, lists, owners, setops, store};
+use super::{gate, hold, lists, owners, setops, setrows, store};
 use crate::stdin;
 use crate::store::set::{rewrite, write_header};
 use project_map::Registry;
@@ -319,10 +319,11 @@ struct Rehome {
     to: String,
     only: String,
     file: String,
+    left: String,
 }
 
 fn rehome_args(args: &[String]) -> Result<Rehome, String> {
-    const USAGE: &str = "usage: agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] [--to <new-id> --slug <slug> [--file <done item file>]]";
+    const USAGE: &str = "usage: agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] [--to <new-id> --slug <slug> [--file <done item file>] [--left open]]";
     let mut r = Rehome::default();
     let (id, mut rest) = match args.split_first() {
         Some((id, rest)) if row_id(id) => (id.clone(), rest),
@@ -338,6 +339,7 @@ fn rehome_args(args: &[String]) -> Result<Rehome, String> {
             "--to" => (&mut r.to, "--to needs a row id"),
             "--slug" => (&mut r.only, "--slug needs an item"),
             "--file" => (&mut r.file, "--file needs a done item file"),
+            "--left" => (&mut r.left, "--left needs open"),
             other => return Err(format!("rehome: unknown argument: {other}")),
         };
         *slot = rest.get(1).filter(|v| !v.is_empty()).ok_or(why)?.clone();
@@ -360,6 +362,11 @@ fn rehome_args(args: &[String]) -> Result<Rehome, String> {
     }
     if !r.file.is_empty() && r.only.is_empty() {
         return Err("rehome --file goes with --to and --slug".into());
+    }
+    if !r.left.is_empty() && (r.left != "open" || r.only.is_empty() || !r.file.is_empty()) {
+        return Err(
+            "rehome --left is open, and goes with --to and --slug of an active item".into(),
+        );
     }
     if r.to.is_empty() {
         r.to = r.id.clone();
@@ -398,21 +405,24 @@ fn done_item(s: &Setting, r: &Rehome) -> Result<owners::Item, i32> {
 }
 
 /// `agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human]
-/// [--to <new-id> --slug <slug> [--file <done item file>]]`: every active item working board row <row-id> on the board <from> left now
+/// [--to <new-id> --slug <slug> [--file <done item file>] [--left open]]`: every active item working board row <row-id> on the board <from> left now
 /// works it on <board> (row:, and profile:/owner: when given; a `from: board:` naming the old row follows
 /// it). `notes ptask move --project` calls it after a move: the row keeps its id and its started mark, so the
 /// item's row: named a board that no longer held it (ar-5938). Ids are minted per board prefix, so an item on
 /// another board with the same id is left alone. Not `set row=`: that un-starts the row the item leaves, and
 /// that row left with the move. The item's project: stays. `--to <new-id> --slug <slug>`: the row kept its
 /// board and took a new id (store-sync's board driver on a clash, ar-6517), and only that item was its; `--file` names it once it is done,
-/// so its record does not point at the other host's row (ar-13375).
+/// so its record does not point at the other host's row (ar-13375). `--left open`: the merge brought the other
+/// host's row in open on the old id, so a start mark on it is this item's, written after the merge and before
+/// this call; it is taken back and the new row marked, as `set row=` does (repoint_row). Without that the row
+/// stays started with no owner (ar-13156).
 pub fn rehome(args: &[String]) -> i32 {
     let r = match rehome_args(args) {
         Ok(r) => r,
         Err(e) => return die(e),
     };
     synced(|s| {
-        let _lock = match exclusive(s) {
+        let lock = match exclusive(s) {
             Ok(l) => l,
             Err(rc) => return rc,
         };
@@ -437,7 +447,8 @@ pub fn rehome(args: &[String]) -> i32 {
                 Err(rc) => return rc,
             }
         };
-        for (item, rb) in rehome_hits(&items, &r, same) {
+        let hits = rehome_hits(&items, &r, same);
+        for (item, rb) in &hits {
             let (slug, f) = (&item.slug, PathBuf::from(&item.file));
             let mut kv = vec![("row", new_row.clone())];
             if hold::head(&f.to_string_lossy(), "from") == format!("board:{rb}:{}", r.id) {
@@ -456,8 +467,26 @@ pub fn rehome(args: &[String]) -> i32 {
             item_set(&f, &format!("row={new_row} ({moved})"));
             println!("{slug}: row {new_row}");
         }
+        drop(lock);
+        if r.left == "open" {
+            for (item, rb) in &hits {
+                unmark_left(&story::Real, s, item, &format!("{rb}:{}", r.id));
+            }
+        }
         0
     })
+}
+
+/// The start mark `item` put on `row`, which it left: taken back unless another active item works the row, and
+/// the row it works now marked. `items` is read again here, the queue lock gone.
+fn unmark_left(n: &dyn Notes, s: &Setting, item: &owners::Item, row: &str) {
+    let head = |k: &str| hold::head(&item.file, k);
+    let live = owners::active_items(&s.dir);
+    let who = (item.slug.as_str(), item.file.as_str());
+    let (prof, owner) = (head("profile"), head("owner"));
+    let said = setrows::repoint_row(n, Some(&live), &s.dir, who, row, &prof, &owner);
+    said.out.iter().for_each(|l| println!("{l}"));
+    said.err.iter().for_each(|l| eprintln!("{l}"));
 }
 
 #[cfg(test)]
@@ -522,6 +551,18 @@ mod tests {
         assert_eq!(
             err(&["ar-5", "--from", "a", "--board", "b", "--file", "f.md"]),
             "rehome --file goes with --to and --slug"
+        );
+        let to = [
+            "ar-5", "--from", "a", "--board", "b", "--to", "ar-6", "--slug", "s",
+        ];
+        let left = |more: &[&str]| rehome_args(&strs(&[&to[..], more].concat()));
+        assert_eq!(left(&["--left", "open"]).unwrap().left, "open");
+        let why = "rehome --left is open, and goes with --to and --slug of an active item";
+        assert_eq!(left(&["--left", "started"]).unwrap_err(), why);
+        assert_eq!(left(&["--left", "open", "--file", "f"]).unwrap_err(), why);
+        assert_eq!(
+            err(&["ar-5", "--from", "a", "--board", "b", "--left", "open"]),
+            why
         );
     }
 
