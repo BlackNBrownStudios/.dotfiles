@@ -52,6 +52,7 @@ pub mod live;
 pub mod locks;
 pub mod lost;
 mod lostclose;
+mod merged_wake;
 pub mod movedgates;
 pub(crate) mod op;
 pub mod orphans;
