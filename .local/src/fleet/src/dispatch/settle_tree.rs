@@ -5,7 +5,7 @@
 use super::active::session_held;
 use super::ahead::{ask_peer, restarted};
 use super::closers::{item_pr_state, settle_row as settled_row, tell};
-use super::headless::{headless_land as headless, land_merged, left_to_dispatch, Held, Land};
+use super::headless::{land_merged, left_to_dispatch, Held, Land};
 use super::hostlive::on_host;
 use super::key_text;
 use super::kickcycle::remote_open;
@@ -230,14 +230,6 @@ pub(super) fn own_parked_pr(
     if !out.is_empty() {
         println!("{out}");
     }
-}
-
-/// lib/adopt.sh `headless_land`: a green parked PR landed by agent-land in the transient user service fleet-land-<slug>, no
-/// lander session; false when a lander session takes it.
-pub(super) fn headless_land(pass: &mut Pass, slug: &str, it: &Value, pr: &str, head: &str) -> bool {
-    let (why, remote) = land_gate(pass, it);
-    let land = headless(slug, it, pr, head, &Held { why: &why, remote });
-    taken(pass, land)
 }
 
 /// Whether the landing took the PR, its start counted on the pass and said.
