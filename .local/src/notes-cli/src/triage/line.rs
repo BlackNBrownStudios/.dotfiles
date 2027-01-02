@@ -9,6 +9,7 @@ use agent_core::day;
 use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::path::Path;
+use std::process::Command;
 
 /// A session's own follow-up: a `#from/<by>` word.
 pub(super) const SESSION_RE: &str = "(^|[[:space:]])#from/[^[:space:]]";
