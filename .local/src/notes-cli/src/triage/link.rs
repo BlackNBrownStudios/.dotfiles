@@ -480,4 +480,84 @@ mod tests {
             .collect();
         assert_eq!(ids, ["a"]);
     }
+
+    #[test]
+    fn a_rows_area_becomes_a_system_of_its_project() {
+        let l = sys("menu", &["ui"]);
+        let to = |raw: &str, pick: &str| retarget(raw, pick, &l);
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // an area that names a system, by id or alias, stays whatever the model picked
+        let row = "- [ ] fix(ui): a <!-- id:s-1 -->";
+        assert_eq!(to(row, ""), pair("fix(ui): a", "menu"));
+        assert_eq!(
+            to("- [ ] fix(menu): a", "nope"),
+            pair("fix(menu): a", "menu")
+        );
+        // any other takes the model's pick, when that is a system
+        assert_eq!(to("- [ ] fix(zz): a", "ui"), pair("fix(menu): a", "menu"));
+        assert_eq!(to("- [ ] fix(zz): a", "nope"), pair("fix(zz): a", ""));
+        // a tag first: the area cannot be swapped in place
+        let tagged = "#high fix(zz): a";
+        assert_eq!(to(&format!("- [ ] {tagged}"), "menu"), pair(tagged, ""));
+    }
+
+    fn dry() -> Pass {
+        Pass {
+            dry: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_row_goes_under_the_open_epic_else_a_new_one_else_its_systems_standing_epic() {
+        let l = sys("menu", &[]);
+        let open = [Epic {
+            id: "e-1".into(),
+            project: "p".into(),
+            line: String::new(),
+        }];
+        let mut p = dry();
+        let mut link = |raw: &str, of: &str, epic: &str| {
+            p.link_one(("p", "agent"), raw, ("", of, epic), &open, &l);
+            [p.linked, p.new_epics, p.standing, p.kept]
+        };
+        let row = "- [ ] fix(menu): a";
+        assert_eq!(link(row, "e-1", "epic(menu): new"), [1, 0, 0, 0]);
+        // an id the model made up is no parent: its new epic is, counted once a pass
+        assert_eq!(link(row, "e-9", "epic(menu): new"), [2, 1, 0, 0]);
+        assert_eq!(link(row, "", "epic(menu): new"), [3, 1, 0, 0]);
+        assert_eq!(link(row, "", "epic(menu): other"), [4, 2, 0, 0]);
+        assert_eq!(link(row, "e-9", ""), [4, 2, 1, 0]);
+        assert_eq!(link(row, "", "a better menu"), [4, 2, 2, 0]);
+        // no system of the project: no new epic is filed for it
+        let none = "- [ ] fix(zz): a";
+        assert_eq!(link(none, "", "epic(menu): third"), [4, 2, 2, 1]);
+        assert_eq!(link(none, "e-1", ""), [5, 2, 2, 1]);
+    }
+
+    #[test]
+    fn a_new_epic_names_a_system_and_an_outcome() {
+        let mut p = dry();
+        for ok in ["epic(menu): x", "epic(me-nu2): x #new"] {
+            assert_eq!(p.epic_add("p", ok), Ok(None), "{ok}");
+        }
+        for bad in [
+            "epic(Menu): x",
+            "epic(me nu): x",
+            "epic(9a): x",
+            "epic(): x",
+            "epic(menu): ",
+            "epic(menu) x",
+            "fix(menu): x",
+        ] {
+            assert!(p.epic_add("p", bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_prompt_line_is_one_line_and_an_epics_is_cut() {
+        assert_eq!(one_line("a\nb\tc d"), "a b c d");
+        let b = json!({"rows": [{"id": "e-1", "project": "s", "type": "epic", "state": "open", "text": "x".repeat(200)}]});
+        assert_eq!(epics_open(&b)[0].line.len(), 160);
+    }
 }
