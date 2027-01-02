@@ -18,6 +18,7 @@ use crate::projects::{self, fmt_version};
 use crate::sheet::{self, V};
 
 /// The deepest a row may sit: epic, story, subtask.
+// limit(size): the levels of one tree; a deeper row is a doctor finding, no work waits on it
 pub(crate) const MAX_DEPTH: usize = 3;
 
 /// What each `#size/` weighs: the one scale every rollup and legend reads. `xl` is an epic's
