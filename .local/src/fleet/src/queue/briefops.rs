@@ -132,7 +132,7 @@ impl Side for Live<'_> {
         let mut cmd = Command::new(exe);
         cmd.args(["set", slug]).args(pairs);
         cmd.stdin(Stdio::null()).stdout(Stdio::null());
-        fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
+        fleet_base::succeeds(&mut cmd)
     }
 }
 

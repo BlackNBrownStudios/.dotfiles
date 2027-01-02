@@ -20,3 +20,4 @@ initial="${mode:0:1}"
 initial="${initial^^}"
 tip="$(pango_esc "$out")"$'\n\n'"click: next mode"
 emit "$ICON $initial" "$tip" ok
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views

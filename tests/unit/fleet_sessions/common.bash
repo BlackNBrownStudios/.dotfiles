@@ -44,7 +44,8 @@ case "$1" in
       head_sha: .[4], red: (.[5] // "-"), merged_at: (.[6] // "" | if . == "" then null else . end), title: .[7],
       labels: (.[8] // "" | split(",") | map(select(. != ""))),
       items: (.[9] // "" | split(",") | map(select(. != "")))} + (if (.[10] // "") != "" then {merge_queue: true} else {} end)
-      + (if (.[11] // "") != "" then {updated_at: .[11]} else {} end)]' "$f" ;;
+      + (if (.[11] // "") != "" then {updated_at: .[11]} else {} end)
+      + {red_workflows: (.[12] // "" | split(",") | map(select(. != "")))}]' "$f" ;;
   sync-prs)
     [ "$2" != --wait ] || set -- "$1" "${@:3}"
     [ ! -e "$LEDGER_DIR/SYNC_FAIL" ] || { echo "$2: forge unreachable" >&2; exit 1; }
@@ -63,26 +64,21 @@ SS
   chmod +x "$SANDBOX/bin/fleet-lease"
   : > "$SANDBOX/lease-held"
   export FLEET_LEASE="$SANDBOX/bin/fleet-lease"
-  # This machine is state, as in sandbox_fleet, never the host it runs on: sourced unpinned, fleet-hosts.sh
-  # sets FLEET_HOST to the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
+  # This machine is state, as in sandbox_fleet, never the host it runs on: unset, FLEET_HOST is
+  # the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
   # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
   export FLEET_STATE_FILE="$XDG_STATE_HOME/fleet/state.json"
   # Marked before a test sets one, so its plain assignment reaches the binary.
   export MAIN_CACHE MAIN_STALE_HOURS FLEET_IDLE_MIN FLEET_SHELL_STALE_MIN
-  # Shared libs whose functions some tests call themselves
-  local lib
-  for lib in origin-repo pr-ci fleet-worker-panel; do
-    source_untraced "$REPO_ROOT/.local/lib/$lib.sh"
-  done
 }
 
 # A checkout's git facts are agent-core's (src/checkout_work.rs); the tests ask them by these names.
-# A submodule's superproject base is the panel's wp_base, as wp_git passes it.
+# A submodule's superproject base is its origin/main here.
 super_base() {
   local sup
   sup=$(git -C "$1" rev-parse --show-superproject-working-tree 2>/dev/null)
-  [ -z "$sup" ] || wp_base "$sup"
+  [ -z "$sup" ] || git -C "$sup" rev-parse --abbrev-ref --verify -q origin/main
 }
 ahead_paths() { agent-core checkout ahead-paths "$@"; }
 ahead_files() { ahead_paths "$@" | grep -c . || true; }
@@ -369,11 +365,12 @@ explain_state() {
           {repo: "o/two", number: 8, state: null, merged_at: null}]}]}' > "$FLEET_STATE_FILE"
 }
 
-# open_pr <ci> [<red job ids>]: the PR store holds one OPEN PR, #9, for feat/x at the worktree's HEAD,
+# open_pr <ci> [<red job ids>] [<red workflow files, comma list>]: the PR store holds one OPEN PR, #9, for feat/x at the worktree's HEAD,
 # its CI <ci> (the store's reading of the head's runs). Gate runs are the ledger's (see ledger); a
 # job's steps query answers $SANDBOX/job_<id>.json (see job).
 open_pr() {
-  printf 'feat/x\t9\tOPEN\t%s\t%s\t%s\n' "$1" "$(git -C "$SANDBOX/wt" rev-parse HEAD)" "${2:--}" > "$LEDGER_DIR/prs.tsv"
+  printf 'feat/x\t9\tOPEN\t%s\t%s\t%s%s\n' "$1" "$(git -C "$SANDBOX/wt" rev-parse HEAD)" "${2:--}" \
+    "${3:+$'\t\t\t\t\t\t\t'$3}" > "$LEDGER_DIR/prs.tsv"
   gh_script <<GH
 case "\$1 \${2:-}" in "api "*/actions/jobs/*) jq -r "\${@: -1}" "$SANDBOX/job_\${2##*/}.json"; exit ;; esac
 exit 1
@@ -475,4 +472,9 @@ JSONL
 result_line() {   # <ts> <result text> <toolUseResult json>
   # bounded: a test fixture value
   jq -nc --arg ts "$1" --arg c "$2" --argjson r "$3" '{type: "user", timestamp: $ts, toolUseResult: $r, message: {content: [{type: "tool_result", tool_use_id: "t", content: $c}]}}'
+}
+
+# Every line of the shepherd's watch.log, from each machine's segments; nothing when no change was logged.
+watch_log() {
+  cat "$FLEET_SHEPHERD_DIR"/watch.d/*.log 2>/dev/null
 }

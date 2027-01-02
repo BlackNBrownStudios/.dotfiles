@@ -47,7 +47,7 @@ done_item() { ls "$AGENT_QUEUE_DIR"/done/*/*-"$1".md; }
 mix_done() { # <day> <slug> <from> <task> [started]
   local started='' type=''
   mkdir -p "$AGENT_QUEUE_DIR/done/$1"
-  # The row type `add` stamps from `notes row parse`; a fixture spells it from the task.
+  # The row type `add` stamps from the row grammar; a fixture spells it from the task.
   [[ $4 != *:* ]] || type="type: ${4%%:*}"$'\n'
   [ -z "${5:-}" ] || started="started: $1T00:30:00Z"$'\n'
   printf 'slug: %s\nproject: game\npriority: high\nfrom: %s\nqueued: %sT00:00:00Z\n%s%sstatus: %s\nfinished: %sT01:00:00Z\n---\n%s\n' \
@@ -113,6 +113,13 @@ teardown() {
   [ -z "${READER:-}" ] || kill "$READER" 2>/dev/null || true
 }
 
+# reopened_row <id> <date offset>: board.json holds game row <id>, open, its marker stamped reopened: that far from
+# now, as `notes ptask reopen` stamps it in the shared store (ar-13032).
+reopened_row() {
+  jq -n --arg id "$1" --arg m "id:$1 reopened:$(date -u -d "$2" +%Y-%m-%dT%H:%M:%SZ)" \
+    '{rows: [{project: "game", id: $id, owner: "agent", state: "open", marker: $m}]}' > "$NOTES_FIXTURE/board.json"
+}
+
 # story_notes -- give the level and arena games a lab sheet, and a notes stub for the story write:
 # every call lands in calls.log; `ptask ... start <id>` fails once closed.<id> exists (no open row);
 # `ptask ... add` prints its row with id lv-9 (lv-<n> counting up from story.seq when that file holds <n>) and exits 0, or, with
@@ -120,18 +127,14 @@ teardown() {
 # `ptask ... epics` prints epics.out (the sheet's open epics, TSV).
 # `ptask ... propose` prints propose.out, else its words unchanged; propose.rc makes it refuse.
 # `ptask ... done` fails once done.rc exists (no open row), `ptask ... run` once run.rc does; `ptask ... list` prints list.out, or fails with list.rc.
-# `log ... --action reopened` prints reopened.jsonl (the row's reopen events), or fails once log.rc exists.
-# `row id` hands its stdin to the shared stub's (helpers/stubs/notes, copied in as notes-shared).
+# `board ... --id` prints board.json (an empty feed without one, as notes answers an id it does not hold), or fails once board.rc exists.
 story_notes() {
   jq '.trackers.level.lab = "bnb" | .trackers.arena.lab = "bnb"' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m.json"
   mv "$SANDBOX/m.json" "$AGENT_QUEUE_PROJECT_MAP"
-  cp "$TESTS_DIR/helpers/stubs/notes" "$SANDBOX/bin/notes-shared"
   cat > "$SANDBOX/bin/notes" <<'STUB'
 #!/usr/bin/env bash
 printf 'notes %s\n' "$*" >> "$NOTES_FIXTURE/calls.log"
 case " $* " in
-' row id ') exec notes-shared "$@" ;;
-*' log '*'--action reopened'*) [ ! -e "$NOTES_FIXTURE/log.rc" ] || exit 2; cat "$NOTES_FIXTURE/reopened.jsonl" 2>/dev/null; exit 0 ;;
 *' propose '*)
   if [ -e "$NOTES_FIXTURE/propose.rc" ]; then echo "error: unrecognized subcommand 'propose'" >&2; exit 2; fi
   if [ -e "$NOTES_FIXTURE/propose.out" ]; then cat "$NOTES_FIXTURE/propose.out"; else printf '%s\n' "${@: -1}"; fi
@@ -152,12 +155,14 @@ case " $* " in
 *' list '*) [ ! -e "$NOTES_FIXTURE/list.rc" ] || exit 1; cat "$NOTES_FIXTURE/list.out" 2>/dev/null ;;
 *' epics '*) cat "$NOTES_FIXTURE/epics.out" 2>/dev/null; exit 0 ;;
 # A row in Waiting is under `waiting`, and under `rows` when it is asked for by id, as notes answers.
-*' board '*' --id '*) jq -c '.rows += (.waiting // [])' "$NOTES_FIXTURE/board.json" 2>/dev/null || cat "$NOTES_FIXTURE/board.json" 2>/dev/null; exit 0 ;;
+*' board '*' --id '*) [ ! -e "$NOTES_FIXTURE/board.rc" ] || exit 2
+  [ -e "$NOTES_FIXTURE/board.json" ] || { echo '{"today":"","rows":[]}'; exit 0; }
+  jq -c '.rows += (.waiting // [])' "$NOTES_FIXTURE/board.json" 2>/dev/null || cat "$NOTES_FIXTURE/board.json"; exit 0 ;;
 *' board '*) cat "$NOTES_FIXTURE/board.json" 2>/dev/null; exit 0 ;;
 ' log --trace '*) [ ! -e "$NOTES_FIXTURE/trace.fail" ] || { echo "notes: index locked" >&2; exit 2; }; [ ! -s "$NOTES_FIXTURE/trace" ] || cat "$NOTES_FIXTURE/trace"; exit 0 ;;
 esac
 STUB
-  chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-shared"
+  chmod +x "$SANDBOX/bin/notes"
 }
 
 # notes_lock_probe: after story_notes, the stub appends "locked <args>: <holders>" to underlock.log for each

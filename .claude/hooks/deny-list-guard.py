@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse(Bash) guard for Codex: refuse what Claude's permissions.deny refuses.
 
-Claude enforces its `Bash(...)` denies itself. Codex gets them two ways: sync-codex-home.sh renders
+Claude enforces its `Bash(...)` denies itself. Codex gets them two ways: `agent-core ai-sync run` renders
 the whole-word ones as execpolicy `forbidden` rules (they bind even where hooks are not trusted),
 and this hook applies every entry with Claude's glob meaning, so the ones execpolicy cannot express
 (`rm -rf ~`, `curl * | sh`, `git clean -fd*` as `-fdq`) bind too. One list: the deny

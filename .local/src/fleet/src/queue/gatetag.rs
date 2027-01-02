@@ -6,7 +6,7 @@
 //! Spelling only, one tag to one tag: a row gate that means more than its tag (an `ask/<id>` that
 //! names no option, a dated `nightly/`) becomes item tags by `tags::queue_tag` first.
 
-use super::glob::matches as glob;
+use agent_core::at_gate::At;
 
 /// One gate tag, each value in the colon form's payload so a reader has one shape to read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +25,30 @@ pub enum Gate {
     Hold(String),
     /// `<repo>`.
     Nightly(String),
+    /// `<owner>/<repo>/<workflow file>/<sha>`, in any shape: [`ci_parts`] judges it, so a misshapen one
+    /// is a dead gate and never a tag that holds nothing.
+    Ci(String),
+}
+
+/// The form of a `ci/` gate, as its refusals say it.
+pub const CI_FORM: &str =
+    "a ci tag is ci/<owner>/<repo>/<workflow file>/<sha>, the file a .yml or .yaml, the sha 7 to 40 hex digits";
+
+/// The `<owner>/<repo>`, workflow file and sha of a ci gate's value; None for any other shape.
+pub fn ci_parts(v: &str) -> Option<(&str, &str, &str)> {
+    let (rest, sha) = v.rsplit_once('/')?;
+    let (repo, wf) = rest.rsplit_once('/')?;
+    let (owner, name) = repo.split_once('/')?;
+    let word = |s: &str| {
+        !matches!(s, "" | "." | "..")
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    };
+    let file = wf
+        .strip_suffix(".yml")
+        .or_else(|| wf.strip_suffix(".yaml"))?;
+    let hex = (7..=40).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit());
+    (word(owner) && word(name) && word(file) && hex).then_some((repo, wf, sha))
 }
 
 impl Gate {
@@ -50,6 +74,7 @@ impl Gate {
             },
             Gate::Hold(r) => format!("hold/{r}"),
             Gate::Nightly(r) => format!("nightly/{r}"),
+            Gate::Ci(v) => format!("ci/{v}"),
         }
     }
 
@@ -62,6 +87,7 @@ impl Gate {
             Gate::Ask(v) => format!("ask:{v}"),
             Gate::Hold(v) => format!("hold:{v}"),
             Gate::Nightly(v) => format!("nightly:{v}"),
+            Gate::Ci(v) => format!("ci:{v}"),
         }
     }
 }
@@ -93,7 +119,7 @@ pub fn is_time(tag: &str) -> bool {
 }
 
 /// Whether `text` (a hold's reason, which quotes its tag as written) leads with a gate of `kind`
-/// (`ask`, `pr`, `hold`, `at`, `rbw`, `nightly`) in either spelling.
+/// (`ask`, `pr`, `hold`, `at`, `rbw`, `nightly`, `ci`) in either spelling.
 pub fn leads_with(text: &str, kind: &str) -> bool {
     text.strip_prefix(kind)
         .is_some_and(|r| r.starts_with(':') || r.starts_with('/'))
@@ -112,6 +138,14 @@ pub fn item_form(tags: &str) -> String {
         .join(" ")
 }
 
+fn at(a: At) -> Gate {
+    if a.dated() {
+        Gate::Moment(a.colon_form())
+    } else {
+        Gate::Clock(a.colon_form())
+    }
+}
+
 fn colon(tag: &str) -> Option<Gate> {
     let (kind, v) = tag.split_once(':')?;
     if v.is_empty() {
@@ -119,19 +153,13 @@ fn colon(tag: &str) -> Option<Gate> {
     }
     let v = v.to_string();
     Some(match kind {
-        "at" if glob("[0-9][0-9]:[0-9][0-9]", &v) => Gate::Clock(v),
-        "at" if glob(
-            "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]",
-            &v,
-        ) =>
-        {
-            Gate::Moment(v)
-        }
+        "at" => at(At::colon(&v)?),
         "pr" => Gate::Pr(v),
         "rbw" => Gate::Rbw(v),
         "ask" => Gate::Ask(v),
         "hold" => Gate::Hold(v),
         "nightly" => Gate::Nightly(v),
+        "ci" => Gate::Ci(v),
         _ => return None,
     })
 }
@@ -142,14 +170,7 @@ fn board(tag: &str) -> Option<Gate> {
         return None;
     }
     Some(match kind {
-        "at" if glob("[0-9][0-9][0-9][0-9]", v) => Gate::Clock(format!("{}:{}", &v[..2], &v[2..])),
-        "at" if glob(
-            "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/[0-9][0-9][0-9][0-9]",
-            v,
-        ) =>
-        {
-            Gate::Moment(format!("{}T{}:{}", &v[..10], &v[11..13], &v[13..]))
-        }
+        "at" => at(At::board(v)?),
         "pr" => {
             let (repo, n) = v.rsplit_once('/')?;
             if !repo.contains('/') || n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
@@ -171,6 +192,7 @@ fn board(tag: &str) -> Option<Gate> {
         }
         "hold" if !v.contains('/') => Gate::Hold(v.to_string()),
         "nightly" if !v.contains('/') => Gate::Nightly(v.to_string()),
+        "ci" => Gate::Ci(v.to_string()),
         _ => return None,
     })
 }
@@ -180,7 +202,7 @@ mod tests {
     use super::*;
 
     /// Each gate form in both spellings, read as one gate and written in the board's.
-    const PAIRS: [(&str, &str); 9] = [
+    const PAIRS: [(&str, &str); 10] = [
         ("at:09:30", "at/0930"),
         ("at:2027-01-21T09:30", "at/2027-01-21/0930"),
         ("pr:o/r#42", "pr/o/r/42"),
@@ -190,6 +212,7 @@ mod tests {
         ("ask:A1=go+later", "ask/A1/go/later"),
         ("hold:gpu", "hold/gpu"),
         ("nightly:dotfiles", "nightly/dotfiles"),
+        ("ci:o/r/tests.yml/0a1b2c3", "ci/o/r/tests.yml/0a1b2c3"),
     ];
 
     #[test]
@@ -216,10 +239,41 @@ mod tests {
     }
 
     #[test]
+    fn a_ci_value_reads_as_repo_workflow_and_sha_in_that_shape_alone() {
+        let sha = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
+        for s in [sha, &sha[..7]] {
+            let v = format!("o/.dotfiles/main-bins.yml/{s}");
+            assert_eq!(ci_parts(&v), Some(("o/.dotfiles", "main-bins.yml", s)));
+        }
+        assert!(ci_parts("o/r/t.yaml/0a1b2c3").is_some());
+        for bad in [
+            "",
+            "o/r/0a1b2c3",
+            "o/r/tests/0a1b2c3",
+            "o/r/.yml/0a1b2c3",
+            "o/r/t.yml/0a1b2c",
+            "o/r/t.yml/main",
+            "o/r/t.yml/",
+            "o/../t.yml/0a1b2c3",
+            "o/r/x/t.yml/0a1b2c3",
+            "o/r?q/t.yml/0a1b2c3",
+            &format!("o/r/t.yml/{sha}0"),
+        ] {
+            assert_eq!(ci_parts(bad), None, "{bad}");
+        }
+        // A misshapen one is still a ci gate, for its readers to call dead.
+        assert_eq!(Gate::parse("ci/o/r"), Some(Gate::Ci("o/r".into())));
+    }
+
+    #[test]
     fn board_shapes_no_item_reads_are_no_gate() {
         for t in [
             "at/2027-01-21",
             "at/9",
+            "at/2599",
+            "at:25:99",
+            "at/2026-02-31/0900",
+            "at:2026-02-31T09:00",
             "pr/o/42",
             "pr/o/r/x",
             "ask/",

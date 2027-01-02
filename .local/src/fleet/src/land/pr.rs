@@ -19,7 +19,7 @@
 //!   (agent-core `forge::api::Pr`, the shape fleet-forge's pr prints too), so one query reads both
 //!   (`read_query`); a PR the forge lost exits 3, as fleet-forge's pr does.
 //! - `files`: the PR's changed paths on Forgejo, one a line, a rename's old path too (GitHub stays
-//!   so_gh_pr_files, which reads a diff too big for GitHub from the checkout).
+//!   forge_pr gh-files, which reads a diff too big for GitHub from the checkout).
 //! - `statuses SHA`: the commit's statuses as one JSON array, every page.
 //! - `head_checks SHA`: Forgejo's statuses on SHA in gh's check shape.
 //!
@@ -56,6 +56,7 @@ use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
+use crate::gh_wrap::{POLL_SHARE_S, SHARE_ENV};
 use crate::kept::Ran;
 use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
@@ -146,11 +147,27 @@ pub(super) fn reaped(cmd: &mut Command, pr: &Pr) {
 fn from_root(cmd: &mut Command, pr: &Pr, gone: bool) {
     if gone {
         cmd.current_dir("/");
-        let held = !fleet_base::var("GH_REPO").is_empty();
-        if pr.owner_repo().contains('/') && pr.pr_ref.contains('#') && !held {
-            cmd.env("GH_REPO", pr.owner_repo());
+        if let Some(repo) = gh_repo(pr) {
+            cmd.env("GH_REPO", repo);
         }
     }
+}
+
+/// [`reaped`] of an in-process `agent-core forge` call: its children run from `/`, GH_REPO set.
+pub(super) fn reaped_sys(sys: &mut crate::forge_pr::Sys, pr: &Pr) {
+    if std::env::current_dir().is_err() {
+        sys.cwd = Some("/".into());
+        if let Some(repo) = gh_repo(pr) {
+            sys.env.push(("GH_REPO".into(), repo));
+        }
+    }
+}
+
+/// The GH_REPO a reaped call sets: the PR's repo, unless one is set or the ref names none.
+fn gh_repo(pr: &Pr) -> Option<String> {
+    let held = !fleet_base::var("GH_REPO").is_empty();
+    (pr.owner_repo().contains('/') && pr.pr_ref.contains('#') && !held)
+        .then(|| pr.owner_repo().to_string())
 }
 
 /// CMD's output with INPUT on its stdin. A program that exits before it reads its input (gh on a 403)
@@ -171,6 +188,20 @@ fn fed(cmd: &mut Command, input: &[u8]) -> std::io::Result<std::process::Output>
 /// gh, its stdout on success (a warning on stderr is dropped), else what
 /// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
 pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
+    ask(args, input, pr, None)
+}
+
+/// [`gh`] for a read every landing makes: an answer another process got up to SECS seconds ago will do.
+pub(super) fn gh_aged(args: &[String], pr: &Pr, secs: u64) -> Result<Vec<u8>, GhFail> {
+    ask(args, None, pr, Some(secs))
+}
+
+fn ask(
+    args: &[String],
+    input: Option<&[u8]>,
+    pr: &Pr,
+    share: Option<u64>,
+) -> Result<Vec<u8>, GhFail> {
     #[cfg(test)]
     if let Some(r) = fleet_base::test_util::calls::answer_in("gh", args, input) {
         return match r.rc {
@@ -184,6 +215,9 @@ pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u
     let mut cmd = Command::new("gh");
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     reaped(&mut cmd, pr);
+    if let Some(secs) = share {
+        cmd.env(SHARE_ENV, secs.to_string());
+    }
     let out = match input {
         None => fleet_base::output(cmd.stdin(Stdio::null())),
         Some(b) => fed(&mut cmd, b),
@@ -586,7 +620,7 @@ pub(super) fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
         return fj_policy(&mut cl, &pr.fj, base);
     }
     let rules = format!("repos/{repo}/rules/branches/{base}");
-    let Ok(out) = gh(&strs(&["api", &rules]), None, pr) else {
+    let Ok(out) = gh_aged(&strs(&["api", &rules]), pr, POLL_SHARE_S) else {
         return Policy {
             queue: Some("unread"),
             ..Policy::default()
@@ -597,7 +631,7 @@ pub(super) fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
         return p;
     }
     let prot = format!("repos/{repo}/branches/{base}/protection");
-    match gh(&strs(&["api", &prot]), None, pr) {
+    match gh_aged(&strs(&["api", &prot]), pr, POLL_SHARE_S) {
         Ok(out) => gh_protection(p, Ok(&String::from_utf8_lossy(&out))),
         Err(f) => gh_protection(p, Err(&f.text())),
     }

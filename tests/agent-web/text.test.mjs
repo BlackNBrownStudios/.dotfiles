@@ -279,6 +279,50 @@ test("negative control: a raw write, a method key, a fetch, a gone writer and a 
   assert.deepEqual(writers({ "x.js": 'mutate({ route: "/api/focus", method: "PUT", params: {} });\n' }), []);
 });
 
+// One confirm for an action: actbar.js's bar. No other script opens the browser's own confirm or
+// sends `confirm: true` with a write; focus.js discardEdit asks before it throws away an edit, which
+// is no action. A control whose own click is its confirm posts through actSend, and each such call
+// is counted here, so a new one is a choice made in this file.
+const OWN_CLICK = { "flow.js": 1, "releases.js": 1, "settings-live.js": 1, "settings.js": 2, "triage.js": 1 };
+const DISCARD_EDIT = /^function discardEdit\(\) \{.*\}$/m;
+const confirms = (all) => {
+  const bad = [];
+  for (const [name, src] of Object.entries(all)) {
+    if (name === "actbar.js") continue;
+    const code = (name === "focus.js" ? src.replace(DISCARD_EDIT, "") : src).replace(/(^|\s)\/\/.*$/gm, "$1");
+    code.split("\n").forEach((line, i) => {
+      if (/\bconfirm\s*\(/.test(line)) bad.push(`${name}:${i + 1}: asks with confirm(: use actBar or actAsk (actbar.js)`);
+      if (/\bconfirm["']?\s*:\s*(?:true\b|!0)|\.confirm\s*=(?!=)/.test(line)) bad.push(`${name}:${i + 1}: sends its own confirm: use actBar, actAsk or actSend (actbar.js)`);
+    });
+    const sends = (code.match(/\bactSend\s*\(/g) || []).length;
+    if (sends !== (OWN_CLICK[name] || 0)) bad.push(`${name}: ${sends} actSend calls, ${OWN_CLICK[name] || 0} named in OWN_CLICK`);
+  }
+  return bad;
+};
+
+test("every action confirm in static/ goes through actbar.js", () => {
+  const real = files();
+  assert.match(real["focus.js"], DISCARD_EDIT, "the one exception is still there");
+  assert.deepEqual(confirms(real), []);
+});
+
+test("negative control: a native confirm, a sent confirm and an uncounted actSend are refused", () => {
+  const real = files();
+  const said = confirms({
+    ...real,
+    "flow.js": real["flow.js"] + '\nconst a = () => window.confirm("Sure?");\n',
+    "focus.js": real["focus.js"] + '\nconst b = () => confirm("Sure?");\n',
+    "alerts.js": real["alerts.js"] + '\nconst c = () => mutate({ action: "watch-pause", params: { target: "x", confirm: true } });\n',
+    "triage.js": real["triage.js"] + '\nconst d = () => actSend({ action: "outbox-drop" });\n',
+  }).map((s) => s.replace(/:\d+:/, ":"));
+  assert.deepEqual(said.sort(), [
+    "alerts.js: sends its own confirm: use actBar, actAsk or actSend (actbar.js)",
+    "flow.js: asks with confirm(: use actBar or actAsk (actbar.js)",
+    "focus.js: asks with confirm(: use actBar or actAsk (actbar.js)",
+    "triage.js: 2 actSend calls, 1 named in OWN_CLICK",
+  ]);
+});
+
 test("negative control: a fn in a write's patch or invalidates is refused; keyed ones pass", () => {
   const plant = (line) => writers({ "alerts.js": `${line}\n` });
   assert.equal(plant(`mutate({ route: "/x", invalidates: [() => alst.refresh()] });`).length, 1);

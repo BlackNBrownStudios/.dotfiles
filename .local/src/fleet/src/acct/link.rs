@@ -248,12 +248,13 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
     };
     // Write through a symlinked config, never over the link; an empty file is a config not made yet.
     let Some(f) = readlink_f(&f) else { return };
-    let text = fs::read(&f).unwrap_or_default();
+    let Some(text) = crate::store::read_back(&f) else {
+        return;
+    };
     if text.is_empty() {
         agent_core::files::report_write(&f, fs::write(&f, "{\"hasCompletedOnboarding\": true}\n"));
         return;
     }
-    let text = String::from_utf8(text).unwrap_or_default();
     let done = fleet_base::json::parse(&text).is_some_and(|v| match v {
         fleet_base::json::Value::Obj(kv) => kv
             .iter()
@@ -322,10 +323,14 @@ pub fn wake_watchers(old: &Path) -> bool {
         .is_ok()
 }
 
-/// `path` (under `$HOME`) is a SHARED entry of main, the link every account home follows.
-pub fn shares(path: &str) -> bool {
-    path.strip_prefix(".claude/")
-        .is_some_and(|e| SHARED.contains(&e))
+/// The SHARED entries of main (the links every account home follows) that a repair of `path`
+/// (under `$HOME`) may move: itself, or all of them when `path` is main.
+pub fn shared_at(path: &str) -> Vec<String> {
+    SHARED
+        .iter()
+        .map(|e| format!(".claude/{e}"))
+        .filter(|e| path == ".claude" || e == path)
+        .collect()
 }
 
 /// Link the account's `e` to main's: one hop to the real file, an entry in MERGE merged into
@@ -596,11 +601,15 @@ mod tests {
             !alt.join(".claude.json").exists(),
             "share_all marks no first run"
         );
-        assert!(shares(".claude/settings.json"));
-        assert!(shares(".claude/hooks"));
-        assert!(!shares(".claude/hooks/x.sh"));
-        assert!(!shares(".claude/fleet/settings.json"));
-        assert!(!shares(".config/settings.json"));
+        assert_eq!(
+            shared_at(".claude/settings.json"),
+            [".claude/settings.json"]
+        );
+        assert_eq!(shared_at(".claude/hooks"), [".claude/hooks"]);
+        assert_eq!(shared_at(".claude").len(), SHARED.len());
+        assert!(shared_at(".claude/hooks/x.sh").is_empty());
+        assert!(shared_at(".claude/fleet/settings.json").is_empty());
+        assert!(shared_at(".config/settings.json").is_empty());
     }
 
     #[test]

@@ -42,7 +42,7 @@ case "$1 $2" in
     # mergeable.seq: one answer per call, popped as read; then this head, mergeable
     q="$NOTES_FIXTURE/mergeable.seq"
     if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else echo '0123456789abcdef MERGEABLE'; fi ;;
-  # the base...head pair so_gh_pr_files diffs when GitHub cannot render the diff
+  # the base...head pair agent-core forge files diffs when GitHub cannot render the diff
   *baseRefOid,headRefOid*) printf '{"baseRefOid":"5eedbase5eedbase","headRefOid":"0123456789abcdef"}' | jq -r "${@: -1}" || exit 1 ;;
   # merged.at: when the PR merged
   *'--json mergedAt '*) cat "$NOTES_FIXTURE/merged.at" 2>/dev/null || echo 2026-11-11T08:39:08Z ;;
@@ -169,7 +169,7 @@ rev-list)
   if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else cat "$NOTES_FIXTURE/behind"; fi ;;
 # no.checkout: run outside a checkout, where rev-parse --show-toplevel fails
 # toplevel: this checkout's root (/nowhere when absent); a -C <dir> other than . names a checkout root
-# (so_pr_dir's project checkout), which is its own toplevel, as real git answers
+# (forge_pr::pr_dir's project checkout), which is its own toplevel, as real git answers
 # (agent-land's own clone, under a clones/ dir, is a checkout)
 rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || [[ $PWD == */clones/* ]] || [ -f "$NOTES_FIXTURE/toplevel.of.$key" ] || { echo 'fatal: not a git repository' >&2; exit 128; }
   if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel.of.$key" 2>/dev/null || cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
@@ -213,10 +213,10 @@ push) [ ! -f "$NOTES_FIXTURE/push.fail" ] || { cat "$NOTES_FIXTURE/push.fail" >&
 # merge commit's (rev-parse <m>^{tree}, 0123456789abcdef): a merge carrying a resolution or an edit
 merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; }
   [ "$2" != --write-tree ] || cat "$NOTES_FIXTURE/merge.tree" 2>/dev/null || echo 0123456789abcdef ;;
-# after-merge: the base's .agent-land/after-merge (none when absent); any other show prints nothing
+# after-merge: the base's .agent-land/after-merge (none when absent); show.<rev>:<path, / as _>: any other file (nothing when absent)
 # role-targets: the merged commit's .agent-land/role-targets (none when absent)
 show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2>/dev/null || exit 128 ;;
-  *:.agent-land/role-targets) cat "$NOTES_FIXTURE/role-targets" 2>/dev/null || exit 128 ;; esac ;;
+  *:.agent-land/role-targets) cat "$NOTES_FIXTURE/role-targets" 2>/dev/null || exit 128 ;; *) cat "$NOTES_FIXTURE/show.${2//\//_}" 2>/dev/null || true ;; esac ;;
 # tree/: the files of the commit git archive packs (an empty tar when absent)
 archive) mkdir -p "$NOTES_FIXTURE/tree"; out=-; [ "$3" != -o ] || out=$4; tar -C "$NOTES_FIXTURE/tree" -cf "$out" . ;;
 # diff.status: what `git diff --name-status` prints (nothing when absent)
@@ -228,7 +228,8 @@ archive) mkdir -p "$NOTES_FIXTURE/tree"; out=-; [ "$3" != -o ] || out=$4; tar -C
 # --name-only (the files a reviewed head's merges moved: ancestry's reviewed_files_kept): the files of the PR, so a merge the
 # author resolved by hand changes a file the review read; base.diff: the files HEAD and the base differ by (nothing when absent).
 # <merge base> HEAD is catch-up's own_files, which head.files below answers.
-diff) case "$*" in *' 5eedbase5eedbase HEAD') ;; *' --name-only '*)
+# --diff-filter=D (the overlay gate's read of the files a landing deletes, docs::gone): none, as this PR deletes no file.
+diff) case "$*" in *' --diff-filter=D '*) exit 0 ;; *' 5eedbase5eedbase HEAD') ;; *' --name-only '*)
   case "${*: -1}" in origin/main) cat "$NOTES_FIXTURE/base.diff" 2>/dev/null ;; *) echo .local/lib/judge.sh ;; esac; exit 0 ;; esac
   # --no-renames -U0 --no-color is the overlay gate's read of the definitions a landing deletes (docs::gone); overlay.patch answers it
   case "$*" in *' --no-renames -U0 --no-color '*) cat "$NOTES_FIXTURE/overlay.patch" 2>/dev/null; exit 0 ;; esac
@@ -481,8 +482,8 @@ vitem() {
   [ $# -eq 0 ] || fm "$s" "$@"
 }
 merges() { grep -c 'pr merge' "$LOG" || true; }
-# review_json <state> <description> -> the head's one commit status, in pr-ci.sh's REVIEW_CONTEXT
+# review_json <state> <description> -> the head's one commit status, in agent-core pr_ci/defaults.conf REVIEW_CONTEXT
 review_json() {
-  jq -nc --arg s "$1" --arg d "$2" --arg c "$(sed -n 's/^export REVIEW_CONTEXT=//p' "$REPO_ROOT/.local/lib/pr-ci.sh")" \
+  jq -nc --arg s "$1" --arg d "$2" --arg c "$(sed -n 's/^REVIEW_CONTEXT=//p' "$REPO_ROOT/.local/src/fleet/src/pr_ci/defaults.conf")" \
     '[{state: $s, context: $c, description: $d}]' >"$NOTES_FIXTURE/review.json"
 }

@@ -20,6 +20,7 @@ mod helpers;
 mod labs;
 mod registry;
 mod runtime;
+mod systems;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +28,7 @@ use self::helpers::*;
 use self::labs::*;
 use self::registry::*;
 use self::runtime::*;
+use self::systems::*;
 
 /// What the session preflight injects of an anchor, and of its key facts, in bytes: past it the
 /// preflight overflows Claude Code's ~10 KB hook-output cap and reaches the model as a preview.
@@ -69,8 +71,16 @@ impl Report {
 /// The front: every check over MAP (the registry's path when none is given), printed, exit 1 on a FAIL.
 pub(super) fn run(args: &[String]) -> i32 {
     let map = args.first().map_or_else(crate::map_path, PathBuf::from);
-    let types = super::add::project_types().unwrap_or_default();
-    let r = check(&map, &types);
+    let (types, unread) = match super::add::project_types() {
+        Ok(t) => (t, None),
+        Err(e) => (String::new(), Some(e)),
+    };
+    let mut r = check(&map, &types);
+    if let Some(e) = unread {
+        r.fail(format!(
+            "the closed type list is unread, so no type checks: {e}"
+        ));
+    }
     r.lines.iter().for_each(|l| println!("{l}"));
     println!();
     if r.fails > 0 {
@@ -159,6 +169,7 @@ pub(super) fn check(path: &Path, types: &str) -> Report {
     observed(&c, &mut r);
     codes(&c, &mut r);
     targets(&c, &mut r);
+    systems(&c, &mut r);
     gatus(&c, &mut r);
     runtime_keys(&c, &mut r);
     anchors(&c, &mut r);

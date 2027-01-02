@@ -9,10 +9,10 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-  # Run before the stow (or on a phone or Windows host with no clone yet), or zsh, or naming a remote host's clone: none can source the lib.
+  # The rescue for a broken host, run before the stow (or on a phone or Windows host with no clone yet), or zsh, or naming a remote host's clone: none can source the lib.
   ALLOW=(
-    .local/bin/termux-bins
-    .local/bin/termux-fleet-onboard
+    .local/bin/fleet-bootstrap
+    .local/bin/work-deploy
     .local/src/fzf/dev.sh
     .local/src/installation_scripts/bootstrap.sh
     .local/src/installation_scripts/base_functions.sh

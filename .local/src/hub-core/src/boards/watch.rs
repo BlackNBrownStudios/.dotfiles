@@ -2,13 +2,17 @@
 
 use std::path::Path;
 
+use agent_core::seglog::{by_stamp, Log, WATCH_STAMP};
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
 use super::{LANE_HOURS, WATCH_LOG_LINES};
 use crate::session_actions::Runner;
 
-/// One line of `~/.agent/shepherd/watch.log`, written by `fleet-sessions` `transitions()`:
+/// One line of the log `~/.agent/shepherd/watch.log` (`agent_core::seglog`), written by `fleet-sessions` `transitions()`:
 /// `YYYY-MM-DD HH:MM  <target>  new: <BUCKET> (<why>) sid=<id>`, `... <target>  gone sid=<id>`, or
 /// `... <target>  <field> <old> -> <new>[, <field> <old> -> <new>...][ (<why>)]`, where the
 /// reason is present only when the stage changed. Rows from before the id was logged end without
@@ -42,7 +46,7 @@ pub fn parse_transition(line: &str) -> Option<Transition> {
     let ts = parts.next()?.trim();
     let target = parts.next()?.trim();
     let text = parts.next()?.trim();
-    if ts.len() != 16 || target.is_empty() || text.is_empty() {
+    if ts.len() != WATCH_STAMP || target.is_empty() || text.is_empty() {
         return None;
     }
     // Only a new or gone row ends in the id; a change row's last cell is never read for one.
@@ -100,14 +104,12 @@ pub struct Watch {
     pub lanes: Lanes,
 }
 
-/// The last `WATCH_LOG_LINES` of watch.log, oldest first. Only the end is read: the log only
-/// grows (4.8 MB by 2026-11), and a line averages under 100 bytes, so a kilobyte per line kept
-/// covers them with room.
-pub fn transitions(log: &Path) -> Vec<Transition> {
-    let log = crate::fleet::tail(log, WATCH_LOG_LINES as u64 * 1024)
-        .map(|(t, _)| t)
-        .unwrap_or_default();
-    let lines: Vec<&str> = log.lines().collect();
+/// The last `WATCH_LOG_LINES` of watch.log over every machine, oldest first. Only each machine's end
+/// is read: the log only grows (26 MB by 2026-12), and a line averages under 100 bytes, so a kilobyte
+/// per line kept covers them with room.
+pub fn transitions(log: &Log) -> Vec<Transition> {
+    let log = log.tail(WATCH_LOG_LINES as u64 * 1024).unwrap_or_default();
+    let lines = by_stamp(log.lines(), WATCH_STAMP);
     let skip = lines.len().saturating_sub(WATCH_LOG_LINES);
     lines[skip..]
         .iter()
@@ -115,14 +117,14 @@ pub fn transitions(log: &Path) -> Vec<Transition> {
         .collect()
 }
 
-pub fn watch(state: &Path, log: &Path, r: &dyn Runner) -> Watch {
+pub fn watch(state: &Path, log: &Log, r: &dyn Runner) -> Watch {
     let state = super::state(state, r);
     let transitions = self::transitions(log);
     let lanes = lanes(
         &state,
         &transitions,
-        chrono::Utc::now().timestamp_millis(),
-        &chrono::Local,
+        Timestamp::now().as_millisecond(),
+        &TimeZone::system(),
     );
     Watch {
         state,
@@ -166,25 +168,23 @@ struct Building {
 }
 
 /// `ms` (epoch ms) as `HH:MM` in `tz`.
-fn lane_clock<Tz: chrono::TimeZone>(tz: &Tz, ms: i64) -> String {
-    use chrono::Timelike;
-    tz.timestamp_millis_opt(ms)
-        .single()
+fn lane_clock(tz: &TimeZone, ms: i64) -> String {
+    Timestamp::from_millisecond(ms)
+        .map(|t| tz.to_datetime(t))
         .map(|d| format!("{:02}:{:02}", d.hour(), d.minute()))
         .unwrap_or_default()
 }
 
-/// A watch.log local time (`%Y-%m-%d %H:%M` in `tz`) as epoch ms.
-fn lane_at<Tz: chrono::TimeZone>(tz: &Tz, ts: &str) -> Option<i64> {
-    chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M")
-        .ok()
-        .and_then(|n| tz.from_local_datetime(&n).earliest())
-        .map(|d| d.timestamp_millis())
+/// A watch.log local time (`%Y-%m-%d %H:%M` in `tz`) as epoch ms: the first of the two
+/// moments a repeated hour gives.
+fn lane_at(tz: &TimeZone, ts: &str) -> Option<i64> {
+    let local = DateTime::strptime("%Y-%m-%d %H:%M", ts).ok()?;
+    Some(tz.to_timestamp(local).ok()?.as_millisecond())
 }
 
 impl Building {
     /// Ends the open bucket, if any, at `at` as a segment.
-    fn close<Tz: chrono::TimeZone>(&mut self, at: i64, tz: &Tz) {
+    fn close(&mut self, at: i64, tz: &TimeZone) {
         if let Some(key) = self.cur.take() {
             self.lane.segs.push(LaneSeg {
                 a: self.since,
@@ -196,7 +196,7 @@ impl Building {
     }
 
     /// Applies one transition at `at`; a first stage change opens its `from` bucket at `t0`.
-    fn apply<Tz: chrono::TimeZone>(&mut self, tr: &Transition, at: i64, t0: i64, tz: &Tz) {
+    fn apply(&mut self, tr: &Transition, at: i64, t0: i64, tz: &TimeZone) {
         match tr.kind {
             "new" => {
                 self.close(at, tz);
@@ -222,14 +222,7 @@ impl Building {
     }
 
     /// Ends the lane in the bucket `state.json` shows now for session `s`.
-    fn close_live<Tz: chrono::TimeZone>(
-        &mut self,
-        s: &Value,
-        bucket: &str,
-        t0: i64,
-        now: i64,
-        tz: &Tz,
-    ) {
+    fn close_live(&mut self, s: &Value, bucket: &str, t0: i64, now: i64, tz: &TimeZone) {
         self.gone_at = None;
         if self.cur.is_none() {
             // Its first bucket starts where its age says; one after earlier segments, where the last ended.
@@ -287,12 +280,7 @@ impl LaneBook {
 /// `state.json` shows now. A session whose first change in the window is a stage change was in
 /// that change's `from` bucket before it. `now` is epoch ms and `tz` the zone watch.log's local
 /// times were written in.
-pub fn lanes<Tz: chrono::TimeZone>(
-    state: &Value,
-    transitions: &[Transition],
-    now: i64,
-    tz: &Tz,
-) -> Lanes {
+pub fn lanes(state: &Value, transitions: &[Transition], now: i64, tz: &TimeZone) -> Lanes {
     let t0 = now - LANE_HOURS * 3_600_000;
     let mut book = LaneBook::default();
     for tr in transitions {

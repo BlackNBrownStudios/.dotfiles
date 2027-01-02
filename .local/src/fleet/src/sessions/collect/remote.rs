@@ -1,17 +1,17 @@
 //! The worker rows of a pass: every fleet worker's panel rows, read in one walk of the roster
 //! (FLEET_HOSTS_JSON when the caller holds it, else `hosts::list`), less this machine
-//! (FLEET_HOST). Each peer's `fleet-host-panel <name>` starts at once and each is read in roster
-//! order; the ssh glue stays in fleet-hosts.sh, as `hosts.rs` says. A peer's exit code decides its
+//! (FLEET_HOST). Each peer's ssh call (`worker_rows::call`) starts at once and each is read in
+//! roster order. A peer's exit code decides its
 //! rows: 0 hands them on; 3 hands them on too and marks the pass blind (`agent-panel@<host>` in
 //! CACHE/unreadable, `+` in CACHE/blind); any other drops them and writes `{host, why}` to
-//! CACHE/silent. PANEL_SECS is fleet-hosts.sh's `_FH_PANEL_SECS`, named in
+//! CACHE/silent. `panel_secs` bounds the read there, and is named in
 //! a why. Every row read is published (`hosts::panel_publish`), each peer not at 0 silent in it; a
 //! publish that fails says so on stderr and the walk goes on. With FLEET_SESSIONS_PROFILE set,
 //! each peer appends `remote@<host>\t<wall ms>\t<cpu ms>` there, as `super::Prof` does, its CPU
 //! the peer's own (wait4's rusage), since the row shards reap children of this process too.
 //!
 //! Each fleet worker's agent-panel lines (the walk is over the
-//! home-config roster, each read through fleet-host-panel), each with the worker in `host` and its target as `<host>@<server>/<session>:<window>`. That
+//! home-config roster), each with the worker in `host` and its target as `<host>@<server>/<session>:<window>`. That
 //! names no tmux server here, so a nudge or a set-option aimed at the row can never land on a local
 //! session that shares its name, and item_of (items.rs) joins it to its queue item by session id alone. A worker
 //! that does not answer (ssh exit 255), or whose agent-panel fails, adds no rows and is one
@@ -25,8 +25,10 @@
 //! in `silent`, which a reader asks itself.
 
 use super::append;
+use crate::host_ssh::{Env, Guard};
 use crate::hosts;
-use fleet_base::json::{self, Value};
+use crate::worker_rows::{self, GAP};
+use fleet_base::json::Value;
 use std::io::Read;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -34,9 +36,6 @@ use std::process::ExitStatus;
 use std::process::{Child, Command, Stdio};
 use std::thread::{Scope, ScopedJoinHandle};
 use std::time::{Duration, Instant};
-
-/// The exit code agent-panel's read gives for a read with a gap: its rows still print.
-const GAP: i32 = 3; // mechanism: agent-panel's exit code, its README's contract
 
 /// Seconds the published rows (hosts.rs panel_publish, worker-panel.json) answer for: the one read
 /// of the workers' sessions each minute, which agent-ask and agent-web read instead of each asking
@@ -52,12 +51,9 @@ pub(super) fn walk(
     panel_secs: &str,
     sink: &mut dyn FnMut(&str),
 ) -> Result<u64, String> {
-    let bin = fleet_base::checkout::local()?
-        .join("bin")
-        .join("fleet-host-panel");
-    let roster = hosts::roster_text();
+    let roster = hosts::roster();
     let me = hosts::this_host();
-    let peers: Vec<String> = json::values(&roster)
+    let peers: Vec<String> = roster
         .iter()
         .map(|h| h.at("name").text())
         .filter(|n| !n.is_empty() && *n != me)
@@ -67,12 +63,12 @@ pub(super) fn walk(
     std::thread::scope(|s| {
         let started: Vec<_> = peers
             .iter()
-            .map(|name| start(s, &bin, name, &roster))
+            .map(|name| start(s, name, panel_secs, &roster))
             .collect();
         for (name, peer) in peers.iter().zip(started) {
             let read = match peer {
                 Ok(peer) => Ok(reap(peer, name, &mut cpu, prof.as_deref().map(Path::new))),
-                Err(e) => Err(format!("could not start {}: {e}", bin.display())),
+                Err(why) => Err(why),
             };
             if !matches!(read, Ok((0, _))) {
                 quiet.push(name.clone());
@@ -97,26 +93,30 @@ pub(super) fn walk(
     Ok(cpu)
 }
 
-/// A started peer: its read, and the thread draining its rows to (rows, wall time).
-type Peer<'s> = (Child, ScopedJoinHandle<'s, (Vec<u8>, Duration)>);
+/// A started peer: its read, the thread draining its rows to (rows, wall time), and the guard its exit
+/// goes through.
+type Peer<'s> = (Child, ScopedJoinHandle<'s, (Vec<u8>, Duration)>, Guard);
 
-/// `fleet-host-panel <name>` started with the roster the caller holds. Its rows drain on a thread of
+/// The call to `name`, found in the roster the caller holds, started. Its rows drain on a thread of
 /// their own, so a full pipe never holds one peer while an earlier one is read; the read ends when
 /// the peer closes its stdout.
 fn start<'s>(
     s: &'s Scope<'s, '_>,
-    bin: &Path,
     name: &str,
-    roster: &str,
-) -> std::io::Result<Peer<'s>> {
+    secs: &str,
+    roster: &[Value],
+) -> Result<Peer<'s>, String> {
+    let (argv, guard) =
+        worker_rows::call(name, secs, roster, &Env::from_env()).map_err(|rc| why(rc, secs))?;
     let t0 = Instant::now();
     let mut ch = fleet_base::spawn(
-        Command::new(bin)
-            .arg(name)
-            .env("FLEET_HOSTS_JSON", roster)
+        Command::new(&argv[0])
+            .args(&argv[1..])
             .stdin(Stdio::null())
-            .stdout(Stdio::piped()),
-    )?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .map_err(|e| format!("could not start {}: {e}", argv[0]))?;
     let mut out = ch.stdout.take();
     let reader = s.spawn(move || {
         let mut buf = Vec::new();
@@ -125,13 +125,13 @@ fn start<'s>(
         }
         (buf, t0.elapsed())
     });
-    Ok((ch, reader))
+    Ok((ch, reader, guard))
 }
 
 /// One peer's exit code and rows, once it ends, its CPU added to `cpu` and, with `prof` set, its
 /// `prof` line written.
 fn reap(peer: Peer<'_>, name: &str, cpu: &mut u64, prof: Option<&Path>) -> (i32, String) {
-    let (ch, reader) = peer;
+    let (ch, reader, guard) = peer;
     let (buf, wall) = reader.join().unwrap_or_default();
     let (rc, used) = wait_cpu(&ch).map_or((127, 0), |(st, used)| {
         (
@@ -139,11 +139,17 @@ fn reap(peer: Peer<'_>, name: &str, cpu: &mut u64, prof: Option<&Path>) -> (i32,
             used,
         )
     });
+    // Its own wall time: the walk reads peers in turn, so the time until this read counts the others' too.
+    let rc = guard.leave(rc, wall);
     if let Some(p) = prof {
         profile(p, name, wall.as_millis(), used);
     }
     *cpu += used;
-    (rc, String::from_utf8_lossy(&buf).into_owned())
+    let rows: String = worker_rows::named(name, &String::from_utf8_lossy(&buf))
+        .iter()
+        .map(|r| r.to_json() + "\n")
+        .collect();
+    (rc, rows)
 }
 
 #[repr(C)]
@@ -213,7 +219,7 @@ fn settle(
 }
 
 /// Why a peer that exited `rc` (not 0 or 3) shows no rows: ssh exits 255 when the host does not
-/// answer, 124 is fleet_host_panel's timeout, and any other code is agent-panel's own failure.
+/// answer, 124 is the call's timeout on the worker, and any other code is agent-panel's own failure.
 fn why(rc: i32, panel_secs: &str) -> String {
     match rc {
         255 => "did not answer".to_string(),
@@ -224,6 +230,7 @@ fn why(rc: i32, panel_secs: &str) -> String {
 
 /// The `prof` line for one peer, appended to the profile file; a write that fails drops it.
 fn profile(p: &Path, host: &str, wall_ms: u128, cpu_ms: u64) {
+    // lossy: a profile line, no state.
     let _ = append(p, &format!("remote@{host}\t{wall_ms}\t{cpu_ms}"));
 }
 
@@ -236,5 +243,34 @@ mod tests {
         assert_eq!(why(255, "45"), "did not answer");
         assert_eq!(why(124, "45"), "ran past 45s");
         assert_eq!(why(127, "45"), "ran agent-panel, which exited 127");
+    }
+
+    /// A peer our deadline ended did not answer, and marks its worker, so the run's next read skips it;
+    /// the worker's own 124, sooner than that, keeps its reason and marks nothing (ar-646).
+    #[test]
+    fn a_read_past_the_ssh_deadline_marks_its_worker_and_a_sooner_124_does_not() {
+        let d = std::env::temp_dir().join(format!("remote-wedged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let roster =
+            fleet_base::json::values("{\"name\":\"razer\",\"dest\":\"kb@razer\",\"port\":22}\n");
+        let e = Env {
+            deadline: 50,
+            wedged_dir: Some(d.clone()),
+            ..Env::default()
+        };
+        let read = |secs: u64| {
+            let (_, guard) = worker_rows::call("razer", "45", &roster, &e).unwrap();
+            let ch = fleet_base::spawn(Command::new("sh").args(["-c", "exit 124"])).unwrap();
+            std::thread::scope(|s| {
+                let wall = s.spawn(move || (Vec::new(), Duration::from_secs(secs)));
+                reap((ch, wall, guard), "razer", &mut 0, None).0
+            })
+        };
+        assert_eq!(read(45), 124);
+        assert!(!d.join("kb@razer").exists());
+        assert_eq!(read(50), 255);
+        assert!(d.join("kb@razer").exists());
+        assert!(worker_rows::call("razer", "45", &roster, &e).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

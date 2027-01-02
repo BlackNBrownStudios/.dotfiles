@@ -27,9 +27,13 @@ key = next((s for s in steps if s.get("id") == "key"), {}).get("run", "")
 for m in ("key", "fronts"):
     if f".github/actions/fleet-bin/fleet-bin.sh {m}" not in key:
         print(f"queue-bin-save's key step does not run fleet-bin.sh {m}")
-cache = [s for s in steps if s.get("uses") == "./.github/actions/cargo-cache" and s.get("with", {}).get("name") == "fleet-bin"]
+cache = [s for s in steps if s.get("uses") == "./.github/actions/cargo-cache" and s.get("with", {}).get("name") == "${{ matrix.name }}"]
+legs = jobs["queue-bin-save"].get("strategy", {}).get("matrix", {}).get("include", [])
+if [(l["set"], l["name"], l["artifact"]) for l in legs] != [("fronts", "fleet-bin", "fleet-bin"), ("notes", "notes-bin", "test-bin")] \
+        or jobs["queue-bin-save"].get("env", {}).get("FLEET_BIN_SET") != "${{ matrix.set }}":
+    print("queue-bin-save does not copy the fronts and notes, each under its own set")
 if [s.get("with", {}).get("mode", "restore") for s in cache] != ["restore", "save"]:
-    print("queue-bin-save does not restore then save fleet-bin through cargo-cache")
+    print("queue-bin-save does not restore then save each set through cargo-cache")
 for s in cache:
     w = s["with"]
     if w.get("key") != "${{ steps.key.outputs.key }}" or w.get("paths") != "${{ steps.key.outputs.paths }}":
@@ -64,9 +68,8 @@ if "fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)" in loop:
 else:
     m = re.search(r"for b in ([^;]+); do", loop)
     checked = sorted(m.group(1).split()) if m else []
-def up(job):
-    s = next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact")
-             or s.get("with", {}).get("name") == "fleet-bin-base")
+def up(job, artifact):
+    s = next(s for s in jobs[job]["steps"] if s.get("with", {}).get("name") == artifact)
     path = s["with"].get("path", s["with"].get("paths")).strip()
     step = next((s for s in jobs[job]["steps"] if s.get("id") == "fronts"), {}).get("run", "")
     if path == "${{ steps.fronts.outputs.paths }}" and "fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)" in step \
@@ -75,8 +78,8 @@ def up(job):
     if path == "${{ steps.match.outputs.paths }}":
         return checked
     return sorted(l.strip().rsplit("/", 1)[-1] for l in path.splitlines() if l.strip())
-print(" ".join(up("queue-bin")) or "none")
-print(" ".join(up("queue-bin-base")) or "none")
+print(" ".join(up("queue-bin", "fleet-bin")) or "none")
+print(" ".join(up("queue-bin-base", "fleet-bin-base")) or "none")
 print(" ".join(checked) or "none")
 print(" ".join(fronts) or "none")
 PY

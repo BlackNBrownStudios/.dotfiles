@@ -6,17 +6,16 @@
 # fleet-bench and fleet-dispatch. Pinned by tests/unit/origin_repo.bats.
 # And the one test of which forge is a checkout's canonical one (fleet-dispatch, fleet-bench),
 # and the one way a headless runner reaches a GitHub origin (github_over_https) or a worker a Forgejo
-# one with its bot token (so_forgejo_git_env: wt; the fleet bins use forge::token_git_env), both at once for one command
+# one with its bot token (so_forgejo_git_env: wt; the fleet bins use git_creds::forgejo_env), both at once for one command
 # (host_creds: wt, dotfiles-autopull), the one fetch of wt and agent-land (repo_fetch), and the remote a
 # checkout lands on, so_forge_remote (agent-land, project-map, fleet-dispatch, project-stage-check).
-# The forge rules (forge_*, so_forgejo_hosts, so_forge_remote) are one-line calls of
+# The forge rules (forge_*, so_forgejo_hosts, so_forge_remote, so_forgejo_auth/get) are one-line calls of
 # fleet-forge (fleet_forge), found beside this file, so they answer only where it is sourced from disk,
 # never from text sent to a worker.
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
 # from a linked worktree) and is_linked_checkout (whether it is a linked worktree). sessionizer.sh,
 # tmx/worlds.rs, agent-ask, dotfiles-autopull, fleet-bench,
-# fleet-dispatch and fleet-worker-panel.sh read them here. fleet-worker-panel.sh runs on a worker
-# from text, so fleet_host_panel sends this file ahead of it.
+# and fleet-dispatch read them here.
 
 # name_remote <dir> -> the remote that names <dir>'s repo: its only remote, else origin (agent-core's
 # forge::remote::name_remote). A home-config clone has only `forgejo`, so reading `origin` there named
@@ -110,17 +109,10 @@ origin_on_github() {
 }
 
 # store_name <host> <owner/repo> -> the PR store's key of a repo (`schedules-sync repos`): owner/repo on
-# GitHub (host_is_github), host/owner/repo anywhere else. The one host rule: git-release.sh,
+# GitHub (host_is_github), host/owner/repo anywhere else. The one host rule: agent-core git-release,
 # fleet-sessions and agent-land all build the key through it. A Forgejo host that is
 # an alias of the store's is mapped by agent-core forge::remote store_key, the caller's step.
 store_name() { if host_is_github "$1"; then printf '%s\n' "$2"; else printf '%s/%s\n' "${1,,}" "$2"; fi; }
-
-# origin_store_name <dir> -> store_name of <dir>'s origin remote; nothing and rc 1 with no origin.
-origin_store_name() {
-  local repo host
-  repo=$(origin_repo "$1") && host=$(origin_host "$1") || return 1
-  store_name "$host" "$repo"
-}
 
 # fleet_forge <verb> [args...] -- the Forgejo client, one copy of its rules: the fleet crate's
 # fleet-forge bin over agent-core's forge module (its verbs: .local/src/fleet/src/forge.rs). Every
@@ -134,7 +126,7 @@ origin_store_name() {
 # an unbuilt client sent home-config's work to its GitHub mirror (agent-core wt trunk-remote, ar-3218).
 # Each process reads its own token: one from the environment never skips so_forgejo_auth's host check. It
 # starts empty here, in the file that reads it, so a lib loaded on first call (agent-queue's lazy_lib)
-# cannot read it before forge-pr.sh loads (ar-10310).
+# cannot read it before so_forgejo_auth sets it (ar-10310).
 SO_FORGEJO_TOKEN=""
 fleet_forge() (
   bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-forge"
@@ -159,12 +151,8 @@ forge_marked() { fleet_forge marked "$1"; }
 # else the main checkout's directory name. forge-guard.py's repo_name is the same rule.
 forge_repo_name() { fleet_forge repo-name "$1"; }
 
-# forge_failover_file <checkout> -> the path of the repo's failover state file. Its one writer is
-# forge-failover; it exists exactly while the repo lands on GitHub.
-forge_failover_file() { fleet_forge failover-file "$1"; }
-
 # forge_canonical <checkout> -- exit 0 when the repo's canonical forge is Forgejo: it commits the
-# mirror workflow and forge-failover is not on. With failover on, every reader (agent-land,
+# mirror workflow and `agent-core forge failover` is not on. With failover on, every reader (agent-land,
 # forge-guard, fleet-dispatch, project-map) sees a GitHub repo.
 forge_canonical() { fleet_forge canonical "$1"; }
 
@@ -178,6 +166,22 @@ so_forgejo_hosts() { fleet_forge hosts; }
 # marker, forge_canonical, or its name_remote is on a host so_forgejo_hosts lists). rc 1: GitHub (or any
 # other origin). rc 2: Forgejo-canonical, but no remote is on a listed host.
 so_forge_remote() { fleet_forge forge-remote "$1"; }
+
+# so_forgejo_auth HOST/OWNER/REPO - may the token go to this repo's host, and is it read? Sets
+# SO_FORGEJO_TOKEN (once per process, from forgejo-token; fleet_forge hands it to every later call) and,
+# on a failure, SO_FORGEJO_ERR (rc 1 = no token or the read failed, rc 2 = the host is not listed).
+so_forgejo_auth() {
+  local out rc=0
+  out=$(fleet_forge auth "$1" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then SO_FORGEJO_TOKEN=$out; else SO_FORGEJO_ERR=$out; fi
+  return "$rc"
+}
+
+# so_forgejo_get HOST/OWNER/REPO PATH [CURL ARG...] - one authed API call; on an HTTP error it fails and
+# still prints the body, which carries Forgejo's reason (.message). A plain-text 403 "Forbidden" is the
+# proxy in front (the CrowdSec bouncer), so the call is sent again with doubling waits, and still
+# refused, stderr names the proxy (agent-core forge/api.rs Client::get).
+so_forgejo_get() { fleet_forge get "$@"; }
 
 # github_over_https -- route this process's git traffic for github.com over HTTPS, so the gh
 # credential helper (its token is in ~/.config/gh/hosts.yml, readable with nobody logged in)
@@ -218,54 +222,11 @@ host_creds() {
     "$@")
 }
 
-# repo_fetch <dir> <secs> <fetch-arg>... -- the one git fetch of wt and agent-land: `git fetch <fetch-arg>...`
-# in <dir>, killed after <secs> (0: no bound). It runs over the caller's credentials: wt wraps it in host_creds, and
-# agent-land sets its own for the whole process (github_over_https, so_forgejo_auth).
-# Fetches of one repo take turns on fetch-<repo>.lock in wt's lock dir, <repo> named from the git dir all its
-# worktrees share, as wt names a repo, so a fetch in one worktree waits on any other. A fetch that still lost a
-# ref-lock race ("cannot lock ref ... is at X but expected Y"; with no flock, macOS, nothing takes turns) runs
-# once more, which reads the new value and fetches the rest (ar-3220). Why: `wt new` lets the repo lock go at its
-# slot claim, so a dispatch round runs several fetches at once and four lost the race twice (ar-4935), and
-# agent-land's raw fetches beside them failed a landing of #5917 on "cannot lock ref" (2026-12-15, ar-9875).
-# On a failure it prints git's cause, its first fatal: or error: line (else its last line: a refused key, a 401,
-# no route, a timeout), and returns 1. A fetch that succeeds prints nothing and passes any warning git printed
-# on to stderr. git gets fd 9 closed, so a detached auto-gc it spawns does not hold the turn. A turn not had in
-# REPO_FETCH_LOCK_WAIT seconds (120, wt's own fetch bound, so only a fetch with no bound or a hung one holds it
-# longer) is skipped with a note on stderr, and the fetch runs as with no flock: a stalled fetch elsewhere never
-# stalls a landing.
-repo_fetch() {
-  local dir="$1" secs="$2" err rc name lockdir bound=()
-  local wait=${REPO_FETCH_LOCK_WAIT:-120} # mechanism: past it the fetch runs anyway, so it rejects nothing
-  shift 2
-  [ "$secs" = 0 ] || bound=(timeout "$secs")
-  name=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || name=$dir
-  name=${name%/}
-  name=${name%/.git}
-  name=${name##*/}
-  name=${name#.}
-  name=${name//./_} # wt's repo name rule (panel_session_name)
-  lockdir=${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}
-  mkdir -p "$lockdir" 2>/dev/null
-  {
-    ! command -v flock >/dev/null 2>&1 || flock -w "$wait" 9 ||
-      echo "repo_fetch: no turn on fetch-$name.lock in ${wait}s, so $dir fetches without one" >&2
-    for _ in 1 2; do
-      rc=0
-      err=$("${bound[@]}" git -C "$dir" fetch -q "$@" 2>&1 >/dev/null 9>&-) || rc=$?
-      if [ "$rc" -eq 0 ]; then
-        [ -z "$err" ] || printf '%s\n' "$err" >&2
-        return 0
-      fi
-      case "$err" in *'cannot lock ref'*'but expected'*) ;; *) break ;; esac
-    done
-    if [ "$rc" -eq 124 ]; then
-      echo "timed out after ${secs}s"
-    else
-      printf '%s\n' "$err" | awk '/^(fatal|error):/ && f == "" { f = $0 } NF { l = $0 } END { print (f != "" ? f : l) }'
-    fi
-    return 1
-  } 9>"$lockdir/fetch-$name.lock"
-}
+# repo_fetch <dir> <secs> <fetch-arg>... -- the one git fetch of wt and agent-land: `agent-core forge fetch` (fleet
+# forge_pr/fetch.rs holds its rules: turns on wt's fetch-<repo>.lock, one retry of a lost ref-lock race, git's cause
+# on stdout and rc 1 on a failure, a note on stderr for a turn not had in REPO_FETCH_LOCK_WAIT). It runs over the
+# caller's credentials: wt wraps it in host_creds, and agent-land sets its own for the whole process.
+repo_fetch() { "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-core" forge fetch "$@"; }
 
 # so_forgejo_git_env - on a fleet worker, have this process's git answer each so_forgejo_hosts host
 # with the worker's bot token (forgejo-token), for the clones and fetches a checkout's own config

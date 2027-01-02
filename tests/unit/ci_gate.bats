@@ -160,7 +160,7 @@ EOF
   assert_success
   assert_output "$(printf '%s\n' 'fast 3' 'rust 2')"
   run matrices "$WF" merge_group
-  assert_line 'fast 30'
+  assert_line 'fast 13'
   # Negative control: a matrix read from another job's output is named.
   sed '/^  fast:$/,/^    steps:/ s/^        shard: .*/        shard: ${{ fromJSON(needs.image.outputs.shards) }}/' "$WF" >"$BATS_TEST_TMPDIR/computed.yml"
   run matrices "$BATS_TEST_TMPDIR/computed.yml" pull_request
@@ -180,7 +180,6 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   local shards s
   cd "$BATS_TEST_DIRNAME/../.."
   shards=$(sed -nE "s/^        shard: .*\|\| '(.*)'\) \}\}$/\1/p" "$WF" | jq -r '.[]')
-  [ "$(grep -c . <<<"$shards")" -eq 30 ] || fail "not the 30 shards: $shards"
   while read -r s; do shard_files merge_group "$s"; done <<<"$shards" | sort >"$BATS_TEST_TMPDIR/dealt"
   run diff "$BATS_TEST_TMPDIR/dealt" <(git ls-files 'tests/unit/*.bats' 'tests/integ/*.bats' | sed 's#^tests/##' | sort)
   assert_success
@@ -247,7 +246,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   assert_output "$(printf '%s\n' $auto integ/dotfiles_drift.bats | sort)"
 }
 
-# A new test that names a pinned path (sources forge-pr.sh, runs forge-pr) and is not pinned to it would run
+# A new test that names a pinned path (sources a pinned lib, runs a pinned bin) and is not pinned to it would run
 # only in the merge queue, as agent_land did for #7249 (ar-11991): every fast-tier file naming a pinned
 # path's basename as a word in its code is one of its targets, or a `!` one that only stubs it. A test that reaches it only through a helper is listed by hand.
 @test "every fast-tier file that names a pinned path is pinned to it" {
@@ -305,34 +304,34 @@ EOF
   local ev tests='tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
   run rust_parts "$WF" pull_request
   assert_success
-  assert_output "$tests"$'\n''lint: RUST_TESTS=0'
+  assert_output "$tests"$'\n''lint: RUST_TESTS=0 MAC_CHECK=1'
   # Off a pull request clippy takes each crate alone: the shared run hides a feature only another crate turns on.
   run rust_parts "$WF" merge_group
   assert_success
-  assert_output "$tests"$'\n''lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1'
+  assert_output "$tests"$'\n''lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1 MAC_CHECK=1'
   # Only a part that builds for both saves: the other's dependencies would be missing from every later restore.
   for ev in schedule workflow_dispatch; do
     run rust_parts "$WF" "$ev"
     assert_success
-    assert_output 'all: CLIPPY_PER_CRATE=1 [Phone render harness] [Tilecast schema] [Save cargo]'
+    assert_output 'all: CLIPPY_PER_CRATE=1 MAC_CHECK=1 [Phone render harness] [Tilecast schema] [Save cargo]'
   done
   # Negative controls: one serial part on a pull request (it would save too), no clippy in any part, and a save from a part are each seen.
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"all\"]'/" "$WF" >"$BATS_TEST_TMPDIR/serial.yml"
   run rust_parts "$BATS_TEST_TMPDIR/serial.yml" pull_request
-  assert_output 'all: everything [Phone render harness] [Tilecast schema] [Save cargo]'
+  assert_output 'all: MAC_CHECK=1 [Phone render harness] [Tilecast schema] [Save cargo]'
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"tests\"]'/" "$WF" >"$BATS_TEST_TMPDIR/nolint.yml"
   run rust_parts "$BATS_TEST_TMPDIR/nolint.yml" pull_request
   assert_output 'tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
   sed "s/'\[\"all\"\]'/'[\"tests\", \"lint\"]'/; s/ && matrix.part == 'all'//" "$WF" >"$BATS_TEST_TMPDIR/partsave.yml"
   run rust_parts "$BATS_TEST_TMPDIR/partsave.yml" schedule
-  assert_line 'lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1 [Save cargo]'
+  assert_line 'lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1 MAC_CHECK=1 [Save cargo]'
   # And a workflow that lost the per-crate setting.
   sed '/^          PER_CRATE: /d' "$WF" >"$BATS_TEST_TMPDIR/shared.yml"
   run rust_parts "$BATS_TEST_TMPDIR/shared.yml" merge_group
-  assert_line 'lint: RUST_TESTS=0'
+  assert_line 'lint: RUST_TESTS=0 MAC_CHECK=1'
 }
 
-@test "every tests.yml job but the hosted queue-bin, fast and lint runs where the one &pool or &job-pod anchor says" {
+@test "every tests.yml job but the hosted queue-bin, fast, lint and rust runs where the one &pool or &job-pod anchor says" {
   run runs_on "$WF"
   assert_success
   [[ "$output" == *"&pool "* ]] || fail "no job defines the &pool anchor: $output"
@@ -489,8 +488,8 @@ image_faults() {
   sed "/^  queue-bin-base:\$/,/^  [a-z]/ s/^      image: .*/      image: debian:trixie-slim/" "$WF" >"$BATS_TEST_TMPDIR/foreign.yml"
   run image_faults "$BATS_TEST_TMPDIR/foreign.yml"
   assert_output 'queue-bin-base: no job container from the image job'
-  # A job on a set of its own is held to it too: rust loading the image on its dind pod again.
-  sed '/^  rust:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/dind.yml"
+  # rust loads the image itself only because it is GitHub-hosted too: back on a pod, it is named (ar-10888).
+  sed '/^  rust:$/,/^  [a-z]/ s/^    runs-on: .*/    runs-on: *pool/' "$WF" >"$BATS_TEST_TMPDIR/dind.yml"
   run image_faults "$BATS_TEST_TMPDIR/dind.yml"
   assert_output 'rust: no job container from the image job'
   # queue-bin loads the image itself only because it is GitHub-hosted: moved to a pod, it is named.
@@ -1091,7 +1090,7 @@ cancels_by() {
 # queue_safe <file>...: tests.yml never cancels a merge queue run, and every cache save there and
 # in the bats-vendor action that skips a pull request skips a merge queue run too.
 # The ui job, off pull requests too, saves no cache.
-UI_IF="    if: \${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' }}"
+UI_IF="    if: \${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' && !inputs.fronts-only }}"
 queue_safe() {
   grep -qF "cancel-in-progress: \${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}" "$1" || return 1
   ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'" | grep -vxF -e "$UI_IF"
@@ -1389,7 +1388,7 @@ print(*sorted(k for k in kinds if "${{" not in k), "")' "$WF")
   assert_output 0
   run grep -cE '^ +credentials: &registry-login$' "$WF"
   assert_output 1
-  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin-base, ui, rust, fail-before) on the anchor"
+  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin-base, ui, fail-before) on the anchor"
   # An empty password is "Unexpected value" at template time; the fallback keeps it non-empty.
   run grep -cE '^ +password: ' "$WF"
   assert_output 1

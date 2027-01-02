@@ -137,9 +137,7 @@ fn sensor_root(key: &str, default: &str) -> PathBuf {
 pub fn cli(args: &[String]) -> i32 {
     // tctl reads sysfs only, so it needs none of the record's store or state paths.
     if args.first().map(String::as_str) == Some("tctl") {
-        let hwmon = sensor_root("BOOT_CAUSE_HWMON", "/sys/class/hwmon");
-        let thermal = sensor_root("BOOT_CAUSE_THERMAL", "/sys/class/thermal");
-        println!("{}", read_tctl(&hwmon, &thermal));
+        println!("{}", tctl());
         return 0;
     }
     let cfg = match Cfg::from_env() {
@@ -222,6 +220,15 @@ fn glob(dir: &Path, prefix: &str) -> Vec<PathBuf> {
         .collect();
     names.sort_by(|a, b| fleet_base::ere::collate(a, b));
     names.into_iter().map(|n| dir.join(n)).collect()
+}
+
+/// [`read_tctl`] under this machine's sysfs roots, the env's when a test sets them.
+pub(crate) fn tctl() -> String {
+    let hwmon = sensor_root("BOOT_CAUSE_HWMON", "/sys/class/hwmon");
+    read_tctl(
+        &hwmon,
+        &sensor_root("BOOT_CAUSE_THERMAL", "/sys/class/thermal"),
+    )
 }
 
 /// The one CPU temperature reader (`boot-cause tctl`, which cpu-temp.sh's `read_tctl` runs): Tctl from the k10temp hwmon (AMD), else the hottest thermal zone,
@@ -406,7 +413,8 @@ fn cmd_sample(c: &Cfg) -> Result<(), String> {
     ])
     .to_json();
     let log = c.state.join("samples.log");
-    let old = fs::read_to_string(&log).unwrap_or_default();
+    let old = crate::store::read_or_set_aside(&log)
+        .ok_or_else(|| format!("cannot read {}", log.display()))?;
     let body = format!("{}{line}\n", tail(&old, SAMPLE_KEEP - 1));
     agent_core::files::replace(&log, body)
         .map_err(|e| format!("cannot write {}: {e}", log.display()))

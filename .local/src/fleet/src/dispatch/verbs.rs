@@ -2,14 +2,14 @@
 //! call to `store` (cli.rs) or to one of [`VERBS`].
 //! The read verbs (P222: `verdicts`, `report`, `item-tier` and `stopped`) live here:
 //! each loads the dispatch conf (dispatch_conf.rs), reads the files its bash did, and prints what reads.rs
-//! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
+//! computes. adopt-prs and validate (adopt.rs, stage.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
 //! and covered are P256's (stats.rs, covered.rs); serve-events is events.rs; the ladder verbs are P220's (ladder.rs,
 //! runend.rs, rollup_pass.rs, direct.rs); run-oomed is hostlive.rs; the trainee verbs are P225's (trainee_verbs.rs); promote is
 //! P270's (promote.rs).
 
 use super::reads;
-use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
+use crate::dispatch_conf::{verdicts_file, verdicts_read, Conf, EX_CONFIG};
 use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use crate::front::Verb;
 use crate::stage_hold::{stage_held, stage_line, stages, HOLD_BIN};
@@ -25,7 +25,8 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("record", crate::dispatch::record::verb),
     ("stopped", stopped),
     ("adopt-prs", crate::dispatch::adopt::verb),
-    ("validate", crate::dispatch::validate::verb),
+    ("validate", crate::dispatch::stage::verb),
+    ("stage-finish", crate::dispatch::stage_finish::verb),
     // kit, which a fleet worker answers for the dispatching machine (worker), and hosts, which
     // reads the last probe's snapshot, or every worker now (entry.rs hosts_live_verb).
     ("kit", crate::dispatch::worker::kit),
@@ -124,12 +125,13 @@ pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
         say("fleet-dispatch", &e);
         EX_CONFIG
     };
-    let Ok(text) = std::fs::read(file.unwrap_or_else(verdicts_file)) else {
+    let text = verdicts_read(&file.unwrap_or_else(verdicts_file)).map_err(refuse)?;
+    if text.is_empty() {
         return Ok(Vec::new());
-    };
+    }
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
     let cut = Some((fleet_base::clock::now() - DISPATCH_SKIP_TTL_HOURS * 3600) as f64);
-    super::records::latest_verdicts(&String::from_utf8_lossy(&text), tries, cut).map_err(|e| {
+    super::records::latest_verdicts(&text, tries, cut).map_err(|e| {
         say("fleet-dispatch", &e);
         1
     })

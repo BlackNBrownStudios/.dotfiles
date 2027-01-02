@@ -235,9 +235,28 @@ OUT
 
 
 # 2026-12-08: about 12 PR_CLOSED_UNMERGED closes carried no end_reason, so fleet-bench counted them uncaused (ar-8501).
-@test "reap: an item whose PR closed unmerged and whose run no classifier read closes failed with end_reason stopped" {
+# ar-13462: ar-12468's #7696, closed as its land brief says for the merged #7841, was stamped failed the same way;
+# ar-13211's #8158, whose replacement #8173 was still open, is the NEGATIVE CONTROL.
+@test "reap: an item whose PR closed unmerged and whose run no classifier read closes failed with end_reason stopped, and one a merged PR superseded closes landed_by_other" {
   pr_item CLOSED
+  started_item sup ''
+  agent-queue set sup pr=o/game#14 >/dev/null
+  local n by
+  for n in 12:15 14:13; do
+    by=${n#*:} n=${n%:*}
+    printf 'CLOSED -\n' > "$NOTES_FIXTURE/pr.$n"
+    jq -n --arg b "superseded by #$by: the same gate there. Branch kept." '{closedAt: "2026-12-31T17:51:41Z", comments: [{body: $b, createdAt: "2026-12-31T17:51:41Z"}]}' > "$NOTES_FIXTURE/close.$n"
+  done
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.13"; printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.15"
+  gh_script 'case "$*" in
+*"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/close.$3" ;;
+*"--json state "*) cut -d" " -f1 "$NOTES_FIXTURE/pr.$3" ;;
+*) cat "$NOTES_FIXTURE/pr.$3" ;;
+esac'
   run cmd_reap
+  assert_output --partial 'closed queue item sup (landed by o/game#13, which superseded PR o/game#14)'
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-sup.md)
+  assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)|$(qfield "$f" outcome)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok|landed_by_other|unrated|o/game#13|$OID"
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status)" failed
@@ -272,12 +291,13 @@ OUT
   git -C "$SANDBOX/repos/game" remote add github https://github.com/O/game.git
   agent-queue set fix-crash pr=O/game#12 >/dev/null
   printf 'CLOSED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
-  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/pr.state"'
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
   run cmd_reap
   assert_output --partial 'failed queue item fix-crash (PR O/game#12 closed unmerged)'
   [ ! -e "$NOTES_FIXTURE/fj.urls" ] || fail "Forgejo asked for a GitHub ref"
   grep -q '^gh pr view 12 -R O/game ' "$NOTES_FIXTURE/calls.log" || fail "gh not asked for O/game"
-  # the same checkout under forge-failover lands on GitHub; a ref naming its Forgejo remote still reads Forgejo
+  # the same checkout under agent-core forge failover lands on GitHub; a ref naming its Forgejo remote still reads Forgejo
   rm -rf "$SANDBOX/repos/game/.forgejo"
   git -C "$SANDBOX/repos/game" remote set-url forgejo https://git.example.test/f/game.git
   started_item fix-two lab:game-agent-2 run '' 'board:game:fix crash'

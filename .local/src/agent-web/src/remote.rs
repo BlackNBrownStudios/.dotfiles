@@ -1,6 +1,6 @@
 //! A live agent, on a pane here or on a fleet worker. A worker's target is
 //! `<host>@<server>/<session>:<window>`, the form fleet-sessions and state.json carry for a worker's
-//! rows (fleet-hosts.sh `fleet_host_panel`), so it names no tmux server here. One row, one
+//! rows (the fleet crate's sessions/worker_panel.rs), so it names no tmux server here. One row, one
 //! transport: the same argv runs here, or behind `fleet-host-run <host>`, the one ssh path, where
 //! that worker's own agent-panel and tmux act on it. A read never goes over ssh: whether a worker's
 //! pane is a live agent comes from the snapshot the minute record publishes, read by
@@ -17,7 +17,7 @@ use hub_core::session_table::worker_pane;
 use hub_core::transcript::Want;
 
 /// How long one call to a pane may take before it is given up on. ssh ends a dead link on its own
-/// (fleet-hosts.sh `_fh_ssh`); this ends a worker that answers and then hangs, so a request never
+/// (host_ssh.rs); this ends a worker that answers and then hangs, so a request never
 /// waits forever on one.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 

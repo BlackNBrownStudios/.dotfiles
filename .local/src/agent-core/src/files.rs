@@ -1,7 +1,7 @@
 //! File writes the stores share, and the flock with a deadline they take.
 
 use std::fs::{self, File, TryLockError};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -41,9 +41,26 @@ pub fn append(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
         .write_all(text.as_ref())
 }
 
+/// The last `max` bytes of `p`, from the start of a line, and whether that cut anything.
+pub fn tail(p: &Path, max: u64) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut f = File::open(p)?;
+    let from = f.metadata()?.len().saturating_sub(max);
+    let mut out = Vec::new();
+    if from == 0 {
+        f.read_to_end(&mut out)?;
+        return Ok((out, false));
+    }
+    // From the byte before, so a cut that falls on a line's start keeps that line.
+    f.seek(SeekFrom::Start(from - 1))?;
+    f.read_to_end(&mut out)?;
+    let line = out.iter().position(|b| *b == b'\n');
+    Ok((out.split_off(line.map_or(out.len(), |i| i + 1)), true))
+}
+
 /// Whether the write to `path` went through; a failed one is said on stderr, the program's name,
 /// the file and the error, so a caller that carries on past it never loses the write unseen.
-/// A write whose loss is harmless skips this and says why on a `// lossy:` comment on or above it.
+/// A write whose loss is harmless skips this and says why on a `// lossy:` comment on or above it;
+/// `tests/lint-lost-io.py` fails one that does neither.
 pub fn report_write(path: &Path, r: std::io::Result<()>) -> bool {
     let Err(e) = r else { return true };
     let prog = std::env::args().next().unwrap_or_default();
@@ -96,18 +113,25 @@ pub fn temp_beside(file: &Path) -> PathBuf {
 /// reader never sees half of it. The temp is made with `mode`, so it is never wider while it
 /// fills; the chmod after restores any bit the umask took. The temp is removed on any failure.
 pub fn replace_mode(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
-    fill_and_rename(file, bytes, Some(mode), None)
+    fill_and_rename(file, bytes, Some(mode), None, false)
+}
+
+/// [`replace_mode`] with the temp's data fsynced before the rename, for a hand-kept file that is
+/// the only copy: a plain rename after an unclean shutdown can land a 0-byte file (razer, 2026-11-30,
+/// an anchor). The rename itself is not fsynced; a lost rename leaves the old content.
+pub fn replace_durable(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    fill_and_rename(file, bytes, Some(mode), None, true)
 }
 
 /// [`replace`] with the new content's mtime set to `at` before it lands, for a store whose readers
 /// take its mtime as a date (a trimmed feed keeps its old one, a cache its source's).
 pub fn replace_stamped(file: &Path, bytes: &[u8], at: SystemTime) -> std::io::Result<()> {
-    fill_and_rename(file, bytes, None, Some(at))
+    fill_and_rename(file, bytes, None, Some(at), false)
 }
 
 /// The one temp-and-rename: a new temp beside `file` (made with `mode` and chmodded to it when
 /// one is given, else the umask's default as `fs::write` makes it), filled, stamped with `at` when
-/// one is given, renamed over `file`.
+/// one is given, fsynced when `sync`, renamed over `file`.
 #[allow(
     clippy::disallowed_methods,
     reason = "the one temp-and-rename every replace goes through"
@@ -117,6 +141,7 @@ fn fill_and_rename(
     bytes: &[u8],
     mode: Option<u32>,
     at: Option<SystemTime>,
+    sync: bool,
 ) -> std::io::Result<()> {
     let tmp = &temp_beside(file);
     let mut open = fs::OpenOptions::new();
@@ -128,7 +153,11 @@ fn fill_and_rename(
         .open(tmp)
         .and_then(|mut f| {
             f.write_all(bytes)?;
-            at.map_or(Ok(()), |t| f.set_modified(t))
+            at.map_or(Ok(()), |t| f.set_modified(t))?;
+            if sync {
+                f.sync_all()?;
+            }
+            Ok(())
         })
         .and_then(|()| {
             mode.map_or(Ok(()), |m| {
@@ -147,6 +176,16 @@ pub fn replace_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     replace_mode(file, bytes, 0o600)
 }
 
+/// The entry names directly in `dir`, unsorted; empty when it cannot be read.
+pub fn names(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect()
+}
+
 /// `test -s`: something is there and it is not empty.
 pub fn nonempty(p: &Path) -> bool {
     fs::metadata(p).is_ok_and(|m| m.len() > 0)
@@ -156,7 +195,7 @@ pub fn nonempty(p: &Path) -> bool {
 /// reader never sees half of it and two writers at once never share a temp. A new file gets the
 /// umask's default mode; an existing one's mode is not kept (use [`replace_mode`] for that).
 pub fn replace(p: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> {
-    fill_and_rename(p, body.as_ref(), None, None)
+    fill_and_rename(p, body.as_ref(), None, None, false)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

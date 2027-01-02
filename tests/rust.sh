@@ -23,6 +23,11 @@ CLIPPY="${CLIPPY:-1}"
 CLIPPY_PER_CRATE="${CLIPPY_PER_CRATE:-0}"
 # RUST_TESTS=0 skips cargo test: .githooks/pre-push and the rust job's lint part run only the lint steps.
 RUST_TESTS="${RUST_TESTS:-1}"
+# MAC_CHECK=1 also type-checks the crates for macOS, where the mac-mini builds them: a Linux-only module used with no
+# cfg compiled here and held its checkout for hours (ar-13239). It needs no linker, so Linux runs it; the symbols only a
+# link misses are tests/lint.sh rule 19's. tests.yml sets it wherever clippy runs; a push leaves it out, as it is a second compile.
+MAC_CHECK="${MAC_CHECK:-0}"
+MAC_TARGET=aarch64-apple-darwin # tests/Dockerfile's rust stage has its std
 
 # No `-e`: this script runs several gates over several crates and accumulates rc, so one
 # failure must not abort the rest. That makes the explicit `|| exit` on cd load-bearing.
@@ -231,15 +236,20 @@ gate_run() {
 
   if [ "$CLIPPY" = 1 ]; then
     if [ "$CLIPPY_PER_CRATE" = 1 ]; then
-      # One crate per clippy: checks each member, tests included, with only the features it declares.
+      # One crate per clippy: checks each member, tests included, on its own. --all-features so code behind an
+      # opt-in feature (agent-core's md and cli) is linted too; a dependent's clippy lints only its own code.
       for c in "$@"; do
-        cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --quiet -- -D warnings || rc=1
+        cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --all-features --quiet -- -D warnings || rc=1
       done
     else
       # Shared clippy across the group's packages: avoids re-checking shared workspace crates per member.
-      # --all-targets so tests and benches are linted too, not just the bin/lib.
-      cargo_step clippy "$label" clean "${args[@]}" --locked --all-targets --quiet -- -D warnings || rc=1
+      # --all-targets so tests and benches are linted too, not just the bin/lib; --all-features as above.
+      cargo_step clippy "$label" clean "${args[@]}" --locked --all-targets --all-features --quiet -- -D warnings || rc=1
     fi
+  fi
+
+  if [ "$MAC_CHECK" = 1 ]; then
+    cargo_step check "$label ($MAC_TARGET)" clean "${args[@]}" --locked --target "$MAC_TARGET" --quiet || rc=1
   fi
 
   for c in "$@"; do

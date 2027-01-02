@@ -52,7 +52,7 @@ pub fn run(args: &[String]) -> i32 {
 fn with_spin(f: impl FnOnce(PathBuf) -> i32) -> i32 {
     match agent_core::store_write_dir!("spin-down") {
         Ok(d) => f(d),
-        Err(e) => crate::die(TOOL, &format!("{e:#}")),
+        Err(e) => crate::die(TOOL, 2, &format!("{e:#}")),
     }
 }
 
@@ -101,13 +101,22 @@ fn is_session_id(s: &str) -> bool {
     crate::shepherd::marks::session_id(s) && !s.bytes().any(|c| c.is_ascii_uppercase())
 }
 
-/// The project a path belongs to, as the Stop hook resolves it.
+/// The project the Stop hook and `note` file under: `CLAUDE_PROJECT_DIR`, else the directory the
+/// session started in (its own, not the shell's: a session's Bash may run from a scratchpad), else
+/// the cwd.
 pub(crate) fn project() -> String {
-    let dir = crate::env_set("CLAUDE_PROJECT_DIR").unwrap_or_else(|| {
-        std::env::current_dir()
-            .map(|d| d.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    });
+    let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
+    let dir = crate::env_set("CLAUDE_PROJECT_DIR")
+        .or_else(|| {
+            (!sid.is_empty())
+                .then(|| crate::session_registry::start_dir(&sid))
+                .filter(|d| !d.is_empty())
+        })
+        .unwrap_or_else(|| {
+            std::env::current_dir()
+                .map(|d| d.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
     crate::core_cli::project::for_path(crate::registry().as_ref(), &dir)
 }
 
@@ -363,7 +372,7 @@ fn note(draft: &str) -> i32 {
     }
     let dir = match agent_core::store_write_dir!("sessions") {
         Ok(d) => d.join(project()),
-        Err(e) => return crate::die(TOOL, &format!("{e:#}")),
+        Err(e) => return crate::die(TOOL, 2, &format!("{e:#}")),
     };
     let _ = fs::create_dir_all(&dir);
     let note = dir.join(format!(
@@ -372,7 +381,7 @@ fn note(draft: &str) -> i32 {
     ));
     // Two sessions winding down at once each add a whole block, never interleaved lines.
     let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&note) else {
-        return crate::die(TOOL, &format!("cannot open {}", note.display()));
+        return crate::die(TOOL, 2, &format!("cannot open {}", note.display()));
     };
     let _ = f.lock();
     let mut block = Vec::new();
@@ -384,7 +393,7 @@ fn note(draft: &str) -> i32 {
         block.push(b'\n');
     }
     if let Err(e) = f.write_all(&block) {
-        return crate::die(TOOL, &format!("cannot write {}: {e}", note.display()));
+        return crate::die(TOOL, 2, &format!("cannot write {}: {e}", note.display()));
     }
     println!("{}", note.display());
     0

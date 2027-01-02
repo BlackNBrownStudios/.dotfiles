@@ -3,7 +3,7 @@
 //! (`jobs::Job`'s table) and an intake runner's intake steps are `outbox::Step` rows. agent-web serves each under its own view keys (its `RUNNER_TABLES`).
 
 use super::{Call, Cell, Outcome, Score};
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 /// A count as a sortable number.
 fn num(n: impl Into<f64>) -> Val {
@@ -29,6 +29,7 @@ impl Row for Outcome {
     const COLUMNS: &'static [&'static str] = &["when", "outcome", "text"];
     const STATES: &'static [&'static str] = &["all", "passed", "failed", "blocked"];
     const FACETS: &'static [&'static str] = &["outcome"];
+    const KEY: &'static [&'static str] = &["when", "text"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "text";
     const GLANCE: &'static [&'static str] = &["when", "outcome"];
@@ -59,6 +60,12 @@ impl Row for Call {
         &["when", "took", "model", "cost", "tokens", "ok", "trace"];
     const STATES: &'static [&'static str] = &["all", "ok", "error"];
     const FACETS: &'static [&'static str] = &["model"];
+    const KEY: &'static [&'static str] = &["when", "trace"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("took", Sum::Ms),
+        ("cost", Sum::Usd),
+        ("tokens", Sum::Tokens),
+    ];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "when";
     const GLANCE: &'static [&'static str] = &["cost", "ok", "trace"];
@@ -98,6 +105,8 @@ impl Row for Score {
     ];
     const STATES: &'static [&'static str] = &["all", "live", "off"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["rule"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("calls", Sum::Count), ("scored", Sum::Count)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "rule";
     const GLANCE: &'static [&'static str] = &["precision", "false_defer", "live"];
@@ -134,6 +143,12 @@ impl Row for Cell {
     ];
     const STATES: &'static [&'static str] = &["all", "live", "off"];
     const FACETS: &'static [&'static str] = &["type", "level"];
+    const KEY: &'static [&'static str] = &["type", "level"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("verdicts", Sum::Count),
+        ("scored", Sum::Count),
+        ("pending", Sum::Count),
+    ];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "type";
     const GLANCE: &'static [&'static str] = &["level", "precision", "live"];

@@ -253,7 +253,8 @@ pub(crate) struct Gate {
     pub(super) cleanup_projects: String,
     cleanup_not: String,
     pub(super) projects: Value,
-    tried: HashSet<String>,
+    /// The items a trainee ran once, or why the run log could not say.
+    tried: Result<HashSet<String>, String>,
     cache: Mutex<Cache>,
 }
 
@@ -282,15 +283,16 @@ impl Gate {
         let kinds_file = crate::env_set("DISPATCH_KINDS").unwrap_or_default();
         let projects = sys::project_map();
         // model-lane's run log: an item a trainee ran once is taken by no ladder run again.
-        let runs = std::fs::read_to_string(sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
-            .unwrap_or_default();
-        let tried = runs
-            .lines()
-            .filter(|l| l.contains("trainee"))
-            .filter_map(json::parse)
-            .filter(|r| r.at("lane").as_str() == Some("trainee") && r.at("item").truthy())
-            .map(|r| super::shell_text(r.at("item")))
-            .collect();
+        let tried = crate::lane_runs::so_far(&sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
+            .map(|runs| {
+                runs.lines()
+                    .filter(|l| l.contains("trainee"))
+                    .filter_map(json::parse)
+                    .filter(|r| r.at("lane").as_str() == Some("trainee") && r.at("item").truthy())
+                    .map(|r| super::shell_text(r.at("item")))
+                    .collect()
+            })
+            .map_err(|e| e.to_string());
         Ok(Gate {
             conf,
             kinds: Kinds::load(std::path::Path::new(&kinds_file))?,
@@ -304,6 +306,16 @@ impl Gate {
         })
     }
 
+    /// Why the run log keeps `slug` from a ladder run; a log that did not read keeps every item from one.
+    fn ran_why(&self, slug: &str) -> Option<String> {
+        match &self.tried {
+            Err(e) => Some(format!("model-lane's run log did not read ({e})")),
+            Ok(ran) => ran
+                .contains(slug)
+                .then(|| "a ladder run took it once already (model-lane's run log)".into()),
+        }
+    }
+
     fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
         self.cache.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -314,11 +326,8 @@ impl Gate {
 
     /// Parse the types of many row texts at once, so a pass over the board asks notes once.
     pub(crate) fn know_kinds(&self, texts: &[&str]) {
-        let Some(kinds) = row_kinds(texts) else {
-            return;
-        };
         let mut c = self.cache();
-        for (t, k) in texts.iter().zip(kinds) {
+        for (t, k) in texts.iter().zip(row_kinds(texts)) {
             c.kinds.insert(t.to_string(), k);
         }
     }
@@ -387,11 +396,8 @@ impl Gate {
             return Some(format!("a ladder run took it once already ({prev})"));
         }
         let slug = first_text(it, &["slug"]);
-        if self
-            .tried
-            .contains(if slug.is_empty() { "-" } else { &slug })
-        {
-            return Some("a ladder run took it once already (model-lane's run log)".into());
+        if let Some(why) = self.ran_why(if slug.is_empty() { "-" } else { &slug }) {
+            return Some(why);
         }
         // The sandbox has no push: a land retry or a requeued item with its PR open is its owner's (ar-11528).
         // Each key on its own: a cleared `pr:` is "", which first_text would keep ahead of open_pr.
@@ -618,7 +624,7 @@ impl Gate {
             cleanup_projects: String::new(),
             cleanup_not: String::new(),
             projects: Value::Null,
-            tried: HashSet::new(),
+            tried: Ok(HashSet::new()),
             cache: Mutex::default(),
         }
     }
@@ -627,6 +633,17 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_log_that_did_not_read_keeps_every_item_from_a_ladder_run() {
+        let mut g = Gate::of_kinds("{}");
+        assert_eq!(g.ran_why("a"), None);
+        g.tried = Ok(HashSet::from(["a".to_string()]));
+        assert!(g.ran_why("a").unwrap().contains("once already"));
+        assert_eq!(g.ran_why("b"), None);
+        g.tried = Err("denied".into());
+        assert!(g.ran_why("b").unwrap().contains("did not read (denied)"));
+    }
 
     #[test]
     fn a_rows_words_name_paths_and_known_commands() {
@@ -734,12 +751,7 @@ mod tests {
             &["add", "-A"],
             &["commit", "-qm", "base"],
         ] {
-            let mut git = std::process::Command::new("git");
-            git.args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(["-c", "commit.gpgsign=false"])
-                .args(a);
-            let ok = fleet_base::status(&mut git).is_ok_and(|s| s.success());
-            assert!(ok, "git {a:?}");
+            agent_core::git_fixture::git(&r, a);
         }
         r
     }
@@ -778,5 +790,145 @@ mod tests {
         for d in [r, bare] {
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    const KINDS: &str = include_str!("../../../../../.config/fleet-dispatch/kinds.json");
+
+    /// A gate on lane `conf` and the kinds `kinds`, whose project game is a public repo with no build tree.
+    fn lane(tag: &str, conf: &str, kinds: &str) -> (Gate, String) {
+        let r = scratch_repo(tag, &[("README.md", "# r\n")]);
+        let mut gate = Gate::of_kinds(kinds);
+        gate.conf = json::parse(conf).unwrap();
+        gate.repos = r.clone();
+        gate.projects = json::parse(&format!(r#"{{"paths":{{"{r}":"game"}}}}"#)).unwrap();
+        (gate, r)
+    }
+
+    /// Why no trainee on g takes game's row `slug` with `task`, `more` its other fields.
+    fn trainee(gate: &Gate, slug: &str, task: &str, more: &str) -> Option<String> {
+        let it = format!(r#"{{"project":"game","slug":"{slug}","task":"{task}"{more}}}"#);
+        gate.why(&json::parse(&it).unwrap(), Some("g"))
+    }
+
+    const T1: &str = r#","tags":"tier1""#;
+    const ONE: &str = r#"{"candidates":[{"harness":"g","model":"a"}],"sizes":["s"]}"#;
+
+    #[test]
+    fn a_trainee_takes_a_row_of_the_lanes_size_bands_the_rows_size_first() {
+        let (mut gate, r) = lane("size", ONE, KINDS);
+        let unsized_why = Some("it carries no #size/ a trainee takes (s)".to_string());
+        assert_eq!(trainee(&gate, "a", "Fix the title #size/s", T1), None);
+        assert_eq!(
+            trainee(&gate, "a", "Fix the title #size/M", T1),
+            unsized_why
+        );
+        assert_eq!(trainee(&gate, "a", "Fix the title", T1), unsized_why);
+        // The board row's size, joined as `size`, wins over the task's tag either way.
+        let sized = |s: &str| format!(r#"{T1},"size":"{s}""#);
+        assert_eq!(trainee(&gate, "a", "Fix the title", &sized("s")), None);
+        assert_eq!(trainee(&gate, "a", "Fix it #size/M", &sized("s")), None);
+        assert_eq!(
+            trainee(&gate, "a", "Fix it #size/s", &sized("m")),
+            unsized_why
+        );
+        // NEGATIVE CONTROL: the same row with a lane that names no sizes, or not this harness, is refused.
+        let task = "Fix the title #size/s";
+        gate.conf = json::parse(r#"{"candidates":[{"harness":"g","model":"a"}]}"#).unwrap();
+        assert_eq!(
+            trainee(&gate, "a", task, T1).unwrap(),
+            "lanes.yaml has no trainee: lane (model-lane trainee)"
+        );
+        gate.conf =
+            json::parse(r#"{"candidates":[{"harness":"other","model":"a"}],"sizes":["s"]}"#)
+                .unwrap();
+        assert_eq!(
+            trainee(&gate, "a", task, T1).unwrap(),
+            "g is no trainee in lanes.yaml"
+        );
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn a_row_the_run_log_holds_is_taken_by_no_ladder_run() {
+        let (mut gate, r) = lane("tried", ONE, KINDS);
+        gate.tried = Ok(HashSet::from(["again".to_string()]));
+        let why = "a ladder run took it once already (model-lane's run log)";
+        let task = "Fix the title #size/s";
+        assert_eq!(trainee(&gate, "again", task, T1).unwrap(), why);
+        // NEGATIVE CONTROL: a slug the log does not hold is taken.
+        assert_eq!(trainee(&gate, "fresh", task, T1), None);
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn a_kind_the_registry_keeps_from_trainees_is_refused() {
+        let (gate, r) = lane("kind", ONE, KINDS);
+        let refused = |gate: &Gate, k: &str| {
+            trainee(
+                gate,
+                "a",
+                &format!("{k}(menu): the title is slow #size/s"),
+                T1,
+            )
+        };
+        let why = |k: &str| {
+            format!("its kind {k} is one no trainee takes (kinds.json trainee, or human_only)")
+        };
+        assert_eq!(refused(&gate, "fix"), None);
+        assert_eq!(refused(&gate, "perf"), Some(why("perf")));
+        assert_eq!(refused(&gate, "check"), Some(why("check")));
+        assert_eq!(
+            json::parse(KINDS).unwrap().at("ci").at("trainee"),
+            &Value::Bool(false)
+        );
+        // NEGATIVE CONTROL: with no trainee field perf is taken, and check stays refused as human_only.
+        let mut kinds = json::parse(KINDS).unwrap();
+        if let Value::Obj(kv) = &mut kinds {
+            let perf = kv.iter_mut().find(|(k, _)| k == "perf").unwrap();
+            perf.1.remove("trainee");
+        }
+        let (open, r2) = lane("kind-open", ONE, &kinds.to_json());
+        assert_eq!(refused(&open, "perf"), None);
+        assert_eq!(refused(&open, "check"), Some(why("check")));
+        for d in [r, r2] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn a_lanes_tiers_and_tier_3_share_bound_what_a_trainee_takes() {
+        let (mut gate, r) = lane(
+            "tiers",
+            r#"{"candidates":[{"harness":"g","model":"a"}],"sizes":["s"],"tiers":[1,2],"tier3_share":2}"#,
+            KINDS,
+        );
+        gate.cleanup_projects = "game".into();
+        gate.cleanup_not = r"\b(deps?|release|ci)\b".into();
+        let t2 = r#","tags":"tier2""#;
+        assert_eq!(trainee(&gate, "a", "Fix the title #size/s", t2), None);
+        let past = Some(
+            "it is tier 3, and a trainee takes tier 1, 2 only, and one tier-3 cleanup row in 2"
+                .to_string(),
+        );
+        let fix = "fix(menu): drop the dead label #size/s";
+        // cksum of `tier3:<slug>` is even for t3-fix and odd for t3-fix-c.
+        assert_eq!(trainee(&gate, "t3-fix", fix, ""), None);
+        assert_eq!(trainee(&gate, "t3-fix-c", fix, ""), past);
+        // A slug in the share is still refused when its row is no cleanup row.
+        let feat = "feat(menu): add a label #size/s";
+        assert_eq!(trainee(&gate, "t3-fix", feat, ""), past);
+        let shared = "fix(menu): drop the dead release label #size/s";
+        assert_eq!(trainee(&gate, "t3-fix", shared, ""), past);
+        // NEGATIVE CONTROL: with no tiers and no share the same rows are past tier 1.
+        gate.conf = json::parse(ONE).unwrap();
+        assert_eq!(
+            trainee(&gate, "a", "Fix the title #size/s", t2).unwrap(),
+            "it is tier 2, and a trainee takes tier 1 only"
+        );
+        assert_eq!(
+            trainee(&gate, "t3-fix", fix, "").unwrap(),
+            "it is tier 3, and a trainee takes tier 1 only"
+        );
+        let _ = std::fs::remove_dir_all(r);
     }
 }

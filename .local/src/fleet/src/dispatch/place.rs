@@ -270,7 +270,7 @@ impl Table {
         self.split.get_or_init(ask).as_deref()
     }
 
-    /// Whether a call to it ran past the ssh deadline earlier in this run, which marks it (_fh_ssh).
+    /// Whether a call to it ran past the ssh deadline earlier in this run, which marks it (host_ssh.rs).
     fn wedged(&self, name: &str) -> bool {
         let marks = var("FLEET_SSH_WEDGED_DIR");
         let dest = self.row(name).map_or("", |r| r.str_at("dest"));
@@ -353,7 +353,7 @@ impl Table {
             return Some(format!("{name} has no wt, or a store that is not a peer clone (store-sync join), or no agent-store.sh to find it"));
         }
         if field(4).unwrap_or("0") != "0" {
-            return Some(format!("{name}: its store is in a merge conflict with origin (.sync/conflict in its store), so a session's queue writes cannot reach origin: resolve it there (QUEUE.md, Troubleshooting)"));
+            return Some(format!("{name}: its store is in a merge conflict with origin (.sync/conflict in its store), so a session's queue writes cannot reach origin: resolve it there (agent-queue docs/troubleshooting.md)"));
         }
         if field(5).unwrap_or("1") != "1" {
             return Some(format!("{name} has no ~/.notes clone, so its notes and board commands fail: clone the vault there (notes-sync-bootstrap.sh, NOTES_SYNC_SETUP.md)"));
@@ -627,6 +627,7 @@ pub(crate) mod tests {
             ("probe", "2 24 1 60 1 1 55 1 2", "w1: its store is in a merge conflict"),
             ("probe", "2 24 1 60 0 0 55 1 2", "w1 has no ~/.notes clone"),
             ("probe", "2 24 1 60 0 1 100.5 1 2", "w1: CPU at 100.5 C is at or over the 100 C critical mark"),
+            ("probe", "2 24 1 60 0 1 100.0 1 2", "w1: CPU at 100.0 C is at or over the 100 C critical mark"),
             ("probe", "12 24 1 60 0 1 - 1 2", "w1: load 12 on 16 agent cores is over the 0.7 pace"),
             ("kit", "srt ghwf ", "w1 reports no harness it runs"),
             ("room", "0 0 0 - ", "w1 did not report its memory"),
@@ -638,6 +639,9 @@ pub(crate) mod tests {
         }
         // An older worker's shorter probe reads as no conflict, a clone and no sensor.
         assert_eq!(with("probe", "2 24 1 60"), "");
+        // NEGATIVE CONTROL: under the mark, or with no sensor, the heat holds nothing.
+        assert_eq!(with("probe", "2 24 1 60 0 1 99.9 1 2"), "");
+        assert_eq!(with("probe", "2 24 1 60 0 1 - 1 2"), "");
     }
 
     #[test]

@@ -1,19 +1,20 @@
 //! Reading the record back: the events of a day, a span or a filter, and the lines that do not read.
 
 use super::*;
+use agent_core::day;
 use std::fs;
 
-/// Every event on `day` (`YYYY-MM-DD`), oldest first. A line that does not parse is skipped.
-/// `ts` is serialized first, so a line from another day is passed over without parsing it:
-/// `notes today` reads this on every shell start. Only tests read it whole.
+/// Every event on local `day` (`YYYY-MM-DD`), oldest first. A line that does not parse is skipped.
 #[cfg(test)]
 pub fn on_day(p: &Profile, day: &str) -> Vec<Event> {
     read_day(p, day).0
 }
 
 pub(super) fn read_day(p: &Profile, day: &str) -> (Vec<Event>, Vec<Reject>) {
-    let head = format!("{{\"ts\":\"{day}");
-    read(p, |l| l.starts_with(&head))
+    let day = day::parse(day);
+    read(p, |l| {
+        stamp(l).is_some_and(|t| Some(crate::moment::day(t)) == day)
+    })
 }
 
 /// Every event the record holds, oldest first.
@@ -28,10 +29,10 @@ pub fn matching(p: &Profile, keep: impl Fn(&str) -> bool) -> Vec<Event> {
 }
 
 pub(super) fn read_since(p: &Profile, days: i64) -> (Vec<Event>, Vec<Reject>) {
-    let cut = (chrono::Local::now() - chrono::Duration::days(days - 1))
-        .format("%Y-%m-%d")
-        .to_string();
-    read(p, |l| l.get(7..17).is_some_and(|d| d >= &cut[..]))
+    let cut = day::add(day::today(), -(days - 1));
+    read(p, |l| {
+        stamp(l).is_some_and(|t| crate::moment::day(t) >= cut)
+    })
 }
 
 /// A line of the record that does not read as an event (a torn write), as `notes log --json`
@@ -100,6 +101,6 @@ pub(super) fn read(p: &Profile, keep: impl Fn(&str) -> bool) -> (Vec<Event>, Vec
     }
     // Oldest first by instant, whatever order the lines came in: an imported worker event is
     // appended after newer local ones.
-    events.sort_by_key(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok());
+    events.sort_by_key(|e| crate::moment::instant(&e.ts));
     (events, rejects)
 }

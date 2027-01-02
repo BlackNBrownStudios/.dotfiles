@@ -116,7 +116,8 @@ fn status_write(env: &Env, name: &str, kvs: &[String], publish_async: bool) -> R
     fs::create_dir_all(&dir).map_err(|_| format!("cannot create {}", dir.display()))?;
     let f = dir.join("status");
     let text = merge(
-        &fs::read_to_string(&f).unwrap_or_default(),
+        &crate::store::read_or_set_aside(&f)
+            .ok_or_else(|| format!("cannot read {}", f.display()))?,
         kvs,
         fleet_base::clock::now(),
     )?;
@@ -425,7 +426,7 @@ pub(crate) fn report(env: &Env, args: &[String]) -> i32 {
     }
     if freed {
         // Last, after the arguments are gone and the status is written: the kick starts the next job.
-        crate::ask::sys::dispatch_wake(&format!(
+        crate::wake_signal::wake(&format!(
             "{name} stopped: its runner is free for the next queued job"
         ));
     }

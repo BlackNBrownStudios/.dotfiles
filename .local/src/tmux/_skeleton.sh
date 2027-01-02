@@ -77,4 +77,4 @@ case "${1:-}" in
 -h | --help) panel_usage ;;
 *) panel_die "unknown verb: $1 (try --help)" ;;
 esac
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: views
+# Rust or bash: Bash: deleted, its template moves into CONVENTIONS.md, once #7570 frees tmux/README.md | carried by: bash-glue-after-ports | system: views

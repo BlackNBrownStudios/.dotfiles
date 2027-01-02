@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub(super) fn env(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
+    fleet_base::var(k)
 }
 
 /// The exclusive queue lock, as lock took it; `Err` is the exit when it cannot be had.
@@ -47,9 +47,8 @@ pub(super) fn find(s: &Setting, slug: &str, any: bool) -> Result<Option<PathBuf>
 }
 
 /// item_event item-set: the chain record of a write to the item, with the --why it names.
-pub(super) fn item_set(s: &Setting, f: &Path, why: &str) {
+pub(super) fn item_set(f: &Path, why: &str) {
     let aq_by = env("AGENT_QUEUE_BY");
-    let wake = s.wake_lib();
     itemevent::record(&Event {
         action: "item-set",
         file: &f.to_string_lossy(),
@@ -57,7 +56,6 @@ pub(super) fn item_set(s: &Setting, f: &Path, why: &str) {
         why,
         by: "",
         aq_by: &aq_by,
-        wake_lib: &wake,
     });
 }
 
@@ -107,8 +105,9 @@ pub(super) fn caller() -> &'static Caller {
 
 /// who: the calling session's id, else the item it works; nothing at a terminal or in a timer
 /// (`Caller::who`). Derived, since a hub's row runner clears both ids from what it runs (ar-11243).
+/// With no claude above, every agent CLI's variable counts (`agent_core::caller::who`, ar-11224).
 pub(crate) fn who() -> String {
-    caller().who(&env("CLAUDE_CODE_SESSION_ID"), &env("AGENT_QUEUE_ITEM"))
+    caller().who(&agent_core::caller::who())
 }
 
 /// Whether a cancel guard holds this caller: a session or script, or a caller nothing could derive,
@@ -231,7 +230,7 @@ pub fn comment(args: &[String]) -> i32 {
     let line = format!("{} {by}: {text}", clock::utc_z(clock::now()));
     synced(|s| match comment_write(s, &slug, &line) {
         Ok(f) => {
-            item_set(s, &f, &format!("comment by {by}"));
+            item_set(&f, &format!("comment by {by}"));
             println!("{slug}: commented");
             0
         }
@@ -303,7 +302,7 @@ fn bump_write(s: &Setting, slug: &str, prio: &str) -> Result<PathBuf, i32> {
     let _lock = exclusive(s)?;
     let f = find(s, slug, false)?.ok_or_else(|| die(format!("nothing active with slug {slug}")))?;
     set_header(&f, &[("priority", prio)])?;
-    item_set(s, &f, &format!("priority={prio}"));
+    item_set(&f, &format!("priority={prio}"));
     Ok(f)
 }
 
@@ -436,6 +435,26 @@ fn active_unlocked(s: &Setting, slug: &str) -> Result<Option<PathBuf>, i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_reads_a_hand_started_codex_gemini_or_opencode_as_an_agent() {
+        // No claude above the caller: the process walk found none, or there is no tree to walk.
+        for kind in ["human", "unknown"] {
+            let c = Caller::parse(&format!(r#"{{"kind":"{kind}"}}"#));
+            assert_eq!(
+                c.who(&agent_core::caller::who_in(|_| None)),
+                "",
+                "a terminal is the human"
+            );
+            for var in ["CODEX_THREAD_ID", "GEMINI_CLI", "OPENCODE"] {
+                let env = agent_core::caller::who_in(|k| (k == var).then(|| "1".into()));
+                assert!(
+                    !c.who(&env).is_empty(),
+                    "{var} under a {kind} caller reads as the human"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_comment_goes_under_the_block_or_opens_one() {

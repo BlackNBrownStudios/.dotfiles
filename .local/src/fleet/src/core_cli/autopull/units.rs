@@ -99,21 +99,6 @@ pub(super) fn back_units(c: &Ctx) {
     }
 }
 
-/// Why a planner restarts a unit, left for the unit's own stop hook (agent-web-exit): one line in
-/// `$UNIT_STOP_REASON_DIR/<unit>`, default `<runtime dir>/unit-stop-reason`, the file
-/// `.local/lib/unit-stop-reason.sh` writes for its bash planners. Never fails the restart.
-fn note_stop_reason(unit: &str, reason: &str) {
-    let dir = crate::env_set("UNIT_STOP_REASON_DIR")
-        .map(PathBuf::from)
-        .or_else(|| Some(crate::runtime_dir().join("unit-stop-reason")));
-    if let Some(dir) = dir {
-        if std::fs::create_dir_all(&dir).is_ok() {
-            let f = dir.join(unit);
-            agent_core::files::report_write(&f, std::fs::write(&f, format!("{reason}\n")));
-        }
-    }
-}
-
 /// The wanted units never started since this user manager came up: loaded, inactive, never left
 /// inactive, and never tried or whose start condition failed.
 fn never_started(show: &str) -> Vec<String> {
@@ -134,7 +119,7 @@ fn never_started(show: &str) -> Vec<String> {
 /// timers.target.wants and a path unit by one in default.target.wants, but systemd starts a wanted
 /// unit only when its target starts, at boot: one linked after that stays inactive until the next boot
 /// (ctl-hel1's fleet-node-publish.timer, ar-10035; fleet-promote.path after #6298). The agent-store
-/// timers wait on ~/.agent/.sync/peer and fleet-pulse on its token (ar-10533), so a machine that gets
+/// timers wait on ~/.agent/.sync/peer and fleet-pulse on its check-in config (ar-10533), so a machine that gets
 /// them after boot is started here. A unit stopped on purpose had left inactive and stays stopped; a
 /// start whose condition still fails is skipped again, quietly. Only units named `*<suffix>`.
 pub(super) fn wanted(c: &Ctx, target: &str, suffix: &str) {
@@ -218,7 +203,7 @@ pub(super) fn restart_stale(c: &Ctx, unit: &str, file: &Path, what: &str) -> boo
     if !built_after(file, started) {
         return false;
     }
-    note_stop_reason(unit, &format!("autopull: new {what}"));
+    crate::stop_reason::note(unit, &format!("autopull: new {what}"));
     let mut cmd = Command::new("systemctl");
     cmd.args(["--user", "restart", unit]);
     if quiet(&mut cmd).0 {

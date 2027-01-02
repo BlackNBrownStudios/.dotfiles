@@ -1,5 +1,5 @@
 //! `green-reap --bin <fleet-dispatch>`: a kick's start of the reap that lands a PR that just turned
-//! green (ar-11873). schedules-sync's green wake (prs.py, `dispatch_wake_green`) leaves the marker
+//! green (ar-11873). schedules-sync's green wake (prs.py, `agent-core dispatch-wake green`) leaves the marker
 //! `.green` in DIR, and the kick (pass.sh kick_start) asks this op once a kick.
 //!
 //! Why its own unit: the kick does not reap, and a green PR waited 15 to 30 minutes for the timed
@@ -10,7 +10,7 @@
 //! turned green.
 
 use super::op::Ops;
-use super::sys::dir;
+use super::sys::{dir, unit_words};
 use crate::ask::sys::{run, Opt};
 use fleet_base::call::{emit, need};
 
@@ -33,23 +33,8 @@ fn green_reap(
     bin: &str,
 ) -> Option<String> {
     std::fs::remove_file(marker).ok()?;
-    let path = format!(
-        "--setenv=PATH={}",
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let unit = format!("--unit={UNIT}");
-    let words = [
-        "systemd-run",
-        "--user",
-        &unit,
-        "--collect",
-        "--quiet",
-        "--property=WorkingDirectory=/",
-        &path,
-        "--",
-        bin,
-        "reap",
-    ];
+    let words = unit_words(UNIT, &[], &[bin, "reap"]);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     Some(if start(&words) {
         format!("kick: a PR turned green, reap started in unit {UNIT} to land it")
     } else {

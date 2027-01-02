@@ -18,6 +18,8 @@
 
 use std::collections::BTreeMap;
 
+use agent_core::day;
+use fleet_base::clock::local_day;
 use serde::Serialize;
 
 use crate::builds::{timed_as, Builds, Run, KEEP_DAYS};
@@ -133,14 +135,11 @@ pub fn window(name: &str) -> (&'static str, i64) {
 /// first and the one that closes the last: (from, to, t0, t1). None for anything else.
 fn day_pair(ask: &str) -> Option<(String, String, i64, i64)> {
     let (a, b) = ask.split_once("..").unwrap_or((ask, ask));
-    let day = |d: &str| chrono::NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok();
+    let day = |d: &str| day::parse(d.trim());
     // Ordered and named as dates, so `2026-9-5` is `2026-09-05`, not a string that sorts oddly.
     let (a, b) = (day(a)?, day(b)?);
     let (a, b) = (a.min(b), a.max(b));
-    let (a, b) = (
-        a.format("%Y-%m-%d").to_string(),
-        b.format("%Y-%m-%d").to_string(),
-    );
+    let (a, b) = (day::text(a), day::text(b));
     let (t0, _) = crate::money::day_bounds(&a)?;
     let (_, t1) = crate::money::day_bounds(&b)?;
     Some((a, b, t0, t1))
@@ -150,15 +149,6 @@ fn day_pair(ask: &str) -> Option<(String, String, i64, i64)> {
 pub fn is_window(ask: &str) -> bool {
     let ask = ask.trim();
     WINDOWS.iter().any(|w| w.0 == ask) || day_pair(ask).is_some()
-}
-
-/// The local day holding `t`, `2026-11-10`.
-fn local_day(t: i64) -> String {
-    use chrono::TimeZone;
-    chrono::Local
-        .timestamp_opt(t, 0)
-        .single()
-        .map_or_else(String::new, |d| d.format("%Y-%m-%d").to_string())
 }
 
 /// What `ask` draws, ending no later than `now`: (its name, from, to, why it is not what was

@@ -2,6 +2,7 @@
 //! `rows`: aimed past the open version, or held in the sheet's `## Waiting`.
 
 use super::*;
+use agent_core::day::Day;
 
 /// The open task rows of one project dir aimed at a release past its open version, as feed rows whose `version` is the release each is aimed at. The feed's `rows` hold
 /// the open version only, so the priority pass reads these beside them (why: `priority_pass` in
@@ -10,7 +11,7 @@ pub(super) fn later_rows(
     profile: &str,
     project: &str,
     dir: &std::path::Path,
-    today: chrono::NaiveDate,
+    today: Day,
 ) -> Vec<FeedRow> {
     let mut out = Vec::new();
     let sheet = Lane::Human;
@@ -35,7 +36,7 @@ pub(super) fn waiting_rows(
     profile: &str,
     project: &str,
     dir: &std::path::Path,
-    today: chrono::NaiveDate,
+    today: Day,
 ) -> Vec<FeedRow> {
     let Some((path, content, cur)) = read_sheet(dir) else {
         return Vec::new();
@@ -58,13 +59,14 @@ pub(super) fn waiting_rows(
 /// `r` marked as a `## Waiting` row: its `section` is `waiting`, whatever its line would sort
 /// under on the board.
 pub(super) fn waits(mut r: FeedRow) -> FeedRow {
-    r.section = Some("waiting");
+    r.wire.section = Some("waiting".to_string());
     r
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::day;
 
     /// A row aimed at a later release is out of `rows` and in `later`, with its own release;
     /// an open-version row, a later epic and a closed later row are not.
@@ -85,12 +87,18 @@ mod tests {
                  - [ ] epic(a): a later epic #v0.3.1 <!-- id:dm-3 -->\n\
                  - [x] fix(a): closed later #v0.3.1 <!-- id:dm-4 pr:1 -->\n",
         );
-        let today = chrono::Local::now().date_naive();
+        let today = day::today();
         let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
-        assert!(rows.iter().all(|r| r.id.as_deref() != Some("dm-2")));
+        assert!(rows.iter().all(|r| r.wire.id.as_deref() != Some("dm-2")));
         let later = later_rows("bnb", "demo", &dir, today);
         let got: Vec<_> = (later.iter())
-            .map(|r| (r.id.as_deref(), r.owner, r.version.as_deref()))
+            .map(|r| {
+                (
+                    r.wire.id.as_deref(),
+                    r.wire.owner.as_deref(),
+                    r.wire.version.as_deref(),
+                )
+            })
             .collect();
         // NEGATIVE CONTROL: dm-1 (open version), dm-3 (epic) and dm-4 (closed) stay out.
         assert_eq!(

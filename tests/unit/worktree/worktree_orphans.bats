@@ -121,7 +121,7 @@ fi
 SH
   chmod +x "$SANDBOX/bin/kill"
   # The kernel's side of cgroup.kill: by the wait after the write, every process in that scope is gone.
-  # On PATH, where `agent-core wt await-exit` runs it.
+  # On PATH, where `wt orphans` runs it.
   cat > "$SANDBOX/bin/waitpid" <<SH
 #!/bin/bash
 [ -e "$SANDBOX/kill.ignored" ] && exit 0
@@ -367,7 +367,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 }
 
 @test "orphans reads the pane scope globs agent-units.sh names" {
-  # fleet-assess still sources the bash array; the Rust verb carries the same two globs.
+  # fleet-assess reads the bash array through agent-core shlib; this Rust verb carries the same two globs.
   local want got
   want=$(sed -n "s/^AGENT_PANE_SCOPES=(\(.*\))$/\1/p" "$REPO_ROOT/.local/lib/agent-units.sh" | tr -d "'" | tr ' ' ,)
   got=$(sed -n 's/^const PANE_SCOPES: \[&str; 2\] = \[\(.*\)\];$/\1/p' "$REPO_ROOT/.local/src/fleet/src/wt/orphans.rs" | tr -d '" ' )

@@ -38,20 +38,6 @@ load 'fleet_dispatch_run_holds'
   grep -q '^asker: human$' "$f" || fail "promote did not stamp the row's asker: $(cat "$f")"
 }
 
-
-# P3 of plan i-want-he-final-soft-dragonfly (ar-10416): no hold keeps queued work waiting while run units are free.
-@test "min_live: a short class's heavy item waiting on run units keeps none of them: a light item of the other class starts on the free unit" {
-  five_of_six_units
-  min_live_classes 1
-  agent-queue add --project game --slug big-game --priority high --tags gamework --weight heavy "big game"
-  agent-queue add --project game --slug small-rest --priority high --weight light "small rest"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  refute_output --partial 'its class under min_live'
-  assert_output --regexp 'started [^ ]+: game: small-rest'
-  [ -n "$(qitem queued big-game)" ] || fail "the heavy item left the queue with one unit free"
-}
-
 @test "overlaps: an item whose row is like a running item's starts while that item runs, as no file of either is held" {
   project game beta "$SANDBOX/repos/game"
   started_item live lab:game-agent-l1
@@ -62,4 +48,22 @@ load 'fleet_dispatch_run_holds'
   assert_success
   refute_output --partial 'overlaps'
   assert_output --regexp 'started [^ ]+: game: later'
+}
+
+# 2026-12-18 (ar-4935, the human): load and cost are the only limits on how many start; the project share cap went.
+# A project that took most of the day's starts still starts its next item when the room is free.
+@test "a project over its old share still starts when room is free" {
+  run_room 1
+  two_items
+  share_history 3 1
+  # game's page still carries the old #dispatch/share/30 tag; it caps nothing now.
+  printf '#!/bin/sh\nprintf "game\\tshare\\t30\\n"\n' > "$SANDBOX/switches"; chmod +x "$SANDBOX/switches"
+  export DISPATCH_SWITCHES_CMD="$SANDBOX/switches"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
+  refute_output --partial 'project share'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1: game: fix-game'
+  refute_output --partial 'project share'
+  [ -n "$(qitem queued fix-app)" ] || fail "the cap of 1 let a second item start"
 }

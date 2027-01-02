@@ -3,14 +3,13 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); each reads the queue
 //! items as JSON on stdin, as `jq -s` did, and refuses a stdin that does not parse, as jq failed:
-//! pass-order --now N --fresh-h H            the items in the order a pass tries them, one JSON line each (queue.sh pass_order)
 //! run-now-label < item                      `urgent` or `ask`, the word the run log names an item that runs now by (queue.sh prep_floor)
 //! item-without [--slug S] [--slugs-file F] [--items-file F] < items   the items whose slug none of those name (queue.sh round_picks, claude_only_skip)
 //! round-pool --pick S [--reserved R] < pool the pool behind the pick S: the items after it and the one R reserved units for (queue.sh round_picks)
 
 use super::op::{item, lines, text_out, Ops};
 use crate::queue::order::{chain_high, human_ask, str_or_empty};
-use fleet_base::call::{need, whole, Call};
+use fleet_base::call::{need, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 
@@ -211,15 +210,7 @@ pub fn starved_items(
     Ok(out)
 }
 
-fn fresh(c: &Call) -> Result<(i64, f64), String> {
-    Ok((whole(c, "--now")?, whole(c, "--fresh-h")?))
-}
-
 pub(crate) const OPS: &Ops = &[
-    ("pass-order", &["--now", "--fresh-h"], 0, |c| {
-        let (now, h) = fresh(c)?;
-        lines(pass_order(&slurp(&c.stdin_text()?)?, now, h)?)
-    }),
     ("run-now-label", &[], 0, |c| {
         Ok(text_out(runs_now_label(&item(c)?)))
     }),

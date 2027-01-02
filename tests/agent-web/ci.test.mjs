@@ -50,7 +50,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => (url.startsWith("/api/builds/joblog") ? "job 5 log: boom" : "FAIL: step 3 exited 1") };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "page.js", "actions.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "select.js", "log.js", "infra.js", "page.js", "actions.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settled = () => new Promise((r) => setImmediate(r));
 const NOW = () => Math.round(Date.now() / 1e3);
@@ -161,7 +161,7 @@ test("a run with no owning session draws a dash, and an empty ledger says so", (
 
 test("a ledger that is not being refreshed is amber", () => {
   showBuilds(bdata({ at: NOW() - 7200 }));
-  assert.match(runs.innerHTML, /<h2 class="sec warn" id="sec-runs">Runs <span class="n">1 of 2<\/span><\/h2><div class="cline warn">2 runs in 30 days<\/div><div class="cline cbody"><span class="warn">ledger older than 30m<\/span><\/div>/);
+  assert.match(runs.innerHTML, /<h2 class="sec warn" id="sec-runs">Runs <span class="n">1 of 2<\/span><\/h2><div class="cline cbody">2 runs in 30 days<\/div><div class="cline cbody"><span class="warn">ledger older than 30m<\/span><\/div>/);
 });
 
 test("the runs draw the page they are sent with its pager, and one page draws none", () => {
@@ -553,7 +553,7 @@ test("two lanes draw two headed blocks, each with its own run line, counts and s
   const b = tests_.innerHTML;
   const heads = [...b.matchAll(/<h3 class="sec[^"]*" id="sec-tests-(\d)">([^<]*)/g)].map((m) => [m[1], m[2]]);
   assert.deepEqual(heads, [["0", "test "], ["1", "playmode "]], "a lane is named by its workflow file, no path or extension");
-  assert.match(b, /<div class="cline bad">5 tests in 2 suites: 1 failed, 1 skipped, 3 passed<\/div>/, "a lane among several says its own counts, the server's words");
+  assert.match(b, /<div class="cline cbody">5 tests in 2 suites: 1 failed, 1 skipped, 3 passed<\/div>/, "a lane among several says its own counts, the server's words");
   assert.match(b, /<h3 class="sec bad" id="sec-tests-0">/, "a lane with a failed suite is red");
   assert.match(b, /<h3 class="sec" id="sec-tests-1">/, "a green lane is not");
   assert.equal((b.match(/<select data-twin="run"/g) || []).length, 2, "a run picker for each lane");
@@ -578,7 +578,7 @@ test("a pick in one lane keeps the runs another lane was pinned to, and a lane l
 test("a lane with no finished run keeps its name and says why, with no picker and no table", () => {
   showTests(tdata({ lanes: [lane(), lane({ workflow: "soak.yml", run: null, runs: [], rows: [], totals: { ...TOTALS, suites: 0, tests: 0, failed: 0, failed_suites: 0 }, head: { count: null, tone: "plain" }, empty: "soak.yml: no finished run in the ledger", view: ttable({ total: 0, shown: 0 }) })] }));
   const b = tests_.innerHTML;
-  assert.match(b, /<h3 class="sec" id="sec-tests-1">soak<\/h3><div class="panel muted">soak.yml: no finished run in the ledger/);
+  assert.match(b, /<h3 class="sec" id="sec-tests-1">soak<\/h3><div class="panel muted" data-pnone>soak.yml: no finished run in the ledger/);
   assert.equal((b.match(/<select data-twin="run"/g) || []).length, 1, "only the lane with a run has a picker");
   assert.doesNotMatch(b, /down/, "a missing run is a note, not an error");
 });
@@ -598,7 +598,7 @@ test("the counts of every lane add up in the tests tile and match the lanes' own
 test("a suite whose failures are all quarantined is amber, and its tests say quarantined", async () => {
   showTests(tdata({ lanes: [lane({ rows: [srowOf({ failed: 0, quarantined: 1, state: "quarantined", level: "warn" })] })] }));
   assert.match(tests_.innerHTML, /<td class="wrap"><span class="muted">\+<\/span> a\.<wbr>bats<\/td><td><span class="cchip state warn">Quarantined<\/span><\/td><td>unit<\/td><td class="n">4<\/td><td class="n muted">0<\/td><td class="n warn">1<\/td>/);
-  cases = cdata([{ name: "held one", fullname: "A.held", result: "quarantined", time: 0.2, message: "Expected 1" }], { quarantined: 1 });
+  cases = cdata([{ name: "held one", fullname: "A.held", result: "quarantined", level: "warn", time: 0.2, message: "Expected 1" }], { quarantined: 1 });
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
   assert.match(tests_.innerHTML, /<span class="cchip state warn">Quarantined<\/span> held one/);
@@ -680,7 +680,7 @@ test("the Flake table lists each case with its verdict, fails/runs, bound, flips
   assert.match(b, /class="tfilters"/, "the facet row");
   assert.match(b, /<td class="wrap">P\.<wbr>Gate\.<wbr>Locks<\/td><td><span class="cchip state bad">Broken<\/span><\/td><td class="n">50\/50<\/td><td class="n">100\.0%<\/td><td class="n">0<\/td><td class="muted">-<\/td><td class="wrap muted">-<\/td>/);
   assert.match(b, /<td class="wrap">P\.<wbr>Gate\.<wbr>Opens<\/td><td><span class="cchip state warn">Flaky<\/span><\/td><td class="n">9\/400<\/td><td class="n">4\.1%<\/td><td class="n" title="[^"]*order flip[^"]*">3o<\/td><td class="">clock<\/td><td class="wrap muted">wait clock<\/td>/);
-  assert.match(b, new RegExp(`<div class="cline bad">${FSAYS.replace(/[()%.]/g, "\\$&")}</div><div class="cline muted">scored 2m ago, 4 cases in O/yard</div>`));
+  assert.match(b, new RegExp(`<div class="err">${FSAYS.replace(/[()%.]/g, "\\$&")}</div><div class="cline muted">scored 2m ago, 4 cases in O/yard</div>`));
   assert.doesNotMatch(b, /flake\.json is/);
 });
 
@@ -740,7 +740,7 @@ test("a run with no artifacts says why, and no lane at all names the declared wo
 test("opening a suite reads its tests then, failed first with result tiles counted over every test, and again closes it", async () => {
   showTests();
   // 310 failed in all, page 1 of 4 sent: the tile says the server's count, not the rows'.
-  cases = cdata([{ name: "fails here", result: "failed", time: 0.2, message: "line 2: [ 1 -gt 2 ] failed" }, { name: "skipped one", result: "skipped", time: 0, message: "not on CI" }, { name: "passes", result: "passed", time: 0.1, message: "" }], { failed: 310, skipped: 1, passed: 1 }, { page: 1, pages: 4, per: 100 });
+  cases = cdata([{ name: "fails here", result: "failed", level: "bad", time: 0.2, message: "line 2: [ 1 -gt 2 ] failed" }, { name: "skipped one", result: "skipped", level: "neutral", time: 0, message: "not on CI" }, { name: "passes", result: "passed", level: "ok", time: 0.1, message: "" }], { failed: 310, skipped: 1, passed: 1 }, { page: 1, pages: 4, per: 100 });
   asked.length = 0;
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
@@ -759,7 +759,7 @@ test("opening a suite reads its tests then, failed first with result tiles count
   await settled();
   assert.deepEqual(asked, ["/api/tests/cases?cpg=2&run=9&tier=unit&suite=a.bats"]);
   // A tile is a view key the server applies (`cs`), read again for the same suite.
-  cases = cdata([{ name: "skipped one", result: "skipped", time: 0, message: "not on CI" }], { failed: 310, skipped: 1, passed: 1 });
+  cases = cdata([{ name: "skipped one", result: "skipped", level: "neutral", time: 0, message: "not on CI" }], { failed: 310, skipped: 1, passed: 1 });
   cases.table.state = "skipped";
   asked.length = 0;
   fire(tests_, "click", { type: "click", target: caseTile("skipped") });

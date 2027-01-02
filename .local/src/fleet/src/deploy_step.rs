@@ -47,14 +47,26 @@ const FF: &str = r#"{ { GIT_TERMINAL_PROMPT=0 git fetch -q && git merge -q --ff-
 /// foreground pass waits on the pass lock behind it, then resumes the build, so each round waits on a pass ending,
 /// never on a timer. An upstream without the merge gives a pass nothing to move, so it stops there.
 /// One pass ran and failed the live check on #7619's step while a cut build held the checkout (ar-12450).
+/// A pass that GitHub's rate limit kept from reading CI's builds holds the checkout until the time the limit ends
+/// (--gh-held), so the next pass waits for that time and the held one is not counted: #8215's step spent all 5
+/// passes inside one limit. `$end`, set by [`job`], is the last time it waits to; a limit past it fails at once.
 const AUTOPULL: &str = r#"i=0 n=''
 until git merge-base --is-ancestor "$2" HEAD 2>/dev/null; do
   [ -n "$n" ] || n=$(dotfiles-autopull --passes 2>/dev/null)
   [[ "$n" =~ ^[0-9]+$ ]] || { echo "dotfiles-autopull --passes printed no count: '$n'"; exit 1; }
-  [ "$i" -lt "$n" ] || break
   if [ "$i" -gt 0 ]; then
     git merge-base --is-ancestor "$2" '@{u}' 2>/dev/null || break
-    echo "$1 is at $(git rev-parse --short HEAD), short of merge $2 its upstream holds, after pass $i of $n: running the next" >&2
+    t=$(dotfiles-autopull --gh-held 2>/dev/null)
+    if [[ "$t" =~ ^[0-9]+$ ]]; then
+      held="$1 is at $(git rev-parse --short HEAD), held by GitHub's rate limit until $(date -d "@$t" +%T)"
+      [ "$t" -le "$end" ] || { echo "$held, past the time this step waits to"; break; }
+      echo "$held: waiting for it to end" >&2
+      sleep "$((t - $(date +%s)))"
+      i=$((i - 1))
+    else
+      [ "$i" -lt "$n" ] || break
+      echo "$1 is at $(git rev-parse --short HEAD), short of merge $2 its upstream holds, after pass $i of $n: running the next" >&2
+    fi
   fi
   i=$((i + 1))
   dotfiles-autopull --now "$1" >/dev/null
@@ -64,11 +76,38 @@ done"#; // mechanism: the host's shell script
 const LIVE: &str = r#"cd "$1" || { echo "no checkout at $1"; exit 1; }
 eval "$3"
 git merge-base --is-ancestor "$2" HEAD 2>/dev/null || { echo "$1 is at $(git rev-parse --short HEAD 2>/dev/null), not at or past merge $2"; exit 1; }"#; // mechanism: the host's shell script
+/// Live first for a PR into a base the checkout does not track (a platform infra PR into main, whose checkout
+/// tracks develop: #2033's step failed `not at or past merge`, since develop never holds it): the fetched
+/// `origin/<base>` holds the merge, and the step runs in a detached worktree of it, so a step that runs a repo file
+/// reads the merged tree, never the checkout's. A checkout that tracks the base takes [`LIVE`]. $1 the checkout, $2
+/// the merge, $3 the pull, $4 the base, $5 the worktree's name under ~/.worktrees; the last line, `run in: <dir>`,
+/// names the worktree ([`RUN_IN`]).
+const LIVE_BASE: &str = r#"cd "$1" || { echo "no checkout at $1"; exit 1; }
+u=$(git rev-parse --abbrev-ref '@{u}' 2>/dev/null)
+if [ "${u#*/}" = "$4" ]; then
+  eval "$3"
+  git merge-base --is-ancestor "$2" HEAD 2>/dev/null || { echo "$1 is at $(git rev-parse --short HEAD 2>/dev/null), not at or past merge $2"; exit 1; }
+  exit 0
+fi
+GIT_TERMINAL_PROMPT=0 git fetch -q origin "$4" 2>&1 || { echo "$1 does not fetch origin $4"; exit 1; }
+git merge-base --is-ancestor "$2" "origin/$4" 2>/dev/null || { echo "origin/$4 in $1 is at $(git rev-parse --short "origin/$4" 2>/dev/null), not at or past merge $2"; exit 1; }
+w="$HOME/.worktrees/$5"
+git worktree remove --force "$w" 2>/dev/null
+git worktree add -q --detach "$w" "origin/$4" 2>&1 || { echo "no worktree of origin/$4 at $w"; exit 1; }
+echo "$1 tracks ${u:-no upstream}, not $4, so the step runs in a worktree at origin/$4 ($(git rev-parse --short "origin/$4"))"
+echo "run in: $w""#; // mechanism: the host's shell script
+/// The last line of [`LIVE_BASE`] that names the worktree the step runs in.
+const RUN_IN: &str = "run in: ";
+/// The worktree [`LIVE_BASE`] made, removed once the step ran, whatever its exit. $1 the checkout, $2 the worktree.
+const DROP_WT: &str = r#"cd "$1" && git worktree remove --force "$2""#; // mechanism: the host's shell script
 /// One step line in the checkout: $1 the checkout, $2 the command line, $3 the epoch its GitHub reads wait out a
 /// rate limit to (`GH_APP_WAIT_UNTIL`, .local/bin/gh). A step runs with no session, so a back-off waits rather than
 /// failing it into one: an App back-off of minutes failed #7754's `watch-companion-loop resolve` (2026-12-30).
 /// The hour sits inside the runner's 4h RuntimeMaxSec (agentctl MAX_RUNTIME, unset in deploy-step.conf).
 const IN_DIR: &str = r#"cd "$1" && export GH_APP_WAIT_UNTIL="$3" && eval "$2""#; // mechanism: the host's shell script
+
+/// The After deploy: item's line naming its PR's base, written by agent-land (land/run/after.rs deploy_steps).
+pub const BASE: &str = "Base: ";
 
 /// What the item's task asks for.
 #[derive(Debug, Default, PartialEq)]
@@ -82,6 +121,9 @@ pub struct Job {
     pub check: bool,
     /// A "Roles: all" item: the check run alone, read by its PLAY RECAP.
     pub check_only: bool,
+    /// An After deploy: item's "Base: <branch>" line, the branch its PR merged into ([`LIVE_BASE`]); empty on an
+    /// item filed before agent-land wrote it, which the checkout's own upstream stands for.
+    pub base: String,
 }
 
 /// `<repo>#<N> (merge <sha>) ` at the head of `line`: the repo, the sha and the rest.
@@ -133,14 +175,18 @@ pub fn job(slug: &str, task: &str) -> Result<Job, String> {
             return Err(unreadable(l));
         }
         let pull = match agent_core::names::basename(repo) {
-            ".dotfiles" | ".dotfiles-private" => AUTOPULL.to_string(),
+            ".dotfiles" | ".dotfiles-private" => {
+                format!("end=$(($(date +%s) + {}))\n{AUTOPULL}", crate::GH_WAIT_S)
+            }
             _ => format!(r#"git merge-base --is-ancestor "$2" HEAD 2>/dev/null || {FF}"#),
         };
+        let base = lines().find_map(|l| l.strip_prefix(BASE)).unwrap_or("");
         return Ok(Job {
             repo: repo.into(),
             sha: sha.into(),
             step: step.into(),
             pull,
+            base: base.trim().into(),
             ..Default::default()
         });
     }
@@ -153,6 +199,7 @@ pub fn job(slug: &str, task: &str) -> Result<Job, String> {
             pull: FF.into(),
             check: cmd.is_some(),
             check_only: cmd.is_some() && lines().any(|l| l == "Roles: all"),
+            base: String::new(),
         });
     }
     Err(format!(
@@ -354,7 +401,7 @@ impl Run {
     ) -> Result<(std::process::Child, std::io::PipeReader), i32> {
         let mut cmd = vec!["bash".to_string(), "-c".into(), script.into(), NAME.into()];
         cmd.extend(args.iter().map(|a| a.to_string()));
-        let argv = host_ssh::argv(&self.host, cmd, &self.hosts)?;
+        let argv = host_ssh::argv(&self.host, cmd, &self.hosts, None)?;
         let joined = std::io::pipe().and_then(|(r, w)| Ok((r, w.try_clone()?, w)));
         let (r, w1, w2) = joined.map_err(|e| {
             eprintln!("agentctl-deploy-step: no pipe: {e}");
@@ -592,8 +639,21 @@ fn plan(run: &Run, dir: &str, job: &Job) -> Result<Plan, i32> {
 /// The job from its live check on.
 fn deploy(run: &Run, slug: &str, dir: &str, job: &Job) -> i32 {
     let host = &run.host;
-    let log = run.log.display();
-    let (rc, out) = run.capture(LIVE, &[dir, &job.sha, &job.pull]);
+    let stowed = matches!(
+        agent_core::names::basename(&job.repo),
+        ".dotfiles" | ".dotfiles-private"
+    );
+    let wt = format!("{}-deploy-{slug}", agent_core::names::basename(dir));
+    let (rc, out) = if job.base.is_empty() || stowed {
+        run.capture(LIVE, &[dir, &job.sha, &job.pull])
+    } else {
+        run.capture(LIVE_BASE, &[dir, &job.sha, &job.pull, &job.base, &wt])
+    };
+    let (head, last) = out.rsplit_once('\n').unwrap_or(("", out.as_str()));
+    let (out, run_in) = match last.strip_prefix(RUN_IN).filter(|_| rc == 0) {
+        Some(w) => (head.to_string(), Some(w.to_string())),
+        None => (out.clone(), None),
+    };
     if !out.is_empty() {
         // Also on success: the passes it waited on say why the step ran late.
         let mut f = run.append();
@@ -607,6 +667,21 @@ fn deploy(run: &Run, slug: &str, dir: &str, job: &Job) -> i32 {
             out.replace('\n', " ")
         ));
     }
+    let Some(wt) = run_in else {
+        return apply_step(run, slug, dir, job);
+    };
+    let code = apply_step(run, slug, &wt, job);
+    let (rc, out) = run.capture(DROP_WT, &[dir, &wt]);
+    if rc != 0 {
+        eprintln!("deploy-step: the worktree {wt} stays on {host}: {out}");
+    }
+    code
+}
+
+/// The step itself in DIR, once its change is live: its check run when it has one, then the apply.
+fn apply_step(run: &Run, slug: &str, dir: &str, job: &Job) -> i32 {
+    let host = &run.host;
+    let log = run.log.display();
     let step = &job.step;
     let Plan(skipped, apply, worked, rc) = match plan(run, dir, job) {
         Ok(p) => p,
@@ -679,6 +754,15 @@ mod tests {
             "o/r#1 (merge XYZ) left this step for once its change is live: y"
         )
         .is_err());
+    }
+
+    #[test]
+    fn base_line_reads() {
+        let t =
+            "o/r#1 (merge abc) left this step for once its change is live: y\nBase: main\nprose";
+        assert_eq!(job("s", t).unwrap().base, "main");
+        let t = "o/r#1 (merge abc) left this step for once its change is live: y";
+        assert_eq!(job("s", t).unwrap().base, "");
     }
 
     #[test]

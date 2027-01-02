@@ -91,9 +91,8 @@ fn the_board_is_one_address_for_every_org() {
 }
 
 /// `lab-roots.sh` builds the whole set of org bus roots out of this one target, so it is a
-/// cross-repo contract, not an editor convenience. It used to hardcode the four roots itself
-/// and admit in a comment that config.toml was "the other place that has to know"; if this
-/// target regresses, that file has no way to ask and every org's bus goes quiet.
+/// cross-repo contract, not an editor convenience. If this target regresses, that file has
+/// no other way to find the roots and every org's bus goes quiet.
 #[test]
 fn resolve_projects_target_is_the_org_bus_root() {
     let mut p = profile("/vault");
@@ -148,8 +147,8 @@ fn carry_focus_keeps_one_blank_per_group_break() {
     assert_eq!(keep, v(&["- [ ] a", "", "- [ ] b"]));
 }
 
-// A `[/]` row, and a `[/]` child under an open row, stay in progress across the carry
-// (human, 2026-11-17: in progress lasts until I flip it).
+// A `[/]` row, and a `[/]` child under an open row, stay in progress across the carry: in
+// progress lasts until the human flips it.
 #[test]
 fn carry_focus_keeps_in_progress_rows() {
     let lines = v(&[

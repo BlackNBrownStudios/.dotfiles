@@ -3,10 +3,11 @@
 //! seam: a unit test stubs it with a script. The probes:
 //! - `pr-state <ref> [--now]`: OPEN and the list file on a second line when the PR is in its repo's
 //!   open list (`listed_open`; hold.rs dates its cache entry by that file), else the state
-//!   so_pr_view reads, empty when it cannot say. `--now` skips the list, which is as old as its TTL:
+//!   forge_pr view reads, empty when it cannot say. `--now` skips the list, which is as old as its TTL:
 //!   a proof of a merge (hold.rs pr_state_now) reads the PR itself (ar-10270).
+//! - `ci-state <owner>/<repo>/<workflow file>/<sha>`: what a ci gate reads of GitHub (cistate.rs).
 //! - `rbw-listing`: `listed` then rbw's folder and name list, or why it could not be read.
-//! - `pr-dir <ref> [<project>]` (so_pr_dir) and `pr-view <ref> <checkout> <field>` (so_pr_view of
+//! - `pr-dir <ref> [<project>]` (forge_pr::pr_dir) and `pr-view <ref> <checkout> <field>` (forge_pr view of
 //!   one field, with its exit: 3 no such PR), for the PR checks of set and add (setlink.rs).
 //! - `hand-session [<session>]`: the session, window and host a --running add records, tab
 //!   separated; with no session, this process's own; the session qualified with its world.
@@ -16,21 +17,20 @@
 //! - `handoff-head <dir>`: the head a handoff carries (`handoff_head`), for handoff.
 //! - `pr-list-refresh <owner/repo> <list>`: the background refresh `listed_open` starts.
 //!
-//! The forge reads (so_pr_dir, so_ref_forgejo, so_pr_view in forge-pr.sh) and git's credentials
-//! (host_creds, origin-repo.sh) stay in the shared bash libs, which other tools source too, so each
-//! keeps one home: `forge` runs them as the `forge-pr` program. The roster is read in process
+//! The forge reads (dir, ref-forge, view) and git's credentials (creds) are crate::forge_pr's,
+//! called in process by `forge`. The roster is read in process
 //! (crate::hosts), the tools lease holder from `fleet-lease`, and its ssh path is `fleet-host-run`.
 
 use super::add::{self, Setting};
 use super::addops::die;
 use super::reads::own_session;
-use crate::hosts::{lease_holder, this_host};
+use crate::hosts::lease_holder;
 use fleet_base::json::{self, Value};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const USAGE: &str = "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-dir <ref> [<project>] | pr-view <ref> <checkout> <field> | hand-session [<session>] | plan-phases <plan> | class-cfg [--mix] | handoff-head <dir>";
+const USAGE: &str = "usage: agent-queue glue pr-state <ref> [--now] | ci-state <owner>/<repo>/<workflow file>/<sha> | rbw-listing | pr-dir <ref> [<project>] | pr-view <ref> <checkout> <field> | hand-session [<session>] | plan-phases <plan> | class-cfg [--mix] | handoff-head <dir>";
 
 /// Seconds each rbw read may take, on this machine or the tools lease holder.
 const RBW_TIMEOUT_S: &str = "5"; // mechanism: a probe's own bound, so a wedged rbw never holds the evaluator
@@ -52,6 +52,8 @@ pub fn glue(args: &[String]) -> i32 {
         ["pr-state", r] => pr_state(&s, r, false),
         ["pr-state", r, "--now"] => pr_state(&s, r, true),
         ["pr-state", ..] => die("usage: agent-queue glue pr-state <ref> [--now]"),
+        ["ci-state", spec] => super::cistate::verb(&s, spec),
+        ["ci-state", ..] => die(super::cistate::USAGE),
         ["rbw-listing"] => rbw_listing(&s),
         ["rbw-listing", ..] => 1,
         ["pr-dir", r] => pr_dir_verb(&s, r, ""),
@@ -90,9 +92,9 @@ pub fn glue(args: &[String]) -> i32 {
 
 /// A run of a program: its exit (128 and the signal for one a signal ended, 127 for one that
 /// would not start) and its stdout with the trailing newlines cut, as `$(...)` cuts them.
-struct Ran {
-    code: i32,
-    out: String,
+pub(super) struct Ran {
+    pub(super) code: i32,
+    pub(super) out: String,
 }
 
 fn ran(cmd: &mut Command) -> Ran {
@@ -114,18 +116,18 @@ fn ran(cmd: &mut Command) -> Ran {
     }
 }
 
-/// `forge-pr <args>` (.local/bin): a forge read or a credentialed git call of the shared libs, stdin
-/// none, stderr the caller's unless `quiet`. PROJECT_MAP_FILE is the queue's map, which so_pr_dir reads.
-fn forge(s: &Setting, args: &[&str], quiet: bool) -> Ran {
-    ran(Command::new(s.tool("forge-pr"))
-        .args(args)
-        .env("PROJECT_MAP_FILE", &s.map)
-        .stdin(Stdio::null())
-        .stderr(if quiet {
-            Stdio::null()
-        } else {
-            Stdio::inherit()
-        }))
+/// `agent-core forge <args>` in process: a forge read or a credentialed git call over the queue's map,
+/// its stderr the caller's unless `quiet`, its stdout less the trailing newline, as [`ran`] gives a
+/// program's: a checkout path read with its newline named no directory, so every Forgejo PR read ''.
+pub(super) fn forge(s: &Setting, args: &[&str], quiet: bool) -> Ran {
+    let r = crate::forge_pr::call(args, &crate::forge_pr::Sys::over(s.map.clone()));
+    if !quiet {
+        eprint!("{}", r.err);
+    }
+    Ran {
+        code: r.code,
+        out: r.out.trim_end_matches('\n').to_string(),
+    }
 }
 
 /// fleet_host: `name` is on the roster.
@@ -141,8 +143,8 @@ fn print_line(text: &str) {
     }
 }
 
-/// so_pr_dir: the checkout a recorded PR's repo lives in, empty when no map names one.
-fn pr_dir(s: &Setting, r: &str, project: &str) -> Ran {
+/// forge_pr::pr_dir: the checkout a recorded PR's repo lives in, empty when no map names one.
+pub(super) fn pr_dir(s: &Setting, r: &str, project: &str) -> Ran {
     forge(s, &["dir", r, project], false)
 }
 
@@ -152,7 +154,7 @@ fn pr_dir_verb(s: &Setting, r: &str, project: &str) -> i32 {
     d.code
 }
 
-/// so_pr_view of one field, its stderr dropped and its exit kept (3: no such PR).
+/// forge_pr view of one field, its stderr dropped and its exit kept (3: no such PR).
 fn pr_view(s: &Setting, r: &str, dir: &str, field: &str) -> i32 {
     let jq = format!(".{field}");
     let v = forge(s, &["view", r, dir, field, &jq], true);
@@ -160,7 +162,7 @@ fn pr_view(s: &Setting, r: &str, dir: &str, field: &str) -> i32 {
     v.code
 }
 
-/// pr-state: OPEN and the list file when the open list names the PR, else so_pr_view's state.
+/// pr-state: OPEN and the list file when the open list names the PR, else forge_pr view's state.
 fn pr_state(s: &Setting, r: &str, now: bool) -> i32 {
     let dir = pr_dir(s, r, "").out;
     if !now {
@@ -188,7 +190,7 @@ pub(crate) fn ref_repo(r: &str) -> Option<&str> {
 }
 
 /// The list file, when the PR is in its repo's open-PR list, which gh reads once per repo per TTL
-/// into `<pr cache>/_open_<owner>_<repo>`. Only a ref so_ref_forgejo reads on gh (rc 1) is listed;
+/// into `<pr cache>/_open_<owner>_<repo>`. Only a ref forge_pr::ref_forgejo reads on gh (rc 1) is listed;
 /// a Forgejo one is read alone. A failed read caches "unread", which names no PR, so every PR falls
 /// to its own read and nothing is answered wrong. Why: one `pr view` per held PR per TTL was 723
 /// calls/h on the App (2026-12-08), which ran its 5,000 out and spilled onto the human's token.
@@ -234,15 +236,14 @@ fn refresh(repo: &str, list: &Path, keep: bool) -> bool {
     let Ok(out) = File::create(&tmp) else {
         return false;
     };
-    let read = fleet_base::status(
+    let read = fleet_base::succeeds(
         Command::new("gh")
             .args(["pr", "list", "-R", repo, "--state", "open", "--limit"])
             .args([PR_LIST_LIMIT, "--json", "number", "-q", ".[].number"])
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(Stdio::null()),
-    )
-    .is_ok_and(|st| st.success());
+    );
     if read {
         return fs::rename(&tmp, list).is_ok();
     }
@@ -283,7 +284,7 @@ fn refresh_bg(s: &Setting, repo: &str, list: &Path) {
 /// (hold.rs rbw_pending). Read-only: only `rbw unlocked` and `rbw list --fields folder,name`, never
 /// get, unlock or sync (Auth-State Safety). It reads where the vault is, the tools lease holder
 /// ([`crate::hosts::lease_holder`]): here when this machine holds that lease, else over the one ssh path to it
-/// (fleet_host_run), one call for both reads. The fleet lease holder that runs dispatch may have
+/// (fleet-host-run), one call for both reads. The fleet lease holder that runs dispatch may have
 /// no rbw at all: razer-laptop read every rbw gate as locked, so none could clear (ar-7769).
 fn rbw_listing(s: &Setting) -> i32 {
     let script = "timeout \"$2\" \"$1\" unlocked </dev/null >/dev/null 2>&1 || exit 3\ntimeout \"$2\" \"$1\" list --fields folder,name </dev/null 2>/dev/null || exit 4";
@@ -330,7 +331,7 @@ fn hand_session(given: Option<&str>) -> i32 {
         Some(v) => (v.to_string(), String::new(), String::new()),
         None => {
             let (session, window) = hand_start();
-            (session, window, hand_host())
+            (session, window, crate::hosts::start_host())
         }
     };
     let session = match qualified(&session) {
@@ -367,20 +368,6 @@ fn hand_start() -> (String, String) {
 fn worktree_session(name: &str) -> bool {
     name.match_indices("-agent-")
         .any(|(i, m)| name[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()))
-}
-
-/// This machine's fleet name when it is a fleet worker (in the roster), whoever holds the lease;
-/// else nothing. A holder's reap reads an item with no `host:` as its own, so a live session on a
-/// worker read as gone and its item failed (ar-5957); the holder records itself too, as the lease
-/// moves (ar-4935 P3). A host the reap cannot reach (not in the roster) stays off the item, since
-/// reap reads an unlisted host as a gone session.
-fn hand_host() -> String {
-    let me = this_host();
-    if on_roster(&me) {
-        me
-    } else {
-        String::new()
-    }
 }
 
 /// `session:` is always `<server>:<session>`; a bare name is on the agent world (`tmux-world
@@ -452,10 +439,7 @@ fn class_ok(doc: &Value, mix: bool) -> bool {
 
 /// `git -C dir args`, its stderr dropped.
 fn git(dir: &str, args: &[&str]) -> Ran {
-    ran(Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+    ran(agent_core::forge::remote::git_cmd(dir, args)
         .stdin(Stdio::null())
         .stderr(Stdio::null()))
 }

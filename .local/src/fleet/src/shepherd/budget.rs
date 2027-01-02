@@ -10,7 +10,7 @@ use agent_core::forge::pr_ref;
 use fleet_base::json::{num, Value};
 
 /// A task's size and the dollars one queue item of it may spend before its session is parked: by
-/// row_size_set's one size, and an xl or unsized item gets the unsized budget, having none of its own.
+/// row_tags::size's one size, and an xl or unsized item gets the unsized budget, having none of its own.
 pub fn size_of(task: &str) -> (&'static str, u32) {
     match crate::row_tags::tag_of(task, "size")
         .to_ascii_lowercase()
@@ -186,18 +186,20 @@ fn budget_park(ctx: &Ctx, c: &Checkpoint) {
 fn budget_mark(ctx: &Ctx, slug: &str, n: i64, state: &str, line: &str) {
     let file = ctx.ledger.join(".budget");
     let head = format!("{slug}\t");
-    let mut body: String = sys::slurp(&file)
-        .lines()
-        .filter(|l| !l.starts_with(&head))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    body.push_str(&format!("{slug}\t{n}\t{state}\n"));
-    let _ = sys::replace(&file, &body);
+    if let Some(old) = crate::store::read_or_set_aside(&file) {
+        let mut body: String = old
+            .lines()
+            .filter(|l| !l.starts_with(&head))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        body.push_str(&format!("{slug}\t{n}\t{state}\n"));
+        sys::report_write(&file, sys::replace(&file, &body));
+    }
     note(ctx, line);
 }
 
 fn budget_page(ctx: &Ctx, title: &str, msg: &str) {
-    let r = format!("file:{}", ctx.ledger.join("log.md").display());
+    let r = format!("file:{}", super::ledger::live_log(&ctx.ledger).display());
     sys::page(&["-p", "high", "-t", title, "-r", &r, msg]);
 }
 
@@ -324,18 +326,20 @@ fn pr_park_state(ledger: &str, sid: &str, reff: &str) -> String {
 /// One outcome in the ledger (`-` clears it) and log.md.
 fn pr_park_mark(ctx: &Ctx, sid: &str, reff: &str, state: &str, line: &str) {
     let file = ctx.ledger.join(".pr-park");
-    let mut body: String = sys::slurp(&file)
-        .lines()
-        .filter(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            !(f.len() > 1 && f[0] == sid && f[1] == reff)
-        })
-        .map(|l| format!("{l}\n"))
-        .collect();
-    if state != "-" {
-        body.push_str(&format!("{sid}\t{reff}\t{state}\n"));
+    if let Some(old) = crate::store::read_or_set_aside(&file) {
+        let mut body: String = old
+            .lines()
+            .filter(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                !(f.len() > 1 && f[0] == sid && f[1] == reff)
+            })
+            .map(|l| format!("{l}\n"))
+            .collect();
+        if state != "-" {
+            body.push_str(&format!("{sid}\t{reff}\t{state}\n"));
+        }
+        sys::report_write(&file, sys::replace(&file, &body));
     }
-    let _ = sys::replace(&file, &body);
     note(ctx, line);
 }
 

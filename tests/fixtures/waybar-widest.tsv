@@ -1,0 +1,36 @@
+# The desktop waybar's widest text per module, summed by tests/integ/waybar_width.bats against a 1920px screen.
+# module<TAB>pad px<TAB>widest text<TAB>where the text comes from and what the pad is. One row per module on
+# config.desktop, groups expanded from config.base. Every character, an icon included, is one 9px cell of
+# JetBrainsMono Nerd Font at 15px (measured: pango-view, 2026-12-31); @ marks an icon or symbol glyph.
+# pad is the module's left and right padding, margin and divider from the theme templates and layout.css.
+hyprland/workspaces	110	@@@@@	five workspaces, one glyph each; a button pads 10px each side (theme #workspaces button) and waybar-modern adds 1px margin each side
+custom/passthrough	26	PASS	passthrough.sh; layout.css alarm chip: padding 10px, margin 3px
+custom/gungan	26	@	the mic glyph (waybar_gungan.bats); layout.css alarm chip
+custom/webcam	26	CAM	waybar_webcam.bats; layout.css alarm chip
+custom/timebox	0	@review 25:00 x2 (+3)	timebox main.rs: icon, op, time, misses, tasks behind; no theme rule pads it
+custom/fleet-switch	24	@ PAUSED until 07:00	waybar_fleet_switch.bats; first #status member: padding 12px, no divider
+custom/health	26	@ ?	waybar_health.bats unread; #status member: padding 12px and the 2px divider
+custom/providers	26	@ ?	waybar_providers.bats unread; #status member
+custom/chain-inbox	26	In 1.4k	waybar_chain.bats; chain.sh draws a count past 999 as 4 characters; #status member
+custom/projects	26	@ N:2 P:20 S:18 H:47 x6	waybar_projects.bats stuck case; #status member
+custom/chain-queued	26	queued ?	waybar_chain.bats unread; #status member
+custom/chain-running	26	R 27 x2	waybar_chain.bats stuck case; #status member
+custom/ci	26	CI: GitHub rate-limited until 16:35	waybar_ci_runners.bats failed GitHub read; #status member
+custom/chain-done	26	Done 1.4k	waybar_chain.bats; #status member
+custom/printer	0	N 100% B	printer.sh: the Neptune's part, then the A1's; waybar_printer.bats holds every state to this row's length
+custom/caffeine	30	@	caffeine.sh; theme pill: padding 12px, margin 3px
+pulseaudio	30	100% @	config.desktop format, output only; theme pill
+custom/bluetooth	30	@	config.base format; theme pill
+network	30	offline @	config.base format-disconnected; theme pill
+custom/fleet	0	@ w4@ rb@	fleet_pulse.bats, two hosts down; no theme rule pads it
+custom/trader	0	@ 12 12/12	waybar_trader.bats shape at two digits; no theme rule pads it
+custom/load	19	CPU 100% L 12.0	waybar_load.bats; cpu-temp pill left half: padding 12px and 4px, margin 3px left
+temperature	19	95@C	config.base format; cpu-temp pill right half: padding 4px and 12px, margin 3px right
+temperature#gpu	30	GPU 95@C	config.desktop format; theme pill (#temperature)
+memory	30	RAM 100%	config.base format; theme pill
+custom/storage	30	100% @	storage waybar; theme pill
+custom/machine-mode	0	@ R	waybar_machine_mode.bats; no theme rule pads it
+clock#date	30	Wed Dec 31	config.base format; theme pill
+clock#time	30	23:59	config.base format; theme pill
+custom/notify	0	@ 12	desk notify bell, its leading space; no theme rule pads it
+tray	126		six apps at waybar's default 16px icon-size, plus the theme pill

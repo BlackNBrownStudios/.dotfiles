@@ -12,9 +12,8 @@
 //! rewritten to `#high`. An epic row carries no priority tag at all: it ranks as its most
 //! urgent open row, so the rewriting pass drops one.
 
+use agent_core::day::{self, Day};
 use std::collections::HashSet;
-
-use chrono::NaiveDate;
 
 use crate::at_gate;
 use crate::config::SheetShape;
@@ -29,7 +28,7 @@ use crate::sweep::{self, Block};
 /// version (the sheet's `Version:`, else its version parent's) and its systems.
 #[derive(Clone)]
 pub(crate) struct Ctx {
-    pub today: NaiveDate,
+    pub today: Day,
     pub shape: SheetShape,
     pub open: Option<V>,
     /// Rewrite rows as well as move them: drop a closed release's tag, demote `#urgent` aimed
@@ -62,12 +61,12 @@ fn gate_open(line: &str, waiting: &HashSet<String>) -> bool {
 /// `#at/<YYYY-MM-DD>/<HHMM>` on its date (the board forms agent-queue's gate reads). Dispatch
 /// skips board rows, so a dated row pushed there would never start on its date. A row that also
 /// carries `#after/` is left to [`gate_open`]: it cannot start before its predecessor does.
-fn at_soon(line: &str, today: NaiveDate) -> bool {
+fn at_soon(line: &str, today: Day) -> bool {
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
     !head.contains("#after/")
         && at_gate::tags(head).any(|at| {
             at_gate::opens(at, today)
-                .is_some_and(|t| (t.date() - today).num_days() <= rank::DUE_SOON_DAYS)
+                .is_some_and(|t| day::between(today, day::of(t)) <= rank::DUE_SOON_DAYS)
         })
 }
 
@@ -76,12 +75,7 @@ fn at_soon(line: &str, today: NaiveDate) -> bool {
 /// plan-chain phase whose `#after/<id>` gate is open (a chain's next phase waits for no other
 /// row), a row whose `#at/` gate opens within the soon window, or one the rank puts first
 /// (`#urgent`, due within the rank's soon window).
-fn pinned(
-    line: &str,
-    parents: &HashSet<String>,
-    waiting: &HashSet<String>,
-    today: NaiveDate,
-) -> bool {
+fn pinned(line: &str, parents: &HashSet<String>, waiting: &HashSet<String>, today: Day) -> bool {
     let r = rank::of(line, today);
     md::is_in_progress(line)
         || epics::is_epic(line)
@@ -94,7 +88,7 @@ fn pinned(
 
 /// Which of `rows` are [`pinned`]: the rows the board keeps whatever its tier, so work already
 /// started, queued or gated open is never sent where dispatch does not look.
-fn pins(rows: &[&str], today: NaiveDate) -> Vec<bool> {
+fn pins(rows: &[&str], today: Day) -> Vec<bool> {
     let parents: HashSet<String> = rows.iter().filter_map(|l| epics::parent_of(l)).collect();
     let waiting = waiting(rows);
     rows.iter()
@@ -118,7 +112,7 @@ pub(crate) fn fit(
     rows: &[&str],
     budget: u32,
     floor: usize,
-    today: NaiveDate,
+    today: Day,
     open: Option<V>,
 ) -> Vec<bool> {
     let asked = |i: usize| rank::of(rows[i], today).called_for();
@@ -152,7 +146,7 @@ pub(crate) fn fit(
 fn epic_order(line: &str, systems: &[crate::standing::System]) -> (bool, usize, String) {
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
     let new = head.split_whitespace().any(|w| w == "#new");
-    let area = projects::row_type_area(line)
+    let area = md::row_type_area(line)
         .map(|(_, a)| a.to_lowercase())
         .unwrap_or_default();
     let at = crate::standing::system_of(systems, &area)
@@ -325,8 +319,8 @@ pub(crate) fn sweep_sheet(content: &str, ctx: &Ctx) -> Option<(String, Vec<Strin
     (joined != content).then_some((joined, report))
 }
 
-/// The section an open row is laid out in, in sheet order. The sections follow the queue
-/// (human, 2026-11-09): Now is the rows whose item runs (`run:`), Next up every queued row,
+/// The section an open row is laid out in, in sheet order. The sections follow the queue:
+/// Now is the rows whose item runs (`run:`), Next up every queued row,
 /// uncapped, and the rows no item is behind after them all in Backlog. An epic row is in Epics
 /// whatever its box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -428,10 +422,11 @@ pub(crate) fn old_done(content: &str, ctx: &Ctx) -> Vec<std::ops::Range<usize>> 
 
 /// The day whose Done window the nightly sweep has had its chance at, as of `now`: today once
 /// `sweep_grace_hours` of it have passed, else yesterday. What counts as [`old_done`] in the
-/// feed, so a row that ages out at midnight is not a fault before the 04:30 sweep rolls it
-/// (ar-9049); the sweep itself rolls against today.
-pub(crate) fn swept_day(now: chrono::NaiveDateTime, shape: &SheetShape) -> NaiveDate {
-    (now - chrono::Duration::hours(shape.sweep_grace_hours.clamp(0, 24))).date()
+/// feed, so a row that ages out at midnight is not a fault before the 04:30 sweep rolls it;
+/// the sweep itself rolls against today.
+pub(crate) fn swept_day(now: jiff::civil::DateTime, shape: &SheetShape) -> Day {
+    let grace = shape.sweep_grace_hours.clamp(0, 24);
+    day::of(now - jiff::SignedDuration::from_hours(grace))
 }
 
 /// How many closed rows of `content` (its open version `open`) the feed counts as old at `now`:
@@ -439,7 +434,7 @@ pub(crate) fn swept_day(now: chrono::NaiveDateTime, shape: &SheetShape) -> Naive
 pub(crate) fn old_done_at(
     content: &str,
     open: Option<V>,
-    now: chrono::NaiveDateTime,
+    now: jiff::civil::DateTime,
     shape: SheetShape,
 ) -> usize {
     let ctx = Ctx {
@@ -458,16 +453,16 @@ pub(crate) fn old_done_at(
 /// window rule.
 pub(crate) fn kept_done(
     rows: &[&str],
-    today: NaiveDate,
+    today: Day,
     shape: &SheetShape,
 ) -> std::collections::HashSet<usize> {
-    let mut kept: Vec<(NaiveDate, usize)> = rows
+    let mut kept: Vec<(Day, usize)> = rows
         .iter()
         .enumerate()
         .filter_map(|(i, l)| {
             crate::project_tasks::done_on(l)
                 .filter(|_| !md::is_dropped(l))
-                .filter(|d| (today - *d).num_days() < shape.done_days)
+                .filter(|d| day::between(*d, today) < shape.done_days)
                 .map(|d| (d, i))
         })
         .collect();
@@ -482,7 +477,7 @@ pub(crate) fn kept_done(
 /// `done:`, was not dropped, and is not in `saved` as it stands: a box ticked by hand in the
 /// editor, which no CLI verb dated. A close already undated in the saved file is an old one,
 /// not this edit's, and keeps its bytes (the sweep rolls it off as undated).
-pub(crate) fn stamp_undated(content: &str, saved: &str, today: NaiveDate) -> String {
+pub(crate) fn stamp_undated(content: &str, saved: &str, today: Day) -> String {
     let lines: Vec<&str> = content.lines().collect();
     match md::section_span(&lines, sheet::TASKS) {
         Some(span) => stamp_undated_in(content, saved, today, span),
@@ -494,7 +489,7 @@ pub(crate) fn stamp_undated(content: &str, saved: &str, today: NaiveDate) -> Str
 fn stamp_undated_in(
     content: &str,
     saved: &str,
-    today: NaiveDate,
+    today: Day,
     span: std::ops::Range<usize>,
 ) -> String {
     let before: std::collections::HashSet<&str> = saved.lines().map(str::trim_end).collect();
@@ -536,7 +531,7 @@ Version: v0.12.1
 
     fn ctx_with(done_days: i64, done_max: usize) -> Ctx {
         Ctx {
-            today: NaiveDate::parse_from_str(TODAY, "%Y-%m-%d").unwrap(),
+            today: day::parse(TODAY).unwrap(),
             shape: SheetShape {
                 done_days,
                 done_max,
@@ -863,8 +858,8 @@ Version: v0.12.1
         );
     }
 
-    // The migration case: headings of the two layouts before this one are scaffold, removed
-    // rather than read as prose and shoved into the task list.
+    // The migration case: headings of the two retired layouts are scaffold, removed rather
+    // than read as prose and shoved into the task list.
     #[test]
     fn leftover_headings_from_older_layouts_are_removed_not_read_as_prose() {
         let old_layout = "# d\nVersion: v0.1.0\n\n## Tasks\n- [ ] \n\n\
@@ -947,7 +942,7 @@ Version: v0.12.1
     fn old_done_waits_for_the_sweep_hour() {
         let s = "# d\nVersion: v0.12.1\n\n## Tasks\n- [x] aged <!-- done:2026-11-02 -->\n";
         let at = |t: &str| {
-            let now = chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M").unwrap();
+            let now = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M", t).unwrap();
             old_done_at(s, ctx().open, now, ctx().shape)
         };
         assert_eq!(at("2026-11-09 00:05"), 0, "before the sweep");
@@ -987,7 +982,7 @@ mod at_tests {
         let moment = |l: &str| at_gate::dated(l).map(|t| t.to_string());
         assert_eq!(
             moment("- [ ] cut #urgent #at/2026-11-19/1400 <!-- id:x-1 -->").as_deref(),
-            Some("2026-11-19 14:00:00")
+            Some("2026-11-19T14:00:00")
         );
         assert_eq!(moment("- [ ] timed #at/0600"), None, "no date, no moment");
         assert_eq!(moment("- [ ] bad #at/2026-11-19/2560"), None);

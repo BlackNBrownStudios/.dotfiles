@@ -12,7 +12,7 @@ use super::promote_tags::{
     add_tag, at_tag, bake_days, hashtags, push_tag, row_item_tags, row_task, title_of, with_brief,
 };
 use super::rowfacts::{cleanup_of, sprint_rows, Holds};
-use super::walkload::{self, row_kinds, Kinds};
+use super::walkload::{self, Kinds, RowHead};
 use super::{adopt, feed, key_text, startrows, stranded, sys, take_epic, verbs, walk};
 use crate::ask::sys::{run, Opt};
 use crate::dispatch_conf::Conf;
@@ -24,7 +24,6 @@ use fleet_base::call::{emit, say, Call};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
-use std::io::Write;
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[("promote-row", FLAGS, 0, promote_row)];
@@ -325,9 +324,8 @@ fn past_hold(r: &Row, hand: bool) -> Option<()> {
 /// The id and closed status of a row left started by its own item: one that closed cancelled or failed, before
 /// reap hands the row back (ar-5932), or ok with no PR for a repeat (ar-4654). Err is why it is not started again.
 fn restarted(project: &str, line: &str, repeat: bool) -> Result<(String, String), Option<String>> {
-    let (_, comment) = line.split_once("<!--").ok_or(None)?;
-    let id = Ere::new("id:([A-Za-z0-9_.-]+)").group(comment, 1);
-    let item = sys::show(&id).filter(|_| !id.is_empty()).ok_or(None)?;
+    let id = agent_core::sheet_rows::row_id(line).ok_or(None)?;
+    let item = sys::show(&id).ok_or(None)?;
     let active = sys::queue_items(&["list", "--json", "--state", "active"]);
     let said = startrows::row_restart(project, &id, &item, active.as_deref(), repeat)?;
     let (id, status) = said.split_once(' ').unwrap_or((&said, ""));
@@ -556,7 +554,7 @@ fn past_files(
         return Some(false);
     }
     let task = with_brief(&ask.task, &brief);
-    let tags = row_item_tags(&ask.tags, line, &task);
+    let tags = row_item_tags(project, &ask.tags, line, &task);
     let work = Work {
         project,
         id: key,
@@ -719,11 +717,7 @@ fn append(file: &Path, line: &str) -> std::io::Result<()> {
     if let Some(d) = file.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let mut f = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(file)?;
-    f.write_all(format!("{line}\n").as_bytes())
+    crate::dispatch_conf::verdicts_append(file, &format!("{line}\n"))
 }
 
 /// The slug of each `queued <slug> -> <file>` line an add printed: a chain prints one a phase, `held` for each it
@@ -842,7 +836,7 @@ impl NewItem {
         let task = with_brief(&ask.task, &brief);
         let mut tags = ask.tags.clone();
         cleared.tags.iter().for_each(|t| push_tag(&mut tags, t));
-        let mut tags = row_item_tags(&tags, line, &task);
+        let mut tags = row_item_tags(&r.project, &tags, line, &task);
         pr_rules(r, &mut tags);
         // whichever path promotes it: the queue order reads the tag
         if feed.is_some_and(|t| in_sprint(t, r)) {
@@ -967,9 +961,7 @@ fn promote(r: &Row, ask: &Ask, rules: &Rules) -> Option<Took> {
         return None;
     }
     let cleared = past_gates(r, &line, ask)?;
-    let Some(kind) = row_kinds(&[&line]).and_then(|k| k.into_iter().next()) else {
-        return skip(project, &format!("{key}: its kind could not be read"));
-    };
+    let kind = RowHead::of(&line).kind;
     if agent_core::rows::is_epic(Some(kind.as_str())) {
         let said = take_epic::take_epic(r, rules, ask.repeat)?;
         cleared.untag(r, key, &format!("take {key}: taken"));

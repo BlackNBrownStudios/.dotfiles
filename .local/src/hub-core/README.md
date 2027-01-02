@@ -6,11 +6,23 @@ What the hub boards read and the session actions they offer, as one Rust library
 - The rules every view follows: `~/.local/src/docs/dashboards.md`. The tabs, inner tabs and section order that ship: `src/layout.rs`.
 - Where the hub sits in the agent system: `~/.config/agentctl/ARCHITECTURE.md`, the Observability row of its Layers table.
 
+The Running chip's Machines summary shows each host's note below its machine line when present, including alerts, failure rate, last boot and why it is idle. The note comes from the dispatch snapshot, as in `hub bar --json`.
+
+| Symptom | Check |
+|---|---|
+| A machine has no note in the Running chip | Compare its `hosts[].note` in `hub bar --json` with the Running node's `chain.nodes[].summary`. A null note adds no line; a stale or unread dispatch snapshot leaves it absent. |
+
 Flow's waiting panel is described by `flow::inbox`: both hubs draw its columns, review lead and control markers. Its control list also supplies the TUI triage menu, including disabled reasons. The review remains `intake_review`; the task view selects the web's page.
 Flow's intake panel is described by `flow::gates`: the hours table and the Gates section (a `settings-group` control for the registry rows, then one table of boards whose intake and inbox cells carry `gate-intake` and `gate-inbox` switches). Both hubs draw it; the registry rows stay the Settings tab's own.
 Flow's dispatch panel is described by `flow::controls`: Dispatch now (the last pass, its hold, the queue's counts, a Limits table with the binding limit marked, and the projects dispatch leaves waiting, each with a `dispatch-find` control) and the Controls section (a `settings-group` control for the registry rows, then the projects table whose cells carry the `gate-dispatch` switch and the `project-focus` pick, its choices in `Ctl.opts`). Both hubs draw it.
 
 The CI readers separate pool counts and machine rows (`ci`), pipeline triggers, schedules and history (`pipelines`), run tests, artifacts and release channels (`run_page`), and release consistency checks (`release_graph`). The run page checks declared workflows in one helper before loading tests or builds. Case ingestion reads each artifact through `cases/load.rs`; `hub-cases` keeps scoring separate from writing and printing its result. These boundaries preserve the existing outputs and test assertions.
+
+Page figures and states use `view::Tile`; explanatory sentences use `Part::line` or `Part::lines` with `Tone::Plain`. Reader errors use `home_view::errors`, which preserves the full error in a warning tile. The source contract test in `view::sentence_tests` rejects toned line calls and labelled callers so the plain-sentence API migration can land separately.
+
+| Symptom | Check |
+|---|---|
+| A page shows a small coloured figure or status | Check its hub-core page description. Move the figure or status into a tile; leave explanatory prose as a plain sentence. |
 
 ## Writes
 
@@ -44,7 +56,7 @@ Each module's first `//!` line says what it reads and for which part; this map g
 | Alerts | `alerts`, `alertmanager`, `reds`, `fix_owner` |
 | Infra: machines and pools | `infra` (its page module describes the Machines inner tab once, drawn by both hubs), `machines`, `machine_page`, `host_now`, `host_history`, `unit_exits`, `pool_page`, `workload`, `jobpods`, `kube_proxy`, `prom` |
 | Infra: providers | `providers` |
-| Infra: CI | `ci`, `builds`, `run_detail`, `run_page`, `pipelines`, `junit`, `cases`, `main_green`, `class_history`, `flake`, `flake_read`, `flake_watch`, `quarantine`, `red_main` |
+| Infra: CI | `ci`, `builds`, `job_archive`, `run_detail`, `run_page`, `pipelines`, `junit`, `cases`, `main_green`, `class_history`, `flake`, `flake_read`, `flake_watch`, `quarantine`, `red_main` |
 | Costs | `costs`, `burn`, `budget`, `fleet_cost`, `gateway`, `sections`, `service_cpu`, `spend_history`, `spend_work`, `tokens`, `money`, `outbound` |
 | Scorecard | `scorecard` (its page module describes the tab once, its front page the `vitals` rows; the markdown drawer in `view` prints it for the briefing) |
 | Schedules, Settings | `schedules`, `settings`, `settings_page`, `settings_live`, `settings_rows`, `settings_view`, `stage_switch`, `app_flags` |

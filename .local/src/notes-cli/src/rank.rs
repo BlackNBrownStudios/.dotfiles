@@ -8,10 +8,9 @@
 //! One input is not the row's own: a row aimed at the project's targeted version ([`Aim`])
 //! takes the target day as its due date when that is sooner. It ranks; it never pins.
 
+use agent_core::day::{self, Day};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-
-use chrono::NaiveDate;
 
 use crate::sheet::V;
 use crate::{epics, md, project_tasks, projects, sheet};
@@ -23,11 +22,11 @@ use crate::{epics, md, project_tasks, projects, sheet};
 /// wins over its parent's: a row aimed at another release does not inherit. Parents are read
 /// from the project's own sheet only, so a child whose `#of/` names another project's
 /// row does not inherit. A target day already past ranks the aimed rows overdue, as a past
-/// `#due` would: the release is late, and P3's `release-late` watch pages for a new date.
+/// `#due` would: the release is late, and the `release-late` watch pages for a new date.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Aim {
     pub version: V,
-    pub on: NaiveDate,
+    pub on: Day,
     /// Ids of the rows aimed at `version`: the parents an untagged child inherits from.
     ids: HashSet<String>,
 }
@@ -88,7 +87,7 @@ impl Aim {
     }
 
     /// The target day when `line` is aimed at the targeted version, else `None`.
-    pub(crate) fn due_of(&self, line: &str) -> Option<NaiveDate> {
+    pub(crate) fn due_of(&self, line: &str) -> Option<Day> {
         self.aims(sheet::target(line), epics::parent_of(line).as_deref())
             .then_some(self.on)
     }
@@ -106,9 +105,9 @@ pub(crate) struct Lift {
 
 /// The [`Lift`] of each open row of one sheet that a more urgent open row waits on. A blocker ranked
 /// below the work it holds starts last and holds that work: on 2026-12-17 ar-8625 (normal, size L)
-/// sat 168th of 202 queued while every phase of epic ar-8003 behind it waited (ar-10390 P1). It
-/// only lifts, never lowers, and never rewrites the row's own tag; a row that leaves the sheet's
-/// open rows (done, dropped) holds nothing, so its blocker falls back to its own priority.
+/// sat 168th of 202 queued while every phase of the epic behind it waited. It only lifts, never
+/// lowers, and never rewrites the row's own tag; a row that leaves the sheet's open rows (done,
+/// dropped) holds nothing, so its blocker falls back to its own priority.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct Lifts(HashMap<String, Lift>);
 
@@ -169,16 +168,13 @@ impl Lifts {
 const REQUESTED: &str = "#requested";
 
 /// The row type of a fault: a `fix(area):` row ranks before every other row of its priority
-/// (the hc-1341 rule "faults first"; dotfiles `.config/fleet-dispatch/kinds.json` ranks the same
-/// kind first).
+/// ("faults first"; dotfiles `.config/fleet-dispatch/kinds.json` ranks the same kind first).
 const FAULT_TYPE: &str = "fix";
 
-/// The `#why/` reasons that make a row a fault whatever its type (hc-1840): a `chore(...)` row
-/// tagged one ranks as a `fix(area):` row does, and [`Rank::called_for`] commits it to a window
-/// with the asks. Every fault slug of `priority-reasons.tsv` at every level (hc-2036: a
-/// `feat(...)` tagged access-hole and `check(...)` rows tagged red-main or firing-alert ranked
-/// below plain rows); the rest of its slugs (release-needs, requested, feature, epic-turn, sot,
-/// upkeep) name no fault.
+/// The `#why/` reasons that make a row a fault whatever its type: a `chore(...)` row tagged one
+/// ranks as a `fix(area):` row does, and [`Rank::called_for`] commits it to a window with the
+/// asks. Every fault slug of `priority-reasons.tsv` at every level; the rest of its slugs
+/// (release-needs, requested, feature, epic-turn, sot, upkeep) name no fault.
 const FAULT_WHYS: [&str; 10] = [
     "#why/outage",
     "#why/live-exposure",
@@ -212,7 +208,7 @@ pub(crate) struct Rank {
     /// 0 when the human asked for it.
     pub req: u8,
     /// The created day; an undated row sorts as made today, after every dated one.
-    pub created: NaiveDate,
+    pub created: Day,
 }
 
 impl Rank {
@@ -221,9 +217,7 @@ impl Rank {
     /// (one project's two lanes, the queue's candidates) by one integer and derives nothing.
     pub(crate) fn key(&self) -> u64 {
         // Days since 1970 fit in six digits until the year 4707.
-        let day = (self.created - NaiveDate::default())
-            .num_days()
-            .clamp(0, 999_999) as u64;
+        let day = day::between(day::EPOCH, self.created).clamp(0, 999_999) as u64;
         let head = ((u64::from(self.due) * md::PRIORITIES.len() as u64 + u64::from(self.prio)) * 2
             + u64::from(self.fault))
             * 2
@@ -241,18 +235,18 @@ impl Rank {
 
 /// The rank of `line` on `today` from its own tags alone: what pinning reads, since only a
 /// row's own `#due` pins it.
-pub(crate) fn of(line: &str, today: NaiveDate) -> Rank {
+pub(crate) fn of(line: &str, today: Day) -> Rank {
     aimed(line, today, None)
 }
 
 /// The rank of `line` on `today`, its due date the sooner of its own `#due` and, when `aim`
 /// covers it, the target day: the order the sweep lays rows out in and the feed prints.
-pub(crate) fn aimed(line: &str, today: NaiveDate, aim: Option<&Aim>) -> Rank {
+pub(crate) fn aimed(line: &str, today: Day, aim: Option<&Aim>) -> Rank {
     let due = match md::find_due(line, today)
         .into_iter()
         .chain(aim.and_then(|a| a.due_of(line)))
         .min()
-        .map(|d| (d - today).num_days())
+        .map(|d| day::between(today, d))
     {
         Some(n) if n < 0 => 0,
         Some(0) => 1,
@@ -261,7 +255,7 @@ pub(crate) fn aimed(line: &str, today: NaiveDate, aim: Option<&Aim>) -> Rank {
     };
     let prio = md::priority_index(line).unwrap_or(md::DEFAULT_PRIORITY) as u8;
     let head = line.split("<!--").next().unwrap_or(line);
-    let is_fault = projects::row_type_area(line).is_some_and(|(ty, _)| ty == FAULT_TYPE)
+    let is_fault = md::row_type_area(line).is_some_and(|(ty, _)| ty == FAULT_TYPE)
         || head.split_whitespace().any(|t| FAULT_WHYS.contains(&t));
     let fault = u8::from(!is_fault);
     let req = u8::from(!head.split_whitespace().any(|t| t == REQUESTED));
@@ -430,7 +424,7 @@ mod tests {
 
     #[test]
     fn a_fault_ranks_above_its_priority_and_below_a_higher_one() {
-        // hc-1703: fix rows sat under a same-priority #requested feat (hc-1474 under hc-1637).
+        // A fix row ranks above a same-priority #requested feat.
         let out = sorted(&[
             "- [ ] feat(fleet): asked normal #normal #requested #c1101",
             "- [ ] chore(printer): old normal #normal #c0901",
@@ -455,8 +449,8 @@ mod tests {
 
     #[test]
     fn a_fault_tag_makes_a_row_of_any_type_a_fault() {
-        // hc-1840: hc-1674 (a chore tagged #why/runtime-fault) sat under hc-1589, a plain row of its priority.
-        // hc-2036: hc-1853 (a feat tagged #why/access-hole) ranked below plain #high rows.
+        // A chore tagged #why/runtime-fault and a feat tagged #why/access-hole each rank above a
+        // plain row of their priority.
         for why in [
             "fault",
             "runtime-fault",

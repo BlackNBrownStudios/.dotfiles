@@ -105,7 +105,7 @@ fn rows() -> Result<String, String> {
     auth.args(["auth", "status"])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if !fleet_base::status(&mut auth).is_ok_and(|s| s.success()) {
+    if !fleet_base::succeeds(&mut auth) {
         return Err("not authenticated with gh (run: gh auth login)".into());
     }
     let conf = conf_path();
@@ -235,7 +235,7 @@ fn show(repo: &str, number: &str) -> i32 {
     let mut gh = Command::new("gh");
     gh.args(["pr", "view", number, "-R", repo])
         .stderr(Stdio::null());
-    if !fleet_base::status(&mut gh).is_ok_and(|s| s.success()) {
+    if !fleet_base::succeeds(&mut gh) {
         hint(&format!("could not read {repo}#{number}"));
     }
     0

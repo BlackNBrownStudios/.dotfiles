@@ -9,7 +9,6 @@ setup() {
   sandbox_init basic
   export FLEET_BENCH_DIR="$HOME/.agent/bench"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
-  export BENCH_LIB_DIR="$REPO_ROOT/.local/lib"
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # fleet-bench reads the queue in its own process: a stub of agent-queue answers there too
   export BENCH_SESSIONS_CMD=sessions-stub   # on PATH: the sandbox path has a space
   export TRIAGE_ITEMS_CMD=true TRIAGE_WATCH_STATE="$SANDBOX/no-wc" TRIAGE_PROMOTE_CMD=false TRIAGE_ASK_CMD=false   # nor the real queue, watch state, dispatcher or asks for reds
@@ -30,7 +29,7 @@ setup() {
   export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   # nor the real boards, epics or doctor: the chain KPIs read ? unless a test serves them
   export BENCH_VERDICTS_CMD=false   # nor the real dispatch judge
-  export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_STOCK_LAST="$SANDBOX/stock.last" BENCH_INGEST="$SANDBOX/ingest.jsonl"
+  export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_PROJECT_DIRS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_STOCK_LAST="$SANDBOX/stock.last" BENCH_INGEST="$SANDBOX/ingest.jsonl"
   export BENCH_STEPS_CMD=false BENCH_MIX_CMD=false   # nor the real chain event log or class mix
   export BENCH_CHURN_MERGES_CMD=false   # nor the real merge log: the churn KPIs read no merges unless a test serves them
   export BENCH_STOPPED_CMD=false PIPELINE_SNAPSHOT="$SANDBOX/pipeline/pipeline.json" FLEET_LEASE=false   # nor the real dispatch, snapshot or lease (no tick pushes to a peer)
@@ -43,10 +42,7 @@ setup() {
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SNAP" > "$SANDBOX/bin/sessions-stub"
   chmod +x "$SANDBOX/bin/sessions-stub"
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
-  # What a test sources: $SUBJECT is the Rust front, which a shell cannot source.
-  SUBJECT_SRC="$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
   SUBJECT_TRIAGE="$REPO_ROOT/.local/bin/fleet-triage"
-  TRIAGE_SRC="$REPO_ROOT/.local/src/fleet-triage/fleet-triage"
   T0=1793160000
   # agent-queue stats, canned: records --since and every argument, and serves $QSTATS when it exists, else fails
   export BENCH_QUEUE_STATS_CMD=qstats-stub QSTATS="$SANDBOX/qstats.json"
@@ -61,7 +57,7 @@ setup() {
   export BENCH_JUDGE_CMD=judge-stub JUDGEKPI="$SANDBOX/judgekpi"
   printf '#!/usr/bin/env bash\n[ "$*" = "kpi --json" ] && cat "%s" 2>/dev/null\n' "$JUDGEKPI" > "$SANDBOX/bin/judge-stub"
   chmod +x "$SANDBOX/bin/judge-stub"
-  # fact-owners count --json, canned: serves $OWNERSKPI when it exists, else fails like a checkout with no Owners table
+  # fact-owners count --json, canned: serves $OWNERSKPI when it exists, else fails like a checkout with no owners.json
   export BENCH_OWNERS_CMD=owners-stub OWNERSKPI="$SANDBOX/ownerskpi"
   printf '#!/usr/bin/env bash\n[ "$*" = "count --json" ] && cat "%s" 2>/dev/null\n' "$OWNERSKPI" > "$SANDBOX/bin/owners-stub"
   chmod +x "$SANDBOX/bin/owners-stub"
@@ -70,6 +66,21 @@ setup() {
   printf '#!/usr/bin/env bash\ncat "%s" 2>/dev/null; exit 0\n' "$ASKSALL" > "$SANDBOX/bin/asks-all-stub"
   chmod +x "$SANDBOX/bin/asks-all-stub"
 }
+
+# board_up <rows>: files rows (key TAB text TAB priority) as a triage pass does: board-upsert, then its upsert-report;
+# leaves the pass's state in UPSERT_STATE and returns board-upsert's status (1 board unreadable, 2 lock held).
+board_up() {
+  local rc=0
+  UPSERT_STATE=$("$SUBJECT_TRIAGE" store board-upsert <<<"$1") || rc=$?
+  [ "$rc" != 0 ] || "$SUBJECT_TRIAGE" store upsert-report --rows "$1" <<<"$UPSERT_STATE"
+  return "$rc"
+}
+
+# triage_spent_write <spent> [routed rows]: records a pass's spent causes and its held asks.
+triage_spent_write() { "$SUBJECT_TRIAGE" store triage-spent-write --spent "$1" <<<"${2:-}"; }
+
+# upsert_why <key> <priority>: the priority reason a triage row takes.
+upsert_why() { "$SUBJECT_TRIAGE" store upsert-why -- "$1" "$2"; }
 
 # project_of_target <target> -> the project fleet-sessions would write on that row: the tmux session
 # without its server, window and -agent-N. A fixture standing in for `agent-core project name`, which
@@ -122,7 +133,7 @@ kpi_setup() {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   export LEDGER_CONF_DIR="$SANDBOX/confs" LEDGER_SRC="$SANDBOX/src"
   export BENCH_NOW=$T0
-  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh" SO_LESSONS_DIR="$SANDBOX/lessons"
+  export SO_LESSONS_DIR="$SANDBOX/lessons"
   export BENCH_LESSONS_CMD="$REPO_ROOT/.local/bin/agentctl-session-outcomes lessons --cached --json"
   mkdir -p "$BENCH_OUTCOMES_DIR/game" "$BENCH_OUTCOMES_DIR/_runner" "$LEDGER_CONF_DIR" "$LEDGER_SRC"
   printf '%s\n' revert_rate_max=0.1 interrupts_per_day_max=0.2 ci_red_per_pr_max=5 > "$KPI_THRESHOLDS"
@@ -131,7 +142,6 @@ kpi_setup() {
   printf '#!/usr/bin/env bash\nB=%q; L=%q; S=%q\n' "$BOARD" "$NLOG" "$REPO_ROOT/tests/helpers/stubs/notes" > "$SANDBOX/bin/notes"
   cat >> "$SANDBOX/bin/notes" <<'NS'
 echo "$*" >> "$L"
-[ "$1 $2" != "row parse" ] || exec bash "$S" row parse   # the shared stub's row.parse lookup table (parses)
 if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
   H="$B.home"; [ "$2" = home-config ] || H="$B.$2"
   # an add with --cause writes its marker as the agent lane's does; drop, done and edit name a row by id or title prefix
@@ -324,10 +334,6 @@ coverage_setup() {
   printf '^check.watch.: standing tripped\talert\t-\tpages\t-\n^fix.runner.: ([a-z-]+) is\tagent\t-\tfix it\t-\n^fix.hold.: ([a-z0-9-]+) went red\tagent\t-\tfix it\t-\n' > "$TRIAGE_ROUTES"
 }
 
-# parses <text> <type> <area> <title>: what `notes row parse` answers for that text (a lookup
-# table, never the grammar: that lives in notes-cli alone)
-parses() { printf '%s\t%s\t%s\t%s\t1\n' "$@" >> "$NOTES_FIXTURE/row.parse"; }
-
 # ci <id> <conclusion> <sha> <offset>: one run of main, appended
 ci() {
   # bounded: a test fixture value
@@ -400,7 +406,7 @@ chain_fixture() {
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$BJSON" > "$SANDBOX/bin/board-stub"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$PJSON" > "$SANDBOX/bin/projects-stub"
   chmod +x "$SANDBOX/bin/ids-stub" "$SANDBOX/bin/done-stub" "$SANDBOX/bin/board-stub" "$SANDBOX/bin/projects-stub"
-  printf 'PASS  map is valid JSON\nWARN  one stale anchor\n' > "$BENCH_DOCTOR_LAST"
+  printf '# scanned %s night 20261107 on h\nPASS  map is valid JSON\nWARN  one stale anchor\n' "$BENCH_NOW" > "$BENCH_DOCTOR_LAST"
 }
 
 # pipeline_fixture: one item at each queue step, one open agent row still unpicked and one the queued item
@@ -531,7 +537,7 @@ item() {
 }
 
 # caused <text> <id>: the marker body of a row: its id, and on a keyed text (leading #tags cut, as
-# board_key_rows cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
+# the keyed-row read cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
 # pass's key, which has no trailing space: the native runner rows write `fix(runner): <name> is`)
 caused() {
   (

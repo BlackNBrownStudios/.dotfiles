@@ -1,6 +1,6 @@
 # fleet-push.ps1 - report this Windows machine's liveness to gatus.
 #
-# PowerShell analog of ~/.local/src/fleet-pulse/push.sh. POSTs a success
+# PowerShell analog of the curl -K check-in (agent-core fleet-pulse enroll). POSTs a success
 # heartbeat to this host's gatus external-endpoint - key <FLEET_GROUP>_<FLEET_NAME>,
 # defaulting to homelab_windows below (NOT fleet_windows: the single `fleet` group
 # is long gone, and a wrong group is a silent 404) - so the fleet-pulse indicator on
@@ -8,7 +8,7 @@
 # result; staleness is judged bar-side. Run every 60s by the fleet-pulse Scheduled
 # Task.
 #
-# NATIVE Windows only. If you drive this box through WSL, run push.sh inside WSL
+# NATIVE Windows only. If you drive this box through WSL, enroll inside WSL
 # instead (see ../../../.local/src/fleet-pulse/README.md) - the Scheduled Task this
 # script pairs with flashes a console window every 60s and cannot be silenced.
 #

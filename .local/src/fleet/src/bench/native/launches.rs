@@ -6,7 +6,7 @@ use super::conf;
 use super::io;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// One headless model call: a print-mode CLI, or a request to a chat endpoint.
 const LAUNCH: &str = r#"\b(claude|claude_bin)\b[^|#]* (-p|--print)( |$|")|\bopencode run\b|\bagy\b[^|#]* -p( |$|")|\b(codex|codex_bin)\b[^|#]* exec( |$|")|[A-Za-z0-9_}]/(v1/)?chat/completions|[A-Za-z0-9_}]/v1/messages\b|[A-Za-z0-9_}]/(v1/)?systemone\b|"model"[[:space:]]*:[^|#]*"messages"[[:space:]]*:[[:space:]]*\["#;
@@ -18,14 +18,15 @@ const SECTION: &str = "## Model calls outside agentctl-run";
 pub(super) fn headless(dirs: &[String]) -> Vec<String> {
     let mut found = Vec::new();
     for d in dirs.iter().filter(|d| Path::new(d).is_dir()) {
-        let Ok(out) = fleet_base::output(
-            Command::new("git")
-                .args(["grep", "--no-index", "--exclude-standard", "-nIiP", LAUNCH])
-                .args(["--", ".", ":!*.md", ":!*.yaml", ":!*.yml", ":!tests/**"])
-                .arg(":!**/tests/**")
-                .current_dir(d)
-                .stdin(Stdio::null())
-                .stderr(Stdio::inherit()),
+        let Ok(out) = crate::stream::output(
+            agent_core::forge::remote::git_cmd(
+                "",
+                &["grep", "--no-index", "--exclude-standard", "-nIiP", LAUNCH],
+            )
+            .args(["--", ".", ":!*.md", ":!*.yaml", ":!*.yml", ":!tests/**"])
+            .arg(":!**/tests/**")
+            .current_dir(d)
+            .stdin(Stdio::null()),
         ) else {
             io::say(&format!(
                 "cannot scan {d} for launches: git grep did not run"

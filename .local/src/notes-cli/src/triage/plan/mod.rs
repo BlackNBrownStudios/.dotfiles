@@ -10,7 +10,7 @@
 //! the CLI's: `ptask file --as` takes the line off the Inbox as that row (file.rs), `ptask add` adds
 //! each split row under it. A refusal is on the chain event log, so later passes skip the line
 //! until its words change (pick.rs). The model's "needs info" and the board door's refusal leave
-//! the pass BLOCKED, not FAILED (ar-7443); a malformed plan fails it. A line the person wrote (no
+//! the pass BLOCKED, not FAILED; a malformed plan fails it. A line the person wrote (no
 //! #from/) is a want: its row gets #requested; one they typed #plan on with no #go is filed planned,
 //! unsplit, keeping their #plan, then held in a plan-mode session for their review (hold_row).
 //!
@@ -28,6 +28,7 @@ use super::link::{epics_open, Epic};
 use super::model::{self, clean, jstr};
 use super::{field, run_cmd, words, Out, NOTES};
 use crate::reasons::Reason;
+use agent_core::day;
 use clap::Args as ClapArgs;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -298,22 +299,19 @@ impl Plan {
     /// Start the runner's unit, unless it is at its conf's budget: every line needs a model call,
     /// and a kick follows each triage pass, so each would be a pass that plans nothing.
     fn kick(&mut self) -> i32 {
-        let [_, day, hour] = fleet::budget::conf(NAME);
-        std::env::set_var("BUDGET_DAY_USD", day);
-        std::env::set_var("MAX_CALLS_HOUR", hour);
-        if let Some(over) = fleet::budget::over(&self.env, NAME) {
+        let caps = fleet::budget::Caps::of_conf(NAME);
+        if let Some(over) = fleet::budget::over(&self.env, &caps) {
             self.say(&format!("at its budget, not started: {over}"));
             fleet::budget::skip(&self.env, NAME, &over, &self.whys);
             return 0;
         }
         let unit = format!("agentctl@{NAME}.service");
-        let ok = fleet_base::status(Command::new("systemctl").args([
+        if fleet_base::succeeds(Command::new("systemctl").args([
             "--user",
             "start",
             "--no-block",
             &unit,
-        ]));
-        if ok.is_ok_and(|s| s.success()) {
+        ])) {
             return 0;
         }
         self.say(&format!("could not start {NAME}"));
@@ -339,7 +337,10 @@ impl Plan {
             self.refused(who, "the model returned no plan", text, &sig);
             return 1;
         };
-        let day = chrono::Local::now().format("%m%d").to_string();
+        if let Some(rc) = self.twin_answer(row, &ans) {
+            return rc;
+        }
+        let day = day::text_as(day::today(), "%m%d");
         match brief::plan_brief(row, &ans, self.backfill, &day) {
             Err((fault, declined)) if declined && !self.backfill => {
                 self.line_refused(row, &fault, "")
@@ -355,6 +356,39 @@ impl Plan {
             Ok(dets) if self.backfill => self.brief_row(row, &dets),
             Ok(dets) => self.file_planned(row, &ans, &dets),
         }
+    }
+
+    /// The pass's exit for an answer whose `twin` settles the line; None goes on to its plan. The
+    /// prompt has the model leave the rest empty, so a twin that is not joined has no plan to fall
+    /// back on and is never read as one with no goal (ar-12303). Never a backfill's row.
+    fn twin_answer(&mut self, row: &Value, ans: &Value) -> Option<i32> {
+        let twin = clean(&jstr(ans.get("twin")), 40);
+        if self.backfill || twin.is_empty() {
+            return None;
+        }
+        let blank = |k: &str| clean(&jstr(ans.get(k)), 40).is_empty();
+        let bare = blank("goal") && blank("refuse");
+        let listed = self.open_twin(row, &twin);
+        if listed.is_some_and(|r| joins(row, r, &twin, bare)) {
+            return Some(self.join_twin(row, &twin));
+        }
+        if !bare {
+            return None;
+        }
+        if listed.is_some() {
+            let why = format!("needs info: open row {twin} may already be this task");
+            return Some(self.line_refused(row, &why, ""));
+        }
+        let why = format!("the plan named twin {twin}, which is no open row here");
+        self.refused(field(row, "from"), &why, field(row, "text"), "");
+        Some(1)
+    }
+
+    /// Board row `twin`, when it is one of the open rows `row`'s prompt listed.
+    fn open_twin(&self, row: &Value, twin: &str) -> Option<&Value> {
+        let rows = self.board["rows"].as_array().into_iter().flatten();
+        rows.filter(|r| open_beside(r, row))
+            .find(|r| field(r, "id") == twin)
     }
 
     /// The model's output for `row`, its prompt rendered and the project's checkout added; Err is
@@ -422,14 +456,7 @@ impl Plan {
             .flatten()
             .map(|d| jstr(Some(d)))
             .collect();
-        // The open rows of the same owner (ar-7683).
-        let id = Value::String(field(row, "id").into());
-        let open = |r: &&Value| {
-            field(r, "project") == p
-                && field(r, "owner") == lane
-                && field(r, "state") != "done"
-                && r.get("id") != Some(&id)
-        };
+        let open = |r: &&Value| open_beside(r, row);
         let line = |r: &Value| {
             let id = if r["id"].is_null() {
                 "null".into()
@@ -521,4 +548,34 @@ impl Plan {
             self.whys.push(msg.to_string());
         }
     }
+}
+
+/// Whether `row`'s line joins open row `r`, the `twin` the model named. A session's line does on
+/// the model's word when that is its whole answer (`bare`): its words are kept under the row, where
+/// a refusal would drop them. Any other needs the board's own twin check
+/// ([`crate::project_tasks::twins`], what `ptask file` joins by) to agree, so a wrong id never takes
+/// a person's line off the Inbox. Never a held line: its person reviews the plan.
+fn joins(row: &Value, r: &Value, twin: &str, bare: bool) -> bool {
+    if row["hold"] == true {
+        return false;
+    }
+    if bare && row["requested"] != true {
+        return true;
+    }
+    let rows = format!(
+        "## {}\n- [ ] {} <!-- id:{twin} -->\n",
+        crate::sheet::TASKS,
+        field(r, "text")
+    );
+    let mut found = crate::project_tasks::twins(&rows, field(row, "text"), None);
+    found.any(|l| crate::md::row_id(l).as_deref() == Some(twin))
+}
+
+/// Whether board row `r` is an open row beside `row` in its prompt: the same project and owner
+/// (ar-7683), not done, and not `row` itself.
+fn open_beside(r: &Value, row: &Value) -> bool {
+    field(r, "project") == field(row, "project")
+        && field(r, "owner") == field(row, "owner")
+        && field(r, "state") != "done"
+        && r.get("id") != Some(&Value::String(field(row, "id").into()))
 }

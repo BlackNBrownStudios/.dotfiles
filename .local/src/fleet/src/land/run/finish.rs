@@ -11,7 +11,7 @@ use agent_core::merge_proof::evidence_proof;
 use super::record::{lane_words, notes, row_closed, Row};
 use super::{dry, Gate, Land};
 use crate::dispatch::adopt::row_key;
-use crate::dispatch::validate::validate_slug;
+use crate::dispatch::stage::validate_slug;
 use crate::land::gate::ctx::run;
 use crate::land::gate::{fail, item, ledger};
 use crate::land::plumb::lastline;
@@ -518,17 +518,13 @@ mod tests {
 
     #[test]
     fn a_partial_landing_on_a_two_ref_open_pr_takes_out_only_its_own() {
-        // NEGATIVE CONTROL: the bash partial record read "o/r#42 o/r#9" as one ref, so so_pr_dir died on '$2: unbound
+        // NEGATIVE CONTROL: the bash partial record read "o/r#42 o/r#9" as one ref, so the bash pr dir read died on '$2: unbound
         // variable' and open_pr= went out empty, clearing o/r#9 (ar-11107, ar-11487). The store's half, the edit
         // applied to the list, is openpr.rs's test.
-        let s = fleet_base::test_util::Scratch::new("land-next-open");
-        let tool = s.0.join("forge-pr");
-        agent_core::exec_stub::write_exec(
-            &tool,
-            "#!/bin/sh\n[ \"$1\" = dir ] && exit 0\necho OPEN\n",
-        );
+        let x = fleet_base::test_util::calls::Script::new();
+        x.ok("agent-core forge dir ", "");
+        x.ok("agent-core forge view ", "OPEN\n");
         let mut l = super::super::tests::landing();
-        l.c.land_bin = s.0.display().to_string();
         l.c.pr_ref = "o/r#42".into();
         l.c.partial = true;
         l.c.it = fleet_base::json::parse(r#"{"open_pr":"o/r#42 o/r#9"}"#).unwrap();

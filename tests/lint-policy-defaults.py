@@ -31,7 +31,7 @@ skips this count and says so but still runs the start-path rule below; with neit
 
 The start-path rule (plan plsea-look-at-all-composed-chipmunk): in the files a dispatch start runs through
 (START_PATH), a time limit is one more shape: a ${NAME:-<n>} or ${NAME:=<n>} default, a NAME=$((...)) assignment,
-a NAME=<n> assignment, or a literal `timeout <n>`, where NAME reads as a time (TIME_NAME) and <n> is not 0 (0 is no limit). Each one
+a NAME=<n> assignment, a literal `timeout <n>`, or a Rust const of <n> or "<n>", where NAME reads as a time (TIME_NAME) and <n> is not 0 (0 is no limit). Each one
 carries `# measured: <evidence> p99 <N>s` on its line or in the comment block above, and a numeric limit is at least
 twice that p99. A mechanism: marker or a settings row does not pass it: #5454 set an assumed 90 s on `wt new
 --host` under a mechanism: marker, and starts that took 81 to 90 s failed 264 times (2026-12-11..13). The ones in
@@ -94,9 +94,13 @@ LIMIT_CLASSES = GATE_CLASSES + ("size",)
 LIMIT_MARKER = re.compile(r"(?:#|//)\s*limit\((?:" + "|".join(LIMIT_CLASSES) + r")\):\s*\S")
 LIMIT_LITERAL = re.compile(r"^\s*(?:(?:local|export|readonly|declare(?:\s+-[a-zA-Z]+)?)\s+)?([A-Z_][A-Z0-9_]*)\s*=\s*[0-9][0-9_]*(?:\.[0-9]+)?(?![\w.])")
 GATES = ".config/fleet-dispatch/gates.tsv"
-# The start-path rule's files: fleet-dispatch and the ssh layer under it.
-START_PATH = ("/.local/src/fleet-dispatch/", "/.local/lib/fleet-hosts.sh")
+# The start-path rule's files: fleet-dispatch and the Rust ssh layer under it.
+START_PATH = ("/.local/src/fleet-dispatch/", "/.local/src/fleet/src/hosts.rs", "/.local/src/fleet/src/host_ssh.rs")
 TIME_NAME = re.compile(r"SECS|_S$|TIMEOUT|DEADLINE|WAIT")
+# A Rust time limit: a const number, or a number as text (an argument of timeout or ssh). FRESH and RETRY name a
+# cadence, when to read again, and end no call.
+RUST_TIME = re.compile(r'^\s*(?:pub(?:\([a-z]+\))?\s+)?const\s+([A-Z_][A-Z0-9_]*)\s*:[^=]+=\s*"?([0-9][0-9_]*(?:\.[0-9]+)?)"?\s*;')
+CADENCE_NAME = re.compile(r"(?:^|_)(?:FRESH|RETRY)(?:_|$)")
 SHELL_DEFAULT_VALUE = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):[-=]([0-9]+(?:\.[0-9]+)?)\}")
 SHELL_LITERAL = re.compile(r"^\s*(?:(?:local|export|readonly)\s+)?([A-Z_][A-Z0-9_]*)=([0-9]+(?:\.[0-9]+)?)(?![\w.])")
 SHELL_ARITH = re.compile(r"^\s*(?:(?:local|export|readonly)\s+)?([A-Z_][A-Z0-9_]*)=\$\(\(")
@@ -124,7 +128,7 @@ def rust_read(helpers):
 RUST_READ = rust_read(RUST_HELPERS)
 RUST_ANY_READ = re.compile(r'(?<![\w.:!])(?:[a-z_]+::)*(?:' + "|".join(RUST_HELPERS) + r')(?:::<[^>]*>)?\(\s*&?(\w+)\b')
 RUST_LOCAL = re.compile(r'\bfn\s+(\w+)(?:<[^>]*>)?\(\s*(\w+)\s*:\s*&(?:\'static\s+)?str\b|\blet\s+(\w+)\s*=\s*\|\s*(\w+)\s*:\s*&str\s*\|')
-# A row of a `const <X>DEFAULTS: &[(&str, &str)]` table: fleet-bench's `${KEY:=default}` lines, each a read of KEY.
+# A row of a `const <X>DEFAULTS: &[(&str, &str)]` table: fleet-bench's settings, each a read of KEY.
 DEFAULTS_TABLE = re.compile(r'^\s*(?:pub(?:\([a-z]+\))?\s+)?const\s+\w*DEFAULTS\s*:\s*&\[\(&str,\s*&str\)\]')
 RUST_PAIR = re.compile(r'(?<![\w>!?)\]])\(\s*' + RUST_NAMED + r'\s*,')
 TABLE_ROW = re.compile(r'^\s*\(\s*' + RUST_NAMED + r'\s*,')
@@ -415,8 +419,8 @@ def head_texts(root, files, whole):
         full = os.path.join(root, path) if whole else path
         if path.endswith(".md"):
             continue
-        # A link is counted at its target when that is scanned too (.local/bin/fleet-triage is
-        # .local/src/fleet-triage/fleet-triage); one pointing elsewhere is read through.
+        # A link is counted at its target when that is scanned too (a split tool's .local/bin link is
+        # its .local/src/<tool>/<tool> entry); one pointing elsewhere is read through.
         if os.path.islink(full) and os.path.relpath(os.path.realpath(full), root) in tracked:
             continue
         try:
@@ -515,25 +519,42 @@ def on_start_path(path):
     return any(p in "/" + path for p in START_PATH)
 
 
-def start_limits(text):
+def rust_limits(line):
+    """(NAME, value) for the time limit one Rust line sets."""
+    m = RUST_TIME.match(line)
+    if not m or not TIME_NAME.search(m.group(1)) or CADENCE_NAME.search(m.group(1)):
+        return []
+    return [(m.group(1), float(m.group(2)))]
+
+
+def shell_limits(line):
+    """(NAME, value or None) for each time limit one shell line sets."""
+    code = line.split(" #", 1)[0] if not line.lstrip().startswith("#") else ""
+    found = [(name, float(v)) for name, v in SHELL_DEFAULT_VALUE.findall(code) if TIME_NAME.search(name)]
+    m = SHELL_LITERAL.match(code)
+    if m and TIME_NAME.search(m.group(1)):
+        found.append((m.group(1), float(m.group(2))))
+    m = SHELL_ARITH.match(code)
+    if m and TIME_NAME.search(m.group(1)):
+        found.append((m.group(1), None))
+    return found + [("timeout", float(v)) for v in LITERAL_TIMEOUT.findall(code)]
+
+
+def start_limits(text, rust=False):
     """(NAME, line number, value or None, measured p99 or None) for each time limit in one start-path file's
     text. NAME is `timeout` for a literal one; a $((...)) assignment has no value to compare."""
     block = []  # the contiguous comment lines right above, any of which may hold the measured: marker
-    for n, line in enumerate(text.splitlines(), 1):
-        code = line.split(" #", 1)[0] if not line.lstrip().startswith("#") else ""
-        found = [(name, float(v)) for name, v in SHELL_DEFAULT_VALUE.findall(code) if TIME_NAME.search(name)]
-        m = SHELL_LITERAL.match(code)
-        if m and TIME_NAME.search(m.group(1)):
-            found.append((m.group(1), float(m.group(2))))
-        m = SHELL_ARITH.match(code)
-        if m and TIME_NAME.search(m.group(1)):
-            found.append((m.group(1), None))
-        found += [("timeout", float(v)) for v in LITERAL_TIMEOUT.findall(code)]
+    comment = "//" if rust else "#"
+    lines = text.splitlines()
+    for n, line in enumerate(lines, 1):
+        if rust and heads_test_module(lines, n - 1):
+            return
+        found = rust_limits(line) if rust else shell_limits(line)
         mm = MEASURED.search(line) or next((m for m in map(MEASURED.search, reversed(block)) if m), None)
         for name, value in found:
             if value != 0:
                 yield name, n, value, (float(mm.group(1)) if mm else None)
-        block = block + [line] if line.lstrip().startswith("#") else []
+        block = block + [line] if line.lstrip().startswith(comment) else []
 
 
 def scan_start_path(root, files, whole):
@@ -549,7 +570,7 @@ def scan_start_path(root, files, whole):
                 text = f.read()
         except (OSError, UnicodeDecodeError):
             continue
-        for name, n, value, p99 in start_limits(text):
+        for name, n, value, p99 in start_limits(text, path.endswith(".rs")):
             if p99 is None:
                 open_hits[(path, name)] += 1
                 first.setdefault((path, name), n)

@@ -102,7 +102,7 @@ fn in_repage_window(n: &Need, cfg: &Config) -> bool {
             .is_some_and(|s| (cfg.repage_after_min..cfg.repage_before_min).contains(&s.age_min))
 }
 
-/// The page for `needs` (in their rank order), leaving out the daily decisions and any ask that
+/// The page for `needs` (in their rank order), leaving out what can wait and any ask that
 /// holds nothing (`Need::pages`), given the ids already paged and how many of
 /// this sender's pages buzzed in the last day. The paged ids keep only rows still listed, so
 /// an answered ask leaves the file and a new ask with its id would page again. An ask paged
@@ -122,7 +122,10 @@ pub fn decide(needs: &[Need], paged: &HashSet<String>, buzzed: usize, cfg: &Conf
                 || (in_repage_window(n, cfg) && !paged.contains(&repage_key(&n.id)))
         })
         .collect();
-    let listed: HashSet<&str> = needs.iter().map(|n| n.id.as_str()).collect();
+    // A row that can wait again has no page to keep: its card clears, and it pages anew if it blocks.
+    let listed: HashSet<&str> = (needs.iter().filter(|n| !n.can_wait()))
+        .map(|n| n.id.as_str())
+        .collect();
     let mut keep: Vec<String> = paged
         .iter()
         .filter(|id| listed.contains(id.strip_prefix(REPAGE_PREFIX).unwrap_or(id.as_str())))
@@ -292,11 +295,7 @@ pub fn run(
     if needs.is_empty() && !complete {
         return Ok(None);
     }
-    let read = |f: &Path| match std::fs::read_to_string(f) {
-        Ok(s) => Ok(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(format!("{}: {e}", f.display())),
-    };
+    let read = crate::jobs::read_or_empty;
     let cfg = config(&read(&p.config)?).map_err(|e| format!("{}: {e}", p.config.display()))?;
     let paged: HashSet<String> = read(&p.paged)?
         .lines()
@@ -609,6 +608,23 @@ mod tests {
         needs.push(row(Kind::Ask, "a1", true, 600));
         let p = decide(&needs, &set(&[]), 0, &cfg()).page.unwrap();
         assert_eq!(p.reference.as_deref(), Some("ask:a1"));
+    }
+
+    /// An ask that stops blocking is still listed, but its page is over: the card clears, and it
+    /// pages again once it blocks again.
+    #[test]
+    fn a_paged_ask_that_can_wait_again_drops_its_page() {
+        let mut n = row(Kind::Ask, "a1", true, 600);
+        n.ask = Some(crate::boards::Ask {
+            kind: "question".into(),
+            judge_level: "critical".into(),
+            ..Default::default()
+        });
+        let paged = set(&["a1"]);
+        assert_eq!(decide(&[n.clone()], &paged, 0, &cfg()).paged, ["a1"]);
+        n.ask.as_mut().unwrap().judge_level = "fleet".into();
+        assert!(n.can_wait());
+        assert!(decide(&[n], &paged, 0, &cfg()).paged.is_empty());
     }
 
     #[test]

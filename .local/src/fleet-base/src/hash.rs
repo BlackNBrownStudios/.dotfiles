@@ -1,5 +1,4 @@
-// The one hash of a source tree, shared by build.rs (what the binary was built from) and the front
-// (what the checkout holds now), so the two can never hash differently.
+// The hash of a source tree, by which build.rs names what a binary was built from.
 
 use std::path::Path;
 
@@ -28,107 +27,32 @@ pub fn tree_hash(root: &Path, files: &[std::path::PathBuf]) -> std::io::Result<S
     Ok(format!("{h:016x}"))
 }
 
-/// A bash tool's sources under `dir` (`.local/src/<tool>`, the entry named like the folder): the
-/// entry, then every `*.sh` beside it and in `lib/`, sorted. A missing entry is an error, never an
-/// empty tree.
-pub fn bash_files(dir: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
-    let name = dir
-        .file_name()
-        .ok_or_else(|| std::io::Error::other("a tool folder has a name"))?;
-    let entry = dir.join(name);
-    std::fs::metadata(&entry)?;
-    let mut files = vec![entry];
-    let mut rest = Vec::new();
-    for d in [dir.to_path_buf(), dir.join("lib")] {
-        let Ok(entries) = std::fs::read_dir(&d) else {
-            if d == dir {
-                return Err(std::io::Error::other("unreadable tool folder"));
-            }
-            continue;
-        };
-        rest.extend(
-            entries
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "sh")),
-        );
-    }
-    rest.sort();
-    files.extend(rest);
-    Ok(files)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{bash_files, tree_hash};
-    use crate::test_util::{tool_checkout, write, Scratch};
-    use std::fs;
-    use std::path::Path;
+    use super::tree_hash;
+    use crate::test_util::{write, Scratch};
 
-    fn hash_of(dir: &Path) -> String {
-        tree_hash(dir, &bash_files(dir).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn bash_files_is_the_entry_then_sorted_shell_libs() {
-        let s = Scratch::new("files");
-        let (dir, _) = tool_checkout(&s.0);
-        let names: Vec<_> = bash_files(&dir)
-            .unwrap()
+    /// The hash of a tree of `files`, each a name and its text, in a folder of its own.
+    fn hash_of(tag: &str, files: &[(&str, &str)]) -> String {
+        let s = Scratch::new(tag);
+        let paths: Vec<_> = files
             .iter()
-            .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
+            .map(|(name, text)| {
+                let p = s.0.join(name);
+                write(&p, text);
+                p
+            })
             .collect();
-        assert_eq!(names, ["fleet-bench", "lib/a.sh", "lib/b.sh"]);
+        tree_hash(&s.0, &paths).unwrap()
     }
 
     #[test]
-    fn a_missing_entry_is_an_error_not_an_empty_tree() {
-        let s = Scratch::new("noentry");
-        fs::create_dir_all(s.0.join("lib")).unwrap();
-        assert!(bash_files(&s.0).is_err());
-    }
-
-    #[test]
-    #[allow(clippy::disallowed_methods, reason = "the test renames a source file")]
-    fn the_hash_moves_on_an_edit_a_rename_and_a_new_lib_and_not_on_another_file() {
-        let s = Scratch::new("hash");
-        let (dir, _) = tool_checkout(&s.0);
-        let base = hash_of(&dir);
-        write(&dir.join("lib/notes.md"), "edited, still not a source\n");
-        assert_eq!(hash_of(&dir), base, "a non-.sh file is not a source");
-        write(&dir.join("lib/a.sh"), "a2\n");
-        let edited = hash_of(&dir);
-        assert_ne!(edited, base);
-        fs::rename(dir.join("lib/a.sh"), dir.join("lib/c.sh")).unwrap();
-        assert_ne!(hash_of(&dir), edited, "a rename changes the hash");
-        write(&dir.join("lib/d.sh"), "");
-        let four = hash_of(&dir);
-        fs::remove_file(dir.join("lib/d.sh")).unwrap();
-        assert_ne!(hash_of(&dir), four, "an empty new lib changes the hash");
-    }
-
-    #[test]
-    fn the_hash_is_the_same_in_any_checkout() {
-        let a = Scratch::new("same-a");
-        let b = Scratch::new("same-b");
-        assert_eq!(
-            hash_of(&tool_checkout(&a.0).0),
-            hash_of(&tool_checkout(&b.0).0)
-        );
-    }
-
-    #[test]
-    fn a_tool_hashes_the_shell_beside_its_entry_as_well_as_its_libs() {
-        let s = Scratch::new("top");
-        let dir = s.0.join("claude-acct");
-        write(&dir.join("claude-acct"), "entry\n");
-        write(&dir.join("park-ci.sh"), "p\n");
-        write(&dir.join("lib/core.sh"), "c\n");
-        write(&dir.join("README.md"), "docs\n");
-        let names: Vec<_> = bash_files(&dir)
-            .unwrap()
-            .iter()
-            .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
-            .collect();
-        assert_eq!(names, ["claude-acct", "lib/core.sh", "park-ci.sh"]);
+    fn the_hash_moves_on_an_edit_a_rename_and_an_empty_new_file_and_not_on_the_folder() {
+        let base = hash_of("hash-a", &[("a.rs", "a"), ("b.rs", "b")]);
+        assert_eq!(hash_of("hash-b", &[("a.rs", "a"), ("b.rs", "b")]), base);
+        assert_ne!(hash_of("hash-c", &[("a.rs", "a2"), ("b.rs", "b")]), base);
+        assert_ne!(hash_of("hash-d", &[("a.rs", "a"), ("c.rs", "b")]), base);
+        let more = [("a.rs", "a"), ("b.rs", "b"), ("d.rs", "")];
+        assert_ne!(hash_of("hash-e", &more), base);
     }
 }

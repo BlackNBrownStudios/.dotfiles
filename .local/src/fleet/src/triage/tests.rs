@@ -270,19 +270,6 @@ fn a_subject_is_a_row_id_or_an_item_slug() {
 }
 
 #[test]
-fn added_id_is_the_first_marker_id() {
-    assert_eq!(
-        improve::added_id("- [ ] x <!-- id:ar-12 filed:1 -->\n<!-- id:ar-13 -->").as_deref(),
-        Some("ar-12")
-    );
-    assert_eq!(
-        improve::added_id("<!-- id:AR-1 --> <!-- id:ar-7").as_deref(),
-        Some("ar-7")
-    );
-    assert_eq!(improve::added_id("<!-- id:ar- --> <!-- id:é-1"), None);
-}
-
-#[test]
 fn check_detail_names_the_baseline_and_the_wait() {
     let t = v(r#"{"kpi":"a","value":0.25,"threshold":0.1,"bound":"max"}"#);
     assert_eq!(
@@ -308,16 +295,16 @@ fn list_counts_the_claims_on_open_work_and_the_newest_verdicts() {
     );
 }
 
-/// The three commands triage runs default in triage/defaults.conf, never in the fleet-bench bash entry (ar-12912).
+/// The three commands triage runs default in triage/defaults.conf, never in fleet-bench's conf.rs (ar-12912).
 #[test]
-fn the_triage_commands_default_in_defaults_conf_not_the_fleet_bench_entry() {
+fn the_triage_commands_default_in_defaults_conf_not_fleet_benchs_conf() {
     let want = [
         ("TRIAGE_ASK_CMD", "agent-ask"),
         ("TRIAGE_NOTIFY_CMD", "agent-notify"),
         ("TRIAGE_PROMOTE_CMD", "fleet-dispatch promote"),
     ];
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench/fleet-bench");
-    let entry = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bench/native/conf.rs");
+    let conf = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     for (key, default) in want {
         assert_eq!(
             asks::DEFAULTS.of(key).as_deref(),
@@ -325,8 +312,8 @@ fn the_triage_commands_default_in_defaults_conf_not_the_fleet_bench_entry() {
             "{key}: its defaults.conf line"
         );
         assert!(
-            !entry.contains(key),
-            "{key}: the fleet-bench entry names it again"
+            !conf.contains(key),
+            "{key}: fleet-bench's conf.rs names it again"
         );
     }
 }

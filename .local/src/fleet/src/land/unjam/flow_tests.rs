@@ -98,8 +98,8 @@ struct Repo {
     /// The base's moves the activity API lists, newest first, one JSON object a line, and the files they changed.
     moves: &'static str,
     compared: &'static str,
-    /// Each read in order of the suite's runs on a PR's head, newest run first, or "404" in a repo without it; else its
-    /// own run alone, green.
+    /// Each read in order of the suite's runs on a PR's head, newest run first, or "404" in a repo without it; else a
+    /// full run and its own, both green.
     runs: Vec<(&'static str, Vec<Runs>)>,
     /// Each PR's queue entry reads in order: whether it is in the queue.
     queued: Vec<(&'static str, Vec<bool>)>,
@@ -150,7 +150,7 @@ impl Repo {
         );
         let needle = format!("workflows/tests.yml/runs?head_sha=head{n}&");
         let reads = self.runs.iter().find(|(m, _)| *m == n);
-        for list in reads.map_or(&vec![&[OWN] as Runs], |(_, l)| l) {
+        for list in reads.map_or(&vec![&[FULL, OWN] as Runs], |(_, l)| l) {
             match *list {
                 ["404"] => s.on(&needle, 1, "", "gh: Not Found (HTTP 404)\n"),
                 ["unread"] => s.ok(&needle, ""),
@@ -323,6 +323,9 @@ fn no_yes_no_change_an_n_and_a_closed_stdin() {
         assert_eq!(unjam(&["7"]), 1, "{answer:?}");
         assert!(said(&s, "nothing was changed"));
         assert_eq!(s.count("tty Merge #7 now?"), 1);
+        // the price comes before the question, and reads the front build no second time
+        assert!(says(&s, "A forced merge restarts every build in flight"));
+        assert_eq!(s.count("check-runs"), 1);
         assert!(steps(&s).is_empty());
     }
 }
@@ -342,6 +345,8 @@ fn an_agent_and_the_humans_own_claude_session_are_refused_and_given_the_humans_c
             "{:?}",
             s.said()
         );
+        // an agent hands the price over with the command
+        assert!(says(&s, "A forced merge restarts every build in flight"));
         assert_eq!(unjam(&["--close"]), 1);
         assert!(says(
             &s,
@@ -484,6 +489,60 @@ fn a_pr_that_merges_outside_history_and_a_red_one_that_changes_ci_stay_out_even_
     assert!(steps(&s).is_empty());
 }
 
+/// #8 changes FILES and its review reads as REVIEWS in order, rated by the repo's own ask policy, or with
+/// POLICY false by one that is not there.
+fn rated(files: &'static str, reviews: &[Option<&'static str>], policy: bool) -> Script {
+    let read = |review: &Option<&'static str>| Pr {
+        review: *review,
+        ..Pr::of("8")
+    };
+    let mut r = Repo::new().pr("8", reviews.iter().map(read).collect());
+    r.files = vec![("8", files)];
+    let s = r.script();
+    let name = if policy { "policy.md" } else { "none.md" };
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../.config/agent-ask");
+    s.env("AGENT_ASK_PROMPT", &format!("{dir}/{name}"));
+    s
+}
+
+#[test]
+fn critical_work_stays_out_even_with_anyway_until_its_review_passes() {
+    const JUDGE: &str = "docs/a.md\n.local/src/fleet/src/judge.rs";
+    for review in [None, Some("PENDING"), Some("FAILURE")] {
+        let s = rated(JUDGE, &[review], true);
+        assert_eq!(unjam(&["--anyway", "8"]), 1, "{review:?}");
+        assert!(
+            says(&s, "#8 pr 8: skipped, it is critical work (the diff touches .local/src/fleet/src/judge.rs, a Judge authority name in "),
+            "{:?}",
+            s.said()
+        );
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = rated(JUDGE, &[Some("SUCCESS")], true);
+        assert_eq!(unjam(&["8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+    // the review turns on the same head after the yes
+    let s = rated(JUDGE, &[Some("SUCCESS"), Some("FAILURE")], true);
+    assert_eq!(unjam(&["--anyway", "8"]), 1);
+    assert!(says(&s, "#8: NOT merged, it is critical work"));
+    assert_eq!(steps(&s), ["bypass on", "bypass off"]);
+}
+
+#[test]
+fn other_work_with_no_review_and_any_work_under_an_unread_policy_still_merge_by_anyway() {
+    for (files, policy) in [
+        ("docs/a.md", true),
+        (".local/src/fleet/src/judge.rs", false),
+    ] {
+        let s = rated(files, &[None], policy);
+        assert_eq!(unjam(&["--anyway", "8"]), 0, "{files}");
+        assert_eq!(steps(&s), MERGED);
+        assert_eq!(says(&s, "whether #8 is critical work is unknown"), !policy);
+    }
+}
+
 /// #8 changes CI, its required check reads CHECK, and each read of the suite's runs on its head is the next of READS.
 fn ci_change_at(check: &'static str, reads: &[Runs]) -> Script {
     let mut r = Repo::new().pr(
@@ -509,10 +568,7 @@ fn a_green_pr_that_changes_ci_needs_a_full_run_on_its_head_or_anyway() {
     {
         let s = ci_change(&[&[OWN]]);
         assert_eq!(unjam(&["8"]), 1);
-        assert!(says(
-            &s,
-            "#8 pr 8: skipped, it changes CI (.github/workflows/main-bins.yml) and no full run passed on its head"
-        ));
+        assert!(says(&s, "#8 pr 8: skipped, no full run passed on its head"));
         assert!(steps(&s).is_empty());
     }
     {
@@ -521,6 +577,37 @@ fn a_green_pr_that_changes_ci_needs_a_full_run_on_its_head_or_anyway() {
         assert_eq!(steps(&s), MERGED);
     }
     let s = ci_change(&[&[FULL, OWN]]);
+    assert_eq!(unjam(&["8"]), 0);
+    assert_eq!(steps(&s), MERGED);
+}
+
+/// The merge skips the queue's full test for every PR, not only one that changes CI: a docs-only PR green on the set a
+/// PR runs waits for a full run on its exact head, or --anyway.
+#[test]
+fn a_green_pr_that_changes_no_ci_needs_a_full_run_on_its_head_or_anyway() {
+    let plain = |reads: Runs| {
+        let mut r = Repo::new();
+        r.runs = vec![("8", vec![reads])];
+        r.script()
+    };
+    {
+        let s = plain(&[OWN]);
+        assert_eq!(unjam(&["8"]), 1);
+        assert!(says(&s, "#8 pr 8: skipped, no full run passed on its head"));
+        assert!(says(&s, "(to merge it all the same: --anyway 8)"));
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = plain(&[FULL_RED, OWN]);
+        assert_eq!(unjam(&["8"]), 1);
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = plain(&[OWN]);
+        assert_eq!(unjam(&["--anyway", "8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+    let s = plain(&[FULL, OWN]);
     assert_eq!(unjam(&["8"]), 0);
     assert_eq!(steps(&s), MERGED);
 }

@@ -9,7 +9,7 @@
 //!   agent-web-exit stop    append {at, host, event: "stop", result, code, status, reason}
 //!
 //! result, code and status are systemd's $SERVICE_RESULT, $EXIT_CODE and $EXIT_STATUS (null when
-//! unset). reason is the first line of the unit's stop-reason file (.local/lib/unit-stop-reason.sh),
+//! unset). reason is the first line of the unit's stop-reason file,
 //! which a planner writes just before its systemctl call; the file is removed once read, and one
 //! older than REASON_SECS is a planned stop that never reached the unit, so it is dropped unread. A
 //! null reason is a stop nobody planned: result "signal" for a kill, "oom-kill" for the kernel's. A
@@ -41,10 +41,6 @@ const REASON_SECS: i64 = 300;
 /// mechanism: the bash tool's usage exit (not EX_USAGE's 64).
 const USAGE: i32 = 2;
 
-extern "C" {
-    fn getuid() -> u32;
-}
-
 pub fn cli(args: &[String]) -> i32 {
     let verb = args.first().map_or("", String::as_str);
     if !matches!(verb, "start" | "stop") {
@@ -57,24 +53,9 @@ pub fn cli(args: &[String]) -> i32 {
     0
 }
 
-/// The unit's stop-reason file. The path rule mirrors `.local/lib/unit-stop-reason.sh`
-/// (`stop_reason_file`), which stays bash for the planners that write it: UNIT_STOP_REASON_DIR, else
-/// `${XDG_RUNTIME_DIR:-/run/user/<uid>}/unit-stop-reason`.
-fn reason_file(unit: &str) -> String {
-    let dir = crate::env_set("UNIT_STOP_REASON_DIR").unwrap_or_else(|| {
-        let run = crate::env_set("XDG_RUNTIME_DIR").unwrap_or_else(|| {
-            // SAFETY: getuid(2) takes nothing and always succeeds.
-            format!("/run/user/{}", unsafe { getuid() })
-        });
-        format!("{run}/unit-stop-reason")
-    });
-    format!("{dir}/{unit}")
-}
-
 /// The planner's reason in the file at `f`, when it is fresh: its first line (`IFS= read -r`, which
 /// drops NUL bytes). The file goes either way.
-fn take_reason(f: &str, now: i64) -> String {
-    let p = Path::new(f);
+fn take_reason(p: &Path, now: i64) -> String {
     if !p.is_file() {
         return String::new();
     }
@@ -198,7 +179,7 @@ fn verb_line(verb: &str, unit: &str, service_result: &str, now: i64) -> Option<V
     Some(match verb {
         "start" => start_line(&at, &host),
         _ => {
-            let f = reason_file(unit);
+            let f = crate::stop_reason::file(unit);
             if service_result == "exec-condition" {
                 let _ = std::fs::remove_file(&f);
                 return None;
@@ -470,12 +451,6 @@ mod tests {
         let t = trimmed(&rec);
         assert_eq!(t.lines().count(), KEEP);
         assert!(t.starts_with("2\n") && t.ends_with("501\n"));
-    }
-
-    #[test]
-    fn the_reason_file_follows_the_bash_path_rule() {
-        // Only the rule's shape: the env it reads belongs to the process, so it is not set here.
-        assert!(reason_file("u.service").ends_with("/u.service"));
     }
 
     #[test]

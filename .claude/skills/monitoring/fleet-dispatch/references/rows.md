@@ -41,7 +41,7 @@ What kind of work a row is comes from its type prefix (`fix(area):`). `~/.config
 - shape: a plan rule, a size L or XL row, a row with no brief, a human rule naming no person, a waits skip with no safe gate, and a `duplicate` skip become a shaping item (slug the row id, tagged `shaping`, typed `check`, exit report). The session splits the row into S/M rows or rewrites it in place, or drops a duplicate onto the work it names (`kblab item drop --dup-of` or `--done-by`). A shaping item whose row closes by other hands is cancelled by reap (`cancel_shaped_away`).
 - sheet: a human rule naming a capability, a disabled kind and a `DISPATCH_T3_SKIP` row (rule `human-merge`) join the board's decision sheet (`sheet.rs`), recommended sheet with the judge's `capability:`.
 - gate: a waits skip the judge read as S/M, clear, agent-only and one area takes the gate its reason names (`#after/<id>` on a board row, or `#pr/<owner>/<repo>/<N>`).
-- ungate: an `#after/` on a row dropped or never filed comes off, or moves to the open rows the dropped row's work went to (`src/dispatch/movedgates.rs`). A dead `#outbox/<slug>` moves to the rows filed `#from/<slug>`. Any other dead gate whose why names its fix (a date, an ask, a slug) stays for `starved`.
+- ungate: an `#after/` on a row dropped or never filed, or on an item with no row that closed cancelled, comes off, or moves to the open rows the dropped row's work went to (`src/dispatch/movedgates.rs`). A dead `#outbox/<slug>` moves to the rows filed `#from/<slug>`. Any other dead gate whose why names its fix (a date, an ask, a failed item to queue again) stays for `starved`.
 - link: an open item's unlinked story row is linked to that item.
 - settle: a started row no live item names runs reap's own sweeps once, under `.reap` (`route_settle`).
 - A row in `## Waiting` whose gate can never clear (group `stuck`) joins its decision sheet with the dead gates taken off.
@@ -50,19 +50,19 @@ What kind of work a row is comes from its type prefix (`fix(area):`). `~/.config
 
 ## The decision sheet
 
-Every agent row only the human can decide (a route `sheet` move, held failed runs, an ask answered another way) is one line ` - <id> (<rec>): <why>` on its board's one open sheet: an approval ask whose question opens `Decision sheet:` (`agent-ask line` appends to the open one). The row is gated `#ask/<sheet>/line`, which no answer clears.
+Every agent row only the human can decide (a route `sheet` move, held failed runs, an ask the judge answered another way) is one line ` - <id> (<rec>): <why>` on its board's one open sheet: an approval ask whose question opens `Decision sheet:` (`agent-ask line` appends to the open one). The row is gated `#ask/<sheet>/line`, which no answer clears.
 
 - Options are `recs`, `start-all` and `sheet-all`, never drop. The human may name rows first (`gm-4 sheet, gm-9 start, rest recs`); only a per-row `<id> drop` drops one.
 - Reap settles each line (`settle_sheet_line`): start retags the row `#ask/<sheet>`, which the answer clears, so it is gated work; sheet moves it to the human lane, keeping its `capability:` or taking the key the answer names (`gm-4 sheet physical`). A line notes refuses for want of a capability key joins the next sheet as a `(key)` line that only its own `<id> sheet <key>` or `<id> start` settles.
 - A line the answer does not decide, and every line of a cancelled sheet, joins the next sheet.
-- Another `#ask/` gate answered with another option: the human's skip drops the row; any other answer, or a skip from anyone else, puts it on the sheet. A cancelled ask closes a row whose done item's PR merged, else is posed again once (`settle_answered_gates`).
+- Another `#ask/` gate answered with another option (reconcile.rs `other_verdict`): the human's answer is a decision, so it never asks again. Only how it opens decides. Their hold (`later`, `wait`, "not yet"), a no, or anything but the yes on an approval gates the row `#at/<today + DISPATCH_HELD_DAYS>/0900`; their skip drops it; any other retags it `#ask/<id>`, which the answer clears, so an agent starts it. An `answered:` line on the row sends that agent to the whole answer, to do only what it says: drop work it turned down, date again work it defers. The judge's or an agent's answer holds the row on a hold option, else puts it on the sheet. A cancelled ask closes a row whose done item's PR merged, else is posed again once (`settle_answered_gates`).
 
 ## Stage switches
 
-Each stage of the pipeline (`~/.config/agentctl/factory/factory.json`) has one switch, the agent-hold resource its row names (`stage_held`, `.local/lib/stage-hold.sh`). Each switch is on its connector in agent-web's Flow; `fleet-dispatch stopped` lists each held stage.
+Each stage of the pipeline (`~/.config/agentctl/factory/factory.json`) has one switch, the agent-hold resource its row names (`.local/src/fleet/src/stage_hold.rs`). Each switch is on its connector in agent-web's Flow; `fleet-dispatch stopped` lists each held stage.
 
 - `kblab hold set promote hours=<h> reason="<reason>"` stops every automatic promote (a pass's fill, `fill`, pull-after, triage), each refusal logged as promote `held`.
-- A `dispatch` hold stops starts only; the pass still promotes (`held_fill`) unless promote is held too. `start` does not check it.
+- A `dispatch` hold stops starts only; the pass still promotes (`held_fill`) unless promote is held too, and green PRs still land headless (`pass.md`). A `validate` item starts under it, waiting only on a runners hold, a restore walk, account room and load, because its review is what lets a built PR land. `start` does not check it.
 - A `land` hold stops `kblab land merge` and settle.
 - No intake hold exists; a board's `#intake/paused` is its own intake switch.
 - The fleet's `runners` hold skips every other runner, but fleet-dispatch (`HOLD_SELF=yes`) still runs each fire and only settles: an item whose session ended with no PR goes back to the queue, and nothing is promoted, judged or started.
