@@ -1,6 +1,11 @@
 //! `notes knowledge list|search|show` run as the real binary against a throwaway vault: only
 //! compiled pages answer, and a name nobody has exits 1 with the closest ones.
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

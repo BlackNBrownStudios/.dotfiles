@@ -107,7 +107,7 @@ impl Client {
         let wrote = child
             .stdin
             .take()
-            .unwrap()
+            .expect("stdin is piped above")
             .write_all(format!("user = \"{}\"\n", self.key).as_bytes());
         let out = child
             .wait_with_output()
