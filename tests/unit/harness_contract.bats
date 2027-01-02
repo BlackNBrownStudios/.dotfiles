@@ -19,8 +19,8 @@
 # the baseline, so the facts, modes and launcher clauses skip it, and the Claude baseline test below holds it to them.
 # Every harness, claude included, states `ready` (agent-ask launch-ready: when its launched pane takes the brief), checked
 # by ready_problems: a Claude TUI pane waits on pane-text, every other launcher's run has its brief as an argument (none).
-# The real map is checked where the private overlay is (the Stop fast tier); public CI skips that one
-# test, and the fixture map and negative controls below run everywhere.
+# The real map is checked by private CI tests.yml (harness contract) and the Stop fast tier. Public CI
+# skips the real-map tests; the fixture map and negative controls below run everywhere.
 
 setup() {
   load '../vendor/bats-support/load'
