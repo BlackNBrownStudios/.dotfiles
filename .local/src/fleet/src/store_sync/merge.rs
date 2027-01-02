@@ -6,11 +6,14 @@ use std::path::Path;
 
 use fleet_base::signals;
 
-use super::engine::{stamp, Run, R};
+use super::engine::{both, stamp, Run};
 use super::{drivers, settle, twins};
 
 /// merge_err for a merge a signal cut short: the next sync tries it again.
-const STOPPED: &str = "git was stopped before the merge ended";
+pub(super) const STOPPED: &str = "git was stopped before the merge ended";
+
+/// The refused run in a row that pages.
+const REFUSED_PAGE_AT: u32 = 2; // mechanism: one refused run is a race with a local write, two are not (ar-13549)
 
 /// What merge_ref ended in.
 #[derive(Debug, PartialEq)]
@@ -75,12 +78,29 @@ fn nul_list(s: &str) -> Vec<String> {
         .collect()
 }
 
-/// The first line of git's error, cut to 200 characters.
+/// Paths as an error names them: the first five, then how many more.
+fn named<S: AsRef<str>>(paths: &[S]) -> String {
+    const SHOWN: usize = 5; // mechanism: what fits a page and a log line
+    let first: Vec<&str> = paths.iter().take(SHOWN).map(AsRef::as_ref).collect();
+    match paths.len().saturating_sub(SHOWN) {
+        0 => first.join(" "),
+        n => format!("{} and {n} more", first.join(" ")),
+    }
+}
+
+/// The first line of git's error, cut to 200 characters, and the files it lists under it, a tab before each: the
+/// line alone ends in "would be overwritten by merge:" and names none (razer-laptop, 2026-12-31 21:07).
 fn git_error(out: &str) -> String {
-    let l = out
+    let mut lines = out
         .lines()
-        .find(|l| l.starts_with("error") || l.starts_with("fatal"));
-    l.unwrap_or("").chars().take(200).collect()
+        .skip_while(|l| !(l.starts_with("error") || l.starts_with("fatal")));
+    let first: String = lines.next().unwrap_or("").chars().take(200).collect();
+    let files: Vec<&str> = lines.map_while(|l| l.strip_prefix('\t')).collect();
+    if files.is_empty() {
+        first
+    } else {
+        format!("{first} {}", named(&files))
+    }
 }
 
 /// Write the conflict marker `pair`, keeping the time of the one it replaces (the conflict's start).
@@ -170,7 +190,7 @@ impl Run {
             "--ff-only",
             &merged,
         ]);
-        let (ok, out) = super::engine::both(&mut c);
+        let (ok, out) = both(&mut c);
         if !ok {
             self.merge_err = git_error(&out);
             return Merged::Refused;
@@ -227,50 +247,91 @@ impl Run {
             return (merged, dropped);
         }
         match twins::settle(&self.ctx, rf, &base, &merged, &msg) {
-            (Some(m), more) if !m.is_empty() => {
+            Ok((m, more)) => {
                 dropped.extend(more);
                 dropped.retain(|d| !d.is_empty());
                 (m, dropped)
             }
-            _ => {
-                self.merge_err = "a merge could not keep a requeue over the run it ended".into();
+            Err(items) => {
+                self.merge_err = format!(
+                    "a merge could not keep a requeue over the run it ended: {}",
+                    named(&items)
+                );
                 (String::new(), dropped)
             }
         }
     }
 
-    /// Commit the local edits the merge touches, then merge `rf`: Ok(Some(Merged)) for a merge run, Ok(None)
-    /// for the conflict already recorded at this pair (nothing to retry), Err for a commit or fast-forward that
-    /// failed.
-    pub fn commit_and_merge(&mut self, r: &str, rf: &str) -> R<Option<Merged>> {
+    /// Commit the local edits the merge touches, then merge `rf`: None for the conflict already recorded at this
+    /// pair (nothing to retry). A refused merge leaves its cause in push_err.
+    pub fn commit_and_merge(&mut self, r: &str, rf: &str) -> Option<Merged> {
+        let m = self.try_merge(r, rf);
+        if m == Some(Merged::Refused) {
+            self.push_err = format!("merging {r}: {}", self.merge_err);
+        }
+        m
+    }
+
+    fn try_merge(&mut self, r: &str, rf: &str) -> Option<Merged> {
         let files = self.paths_to_commit(rf);
         let host = self.ctx.host.clone();
-        if !files.is_empty()
-            && !self.commit_paths(
-                &format!(
-                    "{host} store-sync: local edits before merging {r} {}",
-                    stamp()
-                ),
-                &files,
-            )
-        {
-            return Err(super::engine::Exit(3));
+        let msg = format!(
+            "{host} store-sync: local edits before merging {r} {}",
+            stamp()
+        );
+        if !files.is_empty() && !self.commit_paths(&msg, &files) {
+            self.merge_err = format!(
+                "could not commit the local edits it touches: {}",
+                named(&files)
+            );
+            return Some(Merged::Refused);
         }
         if self.ancestor("HEAD", rf) {
-            if !self.ok(&["merge", "-q", "--ff-only", rf]) {
-                return Err(super::engine::Exit(3));
+            let mut c = self.g();
+            c.args(["merge", "-q", "--ff-only", rf]);
+            let (ok, out) = both(&mut c);
+            if !ok {
+                self.merge_err = git_error(&out);
+                return Some(Merged::Refused);
             }
-            return Ok(Some(Merged::Done));
+            return Some(Merged::Done);
         }
         let seen = std::fs::read_to_string(self.sync_file("conflict")).unwrap_or_default();
         if seen.trim_end_matches('\n') == format!("{} {rf}", self.rev("HEAD")) {
-            return Ok(None);
+            return None;
         }
-        let m = self.merge_ref(rf, &format!("{host} store-sync: merge {r} {}", stamp()));
-        if m == Merged::Refused {
-            self.push_err = format!("merging {r}: {}", self.merge_err);
+        Some(self.merge_ref(rf, &format!("{host} store-sync: merge {r} {}", stamp())))
+    }
+
+    /// Count the runs in a row a remote's merge was refused, in `merge-refused-<remote>`, and page once at the second:
+    /// one run can lose to a write under it and the next merges, two in a row mean it waits on someone. A run a signal
+    /// cut short counts for nothing. A conflict pages by itself, on the first (sync_one).
+    pub(super) fn track_refused(&self) {
+        for (r, err) in &self.merges {
+            let mark = self.sync_file(&format!("merge-refused-{r}"));
+            let Some(err) = err else {
+                // lossy: there is no mark after a clean run.
+                let _ = std::fs::remove_file(&mark);
+                continue;
+            };
+            if signals::caught().is_some() {
+                continue;
+            }
+            // lossy: an unread mark counts from one again, which pages a run later.
+            let n = std::fs::read_to_string(&mark)
+                .ok()
+                .and_then(|t| t.trim().parse::<u32>().ok())
+                .unwrap_or(0)
+                .saturating_add(1);
+            if let Err(e) = agent_core::files::replace(&mark, format!("{n}\n").as_bytes()) {
+                self.log(&format!("WARN: could not count a refused merge ({e})"));
+            }
+            if n == REFUSED_PAGE_AT {
+                let (name, h, s) = (&self.ctx.name, &self.ctx.host, self.store());
+                let log = self.sync_file("sync.log");
+                self.notify("high", &format!("The {name} store on {h} could not merge {r} in {n} syncs in a row and stopped syncing with {r}: {err}. Local commits are kept. Fix it in {s}; see {}", log.display()));
+            }
         }
-        Ok(Some(m))
     }
 }
 
@@ -329,5 +390,20 @@ mod tests {
     fn a_git_error_is_its_first_error_or_fatal_line() {
         assert_eq!(git_error("hint: x\nerror: y\nfatal: z"), "error: y");
         assert_eq!(git_error("nothing"), "");
+    }
+
+    #[test]
+    fn a_git_error_names_the_files_it_lists() {
+        let e = "error: Your local changes to the following files would be overwritten by merge:";
+        assert_eq!(
+            git_error(&format!(
+                "{e}\n\tqueue/a.md\n\tasks/b.md\nPlease commit them.\nAborting"
+            )),
+            format!("{e} queue/a.md asks/b.md")
+        );
+        assert_eq!(
+            named(&["1", "2", "3", "4", "5", "6", "7"]),
+            "1 2 3 4 5 and 2 more"
+        );
     }
 }

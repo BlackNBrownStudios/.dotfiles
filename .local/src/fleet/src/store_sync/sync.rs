@@ -10,7 +10,7 @@ use crate::dispatch::sys::USER_SCOPE;
 use crate::shepherd::sys::quiet;
 
 use super::engine::{die, last_line, stamp, Exit, Run, EXIT_NO_COMMIT, R};
-use super::merge::{record_conflict, Merged};
+use super::merge::{record_conflict, Merged, STOPPED};
 
 /// Rounds a sync makes while a remote refuses or fails it.
 const TRIES: u32 = 3; // mechanism: the bash's round count, a retry of a refused remote
@@ -227,6 +227,7 @@ impl Run {
     /// What a pull brought in, read after every sync that got this far, however it ended.
     fn finish(&mut self, base: &str) {
         self.write_unlock();
+        self.track_refused();
         self.wake_on_pull(base);
         super::feed::pulled(&self.ctx, base);
         super::renumber::follow_since(&self.ctx);
@@ -371,12 +372,19 @@ impl Run {
             let m = self.commit_and_merge(r, &rf);
             self.write_unlock();
             match m {
-                Err(_) | Ok(Some(Merged::Refused)) => return 3,
-                Ok(None) => {
+                Some(Merged::Refused) => {
+                    if self.merge_err != STOPPED {
+                        self.merges
+                            .insert(r.to_string(), Some(self.merge_err.clone()));
+                    }
+                    return 3;
+                }
+                None => {
                     self.conflict_files.clear();
                     return 2;
                 }
-                Ok(Some(Merged::Conflict)) => {
+                Some(Merged::Conflict) => {
+                    self.merges.remove(r);
                     // Page on entering the stuck state only: a notes conflict once sat unseen for two days.
                     if !conflict.is_file() {
                         let f = if self.conflict_files.is_empty() {
@@ -391,10 +399,11 @@ impl Run {
                     record_conflict(&conflict, &format!("{} {rf}", self.rev("HEAD")));
                     return 2;
                 }
-                Ok(Some(Merged::Done)) => {}
+                Some(Merged::Done) => {}
             }
         }
         let _ = std::fs::remove_file(&conflict);
+        self.merges.insert(r.to_string(), None);
         if self.ref_of(r) == self.rev("HEAD") {
             return 0;
         }
