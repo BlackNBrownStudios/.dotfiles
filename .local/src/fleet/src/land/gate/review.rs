@@ -6,8 +6,8 @@ use std::process::{Command, Stdio};
 use super::ctx::{cut, git, has_word, piped, run, text, word, Ctx};
 use super::{die, fail, Gate, Stop};
 use crate::ancestry::adds_only_merges;
-use crate::dispatch::stage::validate_slug;
 use crate::land::plumb::lastline;
+use crate::land::stage::validate_slug;
 use crate::land::verdict::body_mark;
 use crate::queue::store::ACTIVE;
 use fleet_base::json::{self, Value};
@@ -355,7 +355,7 @@ fn verdict_route(
     }
     let next = super::stage::advance(c, def, agent_core::factory::REVIEW, "fail")?;
     let resume = match next {
-        crate::dispatch::stage_finish::Next::Resume(stage) => Some(stage),
+        crate::land::stage_finish::Next::Resume(stage) => Some(stage),
         _ => None,
     };
     failed(c, vslug, at, poll, def, resume.as_deref())
@@ -420,7 +420,7 @@ fn send_back(
     let ours = format!("dequeued={}", c.head);
     c.aq_do(&["set", item, note, &ours])?;
     match stage {
-        Some(stage) => crate::dispatch::stage_finish::resume(item, def, stage, Some("reject")),
+        Some(stage) => crate::land::stage_finish::resume(item, def, stage, Some("reject")),
         None => Ok(()),
     }
 }

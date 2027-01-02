@@ -12,7 +12,7 @@
 use super::load::{cpu_set, CPU_SPAN_MAX};
 use super::op::Ops;
 use super::sys::{logline, TOOL};
-use crate::ask::sys::{run, Opt, Ran};
+use crate::child::{run, Opt, Ran};
 use crate::hosts;
 use agent_core::files::{replace, report_write};
 use agent_core::paths;

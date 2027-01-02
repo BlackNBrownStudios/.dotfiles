@@ -1,12 +1,10 @@
 //! Did the headless agent actually do anything: the one verdict and outcome writer every runner
 //! shares. A headless `claude --print` exits 0 whether it did the job or wrote a plan nobody was
 //! there to approve, so `Result=success` is not evidence of work (dream ran 150 no-op sweeps,
-//! 2026-07-09..07-25, and nightly-sync six nights, from exactly that). Bash runners call it through
-//! agent-proof.sh, whose functions are thin wrappers over `agent-core proof` ([`crate::core_cli`]);
-//! fleet-shepherd calls it in process.
+//! 2026-07-09..07-25, and nightly-sync six nights, from exactly that). Bash runners call it as
+//! `agent-core proof` ([`crate::core_cli`]); fleet-shepherd calls it in process.
 //!
-//! The verdict vocabulary and its classes stay as lines in agent-proof.sh, read here through
-//! [`agent_core::verdicts`].
+//! The verdict vocabulary and its classes are [`agent_core::verdicts`].
 
 use crate::text::cat;
 use agent_core::files::report_write;

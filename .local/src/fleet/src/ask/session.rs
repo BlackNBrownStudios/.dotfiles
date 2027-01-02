@@ -4,7 +4,7 @@
 //! The transcript lookup and the live-process read are agent-core's (`session::transcript`,
 //! `live`); the workers' rows are worker_rows.rs's.
 
-use super::sys::{self, Opt};
+use crate::child::{self, Opt};
 use crate::session_registry::file;
 use crate::worker_rows::row_of;
 use fleet_base::json::{self, Value};
@@ -59,9 +59,9 @@ pub(crate) fn live_row(sid: &str) -> Result<Option<Live>, i32> {
     if sid.is_empty() {
         return Ok(None);
     }
-    let r = sys::run(&["agent-panel", "list", "--json"], &Opt::quiet());
+    let r = child::run(&["agent-panel", "list", "--json"], &Opt::quiet());
     // No agent-panel on PATH is no panel here, not an unread one.
-    let mut unread = !r.ok() && r.code != sys::EX_NO_RUN;
+    let mut unread = !r.ok() && r.code != child::EX_NO_RUN;
     for v in json::stream(&r.out) {
         match v {
             Ok((row, _)) if row.at("session_id").as_str() == Some(sid) => {

@@ -9,8 +9,6 @@ use std::path::Path;
 
 use super::post::{HOLDS_ONE, QUESTION_MAX};
 use super::yes::{mark, parts, stand_in, token, Part, Stand, Yes, APPROVE, DIFF, HOLD};
-use crate::land::body::git;
-use crate::land::plumb::lastline;
 use crate::row_tags::human_approves;
 use crate::store::text::oneline;
 use fleet_base::json::Value;
@@ -123,6 +121,12 @@ pub const NAMES: [&str; 6] = [
     "--no-relative",
     "--ignore-submodules=none",
 ];
+
+/// `git <args>`: its stdout, or the call and the last line of its error.
+fn git(args: &[&str]) -> Result<String, String> {
+    agent_core::forge::remote::git_via(fleet_base::output, "", args)
+        .map_err(|e| format!("git {}: {}", args.join(" "), e.lines().last().unwrap_or("")))
+}
 
 /// The range HEAD's change on BASE is read over, and the protected paths in it. When a history has
 /// several merge bases `BASE...HEAD` reads from one of them and can miss a change, so a protected path
@@ -385,7 +389,7 @@ fn queue_said(r: crate::kept::Ran, verb: &str) -> Result<String, String> {
         Err(format!(
             "agent-queue {verb} failed ({}): {}",
             r.rc,
-            lastline(&r.err)
+            r.err.lines().last().unwrap_or("")
         ))
     }
 }
@@ -472,12 +476,12 @@ fn post(c: &Change, question: &str) -> Result<String, String> {
     if r.rc == 0 {
         // The card agent-ask writes on stderr in an attended pane: a landing run by hand shows it.
         eprint!("{}", r.err);
-        return Ok(lastline(&r.out).to_string());
+        return Ok(r.out.lines().last().unwrap_or("").to_string());
     }
     // agent-ask's own advice there, one ask that covers both, would leave this change with no token.
     Err(match r.err.lines().find_map(|l| l.strip_prefix(HOLDS_ONE)) {
         Some(other) => format!("this session may hold one open ask, and it holds {other}. Leave that ask as it is and run this landing again once it is answered"),
-        None => lastline(&r.err).to_string(),
+        None => r.err.lines().last().unwrap_or("").to_string(),
     })
 }
 

@@ -4,10 +4,10 @@
 //! that waited on unmerged public verbs (ar-12972). own_parked_pr (prreds.rs stack_held) and adopt-prs'
 //! keepers (adopt.rs) both ask it. Forgejo PRs only: a GitHub PR is judged by its base's own reds.
 
-use super::adopt::row_key;
 use super::{key_text, sys};
 use crate::queue::board::{self, NOTES};
 use crate::queue::gatetag::Gate;
+use crate::queue::items::row_key;
 use agent_core::forge::remote::url_repo;
 use fleet_base::json::{self, Value};
 

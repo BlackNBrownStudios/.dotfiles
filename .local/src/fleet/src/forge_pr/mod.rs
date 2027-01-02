@@ -33,7 +33,7 @@ mod view;
 pub use commit::commit_files;
 pub use fetch::creds_env;
 
-use crate::ask::sys::{run, Opt, Ran};
+use crate::child::{run, Opt, Ran};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
@@ -165,7 +165,7 @@ pub fn call(words: &[&str], sys: &Sys) -> Ran {
         let mut cmd = std::process::Command::new("agent-core");
         cmd.arg("forge").args(words);
         if let Some(o) = fleet_base::test_util::calls::ran(&mut cmd) {
-            return crate::ask::sys::ran_of(o);
+            return crate::child::ran_of(o);
         }
     }
     verb(words, sys)
@@ -237,12 +237,12 @@ pub fn pr_dir(sys: &Sys, r: &str, project: &str) -> String {
         return if project.is_empty() {
             String::new()
         } else {
-            crate::dispatch::trainee_gate::repo_path(&map, project)
+            crate::repo_path(&map, project)
         };
     };
     let canon = project_map::Registry::from_path(&sys.map)
         .map_or_else(|| name.to_string(), |reg| reg.canonical(name));
-    let dir = crate::dispatch::trainee_gate::repo_path(&map, &canon);
+    let dir = crate::repo_path(&map, &canon);
     if dir.is_empty() || dir_repo(sys, &dir, &name.to_lowercase()) != 0 {
         return String::new();
     }
