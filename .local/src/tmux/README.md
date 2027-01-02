@@ -157,7 +157,7 @@ containing a space cannot be expressed there (such a line is skipped).
 
 | Server | Sessions | Lands on |
 |---|---|---|
-| `hub` - personal | **hub** (+ window `board`: hub, on demand, and window `shepherd`, the fleet lead's pass, which `fleet-shepherd run` owns and replaces in place), and dotfiles, home-config, platform and unity-core-playground, all on demand: main checkouts only | today's daily note |
+| `hub` - personal | **hub** (+ windows `board`: hub, and `shepherd`, the fleet lead's pass, which `fleet-shepherd run` owns and replaces in place), and on demand `board`, dotfiles, home-config, platform and unity-core-playground: main checkouts only | today's daily note |
 | `lab` - agents | every worktree session, `<repo>-agent-N`, started by hand or by `fleet-dispatch` | no landing page: root resumes the last worktree session |
 | `work` - client work | declared in the private overlay | that client's project index |
 
