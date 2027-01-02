@@ -25,6 +25,7 @@ pub mod ops;
 pub mod options;
 pub mod pause;
 pub mod post;
+mod prs;
 pub mod relay;
 pub mod reopen;
 pub mod reply;

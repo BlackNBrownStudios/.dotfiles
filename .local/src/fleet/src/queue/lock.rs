@@ -16,9 +16,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The miss log moves to `.1` past this size, so a timeout storm cannot grow it without bound.
-const MISS_LOG_MAX: u64 = 1_048_576; // mechanism: the rotation size, no operator choice
+const MISS_LOG_MAX: u64 = 1_048_576; // limit(size): one log file before it rotates; no work waits on it
 /// A command line in a miss line is cut to this many bytes, as `cut -c1-300` cut it.
-const CMDLINE_MAX: usize = 300; // mechanism: a display width
+const CMDLINE_MAX: usize = 300; // limit(size): one command line in a miss line; no work waits on it
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Stage {

@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 
 #[test]
 fn a_unit_test_reads_no_machine_config() {
@@ -116,21 +117,6 @@ fn profile_pick_hostname_map() {
     assert_eq!(src, "default_profile");
 }
 
-#[test]
-fn system_hostname_reads_the_kernel_with_no_binary_or_env() {
-    // A host with no `hostname` binary and no $HOSTNAME still names itself.
-    let h = system_hostname();
-    assert!(!h.is_empty());
-    assert!(!h.contains('.'));
-    #[cfg(target_os = "linux")]
-    assert_eq!(
-        h,
-        short_hostname(&std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap())
-    );
-    assert_eq!(short_hostname("razer-laptop.lan\n"), "razer-laptop");
-    assert_eq!(short_hostname("hp-victus"), "hp-victus");
-}
-
 // The personal fleet lists no work profile; the work machine lists its own and no other
 // job's; no registry hides nothing. The rule itself: project-map's visibility fixture.
 #[test]
@@ -205,7 +191,7 @@ fn release_cadence_is_weekly_until_prod_and_a_partial_table_keeps_the_rest() {
 
 #[test]
 fn a_project_window_beats_the_stage_cadence_until_its_day() {
-    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+    let day = |d: &str| day::parse(d).unwrap();
     let raw: RawConfig = toml::from_str(
         "[release.windows.dodginballs]\ndays = 1\nuntil = \"2026-11-26\"\n\
              [release.windows.shape-city]\ndays = 2\n\

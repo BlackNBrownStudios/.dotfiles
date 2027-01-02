@@ -1,12 +1,11 @@
-//! `wt reap` and `wt revive <path>`, with the fetch both lean on. Ported from worktree-reap.sh and
-//! worktree-fetch.sh (P8, ar-11692): [`reap`] removes one tree only when its work is safe and nobody
+//! `wt reap` and `wt revive <path>`, with the fetch both lean on: [`reap`] removes one tree only when its work is safe and nobody
 //! is in it, [`revive`] puts a reaped one back, and [`work_reason_fetched`] asks whether a tree holds
 //! work after one `fetch --prune` of its repo, so a branch deleted on the remote reads as landed.
 //!
 //! The run keeps the fetch record ([`Run::fetched`]): `gc` fetches each repo once, and
 //! [`super::merged::landed`] asks it which fetches worked.
 
-use super::new::{cause, creds, fetch_cmd, hold, local_tool, ok, to_stderr, Held};
+use super::new::{cause, creds, fetch_cmd, hold, local_tool, to_stderr, Held};
 use super::recycle::warn;
 use super::run::Run;
 use super::state::{self, Work};
@@ -241,7 +240,7 @@ pub(super) fn repo_lock(run: &Run, repo: &str) -> Result<Held, String> {
 pub(super) fn add_tree(main: &str, path: &str, args: &[&str]) -> Result<(), String> {
     let mut cmd = vec!["git", "-C", main, "worktree", "add", "--quiet"];
     cmd.extend_from_slice(args);
-    if ok(to_stderr(&mut creds(&cmd))) {
+    if fleet_base::succeeds(to_stderr(&mut creds(&cmd))) {
         Ok(())
     } else {
         Err(format!("git worktree add failed: {path}"))

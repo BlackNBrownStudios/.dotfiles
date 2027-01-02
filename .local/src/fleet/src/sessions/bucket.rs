@@ -25,8 +25,8 @@ pub struct Rule {
 ///                <dirty> <ahead> <pr#|-> <pr_state|-> <ci PASS|FAIL|NOSTART|PENDING|NONE|-> <head_in_pr 0|1> \
 ///                <main_red: workflows this session's merged PR is a suspect for, or -> \
 ///                <phases: - (no plan file) | missing (a recorded plan file that is nowhere) | none (no checklist) | done/total> <next phase|-> \
-///                <conflicts: yes|no|- (merging the default branch in would conflict)> \
-///                <open job: gate|queue|marked|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait, marked a fleet-sessions gate-run; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
+///                <conflicts: yes|no|- (merging its base branch in would conflict)> \
+///                <open job: gate|queue|marked|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait, marked a fleet-sessions gate-run; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or an event_wait (gh event listen, journalctl -f, systemctl wait); ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
 ///                <dirty names: the first dirty paths, shown beside the count, or -> \
 ///                <landed: this session's own PRs ("#N,#M") when its transcript names a merged one,
 ///                 none open and every state known (a closed one was replaced or dropped), else
@@ -581,9 +581,9 @@ fn asked_bucket(f: &Facts, b: String) -> String {
 /// merge, and a PR left conflicting behind an ask stayed blocked past pr_blocked_h_max (.dotfiles#7335, ar-12104).
 fn ask_bucket(f: &Facts, rule: &Rule) -> String {
     let alone = session_bucket(&f.with(3, "0"), rule);
-    if alone == format!("STALLED PR #{} conflicts with the default branch", f.pr()) {
+    if alone == format!("STALLED PR #{} conflicts with its base branch", f.pr()) {
         return format!(
-            "NEEDS {} pending ask(s), PR #{} conflicts with the default branch",
+            "NEEDS {} pending ask(s), PR #{} conflicts with its base branch",
             f.asks(),
             f.pr()
         );
@@ -610,11 +610,11 @@ fn conflicts(f: &Facts, rule: &Rule) -> ControlFlow<String, &'static str> {
     }
     if conflict_ready(f, rule) && !pr_owned_elsewhere(f) {
         return Break(format!(
-            "STALLED PR #{} conflicts with the default branch",
+            "STALLED PR #{} conflicts with its base branch",
             f.pr()
         ));
     }
-    Continue(", conflicts with the default branch")
+    Continue(", conflicts with its base branch")
 }
 
 /// The open PR is handed to another item (`handed:`) or left with one that closed (`moved:`): that item's
@@ -797,14 +797,14 @@ fn open_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
         // review, and its close verdict read "now: quiet 60m, nothing to land" (ar-10282). A PR handed to another
         // item is that item's to merge up.
         if item.starts_with("review:") && conflict_ready(f, rule) {
-            w.b.push(format!("PR #{pr} open, conflicts with the default branch"));
+            w.b.push(format!("PR #{pr} open, conflicts with its base branch"));
         }
+    } else if (wait.starts_with("failed ") || wait.starts_with("after: "))
+        && validate_failed_done(item, dirty, in_pr)
+    {
+        (w.merged, w.left) = (true, true);
     } else if let Some(v) = wait.strip_prefix("failed ") {
-        if validate_failed_done(item, dirty, in_pr) {
-            (w.merged, w.left) = (true, true);
-        } else {
-            w.b.push(format!("PR #{pr} failed validation ({v})"));
-        }
+        w.b.push(format!("PR #{pr} failed validation ({v})"));
     } else if wait != "-" {
         w.b.push(format!("PR #{pr} open, waiting on {wait}"));
     } else if pr_left(item, pr, f.ci(), dirty, in_pr, f.job()) {
@@ -951,7 +951,7 @@ pub(crate) mod tests {
         let ask = "idle 0 1 0 30 1 0 0 9 OPEN PASS 1 - - - yes";
         assert_eq!(
             session_bucket(&f(ask), &r),
-            "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch"
+            "NEEDS 1 pending ask(s), PR #9 conflicts with its base branch"
         );
         // CI running: the conflict is not the blocker yet, the ask reads as before.
         assert_eq!(
@@ -971,29 +971,29 @@ pub(crate) mod tests {
         let base = "busy 0 0 0 0 1 0 0 9 OPEN PASS 1 - - - yes";
         assert_eq!(
             session_bucket(&f(base), &r),
-            "STALLED PR #9 conflicts with the default branch"
+            "STALLED PR #9 conflicts with its base branch"
         );
         let running = at(base, &[(11, "PENDING")]);
         assert_eq!(
             session_bucket(&running, &r),
-            "WORKING busy, conflicts with the default branch"
+            "WORKING busy, conflicts with its base branch"
         );
         // No checks (ar-12510): ready once the session is idle, as unknown CI is; a busy one waits.
         let busy_none = at(base, &[(11, "NONE")]);
         assert_ne!(
             session_bucket(&busy_none, &r),
-            "STALLED PR #9 conflicts with the default branch"
+            "STALLED PR #9 conflicts with its base branch"
         );
         let none = at(base, &[(1, "idle"), (5, "30"), (11, "NONE")]);
         assert_eq!(
             session_bucket(&none, &r),
-            "STALLED PR #9 conflicts with the default branch"
+            "STALLED PR #9 conflicts with its base branch"
         );
         // Unknown CI: ready only once the session is idle past the threshold.
         let unknown = at(base, &[(1, "idle"), (5, "30"), (11, "-")]);
         assert_eq!(
             session_bucket(&unknown, &r),
-            "STALLED PR #9 conflicts with the default branch"
+            "STALLED PR #9 conflicts with its base branch"
         );
         // No checks and no conflict reads as no checks, never green; the blocker agrees on CI.
         let clear = at(base, &[(1, "idle"), (5, "30"), (11, "NONE"), (16, "no")]);
@@ -1035,7 +1035,7 @@ pub(crate) mod tests {
         let own = conflict.with(29, "-");
         assert_eq!(
             session_bucket(&own, &r),
-            "STALLED PR #7589 conflicts with the default branch"
+            "STALLED PR #7589 conflicts with its base branch"
         );
         let dirty = red.with(7, "2");
         assert_eq!(session_bucket(&dirty, &r), "STALLED PR #7589 CI red");
@@ -1053,11 +1053,11 @@ pub(crate) mod tests {
         );
         assert_eq!(
             session_bucket(&row, &r),
-            "STALLED PR #6116 conflicts with the default branch"
+            "STALLED PR #6116 conflicts with its base branch"
         );
         assert_eq!(
             work_blockers("", &row, &r),
-            "PR #6116 open, conflicts with the default branch"
+            "PR #6116 open, conflicts with its base branch"
         );
         // NEGATIVE CONTROLS: a PR handed to another item, or left with an item that moved on, is not this
         // session's to merge up; clean, the handoff holds nothing here; a running PR's conflict only rides along.
@@ -1371,6 +1371,28 @@ pub(crate) mod tests {
             session_bucket(&sub.with(3, "1"), &r),
             "NEEDS 1 pending ask(s), carrying on"
         );
+    }
+
+    #[test]
+    fn a_failed_reviewer_whose_item_is_done_has_no_after_wait_blocker() {
+        let r = rule();
+        let row = at(
+            "idle 0 0 0 30 1 0 1 8207 OPEN PASS 1 - 0/1 review",
+            &[
+                (20, "moved:validate-ar-13061-d8c99e70 moved on (done)"),
+                (21, "after: ar-13061"),
+            ],
+        );
+        assert_eq!(work_blockers("", &row, &r), "");
+        assert_eq!(work_blockers("a1", &row, &r), "open ask a1");
+        for unfinished in [
+            row.with(20, "own:validate-ar-13061-d8c99e70"),
+            row.with(7, "1"),
+            row.with(12, "0"),
+        ] {
+            assert!(work_blockers("", &unfinished, &r)
+                .contains("PR #8207 open, waiting on after: ar-13061"));
+        }
     }
 
     #[test]

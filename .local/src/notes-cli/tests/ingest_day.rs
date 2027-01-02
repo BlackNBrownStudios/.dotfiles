@@ -1,7 +1,12 @@
 //! Day selection through the CLI, with each child's timezone isolated from the test process.
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use agent_core::scratch::Scratch;
-use chrono::{TimeZone, Timelike};
+use jiff::{civil::Time, tz::Offset, SignedDuration, Timestamp};
 use std::{fs, process::Command};
 
 struct Log(Scratch);
@@ -68,23 +73,17 @@ fn a_next_day_utc_stamp_is_listed_on_the_readers_evening() {
 
 #[test]
 fn the_default_and_days_filters_use_local_midnight_in_both_directions() {
-    for (zone, seconds) in [("PST8", -8 * 3600), ("JST-9", 9 * 3600)] {
-        let offset = chrono::FixedOffset::east_opt(seconds).unwrap();
-        let today = chrono::Utc::now().with_timezone(&offset).date_naive();
+    for (zone, offset, hour) in [("PST8", -8, 20), ("JST-9", 9, 1)] {
+        let offset = Offset::constant(offset);
+        let today = offset.to_datetime(Timestamp::now()).date();
         let midnight = offset
-            .from_local_datetime(&today.and_hms_opt(0, 0, 0).unwrap())
+            .to_timestamp(today.to_datetime(Time::midnight()))
             .unwrap();
-        let local = if seconds < 0 {
-            midnight.with_hour(20).unwrap()
-        } else {
-            midnight.with_hour(1).unwrap()
-        };
         let stamps = [
-            local.to_utc().to_rfc3339(),
-            (midnight - chrono::Duration::minutes(1))
-                .to_utc()
-                .to_rfc3339(),
-        ];
+            midnight + SignedDuration::from_hours(hour),
+            midnight - SignedDuration::from_mins(1),
+        ]
+        .map(|at| at.strftime("%Y-%m-%dT%H:%M:%S+00:00").to_string());
         let log = Log::new(&stamps);
         assert_eq!(log.stamps(zone, &[]), stamps[..1], "{zone}");
         assert_eq!(log.stamps(zone, &["--days", "1"]), stamps[..1], "{zone}");

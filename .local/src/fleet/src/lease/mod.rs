@@ -2,7 +2,7 @@
 //! store (usage.txt). A lease is the branch lease/<name> on the store's remotes, taken by a push
 //! without force, so exactly one of two takers lands; this machine's own record of it is
 //! `.sync/lease-<name>`, "<holder> <expires> <remote>", which the network-free verbs read.
-//! Design and runbook: ~/.config/agentctl/QUEUE.md, "The fleet lease".
+//! Design and runbook: ~/.local/src/agent-queue/docs/lease.md.
 
 mod take;
 mod verbs;
@@ -66,7 +66,7 @@ fn lane_word(s: &str) -> bool {
 }
 
 fn die(msg: &str) -> i32 {
-    crate::die("fleet-lease", msg)
+    crate::die("fleet-lease", 2, msg)
 }
 
 fn words(var: &str, default: &str) -> Vec<String> {

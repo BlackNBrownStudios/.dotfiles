@@ -11,11 +11,11 @@ use super::{one, opt, req, Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::intake_review::{self, TRIAGE};
 use crate::session_actions::{self as sa, Step};
 // The owners a filed line goes to: the human's sheet (QUEUE.md's `to-sheet` exit) or the agent
-// board (lib/route.sh files `--owner agent` only for `agent`). The triager's answer still names it
-// `lane` (lib/intake.sh `intake_change`); the inbox line's sheet is its `owner`.
+// board (`--owner agent`, only for `agent`). The triager's answer still names it
+// `lane`; the inbox line's sheet is its `owner`.
 use crate::tasks::OWNERS;
 
-/// The actions `--change` takes (lib/intake.sh `intake_change`).
+/// The actions `--change` takes.
 const ANSWERS: [&str; 4] = ["file", "dup", "skip", "improvement"];
 /// Why a line moved, kept on its `moved` event.
 const MOVED_WHY: &str = "picked on the intake review";
@@ -149,14 +149,20 @@ fn line_args(mut argv: Vec<String>, verb: &str, a: &Args) -> Vec<String> {
 
 /// A line of a store with no project: the outbox, or the captures, whose noun is `notes inbox`.
 fn own_line(d: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
-    let (store, verb) = d.name.split_once('-').unwrap();
+    let (store, verb) = d
+        .name
+        .split_once('-')
+        .expect("every own_line action is <store>-<verb>");
     let noun = if store == "captures" { "inbox" } else { store };
     let argv = sa::argv(&["notes", noun, verb, "--exact"]);
     Ok(one(line_args(argv, verb, a)))
 }
 
 fn inbox_line(d: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
-    let verb = d.name.strip_prefix("inbox-").unwrap();
+    let verb = d
+        .name
+        .strip_prefix("inbox-")
+        .expect("every inbox_line action is inbox-<verb>");
     let mut argv = sa::argv(&["notes"]);
     if let Some(profile) = a.get("profile") {
         argv.extend(sa::argv(&["--profile", profile]));

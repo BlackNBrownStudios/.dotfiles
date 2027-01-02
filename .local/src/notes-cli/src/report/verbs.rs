@@ -2,6 +2,7 @@
 //! and dropped. A drop is the report's `dropped: <why> <day> by <who>` frontmatter line.
 
 use super::*;
+use agent_core::day::{self, Day};
 
 #[derive(clap::Subcommand)]
 pub enum StoreCmd {
@@ -31,7 +32,7 @@ pub enum StoreCmd {
     },
 }
 
-pub fn run(p: &Profile, log: &Logger, cmd: StoreCmd, now: DateTime<FixedOffset>) -> Result<i32> {
+pub fn run(p: &Profile, log: &Logger, cmd: StoreCmd, now: &ZonedDateTime) -> Result<i32> {
     match cmd {
         StoreCmd::Show { id } => {
             print!("{}", show(p, &id)?);
@@ -71,7 +72,7 @@ pub fn run(p: &Profile, log: &Logger, cmd: StoreCmd, now: DateTime<FixedOffset>)
 
 impl Entry {
     /// The why, day and who of the drop's stamp.
-    fn drop_parts(&self) -> (String, Option<NaiveDate>, String) {
+    fn drop_parts(&self) -> (String, Option<Day>, String) {
         let words: Vec<String> = self
             .dropped
             .split_whitespace()
@@ -84,7 +85,7 @@ impl Entry {
     /// id before the title, `-` for an undated stamp.
     pub(super) fn dropped_tsv(&self) -> String {
         let (why, on, by) = self.drop_parts();
-        let on = on.map_or_else(|| "-".into(), |d| d.format("%Y-%m-%d").to_string());
+        let on = on.map_or_else(|| "-".into(), day::text);
         format!("{on}\t{by}\t{why}\t{}\t{}", self.id(), self.title)
     }
 
@@ -94,7 +95,7 @@ impl Entry {
             "id": self.id(),
             "title": self.title,
             "why": why,
-            "day": on.map(|d| d.format("%Y-%m-%d").to_string()),
+            "day": on.map(day::text),
             "by": by,
             "path": self.path.display().to_string(),
         })
@@ -120,13 +121,7 @@ fn rewrite(p: &Profile, id: &str, change: impl FnOnce(&mut Entry) -> Result<()>)
 }
 
 /// Replace the report `id`'s summary with `to` (1 to [`MAX_SUMMARY_LINES`] ASCII lines).
-pub fn edit(
-    p: &Profile,
-    log: &Logger,
-    id: &str,
-    to: &str,
-    now: DateTime<FixedOffset>,
-) -> Result<Entry> {
+pub fn edit(p: &Profile, log: &Logger, id: &str, to: &str, now: &ZonedDateTime) -> Result<Entry> {
     ascii("--to", to)?;
     let summary = summary_lines(to)?.join("\n");
     let e = rewrite(p, id, |e| {
@@ -146,13 +141,13 @@ pub fn drop(
     id: &str,
     why: &str,
     by: &str,
-    now: DateTime<FixedOffset>,
+    now: &ZonedDateTime,
 ) -> Result<Entry> {
     let why = crate::line_store::reason(why)?;
     ascii("--why", &why)?;
     let words = crate::line_store::Stamp {
         why: &why,
-        on: now.date_naive(),
+        on: day::of(now.datetime()),
         by,
     }
     .words();

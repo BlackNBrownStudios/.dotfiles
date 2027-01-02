@@ -211,7 +211,8 @@ pub(super) async fn send(Json(b): Json<SendBody>) -> ApiResult<StatusCode> {
     if b.text.is_empty() && b.key.is_none() {
         return Err(bad(StatusCode::BAD_REQUEST, "nothing to send"));
     }
-    let text = cli::plain_text(&b.text, MAX_SEND)
+    let text = cli::plain_text(&b.text)
+        .filter(|t| t.len() <= MAX_SEND)
         .ok_or_else(|| bad(StatusCode::BAD_REQUEST, "text is plain lines, under 64 KB"))?;
     let not_taken = || {
         bad(

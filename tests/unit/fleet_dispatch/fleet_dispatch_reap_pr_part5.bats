@@ -3,10 +3,27 @@
 
 load 'fleet_dispatch_reap_pr'
 
+# conflict_clone -- pr_item's clone with PR 12 (its head in PR_HEAD) and main changing the same line of f: main's change is
+# dated <when>, before the run ended (2000) or after it (2099). gh answers the PR's base too.
+conflict_clone() {
+  local g=(git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t)
+  _f() { echo "$1" > "$SANDBOX/repos/game/f"; "${g[@]}" add f; GIT_COMMITTER_DATE="$2" "${g[@]}" commit -q -m "$1"; }
+  _f base 2000-01-01T00:00:00Z
+  "${g[@]}" checkout -q -b work
+  _f work 2000-01-02T00:00:00Z
+  PR_HEAD=$("${g[@]}" rev-parse HEAD)
+  "${g[@]}" checkout -q main
+  _f main "$1-01-03T00:00:00Z"
+  "${g[@]}" push -q origin main work:refs/pull/12/head
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+case "$*" in *"--json baseRefName "*) echo "{\"baseRefName\":\"main\"}" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
+}
+
 # ar-3741: a PR in conflict with its base runs no checks, so it read NONE and sat in review with no owner.
 @test "reap: takeover: a PR in conflict with its base gets a lander told to merge the base in, whatever its checks read" {
-  local h1=1111111111111111111111111111111111111111
   pr_item OPEN
+  conflict_clone 2099
+  local h1=$PR_HEAD
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"dispatch_model\":\"opus\"}"'
   run cmd_reap
   # mergeable, checks not finished: still parked, no owner
@@ -18,17 +35,20 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_success
   assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
-  # A conflict is the run's own: it rates redo, with its cause (ar-4725).
-  assert_called 'model-lane outcome r-cfl redo --cause conflict'
+  # It merged clean as the run ended and its base moved later, so the run is not rated for it (ar-13460).
+  assert_called 'model-lane outcome r-cfl unrated --cause late-conflict'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .land_tries] | join("|")')" "queued|land|1 $h1 conflict"
   run item_brief "$(agent-queue show fix-crash --json)"
-  assert_line --index 0 --partial 'Its PR o/game#12 is open and in conflict with its base at 111111111111'
+  assert_line --index 0 --partial 'Its PR o/game#12 is open and in conflict with its base at '"${h1:0:12}"
   assert_output --partial 'merge its base into its branch and resolve the conflicts'
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
   refute_output --partial 'open and green'
   # red and in conflict: the conflict first, on the lander's count
   fix_ended "$h1" "FAIL CONFLICTING"
+  agent-queue set fix-crash lane_run=r-red >/dev/null
   run cmd_reap
+  # the red is the run's own, so the later conflict does not hide it
+  assert_called 'model-lane outcome r-red redo --cause fix-ci'
   assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 2 of 2)"
   fix_ended "$h1" "FAIL CONFLICTING"
   run cmd_reap
@@ -210,25 +230,32 @@ base_red() {
 
 # ar-9893: platform#1896, a legal-pr Terms fix, sat in review in conflict with no owner: no lander may merge it, and the human cannot merge a conflict.
 @test "reap: a legal-pr item's PR in conflict gets fix-ci told to merge the base in, never a lander (ar-9893)" {
-  local h1=1111111111111111111111111111111111111111
   pr_item OPEN
+  conflict_clone 2000
+  local h1=$PR_HEAD
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"dispatch_model\":\"opus\"}"'
   run cmd_reap
   agent-queue set fix-crash tags=legal-pr pr_owner=fix >/dev/null
   fix_ended "$h1" PASS CONFLICTING
+  agent-queue set fix-crash lane_run=r-own >/dev/null
   run cmd_reap
   assert_success
+  # Its base had moved before the run ended, so the conflict is the run's own: redo, read and not assumed (ar-4725, ar-13460).
+  assert_called 'model-lane outcome r-own redo --cause conflict'
   refute_output --partial 'land queue item fix-crash'
   assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .fix_tries] | join("|")')" "queued|fix|1 $h1 conflict"
+  run grep -c 'could not be told' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 0
   run item_brief "$(agent-queue show fix-crash --json)"
-  assert_output --partial 'is in conflict with its base at 111111111111, the human merges it'
+  assert_output --partial 'is in conflict with its base at '"${h1:0:12}"', the human merges it'
   assert_output --partial 'Merge its base into its branch and resolve the conflicts first'
   assert_output --partial 'Do not merge'
   refute_output --partial 'agent-land'
   # NEGATIVE CONTROL: a red one's brief still names the red
   agent-queue set fix-crash "fix_tries=1 $h1" >/dev/null
   run item_brief "$(agent-queue show fix-crash --json)"
-  assert_output --partial 'Its PR o/game#12 is red at 111111111111'
+  assert_output --partial 'Its PR o/game#12 is red at '"${h1:0:12}"
   refute_output --partial 'in conflict'
 }
 

@@ -217,7 +217,7 @@ pub(crate) fn pick(doc: &Doc, query: &str, o: &Pick) -> Vec<u8> {
     let on: Vec<&str> = terms
         .iter()
         .zip(&used)
-        .filter(|(_, &u)| u)
+        .filter(|&(_, &u)| u)
         .map(|(t, _)| t.as_str())
         .take(SHOWN_TERMS)
         .collect();

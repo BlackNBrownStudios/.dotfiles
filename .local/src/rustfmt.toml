@@ -1,0 +1,3 @@
+# The format stays the 2021 style on edition 2024: the 2024 style sorts imports another way, which would rewrite about
+# 1,950 files under every open PR (ar-13094).
+style_edition = "2021"

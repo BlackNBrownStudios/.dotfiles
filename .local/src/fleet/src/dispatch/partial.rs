@@ -200,7 +200,7 @@ pub(super) fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
     std::thread::scope(|s| {
         for _ in 0..jobs.min(refs.len()) {
             s.spawn(|| loop {
-                let next = todo.lock().unwrap().next();
+                let next = todo.lock().expect("no holder of this lock panics").next();
                 let Some((i, (pr, project))) = next else {
                     break;
                 };
@@ -214,11 +214,13 @@ pub(super) fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
                 if l.is_empty() || unknown(&l) {
                     continue;
                 }
-                done.lock().unwrap().push((i, format!("{pr}\t{l}")));
+                done.lock()
+                    .expect("no holder of this lock panics")
+                    .push((i, format!("{pr}\t{l}")));
             });
         }
     });
-    let mut done = done.into_inner().unwrap();
+    let mut done = done.into_inner().expect("no holder of this lock panics");
     done.sort();
     done.into_iter().map(|(_, l)| l).collect()
 }

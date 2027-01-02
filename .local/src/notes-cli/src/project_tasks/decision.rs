@@ -15,7 +15,8 @@ use std::process::Command;
 pub(crate) const ASK_RUNNER: &[&str] = &["agent-ask"];
 
 /// `agent-ask`'s `AGENT_ASK_QUESTION_MAX`: a longer question is refused there, so here first.
-const QUESTION_MAX: usize = 150; // mechanism: agent-ask's own limit, refused here first to say why
+// limit(size): one question, read on a phone; no work waits on it
+const QUESTION_MAX: usize = 150;
 
 /// The answers a row that names none gets: every choice can be taken or left.
 const DEFAULT_OPTIONS: &str = "yes=go ahead|no=leave it as it is";
@@ -110,26 +111,19 @@ pub(super) fn post_decision(
 /// The `ptask add` of a decision, posted through `runner`: Some(exit) once it is an ask, None for
 /// any other row (which files as before). `--to` and `--want` aim a row, and an ask has neither, so
 /// they refuse.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_if_decision(
     runner: &[&str],
     log: &Logger,
-    name: &str,
-    typed: &str,
-    details: &[String],
-    to: Option<&str>,
-    want: Option<&str>,
-    lane: Lane,
-    writer: &Writer,
+    row: &intake::Intake,
 ) -> Result<Option<i32>> {
-    let (text, row_details) = intake::row_line(typed.trim(), details)?;
-    if !routes_to_ask(lane, writer, text) {
+    let (text, details) = intake::row_line(row.text.trim(), row.details)?;
+    if !routes_to_ask(row.lane, row.writer, text) {
         return Ok(None);
     }
-    if to.is_some() || want.is_some() {
+    if row.to.is_some() || row.want.is_some() {
         bail!("a decision is posted as an ask, which has no `--to` or `--want`; drop them, so nothing was posted");
     }
-    post_decision(log, runner, name, text, &row_details).map(Some)
+    post_decision(log, runner, row.name, text, &details).map(Some)
 }
 
 /// Triage's `ptask file` of an inbox line (`pick` on `name`'s sheet) on the human lane, by an
@@ -339,8 +333,17 @@ mod tests {
             .to_string();
         let runner = ["sh", script.as_str()];
         let agent = Writer::outbox_line(None, None);
-        let ask = |text: &str, to: Option<&str>, lane: Lane, w: &Writer| {
-            ask_if_decision(&runner, &v.log, "scratch", text, &[], to, None, lane, w)
+        let ask = |text: &str, to: Option<&str>, lane: Lane, writer: &Writer| {
+            let row = intake::Intake {
+                name: "scratch",
+                text,
+                details: &[],
+                to,
+                want: None,
+                lane,
+                writer,
+            };
+            ask_if_decision(&runner, &v.log, &row)
         };
         assert_eq!(
             ask("decide(ui): rename it? #size/s", None, Lane::Human, &agent).unwrap(),

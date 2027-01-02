@@ -6,6 +6,7 @@ use crate::outbox_cmd::OutboxCmd;
 use crate::{
     agent_sheet, improve, knowledge_read, md, phone, project_tasks, report, steps, triage,
 };
+use agent_core::day::{self, Day};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -568,7 +569,7 @@ pub(crate) struct ProjectsArgs {
     /// earlier snapshot with the rows that fit that many hours of the agent lane's shipped
     /// weight, #urgent and in-progress rows first, then the release's blockers (rows under an
     /// epic aimed at the version or earlier), and records the cut (`cut=` in the head).
-    /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its end the project is off focus
+    /// With --prio --set focus: how long the focus lasts (default 4); past its end the project is off focus
     #[arg(long, value_name = "H", requires = "hours_with")]
     pub(crate) hours: Option<f64>,
     /// With --commit --hours: queue a sprint behind the open one while it runs: the patch after
@@ -1138,8 +1139,8 @@ pub(crate) enum KnowledgeCmd {
         #[arg(long)]
         backfill: bool,
         /// The day the run counts from (default: today); the runner passes its own
-        #[arg(long)]
-        today: Option<chrono::NaiveDate>,
+        #[arg(long, value_parser = day_arg)]
+        today: Option<Day>,
     },
     /// List the exported repo docs routed to a core or subject domain that the engine has not read
     /// at their current content, never-read docs first then oldest export first, as absolute paths (the gate's source lines)
@@ -1221,6 +1222,11 @@ pub(crate) enum MeetingCmd {
         #[arg(required = true, num_args = 1..)]
         title: Vec<String>,
     },
+}
+
+/// A day on the command line, in the one text form [`day::parse`] reads.
+fn day_arg(s: &str) -> Result<Day, String> {
+    day::parse(s).ok_or_else(|| format!("'{s}' is not a day (want YYYY-MM-DD)"))
 }
 
 /// `notes tags --kind`: one of [`md::TagKind::WORDS`], read by its `FromStr`.

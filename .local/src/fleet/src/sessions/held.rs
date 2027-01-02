@@ -7,7 +7,8 @@ use super::conf::Conf;
 use super::driver::{self, Scratch};
 use super::tail::RUNS;
 use super::views::{self, str_val, Shown};
-use super::{close, git, gitfacts, probes, prs, wakes};
+use super::{close, git, gitfacts, probes, proof, prs, wakes};
+use crate::checkout_work;
 use crate::hosts;
 use fleet_base::clock::now;
 use fleet_base::json::{self, Value};
@@ -54,9 +55,16 @@ fn self_row(conf: &Conf, me: &str, live: &[Value]) -> Result<Value, Shown> {
         let base_of = |d: &str| git::remote_base(d, "");
         let base = base_of(&cwd);
         (dirty, ahead) = gitfacts::unlanded_here(&cwd, &base, base_of);
-        row = pr_now(conf, row, &cwd, &base).map_err(Shown::said)?;
+        let open;
+        (row, open) = pr_now(conf, row, &cwd, &base).map_err(Shown::said)?;
+        if let Some(pr) = open.filter(|_| ahead > 0) {
+            ahead = beyond_pr(&cwd, ahead, &git::canonical_remote(&cwd, ""), &pr);
+        }
     }
     let mut row = items_now(row, me);
+    if let Some(head) = failed_review_now(&mut row, ahead) {
+        ahead = beyond_reviewed(&mut row, &cwd, ahead, &head);
+    }
     left_here(&mut row, dirty, ahead);
     if let Some(wake) = wake_of(live, me) {
         row.put("wake", str_val(&wake));
@@ -122,6 +130,19 @@ fn left_here(row: &mut Value, dirty: usize, ahead: usize) {
     set_blockers(row, &b);
 }
 
+/// How many of the `ahead` files off the default branch the open PR `found` (its store row) does not hold:
+/// the fewest off its head, read from the store's oid and from `remote`'s branch of it, which a push from
+/// here moves first. A PR handed to another item leaves the holder's row with no blocker, and its pushed
+/// files read as work left here (ar-13453: dotfiles#7964). A head this clone lacks or cannot compare says nothing, so all stay.
+fn beyond_pr(dir: &str, ahead: usize, remote: &str, found: &str) -> usize {
+    let pushed = format!("refs/remotes/{remote}/{}", fleet_base::field(found, 0));
+    [fleet_base::field(found, 4), &pushed]
+        .into_iter()
+        .filter(|head| gitfacts::has_commit(dir, head))
+        .filter_map(|head| checkout_work::ahead_proven(dir, head))
+        .fold(ahead, usize::min)
+}
+
 const NO_PR: &str = ", no PR";
 
 /// The row with its PR read again from this machine's own PR store, or the line to wait on. The holder's
@@ -133,11 +154,17 @@ const NO_PR: &str = ", no PR";
 /// the checkout's branch, newest first (never the default branch). A store that cannot be read is a wait
 /// for the first, never the holder's stale OPEN; a PR the store does not list (no origin, an unlisted
 /// repo) or still reads open, or a no-PR row it cannot answer for, keeps the holder's row, which keeps the
-/// session. The lookup is in the cwd's repo only: a worker row's PR is always its checkout's.
-fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, String> {
+/// session. The lookup is in the cwd's repo only: a worker row's PR is always its checkout's. With the row
+/// comes the store row of its PR while that is open (`beyond_pr`).
+fn pr_now(
+    conf: &Conf,
+    row: Value,
+    cwd: &str,
+    base: &str,
+) -> Result<(Value, Option<String>), String> {
     let pr = Some(row.at("pr").text()).filter(|p| agent_core::digits(p));
     let (by_number, key) = match pr {
-        Some(_) if row.at("pr_state").as_str() != Some("OPEN") => return Ok(row),
+        Some(_) if row.at("pr_state").as_str() != Some("OPEN") => return Ok((row, None)),
         Some(pr) => (true, pr),
         // Only a row that says it has no PR, on a branch that is not the default one (an unresolved base reads nothing).
         None => {
@@ -147,7 +174,7 @@ fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, Strin
             let says_none = blockers(&row).iter().any(|b| b.ends_with(NO_PR));
             let on_base = crate::text::after_slash(base) == branch;
             if base.is_empty() || branch.is_empty() || on_base || !says_none {
-                return Ok(row);
+                return Ok((row, None));
             }
             (false, branch)
         }
@@ -166,18 +193,19 @@ fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, Strin
                 &failed,
                 &format!(" for PR #{key}"),
             )),
-            false => Ok(row),
+            false => Ok((row, None)),
         };
     }
     let cell = usize::from(by_number); // a store row's branch, then its number
     let Some(found) = rows.iter().find(|r| fleet_base::field(r, cell) == key) else {
-        return Ok(row);
+        return Ok((row, None));
     };
     // A branch name can be reused: the PR found by it is this work's only when its head is in HEAD.
     if !by_number && !prs::is_ancestor(cwd, fleet_base::field(found, 4), "HEAD") {
-        return Ok(row);
+        return Ok((row, None));
     }
-    settled(row, found, by_number, &conf.rule()?)
+    let open = (fleet_base::field(found, 2) == "OPEN").then(|| found.clone());
+    Ok((settled(row, found, by_number, &conf.rule()?)?, open))
 }
 
 /// `row` once its PR reads as the store row `found`: a MERGED or CLOSED one replaces the row's open-PR and
@@ -255,6 +283,57 @@ fn items_now(mut row: Value, me: &str) -> Value {
     row
 }
 
+/// The row of a reviewer that failed its PR, read against this machine's queue (`failed_review`). A row with
+/// no blocker and no file off the default branch has nothing to settle, so it costs no queue read.
+fn failed_review_now(row: &mut Value, ahead: usize) -> Option<String> {
+    if ahead == 0 && blockers(row).is_empty() {
+        return None;
+    }
+    let slug = row.at("item").at("slug").as_str()?.to_string();
+    let shown = crate::queue::TOOL.call(&["show", &slug, "--json"]).run();
+    failed_review(row, &slug, &shown.out)
+}
+
+/// The head the row's item `slug` (its queue record `shown`) reviewed, when it is a validate item done with a
+/// fail verdict; the row then loses the blockers of the PR it reviewed and of a plan it never had. The PR is
+/// its author's to fix, as the holder's own pass reads it (landing::pr_not_here), but the holder's row is up to
+/// a tick behind the verdict, and the reviewer's detached HEAD names no branch to find the PR by, so its author's
+/// files read as work left here (ar-13506: validate-pmp-614-d6b500a3).
+fn failed_review(row: &mut Value, slug: &str, shown: &str) -> Option<String> {
+    let item = json::parse(shown)?;
+    if item.at("state").as_str() != Some("done") || !proof::validate_failed_here(shown, slug) {
+        return None;
+    }
+    let (_, n) = item.at("review_pr").as_str()?.rsplit_once('#')?;
+    let pr = format!("PR #{n} ");
+    let mut b = blockers(row);
+    b.retain(|b| {
+        !(b.starts_with(&pr)
+            || b.starts_with("no plan file and ")
+            || b == "its plan file is missing")
+    });
+    set_blockers(row, &b);
+    Some(item.at("verdict_head").text())
+}
+
+/// How many of the `ahead` files off the default branch are beyond the `head` a failed reviewer read. That count
+/// replaces the holder's own, which takes in the author's files once a push after the verdict moves the PR's head
+/// off this HEAD. A head this clone lacks or cannot compare proves nothing, so the row and count stay.
+fn beyond_reviewed(row: &mut Value, dir: &str, ahead: usize, head: &str) -> usize {
+    let proven = gitfacts::has_commit(dir, head).then(|| checkout_work::ahead_proven(dir, head));
+    let Some(n) = proven.flatten() else {
+        return ahead;
+    };
+    let mut b = blockers(row);
+    // Another repo's blocker starts "unlanded work in <dir>: ", so only this checkout's starts with its count.
+    b.retain(|b| {
+        b.strip_suffix(" file(s) not on the default branch, no PR")
+            .is_none_or(|n| !agent_core::digits(n))
+    });
+    set_blockers(row, &b);
+    ahead.min(n)
+}
+
 /// Each item that waited on an ask no longer in `open` runs here again: the answer came after the row's tick, so
 /// its work is this session's, and with no pending ask reap would fail it.
 fn asks_now(b: &mut [String], open: &[String]) {
@@ -285,6 +364,15 @@ fn runs_here(item: &Value, host: &str, me: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git;
+
+    /// A commit in `dir` that adds `file`: its id.
+    fn commit(dir: &str, file: &str) -> String {
+        std::fs::write(Path::new(dir).join(file), file).unwrap();
+        git(dir, &["add", file]);
+        git(dir, &["commit", "-qm", file]);
+        git(dir, &["rev-parse", "HEAD"])
+    }
 
     fn row(blockers: &[&str]) -> Value {
         let mut r = json::parse(r#"{"pr":"7","pr_state":"OPEN","ci":"PENDING"}"#).unwrap();
@@ -349,6 +437,116 @@ mod tests {
         let mut clean = row(&[]);
         left_here(&mut clean, 0, 0);
         assert!(blockers(&clean).is_empty());
+    }
+
+    /// ar-13453: the holder's row of a session whose open PR another item took has no blocker.
+    #[test]
+    fn a_handed_off_prs_own_pushed_files_are_not_work_left_here() {
+        let s = fleet_base::test_util::Scratch::new("held-beyond-pr");
+        let dir = s.0.to_str().unwrap();
+        let commit = |file: &str| commit(dir, file);
+        git(dir, &["init", "-q", "-b", "main"]);
+        let base = commit("a");
+        commit("b");
+        let head = commit("c");
+        let left = |oid: &str| {
+            let ahead = checkout_work::ahead_paths(dir, &base).len();
+            let found = format!("feat/x\t7\tOPEN\tPASS\t{oid}\t-");
+            let mut r = row(&[]);
+            left_here(&mut r, 0, beyond_pr(dir, ahead, "origin", &found));
+            blockers(&r)
+        };
+        let off = |n: usize| {
+            vec![format!(
+                "{n} file(s) not on the default branch here since the lease holder last read"
+            )]
+        };
+        let unknown = "0123456789012345678901234567890123456789";
+        assert!(left(&head).is_empty());
+        // negative control: a PR head this clone lacks, and no ref of its branch, hides nothing
+        assert_eq!(left(unknown), off(2));
+        // nor does a head that shares no history with HEAD, or an unrelated PR's
+        let orphan = git(dir, &["commit-tree", "HEAD^{tree}", "-m", "o"]);
+        assert_eq!(left(&orphan), off(2));
+        let tree = format!("{base}^{{tree}}");
+        let other = git(dir, &["commit-tree", &tree, "-p", &base, "-m", "o"]);
+        assert_eq!(left(&other), off(2));
+        // a push from here moves the remote's ref before the store reads it
+        git(dir, &["update-ref", "refs/remotes/origin/feat/x", &head]);
+        assert!(left(unknown).is_empty());
+        // a commit since the push is the one file left here
+        commit("d");
+        assert_eq!(left(&head), off(1));
+    }
+
+    /// ar-13506: validate-pmp-614-d6b500a3 failed platform#2104 and read keep: land it on its author's PR.
+    #[test]
+    fn a_reviewer_that_failed_its_pr_is_not_held_by_it() {
+        let slug = "validate-pmp-614-d6b500a3";
+        let item = |state: &str, verdict: &str, tags: &str| {
+            format!(
+                r#"{{"slug":"{slug}","state":"{state}","tags":"{tags}","verdict":"{verdict}","verdict_head":"d6b500a3","review_pr":"o/r#2104"}}"#
+            )
+        };
+        let had = [
+            "PR #2104 open, CI PENDING",
+            "no plan file and nothing merged",
+            "1 open ask",
+            "1 dirty file(s): a",
+            "PR #21 open, CI PASS",
+            "unlanded work in /w/other: PR #2104 open",
+        ];
+        let read = |shown: &str| {
+            let mut r = row(&had);
+            let head = failed_review(&mut r, slug, shown);
+            (head, blockers(&r))
+        };
+        let (head, left) = read(&item("done", "fail", "validate needs:workflow-scope"));
+        assert_eq!(head.as_deref(), Some("d6b500a3"));
+        assert_eq!(left, had[2..]);
+        // negative controls: still running, passed, the author's own item, a read that failed
+        for shown in [
+            item("running", "fail", "validate"),
+            item("done", "pass", "validate"),
+            item("done", "fail", "fix"),
+            String::new(),
+        ] {
+            let (head, left) = read(&shown);
+            assert!(head.is_none(), "{shown}");
+            assert_eq!(left, had, "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_reviewers_detached_head_leaves_only_files_beyond_the_head_it_reviewed() {
+        let s = fleet_base::test_util::Scratch::new("held-reviewed-head");
+        let dir = s.0.to_str().unwrap();
+        let commit = |file: &str| commit(dir, file);
+        git(dir, &["init", "-q", "-b", "main"]);
+        let base = commit("a");
+        let reviewed = commit("b");
+        git(dir, &["checkout", "-q", "--detach"]);
+        let elsewhere = "unlanded work in /w/o: 3 file(s) not on the default branch, no PR";
+        let held = "1 file(s) not on the default branch, no PR";
+        let left = |head: &str| {
+            let ahead = checkout_work::ahead_paths(dir, &base).len();
+            let mut r = row(&[held, elsewhere]);
+            let ahead = beyond_reviewed(&mut r, dir, ahead, head);
+            left_here(&mut r, 0, ahead);
+            blockers(&r)
+        };
+        assert_eq!(left(&reviewed), [elsewhere]);
+        // negative control: no recorded head proves nothing
+        assert_eq!(left(""), [held, elsewhere]);
+        // a commit of the reviewer's own is the one file left here
+        commit("c");
+        let mut r = row(&[held]);
+        let ahead = beyond_reviewed(&mut r, dir, 2, &reviewed);
+        left_here(&mut r, 0, ahead);
+        assert_eq!(
+            blockers(&r),
+            ["1 file(s) not on the default branch here since the lease holder last read"]
+        );
     }
 
     #[test]

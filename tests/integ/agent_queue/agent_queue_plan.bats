@@ -140,8 +140,9 @@ load 'common'
     {project: "level", owner: "agent", id: "lv-2", state: "open", tags: ["after/lv-1"], details: ["Phases 4 and 5 of the plan \($p): Fourth thing; Fifth thing."]},
     {project: "level", owner: "agent", id: "lv-3", state: "open", tags: ["after/lv-2"], details: ["Phase 6 of the plan \($p): Sixth thing."]}], done: []}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 2
-  assert_failure
-  assert_output --partial "already queued or filed"
+  assert_failure 9
+  assert_output --partial "nothing was added: the phases of"
+  assert_output --partial "lv-2"
   [ "$(ls "$AGENT_QUEUE_DIR"/*/*my-plan-p2.md | wc -l)" -eq 1 ]
 }
 
@@ -218,8 +219,9 @@ load 'common'
   jq -n --arg d "Phase 2 of the plan $SANDBOX/my-plan.md: Second thing." \
     '{rows: [{project: "level", profile: "bnb", owner: "agent", id: "lv-9", state: "open", tags: ["at/2099-12-23/0900"], details: [$d]}], done: []}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --phase 2
-  assert_failure
-  assert_output --partial "named by --phase are already queued or filed: rows lv-9"
+  assert_failure 9
+  assert_output --partial "named by --phase are on the board or in the queue already"
+  assert_output --partial "on the board  lv-9"
   refute_output --partial "unbound variable"
 }
 
@@ -235,7 +237,7 @@ held_adds() { find "$HELD_ADDS" -type f 2>/dev/null | wc -l; }
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
   assert_failure
   assert_output --partial 'never proposed'
-  # A dry run posts no ask. A real one posts one approval ask whose approve runs plan-epic-answer, and a
+  # A dry run posts no ask. A real one posts one approval ask whose approve runs agent-queue plan-epic-answer, and a
   # second add finds it pending and posts none (2026-11-30: such a plan was parked in improvements.md).
   printf '#!/usr/bin/env bash\necho "$*" >> "%s/ask.log"\necho AbC123\n' "$SANDBOX" > "$SANDBOX/ask-stub"
   chmod +x "$SANDBOX/ask-stub"
@@ -245,9 +247,9 @@ held_adds() { find "$HELD_ADDS" -type f 2>/dev/null | wc -l; }
   assert_failure
   assert_output --partial 'ask AbC123 asks the human to approve it'
   grep -q -- "post --project level --kind approval" "$SANDBOX/ask.log"
-  grep -qF -- "--resume run: plan-epic-answer $SANDBOX/my-plan.md level" "$SANDBOX/ask.log"
+  grep -qF -- "--resume run: agent-queue plan-epic-answer $SANDBOX/my-plan.md level" "$SANDBOX/ask.log"
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/level"
-  printf 'id: XyZ789\nstatus: answered\nkind: approval\nresume: run: plan-epic-answer %s level\nquestion: Approve?\n' "$SANDBOX/my-plan.md" > "$AGENT_ASK_ROOT/level/XyZ789.md"
+  printf 'id: XyZ789\nstatus: answered\nkind: approval\nresume: run: agent-queue plan-epic-answer %s level\nquestion: Approve?\n' "$SANDBOX/my-plan.md" > "$AGENT_ASK_ROOT/level/XyZ789.md"
   : > "$SANDBOX/ask.log"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   assert_output --partial 'ask XyZ789 asks the human'
@@ -334,7 +336,7 @@ held_adds() { find "$HELD_ADDS" -type f 2>/dev/null | wc -l; }
   ! grep -qF 'ptask level add' "$NOTES_FIXTURE/calls.log"
   # an ask that stands for the plan decides it: one the human answered drop is never proposed over
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/level"
-  printf 'id: XyZ789\nstatus: answered\nkind: approval\nanswer: drop\nresume: run: plan-epic-answer %s level\nquestion: Approve?\n' "$SANDBOX/my-plan.md" > "$AGENT_ASK_ROOT/level/XyZ789.md"
+  printf 'id: XyZ789\nstatus: answered\nkind: approval\nanswer: drop\nresume: run: agent-queue plan-epic-answer %s level\nquestion: Approve?\n' "$SANDBOX/my-plan.md" > "$AGENT_ASK_ROOT/level/XyZ789.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   assert_failure 1
   ! grep -qF 'ptask level add' "$NOTES_FIXTURE/calls.log"
@@ -362,7 +364,7 @@ held_adds() { find "$HELD_ADDS" -type f 2>/dev/null | wc -l; }
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/level"
-  ask_file() { printf 'id: %s\nstatus: %s\nkind: approval\nresume: run: plan-epic-answer %s level\nquestion: Approve?\n' "$1" "$2" "$3" > "$AGENT_ASK_ROOT/level/$1.md"; }
+  ask_file() { printf 'id: %s\nstatus: %s\nkind: approval\nresume: run: agent-queue plan-epic-answer %s level\nquestion: Approve?\n' "$1" "$2" "$3" > "$AGENT_ASK_ROOT/level/$1.md"; }
   ask_file Pend01 pending "$SANDBOX/my-plan.md"
   ask_file Answ01 answered "$SANDBOX/my-plan.md"
   ask_file Othr01 pending "$SANDBOX/other-plan.md"
@@ -789,8 +791,8 @@ EOF
   assert_equal "$("$AQ" show my-plan-p6 --json | jq -r .hold)" "after gm-77"
   # Run again: every open phase is held now, so nothing is added.
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
-  assert_failure
-  assert_output --regexp "already queued or filed: by-hand gm-77 my-plan-p6 "
+  assert_failure 9
+  assert_output --partial "nothing was added: the phases of"
 }
 
 @test "add --plan: a canary replaying a phase's task holds no phase of the plan, and an item by hand still does" {
@@ -819,7 +821,7 @@ EOF
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority low >/dev/null
   # negative control: the whole chain is queued, so a second add refuses and writes nothing
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority low
-  assert_failure; assert_output --partial "the phases of $SANDBOX/pp.md are already queued"
+  assert_failure 9; assert_output --partial "nothing was added: the phases of $SANDBOX/pp.md are on the board or in the queue already"
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 2 ]
   # The plan grew to a chain of four, and an add from before the queue held no gated work left its
   # first two items queued, pp-p2 after pp-p1 (it stopped on a lock it timed out on, ar-2922).
@@ -868,7 +870,7 @@ EOF
   AGENT_QUEUE_ITEM=split-p2 run "$AQ" add --plan "$P" --project level --phase P9
   assert_failure; assert_output --partial "has no open phase 9"
   AGENT_QUEUE_ITEM=split-p2 run "$AQ" add --plan "$P" --project level --phase P3
-  assert_failure; assert_output --partial "named by --phase are already queued or filed: split-p2 split-p3"
+  assert_failure 9; assert_output --partial "named by --phase are on the board or in the queue already"
   # P5 alone would wait on split-p4, which no item holds and --phase does not name: refused, nothing written.
   AGENT_QUEUE_ITEM=split-p2 run "$AQ" add --plan "$P" --project level --phase P5
   assert_failure; assert_output --partial "waits on split-p4, the item of an open phase no item holds"
@@ -965,7 +967,7 @@ EOF
   exec 9>&-
   run hook
   assert_success
-  assert_output --partial 'is in the queue'
+  assert_output --partial 'the chain of'
   run jq -c 'select(.outcome == "filed") | [.open, .rc]' "$LOG"
   assert_output '[2,0]'
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 2 ]
@@ -1154,8 +1156,8 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   cp "$P" "$SANDBOX/after.md"
   sed -i 's/ <!-- row:lv-21 -->//' "$P"
   run "$AQ" add --plan "$P" --project level --priority normal
-  assert_failure
-  assert_output --partial "already queued or filed"
+  assert_failure 9
+  assert_output --partial "nothing was added"
   cmp "$P" "$SANDBOX/after.md"
 }
 

@@ -81,7 +81,7 @@ impl Reads for Real<'_> {
     }
 
     fn repo_prs(&self, repo: &str) -> String {
-        fills::repo_prs(self.p, repo).unwrap_or_default()
+        fills::ref_prs(self.p, repo).unwrap_or_default()
     }
 
     fn watch_wait(&self, item_of: &str, text: &str, items: &str) -> String {
@@ -94,10 +94,6 @@ impl Reads for Real<'_> {
 
     fn escalated(&self, sid: &str, fact: &str) -> bool {
         self.ledger.escalated(sid, fact)
-    }
-
-    fn closed(&self, sid: &str) -> bool {
-        self.ledger.closed.join(sid).exists()
     }
 
     fn labels(&self, sid: &str) -> String {

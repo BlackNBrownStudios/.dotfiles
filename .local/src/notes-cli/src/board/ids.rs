@@ -1,6 +1,7 @@
 //! rows by id, focus rows and the json view
 
 use super::*;
+use agent_core::day::{self, Day};
 
 /// A sheet row as [`row_of`] takes it: its 1-based line, text and details.
 pub(super) type Row<'a> = (usize, &'a str, Vec<String>);
@@ -10,7 +11,7 @@ pub(super) type Row<'a> = (usize, &'a str, Vec<String>);
 pub(super) fn row_of(
     o: (&str, &str, Lane, &str, &std::path::Path),
     (n, line, details): Row,
-    today: chrono::NaiveDate,
+    today: Day,
 ) -> FeedRow {
     let (profile, project, owner, version, sheet) = o;
     let o = Origin {
@@ -39,7 +40,7 @@ fn closed_block(lines: &[&str], r: &std::ops::Range<usize>) -> Vec<String> {
 fn sheet_rows_where(
     (profile, project): (&str, &str),
     dir: &std::path::Path,
-    today: chrono::NaiveDate,
+    today: Day,
     wanted: &dyn Fn(&str) -> bool,
 ) -> Vec<FeedRow> {
     let Some((path, content, cur)) = read_sheet(dir) else {
@@ -84,7 +85,7 @@ pub(super) fn rows_where(
     profile: &str,
     project: &str,
     dir: &std::path::Path,
-    today: chrono::NaiveDate,
+    today: Day,
     wanted: &dyn Fn(&str) -> bool,
 ) -> Vec<FeedRow> {
     let mut out = sheet_rows_where((profile, project), dir, today, wanted);
@@ -138,9 +139,9 @@ pub fn print_dropped() -> Result<i32> {
 }
 
 fn print_where(wanted: &dyn Fn(&str) -> bool) -> Result<i32> {
-    let today = Local::now().date_naive();
+    let today = day::today();
     let feed = agent_core::board_feed::IdFeed {
-        today: today.format("%Y-%m-%d").to_string(),
+        today: day::text(today),
         rows: id_rows::every_row_where(wanted, today)?,
     };
     println!("{}", serde_json::to_string(&feed)?);
@@ -160,9 +161,9 @@ pub fn print_epics() -> Result<i32> {
         rows: Vec<FeedRow>,
         done: Vec<FeedRow>,
     }
-    let today = Local::now().date_naive();
+    let today = day::today();
     let mut feed = EpicFeed {
-        today: today.format("%Y-%m-%d").to_string(),
+        today: day::text(today),
         rows: Vec::new(),
         done: Vec::new(),
     };
@@ -193,11 +194,7 @@ pub fn print_epics() -> Result<i32> {
 
 /// A profile's open Focus rows from today's daily note, no owner and no project. Read-only
 /// here: `notes focus` stays their one writer.
-pub(super) fn focus_rows(
-    profile: &str,
-    note: &std::path::Path,
-    today: chrono::NaiveDate,
-) -> Vec<FeedRow> {
+pub(super) fn focus_rows(profile: &str, note: &std::path::Path, today: Day) -> Vec<FeedRow> {
     let Ok(content) = fs::read_to_string(note) else {
         return Vec::new();
     };
@@ -234,7 +231,7 @@ struct Part {
 /// read on its own thread: agent-runtime's open rows and its rolled versions took 0.3 s each in
 /// series.
 fn project_part(
-    (name, proj, dir, today): (&str, &str, &std::path::Path, chrono::NaiveDate),
+    (name, proj, dir, today): (&str, &str, &std::path::Path, Day),
     done_days: Option<i64>,
     with_later: bool,
 ) -> Part {
@@ -280,9 +277,9 @@ fn project_part(
 /// READ-ONLY and exit 0 like `--agent`: the web and hub boards poll it. Every profile is
 /// listed in full whatever the board layout folds, because a UI filters for itself.
 pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) -> Result<i32> {
-    let today = Local::now().date_naive();
+    let today = day::today();
     let mut feed = Feed {
-        today: today.format("%Y-%m-%d").to_string(),
+        today: day::text(today),
         ..Default::default()
     };
     let layout = config::board_layout().unwrap_or_default();
@@ -323,7 +320,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
     }
     feed.tiers = totals_tiers(&feed.totals);
     feed.inbox = waiting_of(&feed.projects);
-    let now = Local::now().naive_local();
+    let now = jiff::ZonedDateTime::now().datetime();
     feed.sprints = sprint_lines(&feed.projects, (&feed.rows, &feed.done), now);
     feed.windows = (feed.projects.iter())
         .filter_map(|fp| open_window(fp, (&feed.rows, &feed.done), now))

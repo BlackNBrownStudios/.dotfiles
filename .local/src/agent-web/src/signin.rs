@@ -332,10 +332,12 @@ fn see_other(to: &str, cookies: &[String]) -> Response {
         .status(StatusCode::SEE_OTHER)
         .header(header::LOCATION, to)
         .body(axum::body::Body::empty())
-        .unwrap();
+        .expect("the target is a configured URL, a checked path or percent-encoded parts");
     for c in cookies {
-        resp.headers_mut()
-            .append(header::SET_COOKIE, c.parse().unwrap());
+        let c = c
+            .parse()
+            .expect("a cookie holds a token we made or a checked path");
+        resp.headers_mut().append(header::SET_COOKIE, c);
     }
     resp
 }

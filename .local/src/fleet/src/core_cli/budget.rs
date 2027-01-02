@@ -1,13 +1,11 @@
-//! `agent-core budget <verb>`: the verbs budget.sh's functions wrap, over [`crate::budget`]. The
+//! `agent-core budget <verb>`: the spend guard's reads and writes, over [`crate::budget`]. The
 //! caller's budget keys (BUDGET_CALL_USD, BUDGET_DAY_USD, MAX_CALLS_HOUR) and the call's name
 //! (AGENTCTL_AGENT, AGENTCTL_NAME) arrive in the environment; a stop's reasons as arguments.
 //!
 //! - `batch NAME MAX`, `batch-note NAME capped|ok N`: the batch a call carries, and its outcome
-//! - `raise NAME`, `caps NAME`, `spent NAME`: two words each; `conf NAME`: three lines
+//! - `raise NAME`, `caps NAME`, `spent NAME`: two words each
 //! - `over NAME`: why, exit 0, when over a cap; exit 1 when it may call
-//! - `page NAME WHY`, `skip NAME WHY [WHY...]`
 //! - `stop NAME WHY [WHY...]`, `check [WHY...]`: a stop says why on stderr and exits 75
-//! - `call-usd`, `explain`
 
 use super::usage;
 use crate::budget::{self, Caps};
@@ -28,8 +26,7 @@ fn caps_for(name: &str) -> Caps {
 }
 
 fn refused(line: &str) -> i32 {
-    eprintln!("agentctl-run: {line}");
-    EX_TEMPFAIL
+    crate::die("agentctl-run", EX_TEMPFAIL, line)
 }
 
 /// `line` printed; exit 0.
@@ -65,29 +62,15 @@ pub fn run(args: &[String]) -> i32 {
         ("raise", [name]) => pair(budget::raise(&env(), name)),
         ("caps", [name]) => pair(budget::caps_of(&env(), &caps_for(name))),
         ("spent", [name]) => pair(budget::spent(name)),
-        ("conf", [name]) => super::print_lines(budget::conf(name)),
         ("over", [name]) => match budget::over(&env(), &caps_for(name)) {
             Some(why) => say(why),
             None => 1,
         },
-        ("page", [name, why]) => {
-            budget::page(&env(), name, why);
-            0
-        }
-        ("skip", [name, why, ..]) => {
-            budget::skip(&env(), name, why, &whys(2));
-            0
-        }
         ("stop", [name, why, ..]) => refused(&budget::stop(&env(), name, why, &whys(2))),
         ("check", _) => match budget::check(&env(), &caps(), rest) {
             Ok(()) => 0,
             Err(line) => refused(&line),
         },
-        ("call-usd", []) => {
-            print!("{}", budget::call_usd(&caps()));
-            0
-        }
-        ("explain", []) => say(budget::explain(&env(), &caps())),
         (v, _) => usage(&format!("budget: bad verb or arguments: {v}")),
     }
 }

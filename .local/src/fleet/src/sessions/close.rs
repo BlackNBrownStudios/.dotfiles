@@ -513,9 +513,9 @@ mod tests {
         // for review (ar-10282). Its bucket and blocker: bucket.rs a_conflicting_pr_handed_to_its_item_is_still_a_blocker.
         assert_eq!(
             v(
-                r#"{"bucket":"STALLED","idle_min":60,"blockers":["PR #6116 open, conflicts with the default branch"]}"#
+                r#"{"bucket":"STALLED","idle_min":60,"blockers":["PR #6116 open, conflicts with its base branch"]}"#
             ),
-            "keep: land it: PR #6116 open, conflicts with the default branch"
+            "keep: land it: PR #6116 open, conflicts with its base branch"
         );
         // NEGATIVE CONTROL: the base merged in, the handoff holds nothing and the row closes on the timer.
         assert_eq!(

@@ -331,8 +331,10 @@ impl TaskView {
         };
         match k.code {
             KeyCode::Enter => {
-                let p = self.prompt.take().unwrap();
-                return self.submit(p);
+                return match self.prompt.take() {
+                    Some(p) => self.submit(p),
+                    None => Ask::Pass,
+                };
             }
             KeyCode::Esc => self.prompt = None,
             KeyCode::Backspace => {

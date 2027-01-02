@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use crate::text::{cap, clean, TITLE_MAX};
 
 /// The longest plan name a row shows.
-pub const NAME_MAX: usize = 48;
+pub const NAME_MAX: usize = 48; // limit(size): bounds a plan name shown in a row
 /// A heading this far down the file is not the plan's title: `name` reads no further.
 const HEAD_LINES: usize = 20;
 

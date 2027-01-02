@@ -210,6 +210,65 @@ fn a_merge_is_recorded_before_the_close_and_one_with_no_commit_closes_nothing() 
     r.none("agent-queue move");
 }
 
+/// A reap of the item on o/r#4, closed with `comment` as the land brief has a lander close a superseded PR, and the
+/// PR it names reading `line`.
+fn closed_for(name: &str, comment: &str, line: &str) -> Reap {
+    let mut r = reap(name).ended("");
+    let close = format!(
+        r#"{{"closedAt":"2026-12-31T17:51:41Z","comments":[{{"body":"{comment}","createdAt":"2026-12-31T17:51:41Z"}}]}}"#
+    );
+    r.s.ok("agent-core forge dir", "/tmp")
+        .ok("closedAt,comments", &close)
+        .ok("agent-core forge view", "{}")
+        // The item's own PR is read twice, by the settle and by `replaced`, then the PR it names.
+        .ok("agent-core pr-ci line", "CLOSED -")
+        .ok("agent-core pr-ci line", "CLOSED -")
+        .ok("agent-core pr-ci line", line);
+    r.pass.pr_snap.insert("o/r#4".into(), "CLOSED -".into());
+    r
+}
+
+#[test]
+fn a_pr_closed_for_a_merged_one_closes_the_item_landed_by_other() {
+    // ar-12468's #7696, closed for the merged #7841 (run af601ec5), was stamped failed (ar-13462).
+    let said = "Closing: superseded by #9 at bde58d6bc612 on main; the current diff is empty.";
+    let mut r = closed_for("flow-superseded", said, "MERGED abc1234");
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.one("agent-queue move t done --status ok --if running --end landed_by_other --why landed by o/r#9, which superseded PR o/r#4");
+    r.one("agent-queue set t pr=o/r#9 merged=abc1234");
+    r.none("--status failed");
+    drop(r);
+    // A refused close puts the item's own PR back, so the next pass reads the replacement again.
+    let mut r = closed_for("flow-superseded-refused", said, "MERGED abc1234");
+    r.s.on("agent-queue move t done", 1, "", "locked");
+    r.settle(&far(r#","pr":"o/r#4""#));
+    let (set, _) = r.s.span("agent-queue set t pr=o/r#9 merged=abc1234");
+    let (back, _) = r.s.span("agent-queue set t pr=o/r#4 merged=");
+    assert!(set < back, "{:#?}", r.s.log());
+    drop(r);
+    // A refused record closes nothing.
+    let mut r = closed_for("flow-superseded-unrecorded", said, "MERGED abc1234");
+    r.s.on("agent-queue set t pr=", 1, "", "locked");
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.none("agent-queue move");
+}
+
+#[test]
+fn a_pr_closed_for_one_not_merged_fails_the_item() {
+    // NEGATIVE CONTROL: ar-13211's #8158 named #8173, still open, so nothing had landed the work.
+    let said =
+        "superseded by #9: the same gate there. #9 is still open: reopen this if it is dropped.";
+    for (name, comment, line) in [
+        ("flow-superseded-open", said, "OPEN -"),
+        ("flow-closed-stale", "went stale", "MERGED abc1234"),
+    ] {
+        let mut r = closed_for(name, comment, line);
+        r.settle(&far(r#","pr":"o/r#4""#));
+        r.one("agent-queue move t done --status failed --end stopped --if running");
+        r.none("landed_by_other");
+    }
+}
+
 #[test]
 fn a_recorded_merge_closes_with_no_forge_read() {
     let mut r = reap("flow-recorded");
@@ -457,4 +516,107 @@ fn claude_is_gone_only_when_a_panel_that_reads_lacks_it() {
     // an empty panel cannot tell
     r.pass.reap_panel = Some(vec![]);
     assert!(!gone(&mut r.pass, "s1", "claude", ""));
+}
+
+/// handoff_ended on an item in review whose run on worker `far` handed it off, read by two reaps in a row: which of them
+/// read it ended, and the closes asked of that worker. `claudes` is the worker's live list, None for no answer; `live`
+/// is `0` while its tmux session name is there; `close` is the exit of a close.
+struct Peer {
+    claudes: Option<&'static str>,
+    item: &'static str,
+    others: &'static str,
+    live: &'static str,
+    close: i32,
+}
+
+const HANDED: &str = r#","agent":"claude","sessions":"c0 c1","end_reason":"handoff""#;
+
+fn peer(claudes: Option<&'static str>) -> Peer {
+    Peer {
+        claudes,
+        item: HANDED,
+        others: "",
+        live: "0",
+        close: 0,
+    }
+}
+
+fn peer_handoff(name: &str, p: &Peer) -> ([bool; 2], usize) {
+    const STARTED: &str = "2026-12-31T21:00:00Z";
+    let mut r = reap(name);
+    let item = format!(
+        r#"{{"slug":"t","state":"review","host":"far","session":"lab:lane-1","started":"{STARTED}","awaiting":"o/r#1"{}}}"#,
+        p.item
+    );
+    match p.claudes {
+        Some(ids) => r.s.ok("host-claudes", ids),
+        None => r.s.on("host-claudes", 255, "", ""),
+    };
+    r.s.ok("agent-queue show", &item)
+        .ok("agent-queue list", &format!("{item}\n{}", p.others))
+        .on("tmux-close", p.close, "", "");
+    r.quiet();
+    r.pass.panel_secs = "5".into();
+    r.pass.reap_confirm = Some(0);
+    let ended = [(); 2].map(|()| {
+        handoff_ended(
+            &mut r.pass,
+            "t",
+            "review",
+            "lab",
+            "lane-1",
+            "far",
+            p.live,
+            STARTED,
+        )
+        .unwrap()
+            == 0
+    });
+    assert_eq!(r.s.count("tmux-close"), r.s.count("far tmux-close"));
+    (ended, r.s.count("tmux-close"))
+}
+
+/// ar-11823: #8034 sat a day with no owner, its lane on the peer reused by an idle shell.
+#[test]
+fn a_peers_handed_off_item_ends_by_its_claude_not_its_session_name() {
+    const NO: [bool; 2] = [false, false];
+    // Its Claude is gone: ended at the second reap, and the later shell of that name is left open. An earlier Claude of
+    // the item is not its run.
+    let gone = || peer(Some("x\n"));
+    assert_eq!(peer_handoff("peer-gone", &gone()), ([false, true], 0));
+    let older = peer(Some("c0\n"));
+    assert_eq!(peer_handoff("peer-older", &older), ([false, true], 0));
+    // Its Claude idles at the prompt: closed on that worker, and left for the next pass when it will not close.
+    let idle = || peer(Some("c1\n"));
+    assert_eq!(peer_handoff("peer-idle", &idle()), ([true, true], 2));
+    let stuck = Peer { close: 1, ..idle() };
+    assert_eq!(peer_handoff("peer-stuck", &stuck), (NO, 2));
+    // Another item runs on the lane there: ended, never closed.
+    let taken = Peer {
+        others: r#"{"slug":"u","state":"running","host":"far","session":"lab:lane-1","started":"2026-12-31T22:00:00Z"}"#,
+        ..idle()
+    };
+    assert_eq!(peer_handoff("peer-taken", &taken), ([true, true], 0));
+    // NEGATIVE CONTROL: a worker that does not answer, a run that is no Claude or records none, a review that is no
+    // handoff, and a session name that is gone (the rest of the ladder reads that one) are left as they are.
+    assert_eq!(peer_handoff("peer-mute", &peer(None)), (NO, 0));
+    for (name, item) in [
+        (
+            "peer-codex",
+            r#","agent":"codex","sessions":"c1","end_reason":"handoff""#,
+        ),
+        ("peer-no-sid", r#","agent":"claude","end_reason":"handoff""#),
+        ("peer-review", r#","agent":"claude","sessions":"c1""#),
+    ] {
+        assert_eq!(
+            peer_handoff(name, &Peer { item, ..gone() }),
+            (NO, 0),
+            "{name}"
+        );
+    }
+    let unnamed = Peer {
+        live: "1",
+        ..gone()
+    };
+    assert_eq!(peer_handoff("peer-unnamed", &unnamed), (NO, 0));
 }

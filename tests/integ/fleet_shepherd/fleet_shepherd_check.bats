@@ -59,7 +59,7 @@ load 'common'
   run "$SH" due
   assert_output ''
   refute_output --partial 'nudge'
-  # One typed its close (close_sent, read as nudged) whose verdict held is close_sample's window close
+  # One typed its close (close_sent) whose verdict held is close_sample's window close
   # (close_refused); its ask is the human's on the asks board, so the pass gets no line either (ar-2763).
   doc "[$(row e NEEDS true false '[]' now | jq -c '. + {own_asks: 1, close_sent: true, reason: "1 pending ask(s)"}')]"
   run "$SH" due
@@ -710,8 +710,7 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
 }
 
 @test "a fleet worker's session stopped on its gateway budget is read on its worker and moves there (ar-8762)" {
-  printf '%s\n' 'fleet_hosts() { :; }' 'fleet_host_run() { local h="$1"; shift; echo "$h $*" >> "$HOME/ssh.calls"; "$@"; }' > "$SANDBOX/fleet-hosts.sh"
-  export FLEET_HOSTS_LIB="$SANDBOX/fleet-hosts.sh"
+  fleet_ssh_here hp-victus
   doc "[$(acct_row hp-victus@lab/agent-55:1 %5 idle gateway | jq -c '.host = "hp-victus" | .idle_min = 9')]"
   STUB_ACCTS="$(gw_accts false)" STUB_PANE='API Error: 429 Budget has been exceeded! Team=t1 Current cost: 380, Max budget: 250\n' run "$SH" due
   assert_success

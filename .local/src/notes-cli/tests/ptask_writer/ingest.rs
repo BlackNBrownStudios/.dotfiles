@@ -98,3 +98,32 @@ fn a_red_that_says_ingest_is_stuck_waits_in_the_outbox_like_any_runner_row() {
     assert_eq!(outbox(&h).matches(key).count(), 1, "{}", outbox(&h));
     assert!(ids(&h.sheet()).is_empty(), "{}", h.sheet());
 }
+
+// ar-13420: the rows of a returned chain's items, near-identical deploy steps filed by one unit. Each is its
+// own line with its own event, and the board feed says which item each is for, which `agent-queue gate` reads
+// while triage has linked no row.
+#[test]
+fn a_returned_chains_rows_each_wait_in_the_outbox_under_the_item_they_are_for() {
+    let h = Home::new("returned-chain");
+    for n in 1..=3 {
+        let (item, wait) = (format!("item: step-{n}"), n - 1);
+        let text = format!("check(deploy): adopt log 2026-{n:02}.tsv #size/s #after/step-{wait}");
+        let o = add_as(
+            &h,
+            &[("AGENTCTL_NAME", "fleet-dispatch-reap")],
+            &["--detail", "left by o/r#8204", "--detail", &item],
+            &text,
+        );
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(4), "{err}");
+    }
+    let feed = h.run(&["board", "--json"]).stdout;
+    let feed: serde_json::Value = serde_json::from_slice(&feed).unwrap();
+    let lines = feed["inbox"]["lines"].as_array().unwrap();
+    let mut items: Vec<&str> = lines.iter().filter_map(|l| l["item"].as_str()).collect();
+    items.sort_unstable();
+    assert_eq!(items, ["step-1", "step-2", "step-3"], "{lines:?}");
+    let events = h.events();
+    let added = events.iter().filter(|(a, _)| a == "added").count();
+    assert_eq!(added, 3, "{events:?}");
+}

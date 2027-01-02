@@ -28,7 +28,7 @@ const ctx = vm.createContext({
   fetch: async (url) => ({ ok: true, status: 200, headers: { get: () => "application/json" },
     json: async () => (url.startsWith("/api/pipelines") ? { red: 0, page: [{ id: "pipelines", parts: [{ kind: "table", pre: "l", id: "pip", cols: [], rows: [], view: { q: "", state: "", total: 0, shown: 0, states: [], columns: [], facets: [] } }] }] } : {}) }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "infra.js", "jobs.js", "ci.js", "page.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "select.js", "infra.js", "jobs.js", "ci.js", "page.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const ist = run("ist");
 
@@ -376,7 +376,7 @@ test("a machine page with no reading says why, in amber", () => {
   const h = drawPage("machines/aws-burst-1", machinePage());
   assert.match(h, /<span class="pgv capwarn">no reading: Prometheus has no node exporter series for it<\/span>/);
   assert.match(h, /href="https:\/\/g\.example\/d\/kb-fleet\?var-host=aws-burst-1" target="_blank"/);
-  assert.match(h, /<h3 class="sec warn">Sensors<\/h3><div class="cline warn">not read<\/div>/, "a part not read is its head and why, never an empty list");
+  assert.match(h, /<h3 class="sec warn">Sensors<\/h3><div class="cline cbody">not read<\/div>/, "a part not read is its head and why, never an empty list");
   assert.match(h, /No runner and no core reading\./);
   assert.match(h, /Nothing firing names it\./);
   assert.match(h, /<h3 class="sec warn">7 days<\/h3><div class="empty">not read\.<\/div>/);

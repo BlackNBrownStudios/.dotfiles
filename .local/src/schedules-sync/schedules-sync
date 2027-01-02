@@ -64,7 +64,8 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           lines name, once each in body order), revert (what it says it reverts, or null),
                           and merge_queue true on an OPEN PR in its repo's GitHub merge queue at the last good read (by GraphQL while the store holds an open PR; an answer past STALE reads as no queue).
                           --since keeps PRs updated at or after T; --checks adds ci (NONE,
-                          PENDING, FAIL, PASS) and red (failed job ids) on the head commit from
+                          PENDING, FAIL, PASS), red (failed job ids) and red_workflows (failed
+                          runs' workflow files) on the head commit from
                           the run ledger and job archive, each read once for every repo asked;
                           --by-repo prints an object, each repo's store name -> its PRs. The one reader of the store:
                           fleet-sessions, session-outcomes, day-log, fleet-bench, agent-core project timeline,
@@ -149,7 +150,7 @@ that the read missed and the open list lacks is read alone, and a 404 (deleted o
 error per repo are in that sync.json; a pass that read the list drops the entry of a repo no longer on it
 (retired, archived), which a reader would otherwise report as stale forever. A sync that sees a PR it held OPEN read
 MERGED or CLOSED, or a run that finished in the pass leave an open PR's head FAIL, wakes a fleet-dispatch kick once
-(dispatch_wake pr-event, .local/lib/dispatch-wake.sh), which resumes a session parked on that PR. No reader stores a PR fact of its own:
+(agent-core dispatch-wake, pr-event), which resumes a session parked on that PR. No reader stores a PR fact of its own:
 run -> PR is a join against this store, so the ledger's runs carry no PR list.
 
 `class` is the run's class (gate, full, release, store, checks, perf, maintenance, or
@@ -176,7 +177,9 @@ collects (its feed names them, and is the list's GitHub half) it comes from the 
 changes feed, read through the API server's Service proxy with SCHEDULES_KUBECTL (kubectl):
 the cursor, epoch, repos and last error are in sync.json's "exporter", and a new epoch reads the exporter's
 24h window again. A feed that fails is recorded there and those repos wait; it is never
-covered by asking GitHub. The feed's `runs` (each of its repos' runs each time its state moves)
+covered by asking GitHub. A feed that answers but serves runs with no job detail is the repo's
+`jobs_error` in sync.json: how many runs of its window ended over an hour ago with no complete record,
+set past a tenth of them, null when the archive keeps up. The feed's `runs` (each of its repos' runs each time its state moves)
 go to the run ledger with its records, before any repo is read and so before the cursor past them is saved, and are the GitHub run source with one exception: a repo whose last pass on
 this machine is older than the feed's window (its passes failed for a day, or this one
 was off) missed every run that ended in between, so that pass first reads the runs created from
@@ -269,6 +272,7 @@ from schedules_sync.ledger import (
     job_key,
     job_log,
     jobs,
+    jobs_late,
     new_jobs,
     read_archive,
     read_ledger,
@@ -327,6 +331,9 @@ def _sync_one_repo(forge, repo, base, host, entry, p, rows, last, jlast, jn, jto
             seen = {**last, **{run_key(r): r for r in rows}}  # the ledger with this pass's runs
             direct = classes.stamp_jobs(direct_jobs(repo, seen, jlast, exporter, budget, t), seen.values(), job_key, jlast)
             jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, direct), t, JOBS_LEDGER, job_key, JOBS_KEEP)
+            entry["jobs_error"] = jobs_late(repo, seen, jlast, exporter, t)
+            if entry["jobs_error"]:
+                print(f"schedules-sync: {repo}: {entry['jobs_error']}", file=sys.stderr)
             state = sync_repo(repo, base, p, t, [r for r in got if r.get("event") == "schedule"], jlast)
             if exporter.get("error"):
                 # The pages it served before failing are kept above: the cursor is past them.

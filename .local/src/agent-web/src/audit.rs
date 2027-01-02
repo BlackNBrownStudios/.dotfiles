@@ -18,10 +18,12 @@ use std::time::{Duration, Instant};
 
 use crate::{hosts, phone, Shared};
 
-/// The largest body read, and the largest any route takes (`router`'s DefaultBodyLimit): a
-/// note save is up to 1 MB of text.
+/// The largest body read, and the largest any route takes (`guard_writes`' DefaultBodyLimit); a
+/// note or outbox save has no smaller one.
+// limit(size): one request body held in memory; no work waits on it
 pub const BODY_MAX: usize = 2 * 1024 * 1024;
 /// The largest failed answer whose words go into the outcome (and into reqlog's line).
+// limit(size): one answer's words copied into a log line; a larger one is logged by its status
 pub const ERROR_BODY_MAX: usize = 64 * 1024;
 
 /// The entry a route builds itself from its fields (path parameters, then body keys): None when
@@ -363,7 +365,7 @@ pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Respons
 /// How long a refusal of one write from one origin is recorded once: anyone who can reach the
 /// port can send a loop of them, and the operator log is the human's.
 const REFUSED_ONCE: Duration = Duration::from_secs(60);
-// mechanism: bounds the memory of the refusals seen; a flood of distinct origins clears it
+// limit(size): the refusals remembered; past it a new one is refused all the same, only not recorded
 const REFUSED_SEEN_MAX: usize = 256;
 
 /// True the first time `key` is seen in `REFUSED_ONCE`.

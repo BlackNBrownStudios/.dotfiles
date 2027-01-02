@@ -299,6 +299,7 @@ impl Row for Entry {
     const COLUMNS: &'static [&'static str] = &["test", "repo", "row", "ends", "left", "nightly"];
     const STATES: &'static [&'static str] = &["all", "ended", "ending", "held"];
     const FACETS: &'static [&'static str] = &["repo", "row", "nightly"];
+    const KEY: &'static [&'static str] = &["repo", "test"];
     const LEAD: &'static str = "test";
     const GLANCE: &'static [&'static str] = &["row", "left", "nightly"];
 
