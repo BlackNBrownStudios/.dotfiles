@@ -6,7 +6,7 @@
 
 pub mod check;
 
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use fleet_base::json::Value;
 
 pub struct RunTypes {

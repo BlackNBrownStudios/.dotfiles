@@ -48,6 +48,7 @@ load 'main'
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'AGENT_QUEUE_ITEM=closed '
   assert_output --partial "env -u GH_TOKEN -u GITHUB_TOKEN '$AGENT_CORE' sandbox hold claude --model opus"
+  assert_output --partial ' --setting-sources project,local --settings '
   common="$(cd "$SANDBOX/repos/game/.git" && pwd -P)"
   run jq -c '[.sandbox.enabled, .sandbox.failIfUnavailable, .sandbox.allowUnsandboxedCommands, .sandbox.network.strictAllowlist, .sandbox.filesystem.allowWrite]' <<<"$(launch_settings)"
   assert_output "[true,true,false,true,[\"~/.agent\",\"$common\"]]"

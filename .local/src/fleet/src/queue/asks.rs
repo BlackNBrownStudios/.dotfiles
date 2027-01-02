@@ -3,6 +3,7 @@
 //! [`Ask`], the one reader of an ask file, so the queue reads an ask as agent-ask does. The decision
 //! is a pure function of the ask.
 
+use super::cancel::is_cancel_answer;
 use agent_core::asks::{find, Ask};
 use fleet_base::json::Value;
 use std::path::Path;
@@ -101,6 +102,21 @@ pub fn releasing<'a>(words: &[&'a str]) -> Vec<&'a str> {
 pub fn answer_names(root: &Path, id: &str) -> Vec<String> {
     let names = read(root, id).map(|a| a.answer_names());
     lower(names.unwrap_or_default())
+}
+
+/// Whether the board gate `tag` (`ask/<id>/<option>/...`, no `#`) names the drop or cancel its ask was
+/// answered with, `named` being the options that answer names, lower case. Such an answer ends the row
+/// and starts nothing, though the gate names it: a gate lists every option the ask offers (ar-13568).
+/// A bare `ask/<id>` names none, and an answer naming two options drops nothing.
+pub fn drops(tag: &str, named: &[String]) -> bool {
+    let Some((_, opts)) = tag
+        .strip_prefix("ask/")
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return false;
+    };
+    matches!(named, [one] if is_cancel_answer(one)
+        && opts.split('/').any(|o| o.eq_ignore_ascii_case(one)))
 }
 
 fn lower(names: Vec<String>) -> Vec<String> {
@@ -266,12 +282,40 @@ mod tests {
     }
 
     #[test]
+    fn a_gate_naming_the_drop_its_ask_was_answered_with_drops_its_row() {
+        let named = |answer: &str, options: &str| {
+            let s = root_with("ask-drops", &ask("answered", Some(answer), Some(options)));
+            answer_names(&s.0, "X1")
+        };
+        assert!(drops("ask/X1/drop/move", &named("drop", "drop|move")));
+        assert!(drops(
+            "ask/X1/drop",
+            &named("Drop: not worth it", "drop|move")
+        ));
+        assert!(drops("ask/X1/go/cancel", &named("cancel", "go|cancel")));
+        // NEGATIVE CONTROLS: another option, two options, a gate that leaves drop out, a bare gate.
+        assert!(!drops("ask/X1/drop/move", &named("move", "drop|move")));
+        assert!(!drops(
+            "ask/X1/drop/move",
+            &named("move a, drop b", "drop|move")
+        ));
+        assert!(!drops("ask/X1/move", &named("drop", "drop|move")));
+        assert!(!drops("ask/X1", &named("drop", "drop|move")));
+    }
+
+    #[test]
     fn an_ask_answered_hold_reads_dead_for_the_releasing_option_alone() {
         let s = root_with("ask-hold", &ask("answered", Some("hold"), Some("hold|now")));
         assert_eq!(why(&s, "X1=now"), "answered hold, not now");
         assert!(dead(&why(&s, "X1=now")));
         // the item's own tag names every option: any answer wakes it
         assert_eq!(why(&s, "X1=hold+now"), "");
+        // a drop too: `drops` is the board gate's rule alone
+        let s = root_with(
+            "ask-drop-wakes",
+            &ask("answered", Some("drop"), Some("drop|move")),
+        );
+        assert_eq!(why(&s, "X1=drop+move"), "");
     }
 
     #[test]

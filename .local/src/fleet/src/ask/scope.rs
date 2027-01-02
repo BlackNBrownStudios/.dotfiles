@@ -3,7 +3,8 @@
 //! filed. Why (ar-10083): asks XU0Qdb and dKGEOX waited on the human for the scope while a worker
 //! held it.
 
-use super::sys::{self, run, Env, Opt};
+use super::sys::{self, Env};
+use crate::child::{run, Opt};
 use fleet_base::json::Value;
 use std::fs;
 

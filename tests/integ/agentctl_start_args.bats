@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl start <name> -- args (ar-3040): the arguments of one run go in a file the runner reads (proof_start_args),
+# agentctl start <name> -- args (ar-3040): the arguments of one run go in a file the runner reads (`agent-core proof start-args`),
 # never in the unit's command line. systemctl is a recording stub: no unit starts.
 
 setup() {
@@ -19,17 +19,15 @@ setup() {
   assert_success
   [ "$(cat "$ARGS")" = $'all\na b' ]
   assert_called "systemctl --user start --no-block agentctl@jobby.service"
-  . "$HOME/.local/lib/agent-proof.sh"
-  mapfile -t got < <(proof_start_args jobby)
+  mapfile -t got < <("$REPO_ROOT/.local/bin/agent-core" proof start-args jobby)
   [ "${#got[@]}" -eq 2 ] && [ "${got[1]}" = "a b" ]
 }
 
-@test "start with no arguments writes none, and proof_start_args prints nothing" {
+@test "start with no arguments writes none, and proof start-args prints nothing" {
   run "$AGENTCTL_BIN" start jobby --no-block
   assert_success
   [ ! -e "$ARGS" ]
-  . "$HOME/.local/lib/agent-proof.sh"
-  [ -z "$(proof_start_args jobby)" ]
+  [ -z "$("$REPO_ROOT/.local/bin/agent-core" proof start-args jobby)" ]
 }
 
 @test "a start with arguments is refused while the unit runs, while an earlier start's arguments wait to be read, and for a line break" {

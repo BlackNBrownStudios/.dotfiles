@@ -677,6 +677,9 @@ mod tests {
         );
         assert_eq!(added("inboxed shared-red-A.B -> inbox"), None);
         assert_eq!(added("queued  -> /q/x.md"), None, "no slug names no owner");
+        for item in ["held s -> /q/s.md", "queued s -> a:b"] {
+            assert_eq!(added(item), Some("s".into()), "an item, not a row: {item}");
+        }
         assert_eq!(
             added("agent-queue: shared-red-A.B is already in the queue: shared-red-A.B"),
             None
@@ -828,5 +831,152 @@ mod tests {
             row.class_owner("FooTests"),
             Some("board:unity-core-playground:ucp-6".into())
         );
+    }
+
+    #[test]
+    fn only_a_quarantine_entry_still_running_on_a_read_lane_counts() {
+        let d = fleet_base::test_util::Scratch::new("shared-quarantine");
+        let p = d.0.join("q.json");
+        assert!(quarantine(&p).is_empty());
+        let today = fleet_base::clock::local_day(now());
+        std::fs::write(
+            &p,
+            format!(
+                r#"{{"repos":{{"a":{{"report":{{"tests":[{{"test":"today","ends":"{today}"}},{{"test":"past","ends":"2020-01-01"}},{{"test":"none"}}]}}}},
+                "b":{{"error":"timeout","report":{{"tests":[{{"test":"unread","ends":"9999-01-01"}}]}}}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let held: Vec<String> = quarantine(&p)
+            .iter()
+            .map(|t| s(t.at("test")).to_string())
+            .collect();
+        assert_eq!(held, ["today"]);
+    }
+
+    #[test]
+    fn a_cell_is_its_text_and_empty_for_null() {
+        assert_eq!(cell(&Value::Null), "");
+        assert_eq!(cell(&fleet_base::json::parse("\"a b\"").unwrap()), "a b");
+        assert_eq!(cell(&fleet_base::json::parse("3").unwrap()), "3");
+    }
+
+    /// Two live episodes of FooTests, the first with an owner on record.
+    fn episodes<'a>(ctx: &'a Ctx, active: &str, owner: &str) -> Shared<'a> {
+        std::fs::create_dir_all(&ctx.ledger).unwrap();
+        let items = ctx.ledger.join(".shared");
+        std::fs::write(&items, format!("f1\t{owner}\n")).unwrap();
+        Shared {
+            rows: [
+                ("f1", "P.Tests.FooTests.Bar"),
+                ("f2", "P.Tests.FooTests.Baz"),
+            ]
+            .map(|(f, t)| [f, t, "why"].map(String::from))
+            .to_vec(),
+            items,
+            ..shared_over(ctx, active, None)
+        }
+    }
+
+    #[test]
+    fn a_class_red_goes_to_its_siblings_owner_but_never_to_a_quarantine_row() {
+        let d = fleet_base::test_util::Scratch::new("shared-sibling");
+        let ctx = crate::shepherd::cli::tests::ctx(&d.0);
+        let sh = episodes(&ctx, "", "ar-1");
+        let bar = || ("ar-1".to_string(), "P.Tests.FooTests.Bar".to_string());
+        assert_eq!(sh.sibling_owners("FooTests", "f2"), [bar()]);
+        assert!(sh.sibling_owners("FooTests", "f1").is_empty(), "itself");
+        assert!(sh.sibling_owners("Other", "f2").is_empty());
+        assert!(sh.sibling_owners("", "f2").is_empty());
+        assert_eq!(sh.class_owner("FooTests"), Some("ar-1".into()));
+        let sh = episodes(&ctx, "", "row:ucp-7");
+        assert!(sh.sibling_owners("FooTests", "f2").is_empty());
+    }
+
+    #[test]
+    fn a_class_is_held_by_its_fix_item_or_by_the_owner_of_a_named_sibling() {
+        let d = fleet_base::test_util::Scratch::new("shared-held");
+        let ctx = crate::shepherd::cli::tests::ctx(&d.0);
+        let baz = "P.Tests.FooTests.Baz";
+        let named =
+            r#"{"project":"unity-core-playground","slug":"ar-1","task":"fix FooTests.Bar"}"#;
+        assert!(episodes(&ctx, named, "ar-1").class_owned("ar-1", baz, "f2"));
+        assert!(
+            !episodes(&ctx, "", "ar-1").class_owned("ar-1", baz, "f2"),
+            "it no longer owns the sibling either"
+        );
+        assert!(!episodes(&ctx, named, "ar-1").class_owned("ar-2", baz, "f2"));
+        let fix = r#"{"project":"unity-core-playground","slug":"ar-3","type":"fix","title":"fix FooTests"}"#;
+        let sh = episodes(&ctx, fix, "x");
+        assert!(sh.class_owned("ar-3", baz, "f2"));
+        assert!(
+            !sh.class_owned("ar-3", "FooTests.Baz", "f2"),
+            "no namespace, no class"
+        );
+    }
+
+    #[test]
+    fn a_mapping_lasts_while_its_owner_still_owns_the_test() {
+        let d = fleet_base::test_util::Scratch::new("shared-keep");
+        let ctx = crate::shepherd::cli::tests::ctx(&d.0);
+        let kept = |active: &str, owner: &str| {
+            let sh = episodes(&ctx, active, owner);
+            sh.keep();
+            sys::slurp(&sh.items)
+        };
+        let named = r#"{"project":"unity-core-playground","slug":"ar-1","row":"ucp:ucp-5","task":"fix FooTests.Bar"}"#;
+        assert_eq!(kept(named, "ar-1"), "f1\tar-1\n");
+        assert_eq!(kept("", "ar-1"), "", "its item landed");
+        assert_eq!(
+            kept("", "board:ucp:ucp-5"),
+            "f1\tboard:ucp:ucp-5\n",
+            "a board not read keeps its row"
+        );
+        assert_eq!(
+            kept(named, "board:ucp:ucp-5"),
+            "f1\tar-1\n",
+            "the item started from the row takes it over"
+        );
+    }
+
+    #[test]
+    fn a_filed_row_is_its_item_then_itself_while_open() {
+        let ctx = crate::shepherd::cli::tests::ctx(std::path::Path::new("/nonexistent"));
+        let board = r#"{"rows":[{"project":"ucp","id":"ucp-5","profile":"home"},{"project":"ucp","id":"ucp-6","profile":""}]}"#;
+        let sh = shared_over(&ctx, r#"{"slug":"i","row":"ucp:ucp-5"}"#, Some(board));
+        assert_eq!(sh.board_owner("board:ucp:ucp-5"), Some("i".into()));
+        assert_eq!(
+            sh.board_owner("board:ucp:ucp-6"),
+            Some("board:ucp:ucp-6".into())
+        );
+        assert_eq!(sh.board_owner("board:ucp:ucp-7"), None);
+        assert_eq!(sh.board_owner("board:other:ucp-6"), None);
+        assert_eq!(sh.row_profile("ucp:ucp-5"), Some("home".into()));
+        assert_eq!(sh.row_profile("ucp:ucp-6"), None);
+        assert_eq!(sh.row_profile("other:ucp-5"), None);
+        assert!(sh.item("i").is_some() && sh.item("j").is_none());
+    }
+
+    #[test]
+    fn a_class_goes_to_an_open_fix_row_no_live_item_works() {
+        let ctx = crate::shepherd::cli::tests::ctx(std::path::Path::new("/nonexistent"));
+        let owner = |active: &str, over: &str| {
+            let board = format!(
+                r#"{{"rows":[{{"project":"unity-core-playground","id":"ucp-6","owner":"agent","type":"fix","priority":"high","text":"fix FooTests"{over}}}]}}"#
+            );
+            shared_over(&ctx, active, Some(&board)).class_owner("FooTests")
+        };
+        assert!(owner("", "").is_some());
+        for over in [
+            r#","owner":"human""#,
+            r#","type":"feat""#,
+            r#","priority":"low""#,
+            r#","project":"other""#,
+            r#","text":"fix FooTestsMore""#,
+        ] {
+            assert_eq!(owner("", over), None, "{over}");
+        }
+        let worked = r#"{"slug":"i","row":"unity-core-playground:ucp-6"}"#;
+        assert_eq!(owner(worked, ""), None);
     }
 }

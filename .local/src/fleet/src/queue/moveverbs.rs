@@ -119,6 +119,14 @@ impl Ends {
         }
     }
 
+    /// The lists of this checkout, for a reader with no queue `Setting`.
+    pub(crate) fn local() -> Result<Ends, String> {
+        let p = fleet_base::checkout::local()?.join("lib/end-reasons.conf");
+        std::fs::read_to_string(&p)
+            .map(|t| Ends::parse(&t))
+            .map_err(|e| format!("cannot read {}: {e}", p.display()))
+    }
+
     pub(super) fn read(s: &Setting) -> Result<Ends, i32> {
         let p = s.lib("end-reasons.conf");
         std::fs::read_to_string(&p)

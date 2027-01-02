@@ -8,9 +8,8 @@
 //! for its stage.
 
 use super::super::rows::{brief_of, gap_title, held, marker_id, title_of, twins};
-use super::super::{at_least, notes_out, STAGE_WHY};
+use super::super::{at_least, notes_out, rollup_title, STAGE_WHY};
 use super::{epic_id, epic_stage, Filer};
-use crate::dispatch::board::rollup_title;
 use fleet_base::json::Value;
 use std::process::{Command, Stdio};
 

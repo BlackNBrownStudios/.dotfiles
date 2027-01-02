@@ -88,7 +88,7 @@ source = { kind = "command", cmd = ["notes", "report", "list", "--json", "--sinc
 # holds at most 5 items (the more line and the one-reply line included), Landed yesterday 10 (8 changes, a rest line, the fleet line), Projects 9
 # (hub_core::briefing::PROJECTS_SHOWN projects and a rest line), Builds and releases and Overnight 14, Money 6 (spent, one line per store or broker); each section must be there.
 [channel.briefing]
-sections = [['^## Needs you$', 5, 160], ['^## Landed yesterday$', 10, 160], ['^## Projects$', 9, 160], ['^## Builds and releases$', 14, 160], ['^## Overnight$', 14, 160], ['^## Money$', 6, 160]]
+sections = [['^## Needs you$', 5, 160], ['^## Landed yesterday$', 10, 160], ['^## Projects$', 9, 160], ['^## Builds and releases$', 14, 160], ['^## Overnight$', 14, 160], ['^## Money$', 6, 160], ['^## Answered for you$', 6, 160]]
 require = [
   ['(?m)^## Needs you$', 'a Needs you section'],
   ['(?m)^## Landed yesterday$', 'a Landed yesterday section'],

@@ -11,7 +11,7 @@
 use super::closers::{self, BoardRow};
 use super::sheettidy::pending;
 use crate::ask::due::SHEET_Q;
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::queue::asks::is_id;
 use agent_core::asks::{root, Scope};
 use fleet_base::json::Value;
@@ -129,6 +129,8 @@ fn post(prof: &str, p: &str, line: &str) -> Option<String> {
         "each line's recommendation follows the rule that put its row here",
         "--context",
         &ctx,
+        "--agent",
+        "dispatch-sheet",
         "--",
         &q,
     ]);

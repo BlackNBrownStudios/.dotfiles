@@ -264,7 +264,7 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
         if sha.is_empty() {
             sha.clone_from(&red);
         }
-        settle = settle.zip(x.open).map(|(s, o)| s.max(o + SETTLE_MIN * 60));
+        settle = settled_at(settle, x.open);
         let green = x.green.truthy().then(|| json::join_cell(&x.green));
         let (range, named) = range_of(dir, &wf, &red, green.as_deref(), probes.as_ref());
         // No green: the oldest red in view slides as runs age out, so that fact names no sha.
@@ -288,6 +288,12 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
         wfs.join(", "),
         json::head(&sha, 8)
     )
+}
+
+/// `settle` moved on by one more red workflow, whose later run opened at `open`: the latest of their starts plus
+/// `SETTLE_MIN`, None once one of them has no run open.
+fn settled_at(settle: Option<i64>, open: Option<i64>) -> Option<i64> {
+    settle.zip(open).map(|(s, o)| s.max(o + SETTLE_MIN * 60))
 }
 
 /// A red workflow's range words and the PRs it names as suspects.
@@ -698,6 +704,47 @@ pub(crate) mod tests {
         assert_eq!(read("origin"), ("OK".into(), Vec::new()));
         assert!(calls().starts_with("runs "), "{}", calls());
         assert!(!calls().contains("forgejo:"), "{}", calls());
+    }
+
+    #[test]
+    fn a_red_settles_forty_minutes_after_the_last_open_runs_start_and_never_with_none_open() {
+        let after = 40 * 60;
+        assert_eq!(settled_at(Some(0), Some(1000)), Some(1000 + after));
+        assert_eq!(
+            settled_at(Some(9000 + after), Some(1000)),
+            Some(9000 + after),
+            "the latest of two"
+        );
+        assert_eq!(settled_at(Some(0), None), None);
+        assert_eq!(settled_at(None, Some(1000)), None);
+    }
+
+    /// ar-3985: a merge answers for the red workflows whose suspects name it, never for main's other reds.
+    #[test]
+    fn a_merged_pr_is_blamed_only_for_the_reds_that_name_it() {
+        use super::super::fills::tests::{clone_of, pass};
+        let s = fleet_base::test_util::Scratch::new("health-blame");
+        let cache = s.0.to_str().unwrap();
+        let dir = clone_of(&s.0, "c", "https://github.com/o/r.git");
+        let p = pass(cache, "");
+        let slug = git::repo_slug(&dir, cache).unwrap();
+        std::fs::write(
+            p.file(&format!("main_{slug}")),
+            "RED\tTests, Gate\tr\tr\t-\n",
+        )
+        .unwrap();
+        std::fs::write(
+            p.file(&format!("blame_{slug}")),
+            "7\tTests @r (#7 #8)\n8\tTests @r (#7 #8)\n7\tGate @r (#7)\n",
+        )
+        .unwrap();
+        let blame = |pr: &str| main_blame(&p, &dir, pr, &RULES);
+        assert_eq!(
+            blame("7").as_deref(),
+            Some("Tests @r (#7 #8), Gate @r (#7)")
+        );
+        assert_eq!(blame("8").as_deref(), Some("Tests @r (#7 #8)"));
+        assert_eq!(blame("9"), None);
     }
 
     #[test]

@@ -686,7 +686,7 @@ fn changes(o: &Env, run: &Run) -> Changes {
     let prs = numbers
         .into_iter()
         .map(|n| {
-            let p = store.iter().filter(mine).find(|p| p.number == n);
+            let p = crate::release_graph::find_pr(&store, &run.repo, n);
             ChangePr {
                 number: n,
                 title: Shown::name(p.map_or("", |p| p.title.full())),

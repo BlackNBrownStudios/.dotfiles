@@ -11,8 +11,8 @@
 
 use super::key_text;
 use super::op::text_out;
-use super::stuck::ask_post;
 use super::sys::{self, TOOL};
+use crate::ask::forqueue::ask_post;
 use crate::ask::post::ASK_ID;
 use crate::queue::asktool::Post;
 use crate::queue::story::project_board;
@@ -73,7 +73,7 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
         context: &context,
         resume: &resume,
         question: &question,
-        ..Post::to(&asks, &map)
+        ..Post::to(&asks, &map, "dispatch-epic")
     });
     match posted {
         Ok(id) => {

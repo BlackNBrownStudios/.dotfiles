@@ -18,7 +18,7 @@ use super::startargs::{self, Args};
 use super::startload::{self, Asked, Runs};
 use super::sys::{self, TOOL};
 use super::{hostlive::Tmux, key_text};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::queue::itemevent::chain_event;
 use agent_core::files::{flock_within, Mode};
 use fleet_base::call::{put, say, Call};
@@ -722,7 +722,7 @@ impl St {
         let key = if a.item.is_empty() {
             String::new()
         } else {
-            super::adopt::row_key(&self.it)
+            crate::queue::items::row_key(&self.it)
         };
         let mut flags = vec![];
         if !a.item.is_empty() {

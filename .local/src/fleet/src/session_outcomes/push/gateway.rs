@@ -6,7 +6,7 @@
 //! claim.
 
 use super::Tally;
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::session_outcomes::env::{day, Env};
 use crate::session_outcomes::{curl, harness_map};
 use agent_core::paths::expand_home;
