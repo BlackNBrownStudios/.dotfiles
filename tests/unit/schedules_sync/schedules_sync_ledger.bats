@@ -496,6 +496,8 @@ lrow() {
   assert_output 0
   run grep -c 'argv: .* https://fj.test/api/v1/repos/o/fj/actions/tasks?limit=50&page=1 |' "$FJD/calls"
   assert_output 1
+  run grep -c 'argv: .* https://fj.test/api/v1/repos/o/fj/actions/runs?run_number=4&page=1 |' "$FJD/calls"
+  assert_output 1
   run jq '.repos' "$STATE"
   assert_output '[]'
 }
@@ -625,7 +627,7 @@ lrow() {
   run jq -sc 'map([.id, .status, .ended_at])' "$LEDGER"
   assert_output '[[4,"completed","2025-11-06T10:05:00Z"]]'
   # the next pass keeps the recorded end and asks the run no more
-  rm "$FJD/$(echo 'repos/o/fj/actions/runs?run_number=4' | tr '/?&=' '____')"
+  rm "$FJD/$(echo 'repos/o/fj/actions/runs?run_number=4&page=1' | tr '/?&=' '____')"
   run "$SUBJECT"
   assert_success
   run grep -c 'run_number=4' "$FJD/calls"
