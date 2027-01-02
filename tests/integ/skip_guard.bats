@@ -73,6 +73,13 @@ each() {
     'XDG_CONFIG_HOME=/tmp git merge main'
 }
 
+@test "removing or renaming the whole core section is denied, another section passes" {
+  real
+  each denied "$R" 'git config --remove-section core' 'git config --global --remove-section Core' 'git config remove-section core' \
+    'git config --rename-section core old' 'git config rename-section --local core old'
+  each allowed "$R" 'git config --remove-section branch.x' 'git config remove-section corex' 'git config --rename-section branch.x branch.y'
+}
+
 @test "reading core.hooksPath and other -c and config writes are allowed" {
   each allowed "$T/wt" 'git config core.hooksPath' 'git config --get core.hooksPath' 'git config get core.hooksPath' \
     'git config --show-origin --get core.hooksPath' 'git config user.name x' 'git -c user.name=x commit -m y' \
