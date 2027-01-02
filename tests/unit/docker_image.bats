@@ -163,10 +163,6 @@ FAKE
     tag="$output"
     TMUX_REF=3.4 TMUX_STOCK=1 FZF_REF=0.1 TEST_IMAGE_KIND=$kind run "$T/tests/docker.sh" --image
     assert_output "$tag"
-    echo 1.99.0 > "$T/tests/rust-toolchain"
-    TEST_IMAGE_KIND=$kind run "$T/tests/docker.sh" --image
-    refute_output "$tag"
-    echo 1.99.1 > "$T/tests/rust-toolchain"
   done
   # True only while no earlier stage takes one of them: an ARG above its stage would leave a stale image under that tag.
   run sed '/^FROM browser AS full$/,$d' "$BATS_TEST_DIRNAME/../Dockerfile"
@@ -176,16 +172,29 @@ FAKE
   run sed '/^FROM rust AS browser$/,$d' "$BATS_TEST_DIRNAME/../Dockerfile"
   assert_line 'FROM editors AS rust'
   refute_line --regexp '^[^#]*PLAYWRIGHT_CORE'
+  run sed '/^FROM editors AS rust$/,$d' "$BATS_TEST_DIRNAME/../Dockerfile"
+  assert_line 'FROM lean AS editors'
+  refute_line --regexp '^[^#]*RUST_TOOLCHAIN'
 }
 
-@test "a playwright bump makes a new tag for the two stages that hold chromium, and no other" {
-  for kind in lean editors rust browser full; do TEST_IMAGE_KIND=$kind "$T/tests/docker.sh" --image; done >"$BATS_TEST_TMPDIR/before"
+# tags: every kind's tag, one a line, smallest stage first
+tags() { for kind in lean editors rust browser full; do TEST_IMAGE_KIND=$kind "$T/tests/docker.sh" --image; done; }
+
+@test "a playwright or rust bump makes a new tag for the stages that hold it, and no other" {
+  tags >"$BATS_TEST_TMPDIR/before"
   sed -i 's/^PLAYWRIGHT_CORE=.*/PLAYWRIGHT_CORE=0.0.1/' "$T/tests/docker.sh"
-  for kind in lean editors rust browser full; do TEST_IMAGE_KIND=$kind "$T/tests/docker.sh" --image; done >"$BATS_TEST_TMPDIR/after"
-  run grep -vxFf "$BATS_TEST_TMPDIR/before" "$BATS_TEST_TMPDIR/after"
+  tags >"$BATS_TEST_TMPDIR/playwright"
+  run grep -vxFf "$BATS_TEST_TMPDIR/before" "$BATS_TEST_TMPDIR/playwright"
   assert_line --index 0 --regexp '^cockpit-tests:browser-'
   assert_line --index 1 --regexp '^cockpit-tests:tmux'
   [ "${#lines[@]}" -eq 2 ] || fail "$output"
+  echo 1.99.0 > "$T/tests/rust-toolchain"
+  tags >"$BATS_TEST_TMPDIR/rust"
+  run grep -vxFf "$BATS_TEST_TMPDIR/playwright" "$BATS_TEST_TMPDIR/rust"
+  assert_line --index 0 --regexp '^cockpit-tests:rust-'
+  assert_line --index 1 --regexp '^cockpit-tests:browser-'
+  assert_line --index 2 --regexp '^cockpit-tests:tmux'
+  [ "${#lines[@]}" -eq 3 ] || fail "$output"
 }
 
 @test "a kind that is not a Dockerfile stage is refused" {
@@ -214,7 +223,7 @@ FAKE
 
 # flushing <Dockerfile>: each instruction line that installs packages with dpkg's fsyncs on
 flushing() {
-  grep -nE '^[^#]*(apt-get install|--with-deps)' "$1" | grep -vE 'eatmydata (apt-get install|node )|install -y --no-install-recommends eatmydata \\$'
+  grep -nE '^[^#]*(apt(-get)? [^|&;]*install|dpkg (-i|--install)|--with-deps)' "$1" | grep -vE 'eatmydata (apt-get install|node )|install -y --no-install-recommends eatmydata \\$'
 }
 
 @test "every package install in tests/Dockerfile skips fsync, so a busy disk cannot run the image job out of time (ar-10108)" {

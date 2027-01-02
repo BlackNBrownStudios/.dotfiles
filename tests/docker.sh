@@ -16,7 +16,7 @@
 #   ./docker.sh --build             # build the image if it is missing, and exit
 #   ./docker.sh --run <cmd> [args]  # one command in the image, from the repo root (CI's cargo builds)
 #   DOCKER_NETWORK=bridge ./docker.sh test-rust   # a run that needs the network (crates, npm)
-#   TEST_IMAGE_KIND=lean ./docker.sh ...          # a smaller image: lean, editors, rust or full (the default); see below
+#   TEST_IMAGE_KIND=lean ./docker.sh ...          # a smaller image: lean, editors, rust, browser or full (the default); see below
 #
 # Run inside the image (a CI job-pod job), it runs the target or --run command in place.
 #
@@ -69,7 +69,7 @@ build_hash() {
   {
     cat "$HERE/Dockerfile"
     (cd "$CONTEXT" && find -L . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
-    printf '%s\n' "$RUST_TOOLCHAIN"
+    case "$KIND" in rust | browser | full) printf '%s\n' "$RUST_TOOLCHAIN" ;; esac
     case "$KIND" in browser | full) printf '%s\n' "$PLAYWRIGHT_CORE" ;; esac
     [ "$KIND" != full ] || printf '%s\n' "$TMUX_REF" "$TMUX_STOCK" "$FZF_REF"
   } | sha256sum | cut -c1-12
