@@ -301,6 +301,8 @@ enum Settled {
 }
 
 #[cfg(test)]
+mod steps;
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
