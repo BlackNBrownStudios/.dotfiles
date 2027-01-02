@@ -6,7 +6,7 @@
 use super::git::{self, Base};
 use super::proof::{self, Claim, Head};
 use super::prs;
-use crate::queue::owners::Item;
+use crate::queue_item::Item;
 use fleet_base::json::{self, Value};
 use std::path::Path;
 

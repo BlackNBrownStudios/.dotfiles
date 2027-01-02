@@ -5,14 +5,16 @@
 use agent_core::factory::{self, Facts, Gates, CHECKS, LEADS};
 
 use super::{Gate, Land};
-use crate::land::gate::{die, hold, item, pin, quarantine, review, split, tree, validate, Stop};
+use crate::land::gate::{
+    comeback, die, hold, item, pin, quarantine, review, split, tree, validate, Stop,
+};
 
 type Step = fn(&mut Land) -> Gate;
 
 /// The function that runs gate NAME, None for a name agent-land has none for.
 fn step(name: &str) -> Option<Step> {
     let f: Step = match name {
-        LEADS => |l| split::gate(&l.c),
+        LEADS => Land::split_gate,
         "review-line" => |l| review::gate(&l.c),
         "hold" => |l| hold::gate(&l.c),
         "loose" => |l| item::loose(&l.c),
@@ -23,6 +25,7 @@ fn step(name: &str) -> Option<Step> {
         "subtract" => |l| tree::subtract(&l.c),
         "deploy-cmd" => |l| tree::deploy_cmd(&l.c),
         "dups" => |l| tree::dups(&l.c),
+        "comeback" => |l| comeback::gate(&l.c),
         CHECKS => Land::checks_gate,
         "overlay" => Land::overlay_gate,
         "protected" => Land::protected_gate,
@@ -61,6 +64,33 @@ impl Land {
             Some(n) if n == LEADS => self.run_gate(&g, n),
             _ => Ok(()),
         }
+    }
+
+    /// The split gate. On a PR merged already with others of its item open, this run records the partial landing it was.
+    // gate: none
+    fn split_gate(&mut self) -> Gate {
+        let open = split::gate(&self.c, self.state == "MERGED")?;
+        if !open.is_empty() {
+            self.part_of(open);
+        }
+        Ok(())
+    }
+
+    /// This merged PR is a part of its item, and OPEN are the PRs left to land: the landing turns partial, they go on the
+    /// item's open_pr: for the session that lands them, and the plan phase is left to the last. Why: refused instead,
+    /// #7992's hourly headless re-run could never record it while private #893 was open, and nothing owned #893 (ar-13375).
+    fn part_of(&mut self, open: Vec<String>) {
+        println!(
+            "split: #{} is merged and {} still open for {}: recorded as a partial landing",
+            self.c.pr,
+            open.join(" "),
+            self.c.item
+        );
+        self.c.partial = true;
+        self.c.plan.clear();
+        self.c.phase.clear();
+        self.c.stub.clear();
+        self.siblings = open;
     }
 
     /// Every other gate, in the definition's order.
@@ -127,6 +157,16 @@ mod tests {
         );
         l.c.tier = "3".into();
         assert!(matches!(l.run_gate(&g, "ghost"), Err(Stop::Die(_))));
+    }
+
+    /// NEGATIVE CONTROL: the landing stayed full, so the record step closed the item or the gate refused it each hour.
+    #[test]
+    fn a_merged_pr_with_open_siblings_turns_partial_and_leaves_the_plan_phase() {
+        let mut l = landing();
+        (l.c.plan, l.c.phase) = ("/p.md".into(), "P1".into());
+        l.part_of(vec!["o/p#57".into()]);
+        assert!(l.c.partial && l.c.plan.is_empty() && l.c.phase.is_empty());
+        assert_eq!(l.siblings, ["o/p#57"]);
     }
 
     #[test]

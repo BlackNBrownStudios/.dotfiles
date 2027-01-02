@@ -37,7 +37,7 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 ## Gate correctness
 
 - One aggregate check is the required one, and it goes red on missing work: a missing shard, missing results, or a job that skipped when expected (dotfiles `tests.yml` `gate`).
-- A PR that changes `.github/workflows` merges only past a second agent's review for a leaked secret or a widened grant (agent-land `workflow_gate`, `validate_gate`); no workflow PR waits on the human.
+- A PR that changes `.github/workflows` merges only past a second agent's review for a leaked secret or a widened grant (`land/gate/validate.rs` in the fleet crate); no workflow PR waits on the human.
 - gate-guard (`.github/workflows/gate-guard.yml`, rules in `.local/bin/gate-guard`) reports a PR that loosens a gate and passes it: an edit to a file `.github/gate-files` lists, a raised baseline or threshold, a dropped job, an added `continue-on-error`, or fewer tests, skips or assertions in the test files it touches. `--hold` turns back on the human's `gate-change` label requirement. Other repos call it on `pull_request_target`, so it runs from the base branch; `gate-guard report` lists a week's gate changes.
 - A `gate-change` PR, and one tier-3 item in ten, merges only on a second agent's success `review` status (agent-land `validate_gate`); skip-guard denies an agent the label and the status.
 - gate-guard's docs check fails a PR that changes a path `.github/doc-map` lists while that line's doc is unchanged. Pass it by updating the doc or by a PR body line `Docs: none, <why>`. The map is read at the merge base, and a repo with no map passes. Why: no gate checked docs, so they went stale.
@@ -48,7 +48,7 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 - Test the SHA you name: a green on an older commit does not carry past a change it depends on.
 - Gates never poll with `gh run watch`; share one cached run list per machine. Why: per-gate polling spent the fleet's API limit.
 - On a GitHub base with a merge queue the queue tests and merges the combined tree; `main` is merged into a branch only to resolve a conflict. Only the human changes dotfiles' `merge_queue` rule (the table below). Stuck queue: [docs/operations/merge-queue.md](../../../docs/operations/merge-queue.md).
-- `queue-guard` fails a dotfiles queue run on a fork head, and `fast`, `ui`, `rust`, `notes` and `lint` fail at once when the group's ref is gone. A cut shard reads red. There the first red `fast` shard cancels the others. Why: entries behind wait on the gate.
+- `queue-guard` fails a dotfiles queue run on a fork head, and `fast`, `ui`, `rust`, `queue-bin-save` and `lint` fail at once when the group's ref is gone. A cut shard reads red. There the first red `fast` shard cancels the others. Why: entries behind wait on the gate.
 - agent-land on a queue base merges nothing up, enqueues with `gh pr merge --auto` (urgent: a jump) and ends; while main is red on a test the PR leaves, dispatch lands it on green (`redmain`). Behaviour: `.local/src/fleet/src/land/usage.txt`.
 
   | Ruleset key | Value | Why | Change it when |
@@ -107,7 +107,7 @@ Checked against primary sources on 2026-12-28.
 ## Analysis
 
 - A run's class, `kind`, cost and stamps come only from `.config/ci/run-classes.toml` via `schedules-sync`; a reader takes them from the ledger, never from a workflow name. Why: two name lists drift.
-- Read PRs from `schedules-sync prs`, runs from `schedules-sync runs`, `ci-failures.py` and `ci-cost.py`; never sweep `gh api` live in a loop. A pass rate is `hub ci pass` (hub-core `builds::verdict`), never a second formula. Why: every session shares one API limit. <!-- skill-drift: ignore -->
+- Read PRs from `schedules-sync prs`, runs from `schedules-sync runs`, `ci-failures.py` and `ci-cost.py`; never sweep `gh api` live in a loop. A pass rate is `hub ci pass` (`agent_core::ci::verdict`), never a second formula. Why: every session shares one API limit. <!-- skill-drift: ignore -->
 - Quote only a number counted this session or read from a dated doc.
 
 ## Queue waits

@@ -7,10 +7,11 @@ use super::classify::{
 use super::ignore::Ignore;
 use super::stow::link;
 use super::{
-    basename, dev_of, dirname, git, home, is_link, is_repo_root, link_text, mkdir_parent, mode_of,
-    nul_records, present, real, same_content, sorted,
+    basename, dev_of, dirname, git, home, is_repo_root, link_text, mkdir_parent, mode_of,
+    nul_records, real, same_content, sorted,
 };
-use crate::acct::link::{readlink_f, shared_at};
+use crate::acct::link::shared_at;
+use crate::fs_path::{is_link, present, readlink_f};
 use agent_core::paths::tilde;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;

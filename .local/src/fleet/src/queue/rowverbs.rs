@@ -11,6 +11,7 @@ use super::setlink::target_item;
 use super::setverbs::{exclusive, find, help_asked, item_set, set_header, synced};
 use super::story::{self, Notes};
 use super::{gate, hold, lists, owners, setops, store};
+use crate::queue_item::Item;
 use crate::stdin;
 use crate::store::set::{rewrite, write_header};
 use project_map::Registry;
@@ -370,10 +371,10 @@ fn rehome_args(args: &[String]) -> Result<Rehome, String> {
 /// The items rehome moves, each with its old board: each of `items` whose row is `<board>:<id>` (the id in any
 /// case) on the board it left, by name or by the project the map folds both into (`same`), `--slug` only.
 fn rehome_hits<'a>(
-    items: &'a [owners::Item],
+    items: &'a [Item],
     r: &Rehome,
     same: impl Fn(&str) -> bool,
-) -> Vec<(&'a owners::Item, String)> {
+) -> Vec<(&'a Item, String)> {
     let tail = format!(":{}", r.id.to_lowercase());
     items
         .iter()
@@ -388,13 +389,13 @@ fn rehome_hits<'a>(
 }
 
 /// The finished item `--file` names, refused as `set --file` refuses it.
-fn done_item(s: &Setting, r: &Rehome) -> Result<owners::Item, i32> {
+fn done_item(s: &Setting, r: &Rehome) -> Result<Item, i32> {
     let f = target_item(s, &r.only, &r.file)?;
     let file = f.to_string_lossy().into_owned();
     let text = std::fs::read(&f).map_err(|e| die(format!("--file {file}: {e}")))?;
-    let item = owners::Item::parse("done", &String::from_utf8_lossy(&text))
+    let item = Item::parse("done", &String::from_utf8_lossy(&text))
         .ok_or_else(|| die(format!("--file {file} holds no item")))?;
-    Ok(owners::Item { file, ..item })
+    Ok(Item { file, ..item })
 }
 
 /// `agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human]
@@ -527,10 +528,10 @@ mod tests {
 
     #[test]
     fn rehome_moves_the_items_on_the_id_of_the_board_it_left() {
-        let item = |slug: &str, row: &str| owners::Item {
+        let item = |slug: &str, row: &str| Item {
             slug: slug.into(),
             row: row.into(),
-            ..owners::Item::default()
+            ..Item::default()
         };
         let items = [
             item("a", "Old:AR-5"),

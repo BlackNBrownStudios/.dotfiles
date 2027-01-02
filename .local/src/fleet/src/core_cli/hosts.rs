@@ -11,8 +11,9 @@
 //!
 //! `worker-panel` is served before this group, by `sessions/worker_panel.rs` (`front`).
 
-use super::{print_lines, usage};
+use super::usage;
 use crate::hosts::{self, Cfg};
+use crate::print_lines;
 
 fn line(v: Option<String>) -> i32 {
     match v {

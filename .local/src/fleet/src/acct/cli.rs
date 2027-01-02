@@ -184,7 +184,7 @@ impl Env {
             local: local.to_path_buf(),
             pace: v,
             limit_src,
-            fleet_stale: agent_core::fleet_state::stale_or_all(crate::core_cli::state::stale_secs()),
+            fleet_stale: agent_core::fleet_state::stale_or_all(crate::state_doc::stale_secs()),
             rate_ttl,
         })
     }

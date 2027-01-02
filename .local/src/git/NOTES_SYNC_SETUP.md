@@ -1,8 +1,8 @@
 # Notes Sync Bootstrap
 
-`~/.notes` is a git repo that stays in sync across every device — desktop
-Linux, macOS, Windows, Android (Termux + ntfy app) — within a few seconds
-typical, ≤5 min worst case.
+`~/.notes` is a git repo that syncs across every device — desktop
+Linux, macOS, Windows, Android (Termux + ntfy app) — in seconds,
+≤5 min worst case.
 
 ## Architecture
 
@@ -84,13 +84,13 @@ $env:NOTES_PRIMARY_REMOTE_URL = 'https://git.example.internal/kblack0610/.notes.
 ~\.dotfiles\.local\src\installation_scripts\windows\setup_notes_sync.ps1
 ```
 
-Registers three Scheduled Tasks:
+Registers these Scheduled Tasks, plus `notes-ntfy` when `NOTES_NTFY_URL` is set:
 
 - `notes-sync-fallback` — every 5 minutes
 - `notes-watch` — at logon, restart on failure (FileSystemWatcher with 3s debounce)
 - `notes-mqtt` — at logon, restart on failure (`mosquitto_sub` subscriber)
 
-Run a task manually: `Start-ScheduledTask -TaskName notes-sync-fallback`.
+Run one: `Start-ScheduledTask -TaskName notes-sync-fallback`.
 
 ## Termux (Android) bootstrap
 

@@ -2,7 +2,8 @@
 //! (`.claude/skills/<name>/SKILL.md`, or one category deeper), relinking a link whose source moved
 //! and removing one whose skill was deleted. A name both repos define is a conflict, never a pick.
 
-use super::{basename, dirname, is_link, link_text, priv_repo, pub_repo, real, skills_dir, sorted};
+use super::{basename, dirname, link_text, priv_repo, pub_repo, real, skills_dir, sorted};
+use crate::fs_path::is_link;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};

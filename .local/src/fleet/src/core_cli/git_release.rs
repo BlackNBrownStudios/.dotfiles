@@ -14,7 +14,8 @@
 //! A read with nothing to say (no checkout, no tag, a store that cannot answer) prints nothing and
 //! exits 0, so a feed renders an empty section and never a failure.
 
-use super::{print_lines, usage};
+use super::usage;
+use crate::print_lines;
 use crate::release_state::tags;
 use agent_core::forge::remote::{name_url, store_name, url_host, url_repo};
 use fleet_base::ere::Ere;

@@ -63,7 +63,7 @@ fn project() -> String {
                 .map(|d| d.display().to_string())
         })
         .unwrap_or_default();
-    super::project::for_path(project_map::cached().as_deref(), &dir)
+    crate::project::for_path(project_map::cached().as_deref(), &dir)
 }
 
 fn paths(marker: &std::path::Path) -> Result<String, String> {

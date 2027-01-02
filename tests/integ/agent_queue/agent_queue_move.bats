@@ -548,22 +548,28 @@ notes ptask game --owner agent run gm-8"
   # that item to queued with its work instead of filing a new one.
   printf '{"rows":[{"project":"game","id":"gm-9","state":"open","tags_cased":["after/gm-1"]}]}' > "$NOTES_FIXTURE/board.json"
   "$AQ" add --project game --running --slug held "fix the look" >/dev/null
-  "$AQ" set held "row=game:gm-9" "pr=o/game#4" "branch=agent-1-look" "session=lab:game-agent-1" >/dev/null
+  mkdir -p "$AGENT_ASK_ROOT/game"
+  printf 'id: d1\nstatus: pending\noptions: approve|hold\n' > "$AGENT_ASK_ROOT/game/d1.md"
+  printf 'id: d2\nstatus: pending\noptions: approve|hold\n' > "$AGENT_ASK_ROOT/game/d2.md"
+  "$AQ" set held "row=game:gm-9" "pr=o/game#4" "branch=agent-1-look" "session=lab:game-agent-1" "tags=ask/d1/approve ask/d2/approve" >/dev/null
   "$AQ" return held --class hand --why "held in the queue (after gm-1): it waits on its board row" >/dev/null
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-held.md)" end_reason)" = returned ] || fail "the return did not close it returned"
   # By hand, --queue takes a row behind any gate once every gate clears, an ask or not; one still waiting is refused.
   run "$AQ" reopen held --queue
   assert_failure; assert_output --partial "behind gates that still wait"
   # The promote: the row's item comes back, PR and branch kept, the return's stamps off, the row started.
+  # A cancelled ask's gate comes off it, or its next pass returns it again (ar-12762); a pending ask's stays.
+  sed -i 's/^status: pending$/status: cancelled/' "$AGENT_ASK_ROOT/game/d1.md"
   : > "$NOTES_FIXTURE/calls.log"
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project game --priority high --tags look --from board:game:gm-9 --slug gm-9 "fix the look"
   assert_success
   assert_output --partial "held: done -> queued (reopened, was returned)"
   assert_output --partial "queued held -> $AGENT_QUEUE_DIR/queued/"
+  assert_output --partial "held: dropped ask/d1/approve, an ask gate that never releases"
   f="$(item queued held)"
   assert_equal "$(field "$f" pr) $(field "$f" branch)" "o/game#4 agent-1-look"
   # The promote's tags (an ask: one is the answer the brief reads) and priority go on it.
-  assert_equal "$(field "$f" tags) $(field "$f" priority)" "look high"
+  assert_equal "$(field "$f" tags) $(field "$f" priority)" "ask/d2/approve look high"
   for k in status finished end_reason cancelled_by cancel_why session; do
     [ -z "$(field "$f" "$k")" ] || fail "$k: survived the reopen"
   done

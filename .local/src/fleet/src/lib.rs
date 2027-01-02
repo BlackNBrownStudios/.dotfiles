@@ -52,6 +52,7 @@ pub mod fleet_agent;
 pub mod fleet_view;
 pub mod forge;
 pub mod forge_pr;
+pub mod fs_path;
 pub mod gh_app;
 mod gh_budget;
 pub mod gh_run_wait;
@@ -61,6 +62,7 @@ pub mod hold;
 pub mod holder_file;
 pub mod host_ssh;
 pub mod hosts;
+pub mod item_prs;
 pub mod judge;
 pub mod judge_eval;
 pub mod kept;
@@ -98,6 +100,7 @@ pub mod pr_ci;
 pub mod pr_viewer;
 pub mod presence;
 pub mod procs;
+pub mod project;
 pub mod projects_finder;
 pub mod prompt;
 pub mod proof;
@@ -105,7 +108,9 @@ pub mod propose;
 pub mod quarantine_expiry;
 pub mod questions;
 pub mod queue;
+pub mod queue_item;
 pub mod rbw_put;
+pub mod red_fix;
 pub mod release_cut;
 pub mod release_state;
 pub mod request;
@@ -131,6 +136,7 @@ pub mod skill_drift;
 pub mod sms;
 pub mod stage_check;
 pub mod stage_hold;
+pub mod state_doc;
 pub mod steps;
 pub mod stop_hook;
 pub mod stop_reason;
@@ -142,6 +148,7 @@ pub mod store_sync;
 pub mod streaks;
 pub mod stream;
 pub mod switches;
+pub mod telemetry;
 pub mod termux_lease;
 pub mod text;
 pub mod timeline;
@@ -308,6 +315,19 @@ pub(crate) fn env_i64(name: &str, default: i64) -> i64 {
 pub(crate) fn out_line(line: &str) {
     use std::io::Write;
     let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+/// Print each line, stopping quietly when the reader has gone.
+pub(crate) fn print_lines<I: IntoIterator<Item = String>>(lines: I) -> i32 {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    for l in lines {
+        if writeln!(out, "{l}").is_err() {
+            return 0;
+        }
+    }
+    let _ = out.flush();
+    0
 }
 
 /// `s` as a count when it is all ASCII digits, none when empty or anything else.

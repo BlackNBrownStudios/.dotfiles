@@ -514,7 +514,7 @@ pub fn handoff_start(args: &[String]) -> i32 {
             .filter(|r| r.sid == *sid)
             .map(|r| r.pid)
             .collect();
-        crate::wt::state::await_exit(&pids);
+        crate::procs::await_exit(&pids);
         // Read again: a pass may have started one during the wait.
         match world(s) {
             Ok(w) => {

@@ -79,7 +79,7 @@ pub enum Claim {
 }
 
 /// The text after `<KEY>:` on each body line that leads with it, a list bullet allowed before it.
-fn texts<'a>(body: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
+pub(super) fn texts<'a>(body: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
     body.lines().filter_map(move |l| {
         let l = l.trim_start();
         let item = l.strip_prefix("- ").or_else(|| l.strip_prefix("* "));

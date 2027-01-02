@@ -116,11 +116,17 @@ A port is clean when its switch PR does all five. It deletes every bash file its
 
 ### Call edges
 
-The layers are `fleet-base` < stores < actors < read-only observers: `fleet-base` (`.local/src/fleet-base/`) holds what no fleet fact is in (`call`, `clock`, `json`, the exec helpers) and depends on agent-core alone; `agent-queue` and its shared `fleet-store` module are the store layer; `fleet-dispatch`, `agent-land`, `agent-ask`, `claude-acct`, `fleet-shepherd` and `fleet-triage` are actors; `fleet-bench` and `fleet-sessions` are observers. `.config/shape-grow/coupling.conf` holds the layers: each tool's `module` line names its dir under `.local/src/fleet/src/`, and `tests/lint.sh` rule 18 (`tests/lint-layers.py`) fails a `crate::<module>` path that names a tool in a higher layer, so the crate splits of epic ar-10964 build without a cycle. The queue imports no actor. The shared `store/` module owns ask and item header writes, caller identity, store sync, account rows and field text; the same layer check covers it. Ask and account actors import these helpers from the store.
+The layers are `fleet-base` < stores < actors < read-only observers, and `.config/shape-grow/coupling.conf` holds them, each tool's `module` line naming its dirs under `.local/src/fleet/src/`:
+
+- `fleet-base` (`.local/src/fleet-base/`) holds what no fleet fact is in (`call`, `clock`, `json`, the exec helpers) and depends on agent-core alone.
+- Stores: `agent-queue` and `fleet-store`. The `store/` module owns ask and item header writes, caller identity, store sync, account rows and field text, which the actors import from it.
+- Actors: `fleet-dispatch`, `agent-land`, `agent-ask`, `claude-acct`, `fleet-shepherd`, `fleet-triage`. Observers: `fleet-bench`, `fleet-sessions`.
+
+`tests/lint.sh` rule 18 (`tests/lint-layers.py`) keeps the crate splits of epic ar-10964 free of cycles: it fails a `crate::<module>` path to a tool in a higher layer, and any top modules that import each other in a circle. A piece two modules share moves down to one both import (`queue_item`, `fs_path`, `project`), and nothing below an entry point imports `core_cli`.
 
 A Rust tool runs another crate tool's verb in its own process: `crate::queue::TOOL.call(&["show", slug, "--json"]).run()` (`src/kept.rs`) gives the exit, stdout and stderr the program would have, and `FLEET_TOOL_STUBS=<dir>` puts a test's stub in its place. `fleet-dispatch` makes every queue call this way, and lands by `land/landing.rs`, which runs this checkout's `agent-land` as a child, so a landing's exit and signals stay its own. `fleet-bench` reads on many threads, where that call is not safe, so its reads of the queue, dispatch, `claude-acct` and `agent-ask` are functions in `src/bench/own_reads.rs`; a `BENCH_*_CMD` setting's default names one, and an override is still a program it runs.
 
-fleet and fleet-base run no program for what std and their own modules do: a wait is `std::thread::sleep`, a time is read by `crate::clock::epoch_of` (every `date -d` form a caller passes), the machine's name is `crate::hosts::host_name`, and a fixed jq filter is code over `fleet_base::json`. jq stays only where the filter is data written in jq's language, in the files `JQ_DATA` of `tests/lint-layers.py` names. `tests/lint.sh` rule 18 fails a new run of `sleep`, `date`, `uname`, `hostname` or `jq`.
+fleet and fleet-base run no program for what std and their own modules do: a wait is `std::thread::sleep`, a time is read by `crate::clock::epoch_of` (every `date -d` form a caller passes), the machine's name is `crate::hosts::host_name`, and a fixed jq filter is code over `fleet_base::json`. jq stays only in the files `JQ_DATA` of `tests/lint-layers.py` names, whose filter is data. The same rule fails a new run of one.
 
 ### Placement
 

@@ -1,8 +1,8 @@
 //! agent-queue set's `open_pr="+<ref> -<ref>"`: an edit of the item's open PR list, applied under the queue lock so two
 //! landings on one item's two PRs never drop each other's (ar-11430). Any other open_pr= replaces the list.
 
-use super::admit;
 use super::setlink::ref_id;
+use crate::queue_item::refs::pr_list;
 
 /// An open_pr= of `+<ref>` and `-<ref>` words edits the item's list where any other replaces it: the refs it
 /// adds and those it drops. None for a plain list; a mix of the two is refused.
@@ -11,8 +11,8 @@ fn pr_edit(v: &str) -> Result<Option<PrEdit>, String> {
     let (mut adds, mut drops, mut plain) = (Vec::new(), Vec::new(), false);
     for w in v.split_whitespace() {
         match (w.strip_prefix('+'), w.strip_prefix('-')) {
-            (Some(r), _) => adds.extend(admit::pr_list(r)),
-            (_, Some(r)) => drops.extend(admit::pr_list(r)),
+            (Some(r), _) => adds.extend(pr_list(r)),
+            (_, Some(r)) => drops.extend(pr_list(r)),
             _ => plain = true,
         }
     }
@@ -25,7 +25,7 @@ fn pr_edit(v: &str) -> Result<Option<PrEdit>, String> {
 
 /// The refs an open_pr= names as the item's: those an edit adds, or the whole list.
 pub(super) fn open_pr_named(v: &str) -> Result<Vec<String>, String> {
-    Ok(pr_edit(v)?.map_or_else(|| admit::pr_list(v), |(adds, _)| adds))
+    Ok(pr_edit(v)?.map_or_else(|| pr_list(v), |(adds, _)| adds))
 }
 
 /// The item's open_pr: after an open_pr= (`v`): an edit puts the refs it adds first, since a reader of one ref takes
@@ -33,10 +33,10 @@ pub(super) fn open_pr_named(v: &str) -> Result<Vec<String>, String> {
 /// PRs never drop each other's (ar-11430).
 pub(super) fn open_pr_list(v: &str, old: &str) -> Vec<String> {
     let Ok(Some((adds, drops))) = pr_edit(v) else {
-        return admit::pr_list(v);
+        return pr_list(v);
     };
     let mut out: Vec<String> = Vec::new();
-    for r in adds.into_iter().chain(admit::pr_list(old)) {
+    for r in adds.into_iter().chain(pr_list(old)) {
         let i = ref_id(&r);
         if !drops.iter().chain(&out).any(|o| ref_id(o) == i) {
             out.push(r);

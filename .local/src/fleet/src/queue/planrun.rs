@@ -23,6 +23,7 @@ use super::plantick;
 use super::story::Notes;
 use super::{addcheck, additem, addops, addsteps, gate, hold, planscan, store, takes, writers};
 use crate::plans;
+use crate::queue_item::Label;
 use crate::store::caller::Caller;
 use fleet_base::json::Value;
 use project_map::Registry;
@@ -206,7 +207,7 @@ fn phases_of(vals: &[Value], sequential: bool) -> Result<Vec<plan::Phase>, Strin
 }
 
 /// An open phase set aside by [`items`], and the deferred (or set-aside) phase it waits on.
-pub(super) type Aside = (plan::Label, plan::Label);
+pub(super) type Aside = (Label, Label);
 
 /// The items `planf` gives as it reads now, for a caller that needs their words: their slugs carry no prefix.
 /// An open phase that waits on a deferred one, which `add --plan` refuses the whole plan for, is set aside

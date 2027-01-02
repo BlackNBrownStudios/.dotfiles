@@ -594,7 +594,7 @@ impl<'a> Ctx<'a> {
         let kpis = self.kpis(it, rid);
         let red_out = it.at("slug").as_str().and_then(|s| i.reds.get(s));
         let isred = is_red(it, red_out);
-        let pk = items::prkeys(it);
+        let pk = crate::item_prs::prkeys(it);
         let reverted = items::sids(it).iter().any(|s| {
             i.outcomes
                 .get(s)
