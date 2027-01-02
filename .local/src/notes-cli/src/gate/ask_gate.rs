@@ -51,19 +51,21 @@ fn waits_in(t: &Table, p: &Profile, row: &str, line: Option<&str>) -> Result<boo
     Ok(true)
 }
 
-/// When the outbox line `line` was captured with the gates `tags`, by this machine's intake record,
-/// which also takes in every worker's (`notes ingest import`). None when no capture of it carries
-/// each gate: the time of a line with no record, or whose gate came later, is not known.
+/// When the outbox line `line` was last captured, by this machine's intake record. The newest stamp
+/// counts, not the last event: `notes ingest import` appends a worker's older ones behind it. None
+/// when the line has no capture, or its newest lacks one of the gates `tags`.
 fn captured_at(p: &Profile, line: &str, tags: &[String]) -> Option<Timestamp> {
     let key = agent_core::lines::fold_line(line);
     ingest::matching(p, |l| l.contains("\"added\"") && l.contains("\"outbox\""))
         .iter()
-        .rfind(|e| e.action == "added" && e.from == "outbox" && e.line_key() == key)
-        .filter(|e| {
+        .filter(|e| e.action == "added" && e.from == "outbox" && e.line_key() == key)
+        .filter_map(|e| Some((crate::moment::instant(&e.ts)?, e)))
+        .max_by_key(|(at, _)| *at)
+        .filter(|(_, e)| {
             let had = ask_tags(&e.text);
             tags.iter().all(|t| had.contains(t))
         })
-        .and_then(|e| crate::moment::instant(&e.ts))
+        .map(|(at, _)| at)
 }
 
 /// Whether the gate lines `said` hold `tag` for the human: its ask is pending, or the human answered
@@ -227,6 +229,8 @@ pub(crate) mod tests {
             assert!(!waits(Some("fix(ci): another line #ask/AbC12x/a")));
             capture(AFTER, &format!("- [ ] {line}"));
             assert!(!waits(Some(line)), "captured again after the answer");
+            capture(BEFORE, &format!("- [ ] {line}"));
+            assert!(!waits(Some(line)), "an older capture imported later");
         });
         let _ = std::fs::remove_dir_all(&root);
     }
