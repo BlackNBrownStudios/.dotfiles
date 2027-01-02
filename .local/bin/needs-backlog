@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# needs-backlog - how many things wait on the human, and which kind is the biggest?
+#
+# Reads `hub needs --json` (the one list every page and the Home tab show) and counts
+# figures.needs_headline. A kind is an ask's own kind (approval, question, gate); anything else
+# (a session waiting for its turn, a decision sheet) is named by its row kind and need. Above --max
+# (default 30, the bound of ar-4072: more than that and nothing in the list is read) it exits 1
+# and the last line names the biggest kind. A hub that cannot be read exits 2, never all clear.
+#
+# Usage: needs-backlog [--max <n>]
+# Prints one `<count>  <kind>` line per kind, most first, then the total line.
+set -euo pipefail
+
+max=30
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --max)
+      [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || { echo "usage: needs-backlog [--max <n>]" >&2; exit 64; }
+      max=$2; shift 2 ;;
+    *) echo "usage: needs-backlog [--max <n>]" >&2; exit 64 ;;
+  esac
+done
+
+if ! json="$(hub needs --json 2>/dev/null)" ||
+  ! out="$(jq -r '
+      .figures.needs_headline as $n
+      | select($n != null)
+      | ([.needs[] | if .kind == "ask" then (.ask.kind // "ask") else "\(.kind)/\(.need)" end]
+         | group_by(.) | map({k: .[0], n: length}) | sort_by(-.n, .k)) as $kinds
+      | ($kinds[] | "\(.n)\t\(.k)"), "TOTAL\t\($n)"' <<<"$json" 2>/dev/null)" ||
+  [ -z "$out" ]; then
+  echo "hub needs --json could not be read" >&2
+  exit 2
+fi
+
+total="$(sed -n 's/^TOTAL\t//p' <<<"$out")"
+kinds="$(grep -v '^TOTAL' <<<"$out" || true)"
+biggest="$(head -n1 <<<"$kinds" | cut -f2)"
+biggest_n="$(head -n1 <<<"$kinds" | cut -f1)"
+[ -z "$kinds" ] || awk -F'\t' '{ printf "%4d  %s\n", $1, $2 }' <<<"$kinds"
+if [ "$total" -gt "$max" ]; then
+  echo "$total things wait on the human (bound $max); biggest kind: ${biggest:-none} ($biggest_n)"
+  exit 1
+fi
+echo "$total things wait on the human (bound $max)"
