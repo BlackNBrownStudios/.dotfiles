@@ -471,7 +471,7 @@ impl Land {
     /// A STEP of PROJECT the queue takes as no job (WHY: a step in words, or a runner it refused), held until AT when
     /// set, as an outbox row: inbox-triage files it on the project's board (a line whose row is open joins it), where a
     /// session takes it in its turn, never ahead of the board as a session item would (deploy_steps). Each row filed is
-    /// recorded on the item (`deploy_rows:`, a hash of the merge, hold and step each), and one recorded is not filed
+    /// recorded on the item (`deploy_rows:`, a hash of the PR, merge, hold and step each), and one recorded is not filed
     /// again: a merged PR's landing that ended on a fault runs again (dispatch/headless.rs land_merged), and the outbox
     /// knows a line only until it is triaged.
     fn deploy_row(&self, project: &str, at: &str, step: &str, why: &str) {
@@ -505,7 +505,7 @@ impl Land {
 
     /// The key `deploy_rows:` holds a row of STEP held until AT under.
     fn row_id(&self, at: &str, step: &str) -> String {
-        hash(&format!("{} {at} {step}", self.oid), 12)
+        hash(&format!("{} {} {at} {step}", self.c.pr_ref, self.oid), 12)
     }
 
     /// Whether an earlier landing of this merge filed STEP as a row, said when so. An item that cannot be read knows none:
