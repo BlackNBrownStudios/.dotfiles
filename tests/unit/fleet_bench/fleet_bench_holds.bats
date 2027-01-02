@@ -94,6 +94,11 @@ cleanup() {
     refute_output --partial 'is not in the run ledger'
     assert_output --partial 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge hit'
   done
+  # one repo in both spellings is one red naming both merges
+  red_item bare done 'chore(x): bare' -7260 -7200 'o/r#6' aaa11111 ok 'cleanup tier3'
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_equal "$(grep -c 'fix(hold): ci-aaa11111' <<<"$output")" 1
+  assert_line --regexp 'went red after cleanup merges .*hit .*bare|went red after cleanup merges .*bare .*hit'
 }
 
 @test "hold: a merge recorded under a moved repo's old slug is held against the main the ledger lists" {

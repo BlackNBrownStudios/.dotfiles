@@ -80,6 +80,18 @@ impl Ledger {
         }
     }
 
+    /// `repo` in the one spelling a merge is keyed by: `host/owner/repo` for a listed Forgejo repo,
+    /// named with its host or without (commit_files finds its checkout by the host), else as it is.
+    fn canon(&self, repo: &str) -> String {
+        let want = self.name(repo).0;
+        let listed = self.0.iter().flatten().find_map(|r| {
+            let slug = r.at("repo").text().to_lowercase();
+            let host = r.at("host").as_str()?;
+            (format!("forgejo:{slug}") == want).then(|| format!("{host}/{slug}"))
+        });
+        listed.unwrap_or_else(|| repo.to_string())
+    }
+
     /// The one old -> new slug map of fleet-bench: each owner/repo of `slugs` the ledger does not
     /// list that moved (`crate::moved`) to one it lists, under its lowercased old slug. A record
     /// keeps its repo's slug at the time, and a moved repo's old slug is in no list
@@ -514,6 +526,9 @@ pub fn reds(
         if let Some(to) = moved.get(&lc).cloned() {
             m.put("repo", to);
         }
+        // one repo recorded in two spellings would split its red streak in two
+        let one = ledger.canon(&m.at("repo").text());
+        m.put("repo", Value::Str(one));
     }
     let hold_s = (conf::whole("HOLD_HOURS").unwrap_or(24) * 3600) as f64;
     let (mut out, mut unread) = liveness_hold(ledger, now, watch, &merges, hold_s);
@@ -639,6 +654,15 @@ mod tests {
         let both = ledger.name("git.example.test/o/both");
         assert_eq!(both, pair("forgejo:o/both", "trunk"));
         assert_eq!(ledger.slug("Git.Example.test/O/R"), "o/r");
+        // both spellings are one key; a GitHub repo and one not listed keep theirs
+        for (repo, one) in [
+            ("O/R", "git.example.test/o/r"),
+            ("Git.Example.test/O/R", "git.example.test/o/r"),
+            ("O/both", "O/both"),
+            ("x/y", "x/y"),
+        ] {
+            assert_eq!(ledger.canon(repo), one, "{repo}");
+        }
         // NEGATIVE CONTROL: another host's repo, or a GitHub repo under a host, is not listed
         for repo in ["git.other.test/o/r", "git.example.test/o/mirror"] {
             assert_eq!(ledger.name(repo), pair(repo, "main"), "{repo}");
