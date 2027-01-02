@@ -1038,4 +1038,47 @@ mod tests {
         let prs = json::parse(r#"[{"title":"new","merged_at":"2999-01-01T00:00:00Z"},{"title":"old","merged_at":"2000-01-01T00:00:00Z"},{"title":"open"}]"#).unwrap();
         assert_eq!(merged_since(prs.items(), "2026-12-26T00:00:00Z"), ["new"]);
     }
+
+    fn sweep(s: &fleet_base::test_util::Scratch, max: usize) -> Sweep {
+        Sweep {
+            dir: s.0.join("sweep"),
+            transcripts: s.0.join("none"),
+            max,
+            msg_bytes: 1000,
+            quiet_min: 0,
+            cmd: vec![],
+            dry: true,
+            filed: 0,
+            over: 0,
+            asked: 0,
+            fault: false,
+            stopped: false,
+            read: 0,
+            unread: 0,
+            msgs: 0,
+            no_board: BTreeSet::new(),
+            whys: vec![],
+            types: None,
+        }
+    }
+
+    #[test]
+    fn a_run_files_no_more_rows_than_its_cap_and_counts_the_rest() {
+        let s = fleet_base::test_util::Scratch::new("sweep-cap");
+        let mut w = sweep(&s, 1);
+        assert!(w.file_row(false, "demo", "one", None));
+        assert!(!w.file_row(false, "demo", "two", None));
+        assert_eq!((w.filed, w.over), (1, 1));
+    }
+
+    #[test]
+    fn a_sweep_with_no_transcripts_is_a_fault_named_once() {
+        let s = fleet_base::test_util::Scratch::new("sweep-none");
+        let mut w = sweep(&s, 1);
+        assert!(w.transcripts().is_empty());
+        assert!(w.transcripts().is_empty());
+        w.why("");
+        assert!(w.fault);
+        assert_eq!(w.whys, ["no transcripts dir"]);
+    }
 }

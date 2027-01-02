@@ -169,4 +169,21 @@ mod tests {
             "question: drop it?\noptions: yes|no\n"
         ));
     }
+
+    #[test]
+    fn an_answer_that_drops_the_humans_work_names_every_item() {
+        use fleet_base::test_util::{calls::Script, write, Scratch};
+        let s = Scratch::new("human-cancel");
+        let f = s.0.join("asks/demo/A1.md");
+        write(&f, "id: A1\nproject: demo\nstatus: pending\n");
+        let env = Env::for_test(s.0.join("asks"), &[("AGENT_ASK_QUEUE_CMD", "aq")]);
+        let sh = Script::new();
+        sh.ok("aq human-work A1 --answer drop", "hc-1\nhc-2\n");
+        sh.ok("aq human-work A1 --answer keep", "");
+        assert_eq!(
+            human_cancel(&env, &f, Some("drop")).as_deref(),
+            Some("hc-1, hc-2")
+        );
+        assert_eq!(human_cancel(&env, &f, Some("keep")), None);
+    }
 }

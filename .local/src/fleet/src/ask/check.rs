@@ -177,3 +177,41 @@ pub fn check(env: &Env, words: &[String]) -> Out {
     }
     (String::new(), 0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fleet_base::test_util::{calls::Script, write, Scratch};
+
+    #[test]
+    fn a_passing_check_answers_a_question_and_leaves_the_humans_own_asks_to_them() {
+        let s = Scratch::new("check-settle");
+        let env = Env::for_test(s.0.join("asks"), &[("AGENT_ASK_QUEUE_CMD", "aq")]);
+        let sh = Script::new();
+        sh.ok("aq ask-holds", "")
+            .ok("aq human-work", "")
+            .ok("bash -c proof-of-check-settle", "");
+        let settled = |id: &str, more: &str| {
+            let f = s.0.join(format!("asks/demo/{id}.md"));
+            write(
+                &f,
+                &format!("id: {id}\nproject: demo\nstatus: pending\nquestion: is it done?\nhost: here\ncheck: proof-of-check-settle\n{more}"),
+            );
+            let took = settle(&env, &f, true);
+            let a = env.ask(&f);
+            (
+                took,
+                a.get("status").to_string(),
+                a.get("answered_by").to_string(),
+            )
+        };
+        let left = (false, "pending".to_string(), String::new());
+        assert_eq!(settled("K1", "kind: approval\n"), left);
+        assert_eq!(settled("K2", "audit_of: J1\n"), left);
+        assert_eq!(settled("K3", "judge_human_only: true\n"), left);
+        assert_eq!(
+            settled("K4", "kind: question\n"),
+            (true, "answered".into(), "judge".into())
+        );
+    }
+}

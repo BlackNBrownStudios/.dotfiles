@@ -936,6 +936,7 @@ pub fn settle_by_verdict(env: &Env, file: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn hold(resource: &str, granted: bool) -> Hold {
         Hold {
@@ -1185,5 +1186,94 @@ mod tests {
             ["x", "y"]
         );
         assert!(reopen_sessions(&Ask::parse("id: z\n")).is_empty());
+    }
+
+    #[test]
+    fn a_capability_tag_inside_a_longer_word_is_no_tag() {
+        assert_eq!(
+            named_capabilities("needs capability: gh-login, not x-capability: a or my_capability: b or 1capability: c"),
+            ["gh-login"]
+        );
+    }
+
+    /// The ask `id` of `s`'s demo project; its file.
+    fn store(s: &fleet_base::test_util::Scratch, id: &str, body: &str) -> PathBuf {
+        let f = s.0.join(format!("asks/demo/{id}.md"));
+        fleet_base::test_util::write(&f, &format!("id: {id}\nproject: demo\n{body}"));
+        f
+    }
+
+    #[test]
+    fn an_action_stays_with_the_human_when_its_sheet_row_cannot_be_added() {
+        use fleet_base::test_util::{calls::Script, Scratch};
+        let s = Scratch::new("route-physical");
+        let f = store(
+            &s,
+            "zzP1",
+            "status: pending\nquestion: plug in the zzq box\n",
+        );
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        let sh = Script::new();
+        sh.on("notes", 1, "", "no such sheet");
+        assert!(!route_physical(&env, &f, "post"));
+        assert_eq!(env.ask(&f).get("status"), "pending");
+        assert_eq!(sh.count("notes"), 1);
+    }
+
+    #[test]
+    fn a_standing_order_answers_its_own_shape_and_no_other() {
+        use fleet_base::test_util::{calls::Script, write, Scratch};
+        let s = Scratch::new("standing-order");
+        let q = "Which name fits the demo?";
+        let f = store(
+            &s,
+            "S1",
+            &format!("status: pending\nkind: question\noptions: Blue|Red\nquestion: {q}\n"),
+        );
+        let orders = s.0.join("orders.conf");
+        let orders_path = orders.to_string_lossy().into_owned();
+        let env = Env::for_test(
+            s.0.join("asks"),
+            &[
+                ("AGENT_ASK_STANDING_FILE", &orders_path),
+                ("AGENT_ASK_QUEUE_CMD", "aq"),
+            ],
+        );
+        let sh = Script::new();
+        sh.ok("aq human-work", "");
+        let key = format!("demo/question/{}", learn::shape(q));
+        let order = |rows: &str| {
+            write(&orders, rows);
+            standing_order_for(&env, &env.ask(&f), &f)
+        };
+        assert_eq!(
+            order(&format!("other/question/x=red\n{key}=blue\n")),
+            Some((key.clone(), "Blue".to_string()))
+        );
+        assert_eq!(order("other/question/x=blue\n"), None);
+        assert_eq!(order(&format!("{key}=green\n")), None, "not an option");
+    }
+
+    #[test]
+    fn a_joined_ask_wakes_the_sessions_of_both_and_an_answered_one_takes_none() {
+        use fleet_base::test_util::Scratch;
+        let s = Scratch::new("join-ask");
+        let env = Env::for_test(s.0.join("asks"), &[("REOPEN_RESUME", "run: again")]);
+        let plain = store(&s, "A1", "status: pending\nclaude_session: s1234567\n");
+        let ended = store(
+            &s,
+            "A2",
+            "status: pending\nclaude_session: t9876543\nresume: run: again\n",
+        );
+        let to = store(&s, "B1", "status: pending\n");
+        let shut = store(&s, "B2", "status: answered\nanswer: yes\n");
+        assert!(join_ask(&env, &plain, &to));
+        assert_eq!(env.ask(&to).all("claude_session"), ["s1234567"]);
+        assert!(env.ask(&to).all("reopen").is_empty());
+        assert!(join_ask(&env, &ended, &to));
+        assert_eq!(env.ask(&to).all("claude_session"), ["s1234567", "t9876543"]);
+        assert_eq!(env.ask(&to).all("reopen"), ["t9876543"]);
+        assert!(!join_ask(&env, &plain, &shut));
+        assert!(env.ask(&shut).all("claude_session").is_empty());
     }
 }

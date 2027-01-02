@@ -409,4 +409,21 @@ mod tests {
         let bare: Vec<String> = vec!["--by".into()];
         assert_eq!(parse(&bare, "agent").by, "");
     }
+
+    #[test]
+    fn outside_a_session_only_the_human_answers_as_the_human() {
+        let s = fleet_base::test_util::Scratch::new("cli-as");
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        let go = |kind: &str, by: &str| {
+            let c = Caller::parse(&format!(
+                r#"{{"kind":"{kind}","session":"","claude":false}}"#
+            ));
+            let w = ["--by", by, "gone", "yes"].map(String::from);
+            cli_as(&env, &c, &w)
+        };
+        // EX_MISSING: the caller was let through, and there is no such ask.
+        assert_eq!(go("human", "human"), EX_MISSING);
+        assert_eq!(go("machine", "agent"), EX_MISSING);
+        assert_eq!(go("machine", "human"), EX_BAD_CALL);
+    }
 }

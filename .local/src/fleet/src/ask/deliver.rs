@@ -899,4 +899,41 @@ mod tests {
         assert_eq!(board_text("a #tag\tb\u{2014}c\nd"), "a tagbcd");
         assert_eq!(board_text(&"x".repeat(300)).len(), 240);
     }
+
+    #[test]
+    fn a_typed_answer_says_which_session_took_it() {
+        let s = fleet_base::test_util::Scratch::new("typed");
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        let run = Run::new(
+            &env,
+            ask("id: A1\nsession: demo-agent-1\nclaude_session: s1\nanswer: go\n"),
+        );
+        let live = |sid: &str, host: &str| Live {
+            row: fleet_base::json::parse(&format!(
+                r#"{{"session_id":"{sid}","target":"lab:3","host":"{host}"}}"#
+            ))
+            .unwrap(),
+        };
+        assert_eq!(run.typed(&[live("s1", "")]), "typed into demo-agent-1");
+        assert_eq!(
+            run.typed(&[live("s2", "razer")]),
+            "typed into lab:3 on razer, waiting on its blocker"
+        );
+        assert_eq!(
+            run.typed(&[live("s1", ""), live("s2", "")]),
+            "typed into the 2 live sessions waiting on its blocker"
+        );
+    }
+
+    #[test]
+    fn delivering_an_ask_with_nothing_waiting_is_no_failure() {
+        let s = fleet_base::test_util::Scratch::new("deliver-id");
+        fleet_base::test_util::write(
+            &s.0.join("asks/demo/A1.md"),
+            "id: A1\nproject: demo\nstatus: pending\n",
+        );
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        assert_eq!(deliver_id(&env, "A1"), 0);
+        assert_eq!(deliver_id(&env, "gone"), 1);
+    }
 }

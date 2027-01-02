@@ -823,4 +823,34 @@ mod tests {
         assert_eq!(without_ask(q, plain), "the sweep is done");
         assert_eq!(without_ask("", "a\n1. b"), "a\n1. b");
     }
+
+    #[test]
+    fn a_card_says_who_asked_how_long_ago_and_what() {
+        let s = fleet_base::test_util::Scratch::new("view-card");
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        let born = clock::utc_z(env.now() - 2 * 3600 - 60);
+        assert_eq!(age_of(&env, &born), "2h");
+        assert_eq!(age_of(&env, "soon"), "");
+        let at = |session: &str, slug: &str| {
+            let a = Ask::parse(&format!("project: demo\nsession: {session}\n"));
+            where_of(&a, slug)
+        };
+        assert_eq!(at("x-agent-4", "demo"), "demo:4");
+        assert_eq!(at("x-agent-4", "dm"), "dm:4 . demo");
+        assert_eq!(at("side", "demo"), "demo . side");
+        assert_eq!(at("demo", "demo"), "demo");
+        let a = Ask::parse("id: A1\nproject: demo\nstatus: pending\nquestion: Keep it?\n");
+        let card = render_ask(&env, &a, &Look::plain(80), "demo");
+        assert!(card.contains("Keep it?"), "{card}");
+    }
+
+    #[test]
+    fn the_story_is_the_newest_words_that_are_not_the_ask_itself() {
+        let sh = fleet_base::test_util::calls::Script::new();
+        sh.ok("agent-panel plain", "Keep it?\n1. keep\n");
+        sh.ok("agent-panel plain", "the sweep is done\n");
+        let said = json::parse(r#"{"said":["old","Keep it?"]}"#).unwrap();
+        assert_eq!(story_words("Keep it?", &said).trim(), "the sweep is done");
+        assert_eq!(sh.count("agent-panel plain"), 2);
+    }
 }

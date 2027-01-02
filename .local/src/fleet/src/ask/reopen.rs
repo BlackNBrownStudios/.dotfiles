@@ -623,4 +623,41 @@ mod tests {
         assert_eq!(last_line(&r("out\n", "first\nwhy\n\n")), "why");
         assert_eq!(last_line(&r("", "")), "");
     }
+
+    #[test]
+    fn a_live_session_is_gone_to_here_and_named_on_its_own_machine() {
+        use fleet_base::test_util::{calls::Script, write, Scratch};
+        let s = Scratch::new("reopen-target");
+        write(
+            &s.0.join("asks/demo/A1.md"),
+            "id: A1\nproject: demo\nstatus: pending\nclaude_session: s1234567\n",
+        );
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        let at = |host: &str| {
+            let sh = Script::new();
+            sh.ok(
+                "agent-panel list --json",
+                &format!(r#"{{"session_id":"s1234567","target":"lab:3","host":"{host}"}}"#),
+            );
+            target(&env, &["A1".to_string()])
+        };
+        assert_eq!(at(""), ("lab:3\n".to_string(), 0));
+        assert_eq!(at("razer"), (String::new(), EX_MISSING));
+    }
+
+    #[test]
+    fn an_answer_the_queue_holds_is_left_to_the_queue() {
+        use fleet_base::test_util::{calls::Script, write, Scratch};
+        let s = Scratch::new("reopen-held");
+        write(
+            &s.0.join("asks/demo/A1.md"),
+            "id: A1\nproject: demo\nstatus: answered\nanswer: go\nclaude_session: s1234567\n",
+        );
+        let env = Env::for_test(s.0.join("asks"), &[("AGENT_ASK_QUEUE_CMD", "aq")]);
+        let sh = Script::new();
+        sh.ok("aq ask-holds", "it\tA1\tgo\n");
+        sh.ok("aq show it", "{}");
+        assert_eq!(reopen(&env, &["A1".to_string()]), (String::new(), 0));
+        assert_eq!(sh.count("agent-panel"), 0);
+    }
 }

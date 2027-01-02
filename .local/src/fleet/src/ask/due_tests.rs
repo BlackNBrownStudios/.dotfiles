@@ -292,3 +292,282 @@ fn a_live_session_keeps_a_moot_ask_open_unless_its_prs_are_done() {
     assert!(!prs.session_keeps());
     assert!(!Moot::default().session_keeps());
 }
+
+/// Ask `id` in `s`'s demo project: pending, with the lines of `more`.
+fn pend(s: &Scratch, id: &str, more: &str) -> PathBuf {
+    let f = s.0.join(format!("asks/demo/{id}.md"));
+    write(
+        &f,
+        &format!("id: {id}\nproject: demo\nstatus: pending\n{more}"),
+    );
+    f
+}
+
+fn words(w: &[&str]) -> Vec<String> {
+    w.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn unpark_brings_the_ask_back_and_says_so_and_refuses_what_it_cannot_find() {
+    let s = Scratch::new("unpark");
+    let env = park_env(&s, "");
+    let f = pend(
+        &s,
+        "A1",
+        "parked_until: 2999-01-01T00:00:00Z\nparked_at: 2026-12-30T00:00:00Z\nparked_by: idle\n",
+    );
+    let mut said = Vec::new();
+    let mut go = |w: &[&str]| unpark_to(&env, &words(w), &mut |l| said.push(l));
+    assert_eq!(go(&["A1"]), 0);
+    assert_eq!(go(&["gone"]), 1);
+    assert_eq!(go(&[]), 2);
+    assert_eq!(said[0], "unparked A1");
+    assert!(said[1].contains("no ask 'gone'"), "{said:?}");
+    let ask = Ask::read(&f).unwrap();
+    for key in ["parked_until", "parked_at", "parked_by"] {
+        assert_eq!(ask.get(key), "", "{key}");
+    }
+    assert_eq!(ask.get("status"), "pending");
+}
+
+#[test]
+fn a_line_joins_a_pending_asks_context_and_never_an_answered_ones() {
+    let s = Scratch::new("line");
+    let env = park_env(&s, "");
+    pend(&s, "A1", "context: first\n");
+    let context = |id: &str| {
+        Ask::read(&s.0.join(format!("asks/demo/{id}.md")))
+            .unwrap()
+            .get("context")
+            .to_string()
+    };
+    assert_eq!(line(&env, &words(&["A1", "also", "this"])).1, 0);
+    assert_eq!(context("A1"), "first - also this");
+    assert_eq!(line(&env, &words(&["D1", "late"])).1, 1);
+    assert_eq!(context("D1"), "");
+}
+
+#[test]
+fn a_rows_answer_is_the_newest_the_human_gave() {
+    let s = Scratch::new("row-answers");
+    let env = park_env(&s, "");
+    let ask = |id: &str, by: &str, at: &str, said: &str| {
+        write(
+            &s.0.join(format!("asks/demo/{id}.md")),
+            &format!("id: {id}\nproject: demo\nstatus: answered\nquestion: is ar-5 done?\nanswered_by: {by}\nanswered_at: {at}\nanswer: {said}\n"),
+        );
+    };
+    ask("H1", "human", "2026-12-30T10:00:00-0800", "no");
+    ask("H2", "human", "2026-12-31T10:00:00-0800", "yes");
+    ask("J1", "judge", "2027-01-01T10:00:00-0800", "never");
+    ask("N1", "human", "", "undated");
+    let got = row_answers(&env, &codes());
+    assert_eq!(got.len(), 1);
+    let at = clock::epoch_of("2026-12-31T10:00:00-0800").unwrap();
+    assert_eq!(got["ar-5"], (at, "H2".into(), "yes".into()));
+}
+
+#[test]
+fn a_row_landed_only_when_its_queue_item_says_so() {
+    let s = Scratch::new("landing");
+    let env = prs_env(&s);
+    let sh = Script::new();
+    sh.ok(
+        "aq show ar-9 --json",
+        r#"{"outcome":"landed","finished":"2026-12-31T01:00:00Z","pr":"o/r#4"}"#,
+    )
+    .ok(
+        "aq show ar-8 --json",
+        r#"{"outcome":"cancelled","finished":"2026-12-31T01:00:00Z","pr":"o/r#4"}"#,
+    )
+    .on("aq show ar-7 --json", 1, "", "no item");
+    let at = clock::stamp_epoch("2026-12-31T01:00:00Z").unwrap();
+    assert_eq!(landing(&env, "ar-9"), Some((at, "o/r#4".into())));
+    assert_eq!(landing(&env, "ar-8"), None);
+    assert_eq!(landing(&env, "ar-7"), None);
+}
+
+/// The rules of a pass with the codes of `codes` and no row read yet.
+fn rules(answers: &[(&str, (i64, &str, &str))]) -> Expiry {
+    Expiry {
+        audit_h: 24,
+        idle_d: 3,
+        dated_h: 12,
+        codes: codes(),
+        answers: answers
+            .iter()
+            .map(|(r, (at, id, said))| (r.to_string(), (*at, id.to_string(), said.to_string())))
+            .collect(),
+        prs: prs::Store::default(),
+        landed_rows: HashMap::new(),
+        dropped_rows: HashMap::new(),
+        reopen: "run: agent-ask reopen".into(),
+    }
+}
+
+#[test]
+fn an_ask_is_moot_once_its_row_is_answered_or_its_audited_row_lands_after_it() {
+    let s = Scratch::new("moot");
+    let env = prs_env(&s);
+    let sh = Script::new();
+    sh.ok(
+        "aq show ar-9 --json",
+        r#"{"outcome":"landed","finished":"2026-12-31T01:00:00Z","pr":"o/r#4"}"#,
+    );
+    let landed = clock::stamp_epoch("2026-12-31T01:00:00Z").unwrap();
+    let born = landed - 100;
+    let mut r = rules(&[
+        ("ar-5", (born + 1, "Z1", "yes")),
+        ("ar-6", (born, "Z2", "no")),
+    ]);
+    let ask = |more: &str| Ask::parse(&format!("id: Q1\nstatus: pending\n{more}"));
+
+    let m = r.moot(&env, &ask("question: is ar-5 done?\n"), born);
+    assert_eq!(m.row, Some(("ar-5".into(), "Z1".into(), "yes".into())));
+    // An answer no newer than the ask is not one to it.
+    assert!(!r.moot(&env, &ask("question: is ar-6 done?\n"), born).any());
+
+    let audit = ask("question: was ar-9 right?\naudit_of: J1\n");
+    assert_eq!(
+        r.moot(&env, &audit, born).landed,
+        Some(("ar-9".into(), "o/r#4".into()))
+    );
+    // Only an audit ends with its row: a question about it may still stand.
+    assert!(!r
+        .moot(&env, &ask("question: was ar-9 right?\n"), born)
+        .any());
+    assert!(!r.moot(&env, &audit, landed).any());
+}
+
+/// An env whose board read answers that no open row is gated on any ask, or that one is on G1.
+fn board_env(s: &Scratch) -> Env {
+    let conf = s.0.join("park.conf");
+    Env::for_test(
+        s.0.join("asks"),
+        &[
+            ("AGENT_ASK_PARK_CONF", conf.to_str().unwrap()),
+            ("AGENT_ASK_QUEUE_CMD", "aq"),
+            ("AGENT_ASK_NOTES_CMD", "nts"),
+            ("REOPEN_RESUME", "run: agent-ask reopen"),
+        ],
+    )
+}
+
+const GATED: &str = r#"{"rows":[{"id":"ar-1","state":"open","tags":["ask/g1"]}]}"#;
+
+#[test]
+fn an_idle_ask_is_parked_once_then_cancelled_and_one_something_waits_on_is_left() {
+    let s = Scratch::new("expiry-action");
+    let env = board_env(&s);
+    let sh = Script::new();
+    sh.ok("nts board --json --later", GATED);
+    let mut r = rules(&[]);
+    let mut act = |more: &str, age: i64, free: bool| {
+        let ask = Ask::parse(&format!("status: pending\n{more}"));
+        r.action(&env, &ask, Moot::default(), (0, age), free)
+    };
+    assert_eq!(act("id: I1\n", 3 * DAY - 1, true), None);
+    assert_eq!(
+        act("id: I1\n", 4 * DAY, true),
+        Some(("park", "idle 4d with no session waiting".into()))
+    );
+    let back = act("id: I1\nparked_by: idle\n", 9 * DAY, true).unwrap();
+    assert_eq!(back.0, "cancel");
+    assert!(back.1.contains("unanswered 9d"), "{}", back.1);
+    // The reopen resume is the ask's own plumbing, not work the answer starts.
+    assert!(act("id: I1\nresume: run: agent-ask reopen\n", 4 * DAY, true).is_some());
+    assert_eq!(act("id: I1\nresume: run: rework\n", 4 * DAY, true), None);
+    assert_eq!(act("id: I1\n", 4 * DAY, false), None);
+    assert_eq!(act("id: G1\n", 4 * DAY, true), None);
+}
+
+#[test]
+fn an_audit_no_one_reviewed_ends_at_its_hours() {
+    let s = Scratch::new("expiry-audit");
+    let env = board_env(&s);
+    let ask = Ask::parse("id: U1\nstatus: pending\naudit_of: J1\n");
+    let mut r = rules(&[]);
+    let mut at = |age| r.action(&env, &ask, Moot::default(), (0, age), true);
+    assert_eq!(at(24 * 3600 - 1), None);
+    let (act, why) = at(24 * 3600).unwrap();
+    assert_eq!(act, "cancel");
+    assert!(why.contains("unreviewed after 24h"), "{why}");
+}
+
+#[test]
+fn an_idle_ask_with_a_check_or_an_item_held_on_it_is_not_parked() {
+    let s = Scratch::new("expire-idle");
+    write(&s.0.join("park.conf"), "IDLE_DAYS=3\n");
+    let env = board_env(&s);
+    let old = "created: 2020-01-02T10:00:00Z\nquestion: go on?\n";
+    pend(&s, "I1", old);
+    pend(&s, "I2check", &format!("{old}check: true\nhost: here\n"));
+    pend(&s, "I3held", old);
+    let sh = Script::new();
+    sh.ok("aq ask-holds", "item\tI3held\tgo\n")
+        .ok("nts board --json --later", r#"{"rows":[]}"#);
+    let (out, rc) = expire(&env, true);
+    assert_eq!(rc, 0);
+    let ids: Vec<&str> = out.lines().filter_map(|l| l.split('\t').nth(1)).collect();
+    assert_eq!(ids, ["I1"], "{out}");
+    assert!(out.starts_with("demo\tI1\tpark\tidle "), "{out}");
+}
+
+/// An env in which the judge answers `t@repo` asks with no wait, and 3 reviews can demote a cell.
+fn live_env(s: &Scratch, never: &str) -> Env {
+    let demoted = s.0.join("state/demoted");
+    Env::for_test(
+        s.0.join("asks"),
+        &[
+            ("conf:DELAY_RULES", "t@repo=0"),
+            ("JUDGE_LEVELS", "repo fleet"),
+            ("AGENT_ASK_DEMOTED", demoted.to_str().unwrap()),
+            ("AGENT_ASK_DEMOTE_MIN", "3"),
+            ("AGENT_ASK_DEMOTE_PRECISION", "85"),
+            ("AGENT_ASK_LIVE_BAR", "30"),
+            ("AGENT_ASK_JUDGE_BOARD", "agent-runtime"),
+            ("AGENT_ASK_NEVER_DEMOTE", never),
+        ],
+    )
+}
+
+/// Three reviewed answers of `t@<level>`, `over` of them overridden; the last one's file.
+fn reviewed_asks(s: &Scratch, level: &str, over: usize) -> PathBuf {
+    for n in 0..3 {
+        let ov = if n < over { "hold" } else { "kept" };
+        write(
+            &s.0.join(format!("asks/demo/{level}{n}.md")),
+            &format!("id: {level}{n}\nproject: demo\nstatus: answered\njudge: answer:go\njudge_rule: t\njudge_level: {level}\nanswer: go\nanswered_by: judge\nanswered_at: 2026-12-1{n}T10:00:00-0800\njudge_override: {ov}\n"),
+        );
+    }
+    s.0.join(format!("asks/demo/{level}2.md"))
+}
+
+#[test]
+fn a_live_cell_the_human_keeps_overriding_is_demoted_with_one_page_and_one_row() {
+    let s = Scratch::new("demote");
+    let f = reviewed_asks(&s, "repo", 1);
+    let sh = Script::new();
+    sh.ok("agent-notify", "")
+        .ok("notes ptask agent-runtime", "");
+    demote_check(&live_env(&s, ""), &f);
+    let text = std::fs::read_to_string(s.0.join("state/demoted")).unwrap();
+    assert!(text.starts_with("t@repo\t"), "{text}");
+    assert!(text.contains("1 of its last 3 live answers overridden"));
+    assert_eq!(sh.count("agent-notify"), 1);
+    assert_eq!(sh.count("notes ptask"), 1);
+}
+
+#[test]
+fn a_kept_cell_a_cell_not_live_and_a_type_never_demoted_stay() {
+    let s = Scratch::new("demote-not");
+    let sh = Script::new();
+    let kept = reviewed_asks(&s, "repo", 0);
+    demote_check(&live_env(&s, ""), &kept);
+    let shadow = reviewed_asks(&s, "fleet", 3);
+    demote_check(&live_env(&s, ""), &shadow);
+    let over = reviewed_asks(&s, "repo", 3);
+    demote_check(&live_env(&s, "t"), &over);
+    assert!(!s.0.join("state/demoted").exists());
+    assert_eq!(sh.log(), Vec::<String>::new());
+}

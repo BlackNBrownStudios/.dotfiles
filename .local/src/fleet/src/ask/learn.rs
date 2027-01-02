@@ -502,4 +502,16 @@ mod tests {
         assert!(standing_orders("/no/such/file").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn a_disagreement_is_the_humans_pick_of_another_option() {
+        let picks = HashMap::new();
+        let of = |answer: &str| {
+            let a = ask(&format!("id: a\noptions: go|hold\nrecommend: go\nanswer: {answer}\nanswered_by: human\nanswered_at: T\n"));
+            disagreement(&a, &picks).map(|(rec, said, at)| (rec, said, at.to_string()))
+        };
+        assert_eq!(of("hold"), Some(("go".into(), "hold".into(), "T".into())));
+        assert_eq!(of("go"), None);
+        assert_eq!(of("something else"), None);
+    }
 }
