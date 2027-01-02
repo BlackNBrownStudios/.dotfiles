@@ -622,10 +622,12 @@ mod tests {
         let listed = format!("{HUMAN_CRITERIA} {NEEDED_CRITERIA} grounded");
         assert_eq!(sorted(list_words(&listed)), criteria);
 
-        // the type bullets, `- `name`: ...`
+        // the type bullets of `## Types`, `- `name`: ...`
         let types = |text: &str| -> Vec<String> {
             let named = |l: &str| Some(l.strip_prefix("- `")?.split_once("`: ")?.0.to_string());
-            sorted(text.lines().filter_map(named).collect())
+            let lines = text.lines().skip_while(|l| *l != "## Types").skip(1);
+            let section = lines.take_while(|l| !l.starts_with("## "));
+            sorted(section.filter_map(named).collect())
         };
         let text = std::fs::read_to_string(&policy).unwrap();
         let known = props.dig(&["type", "enum"]).items();
