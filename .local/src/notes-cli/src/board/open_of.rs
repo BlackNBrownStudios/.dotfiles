@@ -25,6 +25,7 @@ pub(super) fn open_parents(dir: &std::path::Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::day;
 
     /// A child aimed at a later release is not one of the feed's rows, yet it holds its parent open,
     /// so `open_of` reads it: without it dispatch runs the parent with nothing left to do.
@@ -45,7 +46,7 @@ mod tests {
                  - [x] fix(a): a closed child #of/dm-3 <!-- id:dm-4 pr:1 -->\n\
                  - [ ] check(epics): verify dm-5 #of/dm-5 <!-- id:dm-6 -->\n",
         );
-        let today = chrono::Local::now().date_naive();
+        let today = day::today();
         let (_, rows) = super::super::feed_for_dir("bnb", "demo", &dir, today);
         assert!(
             rows.iter().all(|r| r.wire.id.as_deref() != Some("dm-2")),

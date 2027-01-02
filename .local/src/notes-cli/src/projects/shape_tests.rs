@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day::{self, Day};
 use agent_core::scratch::Scratch;
 
 struct Sandbox {
@@ -69,7 +70,7 @@ fn a_sprints_dir_is_in_the_shape_and_a_cut_moves_an_old_window_there_first() {
         sheet("- [x] fix(a): ships <!-- id:dm-1 pr:5 -->\n"),
     )
     .unwrap();
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     fs::create_dir_all(dir.join("agent/versions")).unwrap();
     fs::write(
             dir.join("agent/versions/v0.3.0.md"),
@@ -496,7 +497,7 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
         )
         .unwrap();
     let ix = crate::epics::Index::of(&dir, Some((0, 3, 0)));
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     let rec = crate::window::record(&dir, "demo", (0, 3, 0), day, Some(day), &ix);
     assert_eq!(rec.unwrap(), Some(2));
     fs::write(
@@ -536,16 +537,16 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
         let w = crate::window::last(&dir).expect("a scored cut");
         (w.version, w.line)
     };
-    let scored = |cut: chrono::NaiveDate| {
+    let scored = |cut: Day| {
         format!("\n## Score\ncommitted 1, delivered 1, carried 0, dropped 0, interrupted 0; opened {cut}, cut {cut}\n")
     };
     // NEGATIVE CONTROL: a stray unscored note (an old wave file) and a scored one cut earlier
     // both outrank v0.3.0 by number, and neither is the last cut.
     note("v1.16.0", "");
-    note("v2.0.0", &scored(day - chrono::Duration::days(1)));
+    note("v2.0.0", &scored(day::add(day, -1)));
     assert_eq!(last(), ("v0.3.0".to_string(), line.clone()));
     // A renumbered sheet cuts a lower version later: that is the last cut.
-    let later = scored(day + chrono::Duration::days(1));
+    let later = scored(day::add(day, 1));
     note("v0.1.0", &later);
     assert_eq!(last().0, "v0.1.0");
     for v in ["v1.16.0", "v2.0.0", "v0.1.0"] {
@@ -580,14 +581,11 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     let dir = s.root.join("demo");
     fs::create_dir_all(dir.join("versions")).unwrap();
     let ix = crate::epics::Index::default();
-    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+    let day = |d: &str| day::parse(d).unwrap();
     let n = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
     assert_eq!((n.last_cut, n.due, n.backlog), (None, true, true));
-    use chrono::TimeZone;
-    let cut = chrono::Local
-        .from_local_datetime(&day("2026-11-01").and_hms_opt(12, 0, 0).unwrap())
-        .unwrap()
-        .timestamp();
+    let noon = jiff::civil::datetime(2026, 11, 1, 12, 0, 0, 0);
+    let cut = crate::moment::of_local(noon).unwrap().as_second();
     fs::write(
         dir.join("versions/v0.2.0.md"),
         format!("## Tasks\n- [x] a\n<!-- rolled: 1 -->\n<!-- rolled: {cut} -->\n"),
@@ -614,9 +612,9 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     );
     // NEGATIVE CONTROL: with no stamp anywhere, the newest mtime is the date
     fs::remove_file(dir.join("versions/v0.2.0.md")).unwrap();
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, today);
-    assert_eq!(r.last_cut, Some(today.format("%Y-%m-%d").to_string()));
+    assert_eq!(r.last_cut, Some(day::text(today)));
     fs::write(
         dir.join("versions/v0.2.0.md"),
         format!("## Tasks\n- [x] a\n<!-- rolled: {cut} -->\n"),
@@ -675,11 +673,7 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
 
 #[test]
 fn a_focus_reads_by_its_end_in_any_zone_and_only_from_the_head() {
-    let at = |s: &str| {
-        chrono::DateTime::parse_from_rfc3339(s)
-            .unwrap()
-            .with_timezone(&chrono::Utc)
-    };
+    let at = |s: &str| crate::moment::instant(s).unwrap();
     let page =
         "# demo\nVersion: v0.1.0 #prio/focus\nFocus until: 2026-11-23 18:00 -0800\n\n## Tasks\n";
     // 18:00 at -0800 is 02:00 UTC the next day, whatever zone reads it.
@@ -710,10 +704,7 @@ fn a_sprint_keeps_its_focus_to_the_cut_and_never_starts_one() {
     let dir = std::env::temp_dir().join(format!("focus-sprint-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let readme = dir.join("README.md");
-    let cut = chrono::NaiveDate::from_ymd_opt(2099, 6, 1)
-        .unwrap()
-        .and_hms_opt(12, 0, 0)
-        .unwrap();
+    let cut = jiff::civil::datetime(2099, 6, 1, 12, 0, 0, 0);
     fs::write(
         &readme,
         "# demo\nVersion: v0.1.0 #prio/focus\nFocus until: 2000-01-01 00:00 +0000\n\n## Tasks\n",
@@ -735,7 +726,7 @@ fn a_sprint_keeps_its_focus_to_the_cut_and_never_starts_one() {
 #[test]
 fn a_target_line_is_set_under_version_replaced_and_cleared_byte_for_byte() {
     let s = "# demo\nVersion: v0.2.0 #alpha\nGoal: it boots\n\n## Tasks\n- [ ] a row\n";
-    let on = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+    let on = day::new(2026, 12, 15).unwrap();
     let one = set_target_line(s, Some(((0, 3, 0), on))).unwrap();
     assert!(
         one.contains("Version: v0.2.0 #alpha\nTarget: v0.3.0 2026-12-15\nGoal: it boots\n"),
@@ -843,7 +834,7 @@ fn target_work_sums_the_open_version_and_every_later_one_up_to_the_target() {
     let s = sandbox("target-work");
     new_project(&s.p, &s.log, "demo", &Overlays::default()).unwrap();
     let dir = s.p.projects.as_ref().unwrap().join("demo");
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     fs::write(
         dir.join("README.md"),
         format!(
@@ -857,7 +848,7 @@ fn target_work_sums_the_open_version_and_every_later_one_up_to_the_target() {
     .unwrap();
     // A cut moved these closes into v0.1.0's frozen note, one dated by its Proof table:
     // still closes of the last 28 days.
-    let old = today - chrono::Duration::days(40);
+    let old = day::add(today, -40);
     fs::create_dir_all(dir.join("agent/versions")).unwrap();
     fs::write(
             dir.join("agent/versions/v0.1.0.md"),
@@ -903,7 +894,7 @@ fn target_work_weighs_the_open_windows_rows_not_the_whole_version() {
     let s = sandbox("target-window");
     new_project(&s.p, &s.log, "demo", &Overlays::default()).unwrap();
     let dir = s.p.projects.as_ref().unwrap().join("demo");
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let head = "# demo\nVersion: v0.2.0 #dev\nTarget: v0.3.0 2026-12-15\n\n## Tasks\n";
     let promised =
         format!("- [ ] fix(a): promised #urgent #size/m <!-- id:dm-1 filed:{today} -->\n");
@@ -1048,7 +1039,7 @@ fn a_target_gives_a_never_cut_project_no_due_day() {
     let dir = s.root.join("demo");
     fs::create_dir_all(dir.join("versions")).unwrap();
     let ix = crate::epics::Index::default();
-    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+    let day = |d: &str| day::parse(d).unwrap();
     let target = Some(((0, 2, 1), day("2026-11-04")));
     for cur in [Some((0, 2, 1)), None] {
         let r = release_due(&dir, 7, 4, &ix, cur, target, day("2026-11-09"));

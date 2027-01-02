@@ -52,11 +52,10 @@ impl Facts {
             plan: item.plan().is_some(),
             done: item.state == queue::State::Done,
             landed: item.landed(),
-            landed_on: item.finished_at().filter(|_| item.landed()).map(|t| {
-                t.with_timezone(&chrono::Local)
-                    .format("%Y-%m-%d")
-                    .to_string()
-            }),
+            landed_on: item
+                .finished_at()
+                .filter(|_| item.landed())
+                .map(fleet_base::clock::local_day),
         }
     }
 }

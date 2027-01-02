@@ -1,6 +1,11 @@
 //! `notes projects --intake`: a paused project takes no new agent row but the person's own words,
 //! and one flip reopens it. Run as the real binary against a throwaway HOME.
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use agent_core::scratch::Scratch;
 use std::fs;
 use std::process::{Command, Output};
@@ -670,7 +675,7 @@ fn title(row: &str) -> &str {
 fn on_a_paused_board_a_live_items_follow_up_files_and_a_new_want_still_waits() {
     let h = Home::new();
     h.pause();
-    let done_today = format!("done/{}", chrono::Local::now().format("%Y-%m-%d"));
+    let done_today = format!("done/{}", agent_core::day::text(agent_core::day::today()));
     let items = [
         ("running", "dm-10"),
         ("review", "dm-11"),
@@ -701,5 +706,55 @@ fn on_a_paused_board_a_live_items_follow_up_files_and_a_new_want_still_waits() {
         assert_eq!(o.status.code(), Some(6), "{row}: {err}");
         assert!(err.contains("paused for intake"), "{err}");
         assert!(!h.tasks().contains(title(row)), "{}", h.tasks());
+    }
+}
+
+/// The call the inbox sweep files a typed session line with (triage `file_typed`, `file_line`):
+/// `ptask <board> --exact file --owner agent --why typed -- <raw>`, run as the intake runner.
+fn sweep_file(h: &Home, q: (&str, &str), raw: &str) -> Output {
+    let args = [
+        "ptask", "demo", "--exact", "file", "--owner", "agent", "--why", "typed", "--", raw,
+    ];
+    h.run(&args, &[MACHINE[0], q])
+}
+
+#[test]
+fn on_a_paused_board_the_sweep_files_a_live_items_follow_up_and_leaves_a_new_want_in_the_inbox() {
+    let h = Home::new();
+    plant_item(&h, "running", "dm-20");
+    plant_item(&h, "done/2020-01-01", "dm-21");
+    let queue = h.0.join(".agent/queue").to_string_lossy().to_string();
+    let q = ("AGENT_QUEUE_DIR", queue.as_str());
+    let brief = "  goal: the export runs\n  check: it ends\n";
+    let lines = [
+        format!("- #agent #from/dm-20 {}", FAULTS[0]),
+        format!("- #agent #from/dm-21 {}", FAULTS[1]),
+        format!("- #agent #from/abcdef01 {}", FAULTS[2]),
+    ];
+    let inbox: String = lines.iter().map(|l| format!("{l}\n{brief}")).collect();
+    fs::write(
+        h.0.join("notes/projects/current/demo/README.md"),
+        format!("# demo\nVersion: v0.1.0\n\n## Inbox\n\n{inbox}\n## Tasks\n"),
+    )
+    .unwrap();
+    // Paused only now: the pause is a head tag on this README, which the write above replaces.
+    h.pause();
+    // A running item's follow-up continues work under way: notes passes it by `notes-continue`, the
+    // item read off the line's `#from/`, so it never waits in the inbox for the pause to lift.
+    ok(&sweep_file(&h, q, &lines[0]));
+    assert!(h.tasks().contains(title(FAULTS[0])), "{}", h.sheet());
+    // NEGATIVE CONTROLS: an item done before today and a session that names no item each send a
+    // new want, which the pause holds where it is.
+    for (line, row) in lines[1..].iter().zip(&FAULTS[1..]) {
+        let o = sweep_file(&h, q, line);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(6), "{line}: {err}");
+        assert!(err.contains("paused for intake"), "{err}");
+        let sheet = h.sheet();
+        let (inbox, tasks) = sheet.split_once("## Tasks").unwrap();
+        assert!(
+            inbox.contains(title(row)) && !tasks.contains(title(row)),
+            "{sheet}"
+        );
     }
 }

@@ -20,25 +20,6 @@ wrap_up() {
   echo "${f#"$SANDBOX/home-$1/.agent/"}"
 }
 
-# add_shim <fails>: a git on PATH whose first <fails> `add` calls die as a file vanishing mid-walk does.
-add_shim() {
-  local real; real=$(command -v git)
-  mkdir -p "$SANDBOX/shim"
-  cat > "$SANDBOX/shim/git" <<SH
-#!/bin/bash
-for a in "\$@"; do
-  if [ "\$a" = add ]; then
-    n=\$(cat "$SANDBOX/adds" 2>/dev/null || echo 0)
-    echo \$((n + 1)) > "$SANDBOX/adds"
-    if [ "\$n" -lt "$1" ]; then echo "fatal: unable to stat 'queue/gone.md': No such file or directory" >&2; exit 128; fi
-    break
-  fi
-done
-exec "$real" "\$@"
-SH
-  chmod +x "$SANDBOX/shim/git"
-}
-
 @test "a clean clone at origin's tip joins in place and its write lands on origin and backup's snapshot" {
   git clone -q "$ORIGIN" "$SANDBOX/a"
   run on a join
@@ -53,15 +34,15 @@ SH
   assert_equal "$(snap "$BACKUP")" "$(master_tree "$ORIGIN")"
 }
 
-@test "a sync with no scratch dir stops and says why, and pushes nothing (ar-10345)" {
+@test "a sync whose TMPDIR is unusable still pushes the whole store: its scratch is in the clone (ar-10345)" {
   peer a
-  local before; before=$(tip "$ORIGIN")
   echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  : > "$SANDBOX/notdir"   # a file, not a missing dir: base's mktemp then says "Not a directory", which fail-before counts as the bug
-  TMPDIR="$SANDBOX/notdir" run --separate-stderr on a
-  assert_failure
-  [[ "$stderr" == *"store-sync: no scratch dir in $SANDBOX/notdir, so nothing was synced"* ]]
-  assert_equal "$(tip "$ORIGIN")" "$before"
+  : > "$SANDBOX/notdir"   # a file where a directory is expected, so anything that reads TMPDIR fails
+  TMPDIR="$SANDBOX/notdir" run on a
+  assert_success
+  assert_output --partial "COMPLETE: origin at"
+  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
+  assert_equal "$(snap "$BACKUP")" "$(master_tree "$ORIGIN")"
 }
 
 @test "a clone with commits origin lacks is replaced by a fresh clone that merges them, and the old one is kept" {
@@ -550,6 +531,38 @@ mode() { printf 'MACHINE_MODE=%s\nMODE_BY=%s\nCLOCK_PART=%s\n' "$2" "$3" "$4" > 
   run on b
   assert_failure
   assert_output --partial "the same files as last time"
+}
+
+@test "a merge whose git a signal ended is no conflict: nothing pages, and the next sync merges" {
+  peer a; peer b
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"; on a >/dev/null
+  echo 'mine' > "$SANDBOX/b/lessons/b.md"
+  local real; real=$(command -v git)
+  mkdir -p "$SANDBOX/shim"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" merge-tree "*) kill -TERM $$ ;; esac\nexec "%s" "$@"\n' "$real" > "$SANDBOX/shim/git"
+  chmod +x "$SANDBOX/shim/git"
+  PATH="$SANDBOX/shim:$PATH" run on b
+  assert_failure
+  assert_output --partial "stopped before the merge ended"
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  assert_equal "$(pages)" 0
+  run on b
+  assert_success
+  assert_equal "$(show "$ORIGIN" lessons/b.md)" mine
+  assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: done'
+}
+
+@test "a sync still waiting for the lock ends on a TERM and commits nothing" {
+  peer a
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  local head; head=$(git -C "$SANDBOX/a" rev-parse HEAD)
+  exec 7>"$SANDBOX/a/.sync/lock"
+  flock 7
+  # timeout's own 2 s is the TERM; its -k 20 only bounds a run that ignores it, which then reports 137.
+  AGENT_STORE_DIR="$SANDBOX/a" run timeout -k 20 2 "$BIN" 7>&-
+  exec 7>&-
+  assert_equal "$status" 124
+  assert_equal "$(git -C "$SANDBOX/a" rev-parse HEAD)" "$head"
 }
 
 @test "a conflict never starts a merge in the working tree, so a queue write mid-sync cannot strand one" {
@@ -1360,26 +1373,6 @@ EOF
   refute_output --partial "removed"
   [ -e "$lk" ]
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: open"
-}
-
-@test "a file that vanishes while git add walks the tree costs a retry, never the unit (ar-4583)" {
-  peer a
-  echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  add_shim 2
-  PATH="$SANDBOX/shim:$PATH" run on a
-  assert_success
-  assert_equal "$(cat "$SANDBOX/adds")" 3
-  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
-}
-
-@test "a git add that keeps failing still fails the unit with 3 (ar-4583)" {
-  peer a
-  echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  add_shim 99
-  PATH="$SANDBOX/shim:$PATH" run on a
-  assert_failure 3
-  assert_output --partial "ERROR: could not commit ."
-  assert_equal "$(cat "$SANDBOX/adds")" 3
 }
 
 @test "a held or young index.lock stays, and the commit it blocks fails the unit with 3" {

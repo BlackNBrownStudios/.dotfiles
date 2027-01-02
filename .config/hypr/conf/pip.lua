@@ -69,6 +69,8 @@ local function put_back(w, tag)
     if internal ~= "0" or client ~= "0" then
         hl.dispatch(win.fullscreen_state({ internal = tonumber(internal), client = tonumber(client), window = id }))
     end
+    -- Last, so it measures the window as it was left.
+    if w.xwayland then hl.dispatch(dsp.exec_cmd("~/.config/hypr/scripts/pip-measure.sh " .. w.address)) end
 end
 
 function M.toggle(side)

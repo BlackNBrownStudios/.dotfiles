@@ -2,16 +2,17 @@
 //! row's key (item_row), its PR and merge commit, and its writer; and the dispatch wake an add or a
 //! close sends. Every verb writes it in process (addrun.rs and the native verbs).
 //!
-//! `notes ingest record` and the wake are spawned after the queue lock is let go: notes waits on its own
+//! `notes ingest record` and the holder's wake are spawned after the queue lock is let go: notes waits on its own
 //! lock with no bound, so a writer that held `.lock` through them held every reader behind it (an add did,
 //! ar-12129; a move never). A child never inherits the lock either: a detached child of it would keep
 //! `.lock` held after its holder let go (agent_queue_lock.bats, ar-5532). The wake is
-//! lib/dispatch-wake.sh, run as a program: the wake file is written only there.
+//! wake_signal.rs's: the wake file is written only there.
 //!
 //! Best effort, as chain_event was: a record that fails is a stderr line, never a failed verb.
 
 use super::board::NOTES;
 use super::hold;
+use crate::wake_signal;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -24,30 +25,22 @@ pub struct Event<'a> {
     /// The writer the caller names; empty, `aq_by` (the entry's AGENT_QUEUE_BY) is.
     pub by: &'a str,
     pub aq_by: &'a str,
-    /// lib/dispatch-wake.sh; empty sends no wake.
-    pub wake_lib: &'a str,
-}
-
-/// The wake lib's name in the shared `lib/`.
-pub(crate) const WAKE_LIB: &str = "dispatch-wake.sh";
-
-/// `dispatch-wake.sh <verb> <arg>`: `wake` or `holder` (the lease holder's) with a why, or
-/// `release-holder` (agent-hold's release), whose arg is unused. Its failures are its own.
-pub(crate) fn wake(lib: &str, verb: &str, why: &str) {
-    if lib.is_empty() {
-        return;
-    }
-    let mut cmd = Command::new("bash");
-    cmd.args([lib, verb, why])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let _ = fleet_base::output(&mut cmd);
 }
 
 /// chain_event: `notes ingest record --stage <stage> --action <action> --from <from> <flags> -- <text>`,
 /// stdout dropped; a failure is one stderr line naming notes' own why.
 pub fn chain_event(stage: &str, action: &str, from: &str, text: &str, flags: &[(&str, &str)]) {
+    chain_recorded(stage, action, from, text, flags);
+}
+
+/// chain_event, saying whether the record took: a caller that must say a fact once writes its mark on true.
+pub fn chain_recorded(
+    stage: &str,
+    action: &str,
+    from: &str,
+    text: &str,
+    flags: &[(&str, &str)],
+) -> bool {
     let or_dash = |s: &str| {
         if s.is_empty() {
             "-".to_string()
@@ -69,7 +62,7 @@ pub fn chain_event(stage: &str, action: &str, from: &str, text: &str, flags: &[(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     let err = match fleet_base::output(&mut cmd) {
-        Ok(o) if o.status.success() => return,
+        Ok(o) if o.status.success() => return true,
         Ok(o) => String::from_utf8_lossy(&o.stderr)
             .trim_end_matches('\n')
             .to_string(),
@@ -81,6 +74,7 @@ pub fn chain_event(stage: &str, action: &str, from: &str, text: &str, flags: &[(
         &err
     };
     eprintln!("chain_event: {stage} {action} not recorded: {err}");
+    false
 }
 
 /// The event's record, with the wake an add to the queue or a close sends: the fleet-dispatch kick's
@@ -92,7 +86,7 @@ pub fn record(e: &Event) {
     let slug = hold::head(f, "slug");
     let woke = format!("{} {slug}", e.action);
     if (e.action == "item-added" && e.to == "queued") || e.to == "done" {
-        wake(e.wake_lib, "wake", &woke);
+        wake_signal::wake(&woke);
     }
     let row = hold::item_row(f);
     let id = row.split_once(':').map_or("", |(_, k)| k);
@@ -125,6 +119,6 @@ pub fn record(e: &Event) {
     }
     chain_event("queue", e.action, &hold::head(f, "project"), &title, &flags);
     if e.to == "done" {
-        wake(e.wake_lib, "holder", &woke);
+        wake_signal::wake_holder(&woke);
     }
 }

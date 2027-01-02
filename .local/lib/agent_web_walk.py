@@ -39,7 +39,7 @@ The controls, in the order they run (return with a why closes the item, so it ru
 Each prints one line, `<word> <control>[: <reason>]`, a tab, and its screenshot path. The word is
 `ok`, `refused` (the page refused and said why), `skip` (not driven: the control it needs did not
 run, no screenshot) or `fail` (it showed neither, or showed the wrong thing); any fail exits 1. An ok whose
-write has no line naming the item or row in actions.jsonl of agent-web's audit store (store_dir audit, read on its host) is a fail too.
+write has no line naming the item or row in actions.jsonl of agent-web's audit store (`agent-core store dir audit`, read on its host) is a fail too.
 
 /api/action is read once a page, at load, and kept in localStorage (actbar.js abRead, query.js
 keptWrite), so a fetch wrapped after the load can never show its not-read line: the walk refuses that
@@ -95,9 +95,9 @@ CLAUDE_MODEL = "haiku"
 CLAUDE_ASK, CLAUDE_SAID = "Reply with only the text sum= followed by the sum of 20 and 22 in digits.", "sum=42"
 # A guard on each queue or notes call, so a hung one cannot hold the cleanup.
 CALL_TIMEOUT_S = 60
-# The newest audit lines on agent-web's host, the store path resolved there by store_dir, never spelled. Each
+# The newest audit lines on agent-web's host, the store path resolved there by agent-core, never spelled. Each
 # machine's lines are in its own segments and lead with `{"at":<epoch>`, so a plain sort puts the newest last.
-AUDIT_TAIL = """bash -c '. "$HOME/.local/lib/agent-store.sh" && "$HOME/.local/bin/agent-core" seglog read "$(store_dir audit)/actions.jsonl" | sort | tail -n 2000'"""
+AUDIT_TAIL = '''"$HOME/.local/bin/agent-core" seglog read "$("$HOME/.local/bin/agent-core" store dir audit)/actions.jsonl" | sort | tail -n 2000'''
 
 
 def walk_line(word, control, reason, png):
@@ -175,7 +175,7 @@ class Record:
         # Set before the add, so a signal during it still runs undo, which looks for the item.
         self.added = True
         # With no Claude session id the item records no `sessions:`, so session outcomes never join the caller's
-        # session (its cost, its items) to this throwaway, as settle.sh and plan.sh add for another's work.
+        # session (its cost, its items) to this throwaway.
         rc, out, err = self.run(["env", "-u", "CLAUDE_CODE_SESSION_ID", "agent-queue", "add", "--project", WALK_PROJECT,
                                  "--priority", WALK_FROM, *how,
                                  "--slug", self.slug, "--title", title,
@@ -254,13 +254,12 @@ printf '%s %s %s\\n' "$1" "$2" "$s"
 
 def claude_undo_script(name):
     """sh, on agent-web's host: kill the walk's tmux session (and its claude), remove a parked ledger and
-    lock claude-acct left for it and its scratch dir; exit 1 naming what is still there. Under bash, as
-    agent-store.sh is, whatever sh the host has."""
+    lock claude-acct left for it and its scratch dir; exit 1 naming what is still there. Under bash, whatever
+    sh the host has."""
     q, srv = shlex.quote(name), shlex.quote(CLAUDE_SERVER)
     return "exec bash -c " + shlex.quote(f"""n={q}
 tmux -L {srv} kill-session -t "=$n" 2>/dev/null
-. "$HOME/.local/lib/agent-store.sh"
-p="${{CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}"
+p="${{CLAUDE_ACCT_PARKED_DIR:-$("$HOME/.local/bin/agent-core" store dir parked)}}"
 rm -f "$p/$n" "$p/.lock.$n"
 rm -rf "$HOME/.cache/aw-walk/$n"
 left=""
@@ -306,8 +305,8 @@ class Claude:
             if isinstance(e.code, int):
                 raise
             print(f"agent-web-shot: --walk: could not remove its claude {CLAUDE_SERVER}/{self.name} ({e}): on agent-web's"
-                  f" host run tmux -L {CLAUDE_SERVER} kill-session -t {self.name}, then bash -c '. ~/.local/lib/agent-store.sh;"
-                  f" p=$(store_dir parked); rm -f \"$p/{self.name}\" \"$p/.lock.{self.name}\"'",
+                  f" host run tmux -L {CLAUDE_SERVER} kill-session -t {self.name}, then"
+                  f" p=$(~/.local/bin/agent-core store dir parked); rm -f \"$p/{self.name}\" \"$p/.lock.{self.name}\"",
                   file=sys.stderr)
             return False
         return True

@@ -33,7 +33,7 @@ use crate::reading;
 use crate::sections::{self, Sections};
 use crate::session_actions::{argv, Runner};
 use crate::spend_work::{Classes, Facts};
-use crate::table::{self, Keys, Row, Summary, Val, View};
+use crate::table::{self, Keys, Row, Sum, Summary, Val, View};
 
 mod evals;
 pub use evals::{evals_of, summed, Summed};
@@ -203,16 +203,9 @@ pub struct Direct {
     pub note: &'static str,
 }
 
-/// `now` as a local date in `fmt`: the snapshots are named by local day.
-fn local_date(now: i64, fmt: &str) -> String {
-    chrono::DateTime::from_timestamp(now, 0)
-        .map(|t| t.with_timezone(&chrono::Local).format(fmt).to_string())
-        .unwrap_or_default()
-}
-
-/// The snapshot date (`YYYY-MM-DD`) of the 1st of `now`'s month.
+/// The snapshot date (`YYYY-MM-DD`) of the 1st of `now`'s month: the snapshots are named by local day.
 fn month_first(now: i64) -> String {
-    local_date(now, "%Y-%m-01")
+    crate::text::local_text(now, "%Y-%m-01")
 }
 
 /// `days` oldest first, as `spend_history::read` gives them. A nightly session row is what the
@@ -489,14 +482,13 @@ fn read_burn_card(c: &mut Costs, paths: &Paths, now: i64) {
 /// `tokens` (the tab's two token folds). A file that fails is named in `errors`.
 fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
     let mut errors = vec![];
-    match std::fs::read_to_string(&paths.calls) {
-        Ok(text) => c.calls = calls(&text, now - longest()),
-        Err(e) => errors.push(format!("{}: {e}", paths.calls.display())),
-    }
+    let (text, unread) = crate::fleet::calls_since(&paths.calls, now - longest());
+    c.calls = calls(&text, now - longest());
+    errors.extend(unread);
     c.snapshots = snapshots(&paths.tokens, (longest() / DAY) as usize, &mut errors);
     c.errors.extend(Shown::notes(errors));
     c.tokens = crate::tokens::from_snapshots(&c.snapshots, now);
-    let today = local_date(now, "%Y-%m-%d");
+    let today = fleet_base::clock::local_day(now);
     c.spend_days = crate::spend_history::read(&paths.tokens);
     c.history = crate::spend_history::build(&c.spend_days, &today);
     let (cpu, cpu_err) = crate::service_cpu::read(&paths.cpu);
@@ -691,6 +683,10 @@ impl Row for Slice {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["harness", "model", "project", "kind", "work"];
+    const KEY: &'static [&'static str] = &[
+        "session", "title", "project", "harness", "model", "runner", "kind", "work", "account",
+    ];
+    const SUMS: &'static [(&'static str, Sum)] = &[("cost", Sum::Usd), ("tokens", Sum::Tokens)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -720,9 +716,7 @@ pub fn window_days(c: &Costs, secs: i64) -> Vec<&crate::spend_history::Day> {
     if secs <= DAY {
         return c.live.iter().collect();
     }
-    let oldest = chrono::DateTime::from_timestamp(c.at - secs - DAY, 0)
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .unwrap_or_default();
+    let oldest = fleet_base::clock::day_of((c.at - secs).div_euclid(DAY) - 1);
     c.spend_days
         .iter()
         .rev()
@@ -832,6 +826,18 @@ impl Row for Line {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["model", "runner"];
+    const KEY: &'static [&'static str] = &[
+        "session", "tool", "skill", "kind", "work", "project", "harness", "model", "runner",
+    ];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("sessions", Sum::Count),
+        ("calls", Sum::Count),
+        ("tokens", Sum::Tokens),
+        ("cost", Sum::Usd),
+        ("landed", Sum::Count),
+        ("redo", Sum::Count),
+        ("reverts", Sum::Count),
+    ];
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &Option<String>| s.as_ref().map_or(Val::None, |s| Val::Text(s.clone()));
@@ -1087,9 +1093,7 @@ fn runner_lines(calls: &[Call], since: i64) -> Vec<Line> {
 /// the newest. The nightly writer runs a day behind, so the oldest kept is dated one day before
 /// the window opens; a snapshot older than that is not this window's, however few there are.
 fn in_window(snaps: &[Snapshot], at: i64, secs: i64) -> impl Iterator<Item = &Snapshot> {
-    let oldest = chrono::DateTime::from_timestamp(at - secs - DAY, 0)
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .unwrap_or_default();
+    let oldest = fleet_base::clock::day_of((at - secs).div_euclid(DAY) - 1);
     snaps
         .iter()
         .take((secs / DAY) as usize)
@@ -1456,8 +1460,6 @@ fn order_rows(
     let table = Summary {
         q: filter.q,
         state: String::new(),
-        sort: ord.sort,
-        dir: ord.dir,
         total,
         shown: rows.len(),
         states: Vec::new(),
@@ -1475,9 +1477,7 @@ fn order_rows(
             .into_iter()
             .filter(|f| !f.values.is_empty())
             .collect(),
-        links: vec![],
-        legend: None,
-        pager: None,
+        ..ord
     };
     (rows, shown_usd, table)
 }

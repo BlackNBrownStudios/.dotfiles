@@ -20,8 +20,8 @@ impl Scratch {
         let n = N.fetch_add(1, Ordering::Relaxed);
         let p = std::env::temp_dir().join(format!("fleet-test-{}-{n}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
-        fs::create_dir_all(&p).unwrap();
-        Scratch(p.canonicalize().unwrap())
+        fs::create_dir_all(&p).expect("the temp dir takes a new directory");
+        Scratch(p.canonicalize().expect("the directory was just made"))
     }
 }
 

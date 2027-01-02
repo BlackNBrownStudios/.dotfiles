@@ -15,7 +15,6 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Utc};
 use hub_core::flow::Rail;
 use hub_core::flow::{backlog, items};
 use hub_core::intake_review::{self, Review};
@@ -36,6 +35,7 @@ use crate::pagedraw::Draw;
 use agent_core::fmt::{counted, dur_min, usd};
 
 pub mod acts;
+mod factory;
 mod inbox;
 
 /// What a key on the Flow tab asks the app to do.
@@ -89,6 +89,10 @@ pub struct QueueView {
     pub gates: Option<crate::flowgates::Gates>,
     /// The panel read's gate.
     pub gates_read: crate::app::Read,
+    /// The factory definitions (`hub_core::factory`), None until read; read with the folds.
+    pub factory: Option<hub_core::factory::Factories>,
+    /// The factory read's gate.
+    pub factory_read: crate::app::Read,
     /// The action now running, as "cancel <slug>".
     pub running: Option<String>,
     /// The last action's answer: agent-queue's output, or why it failed.
@@ -96,11 +100,6 @@ pub struct QueueView {
     /// The open detail's history (hub-core item_history): the slug asked for and its read, None
     /// while it reads. A shut detail drops it, so a reopen reads afresh.
     pub history: Option<(String, Option<Result<History, String>>)>,
-}
-
-/// `now` (unix seconds) as the time the rows are measured at.
-fn at(now: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(now, 0).unwrap_or_default()
 }
 
 impl Default for QueueView {
@@ -121,6 +120,8 @@ impl Default for QueueView {
             gates_open: None,
             gates: None,
             gates_read: Default::default(),
+            factory: None,
+            factory_read: Default::default(),
             running: None,
             said: None,
             history: None,
@@ -209,7 +210,7 @@ impl QueueView {
     }
 
     pub fn shown<'a>(&self, q: &'a Queue, now: i64) -> Vec<QueueRow<'a>> {
-        let kept = self.drawn(&q.rows(at(now))).rows;
+        let kept = self.drawn(&q.rows(now)).rows;
         kept.into_iter().map(|(r, _)| r).collect()
     }
 
@@ -515,8 +516,7 @@ fn history(
         ));
     }
     out.extend(h.lines.iter().map(|l| {
-        let when =
-            DateTime::parse_from_rfc3339(&l.at).map_or(l.at.clone(), |d| clock(d.timestamp(), now));
+        let when = hub_core::fleet::ts(&l.at).map_or(l.at.clone(), |t| clock(t, now));
         clip_line(
             Line::from(vec![
                 Span::styled(format!("{when:<12}"), p.dim()),
@@ -615,8 +615,7 @@ fn detail(
         let value = match (&st.at, &st.sha) {
             (_, Some(sha)) => sha.chars().take(10).collect(),
             (Some(at), None) => {
-                let when = chrono::DateTime::parse_from_rfc3339(at.trim())
-                    .map_or(at.clone(), |d| clock(d.timestamp(), now));
+                let when = hub_core::fleet::ts(at.trim()).map_or(at.clone(), |t| clock(t, now));
                 match st.gap_min {
                     Some(g) => format!("{when}  +{}", dur_min(Some(g))),
                     None => when,
@@ -714,7 +713,7 @@ pub fn page(
     // The window's medians are each on the rail state it measures (flow.rs `state_facts`).
     out.push(clip_line(heading("AGENT QUEUE", String::new(), p), w));
     let menu_at = menu_or_status(&mut out, v, p, w);
-    let all = q.rows(at(now));
+    let all = q.rows(now);
     let drawn = v.drawn(&all);
     let rows: Vec<QueueRow> = drawn.rows.iter().map(|(r, _)| *r).collect();
     out.push(clip_line(status(v, &drawn, all.len(), p), w));
@@ -807,8 +806,8 @@ fn menu_or_status(
     Some(at)
 }
 
-/// The folds under the table, CANDIDATES (drawn already, with its selected line) then INBOX; the
-/// selected line's index in `out` when it is in one of them.
+/// The folds under the table, CANDIDATES (drawn already, with its selected line) then INBOX, then
+/// the FACTORY lines; the selected line's index in `out` when it is in one of the folds.
 fn folds(
     out: &mut Vec<Line<'static>>,
     rows: usize,
@@ -831,6 +830,8 @@ fn folds(
     let top = out.len();
     let (lines, inbox_at) = inbox::fold(above, v, p, w);
     out.extend(lines);
+    out.push(Line::raw(""));
+    out.extend(factory::lines(v.factory.as_ref(), p, w));
     cand_at.or(inbox_at.map(|a| a + top))
 }
 
@@ -850,7 +851,7 @@ fn candidates(
         c.shown().iter().map(tasks::candidate_row).collect()
     });
     let shown: Vec<&tasks::Row> = rows.iter().collect();
-    let sec = backlog::section(&shown, None, cands, chrono::Local::now());
+    let sec = backlog::section(&shown, None, cands, agent_core::now());
     let cursor = v.table.sel.checked_sub(above).filter(|i| *i < rows.len());
     let d = Draw {
         p,

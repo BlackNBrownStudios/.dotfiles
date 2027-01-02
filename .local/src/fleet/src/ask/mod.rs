@@ -2,8 +2,7 @@
 //! `show`, `decision`, `answer-names`, `resumable`) and every other verb, each a `store` op (the
 //! judge, the due pass, park, the answer verbs `answer`, `said`, `return`, `cancel`, `released` and
 //! `settle-session`, the delivery verbs `deliver`, `wait-delivered`, `target`, `reopen` and
-//! `reopen-on-answer`, and `post`, `check`, `card` and `trace`); `cli` routes them. What stays
-//! bash in a shared `.local` file is run as a program through `sys::shared`, so it keeps one home.
+//! `reopen-on-answer`, and `post`, `check`, `card` and `trace`); `cli` routes them.
 
 pub mod answer;
 pub mod board;
@@ -25,6 +24,7 @@ pub mod ops;
 pub mod options;
 pub mod pause;
 pub mod post;
+mod prs;
 pub mod relay;
 pub mod reopen;
 pub mod reply;
@@ -35,6 +35,7 @@ pub mod scope;
 pub mod session;
 pub mod settle;
 pub mod settlehook;
+pub mod sheetline;
 pub mod state;
 pub mod sweep;
 pub mod sys;

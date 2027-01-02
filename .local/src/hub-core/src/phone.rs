@@ -22,9 +22,9 @@ use crate::vocab::Vocab;
 use agent_core::fmt::{age, plural};
 
 /// How much of an ask the oldest row keeps: "oldest 13h: " plus this fills one line at 4x4.
-const ASK_MAX: usize = 44;
+const ASK_MAX: usize = 44; // limit(size): bounds one ask shown on the widget
 /// One whole widget line at 4x4: the oldest-ask row's "oldest 13h: " plus `ASK_MAX`.
-const LINE_MAX: usize = 12 + ASK_MAX;
+const LINE_MAX: usize = 12 + ASK_MAX; // limit(size): bounds one widget line
 /// How many projects the needs row names before the rest fold under "+N more".
 const PROJECTS: usize = 3;
 /// How many projects the Done section lists, busiest first, before the last folds the rest under "+N more": the widget is full
@@ -188,8 +188,10 @@ fn etas(state: &Value, now: i64) -> Option<String> {
         .filter(|e| *e >= now)
         .min()
     {
-        let at = chrono::DateTime::from_timestamp(next, 0)?.with_timezone(&chrono::Local);
-        said.push(format!("next done {}", at.format("%H:%M")));
+        said.push(format!(
+            "next done {}",
+            fleet_base::clock::local_clock(next)
+        ));
     }
     (!said.is_empty()).then(|| said.join(", "))
 }
@@ -513,7 +515,7 @@ pub fn build(home: &Home, i: &Inputs) -> Phone {
 /// The project of each PR merged today, from the day-log record (`DAYLOG_DIR`); None when there
 /// is no record yet.
 pub fn merged_today() -> Option<Vec<String>> {
-    let day = chrono::Local::now().format("%F");
+    let day = fleet_base::clock::today();
     merged_in(&crate::boards::daylog_dir().join(format!("{day}.json")))
 }
 

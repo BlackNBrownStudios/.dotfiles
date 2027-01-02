@@ -23,7 +23,7 @@ use crate::display::{Notes, Shown};
 use crate::links::{Kind, Link};
 use crate::schedules::{self, CiRepo, CiState, CiWorkflow, Starts};
 use crate::session_actions::Runner;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 pub mod page;
 
@@ -95,6 +95,8 @@ impl Row for Pipeline {
     ];
     const STATES: &'static [&'static str] = &["all", "red", "amber", "ok", "off"];
     const FACETS: &'static [&'static str] = &["repo", "trigger", "nightly"];
+    const KEY: &'static [&'static str] = &["repo", "pipeline", "file"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("runs", Sum::Count)];
     const LEAD: &'static str = "pipeline";
     const GLANCE: &'static [&'static str] = &["state", "next", "pass"];
     const STATUS: &'static str = "state";
@@ -239,6 +241,8 @@ impl Row for DetailRun {
         &["started", "result", "branch", "event", "title", "took"];
     const STATES: &'static [&'static str] = &["all", "failed", "passed"];
     const FACETS: &'static [&'static str] = &["result", "branch", "event"];
+    const KEY: &'static [&'static str] = &["started", "title", "branch"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("took", Sum::Secs)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["started", "result"];
@@ -288,7 +292,7 @@ pub fn sources(runner: &dyn Runner) -> Sources {
     let home = agent_core::paths::home_or_empty_string();
     let mut s = Sources {
         at: crate::jobs::now(),
-        off: chrono::Local::now().offset().local_minus_utc(),
+        off: fleet_base::clock::gmtoff(agent_core::now()) as i32,
         ..Default::default()
     };
     let state = schedules::state_path(&home);
@@ -842,10 +846,7 @@ mod tests {
     const H: i64 = 3600;
 
     fn iso(t: i64) -> String {
-        chrono::DateTime::from_timestamp(t, 0)
-            .unwrap()
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string()
+        fleet_base::clock::utc_z(t)
     }
 
     /// A finished run `age` seconds ago that took 10 minutes: its path, title, event, branch and

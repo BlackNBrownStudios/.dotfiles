@@ -255,13 +255,22 @@ pub fn ref_forge(
 
 /// The listed forge of an exact tracker slug when this machine has no checkout.
 fn map_forge(repo: &str, map: &Path, hosts: &Hosts) -> Option<String> {
+    let key = map_store_key(repo, map)?;
+    hosts.listed(key.split('/').next()?).then_some(key)
+}
+
+/// The PR-store key of a bare `owner/repo` the project map names as a tracker's `forgejo` repo, as a
+/// queue item records its PR: `host/owner/repo` under the map's `forges.forgejo`. The slug is exact,
+/// since a GitHub mirror may differ from it by case alone. None for any other name, a `forgejo_mirror`
+/// (its PRs are on GitHub) included, or a map that cannot be read.
+pub fn map_store_key(repo: &str, map: &Path) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(map).ok()?).ok()?;
-    let host = v["forges"]["forgejo"].as_str()?;
-    let named = v["trackers"]
+    let host = v["forges"]["forgejo"].as_str().filter(|h| !h.is_empty())?;
+    v["trackers"]
         .as_object()?
         .values()
-        .any(|t| t["forgejo"].as_str() == Some(repo));
-    (named && hosts.listed(host)).then(|| format!("{host}/{repo}"))
+        .any(|t| t["forgejo"].as_str() == Some(repo))
+        .then(|| format!("{host}/{repo}"))
 }
 
 /// The forge `dir` lands on, the one rule agent-land and `project-map forges` share:
@@ -355,7 +364,7 @@ pub fn main_checkout(dir: &str) -> Option<PathBuf> {
 /// Whether `dir` is inside a LINKED worktree. In a main checkout (a submodule's too) `--git-dir`
 /// and `--git-common-dir` are the same path; in a linked one `--git-dir` is `<common>/worktrees/<name>`.
 /// The guard that stops `reap` ever pointing at a main checkout. False for a directory outside any
-/// repo. origin-repo.sh's `is_linked_checkout` stays for its bash users (sessionizer.sh, fleet-dispatch restore.sh), and
+/// repo. origin-repo.sh's `is_linked_checkout` stays for its bash users (sessionizer.sh), and
 /// the cases below are origin_repo.bats's, so the two agree.
 pub fn is_linked_checkout(dir: &str) -> bool {
     let Some(out) = git(
@@ -472,6 +481,27 @@ pub fn checkout_store_key(dir: &str, hosts: &Hosts, state: &Path, map: &Path) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn map_store_key_names_only_a_trackers_own_forgejo_repo() {
+        let root = crate::scratch::Scratch::new("remote-map-key");
+        let map = root.join("map.json");
+        let key = |r: &str| map_store_key(r, &map);
+        std::fs::write(
+            &map,
+            r#"{"forges":{"forgejo":"store.example"},"trackers":{
+                "a":{"github":"O/r","forgejo":"o/r"},
+                "b":{"github":"o/pub","forgejo_mirror":"m/pub"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(key("o/r").as_deref(), Some("store.example/o/r"));
+        for other in ["O/r", "o/pub", "m/pub", "o/none", "store.example/o/r", ""] {
+            assert_eq!(key(other), None, "{other}");
+        }
+        std::fs::write(&map, r#"{"trackers":{"a":{"forgejo":"o/r"}}}"#).unwrap();
+        assert_eq!(key("o/r"), None, "no store host");
+        assert_eq!(map_store_key("o/r", &root.join("none.json")), None);
+    }
 
     #[test]
     fn a_qualified_pr_keeps_its_host_without_a_checkout_and_an_unknown_host_is_unread() {

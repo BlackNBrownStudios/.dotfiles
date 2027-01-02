@@ -156,7 +156,15 @@ fn agent_may_not(env: &Env, ask: &Ask, f: &Path, id: &str, said: &str) -> Option
         ));
     }
     let mine = agent_refused(env, ask, f, said)?;
-    Some((EX_REFUSED, format!("agent-ask: {id} needs the human ({mine}); it stays pending for them (agent-ask recommend {id} <option> sets your pick; if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof)")))
+    let hint = if ask.get("options").is_empty() {
+        format!("if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof")
+    } else {
+        format!("agent-ask recommend {id} <option> sets your pick")
+    };
+    Some((
+        EX_REFUSED,
+        format!("agent-ask: {id} needs the human ({mine}); it stays pending for them ({hint})"),
+    ))
 }
 
 /// Queue a human answer beside the judge's or a hold's. One while the judge's own delivery still
@@ -485,7 +493,7 @@ pub(crate) fn setting(env: &Env, id: &str, words: &[String], board: bool) -> Res
     }
     // As the bash ran it: stdin inherited and stdout on stderr live, so a prompt or a slow change
     // shows as it happens.
-    if fleet_base::status(run.stdout(std::io::stderr())).is_ok_and(|s| s.success()) {
+    if fleet_base::succeeds(run.stdout(std::io::stderr())) {
         return Ok(());
     }
     Err(format!("{refused} (above)"))

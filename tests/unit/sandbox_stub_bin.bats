@@ -8,9 +8,9 @@ setup() {
   sandbox_init basic
 }
 
-@test "every shared stub and repo bin the sandbox copies is executable in the checkout, so the copy needs no chmod" {
+@test "every shared stub the sandbox copies is executable in the checkout, so the copy needs no chmod" {
   local f
-  for f in "$REPO_ROOT"/tests/helpers/stubs/* "${SANDBOX_REPO_BINS[@]/#/$REPO_ROOT/.local/bin/}"; do [ -x "$f" ] || fail "$f is not executable: git update-index --chmod=+x"; done
+  for f in "$REPO_ROOT"/tests/helpers/stubs/*; do [ -x "$f" ] || fail "$f is not executable: git update-index --chmod=+x"; done
 }
 
 @test "stub_bin replaces a link and never writes through it" {
@@ -32,16 +32,6 @@ setup() {
   run two; assert_output 2
   stub_bin three 'echo 3'
   run three; assert_output 3
-}
-
-# cp puts a whole Rust front in every test's sandbox, and bats keeps each one in the 1 GB /tmp until the run ends:
-# settings as a front in this list filled every full-suite shard (run 52781732424, #7554). A front is laid out by
-# sandbox_split_tool, one hard-linked copy a run.
-@test "no repo bin the sandbox copies is a link to a built Rust front" {
-  local b
-  for b in "${SANDBOX_REPO_BINS[@]}"; do
-    [[ $(readlink "$REPO_ROOT/.local/bin/$b" 2>/dev/null) != ../src/target/* ]] || fail "$b is a Rust front: lay it out with sandbox_split_tool $b shared, not SANDBOX_REPO_BINS"
-  done
 }
 
 @test "the settings front is a launcher in the sandbox, so restubbing it never writes through to the binary" {

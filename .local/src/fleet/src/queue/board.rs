@@ -33,6 +33,8 @@ pub struct Row {
     pub profile: String,
     /// The local day it was filed, `YYYY-MM-DD`.
     pub filed: String,
+    /// The queue item it is the row of: its last `item: <slug>` detail, empty with none.
+    pub item: String,
 }
 
 impl Row {
@@ -53,6 +55,8 @@ pub struct Board {
     pub later: Vec<Row>,
     /// The raw lines waiting in the outbox or a project's inbox.
     pub inbox: Vec<String>,
+    /// The queue item each of those lines is to be the row of (`.item`), for the lines that name one.
+    pub inbox_items: Vec<String>,
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -62,18 +66,15 @@ fn text(v: &Value, key: &str) -> String {
     }
 }
 
-fn row_tags(v: &Value) -> Vec<String> {
+/// Feed row `v`'s tags as written (`.tags_cased`, else `.tags`): an ask id keeps its case, so a gate read
+/// from the lowercased `.tags` names an ask that does not exist.
+pub(super) fn row_tags(v: &Value) -> Vec<&str> {
     let tags = match v.get("tags_cased") {
         Some(Value::Null | Value::Bool(false)) | None => v.get("tags"),
         t => t,
     };
-    tags.map(|t| {
-        t.items()
-            .iter()
-            .filter_map(|x| x.as_str().map(String::from))
-            .collect()
-    })
-    .unwrap_or_default()
+    tags.map(|t| t.items().iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
 }
 
 /// The first `goal:` line of a row's details or an item's body, without the word; empty when none.
@@ -89,6 +90,10 @@ fn row(v: &Value) -> Row {
         .map(|d| d.items().iter().map(Value::text).collect::<Vec<_>>())
         .unwrap_or_default();
     let goal = goal_of(details.iter().map(String::as_str)).to_string();
+    let item = (details.iter().rev())
+        .find_map(|d| d.strip_prefix("item: "))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
     let brief = std::iter::once(text(v, "text"))
         .chain(details)
         .collect::<Vec<_>>()
@@ -105,7 +110,7 @@ fn row(v: &Value) -> Row {
             Some(Value::Null) | None => None,
             Some(x) => Some(x.text()),
         },
-        tags: row_tags(v),
+        tags: row_tags(v).into_iter().map(String::from).collect(),
         title: text(v, "text"),
         brief,
         goal,
@@ -114,6 +119,7 @@ fn row(v: &Value) -> Row {
         owner: text(v, "owner"),
         profile: text(v, "profile"),
         filed: text(v, "filed"),
+        item,
     }
 }
 
@@ -141,6 +147,12 @@ pub fn of_value(v: &Value) -> Board {
             .get("inbox")
             .and_then(|i| i.get("lines"))
             .map(|l| l.items().iter().map(|x| text(x, "raw")).collect())
+            .unwrap_or_default(),
+        inbox_items: v
+            .get("inbox")
+            .and_then(|i| i.get("lines"))
+            .map(|l| l.items().iter().map(|x| text(x, "item")).collect())
+            .map(|l: Vec<String>| l.into_iter().filter(|i| !i.is_empty()).collect())
             .unwrap_or_default(),
     }
 }
@@ -190,6 +202,14 @@ pub fn open_tags(b: &Board) -> Vec<String> {
 /// queue item a session's follow-up came from. The state of an `#outbox/<slug>` gate.
 pub fn outbox_writers(b: &Board) -> BTreeSet<String> {
     b.inbox.iter().flat_map(|l| line_writers(l)).collect()
+}
+
+/// Whether a row is on its way to the item `slug`: a line waiting for triage names it (`item: <slug>`), or
+/// an open row does that triage filed and has not linked yet. Read with `--waiting` ([`read_live`]), since a
+/// gated row is filed there.
+pub fn row_coming(b: &Board, slug: &str) -> bool {
+    b.inbox_items.iter().any(|i| i == slug)
+        || (b.rows.iter().chain(&b.waiting)).any(|r| r.open() && r.item == slug)
 }
 
 /// The tag that marks an outbox line the blocker of the row its session returned on it
@@ -471,6 +491,23 @@ esac"#,
             ("fix(x): y", "2026-12-21", "g h")
         );
         assert!(rows_state("/no/such/notes", &["a-1".into()]).unread);
+    }
+
+    #[test]
+    fn a_row_is_coming_from_a_waiting_line_or_an_open_row_that_names_the_item() {
+        let b = parse(
+            r#"{"rows":[{"id":"a-1","state":"open","details":["item: quoted","item: filed"]},
+                        {"id":"a-2","state":"done","details":["item: closed"]}],
+                "waiting":[{"id":"a-3","state":"open","details":["item: gated"]}],
+                "inbox":{"lines":[{"raw":"- [ ] x","item":"lined"},{"raw":"- [ ] y"}]}}"#,
+        )
+        .unwrap();
+        for s in ["filed", "gated", "lined"] {
+            assert!(row_coming(&b, s), "{s}");
+        }
+        for s in ["quoted", "closed", "none", ""] {
+            assert!(!row_coming(&b, s), "{s}");
+        }
     }
 
     #[test]

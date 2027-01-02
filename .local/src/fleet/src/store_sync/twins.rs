@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::process::{Command, Stdio};
 
-use super::{lines_of, Ctx};
+use super::Ctx;
 use crate::text::records;
 
 /// What a merge left to fast-forward to after its twins and requeues (`None`: a requeue it could not keep, so no
@@ -360,8 +360,8 @@ fn drop_twins(ctx: &Ctx, rf: &str, tree: &str, twins: &[String], msg: &str) -> O
 /// `(side, file name)` for each item `tree` holds in running/ that one side (HEAD or `rf`) requeued after the other
 /// side's run started: its queued copy's `requeued:` is later than that running copy's `started:` (both
 /// agent-queue's fixed-width UTC, so the strings sort by time). The requeue ended that run. A start after a requeue
-/// has the later stamp, so it stays. So does a run resumed since the base held the item in review: a resume keeps
-/// its first `started:`, and the requeue was of the item in review, not of that run.
+/// has the later stamp, so it stays. So does a run resumed or reopened since the base held the item in review/ or
+/// done/: it keeps its first `started:`, and the requeue was of the item there, not of that run (ar-13548).
 fn requeued_runs(ctx: &Ctx, tree: &str, rf: &str, mb: &str) -> Vec<(String, String)> {
     let running = item_names(ctx, tree, "running");
     let mut out = Vec::new();
@@ -373,12 +373,21 @@ fn requeued_runs(ctx: &Ctx, tree: &str, rf: &str, mb: &str) -> Vec<(String, Stri
             if at.is_empty() || st.is_empty() || at <= st {
                 continue;
             }
-            if mb.is_empty() || !ctx.exists(&format!("{mb}:queue/review/{n}")) {
+            if mb.is_empty() || !past_run(ctx, mb, n) {
                 out.push((side.to_string(), n.clone()));
             }
         }
     }
     out
+}
+
+/// `rev` holds the item file `n` in review/ or done/.
+fn past_run(ctx: &Ctx, rev: &str, n: &str) -> bool {
+    ctx.exists(&format!("{rev}:queue/review/{n}"))
+        || ctx
+            .paths(rev, "queue/done")
+            .iter()
+            .any(|p| base_name(p) == n)
 }
 
 /// The queue file names `rev` holds in that open state.
@@ -489,7 +498,7 @@ fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<Strin
 }
 
 /// `out`'s lines less each header (before the first `---`) a requeue drops that `q`'s header does not hold.
-fn drop_headers(q: &[u8], out: &[u8]) -> Vec<u8> {
+pub(super) fn drop_headers(q: &[u8], out: &[u8]) -> Vec<u8> {
     let key = |l: &[u8]| {
         l.iter()
             .position(|c| *c == b':')
@@ -584,13 +593,6 @@ fn keep_requeues(
     ctx.text(&["write-tree"], i).filter(|t| !t.is_empty())
 }
 
-/// The answer lines of `settle`: the merge to fast-forward to (empty for none), then each dropped copy.
-pub fn settle_lines(merged: Option<String>, dropped: Vec<String>) -> Vec<u8> {
-    let mut all = vec![merged.unwrap_or_default()];
-    all.extend(dropped);
-    lines_of(&all.iter().map(String::as_str).collect::<Vec<_>>())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,11 +640,5 @@ mod tests {
             drop_headers(q, out),
             b"slug: x\nrequeued: 2026-12-22T05:00:00Z\nhost: a\nopen_pr: 4\n---\nsession: in body\n".to_vec()
         );
-    }
-
-    #[test]
-    fn the_answer_is_the_merge_then_the_drops() {
-        assert_eq!(settle_lines(Some("c".into()), vec!["p".into()]), b"c\np\n");
-        assert_eq!(settle_lines(None, vec![]), b"\n");
     }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agentctl-steps: one runner's steps run in order, each records its own outcome in its own state
 # dir, and the runner's word is the worst step's. The steps are stubs on PATH that declare an
-# outcome the way the real ones do (proof_runner_outcome under $AGENTCTL_NAME), or declare none.
+# outcome the way the real ones do (`agent-core proof runner-outcome` under $AGENTCTL_NAME), or declare none.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -14,9 +14,8 @@ setup() {
   # say <word> [words] [exit]: declares <word> (none for "-"), logs its step name, exits <exit>.
   cat > "$SANDBOX/bin/say" <<EOF
 #!/usr/bin/env bash
-. "$REPO_ROOT/.local/lib/agent-proof.sh"
 echo "\$AGENTCTL_NAME" >> "\$ORDER"
-[ "\$1" = - ] || proof_runner_outcome "\$1" "\${2:-}"
+[ "\$1" = - ] || agent-core proof runner-outcome "\$1" "\${2:-}"
 exit "\${3:-0}"
 EOF
   chmod +x "$SANDBOX/bin/say"

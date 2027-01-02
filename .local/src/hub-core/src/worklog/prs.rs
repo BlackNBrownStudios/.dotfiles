@@ -7,7 +7,7 @@ use agent_core::board_feed;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use chrono::{DateTime, TimeZone};
+use jiff::tz::TimeZone;
 use serde_json::Value;
 
 use super::Gathered;
@@ -16,6 +16,7 @@ use crate::display::Shown;
 use crate::queue::{self, Item};
 use crate::session_actions::Runner;
 use crate::tasks::{self, Row};
+use crate::text::zone_text;
 
 /// One PR from a day-log record.
 struct Pr {
@@ -41,13 +42,8 @@ fn url_key(url: &str) -> Option<String> {
 }
 
 /// A time as local `YYYY-MM-DDTHH:MM`.
-fn local<Tz: TimeZone>(ts: &str, tz: &Tz) -> Option<String>
-where
-    Tz::Offset: std::fmt::Display,
-{
-    DateTime::parse_from_rfc3339(ts.trim())
-        .ok()
-        .map(|t| t.with_timezone(tz).format("%Y-%m-%dT%H:%M").to_string())
+fn local(ts: &str, tz: &TimeZone) -> Option<String> {
+    crate::fleet::ts(ts.trim()).map(|t| zone_text(t, tz, "%Y-%m-%dT%H:%M"))
 }
 
 /// An open PR's CI: that it is a draft, else its checks' state.
@@ -88,10 +84,7 @@ fn state_row(v: &Value, open: bool, time: impl Fn(&str) -> Option<String>) -> Ro
     }
 }
 
-fn pr_of<Tz: TimeZone>(v: &Value, open: bool, tz: &Tz) -> Option<Pr>
-where
-    Tz::Offset: std::fmt::Display,
-{
+fn pr_of(v: &Value, open: bool, tz: &TimeZone) -> Option<Pr> {
     let url = v["url"].as_str()?;
     let key = url_key(url)?;
     let number = key.rsplit_once('#')?.1.to_string();
@@ -165,10 +158,7 @@ fn claimed(word: &str, project: &str, by_number: &HashMap<&str, Vec<&Pr>>) -> Op
 }
 
 /// The rows of the PRs none of `items` claims, from day-log's records, oldest first.
-fn unclaimed<Tz: TimeZone>(items: &[Item], days: &[(String, Value)], tz: &Tz) -> Vec<Row>
-where
-    Tz::Offset: std::fmt::Display,
-{
+fn unclaimed(items: &[Item], days: &[(String, Value)], tz: &TimeZone) -> Vec<Row> {
     let list = |v: &Value, key: &str, open: bool| -> Vec<Pr> {
         let listed = v[key].as_array().into_iter().flatten();
         listed.filter_map(|p| pr_of(p, open, tz)).collect()
@@ -210,10 +200,7 @@ fn reach(tasks: &[Row], days: &[(String, Value)]) -> Option<Shown> {
     (!from.is_empty()).then(|| Shown::note_kept(&from.join(", ")))
 }
 
-fn gather<Tz: TimeZone>(items: &[Item], days: &[(String, Value)], tz: &Tz) -> Gathered
-where
-    Tz::Offset: std::fmt::Display,
-{
+fn gather(items: &[Item], days: &[(String, Value)], tz: &TimeZone) -> Gathered {
     debug_assert!(days.is_sorted_by_key(|(d, _)| d));
     let mut rows = tasks::finished(items);
     let reach = reach(&rows, days);
@@ -242,7 +229,7 @@ pub fn read(runner: &dyn Runner, daylog: &Path) -> Gathered {
     }
     Gathered {
         errors: Shown::notes(errors),
-        ..gather(&items, &days, &chrono::Local)
+        ..gather(&items, &days, &TimeZone::system())
     }
 }
 
@@ -252,7 +239,6 @@ mod tests {
     use crate::queue::State;
     use crate::table::View;
     use crate::worklog::{within, Window};
-    use chrono::Utc;
     use serde_json::json;
 
     const AT: &str = "2026-11-08T09:30:00Z";
@@ -280,14 +266,18 @@ mod tests {
     }
 
     fn lone(items: &[Item], days: &[(String, Value)]) -> Vec<String> {
-        let rows = unclaimed(items, days, &Utc);
+        let rows = unclaimed(items, days, &TimeZone::UTC);
         rows.into_iter().filter_map(|r| r.pr_ref).collect()
     }
 
     #[test]
     fn an_item_claims_its_pr_and_a_pr_nobody_claims_gets_its_own_row() {
         let days = merged(&[pr(".dotfiles", 7), pr(".dotfiles", 8)]);
-        let g = gather(&[item(State::Done, "p", "kb/.DOTFILES#7")], &days, &Utc);
+        let g = gather(
+            &[item(State::Done, "p", "kb/.DOTFILES#7")],
+            &days,
+            &TimeZone::UTC,
+        );
         assert_eq!(g.rows.len(), 2);
         let r = &g.rows[1];
         assert_eq!(r.pr_ref.as_deref(), Some(".dotfiles#8"));
@@ -347,7 +337,7 @@ mod tests {
         let mut late = pr("r", 3);
         late["merged_at"] = json!("2026-11-09T09:30:00Z");
         let day = json!({"merged": [pr("r", 2), late], "open": [open]});
-        let rows = unclaimed(&[], &[("2026-11-09".into(), day)], &Utc);
+        let rows = unclaimed(&[], &[("2026-11-09".into(), day)], &TimeZone::UTC);
         let sorted = |dir: &str| -> Vec<String> {
             let view = View::new::<Row>("", "", "finished", dir);
             let kept = view.apply(&rows);
@@ -370,7 +360,7 @@ mod tests {
                 json!({"merged": [pr("r", 3)], "open": [pr("r", 3), draft, red]}),
             ),
         ];
-        let rows = unclaimed(&[], &days, &Utc);
+        let rows = unclaimed(&[], &days, &TimeZone::UTC);
         let said: Vec<_> = rows
             .iter()
             .map(|r| (r.pr_ref.as_deref().unwrap(), r.ci.as_deref()))

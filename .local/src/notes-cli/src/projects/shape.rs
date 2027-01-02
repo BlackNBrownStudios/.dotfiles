@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::agent_sheet::Lane;
+use agent_core::day::{self, Day};
 
 /// The `archived/` sibling of the current-projects dir.
 pub(super) fn archived_dir(p: &Profile) -> Option<PathBuf> {
@@ -423,7 +424,7 @@ fn sheet_findings(name: &str, content: &str, tree: &crate::epics::Index) -> Vec<
     for f in row_findings(content, false) {
         out.push(format!("{label} {f}"));
     }
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     out.extend(untriaged_finding(content, today).map(|f| format!("{label} {f}")));
     out.extend(row_count_findings(label, content));
     let mut owners = Owners::default();
@@ -627,6 +628,7 @@ pub(crate) fn want_channel(s: &str) -> anyhow::Result<&'static str> {
 }
 
 /// A title longer than this belongs on a detail line under the row.
+// limit(size): one title on a board line; the rest goes on a detail line, no work waits on it
 pub(crate) const TITLE_MAX: usize = 80;
 
 /// Does `text` open with a well-formed `type(area): ` (notes-cli docs/board.md, "The task row")?
@@ -803,7 +805,7 @@ pub(crate) fn unrank_epic(old: &str, new: String) -> String {
 /// The sheet's open rows with no priority. No writer defaults one, so an untagged row is one
 /// nobody has ranked yet, and the nightly triage gives it one the same day.
 /// A doctor finding, never a write refusal: a row may be added untagged.
-pub(crate) fn untriaged_finding(content: &str, today: chrono::NaiveDate) -> Option<String> {
+pub(crate) fn untriaged_finding(content: &str, today: Day) -> Option<String> {
     let (mut rows, mut old) = (Vec::new(), 0);
     for (i, line) in content.lines().enumerate() {
         // An epic is never untriaged: it ranks as its most urgent open row.

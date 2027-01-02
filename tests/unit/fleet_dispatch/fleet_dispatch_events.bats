@@ -117,32 +117,32 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
 
 @test "the events unit's stop starts it again only for an event written after its run began, on a run that exited 0 (ar-11126)" {
   # fleet-dispatch-events.path drops a write while the unit runs; serve-events reads until none is left, so this
-  # covers one written after its last read. Its ExecStartPre marks the run (dispatch_events_mark).
+  # covers one written after its last read. Its ExecStartPre marks the run (dispatch-wake events-mark).
   export AGENTCTL_INBOX="$SANDBOX/inbox"
   stub agentctl 'echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"'
-  hook() { EXIT_CODE=exited EXIT_STATUS=${2:-0} bash -c '. "$1/.local/lib/dispatch-wake.sh"; "$2"' _ "$REPO_ROOT" "$1"; }
+  hook() { EXIT_CODE=exited EXIT_STATUS=${2:-0} agent-core dispatch-wake "$1"; }
   mkdir -p "$AGENT_QUEUE_DIR/events"
   printf 'start\told\n' > "$AGENT_QUEUE_DIR/events/old.start"
   touch -d '-1 minute' "$AGENT_QUEUE_DIR/events/old.start"
-  hook dispatch_events_mark
+  hook events-mark
   # Negative control: an event the run could not take is older than its mark, so the stop starts nothing.
-  run hook dispatch_events_rewake
+  run hook events-rewake
   assert_success
   assert_not_called 'agentctl start fleet-dispatch-events --no-block'
   printf 'start\tnew\n' > "$AGENT_QUEUE_DIR/events/new.start"
   touch -d '+1 minute' "$AGENT_QUEUE_DIR/events/new.start"
   # Negative control: a start ExecCondition skipped exits non-zero, so it never starts itself in a loop.
-  hook dispatch_events_mark
-  run hook dispatch_events_rewake 1
+  hook events-mark
+  run hook events-rewake 1
   assert_success
   assert_not_called 'agentctl start fleet-dispatch-events --no-block'
   # Negative control: each stop removes the mark, so a later stop with no ExecStartPre (a skipped start whose
   # EXIT_* read exited 0) starts nothing.
-  run hook dispatch_events_rewake
+  run hook events-rewake
   assert_success
   assert_not_called 'agentctl start fleet-dispatch-events --no-block'
-  hook dispatch_events_mark
-  run hook dispatch_events_rewake
+  hook events-mark
+  run hook events-rewake
   assert_success
   assert_output --partial 'dispatch_events_rewake: new.start was written after the last read'
   assert_called 'agentctl start fleet-dispatch-events --no-block'

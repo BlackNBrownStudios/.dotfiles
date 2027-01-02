@@ -366,8 +366,13 @@ impl App {
                 self.pipe_src = Some(*s);
                 self.build_pipes();
             }
-            Msg::BuildDetail(gen, d) => {
-                if let Some(p) = self.ci.detail.as_mut().filter(|p| p.gen == gen) {
+            Msg::BuildDetail(generation, d) => {
+                if let Some(p) = self
+                    .ci
+                    .detail
+                    .as_mut()
+                    .filter(|p| p.generation == generation)
+                {
                     p.read = Some(*d);
                 }
             }
@@ -470,9 +475,13 @@ impl App {
                     self.read_jobs();
                 }
             }
-            Msg::Log(gen, text) => {
+            Msg::Log(generation, text) => {
                 let logs = [self.jv.log.as_mut(), self.ci.log.as_mut()];
-                if let Some(l) = logs.into_iter().flatten().find(|l| l.gen == gen) {
+                if let Some(l) = logs
+                    .into_iter()
+                    .flatten()
+                    .find(|l| l.generation == generation)
+                {
                     l.text = Some(text);
                 }
             }
@@ -537,6 +546,7 @@ impl App {
             }
             Msg::Inbox(r) => self.got_inbox(*r),
             Msg::Gates(link, g) => self.got_gates(link, *g),
+            Msg::Factory(f) => self.got_factory(*f),
             Msg::ItemHistory(h) => self.qv.read_history(h.0, h.1),
             Msg::Candidates(c) => {
                 self.candidates = Some(c);

@@ -239,7 +239,7 @@ held_adds() { find "$HELD_ADDS" -type f 2>/dev/null | wc -l; }
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
   assert_failure
   assert_output --partial 'never proposed'
-  # A dry run posts no ask. A real one posts one approval ask whose approve runs plan-epic-answer, and a
+  # A dry run posts no ask. A real one posts one approval ask whose approve runs agent-queue plan-epic-answer, and a
   # second add finds it pending and posts none (2026-11-30: such a plan was parked in improvements.md).
   printf '#!/usr/bin/env bash\necho "$*" >> "%s/ask.log"\necho AbC123\n' "$SANDBOX" > "$SANDBOX/ask-stub"
   chmod +x "$SANDBOX/ask-stub"
@@ -249,9 +249,9 @@ held_adds() { find "$HELD_ADDS" -type f 2>/dev/null | wc -l; }
   assert_failure
   assert_output --partial 'ask AbC123 asks the human to approve it'
   grep -q -- "post --project level --kind approval" "$SANDBOX/ask.log"
-  grep -qF -- "--resume run: plan-epic-answer $SANDBOX/my-plan.md level" "$SANDBOX/ask.log"
+  grep -qF -- "--resume run: agent-queue plan-epic-answer $SANDBOX/my-plan.md level" "$SANDBOX/ask.log"
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/level"
-  printf 'id: XyZ789\nstatus: answered\nkind: approval\nresume: run: plan-epic-answer %s level\nquestion: Approve?\n' "$SANDBOX/my-plan.md" > "$AGENT_ASK_ROOT/level/XyZ789.md"
+  printf 'id: XyZ789\nstatus: answered\nkind: approval\nresume: run: agent-queue plan-epic-answer %s level\nquestion: Approve?\n' "$SANDBOX/my-plan.md" > "$AGENT_ASK_ROOT/level/XyZ789.md"
   : > "$SANDBOX/ask.log"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   assert_output --partial 'ask XyZ789 asks the human'
@@ -338,7 +338,7 @@ held_adds() { find "$HELD_ADDS" -type f 2>/dev/null | wc -l; }
   ! grep -qF 'ptask level add' "$NOTES_FIXTURE/calls.log"
   # an ask that stands for the plan decides it: one the human answered drop is never proposed over
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/level"
-  printf 'id: XyZ789\nstatus: answered\nkind: approval\nanswer: drop\nresume: run: plan-epic-answer %s level\nquestion: Approve?\n' "$SANDBOX/my-plan.md" > "$AGENT_ASK_ROOT/level/XyZ789.md"
+  printf 'id: XyZ789\nstatus: answered\nkind: approval\nanswer: drop\nresume: run: agent-queue plan-epic-answer %s level\nquestion: Approve?\n' "$SANDBOX/my-plan.md" > "$AGENT_ASK_ROOT/level/XyZ789.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   assert_failure 1
   ! grep -qF 'ptask level add' "$NOTES_FIXTURE/calls.log"
@@ -366,7 +366,7 @@ held_adds() { find "$HELD_ADDS" -type f 2>/dev/null | wc -l; }
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/level"
-  ask_file() { printf 'id: %s\nstatus: %s\nkind: approval\nresume: run: plan-epic-answer %s level\nquestion: Approve?\n' "$1" "$2" "$3" > "$AGENT_ASK_ROOT/level/$1.md"; }
+  ask_file() { printf 'id: %s\nstatus: %s\nkind: approval\nresume: run: agent-queue plan-epic-answer %s level\nquestion: Approve?\n' "$1" "$2" "$3" > "$AGENT_ASK_ROOT/level/$1.md"; }
   ask_file Pend01 pending "$SANDBOX/my-plan.md"
   ask_file Answ01 answered "$SANDBOX/my-plan.md"
   ask_file Othr01 pending "$SANDBOX/other-plan.md"

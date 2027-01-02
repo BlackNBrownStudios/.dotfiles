@@ -5,7 +5,7 @@
 //! describes it once (`section`): hub-tui `pagedraw.rs` and agent-web `page.js` draw it.
 
 use crate::display::Shown;
-use crate::table::{Row, Summary, Val};
+use crate::table::{Row, Sum, Summary, Val};
 use crate::view::{Cell, Col, Head, Part, Row as ViewRow, Section, Table, Tone};
 use crate::vocab::Level;
 use serde_json::Value;
@@ -95,6 +95,8 @@ impl Row for BenchSession {
     ];
     const STATES: &'static [&'static str] = &["all", "merged", "stalled", "red"];
     const FACETS: &'static [&'static str] = &["phase"];
+    const KEY: &'static [&'static str] = &["name", "session"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("prs", Sum::Count), ("reds", Sum::Count)];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["phase", "prs", "working"];
     const LEGEND: &'static [(&'static str, &'static str)] = &[

@@ -146,7 +146,7 @@ function runDetail(r, o, folds) {
   const own = o === runst ? "run" : "bld";
   const log = o.log && o.log.key === bldKey(r) ? `<pre class="joblog">${esc(o.log.text)}</pre>` : "";
   if (!sections) {
-    const note = read && read.err ? `<div class="cline down">${esc(read.err)}</div>` : `<div class="cline">Loading jobs...</div>`;
+    const note = read && read.err ? errPanel(read.err) : `<div class="cline">Loading jobs...</div>`;
     return `<div class="sdet" data-own="${own}"><div class="muted">${esc(shownFull(r.title) || r.workflow)}</div>${note}${log}</div>`;
   }
   // The table of the Jobs section is this owner's own tab (its bar and repaint).
@@ -368,8 +368,8 @@ function suiteDetail(key, n) {
 }
 
 function casesBody(d) {
-  const lines = d.cases.map((t) => `<div class="cline">${statePill(t.result, t.level)} ${dotted(t.name)} <span class="muted">${testTime(t.time)}</span>` +
-    (t.message ? `<pre class="joblog">${esc(t.message)}</pre>` : "") + `</div>`).join("");
+  const lines = d.cases.map((t) => stateLine(statePill(t.result, t.level), `${dotted(t.name)} <span class="muted">${testTime(t.time)}</span>` +
+    (t.message ? `<pre class="joblog">${esc(t.message)}</pre>` : ""))).join("");
   return lines || `<div class="muted">${d.table.total ? "No test matches." : "No tests in this suite."}</div>`;
 }
 
@@ -484,7 +484,7 @@ function flkBody(f) {
 // Under the table: the gate's false-red rate over the policy window against its budget, then when
 // the score was written (none when the file did not parse). A file from before the window was scored has no gate line.
 function flkFoot(f) {
-  const gate = f.gate ? `<div class="cline ${levelClass(f.gate.level)}">${esc(f.gate.says)}</div>` : "";
+  const gate = !f.gate ? "" : f.gate.level === "bad" ? errPanel(f.gate.says) : `<div class="cline">${esc(f.gate.says)}</div>`;
   return gate + (f.scored ? `<div class="cline muted">scored ${ago(f.scored)} ago, ${f.cases.toLocaleString("en-US")} cases in ${esc(f.repo)}</div>` : "");
 }
 

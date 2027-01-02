@@ -166,7 +166,7 @@ impl App {
             .map(|f| {
                 f.sprint_rows(
                     Some((&profile, &project)),
-                    chrono::Local::now().naive_local(),
+                    jiff::ZonedDateTime::now().datetime(),
                 )
                 .into_iter()
                 .map(|r| r.version)
@@ -194,7 +194,7 @@ impl App {
         if self.pv.across.is_some() {
             return;
         }
-        let now = chrono::Local::now().naive_local();
+        let now = jiff::ZonedDateTime::now().datetime();
         let (open, note) = match &self.tasks {
             None => return,
             Some(Ok(f)) => (
@@ -269,7 +269,7 @@ impl App {
                 let l = hub_core::stages::read(
                     runner.as_ref(),
                     &hub_core::stages::Paths::from_env(),
-                    chrono::Local::now(),
+                    agent_core::now(),
                 );
                 let _ = tx.send(Msg::Ladder(Box::new(l)));
             });
@@ -407,7 +407,7 @@ impl App {
             }
             let (tx, runner) = (self.tx.clone(), self.runner.clone());
             std::thread::spawn(move || {
-                let now = chrono::Utc::now().timestamp();
+                let now = agent_core::now();
                 let r = hub_core::app_status::read(runner.as_ref(), &project, now);
                 let _ = tx.send(Msg::AppStatus(project, Box::new(r)));
             });
@@ -921,7 +921,7 @@ impl App {
         if self.outbox_read.want() {
             let tx = self.tx.clone();
             let runner = self.runner.clone();
-            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+            let today = fleet_base::clock::today();
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Outbox(Box::new(hub_core::outbox::read(
                     runner.as_ref(),
@@ -954,7 +954,7 @@ impl App {
         if self.reports_read.want() {
             let tx = self.tx.clone();
             let runner = self.runner.clone();
-            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+            let today = fleet_base::clock::today();
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Reports(Box::new(hub_core::reports::read(
                     runner.as_ref(),
@@ -1358,7 +1358,7 @@ impl App {
             state,
             self.queue.as_ref(),
             &l.flows,
-            chrono::Utc::now(),
+            agent_core::now(),
         )
     }
 
@@ -1487,9 +1487,9 @@ impl App {
     pub(super) fn read_log(&mut self, r: LogRef) {
         let tx = self.tx.clone();
         let paths = self.paths.clone();
-        let gen = self.log_gen;
+        let generation = self.log_gen;
         std::thread::spawn(move || {
-            let _ = tx.send(Msg::Log(gen, jobs::read_log(&paths, &r)));
+            let _ = tx.send(Msg::Log(generation, jobs::read_log(&paths, &r)));
         });
     }
 }

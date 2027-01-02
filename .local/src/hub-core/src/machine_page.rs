@@ -6,7 +6,6 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 
-use chrono::{Local, TimeZone};
 use serde::Serialize;
 
 use crate::alerts::Alert;
@@ -20,7 +19,7 @@ use crate::links::{Kind, Link};
 use crate::machines::Machine;
 use crate::run_detail;
 use crate::session_page::Part;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 use crate::workload::{self, HostSpace};
 
 /// What the page says for a name the Machines table does not have.
@@ -95,6 +94,8 @@ impl Row for SlotUse {
     const COLUMNS: &'static [&'static str] = &["slot", "now", "job", "cores", "mem"];
     const STATES: &'static [&'static str] = &["all", "busy", "idle", "starting", "reserved", "off"];
     const FACETS: &'static [&'static str] = &["now"];
+    const KEY: &'static [&'static str] = &["slot"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("cores", Sum::Count), ("mem", Sum::Bytes)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "slot";
     const GLANCE: &'static [&'static str] = &["now", "cores", "mem"];
@@ -139,6 +140,8 @@ impl Row for RecentJob {
         &["started", "repo", "job", "runner", "conclusion", "took"];
     const STATES: &'static [&'static str] = &["all", "failure", "success"];
     const FACETS: &'static [&'static str] = &["repo", "runner", "conclusion"];
+    const KEY: &'static [&'static str] = &["started", "repo", "job", "runner"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("took", Sum::Secs)];
     const LEAD: &'static str = "job";
     const GLANCE: &'static [&'static str] = &["conclusion", "took"];
     const STATUS: &'static str = "conclusion";
@@ -250,7 +253,7 @@ pub fn read(
 }
 
 /// GitHub's limit on one job's run, so the pods read before a boot cover every job that could span it.
-const JOB_LIMIT: u64 = 6 * 3600; // mechanism: GitHub's per-job run limit
+const JOB_LIMIT: u64 = 6 * 3600; // limit(fact): GitHub ends a job at 6 hours
 
 /// The CI job pods placed on a machine `Machine::rebooted` judged recent when it booted: every
 /// pod `kube_pod_info` put on its node from `JOB_LIMIT` before the boot to `now`. The runner of an ARC
@@ -382,10 +385,7 @@ fn runners(infra: &Infra, host: &str) -> HashSet<String> {
 
 /// A unix time as a date and clock: `Nov 11 18:15`.
 fn when(epoch: i64) -> String {
-    Local
-        .timestamp_opt(epoch, 0)
-        .single()
-        .map_or("?".into(), |t| t.format("%b %d %H:%M").to_string())
+    crate::text::local_text(epoch, "%b %d %H:%M")
 }
 
 /// Its row as labelled parts: Now, CI, Up since, Grafana.

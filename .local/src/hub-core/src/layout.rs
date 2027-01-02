@@ -233,12 +233,15 @@ pub const TABS: [Tab; 16] = [
         // dispatch link, its controls (`controls`: the dispatch and class mix settings,
         // and each project's dispatch, share and focus). Those are Work; Stats (`stats`) holds the
         // head line, the verdict lines and the picked entry's snapshot figures, and the lanes.
-        // Both draw the rail, since picking a node is how either moves between stages.
+        // Both draw the rail, since picking a node is how either moves between stages. Factory
+        // (`factory`, `hub_core::factory`) is the definition each project runs on: its hash, what
+        // it changes from the base, its stages, workers and gates.
         inner: [
             "work", "Work" => [
                 "flow", "state", "inbox", "candidates", "gates", "intake", "controls",
             ],
             "stats", "Stats" => ["stats"],
+            "factory", "Factory" => ["factory"],
         ],
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that

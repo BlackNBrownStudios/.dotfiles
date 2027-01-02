@@ -1,6 +1,7 @@
 //! Reading the record back: the events of a day, a span or a filter, and the lines that do not read.
 
 use super::*;
+use agent_core::day;
 use std::fs;
 
 /// Every event on local `day` (`YYYY-MM-DD`), oldest first. A line that does not parse is skipped.
@@ -10,9 +11,9 @@ pub fn on_day(p: &Profile, day: &str) -> Vec<Event> {
 }
 
 pub(super) fn read_day(p: &Profile, day: &str) -> (Vec<Event>, Vec<Reject>) {
-    let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok();
+    let day = day::parse(day);
     read(p, |l| {
-        stamp(l).is_some_and(|t| Some(t.with_timezone(&chrono::Local).date_naive()) == day)
+        stamp(l).is_some_and(|t| Some(crate::moment::day(t)) == day)
     })
 }
 
@@ -28,9 +29,9 @@ pub fn matching(p: &Profile, keep: impl Fn(&str) -> bool) -> Vec<Event> {
 }
 
 pub(super) fn read_since(p: &Profile, days: i64) -> (Vec<Event>, Vec<Reject>) {
-    let cut = chrono::Local::now().date_naive() - chrono::Duration::days(days - 1);
+    let cut = day::add(day::today(), -(days - 1));
     read(p, |l| {
-        stamp(l).is_some_and(|t| t.with_timezone(&chrono::Local).date_naive() >= cut)
+        stamp(l).is_some_and(|t| crate::moment::day(t) >= cut)
     })
 }
 
@@ -100,6 +101,6 @@ pub(super) fn read(p: &Profile, keep: impl Fn(&str) -> bool) -> (Vec<Event>, Vec
     }
     // Oldest first by instant, whatever order the lines came in: an imported worker event is
     // appended after newer local ones.
-    events.sort_by_key(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok());
+    events.sort_by_key(|e| crate::moment::instant(&e.ts));
     (events, rejects)
 }

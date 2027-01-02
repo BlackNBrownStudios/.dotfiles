@@ -1,43 +1,11 @@
-//! The settles of a conflicted merge-tree run that no merge driver sees, for the engine's merge_settle
-//! (`.local/src/store-sync/settle.sh`) and merge_ref: `settle-lease` (a conflict on a `merge=lease` path),
-//! `settle-closes` (a queue item closed or moved on one side and moved or edited on the other) and
-//! `record-kept-closes` (the chain record of the open copies such a merge dropped). Each reads the merge-tree
-//! output, or the dropped paths, on stdin.
+//! The settles of a conflicted merge-tree run that no merge driver sees, for the engine's merge_settle and
+//! merge_ref (`merge.rs`): a conflict on a `merge=lease` path, a queue item closed or moved on one side and moved
+//! or edited on the other, and the chain record of the open copies such a merge dropped.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 use std::path::Path;
 
-use super::{drivers, merge_item, twins, Ctx};
-
-/// The verbs this module answers, `None` for any other.
-pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
-    let mut input = String::new();
-    let mut read = || {
-        let _ = std::io::stdin().read_to_string(&mut input);
-        input.clone()
-    };
-    let out = match (verb, args) {
-        ("settle-lease", [rf]) => settle_lease(ctx, rf, &read(), drivers::lease_theirs()),
-        ("settle-closes", [rf, msg]) => settle_closes(ctx, rf, &read(), msg).map(|c| vec![c]),
-        ("record-kept-closes", [rf]) => {
-            record_kept_closes(ctx, rf, &read());
-            return Some(0);
-        }
-        ("settle-lease" | "settle-closes" | "record-kept-closes", _) => {
-            eprintln!(
-                "store-sync: {verb} needs REF{} (merge-tree output on stdin)",
-                if verb == "settle-closes" { " MSG" } else { "" }
-            );
-            return Some(2);
-        }
-        _ => return None,
-    };
-    Some(match out {
-        Some(lines) => crate::core_cli::print_lines(lines),
-        None => 1,
-    })
-}
+use super::{merge_item, twins, Ctx};
 
 /// merge-tree's `--name-only` output: its tree, then each conflict path (blank lines dropped).
 fn parse(out: &str) -> (String, Vec<String>) {
@@ -84,7 +52,7 @@ fn remove(ctx: &Ctx, idx: &Path, paths: &[&str]) -> bool {
 /// so the holder's delete of a stale bench/chain.<epoch>.counts against a worker's edit stopped ctl-hel1's sync until
 /// a hand merge (2026-12-17, ar-10158). `None` when no conflict is on a lease path, or one is a directory on a side
 /// (a file/directory clash is a person's call).
-fn settle_lease(ctx: &Ctx, rf: &str, out: &str, theirs: bool) -> Option<Vec<String>> {
+pub(super) fn settle_lease(ctx: &Ctx, rf: &str, out: &str, theirs: bool) -> Option<Vec<String>> {
     let (tree, mut paths) = parse(out);
     paths.sort();
     paths.dedup();
@@ -189,7 +157,10 @@ struct Move {
 /// move_winner: the settle of the item `name` that HEAD and `rf` each hold once, at two paths, with every conflict
 /// path of it among those and the base's. A side that left it where the base had it loses to the move, merged
 /// (ar-4101); two moves settle to the furthest state (ar-7188), whole when it is a close, merged when both are open
-/// (ar-9075). A move back toward queued, or two copies in one state, is a decision: `None`.
+/// (ar-9075). A closed item both sides reopened settles to the furthest state too, since every open state ranks below
+/// its base and that is no move back (ar-13548: ar-12226, queued/ on one host and running/ on the other, held every
+/// dispatch fill), merged against the close less its run headers ([`put_merged`]). A move back toward queued, or two
+/// copies in one state, is a decision: `None`.
 fn move_winner(ctx: &Ctx, rf: &str, mb: &str, name: &str, paths: &[String]) -> Option<Move> {
     let hp = item_path(ctx, "HEAD", name)?;
     let rp = item_path(ctx, rf, name)?;
@@ -223,7 +194,8 @@ fn move_winner(ctx: &Ctx, rf: &str, mb: &str, name: &str, paths: &[String]) -> O
         return mv(false, true);
     }
     let (rh, rr, rb) = (state_rank(&hp)?, state_rank(&rp)?, state_rank(&bp)?);
-    if rh == rr || rb >= rh || rb >= rr {
+    let reopened = rb == 3 && rh < 3 && rr < 3;
+    if rh == rr || !reopened && (rb >= rh || rb >= rr) {
         return None;
     }
     mv(rh == 3 || rr == 3, rh > rr)
@@ -235,12 +207,13 @@ fn move_winner(ctx: &Ctx, rf: &str, mb: &str, name: &str, paths: &[String]) -> O
 /// - a queue item one side moved and the other edited in place where git's rename detector missed the move (ar-4101):
 ///   the two copies go through merge-item with the moved one as ours;
 /// - a queue item both sides moved off its base path: the furthest state wins (done > review > running > queued), a
-///   close whole, an open copy through merge-item as ours (hc-1428, ar-7188; ar-9075);
+///   close whole, an open copy through merge-item as ours (hc-1428, ar-7188; ar-9075), a closed item both sides
+///   reopened included (ar-13548);
 /// - a queued twin one side kept as slug_twins' oldest name, whose dropped copy the other side started or closed
 ///   (twins::conflict_twins): the twin goes and the moved copy stays whole (ar-11323).
 ///
 /// `None`, with nothing written but objects and merge-item's lost/ copy, when any conflict is another kind.
-fn settle_closes(ctx: &Ctx, rf: &str, out: &str, msg: &str) -> Option<String> {
+pub(super) fn settle_closes(ctx: &Ctx, rf: &str, out: &str, msg: &str) -> Option<String> {
     let (tree, paths) = parse(out);
     if paths.is_empty() {
         return None;
@@ -378,11 +351,16 @@ fn merged_moves(
 }
 
 /// An open move's two copies merged by merge-item with the winner as ours, the result added at the winner's path to
-/// the index `i`.
+/// the index `i`. Of a closed item both sides reopened, the base goes in less the headers a requeue drops: the close
+/// still names its last run, so the queued side's cleared `session:` would read as the change and leave a running item
+/// with no session (ar-13548).
 fn put_merged(ctx: &Ctx, i: &Path, m: &Move, mb: &str) -> Option<()> {
     let tmp = ctx.scratch()?;
     let f = |n: &str| tmp.join(n);
-    let base = ctx.cat(&format!("{mb}:{}", m.bp)).unwrap_or_default();
+    let mut base = ctx.cat(&format!("{mb}:{}", m.bp)).unwrap_or_default();
+    if state_rank(&m.bp)? == 3 && state_rank(&m.lose)? < 3 {
+        base = twins::drop_headers(b"", &base);
+    }
     let ours = ctx.cat(&format!("{}:{}", m.side, m.win))?;
     let theirs = ctx.cat(&format!("{}:{}", m.other, m.lose))?;
     for (n, b) in [("base", &base), ("ours", &ours), ("theirs", &theirs)] {
@@ -404,7 +382,7 @@ fn put_merged(ctx: &Ctx, i: &Path, m: &Move, mb: &str) -> Option<()> {
 /// is at is no step (notes-cli steps.rs), so a close the record holds already is not counted twice. Why: razer-laptop
 /// closed after-deploy-3792-ce29a78-dotfiles, the fleet home's reap requeued its stale copy, and the record kept it
 /// queued (ar-6542).
-fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
+pub(super) fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
     if dropped.trim().is_empty() {
         return;
     }
@@ -602,6 +580,93 @@ mod tests {
             |r| r.mv("queue/queued/a.md", "queue/running/a.md"),
             |r| r.mv("queue/queued/a.md", "queue/running/a.md"),
         );
+        assert_eq!(move_winner(&r.ctx(), "other", &base, "a.md", &[]), None);
+    }
+
+    /// A closed item a that still names its last session, which HEAD and branch `other` each reopen at a path: a
+    /// queued copy clears the session and takes a tag, and one further along keeps the session and takes a PR.
+    fn reopened(tag: &str, head: &str, other: &str) -> (Repo, String) {
+        const CLOSED: &str = "queue/done/2026-12-31/a.md";
+        // A body longer than the headers, so git pairs both moves as renames.
+        let text = |f: &str| format!("slug: a\n{f}---\n{}", LONG.repeat(5));
+        let open = |p: &str| {
+            match p.contains("/queued/") {
+            true => text("tags: x asked\nnote: promoted again\nrequeued: 2027-01-02T08:04:11Z\n"),
+            false => text(
+                "tags: x\nnote: resumed\nsession: s\nstarted: 2026-12-31T23:20:46Z\nopen_pr: o/r#7\n",
+            ),
+        }
+        };
+        let r = Repo::new(tag);
+        r.write(
+            CLOSED,
+            &text("tags: x\nsession: s\nstarted: 2026-12-31T23:20:46Z\nstatus: cancelled\n"),
+        );
+        let base = r.commit("base");
+        r.git(&["checkout", "-qb", "other"]);
+        r.mv(CLOSED, other);
+        r.write(other, &open(other));
+        r.commit("other");
+        r.git(&["checkout", "-q", "master"]);
+        r.mv(CLOSED, head);
+        r.write(head, &open(head));
+        r.commit("head");
+        (r, base)
+    }
+
+    #[test]
+    fn a_closed_item_two_hosts_reopened_settles_to_the_furthest_with_both_sides_edits() {
+        let (q, run, rev) = (
+            "queue/queued/a.md",
+            "queue/running/a.md",
+            "queue/review/a.md",
+        );
+        for (tag, head, other, side, win) in [
+            ("ro1", q, run, "other", run),
+            ("ro2", q, rev, "other", rev),
+            ("ro3", rev, q, "HEAD", rev),
+        ] {
+            let (r, base) = reopened(tag, head, other);
+            let c = r.ctx();
+            let m = move_winner(&c, "other", &base, "a.md", &[]).unwrap();
+            assert_eq!(
+                (m.whole, m.side.as_str(), m.win.as_str()),
+                (false, side, win)
+            );
+            let out = r.merge_tree("other");
+            let commit = settle_closes(&c, "other", &out, "merge").expect("settled");
+            assert_eq!(c.paths(&commit, "queue/"), [win], "one copy is left");
+            let kept = r.git(&["show", &format!("{commit}:{win}")]);
+            for l in [
+                "session: s",
+                "started: 2026-12-31T23:20:46Z",
+                "open_pr: o/r#7",
+                "tags: x asked",
+            ] {
+                assert!(kept.lines().any(|k| k == l), "{tag} lost {l}: {kept}");
+            }
+            assert!(!kept.contains("status:"), "{tag} is open: {kept}");
+        }
+    }
+
+    #[test]
+    fn a_closed_item_two_hosts_reopened_to_one_state_is_still_a_decision() {
+        let p = "queue/running/a.md";
+        let (r, base) = reopened("ro4", p, p);
+        assert_eq!(move_winner(&r.ctx(), "other", &base, "a.md", &[]), None);
+    }
+
+    #[test]
+    fn a_move_back_toward_queued_is_still_a_decision() {
+        let r = Repo::new("back");
+        r.write("queue/review/a.md", &format!("slug: a\n---\n{LONG}"));
+        let base = r.commit("base");
+        r.git(&["checkout", "-qb", "other"]);
+        r.mv("queue/review/a.md", "queue/queued/a.md");
+        r.commit("other");
+        r.git(&["checkout", "-q", "master"]);
+        r.mv("queue/review/a.md", "queue/running/a.md");
+        r.commit("head");
         assert_eq!(move_winner(&r.ctx(), "other", &base, "a.md", &[]), None);
     }
 

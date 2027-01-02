@@ -2,12 +2,13 @@
 //! and counted on its [`Pass`].
 
 use super::{lines, Pass};
+use crate::joined;
 use crate::release_state::{facts::quiet, scope, tags};
 use agent_core::forge::remote::{self, Hosts};
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// How long one tag fetch may take.
 const FETCH_TIMEOUT: &str = "60"; // mechanism: one hung remote must not hold the pass
@@ -269,39 +270,6 @@ impl Pass {
         // lossy: a lost stamp only sends this backfill notice once more.
         let _ = std::fs::write(seen, format!("{last}\n"));
     }
-}
-
-/// `$(cmd 2>&1 </dev/null)`: the exit (bash's, 127 for one that would not start) and both streams
-/// in the order written, the trailing newlines cut.
-pub(super) fn joined(c: &mut Command) -> (i32, String) {
-    let Ok((mut r, w)) = std::io::pipe() else {
-        return (126, String::new());
-    };
-    let Ok(w2) = w.try_clone() else {
-        return (126, String::new());
-    };
-    c.stdin(Stdio::null()).stdout(w).stderr(w2);
-    let child = fleet_base::spawn(c);
-    // The parent's copies of the write end go, or the read never ends.
-    c.stdout(Stdio::null()).stderr(Stdio::null());
-    let mut child = match child {
-        Ok(ch) => ch,
-        Err(e) => {
-            return (
-                crate::exec_rc(&e),
-                format!("{}: {e}", c.get_program().to_string_lossy()),
-            )
-        }
-    };
-    let mut b = Vec::new();
-    let _ = std::io::Read::read_to_end(&mut r, &mut b);
-    let rc = child.wait().map(crate::rc_of).unwrap_or(1);
-    (
-        rc,
-        String::from_utf8_lossy(&b)
-            .trim_end_matches('\n')
-            .to_string(),
-    )
 }
 
 /// `$(tail -N <<<"$out")`: OUT's last N lines.

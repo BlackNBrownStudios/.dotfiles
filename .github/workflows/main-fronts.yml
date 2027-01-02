@@ -52,6 +52,8 @@ jobs:
           name: ${{ matrix.name }}
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
+          # A miss inside the step's limit, so a slow unpack goes on to the download (tests.yml's queue-bin-save, ar-10108).
+          restore-secs: 45
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Any status: gate has passed, but the run may still draw its results, or be cancelled there by queue-guard.

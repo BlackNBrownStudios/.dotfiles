@@ -251,7 +251,7 @@ VIEW_CTL.fix = (c) => {
 // under the last good one, never as an all-clear.
 function nightSection() {
   const s = hst.night?.page?.[0];
-  const err = hst.nightErr ? `<div class="cline warn">${esc(errText(hst.nightErr))}</div>` : "";
+  const err = hst.nightErr ? errPanel(errText(hst.nightErr)) : "";
   if (!s) return secHead("night", "Since last night", null, hst.nightErr ? "warn" : null) + (err || '<div class="empty">Reading...</div>');
   return viewSection(s, askst.open) + err;
 }
@@ -275,7 +275,7 @@ function homeParts() {
   if (!h) return [hst.err ? errPanel(hst.err) : '<div class="empty">Reading...</div>', ""];
   homeTables(h);
   const kept = Object.values(hst.kept);
-  const warn = (e) => (e ? `<div class="cline warn">${esc(e)}</div>` : "");
+  const warn = (e) => (e ? errPanel(e) : "");
   const errs = (kept.length ? `<div class="cline muted">Showing Home as read ${keptAge(Math.min(...kept))}${hst.err || !hst.reading ? "" : ", reading it now"}.</div>` : "") + warn(errText(hst.err));
   const sec = (id) => (h.page || []).find((s) => s.id === id);
   const draw = (s, own = "") => (s ? viewSection(s, askst.open, own) : "");

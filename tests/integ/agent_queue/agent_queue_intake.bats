@@ -408,4 +408,72 @@ STUB
   grep -qE '^row: [^ :]+:[^ ]+$' "$AGENT_QUEUE_DIR"/done/*/*-held-d.md || fail "the returned item does not name its new row"
   run fb pipeline --check held
   assert_success
+  # ar-13416: dotfiles-private#903's adopt-prs item, parked by its session with an after: and requeued to land, sat
+  # queued with no row: the check named it and every return was refused.
+  adopt=pr-kblack0610-game-903
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project level --from auto:adopt --tags adopt --slug "$adopt" "chore(review): land PR 903" >/dev/null
+  AQ_PR_PROVEN=1 "$AQ" set "$adopt" row= pr=kblack0610/game#903 after=up >/dev/null
+  run fb pipeline --check held
+  assert_failure 1
+  assert_output --partial "$adopt (after up)"
+  # NEGATIVE CONTROL: a filer that files its item again when due gets no row, so its gated return is refused.
+  "$AQ" set "$adopt" from=auto:sweep >/dev/null
+  run "$AQ" return "$adopt" --gate at/2099-01-01/0000 --why "waits"
+  assert_failure
+  assert_output --partial "it has no board row to carry a gate"
+  "$AQ" set "$adopt" from=auto:adopt >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  # As the reap's held-rows step returns it.
+  AQ_RETURN_QUEUED=1 run "$AQ" return "$adopt" --class wait --why "held in the queue (waits after up)"
+  assert_success
+  assert_output --partial "$adopt is returned to its new board row"
+  assert_called "#after/lv-9"
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$adopt".md)
+  grep -qE '^row: [^ :]+:[^ ]+$' "$f" || fail "the returned adopt item does not name its new row"
+  grep -qx 'pr: kblack0610/game#903' "$f" || fail "the returned adopt item lost its PR"
+  run fb pipeline --check held
+  assert_success
+  # ar-13420: the reap returned a chain of four rowless deploy steps. Its unit's rows go to the outbox (notes exits 4),
+  # which read as "got none", so only the first was filed and the three after it closed with no row.
+  # chain <p>: queued items <p>1 <- <p>2 <- <p>3 with no row, the first after the live item up; calls.log starts empty.
+  chain() {
+    local n prev=up
+    for n in 1 2 3; do
+      AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project level --from item:up --after "$prev" --slug "$1$n" "check(deploy): adopt log $1$n" >/dev/null
+      "$AQ" set "$1$n" row= >/dev/null
+      prev=$1$n
+    done
+    : > "$NOTES_FIXTURE/calls.log"
+  }
+  adds() { grep -c '^notes .*ptask level --owner agent add ' "$NOTES_FIXTURE/calls.log"; }
+  chain step
+  echo 4 > "$NOTES_FIXTURE/story.rc"; echo 'inboxed: a line' > "$NOTES_FIXTURE/story.out"
+  # As the reap's held-rows step returns it.
+  AQ_RETURN_QUEUED=1 run "$AQ" return step1 --class wait --why "held in the queue (waits after up)"
+  assert_success
+  refute_output --partial "no board row was filed"
+  for n in 1 2 3; do assert_output --partial "step$n is returned to the outbox"; done
+  assert_equal "$(adds)" 3
+  # Each line names its item, so triage links the row it files, and waits on the item before it.
+  for n in 1 2 3; do assert_called "--detail=item: step$n"; done
+  assert_called "#after/lv-9"; assert_called "#after/step1"; assert_called "#after/step2"
+  # The wait holds while the line waits for triage. NEGATIVE CONTROL: once the line is gone with no row, it is dead.
+  echo '{"rows":[],"inbox":{"lines":[{"raw":"- [ ] x","item":"step1"}]}}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" gate after/step1 after/step2
+  assert_line --regexp '^pending +after/step1'
+  assert_line --regexp '^dead +after/step2'
+  rm "$NOTES_FIXTURE/board.json"
+
+  # A row notes files at once: each item names its own, and the next waits on that row's id.
+  rm "$NOTES_FIXTURE/story.rc" "$NOTES_FIXTURE/story.out"
+  chain row
+  AQ_RETURN_QUEUED=1 run "$AQ" return row1 --class wait --why "held in the queue (waits after up)"
+  assert_success
+  assert_equal "$(adds)" 3
+  prev=lv-9
+  for n in 1 2 3; do
+    assert_called "#after/$prev"
+    prev=$(sed -n 's/^row: .*://p' "$AGENT_QUEUE_DIR"/done/*/*-row$n.md)
+    [ -n "$prev" ] || fail "row$n names no row"
+  done
 }

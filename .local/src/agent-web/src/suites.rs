@@ -369,6 +369,7 @@ fn shown_run<'p>(lane: &junit::Lane<'p>, ids: &[u64]) -> &'p PickRun {
 /// another lane's results, nor waits behind their download. A project with more lanes than slots
 /// shares the last; a lane of another repo shares its rank's slot, so a visit there evicts that
 /// rank's default until the next warm.
+// limit(size): the kept reads' array; a lane past it shares the last slot
 const LANE_SLOTS: usize = 8;
 /// A finished run's results never change; this only bounds how long a stale `Loaded` (a failed
 /// report fixed by a re-fetch) could be kept.

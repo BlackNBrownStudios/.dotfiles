@@ -2,7 +2,7 @@
 //! store (usage.txt). A lease is the branch lease/<name> on the store's remotes, taken by a push
 //! without force, so exactly one of two takers lands; this machine's own record of it is
 //! `.sync/lease-<name>`, "<holder> <expires> <remote>", which the network-free verbs read.
-//! Design and runbook: ~/.config/agentctl/QUEUE.md, "The fleet lease".
+//! Design and runbook: ~/.local/src/agent-queue/docs/lease.md.
 
 mod take;
 mod verbs;
@@ -28,7 +28,7 @@ const MARGIN_S: i64 = 60; // mechanism: one renew cadence
 /// half the TTL left each minute, so a live one never gets here: killing it pages within TTL_S + this +
 /// one renew, 7 min. A home outage takes ntfy down too; Sentinel's off-site dead-man covers that.
 const LAPSE_PAGE_S: i64 = 60; // mechanism: one renew cadence past expiry, so a renew still in flight never pages
-/// The textfiles the singleton lanes publish (prom-textfile.sh): fleet-bench, fleet-state, claude-acct,
+/// The textfiles the singleton lanes publish (`agent-core prom publish` and promtext): fleet-bench, fleet-state, claude-acct,
 /// day-log; fleet-bench also writes fleet_after_merge.prom. A machine another holds the lease from removes
 /// them: its lanes no longer run, and a copy left behind is a second, frozen reading of each fleet gauge
 /// (razer's fleet_bench.prom from the 2026-11-19 handover, ar-4358). A new writer goes here or in
@@ -66,7 +66,7 @@ fn lane_word(s: &str) -> bool {
 }
 
 fn die(msg: &str) -> i32 {
-    crate::die("fleet-lease", msg)
+    crate::die("fleet-lease", 2, msg)
 }
 
 fn words(var: &str, default: &str) -> Vec<String> {

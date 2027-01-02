@@ -789,6 +789,8 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   assert_output --partial 'notes --profile bnb ptask game done gm-8 --proof'
   assert_output --partial 'notes --profile bnb ptask game drop gm-8 --why'
   assert_output --partial 'agent-queue show verify-gm-8-1-t2 --json'
+  # a refiled gap names this ask's answer, so the intake gate files it and never shelves it (ar-6520)
+  assert_output --partial "#of/gm-8 #ask/$id/refile"
   # once: a pass with the ask open adds none, nor one after it closed, until the done count moves
   reconcile epics
   agent-ask drop "$id" 'answered elsewhere' >/dev/null

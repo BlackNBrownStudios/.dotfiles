@@ -679,12 +679,10 @@ pub(super) fn judge_failed(why: &str) -> String {
     format!("could not judge the new rows ({why})")
 }
 
-/// The fleet-promote unit's own outcome, never the pass's (settle, KICK); by hand (no AGENTCTL_NAME) it publishes nothing.
+/// The fleet-promote unit's own outcome, never the pass's (settle, KICK); by hand (no runner_name) it publishes nothing.
 fn outcome(verdict: &str, words: &str) {
     say(sys::TOOL, &format!("fill --wake: {words}"));
-    if let Some(name) = crate::env_set("AGENTCTL_NAME") {
-        crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
-    }
+    crate::proof::runner_outcome(verdict, words);
 }
 
 /// Why `project`'s open rows could not fill its floor: the last pass's candidates, each open row

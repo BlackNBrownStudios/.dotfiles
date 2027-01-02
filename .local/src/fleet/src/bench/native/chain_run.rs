@@ -1,8 +1,8 @@
-//! The chain counts, each section on its own thread, and the pipeline snapshot's reads:
+//! The chain counts, each section on its own thread, and the pipeline snapshot's reads
+//! ([`pipeline_read`]; pipeline/ computes it):
 //!
 //! - `chain-counts --now T [--read-cache DIR]`: one `key=value` line per KPI_CHAIN entry, `?` when its
 //!   source cannot be read, in KPI_CHAIN's order. [`counts_now`] is the same count in process.
-//! - `pipeline-read --now T [--read-cache DIR]`: the pipeline snapshot (pipeline/ computes it).
 //!
 //! Every setting is conf.rs's; the fix watermark ([`counts_at`]'s `fix`) starts the links and
 //! reds_unfixed at a watch's fix.
@@ -10,7 +10,7 @@
 use super::conf;
 use super::io::{self, Cache};
 use super::reads;
-use crate::bench::{board, chain_local, lead, pipeline, prio, ready, routes, sources_read};
+use crate::bench::{board, chain_local, dry, lead, pipeline, prio, ready, routes, sources_read};
 use fleet_base::call::strs;
 use fleet_base::call::Call;
 use fleet_base::clock;
@@ -18,24 +18,17 @@ use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const OPS: [&str; 2] = ["chain-counts", "pipeline-read"];
-
 const BOARD_KEYS: [&str; 3] = ["orphan_request_rows", "next_up_blocked", "done_inline_old"];
 
 pub(super) fn op(c: &Call) -> Option<i32> {
-    if !OPS.contains(&c.op.as_str()) {
+    if c.op != "chain-counts" {
         return None;
     }
     let result = (|| -> Result<i32, String> {
         let cache = super::ops::cache(c)?;
         let t = fleet_base::call::whole(c, "--now")?;
-        let (rc, out) = match c.op.as_str() {
-            "chain-counts" => (0, counts_now(t, &cache)),
-            "pipeline-read" => pipeline_read(t, &cache),
-            op => return Err(format!("{op}: no such op")),
-        };
-        io::out(&out);
-        Ok(rc)
+        io::out(&counts_now(t, &cache));
+        Ok(0)
     })();
     Some(result.unwrap_or_else(|e| {
         crate::stream::err_line(&format!("fleet-bench: store: {e}"));
@@ -71,7 +64,7 @@ pub(super) fn shared(t: i64, cache: &Cache) -> Cache {
     Cache::at(&cache.dir.display().to_string(), &share)
 }
 
-/// `pipeline-read`: the pipeline snapshot's status and compact JSON over its sources.
+/// The pipeline snapshot's status and compact JSON over its sources.
 pub(super) fn pipeline_read(t: i64, cache: &Cache) -> (i32, String) {
     pipeline(&Run::new(t, cache))
 }
@@ -84,7 +77,7 @@ pub(super) struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(t: i64, cache: &'a Cache) -> Run<'a> {
+    pub(super) fn new(t: i64, cache: &'a Cache) -> Run<'a> {
         Run { t, cache, fix: 0 }
     }
 
@@ -279,7 +272,7 @@ fn reds(r: &Run) -> String {
 }
 
 /// doctor_fail, copy_stock_over, fn_over_cap and dup_pairs: the doctor's last run and the last stock
-/// scan (a file that cannot be read reads `?`), and BENCH_DUPS_CMD run now (one that fails reads `?`).
+/// scan (a file that cannot be read or dated, or is past its age bound, reads `?`), and BENCH_DUPS_CMD run now (one that fails reads `?`).
 fn local(r: &Run) -> String {
     let lossy = |p: String| crate::outcomes::read(Path::new(&p)).ok();
     let (doctor, stock) = (lossy(conf::doctor_last()), lossy(conf::stock_last()));
@@ -287,6 +280,7 @@ fn local(r: &Run) -> String {
     chain_local::local_figures(&chain_local::Local {
         t: r.t,
         doctor: doctor.as_deref(),
+        doctor_max_s: conf::BENCH_DOCTOR_MAX_AGE_H * 3600,
         dups: dups.as_deref(),
         stock: stock.as_deref(),
         stock_max_s: conf::BENCH_STOCK_MAX_AGE_H * 3600,
@@ -360,14 +354,29 @@ fn ready_inputs(dir: &Path, t: i64) -> ready::Inputs<'_> {
     }
 }
 
-/// The ready_unstarted_h line, keeping the sightings in `chain.ready.tsv` of the bench store under
-/// their lock (CHAIN_LOCK_WAIT_S); nothing, said on stderr, when they cannot be kept.
+/// Whether someone holds dispatch, or every runner here (a paused pass starts nothing and writes no room
+/// line): what does not start then is on purpose.
+fn dispatch_held() -> bool {
+    let held = |res: &str| super::bottleneck::hold_line(res).is_some();
+    held("dispatch") || crate::agentctl::unit::holds().iter().any(|r| held(r))
+}
+
+/// The ready_unstarted_h and dry_room_h lines, keeping the sightings in `chain.ready.tsv` and `chain.dry.tsv` of
+/// the bench store under their locks (CHAIN_LOCK_WAIT_S); a line whose sightings cannot be kept is left out, said on stderr.
 fn ready_count(t: i64) -> String {
     let dir = PathBuf::from(bench_dir());
     let line = conf::get("CHAIN_LOCK_WAIT_S")
         .parse::<u64>()
         .map_err(|_| "CHAIN_LOCK_WAIT_S is no whole number".to_string())
-        .and_then(|wait| ready::chain_line(&ready_inputs(&dir, t), wait));
+        .map(|wait| {
+            let i = ready_inputs(&dir, t);
+            [
+                ready::chain_line(&i, wait),
+                dry::chain_line(&i, dispatch_held(), wait),
+            ]
+            .map(|l| l.unwrap_or_else(|e| failed(&e).1))
+            .concat()
+        });
     line.unwrap_or_else(|e| failed(&e).1)
 }
 
@@ -375,6 +384,12 @@ fn ready_count(t: i64) -> String {
 pub(super) fn ready_reds(t: i64, bound: f64) -> String {
     let dir = PathBuf::from(bench_dir());
     ready::reds(&ready_inputs(&dir, t), bound).unwrap_or_else(|e| failed(&e).1)
+}
+
+/// The RED line of a room dry past `bound` hours at `t`.
+pub(super) fn dry_reds(t: i64, bound: f64) -> String {
+    let dir = PathBuf::from(bench_dir());
+    dry::reds(&ready_inputs(&dir, t), dispatch_held(), bound).unwrap_or_else(|e| failed(&e).1)
 }
 
 /// Request to live for the items the human asked for, finished in the last BENCH_LEAD_DAYS (lead.rs

@@ -236,15 +236,14 @@ fn refresh(repo: &str, list: &Path, keep: bool) -> bool {
     let Ok(out) = File::create(&tmp) else {
         return false;
     };
-    let read = fleet_base::status(
+    let read = fleet_base::succeeds(
         Command::new("gh")
             .args(["pr", "list", "-R", repo, "--state", "open", "--limit"])
             .args([PR_LIST_LIMIT, "--json", "number", "-q", ".[].number"])
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(Stdio::null()),
-    )
-    .is_ok_and(|st| st.success());
+    );
     if read {
         return fs::rename(&tmp, list).is_ok();
     }
@@ -285,7 +284,7 @@ fn refresh_bg(s: &Setting, repo: &str, list: &Path) {
 /// (hold.rs rbw_pending). Read-only: only `rbw unlocked` and `rbw list --fields folder,name`, never
 /// get, unlock or sync (Auth-State Safety). It reads where the vault is, the tools lease holder
 /// ([`crate::hosts::lease_holder`]): here when this machine holds that lease, else over the one ssh path to it
-/// (fleet_host_run), one call for both reads. The fleet lease holder that runs dispatch may have
+/// (fleet-host-run), one call for both reads. The fleet lease holder that runs dispatch may have
 /// no rbw at all: razer-laptop read every rbw gate as locked, so none could clear (ar-7769).
 fn rbw_listing(s: &Setting) -> i32 {
     let script = "timeout \"$2\" \"$1\" unlocked </dev/null >/dev/null 2>&1 || exit 3\ntimeout \"$2\" \"$1\" list --fields folder,name </dev/null 2>/dev/null || exit 4";
