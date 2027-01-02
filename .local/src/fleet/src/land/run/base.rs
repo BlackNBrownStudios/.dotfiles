@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::{Gate, Land};
-use crate::land::gate::ctx::{git, git_ok, run, word};
+use crate::land::gate::ctx::{conflicted_paths, git, git_ok, paths_in, trial_merge, word};
 use crate::land::gate::{fail, Stop};
 use crate::land::plumb::lastline;
 use fleet_base::json::Value;
@@ -565,45 +565,6 @@ impl Land {
     }
 }
 
-/// How many conflicting paths a record names before it counts the rest.
-const SHOWN_PATHS: usize = 10; // mechanism: keeps a mass conflict's record one readable line
-
-/// ` in a, b` naming the conflicting PATHS on a land-failed record, so conflicts can be counted by file (ar-12396);
-/// past SHOWN_PATHS, ` and N more`. Empty when git named none.
-pub(super) fn paths_in(paths: &[String]) -> String {
-    if paths.is_empty() {
-        return String::new();
-    }
-    let shown = paths[..paths.len().min(SHOWN_PATHS)].join(", ");
-    match paths.len().saturating_sub(SHOWN_PATHS) {
-        0 => format!(" in {shown}"),
-        more => format!(" in {shown} and {more} more"),
-    }
-}
-
-/// The paths a `merge-tree --write-tree` answer lists as conflicted, each once: its first section after the tree id,
-/// one `<mode> <oid> <stage>\t<path>` line per conflicting stage, ended by a blank line.
-fn conflicted_paths(out: &str) -> Vec<String> {
-    let mut paths: Vec<String> = Vec::new();
-    for line in out.lines().skip(1).take_while(|l| !l.is_empty()) {
-        if let Some((_, path)) = line.split_once('\t') {
-            if !paths.iter().any(|p| p == path) {
-                paths.push(path.to_string());
-            }
-        }
-    }
-    paths
-}
-
-/// `git merge-tree --write-tree HEAD ONTO` in DIR (HEAD the head given), as [`run`] answers it: 0 clean, 1 a conflict (or a ref git cannot read), else a failure.
-/// Never `--quiet`: git 2.56.1 exits 0 with it on a real content conflict (ar-11547).
-fn trial_merge(dir: &str, head: &str, onto: &str) -> (i32, String, String) {
-    run(&mut agent_core::forge::remote::git_cmd(
-        dir,
-        &["merge-tree", "--write-tree", head, onto],
-    ))
-}
-
 #[cfg(test)]
 pub(in crate::land::run) mod catchup;
 #[cfg(test)]
@@ -616,45 +577,6 @@ mod tests {
     use super::super::tests::scripted;
     use super::*;
     use fleet_base::test_util::calls::Script;
-    use fleet_base::test_util::Scratch;
-
-    #[test]
-    fn a_trial_merge_is_1_on_a_content_conflict_and_0_when_clean() {
-        let s = Scratch::new("land-trial-merge");
-        let d = s.0.to_string_lossy().to_string();
-        let g = |args: &[&str]| agent_core::git_fixture::git(&d, args);
-        g(&["init", "-q", "-b", "main"]);
-        let commit = |text: &str, file: &str| {
-            std::fs::write(format!("{d}/{file}"), text).unwrap();
-            g(&["add", file]);
-            g(&["commit", "-q", "-m", text]);
-        };
-        commit("base\n", "f");
-        g(&["checkout", "-q", "-b", "side"]);
-        commit("side\n", "f");
-        g(&["checkout", "-q", "main"]);
-        commit("main\n", "f");
-        let (rc, out, _) = trial_merge(&d, "side", "main");
-        assert_eq!((rc, conflicted_paths(&out)), (1, vec!["f".to_string()]));
-        g(&["checkout", "-q", "-b", "other", "main~1"]);
-        commit("other\n", "g");
-        assert_eq!(trial_merge(&d, "other", "main").0, 0);
-    }
-
-    #[test]
-    fn a_record_names_up_to_ten_paths_and_counts_the_rest() {
-        let paths = |n: usize| (1..=n).map(|i| format!("p{i}")).collect::<Vec<_>>();
-        assert_eq!(paths_in(&[]), "");
-        assert_eq!(paths_in(&paths(2)), " in p1, p2");
-        assert_eq!(
-            paths_in(&paths(10)),
-            format!(" in {}", paths(10).join(", "))
-        );
-        assert_eq!(
-            paths_in(&paths(12)),
-            format!(" in {} and 2 more", paths(10).join(", "))
-        );
-    }
 
     #[test]
     fn a_policy_not_read_is_strict_and_requires_nothing() {

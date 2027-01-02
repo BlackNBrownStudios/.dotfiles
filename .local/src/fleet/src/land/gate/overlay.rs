@@ -1171,6 +1171,7 @@ mod fleet_bin;
 mod gh;
 mod infra;
 mod ready;
+pub(crate) use ready::{excuse, excused_in};
 
 #[cfg(test)]
 mod flow;

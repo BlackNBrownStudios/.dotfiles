@@ -17,6 +17,7 @@ pub(super) mod hold;
 pub(super) mod item;
 pub(super) mod ledger;
 pub(super) mod overlay;
+pub(crate) use overlay::{excuse, excused_in};
 mod pair;
 mod pair_cut;
 pub(super) mod pin;

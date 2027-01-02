@@ -582,12 +582,71 @@ fn lift(item: &str, of: &str) {
 /// Drop the PR's open asks for content it no longer has: a yes to one would approve nothing, and a
 /// session holds one open ask, so it would refuse the new one.
 fn drop_older(held: &[Ask], of: &str) {
+    drop_pending(held, of, "superseded: the PR changed");
+}
+
+/// Drop each pending ask in HELD that `post` made for the PR `of`, with WHY.
+fn drop_pending(held: &[Ask], of: &str, why: &str) {
     for a in held {
-        if a.get("status") == "pending" && a.get("context").ends_with(&mark(of)) {
-            let why = "superseded: the PR changed";
+        if a.get("status") == "pending" && pr_of(a) == Some(of) {
             let _ = super::TOOL.call(&["drop", a.get("id"), why]).run();
         }
     }
+}
+
+/// Why an ask for a PR no longer stands, from the PR's `agent-core pr-ci line` (`<state> <merge oid> <head oid>
+/// <ci> <mergeable> ...`): it merged or closed, conflicts with its base, or its checks are red. None while it is
+/// open, mergeable and not red: a runner fault (INFRA) or checks still running are no red.
+pub fn premise_gone(line: &str) -> Option<&'static str> {
+    let w: Vec<&str> = line.split_whitespace().collect();
+    match (*w.first()?, w.get(3).copied(), w.get(4).copied()) {
+        ("MERGED", ..) => Some("it merged"),
+        ("CLOSED", ..) => Some("it was closed"),
+        (_, _, Some("CONFLICTING")) => Some("it conflicts with its base"),
+        (_, Some("FAIL"), _) => Some("its checks are red"),
+        _ => None,
+    }
+}
+
+/// The words a withdrawn ask is dropped with: the human is asked only about a PR that can merge as it stands.
+fn withdrawn_why(of: &str, why: &str) -> String {
+    format!("premise gone: {of} {why}, so it cannot merge as asked; agent-land asks again once its checks are green and it merges clean")
+}
+
+/// Drop the pending asks for the PR `of`, whose premise is gone for WHY (`premise_gone`'s words).
+pub fn withdraw(of: &str, why: &str) {
+    drop_pending(&all(), of, &withdrawn_why(of, why));
+}
+
+/// Each pending ask in ASKS whose PR READ says (by `premise_gone`) no longer stands: its id and the words it is
+/// dropped with. READ takes the PR and the ask's project and answers the PR's pr-ci line, None when it cannot be
+/// read: an unread PR keeps its ask.
+fn gone(asks: &[Ask], read: &mut dyn FnMut(&str, &str) -> Option<String>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for a in asks.iter().filter(|a| a.get("status") == "pending") {
+        let Some(of) = pr_of(a) else { continue };
+        if let Some(why) = read(of, a.get("project")).as_deref().and_then(premise_gone) {
+            out.push((a.get("id").to_string(), withdrawn_why(of, why)));
+        }
+    }
+    out
+}
+
+/// Withdraw every pending protected-file ask whose PR turned red, conflicts, merged or closed since it was posted,
+/// each read by READ (as `gone` takes it): one line per ask dropped, `<id>\t<why>`.
+pub fn withdraw_broken(read: &mut dyn FnMut(&str, &str) -> Option<String>) -> String {
+    let mut out = String::new();
+    for (id, why) in gone(&all(), read) {
+        if super::TOOL
+            .call(&["drop", id.as_str(), why.as_str()])
+            .run()
+            .rc
+            == 0
+        {
+            out += &format!("{id}\t{why}\n");
+        }
+    }
+    out
 }
 
 /// What each option of the ask does.
@@ -627,6 +686,72 @@ mod tests {
     use super::*;
 
     const SLOTS: &str = ":100644 100644 aaa bbb M\ts\n\ndiff --git a/s b/s\nindex aaa..bbb 100644\n--- a/s\n+++ b/s\n@@ -1 +1 @@\n-slots: 46\n+slots: 19\n";
+
+    /// A pending ask `post` would write for the PR OF, as id ID.
+    fn asked(id: &str, status: &str, of: &str) -> Ask {
+        Ask::parse(&format!(
+            "id: {id}\nstatus: {status}\nkind: approval\nproject: p\ncontext: x. {}\n",
+            token(SLOTS, of)
+        ))
+    }
+
+    #[test]
+    fn an_ask_is_withdrawn_once_its_pr_turns_red_or_conflicts_and_kept_while_it_can_merge() {
+        // ar-12944: private 869 was asked about 50 minutes after its check went red.
+        let asks = [
+            asked("RED", "pending", "o/r#1"),
+            asked("CONF", "pending", "o/r#2"),
+            asked("GREEN", "pending", "o/r#3"),
+            asked("INFRA", "pending", "o/r#4"),
+            asked("UNREAD", "pending", "o/r#5"),
+            asked("DONE", "answered", "o/r#1"),
+            Ask::parse("id: OTHER\nstatus: pending\nkind: approval\ncontext: no token\n"),
+        ];
+        let mut seen = Vec::new();
+        let mut read = |of: &str, project: &str| {
+            seen.push(format!("{of} {project}"));
+            match of {
+                "o/r#1" => Some("OPEN - h1 FAIL MERGEABLE 9 99".to_string()),
+                "o/r#2" => Some("OPEN - h2 PASS CONFLICTING - -".to_string()),
+                "o/r#3" => Some("OPEN - h3 PASS MERGEABLE - -".to_string()),
+                "o/r#4" => Some("OPEN - h4 INFRA MERGEABLE 9 99".to_string()),
+                _ => None,
+            }
+        };
+        let dropped = gone(&asks, &mut read);
+        let ids: Vec<&str> = dropped.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["RED", "CONF"]);
+        assert_eq!(
+            dropped[0].1,
+            "premise gone: o/r#1 its checks are red, so it cannot merge as asked; agent-land asks again once its checks are green and it merges clean"
+        );
+        assert!(dropped[1].1.contains("o/r#2 it conflicts with its base"));
+        // Only a pending protected-file ask costs a read.
+        assert_eq!(
+            seen,
+            ["o/r#1 p", "o/r#2 p", "o/r#3 p", "o/r#4 p", "o/r#5 p"]
+        );
+    }
+
+    #[test]
+    fn a_pr_line_names_the_premise_gone() {
+        assert_eq!(premise_gone("MERGED m h PASS - - -"), Some("it merged"));
+        assert_eq!(premise_gone("CLOSED - h PASS - - -"), Some("it was closed"));
+        assert_eq!(
+            premise_gone("OPEN - h PENDING CONFLICTING - -"),
+            Some("it conflicts with its base")
+        );
+        assert_eq!(
+            premise_gone("OPEN - h FAIL UNKNOWN 1 2"),
+            Some("its checks are red")
+        );
+        assert_eq!(premise_gone("OPEN - h PENDING UNKNOWN - -"), None);
+        assert_eq!(premise_gone(""), None);
+        assert_eq!(
+            pr_of(&asked("A", "pending", "f.example/o/r#12")),
+            Some("f.example/o/r#12")
+        );
+    }
 
     #[test]
     fn a_protected_path_is_one_the_list_names_and_an_unread_list_is_none() {

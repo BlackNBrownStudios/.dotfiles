@@ -31,7 +31,7 @@ use super::settle_tree::{
 };
 use super::sheettidy::tidy_sheets;
 use super::switch::{reap_item, Pass};
-use super::{askhome, heldrows, key_text, partial, sys};
+use super::{askhome, heldrows, key_text, mergeask, partial, sys};
 use crate::child::{run, Opt};
 use crate::dispatch_constants::{
     DISPATCH_ORPHAN_HOURS, DISPATCH_ORPHAN_ROW_HOURS, DISPATCH_REAP_GRACE, PR_STATE_JSON,
@@ -324,6 +324,7 @@ fn reap_steps(pass: &mut Pass, limits: &Limits) {
     heldrows::reap();
     mark(pass, "reap held-rows");
     askhome::reap(limits.orphans.orphan_hours);
+    mergeask::consent_withdraw(PR_STATE_JSON);
     mark(pass, "reap ask-held");
     if let Ok(q) = active_items(pass) {
         settle_landed(&json::values(&q), PR_STATE_JSON);
