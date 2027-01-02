@@ -359,6 +359,8 @@ impl<'a> Engine<'a> {
 
     /// Why the `ask/` gate `t` never starts its row though its answer is one it names: that answer drops
     /// the row (asks::drops), which reap closes (reconcile.rs other_answer).
+    /// Read off the board tag, never in asks::pending: an item's own `ask:<id>=<every option>` wakes the
+    /// session that asked on any answer, a drop too, and a bare `ask/<id>` has that same queue tag.
     fn dropped(&self, t: &str) -> Option<String> {
         let id = super::gatetag::ask_id(t).filter(|_| t.starts_with("ask/"))?;
         let named = asks::answer_names(&self.w.asks, &id);

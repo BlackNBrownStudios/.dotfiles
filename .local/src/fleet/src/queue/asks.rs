@@ -310,6 +310,12 @@ mod tests {
         assert!(dead(&why(&s, "X1=now")));
         // the item's own tag names every option: any answer wakes it
         assert_eq!(why(&s, "X1=hold+now"), "");
+        // a drop too: `drops` is the board gate's rule alone
+        let s = root_with(
+            "ask-drop-wakes",
+            &ask("answered", Some("drop"), Some("drop|move")),
+        );
+        assert_eq!(why(&s, "X1=drop+move"), "");
     }
 
     #[test]
