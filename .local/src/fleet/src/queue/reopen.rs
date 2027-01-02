@@ -68,6 +68,8 @@ struct Reopen {
     /// the brief), and its priority, which replaces the item's; empty keeps the item's.
     tags: String,
     priority: String,
+    /// The item's own tags it does not carry back (a promote's dead ask gates).
+    dead_tags: Vec<String>,
     /// The `after:` the reopened item carries instead of its own (a promote's dead_afters taken off); None keeps it.
     after: Option<String>,
 }
@@ -405,9 +407,7 @@ fn reopen_fields(
         "note",
         &reopen_note(&status, &r.unland, &note, &r.why),
     ));
-    if !r.tags.is_empty() {
-        pairs.push(pair("tags", &tag_union(&field("tags"), &r.tags)));
-    }
+    set_tags(&field("tags"), r, &mut pairs, &mut drops);
     if !r.priority.is_empty() {
         pairs.push(pair("priority", &r.priority));
     }
@@ -428,6 +428,19 @@ fn tag_union(own: &str, more: &str) -> String {
         }
     }
     tags.join(" ")
+}
+
+/// The `tags:` a reopened item carries: its own but its dead ask gates, and the row's. Dropped when none is left.
+fn set_tags(own: &str, r: &Reopen, pairs: &mut Vec<Pair>, drops: &mut Vec<&'static str>) {
+    let kept: Vec<&str> = own
+        .split_whitespace()
+        .filter(|t| !r.dead_tags.iter().any(|d| d == t))
+        .collect();
+    match tag_union(&kept.join(" "), &r.tags) {
+        t if t == own => {}
+        t if t.is_empty() => drops.push("tags"),
+        t => pairs.push(pair("tags", &t)),
+    }
 }
 
 /// A reopen under the exclusive lock: the checks, one header write and the move. Ok is the item's new path.
@@ -561,14 +574,26 @@ fn reopen_run(s: &Setting, r: &Reopen) -> Result<(), i32> {
 /// promote claimed the row, so only the item's own checks are made. Prints the `queued <slug> -> <file>` line
 /// promote reads its item from. Ok is the item as an add's record, for the start at add.
 pub(super) fn reopen_promoted(s: &Setting, p: &Promoted) -> Result<Record, i32> {
-    let (after, dead) = match locked(s, || store::latest_done(&s.dir, &p.slug))? {
-        Some(f) if !store::field(&f, "after").is_empty() => {
-            let w = world(s)?;
-            let mut ev = hold::Eval::new(&w);
-            dead_afters(&store::field(&f, "after"), |a| ev.after_status(a))
-        }
-        _ => (None, Vec::new()),
-    };
+    let (mut after, mut dead, mut dead_tags) = (None, Vec::new(), Vec::new());
+    if let Some(f) = locked(s, || store::latest_done(&s.dir, &p.slug))? {
+        let w = world(s)?;
+        let mut ev = hold::Eval::new(&w);
+        // The row was promoted past its gates, so an ask gate left on the item that never releases would only
+        // send it back to the row again, each pass (ar-12762), as a dead after: did.
+        dead_tags = store::field(&f, "tags")
+            .split_whitespace()
+            .filter(|t| super::settleafter::ask_tag_dead(&ev, t))
+            .map(String::from)
+            .collect();
+        (after, dead) = dead_afters(&store::field(&f, "after"), |a| ev.after_status(a));
+    }
+    if !dead_tags.is_empty() {
+        eprintln!(
+            "agent-queue: {}: dropped {}, an ask gate that never releases (its row was promoted without it)",
+            p.slug,
+            dead_tags.join(" ")
+        );
+    }
     if !dead.is_empty() {
         eprintln!(
             "agent-queue: {}: dropped after: {}, closed other than ok, so it never releases (it was returned over it before)",
@@ -578,6 +603,7 @@ pub(super) fn reopen_promoted(s: &Setting, p: &Promoted) -> Result<Record, i32> 
     }
     let r = Reopen {
         after,
+        dead_tags,
         slug: p.slug.clone(),
         why: format!(
             "its board row {} was promoted again, and it carries its work",
@@ -746,6 +772,39 @@ mod tests {
     fn a_promote_adds_its_tags_to_the_items_once_each() {
         assert_eq!(tag_union("x ask:k1=a+b", "ask:k1=a+b y"), "x ask:k1=a+b y");
         assert_eq!(tag_union("", "ask:k1=a+b"), "ask:k1=a+b");
+    }
+
+    #[test]
+    fn a_dead_ask_gate_comes_off_a_reopened_item_and_its_other_tags_stay() {
+        let s = fleet_base::test_util::Scratch::new("reopen-dead-tags");
+        let f = s.0.join("done/2026-12-29/a.md");
+        let fields = |own: &str, dead: &str, more: &str| {
+            fleet_base::test_util::write(
+                &f,
+                &format!("slug: a\nstatus: cancelled\nend_reason: returned\ntags: {own}\n---\nt\n"),
+            );
+            let r = Reopen {
+                slug: "a".into(),
+                queue: true,
+                promoted: true,
+                tags: more.into(),
+                dead_tags: dead.split_whitespace().map(String::from).collect(),
+                ..Reopen::default()
+            };
+            let (_, pairs, drops) = reopen_fields(&r, &f, true).unwrap();
+            let tags = pairs
+                .iter()
+                .find(|(k, _)| k == "tags")
+                .map(|(_, v)| v.clone());
+            (tags, drops.contains(&"tags"))
+        };
+        let dead = "ask/k1/approve/hold";
+        assert_eq!(
+            fields("size/m ask/k1/approve/hold", dead, "look"),
+            (Some("size/m look".into()), false)
+        );
+        assert_eq!(fields(dead, dead, ""), (None, true));
+        assert_eq!(fields("size/m", "", ""), (None, false));
     }
 
     #[test]
