@@ -30,6 +30,7 @@ fn a_gate_moved_to_another_ask_keeps_what_the_old_one_waited_for() {
             aid: "a1",
             ask: "",
             tags: &[],
+            human: false,
         };
         line.moved("b2")
     };
