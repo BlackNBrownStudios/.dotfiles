@@ -14,8 +14,7 @@ doc_refs_broken() {
     perl -ne 'next unless m{^\./(.*?):agent-queue/docs/([a-z-]+\.md)(.*)}; my ($f, $d, $r) = ($1, $2, $3); print "$f\t$d\t$1\n" while $r =~ /"([A-Z][^"\\]+)/g' | sort -u)
   [ -n "$refs" ] || { echo "no reference to a queue doc's heading found in $1: the pattern this check reads moved"; return 1; }
   while IFS=$'\t' read -r at doc head; do
-    grep -qE '^##+ ' "$1/.local/src/agent-queue/docs/$doc" 2>/dev/null &&
-      sed -nE 's/^##+ //p' "$1/.local/src/agent-queue/docs/$doc" | grep -qxF -- "$head" ||
+    grep -qxF -- "$head" <<<"$(sed -nE 's/^##+ //p' "$1/.local/src/agent-queue/docs/$doc" 2>/dev/null)" ||
       { echo "$at names $doc \"$head\", a heading it does not have"; bad=1; }
   done <<<"$refs"
   return "$bad"
