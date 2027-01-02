@@ -1225,7 +1225,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
             .map(|l| l.split('\t').next().unwrap_or("").to_string())
     });
     if first_day.as_deref() == Some(today.as_str()) {
-        return (batch_rows(file), 0);
+        return (batch_said(env, file), 0);
     }
     // An ask store that cannot be read lists nothing; that must not replace the batch with an empty one.
     if std::fs::read_dir(&env.root).is_err() && Path::new(file).exists() {
@@ -1242,7 +1242,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
         return (String::new(), 1);
     }
     eprintln!("agent-ask batch: cut today's batch");
-    (batch_rows(file), 0)
+    (batch_said(env, file), 0)
 }
 
 /// Answer each pending pick of the batch with its recommendation, as the caller (the `answer`
@@ -1292,9 +1292,7 @@ fn batch_take(env: &Env, file: &str) {
 pub(crate) const SHEET_Q: &str = "Decision sheet:";
 
 /// Today's batch rows, `<day> TAB id TAB project TAB recommend TAB question`: each pending ask the
-/// judge levelled below critical, that is no audit. An approval is listed but never answered. Then
-/// each judge's answer against what the human decided before ([`list::past_rulings`]), for them to
-/// reverse; `--take` skips it, being answered.
+/// judge levelled below critical, that is no audit. An approval is listed but never answered.
 fn batch_cut(env: &Env, today: &str) -> String {
     let rows = list::rows(
         &env.root,
@@ -1314,9 +1312,17 @@ fn batch_cut(env: &Env, today: &str) -> String {
             text += &format!("{today}\t{}\t{}\t{}\t{q}\n", col(1), col(2), col(11));
         }
     }
+    text
+}
+
+/// What `batch` prints: the day's rows, then each judge's answer against what the human decided
+/// before ([`list::past_rulings`]), read now and never kept in the file, so one they reversed is gone
+/// at once and `--take` never meets it.
+fn batch_said(env: &Env, file: &str) -> String {
+    let mut text = batch_rows(file);
     for p in list::past_rulings(&env.root, env.now()) {
         let q = batch_q(&format!("Answered for you: {}", p.question));
-        text += &format!("{today}\t{}\t{}\t{}\t{q}\n", p.id, p.project, p.answer);
+        text += &format!("{}\t{}\t{}\t{q}\n", p.id, p.project, p.answer);
     }
     text
 }

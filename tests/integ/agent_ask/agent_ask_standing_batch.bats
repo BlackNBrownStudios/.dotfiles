@@ -173,6 +173,8 @@ batch_ask() {
     sed -i 's/^status: pending/status: answered/' "$(ask_file "$id")"
     printf 'answered_by: judge\nanswered_at: %s\nanswer: yes\njudge: take-recommend\njudge_met: against-precedent reversible\n' "$now" >> "$(ask_file "$id")"
   done
+  run "$AGENT_ASK" batch
+  assert_output --partial "$k"
   "$AGENT_ASK" answer --by human "$k" no
   run "$AGENT_ASK" batch
   assert_success
