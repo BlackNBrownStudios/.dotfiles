@@ -226,6 +226,7 @@ impl Pass<'_> {
         } else {
             vec!["--detail".into(), split]
         };
+        let whole = mem[0].1.clone();
         if fleet_store::row_tags::tag_of(&text, "size").is_empty() {
             text.push_str(" #size/s");
         }
@@ -244,6 +245,11 @@ impl Pass<'_> {
             .unwrap_or_default();
         self.drop_twins(&p, &hid, &twins);
         if !have.is_empty() {
+            // a row another key was filed on takes this one's symptom as it takes any member's
+            let others = |r: &Row| r.id().as_ref() == Some(&hid) && !r.caused(&c);
+            if self.board.iter().any(others) {
+                sym.extend(["--detail".into(), whole]);
+            }
             self.refresh(&p, &hid, &have, &text, detail, sym);
             return;
         }

@@ -650,7 +650,8 @@ impl WatchReds {
     /// TRIP past its patience, and for each held at ERROR past it one row of its own (error_row). A
     /// quarantine (`UNTIL OWNER AT WHY` in the store) names the red's owner and files no row until UNTIL, unless the probe names a red it was not taken on: that one is
     /// filed now, as the why (ar-3916). The aggregate Alertmanager watch files a row for each
-    /// firing alert it lists instead of its own, so each alert has a cause and an item of its own.
+    /// firing alert it lists instead of its own, so each alert has a cause of its own (one alert name's
+    /// share a row and an item, triage/family.rs groups).
     pub fn rows(&self, now: i64) -> String {
         let mut out = String::new();
         let norm = Sed::log_norm();

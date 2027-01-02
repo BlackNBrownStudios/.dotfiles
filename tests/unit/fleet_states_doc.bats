@@ -253,8 +253,11 @@ owner_sed() { sed "/\"fact\": \"$1/,/^    }/ $2" "$OWNERS"; }
     '    let of = |k: Kind| waiting.iter().filter(|n| n.kind == k).count();' > "$t/phone.rs"
   # the stale-age copies the one conf replaced: the minutes env default, and a literal beside hub-core's const
   printf '%s\n' '  [ "$age" -le "${FLEET_STATE_STALE_MIN:-5}" ]' 'pub const FLEET_STATE_STALE_SECS: i64 = 300;' > "$t/stale"
-  run check_owner_copies "$OWNERS" "${files[@]}" "$t/wake-pace.sh" "$t/reader" "$t/agent-land" "$t/capacity.rs" "$t/home.rs" "$t/filer" "$t/recall" "$t/render.rs" "$t/asks" "$t/cards.rs" "$t/table.rs" "$t/outcomes.sh" "$t/branch" "$t/stale" "$t/phone.rs"
+  # the buckets row: a view that computes a session's bucket again in place of reading the document
+  printf '%s\n' '    let b = bucket_step(&cells, "", &tail, &reads).bucket;' > "$t/view.rs"
+  run check_owner_copies "$OWNERS" "${files[@]}" "$t/view.rs" "$t/wake-pace.sh" "$t/reader" "$t/agent-land" "$t/capacity.rs" "$t/home.rs" "$t/filer" "$t/recall" "$t/render.rs" "$t/asks" "$t/cards.rs" "$t/table.rs" "$t/outcomes.sh" "$t/branch" "$t/stale" "$t/phone.rs"
   assert_failure
+  assert_output --partial "$t/view.rs:1:"
   assert_output --partial "The pace numbers"
   assert_output --partial "$t/wake-pace.sh:"
   assert_output --partial "$t/reader:1:"

@@ -38,7 +38,7 @@ use std::process::{Command, Stdio};
 const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state] [--plan file]";
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
-const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
+pub(super) const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract the callers of move --if and drop --if read
 /// A store op's exit as the wrapper's store_rc ended the verb: a busy lock keeps its 75, any other is 1.
 pub(super) fn fatal(rc: i32) -> i32 {
     if rc == EX_TEMPFAIL {
