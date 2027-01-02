@@ -292,6 +292,10 @@ fleet_host() { agent-core hosts list | jq -ce --arg n "$1" 'select(.name == $n)'
   AGENT_QUEUE_ITEM=caller-item run fleet-host-run hp-victus bash "$SANDBOX/set.sh"
   assert_failure 1
   assert_output --partial "(AGENT_SSH_CALLER=caller-item)"
+  # this machine as the worker: the wrapper drops the item there, never the name
+  FLEET_HOST=hp-victus AGENT_QUEUE_ITEM=caller-item run fleet-host-run hp-victus "$st" set $k 30
+  assert_failure 1
+  assert_output --partial "(AGENT_SSH_CALLER=caller-item)"
   # an agent CLI with no session id or item
   CODEX_THREAD_ID=thread-1 run fleet-host-run hp-victus "$st" set $k 30
   assert_failure 1

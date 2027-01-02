@@ -294,6 +294,7 @@ fn detach_words(
                 format!("AGENT_QUEUE_ITEM={slug}"),
                 format!("AGENT_QUEUE_SID={sid}"),
                 "CLAUDE_CODE_SESSION_ID=".into(),
+                format!("{}=", agent_core::settings::SSH_CALLER),
                 exe,
                 CLOSE_VERB.into(),
                 cmd.to_string(),
@@ -429,6 +430,7 @@ fn file_item(q: &str, id: &str, project: &str, slug: &str, cmd: &str) -> Option<
             env: &[
                 ("CLAUDE_CODE_SESSION_ID", ""),
                 ("AGENT_QUEUE_ITEM", ""),
+                (agent_core::settings::SSH_CALLER, ""),
                 ("TMUX", ""),
             ],
             ..Opt::default()
