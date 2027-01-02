@@ -41,6 +41,7 @@ pub mod glue;
 pub mod handoffprune;
 pub mod handplan;
 pub mod handverbs;
+pub mod heldrows;
 pub mod hold;
 #[cfg(test)]
 mod hold_desk_tests;
@@ -91,6 +92,7 @@ pub mod restore;
 pub mod returnchain;
 pub mod returned;
 pub mod returnverbs;
+pub mod rowbrief;
 pub mod rowparent;
 pub mod rowtries;
 pub mod rowverbs;

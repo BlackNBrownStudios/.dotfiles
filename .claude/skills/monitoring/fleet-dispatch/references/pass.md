@@ -25,7 +25,7 @@ Reap settles each item whose session is gone (`fleet-dispatch reap`, `kblab disp
 - A worker (`host:`) that does not answer for `DISPATCH_HOST_DEAD` (1800 s), while this machine still syncs and another lease home cannot reach it either (`peer_lost`), loses its running items: they requeue with `lost: <host> <sessions>` and `salvage:` from the last pushed branch.
 - A machine that rebooted loses each running item started before its boot that no reap read live since (`host-live/<slug>`), and each item an OOM kill ended (`oom_killed`, noted `oom-killed on <host>`).
 - A waiting Claude (agent-panel `waiting`, an open plan or dialog, a pending ask) stays in `running/`: the wait is a session status.
-- A red item (`red` tag) closes ok only once its watch reads OK. One in `review/` with no PR or report left closes in its own unit `fleet-red-close-<slug>` once the Sentinel loop's reading leaves TRIP, so the live recheck never holds the pass. One whose merged fix has not cleared the red in `DISPATCH_ORPHAN_HOURS` goes back to `queued/` for a fresh session, once per merge (`red_retry:`); a second hold on that merge asks the human.
+- A red item (`red` tag) closes ok only once its watch reads OK, and a `fix(unit): <unit> failed` item, `red` tag or not, only once `systemctl --user` no longer lists its unit as failed. One in `review/` with no PR or report left closes in its own unit `fleet-red-close-<slug>` once the Sentinel loop's reading leaves TRIP, so the live recheck never holds the pass. One whose merged fix has not cleared the red in `DISPATCH_ORPHAN_HOURS` goes back to `queued/` for a fresh session, once per merge (`red_retry:`); a second hold on that merge asks the human.
 - A false close goes back with `kblab item reopen <slug>`.
 
 ### Parked PRs

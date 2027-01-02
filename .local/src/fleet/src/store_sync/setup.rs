@@ -35,7 +35,8 @@ const LOCAL_ONLY: [&str; 15] = [
     "queue/events/.*",
 ];
 
-/// git add walks a live tree; a file that moves mid-walk fails one pass (commit_paths).
+/// Queue items and spin-down markers move while git add walks the tree, and it aborts on one that vanished between
+/// its readdir and its stat, which the next walk no longer sees. A failure that repeats is real (a lock, a full disk).
 pub(super) const ADD_TRIES: u32 = 3; // mechanism: retries of a race with a live tree, no operator choice
 /// A crash loses only the newest objects, so the branch's last this many reflog entries are enough.
 const ROLLBACK_MAX: usize = 20; // limit(size): the reflog entries one heal reads
@@ -244,10 +245,7 @@ impl Run {
             .collect()
     }
 
-    /// Stage and commit those paths (those that exist), nothing else; false when the add or commit failed.
-    /// Queue items and spin-down markers move while the walk runs, and git add aborts on one that vanished
-    /// between its readdir and its stat, which the next walk no longer sees: retried, and a failure that
-    /// repeats is real (a lock, a full disk).
+    /// Stage ([`super::stage`]) and commit those paths (those that exist), nothing else; false when either failed.
     pub fn commit_paths(&self, msg: &str, paths: &[String]) -> bool {
         let have: Vec<&str> = paths
             .iter()
@@ -262,9 +260,8 @@ impl Run {
         if have.is_empty() {
             return true;
         }
-        let mut add = vec!["add", "-A", "--"];
-        add.extend(&have);
-        if !(0..ADD_TRIES).any(|_| fleet_base::succeeds(self.g().args(&add))) {
+        if let Err(e) = super::stage::stage(&self.ctx, &have) {
+            self.log(&format!("ERROR: staging failed: {e}"));
             return false;
         }
         if self.ok(&["diff", "--cached", "--quiet"]) {

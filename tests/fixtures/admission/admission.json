@@ -153,6 +153,16 @@
       "active": true
     },
     {
+      "id": "notes-gate-release-pr",
+      "layer": "notes-cli",
+      "who": "release-cut (AGENTCTL_NAME=release-cut) filing its own row while inbox-triage is off, or inbox-triage filing its outbox line (#from/release-cut)",
+      "trigger": "a run(release): prepare <name> <version> row: the one row release-cut files per version, asking an agent to open and land its release PR",
+      "skips": "gate, kind",
+      "reason": "a cut waits on its release PR and nothing else asks for it, so kept in improvements.md the release never ships; the cut itself still waits on the human's ship command (the human, ask 6RpC5H)",
+      "owner": "human",
+      "active": true
+    },
+    {
       "id": "notes-gate-hand-tool",
       "layer": "notes-cli",
       "who": "a plan's phases or agent-queue's story row, by its carried origin on any writer path",

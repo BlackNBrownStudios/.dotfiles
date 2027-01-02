@@ -77,7 +77,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       default is agent and --by human is refused, except
                                       an attended session's relay: --by human --quote
                                       '<their words>' (ask/relay.rs checks the transcript, and on
-                                      an ask with options that the words pick the answer);
+                                      an ask with options that the words pick the answer;
+                                      words with no option and no go answer one ask);
                                       an agent answer to an approval, a judge human-only ask, one
                                       the judge sent to the human (judge: human) or one at the
                                       human floor is refused, exit 4 (exit 1 when the floor
@@ -141,7 +142,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       changes. A verdict whose `settled_by` names an older ask
                                       on the same question joins it (README "Asks that settle themselves")
   agent-ask check <id> '<command>'   give a pending ask its check, the proof that what it asks
-                                      for is done, and answer it at once when it passes here
+                                      for is done, and answer it at once when it passes here;
+                                     one with options refuses a check that passes already
   agent-ask assume-due                answer every armed ask whose wait has passed, once it
                                       re-checks, and every ask whose check passes on its
                                       host; judge once more one ask whose judge
