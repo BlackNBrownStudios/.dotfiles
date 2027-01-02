@@ -27,6 +27,9 @@ const FAILED_CHECKS: &str = "failed_checks";
 /// GitHub's reason for a removal by a person, or by a dequeue.
 const MANUAL: &str = "manual";
 
+/// The job that only adds up the others (tests.yml `gate`, `if: always()`).
+const GATE: &str = "gate";
+
 /// Where a PR stands with its base's merge queue at its head.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Standing {
@@ -280,7 +283,8 @@ fn run_jobs(pr: &Pr, run: &str) -> Result<String, String> {
 
 /// The failed or timed-out jobs of a run (`gh run view --json jobs -q .jobs`) that got past checkout, joined by
 /// ", ". A job `stopped_at_checkout` (the checkout or its retry) never ran the code, so it
-/// is no red of it; a failed job with no steps read stays one. Beside such a job, a cancelled `fast tier (` shard
+/// is no red of it; a failed job with no steps read stays one. tests.yml's `gate` is red whenever a job it needs is,
+/// so it counts only when no other job failed or was cut: it names no code of its own. Beside a stalled job, a cancelled `fast tier (` shard
 /// counts too when the stalled job is a `fast tier (` shard: in a queue run tests.yml's `fail-fast` cut it there, so whether its code is red is unknown.
 fn code_red_jobs(jobs: &str) -> Result<String, String> {
     let Some(Value::Arr(list)) = json::parse(jobs) else {
@@ -295,9 +299,13 @@ fn code_red_jobs(jobs: &str) -> Result<String, String> {
     let stalled = list
         .iter()
         .any(|j| shard(j) && failed(j) && stopped_at_checkout(j));
-    let cut_shard = |j: &Value| shard(j) && j.at("conclusion").as_str() == Some("cancelled");
+    let cut = |j: &Value| j.at("conclusion").as_str() == Some("cancelled");
+    let cut_shard = |j: &Value| shard(j) && cut(j);
+    let gate = |j: &Value| j.at("name").as_str() == Some(GATE);
+    let other = list.iter().any(|j| !gate(j) && (failed(j) || cut(j)));
     Ok(list
         .iter()
+        .filter(|j| !(other && gate(j)))
         .filter(|j| (failed(j) && !stopped_at_checkout(j)) || (stalled && cut_shard(j)))
         .filter_map(|j| j.at("name").as_str())
         .collect::<Vec<_>>()
@@ -487,6 +495,38 @@ mod tests {
             run_verdict(&format!("[{cut},{red}]"), "failure"),
             Ok(Run::Red("lint".into()))
         );
+    }
+
+    /// The `gate` job fails in every run another job did not pass, so each run below read as a red of `gate`.
+    #[test]
+    fn a_gate_red_only_for_another_jobs_stall_or_cut_is_no_red_of_the_code() {
+        let gate = job("gate", "failure", "Every gating job passed");
+        // #7971 run 53056911619, and #7345 run 52595474957 the same with unit 21/24.
+        let stall = job(
+            "fast tier (unit 4/24)",
+            "failure",
+            "Check out again after a stalled checkout",
+        );
+        assert_eq!(
+            run_verdict(&format!("[{stall},{gate}]"), "failure"),
+            Ok(Run::Stall)
+        );
+        // #7971 run 53055456691: a queue restart cut its shards.
+        let cut = job("fast tier (unit 5/24)", "cancelled", "Fast tier shard");
+        assert_eq!(
+            run_verdict(&format!("[{cut},{gate}]"), "cancelled"),
+            Ok(Run::Cut)
+        );
+        // NEGATIVE CONTROLS: the job whose code failed is named without the gate, a run that failed with a job killed
+        // at its timeout stays red, and a gate that failed alone is its own red.
+        let red = job("lint", "failure", "Run lint");
+        assert_eq!(reds(&[&red, &gate]), "lint");
+        assert!(matches!(
+            run_verdict(&format!("[{cut},{gate}]"), "failure"),
+            Ok(Run::Red(_))
+        ));
+        let green = job("lint", "success", "Run lint");
+        assert_eq!(reds(&[&green, &gate]), "gate");
     }
 
     #[test]
