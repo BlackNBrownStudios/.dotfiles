@@ -29,8 +29,10 @@ use crate::releases::{self, Deploy, Release};
 use crate::session_actions::Runner;
 use fleet_base::clock::local_md_hm;
 
+mod forges;
 mod items;
 mod link_checks;
+pub use forges::find_pr;
 use link_checks::{deploy_workflows, registry_targets, unnamed_environments, Trackers};
 
 /// Branches that belong to no session or PR: a session sitting on one is not what ran it.
@@ -540,24 +542,6 @@ pub fn pr_ref_written(s: &str) -> Option<(Option<String>, u64)> {
     }
 }
 
-/// The PR a ref to `repo` means, of `same`: the PRs with its number in repos of its [`repo_key`].
-/// A repo moved to another forge has one on each, and the ref's own spelling says which: the
-/// store's name for the repo, with or without its host.
-pub fn named_pr<'p>(same: impl Iterator<Item = &'p Pr>, repo: &str) -> Option<&'p Pr> {
-    same.max_by_key(|p| {
-        p.repo == repo || p.repo.split_once('/').is_some_and(|(_, tail)| tail == repo)
-    })
-}
-
-/// PR `n` of `repo` in `prs`, by [`named_pr`].
-pub fn find_pr<'p>(prs: &'p [Pr], repo: &str, n: u64) -> Option<&'p Pr> {
-    let key = repo_key(repo);
-    let same = prs
-        .iter()
-        .filter(|p| p.number == n && repo_key(&p.repo) == key);
-    named_pr(same, repo)
-}
-
 /// The repo and run id a run's page names: `.../<owner>/<repo>/actions/runs/<id>[/...]`.
 fn run_of(url: &str) -> Option<(String, u64)> {
     let segs: Vec<&str> = url.split('/').collect();
@@ -739,36 +723,6 @@ impl<'a> Graph<'a> {
                 .get("pinned")?
                 .get("deployed")
         })
-    }
-
-    /// The store's PRs numbered `n` in `repo`, one per forge.
-    fn numbered(&self, repo: &str, n: u64) -> impl Iterator<Item = &Pr> {
-        let at = self.pr_at.get(&(repo_key(repo), n));
-        at.into_iter().flatten().map(|&i| &self.i.prs[i])
-    }
-
-    /// What the item index keys PR `n` of `repo` by: the store's own name for the repo of the PR
-    /// the ref means, so a number two forges share is two PRs.
-    fn pr_id(&self, repo: &str, n: u64) -> (String, u64) {
-        let pr = named_pr(self.numbered(repo, n), repo);
-        (
-            pr.map_or_else(|| repo_key(repo), |p| p.repo.to_lowercase()),
-            n,
-        )
-    }
-
-    /// The PR a release's number `n` means. The line names the repo where it is now and the number
-    /// is from where the PR merged, so it is the last one merged by the release's time `at`; with
-    /// none (a tag dated by its commit is a moment older than the merge), the first merged after.
-    fn shipped_pr(&self, repo: &str, n: u64, at: Option<i64>) -> Option<&Pr> {
-        let Some(at) = at else {
-            return named_pr(self.numbered(repo, n), repo);
-        };
-        self.numbered(repo, n)
-            .min_by_key(|p| match p.landed_at().and_then(crate::fleet::ts) {
-                Some(t) => (u8::from(t > at), (at - t).abs()),
-                None => (2, 0),
-            })
     }
 
     /// The item that names PR `n` of `repo`.
