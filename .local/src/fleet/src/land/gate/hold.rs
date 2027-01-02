@@ -396,14 +396,29 @@ mod tests {
     }
 
     #[test]
-    fn a_requeue_that_fails_leaves_the_item_and_refuses() {
+    fn the_pr_is_recorded_before_the_requeue_and_either_failing_refuses() {
+        // not recorded: the item stays where it is
         let s = Script::new();
-        s.on("agent-hold check land", 1, HELD, "")
-            .on("agent-queue requeue", 1, "", "locked\n");
+        s.on("agent-hold check land", 1, HELD, "").on(
+            "agent-queue set ship open_pr=+o/r#42",
+            1,
+            "",
+            "locked\n",
+        );
         let c = landing(&s, "");
         s.env("AGENT_QUEUE_ITEM", "ship");
         assert!(refusal(gate(&c)).starts_with("land is held: "));
-        assert_eq!(s.count("agent-queue set"), 0);
+        assert_eq!(s.count("agent-queue requeue"), 0);
+        drop(s);
+        // recorded, then not requeued: refused, never handed off
+        let s = Script::new();
+        s.on("agent-hold check land", 1, HELD, "")
+            .ok("agent-queue set ship open_pr=+o/r#42", "")
+            .on("agent-queue requeue ship --hold land", 1, "", "locked\n");
+        let c = landing(&s, "");
+        s.env("AGENT_QUEUE_ITEM", "ship");
+        assert!(refusal(gate(&c)).starts_with("land is held: "));
+        assert_eq!(s.count("agent-queue set ship open_pr=+o/r#42"), 1);
     }
 
     #[test]
