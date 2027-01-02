@@ -14,8 +14,8 @@ and any command that removes or writes the gh config dir: rm, rmdir, unlink, shr
 or -exec, or a `>`/`>>` redirect, whose path is in that dir (rm, rmdir, an mv source, a find start that no -name test keeps off the gh files,
 and an `rsync --delete` destination also on any dir above it). The dir is $GH_CONFIG_DIR,
 $XDG_CONFIG_HOME/gh and ~/.config/gh, as this hook sees them. Commands are walked with forge-guard's
-walker (cd, subshells, bash -c, eval); globs are expanded. Not covered: a path built by $(...) or a
-variable the hook cannot see, a script that does it, a redirect after a cd, a copy into a dir above
+walker (cd, subshells, bash -c, eval, wrappers, ssh); globs are expanded. Not covered: a path built by $(...) or a
+variable the hook cannot see, a script that does it, a copy into a dir above
 the gh dir. Fail-open: any error allows the command. `gh auth status`, `gh auth token` and reading
 the dir pass.
 """
@@ -23,7 +23,6 @@ import fnmatch
 import glob
 import os
 import re
-import shlex
 
 import hooklib
 
@@ -134,6 +133,9 @@ def targets(head, argv):
 
 
 def check(head, argv, env, cwd):
+    if head == ">":  # the walker's word list for an output redirect
+        d = hit(argv[1], cwd, False)
+        return MSG.format(what="a redirect into %s" % argv[1], dir=d) if d else None
     if head == "gh":
         words = FORGE.gh_words(argv)
         if len(words) < 2 or words[0] != "auth" or words[1] not in AUTH_WRITES:
@@ -149,33 +151,13 @@ def check(head, argv, env, cwd):
     return None
 
 
-def redirects(cmd, cwd):
-    """MSG for a `>`, `>>` or `&>` redirect into the gh dir, read with the shell's quoting and
-    resolved against the starting cwd. `>&2` and `2>&1` duplicate a descriptor and pass."""
-    lex = shlex.shlex(cmd.replace("\\\n", " "), posix=True, punctuation_chars=True)
-    lex.whitespace_split = True
-    lex.commenters = ""
-    toks = list(lex)
-    for op, word in zip(toks, toks[1:]):
-        if set(op) <= set("<>&|;()") and ">" in op and not op.endswith("&"):
-            d = hit(word, cwd, False)
-            if d:
-                return MSG.format(what="a redirect into %s" % word, dir=d)
-    return None
-
-
 def decide(data):
     # gate: hook-gh-login-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
     cmd = hooklib.bash_command(data)
     if cmd is None or not (re.search(PREFILTER, cmd) or any(d in cmd for d in gh_dir_list())):
         return None
-    r = hooklib.forge_reason(globals(), cmd, data)
-    try:
-        r = r or redirects(FORGE._strip_heredocs()(cmd), hooklib.cwd_of(data))
-    except ValueError:  # an unbalanced quote: no shell would run it either
-        pass
-    return r
+    return hooklib.forge_reason(globals(), cmd, data, redirects=True)
 
 
 if __name__ == "__main__":

@@ -18,9 +18,12 @@ Denied in such a checkout: `gh pr create`, `gh pr merge`, and `git push` to a gi
 (an ssh Host alias is resolved with `ssh -G`). The checkout is the one each segment runs in: the
 payload cwd, moved by `cd`/`pushd` earlier in the command (a subshell's cd stays in it), then
 `git -C <dir>`; for `gh -R <owner>/<repo>`, GH_REPO or a PR URL, the clone project-map.json `paths`
-lists under the project whose `trackers` entry names that slug, else under that repo name. `bash -c`
-and `eval` payloads and backticks are checked as code. Not covered: `gh api` writes other than a
-merge (below), `--git-dir`, and an unresolvable cd target ($(...)), which allow. Fail-open: any error
+lists under the project whose `trackers` entry names that slug, else under that repo name. Backticks and
+the code a command hands to another shell are checked as code (nested): `bash -c`, `eval`, a heredoc or
+here-string a shell reads, and what `ssh` or `fleet-host-run` sends to a host. The command a wrapper runs
+(WRAPPERS: sudo, env, timeout, xargs, ...) is found past that wrapper's options and their values. Not covered: `gh api`
+writes other than a merge (below), `--git-dir`, a wrapper not in WRAPPERS, `find -exec`, text piped into a shell
+by anything but a heredoc, and an unresolvable cd target ($(...)), which allow. Fail-open: any error
 allows the command.
 
 A checkout counts when its working tree commits the marker, or a fetched default branch of one of its
@@ -44,14 +47,57 @@ import os
 import re
 import shlex
 import subprocess
+import typing
 
 import hooklib
 
 MARKERS = (".forgejo/workflows/mirror-to-github.yaml", ".forgejo/workflows/mirror-to-github.yml")
 SEPARATORS = set(";&|()")
 NL = "\x1e"  # newline sentinel: a separator that also ends a comment
-PREFIXES = {"env", "command", "builtin", "exec", "time", "nohup", "sudo", "if", "while", "until", "then", "do", "else", "elif", "{", "!"}
+KEYWORDS = {"if", "while", "until", "then", "do", "else", "elif", "{", "!"}
+OPERATOR = re.compile(r"[<>&|]+|[();]+")
+MIXED = re.compile(r"(?=.*[();])(?=.*[<>])[();<>&|]+")
 SHELLS = {"bash", "sh", "zsh", "dash"}
+DOCS = {}  # {the word a heredoc's body stands as: the body}
+# ssh options that take a value as the next word
+SSH_OPT_ARG = set("bcDEeFIiJLlmOopQRSWw")
+
+
+class Wrapper(typing.NamedTuple):
+    """How a command that runs another reads its own words, so the one it runs is found."""
+    short: str = ""  # its short options that take a value, as getopt writes them: `k:`, or `e::` when only attached
+    long: str = ""  # its long options that take the next word as their value
+    takes: str = ""  # a regex for the one word it takes before the command (timeout's duration)
+    chdir: tuple = ()  # the options that name the directory the command runs in
+    code: tuple = ()  # the options whose value is shell code
+    joins: bool = False  # it joins its words into shell code, as watch does
+
+
+WRAPPERS = {
+    "builtin": Wrapper(), "command": Wrapper(), "nohup": Wrapper(), "setsid": Wrapper(),
+    "chrt": Wrapper("T:P:D:", "sched-runtime sched-period sched-deadline", r"[\d$].*"),
+    "doas": Wrapper("C:u:"),
+    "env": Wrapper("u:C:S:a:", "unset chdir split-string argv0", chdir=("C", "chdir"), code=("S", "split-string")),
+    "exec": Wrapper("a:"),
+    "flock": Wrapper("w:E:c:", "timeout wait conflict-exit-code start length command", ".*", code=("c", "command")),
+    "ionice": Wrapper("c:n:p:P:u:", "class classdata pid pgid uid"),
+    "nice": Wrapper("n:", "adjustment"),
+    "pkexec": Wrapper("", "user"),
+    "stdbuf": Wrapper("i:o:e:", "input output error"),
+    "sudo": Wrapper("C:D:g:h:p:R:r:T:t:U:u:", "close-from chdir group host prompt chroot role command-timeout type other-user user",
+                    chdir=("D", "chdir")),
+    "systemd-inhibit": Wrapper("", "what who why mode json"),
+    "systemd-run": Wrapper("H:M:C:u:p:E:", "host machine capsule unit property description slice expand-environment service-type uid gid "
+                           "nice working-directory root-directory setenv output json job-mode background path-property "
+                           "socket-property on-active on-boot on-startup on-unit-active on-unit-inactive on-calendar "
+                           "timer-property", chdir=("working-directory",)),
+    "taskset": Wrapper(takes=".*"),
+    "time": Wrapper("f:o:", "format output"),
+    "timeout": Wrapper("k:s:", "kill-after signal", ".*"),
+    "watch": Wrapper("d::n:q:s:", "interval equexit shotsdir", joins=True),
+    "xargs": Wrapper("a:d:E:e::I:i::L:l::n:P:s:", "arg-file delimiter max-args max-procs max-chars process-slot-var"),
+    "xvfb-run": Wrapper("e:f:n:p:s:w:", "error-file auth-file server-num xauth-protocol server-args wait"),
+}
 GIT_OPT_ARG = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 PUSH_OPT_ARG = {"-o", "--push-option", "--receive-pack", "--exec"}
 # git push's long options (`git push -h`, git 2.56). git takes any unambiguous prefix, so push_argv
@@ -95,8 +141,31 @@ SHORT_VALUE = set("AbcCDeEHKmoPqQrtuUwxyYz")
 
 
 @functools.lru_cache(maxsize=None)
-def _strip_heredocs():
-    return hooklib.load("block-poll").strip_heredocs
+def _poll():
+    return hooklib.load("block-poll")
+
+
+def heredocs(cmd):
+    """cmd with its comments cut and each heredoc as a here-string of one word of DOCS, so its body is
+    never lexed: segments gives it back as the command's stdin. Text already read this way is unchanged."""
+    out = []
+    for line, end, m, body in _poll().heredoc_lines(cmd):
+        line = line[:end]
+        if m:
+            word = "\x1d%d" % len(DOCS)
+            DOCS[word] = "\n".join(body)
+            line = "%s<<< %s %s" % (line[: m.start()], word, line[m.end():])
+        out.append(line)
+    return "\n".join(out)
+
+
+class Command(list):
+    """A simple command's words. stdin is the text a heredoc or here-string feeds it: its own, down a
+    pipe, or through the shell it runs in; None when the hook sees none."""
+
+    def __init__(self, words, stdin=None):
+        super().__init__(words)
+        self.stdin = stdin
 
 
 def git(top, *args):
@@ -104,30 +173,32 @@ def git(top, *args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def segments(cmd, redirects=False):
-    """The command in order: each simple command as a word list (redirections dropped), and each
+def segments(cmd, redirects=False, stdin=None):
+    """The command in order: each simple command as a Command (redirections dropped), and each
     separator as its token, so the caller can scope a subshell's cd. Backticks split like `;`.
-    With redirects, each output redirection is also a `[">", target]` word list of its own."""
-    text = cmd.replace("\\\n", " ").replace("\n", " %s " % NL).replace("`", " ; ")
+    With redirects, each output redirection is also a `[">", target]` word list of its own.
+    stdin is what the shell that runs cmd reads, so what its commands read with no redirection."""
+    text = heredocs(cmd).replace("\\\n", " ").replace("\n", " %s " % NL).replace("`", " ; ")
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""  # shlex ends a word at a mid-word `#` (fix#3); bash does not
-    seg, comment, skip = [], False, False
-    for tok in lex:
+    seg, skip, own, feed = [], "", None, stdin
+    # shlex reads `)>` and `<(` as one token
+    for tok in (t for w in lex for t in (OPERATOR.findall(w) if MIXED.fullmatch(w) else [w])):
         if tok == NL or (tok and set(tok) <= SEPARATORS):
-            comment = skip = False
+            skip = ""
             if seg:
-                yield seg
-            seg = []
+                yield Command(seg, own or feed)
+            if seg or tok not in (NL, "("):  # a pipe still feeds the command on the next line
+                feed = (own or feed) if tok in ("|", "|&") else stdin
+            seg, own = [], None
             yield tok
-        elif comment:
-            continue
         elif skip:
-            if redirects and ">" in skip:
-                yield [">", tok]
-            skip = False
-        elif tok.startswith("#"):
-            comment = True
+            if redirects and ">" in skip and not (skip.endswith("&") and re.fullmatch(r"\d*-?", tok)):
+                yield Command([">", tok])  # `2>&1` names no file
+            if skip == "<<<":
+                own = DOCS.get(tok, tok)
+            skip = ""
         elif tok and set(tok) <= set("<>&|") and ("<" in tok or ">" in tok):
             if seg and seg[-1].isdigit():
                 seg.pop()  # the 2 of 2>&1
@@ -135,25 +206,129 @@ def segments(cmd, redirects=False):
         else:
             seg.append(tok)
     if seg:
-        yield seg
+        yield Command(seg, own or feed)
+
+
+def past_wrapper(argv):
+    """(the command argv's wrapper runs, the directory it runs it in or None), read past the wrapper's
+    options, their values and the word it takes first. Shell code it is given comes back as `sh -c <code>`."""
+    w = WRAPPERS[os.path.basename(argv[0])]
+    i, chdir = 1, None
+    for takes in (w.takes, ""):  # flock reads its -c after the file it locks
+        while i < len(argv) and argv[i].startswith("-"):
+            a, opt, value = argv[i], None, ""
+            i += 1
+            if a == "--":
+                break
+            if a.startswith("--"):
+                name, eq, value = a[2:].partition("=")
+                # getopt takes any unambiguous prefix: `--sig KILL`
+                opt = next((o for o in w.long.split() if o.startswith(name)), None)
+                bare = opt and not eq
+            else:
+                k = next((k for k, c in enumerate(a) if k and c + ":" in w.short), None)
+                opt, value = (a[k], a[k + 1 :]) if k else (None, "")
+                bare = opt and not value and opt + "::" not in w.short
+            if bare:
+                value = argv[i] if i < len(argv) else ""
+                i += 1
+            if opt in w.chdir:
+                chdir = value
+            elif opt in w.code:
+                return ["sh", "-c", " ".join([value, shlex.join(argv[i:])])], chdir
+        if not takes:
+            break
+        if i < len(argv) and re.fullmatch(takes, argv[i], re.S):
+            i += 1
+    rest = argv[i:]
+    return (["sh", "-c", " ".join(rest)] if w.joins and rest else rest), chdir
 
 
 def unwrap(argv):
-    """Drop leading VAR=value assignments, keywords and wrappers (env -i, sudo, then, ...)."""
-    env, wrapped = {}, False
+    """(the command argv runs, the variables set for it, the directory a wrapper moves it to or None),
+    past VAR=value assignments, shell keywords and WRAPPERS, each read with its own options."""
+    stdin, env, chdir = getattr(argv, "stdin", None), {}, None
     while argv:
         a = argv[0]
         if "=" in a and not a.startswith("=") and a.split("=", 1)[0].isidentifier():
             k, v = a.split("=", 1)
             env[k] = v
-        elif a in PREFIXES:
-            wrapped = True
-        elif wrapped and a.startswith("-"):
-            pass
+            argv = argv[1:]
+        elif a in KEYWORDS:
+            argv = argv[1:]
+        elif os.path.basename(a) in WRAPPERS:
+            argv, moved = past_wrapper(argv)
+            chdir = os.path.join(chdir or "", moved) if moved else chdir
         else:
             break
-        argv = argv[1:]
-    return argv, env
+    return Command(argv, stdin), env, chdir
+
+
+def shell_code(argv, stdin):
+    """(code, what that code reads on stdin) of a shell's argv: its -c payload, or the stdin it reads
+    its commands from; (None, None) when it runs a script file or nothing the hook can see."""
+    i, c, s = 1, False, False
+    while i < len(argv) and argv[i][:1] in ("-", "+") and argv[i] not in ("-", "--"):
+        a = argv[i]
+        if a in ("--rcfile", "--init-file"):
+            i += 1
+        elif not a.startswith("--"):
+            c, s = c or "c" in a, s or "s" in a
+            i += a[-1] in "oO"  # `-o pipefail`, `-euo pipefail`
+        i += 1
+    i += argv[i : i + 1] in (["-"], ["--"])
+    if c:
+        return (argv[i], stdin) if i < len(argv) else (None, None)
+    return (stdin, None) if s or i >= len(argv) or argv[i] == "/dev/stdin" else (None, None)
+
+
+def ssh_target(argv):
+    """(host, remote words) of an ssh argv; (None, []) when it names no remote command. ssh reads its options after
+    the host too (`ssh h -p 22 cmd`, `ssh h -- cmd`), up to a `--` or the command's first word."""
+    i, host = 1, None
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            if host is not None:
+                return host, argv[i + 1:]
+        elif a.startswith("-") and len(a) > 1:
+            # `-p 22` takes the next word; `-p22` and `-oX=y` carry it; a cluster ends at its option letter
+            letters = a[1:]
+            k = next((k for k, ch in enumerate(letters) if ch in SSH_OPT_ARG), None)
+            if k is not None and k == len(letters) - 1:
+                i += 1
+        elif host is None:
+            host = a
+        else:
+            return host, argv[i:]
+        i += 1
+    return host, []
+
+
+def newlines(word):
+    """word with the line breaks segments marks as NL tokens put back."""
+    return word.replace(" %s " % NL, "\n")
+
+
+def nested(argv):
+    """(code, stdin, host) of the shell code a simple command hands to another shell: `bash -c`, eval, a
+    shell reading a heredoc, a command sent by ssh or fleet-host-run. host is None on this machine;
+    stdin is what that shell's own commands read. None when argv hands on no code."""
+    head, stdin, host = os.path.basename(argv[0]), getattr(argv, "stdin", None), None
+    if head in SHELLS:
+        code, stdin = shell_code(argv, stdin)
+    elif head == "eval":
+        code = " ".join(argv[1:])
+    elif head == "ssh":
+        host, rest = ssh_target(argv)
+        code = " ".join(rest) if host else None
+        if host and not rest:
+            code, stdin = stdin, None  # the login shell reads it
+    elif head == "fleet-host-run" and len(argv) > 2:
+        host, code = argv[1], argv[2] if len(argv) == 3 else shlex.join(argv[2:])
+    else:
+        return None
+    return (newlines(code), stdin, host) if code else None
 
 
 def resolve(base, path):
@@ -433,11 +608,12 @@ def check(head, argv, env, cwd):
     return None
 
 
-def reason(cmd, cwd, check=check, redirects=False):
+def reason(cmd, cwd, check=check, redirects=False, remote=None, stdin=None):
     """The first refusal check(head, argv, env, cwd) gives a simple command of cmd, walked in
-    order with its directory tracked. checkout-guard.py walks with its own check."""
+    order with its directory tracked, into the code each one hands to another shell. remote(host)
+    gives the check for what another host runs, or None to leave it; with no remote it is check."""
     subshells, dirs = [], []
-    for seg in segments(_strip_heredocs()(cmd), redirects):
+    for seg in segments(cmd, redirects, stdin):
         if isinstance(seg, str):
             for ch in seg:
                 if ch == "(":
@@ -445,10 +621,12 @@ def reason(cmd, cwd, check=check, redirects=False):
                 elif ch == ")" and subshells:
                     cwd = subshells.pop()
             continue
-        argv, env = unwrap(seg)
+        argv, env, chdir = unwrap(seg)
         if not argv:
             continue
         head = os.path.basename(argv[0])
+        here = resolve(cwd, chdir) if chdir else cwd
+        inner = nested(argv)
         r = None
         if head in ("cd", "pushd"):
             args = [a for a in argv[1:] if a == "-" or not a.startswith("-")]
@@ -459,16 +637,17 @@ def reason(cmd, cwd, check=check, redirects=False):
                 cwd = resolve(cwd, target)
         elif head == "popd" and dirs:
             cwd = dirs.pop()
-        elif head in SHELLS:
-            c = next((j for j, a in enumerate(argv[1:], 1) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
-            if c is not None and c + 1 < len(argv):
-                r = reason(argv[c + 1], cwd, check, redirects)
-            else:
-                r = check(head, argv, env, cwd)  # `bash <script>`: release-guard reads the script
-        elif head == "eval":
-            r = reason(" ".join(argv[1:]), cwd, check, redirects)
         else:
-            r = check(head, argv, env, cwd)
+            r = check(head, argv, env, here)  # a shell too: release-guard reads its script and its variables
+        if inner and not r:
+            code, fed, host = inner
+            there = remote(host) if host and remote else check
+            # A remote command starts in the login's home, which every fleet host lays out alike.
+            start = os.path.expanduser("~") if host else here
+            try:
+                r = there and reason(code, start, there, redirects, remote, fed)
+            except ValueError:  # an unbalanced quote stops that shell, not the commands after it
+                pass
         if r:
             return r
     return None

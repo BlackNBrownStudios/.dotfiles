@@ -8,8 +8,9 @@ turn, and each re-check re-reads the whole context. A background command wakes t
 
 Denied: a foreground loop that sleeps: `until`, `while` (not `while
 read`), or a `for` that breaks out. Allowed: the same loop with run_in_background or in the Monitor
-tool, a loop inside a script file, a heredoc body, and text in quotes, except a `-c` payload, which
-is checked as code. Also allowed: a bounded sample, a `for` over a counted list (`$(seq N)`,
+tool, a loop inside a script file, a heredoc body, and text in quotes, except what a shell runs, which
+is checked as code: a `-c` payload, a command sent by ssh or fleet-host-run, a heredoc or here-string a
+shell reads. Also allowed: a bounded sample, a `for` over a counted list (`$(seq N)`,
 `{1..N}`, literal words, `((i=0; i<N; i++))`) whose sleeps, literal or a `NAME=<number>` set in the
 same command, total at most BOUNDED_WAIT_S. That is the shape ~/.claude/CLAUDE.md asks for when no
 event exists, and 2026-12 sessions that wrote it were refused (ar-11898).
@@ -45,17 +46,21 @@ KEYWORD = re.compile(SEP + r"(until|while|for)\s")
 LOOP = re.compile(r"(until|while|for)\s+(.*?)" + SEP + r"do" + END + r"(.*)" + SEP + r"done" + END, re.S)
 SLEEP = re.compile(SEP + r"sleep" + END)
 BREAK = re.compile(SEP + r"(break|exit)" + END)
-SHELL_C = re.compile(SEP + r"(?:[^\s;&|(){}]*/)?(?:ba|z|da|k)?sh(?:\s+-[a-z]*o\s+\w+|\s+-\S+)*\s+-[a-z]*c\s*$")
+# a shell whose next quoted string is its code: a -c payload or a here-string
+SHELL_C = re.compile(SEP + r"(?:[^\s;&|(){}]*/)?(?:ba|z|da|k)?sh(?:\s+-[a-z]*o\s+\w+|\s+-\S+)*(?:\s+-[a-z]*c|\s*<<<)\s*$")
 TASK_OUTPUT = re.compile(r"""([^\s'"]*/tasks/([\w.-]+)\.output)""")
-WRAPPER = re.compile(SEP + r"(?:eval|ssh|watch|xargs|su|parallel|pkexec)(?:\s[^;&|(\n]*)?$")
+WRAPPER = re.compile(SEP + r"(?:eval|ssh|fleet-host-run|watch|xargs|su|parallel|pkexec|flock|env(?=\s(?:[^;&|(\n]*\s)?(?:-\w*S|--split-string)[\s=]*$))"
+                     r"(?:\s[^;&|(\n]*)?$")
 # a tmux verb whose quoted argument a pane runs or types: send-keys keys, a new window, split or respawn command
 TMUX_RUN = re.compile(SEP + r"tmux\s(?:[^;&|(\n]*\s)?(?:send-keys|send|new-window|neww|split-window|splitw|respawn-pane|respawnp|respawn-window|respawnw|new-session|new)(?:\s[^;&|(\n]*)?$")
 # a pgrep or pidwait on the full command line (-f, --full), unless -x/--exact pins it to one whole line
 PGREP_F = re.compile(r"(?:^|[;&|(){}\s`])(?:pgrep|pidwait)(?![^;&|\n]*?\s(?:-[A-Za-z]*x|--exact))\s"
                      r"(?:[^;&|\n]*?\s)?(?:-[A-Za-z]*f[A-Za-z]*|--full)" + END)
-# a shell that reads its script from stdin: `bash`, `bash -s`, `/bin/sh`, quoted or not, never `bash -c`;
-# or an ssh with no remote command (the remote login shell reads it)
-STDIN_SHELL = re.compile(r"(?:^|[\s;&|('\"/])(?:ba|z|da|k)?sh(?!\s+-[a-z]*c)(?:\s+-[a-z]*s[a-z]*)?(?=[\s'\";&|)]|$)")
+# a shell that reads its script from stdin: `bash`, `bash -s args`, `/bin/sh -x`, quoted or not, never
+# `bash -c` or `bash script`; or an ssh with no remote command (the remote login shell reads it)
+STDIN_SHELL = re.compile(r"(?:^|[\s;&|('\"/])(?:ba|z|da|k)?sh(?:\s+-[a-z]*o\s+\w+|\s+-(?!-?\w*c\b)[\w-]+)*?"
+                         r"(?:\s+-[a-bd-z]*s[a-bd-z]*(?=[\s'\"]|$)|(?:\s+(?:-|/dev/stdin))?\s*(?=['\";&|)<>]|\d[<>]|$))")
+COMMENT = re.compile(r"(?<![^\s;&|(])#")
 SSH_BARE = re.compile(r"(?:^|[\s;&|(])ssh(?:\s+-\S+)*\s+[\w.@-]+\s*(?=[;&|)]|$)")
 # a quoted string that is one command substitution: its body runs, so it is code
 SUBST_QUOTED = re.compile(r'"(\$\([^()"]*\)|`[^`"]*`)"')
@@ -122,26 +127,29 @@ def quote_flags(line, q):
 
 
 def heredoc_lines(cmd):
-    """(index, line, opener, body) for each line of cmd outside a heredoc body: opener is the
-    line's first `<<WORD` outside quoted text (None when it has none), body the lines it feeds."""
+    """(line, end, opener, body) for each line of cmd outside a heredoc body: end is where its comment
+    starts (its length when it has none), opener its first `<<WORD` outside quoted text and the comment
+    (None when it has none), body the lines it feeds."""
     lines, q, i = cmd.split("\n"), None, 0
     while i < len(lines):
         line = lines[i]
-        flags, q = quote_flags(line, q)
-        m = next((m for m in hooklib.HEREDOC.finditer(line) if not flags[m.start()]), None)
+        flags, _ = quote_flags(line, q)
+        end = next((m.start() for m in COMMENT.finditer(line) if not flags[m.start()]), len(line))
+        _, q = quote_flags(line[:end], q)  # a quote mark in a comment opens nothing
+        m = next((m for m in hooklib.HEREDOC.finditer(line[:end]) if not flags[m.start()]), None)
         body = []
         if m:
             for b in lines[i + 1:]:
                 if b.strip() == m.group(2):
                     break
                 body.append(b)
-        yield i, line, m, body
+        yield line, end, m, body
         i += 1 + len(body) + (1 if m else 0)
 
 
 def strip_heredocs(cmd):
     """Drop heredoc bodies. A `<<WORD` inside quoted text opens no heredoc."""
-    return "\n".join(line for _, line, _, _ in heredoc_lines(cmd))
+    return "\n".join(line for line, _, _, _ in heredoc_lines(cmd))
 
 
 PLAIN_WORD = re.compile(r"[A-Za-z0-9_.,:@%+=-]+")
@@ -276,15 +284,20 @@ def pgrep_waits(text):
     return False
 
 
-def shell_texts(cmd):
-    """code_texts of cmd (heredoc bodies dropped) plus each heredoc body a shell or ssh reads as code
-    (`ssh host bash -s <<EOF`); a body written to a file (`cat > x.sh <<EOF`) is not run here."""
-    texts = code_texts(SUBST_QUOTED.sub(r" \1 ", strip_heredocs(cmd)), True)
-    for _, line, m, body in heredoc_lines(cmd):
-        rest = line[: m.start()] + " " + line[m.end():] if m else ""
+def scripts(cmd):
+    """cmd with its heredoc bodies dropped, then each body a shell or ssh reads as code (`ssh host bash
+    -s <<EOF`), nested ones too; a body written to a file (`cat > x.sh <<EOF`) is not run here."""
+    out = [strip_heredocs(cmd)]
+    for line, end, m, body in heredoc_lines(cmd):
+        rest = line[: m.start()] + " " + line[m.end() : end] if m else ""
         if m and (STDIN_SHELL.search(rest) or SSH_BARE.search(line[: m.start()])):
-            texts += shell_texts("\n".join(body))
-    return texts
+            out += scripts("\n".join(body))
+    return out
+
+
+def shell_texts(cmd):
+    """code_texts of each text cmd runs as shell code."""
+    return [t for s in scripts(cmd) for t in code_texts(SUBST_QUOTED.sub(r" \1 ", s), True)]
 
 
 def live_outputs(found):
@@ -350,7 +363,7 @@ def decide(data):
         reason = PGREP_MSG
     elif tin.get("run_in_background") or monitor:
         return None
-    elif any(polls(t) for t in code_texts(strip_heredocs(tin.get("command") or ""))):
+    elif any(polls(t) for t in shell_texts(tin.get("command") or "")):
         reason = LOOP_MSG
     else:
         reason = live_reason(tin.get("command") or "")

@@ -13,8 +13,8 @@ a subshell), names it as a `for` variable, the shell sets it ($$, $#, $RANDOM) o
 environment, which the Bash tool's shell inherits, holds it. A `read` variable is not seen: a blank
 line sets it empty. A $(...) or backtick output is unknown, so it reads as empty too. `${Q:?}` (the
 shell stops on an empty Q) and `${Q:-word}` with a word pass, and a word that only lands on / through
-a variable set to / is scratch-rm-guard's. Walked like forge-guard: heredocs stripped, `bash -c`,
-`eval` and substituted commands read as code. Not covered: find -exec, xargs, a path built in a
+a variable set to / is scratch-rm-guard's. Walked like forge-guard (wrappers, `bash -c`, `eval`,
+a heredoc a shell reads, ssh), with substituted commands read as code. Not covered: find -exec, a path built in a
 script file. Fail-open: any error allows the command.
 """
 import glob
@@ -189,15 +189,16 @@ def refusal(head, argv, scope):
     return None
 
 
-def first_refusal(cmd, scope):
-    """The first refusal in cmd, its assignments tracked in order and scoped to subshells."""
+def first_refusal(cmd, scope, stdin=None):
+    """The first refusal in cmd, its assignments tracked in order and scoped to subshells. stdin is what
+    the shell that runs cmd reads."""
     stack = []
-    cmd, inner = flatten(FORGE._strip_heredocs()(cmd))
-    for sub in inner:
+    cmd, subs = flatten(FORGE.heredocs(cmd))
+    for sub in subs:
         r = first_refusal(sub, dict(scope))
         if r:
             return r
-    for seg in FORGE.segments(cmd):
+    for seg in FORGE.segments(cmd, stdin=stdin):
         if isinstance(seg, str):
             for ch in seg:
                 if ch == "(":
@@ -206,7 +207,7 @@ def first_refusal(cmd, scope):
                 elif ch == ")" and stack:
                     scope = stack.pop()
             continue
-        argv, env = FORGE.unwrap(seg)
+        argv, env, _ = FORGE.unwrap(seg)
         if not argv:
             for k, v in env.items():
                 scope[k] = assigned_value(v, scope)
@@ -221,13 +222,13 @@ def first_refusal(cmd, scope):
                 k, eq, v = a.partition("=")
                 if eq and k.isidentifier():
                     scope[k] = assigned_value(v, scope)
-        elif head in FORGE.SHELLS:
-            c = next((j for j, a in enumerate(argv[1:], 1) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
-            if c is not None and c + 1 < len(argv):
-                child = dict(scope, **{k: assigned_value(v, scope) for k, v in env.items()})
-                r = first_refusal(argv[c + 1], child)
-        elif head == "eval":
-            r = first_refusal(" ".join(argv[1:]), scope)
+        elif inner := FORGE.nested(argv):
+            # eval runs in this shell, so what it sets stays; any other shell gets a copy
+            child = scope if head == "eval" else dict(scope, **{k: assigned_value(v, scope) for k, v in env.items()})
+            try:
+                r = first_refusal(inner[0], child, inner[1])
+            except ValueError:  # an unbalanced quote stops that shell, not the commands after it
+                pass
         else:
             r = refusal(head, argv, scope)
         if r:

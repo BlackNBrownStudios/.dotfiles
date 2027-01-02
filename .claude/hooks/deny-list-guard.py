@@ -7,8 +7,9 @@ and this hook applies every entry with Claude's glob meaning, so the ones execpo
 (`rm -rf ~`, `curl * | sh`, `git clean -fd*` as `-fdq`) bind too. One list: the deny
 entries in $CLAUDE_HOME/settings.json; nothing is listed here.
 
-Each simple command of the line is matched as written and past each wrapper word (VAR=value,
-`sudo`, `env`), walked with forge-guard's splitter, `bash -c` and `eval` included. An entry with
+Each simple command of the line is matched as written and past each wrapper (VAR=value,
+`sudo`, `env`, `timeout`), walked with forge-guard's splitter: `bash -c`, `eval` and a heredoc a shell
+reads are included, what ssh sends to another host is not. An entry with
 a pipe or a redirect is matched against the whole line. Fail-open: any error allows the command.
 """
 import json
@@ -50,23 +51,20 @@ def entries(settings):
     return out
 
 
-def walk(forge, cmd):
-    """Each simple command of cmd, as written and unwrapped, recursing into `sh -c` and eval."""
-    for seg in forge.segments(forge._strip_heredocs()(cmd)):
+def walk(forge, cmd, stdin=None):
+    """Each simple command of cmd, as written and unwrapped, recursing into the code it hands a shell here."""
+    for seg in forge.segments(cmd, stdin=stdin):
         if isinstance(seg, str):
             continue
-        argv, _ = forge.unwrap(seg)
-        for i in range(len(seg) - len(argv) + 1):  # as written, then past each dropped word
+        argv = forge.unwrap(seg)[0]
+        for i in range(max(1, len(seg) - len(argv) + 1)):  # as written, then past each dropped word
             yield " ".join(seg[i:])
-        if not argv:
-            continue
-        head = os.path.basename(argv[0])
-        if head in forge.SHELLS:
-            c = next((j for j, a in enumerate(argv[1:], 1) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
-            if c is not None and c + 1 < len(argv):
-                yield from walk(forge, argv[c + 1])
-        elif head == "eval":
-            yield from walk(forge, " ".join(argv[1:]))
+        code, fed, host = argv and forge.nested(argv) or (None, None, None)
+        if code and not host:
+            try:
+                yield from walk(forge, code, fed)
+            except ValueError:  # an unbalanced quote stops that shell, not the commands after it
+                pass
 
 
 def reason(cmd, settings):

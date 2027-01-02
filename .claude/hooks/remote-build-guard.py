@@ -14,14 +14,14 @@ reached 14.5 GiB of agent scopes alone, and systemd-oomd killed agent-web, senti
 `agent-core build run -- <cmd>` starts the build once the host has the room and a build job for it, and caps
 the build at its share (.local/src/fleet/src/build).
 
-Denied: `ssh <worker>` or `fleet-host-run <worker>` whose remote command, walked as shell code (env,
-`sh -c`, `;`, `&&`, nested ssh, and the wrappers in WRAPPERS), runs a cargo verb in BUILDS or a rustc
+Denied: `ssh <worker>` or `fleet-host-run <worker>` whose remote command, walked by forge-guard as shell code
+(its wrappers, `sh -c`, `;`, `&&`, a heredoc the remote shell reads, nested ssh), runs a cargo verb in BUILDS or a rustc
 that compiles, outside `agent-core build run`; the workers are the roster's, `agent-core hosts list`. Also denied: the
 same build run here, when this host's user slice has a memory limit (Host::slice in the fleet crate's build module, which
 BUILD_CGROUP points elsewhere for tests), since every session here shares that limit. Allowed: any other
 command, a build of a repo with no Rust CI on a host with no slice limit (the workstation), a remote host that is not a worker.
 An `agent-core build run` in front of `ssh <worker>` counts for nothing: it caps the local ssh client, not the build. Not
-covered: a build inside a script file or a heredoc sent to `ssh <worker> bash -s`, a script that runs cargo
+covered: a build inside a script file, a script that runs cargo
 itself (`tests/rust.sh`), and a command built by a variable or $(...).
 Fail-open: any error allows the command.
 """
@@ -37,8 +37,6 @@ import hooklib
 BUILDS = {"build", "b", "test", "t", "check", "c", "clippy", "run", "r", "bench", "install", "nextest", "rustc", "doc", "d"}
 CARGO_OPT_ARG = {"-C", "-Z", "--color", "--config"}  # cargo's options before the verb that take the next word
 RUSTC_READS = ("-V", "-vV", "--version", "-h", "--help", "--print", "--explain")
-# Commands that run the command after their own options. forge-guard's walker drops env, sudo and nohup itself.
-WRAPPERS = {"nice", "ionice", "chrt", "taskset", "timeout", "stdbuf", "setsid", "systemd-run", "systemd-inhibit"}
 MSG = (
     "remote-build-guard: `{what}` on {host} would run outside the host's build admission with no memory cap, and "
     "builds sent there over ssh have filled its user slice and got agent sessions killed (2026-12-22). Put "
@@ -64,7 +62,6 @@ RUN_MSG = " Then start the built binary without `agent-core build run`, which ho
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py
 SESSION_CWD = None  # the payload's cwd
 BUILD_RUN_ARG = {"--need", "--wait", "--cap", "--jobs", "--fd", "--ticket"}  # its options that take a value
-CI = "ci:"  # marks a remote build CI runs, until ssh_build knows the host is a worker
 
 
 def workers():
@@ -74,19 +71,9 @@ def workers():
     return {n for r in rows for n in (r["name"], r["dest"].split("@")[-1])}
 
 
-def wrapped(argv):
-    """The command a wrapper runs: past its options, an option's value, assignments and numbers (5m, 0-3).
-    A known command name right after an option is the command, not the option's value."""
-    after_opt = False
-    for i, a in enumerate(argv[1:], 1):
-        known = a.rsplit("/", 1)[-1] in WRAPPERS | {"cargo", "rustc", "env", "bash", "sh", "agent-core"}
-        if a.startswith("-"):
-            after_opt = a != "--" and "=" not in a
-        elif known or not (after_opt or a[:1].isdigit() or a.split("=", 1)[0].isidentifier() and "=" in a):
-            return argv[i:]
-        else:
-            after_opt = False
-    return []
+def walk(inner, argv, cwd, check, remote):
+    """check over the command inner that argv starts, which reads argv's stdin."""
+    return FORGE.reason(shlex.join(inner), cwd, check, remote=remote, stdin=argv.stdin)
 
 
 def under_build(head, argv, idle=False):
@@ -156,11 +143,9 @@ def ci_verb(head, argv, cwd):
 
 
 def ci_under_build_run(head, argv, env, cwd):
-    """ci_verb for the command `agent-core build run` starts, through whatever wrappers follow it."""
-    inner = under_build(head, argv) or (head in WRAPPERS and wrapped(argv))
-    if inner:
-        return FORGE.reason(shlex.join(inner), cwd, ci_under_build_run)
-    return ci_verb(head, argv, cwd)
+    """ci_verb for argv, or for the command `agent-core build run` starts."""
+    inner = under_build(head, argv)
+    return walk(inner, argv, cwd, ci_under_build_run, hooklib.local_only) if inner else ci_verb(head, argv, cwd)
 
 
 def slice_cap_gib():
@@ -178,52 +163,45 @@ def slice_cap_gib():
     return None
 
 
-def remote_build(head, argv, env, cwd):
-    """The build a remote simple command runs outside `agent-core build run`, or None."""
-    if inner := under_build(head, argv, True) or (head in WRAPPERS and wrapped(argv)):
-        return FORGE.reason(shlex.join(inner), cwd, remote_build)
-    ci = ci_under_build_run(head, argv, env, cwd)
-    return CI + ci if ci else build_verb(head, argv) or ssh_build(head, argv, env, cwd)
-
-
-def ssh_build(head, argv, env, cwd):
-    """The deny reason for one simple command on this machine, or None."""
+def ssh_only(head, argv, env, cwd):
+    """The check for what `agent-core build run` starts: only a build it sends to a worker."""
     # A build run here caps only the ssh client, never the remote build: `build-run ssh hp-victus "cargo test"` ran
     # uncapped in an ssh login and the kernel OOM-killed its rustc at 4.8 GiB (2026-12-29 23:02, hc-2448).
-    inner = under_build(head, argv) or (head in WRAPPERS and wrapped(argv))
-    if inner:
-        return FORGE.reason(shlex.join(inner), cwd, ssh_build)
-    if head == "ssh":
-        host, rest = hooklib.load("host-power-guard").ssh_target(argv)
-        remote = " ".join(rest)
-    elif head == "fleet-host-run" and len(argv) > 2:
-        host, remote = argv[1], shlex.join(argv[2:]) if len(argv) > 3 else argv[2]
-    else:
-        return None
-    # A remote command starts in the login's home, which every fleet host lays out alike.
-    what = remote and FORGE.reason(remote, os.path.expanduser("~"), remote_build)
-    if not what or what.startswith("remote-build-guard:"):
-        return what or None  # a nested ssh names its own host
-    name = host.split("@")[-1].removesuffix("-lan")
-    if name not in workers():
-        return None
-    if what.startswith(CI):
-        return CI_MSG.format(what=what.removeprefix(CI))
-    runs = what in ("cargo run", "cargo r")
-    return MSG.format(what=what, host=name, use="cargo build" if runs else what) + (RUN_MSG if runs else "")
+    inner = under_build(head, argv)
+    return walk(inner, argv, cwd, ssh_only, on_host) if inner else None
+
+
+def on_host(host):
+    """The check for what ssh or fleet-host-run sends to host."""
+    def remote_build(head, argv, env, cwd):
+        if inner := under_build(head, argv, True):
+            return walk(inner, argv, cwd, remote_build, on_host)
+        ci = ci_under_build_run(head, argv, env, cwd)
+        what = ci or build_verb(head, argv)
+        if not what:
+            return ssh_only(head, argv, env, cwd)
+        name = host.split("@")[-1].removesuffix("-lan")
+        if name not in workers():
+            return None
+        if ci:
+            return CI_MSG.format(what=ci)
+        runs = what in ("cargo run", "cargo r")
+        return MSG.format(what=what, host=name, use="cargo build" if runs else what) + (RUN_MSG if runs else "")
+
+    return remote_build
 
 
 def session_build(head, argv, env, cwd):
-    """The deny reason for one simple command a session runs: a build sent to a worker, or one run here."""
-    if inner := under_build(head, argv, True) or (head in WRAPPERS and wrapped(argv)):
-        return FORGE.reason(shlex.join(inner), cwd, session_build)
+    """The deny reason for one simple command a session runs here, or None; on_host reads what it sends elsewhere."""
+    if inner := under_build(head, argv, True):
+        return walk(inner, argv, cwd, session_build, on_host)
     # An unreadable cd (a variable) or a directory the command itself makes: the session's own checkout stands in.
     ci = ci_under_build_run(head, argv, env, cwd if cwd and os.path.isdir(cwd) else SESSION_CWD)
     if ci:
         return CI_MSG.format(what=ci)
     what = build_verb(head, argv)
     if not what:
-        return ssh_build(head, argv, env, cwd)
+        return ssh_only(head, argv, env, cwd)
     cap = slice_cap_gib()
     if cap is None:
         return None
@@ -240,7 +218,7 @@ def decide(data):
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
     SESSION_CWD = hooklib.cwd_of(data)
-    return FORGE.reason(cmd, SESSION_CWD, session_build)
+    return FORGE.reason(cmd, SESSION_CWD, session_build, remote=on_host)
 
 
 if __name__ == "__main__":

@@ -100,11 +100,18 @@ def config_write(args):
     return words[0].lower(), kind or "set"
 
 
-def forge_reason(guard, cmd, data):
-    """forge-guard's walk of cmd through the guard's check. A guard passes its own globals(); FORGE
-    there is loaded the first time: walker-guards.py sets it before decide, a hook run alone does not."""
+def local_only(host):
+    """The `remote` forge-guard's reason takes from a guard whose rule is about this machine: no check
+    for what another host runs."""
+    return None
+
+
+def forge_reason(guard, cmd, data, **walk):
+    """forge-guard's walk of cmd through the guard's check, walk being reason's own options. A guard
+    passes its own globals(); FORGE there is loaded the first time: walker-guards.py sets it before
+    decide, a hook run alone does not."""
     guard["FORGE"] = guard["FORGE"] or load("forge-guard")
-    return guard["FORGE"].reason(cmd, cwd_of(data), guard["check"])
+    return guard["FORGE"].reason(cmd, cwd_of(data), guard["check"], **walk)
 
 
 def deny(reason):
