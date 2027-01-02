@@ -63,7 +63,7 @@ fn self_row(conf: &Conf, me: &str, live: &[Value]) -> Result<Value, Shown> {
     }
     let mut row = items_now(row, me);
     if let Some(head) = failed_review_now(&mut row, ahead) {
-        ahead = beyond(&cwd, ahead, &[&head]);
+        ahead = beyond_reviewed(&mut row, &cwd, ahead, &head);
     }
     left_here(&mut row, dirty, ahead);
     if let Some(wake) = wake_of(live, me) {
@@ -136,13 +136,8 @@ fn left_here(row: &mut Value, dirty: usize, ahead: usize) {
 /// files read as work left here (ar-13453: dotfiles#7964). A head this clone lacks or cannot compare says nothing, so all stay.
 fn beyond_pr(dir: &str, ahead: usize, remote: &str, found: &str) -> usize {
     let pushed = format!("refs/remotes/{remote}/{}", fleet_base::field(found, 0));
-    beyond(dir, ahead, &[fleet_base::field(found, 4), &pushed])
-}
-
-/// How many of the `ahead` files off the default branch are off every one of `heads` too: the fewest off one.
-fn beyond(dir: &str, ahead: usize, heads: &[&str]) -> usize {
-    heads
-        .iter()
+    [fleet_base::field(found, 4), &pushed]
+        .into_iter()
         .filter(|head| gitfacts::has_commit(dir, head))
         .filter_map(|head| checkout_work::ahead_proven(dir, head))
         .fold(ahead, usize::min)
@@ -319,6 +314,24 @@ fn failed_review(row: &mut Value, slug: &str, shown: &str) -> Option<String> {
     });
     set_blockers(row, &b);
     Some(item.at("verdict_head").text())
+}
+
+/// How many of the `ahead` files off the default branch are beyond the `head` a failed reviewer read. That count
+/// replaces the holder's own, which takes in the author's files once a push after the verdict moves the PR's head
+/// off this HEAD. A head this clone lacks or cannot compare proves nothing, so the row and count stay.
+fn beyond_reviewed(row: &mut Value, dir: &str, ahead: usize, head: &str) -> usize {
+    let proven = gitfacts::has_commit(dir, head).then(|| checkout_work::ahead_proven(dir, head));
+    let Some(n) = proven.flatten() else {
+        return ahead;
+    };
+    let mut b = blockers(row);
+    // Another repo's blocker starts "unlanded work in <dir>: ", so only this checkout's starts with its count.
+    b.retain(|b| {
+        b.strip_suffix(" file(s) not on the default branch, no PR")
+            .is_none_or(|n| !agent_core::digits(n))
+    });
+    set_blockers(row, &b);
+    ahead.min(n)
 }
 
 /// Each item that waited on an ask no longer in `open` runs here again: the answer came after the row's tick, so
@@ -513,15 +526,27 @@ mod tests {
         let base = commit("a");
         let reviewed = commit("b");
         git(dir, &["checkout", "-q", "--detach"]);
+        let elsewhere = "unlanded work in /w/o: 3 file(s) not on the default branch, no PR";
+        let held = "1 file(s) not on the default branch, no PR";
         let left = |head: &str| {
             let ahead = checkout_work::ahead_paths(dir, &base).len();
-            beyond(dir, ahead, &[head])
+            let mut r = row(&[held, elsewhere]);
+            let ahead = beyond_reviewed(&mut r, dir, ahead, head);
+            left_here(&mut r, 0, ahead);
+            blockers(&r)
         };
-        assert_eq!(left(&reviewed), 0);
-        // negative controls: no recorded head, then a commit of the reviewer's own
-        assert_eq!(left(""), 1);
+        assert_eq!(left(&reviewed), [elsewhere]);
+        // negative control: no recorded head proves nothing
+        assert_eq!(left(""), [held, elsewhere]);
+        // a commit of the reviewer's own is the one file left here
         commit("c");
-        assert_eq!(left(&reviewed), 1);
+        let mut r = row(&[held]);
+        let ahead = beyond_reviewed(&mut r, dir, 2, &reviewed);
+        left_here(&mut r, 0, ahead);
+        assert_eq!(
+            blockers(&r),
+            ["1 file(s) not on the default branch here since the lease holder last read"]
+        );
     }
 
     #[test]
