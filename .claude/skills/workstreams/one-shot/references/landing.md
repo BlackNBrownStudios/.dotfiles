@@ -25,7 +25,7 @@ A step every merge to some paths needs (home-config: apply ansible) lives in the
 
 ## Readying the landing clone
 
-A worker with no checkout lands from a sparse clone that never installs, so a repo whose pre-push needs an install (platform: `node_modules/.bin/turbo`) refused the merge-up push (ar-13411). The repo declares the step in `.agent-land/ready`: a shell command line that the landing runs by `sh -ec` in the clone (stdin closed, 900 s limit; the file may be a script, and trusts the PR author as CI already does) before each push it makes there. A failure stops the landing at push with the command's last line. A repo with no file, or a landing from a real checkout, runs nothing. The file's directory must be in the clone's cone (`.agent-land` is), and the command installs what it needs itself (platform adds `.agent-land/ready` in its own PR).
+A worker with no checkout lands from a sparse clone that never installs, so a repo whose pre-push needs an install (platform: `node_modules/.bin/turbo`) refused the merge-up push (ar-13411). The repo declares the step in `.agent-land/ready`: a shell command line that the landing runs by `sh -ec` in the clone, or in the worktree it cuts at the PR head when none holds the branch (stdin closed, 900 s limit; the file may be a script, and trusts the PR author as CI already does) before each push it makes there. A failure stops the landing at push with the command's last line. A repo with no file, or a landing from a worktree already on the branch, runs nothing. The file's directory must be in the clone's cone (`.agent-land` is), and the command installs what it needs itself (unity-core-playground: its `External/unity-core` submodule, ar-13567).
 
 ## Landing exits and multi-PR items
 

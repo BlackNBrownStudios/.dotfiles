@@ -13,6 +13,7 @@ use super::key_text;
 use super::op::text_out;
 use super::stuck::ask_post;
 use super::sys::{self, TOOL};
+use crate::ask::post::ASK_ID;
 use crate::queue::asktool::Post;
 use crate::queue::story::project_board;
 use agent_core::asks::{files, root, Ask, Scope};
@@ -248,6 +249,9 @@ fn quoted(note: &str) -> String {
 }
 
 /// The ask's context and its resume prompt, naming the last check's slug and quoting its note.
+/// A refiled gap carries `#ask/<this ask>/refile`, the answer that ordered it: the intake gate admits the
+/// row by it (notes-cli `gate::waits_on_ask`), where without it triage kept the gap as an improvement and
+/// the epic stayed landed with no gap live (db-621; ar-6520).
 fn texts(e: &Epic, last: &str, note: &str) -> (String, String) {
     let (p, id) = (e.project, e.id);
     let pf = if e.profile.is_empty() {
@@ -261,7 +265,7 @@ fn texts(e: &Epic, last: &str, note: &str) -> (String, String) {
         quoted(note)
     );
     let resume = format!(
-        "Carry out the answer to this ask on epic {id} ({p}). close: notes{pf} ptask {p} done {id} --proof \"human: <their answer>\". drop: notes{pf} ptask {p} drop {id} --why \"human: <their answer>\". refile: read the last check's note (agent-queue show {last} --json) and each gap row it filed (notes board --json --id <row id>), and file each gap still short once: notes{pf} ptask {p} --owner agent add --detail \"goal: <the outcome that gap must reach>\" --detail \"check: <a command or observable state that proves it>\" -- \"fix(<area>): <gap> #size/<s|m|l> #of/{id}\". Any other answer: do what it says, on this epic only."
+        "Carry out the answer to this ask on epic {id} ({p}). close: notes{pf} ptask {p} done {id} --proof \"human: <their answer>\". drop: notes{pf} ptask {p} drop {id} --why \"human: <their answer>\". refile: read the last check's note (agent-queue show {last} --json) and each gap row it filed (notes board --json --id <row id>), and file each gap still short once: notes{pf} ptask {p} --owner agent add --detail \"goal: <the outcome that gap must reach>\" --detail \"check: <a command or observable state that proves it>\" -- \"fix(<area>): <gap> #size/<s|m|l> #of/{id} #ask/{ASK_ID}/refile\". Any other answer: do what it says, on this epic only."
     );
     (context, resume)
 }
@@ -309,7 +313,7 @@ mod tests {
         assert!(context.contains("\"the title\""));
         assert!(resume.contains("notes --profile work ptask game done gm-8 --proof"));
         assert!(resume.contains("notes --profile work ptask game drop gm-8 --why"));
-        assert!(resume.contains("#of/gm-8\""));
+        assert!(resume.contains("#of/gm-8 #ask/{ask}/refile\""), "{resume}");
         let (_, plain) = texts(
             &Epic {
                 profile: "",

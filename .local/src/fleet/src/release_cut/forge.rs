@@ -184,7 +184,7 @@ impl Cut {
             return Err(1);
         }
         let path = format!(
-            "actions/runs?workflow_id={wf}&status=success&ref=refs/heads/{}&limit=50",
+            "actions/runs?workflow_id={wf}&status=success&ref=refs/heads/{}&limit=50&page=1",
             self.branch
         );
         let (rc, body) = self.fget(&path, &[], false);
@@ -282,7 +282,7 @@ impl Cut {
     /// status the conclusion; 1 when Forgejo cannot list them.
     fn fj_runs(&mut self, wf: &str) -> Result<Vec<String>, i32> {
         let (rc, body) = self.fget(
-            &format!("actions/runs?workflow_id={wf}&limit=20"),
+            &format!("actions/runs?workflow_id={wf}&limit=20&page=1"),
             &[],
             false,
         );
