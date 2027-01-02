@@ -917,6 +917,22 @@ STUB
   assert_output 'at the switch: new q'
 }
 
+@test "a broken agent-core leaves the question of lost tools to the build tree's, which names them (ar-12987)" {
+  moved_q
+  local head
+  head=$(head_of "$PUB")
+  mkdir -p "$(build_dir)/target/.local/src/release"
+  cp "$SANDBOX/src/target/release/agent-core" "$(build_dir)/target/.local/src/release/agent-core"
+  broken_core
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp 'so main stays at [0-9a-f]{8} and a later pass tries again: q$'
+  assert_equal "$(head_of "$PUB")" "$head"
+  run "$HOME/.local/bin/q"
+  assert_output 'old q'
+}
+
 @test "a merge that moves a tool is built first even with a local file in the way, since a restore may let it through (ar-11431)" {
   moved_q
   merge pub v2

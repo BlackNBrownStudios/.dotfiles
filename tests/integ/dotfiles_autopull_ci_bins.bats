@@ -331,12 +331,6 @@ no_load() {
   assert_equal "$(cat "$PUB/f")" v1
 }
 
-# broken_core: the installed agent-core is one from before `bins`: it starts and refuses every verb
-broken_core() {
-  export DOTFILES_AGENT_CORE="$SANDBOX/bin/agent-core"
-  printf '#!/bin/sh\nexit 64\n' >"$DOTFILES_AGENT_CORE" && chmod +x "$DOTFILES_AGENT_CORE"
-}
-
 # broken_setup [compile_no]: origin's main is a merge ahead, and this host's agent-core is broken
 broken_setup() {
   rust_tool fleet agent-queue 500 front
@@ -375,6 +369,45 @@ broken_setup() {
   run "$PULL" --now "$PUB"
   refute_output --partial 'no agent-core here can run a build'
   assert_equal "$(cat "$PUB/f")" v2
+}
+
+# links_change <kind>: the merge ahead of a broken_setup host adds a tool link, or deletes a tool's bash entry
+links_change() {
+  local up="$SANDBOX/pub-up"
+  case $1 in
+    link) ln -s ../src/target/release/newt "$up/.local/bin/newt" ;;
+    entry) git -C "$up" rm -q .local/src/agent-queue/agent-queue ;;
+  esac
+  git -C "$up" add -A .local && git -C "$up" commit -qm "$1" && git -C "$up" push -q origin HEAD:main
+}
+
+@test "a move that changes tool links or bash entries is held when no agent-core can say what it would lose (ar-12987)" {
+  local kind up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/src/agent-queue" && echo 'echo q' >"$up/.local/src/agent-queue/agent-queue"
+  broken_setup
+  git -C "$PUB" pull -q --ff-only
+  for kind in link entry; do
+    local head; head=$(git -C "$PUB" rev-parse HEAD)
+    links_change "$kind"
+    run "$PULL" --now "$PUB"
+    assert_success
+    assert_line --regexp 'main stays at [0-9a-f]{8}: [0-9a-f]{8} changes tool links or bash entries, and no agent-core here can say'
+    assert_equal "$(git -C "$PUB" rev-parse HEAD)" "$head"
+    git -C "$PUB" pull -q --ff-only
+  done
+}
+
+@test "machine_compiles follows compiles_here: only an x86_64 Linux machine with DOTFILES_COMPILE=no and no --build compiles nothing (ar-12987)" {
+  compile_no
+  . "$REPO_ROOT/.local/lib/machine-role.sh"
+  uname() { echo "$HOST_KIND"; }
+  HOST_KIND='Linux x86_64'
+  run ! machine_compiles
+  DOTFILES_AUTOPULL_BUILD_NAMES=agent-queue machine_compiles
+  HOST_KIND='Darwin arm64' machine_compiles
+  HOST_KIND='Linux aarch64' machine_compiles
+  echo DOTFILES_COMPILE=yes >"$DOTFILES_MACHINE_ENV"
+  machine_compiles
 }
 
 @test "a merge that changes the build's key is found by its new key, so a machine that waits for CI moves onto it" {

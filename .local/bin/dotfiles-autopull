@@ -163,17 +163,24 @@ ci_or_kept() {
   esac
 }
 
+# bins_say <verb> <args...> -> what `agent-core bins <verb>` prints, asked of the agent-core in place, else of the build tree's (an
+# earlier round's, CI's, or the one front_ready just built). Exit 0 and 1 are answers; any other means neither could say.
+bins_say() {
+  local core out rc
+  for core in "$AGENT_CORE" "$BUILD_TREE/target/.local/src/release/agent-core"; do
+    out=$("$core" bins "$@"); rc=$?; [ "$rc" -gt 1 ] || break
+  done
+  printf '%s\n' "$out"; return "$rc"
+}
+
 # ci_waits <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when the checkout stays on its old head
 # (`agent-core bins ci-hold`): <up> builds nowhere, or CI's build of it is not installable yet, and moved without it the fronts
 # refuse the new bash (exit 3). A machine that compiles and holds for an open CI run records it in $CI_WAITED (this pass's pid),
 # so attach_rust runs no cargo on the old head while CI builds the new one; the pass ci_wake requests when the run ends asks again.
 # A no-compile host where no agent-core runs ci-hold (the build tree's tried too) stays until fleet-bootstrap fixes it.
 ci_waits() {
-  local act msg waited wake='' out core rc
-  for core in "$AGENT_CORE" "$BUILD_TREE/target/.local/src/release/agent-core"; do
-    rc=0; out=$("$core" bins ci-hold "${REPOS[0]}" "$1" "$2" "$3" "$4" "$BUILD_TREE/failed" "$CI_STATE") || rc=$?
-    [ "$rc" -le 1 ] && break
-  done
+  local act msg waited wake='' out rc=0
+  out=$(bins_say ci-hold "${REPOS[0]}" "$1" "$2" "$3" "$4" "$BUILD_TREE/failed" "$CI_STATE") || rc=$?
   # Exit 1 is "no hold". Any other non-zero exit (126, 127, 64: the core is gone or refuses the verb; 101, 124: it crashed or
   # timed out) on a host that compiles nothing means nothing here can say CI's build is installable, and it cannot build the
   # head itself, so the checkout stays. No count of passes gets past that (fleet-bootstrap on a host that compiles clears it),
@@ -902,12 +909,15 @@ in_the_way() {
 }
 
 # lost_tools <checkout> <rev> -> the tools, space-separated, that run in the checkout now and would dangle at
-# <rev>: <rev> tracks each as a link into a crate's build, and that path has no binary.
+# <rev>: <rev> tracks each as a link into a crate's build, and that path has no binary. Fails when no agent-core can list
+# them (bins_say) and <rev> adds or changes a link in .local/bin or deletes a tool's bash entry; a move that does neither
+# leaves every tool as it is, so that one loses none whatever agent-core says.
 lost_tools() {
-  local name t lost=''
+  local name t lost='' links
+  links=$(bins_say crate-links "$1" "$2") || { [ -z "$(git -C "$1" diff --raw --no-renames HEAD "$2" -- .local/bin .local/src | grep -E $'^:[0-7]+ 120000 .*\t\.local/bin/|D\t\.local/src/([^/]+)/\\1$')" ]; return; }
   while IFS=$'\t' read -r name t; do
-    [ -e "$t" ] || [ ! -e "$1/.local/bin/$name" ] || lost+="${lost:+ }$name"
-  done < <("$AGENT_CORE" bins crate-links "$1" "$2")
+    [ -z "$t" ] || [ -e "$t" ] || [ ! -e "$1/.local/bin/$name" ] || lost+="${lost:+ }$name"
+  done <<<"$links"
   printf '%s\n' "$lost"
 }
 
@@ -915,7 +925,7 @@ lost_tools() {
 # checkout stays on its old head: a newer pass is waiting (gave_way); or the budget cut the build (<cut>), the
 # request can detach (can_detach) and the hold has room (hold_checkout); or CI holds it (ci_waits: CI is still
 # building <up>, or <up> failed to build here and on CI, or a host that compiles nothing has no agent-core that runs); or the move would leave a tool
-# dangling (lost_tools), which no count of passes gets past, and which files no request of its own, since a
+# dangling, or may and no agent-core can say (lost_tools), which no count of passes gets past, and which files no request of its own, since a
 # failed build fails again until main changes. Else it says when the checkout moves without the build.
 stays() {
   local lost
@@ -928,11 +938,8 @@ stays() {
     return 0
   fi
   ! ci_waits "$@" || return 0
-  lost=$(lost_tools "$6" "$4")
-  if [ -n "$lost" ]; then
-    announce "$1: ${4:0:8} moves where these tools build and there is no build there yet, so $2 stays at ${3:0:8} and a later pass tries again: $lost"
-    return 0
-  fi
+  lost=$(lost_tools "$6" "$4") || { announce "$1: $2 stays at ${3:0:8}: ${4:0:8} changes tool links or bash entries, and no agent-core here can say whether each tool has a build; a later pass tries again, and fleet-bootstrap rebuilds agent-core"; return 0; }
+  [ -z "$lost" ] || { announce "$1: ${4:0:8} moves where these tools build and there is no build there yet, so $2 stays at ${3:0:8} and a later pass tries again: $lost"; return 0; }
   [ -n "$5" ] || return 1
   if ! can_detach; then
     announce "$1: the build was cut short and this host cannot detach the next pass, so $2 moves without it"
@@ -948,10 +955,11 @@ stays() {
 # this build, a private file pulled first sat unlinked through it, and the 6h dotfiles-deploy probe
 # read that gap as a red (ar-10788, #621's agentctl-state-gc unlinked 23:53 to 23:55 on 2026-12-20).
 stage_build() {
-  in_the_way "$1" "$2" && [ -z "$(lost_tools "$1" "$2")" ] && return 0
+  local lost
+  in_the_way "$1" "$2" && lost=$(lost_tools "$1" "$2") && [ -z "$lost" ] && return 0
   [ -z "$PASS_MOVED" ] || attach_missing
   STAGING=1 build_at "$2" staged
-  install_built new "$("$AGENT_CORE" bins gone-entries "$1" "$2")"
+  install_built new "$(bins_say gone-entries "$1" "$2")"
 }
 
 # unlocked <checkout> <name> <branch> <head> -> succeeds when no lock a fast-forward needs is left: a dead one

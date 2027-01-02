@@ -142,3 +142,9 @@ hold_lock() {
   exec {held}>"$lock"
   flock "$held"
 }
+
+# broken_core: the installed agent-core is one from before `bins`: it starts and refuses every verb
+broken_core() {
+  export DOTFILES_AGENT_CORE="$SANDBOX/bin/agent-core"
+  printf '#!/bin/sh\nexit 64\n' >"$DOTFILES_AGENT_CORE" && chmod +x "$DOTFILES_AGENT_CORE"
+}
