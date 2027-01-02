@@ -640,8 +640,8 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
         // Ten days old, but the judge said a machine can answer it: below every human row.
         {"id": "auto", "question": "q", "kind": "question", "judge": "take-recommend",
          "recommend": "yes", "created": 1793034000},
-        // An approval is the human's whatever the judge said.
-        {"id": "appr", "question": "q", "kind": "approval", "judge": "take-recommend",
+        // An approval the judge left to the human is a human row.
+        {"id": "appr", "question": "q", "kind": "approval", "judge": "human",
          "created": 1793897400},
         // A gate is judged like a question: below every human row too.
         {"id": "gate", "question": "q", "kind": "gate", "judge": "take-recommend",

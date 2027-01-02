@@ -238,7 +238,7 @@ pub(super) struct Stuck<'a> {
     pub(super) cause: &'a str,
     pub(super) question: &'a str,
     pub(super) context: &'a str,
-    /// gate, or approval for an ask the judge must not answer (judge.rs first_call).
+    /// gate, or approval; an approval is judged like a question unless `human_yes` keeps it the human's (judge.rs human_approval).
     pub(super) kind: &'a str,
 }
 
@@ -260,6 +260,8 @@ pub(super) fn ask_stuck(slug: &str, it: &Value, ask: &Stuck) -> Result<String, S
         profile: &key_text(it, "profile"),
         options: STUCK_OPTS,
         recommend: "retry",
+        // A judge's retry changes nothing that stopped the item, so it would stop and ask again.
+        human_yes: ask.kind == "approval",
         why: "the item's note says what was tried; your answer goes into its next brief",
         context: &context,
         task: slug,

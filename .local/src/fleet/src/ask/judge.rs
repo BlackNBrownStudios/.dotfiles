@@ -301,7 +301,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
     let d = decide(env, &f, &ask, &verdict, (&said_in, &precedents));
     let more: Vec<(&str, &str)> = d.kv.iter().map(|(k, v)| (*k, v.as_str())).collect();
     record(env, &f, &d.call, &d.rule, &d.reason, &cid, &more);
-    if ask.get("kind") != "approval"
+    if human_approval(&ask).is_none()
         && said_in.is_empty()
         && d.call == "human"
         && d.kind == "human_fact"
@@ -342,12 +342,12 @@ fn derive(out: &str) -> Option<json::Value> {
     crate::judge::derive(out)
 }
 
-/// The asks the judge needs no model call for: an approval, a floor name, or a switched-off judge.
+/// The asks the judge needs no model call for: an approval it left to the human once levelled, a floor name, or a switched-off judge.
 /// Its exit when it ended the judge; None after it dropped the old verdict, to go on to the call.
 fn settled_without_call(env: &Env, f: &Path, ask: &Ask, id: &str) -> Option<i32> {
     let verdict_fields = list(env, "VERDICT_FIELDS");
-    let approval = ask.get("kind") == "approval";
-    if approval && approval_unscored(env, f, ask) {
+    let approval = human_approval(ask).is_some();
+    if approval_unscored(env, f, ask) {
         return Some(0);
     }
     // An ask naming the judge's own authority is the human's, judged again too, and so is one that
@@ -379,11 +379,15 @@ fn settled_without_call(env: &Env, f: &Path, ask: &Ask, id: &str) -> Option<i32>
     None
 }
 
-/// An approval that needs no model call: its text does not change, so a level once scored stands
-/// (no call per sweep), and a runner's own promotion ask (judge-eval: the judge's authority) is
+/// An approval that needs no model call: one the judge left to the human stays theirs, its level too, on
+/// every later pass, as its text does not change and what reads it may take only the human's answer
+/// (an ask from before `human_yes` carries no flag to say so); and a runner's own promotion ask (judge-eval: the judge's authority) is
 /// never levelled, whatever the policy's floor list says. True when it ended the judge.
 fn approval_unscored(env: &Env, f: &Path, ask: &Ask) -> bool {
-    if !ask.get("judge_level").is_empty() {
+    if ask.get("kind") != "approval" {
+        return false;
+    }
+    if ask.get("judge") == "human" && !ask.get("judge_level").is_empty() {
         return true;
     }
     if ask.get("agent") != "judge-eval" {
@@ -395,14 +399,14 @@ fn approval_unscored(env: &Env, f: &Path, ask: &Ask) -> bool {
         f,
         "human",
         "gate",
-        "an approval is the human's by rule; the judge's own authority is not levelled",
+        "the judge's own authority is the human's, and is not levelled",
         "",
         &[],
     );
     true
 }
 
-/// With the judge off an approval keeps the verdict it has, its level too; one never judged is
+/// With the judge off a human's approval keeps the verdict it has, its level too; one never judged is
 /// recorded human with no level.
 fn approval_judge_off(env: &Env, f: &Path, ask: &Ask) {
     if ask.get("judge").is_empty() {
@@ -411,7 +415,7 @@ fn approval_judge_off(env: &Env, f: &Path, ask: &Ask) {
             f,
             "human",
             "gate",
-            "an approval is the human's by rule; the judge is off, so it has no level",
+            "this approval is the human's; the judge is off, so it has no level",
             "",
             &[],
         );
@@ -496,19 +500,43 @@ struct Decided {
     kv: Vec<(&'static str, String)>,
 }
 
-/// The call and the rule the verdict gives before the floor looks at it: an approval is never
-/// answered, only scored, under the gate rule, or under takes-away, which keeps its
-/// `judge_human_only` and keeps `batch --take` off it. An ask whose past decision `yields`
-/// (`past_yields`) takes its recommendation under its type.
+/// Why no judge answers approval `ask`, which is then scored for its level only; `None` on one
+/// judged as a question is, and on any other kind. `human_yes` is the poster's word that what reads
+/// the answer takes the human's alone: a judge's yes there would leave a PR unmerged or an item
+/// asking again on every pass.
+pub(crate) fn human_approval(ask: &Ask) -> Option<&'static str> {
+    if ask.get("kind") != "approval" {
+        None
+    } else if ask.get("human_yes") == "yes" {
+        Some("only the human's own yes is acted on")
+    } else if !super::route::named_capabilities(ask.get("context")).is_empty() {
+        Some("the act it names is the human's alone")
+    } else if !ask.get("audit_of").is_empty() {
+        Some("an audit is the human's own review")
+    } else if ask.get("recommend").is_empty() {
+        Some("an approval with no recommendation is the human's")
+    } else {
+        None
+    }
+}
+
+/// The call and the rule the verdict gives before the floor looks at it: a human's approval
+/// (`human_approval`) is never answered, only scored, under the gate rule, or under takes-away,
+/// which keeps its `judge_human_only` and keeps `batch --take` off it. Any other approval takes its
+/// recommendation or stays the human's: the judge never gives one an answer of its own. An ask whose
+/// past decision `yields` (`past_yields`) takes its recommendation under its type.
 fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String, yields: bool) -> (String, String) {
     let (rule, answer) = (v("rule"), v("answer"));
-    if ask.get("kind") == "approval" {
+    let humans = || -> (String, String) {
         let kept = if rule == "takes-away" {
             rule.as_str()
         } else {
             "gate"
         };
-        return ("human".into(), kept.into());
+        ("human".into(), kept.into())
+    };
+    if human_approval(ask).is_some() {
+        return humans();
     }
     if v("answerable") != "true" {
         if yields {
@@ -516,7 +544,9 @@ fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String, yields: bool) -> (String, S
         }
         return ("human".into(), rule);
     }
-    if !answer.is_empty() {
+    if ask.get("kind") == "approval" && !answer.is_empty() && answer != ask.get("recommend") {
+        humans()
+    } else if !answer.is_empty() {
         (format!("answer:{}", oneline(&answer)), rule)
     } else if !ask.get("recommend").is_empty() {
         ("take-recommend".into(), rule)
@@ -616,7 +646,7 @@ fn person_hold(
 fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, input: (&str, &str)) -> Decided {
     let (said_in, precedents) = input;
     let v = |k: &str| field(verdict, k);
-    let approval = ask.get("kind") == "approval";
+    let approval = human_approval(ask).is_some();
     let (level, lev_ev, raised) = level_of(env, ask, &v);
     let live = || delay::answers(&delay::live(env), ask, &v("type"), &level);
     let yields = past_yields(ask, &v, precedents, &live);
@@ -662,8 +692,8 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, input: (&str, &
         kv.push(("judge_settled_by", oneline(&settled)));
     }
     kv.extend(said_kv(said_in));
-    if approval {
-        reason = format!("an approval is the human's by rule; scored for its level only: {reason}");
+    if let Some(why) = human_approval(ask) {
+        reason = format!("{why}; scored for its level only: {reason}");
     }
     Decided {
         call,
@@ -880,7 +910,7 @@ mod tests {
 
     #[test]
     fn an_approval_is_the_humans_under_gate_unless_it_takes_something_away() {
-        let ask = Ask::parse("kind: approval\nrecommend: yes\n");
+        let ask = Ask::parse("kind: approval\nrecommend: yes\nhuman_yes: yes\n");
         for (rule, kept) in [
             ("takes-away", "takes-away"),
             ("fleet-scope", "gate"),
@@ -894,6 +924,12 @@ mod tests {
                 }
             };
             assert_eq!(first_call(&ask, &v, true), ("human".into(), kept.into()));
+            // One judged as a question is keeps the same rule when the judge's pick ("true") is not its recommendation.
+            let judged = Ask::parse("kind: approval\nrecommend: yes\n");
+            assert_eq!(
+                first_call(&judged, &v, false),
+                ("human".into(), kept.into())
+            );
         }
     }
 
@@ -1123,6 +1159,38 @@ mod tests {
             said_kv("- mem0: a\n- lesson: b"),
             Some(("judge_human_said", "2 lines".to_string()))
         );
+    }
+
+    /// An approval takes its recommendation or stays the human's, and each of the four that are
+    /// the human's own is never answered (the human, 2027-01-02: "go off your recs").
+    #[test]
+    fn an_approval_is_answered_only_with_its_recommendation() {
+        let call = |more: &str, answerable: &str, answer: &str| {
+            let ask = Ask::parse(&format!("kind: approval\n{more}"));
+            let v = |k: &str| {
+                match k {
+                    "rule" => "ship_deploy",
+                    "answerable" => answerable,
+                    "answer" => answer,
+                    _ => "",
+                }
+                .to_string()
+            };
+            first_call(&ask, &v, false).0
+        };
+        let rec = "recommend: approve\n";
+        assert_eq!(call(rec, "true", ""), "take-recommend");
+        assert_eq!(call(rec, "true", "approve"), "answer:approve");
+        assert_eq!(call(rec, "true", "hold"), "human");
+        assert_eq!(call(rec, "false", ""), "human");
+        for own in [
+            "",
+            "recommend: approve\nhuman_yes: yes\n",
+            "recommend: approve\ncontext: the bill. capability: money\n",
+            "recommend: approve\naudit_of: q1\n",
+        ] {
+            assert_eq!(call(own, "true", "approve"), "human", "{own}");
+        }
     }
 
     #[test]

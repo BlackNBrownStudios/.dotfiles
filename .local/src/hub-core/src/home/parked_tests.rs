@@ -69,3 +69,23 @@ fn a_parked_ask_with_no_date_never_sets_the_next_return() {
     assert_eq!(h.parked_next().as_deref(), Some("Dec 9"));
     assert_eq!(Home::default().parked_next(), None);
 }
+
+#[test]
+fn an_approval_the_judge_will_answer_is_no_row_of_the_humans() {
+    let ask = |id: &str, judge: &str| {
+        json!({"id": id, "project": "repo", "question": "Approve?", "kind": "approval",
+            "recommend": "approve", "judge": judge, "created": 1})
+    };
+    let st = json!({"asks": [
+        ask("armed", "take-recommend"),
+        ask("theirs", "human"),
+        ask("unjudged", ""),
+    ]});
+    let h = build(Some(&st), None, None, None, 100);
+    let human = |id: &str| {
+        let n = h.needs.iter().find(|n| n.id == id).expect(id);
+        n.score.as_ref().expect(id).human
+    };
+    assert!(!human("armed"));
+    assert!(human("theirs") && human("unjudged"));
+}

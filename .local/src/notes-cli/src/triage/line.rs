@@ -4,6 +4,7 @@
 //! sheet; a refused line stays put, recorded so later sweeps pass it over until its words change.
 
 use super::model::clean;
+use super::vague::first_word;
 use super::{field, run_cmd, Out, Pass, EX_NO_PROJECT};
 use agent_core::day;
 use fleet_base::ere::Ere;
@@ -530,8 +531,9 @@ impl Pass {
     }
 
     /// The human asked which project an outbox line is for, or to drop it, as an approval the
-    /// judge never answers. Recorded `asked` with the ask's id, which keeps the line out of later
-    /// routing and is how `--answer` finds it. Over the sweep's cap the line is only held for the
+    /// judge may answer with the likeliest project. Recorded `asked` with the ask's id, which keeps the
+    /// line out of later routing and is how `--answer` finds it. An answer given at post is applied here,
+    /// once the record it is found by exists: a resume that ran before it found no line. Over the sweep's cap the line is only held for the
     /// rest of the sweep (`deferred`), so the next sweep asks it.
     pub(super) fn ask_project(
         &mut self,
@@ -561,6 +563,11 @@ impl Pass {
         if o.ok() && !id.is_empty() {
             self.note("asked", "outbox", &id, text, "");
             self.asked += 1;
+            if !self.ask_answer(&id).is_empty() {
+                // Marked first, so ask-resume does not run the same move beside this one.
+                run_cmd(self.tool("agent-ask").args(["mark-resumed", &id]), None);
+                self.answer_ask(&id);
+            }
             return;
         }
         self.say(&format!(
@@ -765,8 +772,15 @@ impl Pass {
         self.post_ask(first, &opts, first, why, &context, q)
     }
 
-    /// `agent-ask post` of an approval the sweep resumes with `--answer`. Not this runner's session or
-    /// pane: the ask is the lines', and the runner must not read as blocked on it.
+    /// The first word of ask `id`'s answer, empty while it waits.
+    pub(super) fn ask_answer(&self, id: &str) -> String {
+        let show = run_cmd(self.tool("agent-ask").args(["show", id]), None);
+        first_word(agent_core::line_value(&show.out, "answer"))
+    }
+
+    /// `agent-ask post` of an approval the sweep resumes with `--answer`. One that recommends dropping
+    /// lines waits for the human's own yes: only they know what their words meant. Not this runner's
+    /// session or pane: the ask is the lines', and the runner must not read as blocked on it.
     pub(super) fn post_ask(
         &self,
         p: &str,
@@ -791,6 +805,9 @@ impl Pass {
             opts,
         ]);
         c.args(["--recommend", rec, "--why", why, "--context", context]);
+        if rec == "drop" {
+            c.arg("--human-yes");
+        }
         c.args(["--agent", ASKER]);
         c.args(["--resume", "run:notes inbox-triage --answer", "--", q]);
         run_cmd(&mut c, None)

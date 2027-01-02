@@ -155,6 +155,15 @@ fn disagreement<'a>(
     ))
 }
 
+/// An answered ask with options and a recommendation, but never an approval only the human answers: the judge
+/// could not have given it an answer, so the human's pick against its recommendation teaches it nothing.
+fn counts_as_precedent(a: &Ask) -> bool {
+    a.get("status") == "answered"
+        && !a.get("options").is_empty()
+        && !a.get("recommend").is_empty()
+        && super::judge::human_approval(a).is_none()
+}
+
 /// The human's disagreements decided before `before` (an ISO time), newest first, at most `cap`,
 /// one line each: an ask they answered with another option than the recommendation, or a live
 /// answer they overrode. Only earlier ones count, so a re-judged ask never reads its own answer.
@@ -162,15 +171,7 @@ pub fn precedents(env: &Env, before: &str, cap: usize) -> Vec<String> {
     let Some(before) = epoch(before) else {
         return Vec::new();
     };
-    let asks: Vec<Ask> = all(env)
-        .into_iter()
-        .filter(|a| {
-            a.get("status") == "answered"
-                && !a.get("options").is_empty()
-                && !a.get("recommend").is_empty()
-                && a.get("kind") != "approval"
-        })
-        .collect();
+    let asks: Vec<Ask> = all(env).into_iter().filter(counts_as_precedent).collect();
     let picks = answer_picks(&asks.iter().collect::<Vec<_>>());
     let mut rows: Vec<(i64, String)> = Vec::new();
     for a in &asks {
@@ -221,8 +222,8 @@ pub struct Standing {
 
 /// The ask shapes the human answered the same way the last `bar` times within `days` days, none
 /// already a row of `orders`. Only the human's own answers count (never the judge's or an
-/// agent's), of asks with no resume or audit of their own, and an option answer counts by the
-/// option it names.
+/// agent's), of asks with no resume or audit of their own and no approval only the human answers, which
+/// no order settles (`route::standing_order_for`), and an option answer counts by the option it names.
 pub fn standing_rows(
     asks: &[Ask],
     bar: usize,
@@ -240,6 +241,7 @@ pub fn standing_rows(
                 && a.get("resume").is_empty()
                 && !a.get("answer").is_empty()
                 && !super::consent::asks_for_one(a)
+                && super::judge::human_approval(a).is_none()
         })
         .collect();
     let picks = answer_picks(&asks);
@@ -424,6 +426,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_approval_the_judge_could_answer_is_a_precedent_and_a_human_only_one_is_not() {
+        let base =
+            "status: answered\noptions: yes|no\nrecommend: yes\nanswer: no\nkind: approval\n";
+        assert!(counts_as_precedent(&ask(base)));
+        assert!(!counts_as_precedent(&ask(&format!(
+            "{base}human_yes: yes\n"
+        ))));
+        assert!(!counts_as_precedent(&ask(&format!("{base}audit_of: q1\n"))));
+    }
+
+    #[test]
     fn a_shape_folds_quotes_numbers_and_blanks() {
         assert_eq!(
             shape("Merge PR #1036 \"Fix the thing\" now?\tOK 2fa-v2 `x y`"),
@@ -475,7 +488,7 @@ mod tests {
         );
         let consent = |end: &str| {
             let at = |a: &Ask| {
-                ask(&format!("id: {}\nproject: p\nkind: approval\nstatus: answered\nquestion: Merge?\noptions: yes|no\nanswer: yes\nanswered_at: {}\ncontext: x {end}\n", a.get("id"), a.get("answered_at")))
+                ask(&format!("id: {}\nproject: p\nkind: approval\nstatus: answered\nquestion: Merge?\noptions: yes|no\nrecommend: yes\nanswer: yes\nanswered_at: {}\ncontext: x {end}\n", a.get("id"), a.get("answered_at")))
             };
             standing_rows(&asks.iter().map(at).collect::<Vec<_>>(), 3, 60, &[], now).len()
         };
@@ -485,6 +498,7 @@ mod tests {
             0,
             "asked each time"
         );
+        assert_eq!(consent("\nhuman_yes: yes"), 0, "no order settles it");
         let mut mixed = asks;
         mixed.push(mk("4", "2026-12-04T00:00:00Z", "no"));
         assert!(

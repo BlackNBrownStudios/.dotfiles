@@ -1,7 +1,7 @@
 //! The one ask about a landed epic whose verify items are spent (ar-11579): every leaf landed, the last
 //! check closed with DISPATCH_FIX_TRIES used, a cancel or any other close, and nothing live carries its
 //! gaps, so nothing would check it again and it sat ownerless in landed_unverified (apo-57, db-129 and
-//! four more). One ask, a question the judge can answer (an approval it never does, judge.rs first_call,
+//! four more). One ask, a question the judge can answer (an approval the human alone answers is never judged, judge.rs human_approval,
 //! and five of them sat pending 10h, ar-11968): close it as it is, refile its gaps, or drop it, carried
 //! out by ask-resume. It carries a recommendation from the last check's note (refile when the note names
 //! a gap, else close) and quotes that note, so the judge reads what the check found.

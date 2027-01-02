@@ -18,6 +18,8 @@ pub struct Post<'a> {
     pub kind: &'a str,
     pub options: &'a str,
     pub recommend: &'a str,
+    /// `--human-yes`: an approval whose reader takes only the human's answer, so no judge gives one.
+    pub human_yes: bool,
     pub why: &'a str,
     pub context: &'a str,
     pub resume: &'a str,
@@ -43,6 +45,7 @@ impl<'a> Post<'a> {
             kind: "",
             options: "",
             recommend: "",
+            human_yes: false,
             why: "",
             context: "",
             resume: "",

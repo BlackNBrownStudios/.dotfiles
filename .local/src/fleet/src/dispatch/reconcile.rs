@@ -12,6 +12,8 @@
 //! answered-gates    each open agent row on a dead #ask/ gate, settled by its ask, and each human row they answered drop (settle_answered_gates)
 //! moved-gates       each open row gated #after/ on a dead row, moved to the rows its work went to (follow_moved_gates)
 
+mod repost;
+
 use super::askverdict::{answered_why, names_drop, other_verdict, Other, SETTLE_SKIP};
 use super::candidates::judged_keys;
 use super::closers::{self, BoardRow};
@@ -31,6 +33,7 @@ use fleet_base::call::{emit, say};
 use fleet_base::clock;
 use fleet_base::ere::{re_quote, Ere};
 use fleet_base::json::{self, Value};
+use repost::{post_options, was_humans};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -1031,6 +1034,7 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
         why: field(l.ask, "recommend_why"),
         context: &context,
         question: q,
+        human_yes: kind == "approval" && was_humans(l.ask),
         ..posting(asker)
     };
     match ask_post(&post) {
@@ -1051,29 +1055,6 @@ fn repost_kind<'a>(l: &Line<'a>, file: &Path) -> Result<&'a str, String> {
         "approval" if cleared_ask(file, l.aid)? => "gate",
         k => k,
     })
-}
-
-/// The ask's options as post takes them, slug=meaning pipe-joined: `options:` holds the slugs and `option_notes:`
-/// their meanings, pipe-aligned, and post refuses a bare slug, so a missing meaning reads as agent-ask's audit words.
-fn post_options(ask: &str) -> String {
-    let options = field(ask, "options");
-    if options.is_empty() {
-        return String::new();
-    }
-    let notes: Vec<&str> = field(ask, "option_notes").split('|').collect();
-    let note = |i: usize| {
-        notes
-            .get(i)
-            .filter(|n| !n.is_empty())
-            .copied()
-            .unwrap_or("as the asker offered it")
-    };
-    let opts: Vec<String> = options
-        .split('|')
-        .enumerate()
-        .map(|(i, o)| format!("{o}={}", note(i)))
-        .collect();
-    opts.join("|")
 }
 
 /// Whether ask_failed_rows posted the ask: a `cleared` verdict names it. One posted before 2026-11-23 was an approval.

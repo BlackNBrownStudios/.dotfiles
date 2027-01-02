@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod session_form;
-use session_form::{session_approval, session_recommend};
+use session_form::{human_yes_kind, session_approval, session_recommend};
 
 /// The judge step's "go on": the ask is still the human's, so deliver it.
 const GO_ON: i32 = 10; // mechanism: the bash post's continue code
@@ -70,6 +70,8 @@ struct Post {
     previews: String,
     /// --file-answer: the asker reads no answer, so one given at post goes out through delivery.
     file_answer: bool,
+    /// --human-yes: what reads the answer acts on the human's alone, so the judge gives none.
+    human_yes: bool,
     wait: bool,
     question: String,
     owner: String,
@@ -156,6 +158,16 @@ fn preview(f: &str) -> Res<String> {
     }
 }
 
+/// The field a flag with no value turns on.
+fn switch<'a>(p: &'a mut Post, flag: &str) -> Option<&'a mut bool> {
+    Some(match flag {
+        "--wait" => &mut p.wait,
+        "--file-answer" => &mut p.file_answer,
+        "--human-yes" => &mut p.human_yes,
+        _ => return None,
+    })
+}
+
 fn parse(words: &[String]) -> Res<Post> {
     let mut p = Post {
         kind: "question".into(),
@@ -176,6 +188,11 @@ fn parse(words: &[String]) -> Res<Post> {
             i += 2;
             continue;
         }
+        if let Some(on) = switch(&mut p, flag) {
+            *on = true;
+            i += 1;
+            continue;
+        }
         match flag {
             "--blocker" => {
                 p.blocker = blocker_key(&value()?);
@@ -191,14 +208,6 @@ fn parse(words: &[String]) -> Res<Post> {
                 }
                 p.previews.push_str(&real);
                 i += 2;
-            }
-            "--wait" => {
-                p.wait = true;
-                i += 1;
-            }
-            "--file-answer" => {
-                p.file_answer = true;
-                i += 1;
             }
             "--" => {
                 p.question = words[i + 1..].join(" ");
@@ -900,6 +909,9 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
     if p.file_answer {
         rows.push(("file_answer", "yes".into()));
     }
+    if p.human_yes {
+        rows.push(("human_yes", "yes".into()));
+    }
     if !p.check.is_empty() {
         rows.push(("check", p.check.clone()));
         rows.push(("host", env.ctx.s("FLEET_HOST").into()));
@@ -1128,6 +1140,7 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     one_per_session(env, &p.owner, &p.blocker)?;
     settle_kind(env, &mut p, &all)?;
     check_recommend(&p.options, &p.recommend, &p.why)?;
+    human_yes_kind(&p)?;
     machine_wait(&p)?;
     session_recommend(&p)?;
     post_check(env, &mut p)?;

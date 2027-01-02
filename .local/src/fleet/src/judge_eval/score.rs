@@ -430,11 +430,14 @@ impl<'p> Build<'p> {
 
     /// One row per judged ask. The human label of an ask with options is the option its answer
     /// names (picks); a free-text ask keeps its answer unless a session typed it. An ask a standing
-    /// order answered is the human word itself, not a verdict.
+    /// order answered is the human word itself, not a verdict, and neither is an approval's `human`.
     fn ask_rows(&self, src: &Sources) -> Vec<Value> {
         let agent = self.by("ask-answers");
         let gate = |a: &Value| s(a, "judge_rule") == "gate" && s(a, "judge_call").is_empty();
-        let ordered = |a: &Value| !s(a, "standing_order").is_empty() || s(a, "kind") == "approval";
+        let ordered = |a: &Value| {
+            !s(a, "standing_order").is_empty()
+                || (s(a, "kind") == "approval" && s(a, "judge") == "human")
+        };
         map(keep(&src.asks, |a| !(ordered(a) || gate(a))), |a| {
             self.ask_row(a, src, &agent)
         })

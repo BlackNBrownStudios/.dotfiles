@@ -776,3 +776,27 @@ ask_stub() {
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "an asked line was routed again: $(cat "$NOTES_FIXTURE/prompt.txt")"
   [ "$(the_ask | wc -l)" = 1 ] || fail "asked twice"
 }
+
+# ar-13565: the judge may answer inside the post, before the sweep has recorded the line it asked about.
+@test "outbox: a which-project ask answered at post moves its line in the same sweep" {
+  ask_setup
+  rm "$SANDBOX/bin/agent-ask"
+  cat >"$SANDBOX/bin/agent-ask" <<SH
+#!/usr/bin/env bash
+[ "\$1" = post ] || exec "$AGENT_ASK" "\$@"
+id="\$("$AGENT_ASK" "\$@")" || exit
+"$AGENT_ASK" answer "\$id" other >/dev/null 2>&1
+echo "\$id"
+SH
+  chmod +x "$SANDBOX/bin/agent-ask"
+  sheet '' ''
+  outbox '- [ ] the menu flickers after a match\n'
+  answer '{"n": 1, "action": "ask", "projects": ["other", "scratch"], "why": "a menu is in both"}'
+  run "$TRIAGE"
+  assert_success
+  grep -qx 'answer: other' "$(the_ask)" || fail "$(cat "$(the_ask)")"
+  grep -q '^resumed_at: .' "$(the_ask)" || fail "ask-resume would move it again: $(cat "$(the_ask)")"
+  ! grep -q 'the menu flickers after a match' "$HOME/.notes/outbox.md" || fail "the answered line stayed in the outbox"
+  run jq -r 'select(.action == "moved") | .text' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_output --partial 'the menu flickers after a match'
+}

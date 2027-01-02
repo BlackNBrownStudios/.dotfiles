@@ -78,6 +78,7 @@ fn post(slug: &str, root: &Value, target: &str, count: u32, why: &str) -> Result
         blocker: &format!("factory/{slug}:{target}:{count}"),
         options: "inspect=inspect the attempts before continuing|continue=allow exactly one further run of this stage",
         recommend: "inspect",
+        human_yes: true, // authorized() reads no one else's; a judge's inspect would post again each pass
         why: "the configured attempts have been spent; inspect the recorded results before authorizing more work",
         context: &format!("Queue item {slug}, factory stage {target}: {why}"),
         question: "A factory stage reached its run limit. Inspect the attempts or authorize one more?",

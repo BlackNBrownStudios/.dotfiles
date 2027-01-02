@@ -134,8 +134,8 @@ fn status(id: &str) -> String {
 }
 
 /// merge_ask: "merge ask <id> ..." once the human is asked to approve a green PR of a human_approves item
-/// whose lines no ask covers (`unasked`, stand): one open approval ask per PR (the judge answers no approval,
-/// judge.rs first_call), recorded as `merge_ask: <id> <head>`, where merge_approved reads it. The ask about
+/// whose lines no ask covers (`unasked`, stand): one open approval ask per PR (`human_yes`, so no judge answers it,
+/// judge.rs human_approval), recorded as `merge_ask: <id> <head>`, where merge_approved reads it. The ask about
 /// its older lines is cancelled first while it is pending. Filed with no --task: item_ask would park the
 /// review item on it (settle_item), off its PR, and an answer would restart it as a PR-only draft. No
 /// --check either: agent-ask refuses one on an approval, so reap cancels it when the PR merges or closes
@@ -192,6 +192,7 @@ fn post(slug: &str, it: &Value, pr: &str, h: &str) -> Option<String> {
         profile: &key_text(it, "profile"),
         options: MERGE_OPTS,
         recommend: "approve",
+        human_yes: true, // merge_approved reads no one else's
         why: "its checks are green; approve once its text reads right to you",
         context: &context,
         question: &format!("Merge PR {pr}?"),

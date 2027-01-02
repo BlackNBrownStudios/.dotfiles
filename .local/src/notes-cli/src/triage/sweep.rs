@@ -8,7 +8,6 @@
 use super::line::{ask_project_of, is_session, ID_LINE_RE, SESSION_RE};
 use super::model::jstr;
 use super::seen::Seen;
-use super::vague::first_word;
 use super::{
     capped, field, outcome, run_cmd, stop_word, Args, Line, Pass, EX_NO_PROJECT, NAME, NOTES,
 };
@@ -631,15 +630,15 @@ impl Pass {
         );
     }
 
-    /// `--answer <id>`: the human's answer to a which-project ask (ask-resume runs this, no model).
+    /// `--answer <id>`: the answer to a which-project ask (ask-resume runs this, no model; the sweep
+    /// itself does for an answer given at post).
     /// A project moves the line to its inbox, where the next sweep files it; `drop` takes it out
     /// of the outbox. Any other answer leaves it, with why. A vague ask answers per line.
     pub(super) fn answer_ask(&mut self, id: &str) -> i32 {
         if !self.vague_records(Some(id)).is_empty() {
             return self.vague_answer(id);
         }
-        let show = run_cmd(self.tool("agent-ask").args(["show", id]), None);
-        let ans = first_word(agent_core::line_value(&show.out, "answer"));
+        let ans = self.ask_answer(id);
         if ans.is_empty() {
             self.say(&format!("ask {id}: no answer yet"));
             return 1;

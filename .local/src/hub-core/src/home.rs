@@ -491,11 +491,11 @@ mod gather_needs;
 mod score;
 pub use score::Score;
 
-/// An ask the judge said a machine could answer (`take-recommend`, `answer:<text>`). An approval
-/// is the human's whatever the verdict says, and a gate is judged like a question; an error or no
-/// verdict is the human's.
-fn machine_can_answer(kind: &str, judge: &str) -> bool {
-    kind != "approval" && (judge == "take-recommend" || judge.starts_with("answer:"))
+/// An ask the judge said a machine could answer (`take-recommend`, `answer:<text>`), whatever its
+/// kind: the judge writes `human` on an approval that is the human's own (fleet `human_approval`).
+/// An error or no verdict is the human's.
+fn machine_can_answer(judge: &str) -> bool {
+    judge == "take-recommend" || judge.starts_with("answer:")
 }
 
 /// One running queue item, with its plan's progress when its session has a checklist, and each

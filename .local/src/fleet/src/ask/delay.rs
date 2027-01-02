@@ -64,11 +64,10 @@ fn find<'a>(cells: &'a [Cell], rule: &str, level: &str) -> Option<&'a Cell> {
     cells.iter().find(|c| c.rule == rule && c.level == level)
 }
 
-/// The table a row came from: its conf key, whether it is GRACE_RULES (no wait of 0), and why a row's
-/// rule is refused (None when the table takes it).
+/// The table a row came from: its conf key, and why a row's rule is refused (None when the table
+/// takes it).
 struct Table<'a> {
     key: &'static str,
-    grace: bool,
     refuse: &'a dyn Fn(&str) -> Option<String>,
 }
 
@@ -101,11 +100,6 @@ fn parse_row<'a>(row: &'a str, t: &Table) -> Result<(&'a str, &'a str, i64), Str
         return Err(bad());
     }
     let wait: i64 = minutes.parse().map_err(|_| bad())?;
-    if t.grace && wait == 0 {
-        return Err(format!(
-            "{key} refuses '{row}': a grace of 0 would answer at post an ask the judge sent to the human"
-        ));
-    }
     Ok((kind, level, wait))
 }
 
@@ -127,15 +121,14 @@ pub fn cells(
     };
     let t = Table {
         key: "DELAY_RULES",
-        grace: false,
         refuse: &refuse,
     };
     rows(&t, rules, levels, demoted, say)
 }
 
 /// The grace cells of `rules` (GRACE_RULES, read as DELAY_RULES is): a row names a human criterion
-/// of `human`, never `external`, with a wait above 0, and its cells answer an ask the judge sent
-/// to the human for it with the asker's recommendation once that wait passes with no reply.
+/// of `human`, never `external`, and its cells answer an ask the judge sent to the human for it with
+/// the asker's recommendation: at post on a wait of 0, else once the wait passes with no reply.
 pub fn grace_cells(
     rules: &str,
     levels: &[&str],
@@ -157,7 +150,6 @@ pub fn grace_cells(
     };
     let t = Table {
         key: "GRACE_RULES",
-        grace: true,
         refuse: &refuse,
     };
     rows(&t, rules, levels, demoted, say)
@@ -272,12 +264,15 @@ pub fn live_with(env: &Env, demoted: &[String], say: &mut dyn FnMut(String)) -> 
     }
 }
 
-/// The answer the judge gives this ask when its rule is live. None on anything else: an
-/// approval, a human-only ask, an error call, a shadow rule, and an ask with a check, which its
+/// The answer the judge gives this ask when its rule is live. None on anything else: a human's
+/// approval (`judge::human_approval`), a human-only ask, an error call, a shadow rule, and an ask with a check, which its
 /// check passing answers (`check::settle`) or the human does, so it holds as a gate (ar-9091). A
 /// human call is answered only by its grace (`grace_answer`). The one place that decides.
 pub fn live_answer(live: &Live, ask: &Ask) -> Option<String> {
-    if ask.get("kind") == "approval" || ask.get("judge_human_only") == "true" || has_check(ask) {
+    if super::judge::human_approval(ask).is_some()
+        || ask.get("judge_human_only") == "true"
+        || has_check(ask)
+    {
         return None;
     }
     let judge = ask.get("judge");
@@ -540,6 +535,17 @@ mod tests {
         );
         assert_eq!(
             live("judge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\nkind: approval\n"),
+            Some("a".into())
+        );
+        for human in ["human_yes: yes\n", "audit_of: q1\n"] {
+            assert_eq!(
+                live(&format!("judge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\nkind: approval\n{human}")),
+                None,
+                "{human}"
+            );
+        }
+        assert_eq!(
+            live("judge: answer:x\njudge_rule: t\njudge_level: repo\nkind: approval\n"),
             None
         );
         assert_eq!(
@@ -583,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn a_grace_row_names_a_human_criterion_other_than_external_with_a_wait() {
+    fn a_grace_row_names_a_human_criterion_other_than_external() {
         let (live, said) =
             grace("knowledge@fleet=240 external@repo=5 t@repo=5 taste@self=0 taste@repo=60");
         let g: Vec<_> = live
@@ -597,7 +603,7 @@ mod tests {
                 ("knowledge", "self", 240),
                 ("knowledge", "repo", 240),
                 ("knowledge", "fleet", 240),
-                ("taste", "self", 60),
+                ("taste", "self", 0),
                 ("taste", "repo", 60),
             ]
         );
@@ -606,7 +612,6 @@ mod tests {
             [
                 "GRACE_RULES refuses external: a human-only criterion is never graced",
                 "GRACE_RULES refuses t: a grace row names a human criterion, one of knowledge external taste unclear-ask",
-                "GRACE_RULES refuses 'taste@self=0': a grace of 0 would answer at post an ask the judge sent to the human",
             ]
         );
     }
@@ -621,10 +626,14 @@ mod tests {
         };
         assert_eq!(live_answer(&live, &ask("")), Some("a".into()));
         assert_eq!(live.wait("knowledge", "repo"), Some(240));
-        // no recommendation, a criterion met with no grace row, human-only, an approval, a check
+        assert_eq!(
+            live_answer(&live, &ask("kind: approval\n")),
+            Some("a".into())
+        );
+        // no recommendation, a criterion met with no grace row, human-only, a human's approval, a check
         for extra in [
             "judge_human_only: true\n",
-            "kind: approval\n",
+            "kind: approval\nhuman_yes: yes\n",
             "check: true\n",
             "judge_held_answer: a\n",
         ] {

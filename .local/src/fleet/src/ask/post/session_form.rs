@@ -1,5 +1,6 @@
 //! What a session's own post must carry (ar-13076): an approval names the human-only act it is
-//! for, and an ask with options names its pick. A post from no session is not checked.
+//! for, and an ask with options names its pick. A post from no session is not checked for either;
+//! `--human-yes` is checked on every post.
 
 use super::{no, Post, Res};
 use crate::ask::sys::Env;
@@ -13,7 +14,7 @@ const NO_RECOMMEND: [&str; 2] = ["taste", "knowledge"];
 /// A session's question or gate with options names its pick (`--recommend`), so the judge, the
 /// daily batch's `--take` and a reply of "go with your rec" can settle it; only a taste or
 /// knowledge question is left open, said with `--no-recommend` (a `--recommend` beside it wins).
-/// An approval is never taken by its recommendation (`batch_take`), and a question with no options
+/// An approval a session files is the human's own (`session_approval`), and a question with no options
 /// has no pick to name.
 pub(super) fn session_recommend(p: &Post) -> Res<()> {
     if !p.no_recommend.is_empty() && !NO_RECOMMEND.contains(&p.no_recommend.as_str()) {
@@ -50,8 +51,7 @@ fn names_human_act(env: &Env, context: &str) -> bool {
             .any(|k| keys.contains(k) || gates.contains(&k.as_str()))
 }
 
-/// An approval goes to the human with no judge, so a session files one only for an act that is
-/// theirs alone (capabilities.md's human-only table, or a go hard gate) and names it; any other
+/// A session files an approval only for an act that is the human's alone (capabilities.md's human-only table, or a go hard gate) and names it; any other
 /// is a gate, which the judge settles. The consent gate's own ask (`consent::asks_for_one`), an
 /// audit (the human's review of the judge) and an approval the human floor raised keep theirs.
 pub(super) fn session_approval(env: &Env, p: &Post, raised: bool) -> Res<()> {
@@ -67,7 +67,16 @@ pub(super) fn session_approval(env: &Env, p: &Post, raised: bool) -> Res<()> {
     }
     let gates = env.ctx.s("HARD_GATES");
     let keys = route::keys_of(env).join(" ");
-    no(&format!("agent-ask post: no ask filed: an approval goes to the human with no judge, so it is only for an act that is theirs alone, named on a line of its own in --context: capability: <key>, a key of the human-only table of {} ({keys}) or a go hard gate ({gates}). Anything else is a gate: post it --kind gate with --recommend, and the judge settles it or sends it on.", env.ctx.s("AGENT_ASK_CAPABILITIES_DOC")), EX_BAD_CALL)
+    no(&format!("agent-ask post: no ask filed: a session's approval is the human's to answer, so it is only for an act that is theirs alone, named on a line of its own in --context: capability: <key>, a key of the human-only table of {} ({keys}) or a go hard gate ({gates}). Anything else is a gate: post it --kind gate with --recommend, and the judge settles it or sends it on.", env.ctx.s("AGENT_ASK_CAPABILITIES_DOC")), EX_BAD_CALL)
+}
+
+/// `--human-yes` is read on an approval only: a question or a gate has no reader that takes the
+/// human's answer alone, and the judge would answer it with the flag unheard.
+pub(super) fn human_yes_kind(p: &Post) -> Res<()> {
+    if !p.human_yes || p.kind == "approval" {
+        return Ok(());
+    }
+    no("agent-ask post: no ask filed: --human-yes is for --kind approval; the judge answers a question or a gate", EX_BAD_CALL)
 }
 
 #[cfg(test)]
@@ -158,5 +167,19 @@ mod tests {
         assert!(!ok(ask("sid", "gate", "", "")));
         assert!(!ok(ask("sid", "question", "", "lazy")));
         assert!(!ok(ask("", "question", "", "lazy")));
+    }
+
+    #[test]
+    fn human_yes_is_refused_on_any_kind_but_an_approval() {
+        let post = |kind: &str, human_yes: bool| Post {
+            kind: kind.into(),
+            human_yes,
+            ..Post::default()
+        };
+        assert!(human_yes_kind(&post("approval", true)).is_ok());
+        assert!(human_yes_kind(&post("gate", false)).is_ok());
+        for kind in ["question", "gate"] {
+            assert!(human_yes_kind(&post(kind, true)).is_err(), "{kind}");
+        }
     }
 }

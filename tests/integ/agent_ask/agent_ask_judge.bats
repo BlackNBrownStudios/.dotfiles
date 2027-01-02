@@ -41,7 +41,7 @@ human_hold() {
   assert_line 'judge_rule: gate'
   assert_line 'judge_level: repo'
   assert_line --partial 'judge_call:'
-  assert_line --partial 'judge_reason: an approval is the human'
+  assert_line --partial 'judge_reason: an approval with no recommendation is the human'
   refute_line --partial 'answer: approve'
   refute_line --partial 'judge_settled_by:'
   # A level once scored stands: another pass makes no second call.
