@@ -11,7 +11,7 @@
 //! `--reasons` adds every open or started row with no `#why/` and keeps the priority it has.
 
 use super::model::{answered, jstr, numbered};
-use super::{by_line, field, grouped, Pass, READ_RC};
+use super::{by_line, field, grouped, Pass};
 use crate::reasons;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -123,6 +123,14 @@ impl Pass {
         let Some(board) = self.board(&["--later", "--waiting"]) else {
             return 1;
         };
+        let list = match reasons::load() {
+            Ok(l) => l,
+            Err(e) => {
+                self.fail(&format!("{e:#}"));
+                self.failed += 1;
+                return 1;
+            }
+        };
         let rows = self.priority_rows(&board);
         let key = |r: &Value| ["project", "owner"].map(|k| field(r, k)).join("\0");
         let mut pairs = grouped(&rows, key);
@@ -134,7 +142,9 @@ impl Pass {
                 continue;
             }
             self.report_item(p);
-            let (f, stop) = self.walk(&by_line(v), |s, b| s.priority_batch(p, lane, b, false));
+            let (f, stop) = self.walk(&by_line(v), |s, b| {
+                s.priority_batch(p, lane, b, false, &list)
+            });
             failed |= f;
             if stop {
                 return self.verdict(failed);
@@ -156,14 +166,10 @@ impl Pass {
         lane: &str,
         batch: &[Value],
         again: bool,
+        list: &[reasons::Reason],
     ) -> Result<(), i32> {
-        let list = reasons::load().map_err(|e| {
-            self.fail(&format!("{e:#}"));
-            self.failed += 1;
-            READ_RC
-        })?;
         let rows: Vec<Asked> = batch.iter().map(Asked::of).collect();
-        let listing = self.listing(batch, &rows, &list);
+        let listing = self.listing(batch, &rows, list);
         let label = format!(
             "{p} ({lane}) priority{}",
             if again { ", asked again" } else { "" }
@@ -176,7 +182,7 @@ impl Pass {
         for (i, v) in given {
             let (prio, why) = (jstr(v.get("priority")), jstr(v.get("why")));
             let a = &rows[i];
-            match self.settle(&list, a, (prio, why), (p, lane), again) {
+            match self.settle(list, a, (prio, why), (p, lane), again) {
                 Settled::Ask => redo.push(i),
                 Settled::Skip => {}
                 Settled::Write(why) => {
@@ -198,8 +204,8 @@ impl Pass {
         // on it is not the batch's, whose answers are written: its rows wait for the next pass.
         // Only a budget stop carries up, so the walk stops there.
         let again_batch: Vec<Value> = redo.iter().map(|i| batch[*i].clone()).collect();
-        match self.priority_batch(p, lane, &again_batch, true) {
-            Err(r) if r == fleet_base::EX_TEMPFAIL || r == READ_RC => Err(r),
+        match self.priority_batch(p, lane, &again_batch, true, list) {
+            Err(r) if r == fleet_base::EX_TEMPFAIL => Err(r),
             _ => Ok(()),
         }
     }
@@ -294,6 +300,8 @@ enum Settled {
     Ask,
 }
 
+#[cfg(test)]
+mod steps;
 #[cfg(test)]
 mod tests {
     use super::*;

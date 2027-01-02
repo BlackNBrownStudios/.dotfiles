@@ -131,19 +131,6 @@ panel_usage() {
 panel_head() { printf '%s── %s ──%s\n' "$C_HEAD" "$1" "$C_OFF"; }
 panel_hint() { printf '%s  %s%s\n' "$C_DIM" "$1" "$C_OFF"; }
 
-# panel_glyph_color <glyph> -- the colour that glyph always carries, so the mapping lives
-# once instead of in each panel and pr-viewer.sh's colorize_status.
-panel_glyph_color() {
-  case "$1" in
-  "$G_ATTN") printf '%s' "$C_ERR" ;;
-  "$G_BUSY") printf '%s' "$C_INP" ;;
-  "$G_OK") printf '%s' "$C_SEL" ;;
-  *) printf '%s' "$C_DIM" ;;
-  esac
-}
-
-panel_paint() { printf '%s%s%s' "$(panel_glyph_color "$1")" "$1" "$C_OFF"; }
-
 # ── fzf ──────────────────────────────────────────────────────────────────────
 # panel_fzf_opts -- sets PANEL_FZF_OPTS, the base every picker starts from.
 #
@@ -309,13 +296,4 @@ panel_ensure_session() {
   tmux new-session -ds "$name" -c "$dir"
 }
 
-# panel_new_window <cmd...> -- open a window, or say why not.
-#
-# A bare `tmux new-window` with no $TMUX check that swallows the failure with 2>/dev/null
-# silently does NOTHING when run outside tmux, which reads to the user as the key not
-# working. This refuses loudly instead.
-panel_new_window() {
-  panel_in_tmux || panel_die "not inside tmux, cannot open a window"
-  tmux new-window "$@"
-}
 # Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: views

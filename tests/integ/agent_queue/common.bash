@@ -188,14 +188,6 @@ EOS
   sed -i '2i [ "$1 $2" = "ingest record" ] || { flock -n -x -E 75 "$AGENT_QUEUE_DIR/.lock" true 2>/dev/null; [ $? != 75 ]; } || printf "locked %s:%s\\n" "$*" "$(lock-holders $PPID)" >> "$NOTES_FIXTURE/underlock.log"' "$SANDBOX/bin/notes"
 }
 
-# queue-held-to-board (ar-3121): no writer leaves a queued item with a pending hold; each gate goes on
-# the item's board row instead. no_held fails on any queued item list --json reads a hold for.
-no_held() {
-  local held
-  held="$("$AQ" list --state queued,held --json | jq -r 'select((.hold // "") != "") | "\(.slug): \(.hold)"')"
-  [ -z "$held" ] || fail "queued items that hold: $held"
-}
-
 # --- stacked holds and row items -----------------------------------------------------------
 
 # ar-3852: an after: on an item that is live with an open PR is stacked, not held.

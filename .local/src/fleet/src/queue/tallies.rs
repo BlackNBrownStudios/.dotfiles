@@ -12,7 +12,7 @@
 //! - `admission [--json | --exemptions]`: the queued items that can start now (no hold), the adds sent to the board
 //!   in the last `admit::HELD_DAYS` days, each counted once however often its filer retried, and the land steps let
 //!   in as work under way (admit.rs counts); --exemptions prints the exemption table (admission.json, the only list
-//!   of what skips a check, QUEUE.md "Admission").
+//!   of what skips a check, agent-queue/docs/admission.md "Exemptions are data").
 //! - `overlaps [--self <slug>]... <row id>...`: owners.rs overlaps, what `notes ptask add` asks of the rows a new
 //!   row is like (notes project_tasks/overlap.rs, ar-7421). Never an overlap: a --self item or AQ_OVERLAP_SELF (the
 //!   item filing), and any item of their plan or of AQ_OVERLAP_PLAN (the plan of an add --plan phase filing): one
@@ -555,5 +555,13 @@ mod tests {
         );
         assert_eq!(none.at("classes").items()[0].at("pct"), &Value::Null);
         assert_eq!(mix_lines(&none).last().unwrap(), "starved: none");
+    }
+
+    #[test]
+    fn a_row_is_asked_for_by_its_board_and_id() {
+        assert!(owner_asks(&args("--row ar:ar-9")).is_ok());
+        for bad in ["--row ar:", "--row :ar-9", "--row arx"] {
+            assert!(owner_asks(&args(bad)).is_err(), "{bad}");
+        }
     }
 }

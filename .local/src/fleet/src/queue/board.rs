@@ -644,4 +644,17 @@ esac"#,
         assert_eq!(walk("ar-10140", &own, |_| HashMap::new()), None);
         assert_eq!(walk("ar-10164", &own, |_| on.clone()), None);
     }
+
+    #[test]
+    fn the_open_rows_asked_for_say_what_each_waits_on() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.ok(
+            "board --json --id ar-9",
+            r#"{"rows":[{"id":"ar-9","state":"open","tags":["after/ar-1","x","after/ar-2"]},
+            {"id":"ar-8","state":"done","tags":["after/ar-1"]}]}"#,
+        );
+        let waits = open_waits(NOTES, "", &["ar-9".to_string()]);
+        assert_eq!(waits.len(), 1, "{waits:?}");
+        assert_eq!(waits["ar-9"], ["ar-1", "ar-2"]);
+    }
 }

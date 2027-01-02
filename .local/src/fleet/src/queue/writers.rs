@@ -961,4 +961,18 @@ mod tests {
             assert_eq!(row_shaped(s), ok, "{s}");
         }
     }
+
+    #[test]
+    fn an_add_with_dispatch_running_is_held_by_nothing() {
+        let sc = fleet_base::test_util::calls::Script::new();
+        let factory = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/factory/factory"
+        );
+        sc.env("AGENT_FACTORY_DIR", factory)
+            .ok("agent-hold", "")
+            .ok("systemctl", "");
+        let s = Scratch::new("dispatch-held-none");
+        assert_eq!(dispatch_held(&world(&s), "a", false), None);
+    }
 }

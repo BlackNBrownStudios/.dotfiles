@@ -570,4 +570,103 @@ mod tests {
         assert_eq!(named_option("keep|drop", "keep or drop"), None);
         assert_eq!(crate::store::text::cut("abcdef", 3), "abc");
     }
+
+    use fleet_base::test_util::{calls::Script, write, Scratch};
+
+    /// Ask `id` in `s`'s demo project with the lines of `body`; its file.
+    fn store(s: &Scratch, id: &str, body: &str) -> std::path::PathBuf {
+        let f = s.0.join(format!("asks/demo/{id}.md"));
+        write(&f, &format!("id: {id}\nproject: demo\n{body}"));
+        f
+    }
+
+    fn env(s: &Scratch) -> Env {
+        Env::for_test(
+            s.0.join("asks"),
+            &[
+                ("AGENT_ASK_QUEUE_CMD", "aq"),
+                ("AGENT_ASK_SETTINGS_CMD", "sets"),
+            ],
+        )
+    }
+
+    fn get(f: &Path, key: &str) -> String {
+        Ask::read(f).unwrap().get(key).to_string()
+    }
+
+    #[test]
+    fn an_answer_is_recorded_once_it_names_a_known_hand_and_an_ask_that_exists() {
+        let s = Scratch::new("answer-to");
+        let f = store(&s, "A1", "status: pending\nquestion: go on?\n");
+        let env = env(&s);
+        let mut said = Vec::new();
+        let mut go = |by: &str, id: &str, w: &str| {
+            answer_to(&env, by, id, &[w.to_string()], &mut |l| said.push(l))
+        };
+        assert_eq!(go("stranger", "A1", "yes"), EX_BAD_CALL);
+        assert_eq!(go("human", "A1", " "), EX_BAD_CALL);
+        assert_eq!(go("human", "gone", "yes"), EX_MISSING);
+        assert_eq!(get(&f, "status"), "pending");
+        assert_eq!(go("human", "A1", "yes please"), 0);
+        assert_eq!(said.last().unwrap(), "answered A1: yes please");
+        assert_eq!(get(&f, "answer"), "yes please");
+        assert_eq!(get(&f, "answered_by"), "human");
+        assert_eq!(get(&f, "delivery"), "queued");
+    }
+
+    #[test]
+    fn an_agent_answers_a_plain_question_and_never_an_approval() {
+        let s = Scratch::new("answer-agent");
+        let plain = store(&s, "Q1", "status: pending\nquestion: which name?\n");
+        let held = store(
+            &s,
+            "P1",
+            "status: pending\nkind: approval\nquestion: ship?\n",
+        );
+        let env = env(&s);
+        let sh = Script::new();
+        sh.ok("aq human-work Q1", "");
+        assert_eq!(agent_refused(&env, &env.ask(&plain), &plain, "b"), None);
+        let go = |id: &str| answer_to(&env, "agent", id, &["b".to_string()], &mut |_| {});
+        assert_eq!(go("P1"), EX_REFUSED);
+        assert_eq!(get(&held, "status"), "pending");
+        assert_eq!(go("Q1"), 0);
+        assert_eq!(get(&plain, "answered_by"), "agent");
+    }
+
+    #[test]
+    fn only_a_session_message_after_a_judged_answer_closes_its_review_as_silence() {
+        let s = Scratch::new("review-none");
+        let judged = "status: answered\nanswered_by: judge\nanswer: go\noptions: go|hold\n";
+        let env = env(&s);
+        let after = |id: &str, body: &str, place: &str| {
+            let f = store(&s, id, body);
+            review(&env, &f, "ok thanks", place);
+            get(&f, "judge_override")
+        };
+        assert_eq!(after("R1", judged, "in session"), "none");
+        assert_eq!(after("R2", judged, "from a board"), "");
+        let armed = "status: pending\nassume_answer: go\noptions: go|hold\n";
+        assert_eq!(after("R3", armed, "in session"), "");
+    }
+
+    #[test]
+    fn an_option_that_sets_something_applies_it_or_says_why_the_ask_stays() {
+        let s = Scratch::new("setting");
+        let body = |status: &str| format!("status: {status}\noptions: on|off\nset: K=1|\n");
+        store(&s, "S1", &body("pending"));
+        store(&s, "S2", &body("answered"));
+        let env = env(&s);
+        let on = vec!["on".to_string()];
+        let sh = Script::new();
+        sh.on("sets set K 1 --ask S1", 1, "", "K is locked");
+        let why = setting(&env, "S1", &on, true).unwrap_err();
+        assert!(why.starts_with("K is locked"), "{why}");
+        assert!(why.contains("S1 is still pending"), "{why}");
+        // A stale page on an answered ask sets nothing, and neither does an option with no entry.
+        let why = setting(&env, "S2", &on, true).unwrap_err();
+        assert!(why.contains("does not set K now"), "{why}");
+        assert_eq!(setting(&env, "S1", &["off".to_string()], true), Ok(()));
+        assert_eq!(sh.count("sets"), 1);
+    }
 }

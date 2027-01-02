@@ -167,7 +167,7 @@ pub(crate) fn colon_list(s: &str) -> Vec<String> {
 }
 
 /// The lease a lane's calls are made under; None when every machine makes its own. A KIND=call
-/// lane runs inline wherever its CALLER runs (QUEUE.md, "Scope is content"), so the caller's conf
+/// lane runs inline wherever its CALLER runs, so the caller's conf
 /// decides, and a caller with no conf (agent-ask, a script on every machine) makes it every-node;
 /// any other lane is its own SCOPE, singleton when unset as agentctl reads it, under LEASE (fleet).
 pub(crate) fn lane_lease(confs: &Confs, lane: &str) -> Result<Option<String>, String> {

@@ -27,7 +27,7 @@ fleet-dispatch - start one session per easy board row, for the shepherd to see t
                                    for DISPATCH_STARVED_MIN (watch sprint-stalled); rc 2 when a read fails
   fleet-dispatch requested-stalled rc 1 naming each human-asked #requested agent row 72h or more old with no queue item
                                    and no gate, child or hold on it, with why (watch requested-stalled); rc 2 when a read fails
-  fleet-dispatch row-state --dry-run [--json]  each open agent row with its Board contract state and the owner that moves it (QUEUE.md),
+  fleet-dispatch row-state --dry-run [--json]  each open agent row with its Board contract state and the owner that moves it (agent-queue/docs/board.md),
                                    unowned rows first, and board_unowned_rows=N; rc 1 above 0, rc 2 when a read fails;
                                    off the lease holder it runs on the holder, whose checkouts decide which projects dispatch lists;
                                    a hop that cannot reach it adds the last pass's count from the synced KPI log (unowned_last), still rc 2

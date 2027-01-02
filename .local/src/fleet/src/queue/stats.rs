@@ -1429,4 +1429,43 @@ mod tests {
         assert!(flow_day(&v, before).unwrap().is_none());
         assert!(flow_day(&json::parse(r#"{"steps":{}}"#).unwrap(), end).is_none());
     }
+
+    #[test]
+    fn stats_flags_each_take_their_own_value() {
+        let read = |w: &str| {
+            let a: Vec<String> = w.split(' ').map(String::from).collect();
+            opts(&a)
+        };
+        let o = read("--since 2026-12-01 --json").ok().unwrap();
+        assert!(o.json && o.since.as_deref() == Some("2026-12-01"));
+        let o = read("--fix-since 5 --flow").ok().unwrap();
+        assert!(o.flow && !o.json && o.fix == 5);
+        for bad in ["--fix-since x", "--fix-since", "--since", "--bogus"] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_days_since_one_end_with_today() {
+        let today = clock::day_num(&clock::local_day(clock::now())).unwrap();
+        let day = |n: i64| clock::utc_z(n * 86400)[..10].to_string();
+        assert_eq!(days_to_today(&day(today)), [(day(today), day(today + 1))]);
+        assert_eq!(days_to_today(&day(today - 2)).len(), 3);
+        assert!(days_to_today(&day(today + 1)).is_empty());
+    }
+
+    #[test]
+    fn a_landed_close_today_shipped_and_any_other_ok_one_is_a_check() {
+        let it = items(&format!(
+            r#"[{{"slug":"a","status":"ok","outcome":"landed","finished":"{t}"}},
+            {{"slug":"b","status":"ok","finished":"{t}"}},
+            {{"slug":"b2","status":"ok","finished":"{t}"}},
+            {{"slug":"c","status":"failed","finished":"{t}"}}]"#,
+            t = at(1)
+        ));
+        let all: Vec<&Value> = it.iter().collect();
+        let out = recent(&all, &all, NOW).unwrap();
+        assert_eq!(out.at("shipped_today").to_json(), "1");
+        assert_eq!(out.at("checks_today").to_json(), "2");
+    }
 }

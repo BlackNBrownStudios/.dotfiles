@@ -1,4 +1,4 @@
-//! The Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751) as a pure function:
+//! The Board contract (agent-queue/docs/board.md "Board contract"; plan mighty-dawn P1, ar-7751) as a pure function:
 //! each open agent row's state, the owner that moves it, whether that owner is live, and why, over
 //! the board and the facts rowstate_facts.rs reads. The first fit wins, in the order of `state`.
 //!

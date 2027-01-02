@@ -8,8 +8,7 @@
 // under it: default, range, readers, scope, who sets it, Promote, and each window of its schedule
 // with its own End. This file only draws; the writes and the one delegated input and click handler
 // per container, keyed by `data-sk`, are settings.js's.
-// A project's switches are the same row through `setRowOf`, and the controls that post on their own click or pick
-// (ui.md rule 7) are drawn here too: `setToggle`, `setSeg`, `setPick`.
+// The controls that post on their own click or pick (ui.md rule 7) are drawn here too: `setSeg`, `setPick`.
 
 // Spans a setting may last from now, in seconds; "" is a standing override and "until" opens the from and until fields.
 const SETTINGS_LASTS = [["", "until I end it"], ["3600", "1 hour"], ["14400", "4 hours"], ["86400", "1 day"], ["259200", "3 days"], ["604800", "7 days"], ["until", "from and until..."]];
@@ -133,21 +132,8 @@ function setRow(it, o) {
 // A Flow panel's settings as one fixed table of rows, with no view to change.
 const setTable = (items, o) => tblPanel(SETROW_HEAD, items.map((it) => setRow(it, o)), "setrows");
 
-// A project's row on a Flow panel: the same row class and key, its lead the name over a muted line
-// when it has one (ui.md rule 9), then its cells, each html or { html, cls }.
-function setRowOf(key, label, sub, cells, cls = "") {
-  const lead = sub ? rec2(esc(label), label, esc(sub), sub) : `<div class="c1" title="${esc(label)}">${esc(label)}</div>`;
-  const td = (c) => (typeof c === "string" ? `<td>${c}</td>` : `<td${c.cls ? ` class="${c.cls}"` : ""}>${c.html}</td>`);
-  return `<tr class="setrow${cls ? ` ${cls}` : ""}" data-key="${esc(key)}"><td>${lead}</td>${cells.map(td).join("")}</tr>`;
-}
-
 // The controls that post on their own click or pick. In `c`: a(v), the control's data attributes for
 // the value it posts (none for a pick, whose value is its own); pend(v), its pendingAttrs.
-// A two-state switch: one button whose label is the state in force, marked off its default `on`; a click posts the other.
-function setToggle(v, [on, off], c, name) {
-  const to = v === on ? off : on;
-  return `<button class="btn sm" ${c.a(to)} title="${esc(name)} ${esc(v)}: click for ${esc(to)}"${c.pend()}>${v === on ? esc(v) : `<span class="warn">${esc(v)}</span>`}</button>`;
-}
 // A pick of three or more as a segmented group: the state in force pressed, and marked when it is not `def` (null: never).
 function setSeg(v, words, c, label, def = words[0], cls = "seg") {
   const b = words.map((w) => `<button${w === v ? ' class="on"' : ""} ${c.a(w)} aria-pressed="${w === v}"${c.pend(w)}>` +

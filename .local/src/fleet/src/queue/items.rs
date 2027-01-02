@@ -1154,6 +1154,38 @@ mod tests {
     }
 
     #[test]
+    fn a_done_files_slug_and_finish_are_the_first_of_its_header() {
+        let s = fleet_base::test_util::Scratch::new("items-slug-fin");
+        let f = s.0.join("a.md");
+        let read = |text: &str| {
+            fs::write(&f, text).unwrap();
+            slug_fin(&f)
+        };
+        let want = ("a".to_string(), "F1".to_string());
+        assert_eq!(read("slug: a\nfinished: F1\nslug: b\n---\n"), want);
+        assert_eq!(
+            read("---\nslug: a\nfinished: F1\n"),
+            Default::default(),
+            "a task's own words are no header"
+        );
+    }
+
+    #[test]
+    fn an_active_file_with_no_slug_is_no_item_and_a_done_one_still_is() {
+        let one = |state: &str, slugged: bool| Read1 {
+            slugged,
+            ..rec(state, &[], "")
+        };
+        let kept = items_of(vec![
+            one("queued", true),
+            one("queued", false),
+            one("done", false),
+        ]);
+        let states: Vec<&str> = kept.iter().map(|r| r.state.as_str()).collect();
+        assert_eq!(states, ["queued", "done"]);
+    }
+
+    #[test]
     fn the_row_key_is_the_row_else_the_board_source_past_its_profile() {
         let it = |s: &str| fleet_base::json::parse(s).unwrap();
         assert_eq!(row_key(&it(r#"{"row":"agent-runtime:ar-1"}"#)), "ar-1");

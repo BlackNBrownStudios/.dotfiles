@@ -1054,6 +1054,8 @@ fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
 }
 
 #[cfg(test)]
+mod wait_tests;
+#[cfg(test)]
 pub(super) mod tests {
     use super::*;
     pub(in crate::queue) use crate::queue::writers::fixture::script;
@@ -1092,7 +1094,7 @@ pub(super) mod tests {
         f.display().to_string()
     }
 
-    fn done(w: &World, slug: &str, status: &str) {
+    pub(super) fn done(w: &World, slug: &str, status: &str) {
         write(
             &w.dir.join(format!("done/2026-12-01/1-1-{slug}.md")),
             &format!("slug: {slug}\nstatus: {status}\nfinished: 2026-12-01T00:00:00Z\n---\n"),
@@ -1472,30 +1474,5 @@ pub(super) mod tests {
             "ar-1 ep-2 my-plan"
         );
         assert_eq!(grant_names("ar-1", "", "/p/q.md"), "ar-1 q");
-    }
-
-    #[test]
-    fn task_body_cuts_the_comment_block_and_nothing_else() {
-        let c = "2026-12-10T17:40:00Z human: keep the old flag";
-        let a = "2026-12-10T18:00:00Z item:x-p1: done";
-        assert_eq!(task_body("fix it"), "fix it");
-        assert_eq!(
-            task_body(&format!("fix it\n\n## Comments\n{c}\n{a}")),
-            "fix it"
-        );
-        assert_eq!(
-            task_body(&format!("fix it\n## Comments\n{c}\n\n")),
-            "fix it"
-        );
-        // A heading with no comment line under it, or a line that is no comment, is task text.
-        let plain = "fix it\n## Comments\nnone yet";
-        assert_eq!(task_body(plain), plain);
-        assert_eq!(task_body("fix it\n## Comments\n"), "fix it\n## Comments\n");
-        let spaced = "fix it\n## Comments\n2026-12-10T17:40:00Z the human: hi";
-        assert_eq!(task_body(spaced), spaced);
-        // Only the last block counts: an earlier one is task text.
-        let two = format!("a\n## Comments\n{c}\nb\n## Comments\n{a}");
-        assert_eq!(task_body(&two), format!("a\n## Comments\n{c}\nb"));
-        assert_eq!(task_body(&format!("## Comments\n{c}")), "");
     }
 }

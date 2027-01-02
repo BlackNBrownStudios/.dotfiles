@@ -615,3 +615,55 @@ pub fn cmd_trust(c: &Ctx, args: &[String]) -> i32 {
         sys::ready_or_trusted(&env, server, pane, text)
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fleet_base::test_util::calls::Script;
+    use fleet_base::test_util::{write, Scratch};
+    use std::time::Duration;
+
+    #[test]
+    fn a_pane_made_after_the_park_is_not_the_parked_one() {
+        let p = Parked {
+            server: "srv".into(),
+            pane: "%3".into(),
+            parked: 1000,
+            ..Parked::default()
+        };
+        let script = Script::new();
+        script.ok("display-message", "900\n");
+        script.ok("display-message", "1100\n");
+        script.on("display-message", 1, "", "no such pane");
+        assert_eq!(pane_gone(&p), None);
+        let why = pane_gone(&p).unwrap();
+        assert!(why.contains("made after the park"), "{why}");
+        let why = pane_gone(&p).unwrap();
+        assert!(why.contains("pane %3 is gone"), "{why}");
+    }
+
+    #[test]
+    fn a_pane_names_the_one_ledger_that_holds_it_on_its_server() {
+        let s = Scratch::new("pane-ledger");
+        let env = Env {
+            proc: s.0.join("proc"),
+            registry: s.0.join("sessions"),
+            parked: s.0.join("parked"),
+            home: s.0.clone(),
+            local: s.0.clone(),
+            poll: Duration::from_millis(1),
+            timeout: 1,
+            wt_root: s.0.clone(),
+        };
+        let find = |target: &str| pane_ledger(&env, target, &split_target(target).unwrap());
+        write(&env.parked.join("w:%3"), "server=a\npane=%3\n");
+        assert_eq!(find("%3"), Ok("w:%3".into()));
+        assert_eq!(find("a/%3"), Ok("w:%3".into()));
+        assert_eq!(find("b/%3"), Err(1));
+        assert_eq!(find("%4"), Err(1));
+        // The same pane id on two servers needs the server named.
+        write(&env.parked.join("x:%3"), "server=b\npane=%3\n");
+        assert_eq!(find("%3"), Err(1));
+        assert_eq!(find("b/%3"), Ok("x:%3".into()));
+    }
+}

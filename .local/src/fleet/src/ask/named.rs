@@ -253,4 +253,18 @@ mod tests {
         assert_eq!(rows("never reopen ucp-4641, skip it"), Vec::<String>::new());
         assert_eq!(rows("skip; reopen ucp-4641 later"), Vec::<String>::new());
     }
+
+    #[test]
+    fn a_row_is_reached_on_its_own_board_under_the_asks_profile_when_it_has_one() {
+        use fleet_base::test_util::calls::Script;
+        let sh = Script::new();
+        sh.ok("notes", "");
+        for body in ["project: demo\n", "project: demo\nprofile: work\n"] {
+            assert!(ptask(&Ask::parse(body), &["reopen"], "zzq-1").ok());
+        }
+        let log = sh.log();
+        assert!(log[0].starts_with("notes ptask "), "{log:?}");
+        assert!(log[1].starts_with("notes --profile work ptask "), "{log:?}");
+        assert!(log[1].ends_with(" --owner agent reopen zzq-1"), "{log:?}");
+    }
 }

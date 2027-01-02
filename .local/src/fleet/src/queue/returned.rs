@@ -28,3 +28,35 @@ pub fn waits(i: &Value) -> bool {
                     .any(|r| r.project == b && r.id.as_deref() == Some(id) && r.open())
             })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fleet_base::test_util::calls::Script;
+
+    #[test]
+    fn a_returned_item_waits_while_its_own_row_is_open_or_unreadable() {
+        let item = |end: &str| {
+            fleet_base::json::parse(&format!(
+                r#"{{"state":"done","status":"cancelled","end_reason":"{end}","row":"ar:ar-9"}}"#
+            ))
+            .unwrap()
+        };
+        let on = |board: &str| {
+            let s = Script::new();
+            s.ok("--id ar-9", board);
+            waits(&item("returned"))
+        };
+        let row = |project: &str, state: &str| {
+            on(&format!(
+                r#"{{"rows":[{{"id":"ar-9","project":"{project}","state":"{state}"}}]}}"#
+            ))
+        };
+        assert!(row("ar", "open"));
+        assert!(!row("ar", "done"));
+        assert!(!row("game", "open"), "another board's row of that id");
+        assert!(on("not json"), "a board that does not read");
+        let _no_program_runs = Script::new();
+        assert!(!waits(&item("stopped")), "a cancel closed its row for good");
+    }
+}

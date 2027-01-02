@@ -12,7 +12,7 @@
 //! and lists their docs over a cap, whose pass takes the largest),
 //! and for each area with drift and no pass already open it files one pass that runs the
 //! docs-cleanup skill on that area of the baseline, under the slug `docs-cleanup-pass-<area>`
-//! ([`areas`]). Only the board fills the queue (QUEUE.md "Admission"), so each pass is a board row
+//! ([`areas`]). Only the board fills the queue (agent-queue/docs/admission.md "Admission"), so each pass is a board row
 //! (agent-queue exit 5; a runner's row waits in the outbox until inbox-triage files it, tracked by
 //! its slug) that fleet-dispatch promotes and starts, so an unattended pass starts only on an
 //! account under its weekly pace. The session lands its area's fixes by PR.

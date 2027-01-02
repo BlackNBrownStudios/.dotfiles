@@ -1,5 +1,5 @@
 //! Releases' Queue build: one `mode: job` queue item that runs the `game-build` runner with no
-//! model session (QUEUE.md "Job items"). The runner owns its grammar (`agentctl-game-build`:
+//! model session (agent-queue/docs/jobs.md "Job items"). The runner owns its grammar (`agentctl-game-build`:
 //! `cut <version> [<sha>]`, `resend <tag> [<players>...]`), so the patterns and players here are
 //! its words, and its workflows own every check (a cut reads the green Tests (all) run of its
 //! commit). The item keeps every queue hold: `night`, `at/HHMM`, and `hold/unity`, so a build never

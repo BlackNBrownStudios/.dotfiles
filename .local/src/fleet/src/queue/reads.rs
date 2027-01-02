@@ -395,4 +395,43 @@ mod tests {
         assert_eq!(newest(&[&a, &b, &c]).unwrap().slug, "b");
         assert_eq!(newest(&[&a, &c]).unwrap().slug, "c");
     }
+
+    #[test]
+    fn a_session_finds_its_own_item_by_its_id_or_its_tmux_session() {
+        let s = fleet_base::test_util::Scratch::new("reads-mine");
+        let set = Setting::with_tools(s.0.join("q"), s.0.join("bin"));
+        let item = |state: &str, slug: &str, head: &str| {
+            fleet_base::test_util::write(
+                &s.0.join(format!("q/{state}/1-{slug}.md")),
+                &format!("slug: {slug}\n{head}---\nbrief\n"),
+            );
+        };
+        item("running", "a", "session: lab:s\nsessions: c0 c1\n");
+        item("review", "b", "session: lab:r\nsessions: c2\n");
+        let only = |sid: &str| {
+            let o = MineArgs {
+                only: true,
+                ..MineArgs::default()
+            };
+            mine_pick(&set, &o, sid)
+        };
+        assert_eq!(only("c1").as_deref(), Ok("a"));
+        assert_eq!(only("c2").as_deref(), Ok("b"));
+        assert_eq!(only("c9"), Err(cli::EX_NO));
+        let at = |session: &str| {
+            let o = MineArgs {
+                session: session.into(),
+                ..MineArgs::default()
+            };
+            mine_pick(&set, &o, "")
+        };
+        assert_eq!(at("lab:s").as_deref(), Ok("a"));
+        assert_eq!(
+            at("lab:r"),
+            Err(cli::EX_NO),
+            "in review, so its session is done"
+        );
+        item("running", "a2", "session: lab:s\nsessions: c1\n");
+        assert_eq!(only("c1"), Err(2), "two items say they are this session's");
+    }
 }

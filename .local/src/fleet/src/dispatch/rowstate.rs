@@ -59,7 +59,7 @@ fn text(report: &Value) -> String {
     let rows = report.at("rows").items();
     let unowned = report.at("board_unowned_rows").text();
     let mut out = vec![format!(
-        "{unowned} of {} open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:",
+        "{unowned} of {} open agent row(s) have no live owner (agent-queue/docs/board.md, Board contract); a report, nothing moved:",
         rows.len()
     )];
     out.extend(rows.iter().map(|r| {

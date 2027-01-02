@@ -186,4 +186,13 @@ mod tests {
         assert_eq!(t("<command-name>/x<b></command-name>"), None);
         assert!(scheduled_text(&Value::Null).is_err());
     }
+
+    #[test]
+    fn only_a_user_turn_counts_as_a_fired_prompt() {
+        let s = transcript(
+            "settle-hook-user",
+            &[r#"{"type":"assistant","turnOrigin":"scheduled","message":{"content":"go"}}"#],
+        );
+        assert!(!fired_before(&s.0.join("t.jsonl"), "go"));
+    }
 }

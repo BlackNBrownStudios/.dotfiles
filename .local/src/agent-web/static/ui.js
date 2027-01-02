@@ -358,8 +358,6 @@ const usd = (n) => (n == null ? "-" : "$" + (n >= 100 ? fixed(n, 0) : fixed(n, 2
 const secs = (s) => (s == null || !(s > 0) ? "-" : durSecs(s));
 // One labelled line of a detail card: `<b>key</b> value`, the value as HTML; an empty one draws nothing.
 const kvLine = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
-// A table cell that carries its column's label, so a phone stacks a row into labelled lines; `v` is HTML.
-const labelCell = (label, v, cls = "") => `<td data-label="${label}"${cls ? ` class="${cls}"` : ""}>${v}</td>`;
 // A headline number with its label, coloured by --c.
 // A tile with an href is a link to that page; the href is passed raw and escaped here.
 // A tone (ok, warn, bad) hues it by verdict in place of c.
@@ -370,8 +368,6 @@ const tile = (l, v, c, sub, href, tone) => {
   return `${open} ${tone ? `data-tone="${tone}"` : `style="--c:${c}"`}><span class="tl">${l}</span><span class="tv">${v}</span>${sub ? `<span class="ts1">${sub}</span>` : ""}${close}`;
 };
 
-// A tile's colour by tone (hub_core Level's ok, warn, bad, neutral); a count with no verdict is blue.
-const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-needs)", neutral: "var(--c-other)" };
 // Card pieces for the tabs whose rows are cards (Queue, Waiting): a title row with chips, one
 // quiet line, then folds for what the human rarely needs. Every argument named html is already
 // escaped; text arguments are escaped here.

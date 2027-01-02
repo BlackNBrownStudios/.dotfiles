@@ -185,6 +185,22 @@ notes --profile bnb ptask level --owner agent start lv-4'
   [ "$(field "$(item queued theirs)" row)" = level:lv-9 ]
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
+  # ar-12878: --left open, the other host's row came in open, so ours' mark on it is taken back and its own row
+  # marked; not while theirs works the old row.
+  "$AQ" rehome lv-12 --from level --board level --to lv-9 --slug ours >/dev/null
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug ours --left open
+  assert_success
+  run grep -cE ' unstart lv-9$' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  "$AQ" rehome lv-12 --from level --board level --to lv-9 --slug ours >/dev/null
+  "$AQ" set theirs row=level:lv-5 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug ours --left open
+  assert_success; assert_line "ours: row level:lv-12"
+  run grep -E ' (unstart|run) lv-' "$NOTES_FIXTURE/calls.log"
+  assert_line --index 0 --partial 'ptask level --owner agent unstart lv-9'
+  assert_line --index 1 --partial 'ptask level --owner agent run lv-12'
+  "$AQ" set theirs row=level:lv-9 >/dev/null
   run "$AQ" rehome lv-9 --from level --board level --to lv-12
   assert_failure; assert_output --partial "needs a row id and --slug"
   run "$AQ" rehome lv-9 --from level --board level --to nope --slug ours

@@ -262,4 +262,12 @@ mod tests {
             .concat()
         );
     }
+
+    #[test]
+    fn this_machine_is_known_by_its_loopback_and_its_own_name() {
+        assert!(is_here("localhost"));
+        assert!(is_here("127.0.0.1"));
+        assert!(is_here(&crate::hosts::host_name()));
+        assert!(!is_here("no-such-host.example"));
+    }
 }

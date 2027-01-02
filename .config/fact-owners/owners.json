@@ -128,7 +128,7 @@
       "debt": "-"
     },
     {
-      "fact": "Who owns a piece of work: one live item per `cause:` (a red), PR, plan phase, board row or area, whoever files it (triage, fix-red by hand, a session's own claim); triage's `.local/src/fleet/src/bench/causes.rs` also counts a closed item whose PR has not merged, its retry rule, a wider check on purpose. A machine-filed board row follows the one rule in QUEUE.md \"Admission\" (it carries `--cause`, the board door refuses a cause a live item owns, and its writer retires it)",
+      "fact": "Who owns a piece of work: one live item per `cause:` (a red), PR, plan phase, board row or area, whoever files it (triage, fix-red by hand, a session's own claim); triage's `.local/src/fleet/src/bench/causes.rs` also counts a closed item whose PR has not merged, its retry rule, a wider check on purpose. A machine-filed board row follows the one rule in agent-queue/docs/admission.md \"Machine rows and causes\" (it carries `--cause`, the board door refuses a cause a live item owns, and its writer retires it)",
       "writer": "`.local/src/fleet/src/queue/addcheck.rs:check` over `.local/src/fleet/src/queue/owners.rs:owners` (add reaches it in process, set, reopen and area_held through addcheck::held, link_row and file_story's taken rows through `.local/src/fleet/src/queue/story.rs:row_owner`, and the board door's agent-queue owner-check (notes-cli project_tasks/owner.rs) through `.local/src/fleet/src/queue/tallies.rs:owner_check`; add, set and reopen run them under the queue lock)",
       "home": "the live item's `cause:` tag; `kblab triage run --causes` prints the tags of each red fix triage would queue",
       "copy": "`--state active[^#]*cause:` (a second owner check over the live items)",
@@ -200,9 +200,9 @@
       "debt": "-"
     },
     {
-      "fact": "`admission`: Whether a `kblab item add` may start an item or only files a board row (only the board fills the queue; QUEUE.md \"Admission\" says who may add)",
+      "fact": "`admission`: Whether a `kblab item add` may start an item or only files a board row (only the board fills the queue; agent-queue/docs/admission.md \"Admission\" says who may add)",
       "writer": "`.local/src/fleet/src/queue/add.rs:pulls` (also `.local/src/fleet/src/queue/admission.rs:pull_ok`, `.local/lib/caller.sh:caller_pull`, `.local/lib/caller.sh:caller_start`, `.local/lib/caller.sh:caller_land`, `.local/src/fleet/src/queue/addrun.rs:story_owed`, `.local/src/fleet/src/queue/addsteps.rs:landing_after`)",
-      "home": "`~/.config/agentctl/QUEUE.md` \"Admission\", its May add list",
+      "home": "`~/.local/src/agent-queue/docs/admission.md` \"Admission\", its May add list",
       "copy": "`^[[:space:]]*(pull_ok|caller_pull|caller_hand|caller_land)\\(\\)|\\$\\{AGENT_QUEUE_PULL` (a second admission function, or a second reader of the pull flag; an inline test under another name is left to the caller test below, and skill-drift's ADMIT is pinned to this one)",
       "lock": "-",
       "pinned": "`pull_ok and the caller predicates test exactly the COND conditions`, `every agent-queue add caller is admitted or handles exit 5`",

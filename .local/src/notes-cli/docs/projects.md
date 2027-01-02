@@ -43,7 +43,7 @@ current/<name>/
 
 ### improvements.md
 
-`notes improve <project> [--why <why>] -- "<text>"` appends one line; a repeat adds nothing. It refuses with exit 3 what the intake gate admits as health work (QUEUE.md "Admission"); `--check` asks without writing. A line becomes work with `ptask <name> --owner agent add`. A line leaves only through `notes improve <name> --close "<text>" --proof <pr:owner/repo#N | row:<id> | commit:<sha> | note:<why stale>>`, which removes the one matching line. Past 100 lines a write closes the oldest line with `note:evicted at cap`; when `--check` would refuse that line (board work or a plan file), it goes to the outbox as an `#agent` follow-up first and closes with `note:to the outbox at cap, board work (<why>)`.
+`notes improve <project> [--why <why>] -- "<text>"` appends one line; a repeat adds nothing. It refuses with exit 3 what the intake gate admits as health work (~/.local/src/agent-queue/docs/admission.md "The intake gate"); `--check` asks without writing. A line becomes work with `ptask <name> --owner agent add`. A line leaves only through `notes improve <name> --close "<text>" --proof <pr:owner/repo#N | row:<id> | commit:<sha> | note:<why stale>>`, which removes the one matching line. Past 100 lines a write closes the oldest line with `note:evicted at cap`; when `--check` would refuse that line (board work or a plan file), it goes to the outbox as an `#agent` follow-up first and closes with `note:to the outbox at cap, board work (<why>)`.
 
 ### The Docs list
 
@@ -70,7 +70,7 @@ Repo docs stay in the repo. `kblab board open` exports them from the checkout's 
 | What we learned, one page per topic | `~/.notes/knowledge/` under a registered domain | the knowledge engine, hand edits |
 | Zettels | `journal/permanent/` | the human only (`kblab note zettel-create`) |
 | Which knowledge domains exist | `knowledge/domains.toml` | `notes knowledge domain add` |
-| What agents may work on | `~/.config/agentctl/QUEUE.md`, "Doors" | `kblab item add`; `kblab land merge` closes the row |
+| What agents may work on | `~/.local/src/agent-queue/docs/doors.md`, "Doors" | `kblab item add`; `kblab land merge` closes the row |
 | Release cadence and the human's `Target:` | `~/.local/src/docs/stages.md` | `[release]` in config; `kblab project target` |
 | Where a journal source went | the day's `knowledge/_log/` `## Dispositions` | `notes knowledge apply --gate` |
 

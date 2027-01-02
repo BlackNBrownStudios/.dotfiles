@@ -13,8 +13,8 @@
 #       public CI; the queue-doc workflow runs it where it is, and a skip fails that run).
 #   (d) the docs name exactly the registry's arrows, loops and exits (plans P1b, ar-7255, and expressive-conjuring-twilight
 #       P6, ar-7265): ARCHITECTURE.md "Words" is the one picture, so its diagram names each arrow, and its entries that open
-#       "the arrow from", "the loop from" and "the exit from" name each arrow, loop and exit (ar-7237's names); QUEUE.md
-#       holds no copy. A planted extra of each kind is the negative control. Read from the overlay, so skipped like (c).
+#       "the arrow from", "the loop from" and "the exit from" name each arrow, loop and exit (ar-7237's names); no
+#       other doc holds a copy. A planted extra of each kind is the negative control. Read from the overlay, so skipped like (c).
 #   (e) each state and arrow points at its one home (plan can-we-do-a-frolicking-mitten P2, ar-7719): a `doc` that is a
 #       heading of a file in either repo, a `table` and `actions` in their shapes (hub-core flow/tests.rs holds each table to
 #       a layout.rs section and each action to an action_table row), a state's `switch` that is no arrow's tag, no `switch`

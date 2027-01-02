@@ -10,7 +10,7 @@
 use super::{one, opt, req, Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::intake_review::{self, TRIAGE};
 use crate::session_actions::{self as sa, Step};
-// The owners a filed line goes to: the human's sheet (QUEUE.md's `to-sheet` exit) or the agent
+// The owners a filed line goes to: the human's sheet (the pipeline's `to-sheet` exit) or the agent
 // board (`--owner agent`, only for `agent`). The triager's answer still names it
 // `lane`; the inbox line's sheet is its `owner`.
 use crate::tasks::OWNERS;

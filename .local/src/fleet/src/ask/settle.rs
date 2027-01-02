@@ -525,4 +525,39 @@ mod tests {
             "status: answered\nanswered_by: human\n"
         )));
     }
+
+    #[test]
+    fn a_message_says_nothing_to_an_ask_that_is_closed_or_parked() {
+        let s = fleet_base::test_util::Scratch::new("settle-one");
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        let f = s.0.join("asks/demo/A1.md");
+        let said = |body: &str| {
+            fleet_base::test_util::write(&f, &format!("id: A1\nproject: demo\n{body}"));
+            let reply = Reply {
+                raw: "the widget is off",
+                text: "the widget is off",
+                yes: false,
+                turn: None,
+            };
+            let line = settle_one(&env, &f, "s1234567", &reply);
+            (line, env.ask(&f).get("status").to_string())
+        };
+        assert_eq!(
+            said("status: cancelled\nquestion: q?\n"),
+            (None, "cancelled".into())
+        );
+        assert_eq!(
+            said("status: pending\nquestion: q?\nparked_until: 2999-01-01T00:00:00Z\n"),
+            (None, "pending".into())
+        );
+    }
+
+    #[test]
+    fn return_refuses_a_flag_it_does_not_know() {
+        let s = fleet_base::test_util::Scratch::new("give-back");
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        let go = |w: &str| give_back(&env, &[w.to_string()]).1;
+        assert_eq!(go("--all"), EX_BAD_CALL);
+        assert_ne!(go("gone"), EX_BAD_CALL);
+    }
 }

@@ -517,3 +517,79 @@ fn run(c: &Ctx, env: &Env, verb: &str, a: Args) -> Result<i32, i32> {
     }
     Ok(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fleet_base::test_util::calls::Script;
+    use fleet_base::test_util::{write, Scratch};
+    use std::time::Duration;
+
+    /// A server whose session `w` has pane %1 (shell 100), with a live claude under it per `(pid, session id)`.
+    fn env(s: &Scratch, claudes: &[(&str, &str)]) -> Env {
+        for (pid, sid) in claudes {
+            write(
+                &s.0.join(format!("proc/{pid}/stat")),
+                &format!("{pid} (claude) S 100 1 1 0 -1\n"),
+            );
+            write(
+                &s.0.join(format!("sessions/{pid}.json")),
+                &format!(r#"{{"pid":"{pid}","sessionId":"{sid}","status":"idle","cwd":"/"}}"#),
+            );
+        }
+        Env {
+            proc: s.0.join("proc"),
+            registry: s.0.join("sessions"),
+            parked: s.0.join("parked"),
+            home: s.0.clone(),
+            local: s.0.clone(),
+            poll: Duration::from_millis(1),
+            timeout: 1,
+            wt_root: s.0.clone(),
+        }
+    }
+
+    fn run(pane: &str) -> Run {
+        Run {
+            verb: "park".into(),
+            a: Args::default(),
+            server: "srv".into(),
+            session: "w".into(),
+            window: String::new(),
+            pane_t: pane.into(),
+            to_dir: String::new(),
+            what: "w".into(),
+            key: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_one_claude_of_a_session_is_found_and_two_are_refused() {
+        let script = Script::new();
+        script.ok("list-panes", "%1 100 0 main\n");
+        let s = Scratch::new("locate-one");
+        let mut r = run("");
+        let found = locate(&env(&s, &[("200", "s1")]), &mut r).map(|f| f.pid);
+        assert_eq!(found, Ok("200".into()));
+        assert_eq!(r.key, "w");
+
+        let s = Scratch::new("locate-two");
+        let two = env(&s, &[("200", "s1"), ("201", "s2")]);
+        assert_eq!(locate(&two, &mut run("")).map(|f| f.pid), Err(1));
+    }
+
+    #[test]
+    fn a_ledger_of_another_session_on_the_same_pane_is_never_overwritten() {
+        let script = Script::new();
+        script.ok("list-panes", "%1 100 0 main\n");
+        let s = Scratch::new("locate-held");
+        let env = env(&s, &[("200", "s1")]);
+        let pid = |r: &mut Run| locate(&env, r).map(|f| f.pid);
+        write(&env.parked.join("w:%1"), "session_id=s1\n");
+        let mut r = run("%1");
+        assert_eq!(pid(&mut r), Ok("200".into()));
+        assert_eq!(r.key, "w:%1");
+        write(&env.parked.join("w:%1"), "session_id=other\n");
+        assert_eq!(pid(&mut run("%1")), Err(1));
+    }
+}

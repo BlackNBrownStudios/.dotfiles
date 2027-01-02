@@ -297,10 +297,9 @@ struct AfterMerge<'a> {
     /// What role-targets says of each role, read once a step needs it.
     known: Option<Vec<(String, Target)>>,
     /// The items in the queue that apply this merge: added, already queued, or an earlier merge's that covers a role.
+    /// An all item that only checks (ar-10930) is one: a dirty host fails it, and its -fix session, which applies, takes
+    /// the items waiting on it (ar-11973).
     applies: Vec<String>,
-    /// The all items that only check (a Roles: all with a Command:, ar-10930): they carry the merge but apply nothing,
-    /// so no After deploy: job waits on them. A dirty host makes one FAILED, and a wait on a failed item is dead.
-    checks: Vec<String>,
 }
 
 impl AfterMerge<'_> {
@@ -330,9 +329,6 @@ impl AfterMerge<'_> {
             };
             let step = step.replace(ROLE, &role);
             let added = land.add_after_merge(&self.project, slug, &step, &task, &role, &cmd);
-            if !cmd.is_empty() {
-                self.checks.extend(added.iter().cloned());
-            }
             self.applies.extend(added);
             return;
         }
@@ -579,8 +575,8 @@ impl Land {
     /// its own (hc-1185); "all" stays one item, a check-only job when role-targets prints a command for `all`
     /// (ar-10930), else a session.
     ///
-    /// Returns the items in the queue that apply this merge, each once, for deploy_steps to wait on; an all item that
-    /// only checks is none of them.
+    /// Returns the items in the queue that apply this merge, each once, for deploy_steps to wait on, an all item that
+    /// only checks included. Why: home-config#3005's probe was filed waiting on nothing and ran before the apply.
     pub(super) fn after_merge_steps(&self) -> Vec<String> {
         let (pr, repo) = (
             &self.c.pr,
@@ -605,11 +601,10 @@ impl Land {
             }
         };
         let project = crate::registry().map_or(repo.clone(), |r| r.canonical(&repo));
-        let (queued, checks) = self.queued_roles(&project);
+        let queued = self.queued_roles(&project);
         let mut after = AfterMerge {
             land: self,
             queued,
-            checks,
             repo,
             project,
             files,
@@ -630,37 +625,33 @@ impl Land {
             };
             after.line(paths, step);
         }
-        after.applies.retain(|a| !after.checks.contains(a));
         crate::queue::takes::word_list(&after.applies.join(" "))
     }
 
-    /// Each queued item of PROJECT that never started, with the roles its task says it applies, and the slugs of
-    /// those that are all items which only check (a Command: line).
-    fn queued_roles(&self, project: &str) -> (Vec<(String, String)>, Vec<String>) {
+    /// Each queued item of PROJECT that never started, with the roles its task says it applies.
+    fn queued_roles(&self, project: &str) -> Vec<(String, String)> {
         let r = self.c.aq(&["list", "--json", "--state", "queued,held"]);
         if r.rc != 0 {
             eprintln!("after-merge: could not read the queue, so a {ROLE} step still queued may be added again");
-            return (Vec::new(), Vec::new());
+            return Vec::new();
         }
         let fresh = |i: &json::Value| {
             let at = |k: &str| i.str_at(k).is_empty();
             i.str_at("project") == project && !at("slug") && at("requeued") && at("first_started")
         };
-        let items = json::values(&r.out);
-        let (mut of, mut checks) = (Vec::new(), Vec::new());
-        for i in items.iter().filter(|i| fresh(i)) {
-            let task = i.str_at("task");
-            let roles = task
+        let roles = |i: &json::Value| {
+            i.str_at("task")
                 .lines()
                 .find_map(|l| l.strip_prefix("Roles: "))
-                .unwrap_or("");
-            let slug = i.str_at("slug").to_string();
-            if roles == ALL_ROLES && task.lines().any(|l| l.starts_with("Command: ")) {
-                checks.push(slug.clone());
-            }
-            of.push((slug, roles.to_string()));
-        }
-        (of, checks)
+                .unwrap_or("")
+                .to_string()
+        };
+        let items = json::values(&r.out);
+        items
+            .iter()
+            .filter(|i| fresh(i))
+            .map(|i| (i.str_at("slug").to_string(), roles(i)))
+            .collect()
     }
 
     /// An item with a command is a deploy-step job: the runner fast-forwards the checkout on the tools host to the
@@ -1122,12 +1113,12 @@ mod tests {
             (l.after_merge_steps(), adds(&s))
         };
         let (applies, added) = run("play  # all\n");
-        assert!(applies.is_empty(), "{applies:?}");
         assert_eq!(added.len(), 1);
+        assert_eq!(applies, [slug_of(&added[0])]);
         assert!(
             added[0].contains("Roles: all\nCommand: play\n") && added[0].contains("Check only")
         );
-        // NEGATIVE CONTROL: with no command for all, a session applies it, and a deploy step waits on that
+        // with no command for all, a session applies it, and a deploy step waits on that too
         let (applies, added) = run("");
         assert_eq!(applies, [slug_of(&added[0])]);
         assert!(!added[0].contains("--mode job"));
@@ -1162,7 +1153,7 @@ mod tests {
     }
 
     #[test]
-    fn a_queued_item_checks_only_when_it_is_all_with_a_command() {
+    fn each_queued_item_is_read_with_its_roles() {
         let s = Script::new();
         s.ok(
             "agent-queue list",
@@ -1176,14 +1167,13 @@ mod tests {
                 r#"{"slug":"n","project":"r","task":"t"}"#
             ),
         );
-        let (of, checks) = merged(&s).queued_roles("r");
+        let of = merged(&s).queued_roles("r");
         let of: Vec<(&str, &str)> = of.iter().map(|(s, r)| (s.as_str(), r.as_str())).collect();
         assert_eq!(of, [("c", "all"), ("s", "all"), ("x", "x"), ("n", "")]);
-        assert_eq!(checks, ["c"]);
         // a queue that cannot be read covers nothing, so the step is added again rather than lost
         let s = Script::new();
         s.on("agent-queue list", 1, "", "no store");
-        assert!(merged(&s).queued_roles("r").0.is_empty());
+        assert!(merged(&s).queued_roles("r").is_empty());
     }
 
     #[test]

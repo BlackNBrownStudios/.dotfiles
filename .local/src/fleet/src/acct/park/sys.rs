@@ -836,4 +836,23 @@ mod tests {
         env.timeout = 1;
         assert!(Lock::default().take(&env, "s1").is_ok());
     }
+
+    #[test]
+    fn a_pane_is_ready_once_it_shows_the_text_asked_for() {
+        let s = Scratch::new("ready");
+        let env = Env {
+            proc: s.0.join("proc"),
+            registry: s.0.join("sessions"),
+            parked: s.0.join("parked"),
+            home: s.0.clone(),
+            local: s.0.clone(),
+            poll: Duration::from_millis(1),
+            timeout: 1,
+            wt_root: s.0.clone(),
+        };
+        let script = fleet_base::test_util::calls::Script::new();
+        script.ok("capture-pane", "welcome back\n");
+        assert!(ready_or_trusted(&env, "srv", "%1", "welcome"));
+        assert!(!ready_or_trusted(&env, "srv", "%1", "goodbye"));
+    }
 }

@@ -1,4 +1,4 @@
-//! The work ledger's cost and time (`~/.config/agentctl/QUEUE.md`): every item in the band gets
+//! The work ledger's cost and time (`~/.local/src/agent-queue/docs/ledger.md`): every item in the band gets
 //! `cost_usd` and `work_min` (agent-panel's `time_use.work_min`) summed over the newest outcome row of
 //! each session its `sessions:` lists, set only where a value changed.
 
