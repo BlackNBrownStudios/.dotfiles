@@ -156,7 +156,9 @@ pub struct Row {
 }
 
 /// The problems one step reports. Bounded so the rollup stays one `jq --argjson` argument.
+// limit(size): one step in the rollup; no work waits on it
 const MAX_PROBLEMS: usize = 20;
+// limit(size): one problem in the rollup; no work waits on it
 const MAX_WHY_CHARS: usize = 200;
 
 /// One subject that went wrong at a step; repeats of it fold into `n`, and `ts` is the newest.

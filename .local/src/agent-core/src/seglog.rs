@@ -241,7 +241,14 @@ impl Log {
             if *left == 0 {
                 cuts.insert(writer.to_string(), true);
             } else {
-                let (part, cut) = tail(&self.dir.join(name), *left)?;
+                let (part, cut) =
+                    tail(&self.dir.join(name), *left).map_err(|e| match e.kind() {
+                        // A store merge takes no lock: a listed segment it removed is a fault, not "no log".
+                        ErrorKind::NotFound => {
+                            Error::other(format!("segment {name} went mid-read"))
+                        }
+                        _ => e,
+                    })?;
                 // One that was cut ends this writer's walk, so no older line follows a gap.
                 if cut {
                     cuts.insert(writer.to_string(), true);
@@ -441,6 +448,20 @@ mod tests {
         l.append_folded("razer", "d", 1, last_two).unwrap();
         assert_eq!(l.read().unwrap(), "b\nc\nd\n");
         assert_eq!(l.segments().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_listed_segment_that_is_gone_is_a_fault_and_not_a_missing_log() {
+        let d = Scratch::new("seglog-gone");
+        let l = log(&d);
+        assert_eq!(l.read().unwrap_err().kind(), ErrorKind::NotFound);
+        l.append("razer", "one\n", 99).unwrap();
+        // A link to nothing is listed and does not open, as a segment removed after the listing.
+        std::os::unix::fs::symlink(d.join("none"), d.join("watch.d/live-asus.log")).unwrap();
+        let e = l.read().unwrap_err();
+        assert_ne!(e.kind(), ErrorKind::NotFound);
+        assert!(e.to_string().contains("live-asus.log"), "{e}");
+        assert!(l.tail_writers(99).is_err());
     }
 
     #[test]

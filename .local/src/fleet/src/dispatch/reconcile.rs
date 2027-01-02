@@ -30,6 +30,7 @@ use fleet_base::clock;
 use fleet_base::ere::{re_quote, Ere};
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
     ("shaped-away", &[], 0, |_| Ok(cancel_shaped_away())),
@@ -248,7 +249,15 @@ pub(super) fn ask_failed_rows() -> i32 {
             continue;
         }
         let text = row_text(row);
-        let (n, hold, why) = failures(&p, &key);
+        let (n, hold, why) = match failures(&crate::dispatch_conf::verdicts_file(), &p, &key) {
+            Ok(f) => f,
+            Err(e) => {
+                sys::logline(&format!(
+                    "ask_failed_rows: {p} agent row {key} keeps its hold: {e}"
+                ));
+                continue;
+            }
+        };
         let rec = if hold { "sheet" } else { "start" };
         let line = format!("its last {n} runs failed: {why}; {text}");
         let at = Page {
@@ -306,10 +315,9 @@ fn record_cleared(p: &str, key: &str, aid: &str) -> bool {
 }
 
 /// The agent row's failed records since its last `cleared`: their count, whether one holds at once, and their
-/// reasons, plain ASCII and at most 600 long.
-fn failures(p: &str, key: &str) -> (usize, bool, String) {
-    let text = crate::dispatch_conf::verdicts_read(&crate::dispatch_conf::verdicts_file())
-        .unwrap_or_default();
+/// reasons, plain ASCII and at most 600 long. Err when the verdicts log at `file` does not read.
+fn failures(file: &Path, p: &str, key: &str) -> Result<(usize, bool, String), String> {
+    let text = crate::dispatch_conf::verdicts_read(file)?;
     let mine: Vec<Value> = text
         .lines()
         .filter_map(json::parse)
@@ -332,7 +340,7 @@ fn failures(p: &str, key: &str) -> (usize, bool, String) {
         .filter(|c| (' '..='~').contains(c))
         .take(600)
         .collect();
-    (since.len(), hold, why)
+    Ok((since.len(), hold, why))
 }
 
 /// sheet_pick: what the answer on a decision sheet does to one row's line: start, sheet or drop, else "" (the
@@ -1062,7 +1070,13 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
         );
         return None;
     }
-    let kind = repost_kind(l);
+    let kind = match repost_kind(l, &crate::dispatch_conf::verdicts_file()) {
+        Ok(k) => k,
+        Err(e) => {
+            say(TOOL, &format!("settle_answered_gates: cancelled ask {} waits for the next pass to be posed again for {} row {}: {e}", l.aid, l.p, l.id));
+            return None;
+        }
+    };
     let project = match field(l.ask, "project") {
         "" | "_unscoped" => l.p,
         ap => ap,
@@ -1100,12 +1114,13 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
 
 /// The kind a cancelled ask is posed again as: its own (question when unset), except a retry-or-drop approval
 /// ask_failed_rows posted (a `cleared` verdict names it), which goes back as the gate it is now, so the judge answers it.
-fn repost_kind<'a>(l: &Line<'a>) -> &'a str {
-    match field(l.ask, "kind") {
+/// Err when the verdicts log at `file`, read for an approval only, does not read.
+fn repost_kind<'a>(l: &Line<'a>, file: &Path) -> Result<&'a str, String> {
+    Ok(match field(l.ask, "kind") {
         "" => "question",
-        "approval" if cleared_ask(l.aid) => "gate",
+        "approval" if cleared_ask(file, l.aid)? => "gate",
         k => k,
-    }
+    })
 }
 
 /// The ask's options as post takes them, slug=meaning pipe-joined: `options:` holds the slugs and `option_notes:`
@@ -1132,12 +1147,11 @@ fn post_options(ask: &str) -> String {
 }
 
 /// Whether ask_failed_rows posted the ask: a `cleared` verdict names it. One posted before 2026-11-23 was an approval.
-fn cleared_ask(aid: &str) -> bool {
-    crate::dispatch_conf::verdicts_read_raw(&crate::dispatch_conf::verdicts_file())
-        .unwrap_or_default()
+fn cleared_ask(file: &Path, aid: &str) -> Result<bool, String> {
+    Ok(crate::dispatch_conf::verdicts_read_raw(file)?
         .lines()
         .filter_map(json::parse)
-        .any(|v| v.str_at("verdict") == "cleared" && v.str_at("ask") == aid)
+        .any(|v| v.str_at("verdict") == "cleared" && v.str_at("ask") == aid))
 }
 
 /// cancelled_by_human: the cancel gives the human's words, "human <date>: <words>" (fleet-asks, "Stuck asks"): the
@@ -1205,6 +1219,40 @@ pub fn follow_moved_gates(pass: &mut Pass) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_verdicts_log_that_does_not_read_counts_no_failures_and_poses_no_approval() {
+        let d = fleet_base::test_util::Scratch::new("reconcile-fault");
+        let file = d.join("verdicts.jsonl");
+        let line = |ask: &'static str| Line {
+            prof: "",
+            p: "p",
+            id: "a-1",
+            g: "ask/a1",
+            aid: "a1",
+            ask,
+            tags: &[],
+        };
+        let approval = line("kind: approval\n");
+        assert_eq!(failures(&file, "p", "a-1"), Ok((0, false, String::new())));
+        assert_eq!(repost_kind(&approval, &file), Ok("approval"));
+        let row = r#""project":"p","owner":"agent","key":"a-1""#;
+        let log = format!(
+            "{{{row},\"verdict\":\"cleared\",\"ask\":\"a1\"}}\n{{{row},\"verdict\":\"failed\",\"reason\":\"red\"}}\n"
+        );
+        std::fs::write(&file, log).unwrap();
+        assert_eq!(failures(&file, "p", "a-1"), Ok((1, false, "red".into())));
+        assert_eq!(repost_kind(&approval, &file), Ok("gate"));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(failures(&file, "p", "a-1").is_err());
+        assert!(repost_kind(&approval, &file).is_err());
+        // NEGATIVE CONTROL: a question's kind needs no verdict
+        assert_eq!(
+            repost_kind(&line("kind: question\n"), &file),
+            Ok("question")
+        );
+    }
 
     #[test]
     fn a_field_is_its_first_line_with_the_spaces_after_the_colon_cut() {

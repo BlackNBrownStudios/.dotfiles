@@ -449,7 +449,7 @@ impl Run {
             return;
         }
         if lifted.is_empty() {
-            crate::ask::sys::dispatch_wake("store-sync pulled a change in queue/");
+            crate::wake_signal::wake("store-sync pulled a change in queue/");
         } else {
             crate::ask::sys::dispatch_release_wake(&format!(
                 "store-sync pulled a hold release: {}",

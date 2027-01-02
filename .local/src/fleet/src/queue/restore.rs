@@ -165,7 +165,6 @@ fn restore_locked(s: &Setting, slug: &str, why: &str) -> Result<PathBuf, i32> {
     let dest = store::move_to(&s.dir, &f, "queued", "")
         .map_err(|_| die(format!("could not move {}", f.display())))?;
     event(
-        s,
         "item-moved",
         &dest,
         "queued",

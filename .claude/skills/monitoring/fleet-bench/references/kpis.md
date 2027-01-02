@@ -47,11 +47,12 @@ Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresho
 | `owner_debt`, `unowned` | from `fact-owners count --json`: copies of an owned fact still to remove, and owned files with no Owners row (`unowned_max=0`) |
 | `untracked_merged_prs` | PRs merged in `CHAIN_DAYS` (7) that no queue item's `pr` names |
 | `board_orphan_started` | started agent rows no active item owns (`row_owned` in `links_rules.rs`), counted only once seen orphaned for `DISPATCH_REAP_GRACE`; `?` while a store sync is behind. One reader (`started` in `orphans.rs`) gives the count kpi, chain and ledger print and the line under the chain table naming the rows |
-| `merged_open_rows` | items done with a merge whose row is still open and was not reopened; a parent kept open by its children and epics are left out; `chain` and `chain --kpi merged_open_rows` name each row and its item, and the next reap closes it |
+| `merged_open_rows` | items done with a merge whose row is still open and was not reopened; a parent kept open by its children and epics are left out; `chain` and `chain --kpi merged_open_rows` name each row and its item, and the next reap closes it. Also counted: a review or running item whose every PR merged over an hour ago (`-` when it has no row), a landing that never closed its item; the reap starts that landing again hourly |
 | `orphan_request_rows` | open rows whose `#of/` parent is no open row, or that a merged item named as its subject while it worked another row |
 | `ownerless_running` | running items with no session, less a review item with an active validate item |
 | `next_up_blocked` | open agent rows whose latest dispatch verdict is a `DISPATCH_PLAN_RULES` skip over 24h old |
 | `ready_unstarted_h` | while dispatch has room, the hours the oldest `ready` row has stayed ready (sightings in `chain.ready.tsv`); 0 with no room |
+| `dry_room_h` | the hours dispatch has had more free run units than work to fill them (the `units` its runnable items take plus the `ready` rows; first seen in `chain.dry.tsv`); 0 while dispatch or the runners are held. Past its bound, `chain --check --kpi dry_room_h` says what the waiting rows wait on and names the asks holding the most. `improve` never picks it: filling the room is no job for a session |
 | `done_inline_old` | closed rows past the Done window the nightly sweep has not rolled into `versions/` after its grace |
 | `prio_default` | open rows with no priority tag or no `#why/`, filed before the last priority pass started: rows the pass missed. `prio-defaults` lists them by filer |
 | `reds_unfixed` | merged red fixes whose red is still or again red (`reds`) and that nothing owns (`reds --json` `owner`: a later item, a board row, `triage`, `watch`, or `proving` until its `proves_at` plus patience); bound 0, its watch routes to fix-red |
@@ -61,7 +62,7 @@ Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresho
 | `plan_rows_loose` | open agent rows an approved plan owns no phase for; `reconcile_plans` files a phase for each such row, a held plan's too (ar-12660), so a row counts only once it has been loose for two of its passes, 30 minutes (`planlinks::stuck`, ar-13276) |
 | `release_overdue` | projects a day past their target or due date with the version uncut. An alert watch: a trip files one ask |
 | `version_tag_drift` | projects whose sheet version is neither their newest vX.Y.Z tag nor a next version above it |
-| `doctor_fail` | `FAIL` lines in the last `notes doctor` run, less the stage-gate lines `project-stage-check` owns |
+| `doctor_fail` | `FAIL` lines in the last `notes doctor` run, less the stage-gate lines `project-stage-check` owns; `?` past 48 h, by its `# scanned` line |
 | `dup_pairs` | instruction pairs two homes restate (`skill-drift --dups`). Bound 0, constant |
 | `copy_stock_over` | repo copy counts over their `copy-stock-baseline` line, from the nightly `shape-grow --stock` scan; `?` past 48 h |
 | `fn_over_cap` | functions over their `shape-grow` cap; bound `FN_OVER_CAP` in `kpi.rs`, a weekly burn-down |
