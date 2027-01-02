@@ -99,12 +99,7 @@ pub fn run(p: &Profile, log: &Logger) -> Result<()> {
     ensure_backlogs(p, log)?;
 
     let note = today_path(p);
-    if note.exists() {
-        log.info("today", &format!("exists {}", note.display()));
-    } else {
-        create_note(p, log, today, &note)?;
-        log.info("today", &format!("created {}", note.display()));
-    }
+    ensure_note(p, log, today, &note)?;
     link_refs_on(p, log, today)?;
     ensure_footer(p, &note)?;
     space_headings(&note)?;
@@ -130,6 +125,20 @@ pub fn run(p: &Profile, log: &Logger) -> Result<()> {
     // just carried forward flat lands organized, matching the nvim on-save sweep. Idempotent,
     // writes only on change; a failure here never aborts note creation.
     let _ = crate::focus_sweep::sweep(p, log);
+    Ok(())
+}
+
+/// Create today's note unless it is there. One at a time, from the look to the last save: a second
+/// run that also saw no note would write over the first one's, after the first took its rows out
+/// of the schedule and the backlog.
+fn ensure_note(p: &Profile, log: &Logger, today: Day, note: &Path) -> Result<()> {
+    let _lock = p.lock("daily")?;
+    if note.exists() {
+        log.info("today", &format!("exists {}", note.display()));
+        return Ok(());
+    }
+    create_note(p, log, today, note)?;
+    log.info("today", &format!("created {}", note.display()));
     Ok(())
 }
 
