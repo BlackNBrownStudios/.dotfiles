@@ -369,13 +369,25 @@ fn archive_dest(dir: &Path, name: &Path) -> PathBuf {
     dest
 }
 
-/// `notes inbox archive [target] [--stale] [--before DATE]` — the drain.
-/// Move triaged captures into `captures/_archive/`. Exactly one selector applies:
-/// a filename, `--stale` (age ≥ STALE_DAYS), or `--before <YYYY-MM-DD>`.
+/// Move capture `src` into `dir`. The caller holds [`lock`].
 #[allow(
     clippy::disallowed_methods,
     reason = "a real move: an inbox file into its archive dir"
 )]
+fn archive_one(src: &Path, dir: &Path) -> Result<()> {
+    let dest = archive_dest(dir, Path::new(src.file_name().unwrap_or_default()));
+    fs::rename(src, &dest)
+        .with_context(|| format!("archiving {} → {}", src.display(), dest.display()))?;
+    println!(
+        "archived {}",
+        dest.file_name().unwrap_or_default().to_string_lossy()
+    );
+    Ok(())
+}
+
+/// `notes inbox archive [target] [--stale] [--before DATE]` — the drain.
+/// Move triaged captures into `captures/_archive/`. Exactly one selector applies:
+/// a filename, `--stale` (age ≥ STALE_DAYS), or `--before <YYYY-MM-DD>`.
 pub fn archive(
     p: &Profile,
     log: &Logger,
@@ -428,17 +440,10 @@ pub fn archive(
     fs::create_dir_all(&archive_dir)
         .with_context(|| format!("creating {}", archive_dir.display()))?;
 
-    let mut moved = 0;
     for src in &to_move {
-        let dest = archive_dest(&archive_dir, Path::new(src.file_name().unwrap_or_default()));
-        fs::rename(src, &dest)
-            .with_context(|| format!("archiving {} → {}", src.display(), dest.display()))?;
-        println!(
-            "archived {}",
-            dest.file_name().unwrap_or_default().to_string_lossy()
-        );
-        moved += 1;
+        archive_one(src, &archive_dir)?;
     }
+    let moved = to_move.len();
     log.info(
         "inbox",
         &format!("archived {moved} capture(s) to {}", archive_dir.display()),
