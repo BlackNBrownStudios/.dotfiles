@@ -139,6 +139,7 @@ pub(crate) mod mem;
 pub mod mergeask;
 pub mod parked;
 pub mod prreds;
+mod prtree;
 pub mod routing;
 pub mod snap;
 pub mod source_gate;
