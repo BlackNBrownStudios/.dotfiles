@@ -20,25 +20,44 @@ pub(super) struct Tree {
     base: String,
 }
 
+/// Why an item's PR has no Tree.
+pub(super) enum NoTree {
+    /// This machine has none for it, and the next pass will find none either.
+    Absent(&'static str),
+    /// Its forge did not answer this time.
+    Unread(&'static str),
+}
+
+impl NoTree {
+    pub(super) fn why(self) -> String {
+        let (NoTree::Absent(why) | NoTree::Unread(why)) = self;
+        why.into()
+    }
+}
+
 impl Tree {
-    /// The item's PR in its checkout, nothing fetched yet; Err says what could not be read.
-    pub(super) fn of(it: &Value) -> Result<Tree, String> {
+    /// The item's PR in its checkout, nothing fetched yet.
+    pub(super) fn of(it: &Value) -> Result<Tree, NoTree> {
         let pr = key_text(it, "pr");
         let dir = pr_dir(&pr, &key_text(it, "project"));
         if dir.is_empty() {
-            return Err("its repo has no checkout here".into());
+            return Err(NoTree::Absent("its repo has no checkout here"));
         }
         let view = forge_pr(&["view", &pr, &dir, "baseRefName", "."], false);
         let base = json::parse(&view.out)
             .filter(|_| view.ok())
             .map(|v| v.at("baseRefName").text())
             .filter(|b| !b.is_empty())
-            .ok_or("its base branch did not read")?;
+            .ok_or(NoTree::Unread("its base branch did not read"))?;
         let remote = match forge_remote(&dir, &Hosts::from_env(), &state_dir()) {
             Ok((r, _)) => r,
             Err(NotForgejo::GitHub) => "origin".into(),
             // Its origin is a mirror, which may lag the base.
-            Err(_) => return Err("no remote of its checkout is a listed Forgejo host".into()),
+            Err(_) => {
+                return Err(NoTree::Absent(
+                    "no remote of its checkout is a listed Forgejo host",
+                ))
+            }
         };
         Ok(Tree {
             dir,

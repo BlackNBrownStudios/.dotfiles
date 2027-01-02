@@ -13,7 +13,7 @@ use super::key_text;
 use super::marks::set;
 use super::op::{item, Ops};
 use super::parked::Read;
-use super::prtree::Tree;
+use super::prtree::{NoTree, Tree};
 use super::stuck::{ask_post, board_of, posting};
 use super::sys::logline;
 use crate::queue::asks;
@@ -72,28 +72,37 @@ pub(super) enum Stand {
 
 /// The item's merge ask read at `head`. An ask is for the PR's own lines, so one recorded for another head
 /// stands, pending or answered, while those lines are the same (prtree.rs same_lines), and its stamp moves to
-/// this head. One the PR's lines left behind, or cancelled (expire, or by hand), asked nobody about these.
+/// this head. One the PR's lines left behind, cancelled (expire, or by hand) or gone asked nobody about these.
 pub(super) fn stand(slug: &str, it: &Value, head: &str) -> Stand {
     let stamp = key_text(it, "merge_ask");
     let mut w = stamp.split_whitespace();
     let (Some(id), Some(at)) = (w.next(), w.next()) else {
         return Stand::Unasked;
     };
-    let said = status(id);
-    if said == "cancelled" || (at != head && said.is_empty()) {
+    let root = agent_core::asks::root();
+    if agent_core::asks::find(&root, id).is_none() {
         return Stand::Unasked;
+    }
+    let unread = |why: &str| {
+        logline(&format!("queue item {slug}: whether merge ask {id} covers {} did not read ({why}); the next pass reads it again", short(head)));
+        Stand::Unread
+    };
+    match status(id).as_str() {
+        "cancelled" => return Stand::Unasked,
+        "" => return unread("the ask has no status"),
+        _ => {}
     }
     if at != head {
         let tree = match Tree::of(it) {
             Ok(t) => t,
-            Err(why) => {
-                logline(&format!("queue item {slug}: whether merge ask {id} covers {} could not be told ({why}), so it does not", short(head)));
+            Err(NoTree::Unread(why)) => return unread(why),
+            Err(NoTree::Absent(why)) => {
+                logline(&format!("queue item {slug}: whether merge ask {id} covers {} cannot be told ({why}), so it does not", short(head)));
                 return Stand::Unasked;
             }
         };
         if let Err(why) = tree.fetch(head) {
-            logline(&format!("queue item {slug}: whether merge ask {id} covers {} did not read ({why}); the next pass reads it again", short(head)));
-            return Stand::Unread;
+            return unread(&why);
         }
         if !tree.same_lines(at, head) {
             return Stand::Unasked;

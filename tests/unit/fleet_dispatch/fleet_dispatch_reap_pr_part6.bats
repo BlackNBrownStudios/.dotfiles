@@ -307,7 +307,7 @@ login_clone() {
   "${g[@]}" checkout -q -b work
   login_push edit FIVE
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
-case "$*" in *"--json baseRefName "*) echo "{\"baseRefName\":\"main\"}" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
+case "$*" in *"--json baseRefName "*) [ ! -e "$NOTES_FIXTURE/base.down" ] || exit 1; echo "{\"baseRefName\":\"main\"}" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
 }
 login_push() {
   local g=(git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t)
@@ -361,6 +361,13 @@ login_push() {
   # a push that only merges the base while it is pending: the same ask, now at the new head
   login_push base
   fix_ended "$PR_HEAD" PASS
+  # NEGATIVE CONTROL: a pass the forge does not answer neither asks again nor moves the stamp
+  touch "$NOTES_FIXTURE/base.down"
+  at=$(agent-queue show fix-crash --json | jq -r .merge_ask)
+  run cmd_reap
+  refute_output --partial 'merge ask'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .merge_ask)" "$at"
+  rm "$NOTES_FIXTURE/base.down"
   run cmd_reap
   refute_output --partial 'merge ask'
   refute_output --partial 'land queue item fix-crash'

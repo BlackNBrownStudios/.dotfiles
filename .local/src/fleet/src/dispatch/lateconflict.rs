@@ -3,7 +3,7 @@
 //! project's checkout: the PR's head with its base as it stood at the item's `review:` stamp.
 
 use super::key_text;
-use super::prtree::Tree;
+use super::prtree::{NoTree, Tree};
 use super::sys::logline;
 use fleet_base::json::Value;
 
@@ -28,7 +28,7 @@ fn clean_at_end(it: &Value, head: &str) -> Result<bool, String> {
     if ended.is_empty() {
         return Err("the item has no review: time".into());
     }
-    let tree = Tree::of(it)?;
+    let tree = Tree::of(it).map_err(NoTree::why)?;
     tree.fetch(head)?;
     merged_clean(&tree, &tree.base_ref(), head, &ended)
 }
