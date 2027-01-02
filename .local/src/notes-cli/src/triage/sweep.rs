@@ -27,6 +27,21 @@ fn keyed(text: &str) -> bool {
     Ere::new(BOARD_KEY_ERE).is_match(&bare)
 }
 
+/// The save times of the `README.md` sheets in `dirs`, one word: it moves when any sheet is saved
+/// or replaced, whoever wrote it.
+fn sheet_stamps<'a>(dirs: impl Iterator<Item = &'a str>) -> String {
+    dirs.map(|d| {
+        std::fs::metadata(std::path::Path::new(d).join("README.md"))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |t| t.as_nanos())
+    })
+    .map(|n| format!("{n:x}"))
+    .collect::<Vec<_>>()
+    .join(",")
+}
+
 /// One line a sweep reads from `notes outbox list --json` or `notes ptask <p> inbox --json`.
 fn line_of(from: &str, v: &Value) -> Line {
     let details = v["details"]
@@ -82,9 +97,17 @@ impl Pass {
         Ok(())
     }
 
-    /// The inbox flag's words: notes rewrites it on each inbox save, so a pass that saw it change re-reads.
+    /// What a pass reads to know the inboxes held still: the inbox flag's words (notes rewrites it
+    /// on each inbox save here) and each sheet's save time, since a row another machine wrote
+    /// arrives by git-sync, which never touches this host's flag.
     fn flag_state(&self) -> String {
-        std::fs::read_to_string(&self.flag).unwrap_or_default()
+        let flag = std::fs::read_to_string(&self.flag).unwrap_or_default();
+        let dirs = self.board_v["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| field(p, "dir"));
+        format!("{flag}{}", sheet_stamps(dirs))
     }
 
     /// The projects whose inbox is switched off; None (said) when the switches did not read.
@@ -707,6 +730,34 @@ impl Pass {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_sheet_save_moves_the_stamps_and_a_still_sheet_does_not() {
+        let d = std::env::temp_dir().join(format!("triage-stamps-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let dir = d.to_str().unwrap();
+        let sheet = d.join("README.md");
+        std::fs::write(&sheet, "## Inbox\n").unwrap();
+        let t0 = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&sheet)
+            .unwrap()
+            .set_modified(t0)
+            .unwrap();
+        let before = sheet_stamps([dir].into_iter());
+        assert_eq!(before, sheet_stamps([dir].into_iter()));
+        std::fs::File::options()
+            .write(true)
+            .open(&sheet)
+            .unwrap()
+            .set_modified(t0 + std::time::Duration::from_secs(5))
+            .unwrap();
+        assert_ne!(before, sheet_stamps([dir].into_iter()));
+        // NEGATIVE CONTROL: a project with no sheet reads as 0, never an error
+        assert_eq!(sheet_stamps(["/nonexistent-dir"].into_iter()), "0");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn a_key_is_read_past_the_lines_leading_tags() {
