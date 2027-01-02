@@ -135,7 +135,7 @@ LAST='<https://sentry.io/x>; rel="previous"; results="true"; cursor="0:0:1", <ht
   assert_success
   PROM_TEXTFILE_DIR="$SANDBOX/none" AGENTCTL_NAME=sentry-issues AGENTCTL_STATE_DIR="$SANDBOX/astate" run "$SI" publish
   assert_equal "$(cat "$SANDBOX/astate/sentry-issues/last-outcome")" FAILED
-  run grep -F "no textfile directory $SANDBOX/none" "$SANDBOX/astate/sentry-issues/activity.log"
+  run grep -F "no textfile directory on this machine" "$SANDBOX/astate/sentry-issues/activity.log"
   assert_success
   RBW_LOCKED=1 AGENTCTL_NAME=sentry-issues AGENTCTL_STATE_DIR="$SANDBOX/cstate" run "$SI" publish
   assert_equal "$(cat "$SANDBOX/cstate/sentry-issues/last-outcome")" FAILED

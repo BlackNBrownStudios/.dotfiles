@@ -10,7 +10,7 @@ load 'fleet_dispatch_run_holds'
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
   two_items
   export AGENTCTL_NAME=fleet-dispatch
-  stub fleet-triage '[ "$1" = triage ] || exit 0; . "$HOME/.local/lib/agent-proof.sh"; proof_outcome "${AGENTCTL_NAME:-fleet-bench}" NOOP "every row already current"'
+  stub fleet-triage '[ "$1" = triage ] || exit 0; agent-core proof outcome "${AGENTCTL_NAME:-fleet-bench}" NOOP "every row already current"'
   acct "main:pace::5 points over its weekly pace"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED

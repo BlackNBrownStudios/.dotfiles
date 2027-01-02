@@ -35,7 +35,7 @@ pub fn next_run(def: &Factory, stage: &str, root: &Value) -> Result<u32, String>
     let key = runs_key(stage);
     let prior = match root.get(&key) {
         None => 0,
-        Some(value) => super::shell_text(value)
+        Some(value) => fleet_base::json::shell_text(value)
             .parse::<u32>()
             .map_err(|_| format!("{key} must be an unsigned whole number"))?,
     };
@@ -52,7 +52,7 @@ pub fn next_run(def: &Factory, stage: &str, root: &Value) -> Result<u32, String>
 
 /// Routing facts already recorded on the root item; missing fields stay unknown.
 pub fn item_facts(root: &Value) -> Facts {
-    let field = |key| super::key_text(root, key);
+    let field = |key| fleet_base::json::key_text(root, key);
     let known = |key| Some(field(key)).filter(|s| !s.is_empty());
     let size = known("size").unwrap_or_else(|| crate::row_tags::size(&field("task")).into());
     Facts {

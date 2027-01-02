@@ -1,9 +1,12 @@
 //! Run reservations and the one extra attempt the human may authorize after a stage's limit.
 
-use super::{key_text, stage, stage_route, stuck};
+use super::{stage, stage_route};
+use crate::ask::forqueue::{ask_post, board_of, posting};
+use crate::child::{run, Opt};
+use crate::dispatch_constants::TOOL;
 use crate::queue::asktool::Post;
 use agent_core::factory::Factory;
-use fleet_base::json::Value;
+use fleet_base::json::{key_text, Value};
 use std::path::Path;
 
 pub fn next(slug: &str, root: &Value, def: &Factory, target: &str) -> Result<u32, String> {
@@ -32,10 +35,31 @@ pub fn next(slug: &str, root: &Value, def: &Factory, target: &str) -> Result<u32
     }
     let id = post(slug, root, target, count, &why)?;
     stage::record(slug, &[&format!("ask={id}"), &format!("{ask_key}={id}")])?;
-    if stuck::park_on_ask(slug, &why, &["running", "review", "queued", "waiting"]).is_none() {
+    if !park(slug, &why) {
         return Err(format!("{why}; ask {id} filed but could not park {slug}"));
     }
     Err(format!("{why}; waits on ask {id}"))
+}
+
+/// Hold `slug` on the ask it records, by dispatch's own op (dispatch/stuck.rs park_on_ask): dispatch imports
+/// land, so land starts it as a program. Whether the item is held.
+fn park(slug: &str, why: &str) -> bool {
+    let states = "running review queued waiting";
+    let words = [
+        TOOL,
+        "store",
+        "park-on-ask",
+        "--why",
+        why,
+        "--states",
+        states,
+        slug,
+    ];
+    let o = Opt {
+        mute: true,
+        ..Opt::default()
+    };
+    run(&words, &o).ok()
 }
 
 /// Whether the human's answer on ask `id` picks `continue` and no run has used it.
@@ -46,9 +70,9 @@ fn authorized(asks: &Path, id: &str, used: &str) -> bool {
 }
 
 fn post(slug: &str, root: &Value, target: &str, count: u32, why: &str) -> Result<String, String> {
-    stuck::ask_post(&Post {
+    ask_post(&Post {
         kind: "approval",
-        project: &stuck::board_of(&key_text(root, "project")),
+        project: &board_of(&key_text(root, "project")),
         profile: &key_text(root, "profile"),
         task: slug,
         blocker: &format!("factory/{slug}:{target}:{count}"),
@@ -57,7 +81,7 @@ fn post(slug: &str, root: &Value, target: &str, count: u32, why: &str) -> Result
         why: "the configured attempts have been spent; inspect the recorded results before authorizing more work",
         context: &format!("Queue item {slug}, factory stage {target}: {why}"),
         question: "A factory stage reached its run limit. Inspect the attempts or authorize one more?",
-        ..stuck::posting()
+        ..posting("dispatch-stage-limit")
     })
 }
 

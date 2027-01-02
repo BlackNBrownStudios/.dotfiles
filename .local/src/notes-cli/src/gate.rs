@@ -24,8 +24,8 @@
 //! The kind check ([`kind_refusal`]) comes first on both doors: an agent's CI, test, build, deploy
 //! or marketing row is refused whatever reason it gives, passing only the
 //! person's want, a carried origin (a plan's phases, a story row), a plan phase's pass, a verify gap
-//! or a row held on an ask ([`pass_admits`]), dispatch's verify row of a landed epic and shepherd's one row for a test red
-//! on several branches at once (`notes-gate-shared-red`).
+//! or a row held on an ask ([`pass_admits`]), dispatch's verify row of a landed epic and a runner's own row ([`runner_row`]:
+//! shepherd's for a test red on several branches at once, release-cut's for its release PR).
 //!
 //! The per-project pause (`#intake/paused`, set on the Projects tab or by `notes projects
 //! --intake`) is a separate check ([`pause_refusal`]): a paused board takes no new agent row, gated
@@ -42,6 +42,7 @@ use crate::reasons::{self, Reason};
 use anyhow::Result;
 
 mod ask_gate;
+pub(crate) mod runner_row;
 #[cfg(test)]
 pub(crate) use ask_gate::tests::with_gate;
 pub(crate) use ask_gate::{is_ask_gate, waits_on_ask};
@@ -217,11 +218,6 @@ const KINDS: [Kind; 5] = [
 /// The board whose every row is marketing work.
 const MARKETING: &str = "marketing";
 
-/// The words shepherd's one row for a test red on several branches at once carries
-/// (fleet `shepherd/shared.rs` `file`: `fix(test): <test> red on several branches at once`). Change
-/// them only with that writer.
-const SHARED_RED: &str = "red on several branches at once";
-
 /// The kind of work an agent may not start on its own that `row` is ([`KINDS`]), or None. `project`
 /// is its board when known: every row of the marketing board is marketing work. A tag with a value
 /// is no word, so a `#why/` reason, a `#size/` or a `#p:` names nothing; a bare topic tag (`#ci`) is
@@ -273,38 +269,12 @@ pub(crate) fn human_only(project: Option<&str>, row: &str) -> Option<&'static st
         .map(|k| k.name)
 }
 
-/// Whether `row` is shepherd's one row for a test red on several branches at once ([`SHARED_RED`]):
-/// a `fix(test):` row naming that. Only its writer may claim it (`Writer::files_shared_red`, a line
-/// from shepherd alone on the triage door, [`shared_red_line`]).
-pub(crate) fn shared_red(row: &str) -> bool {
-    let text = row
-        .trim_start()
-        .trim_start_matches("- [ ]")
-        .trim_start()
-        .to_ascii_lowercase();
-    text.starts_with("fix(test): ") && text.contains(SHARED_RED)
-}
-
-/// Whether `row`, filed by inbox-triage from outbox `line`, is shepherd's shared-red row: every
-/// `#from/` of the line is `filer` (a joined twin from any other writer claims nothing), and the
-/// `notes-gate-shared-red` row is on.
-pub(crate) fn shared_red_line(line: &str, row: &str, filer: &str) -> bool {
-    let froms: Vec<String> = crate::md::find_hashtags(line)
-        .into_iter()
-        .filter_map(|t| t.strip_prefix("from/").map(str::to_lowercase))
-        .collect();
-    !froms.is_empty()
-        && froms.iter().all(|f| f == filer)
-        && admission::exempt(admission::GATE_SHARED_RED)
-        && shared_red(row)
-}
-
 /// Why an agent's `row` may not enter `project`'s board because it is CI, test, build, deploy or
 /// marketing work ([`human_only`]), or None. It comes before the evidence gate on both doors, and
 /// nothing that gate admits by (a critical reason, an epic, health work) lifts it: only the person's
 /// `--want` on a human channel, here, and what a door lifts (a carried origin, a plan phase's pass
 /// a verify gap under its epic or a row held on an ask by [`pass_admits`], dispatch's verify row of a landed epic,
-/// shepherd's shared-red row): the plans the person approved and the asks they answer. It carries
+/// a runner's own row, [`runner_row`]): the plans the person approved and the asks they answer. It carries
 /// [`GATE_MARK`], so inbox-triage keeps the line as an improvement like any gate refusal.
 pub(crate) fn kind_refusal(project: &str, row: &str, want: Option<&str>) -> Option<String> {
     if !crate::config::gated_in(&crate::config::intake_gated(), project) {
@@ -320,7 +290,7 @@ fn kind_refusal_in(t: &Table, project: &str, row: &str, want: Option<&str>) -> O
     }
     human_only(Some(project), row).map(|kind| {
         format!(
-            "{project} {GATE_MARK} at urgent or high, and never as {kind} work: CI, test, build, deploy and marketing work reaches a board only as the person's ask, whatever reason a session gives (the human, 2026-12-31; the one exception is shepherd's row for a test red on 3 or more branches at once): pass the person's ask with --want human, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added"
+            "{project} {GATE_MARK} at urgent or high, and never as {kind} work: CI, test, build, deploy and marketing work reaches a board only as the person's ask, whatever reason a session gives (the human, 2026-12-31; the only exceptions are shepherd's row for a test red on 3 or more branches at once and release-cut's row for its release PR): pass the person's ask with --want human, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added"
         )
     })
 }
@@ -633,15 +603,6 @@ mod tests {
         // With the want row gone from the table, no --want lifts it.
         let bare = Table::default();
         assert!(kind_refusal_in(&bare, "scratch", "fix(ci): x", Some("human")).is_some());
-    }
-
-    #[test]
-    fn shepherds_row_is_a_fix_test_row_naming_a_red_on_several_branches() {
-        assert!(shared_red(
-            "- [ ] fix(test): a.b red on several branches at once #high #size/s"
-        ));
-        assert!(!shared_red("fix(ci): a.b red on several branches at once"));
-        assert!(!shared_red("fix(test): a.b red on main"));
     }
 
     #[test]

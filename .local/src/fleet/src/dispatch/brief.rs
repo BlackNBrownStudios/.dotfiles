@@ -13,16 +13,17 @@ use super::locks::{partial_rest, words};
 use super::op::{item, text_out, verdict, Ops};
 use super::reapclose::red_retried;
 use super::routing::last_thread;
-use super::stage::{fj_pr_read, plan_land_args};
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::{kind_or, Gate};
 use super::walkload::{Kinds, RowHead};
 use super::{covered, key_text, reads, shell_text, sys, trainee};
+use crate::ask::answer::approve_said;
 use crate::ask::cli;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::dispatch_conf::Conf;
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
+use crate::land::stage::{fj_pr_read, plan_land_args};
 use crate::queue::setlink::ref_id;
 use crate::row_tags::human_approves;
 use agent_core::md;
@@ -138,15 +139,12 @@ pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
     if at != head {
         return None;
     }
-    let said = cli::human_answer(&agent_core::asks::root(), id)?;
-    approve_said(&said).then(|| id.to_string())
+    approved(id).then(|| id.to_string())
 }
 
-/// Whether the human's answer is approve: the word alone, bar case, closing punctuation and the
-/// prefix of an answer typed in a session.
-pub(crate) fn approve_said(said: &str) -> bool {
-    let said = said.strip_prefix("in session: ").unwrap_or(said);
-    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$").is_match(&said.to_lowercase())
+/// Whether the human answered ask `id` approve.
+pub(super) fn approved(id: &str) -> bool {
+    cli::human_answer(&agent_core::asks::root(), id).is_some_and(|said| approve_said(&said))
 }
 
 /// The PRs a partial has merged: each pr: with its merged: commit while the two lists are in step,

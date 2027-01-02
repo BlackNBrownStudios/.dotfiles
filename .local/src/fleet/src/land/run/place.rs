@@ -185,7 +185,7 @@ fn unlock((top, file): &(String, String)) {
 fn make_clone(c: &Ctx, repo: &str, dir: &str) -> Result<(), String> {
     if !Path::new(dir).join(".git").exists() {
         let url = format!("https://github.com/{repo}.git");
-        let crate::ask::sys::Ran { code, out, err } = c.forge(&[
+        let crate::child::Ran { code, out, err } = c.forge(&[
             "creds",
             "git",
             "clone",

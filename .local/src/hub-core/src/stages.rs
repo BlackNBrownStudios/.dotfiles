@@ -15,7 +15,8 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Local, NaiveDate};
+use agent_core::day::{self, Day};
+use fleet_base::clock::{local_clock, local_day, local_md_hm};
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
@@ -23,6 +24,7 @@ use crate::links::{Kind, Link};
 use crate::reading::{self, State};
 use crate::session_actions::Runner;
 use crate::table::{Row, Sum, Val};
+use crate::text::local_date;
 use crate::vocab::{Level, HUMAN, NOT_YET};
 
 pub mod page;
@@ -391,7 +393,7 @@ struct KindConf {
 }
 
 /// Reads the three stores and words the tab; never fails as a whole, each part says its own state.
-pub fn read(runner: &dyn Runner, paths: &Paths, now: DateTime<Local>) -> Ladder {
+pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Ladder {
     let snap = std::fs::read_to_string(&paths.stages);
     build(snap, standard(runner), kinds(&paths.kinds), now)
 }
@@ -433,7 +435,7 @@ fn build(
     snap: std::io::Result<String>,
     reqs: Result<Reqs, String>,
     kinds: Result<(Vec<String>, Vec<String>), String>,
-    now: DateTime<Local>,
+    now: i64,
 ) -> Ladder {
     let mut out = Ladder::default();
     let (snap, snap_state) = read_snapshot(snap, now);
@@ -446,7 +448,7 @@ fn build(
 }
 
 /// The snapshot and how fresh it is: a missing file is a filer that has not run.
-fn read_snapshot(snap: std::io::Result<String>, now: DateTime<Local>) -> (Snapshot, State) {
+fn read_snapshot(snap: std::io::Result<String>, now: i64) -> (Snapshot, State) {
     match snap {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Snapshot::default(), State::Never),
         Err(e) => (
@@ -459,12 +461,10 @@ fn read_snapshot(snap: std::io::Result<String>, now: DateTime<Local>) -> (Snapsh
                 State::NotRead(format!("stages.json: {e}")),
             ),
             Ok(s) => {
-                let at = DateTime::parse_from_rfc3339(&s.generated_at)
-                    .ok()
-                    .map(|t| t.timestamp());
+                let at = crate::fleet::ts(&s.generated_at);
                 let state = match at {
                     None => State::NotRead("stages.json has no generated_at".into()),
-                    Some(t) => State::of_age(Some(t), now.timestamp(), crate::costs::STALE_SECS),
+                    Some(t) => State::of_age(Some(t), now, crate::costs::STALE_SECS),
                 };
                 (s, state)
             }
@@ -475,18 +475,16 @@ fn read_snapshot(snap: std::io::Result<String>, now: DateTime<Local>) -> (Snapsh
 const FILER: &str = "nightly stage pass";
 
 /// The Filer line: when the pass last ran and what it did, or that it stopped.
-fn filer_line(out: &mut Ladder, snap: &Snapshot, snap_state: &State, now: DateTime<Local>) {
+fn filer_line(out: &mut Ladder, snap: &Snapshot, snap_state: &State, now: i64) {
     match snap_state {
         State::Live => {
             let f = &snap.file;
-            let at = DateTime::parse_from_rfc3339(&snap.generated_at)
-                .map(|t| t.with_timezone(&now.timezone()))
-                .ok();
+            let at = crate::fleet::ts(&snap.generated_at);
             let when = at.map_or_else(String::new, |t| {
-                if t.date_naive() == now.date_naive() {
-                    format!("{} today", t.format("%H:%M"))
+                if local_day(t) == local_day(now) {
+                    format!("{} today", local_clock(t))
                 } else {
-                    t.format("%m-%d %H:%M").to_string()
+                    local_md_hm(t)
                 }
             });
             out.filer_says = Shown::note(&filer_says(f, &when));
@@ -524,10 +522,10 @@ fn project_rows(out: &mut Ladder, snap: Snapshot, snap_state: &State) {
 }
 
 /// The requirements and the Gate line.
-fn requirement_rows(out: &mut Ladder, reqs: Result<Reqs, String>, now: DateTime<Local>) {
+fn requirement_rows(out: &mut Ladder, reqs: Result<Reqs, String>, now: i64) {
     match reqs {
         Ok(r) => {
-            out.gate_says = Shown::note(&gate(r.enforced_from.as_deref(), now.date_naive()));
+            out.gate_says = Shown::note(&gate(r.enforced_from.as_deref(), local_date(now)));
             out.gate_level = if r.enforced_from.is_some() {
                 Level::Ok
             } else {
@@ -574,20 +572,20 @@ fn kinds_line(out: &mut Ladder, kinds: Result<(Vec<String>, Vec<String>), String
 }
 
 /// The gate line from stages.md's `Enforced from:` date.
-fn gate(from: Option<&str>, today: NaiveDate) -> String {
+fn gate(from: Option<&str>, today: Day) -> String {
     let Some(from) = from else {
         return "stages.md names no Enforced from date, so a failing row only reports".into();
     };
-    match NaiveDate::parse_from_str(from, "%Y-%m-%d") {
-        Ok(d) if d > today => {
-            let days = (d - today).num_days();
+    match day::parse(from) {
+        Some(d) if d > today => {
+            let days = day::between(today, d);
             format!(
                 "report only until {from} (in {}), then a failing row blocks a stage move",
                 agent_core::fmt::counted(days as usize, "day")
             )
         }
-        Ok(_) => format!("enforced since {from}: a failing row blocks a stage move"),
-        Err(_) => format!("stages.md's Enforced from date {from:?} is not a date"),
+        Some(_) => format!("enforced since {from}: a failing row blocks a stage move"),
+        None => format!("stages.md's Enforced from date {from:?} is not a date"),
     }
 }
 
@@ -617,15 +615,14 @@ pub(crate) fn stages_md_departments() -> Vec<Department> {
 mod tests {
     use super::*;
     use crate::table::View;
-    use chrono::TimeZone;
 
-    fn now() -> DateTime<Local> {
-        Local.with_ymd_and_hms(2026, 11, 13, 9, 0, 0).unwrap()
+    fn now() -> i64 {
+        fleet_base::clock::epoch_of("2026-11-13 09:00").unwrap()
     }
 
-    fn snap(at: DateTime<Local>) -> String {
+    fn snap(at: i64) -> String {
         serde_json::json!({
-            "generated_at": at.to_rfc3339(),
+            "generated_at": fleet_base::clock::local_is(at),
             "ladder": ["draft", "dev", "alpha", "beta", "prod"],
             "file": {"filed": 4, "met": 1, "epics": 0, "errors": 0},
             "projects": [
@@ -721,7 +718,7 @@ mod tests {
             "{}",
             bad.projects_says
         );
-        let old = now() - chrono::Duration::hours(40);
+        let old = now() - 40 * 3600;
         let stale = build(Ok(snap(old)), reqs(), kinds_ok(), now());
         assert_eq!(stale.projects.len(), 3);
         assert!(
@@ -774,7 +771,7 @@ mod tests {
 
     #[test]
     fn the_gate_reports_before_its_date_and_enforces_from_it() {
-        let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        let d = |s: &str| day::parse(s).unwrap();
         assert_eq!(
             gate(Some("2026-11-19"), d("2026-11-18")),
             "report only until 2026-11-19 (in 1 day), then a failing row blocks a stage move"

@@ -421,7 +421,7 @@ pub fn room_log() -> String {
     })
 }
 
-/// The intake runner's agent-proof state: its hold and activity.log (pipeline/ingest.rs `intake`).
+/// The intake runner's `agent-core proof` state: its hold and activity.log (pipeline/ingest.rs `intake`).
 pub fn intake_dir() -> String {
     env_or("BENCH_INTAKE_DIR", || agentctl_state("inbox-triage"))
 }
@@ -508,11 +508,6 @@ pub fn whole(key: &str) -> Result<i64, String> {
     v.trim()
         .parse()
         .map_err(|_| format!("{key} is {v:?}, not a whole number"))
-}
-
-/// Sentinel's fix watermark (`SENTINEL_SINCE`) when it is an epoch, else 0.
-pub fn fix_since() -> i64 {
-    env_epoch("SENTINEL_SINCE")
 }
 
 /// The bench store (`FLEET_BENCH_DIR`, else `<store>/bench`): the progress samples and the estimates.

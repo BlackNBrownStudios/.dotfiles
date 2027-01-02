@@ -1,7 +1,7 @@
 //! The items reap cannot settle on its own (plan P288): each is timed by a stuck marker, and once it
 //! has stood DISPATCH_ORPHAN_HOURS the human gets one ask about it (ask_stuck), which the item is then
 //! held on (park_on_ask); the answer starts it again with the decision. Also the one headless post every
-//! dispatch ask goes through (ask_post). A closer's stuck row (closers::tell) comes here in process.
+//! dispatch ask goes through (ask/forqueue.rs ask_post). A closer's stuck row (closers::tell) comes here in process.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), the item on stdin where one is read:
 //! reap-stuck --reason R --title T SLUG [stay]   time the item stuck and ask once it stood DISPATCH_ORPHAN_HOURS; "queue item SLUG (<where>)" once asked (settle.sh reap_stuck)
@@ -15,10 +15,10 @@ use super::closers::unstuck;
 use super::key_text;
 use super::op::{item, text_out, Ops};
 use super::sys::{self, TOOL};
+use crate::ask::forqueue::{ask_post, board_of, posting};
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
 use crate::queue::asks;
 use crate::queue::asktool::Post;
-use crate::queue::story::project_board;
 use agent_core::asks::root;
 use agent_core::lines::one_line;
 use fleet_base::call::{need, say};
@@ -81,7 +81,7 @@ pub(crate) const OPS: &Ops = &[
                 task: f("--task"),
                 blocker: f("--blocker"),
                 question: c.word(0, "the question")?,
-                ..posting()
+                ..posting(TOOL)
             })))
         },
     ),
@@ -265,7 +265,7 @@ pub(super) fn ask_stuck(slug: &str, it: &Value, ask: &Stuck) -> Result<String, S
         task: slug,
         blocker: &blocker,
         question: ask.question,
-        ..posting()
+        ..posting("dispatch-stuck")
     });
     let id = posted.map_err(|why| {
         say(
@@ -287,37 +287,6 @@ pub(super) fn ask_stuck(slug: &str, it: &Value, ask: &Stuck) -> Result<String, S
         return Err(format!("not recorded: ask {id}"));
     }
     Ok(format!("ask {id}"))
-}
-
-/// The project an item's asks go to: its board's (`agent-core project board`), else its own, else agent-runtime.
-pub(super) fn board_of(project: &str) -> String {
-    let board = project_map::Registry::from_path(&sys::map_path())
-        .map(|reg| project_board(&reg, project).0)
-        .unwrap_or_default();
-    [board.as_str(), project, "agent-runtime"]
-        .into_iter()
-        .find(|p| !p.is_empty())
-        .unwrap_or_default()
-        .to_string()
-}
-
-/// A post's root and map, every other field empty: each caller fills in its own.
-pub(super) fn posting() -> Post<'static> {
-    use std::sync::OnceLock;
-    static PATHS: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
-    let (root, map) = PATHS.get_or_init(|| (root(), sys::map_path()));
-    Post::to(root, map)
-}
-
-/// ask_post: the id of the ask one headless `agent-ask post` took (ask/forqueue.rs, an action included: the
-/// ask that stands for it). No session owns a dispatch ask, so it runs with no session's identity. A fresh
-/// id must read back. Err "exit <code>: <why>" when no ask took it.
-pub(super) fn ask_post(p: &Post) -> Result<String, String> {
-    let id = (crate::ask::forqueue::TOOL.post)(p)?;
-    match asks::read(p.root, &id) {
-        Some(_) => Ok(id),
-        None => Err(format!("exit 0: ask {id} does not read back")),
-    }
 }
 
 /// The ask's question and context for a refusal: the question is fixed so it never passes agent-ask's

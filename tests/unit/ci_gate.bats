@@ -894,17 +894,19 @@ steps = yaml.safe_load(open(sys.argv[1]))["runs"]["steps"]
 print([s for s in steps if s.get("id") == "reg"][0]["run"])' "$1"
 }
 
-# run_reg <seed> <docker exit>: the registry step against a stub docker whose pull and manifest read exit with the code (login: STUB_LOGIN_RC)
+# run_reg <seed> <docker exit>: the registry step against a stub docker whose pull exits with the code (login: STUB_LOGIN_RC)
+# and a registry that does not answer (one that does: ci_registry_repush.bats)
 run_reg() {
   local ACT="${ACTION:-$BATS_TEST_DIRNAME/../../.github/actions/test-image/action.yml}"
   mkdir -p "$BATS_TEST_TMPDIR/bin"
-  printf '%s\n' '#!/bin/bash' 'case "$1" in pull | manifest) exit "$STUB_RC" ;; login) exit "${STUB_LOGIN_RC:-0}" ;; *) exit 0 ;; esac' >"$BATS_TEST_TMPDIR/bin/docker"
+  printf '%s\n' '#!/bin/bash' 'case "$1" in pull) exit "$STUB_RC" ;; login) exit "${STUB_LOGIN_RC:-0}" ;; *) exit 0 ;; esac' >"$BATS_TEST_TMPDIR/bin/docker"
   chmod +x "$BATS_TEST_TMPDIR/bin/docker"
   reg_step "$ACT" >"$BATS_TEST_TMPDIR/reg.sh"
   [ -s "$BATS_TEST_TMPDIR/reg.sh" ] || fail "no reg step script read from $ACT"
   : >"$BATS_TEST_TMPDIR/out"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH" STUB_LOGIN_RC="${STUB_LOGIN_RC:-0}" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" STUB_RC="$2" SEED="$1" \
     TAG=cockpit-tests:t1 WEEK=2026-W48 REGISTRY=registry.invalid:5000 PASSWORD=x \
+    GITHUB_ACTION_PATH="$BATS_TEST_DIRNAME/../../.github/actions/test-image" IMAGE="${IMAGE-registry.invalid:5000/kblab-ci/dotfiles/test-image@sha256:abc}" \
     bash -e -o pipefail "$BATS_TEST_TMPDIR/reg.sh"
 }
 
@@ -912,7 +914,7 @@ run_reg() {
   export PULL_RETRY_DELAY=0
   run run_reg false 1
   assert_failure
-  assert_output --partial "::error::registry did not serve registry.invalid:5000/kblab-ci/dotfiles/test-image:t1-2026-W48"
+  assert_output --partial "::error::registry did not serve registry.invalid:5000/kblab-ci/dotfiles/test-image@sha256:abc (cockpit-tests:t1) in "
   run grep -c '^pulled=true$' "$BATS_TEST_TMPDIR/out"
   assert_output 0
   # A pull that works is marked, with its seconds in the log.

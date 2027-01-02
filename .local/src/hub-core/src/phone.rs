@@ -188,8 +188,10 @@ fn etas(state: &Value, now: i64) -> Option<String> {
         .filter(|e| *e >= now)
         .min()
     {
-        let at = chrono::DateTime::from_timestamp(next, 0)?.with_timezone(&chrono::Local);
-        said.push(format!("next done {}", at.format("%H:%M")));
+        said.push(format!(
+            "next done {}",
+            fleet_base::clock::local_clock(next)
+        ));
     }
     (!said.is_empty()).then(|| said.join(", "))
 }
@@ -513,7 +515,7 @@ pub fn build(home: &Home, i: &Inputs) -> Phone {
 /// The project of each PR merged today, from the day-log record (`DAYLOG_DIR`); None when there
 /// is no record yet.
 pub fn merged_today() -> Option<Vec<String>> {
-    let day = chrono::Local::now().format("%F");
+    let day = fleet_base::clock::today();
     merged_in(&crate::boards::daylog_dir().join(format!("{day}.json")))
 }
 

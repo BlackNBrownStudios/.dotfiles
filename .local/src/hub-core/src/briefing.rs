@@ -15,12 +15,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use chrono::{Local, TimeZone};
+use fleet_base::clock::{self, local_clock};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::burn::Account;
-use crate::capacity::clock;
 use crate::costs::Call;
 use crate::display::{Notes, Role, Shown, When};
 use crate::fleet::runner::Watch;
@@ -32,6 +31,7 @@ use crate::releases::Release;
 use crate::text::cap;
 use agent_core::fmt::usd;
 use agent_core::fmt::{age, plural};
+use fleet_tools::ask::list::{past_rulings, PastRuling};
 
 mod details;
 mod shipped;
@@ -48,6 +48,10 @@ pub const TAKE_ALL: &str =
 /// How long one line of Landed, Builds, Overnight and Money may be (the same channel's cap). A
 /// Needs you item takes the `next` role's cap instead.
 pub const ITEM_MAX: usize = 160;
+/// How many judge's answers Answered for you names; the rest are one "more" line, and the section
+/// opens with how to reverse one (the channel's limit is these and both lines).
+/// mechanism: the briefing channel's cap on this section, less its two fixed lines.
+const ANSWERED_SHOWN: usize = 4;
 /// How long one Areas line may be.
 pub const AREA_MAX: usize = 200;
 /// Detail lines an area keeps.
@@ -129,6 +133,9 @@ pub struct Briefing {
     pub builds: Vec<Shown>,
     pub overnight: Vec<Shown>,
     pub money: Vec<Shown>,
+    /// The judge's answers that went against what the human decided before, and how to reverse
+    /// one; empty when there are none, and then the overview has no such section.
+    pub answered_for_you: Vec<Shown>,
     pub areas: Vec<Area>,
     /// Detail facts for the UI, without the agent document's layout.
     pub details: Vec<Shown>,
@@ -176,15 +183,15 @@ pub struct Inputs {
     /// What the trader's paper accounts made yesterday (`money::trader`); None for a caller that
     /// renders no Money section.
     pub trader: Option<Vec<crate::money::Source>>,
+    /// The judge's answers the human can still reverse; empty for a caller that renders no
+    /// Answered for you section.
+    pub past_rulings: Vec<PastRuling>,
     pub errors: Vec<Shown>,
 }
 
 /// The local date `days` before the one holding `t`, `YYYY-MM-DD`.
 pub fn date_before(t: i64, days: i64) -> String {
-    Local
-        .timestamp_opt(t - days * 86_400, 0)
-        .single()
-        .map_or_else(String::new, |d| d.format("%Y-%m-%d").to_string())
+    clock::local_day(t - days * 86_400)
 }
 
 /// Up to `n` names, then "and N more".
@@ -427,7 +434,7 @@ fn watch_lines(i: &Inputs) -> (Level, Vec<String>, Vec<String>) {
         parts.push(format!(
             "{} since {}",
             plural(new.len(), "new trip", "new trips"),
-            clock(i.since)
+            local_clock(i.since)
         ));
         details.extend(new.iter().map(|w| {
             let what = if w.state == "ERROR" {
@@ -437,7 +444,7 @@ fn watch_lines(i: &Inputs) -> (Level, Vec<String>, Vec<String>) {
             };
             let at = w
                 .since
-                .map_or_else(String::new, |s| format!(" at {}", clock(s)));
+                .map_or_else(String::new, |s| format!(" at {}", local_clock(s)));
             format!("{} {what}{at}", w.watch)
         }));
     }
@@ -582,6 +589,11 @@ fn budget_stops(state: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The local clock a run ended at, empty while it has none.
+fn ended_at(j: &Job) -> String {
+    j.finished.map(local_clock).unwrap_or_default()
+}
+
 fn workers(i: &Inputs) -> Area {
     let Some(runs) = &i.runs else {
         return Area {
@@ -603,7 +615,7 @@ fn workers(i: &Inputs) -> Area {
         .collect();
     let not_ok = last.values().filter(|j| j.ok != Some(true)).count();
     let mut line = if last.is_empty() {
-        format!("no runner ran since {}", clock(i.since))
+        format!("no runner ran since {}", local_clock(i.since))
     } else {
         format!("{} of {} ok", last.len() - not_ok, last.len())
     };
@@ -616,7 +628,7 @@ fn workers(i: &Inputs) -> Area {
         level = Level::Bad;
         let named: Vec<String> = failed
             .iter()
-            .map(|j| format!("{} {}", j.job, j.finished.map(clock).unwrap_or_default()))
+            .map(|j| format!("{} {}", j.job, ended_at(j)))
             .collect();
         line += &format!(". Failed: {}", names(&named, 3));
     }
@@ -632,14 +644,11 @@ fn workers(i: &Inputs) -> Area {
         name: "Workers overnight",
         level,
         line: Shown::note(&line),
-        details: notes(failed.iter().map(|j| {
-            format!(
-                "{} ended {} at {}",
-                j.job,
-                j.result,
-                j.finished.map(clock).unwrap_or_default()
-            )
-        })),
+        details: notes(
+            failed
+                .iter()
+                .map(|j| format!("{} ended {} at {}", j.job, j.result, ended_at(j))),
+        ),
         link: if failed.is_empty() {
             "#sessions/runners"
         } else {
@@ -780,7 +789,7 @@ fn delivery(i: &Inputs) -> Area {
             let mut s = format!(
                 "{} done since {}",
                 plural(ok, "queue item", "queue items"),
-                clock(i.since)
+                local_clock(i.since)
             );
             if !failed.is_empty() {
                 level = level.max(Level::Warn);
@@ -828,7 +837,7 @@ fn costs(i: &Inputs) -> Area {
     }
     if let Some(calls) = &i.calls {
         let r: f64 = spent_in(calls);
-        parts.push(format!("runners {} since {}", usd(r), clock(i.since)));
+        parts.push(format!("runners {} since {}", usd(r), local_clock(i.since)));
     }
     // Each dollar-capped source as the Burn rows read it; the windowed ones are the Burn section's.
     match &i.sources {
@@ -904,6 +913,33 @@ fn headline(i: &Inputs, n: usize) -> String {
     s
 }
 
+/// Answered for you: how to reverse one, then each answer with its ask's id.
+fn answered_lines(all: &[PastRuling]) -> Vec<String> {
+    if all.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![
+        "These went against an earlier answer of yours. To reverse one, run kblab ask answer ID by=human answer=PICK.".to_string(),
+    ];
+    out.extend(all.iter().take(ANSWERED_SHOWN).map(|p| {
+        let lead = format!(
+            "{} (ask {}): took {}. ",
+            p.project,
+            p.id,
+            cap(&p.answer, 40)
+        );
+        let room = ITEM_MAX.saturating_sub(lead.chars().count() + 2);
+        format!("{lead}{}", cap(&crate::text::headline(&p.question).0, room))
+    }));
+    if all.len() > ANSWERED_SHOWN {
+        out.push(format!(
+            "{} more: run agent-ask batch.",
+            all.len() - ANSWERED_SHOWN
+        ));
+    }
+    out
+}
+
 pub fn build(i: &Inputs) -> Briefing {
     let n = i.home.waiting().count;
     let needs = needs(&i.home.needs, i.now);
@@ -931,6 +967,7 @@ pub fn build(i: &Inputs) -> Briefing {
         builds: shown(&builds(i), Shown::note),
         overnight: shown(&overnight(i), Shown::note),
         money: shown(&money_lines(i), Shown::note),
+        answered_for_you: shown(&answered_lines(&i.past_rulings), Shown::note),
         details,
         details_markdown,
         areas,
@@ -964,7 +1001,8 @@ impl Briefing {
     }
 
     /// The file `agentctl-briefing` writes as `briefing.md`: headline, Needs you, Landed
-    /// yesterday, Projects, Builds and releases, Overnight, Money, then one line to the agent briefing.
+    /// yesterday, Projects, Builds and releases, Overnight, Money, Answered for you when there is
+    /// any, then one line to the agent briefing.
     /// notes-cli's Morning block reads the `As of ` line and the `- ` items under Needs you.
     pub fn markdown(&self) -> String {
         let mut s = self.top("Briefing", self.overview.full(), "the agents briefing");
@@ -975,7 +1013,11 @@ impl Briefing {
             ("Builds and releases", &self.builds),
             ("Overnight", &self.overnight),
             ("Money", &self.money),
+            ("Answered for you", &self.answered_for_you),
         ] {
+            if title == "Answered for you" && lines.is_empty() {
+                continue;
+            }
             s += &format!("\n## {title}\n\n");
             for l in lines {
                 s += &format!("- {}\n", l.full());
@@ -1249,6 +1291,7 @@ pub fn gather(since: i64, now: i64) -> Inputs {
         );
         (state, queue, home)
     });
+    i.past_rulings = past_rulings(&agent_core::asks::root(), now);
     match money.join() {
         Ok(m) => {
             i.errors.extend(Shown::notes(m.unread()));
@@ -1325,6 +1368,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         mail_stats: mail_stats(&crate::signals::Paths::from_env().comms),
         sales: None,
         trader: None,
+        past_rulings: vec![],
         errors: Shown::notes(errors),
         home,
     }

@@ -1,7 +1,8 @@
 //! What the queue and the roadmap know of each session: the join every other row field hangs on.
 
 use super::{pr_ref, queue, warn, words};
-use crate::ask::sys::{run, with, Opt};
+use crate::ask::sys::with;
+use crate::child::{run, Opt};
 use crate::runtypes::RunTypes;
 use fleet_base::clock::utc_iso;
 use fleet_base::json::{self, Value};

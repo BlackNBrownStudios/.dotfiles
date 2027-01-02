@@ -109,15 +109,12 @@ pub(crate) fn register(payload: &str) -> Result<(), String> {
 }
 
 pub fn main(args: &[String]) -> i32 {
-    // The SessionStart hook needs no registry, so a store it cannot resolve does not end it.
-    // The hooks (SessionStart, Stop, PostToolUse) need no registry, so a store they cannot resolve
-    // does not end them.
+    // The hooks need no registry, so a store they cannot resolve does not end them (the Stop
+    // hook's verbs never reach here: stop_hook::sessions takes them).
     match args.first().map(String::as_str) {
         Some("preflight") => return preflight::main(&args[1..]),
         Some("manual-mode") => return manual_mode::main(),
         Some("anchor") => return anchor::main(&args[1..]),
-        Some("stop") => return crate::stop_hook::main(&args[1..]),
-        Some("sync-plans") => return crate::stop_hook::plans::main(),
         _ => {}
     }
     let env = match Env::new() {
