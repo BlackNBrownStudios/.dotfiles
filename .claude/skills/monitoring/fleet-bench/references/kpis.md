@@ -47,7 +47,7 @@ Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresho
 | `owner_debt`, `unowned` | from `fact-owners count --json`: copies of an owned fact still to remove, and owned files with no Owners row (`unowned_max=0`) |
 | `untracked_merged_prs` | PRs merged in `CHAIN_DAYS` (7) that no queue item's `pr` names |
 | `board_orphan_started` | started agent rows no active item owns (`row_owned` in `links_rules.rs`), counted only once seen orphaned for `DISPATCH_REAP_GRACE`; `?` while a store sync is behind. One reader (`started` in `orphans.rs`) gives the count kpi, chain and ledger print and the line under the chain table naming the rows |
-| `merged_open_rows` | items done with a merge whose row is still open and was not reopened; a parent kept open by its children and epics are left out; `chain` and `chain --kpi merged_open_rows` name each row and its item, and the next reap closes it |
+| `merged_open_rows` | items done with a merge whose row is still open and was not reopened; a parent kept open by its children and epics are left out; `chain` and `chain --kpi merged_open_rows` name each row and its item, and the next reap closes it. Also counted: a review or running item whose every PR merged over an hour ago (`-` when it has no row), a landing that never closed its item; the reap starts that landing again hourly |
 | `orphan_request_rows` | open rows whose `#of/` parent is no open row, or that a merged item named as its subject while it worked another row |
 | `ownerless_running` | running items with no session, less a review item with an active validate item |
 | `next_up_blocked` | open agent rows whose latest dispatch verdict is a `DISPATCH_PLAN_RULES` skip over 24h old |

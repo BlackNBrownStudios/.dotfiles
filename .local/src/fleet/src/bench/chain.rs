@@ -3,12 +3,15 @@
 
 use super::items::{itemkey, landed, prkeys};
 use super::oldest_request;
-use crate::lost_closes::{lost_closes, stamp, Landings};
+use crate::lost_closes::{lost_closes, rowkey, stamp, Landings};
 use fleet_base::json::{self, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// A KPI the source of which could not be read (a `None` input) prints `?`.
 const UNREAD: &str = "?";
+
+// mechanism: fixed time a merged PR's landing has to close its item before the item counts as stuck.
+const LAND_CLOSE_S: i64 = 3600;
 
 /// One chain_links reading: the clock and windows, and each source as its caller read it
 /// (`None` where its command did not answer).
@@ -21,6 +24,8 @@ pub struct Links {
     pub done: Option<Value>,
     pub feed: Option<Value>,
     pub ci: Option<Value>,
+    /// The merged PRs of the window from the PR store (`repo`, `number`, `merged_at`): `ci` is written nightly.
+    pub merged: Option<Value>,
     pub reopens: Value,
     /// `<project>:<id>` of each started agent row no owner holds (row_owned), from the shared mode reader.
     pub orphans: Option<Value>,
@@ -88,19 +93,61 @@ pub(crate) fn ownerless(item: &Value) -> bool {
         && item.at("validate_live") != &Value::Bool(true)
 }
 
-/// merged_open_rows' items: the [`lost_closes`] outside the reap's grace; None when a source is unread.
+/// The active items whose landing never closed them: in review or running, every PR they name merged, the last over
+/// LAND_CLOSE_S ago and not before the watermark, each with its row (`-` for none). Not one: a split item (`partial:`,
+/// an `open_pr:` not merged), and a running one started after that merge, which is new work on the item. Only counted:
+/// the reap closes none of them ([`lost_closes`] reads done items alone), since agent-land files its After deploy: steps
+/// first. Why: #8265 merged at 08:03 on 2027-01-01, its item closed at 19:17, and the count of done items read 0.
+fn landing_stuck<'a>(l: &Links, items: &'a Value, merged: &Value) -> Vec<(String, &'a Value)> {
+    let at: HashMap<String, i64> = merged
+        .items()
+        .iter()
+        .filter_map(|p| Some((itemkey(p), stamp(p, "merged_at")?)))
+        .collect();
+    let stuck = |it: &Value| {
+        let state = it.at("state").as_str().unwrap_or("");
+        let mut prs = prkeys(it);
+        prs.extend(prkeys(&Value::obj(vec![("pr", it.at("open_pr").clone())])));
+        let last = prs
+            .iter()
+            .map(|p| at.get(p).copied())
+            .collect::<Option<Vec<i64>>>()
+            .and_then(|t| t.into_iter().max());
+        last.is_some_and(|m| {
+            m >= l.fix
+                && m < l.t - LAND_CLOSE_S
+                && !it.at("partial").truthy()
+                && (state == "review" || state == "running" && stamp(it, "started") <= Some(m))
+        })
+    };
+    items
+        .items()
+        .iter()
+        .filter(|it| stuck(it))
+        .map(|it| (rowkey(it).unwrap_or_else(|| "-".into()), it))
+        .collect()
+}
+
+/// merged_open_rows' items: the [`lost_closes`] outside the reap's grace, then the [`landing_stuck`]; None when a source
+/// is unread.
 fn merged_open(l: &Links) -> Result<Option<Vec<(String, &Value)>>, String> {
-    let (Some(items), Some(done), Some(feed)) = (&l.items, &l.done, &l.feed) else {
+    let (Some(items), Some(done), Some(feed), Some(merged)) =
+        (&l.items, &l.done, &l.feed, &l.merged)
+    else {
         return Ok(None);
     };
-    lost_closes(&Landings {
+    let lost = lost_closes(&Landings {
         items,
         done,
         feed,
         reopens: &l.reopens,
         from: l.fix,
         to: l.t - l.grace,
-    })
+    })?;
+    Ok(lost.map(|mut rows| {
+        rows.extend(landing_stuck(l, items, merged));
+        rows
+    }))
 }
 
 /// The line naming each row merged_open_rows counts with the item that landed it; "" for none.
@@ -227,6 +274,7 @@ mod tests {
             done: Some(v("[]")),
             feed: Some(v(r#"{"rows":[],"open_of":{},"done":[]}"#)),
             ci: Some(v("[]")),
+            merged: Some(v("[]")),
             reopens: v("{}"),
             orphans: Some(v("[]")),
             epics: Some(v("[]")),
@@ -497,5 +545,55 @@ mod tests {
             release_lines(Some(&r)),
             ["release_overdue=2", "version_tag_drift=0"]
         );
+    }
+
+    /// #8265 merged at 08:03 on 2027-01-01 and its item closed at 19:17: a review item is no done one, so it read 0.
+    #[test]
+    fn an_open_item_whose_pr_merged_over_an_hour_ago_is_counted_and_named() {
+        let z = |ago: i64| clock::utc_z(T - ago);
+        let read = |item: &str, ago: i64| {
+            let mut l = links();
+            l.items = Some(v(&format!("[{item}]")));
+            l.merged = Some(v(&format!(
+                r#"[{{"repo":"O/r","number":7,"merged_at":"{}"}}]"#,
+                z(ago)
+            )));
+            l
+        };
+        let it = r#"{"slug":"x","state":"review","row":"p:r-1","pr":"o/r#7"}"#;
+        let l = read(it, 3601);
+        assert_eq!(at(&l, "merged_open_rows"), "1");
+        assert_eq!(
+            merged_open_note(&l).unwrap().unwrap(),
+            "merged_open_rows: p:r-1 (item x)"
+        );
+        // NEGATIVE CONTROLS: merged 10 minutes ago, or before the fixed red's watermark
+        assert_eq!(at(&read(it, 600), "merged_open_rows"), "0");
+        let mut old = read(it, 3601);
+        old.fix = T - 3600;
+        assert_eq!(at(&old, "merged_open_rows"), "0");
+        // a split item, one with another PR open, a queued one, and one running since after the merge
+        for other in [
+            r#"{"state":"review","pr":"o/r#7","partial":"o/r#7"}"#.to_string(),
+            r#"{"state":"review","pr":"o/r#7 o/r#8"}"#.into(),
+            r#"{"state":"review","pr":"o/r#7","open_pr":"o/r#8"}"#.into(),
+            r#"{"state":"queued","pr":"o/r#7"}"#.into(),
+            r#"{"state":"review"}"#.into(),
+            format!(
+                r#"{{"state":"running","pr":"o/r#7","started":"{}"}}"#,
+                z(60)
+            ),
+        ] {
+            assert_eq!(at(&read(&other, 7200), "merged_open_rows"), "0", "{other}");
+        }
+        let ran = format!(
+            r#"{{"state":"running","pr":"o/r#7","started":"{}"}}"#,
+            z(9000)
+        );
+        assert_eq!(at(&read(&ran, 7200), "merged_open_rows"), "1");
+        // an unread PR store is no count
+        let mut l = read(it, 7200);
+        l.merged = None;
+        assert_eq!(at(&l, "merged_open_rows"), "?");
     }
 }

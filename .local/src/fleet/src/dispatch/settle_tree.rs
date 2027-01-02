@@ -5,7 +5,7 @@
 use super::active::session_held;
 use super::ahead::{ask_peer, restarted};
 use super::closers::{item_pr_state, settle_row as settled_row, tell};
-use super::headless::{headless_land as headless, left_to_dispatch, Held, Land};
+use super::headless::{headless_land as headless, land_merged, left_to_dispatch, Held, Land};
 use super::hostlive::on_host;
 use super::key_text;
 use super::kickcycle::remote_open;
@@ -19,7 +19,7 @@ use super::pass::probe_hosts;
 use super::reap::{ask_read, reap_archive};
 use super::reapclose::{note_add as note_added, reap_move as moved};
 use super::redhold::red_hold;
-use super::startload::MERGE_UNRECORDED;
+use super::startload::{unrecorded, MERGE_UNRECORDED};
 use super::stuck::reap_stuck;
 use super::switch::{item_state, Pass};
 use super::sys;
@@ -236,7 +236,13 @@ pub(super) fn own_parked_pr(
 /// lander session; false when a lander session takes it.
 pub(super) fn headless_land(pass: &mut Pass, slug: &str, it: &Value, pr: &str, head: &str) -> bool {
     let (why, remote) = land_gate(pass, it);
-    match headless(slug, it, pr, head, &Held { why: &why, remote }) {
+    let land = headless(slug, it, pr, head, &Held { why: &why, remote });
+    taken(pass, land)
+}
+
+/// Whether the landing took the PR, its start counted on the pass and said.
+fn taken(pass: &mut Pass, land: Land) -> bool {
+    match land {
         Land::Taken(said) => {
             let said = said.unwrap_or_default();
             land_started(pass, &said);
@@ -446,8 +452,8 @@ fn left_to_land(it: &Value) -> bool {
 /// lib/settle.sh `merged_handoff`: settle_item's merged item whose landing went to agent-land, not its session: handed off
 /// awaiting its PR's checks, or left to agent-land (left_to_land). agent-land's finish files its After deploy: and after-merge
 /// steps, then closes the item, so one read open here has none filed: a headless agent-land at the merge commit records it,
-/// and one that ended without that holds it on an ask (reap_stuck, titled MERGE_UNRECORDED, which a merged PR read each pass
-/// keeps). False for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge it cannot read):
+/// and one that ended without that is started again hourly (land_merged) while the item is held stuck, then on an ask
+/// (reap_stuck, titled MERGE_UNRECORDED, which a merged PR read each pass keeps). False for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge it cannot read):
 /// it closes as before.
 pub fn merged_handoff(
     pass: &mut Pass,
@@ -468,13 +474,16 @@ pub fn merged_handoff(
     if !matches!(sys::forge_pr(&["ref-forge", &apr, &dir], false).code, 1 | 2) {
         return false;
     }
-    if !headless_land(pass, slug, it, &apr, merge) {
-        let (repo, n) = sys::split_ref(pr);
+    let title = unrecorded(slug, pr);
+    let (why, remote) = land_gate(pass, it);
+    let held = Held { why: &why, remote };
+    let land = land_merged(slug, it, (&apr, merge), &held, &title);
+    if !taken(pass, land) {
         say_stuck(
             slug,
             it,
             &format!("reaped {sess}: queue item {slug} held, not closed: PR {pr} merged and {MERGE_UNRECORDED}"),
-            &format!("chore(land): PR {pr} merged and {MERGE_UNRECORDED}, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land {n} --repo {repo} --item {slug} to record them, or close the item"),
+            &title,
             true,
         );
     }
