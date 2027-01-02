@@ -984,4 +984,32 @@ mod tests {
         assert_eq!(close_row("x", &it, false), Did::Nothing);
         assert_eq!(s.count("notes"), 0, "{:?}", s.log());
     }
+
+    #[test]
+    fn an_open_row_that_reads_as_other_work_is_left_and_a_started_one_goes_to_its_proof() {
+        // The PR's repo has no checkout here, so the proof is where each close stops.
+        for (mark, title, want) in [
+            (" ", "paint the shed", "reads as other work than the item"),
+            (" ", "fix the crash", "left open, no merge proof"),
+            ("/", "paint the shed", "left started, no merge proof"),
+        ] {
+            let it = v(&format!(
+                r#"{{"slug":"x","state":"done","status":"ok","row":"game:go-1","pr":"o/r#1","merged":"abc","title":"{title}"}}"#
+            ));
+            let s = Script::new();
+            s.env("AGENT_FACTORY_DIR", FACTORY)
+                .ok("agent-hold check", "")
+                .ok(
+                    "list --all",
+                    &format!("a\tb\tgo-1\t- [{mark}] fix the crash"),
+                )
+                .ok("owner-check", "")
+                .ok("agent-core forge dir", "");
+            let did = close_row("x", &it, true);
+            assert!(
+                matches!(&did, Did::Stuck { reason, .. } if reason.contains(want)),
+                "{mark} {title}: {did:?}"
+            );
+        }
+    }
 }

@@ -94,14 +94,18 @@ mod tests {
                 .on("agent-core forge view", rc, view, "")
                 .ok("logger", "");
             // A close is a notes call, which this script does not answer.
-            (closed(&row, line), s.count("forge view o/r#4"))
+            let done = closed(&row, line);
+            let said = ["forge view o/r#4", "could not be read", "reads merged, but"];
+            (done, said.map(|n| s.count(n)))
         };
-        assert_eq!(closed(LINE, 0, "OPEN \n"), (false, 1));
-        assert_eq!(closed(LINE, 0, "CLOSED \n"), (false, 1));
-        assert_eq!(closed(LINE, 0, ""), (false, 1));
-        assert_eq!(closed(LINE, 1, "MERGED abc\n"), (false, 1));
+        assert_eq!(closed(LINE, 0, "OPEN \n"), (false, [1, 0, 0]));
+        assert_eq!(closed(LINE, 0, "CLOSED \n"), (false, [1, 0, 0]));
+        assert_eq!(closed(LINE, 0, ""), (false, [1, 1, 0]));
+        assert_eq!(closed(LINE, 1, "MERGED abc\n"), (false, [1, 1, 0]));
+        // Merged, with no checkout here to prove its commit in.
+        assert_eq!(closed(LINE, 0, "MERGED abc\n"), (false, [1, 0, 1]));
         // NEGATIVE CONTROL: a row that only speaks of one is never looked up
         let other = "- [ ] fix(land): land or close stranded PR o/r#4 and its twin #high";
-        assert_eq!(closed(other, 0, "OPEN \n"), (false, 0));
+        assert_eq!(closed(other, 0, "OPEN \n"), (false, [0, 0, 0]));
     }
 }

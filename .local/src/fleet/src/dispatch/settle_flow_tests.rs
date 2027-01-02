@@ -722,11 +722,7 @@ fn an_item_stuck_on_its_pr_is_unstuck_when_the_pr_reads_open() {
         write(&mark, "1 0\nold\n");
         r.pass.pr_snap.insert("o/r#4".into(), line.into());
         r.s.ok("agent-core forge", "");
-        reap_unstuck_only_when(&mut r, &mark, stays);
+        r.settle(&far(r#","pr":"o/r#4""#));
+        assert_eq!(mark.exists(), stays, "{line}");
     }
-}
-
-fn reap_unstuck_only_when(r: &mut Reap, mark: &std::path::Path, stays: bool) {
-    r.settle(&far(r#","pr":"o/r#4""#));
-    assert_eq!(mark.exists(), stays);
 }

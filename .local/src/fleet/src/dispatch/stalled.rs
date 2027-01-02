@@ -535,8 +535,13 @@ mod tests {
         };
         let old = r#""requested":true,"since":"2026-01-01","tags":["requested","hold/x"]"#;
         let board = json::parse(&format!(
-            r#"{{"rows":[{},{},{},{}]}}"#,
+            r#"{{"rows":[{},{},{},{},{},{},{},{}]}}"#,
             row("old", old),
+            // A tag asks as the field does, and the limit itself is past it.
+            row("edge", r#""tags":["requested"],"since":"2026-01-02""#),
+            row("unasked", r#""tags":["hold/x"],"since":"2026-01-01""#),
+            row("human", old).replace(r#""owner":"agent""#, r#""owner":"human""#),
+            row("done", old).replace(r#""state":"open""#, r#""state":"done""#),
             row("new", r#""tags":["requested"],"since":"2026-01-04""#),
             row("nodate", r#""requested":true,"since":"soon""#),
             row("theirs", old),
@@ -549,7 +554,13 @@ mod tests {
             .iter()
             .map(|a| (a.id.1.as_str(), a.hours, a.tags.join(" ")))
             .collect();
-        assert_eq!(ids, [("old", 96, "requested hold/x".to_string())]);
+        assert_eq!(
+            ids,
+            [
+                ("old", 96, "requested hold/x".to_string()),
+                ("edge", 72, "requested".to_string())
+            ]
+        );
         assert!(aged(&board, &askers, "q", now).is_empty());
     }
 
