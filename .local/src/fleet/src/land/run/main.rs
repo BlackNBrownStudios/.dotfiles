@@ -33,11 +33,14 @@ const BY_SIGNAL: i32 = 128; // mechanism: the shell's convention
 fn git_config(pairs: &[(&str, &str)]) {
     let n = crate::git_creds::caller_count();
     for (key, value) in config_env(n, pairs) {
+        // SAFETY: a landing has one thread, so nothing else reads the environment.
         #[allow(
             clippy::disallowed_methods,
             reason = "gits other programs start read it too; a landing has one thread"
         )]
-        std::env::set_var(key, value);
+        unsafe {
+            std::env::set_var(key, value)
+        };
     }
 }
 
@@ -287,11 +290,14 @@ impl Land {
         self.find_forge()?;
         if self.c.fj.is_empty() {
             // For every git the landing starts, as git_config: a prompt would wait on a terminal nobody reads.
+            // SAFETY: a landing has one thread, so nothing else reads the environment.
             #[allow(
                 clippy::disallowed_methods,
                 reason = "gits other programs start read it too; a landing has one thread"
             )]
-            std::env::set_var("GIT_TERMINAL_PROMPT", "0");
+            unsafe {
+                std::env::set_var("GIT_TERMINAL_PROMPT", "0")
+            };
         }
         git_config(&forge_config(&self.c.fj));
         Ok(())

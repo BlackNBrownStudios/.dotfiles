@@ -78,25 +78,29 @@ pub(crate) fn no_inherit(argv: &[&str]) -> Command {
 /// Marks every descriptor from `first` up close-on-exec: one close_range call on Linux.
 #[cfg(target_os = "linux")]
 unsafe fn cloexec_from(first: u32) {
-    extern "C" {
+    unsafe extern "C" {
         fn close_range(first: u32, last: u32, flags: i32) -> i32;
     }
     const CLOSE_RANGE_CLOEXEC: i32 = 4; // mechanism: the kernel's flag bit, linux/close_range.h
-    close_range(first, u32::MAX, CLOSE_RANGE_CLOEXEC);
+                                        // SAFETY: close_range takes integers only, and with this flag it closes nothing before the exec.
+    unsafe { close_range(first, u32::MAX, CLOSE_RANGE_CLOEXEC) };
 }
 
 /// Marks every descriptor from `first` up close-on-exec: macOS has no close_range, so fcntl on each
 /// descriptor under the table size.
 #[cfg(not(target_os = "linux"))]
 unsafe fn cloexec_from(first: u32) {
-    extern "C" {
+    unsafe extern "C" {
         fn getdtablesize() -> i32;
         fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     }
     const F_SETFD: i32 = 2; // mechanism: POSIX fcntl.h
     const FD_CLOEXEC: i32 = 1; // mechanism: POSIX fcntl.h
-    for fd in first as i32..getdtablesize() {
-        fcntl(fd, F_SETFD, FD_CLOEXEC);
+                               // SAFETY: getdtablesize takes nothing and cannot fail.
+    let end = unsafe { getdtablesize() };
+    for fd in first as i32..end {
+        // SAFETY: F_SETFD on an fd number only sets its flag; a closed number returns EBADF.
+        unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) };
     }
 }
 

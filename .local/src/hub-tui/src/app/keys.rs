@@ -1192,16 +1192,16 @@ impl App {
         };
         let (title, key, url) = (bv::log_title(r), r.key(), r.url.clone());
         self.log_gen += 1;
-        let gen = self.log_gen;
+        let generation = self.log_gen;
         let v = &mut self.ci;
         v.log = Some(LogPane {
             title,
             text: None,
             back: 0,
-            gen,
+            generation,
         });
         v.detail = Some(bv::DetailPane {
-            gen,
+            generation,
             read: None,
             top: 0,
         });
@@ -1211,7 +1211,7 @@ impl App {
             let d = joined
                 .ok_or_else(|| "the runs table has not been read yet".to_string())
                 .and_then(|b| builds::open_detail(&b, &paths, &cache, &dkey, jobs::now()));
-            let _ = tx.send(Msg::BuildDetail(gen, Box::new(d)));
+            let _ = tx.send(Msg::BuildDetail(generation, Box::new(d)));
         });
         let (tx, paths, jobs_paths) = (
             self.tx.clone(),
@@ -1226,7 +1226,7 @@ impl App {
                     format!("{e}; o opens the run in the browser")
                 }
             });
-            let _ = tx.send(Msg::Log(gen, text));
+            let _ = tx.send(Msg::Log(generation, text));
         });
     }
 
@@ -1373,7 +1373,7 @@ impl App {
                 }))
             },
             back: 0,
-            gen: self.log_gen,
+            generation: self.log_gen,
         });
         if let Some(r) = r {
             self.read_log(r);

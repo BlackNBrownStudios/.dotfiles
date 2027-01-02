@@ -5,7 +5,7 @@
 # hub-core's build and fails it), where the .local/bin links point. Why one tree: nine lockfiles and target dirs built fleet and agent-core
 # again in hub-core, hub-tui and agent-web (ar-10965).
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "agent-core",
     "agent-panel",
@@ -20,6 +20,10 @@ members = [
     "timebox",
     "timebox-core",
 ]
+
+# The one Rust edition, which each member takes with `edition.workspace = true`.
+[workspace.package]
+edition = "2024"
 
 # The one home of every outside crate's version, and of the features all its users share; a member adds its own.
 # A member names it `<crate>.workspace = true` or `{ workspace = true, ... }`. Crates here stay `path` dependencies in the

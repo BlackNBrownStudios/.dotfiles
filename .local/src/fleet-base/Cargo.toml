@@ -1,7 +1,7 @@
 [package]
 name = "fleet-base"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "What the fleet's Rust tools share that holds no fleet fact: JSON, EREs, clock strings, hashes, the store call, running a program"
 
 [lib]
