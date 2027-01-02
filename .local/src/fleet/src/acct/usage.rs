@@ -5,7 +5,7 @@
 //! are fetch.rs's; this is the one place the row's numbers and its verdict are written.
 //!
 //! Byte parity with the jq it replaced: keys in its order, `week_gone` and the clamp as awk's `%.6g`
-//! printed them, `five_hour_resets` as fmt.sh's `JQ_EPOCH` read it, jq's `//` (null and false are
+//! printed them, `five_hour_resets` as store-apps.sh's `JQ_EPOCH` reads it, jq's `//` (null and false are
 //! absent), and its `max_by`/`min` and `floor`/`ceil` on the numbers.
 
 use fleet_base::clock;
@@ -89,7 +89,7 @@ pub fn date_epoch(s: &str) -> Option<i64> {
     clock::iso_epoch(&format!("{head}{rest}"))
 }
 
-/// fmt.sh's `JQ_EPOCH`: the first 19 characters as UTC, less the first `[+-]HH:?MM` found after them;
+/// store-apps.sh's `JQ_EPOCH`: the first 19 characters as UTC, less the first `[+-]HH:?MM` found after them;
 /// null when those are no date and time. An offset-less time reads as UTC.
 pub fn jq_epoch(s: &str) -> Option<i64> {
     let head = s.get(..19)?;

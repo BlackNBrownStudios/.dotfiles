@@ -40,13 +40,11 @@ NOTES_ROLL="$REPO_ROOT/.local/bin/notes-roll"
 # The REAL agentctl, by path. `agentctl` on PATH is a stub (fleet-view's mutation verbs are
 # asserted through it), so a test of agentctl's own contract must not go through PATH.
 AGENTCTL_BIN="$REPO_ROOT/.local/bin/agentctl"
-# The chain event writer agent-queue, fleet-dispatch and agent-land share, same reason again.
-CHAIN_EVENT_LIB="$REPO_ROOT/.local/lib/chain-event.sh"
 # No suite reads the real roster: a test
 # that wants workers writes its own inventory and points FLEET_INVENTORY at it.
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN CHAIN_EVENT_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
@@ -160,8 +158,8 @@ sandbox_home() {
   # recycle fixture's submodule update failed there and the test passed by accident.
   export GIT_CONFIG_NOSYSTEM=1
   export TMPDIR="$SANDBOX/tmp"
-  # A lib a test sources in-process runs with no entry point's scratch_open, and scratch_mktemp fails with no SCRATCH
-  # (.local/lib/scratch.sh). Not exported: a tool a test runs as a process opens its own, as it does live.
+  # The run's scratch dir a case hands a store op (`dispatch_store ... --scratch`). Not exported: a tool a test runs as
+  # a process opens its own, as it does live.
   SCRATCH="$SANDBOX/scratch"
   mkdir -p "$SCRATCH"
   export XDG_CONFIG_HOME="$HOME/.config"

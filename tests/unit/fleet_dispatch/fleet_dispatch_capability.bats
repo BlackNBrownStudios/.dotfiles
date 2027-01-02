@@ -153,7 +153,7 @@ approved_fixture() {
   run agent-core judge rules "$REPO_ROOT/.config/fleet-dispatch/policy.md"
   assert_line money
   refute_line release
-  run capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md"
+  run "$REPO_ROOT/.local/bin/agent-ask" capability-keys
   assert_line pay
   refute_line release-button
   run grep -n 'release-button' "$REPO_ROOT/.config/fleet-dispatch/policy.md"

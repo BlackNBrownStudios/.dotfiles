@@ -1,21 +1,37 @@
-//! What every judge lane shares (judge.sh, the port): the rule ids and floor names its policy
-//! defines, ask-judge.conf's keys, a queue item's work level, the verdict derived from an ask
-//! judge's reply, and the verdicts read back in one shape for Langfuse. The criteria, levels and
-//! hard stops stay judge.sh's lines (agent_core::shlib); why each is what it is, is said there.
+//! What every judge lane shares: its criteria, levels and hard stops, the rule ids and floor names its
+//! policy defines, ask-judge.conf's keys, a queue item's work level, the verdict derived from an ask
+//! judge's reply, and the verdicts read back in one shape for Langfuse.
 //!
 //! A policy defines its rules as bullets that open with the id in parentheses, `- (gate) ...`,
 //! and lists floor names under a `### <heading>` as `- \`name\`` bullets.
 
-use agent_core::shlib;
 use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-fn words(key: &str) -> Vec<String> {
-    shlib::judge_words(key)
-        .split_whitespace()
-        .map(str::to_string)
-        .collect()
+/// The policy's criteria by what they do to an ask: a human one that holds sends it to the human, and so does
+/// a needed one that fails. The first one met is the ask's `judge_rule`; takes-away leads, since
+/// `agent-ask batch --take` reads that rule to leave such an ask to be answered by name.
+pub const HUMAN_CRITERIA: &str =
+    "takes-away knowledge external taste unclear-ask against-precedent fleet-scope ci-capacity";
+pub const NEEDED_CRITERIA: &str = "reversible";
+/// The impact levels, narrowest first: the judge picks one per decision. A human-stop rule is not a level:
+/// the derive flags it apart as `human_only` (docs/priority.md, "Ask impact").
+pub const LEVELS: &str = "self repo fleet";
+/// The hard stops that are no criterion: the policy's other rules, `other`, which no type covers, and the
+/// types that are the human's by nature or by their order (ci_capacity_ops).
+const HARD_STOP_TYPES: &str = "gate grounded other product_taste human_fact human_physical_action credential_or_account ci_capacity_ops";
+
+/// JUDGE_HARD_STOPS: what a DELAY_RULES row can never name, so no wait ever answers it. It covers every rule
+/// the policy defines (a test below holds it to the policy), and is a constant
+/// because a failed read of the policy must not open the door.
+pub fn hard_stops() -> String {
+    [HUMAN_CRITERIA, NEEDED_CRITERIA, HARD_STOP_TYPES].join(" ")
+}
+
+/// One of the lists above, as its words.
+pub fn words(list: &str) -> Vec<String> {
+    list.split_whitespace().map(str::to_string).collect()
 }
 
 /// The policy's rule ids, in its order; none for a policy that cannot be read.
@@ -294,9 +310,9 @@ fn past_said(ds: &[Value], only: bool) -> String {
 /// worst item. None for any reply the schema does not allow, so a criterion left out can never
 /// read as answerable. The first JSON value of `reply` that is one is taken.
 pub fn derive(reply: &str) -> Option<Value> {
-    let human = words("HUMAN_CRITERIA");
-    let needed = words("NEEDED_CRITERIA");
-    let levels = words("LEVELS");
+    let human = words(HUMAN_CRITERIA);
+    let needed = words(NEEDED_CRITERIA);
+    let levels = words(LEVELS);
     let all: Vec<String> = [&human[..], &needed[..], &["grounded".to_string()]].concat();
     let v = json::values(reply)
         .into_iter()
@@ -542,7 +558,7 @@ mod tests {
         d
     }
 
-    const POLICY: &str = "# p\n- (gate) a rule\n- (Bad) no\n- (fleet-scope) x\n- (x)y\n\n### Judge authority\n- `capabilities.sh`\n- `Policy.md`\n### Fleet floor\n- `fleet-dispatch`\n## other\n- `not-a-floor`\n";
+    const POLICY: &str = "# p\n- (gate) a rule\n- (Bad) no\n- (fleet-scope) x\n- (x)y\n\n### Judge authority\n- `capabilities.rs`\n- `Policy.md`\n### Fleet floor\n- `fleet-dispatch`\n## other\n- `not-a-floor`\n";
 
     /// The lander's environment: no AGENT_ASK_PROMPT, so PROMPT comes from ask-judge.conf as
     /// razer's sets it (`"$HOME/..."`, quoted), under HOME or AGENTCTL_CONF_DIR, and the validate
@@ -578,6 +594,59 @@ mod tests {
         assert_eq!(l, "repo");
     }
 
+    /// The shipped policy, its verdict schema and the lists above name the same criteria and types, and
+    /// every rule id is a hard stop, so no DELAY_RULES row can name one.
+    #[test]
+    fn the_policy_the_schema_and_the_lists_agree() {
+        let conf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.config/agent-ask");
+        let sorted = |mut v: Vec<String>| {
+            v.sort();
+            v
+        };
+        let policy = conf.join("policy.md");
+        let ids = rules(&policy);
+        assert!(!ids.is_empty(), "the policy defines no rule");
+        let schema = std::fs::read_to_string(conf.join("verdict.schema.json")).unwrap();
+        let schema = json::parse(&schema).unwrap();
+        let props = schema.at("properties");
+        let criteria: Vec<String> = props
+            .dig(&["decisions", "items", "properties"])
+            .entries()
+            .iter()
+            .map(|(k, _)| k.clone())
+            .filter(|k| !["decision", "impact"].contains(&k.as_str()))
+            .collect();
+        let criteria = sorted(criteria);
+        let no_gate = ids.iter().filter(|r| *r != "gate").cloned().collect();
+        assert_eq!(sorted(no_gate), criteria);
+        let listed = format!("{HUMAN_CRITERIA} {NEEDED_CRITERIA} grounded");
+        assert_eq!(sorted(words(&listed)), criteria);
+
+        // the type bullets, `- `name`: ...`
+        let types = |text: &str| -> Vec<String> {
+            let named = |l: &str| Some(l.strip_prefix("- `")?.split_once("`: ")?.0.to_string());
+            sorted(text.lines().filter_map(named).collect())
+        };
+        let text = std::fs::read_to_string(&policy).unwrap();
+        let known = props.dig(&["type", "enum"]).items();
+        let known = known.iter().filter_map(Value::as_str);
+        let known: Vec<String> = known.map(str::to_string).collect();
+        let known = sorted(known);
+        assert!(known.len() >= 13);
+        assert_eq!(types(&text), known);
+        // NEGATIVE CONTROL: a type dropped from the policy no longer matches the schema
+        assert_ne!(types(&text.replace("- `ship_deploy`: ", "- ")), known);
+
+        let stops = words(&hard_stops());
+        for id in ids.iter().chain(&words(HARD_STOP_TYPES)) {
+            assert!(stops.contains(id), "{id} is no hard stop");
+        }
+        for t in words(HARD_STOP_TYPES) {
+            let rule = t == "gate" || t == "grounded";
+            assert!(rule || known.contains(&t), "{t} is no type");
+        }
+    }
+
     #[test]
     fn rules_and_floors_read_the_policy() {
         let d = tmp("policy");
@@ -587,7 +656,7 @@ mod tests {
         assert_eq!(rules(&p), ["gate", "fleet-scope"]);
         assert_eq!(
             floor(ps, "Judge authority"),
-            ["capabilities.sh", "Policy.md"]
+            ["capabilities.rs", "Policy.md"]
         );
         assert_eq!(floor(ps, "Fleet floor"), ["fleet-dispatch"]);
         assert!(floor("", "Fleet floor").is_empty());
@@ -619,9 +688,9 @@ mod tests {
         )
         .unwrap();
         let lv = |item: &str, paths: &str| work_level(ps, &asks, item, paths);
-        let (l, e) = lv("{}", "a\n.local/lib/capabilities.sh\n").unwrap();
+        let (l, e) = lv("{}", "a\nagent-core/src/capabilities.rs\n").unwrap();
         assert_eq!(l, "critical");
-        assert!(e.contains("touches .local/lib/capabilities.sh, a Judge authority name in"));
+        assert!(e.contains("touches agent-core/src/capabilities.rs, a Judge authority name in"));
         let (l, e) = lv(r#"{"tags":"x ask:abc=b"}"#, "a.sh").unwrap();
         assert_eq!(
             (l.as_str(), e.as_str()),
@@ -712,9 +781,9 @@ mod tests {
         let one = |d: &str| format!("{{\"type\":\"ship_deploy\",\"decisions\":[{d}]}}");
         let clear = decision("self", false, true);
         for c in ["fleet-scope", "ci-capacity", "takes-away"] {
-            assert!(words("HUMAN_CRITERIA").iter().any(|w| w == c), "{c}");
+            assert!(words(HUMAN_CRITERIA).iter().any(|w| w == c), "{c}");
         }
-        for c in words("HUMAN_CRITERIA") {
+        for c in words(HUMAN_CRITERIA) {
             let set = clear.replacen(
                 &format!("\"{c}\":{{\"met\":false"),
                 &format!("\"{c}\":{{\"met\":true"),
@@ -781,7 +850,7 @@ mod tests {
         assert!(!past_only(&format!("{past},{}", past.replace(quote, ""))));
         assert!(past_only(&past) && !past_only(&clear));
         assert!(!past_only(&met(&irreversible, PAST_RULING)));
-        for c in words("HUMAN_CRITERIA") {
+        for c in words(HUMAN_CRITERIA) {
             if c != PAST_RULING {
                 assert!(!past_only(&met(&past, &c)), "{c}");
                 assert!(!past_only(&format!("{past},{}", met(&clear, &c))), "{c}");

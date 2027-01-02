@@ -706,11 +706,11 @@ def legibility_errors(doc):
 
 
 # `row:` names the row a trip files in place of `check(watch)`: a `<type>(<area>)` prefix, lowercase,
-BOARD_KEYS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "board-keys.sh")
+FLEET_BENCH = os.path.join(os.path.dirname(os.path.realpath(__file__)), "fleet-bench")
 
 
 def row_errors(doc):
-    """--strict only: `row:`, when present, is one prefix lib/board-keys.sh watch_row_ok admits.
+    """--strict only: `row:`, when present, is one prefix `fleet-bench store watch-row` admits.
 
     That is a type and area `notes row parse` (the grammar's home) reads back, and not a check(...)
     or fix(hold|logs|unit|runner) prefix that fleet-triage's retire (src/triage/retire.rs) closes on that kind's own signal.
@@ -720,19 +720,22 @@ def row_errors(doc):
     if "row" not in doc:
         return []
     row = scalar(doc.get("row")).strip()
-    rc = subprocess.run(["bash", "-c", '. "$1" && watch_row_ok "$2"', "watch_row_ok", BOARD_KEYS, row]).returncode
+    try:
+        rc = subprocess.run([os.environ.get("FLEET_BENCH") or FLEET_BENCH, "store", "watch-row", row]).returncode
+    except OSError as e:
+        return [f"row {row!r} could not be checked: {e}"]
     if rc == 0:
         return []
     if rc == 1:
         return [f"row {row!r} is not a <type>(<area>) prefix `notes row parse` reads, or is one another row kind owns (check(...), fix(hold|logs|unit|runner)); use one such as fix(tests)"]
-    return [f"row {row!r} could not be checked: lib/board-keys.sh watch_row_ok exited {rc} (is notes on PATH?)"]
+    return [f"row {row!r} could not be checked: fleet-bench store watch-row exited {rc}"]
 
 
 def fault_errors(path, doc):
     """--strict only: `fault:`, when present, is an ERE bash compiles, with a capture group, that
     fleet-triage reads as YAML does.
 
-    fleet-triage reads the line as an awk would (fleet-bench store watch-fault, src/bench/routes.rs: the
+    fleet-triage reads the line as an awk would (fleet's src/bench/routes.rs, watch_fault: the
     rest of the line, a single-quoted value unquoted), so a double-quoted value or a trailing comment would give it another ERE; and one
     that does not compile or has no group keys the red by its watch alone, the bug the field exists to
     fix (ar-7122). Only this lint would name either.

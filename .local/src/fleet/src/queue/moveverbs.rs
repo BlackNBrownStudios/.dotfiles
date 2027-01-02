@@ -64,7 +64,7 @@ pub(super) fn owned(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
 }
 
-/// The lists lib/end-reasons.conf holds, the one copy every reader reads (bash through lib/end-reasons.sh): the ends a move's --end may
+/// The lists lib/end-reasons.conf holds, the one copy every reader reads: the ends a move's --end may
 /// name, the ones that say nothing about the model, the causes only a mover knows (--cause), and the
 /// causes that file a run unrated.
 #[derive(Debug, Default)]

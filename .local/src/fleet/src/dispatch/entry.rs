@@ -283,7 +283,7 @@ pub fn route_settle_verb(args: &[String]) -> i32 {
 
 /// The scratch dir of this command and the ssh-wedged-host dir of its worker calls, each removed when the command
 /// ends however it does (a TERM ends a pass at a step edge, so this drops); the scratch dir a SIGKILL left is swept
-/// by the next command (lib/scratch.sh's rule).
+/// by the next command.
 struct Guards {
     scratch: PathBuf,
     wedged: Option<String>,

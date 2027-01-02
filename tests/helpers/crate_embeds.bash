@@ -2,7 +2,7 @@
 # crate_embeds <crate>: each file that <crate> (a path from the repo root) or a path dependency of it, at any depth,
 # reads at build time, one a line, sorted, as a path from the root. Read at build time is the literal path of an
 # include_str! or include_bytes!, resolved from its source file as rustc does, or a literal "../" path in a build.rs
-# naming a file, resolved from the crate (fleet's board-keys.sh). A path built by concat! or env! is not seen.
+# naming a file, resolved from the crate. A path built by concat! or env! is not seen.
 # Callers: unit/ci_bin_keys.bats (the binary cache keys), unit/pins.bats (the real-notes pins).
 crate_embeds() {
   python3 -I - "$1" "$(cd "$BATS_TEST_DIRNAME/../.." && pwd)" <<'PY'

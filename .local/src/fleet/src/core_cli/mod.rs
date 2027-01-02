@@ -4,13 +4,11 @@
 //! `head` expects.
 
 pub(crate) mod ai_sync;
-mod audit;
 mod autopull;
 mod blind;
 mod budget;
 mod build;
 mod calls;
-mod capabilities;
 mod checkout;
 mod compact;
 mod conf;
@@ -47,7 +45,7 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: ai-sync, audit, autopull, blind, budget, build, calls, capabilities, checkout, compact, conf, context-guard, dispatch-wake, factory, fleet-pulse, forge, git-release, hosts, judge, lab, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, store, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: ai-sync, autopull, blind, budget, build, calls, checkout, compact, conf, context-guard, dispatch-wake, factory, fleet-pulse, forge, git-release, hosts, judge, lab, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, store, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -70,13 +68,11 @@ pub fn run(args: &[String]) -> i32 {
         return usage("no group");
     };
     let code = match group.as_str() {
-        "audit" => audit::run(rest),
         "autopull" => autopull::run(rest),
         "blind" => blind::run(rest),
         "budget" => budget::run(rest),
         "build" => build::run(rest),
         "calls" => calls::run(rest),
-        "capabilities" => capabilities::run(rest),
         "checkout" => checkout::run(rest),
         "compact" => compact::run(rest),
         "conf" => conf::run(rest),

@@ -107,9 +107,8 @@ pub const SETTINGS: &[(&str, &str)] = &[
     // fleet-dispatch*.stderr.log on the workstation through 2026-12-16: p50 5 s, max 316 s (a
     // validate start that succeeded), p99 41s
     ("DISPATCH_START_WT_S", "600"),
-    // The critical Tctl (C) place.rs places nothing on a worker at. Its home is .local/lib/cpu-temp.sh,
-    // which fleet-assess and boot-cause source; the test below holds this copy to it.
-    ("FLEET_CRIT_TCTL", "100"),
+    // The critical Tctl (C) place.rs places nothing on a worker at. fleet-assess holds at it too.
+    ("FLEET_CRIT_TCTL", crate::assess::CRIT_TCTL),
     // An adopt item's close that cites a decision (ERE, case-blind: the land brief's close reasons) closes it
     // cancelled as done and drops its row (settle-closed, dispatch/reapclose.rs).
     (
@@ -269,19 +268,6 @@ mod tests {
         assert!(
             unknown.is_empty(),
             "setting() of a name SETTINGS lacks: {unknown:?}"
-        );
-    }
-
-    #[test]
-    fn the_crit_tctl_default_is_cpu_temps() {
-        let lib = include_str!("../../../lib/cpu-temp.sh");
-        let line = format!(
-            ": \"${{FLEET_CRIT_TCTL:={}}}\"",
-            crate::table_default(SETTINGS, "FLEET_CRIT_TCTL").unwrap()
-        );
-        assert!(
-            lib.lines().any(|l| l.trim() == line),
-            "cpu-temp.sh lacks {line}"
         );
     }
 

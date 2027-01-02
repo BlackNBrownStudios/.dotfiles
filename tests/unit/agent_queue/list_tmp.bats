@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-queue makes every temp under one scratch dir its EXIT trap removes (scratch_open, .local/lib/scratch.sh), so a
+# agent-queue makes every temp under one scratch dir its EXIT trap removes, so a
 # listing a timeout or a SIGPIPE kills leaves nothing behind. Before, list's records dump and row feed were plain mktemp
 # files freed by a trailing rm, and killed listings left 4,600 of them, 8.3 GiB, in tmpfs /tmp (ar-10121). list is native
 # now (src/queue/lists.rs): its one temp, the order's board feed, is unlinked as it is made. The bash verbs and their
@@ -91,7 +91,7 @@ release_jq() {
 }
 
 # timeout sends TERM to the child and then to its whole group: the second TERM ended bash with no EXIT trap run until
-# scratch.sh trapped it to an exit (ar-10335).
+# it was trapped to an exit (ar-10335).
 @test "a listing killed partway through by a TERM and then a TERM to its group leaves its TMPDIR empty" {
   local reached go pid rc=0
   list_stopped

@@ -391,8 +391,7 @@ rule_untraced_source() {
 
 # RULE 10: a temp file has an owner that removes it however the run ends: a trap that names it, a move into place, an
 # exec that opens it before an rm unlinks it,
-# or a dir the script owns; in a fleet tool, its SCRATCH (scratch_mktemp, .local/lib/scratch.sh, which fails with no
-# SCRATCH rather than make a bare temp, so the lint can pass it without tracing scratch_open). A trailing rm is
+# or a dir the script owns. A trailing rm is
 # no owner: a timeout, a systemd stop or oomd's TERM skips it, and on a tmpfs /tmp each leaked file is RAM the user
 # slice never gets back (razer: 11 GiB of /tmp, 21 OOM kills, ar-10135). Rule 8's caller cleanup is that same
 # trailing rm, so it frees a temp on a normal return only. Checked: every shell file under .local/src/fleet-* and
@@ -401,7 +400,7 @@ rule_untraced_source() {
 rule_mktemp_owner() {
   mk_plant=$(mktemp -d "$T/plant.XXXXXX")
   printf '%s\n' 'f=$(mktemp)' 'rm -f "$f"' >"$mk_plant/planted"
-  printf '%s\n' 'f=$(mktemp)' "trap 'rm -f \"\$f\"' EXIT" 'd=$(mktemp -d "$SCRATCH/x.XXXXXX")' 's=$(scratch_mktemp)' \
+  printf '%s\n' 'f=$(mktemp)' "trap 'rm -f \"\$f\"' EXIT" 'd=$(mktemp -d "$SCRATCH/x.XXXXXX")' \
     't=$(mktemp "$out.XXXXXX")' 'mv -f "$t" "$out"' 'a=$(mktemp)' 'exec {w}>"$a" {r}<"$a"' 'rm -f -- "$a"' >"$mk_plant/owned"
   declare -A mk_touched=()
   if [ -n "$pd_base" ]; then
@@ -422,7 +421,7 @@ rule_mktemp_owner() {
   elif ! mk_hits=$(tests/lint-mktemp.py "${mk_files[@]}"); then
     echo "house-rules: FAILED - a temp file only a trailing rm removes, which a kill skips:" >&2
     printf '%s\n' "$mk_hits" | sed 's/^/  /' >&2
-    echo "  Give it an owner: scratch_mktemp (.local/lib/scratch.sh) in a fleet tool, else a trap that names it or a mv into place (tests/lint.sh rule 10)." >&2
+    echo "  Give it an owner: a trap that names it or a mv into place (tests/lint.sh rule 10)." >&2
     rc=1
   else
     echo "house-rules: every temp in ${#mk_files[@]} fleet or changed script(s) has an owner"

@@ -51,7 +51,7 @@ impl Ctx {
         self.caller.get_or_init(Caller::load)
     }
 
-    /// The caller runs in some Claude session or works a queue item (caller.sh caller_in_session).
+    /// The caller runs in some Claude session or works a queue item.
     fn in_session(&self) -> bool {
         self.caller().in_session()
     }

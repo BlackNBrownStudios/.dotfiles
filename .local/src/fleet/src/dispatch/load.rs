@@ -357,7 +357,7 @@ fn load_hold(
 }
 
 /// fleet-assess's hold on this machine (load, memory, stall, temperature, a local load hold). A
-/// critical Tctl (cpu-temp.sh FLEET_CRIT_TCTL), which the verdict names ahead of every other reason,
+/// critical Tctl (FLEET_CRIT_TCTL), which the verdict names ahead of every other reason,
 /// is named in the hold (tuf-b550 powered off at 110 C, 2026-11-25, ar-6357).
 fn assess_why(code: i32, verdict: &str) -> Option<String> {
     if code == 0 {

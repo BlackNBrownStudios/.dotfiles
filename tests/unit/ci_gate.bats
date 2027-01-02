@@ -721,13 +721,13 @@ notes_bin_strays() {
   git config user.email t@t && git config user.name t
   mkdir -p tests/unit/sub .local/lib
   cp "$real/tests/pr-files.sh" "$real/tests/needs.sh" tests/ && : >tests/broad.txt
-  printf '.local/lib/judge.sh  @notes\n' >tests/pins.txt
+  printf '.local/lib/say.sh  @notes\n' >tests/pins.txt
   printf '@test "a" {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >tests/unit/sub/real.bats
   printf '@test "a" {\n  if [ -n "${NOTES_BIN:-}" ]; then :; fi\n}\n' >tests/unit/cond.bats
   printf '@test "a" { true; }\n' >tests/unit/plain.bats
-  echo 1 >.local/lib/judge.sh && echo 1 >.local/lib/other.sh
+  echo 1 >.local/lib/say.sh && echo 1 >.local/lib/other.sh
   git add -A && git commit -qm base
-  echo 2 >.local/lib/judge.sh && git commit -qam judge
+  echo 2 >.local/lib/say.sh && git commit -qam judge
   run tests/pr-files.sh unit HEAD~1
   assert_success
   assert_output "unit/cond.bats"$'\n'"unit/sub/real.bats"

@@ -239,7 +239,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("MAIN_STALE_HOURS", "72"),
     // the main health and PR answers kept across passes, as fleet-sessions' defaults.conf has it
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
-    // .local/lib/board-keys.sh's, which the build embeds
     ("KPI_BOARD", crate::board_keys::KPI_BOARD),
 ];
 

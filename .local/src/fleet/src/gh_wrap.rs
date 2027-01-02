@@ -110,6 +110,9 @@ const RATE_ERR: &str = "API rate limit (already )?exceeded|secondary rate limit|
 const PRIMARY_ERR: &str = "API rate limit (already )?exceeded";
 /// A refused App token: uninstalled, revoked, a missing permission.
 const DENIED_ERR: &str = "HTTP 40[13]|Bad credentials|not accessible by integration";
+/// GH_BUDGET_RESERVE's default, one home for its two readers: this wrapper refuses a read under it, and
+/// fleet-assess reads the budget LOW under it.
+pub(crate) const BUDGET_RESERVE: &str = "1000"; // limit(cost): 1000 of the user token's 5,000 an hour kept for gates, agent-land and the night (2026-10-29 the fleet spent all 5,000 and every gh call failed 40 min)
 /// The programs whose reads spend the reserve: a gate, a merge, the night. A read with one of them
 /// anywhere above it (through timeout, bash -c or xargs) goes through; every other read waits. A list
 /// of who waits let each new script spend the reserve: ci-cost.py took it to 14 on 2026-11-17.
@@ -673,11 +676,11 @@ impl Gh {
         else {
             return false;
         };
-        // GH_BUDGET_RESERVE (lib/gh-budget.sh, its one home, shared with fleet-assess): calls left
+        // GH_BUDGET_RESERVE (shared with fleet-assess): calls left
         // under which a read waits for the reset; the env wins, for a test. A value that is not a
         // number defers nothing, and says why on stderr.
-        let reserve = crate::env_set("GH_BUDGET_RESERVE")
-            .unwrap_or_else(agent_core::shlib::gh_budget_reserve);
+        let reserve =
+            crate::env_set("GH_BUDGET_RESERVE").unwrap_or_else(|| BUDGET_RESERVE.to_string());
         let Some(reserve) = crate::count(&reserve) else {
             eprintln!("gh: GH_BUDGET_RESERVE is not a whole number; no read waits for the reset");
             return false;

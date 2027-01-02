@@ -435,11 +435,11 @@ impl Pass {
         // is refused, so it waits for the person. `capped` holds until a call fits, so a sweep
         // whose passes all capped ends FAILED.
         self.capped = false;
-        if r == capped() && size > 1 {
+        if r == fleet_base::EX_CAPPED && size > 1 {
             self.capped = true;
             self.kept += take.len() as u32;
             self.over = true;
-        } else if r == capped() {
+        } else if r == fleet_base::EX_CAPPED {
             self.failed += 1;
             let why = "too big for one call at the per-call cap";
             self.note("refused", &take[0].from, why, &take[0].text, "");
@@ -962,9 +962,9 @@ mod tests {
             (true, false, false, 2, 0)
         );
         // the next pass asks them again at the halved size
-        assert_eq!(after(capped(), 2), (true, true, true, 2, 0));
+        assert_eq!(after(fleet_base::EX_CAPPED, 2), (true, true, true, 2, 0));
         // one line that caps alone is refused
-        assert_eq!(after(capped(), 1), (true, false, false, 0, 1));
+        assert_eq!(after(fleet_base::EX_CAPPED, 1), (true, false, false, 0, 1));
     }
 
     #[test]

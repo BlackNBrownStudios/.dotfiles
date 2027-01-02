@@ -312,11 +312,11 @@ owner_sed() { sed "/\"fact\": \"$1/,/^    }/ $2" "$OWNERS"; }
 }
 
 @test "negative controls for a constant writer: a renamed constant and a jq def planted outside its lib both fail" {
-  local t="$BATS_TEST_TMPDIR" row='Whether the human asked for this work'
-  owner_sed "$row" "s/human-ask.sh:HUMAN_ASK_JQ\`/human-ask.sh:HUMAN_ASK_JQS\`/" > "$t/no-const.json"
+  local t="$BATS_TEST_TMPDIR" row='`iso-time`'
+  owner_sed "$row" "s/store-apps.sh:JQ_EPOCH\`/store-apps.sh:JQ_EPOCHS\`/" > "$t/no-const.json"
   run check_owner_cells "$t/no-const.json"
   assert_failure
-  assert_output --partial '.local/lib/human-ask.sh has no function HUMAN_ASK_JQS'
+  assert_output --partial '.local/lib/store-apps.sh has no function JQ_EPOCHS'
   mapfile -t files < <(owned_files)
   printf '%s\n' "ASK='def human_ask: true;'" > "$t/twin"
   run check_owner_copies "$OWNERS" "${files[@]}" "$t/twin"
@@ -570,11 +570,11 @@ PY
   printf '%s\n' '  - (($o[0:1] + "1") | tonumber) * (($o[1:3] | tonumber)*3600 + ($o[4:6] | tonumber) * 60)' > "$t/tight"
   printf '%s\n' '    def epoch: (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601);' > "$t/utc"
   printf '%s\n' '  jq -r --argjson since "$s" "$JQ_EPOCH"'"'"'select((.at | epoch) >= $since)'"'"'' > "$t/reader"
-  run check_owner_copies "$OWNERS" "$REPO_ROOT/.local/lib/fmt.sh" "$t/sum" "$t/tight" "$t/utc" "$t/reader"
+  run check_owner_copies "$OWNERS" "$REPO_ROOT/.local/lib/store-apps.sh" "$t/sum" "$t/tight" "$t/utc" "$t/reader"
   assert_failure
   for f in sum tight utc; do assert_output --partial "$t/$f:1:"; done
   refute_output --partial "$t/reader"
-  refute_output --partial "fmt.sh:"
+  refute_output --partial "store-apps.sh:"
 }
 
 @test "number-formatters: a formatter written again and a hand-built plural either way round are found, a test helper is not" {

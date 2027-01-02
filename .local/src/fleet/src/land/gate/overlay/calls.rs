@@ -28,7 +28,7 @@ const UNITS: &str = ".config/systemd/";
 /// `.local/lib` and a tool's own dir under `.local/src` by `$HOME` path.
 const COMMANDS: [&str; 4] = [".local/bin/", ".config/shared-hooks/", LIB, SRC];
 
-/// The dir whose files are used by path only, never typed as a command, so a doc's bare `fmt.sh` names none of them.
+/// The dir whose files are used by path only, never typed as a command, so a doc's bare `say.sh` names none of them.
 pub(super) const LIB: &str = ".local/lib/";
 
 /// The tools' source dirs, read at any depth. Two tools can each hold a `lib.sh`, so a file here counts only by its

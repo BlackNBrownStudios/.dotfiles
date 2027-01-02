@@ -1,6 +1,5 @@
 //! The human-only table of capabilities.md (its `## The human's` section), for the Rust readers:
-//! agent-ask's `capability-keys` verb and its post check, and `agent-core capabilities`, which
-//! `.local/lib/capabilities.sh`'s wrappers call for fleet-dispatch's judge. A key means the act its row
+//! agent-ask's `capability-keys` verb and its post check, and fleet-dispatch's judge. A key means the act its row
 //! names, not whatever its name suggests.
 
 use std::path::Path;

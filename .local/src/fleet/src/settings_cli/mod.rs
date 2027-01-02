@@ -129,7 +129,7 @@ impl Cx {
     }
 
     /// Who runs this: agent-web for a run by the hub's audited routes (AGENT_AUDITED is the runner's
-    /// pid, this tool's parent, the same test as audit_append in lib/audit.sh) that carries no agent
+    /// pid, this tool's parent, the same test as `audit::caller_records`) that carries no agent
     /// session (kblab uses that runner too, and leaves its caller's session ids on), else hand.
     pub(crate) fn actor() -> String {
         let audited =

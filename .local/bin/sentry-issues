@@ -16,9 +16,7 @@
 set -uo pipefail
 
 # shellcheck source=../lib/store-apps.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-apps.sh"   # store_fetch, store_creds
-# shellcheck source=../lib/fmt.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-apps.sh"   # store_fetch, store_creds, uri_enc
 
 # Timeout guard on every external call, in seconds.
 PROBE_TIMEOUT=15 # mechanism: a guard on each external call

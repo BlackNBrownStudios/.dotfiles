@@ -15,9 +15,7 @@ set -uo pipefail
 
 # shellcheck source=../lib/store-apps.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-apps.sh"
-# shellcheck source=../lib/fmt.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc; JQ_EPOCH reads createdDate ("2026-11-14T09:30:00-08:00")
-# A createdDate JQ_EPOCH cannot read fails the count, so the row says so instead of dropping the review.
+# createdDate is "2026-11-14T09:30:00-08:00". One JQ_EPOCH cannot read fails the count, so the row says so instead of dropping the review.
 ASC_AT=' def at: epoch // error("createdDate is no time");'
 
 # Timeout guard on every external call, in seconds.

@@ -27,11 +27,17 @@ setup() {
   PUB="$HOME/.dotfiles"
   PRIV="$HOME/.dotfiles-private"
   export DEPLOY PUB PRIV
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/stow-link.sh"
 }
 
 # ── fixture builders ─────────────────────────────────────────────────────────
+
+# stow_link <link-path> <source> — the link stow itself writes, its text relative from the link's physical parent.
+stow_link() {
+  local at to
+  at="$(cd -P -- "$(dirname -- "$1")" && pwd -P)" || return 1
+  to="$(cd -P -- "$(dirname -- "$2")" && pwd -P)/$(basename -- "$2")" || return 1
+  ln -sfn -- "$(realpath -sm --relative-to="$at" "$to")" "$1"
+}
 
 # mkrepo <dir> <ignore-line>... — a git repo with an index and a .stow-local-ignore.
 # `git add` is enough; nothing here reads a commit, because stow deploys the WORKING TREE

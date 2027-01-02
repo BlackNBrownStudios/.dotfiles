@@ -255,7 +255,7 @@ kpi_fixture() {
 triage_setup() {
   kpi_setup
   export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true TRIAGE_RED_SINCE_FILE="$SANDBOX/red-since" TRIAGE_ALERT_SEEN_FILE="$SANDBOX/alert-seen"
-  export SENTINEL_QUARANTINE="$SANDBOX/quarantine"   # the store's quarantine dir (sentinel-watch.sh watch_quarantine_dir)
+  export SENTINEL_QUARANTINE="$SANDBOX/quarantine"   # the store's quarantine dir
   export FLEET_LEASE=fleet-lease   # the sandbox stub: a runner's verdict is read under its lane's lease tenure
   mkdir -p "$TRIAGE_WATCH_STATE" "$TRIAGE_WATCHES" "$SENTINEL_QUARANTINE"; : > "$SANDBOX/failed"
   printf '#!/usr/bin/env bash\nF=%q\n' "$SANDBOX/failed" > "$SANDBOX/bin/systemctl-stub"
@@ -542,18 +542,24 @@ item() {
     '{slug: $s, state: $st, priority: $p, from: $f, project: "game", queued: "2026-11-04T10:00:00Z"} + $x'
 }
 
-# caused <text> <id>: the marker body of a row: its id, and on a keyed text (leading #tags cut, as
-# the keyed-row read cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
-# pass's key, which has no trailing space: the native runner rows write `fix(runner): <name> is`)
+# caused <text> <id>: the marker body of a row: its id, and on a keyed text (leading #tags cut) the cause and
+# origin fleet-bench files that row with. Fixture keys need no escape past a space as `+`; the key shapes and the
+# escapes are board_keys.rs's, tested there.
 caused() {
-  (
-    # shellcheck source=../../../.local/lib/board-keys.sh
-    . "$REPO_ROOT/.local/lib/board-keys.sh"
-    local t c
-    t=$(sed -E "s/$BOARD_TAGS_ERE//" <<<"${1,,}")
-    [[ $t =~ $BOARD_KEY_ERE ]] && c=$(key_cause "${BASH_REMATCH[1]% }") && c=" cause:$c origin:fleet-bench"
-    printf 'id:%s%s\n' "$2" "$c"
-  )
+  local t c='' date='[0-9]{4}-[0-9]{2}-[0-9]{2}' hex='[0-9a-f]{8}:'
+  t=$(sed -E 's/^(#[^[:space:]]+[[:space:]]+)+//' <<<"${1,,}")
+  if [[ $t =~ ^(check)\((watch)\):\ ([^ ]+\ (tripped|errored)\ since) ]] ||
+    [[ $t =~ ^([^ :()]+)\(([^ :()]+)\):\ ([^ ]+\ flipped\ red\ $date) ]] ||
+    [[ $t =~ ^(check)\((alert)\):\ ([^ ]+\ [^ ]+\ firing) ]] ||
+    [[ $t =~ ^(check)\((red)\):\ ([^ ]+(\ [^ ]+)?\ is\ red) ]] ||
+    [[ $t =~ ^(check)\((lesson)\):\ (guard\ $hex) ]] ||
+    [[ $t =~ ^(fix)\((hold)\):\ ([^ ]+\ went\ red) ]] ||
+    [[ $t =~ ^(fix)\((logs)\):\ ([^ ]+\ error\ $hex) ]] ||
+    [[ $t =~ ^(fix)\((unit)\):\ ([^ ]+\.[a-z]+\ failed) ]] ||
+    [[ $t =~ ^(fix)\((runner)\):\ ([^ ]+\ is)\  ]]; then
+    c=" cause:${BASH_REMATCH[1]}.${BASH_REMATCH[2]}:${BASH_REMATCH[3]// /+} origin:fleet-bench"
+  fi
+  printf 'id:%s%s\n' "$2" "$c"
 }
 
 # orphan_row [fresh]: an unowned doing row, with an aged sighting unless the test checks the grace.

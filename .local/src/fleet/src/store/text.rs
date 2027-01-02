@@ -1,7 +1,7 @@
 //! Text stored in item and ask fields.
 
 /// A value on one line: tabs and line breaks become spaces, runs of spaces one, and no space at
-/// either end (fmt.sh `oneline`).
+/// either end.
 pub(crate) fn oneline(s: &str) -> String {
     s.replace(['\n', '\t'], " ")
         .split(' ')

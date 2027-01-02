@@ -1120,7 +1120,7 @@ mod tests {
     }
 
     #[test]
-    fn the_caller_predicates_match_lib_caller() {
+    fn the_caller_predicates_read_kind_and_tool() {
         let c = |j: &str| Caller::parse(j);
         let human = c(r#"{"kind":"human","claude":true}"#);
         assert!(human.human_session() && human.at_hand("human") && !human.pull());

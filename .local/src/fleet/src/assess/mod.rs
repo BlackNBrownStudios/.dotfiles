@@ -3,7 +3,7 @@
 //! watch act on; the report around it names who to stop and how. Load is the primary signal. Tctl up to
 //! the boost ceiling is not: a Zen 4 part boosts until it reads 95 C, so 90s under one busy thread is by
 //! design. Past it, at FLEET_CRIT_TCTL, Tctl alone holds. The Tctl reader and its two marks are
-//! `.local/lib/cpu-temp.sh`'s, read in [`tctl`].
+//! in [`tctl`].
 
 mod fleet;
 mod gate;
@@ -33,7 +33,7 @@ const MARK_DEFAULTS: [(&str, &str); 7] = [
                                    // urgent: the human asked to hear of extreme load (2026-11-19, ar-3424); 2026-10-23 sat at 4x.
 ];
 /// With Tctl at FLEET_HOT_TCTL, load at least this many times the cores holds.
-const HOT_LOAD_X: f64 = 1.5; // mechanism: the throttle point under load, cpu-temp.sh's FLEET_HOT_TCTL
+const HOT_LOAD_X: f64 = 1.5; // mechanism: the throttle point under load, FLEET_HOT_TCTL
 
 /// The verdict's marks, each kept as written: a reason prints it as given.
 #[derive(Clone)]
@@ -50,7 +50,7 @@ pub(crate) struct Marks {
 }
 
 impl Marks {
-    /// The env's marks over the defaults; `hot` and `crit` are cpu-temp.sh's, as `tctl` read them.
+    /// The env's marks over the defaults; `hot` and `crit` as `tctl` read them.
     fn from_env(hot: &str, crit: &str) -> Marks {
         let m = |k: &str| {
             let d = MARK_DEFAULTS
@@ -155,8 +155,7 @@ fn beside(rel: &str) -> String {
     }
 }
 
-/// cpu-temp.sh's FLEET_HOT_TCTL and FLEET_CRIT_TCTL (the env wins, as the lib sets them) and the
-/// one Tctl reader, boot-cause's; `tctl_marks_are_cpu_temps` holds the marks to the lib's.
+/// FLEET_HOT_TCTL and FLEET_CRIT_TCTL (the env wins) and the one Tctl reader, boot-cause's.
 pub(crate) fn tctl() -> (String, String, String) {
     (
         crate::var_or("FLEET_HOT_TCTL", HOT_TCTL),
@@ -164,8 +163,13 @@ pub(crate) fn tctl() -> (String, String, String) {
         crate::checks::boot_cause::tctl(),
     )
 }
-pub(super) const HOT_TCTL: &str = "95"; // mechanism: cpu-temp.sh's throttle point, this Zen part boosts to 95 C
-pub(super) const CRIT_TCTL: &str = "100"; // mechanism: cpu-temp.sh's critical mark, past the boost ceiling
+/// The throttle point (C), which fleet-assess holds at and boot-cause calls thermal-suspect at: this Zen part
+/// boosts until Tctl reads 95, so low 90s under load are by design.
+pub(crate) const HOT_TCTL: &str = "95"; // mechanism: a property of the part
+/// The critical mark (C), past the boost ceiling: fleet-assess holds at any load and pages urgent, and
+/// fleet-dispatch places nothing on a worker reading it. tuf-b550 read 101-105 C at a load of 0.5-0.85x cores
+/// and powered off at 110 C (2026-11-25), under the hot rule's load bar.
+pub(crate) const CRIT_TCTL: &str = "100"; // mechanism: a property of the part
 
 /// Field `i` (0-based, split on single blanks as `cut -d' '`) of a file's first line, else "0".
 fn load_field(i: usize) -> String {

@@ -171,8 +171,8 @@ judge_n() {
   [ -z "$(verdicts_log)" ] || fail "a budget stop marked rows"
 }
 
-@test "end-reasons.sh: the ends that say nothing about the model, one list for every reader" {
-  . "$REPO_ROOT/.local/lib/end-reasons.sh"
+@test "end-reasons.conf: the ends that say nothing about the model, one list for every reader" {
+  . "$REPO_ROOT/.local/lib/end-reasons.conf"
   assert_equal "$UNRATED_ENDS" 'refused limit provider cut handoff landed_by_other'
 }
 

@@ -1,4 +1,4 @@
-//! The `watch-uncovered` store op: the flags of sentinel-watch.sh's call read into watch.rs, and its
+//! The `watch-uncovered` store op: its flags read into watch.rs, and its
 //! text printed. What is red now and the cleanup holds are native (bench/native/reds).
 //!
 //! - `watch-uncovered STATE_DIR W --quarantine DIR`: each red line no quarantine cover has (watch.rs).

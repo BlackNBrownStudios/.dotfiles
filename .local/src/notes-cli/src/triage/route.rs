@@ -212,7 +212,7 @@ fn has_plan_word(w: &str) -> bool {
     has_word(w, "#plan")
 }
 
-/// A shaping session takes the line (board-keys.sh `shaped`): `#size/l`, `#size/xl` or `#plan`.
+/// A shaping session takes the line : `#size/l`, `#size/xl` or `#plan`.
 pub(super) fn shaped(text: &str) -> bool {
     Ere::icase(fleet::board_keys::SHAPE_TAG_ERE).is_match(text)
 }

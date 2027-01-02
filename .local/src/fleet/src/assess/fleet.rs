@@ -96,7 +96,7 @@ pub(crate) fn busy_line(rows: &[(String, String)], ci: &[String]) -> (String, bo
 /// re-applies (ar-7902). A user manager it cannot reach (no user bus over ssh) exits 1, so the host
 /// reads unconfirmed. FLEET_CAP_DROPIN_DIR moves the directory, for the tests.
 pub(crate) fn cap_probe() -> String {
-    let scopes: String = agent_core::shlib::agent_pane_scopes()
+    let scopes: String = crate::wt::orphans::PANE_SCOPES
         .iter()
         .map(|s| format!("\"{s}\" "))
         .collect();

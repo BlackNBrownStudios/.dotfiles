@@ -2,7 +2,7 @@
 //! weight and slug of the add, and `admit`, whether it may be filed and on what it waits. Each composes
 //! the ops the bash steps used to call one by one (named_row, slugify, add_gates, board_gates, start_gate,
 //! check_after, land_step, job_keep_gates), with the project, weight and landing-after reads they made in
-//! bash. What add.rs reads from bash before the call and passes in: the caller (lib/caller.sh), the tmux
+//! bash. What add.rs reads before the call and passes in: the caller, the tmux
 //! and host probes of a hand start (glue hand-session), and from add --plan a plan's epic (planfile::epic).
 
 use super::addcheck::named_row;
@@ -227,7 +227,7 @@ pub fn landing_after(w: &World, item: &str, pull: bool, text: &str) -> String {
         .join(" ")
 }
 
-/// What `admit` reads: the add as resolved, and the caller as lib/caller.sh derives it.
+/// What `admit` reads: the add as resolved, and the caller as `agent-panel caller` derives it.
 pub struct Admit<'a> {
     pub slug: &'a str,
     pub running: bool,

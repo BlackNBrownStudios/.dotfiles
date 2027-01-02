@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The shared printers: .local/lib/say.sh (say, warn, ok, log_*), fmt.sh's uri_enc and pango.sh's
+# The shared printers: .local/lib/say.sh (say, warn, ok, log_*), store-apps.sh's uri_enc and JQ_EPOCH, and pango.sh's
 # waybar_unknown. Each script that kept its own copy now sources these, so the exact bytes and the
 # stream (stdout or stderr) are pinned here; a drift would change every converted script at once.
 
@@ -96,13 +96,13 @@ sayrun() { run --separate-stderr env -u SAY_PREFIX -u SAY_COLOR -u SAY_QUIET bas
 }
 
 @test "uri_enc percent-encodes a query value, slashes included" {
-  run bash -c ". '$ROOT/.local/lib/fmt.sh'; uri_enc 'in progress/a&b=c'"
+  run bash -c ". '$ROOT/.local/lib/store-apps.sh'; uri_enc 'in progress/a&b=c'"
   assert_success
   assert_output "in%20progress%2Fa%26b%3Dc"
 }
 
 @test "JQ_EPOCH reads a Z, +HH:MM, +HHMM and fractional time to one epoch, and null on anything else" {
-  . "$ROOT/.local/lib/fmt.sh"
+  . "$ROOT/.local/lib/store-apps.sh"
   local t got=()
   for t in 2026-12-01T18:00:00Z 2026-12-01T10:00:00-08:00 2026-12-01T10:00:00-0800 2026-12-01T19:00:00.250+01:00 \
     2026-12-01T18:00:00+00:00 2026-12-01 '' x; do

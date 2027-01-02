@@ -108,7 +108,7 @@ pub(super) fn least(it: impl IntoIterator<Item = f64>) -> Option<f64> {
     it.into_iter().reduce(f64::min)
 }
 
-/// fmt.sh's JQ_EPOCH `epoch` on a value: null for null, "" or any non-string.
+/// store-apps.sh's JQ_EPOCH `epoch` on a value: null for null, "" or any non-string.
 fn jq_epoch(v: &Value) -> Option<f64> {
     v.as_str()
         .and_then(fleet_base::clock::epoch)

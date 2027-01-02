@@ -110,7 +110,7 @@ pub(crate) fn budget() -> String {
     );
     match crate::count(&crate::var_or(
         "GH_BUDGET_RESERVE",
-        &agent_core::shlib::gh_budget_reserve(),
+        crate::gh_wrap::BUDGET_RESERVE,
     )) {
         None => line += ", GH_BUDGET_RESERVE not a number so never LOW",
         Some(low) if left < low && reset - now_f64() as i64 > LOW_RESET_S => {

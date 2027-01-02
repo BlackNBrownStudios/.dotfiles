@@ -66,7 +66,7 @@ pub fn is_fleet(class: &str) -> bool {
     class.starts_with("fleet ")
 }
 
-/// The `#ns/value` tags of a row's words before any `<!--`, as `.local/lib/row-tags.sh` reads
+/// The `#ns/value` tags of a row's words before any `<!--`, as fleet's `row_tags` reads
 /// them: a `#` word with a `/`, trailing punctuation dropped.
 pub fn row_tags(text: &str) -> Vec<String> {
     let text = text.split("<!--").next().unwrap_or("");

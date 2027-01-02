@@ -1,5 +1,5 @@
-//! How a reader judges a Sentinel watch, the rules `.local/lib/sentinel-watch.sh` once held in bash
-//! and now reaches through `fleet-bench store` (cli): a manifest's interval, fields, severity and the
+//! How a reader judges a Sentinel watch, which a shell tool asks by
+//! `fleet-bench store` (cli): a manifest's interval, fields, severity and the
 //! level of a trip, staleness, a watch's red lines and their quarantine key, log_norm, and whether a
 //! quarantine holds. watch-companion-loop writes the files read here: `<name>.state`, `.lastrun`,
 //! `.level` and `.out` in the state dir, `<name>.quarantine`, `.quarantine.covers` and `.quarantine.taken`

@@ -7,6 +7,7 @@
 use super::collect::{collect, registry};
 use super::score::{tern, Build, Params, Sources};
 use super::{ask, calls_json, kpi, text, Confs, TOOL};
+use crate::judge::{hard_stops, words, LEVELS};
 use crate::said::say;
 use fleet_base::call::answer;
 use fleet_base::json::Value;
@@ -53,12 +54,6 @@ fn params(src: Vec<(String, String)>, nverdicts: usize) -> Result<Params, String
         .iter()
         .map(|c| format!("{}@{}", c.rule, c.level))
         .collect();
-    let words = |k: &str| {
-        agent_core::shlib::judge_words(k)
-            .split_whitespace()
-            .map(str::to_string)
-            .collect::<Vec<_>>()
-    };
     // A Sentinel probe's fix watermark (watch-companion-loop resolve), an epoch, 0 for none: a window
     // starts at the later of its own start and this, so a fixed red stops counting the verdicts before its fix.
     let wm = std::env::var("SENTINEL_SINCE")
@@ -73,9 +68,9 @@ fn params(src: Vec<(String, String)>, nverdicts: usize) -> Result<Params, String
         live,
         now,
         wm,
-        hard: words("HARD_STOPS"),
+        hard: words(&hard_stops()),
         unrated: crate::dispatch::sys::end_lists()?.unrated().to_vec(),
-        levels: words("LEVELS"),
+        levels: words(LEVELS),
         bar,
         nmiss: MISSES,
         nverdicts,

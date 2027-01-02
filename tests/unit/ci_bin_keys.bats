@@ -37,16 +37,16 @@ PY
   assert_success
   assert_output ''
   # Negative controls: the agent-panel folder dropped from fleet-bin.sh inputs (the front key), and
-  # the file fleet's build.rs reads dropped from it.
+  # a lib file fleet embeds dropped from it.
   # fleet-bin.sh derives its list, so a dropped input is its output with those lines filtered out.
   local fb=$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh
   printf '#!/bin/sh\n"%s" "$@" | grep -v "^\\.config/agent-panel/"\n' "$fb" >"$BATS_TEST_TMPDIR/panel.sh"
-  printf '#!/bin/sh\n"%s" "$@" | grep -vx "\\.local/lib/board-keys\\.sh"\n' "$fb" >"$BATS_TEST_TMPDIR/build.sh"
+  printf '#!/bin/sh\n"%s" "$@" | grep -vx "\\.local/lib/end-reasons\\.conf"\n' "$fb" >"$BATS_TEST_TMPDIR/build.sh"
   chmod +x "$BATS_TEST_TMPDIR/panel.sh" "$BATS_TEST_TMPDIR/build.sh"
   run embed_misses "$WF" queue-bin-save .local/src/fleet "$BATS_TEST_TMPDIR/panel.sh"
   assert_output "$(printf '.config/agent-panel/%s\n' edit-tools.conf harness-prefixes.conf time-use.conf typed-prefixes.conf)"
   run embed_misses "$WF" queue-bin-save .local/src/fleet "$BATS_TEST_TMPDIR/build.sh"
-  assert_output '.local/lib/board-keys.sh'
+  assert_output '.local/lib/end-reasons.conf'
 }
 
 @test "the notes key hashes every file its crates read at build time (ar-13176)" {

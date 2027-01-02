@@ -86,7 +86,7 @@ pub(crate) fn timer_seed(timer: &str) -> Option<i64> {
     (born != 0 && (0..=1).contains(&(modified - born))).then_some(born)
 }
 
-/// The agent-hold resources that stop oneshot runner starts (.local/lib/runners-hold.sh): `runners`
+/// The agent-hold resources that stop oneshot runner starts: `runners`
 /// for every machine, `runners.<host>` for this one.
 pub(crate) fn holds() -> [String; 2] {
     [

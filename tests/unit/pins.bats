@@ -80,9 +80,9 @@ PY
   assert_success
   assert_output ''
   # Negative controls: an embedded file's key dropped, and a linked crate's.
-  grep -vx '\.local/lib/judge\.sh  @notes' "$pins" >"$BATS_TEST_TMPDIR/file.txt"
+  grep -vx '\.local/lib/end-reasons\.conf  @notes' "$pins" >"$BATS_TEST_TMPDIR/file.txt"
   run notes_pin_misses "$BATS_TEST_TMPDIR/file.txt"
-  assert_output '.local/lib/judge.sh'
+  assert_output '.local/lib/end-reasons.conf'
   grep -vx '\.local/src/agent-core/  @notes' "$pins" >"$BATS_TEST_TMPDIR/crate.txt"
   run notes_pin_misses "$BATS_TEST_TMPDIR/crate.txt"
   assert_output --partial '.local/src/agent-core/'$'\n'

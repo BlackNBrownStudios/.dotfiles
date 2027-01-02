@@ -30,8 +30,8 @@ fn program(var: &str, default: &str) -> String {
 const KILL_ROUNDS: usize = 3; // mechanism: a bound on a retry that ends on its own once nothing forks
 
 /// The unit globs a pane's scope can match: tmux's own (`tmux-spawn-*`) and the one `claude-acct scope`
-/// moves an agent session into (`agent-*`), `AGENT_PANE_SCOPES` of `.local/lib/agent-units.sh`.
-const PANE_SCOPES: [&str; 2] = ["tmux-spawn-*.scope", "agent-*.scope"];
+/// moves an agent session into (`agent-*`), the one list, which fleet-assess reads too.
+pub(crate) const PANE_SCOPES: [&str; 2] = ["tmux-spawn-*.scope", "agent-*.scope"];
 
 fn comm(proc: &str, pid: &str) -> String {
     fs::read_to_string(Path::new(proc).join(pid).join("comm"))
