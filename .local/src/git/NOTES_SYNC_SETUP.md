@@ -2,7 +2,7 @@
 
 `~/.notes` is a git repo that syncs across every device — desktop
 Linux, macOS, Windows, Android (Termux + ntfy app) — in seconds,
-≤1 min worst case (a phone's cron: 5 min).
+≤1 min worst case (phone: 5).
 
 ## Architecture
 
@@ -36,7 +36,7 @@ Linux, macOS, Windows, Android (Termux + ntfy app) — in seconds,
               ▼                              ▼
         notes-sync                      notes-sync (Termux)
 
-   Every device also runs a 1-min fallback timer for resilience.
+   Every device also runs a 1-min fallback timer.
    Every notes-sync is store-sync --store notes (see "The sync engine").
 ```
 
@@ -73,7 +73,7 @@ Required system packages (`packages.conf` covers them on a fresh install):
 | inotify-tools | yes | — (launchd `WatchPaths` is native) | — (FileSystemWatcher) | yes |
 | mosquitto-clients | yes | yes (`brew install mosquitto`) | `winget install Eclipse.Mosquitto` | yes |
 
-`notes-watch.service` and `notes-mqtt.service` skip themselves via `ConditionFileIsExecutable` until their underlying binaries are installed; the 1-min fallback timer keeps things flowing in the meantime.
+`notes-watch.service` and `notes-mqtt.service` skip themselves via `ConditionFileIsExecutable` until their underlying binaries are installed; the 1-min fallback timer covers until then.
 
 ## Windows bootstrap
 
