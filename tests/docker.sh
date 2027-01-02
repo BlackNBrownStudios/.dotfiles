@@ -40,16 +40,16 @@ DOCKER="${DOCKER:-docker}"
 # The suite needs no network; a run that fetches crates or npm packages asks for it by name.
 DOCKER_NETWORK="${DOCKER_NETWORK:-none}"
 
-# The image comes in four sizes, the Dockerfile's stages: lean (no CI job loads it alone),
+# The image comes in five sizes, the Dockerfile's stages: lean (no CI job loads it alone),
 # editors (lean plus bun and nvim: the fast shards and lint), rust
-# (editors plus the toolchain: queue-bin's builds) and full (plus chromium, tmux and fzf: the ui and
-# rust jobs, and every local run). A CI job takes the smallest stage that has what it runs, as its
+# (editors plus the toolchain: queue-bin's builds), browser (plus chromium: no job, the base of every
+# tmux version's full) and full (plus tmux and fzf: the ui and rust jobs, and every local run). A CI job takes the smallest stage that has what it runs, as its
 # job container or by TEST_IMAGE_KIND, because a node pulls and unpacks each stage its jobs take
 # (ar-5632). Each kind has its own tag, so its own cache entry and its own present check.
 KIND="${TEST_IMAGE_KIND:-full}"
 case "$KIND" in
-  lean | editors | rust | full) ;;
-  *) echo "docker.sh: TEST_IMAGE_KIND is lean, editors, rust or full, not '$KIND'" >&2; exit 2 ;;
+  lean | editors | rust | browser | full) ;;
+  *) echo "docker.sh: TEST_IMAGE_KIND is lean, editors, rust, browser or full, not '$KIND'" >&2; exit 2 ;;
 esac
 # The full image's tag has no kind in it: it is the one a local run and every older note know.
 KIND_TAG="${KIND}-"
@@ -60,9 +60,9 @@ KIND_TAG="${KIND}-"
 # under that tag is that build and is not built again. CI restores it from the Actions cache keyed on
 # the same tag (.github/actions/test-image). An image named by COCKPIT_TEST_IMAGE carries no
 # hash, so it is always built.
-# tmux, fzf and playwright go into the full stage alone, so only its tag names them: with them in
-# every tag the drift sweep's tmux 3.4 build found no rust stage to start from and built all four
-# stages past the job's limit (run 53247776139; ar-10108).
+# A pin goes into the hash of the stage that takes it and the ones above, never below: with tmux in every
+# tag the drift sweep's tmux 3.4 build found no rust stage to start from and built all of them past the
+# job's limit (run 53247776139; ar-10108).
 FULL_REFS="tmux${TMUX_REF}${TMUX_STOCK:+-stock}-fzf${FZF_REF}-"
 [ "$KIND" = full ] || FULL_REFS=
 build_hash() {
@@ -70,7 +70,8 @@ build_hash() {
     cat "$HERE/Dockerfile"
     (cd "$CONTEXT" && find -L . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
     printf '%s\n' "$RUST_TOOLCHAIN"
-    [ "$KIND" != full ] || printf '%s\n' "$TMUX_REF" "$TMUX_STOCK" "$FZF_REF" "$PLAYWRIGHT_CORE"
+    case "$KIND" in browser | full) printf '%s\n' "$PLAYWRIGHT_CORE" ;; esac
+    [ "$KIND" != full ] || printf '%s\n' "$TMUX_REF" "$TMUX_STOCK" "$FZF_REF"
   } | sha256sum | cut -c1-12
 }
 if [ -n "${COCKPIT_TEST_IMAGE:-}" ]; then

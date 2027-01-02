@@ -157,7 +157,7 @@ jobs:
           echo "merge queue: cancelled $n run(s) of dropped groups" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   # Keeps the registry's copy of the image current, so the jobs behind it only pull (ar-5740): on a known tag
-  # three manifest reads; its timeout is a cold build of all three stages. Hosted and fork runs only check out.
+  # four manifest reads; its timeout is a cold build of all four stages. Hosted and fork runs only check out.
   # Its outputs are each consumer's one source of image and pool (editors-image, rust-image, job-pod for
   # &job-pod, ui-images per tmux); a --failed rerun reuses them.
   image:
@@ -249,6 +249,15 @@ jobs:
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: rust
+        with:
+          seed: true
+          week: ${{ steps.week.outputs.week }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      - name: Seed the browser stage
+        uses: ./.github/actions/test-image
+        env:
+          TEST_IMAGE_KIND: browser
         with:
           seed: true
           week: ${{ steps.week.outputs.week }}

@@ -1,4 +1,4 @@
-# The disposable machine the tests run on, and the toolchain CI has, in four stages (lean, editors, rust, full): every tests.yml job that
+# The disposable machine the tests run on, and the toolchain CI has, in five stages (lean, editors, rust, browser, full): every tests.yml job that
 # runs tests (fast, ui, rust, notes, lint) runs in this image through tests/docker.sh, so a runner
 # needs only docker and a label (~/.local/src/docs/ci.md). A tool a test needs goes here, never in
 # a workflow step (tests/unit/ci_gate.bats).
@@ -29,13 +29,14 @@
 #
 # Built and run by tests/docker.sh; `make -C tests test-ui` is the entry point.
 #
-# THE STAGES: lean -> editors -> rust -> full. A CI job takes its image from the LAN registry as its job
+# THE STAGES: lean -> editors -> rust -> browser -> full. A CI job takes its image from the LAN registry as its job
 # container, so a node unpacks it once for all its pods; loaded inside each pod's own docker it was
 # one copy a pod, and a full one ran out the pull budget on a slow disk (ar-11381). A job takes the
 # smallest stage that
 # has what it runs (TEST_IMAGE_KIND, tests/docker.sh): lean for most fast shards and lint, editors
 # for the fast shards whose files run bun or nvim (tests/editors.txt, 65 MB more), rust for the
-# queue-bin job, full for the ui and rust jobs and a local run. A tool goes in the earliest stage whose
+# queue-bin job, full for the ui and rust jobs and a local run; no job runs in browser, the base each
+# tmux version's full stage starts from. A tool goes in the earliest stage whose
 # jobs need it.
 
 # shellcheck is pinned, and that is not fussiness: a new shellcheck release finds new
@@ -260,14 +261,8 @@ RUN case "$(dpkg --print-architecture)" in \
     && rm /tmp/cargo-deny.tar.gz \
     && cargo deny --version
 
-# --- full: the phone harness's chromium and tmux and fzf, for the ui and rust jobs ---
-FROM rust AS full
-# Pinned so a CI run and a laptop run agree. Override to sweep versions:
-#   docker build --build-arg TMUX_REF=3.4 ...
-# TMUX_STOCK=1 leaves 3.8 unpatched, for a regression test's negative control.
-ARG TMUX_REF=3.8
-ARG TMUX_STOCK=
-ARG FZF_REF=0.74.1
+# --- browser: the phone harness's chromium, below tmux so the drift sweep's five tmux builds share one install (7 minutes each on a slow disk; ar-10108) ---
+FROM rust AS browser
 # The phone render harness's playwright-core, passed by tests/docker.sh, which hashes it into the tag.
 ARG PLAYWRIGHT_CORE
 
@@ -280,6 +275,15 @@ RUN : "${PLAYWRIGHT_CORE:?build through tests/docker.sh, which passes the playwr
     && HOME=/root npm install --silent --no-save --no-package-lock --no-audit --no-fund --prefix /opt/agent-web-phone "playwright-core@${PLAYWRIGHT_CORE}" \
     && HOME=/root node "$PLAYWRIGHT_CORE_DIR/cli.js" install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/* /root/.npm
+
+# --- full: tmux and fzf, for the ui and rust jobs ---
+FROM browser AS full
+# Pinned so a CI run and a laptop run agree. Override to sweep versions:
+#   docker build --build-arg TMUX_REF=3.4 ...
+# TMUX_STOCK=1 leaves 3.8 unpatched, for a regression test's negative control.
+ARG TMUX_REF=3.8
+ARG TMUX_STOCK=
+ARG FZF_REF=0.74.1
 
 # tmux and fzf go in /opt/ui/bin, which only the ui tier puts on PATH (tests/Makefile
 # test-ui-inner): the unit and integ tiers must not need either, since they drive subjects through

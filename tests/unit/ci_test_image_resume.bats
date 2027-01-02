@@ -26,8 +26,10 @@ print([s for s in steps if s.get("id") == "build"][0]["run"])' "$BATS_TEST_DIRNA
   run run_build rust 0
   assert_success
   assert_line "base=editors=docker-image://$repo:editors-t1-2026-W48"
-  run run_build full 0
+  run run_build browser 0
   assert_line "base=rust=docker-image://$repo:rust-t1-2026-W48"
+  run run_build full 0
+  assert_line "base=browser=docker-image://$repo:browser-t1-2026-W48"
   # The first stage has none before it; a stage the registry lacks, or no registry, is a whole build.
   run run_build editors 0
   assert_output 'base=none'
