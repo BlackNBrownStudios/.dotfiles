@@ -205,7 +205,7 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
         let merged = item.or_else(|| ctx.merge_item(ask_id));
         claimed.asked.extend(merged.map(|i| i.slug.clone()));
         let mut score = Score::new(
-            !machine_can_answer(str_of(a, "kind"), str_of(a, "judge")),
+            !machine_can_answer(str_of(a, "judge")),
             target.is_some(),
             ctx.left(target.as_deref()),
             ctx.dependents(item.map(|i| i.slug.as_str())),

@@ -92,7 +92,7 @@ pub struct Ask {
 
 impl Ask {
     /// Whether the daily Decisions batch lists it: an ask the judge levelled below critical. An
-    /// approval is batched like any other kind (one still pending is the human's, with the level the judge scored),
+    /// approval is batched like any other kind (its level is the one the judge scored),
     /// and so is one that takes something away: its `judge_human_only` keeps any wait
     /// from answering it, and [`Ask::bulk_takes`] keeps Take all picks off it. An ask with no
     /// level and a critical one are not, since nothing shows they can wait a day, and the needs
