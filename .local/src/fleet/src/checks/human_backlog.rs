@@ -14,7 +14,7 @@
 use crate::bench::native::conf::fix_since;
 use agent_core::asks::{self, Ask, Scope};
 use fleet_base::clock;
-use fleet_base::json::{self, Value};
+use fleet_base::json;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -116,13 +116,13 @@ fn waiting(
     by_id: &HashMap<String, String>,
 ) -> Result<(usize, Vec<String>), &'static str> {
     let v = json::parse(hub).ok_or("hub needs --json printed no JSON")?;
-    if v.at("errors").items().next().is_some() {
+    if !v.at("errors").items().is_empty() {
         return Err("hub needs --json could not read every source (its .errors)");
     }
     let n = (v.at("figures").at("needs_headline").as_f64())
         .filter(|n| *n >= 0.0 && n.fract() == 0.0)
         .ok_or("hub needs --json has no whole needs_headline")?;
-    let from = (v.at("needs").items())
+    let from = (v.at("needs").items().iter())
         .map(|r| {
             let id = r.at("id").text();
             by_id.get(&id).cloned().unwrap_or_else(|| {
