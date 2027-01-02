@@ -529,8 +529,8 @@ impl Pass {
         1
     }
 
-    /// The human asked which project an outbox line is for, or to drop it, as an approval the
-    /// judge never answers. Recorded `asked` with the ask's id, which keeps the line out of later
+    /// The human asked which project an outbox line is for, or to drop it, as an approval that
+    /// stays the human's (`--human-yes`). Recorded `asked` with the ask's id, which keeps the line out of later
     /// routing and is how `--answer` finds it. Over the sweep's cap the line is only held for the
     /// rest of the sweep (`deferred`), so the next sweep asks it.
     pub(super) fn ask_project(

@@ -238,7 +238,7 @@ pub(super) struct Stuck<'a> {
     pub(super) cause: &'a str,
     pub(super) question: &'a str,
     pub(super) context: &'a str,
-    /// gate, or approval for an ask the judge must not answer (judge.rs first_call).
+    /// gate, or approval; an approval is judged like a question unless `human_yes` keeps it the human's (judge.rs human_approval).
     pub(super) kind: &'a str,
 }
 

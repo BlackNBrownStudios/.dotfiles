@@ -612,7 +612,7 @@ fn person_hold(
 
 fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) -> Decided {
     let v = |k: &str| field(verdict, k);
-    let approval = ask.get("kind") == "approval";
+    let approval = human_approval(ask).is_some();
     let (mut call, mut rule) = first_call(ask, &v);
     let mut reason = v("reason");
     // The answer the call would give, held for the human when it takes their work off the queue.

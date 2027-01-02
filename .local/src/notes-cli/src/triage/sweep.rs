@@ -709,9 +709,13 @@ impl Pass {
 
 /// The text of the outbox line a which-project `question` asks about.
 fn line_of_question(ob: &[Value], question: &str) -> Option<String> {
-    let mut texts = ob.iter().map(|o| field(o, "text"));
-    let text = texts.find(|t| project_question(t) == question)?;
-    Some(text.to_string())
+    let mut texts = ob
+        .iter()
+        .map(|o| field(o, "text"))
+        .filter(|t| project_question(t) == question);
+    let text = texts.next()?;
+    // Two lines that share the cut question are ambiguous: moving the wrong one is worse than none.
+    texts.next().is_none().then(|| text.to_string())
 }
 
 #[cfg(test)]
@@ -736,6 +740,8 @@ mod tests {
         assert_eq!(found(&project_question(&long)), Some(long.clone()));
         assert_eq!(found(&project_question("a line that left")), None);
         assert_eq!(found(""), None);
+        let twins = [json!({"text": long}), json!({"text": format!("{long}y")})];
+        assert_eq!(line_of_question(&twins, &project_question(&long)), None);
     }
 
     #[test]

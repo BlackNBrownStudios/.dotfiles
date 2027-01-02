@@ -711,7 +711,7 @@ pub fn answer_stands(ask: &Ask) -> bool {
 /// The standing-orders.conf row that settles this ask, `(row key, answer)`. The human accepted each
 /// row as a proposal, so it is their word for that shape. It never settles an ask that has a resume of
 /// its own (the answer starts work), an audit, one at the human floor, one the judge sent to the human
-/// as critical, one with a check (its check answers it), or one whose answer is not among its options.
+/// as critical, an approval only the human answers (`judge::human_approval`), one with a check (its check answers it), or one whose answer is not among its options.
 pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, String)> {
     let orders = learn::standing_orders(env.ctx.s("AGENT_ASK_STANDING_FILE"));
     if orders.is_empty() {
@@ -723,6 +723,7 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
         || !ask.get("resume").is_empty()
         || ask.get("judge_level") == "critical"
         || ask.get("judge_human_only") == "true"
+        || super::judge::human_approval(ask).is_some()
         || super::consent::asks_for_one(ask)
         || matches!(ask.get("judge_rule"), "external" | "knowledge")
         || delay::has_check(ask)
