@@ -671,9 +671,9 @@ fn a_validate_item_whose_pr_merged_without_it_is_dropped_as_moot() {
     r.none("agent-queue move");
 }
 
-/// handoff_ended on this machine of item t, session lab:s1, the queue's second read of it and its list as
+/// handoff_ended on this machine of item t, in STATE and session lab:s1, the queue's second read of it and its list as
 /// given: its exit, and the closes of its session.
-fn own_handoff(again: &str, list: &str, close: i32) -> (i32, usize) {
+fn own_handoff(state: &str, again: &str, list: &str, close: i32) -> (i32, usize) {
     let mut r = reap("flow-own-handoff");
     r.pass.reap_item.insert("t".into(), it(AWAITS));
     r.s.ok("agent-queue show t", again)
@@ -683,7 +683,7 @@ fn own_handoff(again: &str, list: &str, close: i32) -> (i32, usize) {
     let rc = handoff_ended(
         &mut r.pass,
         "t",
-        "review",
+        state,
         "lab",
         "s1",
         "",
@@ -698,18 +698,20 @@ const AWAITS: &str =
 
 #[test]
 fn a_handed_off_session_is_closed_only_while_its_item_still_awaits_checks() {
-    assert_eq!(own_handoff(AWAITS, AWAITS, 0), (0, 1));
-    assert_eq!(own_handoff(AWAITS, AWAITS, 1), (1, 1));
+    assert_eq!(own_handoff("review", AWAITS, AWAITS, 0), (0, 1));
+    assert_eq!(own_handoff("review", AWAITS, AWAITS, 1), (1, 1));
+    // A run is no hand-off, whatever its last one left on the item.
+    assert_eq!(own_handoff("running", AWAITS, AWAITS, 0), (1, 0));
     // The item started again since the snapshot: its session is a live run's.
     let again = r#"{"slug":"t","state":"running","session":"lab:s1"}"#;
-    assert_eq!(own_handoff(again, AWAITS, 0), (1, 0));
+    assert_eq!(own_handoff("review", again, AWAITS, 0), (1, 0));
     // A list that did not read says nothing about who holds the session.
-    assert_eq!(own_handoff(AWAITS, "", 0), (1, 0));
+    assert_eq!(own_handoff("review", AWAITS, "", 0), (1, 0));
     // Another item runs in it: this one is done with it, and it is left open.
     let other =
         r#"{"slug":"u","state":"running","session":"lab:s1","started":"2026-01-02T00:00:00Z"}"#;
     assert_eq!(
-        own_handoff(AWAITS, &format!("{AWAITS}\n{other}"), 0),
+        own_handoff("review", AWAITS, &format!("{AWAITS}\n{other}"), 0),
         (0, 0)
     );
 }
