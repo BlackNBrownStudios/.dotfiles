@@ -145,7 +145,7 @@ fn direct_lazer_counts_its_unpriced_sessions_only_when_it_has_some() {
             .collect::<Vec<_>>()
     };
     let note = ("the note".to_string(), Tone::Dim);
-    assert_eq!(runs(0), [note.clone()]);
+    assert_eq!(runs(0), std::slice::from_ref(&note));
     assert_eq!(runs(2), [("+2 unpriced".to_string(), Tone::Warn), note]);
 }
 
@@ -250,7 +250,11 @@ fn the_live_days_coverage_is_said_only_on_the_live_day() {
         b.fleet_cost = crate::fleet_cost::FleetCost {
             why: why.map(Shown::note),
             coverage: Shown::note("covers the whole fleet"),
-            unpriced: vec![Shown::note("two sessions"), Shown::default()],
+            unpriced: vec![
+                Shown::note("two sessions"),
+                Shown::note("one model"),
+                Shown::default(),
+            ],
             ..Default::default()
         };
         let parts = sessions(&b).1;
@@ -259,7 +263,7 @@ fn the_live_days_coverage_is_said_only_on_the_live_day() {
             figures(&parts).len(),
         )
     };
-    assert_eq!(said_by(true, None), (true, 1), "a blank reason has no tile");
+    assert_eq!(said_by(true, None), (true, 2), "a blank reason has no tile");
     assert_eq!(said_by(false, None), (false, 0));
     assert_eq!(said_by(true, Some("unread")), (false, 0));
 }

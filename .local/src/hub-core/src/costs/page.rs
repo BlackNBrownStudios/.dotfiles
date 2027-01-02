@@ -694,7 +694,6 @@ fn table(b: &Board) -> Vec<Part> {
         "nothing spent in this window"
     };
     out.push(Part::table(Table {
-        pre: "",
         id: "costs",
         hint: "search, or harness:codex -model:opus project:dotfiles",
         view: Some(b.table.clone()),

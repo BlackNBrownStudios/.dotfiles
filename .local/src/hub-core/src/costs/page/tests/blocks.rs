@@ -121,6 +121,18 @@ fn a_cell_reads_in_its_own_unit_and_an_absent_one_is_a_dash() {
 }
 
 #[test]
+fn a_session_row_tips_its_title_on_the_session_cell_alone() {
+    let rows = main_rows(&by("session"));
+    let tips: Vec<Option<&str>> = rows[0]
+        .cells
+        .iter()
+        .map(|c| c.tip.as_ref().map(Shown::full))
+        .collect();
+    assert_eq!(tips[0], Some("s1 title"));
+    assert!(tips[1..].iter().all(Option::is_none), "{tips:?}");
+}
+
+#[test]
 fn the_main_table_marks_the_cut_and_window_it_is_on() {
     let parts = table(&fixture());
     let on: Vec<&str> = parts
