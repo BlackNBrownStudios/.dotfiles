@@ -28,6 +28,7 @@ pub mod build;
 pub mod calls;
 pub mod checkout_work;
 pub mod checks;
+pub mod child;
 pub mod claude_end;
 pub mod claude_status;
 pub mod close_diff;
@@ -51,6 +52,7 @@ pub mod fleet_agent;
 pub mod fleet_view;
 pub mod forge;
 pub mod forge_pr;
+pub mod fs_path;
 pub mod gh_app;
 mod gh_budget;
 pub mod gh_run_wait;
@@ -60,6 +62,7 @@ pub mod hold;
 pub mod holder_file;
 pub mod host_ssh;
 pub mod hosts;
+pub mod item_prs;
 pub mod judge;
 pub mod judge_eval;
 pub mod kept;
@@ -82,6 +85,7 @@ pub mod mem0;
 pub mod moved;
 pub mod mqtt;
 pub mod node;
+pub mod opencode_db;
 pub mod outcome_rows;
 pub mod outcomes;
 pub mod pane_guard;
@@ -96,6 +100,7 @@ pub mod pr_ci;
 pub mod pr_viewer;
 pub mod presence;
 pub mod procs;
+pub mod project;
 pub mod projects_finder;
 pub mod prompt;
 pub mod proof;
@@ -103,7 +108,9 @@ pub mod propose;
 pub mod quarantine_expiry;
 pub mod questions;
 pub mod queue;
+pub mod queue_item;
 pub mod rbw_put;
+pub mod red_fix;
 pub mod release_cut;
 pub mod release_state;
 pub mod request;
@@ -114,6 +121,7 @@ pub mod rgs;
 pub mod rotated;
 pub mod row_tags;
 pub mod run;
+pub mod runners_hold;
 pub mod runtypes;
 pub mod said;
 pub mod sandbox;
@@ -128,6 +136,7 @@ pub mod skill_drift;
 pub mod sms;
 pub mod stage_check;
 pub mod stage_hold;
+pub mod state_doc;
 pub mod steps;
 pub mod stop_hook;
 pub mod stop_reason;
@@ -139,6 +148,7 @@ pub mod store_sync;
 pub mod streaks;
 pub mod stream;
 pub mod switches;
+pub mod telemetry;
 pub mod termux_lease;
 pub mod text;
 pub mod timeline;
@@ -166,6 +176,22 @@ pub(crate) fn die(tool: &str, code: i32, msg: &str) -> i32 {
     code
 }
 
+/// The checkout of the repo that owns a project, in the project map (`agent-core project repo-path`): the
+/// project's tracker repo, else its own name, then the first path listed for it.
+pub(crate) fn repo_path(map: &fleet_base::json::Value, project: &str) -> String {
+    let tracked = map.at("trackers").at(project).at("repo");
+    let name = if tracked.truthy() {
+        fleet_base::json::shell_text(tracked)
+    } else {
+        project.to_string()
+    };
+    let paths = map.at("paths").entries();
+    let listed = paths
+        .iter()
+        .find(|(_, v)| v.as_str() == Some(name.as_str()));
+    listed.map(|(k, _)| k.clone()).unwrap_or_default()
+}
+
 /// The project registry, None when it cannot be read.
 pub(crate) fn registry() -> Option<project_map::Registry> {
     project_map::Registry::from_path(&map_path())
@@ -187,6 +213,21 @@ pub(crate) fn read_text(p: impl AsRef<std::path::Path>) -> Option<String> {
 pub fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
+
+/// Delete the files directly under `dir` whose name `keep` passes and that are older than `age`.
+pub(crate) fn prune(dir: &std::path::Path, keep: impl Fn(&str) -> bool, age: std::time::Duration) {
+    let Some(cut) = std::time::SystemTime::now().checked_sub(age) else {
+        return;
+    };
+    for f in agent_core::paths::files_named(dir, keep) {
+        if mtime(&f).is_some_and(|t| t < cut) {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+}
+
+/// A day, the unit every [`prune`] counts in.
+pub(crate) const DAY: std::time::Duration = std::time::Duration::from_secs(86_400);
 
 /// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
 /// over a closed one did, and a byte that is not UTF-8 reads as a replacement character, which no word
@@ -276,9 +317,27 @@ pub(crate) fn out_line(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
 }
 
+/// Print each line, stopping quietly when the reader has gone.
+pub(crate) fn print_lines<I: IntoIterator<Item = String>>(lines: I) -> i32 {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    for l in lines {
+        if writeln!(out, "{l}").is_err() {
+            return 0;
+        }
+    }
+    let _ = out.flush();
+    0
+}
+
 /// `s` as a count when it is all ASCII digits, none when empty or anything else.
 pub(crate) fn count(s: &str) -> Option<i64> {
     agent_core::digits(s).then(|| s.parse().ok()).flatten()
+}
+
+/// Sentinel's fix watermark (`SENTINEL_SINCE`) when it is an epoch, else 0: no watermark, so everything counts.
+pub(crate) fn fix_since() -> i64 {
+    count(&fleet_base::var("SENTINEL_SINCE")).unwrap_or(0)
 }
 
 /// Item `i` of a row or an argv, empty past its last, as a bash function reads `$i`.
@@ -441,5 +500,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn prune_deletes_only_the_old_files_it_is_told_to() {
+        use super::{prune, DAY};
+        use fleet_base::test_util::{write, Scratch};
+        use std::fs::File;
+        use std::time::SystemTime;
+        let s = Scratch::new("prune");
+        let old = SystemTime::now() - DAY * 2;
+        for n in ["a.request", "b.request", "c.keep"] {
+            write(&s.0.join(n), "x");
+        }
+        for n in ["a.request", "c.keep"] {
+            File::options()
+                .write(true)
+                .open(s.0.join(n))
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        prune(&s.0, |n| n.ends_with(".request"), DAY);
+        assert!(!s.0.join("a.request").exists());
+        assert!(s.0.join("b.request").exists(), "a fresh one stays");
+        assert!(s.0.join("c.keep").exists(), "one keep does not pass stays");
     }
 }

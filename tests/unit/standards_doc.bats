@@ -42,7 +42,7 @@ check() {
 }
 
 @test "a renamed test is caught (negative control)" {
-  sed 's/proof_report records a word outside/proof_report records a word outsid/' "$DOC" > "$BATS_TEST_TMPDIR/doc.md"
+  sed 's/a report records a word outside/a report records a word outsid/' "$DOC" > "$BATS_TEST_TMPDIR/doc.md"
   run check "$BATS_TEST_TMPDIR/doc.md"
   assert_failure
   assert_output --partial 'missing test in tests/unit/agent_proof.bats'

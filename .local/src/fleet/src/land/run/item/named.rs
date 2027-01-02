@@ -506,3 +506,64 @@ fn the_same_pr_lands_on_that_item_when_item_names_it_and_an_item_in_the_prs_repo
     assert_eq!(l.own_item(), Ok(()));
     assert_eq!(s.count("pr-view"), 1);
 }
+
+/// The prior merges settle_prior keeps for the item IT, sorted, or its refusal; VIEW is the forge's answer on each.
+fn settled(it: &str, partial: bool, rc: i32, view: &str) -> Result<Vec<(String, String)>, String> {
+    let s = quiet();
+    s.ok("agent-core forge dir", "/x/r\n")
+        .on("agent-core forge view", rc, view, "");
+    let mut l = on(&s, "ship", it);
+    l.c.partial = partial;
+    match l.settle_prior() {
+        Ok(()) => {
+            let mut kept: Vec<_> = l.prior_oid.into_iter().collect();
+            kept.sort();
+            Ok(kept)
+        }
+        end => Err(refused(end)),
+    }
+}
+
+#[test]
+fn a_shorter_merged_list_is_out_of_step_and_one_as_long_gives_each_other_pr_its_merge() {
+    let kept = |refs: &[(&str, &str)]| -> Result<Vec<(String, String)>, String> {
+        Ok(refs
+            .iter()
+            .map(|(r, o)| (r.to_string(), o.to_string()))
+            .collect())
+    };
+    let why = settled(r#"{"pr":"o/p#1 o/q#7","merged":"aa"}"#, false, 1, "").unwrap_err();
+    assert!(why.contains("out of step"), "{why}");
+    assert_eq!(
+        settled(r#"{"pr":"o/p#1 o/q#7","merged":"aa bb"}"#, false, 1, ""),
+        kept(&[("o/p#1", "aa"), ("o/q#7", "bb")])
+    );
+    assert_eq!(
+        settled(r#"{"pr":"o/p#1 o/r#42","merged":"aa bb"}"#, false, 1, ""),
+        kept(&[("o/p#1", "aa")]),
+        "this PR is no earlier one"
+    );
+}
+
+#[test]
+fn an_earlier_pr_with_no_merge_recorded_takes_its_forges_or_refuses_with_the_way_out() {
+    let it = r#"{"pr":"o/q#7"}"#;
+    assert_eq!(
+        settled(it, false, 0, OID),
+        Ok(vec![("o/q#7".to_string(), OID.to_string())])
+    );
+    assert_eq!(settled(it, true, 0, "OPEN"), Ok(vec![]));
+    for (rc, view, said) in [
+        (0, "OPEN", "which is OPEN: land it first"),
+        (0, "MERGED", "MERGED with no merge commit"),
+        (0, "CLOSED", "closed unmerged or not found"),
+        (3, "", "closed unmerged or not found"),
+        (1, "", "reading o/q#7 from its forge failed"),
+        (0, "fedcba98", "which is fedcba98: land it first"),
+    ] {
+        let why = settled(it, false, rc, view).unwrap_err();
+        assert!(why.contains(said), "{view}: {why}");
+    }
+    let why = settled(r#"{"pr":"7"}"#, false, 0, OID).unwrap_err();
+    assert!(why.contains("names no repo"), "{why}");
+}

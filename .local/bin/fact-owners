@@ -224,7 +224,7 @@ def row_names(owners):
 
 def store_names():
     """The store registry's names, which a plan's `Owners:` line may name too (planning.md): $AGENT_STORES_REGISTRY
-    (tests), else the repo's, as agent-store.sh reads it. None with no registry, so the table's names still stand;
+    (tests), else the repo's, as agent_store.py reads it. None with no registry, so the table's names still stand;
     a registry that is there but unreadable exits 2 naming it, never a quiet empty set."""
     path = os.environ.get("AGENT_STORES_REGISTRY") or os.path.join(ROOT, STORES_REL)
     if not os.path.exists(path):

@@ -2,7 +2,8 @@
 //! holds it, and `world` with `item` and `done` set up a ledger the hold and writer ops read. A
 //! test module builds its items here, never with a private writer of its own.
 
-use super::{hold::World, owners::Item};
+use super::hold::World;
+use crate::queue_item::Item;
 use fleet_base::test_util::{write, Scratch};
 use std::fs;
 use std::path::{Path, PathBuf};

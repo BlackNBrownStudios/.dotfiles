@@ -93,6 +93,8 @@ class Succeeds:
         return len(uses) == 1 and bool(SUCCESS.match(code, uses[0].end()))
 
 
+# the fleet modules that build or read a queue item file: the ledger's and the Item's own
+FLEET_QUEUE = ('fleet/src/queue/', 'fleet/src/queue_item/')
 # rule name, pattern, the files that may hold it, what to say, the subtree it reads (None: all of .local/src)
 RULES = (
     ('clock', CLOCK, {'agent-core/src/lib.rs', 'fleet-base/src/clock.rs'},
@@ -111,15 +113,15 @@ RULES = (
       'hub-core/src/release_lists.rs', 'hub-core/src/outbound.rs'},
      'a queue item builder closure of its own: build it with crate::queue::fixture::item and its setters', 'hub-core/src/'),
     ('queue-owner-item', QOWNER, {'fleet/src/queue/fixture.rs'},
-     'a queue item builder of its own: use crate::queue::fixture::owned or parsed', 'fleet/src/queue/'),
+     'a queue item builder of its own: use crate::queue::fixture::owned or parsed', FLEET_QUEUE),
     ('queue-owner-closure', QCLOSURE, {'fleet/src/queue/fixture.rs'},
-     'a queue item builder closure of its own: use crate::queue::fixture::owned', 'fleet/src/queue/'),
+     'a queue item builder closure of its own: use crate::queue::fixture::owned', FLEET_QUEUE),
     ('queue-owner-parse-closure', QPARSECLOSURE, {'fleet/src/queue/fixture.rs'},
-     'a queue item parser closure of its own: use crate::queue::fixture::parsed', 'fleet/src/queue/'),
+     'a queue item parser closure of its own: use crate::queue::fixture::parsed', FLEET_QUEUE),
     ('queue-item-text', QTEXT, {'fleet/src/queue/fixture.rs'},
-     'an item text builder of its own: use crate::queue::fixture::text', 'fleet/src/queue/'),
+     'an item text builder of its own: use crate::queue::fixture::text', FLEET_QUEUE),
     ('queue-item-file', QFILE, {'fleet/src/queue/fixture.rs'},
-     'an item file written by hand: write it with crate::queue::fixture::item_file (or item)', 'fleet/src/queue/'),
+     'an item file written by hand: write it with crate::queue::fixture::item_file (or item)', FLEET_QUEUE),
     ('succeeds', Succeeds, {'fleet-base/src/lib.rs'}, 'status(..) read only for success: call fleet_base::succeeds', None),
     ('die', DIE, {'fleet/src/lib.rs'}, 'a second die: call crate::die(tool, code, msg)', None),
 )
@@ -177,6 +179,8 @@ def run_controls():
                                'fn item(p: &Path, step: &str) { file(p, &format!("slug: {step}\\n---\\nx\\n")); }\n'),
         'queue-owner-item': ('fleet/src/queue/x.rs',
                              'fn item(head: &str) -> Item { Item::parse("running", head).unwrap() }\n'),
+        'queue-owner-item-own-module': ('fleet/src/queue_item/x.rs',
+                                        'fn item(head: &str) -> Item { Item::parse("queued", head).unwrap() }\n'),
         'queue-item-file': ('fleet/src/queue/x.rs',
                             'fn item(p: &Path, slug: &str, head: &str) {\n    write(p, &format!("slug: {slug}\\n{head}---\\nt\\n"));\n}\n'),
         'succeeds': (lib, 'fn s(c: &mut Command) -> bool {\n    fleet_base::status(c.arg(f(")")))\n        .is_ok_and(|s| s.success())\n}\n'),

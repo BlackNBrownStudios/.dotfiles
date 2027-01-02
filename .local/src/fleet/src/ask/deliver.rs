@@ -7,7 +7,8 @@ use super::named;
 use super::route::board_of;
 pub(crate) use super::session::{live_row, Live};
 use super::state;
-use super::sys::{self, Env, Opt};
+use super::sys::{self, Env};
+use crate::child::{self, Opt};
 use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
 use agent_core::send::BUSY_EXIT;
@@ -103,7 +104,7 @@ fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     let board = board_of(ask);
     let w = answer_row_words(ask, &board, text, want);
     let w: Vec<&str> = w.iter().map(String::as_str).collect();
-    match sys::run(&w, &Opt::silent()).code {
+    match child::run(&w, &Opt::silent()).code {
         0 | 3 | 4 => Ok(()),
         rc => Err(format!(
             "the {board} board refused its row (notes exit {rc})"
@@ -177,7 +178,7 @@ pub(crate) fn start_resume(env: &Env, id: &str, who: &str) {
     }
     // ask-resume itself refuses a model resume while the runner is off; a run: resume goes through.
     // None installed: nothing to start.
-    sys::run(
+    child::run(
         &["ask-resume", id],
         &Opt {
             err_out: true,
@@ -215,7 +216,7 @@ fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
 /// so the item carries it as a held item does, and a board row would be a second copy no door takes
 /// (ar-12461). Any other answer (hold, or what to change) dispatch never reads, so a row still carries it.
 fn carried_by(env: &Env, id: &str, answer: &str) -> Option<String> {
-    if !crate::dispatch::brief::approve_said(answer) {
+    if !super::answer::approve_said(answer) {
         return None;
     }
     env.queue().carrier(id).map(str::to_string)
@@ -263,12 +264,12 @@ fn send_to(live: &Live, msg: &str) -> i32 {
     };
     let host = live.host();
     if host.is_empty() {
-        return sys::run(&send, &to_err).code;
+        return child::run(&send, &to_err).code;
     }
     let bin = crate::hosts::host_run();
     let mut words = vec![bin.as_str(), host];
     words.extend(send);
-    sys::run(&words, &to_err).code
+    child::run(&words, &to_err).code
 }
 
 /// Tell each live session waiting on `ask` that it is being withdrawn and why, so none waits on an
@@ -494,7 +495,7 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
         runs
     };
     let named = named::rows_to_reopen(env, &run.ask, &run.answer);
-    // A board row gated `#ask/<id>` starts from this answer (dispatch clears the gate), so it is the
+    // A board row gated `#ask/<id>` starts from this answer (dispatch clears the gate) or is dropped by it, so it is the
     // answer's carrier as a held item is: a second row would land its PR without the answer's terms.
     let pick = pick_of(&run.answer);
     let gated =
@@ -504,7 +505,7 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
         takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated && carrier.is_none();
     if gated {
         run.went
-            .push(format!("its board row gated #ask/{id} starts from it"));
+            .push(format!("its board row gated #ask/{id} takes it"));
     }
     if let Some(slug) = carrier {
         run.went.push(format!(

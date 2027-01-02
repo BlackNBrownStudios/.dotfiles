@@ -8,7 +8,7 @@ The short answer: no, the apps do not share one view set. Every app with a proje
 
 - S, status: the Gatus checks of the app's group, read by the app page. The group is the tracker key, plus `<key>-<channel>` for each non-prod channel (`groups` in `hub-core/src/app_status.rs`). The match is exact.
 - R, releases: the app's rows from `release-state` (channels, pins, live versions).
-- B, builds: the app's tag and build lines on its page (`build_lines`).
+- B, builds: the app's tag and build lines on its page (`app` in `hub-core/src/releases/page.rs`).
 - F, flags: the flag directory whose channel pin names the app (`of_app` and `counts` in `hub-core/src/app_flags.rs`).
 - A, alerts: the watches whose `project:` is the app, one source for the app page (`context` in `hub-core/src/app_status.rs`), the project head and the Alerts tab (`project_watches` and `project_badge` in `hub-core/src/alerts.rs`). A channel's `telemetry` list is the Releases telemetry cell only; it is not an alert count.
 
@@ -16,11 +16,11 @@ The short answer: no, the apps do not share one view set. Every app with a proje
 
 | Surface | Per-app views | What it holds |
 |---|---|---|
-| hub TUI | Releases tab, apps table (layout id `apps`, its `CHECKS` column in `hub-tui/src/releases.rs`) | R, S as a one-word badge |
-| hub TUI | App page: `detail` in `hub-tui/src/releases.rs`, drawing `releases::page::app` and `releases::page::status` (hub-core) with `app_flags_line` | S, R, B and A by project watch; F is a line pointing at agent-web, no flag data |
-| hub TUI | Releases > Flags (layout id `flags`, `flags_lines`) | a pointer to agent-web only, no flag directory |
+| hub TUI | Releases tab, apps table (layout id `apps`, its Checks column in `hub-core/src/releases/page.rs`) | R, S as a one-word badge |
+| hub TUI | App page: `detail` in `hub-tui/src/releases.rs`, drawing `releases::page::app` and `releases::page::status` (hub-core) with `flags_elsewhere` (`hub-core/src/releases/page/flags.rs`) | S, R, B and A by project watch; F is a line pointing at agent-web, no flag data |
+| hub TUI | Releases > Flags (layout id `flags`, `flags_page` in `hub-tui/src/releases.rs`) | a pointer to agent-web only, no flag directory |
 | hub TUI | Project page, Releases section `p-apps` (`open_lines` in `hub-tui/src/projtab.rs`) and the head badges in `hub-core/src/page.rs` | R and S in the `p-apps` table (no flags column); R, S and A as head lines |
-| agent-web | App page: `appDetail`, `appStatus`, `appFlags` in `agent-web/static/releases.js`, drawing the same hub-core sections (handler `releases_app` in `agent-web/src/views.rs`, route `/api/releases/app` in `agent-web/src/routes.rs`) | S, R, B, F, A by project watch |
+| agent-web | App page: `appPage`, `appStatus`, `appFlags` in `agent-web/static/releases.js`, drawing the same hub-core sections (handler `releases_app` in `agent-web/src/views.rs`, route `/api/releases/app` in `agent-web/src/routes.rs`) | S, R, B, F, A by project watch |
 | agent-web | Project page, Releases section `p-apps` (`pReleases`, `pFlagCell` in `agent-web/static/projects.js`) | R, F, S and A badges |
 | agent-web | Alerts tab (`agent-web/static/alerts.js`, layout id `alerts`) | A by watch |
 | phone | `cards::releases` and `cards::alerts` in `hub-core/src/cards.rs`, `projects` in `hub-core/src/phone.rs` | one Releases card row per app that is not calm, a Projects row per project in flight, an alert count |
@@ -30,7 +30,7 @@ The phone and the waybar are card and chip surfaces. They list an app only when 
 
 ## Per-app table
 
-Hub TUI and agent-web carry the same set per app, except F, which only agent-web draws (the hub TUI has a pointer, `app_flags_line` in `hub-tui/src/releases.rs`), so a letter in one is a letter in the other for R, S, B and A (both read `hub_core::app_status`, `hub_core::app_flags` and `hub_core::releases`). A letter is shown on the app page; a project-head cell repeats R and the badges. "none" is the surface lacking the fact. The phone and waybar columns are the same for every app, so each cell says which view could name it.
+Hub TUI and agent-web carry the same set per app, except F, which only agent-web draws (the hub TUI has a pointer, `flags_elsewhere`), so a letter in one is a letter in the other for R, S, B and A (both read `hub_core::app_status`, `hub_core::app_flags` and `hub_core::releases`). A letter is shown on the app page; a project-head cell repeats R and the badges. "none" is the surface lacking the fact. The phone and waybar columns are the same for every app, so each cell says which view could name it.
 
 | App (project-map key) | Hub TUI | agent-web | Phone | Waybar |
 |---|---|---|---|---|

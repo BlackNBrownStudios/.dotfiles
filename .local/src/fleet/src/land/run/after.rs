@@ -832,7 +832,10 @@ impl Land {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::scripted;
     use super::*;
+    use fleet_base::test_util::calls::Script;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_holds_board_gate_is_its_date_and_time() {
@@ -991,5 +994,337 @@ mod tests {
             m.step_back("agent-queue: --after a: no item has that slug"),
             None
         );
+    }
+
+    const FILE: &str = "show origin/main:.agent-land/after-merge";
+    const TARGETS: &str = ":.agent-land/role-targets";
+
+    /// The merged landing of o/r#42 for item ship of project game, its After deploy: commands all ones bash knows.
+    fn merged(s: &Script) -> Land {
+        let mut l = scripted(s, "");
+        l.c.item = "ship".into();
+        l.c.it = json::parse(r#"{"project":"game"}"#).unwrap();
+        l.c.pr_ref = "o/r#42".into();
+        l.oid = "fedcba9876543210".into();
+        l
+    }
+
+    /// The adds made, in order.
+    fn adds(s: &Script) -> Vec<String> {
+        let log = s.log();
+        log.into_iter()
+            .filter(|l| l.starts_with("agent-queue add "))
+            .collect()
+    }
+
+    /// The slug an add names.
+    fn slug_of(add: &str) -> String {
+        let (_, rest) = add.split_once("--slug ").unwrap();
+        crate::land::gate::ctx::word(rest, 0).to_string()
+    }
+
+    #[test]
+    fn a_merge_that_changes_a_named_path_adds_its_step_and_waits_on_it() {
+        let run = |files: &str| {
+            let s = Script::new();
+            s.ok(
+                FILE,
+                "# a comment\n\nansible/,site.yml make apply\ndocs/ make docs\nlonely/\n",
+            )
+            .ok("gh-files", files)
+            .ok("agent-queue list", "")
+            .ok("bash -c", "")
+            .ok("agent-queue add", "");
+            (merged(&s).after_merge_steps(), adds(&s))
+        };
+        let (applies, added) = run("ansible/x.yml\nREADME.md");
+        let slug = format!("after-merge-{}-42-r", hash("make apply", 7));
+        assert_eq!(applies, [slug.as_str()]);
+        assert_eq!(added.len(), 1, "{added:?}");
+        assert!(
+            added[0].contains(&format!("--mode job --run deploy-step {slug} ")),
+            "one command is a job: {}",
+            added[0]
+        );
+        assert!(added[0].contains("o/r#42 (merge fedcba987654) changed ansible/x.yml"));
+        // NEGATIVE CONTROL: a file outside every named path, or sharing only a name's prefix, adds nothing
+        assert_eq!(run("ansible2/x.yml\nsite.yml.bak"), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_base_with_no_after_merge_file_or_a_pr_whose_files_cannot_be_read_adds_nothing() {
+        let s = Script::new();
+        s.on(FILE, 128, "", "fatal: path does not exist");
+        assert!(merged(&s).after_merge_steps().is_empty());
+        let s = Script::new();
+        s.ok(FILE, "docs/ make docs")
+            .on("gh-files", 1, "", "HTTP 502");
+        assert!(merged(&s).after_merge_steps().is_empty());
+        assert!(adds(&s).is_empty());
+    }
+
+    #[test]
+    fn each_changed_role_gets_its_own_item_with_its_command_and_one_that_reaches_no_host_none() {
+        let dir = Scratch::new("land-after-roles");
+        let s = Script::new();
+        s.ok(FILE, "a/roles/ apply {role}")
+            .ok(TARGETS, "# says which hosts\n\n./targets --all\n")
+            .ok(
+                "gh-files",
+                "a/roles/x/t.yml\na/roles/w/u.yml\na/roles/v/u.yml\na/roles/z/README.md",
+            )
+            .ok("agent-queue list", "")
+            .ok("archive --format=tar", "")
+            .ok("tar -xf", "")
+            .ok(
+                "timeout 120 bash -c ./targets --all",
+                "# w: no host has it\nplay --tags x  # x\n",
+            )
+            .ok("bash -c", "")
+            .ok("agent-queue add", "");
+        let mut l = merged(&s);
+        l.c.scratch = dir.0.display().to_string();
+        let slug = |r: &str| {
+            format!(
+                "after-merge-{}-42-{}-r",
+                hash("apply {role}", 7),
+                hash(r, 5)
+            )
+        };
+        assert_eq!(l.after_merge_steps(), [slug("v"), slug("x")]);
+        let added = adds(&s);
+        assert_eq!(added.len(), 2, "{added:?}");
+        // role-targets names no v, so a session works out its hosts; x's command is the runner's
+        assert!(added[0].contains("apply v\nRoles: v\n") && !added[0].contains("--mode job"));
+        assert!(added[1].contains("apply x\nRoles: x\nCommand: play --tags x\n"));
+        assert!(added[1].contains("--mode job"));
+        assert!(
+            !dir.0.join("role-targets").exists(),
+            "the unpacked tree is gone"
+        );
+    }
+
+    #[test]
+    fn a_change_no_single_role_owns_is_one_all_item_and_a_check_only_one_holds_no_deploy_step() {
+        let run = |said: &str| {
+            let dir = Scratch::new("land-after-all");
+            let s = Script::new();
+            s.ok(FILE, "a/roles/ apply {role}")
+                .ok(TARGETS, "./targets")
+                .ok("gh-files", "a/roles/site.yml")
+                .ok("agent-queue list", "")
+                .ok("archive --format=tar", "")
+                .ok("tar -xf", "")
+                .ok("timeout 120", said)
+                .ok("bash -c", "")
+                .ok("agent-queue add", "");
+            let mut l = merged(&s);
+            l.c.scratch = dir.0.display().to_string();
+            (l.after_merge_steps(), adds(&s))
+        };
+        let (applies, added) = run("play  # all\n");
+        assert!(applies.is_empty(), "{applies:?}");
+        assert_eq!(added.len(), 1);
+        assert!(
+            added[0].contains("Roles: all\nCommand: play\n") && added[0].contains("Check only")
+        );
+        // NEGATIVE CONTROL: with no command for all, a session applies it, and a deploy step waits on that
+        let (applies, added) = run("");
+        assert_eq!(applies, [slug_of(&added[0])]);
+        assert!(!added[0].contains("--mode job"));
+    }
+
+    #[test]
+    fn a_queued_apply_that_never_started_carries_this_merge_and_a_started_one_does_not() {
+        let sha = hash("apply {role}", 7);
+        let run = |project: &str, more: &str| {
+            let s = Script::new();
+            let item = format!(
+                r#"{{"slug":"after-merge-{sha}-7-r","project":"{project}","task":"x\nRoles: x y"{more}}}"#
+            );
+            s.ok(FILE, "a/roles/ apply {role}")
+                .on(TARGETS, 128, "", "fatal: no such path")
+                .ok("gh-files", "a/roles/x/t.yml")
+                .ok("agent-queue list", &item)
+                .ok("agent-queue add", "");
+            (merged(&s).after_merge_steps(), adds(&s).len())
+        };
+        let carried = format!("after-merge-{sha}-7-r");
+        assert_eq!(run("r", ""), (vec![carried.clone()], 0));
+        for (project, more) in [
+            ("r", r#","first_started":"2026-12-30T10:00:00Z""#),
+            ("r", r#","requeued":"1""#),
+            ("other", ""),
+        ] {
+            let (applies, added) = run(project, more);
+            assert_eq!(added, 1, "{project} {more}");
+            assert!(!applies.contains(&carried));
+        }
+    }
+
+    #[test]
+    fn a_queued_item_checks_only_when_it_is_all_with_a_command() {
+        let s = Script::new();
+        s.ok(
+            "agent-queue list",
+            concat!(
+                r#"{"slug":"c","project":"r","task":"t\nRoles: all\nCommand: play"}"#,
+                "\n",
+                r#"{"slug":"s","project":"r","task":"t\nRoles: all"}"#,
+                "\n",
+                r#"{"slug":"x","project":"r","task":"t\nRoles: x\nCommand: play"}"#,
+                "\n",
+                r#"{"slug":"n","project":"r","task":"t"}"#
+            ),
+        );
+        let (of, checks) = merged(&s).queued_roles("r");
+        let of: Vec<(&str, &str)> = of.iter().map(|(s, r)| (s.as_str(), r.as_str())).collect();
+        assert_eq!(of, [("c", "all"), ("s", "all"), ("x", "x"), ("n", "")]);
+        assert_eq!(checks, ["c"]);
+        // a queue that cannot be read covers nothing, so the step is added again rather than lost
+        let s = Script::new();
+        s.on("agent-queue list", 1, "", "no store");
+        assert!(merged(&s).queued_roles("r").0.is_empty());
+    }
+
+    #[test]
+    fn an_add_is_waited_on_only_when_its_item_is_in_the_queue() {
+        let add = |label: &'static str, rc: i32, err: &str| {
+            let s = Script::new();
+            s.on("agent-queue add", rc, "", err)
+                .ok("agent-queue show", "{}")
+                .ok("agent-queue set", "")
+                .ok("notes outbox add", "");
+            let got = merged(&s).add_step(
+                "game",
+                Step {
+                    label,
+                    slug: "s".into(),
+                    tags: "needs:cluster at:2027-01-21T09:30".into(),
+                    title: String::new(),
+                    step: "make a".into(),
+                    body: "b".into(),
+                    job: true,
+                    after: String::new(),
+                },
+            );
+            (
+                got,
+                s.count("notes outbox add"),
+                s.count("#at/2027-01-21/0930"),
+            )
+        };
+        let here = Some("s".to_string());
+        assert_eq!(add("deploy", 0, ""), (here.clone(), 0, 0));
+        assert_eq!(
+            add("deploy", 1, "agent-queue: s is already in the queue"),
+            (here, 0, 0)
+        );
+        assert_eq!(
+            add("deploy", 5, ""),
+            (None, 0, 0),
+            "on the board, not in the queue"
+        );
+        assert_eq!(
+            add(
+                "deploy",
+                4,
+                "agent-queue: s already ran (failed 2026-12-30T15:57:45Z)"
+            )
+            .0,
+            Some(crate::queue::settleafter::job_fix("s"))
+        );
+        // ar-12015: a deploy step refused for its runner is kept as a held row; any other refusal files none
+        let runner = "agent-queue: --run names no agentctl runner";
+        assert_eq!(add("deploy", 2, runner), (None, 1, 1));
+        assert_eq!(add("deploy", 1, "agent-queue: disk full"), (None, 0, 0));
+        assert_eq!(add("after-merge", 2, runner), (None, 0, 0));
+    }
+
+    #[test]
+    fn a_refused_wait_is_added_again_waiting_on_nothing() {
+        let s = Script::new();
+        s.on(
+            "agent-queue add",
+            2,
+            "",
+            "agent-queue: --after gone: no item has that slug",
+        )
+        .ok("agent-queue add", "");
+        let got = merged(&s).add_step(
+            "game",
+            Step {
+                label: "deploy",
+                slug: "s".into(),
+                tags: "needs:cluster".into(),
+                title: String::new(),
+                step: "make a".into(),
+                body: "b".into(),
+                job: true,
+                after: "gone".into(),
+            },
+        );
+        assert_eq!(got.as_deref(), Some("s"));
+        let added = adds(&s);
+        assert_eq!(added.len(), 2);
+        assert!(added[0].contains("--after gone") && !added[1].contains("--after"));
+    }
+
+    #[test]
+    fn deploy_steps_wait_on_the_applies_and_the_unheld_steps_above_and_words_are_one_row() {
+        let s = Script::new();
+        s.ok(
+            "pr-view",
+            "After deploy: make x\nAfter deploy: at:2027-01-21T09:30 make b\nAfter deploy: make c\nAfter deploy: tell the team\nAfter deploy: tell the team\n",
+        )
+        .ok("agent-queue show", r#"{"deploy_rows":"old"}"#)
+        .ok("agent-queue set", "")
+        .ok("agent-queue add", "")
+        .ok("bash -c", "")
+        .ok("notes outbox add", "");
+        let l = merged(&s);
+        l.deploy_steps(&["up".into()]);
+        let added = adds(&s);
+        assert_eq!(added.len(), 3, "{added:?}");
+        let a = slug_of(&added[0]);
+        assert!(added[0].contains("--after up check(deploy): make x "));
+        assert!(added[1].contains("--tags needs:cluster at:2027-01-21T09:30 "));
+        for add in &added[1..] {
+            assert!(
+                add.contains(&format!("--after up {a} check(deploy)")),
+                "a held step holds none below it: {add}"
+            );
+        }
+        assert_eq!(s.count("notes outbox add"), 1);
+        assert_eq!(
+            s.count(&format!(
+                "agent-queue set ship deploy_rows=old {}",
+                l.row_id("", "tell the team")
+            )),
+            1
+        );
+    }
+
+    #[test]
+    fn a_step_an_earlier_landing_filed_as_a_row_is_neither_added_nor_filed_again() {
+        let s = Script::new();
+        let l = merged(&s);
+        let known = format!(
+            "{} {}",
+            l.row_id("", "make x"),
+            l.row_id("", "tell the team")
+        );
+        s.ok(
+            "pr-view",
+            "After deploy: make x\nAfter deploy: tell the team\n",
+        )
+        .ok(
+            "agent-queue show",
+            &format!(r#"{{"deploy_rows":"{known}"}}"#),
+        )
+        .ok("bash -c", "");
+        l.deploy_steps(&[]);
+        assert!(adds(&s).is_empty());
+        assert_eq!(s.count("notes outbox add"), 0);
     }
 }

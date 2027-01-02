@@ -2,7 +2,8 @@
 //! is not added up. `headless-rows` and the transcripts `run` reads elsewhere both go through it.
 
 use super::TOOL;
-use crate::ask::sys::{run, with, Opt, Ran};
+use crate::ask::sys::with;
+use crate::child::{run, Opt, Ran};
 use crate::env_set;
 use crate::hosts;
 

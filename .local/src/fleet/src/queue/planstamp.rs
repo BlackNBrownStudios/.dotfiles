@@ -2,13 +2,14 @@
 //! so a reader finds the phase however its line is reworded, moved or renumbered. `add --plan` writes
 //! the ids as it files the rows, and again when every phase is filed already.
 
-use super::owners::{self, Item};
+use super::owners;
 use super::plan;
 use super::planhold::base;
 use super::planrun::Run;
 use super::planscan;
 use super::{hold, planfile};
 use crate::plans::{self, Mark};
+use crate::queue_item::Item;
 use std::io;
 
 impl Run<'_> {

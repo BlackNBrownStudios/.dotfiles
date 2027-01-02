@@ -31,7 +31,7 @@ pub const FOCUS_PICK: &str = "project-focus";
 /// A waiting project's name: the web puts it in the switch table's search.
 pub const FIND: &str = "dispatch-find";
 
-/// An outcome's tone by its class in agent-proof.sh: a waiting pass is amber, a failed one red.
+/// An outcome's tone by its verdict class: a waiting pass is amber, a failed one red.
 fn outcome_tone(outcome: &str) -> Tone {
     if agent_core::verdicts::is_bad(outcome) {
         Tone::Bad

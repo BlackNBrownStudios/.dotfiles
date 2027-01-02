@@ -736,4 +736,19 @@ mod tests {
             Err("Forgejo issues/search on fj.example: not a PR list".into())
         );
     }
+
+    #[test]
+    fn a_pr_is_listed_once_by_forge_number_and_repo_together() {
+        let r = |forge: &str, n: i32, repo: &str| {
+            json::parse(&format!(
+                r#"{{"forge":"{forge}","number":{n},"repository":{{"nameWithOwner":"{repo}"}}}}"#
+            ))
+            .unwrap()
+        };
+        let own = r("gh", 5, "o/r");
+        let others = [r("fj", 5, "o/r"), r("gh", 6, "o/r"), r("gh", 5, "o/q")];
+        let all: Vec<Value> = [own.clone()].into_iter().chain(others).collect();
+        assert_eq!(compact(dedupe(all.clone())), compact(all));
+        assert_eq!(dedupe([own, r("gh", 5, "O/R")]).len(), 1);
+    }
 }

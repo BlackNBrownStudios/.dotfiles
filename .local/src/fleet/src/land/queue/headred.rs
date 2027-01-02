@@ -16,9 +16,9 @@ use crate::land::pr::Pr;
 use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
 
-/// The PR's queue state, its removals, and when HEAD reached the forge.
+/// The PR's queue state, its removals and entries, and when HEAD reached the forge.
 const QUERY: &str = "query($o: String!, $r: String!, $n: Int!, $h: GitObjectID!) { repository(owner: $o, name: $r) {
-        pullRequest(number: $n) { state baseRefName autoMergeRequest { enabledAt } isInMergeQueue timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt actor { login } } } } }
+        pullRequest(number: $n) { state baseRefName autoMergeRequest { enabledAt } isInMergeQueue timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt actor { login } } } } added: timelineItems(last: 50, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT]) { nodes { ... on AddedToMergeQueueEvent { createdAt } } } }
         object(oid: $h) { ... on Commit { committedDate checkSuites(first: 50) { nodes { createdAt } } } } } }";
 
 /// GitHub's reason for a removal on a red merge_group run (lowercase from gh, upper from the schema).
@@ -26,6 +26,9 @@ const FAILED_CHECKS: &str = "failed_checks";
 
 /// GitHub's reason for a removal by a person, or by a dequeue.
 const MANUAL: &str = "manual";
+
+/// The job that only adds up the others (tests.yml `gate`, `if: always()`).
+const GATE: &str = "gate";
 
 /// Where a PR stands with its base's merge queue at its head.
 #[derive(Debug, PartialEq)]
@@ -113,7 +116,7 @@ enum Judged {
 
 fn judge(pr: &Pr, base: &str, head: &str, ans: &Value) -> Judged {
     let n = &pr.n;
-    let Some((pushed, reds)) = reds_since_push(ans) else {
+    let Some((from, reds)) = reds_since_push(ans) else {
         return Judged::Clear;
     };
     let Some(last) = reds.last() else {
@@ -124,7 +127,15 @@ fn judge(pr: &Pr, base: &str, head: &str, ans: &Value) -> Judged {
         format!("#{n} left {base}'s merge queue on failed checks at this head ({short}, {what}): enqueued again it tests the same code and fails the same way, restarting the entries behind it, so it is not enqueued; fix the red on the PR (fix-ci), or merge {base} in when it clashes with a PR that landed since, push, then re-run")
     };
     let removed = removed(reds.len(), last);
-    let runs = match merge_group_runs(pr).and_then(|runs| entry_runs(&runs, base, n, &pushed)) {
+    let list = merge_group_runs(pr, &from, last);
+    // A list as long as the limit may leave out a red run. It stays that long, so it refuses, and a push clears it.
+    let full = |l: &String| json::parse(l).is_some_and(|l| l.items().len() >= RUN_LIMIT);
+    if list.as_ref().is_ok_and(full) {
+        return Judged::Red(line(format!(
+            "{removed}, its merge_group runs among {RUN_LIMIT} or more since it was queued, past what one list returns"
+        )));
+    }
+    let runs = match list.and_then(|runs| entry_runs(&runs, base, n, &from)) {
         Ok(runs) if runs.is_empty() => {
             return Judged::Red(line(format!("{removed}, its merge_group runs not found")));
         }
@@ -255,15 +266,22 @@ fn run_verdict(jobs: &str, concl: &str) -> Result<Run, String> {
     })
 }
 
-/// The repo's merge_group run list, newest first.
-fn merge_group_runs(pr: &Pr) -> Result<String, String> {
+/// The most runs one read of the list takes: GitHub returns no more than 1000 for a filtered list.
+const RUN_LIMIT: usize = 1000; // limit(fact): the most GitHub returns for a filtered run list
+
+/// The repo's merge_group runs created FROM the head's first red entry to its LAST removal, newest first. The list holds
+/// every PR's runs (200 covered 5.5 hours on 2027-01-02), so the newest ones say nothing of a head judged later
+/// (#7747: refused as "not found" 4 hours after its removal).
+fn merge_group_runs(pr: &Pr, from: &str, last: &str) -> Result<String, String> {
     let mut a = strs(&["run", "list"]);
     a.extend(pr.r());
     a.extend(strs(&[
         "--event",
         "merge_group",
+        "--created",
+        &format!("{from}..{last}"),
         "--limit",
-        "200",
+        &RUN_LIMIT.to_string(),
         "--json",
         "databaseId,headBranch,conclusion,createdAt",
     ]));
@@ -280,7 +298,8 @@ fn run_jobs(pr: &Pr, run: &str) -> Result<String, String> {
 
 /// The failed or timed-out jobs of a run (`gh run view --json jobs -q .jobs`) that got past checkout, joined by
 /// ", ". A job `stopped_at_checkout` (the checkout or its retry) never ran the code, so it
-/// is no red of it; a failed job with no steps read stays one. Beside such a job, a cancelled `fast tier (` shard
+/// is no red of it; a failed job with no steps read stays one. tests.yml's `gate` is red whenever a job it needs is,
+/// so it counts only when no other job failed or was cut: it names no code of its own. Beside a stalled job, a cancelled `fast tier (` shard
 /// counts too when the stalled job is a `fast tier (` shard: in a queue run tests.yml's `fail-fast` cut it there, so whether its code is red is unknown.
 fn code_red_jobs(jobs: &str) -> Result<String, String> {
     let Some(Value::Arr(list)) = json::parse(jobs) else {
@@ -295,9 +314,13 @@ fn code_red_jobs(jobs: &str) -> Result<String, String> {
     let stalled = list
         .iter()
         .any(|j| shard(j) && failed(j) && stopped_at_checkout(j));
-    let cut_shard = |j: &Value| shard(j) && j.at("conclusion").as_str() == Some("cancelled");
+    let cut = |j: &Value| j.at("conclusion").as_str() == Some("cancelled");
+    let cut_shard = |j: &Value| shard(j) && cut(j);
+    let gate = |j: &Value| j.at("name").as_str() == Some(GATE);
+    let other = list.iter().any(|j| !gate(j) && (failed(j) || cut(j)));
     Ok(list
         .iter()
+        .filter(|j| !(other && gate(j)))
         .filter(|j| (failed(j) && !stopped_at_checkout(j)) || (stalled && cut_shard(j)))
         .filter_map(|j| j.at("name").as_str())
         .collect::<Vec<_>>()
@@ -371,14 +394,14 @@ fn removals(ans: &Value) -> &[Value] {
     pull(ans).at("timelineItems").at("nodes").items()
 }
 
-/// When the head reached the forge and the failed-checks removals at or after it, oldest first; None for a PR
+/// When the head's first red entry was queued (red_entry) and its failed-checks removals, oldest first; None for a PR
 /// in the queue (a re-run waits on its entry) or an answer that names no head time.
 fn reds_since_push(ans: &Value) -> Option<(String, Vec<String>)> {
     if pull(ans).at("isInMergeQueue").truthy() {
         return None;
     }
     let pushed = pushed_at(ans)?;
-    let reds = removals(ans)
+    let reds: Vec<String> = removals(ans)
         .iter()
         .filter(|e| {
             e.at("reason")
@@ -389,7 +412,18 @@ fn reds_since_push(ans: &Value) -> Option<(String, Vec<String>)> {
         .filter(|t| *t >= pushed)
         .map(str::to_string)
         .collect();
-    Some((pushed.to_string(), reds))
+    let from = reds.first().and_then(|r| red_entry(ans, pushed, r));
+    Some((from.unwrap_or(pushed).to_string(), reds))
+}
+
+/// When the entry that the removal at RED ended was queued, its last one since the push: a head can wait days
+/// between its push and the queue, longer than one list of runs covers. None when no entry is named.
+fn red_entry<'a>(ans: &'a Value, pushed: &str, red: &str) -> Option<&'a str> {
+    let added = pull(ans).at("added").at("nodes").items().iter();
+    added
+        .filter_map(|e| e.at("createdAt").as_str())
+        .filter(|t| *t >= pushed && *t <= red)
+        .max()
 }
 
 #[cfg(test)]
@@ -487,6 +521,38 @@ mod tests {
             run_verdict(&format!("[{cut},{red}]"), "failure"),
             Ok(Run::Red("lint".into()))
         );
+    }
+
+    /// The `gate` job fails in every run another job did not pass, so each run below read as a red of `gate`.
+    #[test]
+    fn a_gate_red_only_for_another_jobs_stall_or_cut_is_no_red_of_the_code() {
+        let gate = job("gate", "failure", "Every gating job passed");
+        // #7971 run 53056911619, and #7345 run 52595474957 the same with unit 21/24.
+        let stall = job(
+            "fast tier (unit 4/24)",
+            "failure",
+            "Check out again after a stalled checkout",
+        );
+        assert_eq!(
+            run_verdict(&format!("[{stall},{gate}]"), "failure"),
+            Ok(Run::Stall)
+        );
+        // #7971 run 53055456691: a queue restart cut its shards.
+        let cut = job("fast tier (unit 5/24)", "cancelled", "Fast tier shard");
+        assert_eq!(
+            run_verdict(&format!("[{cut},{gate}]"), "cancelled"),
+            Ok(Run::Cut)
+        );
+        // NEGATIVE CONTROLS: the job whose code failed is named without the gate, a run that failed with a job killed
+        // at its timeout stays red, and a gate that failed alone is its own red.
+        let red = job("lint", "failure", "Run lint");
+        assert_eq!(reds(&[&red, &gate]), "lint");
+        assert!(matches!(
+            run_verdict(&format!("[{cut},{gate}]"), "failure"),
+            Ok(Run::Red(_))
+        ));
+        let green = job("lint", "success", "Run lint");
+        assert_eq!(reds(&[&green, &gate]), "gate");
     }
 
     #[test]

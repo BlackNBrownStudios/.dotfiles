@@ -144,3 +144,72 @@ fn a_fresh_push_the_forge_cannot_read_names_the_error_not_an_empty_head() {
     let why = head_failed(l.own_head());
     assert!(why.contains("but the PR still reads nothing (gh: gh: API rate limit exceeded (HTTP 403)) after 2 polls"), "{why}");
 }
+
+/// `--head` pins the landing to the commit the human approved: an open PR at another head stops at head before any
+/// call, the approved one (any case, any prefix of 7 or more) and a merged PR go on (ar-12395).
+#[test]
+fn an_open_pr_pushed_past_the_approved_head_stops_and_the_approved_one_goes_on() {
+    let s = Script::new();
+    let mut l = scripted(&s, "");
+    l.c.head = PR_HEAD.into();
+    l.state = "OPEN".into();
+    l.c.approved_head = "0123456789ab".into();
+    let why = head_failed(l.approved_head());
+    assert_eq!(why, "#42 is at aaaaaaaa now, not 01234567, the commit the human approved (--head): a push after their yes needs a new one, so nothing merged");
+    l.state = "MERGED".into();
+    assert!(l.approved_head().is_ok(), "a merged PR has nothing to pin");
+    l.state = "OPEN".into();
+    for pin in ["aaaaaaaabb", "aaaaaaaabbbbbbbb", ""] {
+        l.c.approved_head = pin.into();
+        assert!(l.approved_head().is_ok(), "{pin}");
+    }
+    l.c.head = "AAAAAAAABBBBBBBB".into();
+    l.c.approved_head = "aaaaaaaabb".into();
+    assert!(
+        l.approved_head().is_ok(),
+        "the forge's case is not the pin's"
+    );
+}
+
+/// A merge-up this run pushed moves the pin to the head it pushed, in the words a fresh run lands with, so the run's
+/// own push is never read as one after the human's yes (code review of ar-12395).
+#[test]
+fn a_pushed_merge_up_carries_the_pin_to_the_pushed_head() {
+    let s = Script::new();
+    let mut l = scripted(&s, "");
+    l.argv = ["42", "--head", "aaaaaaaabb", "--item", "cap"]
+        .map(String::from)
+        .to_vec();
+    l.c.approved_head = "aaaaaaaabb".into();
+    l.carry_pin();
+    let pushed = l.here();
+    assert_eq!(l.argv[2], pushed);
+    assert_eq!(l.c.approved_head, pushed.to_lowercase());
+    l.c.head = pushed.clone();
+    l.state = "OPEN".into();
+    assert!(l.approved_head().is_ok());
+    // No pin, nothing carried.
+    l.c.approved_head.clear();
+    l.argv = ["42"].map(String::from).to_vec();
+    l.carry_pin();
+    assert!(l.c.approved_head.is_empty() && l.argv == ["42"]);
+}
+
+/// The item's merge ask at the pinned head moves with the pin, so a run that stops before it merges leaves dispatch an
+/// approved head; one recorded at another head is not this yes and stays (code review of ar-12395).
+#[test]
+fn a_pushed_merge_up_moves_the_items_merge_ask_at_the_pinned_head_only() {
+    for (at, sets) in [("AAAAAAAABB", 1), ("cccccccccc", 0)] {
+        let s = Script::new();
+        let it = format!(r#"{{"merge_ask":"a1 {at}"}}"#);
+        s.ok("agent-queue show cap --json", &it)
+            .ok("agent-queue set cap", "");
+        let mut l = scripted(&s, "");
+        l.c.item = "cap".into();
+        l.c.approved_head = "aaaaaaaabb".into();
+        l.carry_pin();
+        let moved = format!("agent-queue set cap merge_ask=a1 {}", l.here());
+        assert_eq!(s.count(&moved), sets, "{at}: {:?}", s.log());
+        assert_eq!(s.count("agent-queue set"), sets, "{at}: {:?}", s.log());
+    }
+}

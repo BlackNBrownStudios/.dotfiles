@@ -2,7 +2,7 @@
 //! (first-run done), and `~/.claude/plans` is a link to `_live` in the plans store.
 
 use super::accounts::Ctx;
-use crate::deploy::{is_link, present};
+use crate::fs_path::{is_link, present, readlink_f};
 use fleet_base::clock;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -34,22 +34,6 @@ const SHARED: [&str; 16] = [
 /// Shared dirs keyed by pid: an account's own copy is merged into main, not parked, since its files
 /// belong to sessions running right now and pids cannot collide.
 const MERGE: [&str; 1] = ["sessions"];
-
-/// `readlink -f`: every link followed; the last part may be missing.
-pub fn readlink_f(p: &Path) -> Option<PathBuf> {
-    if let Ok(c) = p.canonicalize() {
-        return Some(c);
-    }
-    let mut p = p.to_path_buf();
-    for _ in 0..40 {
-        // mechanism: the kernel's own link-hop limit (MAXSYMLINKS)
-        match fs::read_link(&p) {
-            Ok(t) => p = p.parent().map_or(t.clone(), |d| d.join(&t)),
-            Err(_) => break,
-        }
-    }
-    Some(p.parent()?.canonicalize().ok()?.join(p.file_name()?))
-}
 
 /// `ln -sfn target at`: the link replaces whatever non-dir is at `at`.
 pub(crate) fn link_over(target: &Path, at: &Path) -> std::io::Result<()> {
@@ -732,14 +716,5 @@ mod tests {
         );
         assert!(!is_link(root.join("p/c.md")));
         assert!(!is_link(root.join("_archive/a.md")));
-    }
-
-    #[test]
-    fn readlink_f_resolves_a_missing_last_part_and_a_dangling_link() {
-        let s = Scratch::new("readlink");
-        assert_eq!(readlink_f(&s.0.join("x")).unwrap(), s.0.join("x"));
-        symlink(s.0.join("target"), s.0.join("l")).unwrap();
-        assert_eq!(readlink_f(&s.0.join("l")).unwrap(), s.0.join("target"));
-        assert_eq!(readlink_f(&s.0.join("no/such/x")), None);
     }
 }

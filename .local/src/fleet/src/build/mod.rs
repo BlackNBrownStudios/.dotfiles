@@ -16,7 +16,7 @@ mod tests;
 
 pub use queue::{claim, take, Ask, Ticket, Turn};
 
-use crate::dispatch::sys::USER_SCOPE;
+use crate::child::USER_SCOPE;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;

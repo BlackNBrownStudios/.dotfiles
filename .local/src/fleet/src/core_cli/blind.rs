@@ -16,7 +16,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{print_lines, usage};
+use super::usage;
+use crate::print_lines;
 use agent_core::forge::remote::git_cmd;
 use agent_core::session::{home, subagent_transcript_in};
 use fleet_base::ere::{re_quote, Ere};

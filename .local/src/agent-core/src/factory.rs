@@ -35,6 +35,7 @@ pub const GATES: &[&str] = &[
     "subtract",
     "deploy-cmd",
     "dups",
+    "comeback",
     CHECKS,
     "overlay",
     "protected",

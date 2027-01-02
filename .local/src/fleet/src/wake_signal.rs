@@ -15,7 +15,7 @@
 //!
 //! Never fails and never waits: a wake that is not written is read by the next timed pass.
 
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::{env_set, hosts};
 use agent_core::files::report_write;
 use fleet_base::clock::{self, local_iso};
@@ -56,6 +56,22 @@ pub fn wake(why: &str) {
     if let Some(d) = live().then(dir).flatten() {
         wake_in(&d, why);
     }
+}
+
+/// A lifted hold starts back what it held: the wake, and a touch of fleet-dispatch's promote wake
+/// (DISPATCH_PROMOTE_WAKE, else the notes state's board.changed), which fleet-promote.path watches, so the board
+/// rows it readies are promoted now. Best effort, as the wake is.
+pub fn wake_release(why: &str) {
+    wake(why);
+    let f = agent_core::paths::state_dir("DISPATCH_PROMOTE_WAKE", "notes/board.changed");
+    if let Some(d) = f.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    let _ = File::options()
+        .create(true)
+        .append(true)
+        .open(&f)
+        .and_then(|w| w.set_modified(std::time::SystemTime::now()));
 }
 
 fn wake_in(dir: &Path, why: &str) {

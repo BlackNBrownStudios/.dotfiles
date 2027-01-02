@@ -4,8 +4,9 @@
 //! already finished ok. set and move ask some of them too. Each answer is the line the bash said,
 //! word for word, and the exit it left with.
 
-use super::owners::{self, Ask, Item};
+use super::owners::{self, Ask};
 use super::{hold, store};
+use crate::queue_item::Item;
 use crate::row_tags;
 use fleet_base::clock;
 use fleet_base::json::Value;

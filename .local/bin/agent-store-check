@@ -7,7 +7,7 @@
   agent-store-check list             each store: its writers, synced or local, what it holds
 
 The registry .config/agent-stores/stores.json names every store (a top-level entry of ~/.agent),
-its writer and what it holds; `agent-core store dir`, .local/lib/agent-store.sh (store_dir), .local/lib/agent_store.py
+its writer and what it holds; `agent-core store dir`, .local/lib/agent_store.py (store_dir)
 and agent-core's `store` module resolve a name against it. `check` runs every part unless some are named:
   --registry  each entry says what it holds and names its writer (`writer`, or `writers`, a list
               that is debt when it is not one file): a repo path that exists, `private:<path>` in
@@ -17,8 +17,7 @@ and agent-core's `store` module resolve a name against it. `check` runs every pa
               `store::dir`, `store::env_dir`, `store::under`, `store_write_dir!`) is in the
               registry; those resolvers panic on a name it lacks, so this is their check, and a
               call to `store::path`, `env_dir` or `under` with a name that is not a literal fails
-  --writes    each write-mode call with a literal name (`store dir <name> --write`
-              after agent-core, `store_dir <name> --write`,
+  --writes    each write-mode call with a literal name (`agent-core store dir <name> --write`,
               `store_dir("<name>", write=True)`, `store_write_dir!("<name>")`) is in a file the
               store's writer(s) name, matched as the helpers match it at runtime (the path ends in
               the writer); the helpers refuse any other caller (exit 3, StoreError, Err), so this
@@ -68,7 +67,7 @@ from shell_writes import NAME, store_writes  # noqa: E402
 
 REGISTRY_REL = ".config/agent-stores/stores.json"
 # The helpers are the files allowed to spell the home; this check spells it in its patterns.
-HELPERS = {".local/lib/agent-store.sh", ".local/lib/agent_store.py", ".local/src/agent-core/src/store.rs", ".local/bin/agent-store-check"}
+HELPERS = {".local/lib/agent_store.py", ".local/src/agent-core/src/store.rs", ".local/bin/agent-store-check"}
 # Data the harness matches literally, so it cannot call a helper: a Claude Code permission rule is a
 # path glob. Its store names still count for --names; only the --paths count skips it.
 LITERAL = {".claude/fleet/settings.json"}
@@ -96,7 +95,6 @@ PANICS = {"path", "env_dir", "under"}
 # The write-mode calls of the shell and Python helpers, with a literal store name; agent-core's
 # store_write_dir! is read by RESOLVER_RE.
 WRITE_RES = [
-    re.compile(r"""\bstore_dir\s+(["']?)""" + NAME + r"""\1\s+--write(?![\w=-])"""),
     re.compile(r"""store\s+dir\s+(["']?)""" + NAME + r"""\1\s+--write(?![\w=-])"""),
     re.compile(r"""\bstore_dir\(\s*(?:name\s*=\s*)?(["'])""" + NAME + r"""\1\s*,\s*(?:write\s*=\s*)?True\s*,?\s*\)"""),
 ]

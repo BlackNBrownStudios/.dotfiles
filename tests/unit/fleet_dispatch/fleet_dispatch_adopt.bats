@@ -141,7 +141,7 @@ gh_head() {
   git -C "$SANDBOX/repos/game" remote add origin https://git.example.test/o/game.git
   project game beta "$SANDBOX/repos/game"
   export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
-  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  export FORGEJO_TOKEN=sekret-token
   stub curl-fj 'cat >/dev/null; echo "[{\"filename\":\".github/workflows/ci.yml\"}]"'
   stub gh 'case "$*" in "api repos/o/game/pulls/12/files "*) echo .github/workflows/ci.yml ;; *) exit 1 ;; esac'
   run dispatch_store workflow-scope --pr 12 <<<'{"slug":"fj","project":"game","tags":"docs"}'
@@ -172,7 +172,7 @@ gh_head() {
   git -C "$SANDBOX/repos/game" remote add forgejo https://git.example/o/game.git
   project game beta "$SANDBOX/repos/game"
   export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example
-  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  export FORGEJO_TOKEN=sekret-token
   : > "$SANDBOX/prs.jsonl"
   local h=fedcba9876543210fedcba9876543210fedcba98
   PR_HEAD=$h stranded git.example/o/game#9 SUCCESS UNKNOWN https://git.example/o/game/pulls/9

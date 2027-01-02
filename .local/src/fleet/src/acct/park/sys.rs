@@ -2,17 +2,17 @@
 //! usage ranking and the audit and chain records. The audit line goes through `agent_core::audit`
 //! and the chain record through `queue::itemevent`; the bash libs other tools share (tmux-pane,
 //! tmux-servers) are run as programs, so each stays the one home of its own logic, and
-//! The launch environment is computed once (`core_cli::telemetry::sourced`); the wake budget is agent_core::wake.
+//! The launch environment is computed once (`telemetry::sourced`); the wake budget is agent_core::wake.
 
 use super::text::{dialog_choice, Dest, Shell};
 use crate::acct::accounts::{stdout_utf8, Ctx};
 use crate::acct::{core, launch};
-use crate::core_cli::telemetry;
 use crate::dispatch_conf::{fleet_started, Conf};
 use crate::env_set;
 use crate::procs::ppid_of;
 use crate::queue;
 use crate::store::text::cut;
+use crate::telemetry;
 use agent_core::account::env_of;
 use agent_core::files::{flock_within, Mode};
 use fleet_base::json::{self, or_empty as field, Value};

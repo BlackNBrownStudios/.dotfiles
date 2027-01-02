@@ -35,6 +35,7 @@ use super::lists::{self, How, Sel};
 use super::order::{self, Counts};
 use super::reads::{locked, print, setting};
 use super::{admit, items, owners};
+use crate::queue_item::Item;
 use agent_core::admission::Table;
 use fleet_base::clock;
 use fleet_base::json::Value;
@@ -371,8 +372,8 @@ pub fn owner_check(args: &[String]) -> i32 {
 
 /// owner-check's lines for `items`: the first owner of the first owned ask, or with --all each
 /// owner of any ask once, PR owners ranked together (owners.rs `rank_key`), as the module says.
-fn owned(items: &[owners::Item], q: &OwnerAsks) -> Result<Vec<String>, String> {
-    let mut all: Vec<(&str, &owners::Item)> = Vec::new();
+fn owned(items: &[Item], q: &OwnerAsks) -> Result<Vec<String>, String> {
+    let mut all: Vec<(&str, &Item)> = Vec::new();
     for (kind, value) in &q.asks {
         let ask = owners::Ask {
             kind,

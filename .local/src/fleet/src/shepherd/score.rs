@@ -45,6 +45,11 @@ pub fn conversation(id: &str, since: i64) -> String {
     let Some(all) = crate::ask::session::transcript(id).and_then(|tp| entries(&tp)) else {
         return String::new();
     };
+    talk(&all, since)
+}
+
+/// [`conversation`] over a pass's transcript entries.
+fn talk(all: &[Value], since: i64) -> String {
     let kept: Vec<(bool, String, i64)> = all
         .iter()
         .filter_map(|e| {
@@ -242,5 +247,81 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tool_log(&tp), "tool:Bash\ndone\n");
+    }
+
+    fn entry(kind: &str, origin: &str, at: &str, text: &str) -> Value {
+        fleet_base::json::parse(&format!(
+            r#"{{"type":"{kind}","turnOrigin":"{origin}","timestamp":"2026-12-01T10:{at}:00.000Z","message":{{"content":[{{"type":"thinking","text":"no"}},{{"type":"text","text":"{text}"}}]}}}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_talk_starts_at_the_second_human_turn_and_keeps_each_last_answer() {
+        let sweep = [
+            entry("user", "human", "00", "/fleet-lead pass"),
+            entry("assistant", "", "01", "swept"),
+            entry("user", "tool", "02", "a tool result"),
+        ];
+        assert_eq!(talk(&sweep, 0), "", "nobody talked to it");
+        let mut all = sweep.to_vec();
+        all.extend([
+            entry("user", "human", "10", "why?"),
+            entry("assistant", "", "11", "looking"),
+            entry("assistant", "", "12", "because"),
+            entry("user", "human", "20", "ok"),
+        ]);
+        assert_eq!(
+            talk(&all, 0),
+            "## The human\n\nwhy?\n\n## The pass answered\n\nbecause\n\n## The human\n\nok"
+        );
+        let since = fleet_base::clock::jq_epoch("2026-12-01T10:10:00.000Z").unwrap();
+        assert_eq!(
+            talk(&all, since),
+            "## The pass answered\n\nbecause\n\n## The human\n\nok"
+        );
+    }
+
+    #[test]
+    fn an_entry_that_does_not_parse_makes_the_transcript_unread() {
+        let s = Scratch::new("shep-entries");
+        let tp = s.0.join("t.jsonl");
+        std::fs::write(&tp, "{\"a\":1}\n\n{\"a\":2}\n").unwrap();
+        assert_eq!(entries(&tp).map(|e| e.len()), Some(2));
+        std::fs::write(&tp, "{\"a\":1}\nnot json\n").unwrap();
+        assert!(entries(&tp).is_none());
+    }
+
+    #[test]
+    fn a_pass_ended_when_its_transcript_was_last_written() {
+        let s = Scratch::new("shep-ended");
+        let tp = s.0.join("t.jsonl");
+        std::fs::write(&tp, "").unwrap();
+        let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&tp)
+            .and_then(|f| f.set_modified(then))
+            .unwrap();
+        assert_eq!(ended(Some(&tp)), 1_700_000_000);
+        assert!(ended(None) > 1_700_000_000);
+        assert!(ended(Some(&s.0.join("gone"))) > 1_700_000_000);
+    }
+
+    #[test]
+    fn an_entry_says_its_string_or_its_text_parts_and_an_id_is_named_by_eight() {
+        let text = |content: &str| {
+            let e = format!(r#"{{"message":{{"content":{content}}}}}"#);
+            said(&fleet_base::json::parse(&e).unwrap())
+        };
+        assert_eq!(text(r#""plain""#), "plain");
+        assert_eq!(
+            text(
+                r#"[{"type":"text","text":"a"},{"type":"tool_use","text":"x"},{"type":"text","text":"b"}]"#
+            ),
+            "a\nb"
+        );
+        assert_eq!(text("null"), "");
+        assert_eq!((short("0123456789"), short("ab")), ("01234567", "ab"));
     }
 }

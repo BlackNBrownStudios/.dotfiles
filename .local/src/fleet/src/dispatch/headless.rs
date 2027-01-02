@@ -13,11 +13,11 @@ use super::key_text;
 use super::marks::set;
 use super::mergeask::short;
 use super::op::{item, text_out, Ops};
-use super::stage::plan_land_args;
 use super::stuck::stood;
 use super::sys::{self, forge_pr, is_repo_ref, logline, pr_dir, split_ref};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
+use crate::land::stage::plan_land_args;
 use fleet_base::clock;
 use fleet_base::json::Value;
 
@@ -275,7 +275,7 @@ fn start(
         let what = "its headless_land stamp did not write";
         return failed_start(slug, it, pr, (h, retry), "stamp", what);
     }
-    if !dispatch_land(unit, pr, slug, it) {
+    if !dispatch_land(unit, (pr, head), slug, it) {
         let what = format!("systemd-run --user --unit {unit} failed");
         return failed_start(slug, it, pr, (h, retry), "start", &what);
     }
@@ -463,8 +463,9 @@ fn held_back(slug: &str, it: &Value, pr: &str, h: &str, held: &Held) -> Land {
 /// (.config/shape-grow/coupling.conf): the transient user service `unit`, which returns once it started,
 /// so it outlives the pass's oneshot unit, which kills its cgroup at exit. It runs from /, so agent-land
 /// works from the mapped clone, with this PATH and none of the caller's session variables, so a pass run
-/// by hand from a session claims nothing for it.
-fn dispatch_land(unit: &str, pr: &str, slug: &str, it: &Value) -> bool {
+/// by hand from a session claims nothing for it. A PR the human approved at `head` (brief::merge_approved)
+/// lands pinned to it with `--head`, so a push after their yes is refused unmerged (ar-12395).
+fn dispatch_land(unit: &str, (pr, head): (&str, &str), slug: &str, it: &Value) -> bool {
     let (repo, n) = split_ref(pr);
     let path = format!(
         "--setenv=PATH={}",
@@ -489,6 +490,9 @@ fn dispatch_land(unit: &str, pr: &str, slug: &str, it: &Value) -> bool {
         "--item",
         slug,
     ];
+    if super::brief::merge_approved(it, head).is_some() {
+        w.extend(["--head", head]);
+    }
     w.extend(plan.iter().map(String::as_str));
     run(&w, &Opt::silent()).ok()
 }

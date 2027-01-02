@@ -29,8 +29,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::{field, keep_ours, lines_of, merge_file, read, Ctx};
+use super::{keep_ours, lines_of, merge_file, read, Ctx};
 use crate::text::records;
+use agent_core::line_value;
 
 /// The driver: 0 with the merge in `ours`, 1 a conflict.
 pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> i32 {
@@ -38,11 +39,8 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
         return i32::from(std::fs::write(ours, m).is_err());
     }
     let (bt, ot, tt) = (read(base), read(ours), read(theirs));
-    let (b, o, t) = (
-        field(&bt, "status"),
-        field(&ot, "status"),
-        field(&tt, "status"),
-    );
+    let status = |t: &str| line_value(t, "status").to_string();
+    let (b, o, t) = (status(&bt), status(&ot), status(&tt));
     let take_theirs = || {
         i32::from(
             std::fs::read(theirs)

@@ -53,6 +53,7 @@
 //! Exit: 0 done; 64 a call.
 
 use super::cli::QueueCall;
+use crate::queue_item::Item;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
@@ -614,14 +615,14 @@ fn weight_for(reg: Option<&Registry>, r: &Read1) -> String {
 /// JSON drops them from what it owns as `owner-check` does.
 fn awaits_of(r: &Read1, dir: &str, after: &str) -> String {
     let f = |k: &str| r.first(k).to_string();
-    let it = owners::Item {
+    let it = Item {
         state: "queued".into(),
         after: after.into(),
         title: f("title"),
         pr: f("pr"),
         open_pr: f("open_pr"),
         task: r.task.clone(),
-        ..owners::Item::default()
+        ..Item::default()
     };
     owners::awaits(Path::new(dir), &it).join(" ")
 }
@@ -912,6 +913,22 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
     })
 }
 
+/// chain_row_key: the key of the board row the item works, its row: else a from: board:, past
+/// the profile; empty for none.
+pub fn row_key(it: &Value) -> String {
+    let row = fleet_base::json::key_text(it, "row");
+    let row = if row.is_empty() {
+        fleet_base::json::key_text(it, "from")
+            .strip_prefix("board:")
+            .unwrap_or("")
+            .to_string()
+    } else {
+        row
+    };
+    row.split_once(':')
+        .map_or(row.clone(), |(_, k)| k.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1140,5 +1157,17 @@ mod tests {
         assert!(o
             .to_json()
             .starts_with(r#"{"a":"3","b":"2","weight":null,"state":"done""#));
+    }
+
+    #[test]
+    fn the_row_key_is_the_row_else_the_board_source_past_its_profile() {
+        let it = |s: &str| fleet_base::json::parse(s).unwrap();
+        assert_eq!(row_key(&it(r#"{"row":"agent-runtime:ar-1"}"#)), "ar-1");
+        assert_eq!(
+            row_key(&it(r#"{"from":"board:agent-runtime:ar-2"}"#)),
+            "ar-2"
+        );
+        assert_eq!(row_key(&it(r#"{"from":"auto:adopt"}"#)), "");
+        assert_eq!(row_key(&Value::obj(vec![])), "");
     }
 }

@@ -152,7 +152,7 @@ fn released(ctx: &Ctx, resource: &str, reason: &str, note: &str) {
     // A lifted hold is what held starts back: wake dispatch rather than wait for the timer, and,
     // when another machine holds the fleet lease, have it pull the release (a kick skips itself
     // off the holder).
-    crate::ask::sys::dispatch_release_wake(&format!("agent-hold release {resource}"));
+    crate::wake_signal::wake_release(&format!("agent-hold release {resource}"));
     if crate::store::shared(&ctx.root) {
         crate::wake_signal::release_holder();
     }
@@ -176,14 +176,10 @@ fn released(ctx: &Ctx, resource: &str, reason: &str, note: &str) {
 fn end_hold(f: &Path, resource: &str, was: &str, note: &str) -> Option<String> {
     let under = crate::base64::decode(&field(f, "under"))
         .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .filter(|t| super::text::field_of(t, "resource") == resource)
+        .filter(|t| agent_core::line_value(t, "resource") == resource)
         .filter(|t| {
-            let u = super::text::field_of(t, "until");
-            !super::text::expired_at(
-                &u,
-                fleet_base::clock::epoch_of(&u),
-                fleet_base::clock::now(),
-            )
+            let u = agent_core::line_value(t, "until");
+            !super::text::expired_at(u, fleet_base::clock::epoch_of(u), fleet_base::clock::now())
         });
     if let Some(text) = under {
         if super::write::replace(f, &text).is_ok() {

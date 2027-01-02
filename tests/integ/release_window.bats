@@ -17,7 +17,7 @@ setup() {
   STEPS_BIN="$REPO_ROOT/.local/bin/agentctl-steps"
   export PATH="$SANDBOX/bin:$REPO_ROOT/.local/bin:$PATH"
   export FX="$SANDBOX/fx" AGENTCTL_NAME=release-window AGENTCTL_INBOX="$SANDBOX/inbox"
-  export AGENT_PROOF_LIB="$REPO_ROOT/.local/lib/agent-proof.sh" RELEASE_CUT_NOW=2026-11-20T22:30
+  export RELEASE_CUT_NOW=2026-11-20T22:30
   mkdir -p "$FX" "$AGENTCTL_INBOX"
 
   # The game's repo: origin is on GitHub by its URL, and ssh serves it from a local bare repo.

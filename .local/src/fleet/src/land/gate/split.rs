@@ -1,8 +1,8 @@
 //! An item split over several PRs. settle_prior sees only the PRs an item records, and a full landing closes the item,
 //! which frees every item held after: it. So before it, an open PR in any repo of this PR's owner whose body names the
 //! item (its first "Item:" line, as own_item reads it) refuses the landing as a recorded one does: the item is split, so
-//! this PR lands --partial and that one closes it. A re-run that records a merged PR is refused too, since recording it in
-//! full closes the item the same way. Why: ar-2653 closed on public #2278 while private #949, naming it, was open and
+//! this PR lands --partial and that one closes it. A PR that is merged already cannot be held back, so the gate hands its
+//! siblings back and the run records it as that partial landing (`order.rs` split_gate). Why: ar-2653 closed on public #2278 while private #949, naming it, was open and
 //! unrecorded, freeing an after: hold early (2026-11-17, ar-2665). The search (open_prs) reads GitHub's index (a PR opened
 //! under a minute ago may not be in it yet; on a spent GraphQL budget the gh wrapper waits for its reset, ar-6683) and
 //! lists the owner's open Forgejo PRs, which GitHub cannot see. Then the PRs the item's plan names with no "Item:" line,
@@ -16,9 +16,10 @@ use crate::land::open_prs::{self, Live};
 use fleet_base::json::Value;
 
 // gate: al-split-gate
-pub fn gate(c: &Ctx) -> Gate {
+/// The open PRs naming the item that a landing of an already MERGED PR leaves to land; for an unmerged one they refuse it.
+pub fn gate(c: &Ctx, merged: bool) -> Gate<Vec<String>> {
     if c.partial || c.nwo().is_none() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let item = &c.item;
     let hits = naming(c, None).or_else(|e| {
@@ -26,10 +27,15 @@ pub fn gate(c: &Ctx) -> Gate {
         // gate: al-split-gate
         die(search_failed(item, &e))
     })?;
+    let open = others(c, &hits);
+    if merged && !open.is_empty() {
+        return Ok(open);
+    }
     // gate: al-split-gate
-    stop(c, &others(c, &hits), &format!("names {item}"))?;
+    stop(c, &open, &format!("names {item}"))?;
     plan_prs(c, &hits)?;
-    pair::gate(c)
+    pair::gate(c)?;
+    Ok(Vec::new())
 }
 
 /// Why a full landing stops when the search for open PRs naming ITEM failed with E: nothing is touched.
@@ -373,7 +379,7 @@ mod tests {
             item: "ship".into(),
             ..Ctx::default()
         };
-        assert!(gate(&c).is_ok());
+        assert_eq!(gate(&c, false), Ok(Vec::new()));
     }
 
     /// ar-7279: a failed search (GitHub's rate limit on a Forgejo landing) stops the landing, touching nothing.

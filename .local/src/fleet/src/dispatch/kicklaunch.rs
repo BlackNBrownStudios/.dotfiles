@@ -837,14 +837,14 @@ fn start_item_done(pass: &mut Pass, pick: &RoundPick, rc: i32, cause: &str) -> R
             item_skip(pass, &pick.it, "live", slug, "")?;
         }
         // Its hold:<resource> went pending after the pick: a planned wait, not a failed launch (ar-8741).
-        // rc 4: the start found the item's PR merged (startload.rs MERGED), its close waiting on a land the start
-        // does not run: no session starts on it and no launch failed (ar-12558).
+        // rc 4: the start found the item's PR merged (startload.rs MERGED) or approved at its head, which lands
+        // headless (approved_landing): no session starts on it and no launch failed (ar-12558, ar-12395).
         4 | 7 => {
             pass.round.late_held += 1;
             let w = if rc == 7 {
                 "its hold, set after the pick"
             } else {
-                "a merged PR whose close lands elsewhere"
+                "a PR that lands or closes with no session"
             };
             say(
                 sys::TOOL,

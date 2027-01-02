@@ -103,9 +103,15 @@ pub fn last_working(ctx: &Ctx) -> bool {
         return false;
     }
     let st = stats::Reader::new(ctx.ledger.clone()).status(&pass.id);
-    match st.as_str() {
+    let age = (sys::now() - pass.start.parse().unwrap_or(0)) / 60;
+    still_at_it(&st, age, ctx.pass_max_min)
+}
+
+/// Whether a pass of this claude status and age in minutes is still working.
+fn still_at_it(st: &str, age: i64, max: i64) -> bool {
+    match st {
         "idle" | "gone" => false,
-        "unknown" => (sys::now() - pass.start.parse().unwrap_or(0)) / 60 < ctx.pass_max_min,
+        "unknown" => age < max,
         _ => true,
     }
 }
@@ -472,5 +478,104 @@ mod tests {
             Some("2 due, none urgent, last pass 5m ago")
         );
         assert_eq!(no_pass_why(&c, &u, "watch: a\n"), None, "urgent");
+    }
+
+    #[test]
+    fn a_pass_is_at_it_unless_idle_or_gone_and_an_unread_one_only_while_young() {
+        assert!(!still_at_it("idle", 1, 30));
+        assert!(!still_at_it("gone", 1, 30));
+        assert!(still_at_it("busy", 300, 30));
+        assert!(still_at_it("unknown", 29, 30));
+        assert!(!still_at_it("unknown", 30, 30));
+    }
+
+    #[test]
+    fn with_no_pass_recorded_none_is_working() {
+        let s = Scratch::new("shep-nolast");
+        assert!(!last_working(&ctx(&s.0)));
+    }
+
+    #[test]
+    fn a_line_the_debounce_may_hold_pages_that_much_later() {
+        let s = Scratch::new("shep-unhandled-min");
+        let c = ctx(&s.0);
+        let u = Ere::new(&stats::urgent_re());
+        assert_eq!(unhandled_min(&c, &u, "watch: a"), 60);
+        assert_eq!(unhandled_min(&c, &u, "finding: a"), 75);
+    }
+
+    #[test]
+    fn a_pass_starts_one_tick_slack_before_the_debounce_ends() {
+        let s = Scratch::new("shep-slack");
+        let mut c = ctx(&s.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        let u = Ere::new(&stats::urgent_re());
+        let held = |c: &Ctx, age_min: i64| {
+            let start = sys::now() - age_min * 60;
+            std::fs::write(c.ledger.join(".pass"), format!("id {start} 1 %1\n")).unwrap();
+            no_pass_why(c, &u, "finding: a\n").is_some()
+        };
+        assert!(held(&c, 13));
+        assert!(!held(&c, 14));
+        c.debounce_min = 2;
+        c.tick_slack_min = 9;
+        assert!(held(&c, 0), "the slack is at most half the debounce");
+        assert!(!held(&c, 1));
+    }
+
+    #[test]
+    fn a_line_left_again_adds_to_its_own_streak_and_nothing_owed_ends_them() {
+        let s = Scratch::new("shep-streak");
+        let c = ctx(&s.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        let u = Ere::new(&stats::urgent_re());
+        let file = c.ledger.join(".unhandled");
+        let owed = |keys: &[&str]| Tally {
+            owed: keys.iter().map(|k| format!("unhandled: {k}")).collect(),
+            owed_keys: keys.iter().map(|k| k.to_string()).collect(),
+            ..Tally::default()
+        };
+        count_unhandled(&c, &u, &owed(&["finding: a", "finding: b"]), false);
+        count_unhandled(&c, &u, &owed(&["finding: b", "finding: c"]), false);
+        let streaks = "finding: b\t2\nfinding: c\t1\n";
+        assert_eq!(sys::slurp(&file), streaks);
+        std::fs::write(c.ledger.join(".pass"), format!("id {} 1 %1\n", sys::now())).unwrap();
+        count_unhandled(&c, &u, &owed(&["finding: b"]), false);
+        assert_eq!(
+            sys::slurp(&file),
+            streaks,
+            "a check the debounce holds counts nothing"
+        );
+        count_unhandled(&c, &u, &owed(&[]), true);
+        assert_eq!(
+            sys::slurp(&file),
+            streaks,
+            "a working pass may yet reach them"
+        );
+        count_unhandled(&c, &u, &owed(&[]), false);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_working_passs_lines_come_back_plain_with_their_first_seen_time() {
+        let s = Scratch::new("shep-early");
+        let c = ctx(&s.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        std::fs::write(&c.functions, "lead\tfleet-lead\t*\tVerb: pass\n").unwrap();
+        let t = Table::read(&c.functions).unwrap();
+        let u = Ere::new(&stats::urgent_re());
+        let now = sys::now();
+        std::fs::write(c.ledger.join(".handed"), format!("finding: a\t{now}\n")).unwrap();
+        std::fs::write(c.ledger.join(".due"), "finding: a\tx\t77\tfinding: a\n").unwrap();
+        let due = ["finding: a".to_string()];
+        let early = tally(&c, &t, &u, &due, now, true);
+        assert_eq!((early.out.len(), early.owed.len()), (1, 0));
+        assert_eq!(early.rows, "finding: a\tfleet-lead\t77\tfinding: a\n");
+        let late = tally(&c, &t, &u, &due, now, false);
+        assert_eq!((late.out.len(), late.owed.len()), (0, 1));
+        assert_eq!(
+            late.rows,
+            "finding: a\tfleet-lead\t77\tunhandled: finding: a\n"
+        );
     }
 }

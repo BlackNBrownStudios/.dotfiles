@@ -73,7 +73,7 @@ pub(crate) fn stop_fire(sid: &str, project: &str, failed: bool) {
 )]
 fn fire_in(spin: &Path, sid: &str, project: &str, failed: bool) {
     let stale = |n: &str| n.ends_with(".request") || n.ends_with(".fired");
-    crate::stop_hook::prune(spin, stale, crate::stop_hook::DAY);
+    crate::prune(spin, stale, crate::DAY);
     let sentinel = spin.join(format!(
         "{}.request",
         if sid.is_empty() { project } else { sid }
@@ -117,7 +117,7 @@ pub(crate) fn project() -> String {
                 .map(|d| d.to_string_lossy().into_owned())
                 .unwrap_or_default()
         });
-    crate::core_cli::project::for_path(crate::registry().as_ref(), &dir)
+    crate::project::for_path(crate::registry().as_ref(), &dir)
 }
 
 /// The tmux argv as `<tm...> <args...>`, its stderr dropped; stdout trimmed of its newline.

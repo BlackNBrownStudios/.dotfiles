@@ -254,7 +254,7 @@ fn s1() -> Sess {
     )
 }
 
-fn costs() -> Costs {
+pub(super) fn costs() -> Costs {
     let live = Day {
         date: crate::spend_history::LIVE.into(),
         ..day("", vec![s1()])

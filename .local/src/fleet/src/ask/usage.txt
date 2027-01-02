@@ -142,7 +142,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       changes. A verdict whose `settled_by` names an older ask
                                       on the same question joins it (README "Asks that settle themselves")
   agent-ask check <id> '<command>'   give a pending ask its check, the proof that what it asks
-                                      for is done, and answer it at once when it passes here
+                                      for is done, and answer it at once when it passes here;
+                                     one with options refuses a check that passes already
   agent-ask assume-due                answer every armed ask whose wait has passed, once it
                                       re-checks, and every ask whose check passes on its
                                       host; judge once more one ask whose judge
@@ -168,7 +169,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       --propose files each as one agent-propose, which on accept
                                       queues the standing-orders.conf row. assume-due runs it hourly
   agent-ask batch [--take]            the daily Decisions batch: list today's (an ask stays in each day's
-                                      batch until answered) and the oldest unqueued plans, or with --take
+                                      batch until answered), the judge's answers against an earlier one of
+                                      the human's (to reverse) and the oldest unqueued plans, or with --take
                                       answer its asks with their recommendations (a plan is never taken)
                                       (ask/due.rs batch; README, "The daily Decisions batch")
   agent-ask trace <id> [--json]       the ask's Full log: its timeline, the judge's call line

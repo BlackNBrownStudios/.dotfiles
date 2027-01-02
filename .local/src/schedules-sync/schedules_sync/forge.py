@@ -16,11 +16,9 @@ from .config import (
     FJ_DOWN,
     FJ_GATE_TRIES,
     FJ_GATE_WAIT,
-    FORGEJO_ENTRY,
     FORGEJO_TOKEN_BIN,
     GH,
     GH_CALL_TIMEOUT_S,
-    RBW,
 )
 
 
@@ -128,12 +126,11 @@ FJ_TOKEN = []
 
 
 def fj_token():
-    """forgejo-token's answer (FORGEJO_TOKEN, a worker's token file, else the rbw entry), read once per pass;
+    """forgejo-token's answer (FORGEJO_TOKEN, else the bot's token file), read once per pass;
     "" when none answers, with forgejo-token's own reason in FJ_TOKEN[1]."""
     if not FJ_TOKEN:
-        env = dict(os.environ, FORGEJO_TOKEN_RBW=RBW, FORGEJO_TOKEN_ENTRY=FORGEJO_ENTRY)
         try:
-            p = subprocess.run([FORGEJO_TOKEN_BIN], capture_output=True, text=True, env=env,
+            p = subprocess.run([FORGEJO_TOKEN_BIN], capture_output=True, text=True,
                                timeout=GH_CALL_TIMEOUT_S)
             tok, why = p.stdout.strip(), p.stderr.strip()
         except OSError as e:

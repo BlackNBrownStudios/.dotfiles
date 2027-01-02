@@ -88,7 +88,12 @@ pub fn ticked(conf: &Conf, me: &str, live: &[Value]) -> Option<Shown> {
     if !doc.at("unreadable").items().is_empty() {
         return None;
     }
-    Some(close_self(conf, me, live)).filter(|s| s.code == 0)
+    only_now(close_self(conf, me, live))
+}
+
+/// The verdict when it says now, the one word `ticked` takes from a row up to a tick old.
+fn only_now(s: Shown) -> Option<Shown> {
+    (s.code == 0).then_some(s)
 }
 
 /// What will wake session `me` by itself, in words, from the transcript and start its `live` row names.
@@ -196,8 +201,7 @@ fn pr_now(
             false => Ok((row, None)),
         };
     }
-    let cell = usize::from(by_number); // a store row's branch, then its number
-    let Some(found) = rows.iter().find(|r| fleet_base::field(r, cell) == key) else {
+    let Some(found) = store_row(&rows, by_number, &key) else {
         return Ok((row, None));
     };
     // A branch name can be reused: the PR found by it is this work's only when its head is in HEAD.
@@ -206,6 +210,12 @@ fn pr_now(
     }
     let open = (fleet_base::field(found, 2) == "OPEN").then(|| found.clone());
     Ok((settled(row, found, by_number, &conf.rule()?)?, open))
+}
+
+/// The store's row of PR number `key`, or of the newest PR of branch `key`.
+fn store_row<'a>(rows: &'a [String], by_number: bool, key: &str) -> Option<&'a String> {
+    let cell = usize::from(by_number); // a store row's branch, then its number
+    rows.iter().find(|r| fleet_base::field(r, cell) == key)
 }
 
 /// `row` once its PR reads as the store row `found`: a MERGED or CLOSED one replaces the row's open-PR and
@@ -271,9 +281,8 @@ fn items_now(mut row: Value, me: &str) -> Value {
     let host = hosts::this_host();
     let mut b = blockers(&row);
     b.retain(|b| {
-        let Some(slug) = item_of(b) else { return true };
-        let shown = crate::queue::TOOL.call(&["show", slug, "--json"]).run();
-        json::parse(&shown.out).is_none_or(|item| runs_here(&item, &host, me))
+        let show = |slug: &str| crate::queue::TOOL.call(&["show", slug, "--json"]).run().out;
+        still_held(b, &host, me, show)
     });
     if b.iter().any(|b| close::ask_item(b).is_some()) {
         let open = agent_core::asks::pending_all(&agent_core::asks::root(), now() as u64);
@@ -281,6 +290,12 @@ fn items_now(mut row: Value, me: &str) -> Value {
     }
     set_blockers(&mut row, &b);
     row
+}
+
+/// The blocker `b` still holds this session: it names no item, or one `show` reads running here or cannot read.
+fn still_held(b: &str, host: &str, me: &str, show: impl Fn(&str) -> String) -> bool {
+    let Some(slug) = item_of(b) else { return true };
+    json::parse(&show(slug)).is_none_or(|item| runs_here(&item, host, me))
 }
 
 /// The row of a reviewer that failed its PR, read against this machine's queue (`failed_review`). A row with
@@ -599,5 +614,48 @@ mod tests {
             assert!(!here(&format!(r#"{{"state":"{s}"}}"#)), "{s}");
         }
         assert!(here("{}"), "a read with no state is a failed one");
+    }
+
+    #[test]
+    fn a_tick_old_row_answers_only_a_now() {
+        let shown = |code: i32| Shown {
+            code,
+            ..Shown::default()
+        };
+        assert_eq!(only_now(shown(0)), Some(shown(0)));
+        assert_eq!(only_now(shown(1)), None);
+    }
+
+    #[test]
+    fn a_pr_is_found_by_its_number_and_a_row_with_none_by_its_branch_newest_first() {
+        let rows = fleet_base::call::strs(&[
+            "feat/x\t9\tOPEN\tPASS\tabc\t-",
+            "7\t8\tOPEN\tPASS\tabc\t-",
+            "feat/x\t7\tMERGED\tPASS\tabc\t-",
+        ]);
+        let found = |by_number: bool, key: &str| store_row(&rows, by_number, key);
+        assert_eq!(found(true, "7"), Some(&rows[2]));
+        assert_eq!(found(false, "7"), Some(&rows[1]), "a branch named 7");
+        assert_eq!(found(false, "feat/x"), Some(&rows[0]));
+        assert_eq!(found(true, "70"), None);
+    }
+
+    #[test]
+    fn an_item_blocker_goes_once_its_item_left_this_session_and_every_other_blocker_stays() {
+        let held = |b: &str, shown: &str| {
+            still_held(b, "me", "sid-1", |slug| {
+                assert_eq!(slug, "ar-1");
+                shown.to_string()
+            })
+        };
+        let item = "its item ar-1 is running here";
+        assert!(held(item, r#"{"state":"running"}"#));
+        assert!(!held(item, r#"{"state":"done"}"#));
+        assert!(held(item, ""), "a read that failed keeps the blocker");
+        assert!(held("PR #7 open", r#"{"state":"done"}"#));
+        // no item to read: the row comes back whole
+        let kept = items_now(row(&["1 open plan phase"]), "sid-1");
+        assert_eq!(blockers(&kept), ["1 open plan phase"]);
+        assert_eq!(kept.at("pr").as_str(), Some("7"));
     }
 }

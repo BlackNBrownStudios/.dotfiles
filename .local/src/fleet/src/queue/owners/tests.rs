@@ -101,37 +101,6 @@ fn a_newer_item_waiting_on_a_row_of_the_older_one_does_not_hold_it() {
 }
 
 #[test]
-fn the_header_keeps_the_last_value_and_the_body_is_the_task() {
-    let it = Item::parse(
-        "running",
-        "slug: a\ntags: x\ntags:   red cause:c1\n:no key\nnot a header\n---\nline one\n---\nline two\n\n\n",
-    )
-    .unwrap();
-    assert_eq!(it.slug, "a");
-    assert_eq!(it.state, "running");
-    assert_eq!(
-        it.tags, "red cause:c1",
-        "the last tags: wins, leading spaces cut"
-    );
-    assert_eq!(it.task, "line one\n---\nline two", "a later --- is body");
-    assert!(Item::parse("queued", "slug:\nproject: p\n---\nx\n").is_none());
-    assert!(Item::parse("queued", "project: p\n---\nslug: a\n").is_none());
-}
-
-#[test]
-fn row_is_the_row_line_else_the_board_it_came_from() {
-    assert_eq!(
-        item("slug: a\nrow: ar:ar-1\nfrom: board:x:y", "t").row,
-        "ar:ar-1"
-    );
-    assert_eq!(
-        item("slug: a\nrow:\nfrom: board:ar:ar-2", "t").row,
-        "ar:ar-2"
-    );
-    assert_eq!(item("slug: a\nfrom: human", "t").row, "");
-}
-
-#[test]
 fn cause_owners_skip_me_and_a_later_phase_of_the_plan_being_queued() {
     let items = [
         item("slug: a\ntags: red cause:c1", "t"),
@@ -368,41 +337,6 @@ fn a_plan_phase_is_held_by_phases_or_the_tasks_first_line() {
 }
 
 #[test]
-fn the_phase_patterns_need_their_terminators() {
-    let b = "own.md";
-    assert!(phase_of_plan("p4 of own.md", "4", b));
-    assert!(phase_of_plan(
-        "phase 4 of the plan ~/x/own.md, then",
-        "4",
-        b
-    ));
-    assert!(phase_of_plan("p4 of ~/x/y/own.md)", "4", b));
-    assert!(!phase_of_plan("p4 of own.mdx", "4", b));
-    assert!(!phase_of_plan("p4 of x-own.md", "4", b));
-    assert!(!phase_of_plan("p44 of own.md", "4", b));
-    assert!(!phase_of_plan("see p4 of own.md", "4", b));
-    assert!(plan_phase("plan: own.md phase 4", "4", b));
-    assert!(plan_phase("x plan: a/own.md phase p4.", "4", b));
-    assert!(!plan_phase("plan: own.md phase 45", "4", b));
-    assert!(!plan_phase("plan: own.md phase 4x", "4", b));
-    assert!(!plan_phase("plan: a b/own.md phase 4", "4", b));
-    assert!(brief_phase("phase 4 of the plan /x/own.md: do it", "4", b));
-    assert!(brief_phase(
-        "phases 3 and 4 of the plan /x/own.md: do",
-        "4",
-        b
-    ));
-    assert!(!brief_phase(
-        "phases 3 and 44 of the plan /x/own.md:",
-        "4",
-        b
-    ));
-    assert!(!brief_phase("phase 4 of /x/own.md:", "4", b));
-    assert!(!brief_phase("phase 4 of the plan /x/own.mdx:", "4", b));
-    assert!(!brief_phase("see phase 4 of the plan /x/own.md:", "4", b));
-}
-
-#[test]
 fn an_unknown_kind_is_an_error() {
     let q = Ask {
         kind: "nope",
@@ -594,57 +528,6 @@ fn a_queued_land_step_after_a_review_of_the_pr_leaves_it_to_its_author() {
         &crate::queue::fixture::text(&format!("slug: s\n{step}"), "t\n"),
     );
     assert!(owns("o/r#7"));
-}
-
-fn items_of(list: &str) -> Vec<Item> {
-    fleet_base::json::parse(list)
-        .unwrap()
-        .items()
-        .iter()
-        .map(Item::from_json)
-        .collect()
-}
-
-#[test]
-fn holds_plan_takes_a_phase_of_the_plan_and_holds_any_plan_any_phase_reference() {
-    let items = items_of(concat!(
-        r#"[{"plan":"/a/p.md"},{"task":"Phase 2 of /a/p.md"},"#,
-        r#"{"task":"Phases 2 and 3 of the plan ~/x/p.md: go"},{"from":"canary","task":"Phase 1 of /a/p.md"},"#,
-        r#"{"task":"Execute /a/p.md"},{"task":"phase 2: see /a/p.md"},{"plan":""},{"task":"Phase 2 of /a/q.md"}]"#
-    ));
-    let holds: Vec<_> = items.iter().map(|i| i.holds_plan("/b/p.md")).collect();
-    assert_eq!(holds, [true, true, true, false, false, false, false, false]);
-    let any: Vec<_> = items.iter().map(Item::holds_any_plan).collect();
-    assert_eq!(any, [true, true, true, false, false, false, false, true]);
-    // a canary's plan: field holds its plan; only its task is a replay
-    let canary = items_of(concat!(
-        r#"[{"from":"canary","task":"Phase 1 of /a/my-plan.md"},{"from":"session","task":"Phase 1 of /a/my-plan.md"},"#,
-        r#"{"from":"canary","plan":"/a/my-plan.md"}]"#
-    ));
-    let holds: Vec<_> = canary
-        .iter()
-        .map(|i| i.holds_plan("/b/my-plan.md"))
-        .collect();
-    assert_eq!(holds, [false, true, true]);
-}
-
-#[test]
-fn a_phase_reference_starts_a_word_and_a_cited_path_after_it_is_not_held() {
-    let held = |task: &str| {
-        let it = Item {
-            task: task.into(),
-            ..crate::queue::fixture::owned("", "")
-        };
-        it.holds_plan("/b/p.md")
-    };
-    assert!(held("(PHASE 2 of the plan /a/p.md)"));
-    assert!(held("row title\nbody\nPhase 2 of the plan /a/p.md: go"));
-    assert!(held("see phase 1 of /a/q.md\nPhase 4 of /a/p.md"));
-    assert!(!held("subphase 2 of /a/p.md"));
-    assert!(!held("Phase 2 of /a/q.md and /a/p.md"));
-    assert!(!held("Phase 2 of /a/q.md: see /a/p.md"));
-    assert!(!held("Phase 2 and  3 of /a/p.md"));
-    assert!(!held("Phase 2 of the plan p.md"));
 }
 
 #[test]
