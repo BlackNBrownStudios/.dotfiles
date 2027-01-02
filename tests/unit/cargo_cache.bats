@@ -236,7 +236,7 @@ SH
   assert_equal "$(cat "$STUB/ws/a/notes")" binary
 }
 
-@test "each layer a save stores gives its second try back (ar-13583)" {
+@test "each layer stored or fetched gives the second try back (ar-13583)" {
   flaky_registry
   export FAIL CACHE_PATHS=$'a/notes\na/more'
   mkdir -p "$STUB/ws/a"
@@ -252,6 +252,17 @@ SH
   assert_failure 1
   assert_equal "$(grep -c 'trying once more' <<<"$output")" 1
   assert_equal "$(cat "$STUB/calls")" 7
+  # A restore of two layers: 1 the tags, 2 the manifest, 3 the first layer and 4 again, 5 the second and 6 again.
+  jq -c '.layers += .layers' "$STUB/manifest" >"$STUB/two" && mv "$STUB/two" "$STUB/manifest"
+  rm -f "$STUB/calls" "$GITHUB_OUTPUT"
+  FAIL='3 5' run "$SUBJECT" restore
+  assert_success
+  assert_equal "$(cat "$GITHUB_OUTPUT")" cache-hit=true
+  # Negative control: the second layer reset twice is a miss.
+  rm -f "$STUB/calls" "$GITHUB_OUTPUT"
+  FAIL='4 5' run "$SUBJECT" restore
+  assert_success
+  assert_output --partial 'registry miss, fetching '
 }
 
 # storing_registry: a curl on PATH that is a registry keeping each blob and manifest it is sent. $STUB/got lists the blobs fetched.

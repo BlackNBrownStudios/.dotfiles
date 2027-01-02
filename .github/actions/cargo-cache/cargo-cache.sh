@@ -26,8 +26,8 @@
 # registry's retention, per repo (home-config apps/ci-registry/README.md).
 # A restore or lookup that cannot reach the registry, or a layer whose digest does not match, is a
 # miss with a warning: the job compiles cold, as on any cache miss. A failed save fails the step.
-# One request a run is tried again, when its answer was transient (twice), and a save gets that try back with each
-# layer it stores, since it sends two requests a layer (ar-13583): a job that needs a handed-over
+# One request a run is tried again, when its answer was transient (twice), and each layer stored or
+# fetched gives that try back, since the requests grow with the layers (ar-13583): a job that needs a handed-over
 # binary has no cold path, so one reset connection must not fail it (ar-11057). Every try ends within 30 s
 # of a stall, but nothing bounds the unpack: only a restore with RESTORE_SECS is sure to end inside a 1-minute
 # step limit. This is the one home of the fleet fronts' times; the workflows cite it.
@@ -101,7 +101,7 @@ reg() { curl -q -fsS --connect-timeout 10 -K <(auth) "$@"; }
 
 # twice <cmd...>: run it with its stderr in $tmp/err, and once more, when that names a transient
 # answer: a timeout or stall (curl 28), a connection cut short (18, 52, 55, 56) or a 5xx (ci.md, Red
-# handling 4). Once a run; add_layer gives the try back. The warning goes to fd 3, the script's own stdout, since callers capture the rest.
+# handling 4). Once a run; each layer stored or fetched gives the try back. The warning goes to fd 3, the script's own stdout, since callers capture the rest.
 TRANSIENT='curl: \((18|28|52|55|56)\)|returned error: 5[0-9][0-9]|^HTTP 5[0-9][0-9]'
 exec 3>&1
 last_err() { tail -n 1 "$tmp/err"; }
@@ -192,6 +192,7 @@ cache_fetch() {
     [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || miss "the manifest of $tag is not JSON naming a layer"
     twice layer "$digest" ||
       miss "fetching $tag failed after $((SECONDS - start)) s: $(last_err)"
+    rm -f "$tmp/retried"
     [ "sha256:$(sha256sum "$tmp/layer.tgz" | cut -d' ' -f1)" = "$digest" ] || miss "a layer of $tag does not match its digest $digest"
     size=$((size + $(stat -c %s "$tmp/layer.tgz")))
     unpack 2>"$tmp/err" || miss "unpacking $tag failed after $((SECONDS - start)) s: $(last_err)"
