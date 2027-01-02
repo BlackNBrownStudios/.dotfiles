@@ -34,6 +34,18 @@ impl Stubs {
         of.map(str::to_string).collect()
     }
 
+    /// Adds events to the chain event log the pass reads: when, action, from, to, text, why.
+    pub(super) fn record(&self, events: &[[&str; 6]]) {
+        let line = |[ts, action, from, to, text, why]: &[&str; 6]| {
+            serde_json::json!({"ts": ts, "action": action, "from": from, "to": to, "text": text,
+                "why": why})
+            .to_string()
+        };
+        let mut all = self.lines("ingest.jsonl");
+        all.extend(events.iter().map(line));
+        std::fs::write(self.dir.join("ingest.jsonl"), all.join("\n") + "\n").unwrap();
+    }
+
     /// The lines of the file `name` a case or the model wrote (`prompt`: what the model was given).
     pub(super) fn lines(&self, name: &str) -> Vec<String> {
         let text = std::fs::read_to_string(self.dir.join(name)).unwrap_or_default();

@@ -553,6 +553,8 @@ impl Pass {
 }
 
 #[cfg(test)]
+mod steps;
+#[cfg(test)]
 mod tests {
     use super::*;
 
