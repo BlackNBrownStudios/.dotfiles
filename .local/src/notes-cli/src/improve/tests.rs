@@ -276,7 +276,7 @@ fn a_verify_gap_under_its_epic_is_board_work_on_its_text_or_its_session_line() {
 fn a_row_held_on_a_pending_ask_is_board_work_and_one_the_answer_ruled_out_is_kept() {
     let (root, p, log) = project("ask");
     let line = "fix(ci): open the big-job room #ask/AbC12x/approve #agent #from/ab12cd34";
-    let gate = |state: &str| format!("{{\"tag\":\"ask/AbC12x/approve\",\"state\":\"{state}\"}}");
+    let gate = |state: &str| crate::gate::gate_said("ask/AbC12x/approve", state);
     crate::gate::with_gate("improve-pending", &gate("pending"), || {
         let words = "fix(ci): open the big-job room";
         assert!(board_work(&p, line, None).unwrap().is_some());

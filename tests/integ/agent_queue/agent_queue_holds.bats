@@ -400,6 +400,9 @@ EOF
   assert_equal "$(jq -r .state <<<"$output")" dead
   run "$AQ" gate --json ask/o1/a
   assert_equal "$(jq -r .state <<<"$output")" clear
+  assert_equal "$(jq -r '.ask | .status + " " + .by' <<<"$output")" "answered human"
+  AGENT_ASK_ROOT="$SANDBOX/no-asks" run "$AQ" gate --json ask/o1/a
+  assert_equal "$(jq -r .ask.status <<<"$output")" unreadable
   # A sheet answer opening with the gate's own word picks no line: it reads dead on it (mighty-dawn P14).
   ask o1 answered 'line 3 start' human
   run "$AQ" gate --json ask/o1/line

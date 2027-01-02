@@ -59,6 +59,45 @@ pub fn read(root: &Path, id: &str) -> Option<Ask> {
     Ask::read(&find(root, id)?)
 }
 
+/// What the store says of one ask, whatever a gate on it makes of that.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Said {
+    /// Its `status:`, [`NO_ASK`] when no file has the id, or [`UNREADABLE`].
+    pub status: String,
+    /// Its `answered_by:`, empty while it is open and on a legacy answer.
+    pub by: String,
+    /// Its `answered_at:`.
+    pub at: String,
+}
+
+/// [`Said::status`] of an id no ask has, in a store that can be read.
+pub const NO_ASK: &str = "none";
+/// [`Said::status`] when the store, or the ask's own file, cannot be read.
+pub const UNREADABLE: &str = "unreadable";
+
+/// What the store at `root` says of ask `id`.
+pub fn said(root: &Path, id: &str) -> Said {
+    let bare = |status: &str| Said {
+        status: status.into(),
+        by: String::new(),
+        at: String::new(),
+    };
+    if std::fs::read_dir(root).is_err() {
+        return bare(UNREADABLE);
+    }
+    let Some(file) = find(root, id) else {
+        return bare(NO_ASK);
+    };
+    match Ask::read(&file) {
+        Some(a) if !a.get("status").is_empty() => Said {
+            status: a.get("status").into(),
+            by: a.get("answered_by").into(),
+            at: a.get("answered_at").into(),
+        },
+        _ => bare(UNREADABLE),
+    }
+}
+
 /// The ask's answer vocabulary, one entry an option ([`Ask::options`]); none when it offers none.
 pub fn options(ask: &Ask) -> Vec<String> {
     ask.options().into_iter().map(String::from).collect()
@@ -233,6 +272,25 @@ pub fn dead(why: &str) -> bool {
 mod tests {
     use super::*;
     use fleet_base::test_util::{write, Scratch};
+
+    #[test]
+    fn said_tells_an_unreadable_store_from_an_id_no_ask_has() {
+        let s = Scratch::new("asks-said");
+        let root = s.0.join("asks");
+        assert_eq!(said(&root, "X1").status, UNREADABLE, "no store");
+        write(
+            &root.join("demo/X1.md"),
+            "id: X1\nstatus: answered\nanswer: go\nanswered_at: 2027-01-02T10:00:00-0800\nanswered_by: judge\n",
+        );
+        write(&root.join("demo/X2.md"), "id: X2\n");
+        let got = said(&root, "X1");
+        assert_eq!(
+            [&got.status, &got.by, &got.at],
+            ["answered", "judge", "2027-01-02T10:00:00-0800"]
+        );
+        assert_eq!(said(&root, "X2").status, UNREADABLE, "a torn ask");
+        assert_eq!(said(&root, "X3").status, NO_ASK);
+    }
 
     fn ask(status: &str, answer: Option<&str>, options: Option<&str>) -> String {
         let mut t = format!("---\nid: X1\nstatus: {status}\n");

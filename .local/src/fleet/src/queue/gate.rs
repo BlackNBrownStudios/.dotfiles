@@ -60,6 +60,8 @@ pub struct Line {
     pub queue: String,
     /// The row a grant is for.
     pub row: Option<String>,
+    /// What the store says of the ask an ask gate names, for a reader that weighs who answered.
+    pub ask: Option<asks::Said>,
 }
 
 impl Line {
@@ -70,6 +72,7 @@ impl Line {
             why,
             queue: String::new(),
             row: None,
+            ask: None,
         }
     }
 
@@ -93,8 +96,16 @@ impl Line {
             .row
             .as_ref()
             .map_or(String::new(), |r| format!(",\"row\":{}", quote(r)));
+        let ask = self.ask.as_ref().map_or(String::new(), |a| {
+            format!(
+                ",\"ask\":{{\"status\":{},\"by\":{},\"at\":{}}}",
+                quote(&a.status),
+                quote(&a.by),
+                quote(&a.at)
+            )
+        });
         format!(
-            "{{\"tag\":{},\"state\":{},\"why\":{},\"queue\":{}{row}}}",
+            "{{\"tag\":{},\"state\":{},\"why\":{},\"queue\":{}{row}{ask}}}",
             quote(&self.tag),
             quote(self.state.word()),
             quote(&self.why),
@@ -524,6 +535,7 @@ impl<'a> Engine<'a> {
             };
             let mut l = Line::new(t, state, why);
             l.queue = q;
+            l.ask = super::gatetag::ask_id(t).map(|id| asks::said(&self.w.asks, &id));
             return Some(l);
         }
         match self.outbox_line(t) {
@@ -888,6 +900,15 @@ mod tests {
         l.queue = "hold:x".into();
         assert_eq!(l.text(), "clear    hold/x (row r-2)");
         assert!(l.json().ends_with(r#""queue":"hold:x","row":"r-2"}"#));
+        l = Line::new("ask/A1/go", State::Clear, String::new());
+        l.ask = Some(asks::Said {
+            status: "answered".into(),
+            by: "human".into(),
+            at: "2027-01-02T10:00:00-0800".into(),
+        });
+        assert!(l.json().ends_with(
+            r#""queue":"","ask":{"status":"answered","by":"human","at":"2027-01-02T10:00:00-0800"}}"#
+        ));
         assert_eq!(
             Line::new("zz", State::None, String::new()).text(),
             "none     zz"

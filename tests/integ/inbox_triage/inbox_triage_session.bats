@@ -454,6 +454,37 @@ ask_state() { printf 'id: AbC12x\noptions: approve|hold\n%b' "$1" >"$AGENT_ASK_R
   assert_output --partial 'improvements 1'
 }
 
+# captured <ts>: the record's line for ask_line's capture in the outbox.
+captured() {
+  mkdir -p "$HOME/.local/state/notes"
+  jq -nc --arg ts "$1" '{ts: $ts, action: "added", from: "outbox", text: "#agent #from/ab12cd34 fix(ci): open the big job room #ask/AbC12x/approve #normal #p:scratch", key: "fix ci open the big job room", stage: "intake"}' \
+    >>"$HOME/.local/state/notes/ingest.jsonl"
+}
+
+@test "ask line: only the human's answer after the line was captured files it (ar-13579)" {
+  # NEGATIVE CONTROL: answered after the capture.
+  captured 2026-01-02T09:00:00-08:00
+  ask_line 'status: answered\nanswer: approve\nanswered_by: human\nanswered_at: 2026-01-02T10:00:00-0800\n'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 1'
+}
+
+@test "ask line: an answer older than the line, or the judge's, keeps it as an improvement (ar-13579)" {
+  captured 2026-01-02T11:00:00-08:00
+  ask_line 'status: answered\nanswer: approve\nanswered_by: human\nanswered_at: 2026-01-02T10:00:00-0800\n'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 0'
+  assert_output --partial 'improvements 1'
+  ask_state 'status: answered\nanswer: approve\nanswered_by: judge\nanswered_at: 2026-01-02T12:00:00-0800\n'
+  outbox '- [ ] #agent #from/ab12cd34 fix(ci): open the big job room #ask/AbC12x/approve #normal #p:scratch\n'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 0'
+  assert_output --partial 'improvements 1'
+}
+
 @test "blocker line: a dup verdict joins the open row and still moves the gated row onto it; a skip verdict on an unbriefed blocker leaves it for the planner and its row held (ar-9162)" {
   ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"   # regate_outbox and the gate check call it by name
   agent_board '- [ ] feat(x): P2 of the plan #size/s #outbox/ar-1 <!-- id:sc-5 -->\n- [ ] ci(ci): restart the proof chain #high #why/blocks-work #size/s <!-- id:sc-6 -->\n- [ ] feat(y): P3 of the plan #size/s #outbox/ar-2 <!-- id:sc-7 -->\n'
