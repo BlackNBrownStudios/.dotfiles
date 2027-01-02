@@ -494,7 +494,7 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
         runs
     };
     let named = named::rows_to_reopen(env, &run.ask, &run.answer);
-    // A board row gated `#ask/<id>` starts from this answer (dispatch clears the gate), so it is the
+    // A board row gated `#ask/<id>` starts from this answer (dispatch clears the gate) or is dropped by it, so it is the
     // answer's carrier as a held item is: a second row would land its PR without the answer's terms.
     let pick = pick_of(&run.answer);
     let gated =
@@ -504,7 +504,7 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
         takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated && carrier.is_none();
     if gated {
         run.went
-            .push(format!("its board row gated #ask/{id} starts from it"));
+            .push(format!("its board row gated #ask/{id} takes it"));
     }
     if let Some(slug) = carrier {
         run.went.push(format!(

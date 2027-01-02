@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 
 use agent_core::fmt::age;
-use chrono::{Local, TimeZone};
 
 use super::{blank, build, App, AppBuild, Release, Releases, Side, STALE_SECS};
 use crate::app_status::{AppStatus, Check, Day, Incident};
@@ -696,7 +695,7 @@ fn latency(name: &str, points: &[(i64, f64)], at: i64) -> Part {
         let tip = ms.map_or("no result".into(), |v| format!("average {v:.0} ms"));
         Bar {
             key: format!("h{h}"),
-            bar_label: local(h, "%H:%M"),
+            bar_label: fleet_base::clock::local_clock(h),
             tip: Shown::note_kept(&format!("{}: {tip}", clock(h, at))),
             none: ms.is_none(),
             segs: vec![Seg {
@@ -732,7 +731,7 @@ fn day_bar(d: &Day) -> Bar {
         (all, fail) if (fail as f64) < 0.01 * all as f64 => (Tone::Warn, "busy"),
         _ => (Tone::Bad, "wait"),
     };
-    let label = local(d.at, "%b %-d");
+    let label = crate::text::local_text(d.at, "%b %-d");
     let failed = match d.fail {
         0 => String::new(),
         f => format!(", {f} failed of {all}"),
@@ -745,14 +744,6 @@ fn day_bar(d: &Day) -> Bar {
         segs: vec![Seg { v: 1.0, hue }],
         tone,
     }
-}
-
-/// `t` in local time as `fmt` writes it: a chart's bar label, which carries no date it repeats.
-fn local(t: i64, fmt: &str) -> String {
-    Local
-        .timestamp_opt(t, 0)
-        .single()
-        .map_or(String::new(), |d| d.format(fmt).to_string())
 }
 
 /// An app's incidents of the last 7 days: the check, when it began and ended (ongoing in red) and

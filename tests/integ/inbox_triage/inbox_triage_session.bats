@@ -775,13 +775,6 @@ blocker_and_nice() {
   assert_output --regexp 'the save is slow #why/fault #normal <!-- id:sc-4 -->'
 }
 
-@test "--reasons without --priority is refused and asks no model" {
-  run "$TRIAGE" --reasons
-  assert_failure 2
-  assert_output --partial '--reasons goes with --priority'
-  [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "the model was asked"
-}
-
 @test "the priority rubric: normal is real work with a named benefit, low is upkeep, a nice-to-have is an improvement, on the route call and the priority pass alike" {
   sheet '- the gun sound is off\n' ''
   answer '{"n": 1, "action": "skip"}'

@@ -470,7 +470,7 @@ pub(super) fn flow(ev: &[Value], reg: &Reg, runners: &HashSet<String>) -> Value 
     ])
 }
 
-/// What the intake step reads from the runner's agent-proof state.
+/// What the intake step reads from the runner's proof state.
 pub(super) struct IntakeState<'a> {
     /// its activity.log
     pub(super) log: &'a str,

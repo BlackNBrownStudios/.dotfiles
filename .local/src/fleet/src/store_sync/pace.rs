@@ -67,9 +67,7 @@ fn wait_out(ctx: &Ctx, held: &File, pace: i64, now: impl Fn() -> i64, wait: impl
 
 /// A write under [`URGENT`] is not committed yet.
 fn urgent(ctx: &Ctx) -> bool {
-    let mut args = vec!["status", "--porcelain", "--"];
-    args.extend(URGENT);
-    ctx.text(&args, None).is_some_and(|s| !s.is_empty())
+    super::stage::dirty(ctx, &URGENT)
 }
 
 /// When this host last committed every coordination path, when that is after `since`.

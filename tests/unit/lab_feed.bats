@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# lab-feed.sh is the ONE parser for a project's release feed, read by two surfaces that
+# `agent-core lab fields` is the ONE parser for a project's release feed, read by two surfaces that
 # used to disagree: the task cockpit's project rows (since retired) and `lab/projects/index.md`
 # (the lab root key, Prefix+H). The index half was broken for months and nobody could see it, because an
 # index that cannot resolve a version and an index with nothing to report both print `—`.
@@ -12,7 +12,6 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  source "$LAB_FEED_LIB"
   PROJ="$BATS_TEST_TMPDIR/projects"
   mkdir -p "$PROJ"
 }
@@ -31,7 +30,7 @@ mk_sheet() {
 
 # f <n> <project> [file] — field n of the project's fields line
 f() {
-  lab_feed_fields "$PROJ/$1/${3:-summary.md}" | cut -f"${2}"
+  agent-core lab fields "$PROJ/$1/${3:-summary.md}" | cut -f"${2}"
 }
 
 # ── the whole row, for a project that has everything ─────────────────────────
@@ -93,7 +92,7 @@ S
   # reason. What must not exist is a FIELD whose whole value is the sheet's version.
   seed_alpha
   local hits
-  hits="$(lab_feed_fields "$PROJ/alpha/summary.md" | tr '\t' '\n' | grep -cx 'v1.11.0' || true)"
+  hits="$(agent-core lab fields "$PROJ/alpha/summary.md" | tr '\t' '\n' | grep -cx 'v1.11.0' || true)"
   assert_equal "$hits" '0'
 }
 
@@ -104,7 +103,7 @@ S
 # bare
 just prose, never lab-synced.
 S
-  assert_equal "$(lab_feed_fields "$PROJ/bare/summary.md" | awk -F'\t' '{print NF}')" '8'
+  assert_equal "$(agent-core lab fields "$PROJ/bare/summary.md" | awk -F'\t' '{print NF}')" '8'
   assert_equal "$(f bare 1)" ''
   assert_equal "$(f bare 2)" '0'
 }
@@ -391,9 +390,9 @@ S
   assert_equal "$(f omicron 8)" '2026-01-01'
 }
 
-# ── lab_front_page: notes names the file, the shell keeps no copy (ar-4945) ──────────
+# ── front-page: notes names the file, its readers keep no copy (ar-4945) ──────────
 
-@test "lab_front_page prints the file notes names, so a game its parent versions reads its README" {
+@test "front-page prints the file notes names, so a game its parent versions reads its README" {
   mk_summary game <<'S'
 # game
 S
@@ -401,23 +400,23 @@ S
 # game #alpha
 S
   printf '%s\n' "$PROJ/game/README.md" >"$NOTES_FIXTURE/front-page.game"
-  run lab_front_page "$PROJ/game/"
+  run agent-core lab front-page "$PROJ/game/"
   assert_success
   assert_output "$PROJ/game/README.md"
-  assert_equal "$(lab_head_tag "$output" draft dev alpha beta prod)" alpha
+  assert_equal "$(agent-core lab head-tag "$output" draft dev alpha beta prod)" alpha
   # NEGATIVE CONTROL: with no answer from notes for it, the same README is no sheet.
   rm "$NOTES_FIXTURE/front-page.game"
-  run lab_front_page "$PROJ/game"
+  run agent-core lab front-page "$PROJ/game"
   assert_output "$PROJ/game/summary.md"
 }
 
-@test "lab_front_page fails and says so when notes prints no path, never reads as no stage" {
+@test "front-page fails and says so when notes prints no path, never reads as no stage" {
   mk_summary game <<'S'
 # game #alpha
 S
   printf '#!/bin/sh\necho "unexpected argument --front-page" >&2\nexit 2\n' >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
-  run lab_front_page "$PROJ/game"
+  run agent-core lab front-page "$PROJ/game"
   assert_failure
-  assert_output --partial 'lab_front_page: notes projects --front-page printed no path'
+  assert_output --partial 'notes projects --front-page printed no path'
 }

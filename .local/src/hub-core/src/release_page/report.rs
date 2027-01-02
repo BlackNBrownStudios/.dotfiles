@@ -399,7 +399,7 @@ mod tests {
     const T: i64 = 1_700_000_000;
 
     fn iso(t: i64) -> String {
-        chrono::DateTime::from_timestamp(t, 0).unwrap().to_rfc3339()
+        fleet_base::clock::utc_iso(t)
     }
 
     /// A run of `tag` that started `at` after T and took `took`, ended as `result`.

@@ -81,8 +81,8 @@ pub(crate) fn pending_set(ask: &Ask) -> Option<String> {
 
 /// Why only the human may answer this ask, worded to follow "needs the human (", or None when an
 /// agent may: an approval, an ask the judge marked human-only or sent to the human (`judge: human`,
-/// unless its rule is `grounded`: answerable, with no option to take), and one at the human floor
-/// (the judge's own reach). An agent answers the rest: an ask the judge would answer itself, or one
+/// unless its rule is `grounded`: answerable, with no option to take), one that goes against what the
+/// human decided before, and one at the human floor (the judge's own reach). An agent answers the rest: an ask the judge would answer itself, or one
 /// not judged yet or whose call failed. The one list of who may not answer: `answer` refuses by it
 /// and `return` reopens by it. Why (ar-5156): MVGdCe, a look approval the judge sent to the human,
 /// was answered "merge" by an agent; the asking session rightly refused it, and fleet-sessions read
@@ -98,7 +98,9 @@ pub(crate) fn agent_refused(env: &Env, ask: &Ask, file: &Path, answer: &str) -> 
 }
 
 /// What the ask itself and the judge's verdict say against an agent's answer: an approval, an ask
-/// the judge marked human-only, or one it sent to the human.
+/// the judge marked human-only, one it sent to the human, or one that goes against what the human
+/// decided before: the judge may take its recommendation, where it is listed to reverse
+/// (`list::past_rulings`), and an agent's answer would be listed nowhere.
 fn judges_word(ask: &Ask) -> Option<String> {
     if ask.get("kind") == "approval" {
         return Some("it is an approval".into());
@@ -123,7 +125,7 @@ fn judges_word(ask: &Ask) -> Option<String> {
             )
         });
     }
-    None
+    super::list::against_past(ask).then(|| "it goes against what the human decided before".into())
 }
 
 /// Record `by`'s answer with `extra` fields in one locked rewrite (state.rs); whether it took. A
@@ -156,7 +158,15 @@ fn agent_may_not(env: &Env, ask: &Ask, f: &Path, id: &str, said: &str) -> Option
         ));
     }
     let mine = agent_refused(env, ask, f, said)?;
-    Some((EX_REFUSED, format!("agent-ask: {id} needs the human ({mine}); it stays pending for them (agent-ask recommend {id} <option> sets your pick; if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof)")))
+    let hint = if ask.get("options").is_empty() {
+        format!("if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof")
+    } else {
+        format!("agent-ask recommend {id} <option> sets your pick")
+    };
+    Some((
+        EX_REFUSED,
+        format!("agent-ask: {id} needs the human ({mine}); it stays pending for them ({hint})"),
+    ))
 }
 
 /// Queue a human answer beside the judge's or a hold's. One while the judge's own delivery still
@@ -538,6 +548,12 @@ mod tests {
             judges_word(&ask("judge: human\n")).unwrap(),
             "the judge sent it to the human"
         );
+        let leans = "judge: take-recommend\njudge_met: ";
+        assert_eq!(
+            judges_word(&ask(&format!("{leans}against-precedent reversible\n"))).unwrap(),
+            "it goes against what the human decided before"
+        );
+        assert!(judges_word(&ask(&format!("{leans}reversible grounded\n"))).is_none());
     }
 
     #[test]

@@ -239,7 +239,7 @@ def gh_row(repo, r):
 
 def fj_run(host, repo, n):
     """Forgejo run <n> itself (its status and stopped), or {} when the API has none."""
-    got = fj(host, f"repos/{repo}/actions/runs?run_number={n}")
+    got = fj(host, f"repos/{repo}/actions/runs?run_number={n}&page=1")
     runs = got.get("workflow_runs") or [] if isinstance(got, dict) else []
     return next((r for r in runs if r.get("index_in_repo") == n), {})
 

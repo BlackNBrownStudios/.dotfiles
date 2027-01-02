@@ -32,6 +32,8 @@ pub struct Ctx {
     pub remote: String,
     /// The head that would merge.
     pub head: String,
+    /// `--head`, empty for none: the commit the human approved, so an open PR at another head is refused unmerged.
+    pub approved_head: String,
     pub head_ref: String,
     pub verdict: String,
     pub vnote: String,

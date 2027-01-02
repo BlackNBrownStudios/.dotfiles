@@ -320,6 +320,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
         bail!("nothing to add (provide the item's text)");
     }
     crate::project_tasks::refuse_carried_tags(text)?;
+    refuse_typed_from(text)?;
     crate::project_tasks::refuse_carried_cause(text)?;
     crate::split_phase::refuse_row_text(text)?;
     crate::projects::refuse_retired_tag("", text)?;
@@ -327,6 +328,19 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
     append(p, log, std::slice::from_ref(&line))?;
     println!("outbox: {line}");
     Ok(0)
+}
+
+/// Refuse a typed `#from/<writer>`: `notes ptask add` stamps it from the caller's own identity, and
+/// the gate takes a runner's own row by it (`gate/runner_row.rs`), so a typed one could claim to be
+/// that runner.
+fn refuse_typed_from(text: &str) -> Result<()> {
+    if md::find_hashtags(text)
+        .iter()
+        .any(|t| t.starts_with("from/"))
+    {
+        bail!("#from/ is the tag notes writes for a line's writer, never a caller's, so nothing was added: file a follow-up with notes ptask add");
+    }
+    Ok(())
 }
 
 /// What [`append`] did with a block.
@@ -875,6 +889,16 @@ mod tests {
         p.project_index = Some(index);
         let log = Logger::new(root.join(".state/log"), false);
         (root, p, log)
+    }
+
+    #[test]
+    fn add_refuses_a_typed_writer() {
+        let (_root, p, log) = vault("add-from");
+        let row =
+            "#agent #p:demo #from/release-cut run(release): prepare game v1.2.0: ship it #size/s";
+        let err = add(&p, &log, row).unwrap_err().to_string();
+        assert!(err.contains("#from/"), "{err}");
+        assert!(lines(&p).unwrap().is_empty());
     }
 
     #[test]

@@ -18,11 +18,11 @@ use crate::builds::{Run, RunKey};
 use crate::display::Shown;
 use crate::job_archive::JobArchive;
 use crate::links::{Kind, Link};
-use crate::pipeline::dated;
 use crate::release_graph::{Reached, Shipment};
 use crate::releases::{App, Level};
 use crate::run_detail::{took_text, ts, Job, Record};
 use crate::run_page::{job_boxes, StageJob};
+use fleet_base::clock::local_md_hm;
 
 /// The version a tag or version string is a cut of: `v0.5.3-dodginballs5` and `0.5.3` are both
 /// `0.5.3`. A suffix after the first `-` names the cut, never another release.
@@ -374,7 +374,7 @@ fn action(r: &Run, rec: Option<&Record>) -> Action {
         workflow: crate::builds::timed_as(&r.workflow, &r.path),
         state: r.state.clone(),
         level: r.level,
-        started_text: Shown::note(&dated(r.started)),
+        started_text: Shown::note(&local_md_hm(r.started)),
         took_text: Shown::note(&took_text(r.took)),
         href: Link::to(Kind::CiRun, format!("{}/{}", r.project(), r.id)).href(),
         jobs,
@@ -599,7 +599,7 @@ fn cut_rows(
 
 fn reached_word(x: &Reached) -> String {
     match x.at {
-        Some(a) => format!("{} {}", x.kind, dated(a)),
+        Some(a) => format!("{} {}", x.kind, local_md_hm(a)),
         None => x.kind.clone(),
     }
 }
@@ -929,7 +929,7 @@ mod tests {
 
     /// A run that waited `wait` seconds for a runner, then took `took`, as the ledger spells it.
     fn timed_run(id: u64, wf: &str, tag: &str, at: i64, wait: i64, took: i64, attempt: u32) -> Run {
-        let iso = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().to_rfc3339();
+        let iso = |t: i64| fleet_base::clock::utc_iso(t);
         let mut r = run(id, wf, tag, "green", "push", at + wait);
         r.attempt = attempt;
         r.created_at = iso(at);
@@ -941,7 +941,7 @@ mod tests {
 
     /// The archive record of `r` whose jobs were each created at `at` and started `wait` later.
     fn waited(r: &Run, at: i64, jobs: &[(&str, i64)]) -> (RunKey, Record) {
-        let iso = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().to_rfc3339();
+        let iso = |t: i64| fleet_base::clock::utc_iso(t);
         let jobs = jobs
             .iter()
             .map(|(name, wait)| Job {
