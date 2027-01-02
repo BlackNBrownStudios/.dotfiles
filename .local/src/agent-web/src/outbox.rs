@@ -71,7 +71,7 @@ impl StepsCache {
     }
 
     pub async fn steps(&self) -> std::sync::Arc<Vec<Step>> {
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let today = fleet_base::clock::today();
         self.0
             .get(today.clone(), move || {
                 outbox::steps(&outbox::log(&System, &today))

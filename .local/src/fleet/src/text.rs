@@ -27,7 +27,7 @@ pub fn or_none(s: &str) -> &str {
 }
 
 /// The first hashtag of `vocab` in the page's head, all above its first `## ` heading: a tag below
-/// it is a fact about one task. One outside the vocabulary is ignored (lab-feed.sh `lab_head_tag`).
+/// it is a fact about one task. One outside the vocabulary is ignored.
 pub fn head_tag<'a>(page: &str, vocab: &[&'a str]) -> Option<&'a str> {
     page.lines()
         .take_while(|l| !l.starts_with("## "))

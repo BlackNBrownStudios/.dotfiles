@@ -27,7 +27,7 @@ fn headroom_error(errors: &[hub_core::display::Shown]) -> String {
 
 /// The block as hub-core describes it (`flow::controls::now`), one section in `page`.
 pub async fn get(State(s): State<Shared>) -> ApiResult<Json<Value>> {
-    let at = chrono::Utc::now().timestamp();
+    let at = agent_core::now();
     let (cap, queue, page, pass) = tokio::join!(
         s.session_table.capacity(),
         s.queue.queue(),

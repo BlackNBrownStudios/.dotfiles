@@ -196,7 +196,7 @@ impl<'a> Ctx<'a> {
             runner,
             gather: sa::gather,
             kind: conf_kind,
-            now: || chrono::Utc::now().timestamp(),
+            now: agent_core::now,
             holds: settings_live::holds_now,
             state: sessions::fleet_state,
             cwd_of: sessions::cwd_of,
@@ -683,9 +683,7 @@ fn notes_projects(flag: &str, args: &Args) -> Vec<String> {
 /// `vX.Y.Z YYYY-MM-DD`, the `Target:` line notes writes.
 fn is_promise(v: &str) -> bool {
     v.split_once(' ').is_some_and(|(ver, day)| {
-        crate::tasks::is_version(ver)
-            && chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()
-            && day.len() == 10
+        crate::tasks::is_version(ver) && agent_core::day::parse(day).is_some() && day.len() == 10
     })
 }
 

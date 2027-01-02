@@ -29,7 +29,7 @@ const CACHE_SECS: u64 = 60;
 static READ: ReadCache<Read, CACHE_SECS, String> = ReadCache::new("reports");
 
 fn today() -> String {
-    chrono::Local::now().format("%Y-%m-%d").to_string()
+    fleet_base::clock::today()
 }
 
 async fn read_all() -> ApiResult<std::sync::Arc<Read>> {
@@ -117,10 +117,7 @@ mod tests {
     #[test]
     fn today_is_the_local_date() {
         let t = today();
-        assert!(
-            chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").is_ok(),
-            "{t}"
-        );
+        assert!(agent_core::day::parse(&t).is_some(), "{t}");
     }
 
     /// The tab's two lists as the routes serve them: a query under the table's own prefix keeps

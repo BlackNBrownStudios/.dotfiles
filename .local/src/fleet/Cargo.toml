@@ -172,6 +172,11 @@ path = "src/bin/projects-finder.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "mem0"
+path = "src/bin/mem0.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "day-log"
 path = "src/bin/day-log.rs"
 required-features = ["front"]

@@ -8,7 +8,6 @@
 //! This file reads nothing.
 
 use hub_core::departments::{Cell as DCell, Coverage, Dept, Product};
-use hub_core::reading;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -151,7 +150,7 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
                 vec![
                     i.sent
                         .or(i.created)
-                        .map(reading::hm)
+                        .map(fleet_base::clock::local_md_hm)
                         .unwrap_or_default()
                         .into(),
                     i.channel.clone().into(),

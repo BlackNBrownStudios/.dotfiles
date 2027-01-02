@@ -19,13 +19,12 @@
 use std::collections::BTreeMap;
 
 use agent_core::day;
-use fleet_base::clock::local_day;
+use fleet_base::clock::{local_day, local_md_hm};
 use serde::Serialize;
 
 use crate::builds::{timed_as, Builds, Run, KEEP_DAYS};
 use crate::display::Shown;
 use crate::links::{Kind, Link};
-use crate::pipeline::dated;
 use crate::releases::{App, Releases};
 use crate::view::{Mark, Tone};
 
@@ -216,7 +215,7 @@ fn run_seg(r: &Run, project: &str, what: &str) -> Seg {
         a,
         b,
         key: state_key(&r.state),
-        title: Shown::note(&format!("{what} {} {}{took}", r.state, dated(a))),
+        title: Shown::note(&format!("{what} {} {}{took}", r.state, local_md_hm(a))),
         link: Link::to(Kind::CiRun, format!("{project}/{}", r.id)).href(),
         n: 1,
     }
@@ -241,8 +240,8 @@ fn merge(mut segs: Vec<Seg>, tol: i64) -> Vec<Seg> {
                     "{} {} runs {} to {}",
                     m.n,
                     m.key,
-                    dated(m.a),
-                    dated(m.b)
+                    local_md_hm(m.a),
+                    local_md_hm(m.b)
                 ));
             }
             None => {
@@ -330,7 +329,7 @@ fn app_lanes(
     let tags: Vec<Seg> = hist
         .iter()
         .filter_map(|s| Some((s, s.at.filter(|&at| at >= t0 && at <= t1)?)))
-        .map(|(s, at)| mark(at, "tag", format!("{} tagged {}", s.tag, dated(at))))
+        .map(|(s, at)| mark(at, "tag", format!("{} tagged {}", s.tag, local_md_hm(at))))
         .collect();
     if !tags.is_empty() {
         let n = tags.len();
@@ -361,7 +360,7 @@ fn app_lanes(
                 mark(
                     at,
                     "reached",
-                    format!("{} reached {} {}{how}", s.tag, ch.id, dated(at)),
+                    format!("{} reached {} {}{how}", s.tag, ch.id, local_md_hm(at)),
                 )
             })
             .collect();

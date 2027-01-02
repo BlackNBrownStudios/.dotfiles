@@ -4,9 +4,9 @@
 //! window and the table's view, so a keystroke re-reads nothing. A live task is Flow's, so none is
 //! a row here.
 
+use agent_core::day::{self, Day};
 use axum::extract::{Query, State};
 use axum::Json;
-use chrono::NaiveDate;
 use hub_core::display::Shown;
 use hub_core::queue::Item;
 use hub_core::table::{self, View};
@@ -34,7 +34,7 @@ pub struct Q {
 
 /// The page of rows the window and the view keep, Work's `layout::page_rows` a page, as the
 /// section `worklog::page` describes.
-fn shown(items: &[Item], errors: &[Shown], q: &Q, today: NaiveDate) -> Value {
+fn shown(items: &[Item], errors: &[Shown], q: &Q, today: Day) -> Value {
     let rows = tasks::finished(items);
     let inside = within(&rows, &Window::parse(&q.wday, today));
     let view = View::new::<Row>(&q.wq, "", &q.wsort, &q.wdir);
@@ -57,7 +57,7 @@ fn shown(items: &[Item], errors: &[Shown], q: &Q, today: NaiveDate) -> Value {
 }
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> Json<Value> {
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let mut errors = vec![];
     let items = s.queue.ever().await;
     let items = match items.as_ref() {
@@ -88,7 +88,7 @@ mod tests {
     }
 
     fn show(items: &[Item], q: &Q) -> Value {
-        shown(items, &[], q, NaiveDate::from_ymd_opt(2026, 11, 9).unwrap())
+        shown(items, &[], q, day::new(2026, 11, 9).unwrap())
     }
 
     /// The rows of the section's own table.

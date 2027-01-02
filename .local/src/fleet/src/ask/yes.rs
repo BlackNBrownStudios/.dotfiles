@@ -28,7 +28,7 @@ pub(super) enum Stand {
 /// The git words that print a change for a `Change`: a `:` line per file with its modes, blobs and
 /// status, then its lines. No attribute, textconv, rename read or git config can hide a line or
 /// change the token.
-pub(super) const DIFF: [&str; 18] = [
+pub(crate) const DIFF: [&str; 18] = [
     "-c",
     "core.quotePath=false",
     "diff",
@@ -57,7 +57,7 @@ pub(super) fn mark(of: &str) -> String {
 /// The token of a change to the PR `of`: each file's path, modes and status, and the lines it adds
 /// and removes. Not the blobs or a hunk's place: those move when the base or another PR changes other
 /// lines of the same file, and the human's yes was to these lines.
-pub(super) fn token(diff: &str, of: &str) -> String {
+pub(crate) fn token(diff: &str, of: &str) -> String {
     let mut said: Vec<String> = diff
         .lines()
         .filter_map(|l| l.strip_prefix(':'))
