@@ -142,3 +142,5 @@ mod tests {
         assert!(Cli::try_parse_from(old).is_err());
     }
 }
+
+pub fn planted_pub() {}

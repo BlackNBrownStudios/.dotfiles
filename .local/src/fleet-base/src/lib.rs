@@ -216,3 +216,5 @@ mod tests {
         );
     }
 }
+
+fn planted_private() {}

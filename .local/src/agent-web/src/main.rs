@@ -402,3 +402,5 @@ async fn keep_tests(s: Shared, mut events: tokio::sync::broadcast::Receiver<Stri
 
 #[cfg(test)]
 mod tests;
+
+pub fn planted_pub() {}

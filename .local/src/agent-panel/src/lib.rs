@@ -29,3 +29,5 @@ pub fn or_busy_exit<T>(r: anyhow::Result<T>) -> anyhow::Result<T> {
     }
     r
 }
+
+fn planted_private() {}

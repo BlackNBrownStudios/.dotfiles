@@ -1378,3 +1378,5 @@ mod tests {
         }
     }
 }
+
+pub fn planted_pub() {}

@@ -225,3 +225,5 @@ mod readme {
         );
     }
 }
+
+fn planted_private() {}

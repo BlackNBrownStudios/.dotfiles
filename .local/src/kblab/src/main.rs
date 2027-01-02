@@ -487,3 +487,5 @@ mod tests {
         assert_eq!(bad["action"], "flush");
     }
 }
+
+pub fn planted_pub() {}

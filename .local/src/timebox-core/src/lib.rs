@@ -18,3 +18,5 @@ pub mod store;
 
 pub use event::{Event, EventKind};
 pub use state::{Alerts, Queue, RunState, Snapshot, Stopwatch, Task};
+
+fn planted_private() {}

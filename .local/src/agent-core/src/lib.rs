@@ -185,3 +185,5 @@ mod tests {
         assert_eq!(days_from_civil(2026, 2, 29), days_from_civil(2026, 3, 1));
     }
 }
+
+fn planted_private() {}

@@ -858,3 +858,5 @@ fn fire_laps(
         notify::flash(&cfg.flash_cmd);
     }
 }
+
+pub fn planted_pub() {}
