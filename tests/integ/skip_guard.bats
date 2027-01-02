@@ -76,7 +76,8 @@ each() {
 @test "removing or renaming the whole core section is denied, another section passes" {
   real
   each denied "$R" 'git config --remove-section core' 'git config --global --remove-section Core' 'git config remove-section core' \
-    'git config --rename-section core old' 'git config rename-section --local core old'
+    'git config --rename-section core old' 'git config rename-section --local core old' \
+    'git config --rename-section x core' 'git config rename-section x Core'
   each allowed "$R" 'git config --remove-section branch.x' 'git config remove-section corex' 'git config --rename-section branch.x branch.y'
 }
 
