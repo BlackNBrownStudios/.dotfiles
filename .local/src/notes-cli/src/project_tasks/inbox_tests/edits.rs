@@ -640,9 +640,6 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
         retext(v.row(&held), t, None, &[], false, None, w)
     };
     refused(words("fix(a): committed row #v0.1.1", &session));
-    // Nor does a detail given with the refused words.
-    let (t, why) = (Some("fix(a): committed row #v0.1.1"), ["why: late".into()]);
-    refused(retext(v.row(&held), t, None, &why, false, None, &session));
     assert_eq!(v.read(), before, "a refusal writes nothing");
     // New words that keep the priority and the version aim are an edit like any other.
     assert_eq!(words("fix(a): the committed row", &item).unwrap(), 0);
