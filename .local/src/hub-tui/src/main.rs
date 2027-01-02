@@ -507,38 +507,45 @@ fn ui_text(args: Vec<String>) -> i32 {
 /// `hub needs --json`: NEEDS YOU as Home ranks it. `--page`: the pager over it, with no
 /// Prometheus read (red-now rows never page). Exits 1 when the page could not be decided or sent.
 fn needs(args: Vec<String>) -> i32 {
-    let page = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["--json"] => false,
-        ["--page"] => true,
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--json"] => {}
+        ["--page"] => return needs_page(),
         ["--due"] => return needs_due(),
         _ => die(USAGE),
-    };
-    let (state, queue, board, infra) = hub_core::home::gather(!page);
-    let home = hub_core::home::build(
+    }
+    let home = home_now(true);
+    // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
+    // same). They are counted over what was read, so a failed read leaves them in
+    // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
+    let mut card = hub_core::cards::needs(&home);
+    card.error = None;
+    let figures = hub_core::widget_doc::figures(&[card]);
+    // `parked` is the rows behind the Parked figure: with `needs`,
+    // every open ask is listed once.
+    let out = serde_json::json!({
+        "needs": home.needs,
+        "parked": home.parked,
+        "errors": home.errors,
+        "figures": figures,
+    });
+    println!("{out}");
+    0
+}
+
+/// Home as it reads now; `with_infra` adds the slow Prometheus read the pager never needs.
+fn home_now(with_infra: bool) -> hub_core::home::Home {
+    let (state, queue, board, infra) = hub_core::home::gather(with_infra);
+    hub_core::home::build(
         Some(&state),
         Some(&queue),
         Some(&board),
         infra.as_ref(),
         hub_core::jobs::now(),
-    );
-    if !page {
-        // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
-        // same). They are counted over what was read, so a failed read leaves them in
-        // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
-        let mut card = hub_core::cards::needs(&home);
-        card.error = None;
-        let figures = hub_core::widget_doc::figures(&[card]);
-        // `parked` is the rows behind the Parked figure: with `needs`,
-        // every open ask is listed once.
-        let out = serde_json::json!({
-            "needs": home.needs,
-            "parked": home.parked,
-            "errors": home.errors,
-            "figures": figures,
-        });
-        println!("{out}");
-        return 0;
-    }
+    )
+}
+
+/// `hub needs --page`: decide, send, and stamp a complete pass.
+fn needs_page() -> i32 {
     let paths = match hub_core::pager::Paths::from_env() {
         Ok(p) => p,
         Err(e) => {
@@ -549,6 +556,7 @@ fn needs(args: Vec<String>) -> i32 {
     let now = chrono::Utc::now().timestamp();
     // Fingerprint before the read: a change during the build is due again on the next pass.
     let fp = hub_core::pager::current_fingerprint(&paths);
+    let home = home_now(false);
     let out = hub_core::pager::run(
         &home.needs,
         home.errors.is_empty(),
