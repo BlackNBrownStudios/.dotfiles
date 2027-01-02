@@ -5,6 +5,13 @@
 //! tools that act on the queue (fleet's ask, dispatch, land, shepherd) sit above it.
 // The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
+)]
 
 pub mod board_keys;
 pub mod dispatch_conf;

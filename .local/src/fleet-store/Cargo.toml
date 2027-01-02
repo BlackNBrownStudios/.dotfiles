@@ -8,6 +8,9 @@ build = "build.rs"
 [lib]
 path = "src/lib.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 # The one Ask type (agent-core asks.rs), the clock, the factory, the stages registry and the md reader (queue story files).
 agent-core = { path = "../agent-core", features = ["md"] }
