@@ -61,7 +61,7 @@ pub(crate) fn main(args: &[String]) -> i32 {
                     .display()
                     .to_string()
             });
-            crate::core_cli::project::for_path(reg.as_ref(), &dir)
+            crate::project::for_path(reg.as_ref(), &dir)
         }
     };
     match regen(reg.as_ref(), &project, rotate) {
@@ -80,7 +80,7 @@ pub(crate) fn main(args: &[String]) -> i32 {
 /// the rest. Never rotates: rotation rewrites a hand-kept section, which only a single run may do.
 fn regen_all(reg: Option<&Registry>) -> i32 {
     let mut rc = 0;
-    for key in crate::core_cli::project::anchor_keys(reg) {
+    for key in crate::project::anchor_keys(reg) {
         match regen(reg, &key, false) {
             Ok(said) => print!("{said}"),
             Err(e) => {

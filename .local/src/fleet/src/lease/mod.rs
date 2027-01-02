@@ -10,7 +10,7 @@ mod verbs;
 #[cfg(test)]
 mod tests;
 
-use crate::core_cli::print_lines;
+use crate::print_lines;
 use std::fs::File;
 use std::path::PathBuf;
 use take::Took;

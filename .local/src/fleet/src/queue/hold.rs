@@ -10,6 +10,7 @@
 
 use super::gatetag::Gate;
 use super::{asks, gate, gatetag, owners, store, tags, writers};
+use crate::queue_item::Item;
 use fleet_base::clock;
 use std::collections::HashMap;
 use std::fs;
@@ -83,7 +84,7 @@ pub struct Eval<'a> {
     /// The `after:` slugs that read ok while still open, and why (Hold::cleared).
     cleared: HashMap<String, String>,
     /// The active items, read on the first queued item row_wait asks about.
-    on_rows: Option<Vec<owners::Item>>,
+    on_rows: Option<Vec<Item>>,
 }
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
@@ -828,7 +829,7 @@ impl<'a> Eval<'a> {
         if store::state_of(dir, file) != "queued" {
             return None;
         }
-        let mine = owners::Item::read("queued", Path::new(file))?;
+        let mine = Item::read("queued", Path::new(file))?;
         let items = self
             .on_rows
             .get_or_insert_with(|| owners::active_items(dir));

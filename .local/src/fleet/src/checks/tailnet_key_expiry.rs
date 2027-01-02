@@ -79,7 +79,7 @@ pub fn cli(args: &[String]) -> i32 {
         return 1;
     };
     if !lines.is_empty() {
-        crate::core_cli::print_lines(lines);
+        crate::print_lines(lines);
         crate::out_line(FIX);
         return 1;
     }

@@ -10,7 +10,8 @@
 //!
 //! Every verb exits 0; a bad call is the usage error.
 
-use super::{print_lines, usage};
+use super::usage;
+use crate::print_lines;
 use agent_core::machine_mode;
 
 pub fn run(args: &[String]) -> i32 {

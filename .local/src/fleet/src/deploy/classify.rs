@@ -7,9 +7,9 @@ use agent_core::paths::tilde;
 use super::ignore::Ignore;
 use super::stow::{crate_link_builds, is_crate_link, link_text_for};
 use super::{
-    dirname, git, home, is_link, is_repo_root, link_text, nul_records, phys_dir, real,
-    same_content, sorted,
+    dirname, git, home, is_repo_root, link_text, nul_records, phys_dir, real, same_content, sorted,
 };
+use crate::fs_path::{is_link, strip_last};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -63,11 +63,6 @@ pub struct State {
     pub applied: usize,
     pub failed: usize,
     pub stamp: String,
-}
-
-/// `${rest%/*}`: everything before the last `/`, the whole when there is none.
-pub fn strip_last(p: &str) -> &str {
-    p.rfind('/').map_or(p, |i| &p[..i])
 }
 
 /// The `(deploy path, source path)` rows of a `.stow-local-links` text: `<path> -> <path>`, blank

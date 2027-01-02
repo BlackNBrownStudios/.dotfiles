@@ -5,9 +5,10 @@
 //! lead through the board and back, so neither half alone proves there is no cycle (ar-10810).
 
 use super::board::{self, NOTES};
-use super::owners::{self, Item};
+use super::owners;
 use super::writers::row_shaped;
 use super::{hold, store};
+use crate::queue_item::Item;
 use std::collections::HashMap;
 use std::path::Path;
 

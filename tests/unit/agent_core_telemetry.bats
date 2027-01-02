@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-core telemetry env (fleet src/core_cli/telemetry.rs): the one definition of Claude Code's launch environment,
+# agent-core telemetry env (fleet src/telemetry.rs): the one definition of Claude Code's launch environment,
 # taken by a shell as `eval "$(agent-core telemetry env)"` (.ai-rc, the agentctl unit). The Rust unit tests cover the
 # tables; these drive the binary with a fake getent, as a shell gets it.
 #

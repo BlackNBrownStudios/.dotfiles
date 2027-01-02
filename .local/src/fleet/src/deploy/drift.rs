@@ -3,7 +3,8 @@
 //! from the repo) and HELPER (a git config that names a credential helper that is gone).
 use agent_core::forge::remote::git as git_text;
 
-use super::{git, home, is_link, is_repo_root, priv_repo, pub_repo};
+use super::{git, home, is_repo_root, priv_repo, pub_repo};
+use crate::fs_path::is_link;
 use fleet_base::ere::Ere;
 use std::path::Path;
 
