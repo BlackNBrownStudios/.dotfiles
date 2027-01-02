@@ -732,7 +732,7 @@ impl<'a> Settle<'a> {
         }
         let last = oid.rsplit(' ').next().unwrap_or_default();
         let it = self.it.clone();
-        if merged_handoff(self.pass, slug, sess, &it, pr, last)
+        if merged_handoff(self.pass, slug, sess, &it, last)
             || !self.close_ok(format!("PR {pr} merged").as_str())
         {
             return;
