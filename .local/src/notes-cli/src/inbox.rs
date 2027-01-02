@@ -355,13 +355,39 @@ pub fn dropped(p: &Profile, json: bool) -> Result<i32> {
     Ok(0)
 }
 
-/// `notes inbox archive [target] [--stale] [--before DATE]` — the drain.
-/// Move triaged captures into `captures/_archive/`. Exactly one selector applies:
-/// a filename, `--stale` (age ≥ STALE_DAYS), or `--before <YYYY-MM-DD>`.
+/// Where `name` goes in `dir`: a day's file archived before keeps its text, so the next one of the
+/// same name is `<stem>-2.md`, then `-3`. The caller holds [`lock`].
+fn archive_dest(dir: &Path, name: &Path) -> PathBuf {
+    let stem = name.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = name.extension().unwrap_or_default().to_string_lossy();
+    let mut dest = dir.join(name);
+    let mut n = 2;
+    while dest.exists() {
+        dest = dir.join(format!("{stem}-{n}.{ext}"));
+        n += 1;
+    }
+    dest
+}
+
+/// Move capture `src` into `dir`. The caller holds [`lock`].
 #[allow(
     clippy::disallowed_methods,
     reason = "a real move: an inbox file into its archive dir"
 )]
+fn archive_one(src: &Path, dir: &Path) -> Result<()> {
+    let dest = archive_dest(dir, Path::new(src.file_name().unwrap_or_default()));
+    fs::rename(src, &dest)
+        .with_context(|| format!("archiving {} → {}", src.display(), dest.display()))?;
+    println!(
+        "archived {}",
+        dest.file_name().unwrap_or_default().to_string_lossy()
+    );
+    Ok(())
+}
+
+/// `notes inbox archive [target] [--stale] [--before DATE]` — the drain.
+/// Move triaged captures into `captures/_archive/`. Exactly one selector applies:
+/// a filename, `--stale` (age ≥ STALE_DAYS), or `--before <YYYY-MM-DD>`.
 pub fn archive(
     p: &Profile,
     log: &Logger,
@@ -375,6 +401,7 @@ pub fn archive(
     }
     let today = day::today();
     let archive_dir = p.captures.join(ARCHIVE_DIR);
+    let _lock = lock(p)?;
 
     let to_move: Vec<PathBuf> = if let Some(name) = target {
         // Accept a bare filename or a path; resolve against the captures folder.
@@ -413,15 +440,10 @@ pub fn archive(
     fs::create_dir_all(&archive_dir)
         .with_context(|| format!("creating {}", archive_dir.display()))?;
 
-    let mut moved = 0;
     for src in &to_move {
-        let name = src.file_name().unwrap_or_default();
-        let dest = archive_dir.join(name);
-        fs::rename(src, &dest)
-            .with_context(|| format!("archiving {} → {}", src.display(), dest.display()))?;
-        println!("archived {}", name.to_string_lossy());
-        moved += 1;
+        archive_one(src, &archive_dir)?;
     }
+    let moved = to_move.len();
     log.info(
         "inbox",
         &format!("archived {moved} capture(s) to {}", archive_dir.display()),
@@ -458,6 +480,29 @@ mod tests {
         );
         assert!(parse_date_prefix("notes").is_none());
         assert!(parse_date_prefix("system-h").is_none());
+    }
+
+    /// A day's file archived twice keeps both texts.
+    #[test]
+    fn an_archive_never_writes_over_an_earlier_one() {
+        let root = std::env::temp_dir().join(format!("notes-archive-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let p = crate::config::test_profile(&root.to_string_lossy());
+        let log = Logger::new(root.join("log"), false);
+        fs::create_dir_all(&p.captures).unwrap();
+        for text in ["first", "second", "third"] {
+            fs::write(p.captures.join("2026-06-16.md"), text).unwrap();
+            archive(&p, &log, Some("2026-06-16.md"), false, None).unwrap();
+        }
+        let dir = p.captures.join(ARCHIVE_DIR);
+        for (name, text) in [
+            ("2026-06-16.md", "first"),
+            ("2026-06-16-2.md", "second"),
+            ("2026-06-16-3.md", "third"),
+        ] {
+            assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), text, "{name}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
