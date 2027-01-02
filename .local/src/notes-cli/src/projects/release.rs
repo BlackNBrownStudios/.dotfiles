@@ -501,6 +501,12 @@ pub struct ReleaseOpts<'a> {
 /// tag; a tag below it (a hotfix the sheet never planned) gets a note marked
 /// [`NO_PLANNED_ROWS`] and the sheet stays open where it is.
 pub fn release(p: &Profile, log: &Logger, name: &str, opts: &ReleaseOpts) -> Result<()> {
+    let _lock = p.lock(crate::project_tasks::LOCK)?;
+    close_version(p, log, name, opts)
+}
+
+/// [`release`] under the sheet lock: every read and save below is one change to the sheet.
+fn close_version(p: &Profile, log: &Logger, name: &str, opts: &ReleaseOpts) -> Result<()> {
     let ReleaseOpts {
         level,
         force,
@@ -510,7 +516,6 @@ pub fn release(p: &Profile, log: &Logger, name: &str, opts: &ReleaseOpts) -> Res
         tag,
         family,
     } = *opts;
-    let _lock = p.lock(crate::project_tasks::LOCK)?;
     let dir = project_dir(p, name)?;
     let Some(sheet) = sheet_to_release(&dir, log)? else {
         bail!(
