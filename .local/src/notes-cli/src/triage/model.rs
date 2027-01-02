@@ -137,7 +137,8 @@ impl Pass {
             ))
         })?;
         let sized = cmd.is_none();
-        let cmd = cmd.map_or_else(|| self.cmd.clone(), <[String]>::to_vec);
+        let mut cmd = cmd.map_or_else(|| self.cmd.clone(), <[String]>::to_vec);
+        cmd[0] = self.bin.join(&cmd[0]).display().to_string();
         let (rc, out, err) = call(&cmd, &file, &prompt);
         err.lines().take(20).for_each(|l| eprintln!("{l}"));
         let n = items as i64;
@@ -250,6 +251,8 @@ mod tests {
             "fix(ui): a row #size/s"
         );
         assert_eq!(clean("abcdefgh", 5), "abcde");
+        let quoted = "\u{2018}a\u{2019}\u{a0}\u{201c}b\u{201d} \u{2022} c\u{2013}d";
+        assert_eq!(clean(quoted, 40), "'a' \"b\" - c-d");
     }
 
     #[test]

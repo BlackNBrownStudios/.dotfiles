@@ -1,13 +1,5 @@
+use super::super::stub::line;
 use super::*;
-
-fn line(from: &str, text: &str) -> Line {
-    Line {
-        from: from.into(),
-        raw: format!("- {text}"),
-        text: text.into(),
-        ..Default::default()
-    }
-}
 
 #[test]
 fn an_answer_reads_its_fields_and_only_a_human_by() {
