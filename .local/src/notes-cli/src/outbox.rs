@@ -564,7 +564,8 @@ fn question(text: &str) -> String {
 /// `notes outbox answer -- <raw>`, the answer on stdin: take the outbox line that is `raw` byte
 /// for byte out of the outbox and write it, with the answer, to today's `captures/<date>.md` as
 /// `- HH:MM <look>: <question> - <answer's first line>` (`ask` or `investigate`, the line's tag;
-/// a line with neither is an `ask`), the answer's other lines indented under it.
+/// a line with neither is an `ask`), the answer's other lines indented under it, then the
+/// question's own detail lines, each quoted with `> `.
 /// The capture is written first, so a failed second write leaves the question in both places
 /// (answered twice, never lost). The line is not moved to a project and files no row.
 pub fn answer(p: &Profile, log: &Logger, raw: &str, answer: &str) -> Result<i32> {
@@ -593,6 +594,10 @@ pub fn answer(p: &Profile, log: &Logger, raw: &str, answer: &str) -> Result<i32>
             .strip_prefix("- ")
             .map_or(r.to_string(), |t| format!("* {t}"));
         body.push_str(&format!("\n  {r}"));
+    }
+    // The question's own lines leave the outbox with it, quoted so they do not read as the answer.
+    for d in &line.details {
+        body.push_str(&format!("\n  > {d}"));
     }
     let file = crate::inbox::append(p, &body)?;
     md::write_atomic(&p.outbox, &rest)?;
@@ -1062,12 +1067,15 @@ mod tests {
     fn an_investigate_answer_is_captured_under_its_own_word() {
         let (root, p, log) = vault("investigate");
         let raw = "- [ ] #p:demo #high #investigate why is the nas slow";
-        fs::write(&p.outbox, format!("{}{raw}\n", skeleton())).unwrap();
+        let asked = format!("{}{raw}\n  since the move\n  - only at night\n", skeleton());
+        fs::write(&p.outbox, asked).unwrap();
         assert_eq!(answer(&p, &log, raw, "Disk 3 is resyncing.").unwrap(), 0);
         let day = day::text(day::today());
         let note = fs::read_to_string(p.captures.join(format!("{day}.md"))).unwrap();
         assert!(
-            note.contains("investigate: why is the nas slow - Disk 3 is resyncing."),
+            note.contains(
+                "investigate: why is the nas slow - Disk 3 is resyncing.\n  > since the move\n  > - only at night\n"
+            ),
             "{note}"
         );
         assert!(lines(&p).unwrap().is_empty());
