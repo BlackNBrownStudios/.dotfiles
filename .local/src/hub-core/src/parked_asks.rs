@@ -11,6 +11,7 @@ impl Row for Ask {
     const COLUMNS: &'static [&'static str] = &["project", "back", "question", "ask"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["project"];
+    const KEY: &'static [&'static str] = &["project", "question"];
     const LEAD: &'static str = "question";
     const GLANCE: &'static [&'static str] = &["back"];
 

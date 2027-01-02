@@ -109,6 +109,7 @@ impl Row for DirHost {
     const COLUMNS: &'static [&'static str] = &["system", "section", "host"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["section"];
+    const KEY: &'static [&'static str] = &["system", "host"];
     const LEAD: &'static str = "system";
     const GLANCE: &'static [&'static str] = &["section"];
 

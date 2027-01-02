@@ -13,7 +13,7 @@ The top-level keys, in the order `state_doc` writes them (pinned by `state_doc_w
 | `schema` | 2; bumped when a field changes meaning or is removed |
 | `generated_epoch` | when the pass that wrote it started (epoch seconds) |
 | `generated_at` | the same, ISO 8601 UTC |
-| `host` | the machine that wrote it (`FLEET_HOST`, `.local/lib/fleet-hosts.sh`), where a session whose `host` is null runs; null when unset |
+| `host` | the machine that wrote it (`FLEET_HOST`, `this_host` in `fleet/src/hosts.rs`), where a session whose `host` is null runs; null when unset |
 | `vocab` | `{buckets[], finished[], in_progress[], idle_min}`: the one bucket order (what needs the human first), the buckets whose work is done, the ones at work, and the idle line (`FLEET_IDLE_MIN`) a reader compares a session's `idle_min` to, so no reader keeps its own list |
 | `unreadable[]` | sources this pass could not read (agent-panel, a PR store, agent-ask, a run ledger, fleet-bench eta, the overdue rule); facts from them are missing, not false |
 | `silent[]` | `{host, why}`: a worker this pass could not read, whose sessions are missing |
@@ -34,7 +34,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | --- | --- |
 | `bucket`, `reason` | the stage and why (fleet-states.md) <!-- derived: buckets --> |
 | `target`, `pane`, `session_id`, `cwd`, `branch` | where the session runs |
-| `close_sent` | the shepherd has claimed its window close |
+| `close_sent` | the shepherd has claimed its window close; not a nudge, so it never sets `nudged` |
 | `blind` | a source its row reads failed this pass (see below) |
 | `takeover_paged` | the shepherd paged the human after a failed takeover at its current fact; false once the fact moves on |
 | `pr`, `pr_state`, `ci`, `behind`, `conflicts`, `dirty`, `ahead` | its git and PR facts |
@@ -43,7 +43,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | `plan_file`, `phases_done`, `phases_total`, `next_phase`, `phases`, `finished`, `blockers[]` | its plan; `blockers[]` is every reason `finished` is false, empty when it is true |
 | `nudged`, `escalated`, `owners[]`, `dispatch`, `labels[]`, `activity` | what the shepherd and dispatch did, its labels, its activity word |
 | `fact` | the key the shepherd nudges once per (see below) |
-| `asks`, `parked_asks`, `own_asks` | its pending asks, how many of those the human parked, and every unanswered ask it or an earlier session of its item filed |
+| `asks`, `parked_asks`, `outside_asks`, `own_asks` | its pending asks, how many of those the human parked, how many of the rest a session outside its item filed (the shepherd does not nudge it about those, and Home lists the ask's row alone), and every unanswered ask it or an earlier session of its item filed, or anyone filed for its item (the ask's `task:`) or about its PR (`about_pr:`) |
 | `prs[]` | `{repo, number, state, merged_at}` for each PR its own `gh pr create` or `gh pr merge` printed; `state` null when the repo's list did not reach it |
 | `time`, `active_min` | where its minutes went (see below) |
 | `compactions`, `topic`, `doing`, `said`, `account` | agent-panel's summary (`topic`), its last tool call (`<Tool>: <description>`, never a Bash command), its last text, clipped |
@@ -54,7 +54,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | `host` | null on this machine, else the worker it runs on |
 | `activity_line` | the ACTIVITY column on Fleet and Sessions: `activity` in `sessions/health.rs` names its words and their order |
 | `in_plan_mode`, `in_manual_mode`, `attached` | agent-panel's flags: plan mode, Claude's `default` (investigate-only) permission mode, its window is the one a client is looking at |
-| `open_job` | what its open background shell waits on, such as `gate`, `queue` (a gate waiting for its landing turn), `test`, `build`, `hung` (`sessions/waits.rs`) |
+| `open_job` | what its open background shell waits on, such as `gate`, `queue` (a gate waiting for its landing turn), `test`, `build`, `wait` (an event, such as `journalctl -f`), `hung` (`sessions/waits.rs`) |
 | `wait_min`, `wait_repo`, `wait_pr`, `wait_project` | a landing wait: minutes its gate has waited, and the repo, PR and project it lands when not the session's own |
 | `phase_runner`, `phase_queued` | the session running the queue item that holds its next phase; whether that item is still queued |
 | `wake` | the soonest thing that will wake it by itself, in words ("a one-shot cron <id> at Fri 04:33", "+N more"), else null |
@@ -80,7 +80,7 @@ Every run fact (`main[]`, `activity_line`) comes from the run ledger `~/.local/s
 
 ### Worker rows
 
-A worker's row has the target `<host>@<server>/<session>:<window>`, so no local session matches it. Its git facts and its wait facts (`wp_wait`) are read on the worker in the same ssh call as its agent-panel rows (`.local/lib/fleet-worker-panel.sh`), so a gate it runs reads WORKING by the same rules as a local one. Its PR comes from this machine's PR store through the clone here, matched by `owner/repo` in any case (a Forgejo clone serves its GitHub mirror's checkout). `behind`, `conflicts` and its plan phases are not read on a worker. A row whose worker sent no git facts, or whose repo has no clone here, is in `unreadable`; a worker that does not answer drops its rows and is named in `silent`, never read as gone.
+A worker's row has the target `<host>@<server>/<session>:<window>`, so no local session matches it. Its git facts and its wait facts are read on the worker in the same ssh call as its agent-panel rows (`agent-core hosts worker-panel`, `fleet/src/sessions/worker_panel.rs`), so a gate it runs reads WORKING by the same rules as a local one. Its PR comes from this machine's PR store through the clone here, matched by `owner/repo` in any case (a Forgejo clone serves its GitHub mirror's checkout). `behind`, `conflicts` and its plan phases are not read on a worker. A row whose worker sent no git facts, or whose repo has no clone here, is in `unreadable`; a worker that does not answer drops its rows and is named in `silent`, never read as gone.
 
 The same read is published beside the document as `worker-panel.json` (`{at, ttl, rows, silent}`, `panel_doc` in `fleet/src/hosts.rs`, each row without `wait`), the one read of the workers' sessions each minute; agent-web looks a worker's session up there and uses ssh only to act on one. A snapshot past its ttl reads as stale, never as an empty answer.
 

@@ -751,9 +751,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
         unowned_log: last_two(&read(&var("UNOWNED_LOG"))),
         fill_rec: read(&var("FILL_HELD_REC")),
         passes: read(&proof.join("passes.jsonl").to_string_lossy()),
-        verdicts_mtime: crate::acct::fetch::mtime(Path::new(&var("VERDICTS")))
-            .parse()
-            .unwrap_or(0),
+        verdicts_mtime: crate::dispatch_conf::verdicts_mtime(Path::new(&var("VERDICTS"))),
         store_root: need(c, "--store-root")?.to_string(),
         held: held_queued(cut),
         checkout,
@@ -891,6 +889,12 @@ mod tests {
         f.free = Some(0);
         let (rc, out, _) = run(&f);
         assert_eq!((rc, out.as_str()), (0, "held by a full fleet (5 live dispatch sessions, no run unit free), so no queued item is starved"));
+        // an approved plan's ready phase is held the same
+        f.queue = format!(
+            r#"{{"slug":"ar-2","priority":"high","plan":"/nowhere/pa.md","queued":"q-ar-2","t":{}}}"#,
+            NOW - 7200
+        );
+        assert_eq!(run(&f).0, 0);
         for free in [Some(1), None] {
             f.free = free;
             assert_eq!(run(&f).0, 1, "{free:?}");
@@ -919,6 +923,22 @@ mod tests {
         );
         f.gate = "load 9 over 4; no account has room".into();
         assert_eq!(run(&f).0, 1);
+        // the human's own items wait on a load hold by name, an approved plan's ready phase among them
+        f.gate = "load 9 over 4".into();
+        let phase = format!(
+            r#"{{"slug":"pa-p1","priority":"high","plan":"/nowhere/pa.md","queued":"q-pa-p1","t":{}}}"#,
+            NOW - 7200
+        );
+        f.queue = format!("{}\n{phase}", item("mine", "urgent", NOW - 7200));
+        let (rc, out, _) = run(&f);
+        assert_eq!(rc, 1);
+        for want in [
+            "held by load (load 9 over 4), and the human's urgent items wait on it:",
+            "  mine (urgent from the human, queued q-mine)",
+            "  pa-p1 (a ready phase of a plan the human approved, queued q-pa-p1)",
+        ] {
+            assert!(out.contains(want), "{out}");
+        }
     }
 
     #[test]

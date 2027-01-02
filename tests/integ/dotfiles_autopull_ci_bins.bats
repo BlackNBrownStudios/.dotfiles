@@ -34,7 +34,7 @@ case "$*" in
     [ ! -d "$SANDBOX/artifact/$name" ] || jq -r "$4" "$SANDBOX/artifacts.json" ;;
   'api repos/'*'/actions/workflows/main-bins.yml/runs'*)
     [ ! -f "$SANDBOX/runs.json" ] || jq -r "$4" "$SANDBOX/runs.json" ;;
-  'run view 8 '*)
+  'api repos/'*'/actions/runs/8 '*)
     # CI's run 8 is open until the test writes to its fifo
     read -r _ <"$SANDBOX/run8" && echo 'completed https://github.test/runs/8 success' ;;
   'run download 7 '*)
@@ -463,6 +463,27 @@ ci_build_alone() {
   CI_BINS_MISS=''
   ci_build HEAD
   assert_equal "$(ls "$BUILD_DIR/ci" | sort)" "$(printf '%s\n' "${CI_BINS_DIR##*/}" used | sort)"
+}
+
+@test "a download its timeout kills leaves no partial zip, in TMPDIR or the build cache (ar-13492)" {
+  inputs
+  setup_gh
+  ci_built agent-queue
+  export TMPDIR="$SANDBOX/host-tmp" && mkdir -p "$TMPDIR"
+  # gh's own: the zip goes to TMPDIR, and a TERM ends gh before it removes it
+  timeout() {
+    shift
+    [[ "$*" == 'gh run download '* ]] || { "$@"; return; }
+    echo partial >"$TMPDIR/gh-artifact.1.zip"
+    echo "$TMPDIR" >"$SANDBOX/zip-dir"
+    return 124
+  }
+  rc=0
+  ci_build_alone || rc=$?
+  assert_equal "$rc" 1
+  [ -s "$SANDBOX/zip-dir" ] # the download ran
+  assert_equal "$(ls "$SANDBOX/host-tmp")" ''
+  assert_equal "$(ls "$BUILD_DIR/ci")" ''
 }
 
 @test "an after crate asks CI again when an earlier crate of its round found no build, a staged one does not (ar-12463)" {

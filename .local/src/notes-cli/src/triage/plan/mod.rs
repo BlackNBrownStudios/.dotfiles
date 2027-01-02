@@ -28,6 +28,7 @@ use super::link::{epics_open, Epic};
 use super::model::{self, clean, jstr};
 use super::{field, run_cmd, words, Out, NOTES};
 use crate::reasons::Reason;
+use agent_core::day;
 use clap::Args as ClapArgs;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -305,13 +306,12 @@ impl Plan {
             return 0;
         }
         let unit = format!("agentctl@{NAME}.service");
-        let ok = fleet_base::status(Command::new("systemctl").args([
+        if fleet_base::succeeds(Command::new("systemctl").args([
             "--user",
             "start",
             "--no-block",
             &unit,
-        ]));
-        if ok.is_ok_and(|s| s.success()) {
+        ])) {
             return 0;
         }
         self.say(&format!("could not start {NAME}"));
@@ -340,7 +340,7 @@ impl Plan {
         if let Some(rc) = self.twin_answer(row, &ans) {
             return rc;
         }
-        let day = chrono::Local::now().format("%m%d").to_string();
+        let day = day::text_as(day::today(), "%m%d");
         match brief::plan_brief(row, &ans, self.backfill, &day) {
             Err((fault, declined)) if declined && !self.backfill => {
                 self.line_refused(row, &fault, "")

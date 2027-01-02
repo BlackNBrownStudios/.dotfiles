@@ -49,12 +49,12 @@ done <"$PUB/work-machine/manifest"
 dests=$(printf '%s' "$want" | cut -f1)
 # An unreadable manifest would read as every row dropped: stop before any link or the record goes.
 [ -n "$dests" ] || { echo "work-deploy: no rows read from $PUB/work-machine/manifest, nothing changed" >&2; exit 2; }
-# link_step <verb> <dest> <command>...: runs the command under --apply, else only says it would.
+# link_step <verb> <dest> <command>...: runs the command under --apply, else only says it would. A failed command returns 1.
 link_step() {
   local v="$1" d="$2" && shift 2
   if [ -z "$apply" ]; then echo "  would $v ~/$d"
   elif "$@"; then echo "  ${v%e}ed ~/$d"
-  else conflicts=$((conflicts + 1)) && echo "  FAILED to $v ~/$d"; return; fi
+  else conflicts=$((conflicts + 1)) && echo "  FAILED to $v ~/$d"; return 1; fi
   changed=$((changed + 1))
 }
 drop_link() { rm -f "$1" && { rmdir -p "${1%/*}" 2>/dev/null || true; }; }
@@ -72,13 +72,15 @@ points_home() { case "$(readlink "$1")" in "$PUB"/* | */.dotfiles*/* | .dotfiles
 # Dropped rows first, so a row that changes form (a dir/ row become one link) finds its path free. With no
 # record yet (the first run), the links into the checkout an earlier work-deploy wrote, absolute, are the record:
 # those in $HOME itself and under the top directories the checkout tracks, the only places it linked.
+# stuck: one line per link that could not be removed, kept in the record so the next --apply tries it again.
+stuck=''
 old=$(cat "$REC" 2>/dev/null || {
   find "$HOME" -maxdepth 1 -type l -lname "$PUB/*" -print
   for top in $(git -C "$PUB" ls-files -- '*/*' | cut -d/ -f1 | sort -u); do find "$HOME/$top" -type l -lname "$PUB/*" -print 2>/dev/null; done
 } | sed "s|^$HOME/||")
 while IFS= read -r d && t="$HOME/$d"; do
   [ -n "$d" ] && [ -L "$t" ] && ! in_repo "$t" && points_home "$t" && ! grep -qxF -- "$d" <<<"$dests" || continue
-  link_step remove "$d" drop_link "$t"
+  link_step remove "$d" drop_link "$t" || stuck+="$d"$'\n'
 done <<<"$old"
 
 while IFS='	' read -r d s && t="$HOME/$d"; do
@@ -92,7 +94,7 @@ while IFS='	' read -r d s && t="$HOME/$d"; do
   fi
 done <<<"$want"
 
-[ -z "$apply" ] || printf '%s\n' "$dests" >"$REC"
+[ -z "$apply" ] || printf '%s\n%s' "$dests" "$stuck" >"$REC"
 [ -n "$quiet" ] && [ $((changed + conflicts)) -eq 0 ] ||
   echo "work-deploy: $changed change(s)$mode, $conflicts conflict(s), $(grep -c . <<<"$dests") manifest link(s)"
 [ "$conflicts" -eq 0 ] && { [ -n "$apply" ] || [ "$changed" -eq 0 ]; }

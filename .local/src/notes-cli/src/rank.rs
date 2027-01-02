@@ -8,10 +8,9 @@
 //! One input is not the row's own: a row aimed at the project's targeted version ([`Aim`])
 //! takes the target day as its due date when that is sooner. It ranks; it never pins.
 
+use agent_core::day::{self, Day};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-
-use chrono::NaiveDate;
 
 use crate::sheet::V;
 use crate::{epics, md, project_tasks, projects, sheet};
@@ -27,7 +26,7 @@ use crate::{epics, md, project_tasks, projects, sheet};
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Aim {
     pub version: V,
-    pub on: NaiveDate,
+    pub on: Day,
     /// Ids of the rows aimed at `version`: the parents an untagged child inherits from.
     ids: HashSet<String>,
 }
@@ -88,7 +87,7 @@ impl Aim {
     }
 
     /// The target day when `line` is aimed at the targeted version, else `None`.
-    pub(crate) fn due_of(&self, line: &str) -> Option<NaiveDate> {
+    pub(crate) fn due_of(&self, line: &str) -> Option<Day> {
         self.aims(sheet::target(line), epics::parent_of(line).as_deref())
             .then_some(self.on)
     }
@@ -209,7 +208,7 @@ pub(crate) struct Rank {
     /// 0 when the human asked for it.
     pub req: u8,
     /// The created day; an undated row sorts as made today, after every dated one.
-    pub created: NaiveDate,
+    pub created: Day,
 }
 
 impl Rank {
@@ -218,9 +217,7 @@ impl Rank {
     /// (one project's two lanes, the queue's candidates) by one integer and derives nothing.
     pub(crate) fn key(&self) -> u64 {
         // Days since 1970 fit in six digits until the year 4707.
-        let day = (self.created - NaiveDate::default())
-            .num_days()
-            .clamp(0, 999_999) as u64;
+        let day = day::between(day::EPOCH, self.created).clamp(0, 999_999) as u64;
         let head = ((u64::from(self.due) * md::PRIORITIES.len() as u64 + u64::from(self.prio)) * 2
             + u64::from(self.fault))
             * 2
@@ -238,18 +235,18 @@ impl Rank {
 
 /// The rank of `line` on `today` from its own tags alone: what pinning reads, since only a
 /// row's own `#due` pins it.
-pub(crate) fn of(line: &str, today: NaiveDate) -> Rank {
+pub(crate) fn of(line: &str, today: Day) -> Rank {
     aimed(line, today, None)
 }
 
 /// The rank of `line` on `today`, its due date the sooner of its own `#due` and, when `aim`
 /// covers it, the target day: the order the sweep lays rows out in and the feed prints.
-pub(crate) fn aimed(line: &str, today: NaiveDate, aim: Option<&Aim>) -> Rank {
+pub(crate) fn aimed(line: &str, today: Day, aim: Option<&Aim>) -> Rank {
     let due = match md::find_due(line, today)
         .into_iter()
         .chain(aim.and_then(|a| a.due_of(line)))
         .min()
-        .map(|d| (d - today).num_days())
+        .map(|d| day::between(today, d))
     {
         Some(n) if n < 0 => 0,
         Some(0) => 1,

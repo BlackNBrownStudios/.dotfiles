@@ -3,7 +3,9 @@
 //! rowstate_contract.rs decides the state; this names what is left. The words a surface shows for a
 //! key are the surface's.
 
-use agent_core::board_count::{group_of, DEAD_GATE, NEXT, QUEUED, STARTED};
+use agent_core::at_gate::At;
+use agent_core::board_count::{group_of, ASK, DEAD_GATE, NEXT, QUEUED, STARTED};
+use fleet_base::clock;
 
 /// What stands between a row and its start.
 #[derive(Default)]
@@ -38,7 +40,7 @@ pub(super) struct Group {
 /// The gate kinds, the one that says most about a row first: a person's answer, then what clears by
 /// itself. A date is no kind here, since it says least: any other thing in the way comes before it.
 const KINDS: [(&str, &str); 10] = [
-    ("ask/", "ask"),
+    ("ask/", ASK),
     ("rbw/", "secret"),
     // the two holds only the human lifts (Contract::gated)
     ("hold/row-", "held"),
@@ -95,12 +97,13 @@ pub(super) fn of(f: &Facts) -> Group {
         return waits(DEAD_GATE, *tag);
     }
     let tags = f.open.iter().map(|(t, _)| *t);
-    // the last of its dates is when it starts
+    // the last of its dates is when it starts, a clock time being today's
     let date = || {
+        let today = clock::today();
         f.open
             .iter()
             .filter_map(|(t, _)| t.strip_prefix("at/"))
-            .max()
+            .max_by_key(|at| At::board(at).map(|a| a.minute(&today)))
     };
     gate(tags)
         .or_else(|| gate(f.coming.into_iter()))
@@ -126,7 +129,7 @@ pub(super) fn held(open: Vec<(&str, bool)>, off: bool) -> Group {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::board_count::{ON_HUMAN, PLANNED, SCHEDULED, STUCK};
+    use agent_core::board_count::{PLANNED, SCHEDULED, STUCK};
 
     type Said = (&'static str, &'static str, String);
 
@@ -154,6 +157,11 @@ mod tests {
             read("waits", &[at, "at/2027-01-02/0900"]),
             is(SCHEDULED, "date", "2027-01-02/0900")
         );
+        // as text a clock time sorts after every date, and today's 23:59 is before a later day
+        assert_eq!(
+            read("waits", &["at/2359", "at/2999-01-02/0900"]),
+            is(SCHEDULED, "date", "2999-01-02/0900")
+        );
         assert_eq!(
             read("waits", &[at, "after/gm-1", "after/gm-2"]),
             is(PLANNED, "row", "gm-1, gm-2")
@@ -167,7 +175,7 @@ mod tests {
         assert_eq!(said(&planned), is(PLANNED, "plan", ""));
         assert_eq!(
             read("human", &["ask/a1/line", at]),
-            is(ON_HUMAN, "ask", "a1")
+            is(PLANNED, "ask", "a1")
         );
     }
 
@@ -192,9 +200,9 @@ mod tests {
     fn a_hold_only_the_human_lifts_is_theirs_and_any_other_is_planned() {
         assert_eq!(
             read("human", &["hold/row-gm-1"]),
-            is(ON_HUMAN, "held", "gm-1")
+            is(PLANNED, "held", "gm-1")
         );
-        assert_eq!(read("human", &["hold/human-x"]), is(ON_HUMAN, "held", "x"));
+        assert_eq!(read("human", &["hold/human-x"]), is(PLANNED, "held", "x"));
         assert_eq!(
             read("waits", &["hold/deploy"]),
             is(PLANNED, "hold", "deploy")

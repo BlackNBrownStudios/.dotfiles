@@ -7,7 +7,7 @@
 use crate::display::Shown;
 use crate::pipeline::{Pipeline, Step};
 use crate::stage_switch::Stages;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 use serde::Serialize;
 
 /// The steps past the board the head weighs by the work they held: the queue's states, so a
@@ -67,6 +67,8 @@ impl Row for StageRow {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["stage"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("in", Sum::Count), ("out", Sum::Count)];
     const LEAD: &'static str = "stage";
     const GLANCE: &'static [&'static str] = &["in", "out"];
 

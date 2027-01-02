@@ -1,7 +1,7 @@
-//! The store ops the bash that remains calls for what the native verbs gather (core.sh `bench_store`):
+//! The store ops a caller outside this crate asks for what the native verbs gather:
 //!
 //! - `prom-snapshot` and `merge-rows`: throughput_run.rs.
-//! - `chain-counts` and `pipeline-read`: chain_run.rs.
+//! - `chain-counts`: chain_run.rs.
 //! - `board-upsert` and the board ops beside it (upsert_run.rs OPS): fleet-triage (src/triage/mod.rs).
 
 use super::io::Cache;
@@ -10,7 +10,6 @@ use fleet_base::call::Call;
 /// The op's exit code, or None for an op that is not one of these.
 pub fn answer(c: &Call) -> Option<i32> {
     super::chain_run::op(c)
-        .or_else(|| super::reds::answer(c))
         .or_else(|| super::throughput_run::op(c))
         .or_else(|| crate::triage::op(c))
 }

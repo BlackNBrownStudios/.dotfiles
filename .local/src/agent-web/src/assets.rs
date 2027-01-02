@@ -83,6 +83,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("log.js", JS, include_bytes!("../static/log.js")),
     ("infra.js", JS, include_bytes!("../static/infra.js")),
     ("table.js", JS, include_bytes!("../static/table.js")),
+    ("select.js", JS, include_bytes!("../static/select.js")),
     ("flow.js", JS, include_bytes!("../static/flow.js")),
     ("jobs.js", JS, include_bytes!("../static/jobs.js")),
     ("ci.js", JS, include_bytes!("../static/ci.js")),
@@ -318,7 +319,7 @@ fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String
         );
     }
     if stale {
-        html += "<div class=\"cline warn\">Site list not read: showing the last copy</div>\n";
+        html += "<div class=\"warn err\">Site list not read: showing the last copy</div>\n";
     }
     html
 }

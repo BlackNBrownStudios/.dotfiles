@@ -8,7 +8,6 @@ use super::hold::Eval;
 use super::moveverbs::world;
 use super::setverbs::find;
 use super::{board, cli, gatetag, store};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
@@ -31,13 +30,8 @@ pub(super) fn locked<T>(s: &Setting, read: impl FnOnce() -> T) -> Result<T, i32>
 /// The lines on stdout, or kept for hub-core when the verb runs in its process (hub.rs). A kept
 /// read takes no stdout lock: a caller that holds it while waiting on the read would never return.
 pub(super) fn print(lines: &[String]) {
-    if super::hub::keep(lines) {
-        return;
-    }
-    let mut out = std::io::stdout().lock();
-    for l in lines {
-        let _ = writeln!(out, "{l}");
-    }
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    crate::stream::out_text(&text);
 }
 
 /// `agent-queue lock-miss [--hours H] [--max N]`: the store core's report over this queue's miss log.

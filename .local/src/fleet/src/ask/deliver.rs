@@ -1,7 +1,7 @@
 //! Getting an answer back to its session: `deliver` (typed into each live session waiting on the ask,
 //! a board row when nothing else takes it, its resume, the queue items held on it) and `wait-delivered`. The claim and its finish are state.rs's; a
 //! session's live row is session.rs's. It runs fleet-host-run for a session on a fleet worker,
-//! dispatch-wake.sh's `wake`, and the `agent-panel`, `notes`, `ask-resume` and queue commands.
+//! `wake_signal::wake`, and the `agent-panel`, `notes`, `ask-resume` and queue commands.
 
 use super::named;
 use super::route::board_of;
@@ -222,10 +222,10 @@ fn carried_by(env: &Env, id: &str, answer: &str) -> Option<String> {
 }
 
 /// The answer released the queue items held on its ask, and a fleet-dispatch kick starts them now
-/// (dispatch_wake), behind every gate a pass holds a start to (room, load, run units), not at the
+/// (wake_signal.rs), behind every gate a pass holds a start to (room, load, run units), not at the
 /// timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
 fn start_held() {
-    sys::dispatch_wake("agent-ask answer released held items");
+    crate::wake_signal::wake("agent-ask answer released held items");
 }
 
 /// An ask from a live attended session is answered in that session too, so a board answer and a typed
@@ -238,23 +238,9 @@ fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
     if live.in_dialog() {
         return Some("its session is in a dialog, so the answer was not typed into it".into());
     }
-    let msg = format!("Answer to ask {}: {said}", ask.get("id"));
-    let send = ["agent-panel", "send", "--pane", live.s("pane"), &msg];
-    let to_err = Opt {
-        err_out: true,
-        ..Opt::default()
-    };
     let host = live.host();
-    let rc = if host.is_empty() {
-        sys::run(&send, &to_err).code
-    } else {
-        let bin = crate::hosts::host_run();
-        let mut words = vec![bin.as_str(), host];
-        words.extend(send);
-        sys::run(&words, &to_err).code
-    };
     let session = ask.get("session");
-    match rc {
+    match send_to(live, &format!("Answer to ask {}: {said}", ask.get("id"))) {
         0 => None,
         SSH_DOWN if !host.is_empty() => Some(format!(
             "{host} did not answer, so the answer was not typed into {session}"
@@ -266,6 +252,41 @@ fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
             "it did not submit in {session}; the answer is in that session's input box"
         )),
     }
+}
+
+/// agent-panel send's exit code for `msg` typed into the session's pane, over ssh on a fleet worker.
+fn send_to(live: &Live, msg: &str) -> i32 {
+    let send = ["agent-panel", "send", "--pane", live.s("pane"), msg];
+    let to_err = Opt {
+        err_out: true,
+        ..Opt::default()
+    };
+    let host = live.host();
+    if host.is_empty() {
+        return sys::run(&send, &to_err).code;
+    }
+    let bin = crate::hosts::host_run();
+    let mut words = vec![bin.as_str(), host];
+    words.extend(send);
+    sys::run(&words, &to_err).code
+}
+
+/// Tell each live session waiting on `ask` that it is being withdrawn and why, so none waits on an
+/// answer that will not come or loses a question it still has. False when one could not be told now
+/// (a dialog, a busy pane, a host or panel that did not answer): the ask then stays for the next pass.
+pub(crate) fn tell_withdrawn(env: &Env, ask: &Ask, why: &str) -> bool {
+    let Ok(rows) = Run::new(env, ask.clone()).live("") else {
+        return false;
+    };
+    if rows.iter().any(Live::in_dialog) {
+        return false;
+    }
+    let msg = format!(
+        "Ask {} was withdrawn with no answer ({why}). If you still need a decision, post a new ask for it.",
+        ask.get("id")
+    );
+    rows.iter()
+        .all(|r| !matches!(send_to(r, &msg), SSH_DOWN | BUSY_EXIT))
 }
 
 /// One delivery's run: the answer it carries, and where it went or why not.

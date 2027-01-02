@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::admission;
+use agent_core::day;
 
 /// The marker key of a row's cause.
 pub(crate) const CAUSE: &str = "cause:";
@@ -12,9 +13,12 @@ pub(crate) const CAUSE: &str = "cause:";
 /// The marker key of the writer that filed a caused row: the one `ptask retire --origin` reads.
 pub(crate) const ORIGIN: &str = "origin:";
 
-/// The origin fleet-triage files a red's row under (`TRIAGE_WRITER` in its `lib/core.sh`).
+/// The origin fleet-triage files a red's row under (`WRITER` in fleet src/triage/mod.rs).
 /// fleet-triage's retire (fleet src/triage/retire.rs) closes the row once the red clears.
-const ORIGIN_RED: &str = "fleet-bench";
+pub(super) const ORIGIN_RED: &str = "fleet-bench";
+
+/// The program that files [`ORIGIN_RED`]'s rows, so it vouches for that name as well as its own.
+pub(super) const RED_TOOL: &str = "fleet-triage";
 
 /// The causes the retro files under the same origin: work to do once, no red, and its
 /// `retire` skips a started row, so these rows close with their last child.
@@ -251,7 +255,7 @@ pub fn retire(
         .filter(|(_, c)| c.origin == r.origin && !keep.contains(c.id.as_str()))
         .filter(|(_, c)| r.within.as_deref().is_none_or(|w| c.id.starts_with(w)))
         .collect();
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     let proof = r
         .proof
         .clone()

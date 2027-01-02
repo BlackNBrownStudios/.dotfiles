@@ -8,7 +8,7 @@ use super::due::Out;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
 use super::{
-    check, delay, due, floor, heldwait, judge, options, route, scope, EX_BAD_CALL, EX_MISSING,
+    check, delay, due, floor, heldwait, judge, options, prs, route, scope, EX_BAD_CALL, EX_MISSING,
 };
 use crate::store::set;
 use crate::store::text::oneline;
@@ -45,6 +45,9 @@ struct Post {
     session: String,
     agent: String,
     task: String,
+    about_pr: String,
+    /// The asker's repo, which a bare `#<N>` in the question is in.
+    repo: String,
     kind: String,
     options: String,
     option_notes: String,
@@ -877,6 +880,8 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
         ("audit_of", oneline(&p.audit_of)),
         ("previews", oneline(&p.previews)),
         ("blocker", p.blocker.clone()),
+        ("about_pr", p.about_pr.clone()),
+        ("repo", p.repo.clone()),
     ] {
         if !v.is_empty() {
             rows.push((k, v));
@@ -1110,7 +1115,21 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     if scope_question(&p) {
         scope::requeue(env, &p.blocker)?;
     }
+    if p.question.contains('#') {
+        p.repo = agent_core::forge::remote::origin_repo(".");
+    }
+    p.about_pr = about_pr(&p).unwrap_or_default();
     Ok(p)
+}
+
+/// The PR a session's question is about, whoever asks: the session on that PR then reads as waiting on the
+/// answer (facts::item_asks, ar-13235). Its own field, not `task:`, which names the item that
+/// asked: dispatch would park the PR's item on the ask, and a resume would be filed on its row.
+fn about_pr(p: &Post) -> Option<String> {
+    if p.owner.is_empty() || p.file_answer || !p.question.contains('#') {
+        return None;
+    }
+    prs::question_pr(&p.question, &p.repo, prs::registered)
 }
 
 /// A post carrying a `--set` that a join onto an ask with this `set` and `options` would drop: a set is

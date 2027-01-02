@@ -67,7 +67,7 @@ pub fn store_refresh(p: &Pass, key: &str) {
 
 /// The repo's PR store rows, JSON with checks: the one `prs --checks` read per repo per pass
 /// (case-blind), which prs_fill, pr_states and item_open_prs take their columns from, after
-/// store_refresh. Err as main-state.sh pr_store: 1 unreadable, 3 not listed.
+/// store_refresh. Err is 1 unreadable, 3 not listed.
 pub fn repo_prs(p: &Pass, key: &str) -> Result<String, i32> {
     let f = p.file(&format!("prsraw_{}", file_key(key)));
     store_refresh(p, key);
@@ -141,7 +141,7 @@ pub fn prs_prefetch(p: &Pass) {
 }
 
 /// Fill the pass cache `key` (prs_key) of `dir`'s PRs and its files beside it: one TSV line per PR
-/// ("branch, number, state, ci, head_oid, red job ids", newest first) of the repo the checkout
+/// ("branch, number, state, ci, head_oid, red job ids, draft, base", newest first) of the repo the checkout
 /// lands on (remote::checkout_store_key: a Forgejo host's or a Forgejo-canonical clone's
 /// host/owner/repo, ar-2786, ar-2587). A failed read marks the row blind.
 pub fn prs_fill(p: &Pass, dir: &str, key: &str) {

@@ -991,7 +991,7 @@ impl App {
                     let base = l.len();
                     let grid = boards::merges_by_hour(
                         b.rec.as_ref().unwrap_or(&serde_json::Value::Null),
-                        &chrono::Local,
+                        &jiff::tz::TimeZone::system(),
                     );
                     let (lines, secs) = d.page(&hub_core::day::day(b.rec.as_ref(), &grid, now));
                     at.extend(secs.into_iter().skip(1).map(|(_, s)| ("", s + base)));

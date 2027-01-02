@@ -450,7 +450,7 @@ mod tests {
         for f in [".skipped", ".handed", ".paged"] {
             assert_eq!(sys::slurp(&c.ledger.join(f)), "", "{f}");
         }
-        assert!(sys::slurp(&c.ledger.join("log.md"))
+        assert!(super::super::ledger::log_text(&c.ledger)
             .contains("skip expired after 5h: finding: z (was: waits)"));
     }
 

@@ -178,8 +178,8 @@ fn block<'a>(l: &'a str, edge: &str) -> Option<&'a str> {
 /// stays unless the base holds it as it is (the other side ended it); a row both sides hold differently is the side
 /// that changed it from the base, else the newer start, else this side's. A line that is no row is kept unless one
 /// side removed it. Sorted by key, then start, so two hosts' merges match. Why: two hosts each setting a key between
-/// syncs added one line each at the end, a text conflict. The row test is `agent-core settings row-ok`'s shape, less
-/// the type, which needs the registry.
+/// syncs added one line each at the end, a text conflict. The row test leaves out the type,
+/// which needs the registry.
 fn overrides(_ctx: &Ctx, b: &Path, o: &Path, t: &Path, _path: &str) -> i32 {
     let texts = [read(b), read(o), read(t)];
     let mut rows: [HashMap<String, String>; 3] = Default::default();
@@ -523,7 +523,7 @@ mod tests {
             name: "agent".into(),
         };
         assert_eq!(run(&ctx, "merge-note", &["a"]), Some(2));
-        assert_eq!(run(&ctx, "keep-ours", &["a", "b"]), None);
+        assert_eq!(run(&ctx, "settle-twins", &["a", "b"]), None);
     }
 
     #[test]

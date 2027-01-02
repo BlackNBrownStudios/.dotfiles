@@ -466,7 +466,7 @@ fn tree(name: &str, own: &str) -> PathBuf {
     std::fs::write(top.join("roles/build.role"), "").unwrap();
     std::fs::write(
         top.join("harnesses.json"),
-        r#"{"harnesses": {"codex": {}}}"#,
+        r#"{"harnesses": {"claude": {}}}"#,
     )
     .unwrap();
     std::fs::write(dir.join("factory.json"), FIXTURE).unwrap();
@@ -476,8 +476,7 @@ fn tree(name: &str, own: &str) -> PathBuf {
 
 #[test]
 fn a_project_file_changes_only_its_own_project_and_is_named_for_what_it_set() {
-    let own =
-        r#"{"stages": {"review": {"max_runs": 2}}, "workers": {"reviewer": {"harness": "codex"}}}"#;
+    let own = r#"{"stages": {"review": {"max_runs": 2}}, "workers": {"reviewer": {"harness": "claude"}}}"#;
     let dir = tree("own", own);
     let (base, p) = (load(&dir, None).unwrap(), load(&dir, Some("p")).unwrap());
     let other = load(&dir, Some("q")).unwrap();
@@ -493,7 +492,7 @@ fn a_project_file_changes_only_its_own_project_and_is_named_for_what_it_set() {
             (
                 "workers.reviewer.harness".into(),
                 json!("auto"),
-                json!("codex")
+                json!("claude")
             ),
         ]
     );
@@ -536,7 +535,7 @@ fn check_names_each_bad_project_file_and_passes_a_good_tree() {
     assert!(view::check(&dir, known, false).0);
     let (ok, said) = view::check(&dir, |_| Ok("other".into()), false);
     assert!(
-        !ok && said[0].contains("the project's name is other"),
+        !ok && said[0].contains("its work runs as other"),
         "{said:?}"
     );
     std::fs::write(dir.join("projects/z.json"), r#"{"nope": 1}"#).unwrap();
@@ -562,4 +561,32 @@ fn a_workerless_stage_needs_an_inline_executor() {
         json!({"stages": {"plan": {"worker": null, "prompt": null}}, "workers": {"planner": null}}),
         "only land has an inline executor",
     );
+}
+
+#[test]
+fn a_harness_but_claude_names_its_model() {
+    refused(
+        json!({"workers": {"builder": {"harness": "codex"}}}),
+        "needs a model",
+    );
+    // NEGATIVE CONTROL: claude's is model-lane's to pick
+    assert!(with(json!({"workers": {"builder": {"harness": "claude"}}})).is_ok());
+    assert!(with(
+        json!({"workers": {"builder": {"harness": "codex", "model": "sol", "floor": null}}})
+    )
+    .is_ok());
+}
+
+#[test]
+fn an_item_enters_at_the_first_rule_that_holds_and_a_stage_names_its_worker() {
+    let f = with(json!({})).unwrap();
+    let of = |size| Facts {
+        size,
+        ..Facts::default()
+    };
+    assert_eq!(f.entry_stage(&of(Some(Size::L))), Some("plan"));
+    assert_eq!(f.entry_stage(&of(None)), Some("build"));
+    assert_eq!(f.worker("review").unwrap(), &f.workers["reviewer"]);
+    assert!(f.worker(LAND).unwrap_err().contains("no worker"));
+    assert!(f.worker("nope").unwrap_err().contains("unknown stage nope"));
 }

@@ -1,4 +1,4 @@
-//! The verbs that hand an item on (once lib/move.sh's), native: `claim` (a session recorded, an own claim's start),
+//! The verbs that hand an item on: `claim` (a session recorded, an own claim's start),
 //! `requeue` (back to the queue behind a held resource) and `handoff` (to a fresh session, or to review on
 //! an awaited PR). Each moves through moveverbs.rs's move under the exclusive lock and reports the move once
 //! the lock is gone, as move does. The caller's tmux session, window and host come from the glue
@@ -158,7 +158,7 @@ fn claim_locked(
         println!("{slug}: {sid} already claimed");
     } else {
         add_session(&f, sid)?;
-        event(s, "item-claimed", &f, "", sid);
+        event("item-claimed", &f, "", sid);
         println!("{slug}: claimed by {sid}");
     }
     if !own {
@@ -326,7 +326,7 @@ fn requeue_locked(
     let want = requeue_tags(&tags, res, cls);
     if want != tags {
         write(&f, &[pair("tags", &want)], &[])?;
-        item_set(s, &f, &format!("tags={want}"));
+        item_set(&f, &format!("tags={want}"));
     }
     let run = store::field(&f, "lane_run");
     write(&f, &[], &["lane_run"])?;
@@ -351,7 +351,7 @@ fn requeue_locked(
             }
             let drop: &[&str] = if tags.is_empty() { &["tags"] } else { &[] };
             write(&f, &pairs, drop)?;
-            item_set(s, &f, &format!("tags={tags}"));
+            item_set(&f, &format!("tags={tags}"));
             Err(1)
         }
     }
@@ -578,19 +578,12 @@ fn handoff_locked(
     };
     let mv = move_locked(s, &m, ends)?.ok_or(1)?;
     let n = n + 1;
-    handoff_stamps(s, &mv.dest, h, &sv, n, max)?;
+    handoff_stamps(&mv.dest, h, &sv, n, max)?;
     Ok((m, mv, n))
 }
 
 /// The handed-off item's stamps: the note, the count, the salvage head or its drop, and an --await's PR.
-fn handoff_stamps(
-    s: &Setting,
-    f: &Path,
-    h: &Handoff,
-    sv: &str,
-    n: u64,
-    max: u64,
-) -> Result<(), i32> {
+fn handoff_stamps(f: &Path, h: &Handoff, sv: &str, n: u64, max: u64) -> Result<(), i32> {
     let mut pairs = vec![pair("handoff", &h.note), pair("handoffs", &n.to_string())];
     let mut drop = Vec::new();
     // An older salvage: (a lost run's) is not this head: the next start begins from the trunk or the PR instead.
@@ -624,7 +617,7 @@ fn handoff_stamps(
     } else {
         format!(", from {sv}")
     };
-    item_set(s, f, &format!("handoff {n} of {max}: {}{from}", h.note));
+    item_set(f, &format!("handoff {n} of {max}: {}{from}", h.note));
     Ok(())
 }
 

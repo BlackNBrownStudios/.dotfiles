@@ -105,7 +105,7 @@ bats_require_minimum_version 1.5.0
   refute_output --partial 'unreadable:'
   exec 9>&-
   # a stage-gate FAIL is a project short of its stage, owned by its gap rows: not counted (ar-6518)
-  printf 'FAIL  lab project "shooter" fails 1 row(s) of #beta (at beta); see: project-stage-check shooter\n' > "$BENCH_DOCTOR_LAST"
+  printf '# scanned %s night 20261107 on h\nFAIL  lab project "shooter" fails 1 row(s) of #beta (at beta); see: project-stage-check shooter\n' "$BENCH_NOW" > "$BENCH_DOCTOR_LAST"
   run "$SUBJECT" chain --check --kpi doctor_fail
   assert_success
   rm -f "$FLEET_BENCH_DIR/chain.0.counts"
@@ -121,6 +121,13 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" chain --check --kpi doctor_fail
   assert_failure 1
   assert_output "$(printf '%s\n' 'doctor_fail 2 (max 0)' 'RED  line 4: an epic belongs on the human sheet' 'RED  project-stage-check is missing, so no stage of "shooter" was read')"
+  # a run past BENCH_DOCTOR_MAX_AGE_H is a runner that stopped: unreadable, and its old FAIL is no red. The file's
+  # mtime is now, as a fresh clone of the store leaves it, and does not make it current (ar-13035)
+  rm -f "$FLEET_BENCH_DIR/chain.0.counts"
+  printf '# scanned %s night 20261105 on h\nFAIL  line 4: an epic belongs on the human sheet\n' "$(( BENCH_NOW - 49 * 3600 ))" > "$BENCH_DOCTOR_LAST"
+  run "$SUBJECT" chain --check --kpi doctor_fail
+  assert_failure 2
+  assert_output 'unreadable: doctor_fail could not be counted'
   run "$SUBJECT" chain --check --kpi not_a_kpi
   assert_failure 2
   assert_output --partial 'not_a_kpi is not a chain KPI'
@@ -171,7 +178,7 @@ bats_require_minimum_version 1.5.0
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
   # and request_to_live_h reads BENCH_LEAD_DAYS (28) back, so a merge released this week counts, cut to the keys it reads (DONE_KEYS_SIZES)
-  assert_output "$({ printf -- '--keys %s --since %s\n' "$(sed -n 's/^DONE_KEYS_SIZES=//p' "$REPO_ROOT/.local/src/fleet-bench/fleet-bench")" "$(date -d "@$((T0 - 28 * 86400))" +%F)"
+  assert_output "$({ printf -- '--keys %s --since %s\n' "$(sed -nE '/^pub const DONE_KEYS_SIZES/{n;s/^ *"([^"]*)";$/\1/p}' "$REPO_ROOT/.local/src/fleet/src/bench/native/conf.rs")" "$(date -d "@$((T0 - 28 * 86400))" +%F)"
     printf -- '--since %s\n' "$(date -d "@$((T0 - 8 * 86400))" +%F)" "$(date -d "@$((T0 - 86400))" +%F)"; } | sort -u)"
 }
 

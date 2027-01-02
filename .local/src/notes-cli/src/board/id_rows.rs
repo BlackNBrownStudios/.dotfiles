@@ -4,14 +4,11 @@
 use super::{rows_where, with_id, FeedRow};
 use crate::config::{self, Profile};
 use crate::daily;
+use agent_core::day::{self, Day};
 use anyhow::{bail, Result};
-use chrono::Local;
 
 /// The rows whose line `wanted` picks wherever they sit, in every profile in board order ([`rows_where`]).
-pub(super) fn every_row_where(
-    wanted: &dyn Fn(&str) -> bool,
-    today: chrono::NaiveDate,
-) -> Result<Vec<FeedRow>> {
+pub(super) fn every_row_where(wanted: &dyn Fn(&str) -> bool, today: Day) -> Result<Vec<FeedRow>> {
     let mut rows = Vec::new();
     let layout = config::board_layout().unwrap_or_default();
     for name in layout.sort(config::all_profile_names()?) {
@@ -24,11 +21,7 @@ pub(super) fn every_row_where(
 }
 
 /// The rows of one profile whose line `wanted` picks ([`rows_where`]), project by project.
-fn profile_rows(
-    p: &Profile,
-    wanted: &dyn Fn(&str) -> bool,
-    today: chrono::NaiveDate,
-) -> Vec<FeedRow> {
+fn profile_rows(p: &Profile, wanted: &dyn Fn(&str) -> bool, today: Day) -> Vec<FeedRow> {
     let automation = config::automation(&p.name);
     let mut rows = Vec::new();
     for (proj, summary) in daily::discover_project_dirs(p) {
@@ -52,7 +45,7 @@ const DUP_HOPS: usize = 4;
 /// closed done. Each id is looked for in `p` first, then in every profile (a row id is unique
 /// across them). Why: a row gated on one dup-closed into dropped work waits for good.
 fn dead_work(p: &Profile, id: &str) -> Result<Option<String>> {
-    let today = Local::now().date_naive();
+    let today = day::today();
     let first = id.trim().to_lowercase();
     let mut id = first.clone();
     let mut via = String::new();

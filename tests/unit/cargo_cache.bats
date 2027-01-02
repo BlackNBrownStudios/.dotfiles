@@ -202,3 +202,36 @@ SH
   run grep -vE -- '--max-time 30 |--speed-limit 1000000 --speed-time 30 ' "$STUB/args"
   assert_output ''
 }
+
+@test "a restore whose unpack outlasts its limit is a miss that leaves no tar writing (ar-10108)" {
+  flaky_registry
+  export RESTORE_SECS=1
+  # A tar that never ends by itself on a busy disk: it reads a pipe this test holds open.
+  mkfifo "$STUB/hang"
+  exec 7<>"$STUB/hang"
+  printf '#!/usr/bin/env bash\necho $$ >"$STUB/tar.pid"\nread -r _ <"$STUB/hang"\n' >"$STUB/bin/tar"
+  chmod +x "$STUB/bin/tar"
+  run timeout 20 "$SUBJECT" restore
+  assert_success
+  assert_line --regexp "^::warning::cargo cache: registry miss, unpacking $TAG failed after [0-9]+ s: cut at the restore's limit of 1 s \\(restore-secs\\)\$"
+  assert_equal "$(tail -n 1 "$GITHUB_OUTPUT")" cache-hit=false
+  # The tag list, the manifest and the layer each took no more than the limit.
+  assert_equal "$(grep -c -- '--max-time 1 ' "$STUB/args")" 3
+  run kill -0 "$(cat "$STUB/tar.pid")"
+  assert_failure
+  exec 7>&-
+  # A tar that fails, or that something else kills, inside the limit keeps its own cause.
+  printf '#!/usr/bin/env bash\necho "tar: disk full" >&2\nexit 2\n' >"$STUB/bin/tar"
+  RESTORE_SECS=20 run "$SUBJECT" restore
+  assert_line --partial ' s: tar: disk full'
+  printf '#!/usr/bin/env bash\nkill -9 $$\n' >"$STUB/bin/tar"
+  RESTORE_SECS=20 run "$SUBJECT" restore
+  assert_line --partial "registry miss, unpacking $TAG failed after "
+  refute_output --partial "the restore's limit"
+  # Negative control: the same limit with a tar that ends is a hit.
+  rm "$STUB/bin/tar" "$GITHUB_OUTPUT"
+  RESTORE_SECS=20 run "$SUBJECT" restore
+  assert_success
+  assert_equal "$(cat "$GITHUB_OUTPUT")" cache-hit=true
+  assert_equal "$(cat "$STUB/ws/a/notes")" binary
+}

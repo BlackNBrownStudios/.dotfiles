@@ -473,6 +473,13 @@ fn no_human(slug: &str) -> String {
     format!("If a step needs a decision from the human, file it with agent-ask post --task {slug} (your recommendation in --recommend) and stop: reap puts the item back on its board row behind the ask, and the answer starts it again. Nobody watches this run, and one that stops with its item still running and no ask counts as failed.")
 }
 
+/// How a headless run that stops at its open PR ends: on green checks, its own red fixed by it. The run is gone once
+/// it stops, so a red after that cost a fix-ci session (7 of 24 codex misses, ar-13459). agent-land's wait gives up at
+/// 3600 s (CHECKS_WAIT_TIMEOUT, measured: the slowest PR run took 42 min); the `timeout` over it also bounds a gh that sits out a rate limit.
+fn checks_wait(slug: &str) -> String {
+    format!("Once the PR is open, its body carrying the Item: line and its pr= set on the item (both below), wait for its checks, from its checkout, in the foreground (a background command dies when this run exits): timeout 65m agent-land <N> --checks-only. It merges nothing. Exit 0 is green: agent-queue move {slug} review (fleet-dispatch reap closes it once the PR merges), and never before green. A red your diff caused is yours: read the failed job's log, fix it, commit, push and run the same command again. After two fixes that leave it red, or on a red your diff did not cause (a lost runner, a red base, an outage), put the check and its cause on the item (agent-queue set {slug} note=\"<check>: <cause>\") and stop without the move. If it exits 124 or names a rate limit, do not poll gh: read the PR store once, schedules-sync prs <owner>/<repo> --branch <branch> --checks, and trust its ci only when its head_sha is your HEAD: PASS is green, FAIL is a red, anything else goes on the note as checks unread, and stop without the move.")
+}
+
 /// What a headless plan item does first: write the plan, post it as an approval ask and stop. The
 /// answer resumes the run with the decision in its brief, where a Claude plan item waits in its pane at
 /// the plan. A start that cannot resume, after the human decided, builds on that decision instead.
@@ -774,7 +781,7 @@ impl Start<'_> {
             String::new(),
             format!("1. Read the PR ({how}), the item (agent-queue show {slug}) and its board row. Give it one verdict as ~/.claude/skills/ingest-prs/SKILL.md defines them: LAND, FIX-THEN-LAND, or CLOSE when it is superseded, already on its base, or no longer wanted. A draft, or a PR waiting on a human approval, is the human's call (below)."),
             format!("2. LAND or FIX-THEN-LAND: work on the PR's own branch ({checkout}; when another worktree has the branch, work in that one), merge its base in only to resolve a conflict, never a second PR. A tier-3 item (fleet-dispatch item-tier {slug} prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land {num}{land_repo} --item {slug}{} in the foreground.", plan_land_args(it)),
-            format!("3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, \"ask <id>\" for an answered ask, or why it is no longer wanted){close}, never deleting the branch, and end: reap fails the item on its closed PR, except an adopt item whose comment cites a decision (any of those but the last), which it closes as done, dropping its row."),
+            format!("3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, \"ask <id>\" for an answered ask, or why it is no longer wanted){close}, never deleting the branch, and end: reap closes the item as landed by the PR a \"superseded by #<n>\" names once that PR merged, and fails it on its closed PR otherwise, except an adopt item whose comment cites a decision (any of those but the last), which it closes as done, dropping its row."),
             if self.headless() {
                 no_human(slug)
             } else {
@@ -932,7 +939,11 @@ impl Start<'_> {
             } else {
                 format!("This is agent-queue item {slug}, and that item is its only record: touch no board or sheet row for it.")
             });
-            out.push(format!("When the PR is open, its body carrying the Item: line below: agent-queue set {slug} pr=<owner>/<repo>#<N>{owner}; agent-queue move {slug} review (fleet-dispatch reap closes it once the PR merges)"));
+            if self.headless() {
+                out.push(checks_wait(slug));
+            } else {
+                out.push(format!("When the PR is open, its body carrying the Item: line below: agent-queue set {slug} pr=<owner>/<repo>#<N>{owner}; agent-queue move {slug} review (fleet-dispatch reap closes it once the PR merges)"));
+            }
         }
         out.push(format!(
             "The PR body carries the line \"Item: {slug}\"{}.",
@@ -1016,6 +1027,10 @@ fn task_line(key: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "brief_tests.rs"]
+mod start_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use fleet_base::json::parse;
@@ -1063,7 +1078,7 @@ mod tests {
     }
 
     /// The brief `f` builds of `it` on `harness`, its lines joined.
-    fn said(it: &str, harness: &str, f: impl Fn(&Start) -> Vec<String>) -> String {
+    pub(super) fn said(it: &str, harness: &str, f: impl Fn(&Start) -> Vec<String>) -> String {
         let (it, map) = (v(it), v(MAP));
         let s = Start {
             it: &it,

@@ -59,10 +59,10 @@ contract_board() {
   verdict game agent go-8 failed
   jq -c 'if .key == "go-7" then .rule = "waits" | .reason = "waits on gm-1 landing"
     elif .key == "go-8" then .hold = true
-    elif .key == "go-13" then .rule = "prod-write" | .reason = "writes prod data" elif .key == "gm-13" then .line = "an older text" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+    elif .key == "go-13" then .rule = "prod-write" | .reason = "writes prod data" elif .key == "gm-13" then .line = "an older text" else . end' <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"
   verdict game agent go-14 skip
-  { head -n -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl"; tail -n 1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -c '.rule = "bundle" | .reason = "two tasks in one"'; } > "$SANDBOX/v" \
-    && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  { head -n -1 <(verdicts_log); tail -n 1 <(verdicts_log) | jq -c '.rule = "bundle" | .reason = "two tasks in one"'; } > "$SANDBOX/v" \
+    && verdicts_put "$SANDBOX/v"
 }
 
 @test "row-state: each state of the table names its owner, and each row whose owner is not live is unowned, with why (ar-7751)" {
@@ -127,7 +127,7 @@ contract_board() {
     '[9,25,25,["cap","group","key","live","move","on","owner","profile","project","reason","rec","rule","state","text","why"]]'
   # Every row is in one of the groups, and one with nothing in its way has no reason but its place in the queue: the
   # board and the bar count from these.
-  assert_equal "$(jq -c '[.rows[] | select((.group | IN("next", "planned", "scheduled", "human", "stuck", "started", "off") | not)
+  assert_equal "$(jq -c '[.rows[] | select((.group | IN("next", "planned", "scheduled", "stuck", "started", "off") | not)
     or ((.reason | IN("", "queued")) != (.group | IN("started", "next")))) | .key]' <<<"$output")" '[]'
   assert_equal "$(jq -c '[.rows[] | select(.state == "ready") | .group] | unique' <<<"$output")" '["next"]'
   assert_equal "$(jq -c '[.rows[] | select(.project == "arc") | .group]' <<<"$output")" '["off"]'
@@ -363,7 +363,7 @@ route_board() {
   local json; json="$({ cmd_row_state --dry-run --json 2>/dev/null || true; })"
   # only the draft leaves the board: a project left out by a fault stays in view until it is repaired
   assert_equal "$(jq -r '[.rows[] | "\(.project) \(.group)"] | sort | join(", ")' <<<"$json")" \
-    'game next, ghost human, nockout human, norepo human, nostage human, sketch off'
+    'game next, ghost planned, nockout planned, norepo planned, nostage planned, sketch off'
   run jq -r '.rows[] | "\(.project): \(.why)"' <<<"$json"
   assert_success
   assert_line 'nostage: dispatch does not list project nostage: it has no lab stage (draft, dev, alpha, beta, prod)'

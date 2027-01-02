@@ -115,8 +115,8 @@ mod tests {
     fn gathered() -> Gathered {
         let ev = |ts: &str, rest: &str| format!(r#"{{"ts":"2026-11-30T{ts}-08:00",{rest}}}"#);
         let log = [
-            ev("10:00:00", r#""action":"refused","from":"demo","lane":"agent","text":"a check","why":"demo is paused for intake","stage":"intake""#),
-            ev("10:10:00", r#""action":"filed","from":"demo","to":"demo","lane":"agent","text":"a fix","id":"de-1","stage":"intake""#),
+            ev("10:00:00", r#""action":"refused","from":"demo","lane":"agent","text":"a check","key":"a check","why":"demo is paused for intake","stage":"intake""#),
+            ev("10:10:00", r#""action":"filed","from":"demo","to":"demo","lane":"agent","text":"a fix","key":"a fix","id":"de-1","stage":"intake""#),
         ]
         .join("\n");
         Gathered {

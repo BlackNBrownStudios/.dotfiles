@@ -864,7 +864,7 @@ fn card(args: &[&str]) -> i32 {
         Some(t) => {
             let mut cmd = Command::new("agent-panel");
             cmd.args(["dialog", t]).stderr(Stdio::null());
-            if fleet_base::status(&mut cmd).is_ok_and(|s| s.success()) {
+            if fleet_base::succeeds(&mut cmd) {
                 return 0;
             }
             crate::out(&prompt_card(t));

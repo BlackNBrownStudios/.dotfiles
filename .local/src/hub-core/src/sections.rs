@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
-use crate::table::{Keys, Row, Summary, Val};
+use crate::table::{Keys, Row, Sum, Summary, Val};
 
 /// The pinned first row's name.
 pub const ALL: &str = "All PRs";
@@ -52,6 +52,8 @@ impl Row for Section {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["section"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("prs", Sum::Count)];
     const LEAD: &'static str = "section";
     const GLANCE: &'static [&'static str] = &["prs", "first_try", "cost_per_pr"];
 

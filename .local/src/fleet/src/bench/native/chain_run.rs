@@ -1,8 +1,8 @@
-//! The chain counts, each section on its own thread, and the pipeline snapshot's reads:
+//! The chain counts, each section on its own thread, and the pipeline snapshot's reads
+//! ([`pipeline_read`]; pipeline/ computes it):
 //!
 //! - `chain-counts --now T [--read-cache DIR]`: one `key=value` line per KPI_CHAIN entry, `?` when its
 //!   source cannot be read, in KPI_CHAIN's order. [`counts_now`] is the same count in process.
-//! - `pipeline-read --now T [--read-cache DIR]`: the pipeline snapshot (pipeline/ computes it).
 //!
 //! Every setting is conf.rs's; the fix watermark ([`counts_at`]'s `fix`) starts the links and
 //! reds_unfixed at a watch's fix.
@@ -18,27 +18,20 @@ use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const OPS: [&str; 2] = ["chain-counts", "pipeline-read"];
-
 const BOARD_KEYS: [&str; 3] = ["orphan_request_rows", "next_up_blocked", "done_inline_old"];
 
 pub(super) fn op(c: &Call) -> Option<i32> {
-    if !OPS.contains(&c.op.as_str()) {
+    if c.op != "chain-counts" {
         return None;
     }
     let result = (|| -> Result<i32, String> {
         let cache = super::ops::cache(c)?;
         let t = fleet_base::call::whole(c, "--now")?;
-        let (rc, out) = match c.op.as_str() {
-            "chain-counts" => (0, counts_now(t, &cache)),
-            "pipeline-read" => pipeline_read(t, &cache),
-            op => return Err(format!("{op}: no such op")),
-        };
-        io::out(&out);
-        Ok(rc)
+        io::out(&counts_now(t, &cache));
+        Ok(0)
     })();
     Some(result.unwrap_or_else(|e| {
-        eprintln!("fleet-bench: store: {e}");
+        crate::stream::err_line(&format!("fleet-bench: store: {e}"));
         1
     }))
 }
@@ -71,7 +64,7 @@ pub(super) fn shared(t: i64, cache: &Cache) -> Cache {
     Cache::at(&cache.dir.display().to_string(), &share)
 }
 
-/// `pipeline-read`: the pipeline snapshot's status and compact JSON over its sources.
+/// The pipeline snapshot's status and compact JSON over its sources.
 pub(super) fn pipeline_read(t: i64, cache: &Cache) -> (i32, String) {
     pipeline(&Run::new(t, cache))
 }
@@ -84,7 +77,7 @@ pub(super) struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(t: i64, cache: &'a Cache) -> Run<'a> {
+    pub(super) fn new(t: i64, cache: &'a Cache) -> Run<'a> {
         Run { t, cache, fix: 0 }
     }
 
@@ -124,7 +117,7 @@ fn sec<'a>(name: &'static str, f: impl FnOnce() -> String + Send + 'a) -> Sectio
 /// Every section at once, each on a thread; a section that panicked printed nothing, as a failed
 /// bash section did.
 fn run_all(sections: Vec<Section>) -> Vec<(&'static str, String)> {
-    std::thread::scope(|s| {
+    crate::stream::scope(|s| {
         let running: Vec<_> = sections
             .into_iter()
             .map(|(name, f)| (name, s.spawn(f)))
@@ -255,7 +248,7 @@ pub(super) fn owned(cache: &Cache) -> Option<Vec<Value>> {
 fn board(r: &Run) -> String {
     match super::board_links::links_value(r.t, r.cache) {
         Some(bl) => crate::bench::chain_local::board_kv(&bl).unwrap_or_else(|e| {
-            eprintln!("chain: the board counts: {e}");
+            crate::stream::err_line(&format!("chain: the board counts: {e}"));
             String::new()
         }),
         None => BOARD_KEYS.iter().map(|k| format!("{k}=?\n")).collect(),
@@ -279,7 +272,7 @@ fn reds(r: &Run) -> String {
 }
 
 /// doctor_fail, copy_stock_over, fn_over_cap and dup_pairs: the doctor's last run and the last stock
-/// scan (a file that cannot be read reads `?`), and BENCH_DUPS_CMD run now (one that fails reads `?`).
+/// scan (a file that cannot be read or dated, or is past its age bound, reads `?`), and BENCH_DUPS_CMD run now (one that fails reads `?`).
 fn local(r: &Run) -> String {
     let lossy = |p: String| crate::outcomes::read(Path::new(&p)).ok();
     let (doctor, stock) = (lossy(conf::doctor_last()), lossy(conf::stock_last()));
@@ -287,6 +280,7 @@ fn local(r: &Run) -> String {
     chain_local::local_figures(&chain_local::Local {
         t: r.t,
         doctor: doctor.as_deref(),
+        doctor_max_s: conf::BENCH_DOCTOR_MAX_AGE_H * 3600,
         dups: dups.as_deref(),
         stock: stock.as_deref(),
         stock_max_s: conf::BENCH_STOCK_MAX_AGE_H * 3600,
@@ -466,7 +460,7 @@ fn fresh(f: &Path) -> bool {
         .is_some_and(|age| age.as_secs() < 45 * 60)
 }
 
-/// core.sh bench_profile: BENCH_PROFILE, else the `profile` notes config names.
+/// BENCH_PROFILE, else the `profile` notes config names.
 pub fn profile() -> String {
     if let Some(p) = std::env::var("BENCH_PROFILE")
         .ok()
@@ -492,7 +486,9 @@ fn stopped_read() -> Option<String> {
     if rc <= 1 {
         return Some(out);
     }
-    eprintln!("fleet-bench: BENCH_STOPPED_CMD ({cmd}) answered {rc}, no stopped read");
+    crate::stream::err_line(&format!(
+        "fleet-bench: BENCH_STOPPED_CMD ({cmd}) answered {rc}, no stopped read"
+    ));
     None
 }
 

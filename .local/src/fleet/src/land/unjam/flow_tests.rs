@@ -95,6 +95,9 @@ struct Repo {
     /// Each PR's own commits (one JSON object a line) and the files it changes, when not the plain default.
     commits: Vec<(&'static str, &'static str)>,
     files: Vec<(&'static str, &'static str)>,
+    /// The base's moves the activity API lists, newest first, one JSON object a line, and the files they changed.
+    moves: &'static str,
+    compared: &'static str,
     /// Each read in order of the suite's runs on a PR's head, newest run first, or "404" in a repo without it; else a
     /// full run and its own, both green.
     runs: Vec<(&'static str, Vec<Runs>)>,
@@ -119,6 +122,8 @@ impl Repo {
             prs: vec![("7", vec![Pr::of("7")]), ("8", vec![Pr::of("8")])],
             commits: vec![],
             files: vec![],
+            moves: "",
+            compared: "",
             runs: vec![],
             queued: vec![],
             place: FORCED.to_vec(),
@@ -190,6 +195,8 @@ impl Repo {
         for (bypass, actors) in &self.place {
             s.ok("bypassActors", &place(*bypass, actors));
         }
+        s.ok("/activity?ref=refs/heads/main&", self.moves)
+            .ok("/compare/", self.compared);
         s.ok("dequeuePullRequest", "{}").ok(PUT_ON, "");
         s.on(
             PUT_OFF,
@@ -482,6 +489,60 @@ fn a_pr_that_merges_outside_history_and_a_red_one_that_changes_ci_stay_out_even_
     assert!(steps(&s).is_empty());
 }
 
+/// #8 changes FILES and its review reads as REVIEWS in order, rated by the repo's own ask policy, or with
+/// POLICY false by one that is not there.
+fn rated(files: &'static str, reviews: &[Option<&'static str>], policy: bool) -> Script {
+    let read = |review: &Option<&'static str>| Pr {
+        review: *review,
+        ..Pr::of("8")
+    };
+    let mut r = Repo::new().pr("8", reviews.iter().map(read).collect());
+    r.files = vec![("8", files)];
+    let s = r.script();
+    let name = if policy { "policy.md" } else { "none.md" };
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../.config/agent-ask");
+    s.env("AGENT_ASK_PROMPT", &format!("{dir}/{name}"));
+    s
+}
+
+#[test]
+fn critical_work_stays_out_even_with_anyway_until_its_review_passes() {
+    const JUDGE: &str = "docs/a.md\n.local/src/fleet/src/judge.rs";
+    for review in [None, Some("PENDING"), Some("FAILURE")] {
+        let s = rated(JUDGE, &[review], true);
+        assert_eq!(unjam(&["--anyway", "8"]), 1, "{review:?}");
+        assert!(
+            says(&s, "#8 pr 8: skipped, it is critical work (the diff touches .local/src/fleet/src/judge.rs, a Judge authority name in "),
+            "{:?}",
+            s.said()
+        );
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = rated(JUDGE, &[Some("SUCCESS")], true);
+        assert_eq!(unjam(&["8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+    // the review turns on the same head after the yes
+    let s = rated(JUDGE, &[Some("SUCCESS"), Some("FAILURE")], true);
+    assert_eq!(unjam(&["--anyway", "8"]), 1);
+    assert!(says(&s, "#8: NOT merged, it is critical work"));
+    assert_eq!(steps(&s), ["bypass on", "bypass off"]);
+}
+
+#[test]
+fn other_work_with_no_review_and_any_work_under_an_unread_policy_still_merge_by_anyway() {
+    for (files, policy) in [
+        ("docs/a.md", true),
+        (".local/src/fleet/src/judge.rs", false),
+    ] {
+        let s = rated(files, &[None], policy);
+        assert_eq!(unjam(&["--anyway", "8"]), 0, "{files}");
+        assert_eq!(steps(&s), MERGED);
+        assert_eq!(says(&s, "whether #8 is critical work is unknown"), !policy);
+    }
+}
+
 /// #8 changes CI, its required check reads CHECK, and each read of the suite's runs on its head is the next of READS.
 fn ci_change_at(check: &'static str, reads: &[Runs]) -> Script {
     let mut r = Repo::new().pr(
@@ -770,4 +831,49 @@ fn a_bypass_that_does_not_close_is_said_loudly_with_the_command_that_closes_it()
     assert_eq!(s.count("tty "), 0);
     assert!(said(&s, "bypass: off"));
     assert_eq!(steps(&s), ["bypass off"]);
+}
+
+#[test]
+fn a_pr_committed_before_the_base_changed_a_file_it_changes_is_skipped_and_anyway_lets_it_past() {
+    // #7645 (ar-13043): green at 11:47, #7589 changed planfile.rs at 12:15, forced in at 12:43, main stopped compiling
+    let r = |compared: &'static str| {
+        let mut r = Repo::new();
+        r.commits = vec![(
+            "7",
+            r#"{"sha":"head7","parents":["base1"],"date":"2026-12-31T19:47:04Z"}"#,
+        )];
+        r.files = vec![("7", "fleet/src/queue/planfile.rs\nfleet/src/sync.rs")];
+        r.moves = concat!(
+            r#"{"timestamp":"2026-12-31T20:15:50Z","before":"base2","after":"base3"}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-31T19:40:00Z","before":"base1","after":"base2"}"#
+        );
+        r.compared = compared;
+        r
+    };
+    {
+        let s = r("fleet/src/queue/planfile.rs\nfleet/src/dispatch.rs").script();
+        assert_eq!(unjam(&["7"]), 1);
+        assert!(said(
+            &s,
+            "#7 pr 7: skipped, main changed fleet/src/queue/planfile.rs, which it changes too, after its head was committed at 2026-12-31T19:47:04Z (base2..base3): merge main into its branch so its checks build both (to merge it all the same: --anyway 7)"
+        ), "{:?}", s.said());
+        // only the move after its head was committed is compared
+        assert_eq!(s.count("/compare/base2...base3"), 1);
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = r("fleet/src/queue/planfile.rs").script();
+        assert_eq!(unjam(&["--anyway", "7"]), 0);
+        assert!(says(
+            &s,
+            "#7 pr 7: ready by --anyway, though main changed fleet/src/queue/planfile.rs"
+        ));
+        assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
+    }
+    // a move that changed none of its files leaves it ready
+    let s = r("fleet/src/dispatch.rs").script();
+    assert_eq!(unjam(&["7"]), 0);
+    assert!(said(&s, "#7 pr 7: ready"), "{:?}", s.said());
+    assert!(said(&s, "#7: merged"));
 }

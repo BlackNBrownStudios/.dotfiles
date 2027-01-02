@@ -184,8 +184,8 @@ fn the_lead_keeps_runner_switches_controls_and_partial_read_errors() {
         ("Inboxes off", "2", Tone::Warn)
     );
     assert_eq!(tiles[1].sub[0].text.full(), "lab, game");
-    assert!(parts.iter().any(|p| matches!(p, Part::Line { runs }
-        if runs.iter().any(|r| r.tone == Tone::Bad && r.text.full() == "not read: kept answers unread"))));
+    assert!(parts.iter().any(|p| matches!(p, Part::Tiles { tiles }
+        if tiles.iter().any(|t| t.tone == Tone::Bad && t.sub.iter().any(|r| r.text.full() == "not read: kept answers unread")))));
 }
 
 #[test]

@@ -47,10 +47,9 @@ teardown() {
 t() { "$REAL_TMUX" -L default -f /dev/null "$@"; }
 shows() { grep -q "$1" <<<"$(t capture-pane -p -t '=one:')"; }
 mode() { t display-message -p -t '=one:' '#{pane_in_mode}'; }
-# press <key>: run what the root table binds to it, on the pane, as a press would. The whole table is
-# listed: tmux 3.7b prints a listing of one key as a status message, not on stdout.
+# press <key>: run what the root table binds to it, on the pane, as a press would.
 press() {
-  t list-keys -T root | sed -nE "s/^bind-key +-T root +$1 +//p" > "$SANDBOX/press.conf"
+  t list-keys -T root | bind_cmd "$1" > "$SANDBOX/press.conf"
   [ -s "$SANDBOX/press.conf" ] || fail "$1 is not bound"
   t source-file "$SANDBOX/press.conf"
 }

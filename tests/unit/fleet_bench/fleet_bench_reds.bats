@@ -70,7 +70,7 @@ load 'common'
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"
   watch stuck TRIP -90000 normal
   red_item c done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#3 sha3
-  # the row as triage files it, a writer's leading tag on it (board_key_rows cuts it)
+  # the row as triage files it, a writer's leading tag on it (the keyed-row read cuts it)
   printf 'board.md\t6\t%s\t- [ ] %s <!-- %s -->\n' '#from/fleet-bench check(watch): stuck tripped since 2026-11-01' \
     '#from/fleet-bench check(watch): stuck tripped since 2026-11-01' "$(caused 'check(watch): stuck tripped since' ar-77)" >> "$BOARD"
   run "$SUBJECT" reds --json

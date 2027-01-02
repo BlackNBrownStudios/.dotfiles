@@ -35,6 +35,7 @@ fn once(root: &Path, args: &[&str]) -> Output {
             .env("HOME", root.join("home"))
             .env("PATH", root.join("bin"))
             .env("AGENT_QUEUE_DIR", root.join("queue"))
+            .env("TRIAGE_ITEMS_CMD", "reds-items")
             .env("COLUMNS", "120"),
     )
     .expect("timeout runs");
@@ -72,16 +73,14 @@ fn once_prints_the_pages_that_read_the_queue() {
     }
 }
 
-/// Alerts and the Schedules card both show the open reds, and the read is the page's slowest.
+/// Alerts and the Schedules card both show the open reds, and the read is the page's slowest. It
+/// runs in the hub's process, and lists the queue by `TRIAGE_ITEMS_CMD` once a read.
 #[test]
-fn once_with_no_tab_runs_fleet_bench_reds_once() {
+fn once_with_no_tab_reads_the_reds_once() {
     let root = Scratch::new("once-reds");
     let log = root.join("reds.log");
-    let stub = format!(
-        "#!/bin/sh\nif [ \"$1\" = reds ]; then echo \"$*\" >>'{}'; fi\n",
-        log.display()
-    );
-    write_exec(&root.join("bin/fleet-bench"), &stub);
+    let stub = format!("#!/bin/sh\necho \"$*\" >>'{}'\n", log.display());
+    write_exec(&root.join("bin/reds-items"), &stub);
 
     let out = once(&root, &[]);
     let page = String::from_utf8_lossy(&out.stdout);

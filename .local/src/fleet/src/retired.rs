@@ -25,8 +25,7 @@ const TOOL: &str = "knowledge-retired";
 const INVENTORY: &str = "ansible/inventory.yml";
 
 fn fail(msg: &str) -> i32 {
-    eprintln!("{TOOL}: {msg}");
-    1
+    crate::die(TOOL, 1, msg)
 }
 
 /// Every host name under a `hosts:` mapping anywhere in the inventory.
@@ -190,9 +189,7 @@ pub fn main(_args: &[String]) -> i32 {
         return fail(&format!("{hc} has no main or master tracking a remote"));
     };
     // A ref last fetched long ago lags the forge; refresh it the way a roster read does.
-    if let Ok(t) = hosts::Cfg::from_env().timing {
-        hosts::fresh(&hc, &rf, &t);
-    }
+    hosts::fresh(&hc, &rf, &hosts::TIMING);
     let aliases_path: PathBuf = match crate::env_set("KNOWLEDGE_RETIRED_ALIASES") {
         Some(p) => p.into(),
         None => match fleet_base::checkout::local() {
