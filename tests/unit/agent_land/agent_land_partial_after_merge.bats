@@ -668,13 +668,13 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   # a later merge of one role, carried by that queued all check, waits on it too. Why: home-config#3005's probe of a
   # forgejo-host change was filed waiting on nothing and failed before any host had the change
   : >"$SANDBOX/aq.slugs"
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-39-r" $'check(deploy): all\n\nRoles: all\nCommand: play' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-38-r" $'check(deploy): all\n\nRoles: all\nCommand: play' >/dev/null
   printf '%s\n' ansible/roles/ci-host/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: after-merge-$sha-39-r still queued, applying ci-host, so it carries #42 too: apply ansible role ci-host"
-  assert_line "deploy: added $sd as a job (deploy-step $sd), after after-merge-$sha-39-r: true"
-  "$SANDBOX/bin/agent-queue.real" drop "after-merge-$sha-39-r" --why "the case is over" >/dev/null
+  assert_line "after-merge: after-merge-$sha-38-r still queued, applying ci-host, so it carries #42 too: apply ansible role ci-host"
+  assert_line "deploy: added $sd as a job (deploy-step $sd), after after-merge-$sha-38-r: true"
+  "$SANDBOX/bin/agent-queue.real" drop "after-merge-$sha-38-r" --why "the case is over" >/dev/null
   printf 'The change and why.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   rm "$NOTES_FIXTURE/role-targets"
   printf '%s\n' "ansible/roles/,ansible/inventory.yml $tpl" >"$NOTES_FIXTURE/after-merge"
