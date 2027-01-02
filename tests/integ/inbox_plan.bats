@@ -474,7 +474,7 @@ agent_sheet() {
   assert_output --partial 'refused 0'
 }
 
-@test "a plan with no goal, or no row, is refused, recorded, and not asked for again" {
+@test "a plan with no goal, or no row, is asked for once more, then refused, recorded, and not asked for again" {
   sheet '' '- a brand kit for the studio\n'
   leave 'brand kit'
   answer '{"row": "feat(brand): a brand kit", "approach": ["something"]}'
@@ -487,7 +487,7 @@ agent_sheet() {
   run "$PLAN"
   assert_success
   assert_output --partial 'planned 0'
-  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "asked the model again"
+  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 2 ] || fail "not asked exactly twice"
 
   sheet '' '- the menu flickers\n'
   leave 'menu flickers'

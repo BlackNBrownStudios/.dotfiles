@@ -111,17 +111,12 @@ impl Plan {
         ans: &Value,
         dets: &[String],
     ) -> Result<Filing, i32> {
-        let (p, from, text) = (
-            field(row, "project"),
-            field(row, "from"),
-            field(row, "text"),
-        );
+        let (p, text) = (field(row, "project"), field(row, "text"));
         let hold = row["hold"] == true;
         let title = brief::keyed_title(text).unwrap_or_else(|| clean(&jstr(ans.get("row")), 150));
         let title = brief::plan_words(&title);
         if title.is_empty() {
-            self.refused(from, "the plan named no row", text, "");
-            return Err(1);
+            return Err(self.malformed("the plan named no row"));
         }
         let mut title = line_words(&title, text, self.reasons.as_deref());
         // A held row is split by the session that plans it with the person.
@@ -131,8 +126,7 @@ impl Plan {
             if size == "l" && row["requested"] != true {
                 return Err(self.line_refused(row, &fault, "l"));
             }
-            self.refused(from, &fault, text, "");
-            return Err(1);
+            return Err(self.malformed(&fault));
         }
         let parent = brief::plan_parent(p, text, ans, &self.board, &self.epics);
         for (on, tag) in [
@@ -874,22 +868,17 @@ mod tests {
     }
 
     #[test]
-    fn a_twin_that_is_no_open_row_fails_the_plan_and_keeps_the_line() {
+    fn a_twin_that_is_no_open_row_is_a_malformed_plan_and_writes_nothing() {
         let (mut p, dir) = stubbed(0, "");
         twin_board(&mut p);
         let line = row("#agent #from/sc-1 fix the deploy flake #owner/agent");
         for id in ["sc-2", "sc-404"] {
             assert_eq!(p.twin_answer(&line, &bare(id)), Some(1), "{id}");
+            let why = format!("the plan named twin {id}, which is no open row here");
+            assert_eq!(p.fault.take(), Some(why));
         }
         let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
-        assert!(
-            calls.contains("the plan named twin sc-2, which is no open row here"),
-            "{calls}"
-        );
-        assert!(
-            !calls.contains("file --dup") && !calls.contains("inbox drop"),
-            "{calls}"
-        );
+        assert_eq!(calls, "");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -2,7 +2,7 @@
 
 `~/.notes` is a git repo that syncs across every device — desktop
 Linux, macOS, Windows, Android (Termux + ntfy app) — in seconds,
-≤5 min worst case.
+≤1 min worst case (a phone's cron: 5 min).
 
 ## Architecture
 
@@ -36,7 +36,7 @@ Linux, macOS, Windows, Android (Termux + ntfy app) — in seconds,
               ▼                              ▼
         notes-sync                      notes-sync (Termux)
 
-   Every device also runs a 5-min fallback timer for resilience.
+   Every device also runs a 1-min fallback timer for resilience.
    Every notes-sync is store-sync --store notes (see "The sync engine").
 ```
 
@@ -60,7 +60,7 @@ NOTES_PRIMARY_REMOTE_URL=https://git.example.internal/kblack0610/.notes.git \
 
 `notes-bootstrap` auto-detects Linux vs macOS and does the right thing:
 
-- **Linux** — installs the systemd user units (`git-sync-notes.timer` 5-min fallback, `notes-watch` for inotify push, `notes-mqtt` + `notes-ntfy` for the pull subscribers).
+- **Linux** — installs the systemd user units (`git-sync-notes.timer` 1-min fallback, `notes-watch` for inotify push, `notes-mqtt` + `notes-ntfy` for the pull subscribers).
 - **macOS** — installs the launchd plists (`com.kblack.git-sync-notes`, `com.kblack.notes-watch` using `WatchPaths`, `com.kblack.notes-mqtt`) into `~/Library/LaunchAgents/`.
 
 Two pull transports, one bridge fan-out: `notes-mqtt` subscribes to the LAN mosquitto broker (`notes/sync/needed`), `notes-ntfy` holds an HTTPS stream on the public ntfy topic (`notes-sync`). On-LAN devices get the lower-latency mosquitto path; off-LAN devices (e.g. a corp VDI that cannot resolve `mosquitto.example.internal`) fall through to `notes-ntfy` over the Cloudflare-fronted `ntfy.example.internal`, which is reachable anywhere. Both just trigger `notes-sync`, whose `flock` de-dupes overlapping runs, so running both is safe.
@@ -73,7 +73,7 @@ Required system packages (`packages.conf` covers them on a fresh install):
 | inotify-tools | yes | — (launchd `WatchPaths` is native) | — (FileSystemWatcher) | yes |
 | mosquitto-clients | yes | yes (`brew install mosquitto`) | `winget install Eclipse.Mosquitto` | yes |
 
-`notes-watch.service` and `notes-mqtt.service` skip themselves via `ConditionFileIsExecutable` until their underlying binaries are installed; the 5-min fallback timer keeps things flowing in the meantime.
+`notes-watch.service` and `notes-mqtt.service` skip themselves via `ConditionFileIsExecutable` until their underlying binaries are installed; the 1-min fallback timer keeps things flowing in the meantime.
 
 ## Windows bootstrap
 
@@ -86,7 +86,7 @@ $env:NOTES_PRIMARY_REMOTE_URL = 'https://git.example.internal/kblack0610/.notes.
 
 Registers these Scheduled Tasks, plus `notes-ntfy` when `NOTES_NTFY_URL` is set:
 
-- `notes-sync-fallback` — every 5 minutes
+- `notes-sync-fallback` — every minute
 - `notes-watch` — at logon, restart on failure (FileSystemWatcher with 3s debounce)
 - `notes-mqtt` — at logon, restart on failure (`mosquitto_sub` subscriber)
 

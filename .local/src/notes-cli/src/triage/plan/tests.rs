@@ -162,7 +162,7 @@ fn a_model_that_asks_for_info_declines_the_line_and_a_plan_with_no_goal_fails_it
     // (answer, a backfill, the exit, declined)
     for (answer, backfill, rc, declined) in [
         (&asks, false, 3, 1),
-        (&empty, false, 1, 0),
+        (&empty, false, 1, 1),
         (&asks, true, 3, 0),
         (&empty, true, 3, 0),
     ] {
@@ -178,6 +178,68 @@ fn a_model_that_asks_for_info_declines_the_line_and_a_plan_with_no_goal_fails_it
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+/// A model that gives `first` on its first call and `then` on each later one.
+fn says_then(dir: &Path, first: &Value, then: &Value) -> String {
+    let asked = dir.join("asked");
+    format!(
+        "echo x >>'{0}'\nif [ \"$(wc -l <'{0}')\" -eq 1 ]; then\n{1}\nelse\n{2}\nfi",
+        asked.display(),
+        says(first),
+        says(then)
+    )
+}
+
+#[test]
+fn a_malformed_plan_is_asked_for_once_more_and_never_strands_a_sessions_line() {
+    let good = json!({"row": "fix(queue): a red", "goal": "g", "checks": ["c"], "size": "s"});
+    let no_goal = json!({"goal": ""});
+    let no_row = json!({"row": "#plan", "goal": "g", "checks": ["c"]});
+    let no_twin = json!({"twin": "sc-404"});
+    let text = "#agent #from/pr-7933-keep fix(queue): PR 7933 does not compile #owner/agent";
+    let asked = |dir: &Path| {
+        let t = std::fs::read_to_string(dir.join("asked")).unwrap();
+        t.lines().count()
+    };
+    for bad in [&no_goal, &no_row, &no_twin] {
+        // The second answer is a plan: filed, nothing refused.
+        let (mut p, dir) = scripted("");
+        let body = says_then(&dir, bad, &good);
+        with_model(&mut p, &dir, &body);
+        assert_eq!((p.plan_row(&row(text)), p.n.failed), (0, 0), "{bad}");
+        let c = calls(&dir);
+        assert!(c[0].contains(" file --as "), "{c:?}");
+        assert!(!c.iter().any(|c| c.contains("refused")), "{c:?}");
+        assert_eq!(asked(&dir), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+        // Two malformed answers: a session's line is dropped with the why, a person's stays.
+        for requested in [false, true] {
+            let (mut p, dir) = scripted("");
+            let body = says_then(&dir, bad, bad);
+            with_model(&mut p, &dir, &body);
+            let mut r = row(text);
+            r["requested"] = requested.into();
+            assert_eq!((p.plan_row(&r), p.n.failed), (1, 1), "{bad}");
+            let c = calls(&dir);
+            let drop = c.iter().any(|c| c.contains("inbox drop --why refused: "));
+            assert_eq!(drop, !requested, "{c:?}");
+            assert!(c.iter().any(|c| c.contains("--action refused")), "{c:?}");
+            assert_eq!(asked(&dir), 2, "never a third call");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    // A budget stop on the second call refuses nothing: the next pass has the line.
+    let (mut p, dir) = scripted("");
+    let body = format!(
+        "[ -e '{0}' ] && exit 75\n: >'{0}'\n{1}",
+        dir.join("asked").display(),
+        says(&no_goal)
+    );
+    with_model(&mut p, &dir, &body);
+    assert_eq!((p.plan_row(&row(text)), p.n.failed), (75, 0));
+    assert!(calls(&dir).is_empty(), "nothing is recorded");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
