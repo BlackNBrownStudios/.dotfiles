@@ -445,12 +445,35 @@ jobs:
         timeout-minutes: 2
         with: *text-only
       - uses: ./.github/actions/bats-vendor
-      - uses: ./.github/actions/queue-bin
-      - &test-bin
+      # Each download is two steps with a limit each, since a composite's own steps take none: a pull that hung in
+      # queue-bin's first try held unit 8/9 for 17 minutes and the queue dropped the PR (run 53273663448).
+      # measured: 840 hosted pulls (25 green runs, 2027-01-02) p99 17 s, max 22 s; the pool's: queue-bin-save.
+      - &fronts
+        name: Download the fronts
+        id: fronts
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        continue-on-error: true
         uses: ./.github/actions/queue-bin
-        with:
+      - &fronts-again
+        name: Download the fronts again after a stalled pull
+        if: steps.fronts.outcome != 'success'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        uses: ./.github/actions/queue-bin
+      - &test-bin
+        name: Download notes and agent-panel
+        id: test-bin
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        continue-on-error: true
+        uses: ./.github/actions/queue-bin
+        with: &test-bin-with
           name: test-bin
           path: .local/src/target/debug
+      - &test-bin-again
+        name: Download notes and agent-panel again after a stalled pull
+        if: steps.test-bin.outcome != 'success'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        uses: ./.github/actions/queue-bin
+        with: *test-bin-with
       - name: The shard's files
         env:
           SHARD: ${{ matrix.shard }}
@@ -545,9 +568,11 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
           tmux: ${{ matrix.tmux }}
       - uses: ./.github/actions/bats-vendor
-      - uses: ./.github/actions/queue-bin
+      - *fronts
+      - *fronts-again
       # tests/ui/session_send.bats drives the real agent-panel binary, which queue-bin builds.
       - *test-bin
+      - *test-bin-again
       - name: UI tier in the disposable container
         env:
           TMUX_REF: ${{ matrix.tmux }}
@@ -1178,7 +1203,7 @@ jobs:
     container:
       image: ${{ needs.image.outputs.fail-before-image || (needs.image.outputs.fail-before-kind == 'rust' && needs.image.outputs.rust-image || needs.image.outputs.editors-image) }}
       credentials: *registry-login
-    timeout-minutes: 10
+    timeout-minutes: 25   # the setup's step limits add up to 23 (ci_gate.bats); the verdict step has its own
     env:
       # editors, as the fast tier; rust when a changed file needs the toolchain (the image job's fix step)
       TEST_IMAGE_KIND: ${{ needs.image.outputs.fail-before-kind }}
@@ -1217,10 +1242,19 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Every build lands under base/ (FAIL_BEFORE_BASE_BUILD below); queue-bin-base saved its paths with that prefix.
-      - uses: ./.github/actions/queue-bin
+      - name: Download the fronts
+        id: fronts
         if: needs.image.outputs.fail-before-base != 'true'
-        with:
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        continue-on-error: true
+        uses: ./.github/actions/queue-bin
+        with: &base-fronts-with
           path: base/.local/src/target/release
+      - name: Download the fronts again after a stalled pull
+        if: needs.image.outputs.fail-before-base != 'true' && steps.fronts.outcome != 'success'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        uses: ./.github/actions/queue-bin
+        with: *base-fronts-with
       # measured: the restores in cargo-cache.sh's header, of these same fronts: the slowest to finish took 67 s.
       - name: The merge base's own fronts
         id: base
@@ -1240,13 +1274,23 @@ jobs:
           echo "::error::CI fault, not a verdict on the tests: queue-bin-base built the base's fronts and no copy could be restored (its save or the restore above says why). On a rerun more than 1 day old the copy may have expired: push a fresh head."
           exit 1
       - name: Notes for the changed files that read NOTES_BIN
+        id: notes
         if: needs.image.outputs.fail-before-notes == 'true'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        continue-on-error: true
         uses: ./.github/actions/queue-bin
-        with:
+        with: &notes-with
           name: test-bin
           path: .local/src/target/debug
+      - name: Notes again after a stalled pull
+        if: needs.image.outputs.fail-before-notes == 'true' && steps.notes.outcome != 'success'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        uses: ./.github/actions/queue-bin
+        with: *notes-with
       # The verdict lines go on the Summary page; each base run's TAP stays in the log.
+      # measured: 31 green jobs (120 pull request runs, 2027-01-02) took at most 259 s whole, the downloads included.
       - name: Each new or changed test on the merge base
+        timeout-minutes: 8
         env:
           FIX_NOTES: ${{ needs.image.outputs.fail-before-notes }}
         run: |

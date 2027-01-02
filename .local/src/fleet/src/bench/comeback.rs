@@ -1,5 +1,4 @@
-//! Whether a merged red fix came back: what a red's title names on every trip (`instance`), the
-//! later items queued for it (`later`), and the word a fixed red queued again reads (`came_back`).
+//! Whether a merged red fix came back: the later items queued for its red (`later`, by red_fix's `instance`) and the word a fixed red queued again reads (`came_back`).
 
 use super::reds::ep0;
 use super::vals::s;
@@ -10,23 +9,6 @@ use fleet_base::json::Value;
 /// firing for up to 1h after its cause clears (`keep_firing_for`). measured: in the 7 days to
 /// 2026-12-31 the 7 such alert requeues came 0.5 to 0.8 h after the fix, the next alert one 19 h.
 const ALERT_SETTLE_S: f64 = 3600.0; // mechanism: the rules' own keep_firing_for
-
-/// What a red's title says is red, the same on every trip: an alert with its host or workload (and
-/// its kind, when alertmanager-fleet's key holds one), a log error with its signature, else `label` (a
-/// watch, runner or unit by name). Never the `cause:` tag, which a watch gets anew on each trip
-/// (ar-13085). A hand-worded alert title (`<name> <id>: why`) names the same instance as its key.
-pub(super) fn instance(title: &str, label: &str) -> String {
-    if let Some(rest) = title.strip_prefix("check(alert): ") {
-        let w: Vec<&str> = rest.split_whitespace().take(4).collect();
-        let words = if w.get(3) == Some(&"firing") { 3 } else { 2 };
-        let key = w[..words.min(w.len())].join(" ");
-        return format!("alert {}", key.trim_end_matches(':'));
-    }
-    match title.strip_prefix("fix(logs): ") {
-        Some(rest) => format!("logs {}", rest.split(':').next().unwrap_or(rest)),
-        None => label.to_string(),
-    }
-}
 
 /// A fixed red queued again after the fix finished came back, whether or not it is red at this
 /// moment (#4907), unless the fix was only settling (`settling`): that one lagged.
@@ -82,27 +64,6 @@ pub(super) fn later(i: &Value, reds: &[Value]) -> R<Vec<usize>> {
 mod tests {
     use super::*;
     use fleet_base::json;
-
-    // the last three are titles the queue held: two worded by hand, and one whose key has no subject
-    #[test]
-    fn an_alerts_instance_is_its_name_subject_and_kind_however_its_title_goes_on() {
-        for (title, want) in [
-            ("Mem frigate firing since 2026-12-30", "Mem frigate"),
-            ("Down ns/web Deployment firing", "Down ns/web Deployment"),
-            (
-                "CronFailed analysis: preempted by league-61",
-                "CronFailed analysis",
-            ),
-            (
-                "Mismatch trader-web still fires after",
-                "Mismatch trader-web",
-            ),
-            ("CiJobQueued - firing, tripped since x", "CiJobQueued -"),
-        ] {
-            let got = instance(&format!("check(alert): {title}"), "alert label");
-            assert_eq!(got, format!("alert {want}"));
-        }
-    }
 
     #[test]
     fn an_alert_queued_again_while_its_fix_settles_lagged() {

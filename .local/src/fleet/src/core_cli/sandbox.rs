@@ -97,7 +97,7 @@ fn harness_verb(verb: &str, args: &[String]) -> Option<i32> {
     Some(match (verb, args) {
         ("claude-settings", [file]) => over(file, |p| {
             refused(sandbox::claude_refusal())?;
-            Ok(vec![sandbox::claude_settings(p, here).to_json()])
+            Ok(vec![sandbox::claude_settings(p, here)?.to_json()])
         }),
         ("srt-settings", [file, rest @ ..]) => {
             let (ro, rw) = mounts(rest)?;

@@ -7,6 +7,7 @@ use crate::dispatch_constants::TOOL;
 use crate::queue::asktool::Post;
 use agent_core::factory::Factory;
 use fleet_base::json::{key_text, Value};
+use std::path::Path;
 
 pub fn next(slug: &str, root: &Value, def: &Factory, target: &str) -> Result<u32, String> {
     let why = match stage_route::next_run(def, target, root) {
@@ -27,8 +28,7 @@ pub fn next(slug: &str, root: &Value, def: &Factory, target: &str) -> Result<u32
     let ask_key = format!("stage_limit_{target}_ask");
     let used_key = format!("stage_limit_{target}_used");
     let id = key_text(root, &ask_key);
-    let decision = crate::ask::cli::human_decision(&agent_core::asks::root(), &id);
-    if authorized(&id, &key_text(root, &used_key), &decision) {
+    if authorized(&agent_core::asks::root(), &id, &key_text(root, &used_key)) {
         let n = count.checked_add(1).ok_or_else(|| why.clone())?;
         stage::record(slug, &[&format!("{used_key}={id}")])?;
         return Ok(n);
@@ -62,8 +62,11 @@ fn park(slug: &str, why: &str) -> bool {
     run(&words, &o).ok()
 }
 
-fn authorized(id: &str, used: &str, decision: &str) -> bool {
-    !id.is_empty() && id != used && decision.split_whitespace().next() == Some("continue")
+/// Whether the human's answer on ask `id` picks `continue` and no run has used it.
+fn authorized(asks: &Path, id: &str, used: &str) -> bool {
+    !id.is_empty()
+        && id != used
+        && crate::ask::cli::human_pick(asks, id).as_deref() == Some("continue")
 }
 
 fn post(slug: &str, root: &Value, target: &str, count: u32, why: &str) -> Result<String, String> {
@@ -85,11 +88,63 @@ fn post(slug: &str, root: &Value, target: &str, count: u32, why: &str) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::{write, Scratch};
+
+    /// The ask as the store holds it, so the answer is read through the same call `next` makes.
     #[test]
     fn only_an_unused_human_continue_answer_permits_one_extra_run() {
-        assert!(authorized("ask-1", "", "continue"));
-        assert!(!authorized("ask-1", "ask-1", "continue"));
-        assert!(!authorized("", "", "continue"));
-        assert!(!authorized("ask-1", "", "inspect"));
+        let s = Scratch::new("stage-limit");
+        for (id, rest) in [
+            (
+                "yes",
+                "status: answered\nanswered_by: human\nanswer: continue\n",
+            ),
+            (
+                "look",
+                "status: answered\nanswered_by: human\nanswer: inspect\n",
+            ),
+            (
+                "judge",
+                "status: answered\nanswered_by: judge\nanswer: continue\n",
+            ),
+            (
+                "typed",
+                "status: answered\nanswered_by: human\nanswer: Continue.\n",
+            ),
+            (
+                "over",
+                "status: answered\nanswered_by: judge\nanswer: inspect\nhuman_answer: continue\n",
+            ),
+            (
+                "stopped",
+                "status: answered\nanswered_by: judge\nanswer: continue\nhuman_answer: inspect\n",
+            ),
+            (
+                "asks",
+                "status: answered\nanswered_by: human\nanswer: continue with what?\n",
+            ),
+            ("open", "status: pending\nanswer: \n"),
+        ] {
+            write(
+                &s.0.join(format!("demo/{id}.md")),
+                &format!("id: {id}\nproject: demo\nkind: approval\nquestion: One more?\noptions: inspect|continue\noption_notes: look|one run\n{rest}"),
+            );
+        }
+        for id in ["yes", "typed", "over"] {
+            assert!(authorized(&s.0, id, ""), "{id}");
+        }
+        assert!(authorized(&s.0, "yes", "an-earlier-ask"));
+        for (id, used) in [
+            ("yes", "yes"),
+            ("", ""),
+            ("look", ""),
+            ("judge", ""),
+            ("stopped", ""),
+            ("asks", ""),
+            ("open", ""),
+            ("gone", ""),
+        ] {
+            assert!(!authorized(&s.0, id, used), "{id} used by {used}");
+        }
     }
 }
