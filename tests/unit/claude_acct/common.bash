@@ -14,6 +14,9 @@ setup() {
   # The host's own claude processes count as live sessions, which now move the rank.
   export CLAUDE_ACCT_PROC="$SANDBOX/proc"
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
+  # the other machines' sessions: none, in a document no test clock reads as stale
+  export FLEET_STATE_FILE="$SANDBOX/fleet-state.json"
+  printf '{"generated_epoch":9999999999,"silent":[],"sessions":[]}\n' > "$FLEET_STATE_FILE"
   # no live override: a test that needs one writes its own row (settings.bats pins the row format)
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_BIN="$REPO_ROOT/.local/bin/settings"
   # the verdicts below are at 5 points of slack and 10 kept back, held in a copy of pace.conf so a

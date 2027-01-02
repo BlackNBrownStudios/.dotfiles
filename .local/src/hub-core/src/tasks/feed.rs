@@ -1,5 +1,6 @@
 //! The board feed: `notes board --json` read into rows, with the counts and lines a board view shows.
 
+use jiff::civil::DateTime;
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
@@ -82,6 +83,9 @@ pub struct Feed {
     /// notes-cli (`waiting.rs`). `None` from a notes that predates it.
     #[serde(rename = "inbox")]
     pub waiting: Option<waiting::Waiting>,
+    /// Home's Needs you ([`super::needs::Listed`]), set by a surface that holds its own feed.
+    #[serde(skip)]
+    pub needs: super::needs::Listed,
 }
 
 /// Is `r` in `scope`, a (profile, project), or is there no scope?
@@ -190,8 +194,13 @@ impl Feed {
     }
 
     /// The board's rows: the open ones as `open_rows` orders them, then the closed ones newest
-    /// first, each day's by project, so Done reads as the days' work.
+    /// first, each day's by project, so Done reads as the days' work, and last Home's Needs you.
     pub fn board_rows(&self, scope: Option<(&str, &str)>) -> Vec<&Row> {
+        self.board_with(&self.needs.rows, scope)
+    }
+
+    /// [`Feed::board_rows`] with `needs` in place of its own, for a feed kept in a shared cache.
+    pub fn board_with<'a>(&'a self, needs: &'a [Row], scope: Option<(&str, &str)>) -> Vec<&'a Row> {
         let mut done: Vec<&Row> = self.done.iter().filter(|r| in_scope(r, scope)).collect();
         done.sort_by(|a, b| {
             b.wire
@@ -202,13 +211,14 @@ impl Feed {
         });
         let mut rows = self.open_rows(scope);
         rows.extend(done);
+        rows.extend(needs.iter().filter(|r| in_scope(r, scope)));
         rows
     }
 
     /// Put each active queue item's state, and when it should land, on the rows its `row:`
     /// (`<project>:<id>`) names.
     pub fn queue_states(&mut self, items: &[crate::queue::Item]) {
-        let now = chrono::Utc::now().timestamp();
+        let now = agent_core::now();
         let mut by: std::collections::HashMap<(&str, &str), (&'static str, Option<String>)> =
             std::collections::HashMap::new();
         for i in items {
@@ -241,11 +251,7 @@ impl Feed {
 
     /// The Sprints table at `now`: one [`SprintRow`] per window in scope, soonest cut first, a
     /// window with no cut or due day last.
-    pub fn sprint_rows(
-        &self,
-        scope: Option<(&str, &str)>,
-        now: chrono::NaiveDateTime,
-    ) -> Vec<SprintRow> {
+    pub fn sprint_rows(&self, scope: Option<(&str, &str)>, now: DateTime) -> Vec<SprintRow> {
         let mut ws = self.sprints_in(scope);
         ws.sort_by_key(|s| (s.end().is_none(), s.end()));
         ws.into_iter()
@@ -269,12 +275,7 @@ pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
         f.rows.drain(..).partition(|r| r.wire.owner.is_none());
     f.rows = rows;
     f.rows.append(&mut f.in_waiting);
-    groups::fill(
-        &mut f,
-        runner,
-        crate::holder::broker,
-        chrono::Utc::now().timestamp(),
-    );
+    groups::fill(&mut f, runner, crate::holder::broker, agent_core::now());
     f.titles(&crate::plans::home());
     f.split_waits();
     for r in focus {

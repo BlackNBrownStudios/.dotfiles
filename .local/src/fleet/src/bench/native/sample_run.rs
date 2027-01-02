@@ -2,11 +2,11 @@
 //! `accuracy`. A pass reads the live session rows from the fleet state document, stamps each with its
 //! carried stall and wait runs, appends them to the progress log (progress.rs), adds an estimate for
 //! each new phase count and a score for each finished estimate (sample.rs), then publishes the window
-//! (the pipeline snapshot and the fleet_bench, fleet_projects and fleet_after_merge textfiles), runs one
-//! findings pass, refreshes the fleet-cost file and one kept read. Docs: the fleet-bench skill, `references/verbs.md`.
+//! (the pipeline snapshot, the fleet_bench, fleet_projects and fleet_after_merge textfiles, and the asks
+//! that hold an idle epic), runs one findings pass, refreshes the fleet-cost file and one kept read. Docs: the fleet-bench skill, `references/verbs.md`.
 
 use super::io::{self, Cache, Temp};
-use super::{chain_run, conf, kept_run, kpi_run, reads, verbs};
+use super::{bottleneck, chain_run, conf, epics_run, kept_run, kpi_run, reads, verbs};
 use crate::bench::{board, oldest_request, progress, prom, sample};
 use fleet_base::json::Value;
 use std::fs;
@@ -244,9 +244,25 @@ fn record(st: &Store, t: i64, rows: &[Value]) -> Result<(usize, usize), &'static
 /// What every pass does after its rows, whether it had any.
 fn tail(st: &Store, t: i64, cache: &Cache) {
     publish_window(st, t, cache);
+    epic_idle_step(t, cache);
     findings_run(st, t);
     fleet_cost_step();
     kept_run::step_verb(&[]);
+}
+
+/// The asks that hold an idle epic, kept for the hub's state join so no reader rebuilds every
+/// epic's chain. A pass that cannot read them leaves the last file, whose `at` marks it stale.
+fn epic_idle_step(t: i64, cache: &Cache) {
+    let put = || -> Result<(), String> {
+        let bound = bottleneck::bound("epic_idle_h_max")?;
+        let bound = bound.as_f64().ok_or("epic_idle_h_max is no number")?;
+        let holds = epics_run::ask_holds(t, cache, bound)?;
+        let file = agent_core::store::epic_idle_file();
+        put_file(&file, &(holds.to_json() + "\n")).map_err(|e| format!("{}: {e}", file.display()))
+    };
+    if let Err(e) = put() {
+        io::say(&format!("epic idle: {e}; the last file stays"));
+    }
 }
 
 /// The live session rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session), or the
@@ -265,10 +281,9 @@ fn session_rows(t: i64, cache: &Cache) -> Result<Vec<Value>, (i32, String)> {
     let Some((prog, args)) = argv.split_first() else {
         return Err(fail(1, "BENCH_SESSIONS_CMD is empty".into()));
     };
-    let out = fleet_base::output(Command::new(prog).args(args).stdin(Stdio::null()))
+    let out = crate::stream::output(Command::new(prog).args(args).stdin(Stdio::null()))
         .map_err(|e| fail(1, format!("cannot run {prog}: {e}")))?;
     let err = String::from_utf8_lossy(&out.stderr);
-    eprint!("{err}");
     let why = err.lines().rev().find(|l| !l.trim().is_empty());
     let why = why.unwrap_or("no reason given").to_string();
     match out.status.code() {
@@ -491,7 +506,7 @@ fn pipeline_push(snapshot: &Path) {
     };
     let peers = crate::hosts::peers(&crate::hosts::Cfg::from_env()).unwrap_or_default();
     let roster = crate::hosts::roster_text();
-    let failed: Vec<String> = std::thread::scope(|s| {
+    let failed: Vec<String> = crate::stream::scope(|s| {
         let pushes: Vec<_> = peers
             .iter()
             .map(|h| {
@@ -524,7 +539,7 @@ fn findings_run(st: &Store, t: i64) {
     let snap = |pick: &[&str]| {
         let mut a = vec!["prom-snapshot".to_string(), "--now".into(), now.clone()];
         a.extend(pick.iter().map(|w| w.to_string()));
-        match io::store(&a, b"") {
+        match crate::bench::cli::answer(&a, b"", false) {
             (0, text) => Some(text.trim_end_matches('\n').to_string()),
             _ => None,
         }
@@ -538,7 +553,11 @@ fn findings_run(st: &Store, t: i64) {
         (Some(a), Some(b), Some(c)) => format!("{a}\n{b}\n{c}\n"),
         _ => "null\nnull\nnull\n".into(),
     };
-    let (_, merges) = io::store(&["merge-rows".into(), "--until".into(), now.clone()], b"");
+    let (_, merges) = crate::bench::cli::answer(
+        &["merge-rows".into(), "--until".into(), now.clone()],
+        b"",
+        false,
+    );
     let files = (
         Temp::new(prom.as_bytes()),
         Temp::new(merges.as_bytes()),
@@ -564,7 +583,7 @@ fn findings_run(st: &Store, t: i64) {
         &progress.arg(),
     ]
     .map(String::from);
-    let _ = io::store(&args, b"");
+    let _ = crate::bench::cli::answer(&args, b"", false);
 }
 
 /// The whole fleet's list-price estimate over 24h, kept as BENCH_FLEET_COST_FILE (it must have

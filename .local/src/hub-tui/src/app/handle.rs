@@ -4,6 +4,19 @@ use super::*;
 
 impl App {
     pub fn handle(&mut self, m: Msg) {
+        // What Home is built from beside the board feed, which `tasks_in` takes.
+        let homes = matches!(
+            m,
+            Msg::Boards(_) | Msg::Watch(_) | Msg::Infra(_) | Msg::Queue(_)
+        );
+        self.take(m);
+        if homes {
+            let was = self.task_selected();
+            self.needs_in(was);
+        }
+    }
+
+    fn take(&mut self, m: Msg) {
         match m {
             Msg::Input(Event::Key(k)) if k.kind != KeyEventKind::Release => self.key(k),
             Msg::Input(_) => {}
@@ -353,8 +366,13 @@ impl App {
                 self.pipe_src = Some(*s);
                 self.build_pipes();
             }
-            Msg::BuildDetail(gen, d) => {
-                if let Some(p) = self.ci.detail.as_mut().filter(|p| p.gen == gen) {
+            Msg::BuildDetail(generation, d) => {
+                if let Some(p) = self
+                    .ci
+                    .detail
+                    .as_mut()
+                    .filter(|p| p.generation == generation)
+                {
                     p.read = Some(*d);
                 }
             }
@@ -457,9 +475,13 @@ impl App {
                     self.read_jobs();
                 }
             }
-            Msg::Log(gen, text) => {
+            Msg::Log(generation, text) => {
                 let logs = [self.jv.log.as_mut(), self.ci.log.as_mut()];
-                if let Some(l) = logs.into_iter().flatten().find(|l| l.gen == gen) {
+                if let Some(l) = logs
+                    .into_iter()
+                    .flatten()
+                    .find(|l| l.generation == generation)
+                {
                     l.text = Some(text);
                 }
             }

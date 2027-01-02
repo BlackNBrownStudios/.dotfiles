@@ -1,6 +1,6 @@
 //! The one way a test builds a throwaway git repo: identity, no signing, and no `GIT_DIR` leaked in
 //! from a pre-commit hook (left set, those aim git at the real repo). A crate's tests reach it
-//! through agent-core's `fixtures` feature; fleet's through fleet-base's `fixtures`, which takes `git_fixture` alone.
+//! through agent-core's `fixtures` feature (project-map, below agent-core, takes `git_fixture` alone as a dev-dependency); fleet's through fleet-base's `fixtures`, which takes `git_fixture` alone.
 
 use std::path::Path;
 use std::process::Command;

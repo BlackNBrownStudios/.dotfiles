@@ -377,7 +377,7 @@ fn done_rows(f: &Feeds) -> Rows {
         .items
         .iter()
         .filter(|i| i.state == State::Done && i.closed_as() == Some(Closed::Shipped))
-        .filter(|i| i.finished_at().is_some_and(|t| t.timestamp() >= midnight))
+        .filter(|i| i.finished_at().is_some_and(|t| t >= midnight))
         .map(|i| i.project.as_str());
     Rows {
         lead: f
@@ -420,8 +420,7 @@ fn sub_of(key: &str, f: &Feeds) -> Option<String> {
             if let Unheld::Ended(e @ 1..) = f.unheld {
                 return Some(format!("{e} ended, returning to queue"));
             }
-            let at = chrono::DateTime::from_timestamp(f.now, 0).unwrap_or_default();
-            let n = f.queue.stuck_running(at);
+            let n = f.queue.stuck_running(f.now);
             (n > 0).then(|| format!("{n} stuck"))
         }
         "done" => f.queue.done_today(f.now).map(|d| {

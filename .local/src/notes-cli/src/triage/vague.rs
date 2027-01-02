@@ -12,7 +12,7 @@
 
 use super::line::{is_session, post_ask};
 use super::model::clean;
-use super::{now, run_cmd, Pass};
+use super::{now, run_cmd, Line, Pass};
 use std::collections::{BTreeMap, HashSet};
 use std::process::Command;
 
@@ -167,19 +167,17 @@ impl Pass {
     /// Route's skip verdict: a session's follow-up that asks for no work leaves; a vague line of
     /// the human's own waits for the sweep's one ask; any other stays (`leave`). False when a
     /// drop failed.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn route_skip(
         &mut self,
-        from: &str,
-        raw: &str,
-        text: &str,
+        line: &Line,
         how: &str,
         class: &str,
         why: &str,
         leave: &mut dyn FnMut(&mut Pass, &str),
     ) -> bool {
+        let (from, text) = (line.from.as_str(), line.text.as_str());
         if is_session(text) {
-            return self.drop_session(from, raw, text, how);
+            return self.drop_session(from, &line.raw, text, how);
         }
         if class == "vague" {
             if !self.vague.iter().any(|(f, t, _)| f == from && t == text) {
@@ -266,7 +264,7 @@ impl Pass {
             for (i, v) in asked.into_iter().enumerate() {
                 let last = r.iter().rfind(|e| e.from == v.from && e.text == v.text);
                 let open = last.is_some_and(|l| l.action == "asked" && l.why.as_deref() == Some(w));
-                let at = chrono::DateTime::parse_from_rfc3339(&v.ts).map_or(0, |t| t.timestamp());
+                let at = crate::moment::instant(&v.ts).map_or(0, |t| t.as_second());
                 out.push(Asked {
                     id: w.into(),
                     index: i + 1,

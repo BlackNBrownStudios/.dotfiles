@@ -8,7 +8,7 @@ const FOCUS: &str =
 /// behind it, then the sheet's header above `## Tasks` set to `readme`'s, its rows kept. A shipped row on `at`'s day gives the lock its
 /// capacity ([`crate::window::capacity`]). [`crate::window::runs_sprints`] reads the real clock,
 /// so `at` near now runs the lock and `at` 5 hours back has cut it.
-fn locked_sheet(name: &str, readme: &str, at: chrono::NaiveDateTime) -> std::path::PathBuf {
+fn locked_sheet(name: &str, readme: &str, at: jiff::civil::DateTime) -> std::path::PathBuf {
     let dir = sheet(name, FOCUS);
     write_agent_sheet(
         &dir,
@@ -17,7 +17,7 @@ fn locked_sheet(name: &str, readme: &str, at: chrono::NaiveDateTime) -> std::pat
                  - [ ] fix(a): next one #size/s #v0.2.1 <!-- id:dm-2 -->\n\
                  ### Done\n\
                  - [x] fix(z): shipped #size/xl <!-- id:dm-3 pr:9 done:{} -->\n",
-            at.date()
+            day::of(at)
         ),
     );
     let ix = crate::epics::Index::of(&dir, Some((0, 2, 0)));
@@ -37,8 +37,8 @@ fn locked_sheet(name: &str, readme: &str, at: chrono::NaiveDateTime) -> std::pat
 /// disk and its tiers line, but shows no sprint.
 #[test]
 fn a_focus_project_or_a_running_lock_shows_sprints() {
-    let lines = |dir: &std::path::Path, at: chrono::NaiveDateTime| {
-        let (proj, rows) = feed_for_dir("bnb", "demo", dir, at.date());
+    let lines = |dir: &std::path::Path, at: jiff::civil::DateTime| {
+        let (proj, rows) = feed_for_dir("bnb", "demo", dir, day::of(at));
         let t = totals_of(&rows, std::slice::from_ref(&proj));
         let v: Vec<String> = sprint_lines(&[proj], (&rows, &[]), at)
             .into_iter()
@@ -47,7 +47,7 @@ fn a_focus_project_or_a_running_lock_shows_sprints() {
         (v, t.sprint.committed)
     };
     let both = ["v0.2.0", "v0.2.1"];
-    let now = chrono::Local::now().naive_local();
+    let now = jiff::ZonedDateTime::now().datetime();
     let dir = locked_sheet("feed-sprints-focus", FOCUS, now);
     let (v, committed) = lines(&dir, now);
     assert_eq!(v, both, "focus: the open sprint, then the queued one");
@@ -58,7 +58,7 @@ fn a_focus_project_or_a_running_lock_shows_sprints() {
     assert_eq!(v, both, "not focus, its lock running: still a sprint");
     assert!(committed > 0, "and the Sprint total still counts it");
     // NEGATIVE CONTROL: the same windows, not focus, and the lock cut an hour ago.
-    let past = now - chrono::Duration::hours(5);
+    let past = now - jiff::SignedDuration::from_hours(5);
     let cut = locked_sheet("feed-sprints-cut", &plain, past);
     assert_eq!(
         lines(&cut, past),
@@ -66,7 +66,7 @@ fn a_focus_project_or_a_running_lock_shows_sprints() {
         "not focus, no running lock: no sprint"
     );
     // Its own tiers line keeps the window: the sweep still tiers its agent board by it.
-    let (proj, _) = feed_for_dir("bnb", "demo", &cut, past.date());
+    let (proj, _) = feed_for_dir("bnb", "demo", &cut, day::of(past));
     let tiers = proj.wire.tiers.unwrap_or_default();
     assert!(tiers.starts_with("Sprint "), "{tiers}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -75,13 +75,13 @@ fn a_focus_project_or_a_running_lock_shows_sprints() {
 
 /// `.windows` lists every project's open window, sprint or not, and never a queued one:
 /// release-cut cuts the open window on its due day either way. Why: the playground lost
-/// `#prio/focus`, dropped out of `.sprints`, and its v0.5.7 window went uncut (ar-6978).
+/// `#prio/focus`, dropped out of `.sprints`, and its v0.5.7 window went uncut.
 #[test]
 fn the_open_window_is_listed_for_the_cut_focus_or_not() {
     // (sprints, windows) as the feed lists them: versions, whether the window holds rows, and
     // how many of the version's closed rows it does not hold (dm-3 closed before the lock).
-    let lists = |dir: &std::path::Path, at: chrono::NaiveDateTime| {
-        let (proj, rows) = feed_for_dir("bnb", "demo", dir, at.date());
+    let lists = |dir: &std::path::Path, at: jiff::civil::DateTime| {
+        let (proj, rows) = feed_for_dir("bnb", "demo", dir, day::of(at));
         let s: Vec<String> = sprint_lines(std::slice::from_ref(&proj), (&rows, &[]), at)
             .into_iter()
             .map(|s| s.wire.version)
@@ -93,7 +93,7 @@ fn the_open_window_is_listed_for_the_cut_focus_or_not() {
         (s, w)
     };
     let open = vec![("v0.2.0".to_string(), true, 1)];
-    let now = chrono::Local::now().naive_local();
+    let now = jiff::ZonedDateTime::now().datetime();
     let dir = locked_sheet("feed-windows", FOCUS, now);
     assert_eq!(
         lists(&dir, now),
@@ -101,7 +101,7 @@ fn the_open_window_is_listed_for_the_cut_focus_or_not() {
         "focus: both sprints, and the open window for the cut"
     );
     let plain = FOCUS.replace(" #prio/focus", "");
-    let past = now - chrono::Duration::hours(5);
+    let past = now - jiff::SignedDuration::from_hours(5);
     let cut = locked_sheet("feed-windows-cut", &plain, past);
     assert_eq!(
         lists(&cut, past),

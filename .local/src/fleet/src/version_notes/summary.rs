@@ -48,8 +48,7 @@ struct Opts {
 }
 
 fn die(msg: &str) -> i32 {
-    eprintln!("notes-version-summary: {msg}");
-    1
+    crate::die("notes-version-summary", 1, msg)
 }
 
 pub fn run(args: &[String]) -> i32 {

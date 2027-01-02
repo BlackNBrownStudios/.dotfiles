@@ -70,14 +70,13 @@ jobs:
           fronts: fleet-bench
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # .local/bin/fleet-bench, the link into the binary: the bash entry no longer answers ledger (#7448, ar-12136).
+      # .local/bin/fleet-bench, the link into the binary.
       - name: Ledger check
         run: |
           export LEDGER_CONF_DIR="$PWD/private/.config/agentctl/agents"
           export LEDGER_BASELINE="$PWD/private/.config/agentctl/ledger-baseline"
           export LEDGER_PIPELINES="$PWD/private/.config/agentctl/PIPELINES.md"
           export LEDGER_SRC="$PWD/public/.local:$PWD/public/.config:$PWD/public/.claude/skills:$PWD/private/.local:$PWD/private/.config:$PWD/private/.claude/skills"
-          export BENCH_LIB_DIR="$PWD/public/.local/lib"
           rc=0; public/.local/bin/fleet-bench ledger --check || rc=$?
           case $rc in
             0) ;;

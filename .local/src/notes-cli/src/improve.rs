@@ -8,7 +8,8 @@
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
 //! Promoting a line to work stays `notes ptask <project> --owner agent add`, which leaves the line in
 //! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file, and
-//! past [`CAP`] lines a write closes the oldest one not tagged `#want/human` the same way ([`evict`]).
+//! past [`CAP`] lines a write closes the oldest one the same way ([`evict`]),
+//! sending it to the outbox first when the gate calls it board work.
 
 use crate::admission;
 use crate::config::Profile;
@@ -16,6 +17,7 @@ use crate::ingest::{self, Event};
 use crate::md;
 use crate::projects;
 use agent_core::cli::Logger;
+use agent_core::day;
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::Write;
@@ -57,7 +59,7 @@ const ADDS_TEST: &str = "adds a test for shipped behaviour";
 /// Why `text` is health work, not a nice-to-have, or `None`. Health work closes a named
 /// stage-standard criterion, adds a test for shipped behaviour that has none, fixes a CI, perf
 /// or alerting fault backed by a number, or fixes a security fault or broken behaviour (no number
-/// needed; ar-7912); the human wants all of it done, so it never goes to
+/// needed); the human wants all of it done, so it never goes to
 /// `improvements.md` (2026-11-24: 100 such rows were moved there and restored by hand). A false
 /// positive keeps one row on the board; a false negative loses the work, so the lists lean wide.
 fn health(text: &str) -> Option<&'static str> {
@@ -131,9 +133,8 @@ fn health(text: &str) -> Option<&'static str> {
 
 /// Why `text` is the step a merged PR left for after its deploy, as agent-land titles it
 /// (`merge_step_add`: `check(deploy): <step> (left by <pr>)`), or `None`. It is owed work of that
-/// PR: the one home-config#2622 left was shelved, and what the merge had cut went unseen
-/// (ar-11375). Only that title counts, so `chore(deploy): ...` or prose about a deploy check stays
-/// a nicety.
+/// PR: shelved, what the merge cut goes unseen. Only that title counts, so `chore(deploy): ...`
+/// or prose about a deploy check stays a nicety.
 fn after_deploy(text: &str) -> Option<&'static str> {
     let low = own_words(text);
     low.strip_prefix("- [ ] ")
@@ -152,9 +153,9 @@ pub(crate) fn owed(text: &str) -> bool {
 
 /// Why `text` asks to land a named pull request (`land PR #42`, `fix(x): land o/r#42 ...`), or
 /// `None`. An open PR with no live owner is owed work: kept in `improvements.md` it is read by
-/// nobody, and every PR behind it waits (2026-12-31: land-7829 went there and stranded #7731 and
-/// #7780; ar-12799). Only `land` as the first word after an optional `type(scope):`, followed by a
-/// PR reference, counts, so `land the branch` or prose about landing stays a nicety.
+/// nobody, and every PR behind it waits. Only `land` as the first word after an optional
+/// `type(scope):`, followed by a PR reference, counts, so `land the branch` or prose about
+/// landing stays a nicety.
 fn land_pr(text: &str) -> Option<&'static str> {
     let low = own_words(text);
     let mut words = low
@@ -204,7 +205,7 @@ fn pr_ref(w: &str) -> bool {
 }
 
 /// `text` lower-cased without its slug tags: a slug tag is bookkeeping, so `#plan/agent-stuck-fix`
-/// names no fault and no stage (ar-10733). A bare topic tag (`#ci`, `#perf`) is the row's own word.
+/// names no fault and no stage. A bare topic tag (`#ci`, `#perf`) is the row's own word.
 fn own_words(text: &str) -> String {
     text.to_ascii_lowercase()
         .split_whitespace()
@@ -240,10 +241,9 @@ fn fault_now(words: &[&str]) -> Option<&'static str> {
     any(&BROKEN).then_some("fixes broken behaviour")
 }
 
-// A security fault needs no number: one leaked key is the fault (pmp-345, a Square bearer token
-// logged to pmp-api.log on the prod path, sat in improvements.md on no board). A secret counts only
-// next to the way it got out, so `a token count chip` stays a nicety. Every list is whole words
-// (a plural counts as the word), so `broker` and `printer` are no fault.
+// A security fault needs no number: one leaked key is the fault. A secret counts only next to the
+// way it got out, so `a token count chip` stays a nicety. Every list is whole words (a plural
+// counts as the word), so `broker` and `printer` are no fault.
 const SECRET: [&str; 8] = [
     "token",
     "bearer",
@@ -442,7 +442,7 @@ pub(crate) fn health_of(text: &str) -> Option<&'static str> {
 
 /// Whether `text`, a line or a `- [ ]` row, is an alert's or watch's own row. Its words are the
 /// alarm's name and rule (`intake-stuck`, `expected: no failed run`), no evidence of a fault, so
-/// only its `#why/` level says whether it is a live red (ar-10988).
+/// only its `#why/` level says whether it is a live red.
 fn alarm_row(text: &str) -> bool {
     text.split_whitespace()
         .find(|w| !w.starts_with('#') && w.contains(|c: char| c.is_alphanumeric()))
@@ -470,12 +470,14 @@ fn kind_work(text: &str) -> bool {
 /// Why `text` belongs on the board and never in `improvements.md`: what the intake gate admits by
 /// its admission row, so a line the gate refuses is always kept here (`gate::refusal`). Health work
 /// while `notes-gate-health` is on, a critical `#why/` reason while `notes-gate-why` is
-/// (`gate::evidenced`; ar-9020), or a verify gap while `notes-gate-verify-gap` is
-/// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`).
-/// A verify gap shelved leaves its epic landed with its verify spent (ar-6520). A line carrying the
+/// (`gate::evidenced`), or a verify gap while `notes-gate-verify-gap` is
+/// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`),
+/// or a row held on an ask while `notes-gate-ask` is (`gate::waits_on_ask`): shelved, the answer
+/// releases nothing.
+/// A verify gap shelved leaves its epic landed with its verify spent. A line carrying the
 /// person's want (`gate::carried_want`, while `notes-gate-want` is on) is their ask, which the gate
-/// never refuses: shelved here it sat unread though the human had asked for it (ar-12979). CI,
-/// test, build, deploy and marketing work an agent thought of never is ([`kind_work`]).
+/// never refuses: shelved here it would sit unread though the human asked for it. CI, test, build,
+/// deploy and marketing work an agent thought of never is ([`kind_work`]).
 fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'static str>> {
     if std::iter::once(text)
         .chain(line)
@@ -489,6 +491,12 @@ fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'st
         .any(|t| crate::gate::verify_gap_of(p, t, text))
     {
         return Ok(Some("a gap a verify pass found in its epic"));
+    }
+    // So does a row held on an ask.
+    for t in std::iter::once(text).chain(line) {
+        if crate::gate::waits_on_ask(t)? {
+            return Ok(Some("it waits on the answer to its #ask/"));
+        }
     }
     if kind_work(text) {
         return Ok(None);
@@ -556,7 +564,7 @@ fn save(
     }
     let text = one_line(text);
     let dir = projects::project_dir(p, project)?;
-    let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let day = day::text(day::today());
     let _lock = md::lock_file(&p.state_dir.join("improvements.lock"))?;
     let added = append(&dir, project, IMPROVEMENTS, &text, &day)?;
     // A repeat (a retry after a failed removal) is no second improvement in the record.
@@ -710,25 +718,28 @@ fn remove_line(
     Ok(words)
 }
 
-/// The most `- ` lines one project's `improvements.md` keeps, so the list stays readable (the
-/// human's answer to ask EEjIa8: a cap, no age limit).
+/// The most `- ` lines one project's `improvements.md` keeps, so the list stays readable: a
+/// cap, no age limit.
 // limit(size): bounds one file a person reads; no work waits on it
 const CAP: usize = 100;
-/// The tag of a line the human wants kept: the cap never closes one. [`board_work`] refuses a new
-/// one, so only lines kept before it did carry it.
-const KEEP_TAG: &str = "#want/human";
+/// The words of an evicted line as the outbox takes them: no marker comment, no tag only notes
+/// writes (`#origin/`, `#want/`), which would pass triage's gate as a vouched writer's, and no
+/// stale route ([`one_line`]).
+fn follow_up_words(text: &str) -> String {
+    one_line(&crate::project_tasks::without_carried_tags(
+        &md::without_comments(text),
+    ))
+}
+
 /// The proof an eviction is logged with.
 const EVICTED: &str = "note:evicted at cap";
 
-/// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`] that is
-/// not board work ([`board_work`] on its stored words, what `--check` answers for them; a verify
-/// gap needs the `#from/` that [`one_line`] dropped, so that leg cannot fire here) through
-/// [`remove_line`]. A board-work
-/// line got here before the gate refused its kind: evicted, it is lost unfiled (2026-12-30: the cap
-/// closed 117 such lines across three projects, ar-12978), so it stays until it is filed and
-/// closed. Lines are appended in order, so the first is the oldest and the last is the one just
-/// written, which is never evicted: when every older line is kept, the file stays over the cap.
-/// The caller holds the improvements lock.
+/// While `path` holds more than [`CAP`] lines, close its oldest line through [`remove_line`].
+/// Lines are appended in order, so the first is the oldest and the last is the one just written,
+/// which is never evicted. A line [`board_work`] or [`names_plan`] refuses (written before its
+/// gate, or by hand) is work, not a nicety: it goes to the outbox as an agent follow-up first,
+/// so a failed second write leaves it in both places, never in neither. The caller holds the
+/// improvements lock.
 fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
     loop {
         let have =
@@ -741,25 +752,33 @@ fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
         if lines.len() <= CAP {
             return Ok(());
         }
-        // The last line is the one just written: it is never its own eviction.
-        let mut oldest = None;
-        for &(i, l) in &lines[..lines.len() - 1] {
-            if !l
-                .split_whitespace()
-                .any(|w| w.eq_ignore_ascii_case(KEEP_TAG))
-                && board_work(p, &l[2..], None)?.is_none()
-            {
-                oldest = Some(i);
-                break;
-            }
-        }
-        let Some(i) = oldest else {
-            return Ok(());
+        // More than CAP lines, so the first is never the one just written.
+        let (i, l) = lines[0];
+        let text = strip_stamp(&l[2..]);
+        let work = if names_plan(text) {
+            Some("it names a plan file")
+        } else {
+            board_work(p, text, None)?
         };
-        let words = remove_line(p, log, project, path, &have, i, EVICTED)?;
-        println!("closed {project}: {words} ({EVICTED})");
+        let proof = match work {
+            Some(why) => {
+                let line = format!(
+                    "- [ ] #agent #p:{project} #from/{} {}",
+                    ingest::writer(),
+                    follow_up_words(text)
+                );
+                crate::outbox::append(p, log, std::slice::from_ref(&line))?;
+                format!("note:to the outbox at cap, board work ({why})")
+            }
+            None => EVICTED.to_string(),
+        };
+        let words = remove_line(p, log, project, path, &have, i, &proof)?;
+        println!("closed {project}: {words} ({proof})");
     }
 }
+
+#[cfg(test)]
+mod cap_tests;
 
 #[cfg(test)]
 mod tests;

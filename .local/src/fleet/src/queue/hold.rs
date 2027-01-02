@@ -1,12 +1,12 @@
 //! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed
 //! other than ok, an `after:` board row not closed done, another item at work on a board row it works, a
 //! validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
-//! turn, an rbw entry. One evaluator answers the listing, dispatch, a hand start and the gate verb;
+//! turn, an rbw entry, a green build. One evaluator answers the listing, dispatch, a hand start and the gate verb;
 //! every answer an external program gives is asked once per call, so
 //! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
 //!
-//! The rbw host hop (fleet_host_run) is shared bash: this runs
-//! agent-queue's own `glue` verb for it and the forge reads (glue.rs), as one program, until the forge client is ported (P43).
+//! The rbw host hop (fleet-host-run) and the forge reads go through agent-queue's own `glue` verb
+//! (glue.rs), as one program, until the forge client is ported (P43).
 
 use super::gatetag::Gate;
 use super::{asks, gate, gatetag, owners, store, tags, writers};
@@ -17,11 +17,13 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod ci;
 mod prcache;
 pub(super) mod redgreen;
 mod resource;
 mod review;
 
+pub(super) use prcache::{gate_pr, Asks};
 pub use resource::resource_held;
 
 /// after_status of a board row that was dropped or is gone; no item closes with this status.
@@ -307,21 +309,22 @@ pub fn item_grant_names(f: &str) -> String {
     grant_names(&id, &text, &head(f, "plan"))
 }
 
-/// The machine filers whose item a return may file a row for while an ask holds it. adopt and validate
-/// file one item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the
-/// row is the item's only home while the human decides (ar-12008). An epic's verify check is refiled
-/// by epic_verify_slug while tries remain, but an open story row refuses that add, so the row holds it
-/// too (verify-ucp-2079-35-t2 sat queued on ask J6myoM and tripped queue-held, ar-12626). The epic
-/// filer's other items (a plan chain, an answer follow-up) carry their own rows, so only a rowless one
-/// reaches this rule.
-const ASK_ROW_FILERS: [&str; 3] = ["auto:adopt", "auto:validate", "auto:epics"];
+/// The machine filer whose item a return files a row for behind any gate: adopt-prs files one item per PR, never
+/// again (adopt.rs), so with no row it sat queued behind an `after:` and every return was refused (ar-13416).
+const ROW_FILER: &str = "auto:adopt";
+
+/// The machine filers whose item a return files a row for only while an ask holds it. validate never files a
+/// head's item twice (validate.rs), so the row is its only home while the human decides (ar-12008). An epic's
+/// verify check is refiled while tries remain, but an open story row refuses that add, so the row holds it too
+/// (ar-12626). The epic filer's other items carry their own rows, so only a rowless one reaches this rule.
+const ASK_ROW_FILERS: [&str; 2] = ["auto:validate", "auto:epics"];
 
 /// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
 /// adds the board check): not a machine filer's (`from: auto:*`), which files it again when due,
-/// unless it is one of ASK_ROW_FILERS returned behind an ask (`asked`: the return names an ask gate,
+/// unless it is ROW_FILER's, or one of ASK_ROW_FILERS returned behind an ask (`asked`: the return names an ask gate,
 /// not a stale `ask:` tag). The one home of that rule, which dispatch's row_home reads too.
 pub(crate) fn files_row_kind(from: &str, asked: bool) -> bool {
-    !from.starts_with("auto:") || (asked && ASK_ROW_FILERS.contains(&from))
+    !from.starts_with("auto:") || from == ROW_FILER || (asked && ASK_ROW_FILERS.contains(&from))
 }
 
 /// Whether a return's gates, in board form and each pending (returnverbs named_gates), hold an ask.
@@ -381,7 +384,7 @@ pub fn rbw_pending(spec: &str, listing: &str) -> String {
 /// `at/`): it never releases, so it holds as dead.
 fn board_form(tag: &str) -> bool {
     [
-        "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/", "rbw:",
+        "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "ci/", "after/", "rbw:", "at:",
     ]
     .iter()
     .any(|p| tag.starts_with(p))
@@ -408,6 +411,12 @@ impl<'a> Eval<'a> {
             cleared: HashMap::new(),
             on_rows: None,
         }
+    }
+
+    /// taken_wait asks `t`, whose rows the listing read with those its order needs (ar-13222).
+    pub(super) fn with_taken(mut self, t: gate::Taken<'a>) -> Self {
+        self.taken = Some(Box::new(t));
+        self
     }
 
     /// The rbw listing is read once per pr_ttl seconds a host, not once per evaluation: a listing
@@ -918,7 +927,7 @@ impl<'a> Eval<'a> {
     ) -> Option<(String, bool)> {
         let held = |why: String| Some((why, false));
         let Some(gate) = Gate::parse(tag) else {
-            return board_form(tag).then(|| (format!("{tag} (in no gate form an item's hold reads, never releases: at/HHMM, at/YYYY-MM-DD/HHMM, ask/<id>[/<option>], pr/<owner>/<repo>/<N>, rbw/<folder>/<name>, hold/<resource>, nightly/<repo>; see agent-queue gate)"), true));
+            return board_form(tag).then(|| (format!("{tag} (in no gate form an item's hold reads, never releases: at/HHMM, at/YYYY-MM-DD/HHMM, ask/<id>[/<option>], pr/<owner>/<repo>/<N>, rbw/<folder>/<name>, hold/<resource>, nightly/<repo>, ci/<owner>/<repo>/<workflow file>/<sha>; see agent-queue gate)"), true));
         };
         match gate {
             Gate::Clock(hm) => {
@@ -942,6 +951,7 @@ impl<'a> Eval<'a> {
                 let v = self.memo(&key, |e| e.nightly_pending(&repo, &at.stamp, &at.nday));
                 (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
             }
+            Gate::Ci(spec) => self.ci_hold(tag, &spec),
             Gate::Ask(spec) => self.ask_hold(tag, &spec),
             Gate::Hold(res) => {
                 let item = if file.is_empty() { dep } else { file };
@@ -1244,6 +1254,10 @@ pub(super) mod tests {
             "at/2026-12-08/1300"
         );
         assert_eq!(e.hold("", "at/2026-12-08/1200", "", "", false).why, "");
+        // A time no clock or calendar has never opens: dead in either spelling, never open.
+        for t in "at:25:99 at:2026-02-31T09:00 at/2599 at/2026-02-31/0900".split(' ') {
+            assert!(e.hold("", t, "", "", false).dead, "{t}");
+        }
     }
 
     #[test]

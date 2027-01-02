@@ -128,7 +128,8 @@ pub(super) fn reap_stuck(
     // title or reason carries (a refusal's stderr) is flattened first.
     let (reason, title) = (&one_line(reason), &one_line(title));
     let file = sys::dir().join("stuck").join(slug);
-    let mark = std::fs::read_to_string(&file).unwrap_or_default();
+    // An unread marker may say asked: the next pass reads it again, and this one asks nothing twice.
+    let mark = crate::store::read_or_set_aside(&file)?;
     let now = clock::now();
     let mut m = Mark::judge(&mark, title, !key_text(it, "ask").is_empty(), now);
     if m.fresh {
@@ -293,12 +294,11 @@ pub(super) fn board_of(project: &str) -> String {
     let board = project_map::Registry::from_path(&sys::map_path())
         .map(|reg| project_board(&reg, project).0)
         .unwrap_or_default();
-    let pick = [board.as_str(), project, "agent-runtime"]
+    [board.as_str(), project, "agent-runtime"]
         .into_iter()
         .find(|p| !p.is_empty())
         .unwrap_or_default()
-        .to_string();
-    pick
+        .to_string()
 }
 
 /// A post's root and map, every other field empty: each caller fills in its own.

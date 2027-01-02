@@ -4,7 +4,7 @@
 //! still ride an open PR (inflight_done), and the open PRs that carry its running items
 //! (item_open_prs, session_carried).
 
-use super::fills::repo_prs;
+use super::fills::{ref_prs, repo_prs};
 use super::git::{self, pass_fill};
 use super::handoffs;
 use super::pass::Pass;
@@ -49,7 +49,8 @@ fn open_refs<'a>(p: &Pass, refs: impl Iterator<Item = &'a str>) -> BTreeSet<Stri
     let repos: BTreeSet<&str> = refs.map(ref_repo).collect();
     let mut open = BTreeSet::new();
     for repo in repos {
-        for pr in pr_states(p, repo).unwrap_or_default() {
+        let rows = ref_prs(p, repo).ok().and_then(|o| json::parse(&o));
+        for pr in rows.iter().flat_map(Value::items) {
             if pr.at("state").as_str() == Some("OPEN") {
                 open.insert(format!("{repo}#{}", pr.at("number").text()));
             }
@@ -279,7 +280,7 @@ pub fn item_open_prs(p: &Pass, q: &str, own: &str, now: i64) -> String {
     let repos: BTreeSet<&str> = refs.iter().map(|r| ref_repo(r)).collect();
     let mut live = BTreeSet::new();
     for repo in repos {
-        let rows = repo_prs(p, repo).ok().and_then(|o| json::parse(&o));
+        let rows = ref_prs(p, repo).ok().and_then(|o| json::parse(&o));
         for r in rows.iter().flat_map(Value::items) {
             let ci = r.at("ci").as_str().unwrap_or("");
             let touched = r

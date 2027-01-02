@@ -38,6 +38,16 @@ fn goal_of(lines: &[String]) -> Option<&str> {
         .find(|l| l.starts_with("goal: ") && plan::goal_check_line(l))
 }
 
+/// The goal an add wrote among a row's `details` and the one its phases' item `it` gives now, when the two
+/// differ: the one comparison of a row with its plan line, which `refresh` rewrites and `where` reports.
+pub(super) fn stale_goal(details: &Value, it: &Row) -> Option<(String, String)> {
+    let task = it.task();
+    let want = task.lines().find(|l| l.starts_with("goal: "));
+    let lines = planscan::detail_lines(details);
+    let was = goal_of(&lines).filter(|g| Some(*g) != want)?;
+    Some((was.to_string(), want.unwrap_or_default().to_string()))
+}
+
 /// Each open row of `board` whose goal is not the one its phases in `items` give now, briefed again. A row
 /// in `skip` was briefed by this same add. A row filed under other phase numbers is left to `add --plan`,
 /// which moves its P label with its brief.
@@ -61,16 +71,13 @@ pub(super) fn refresh(
         ) else {
             continue;
         };
-        let task = it.task();
-        let want = task.lines().find(|l| l.starts_with("goal: "));
-        let lines = planscan::detail_lines(row.at("details"));
-        let Some(was) = goal_of(&lines).filter(|g| Some(*g) != want) else {
+        let Some((was, want)) = stale_goal(row.at("details"), it) else {
             continue;
         };
-        let Some(brief) = planhold::narrowed(row.at("details"), &base(planf), &task) else {
+        let Some(brief) = planhold::narrowed(row.at("details"), &base(planf), &it.task()) else {
             continue;
         };
-        let (id, want) = (&pr.id, want.unwrap_or_default());
+        let id = &pr.id;
         if dry {
             println!(
                 "would rewrite row {id} (phase {}) of {planf}\n  was: {was}\n  now: {want}",

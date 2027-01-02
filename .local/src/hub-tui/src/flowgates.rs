@@ -416,7 +416,7 @@ mod tests {
             s.contains("No dispatch pass is recorded in the dispatch store."),
             "{s}"
         );
-        assert!(s.contains("Held: load 5.1 over the 4.0 cap"), "{s}");
+        assert!(s.contains("Dispatch Held load 5.1 over the 4.0 cap"), "{s}");
         let waiting = s.split_once("NOT TAKEN NOW").map_or("", |(_, w)| w);
         assert!(
             waiting

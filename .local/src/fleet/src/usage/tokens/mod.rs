@@ -49,8 +49,8 @@ fn dispatch(argv: &[String]) -> Result<i32, String> {
     let date = parse_date(&argv[1..])?;
     if verb == "snapshot" {
         let today = today()?;
-        let day = date.unwrap_or_else(|| civil_day(valid_day(&today).unwrap() - 1));
-        if day >= today {
+        let day = date.unwrap_or_else(|| civil_day(today - 1));
+        if day >= civil_day(today) {
             return Err(format!(
                 "{day} is not over yet; a snapshot is of a finished day"
             ));
@@ -144,13 +144,13 @@ pub(super) fn snapshots(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-pub(super) fn today() -> Result<String, String> {
-    let day = fleet_base::var("TOKENS_TODAY");
+/// Today's day number, or that of `TOKENS_TODAY`.
+pub(super) fn today() -> Result<i64, String> {
+    let mut day = fleet_base::var("TOKENS_TODAY");
     if day.is_empty() {
-        return Ok(clock::local_day(clock::now()));
+        day = clock::local_day(clock::now());
     }
-    valid_day(&day).ok_or_else(|| format!("invalid TOKENS_TODAY '{day}'"))?;
-    Ok(day)
+    valid_day(&day).ok_or_else(|| format!("invalid TOKENS_TODAY '{day}'"))
 }
 
 pub(super) fn civil_day(day: i64) -> String {

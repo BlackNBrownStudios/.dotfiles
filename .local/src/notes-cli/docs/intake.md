@@ -58,7 +58,7 @@ The writer is read from the environment, never a flag.
 
 ### The gate and the pause
 
-- **The intake gate** (QUEUE.md "Admission") holds a self-filed row on a gated project (`intake_gated` in config, `["agent-runtime"]` when absent). The add needs a `--want`, an urgent or high `#why/` other than `requested`, or health work as `notes improve --check` judges it; else it exits 6 with the doors on stderr. Each skip is a row of `admission.json` (`$AGENT_ADMISSION_FILE`, else `~/.config/agentctl/admission.json`), named in `src/admission.rs`; with no readable file nothing is exempt.
+- **The intake gate** (QUEUE.md "Admission") holds a self-filed row on a gated project (`intake_gated` in config, `["agent-runtime"]` when absent). The add needs a `--want`, an urgent or high `#why/` other than `requested`, or health work as `notes improve --check` judges it; else it exits 6 with the doors on stderr. Each skip is a row of `admission.json` (`$AGENT_ADMISSION_FILE`, else `~/.config/agentctl/admission.json`), named in `src/admission.rs`; with no readable file nothing is exempt. A row held on an ask (`#ask/<id>`, pending, or answered with an option the gate names) passes this gate and the kind check by `notes-gate-ask` (`src/gate/ask_gate.rs`), never the pause.
 - A session's follow-up (`#from/`) is held to the same test, except a phase's session splitting its phase into passes (`gate::split_admits`) and a verify pass's gap under its epic (`gate::verify_gap`).
 - **A paused board** (`#intake/paused`) refuses every writer of new work with exit 6. What passes is in `admission.json` (`notes-pause-*`, `notes-continue`): a human channel, a person, a follow-up from a live queue item, a story row, a plan's phase row, a split, and an urgent fault. inbox-triage leaves such a line until the board reopens.
 - **Overlap:** a session's or runner's row that shares 25% and 3 title words with an open row a live item works is printed `overlaps <slug>` and recorded; the row files either way.
@@ -126,6 +126,7 @@ A later sweep replays a kept answer too. The agent-web Intake view is the human'
 `notes inbox-plan [--dry-run] [--project <p>] [--kick] [--backfill [--max <n>]] [--prompt <file>]` (Opus) plans upstream of the board. A line the triager answers `plan`, or one carrying `#plan`, stays in its project's `## Inbox`, recorded `left` with `plan: lane <lane>`, and the sweep kicks the planner (`notes inbox-plan --kick` starts its unit once).
 
 - Per line, oldest first, one model call reads the line, its board's open rows and, read-only, the project's code, and writes the row with `goal:`, `approach:` and `check:` lines and a size. `ptask file --as` files it under the epic the plan names; work of more than one PR becomes rows under it.
+- A line the model names the twin of one of those open rows (`twin: <id>`) joins that row through `ptask file --dup` and leaves the Inbox, recorded planned, once the board's own twin check (`project_tasks::twins`) finds that row for the line too; a held line, or a twin the check does not confirm, is never joined.
 - A plan it cannot write, or a row the gate refuses, is recorded refused and not asked again until its words change. A session's line refused by the door, the gate and `notes improve`, or briefless (`needs info`), is dropped from the Inbox as `refused: <why>`.
 - A line sized L, XL or `#plan` stays for its shaping session (`SHAPE_TAG_ERE`, `lib/board-keys.sh`).
 - A line typed `#plan` with no `#go` is filed planned and unsplit, then held: dispatch opens it as a plan-mode session that waits on the person's approval.
@@ -157,6 +158,7 @@ Its source is the chain event log `<state_dir>/ingest.jsonl`, one event per move
 `notes log` shows today's verb writes, one line each: action, id, board, lane, writer, words, reason. Filters: `--day`, `--days N`, `--project`, `--id`, `--action`, `--by`, `--item <slug>`, `--json`. The writer is `AGENT_QUEUE_ITEM`, else the session's first 8 characters, else `AGENTCTL_NAME`, else `human`.
 
 - `--trace <words> [--json]` follows one line through the whole record, oldest first; nothing matched exits 1, or with `--json` prints nothing and exits 0.
+- Day filters use the reader's local date, including imported events stamped in UTC or another host's timezone. If an evening event has tomorrow's UTC date, read it with today's local `--day`.
 - It reads `ingest.jsonl` plus the other hosts' ledgers under `~/.agent/intake/<host>/`.
 - Each event has a `stage`: `intake`, `backlog`, and the chain stages `promote`, `queue`, `dispatch` and `land` that shell writers add with `notes ingest record --stage`. The pairs are the factory definition's pipeline (`$AGENT_FACTORY_DIR`, else `~/.config/agentctl/factory`, `src/stages.rs`); any other is refused with exit 2.
 - Chain events carry `item`, `session_id`, `pr` and `sha`, so `--item <slug>` reads one item from intake to merge. Intake events carry `key`, the folded words (`agent_core::lines::fold_line`).

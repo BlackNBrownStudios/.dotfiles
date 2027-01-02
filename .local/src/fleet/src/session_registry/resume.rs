@@ -73,7 +73,7 @@ pub(crate) fn session_window(id: &str) -> Option<String> {
 pub(super) fn tmux(args: &[&str]) -> bool {
     let mut cmd = Command::new("tmux");
     cmd.args(args).stderr(Stdio::null());
-    fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut cmd)
 }
 
 /// A window running `claude-acct run -r <id>`, in the world and session `dir` belongs to, then
@@ -124,7 +124,7 @@ fn open_window(id: &str, dir: &str) -> bool {
     }
     let mut cmd = Command::new("tmx");
     cmd.args(["goto", &world, &name]);
-    fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut cmd)
 }
 
 /// Whether session `id` may be running, said on stderr, read straight off the registry: live()

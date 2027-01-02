@@ -925,11 +925,11 @@ fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
     // Enter opens the runs table, a second Enter its selected run's log.
     press(&mut a, KeyCode::Enter);
     press(&mut a, KeyCode::Enter);
-    let gen = a.ci.log.as_ref().unwrap().gen;
-    a.handle(Msg::Log(gen, Ok("step 3 failed\nexit 1\n".into())));
+    let generation = a.ci.log.as_ref().unwrap().generation;
+    a.handle(Msg::Log(generation, Ok("step 3 failed\nexit 1\n".into())));
     let sc = screen(&mut a, 110, 40);
     assert!(sc.contains("step 3 failed"), "{sc}");
-    a.handle(Msg::Log(gen + 9, Ok("stale".into())));
+    a.handle(Msg::Log(generation + 9, Ok("stale".into())));
     assert!(!screen(&mut a, 110, 40).contains("stale"));
     let key = a.ci.selected(a.builds.as_ref().unwrap()).unwrap().key();
     let opened = |title: &str| hub_core::run_detail::RunDetail {
@@ -939,9 +939,12 @@ fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
         coverage_state: "complete".into(),
         ..Default::default()
     };
-    a.handle(Msg::BuildDetail(gen + 9, Box::new(Ok(opened("#9 stale")))));
     a.handle(Msg::BuildDetail(
-        gen,
+        generation + 9,
+        Box::new(Ok(opened("#9 stale"))),
+    ));
+    a.handle(Msg::BuildDetail(
+        generation,
         Box::new(Ok(opened("#3 Tests  red  2m  $0.20"))),
     ));
     let s = screen(&mut a, 80, 40);

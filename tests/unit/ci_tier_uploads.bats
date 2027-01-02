@@ -155,13 +155,13 @@ print("stops" if stop is not None and get < stop < verdict else "goes on to a ve
   assert_output 'goes on to a verdict'
 }
 
-# front_upload <wf>: "<artifact> <runner> <step limit>" for each upload of fleet-bin or test-bin, "none"
+# front_upload <wf>: "<artifact> <runner> <step limit>" for each upload of fleet-bin, agent-core or test-bin, "none"
 # for a step with no limit
 front_upload() {
   python3 -I -c 'import sys, yaml
 for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values():
     for s in j.get("steps", []):
-        if s.get("uses", "").startswith("actions/upload-artifact@") and s["with"]["name"] in ("fleet-bin", "test-bin"):
+        if s.get("uses", "").startswith("actions/upload-artifact@") and s["with"]["name"] in ("fleet-bin", "agent-core", "test-bin"):
             print(s["with"]["name"], j["runs-on"], s.get("timeout-minutes", "none"))' "$1"
 }
 
@@ -170,7 +170,7 @@ for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values():
   # (runs 50964185952 and 50965376810).
   run front_upload "$WF"
   assert_success
-  assert_output "$(printf '%s\n' 'fleet-bin ubuntu-24.04 2' 'test-bin ubuntu-24.04 2')"
+  assert_output "$(printf '%s\n' 'agent-core ubuntu-24.04 2' 'fleet-bin ubuntu-24.04 2' 'test-bin ubuntu-24.04 2')"
   # Negative controls: the job back on the pool, and the upload with no limit of its own.
   awk '/^  queue-bin:$/ { q = 1 } q && /^    runs-on: / { print "    runs-on: *pool"; q = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pool.yml"
   run front_upload "$BATS_TEST_TMPDIR/pool.yml"
@@ -180,6 +180,26 @@ for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values():
   run front_upload "$BATS_TEST_TMPDIR/nolimit.yml"
   assert_line 'fleet-bin ubuntu-24.04 none'
   assert_line 'test-bin ubuntu-24.04 2'
+}
+
+# core_upload <wf>: what the artifact agent-land's overlay gate downloads holds, one file a line
+core_upload() {
+  python3 -I -c 'import sys, yaml
+for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin"]["steps"]:
+    if s.get("uses", "").startswith("actions/upload-artifact@") and s["with"]["name"] == "agent-core":
+        print(s["with"]["path"].strip())' "$1"
+}
+
+@test "the overlay gate's artifact holds agent-core and its input ids, and no other program (ar-13238)" {
+  # The gate downloaded every front to run one, and the download outgrew its 120 s guard.
+  run core_upload "$WF"
+  assert_success
+  assert_output "$(printf '%s\n' .local/src/target/release/agent-core .local/src/target/release/fleet-bin.ids)"
+  grep -qF 'const CORE_BIN: &str = "agent-core";' "$BATS_TEST_DIRNAME/../../.local/src/fleet/src/land/gate/overlay.rs"
+  # Negative control: every front back in it is seen.
+  sed 's#^            .local/src/target/release/agent-core$#            .local/src/target/release/*#' "$WF" >"$BATS_TEST_TMPDIR/all.yml"
+  run core_upload "$BATS_TEST_TMPDIR/all.yml"
+  assert_line '.local/src/target/release/*'
 }
 
 # save_faults <wf>: each queue-bin-save step that has no limit of its own, one a line; then whether the
@@ -238,4 +258,27 @@ both feed the save"
     !d' "$WF" >"$BATS_TEST_TMPDIR/one.yml"
   run save_retry "$BATS_TEST_TMPDIR/one.yml" queue-bin-save
   assert_output 'pulls 1'
+}
+
+# restore_limit <wf> <job>: whether the fronts' restore gives up as a miss before its step's limit fails the job
+restore_limit() {
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"]
+step = next(s for s in steps if s.get("name") == "Restore the front binaries")
+secs = int(step["with"].get("restore-secs") or 0)
+# 5 s more is how long cargo-cache.sh gives a tar to end before it kills it.
+print("a miss first" if 0 < secs and secs + 5 < step["timeout-minutes"] * 60 else "the step limit first")' "$1" "$2"
+}
+
+@test "a slow restore of the fronts is a miss that goes on to the download, in both registry copies (ar-10108)" {
+  local wf
+  for wf in "$WF:queue-bin-save" "${WF%/*}/main-fronts.yml:save"; do
+    run restore_limit "${wf%:*}" "${wf##*:}"
+    assert_success
+    assert_output 'a miss first'
+  done
+  # Negative control: a restore with no limit of its own is named.
+  grep -v '^          restore-secs: ' "$WF" >"$BATS_TEST_TMPDIR/none.yml"
+  run restore_limit "$BATS_TEST_TMPDIR/none.yml" queue-bin-save
+  assert_output 'the step limit first'
 }

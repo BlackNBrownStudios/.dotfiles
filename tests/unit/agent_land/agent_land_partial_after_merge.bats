@@ -264,8 +264,15 @@ step_cmds() {
   assert_line --regexp '^deploy: a job the queue refused for its runner, so a row, not a session: #agent #p:dotfiles check\(deploy\): notes projects --migrate game \(left by o/\.dotfiles#42 merge [0-9a-f]+\) #high #size/s #needs/cluster$'
   assert_line 'landed #42'
   [ ! -e "$SANDBOX/aq.add" ]
+  # a second landing, the runner there by then, adds no job beside the row
+  rm "$SANDBOX/aq.norunner"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'deploy: row already filed: notes projects --migrate game'
+  [ ! -e "$SANDBOX/aq.add" ]
   # NEGATIVE CONTROL: a refusal that is not the runner's (a locked store) files no row, and is said with the job add
-  rm "$SANDBOX/aq.norunner"; : >"$LOG"; echo 1 >"$SANDBOX/aq.add.rc"
+  agent-queue set ship deploy_rows= >/dev/null
+  : >"$LOG"; echo 1 >"$SANDBOX/aq.add.rc"
   run "$LAND" 42 --item ship
   assert_success
   assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
@@ -318,6 +325,17 @@ step_cmds() {
   assert_line --index 2 --partial 'check(deploy): Check the hub panel. (left by o/.dotfiles#42 merge '
   assert_line --index 2 --partial '#needs/cluster #at/1830'
   assert_equal "${#lines[@]}" 3
+  # a second landing of the same merge files none again: the outbox line may be triaged and its row closed by then
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'deploy: row already filed: Check the hub panel.'
+  run grep -c '^notes outbox add -- ' "$LOG"
+  assert_output 3
+  # NEGATIVE CONTROL: with no record of them on the item, they are filed
+  agent-queue set ship deploy_rows= >/dev/null
+  run "$LAND" 42 --item ship
+  run grep -c '^notes outbox add -- ' "$LOG"
+  assert_output 6
 }
 
 # ar-10195: every After deploy: step cost a Claude session, a one-line restart or sync too.

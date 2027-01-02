@@ -47,17 +47,18 @@ LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
 MD_SPLICE_LIB="$REPO_ROOT/.local/lib/md-splice.sh"
 # The chain event writer agent-queue, fleet-dispatch and agent-land share, same reason again.
 CHAIN_EVENT_LIB="$REPO_ROOT/.local/lib/chain-event.sh"
-# The fleet worker roster wt and fleet-dispatch share. No suite reads the real roster: a test
+# No suite reads the real roster: a test
 # that wants workers writes its own inventory and points FLEET_INVENTORY at it.
-FLEET_HOSTS_LIB="$REPO_ROOT/.local/lib/fleet-hosts.sh"
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB FLEET_HOSTS_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
 # started under a write hook's sync must still start the hook it tests.
 export STORE_SYNC_FG=1
+# A background sync waits out its host's pace (store_sync_pace.bats tests it); no other suite waits.
+export STORE_SYNC_PACE_S=0
 unset AGENT_STORE_HOOK
 
 # The settings registry is private (~/.config/agentctl/settings.json, absent in CI), and claude-acct
@@ -342,25 +343,19 @@ sandbox_detach_env() {
   unset SANDBOX_PROFILE GH_TOKEN_FILE AGENTCTL_SANDBOX_DIR GH_TOKEN GITHUB_TOKEN
 }
 
-# The repo's own bash bins every sandbox gets on PATH (sandbox_stubs says why). A Rust front never goes here: cp
-# copies the whole binary into each test's sandbox, and settings as one filled every full-suite shard's 1 GB /tmp
-# (run 52781732424, #7554); sandbox_stubs lays a front out by sandbox_split_tool, one hard-linked copy a run.
-SANDBOX_REPO_BINS=(fleet-host-run fleet-host-panel)
-
-# sandbox_stubs -> stubs and the repo bins first on PATH
+# sandbox_stubs -> stubs and the repo's fronts first on PATH
 sandbox_stubs() {
   # Stub dir wins over anything real.
   export PATH="$SANDBOX/bin:$PATH"
-  # One cp for the stubs and the repo bins below: each is executable in git, which tests/unit/sandbox_stub_bin.bats checks.
-  local b; local -a bins=("$TESTS_DIR/helpers/stubs/"*)
+  # Each stub is executable in git, which tests/unit/sandbox_stub_bin.bats checks, so the copy needs no chmod.
+  cp "$TESTS_DIR/helpers/stubs/"* "$SANDBOX/bin/"
 
   # The REPO's own bins, on PATH. Not stubs -- the real scripts, which is the point:
   # subjects shell out to `agent-ask` by name, and its whole state lives under $HOME
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
   # `settings` too: the real notes binary runs `settings get` by name (doctor's urgent bars), on the fixture
   # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides. `fleet-host-run` too: the
-  # agent-queue front runs it from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin, and
-  # agent-ask runs `fleet-host-panel` the same way (src/ask/session.rs): without it every ended session reads as unseen.
+  # agent-queue front runs it from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and
   # nothing does on a clean runner: a false pass locally, a silent gap in CI.
@@ -369,16 +364,14 @@ sandbox_stubs() {
   # that overrides one of these with `cat > "$SANDBOX/bin/<x>"` (wave_start.bats does,
   # legitimately) writes straight THROUGH the link and truncates the real script in the
   # repo. That is a test suite silently editing its own subject.
-  for b in "${SANDBOX_REPO_BINS[@]}"; do
-    [ ! -f "$REPO_ROOT/.local/bin/$b" ] || bins+=("$REPO_ROOT/.local/bin/$b")
-  done
-  cp "${bins[@]}" "$SANDBOX/bin/"
   # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
   # ask-resume too (P8): `agent-ask answer` runs it by name, and the tests drive it by name.
   sandbox_split_tool ask-resume shared
   # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; the project registry verbs (`agent-core project`) are among them.
   sandbox_split_tool agent-core shared
+  # fleet-host-run is a command on a fleet worker; a test that needs one stubs `ssh` (helpers/fleet_ssh.bash).
+  sandbox_split_tool fleet-host-run shared
   # settings is a Rust front: the notes binary runs `settings get` by name (doctor's urgent bars), see above.
   sandbox_split_tool settings shared
 
@@ -657,12 +650,15 @@ legacy_hold() {
   awk -v h="$2" '!d && $0 == "---" { print h; d = 1 } { print }' "$f" > "$f.new" && mv "$f.new" "$f"
 }
 
-# factory_with <jq filter> -- a copy of the fixture factory tree (factory/, roles/, harnesses.json) whose
-# pipeline is the filter applied to the fixture's, exported as AGENT_FACTORY_DIR: a test of a planted flow
-# plants it here. The copy is BATS_TEST_TMPDIR/agentctl, made fresh on each call.
-factory_with() {
+# factory_with <jq filter> -- factory_edit on the pipeline alone: a test of a planted flow plants it here.
+factory_with() { factory_edit ".pipeline |= ($1)"; }
+
+# factory_edit <jq filter> -- a copy of the fixture factory tree (factory/, roles/, harnesses.json) whose
+# definition is the filter applied to the fixture's, exported as AGENT_FACTORY_DIR. The copy is
+# BATS_TEST_TMPDIR/agentctl, made fresh on each call.
+factory_edit() {
   local top="$BATS_TEST_TMPDIR/agentctl"
   rm -rf "$top" && cp -r "$TESTS_DIR/fixtures/factory" "$top" || return 1
-  jq ".pipeline |= ($1)" "$TESTS_DIR/fixtures/factory/factory/factory.json" > "$top/factory/factory.json" || return 1
+  jq "$1" "$TESTS_DIR/fixtures/factory/factory/factory.json" > "$top/factory/factory.json" || return 1
   export AGENT_FACTORY_DIR="$top/factory"
 }

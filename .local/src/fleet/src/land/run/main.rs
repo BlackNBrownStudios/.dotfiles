@@ -14,7 +14,7 @@ use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
-use crate::land::queue::{Merge, QUEUED};
+use crate::land::queue::{Merge, FIRST, QUEUED, TOOK};
 use crate::plans;
 use crate::queue::planscan::realpath_m;
 use fleet_base::signals;
@@ -28,13 +28,19 @@ const TIER_UNREAD: &str = "3"; // mechanism: fails toward the review
 const CONFLICTED: i32 = 3; // mechanism: as queue.rs CONFLICT
 /// A signal's exit is this and its number.
 const BY_SIGNAL: i32 = 128; // mechanism: the shell's convention
-/// `https://github.com/` for each way a remote names GitHub over ssh: a dispatched session has no ssh-agent key, and
-/// git asks gh for the token over HTTPS.
-/// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
+/// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set: in the process's own
+/// environment, as the gits that gh, the forge tools and a repo's own scripts start read it too. A landing has one thread.
 fn git_config(pairs: &[(&str, &str)]) {
     let n = crate::git_creds::caller_count();
     for (key, value) in config_env(n, pairs) {
-        std::env::set_var(key, value);
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "gits other programs start read it too; a landing has one thread"
+        )]
+        // SAFETY: a landing has one thread, so nothing else reads the environment.
+        unsafe {
+            std::env::set_var(key, value)
+        };
     }
 }
 
@@ -120,6 +126,7 @@ impl Land {
             turn_spent: false,
             outage: outage::Outage::default(),
             handoff_off: false,
+            keep_place: false,
             armed: false,
             start_dir: std::env::current_dir().map_or(String::new(), |d| d.display().to_string()),
             clone_dir: String::new(),
@@ -145,6 +152,9 @@ impl Land {
     fn run(&mut self, a: &Args) -> Gate {
         self.setup(a)?;
         self.read_pr()?;
+        if self.c.checks_only {
+            return self.only_checks();
+        }
         self.own()?;
         self.merge_or_record()?;
         self.finish()
@@ -170,15 +180,41 @@ impl Land {
     // gate: none
     fn before_merge(&mut self) -> Gate {
         item::record_open(&self.c, &self.sup_ref);
-        let tool = format!("{}/fleet-dispatch", self.c.land_bin);
-        let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
-        self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
+        self.read_tier();
         self.ordered_gates()?;
         if self.c.outage {
             self.outage_note()?;
         }
         self.c.method = tree::merge_method(&self.c)?;
         Ok(())
+    }
+
+    fn read_tier(&mut self) {
+        let tool = format!("{}/fleet-dispatch", self.c.land_bin);
+        let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
+        self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
+    }
+
+    /// `--checks-only`: the landing's wait for the PR's checks on the head it pushed, for a run that stops at its open
+    /// PR. It writes nothing: no base merged up for a stale workflow, no hand-off of the item.
+    // gate: none
+    fn only_checks(&mut self) -> Gate {
+        let pr = self.c.pr.clone();
+        match self.state.as_str() {
+            "MERGED" => {
+                println!("checks: #{pr} is MERGED already, nothing to wait for");
+                return Ok(());
+            }
+            // gate: none
+            "CLOSED" => return die(format!("#{pr} is CLOSED, so it has no checks to wait for")),
+            _ => {}
+        }
+        self.own_repo()?;
+        self.own_head()?;
+        self.read_tier();
+        self.stale_done = true;
+        self.k.handoff_after = 0;
+        self.wait_checks()
     }
 
     /// Everything read before the PR: the item, the checkout, the forge and the plan. A dry run ends here.
@@ -193,7 +229,7 @@ impl Land {
         if !a.dry {
             self.checkout()?;
         }
-        if returned {
+        if returned && !a.checks_only {
             self.reopen_returned()?;
         }
         self.c.project = self.c.of("project");
@@ -253,7 +289,15 @@ impl Land {
     fn on_forge(&mut self) -> Gate {
         self.find_forge()?;
         if self.c.fj.is_empty() {
-            std::env::set_var("GIT_TERMINAL_PROMPT", "0");
+            // For every git the landing starts, as git_config: a prompt would wait on a terminal nobody reads.
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "gits other programs start read it too; a landing has one thread"
+            )]
+            // SAFETY: a landing has one thread, so nothing else reads the environment.
+            unsafe {
+                std::env::set_var("GIT_TERMINAL_PROMPT", "0")
+            };
         }
         git_config(&forge_config(&self.c.fj));
         Ok(())
@@ -365,7 +409,10 @@ impl Land {
                 ));
             }
             self.own_head()?;
-            review::verdict(&mut self.c, self.k.queue_poll)?;
+            let Some(def) = &self.def else {
+                return die("no factory definition for a review verdict");
+            };
+            review::verdict(&mut self.c, self.k.queue_poll, def)?;
             self.item_again()?;
         }
         self.c.done_as = self.item_pr_gate()?;
@@ -436,19 +483,43 @@ impl Land {
         print!("{}", r.out);
     }
 
-    /// One merge: the enqueue, or the direct merge.
+    /// One merge: the enqueue, or the direct merge. An urgent item's PR enters the queue first
+    /// (`~/.local/src/docs/ci.md`), save one a red base holds: at the front it would fail on that red.
     fn merge_op(&mut self) -> crate::kept::Ran {
         let queue = self.queue_base();
+        let first = queue && !self.keep_place && self.c.of("priority") == "urgent";
         let c = &self.c;
         let m = Merge {
             method: &c.method,
             base: &c.base,
             queue,
+            first,
             cross: c.cross,
             admin: self.admin,
             poll: self.k.queue_poll,
         };
-        c.merge(&m, &c.head)
+        let r = c.merge(&m, &c.head);
+        if first {
+            self.mark_first(&r);
+        }
+        r
+    }
+
+    /// What a move to the front leaves on the item: `queued_first: <head>` once it is there, or, for a PR taken out
+    /// and not put back, that the removal was ours.
+    fn mark_first(&self, r: &crate::kept::Ran) {
+        let said = |start: &str| r.err.lines().any(|l| l.starts_with(start));
+        if said(FIRST) && !self.c.item.is_empty() {
+            let at = format!("queued_first={}", self.c.head);
+            if let Err(why) = self.c.aq_do(&["set", &self.c.item, &at]) {
+                eprintln!(
+                    "agent-land: {} does not record that it was queued first ({why})",
+                    self.c.item
+                );
+            }
+        } else if said(TOOK) && r.rc != QUEUED && r.rc != 0 {
+            self.mark_dequeued();
+        }
     }
 
     /// A run that ends with its PR unmerged takes the auto-merge off, so GitHub never merges a later push no run gated; a
@@ -480,6 +551,8 @@ mod outage_tests;
 mod queue_end;
 #[cfg(test)]
 mod queued;
+#[cfg(test)]
+mod red_end;
 
 #[cfg(test)]
 mod tests {
@@ -577,6 +650,36 @@ mod tests {
     #[test]
     fn a_signal_ends_the_run_with_its_number() {
         assert_eq!(by_signal(Box::new(signals::SIGTERM)), 143);
+    }
+
+    /// The wait reads and never writes: not the queue, not the forge, not the branch.
+    #[test]
+    fn a_checks_only_run_waits_for_green_and_writes_nothing() {
+        let s = fleet_base::test_util::calls::Script::new();
+        super::super::tests::green(&s);
+        s.ok("item-tier", "1");
+        let mut l = super::super::tests::scripted(&s, "");
+        l.state = "OPEN".into();
+        l.c.checks_only = true;
+        l.c.head = super::super::tests::HEAD.into();
+        l.k.handoff_after = 1;
+        assert_eq!(l.only_checks(), Ok(()));
+        assert!(l.stale_done && !l.armed && l.k.handoff_after == 0);
+        assert!(s.count("pr-checks-watch") >= 1, "{:?}", s.log());
+        for write in ["agent-queue", "pr-merge", "git push", "git merge"] {
+            assert_eq!(s.count(write), 0, "{write}: {:?}", s.log());
+        }
+    }
+
+    #[test]
+    fn a_checks_only_run_waits_for_no_closed_or_merged_pr() {
+        let s = fleet_base::test_util::calls::Script::new();
+        let mut l = super::super::tests::scripted(&s, "");
+        l.state = "CLOSED".into();
+        assert!(super::super::tests::refused(l.only_checks()).contains("CLOSED"));
+        l.state = "MERGED".into();
+        assert_eq!(l.only_checks(), Ok(()));
+        assert!(s.log().is_empty(), "{:?}", s.log());
     }
 
     #[test]

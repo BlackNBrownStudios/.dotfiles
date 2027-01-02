@@ -129,7 +129,7 @@ fn u_folds_and_opens_the_tokens_fold_on_costs_and_goes_to_it_and_big_u_switches_
     assert_eq!(a.seek, None, "the section is on the page, so seek lands");
     a.handle(k(KeyCode::Char('U')));
     assert!(a.cv.tokens.day);
-    assert!(screen(&mut a, 100, 60).contains("yesterday:"));
+    assert!(screen(&mut a, 100, 60).contains("yesterday; snapshot"));
     a.handle(k(KeyCode::Char('u')));
     assert_eq!(a.cv.tokens.open, Some(false));
     // x clears the view, not the folds.
@@ -317,7 +317,11 @@ fn the_fleet_state_and_asks_route_to_the_watch_and_day_records_to_the_boards() {
         daylog: "/d".into(),
         ..BoardFiles::from_env()
     };
-    for p in ["/s/state.json", "/sh/watch.log", "/a/asks/dotfiles/x1.md"] {
+    for p in [
+        "/s/state.json",
+        "/sh/watch.d/live-razer.log",
+        "/a/asks/dotfiles/x1.md",
+    ] {
         assert!(
             f.is_fleet_file(Path::new(p)) && !f.is_board_file(Path::new(p)),
             "{p}"
@@ -538,7 +542,7 @@ fn the_alerts_keys_switch_inner_tabs_move_open_filter_and_follow_a_fix_to_its_qu
     assert!(a.hints().contains("Enter open"), "{}", a.hints());
     // Enter opens the selected row's watch under it; j moves to the next row.
     a.handle(enter());
-    assert!(screen(&mut a, 160, 60).contains("What it checks the nightly on main"));
+    assert!(screen(&mut a, 160, 60).contains("What it checks: the nightly on main"));
     a.handle(key('j'));
     assert_eq!(
         a.av.selected(a.alerts.as_ref().unwrap())
@@ -1371,16 +1375,16 @@ fn an_open_log_shows_its_tail_and_scrolls_back() {
         ci: None,
     });
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
-    let gen = a.jv.log.as_ref().unwrap().gen;
+    let generation = a.jv.log.as_ref().unwrap().generation;
     let text: String = (1..=100).map(|n| format!("line {n}\n")).collect();
-    a.handle(Msg::Log(gen, Ok(text)));
+    a.handle(Msg::Log(generation, Ok(text)));
     let s = screen(&mut a, 60, 20);
     assert!(s.contains("line 100") && !s.contains("line 92 "), "{s}");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Char('K')))));
     let s = screen(&mut a, 60, 20);
     assert!(!s.contains("line 100") && s.contains("line 92 "), "{s}");
     // A read for a pane since reopened is dropped.
-    a.handle(Msg::Log(gen + 5, Ok("stale".into())));
+    a.handle(Msg::Log(generation + 5, Ok("stale".into())));
     assert!(!screen(&mut a, 60, 20).contains("stale"));
 }
 

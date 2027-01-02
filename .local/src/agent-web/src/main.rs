@@ -9,9 +9,8 @@
 //!
 //! Served behind the home cluster ingress (home-config `apps/agents`),
 //! which only proxies; Sign in with Forgejo (see `auth`) is the real gate.
-// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
-// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
-#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
+// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 mod agent_lanes;
 mod alerts;
@@ -247,9 +246,17 @@ fn new_state(
 
 fn main() -> Result<()> {
     // Its clicks are the human's: started from an agent session's shell, an answer it applies in this
-    // process would run `settings` as that session, which refuses it. Before any thread reads the env.
+    // process would run `settings` as that session, which refuses it. They go from the
+    // process, as its children and the libraries it calls read them too; no thread has started yet.
     for v in agent_core::settings::AGENT_ENV {
-        std::env::remove_var(v);
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "its children and libraries read it too; no thread has started yet"
+        )]
+        // SAFETY: main has started no thread yet, so nothing else reads the environment.
+        unsafe {
+            std::env::remove_var(v)
+        };
     }
     heap::runtime()?.block_on(serve())
 }

@@ -1,6 +1,5 @@
-//! Intake is new wants only (the human, 2026-12-06: "I only want the clean necessary rows to come
-//! in for now"). The project `## Inbox` (the human's lines) and the outbox (a session's follow-ups
-//! and improvements) are its one front door.
+//! Intake is new wants only. The project `## Inbox` (the human's lines) and the outbox (a
+//! session's follow-ups and improvements) are its one front door.
 //!
 //! The evidence gate (QUEUE.md "Admission"): on a gated project (`intake_gated` in the notes
 //! config, every board by default) a session's row enters the board only as critical work (an
@@ -15,16 +14,17 @@
 //!
 //! Every skip is a row of `admission.json` ([`crate::admission`]), named by id where the code would
 //! skip, and a row that is absent or inactive is no skip: the want, an epic, health work, the reason
-//! list, a plan phase's split pass ([`split_admits`]; ar-5824), a verify pass's gap under its epic
-//! ([`verify_gap`]; ar-6520), both through [`pass_admits`] on either filing door, fleet-dispatch's
-//! verify row of a landed epic ([`verify_check`]; ar-7586), a plan's phase or story row (by its
+//! list, a plan phase's split pass ([`split_admits`]), a verify pass's gap under its epic
+//! ([`verify_gap`]), a row that waits on the human's answer to an ask ([`waits_on_ask`]), all three
+//! through [`pass_admits`] on either filing door, fleet-dispatch's
+//! verify row of a landed epic ([`verify_check`]), a plan's phase or story row (by its
 //! carried origin) and the person at a terminal each have one.
 //! The table says who, trigger and why; this file holds only the mechanism.
 //!
 //! The kind check ([`kind_refusal`]) comes first on both doors: an agent's CI, test, build, deploy
-//! or marketing row is refused whatever reason it gives (the human, 2026-12-31), passing only the
-//! person's want, a carried origin (a plan's phases, a story row), a plan phase's pass or verify gap
-//! ([`pass_admits`]), dispatch's verify row of a landed epic and shepherd's one row for a test red
+//! or marketing row is refused whatever reason it gives, passing only the
+//! person's want, a carried origin (a plan's phases, a story row), a plan phase's pass, a verify gap
+//! or a row held on an ask ([`pass_admits`]), dispatch's verify row of a landed epic and shepherd's one row for a test red
 //! on several branches at once (`notes-gate-shared-red`).
 //!
 //! The per-project pause (`#intake/paused`, set on the Projects tab or by `notes projects
@@ -32,15 +32,19 @@
 //! or not, from any writer of new work. It passes, each by its `notes-pause-*` row: the person's own
 //! words (`--want` on a human channel, a person at a terminal), a fault happening now (a `#why/` at
 //! level urgent, [`urgent_in`]; one at high still waits), a split of a row already on the board
-//! (`ptask split`), a plan's phases and a story row (`Writer::held_by_pause`). There is no daily quota (the
-//! human, 2026-12-08: "remove all caps on inbox ingesting") and no fleet-wide hold (2026-12-07:
-//! "there should be no intake hold"); stopping intake everywhere is the inbox runners' `ENABLED`.
+//! (`ptask split`), a plan's phases and a story row (`Writer::held_by_pause`). There is no daily
+//! quota and no fleet-wide hold; stopping intake everywhere is the inbox runners' `ENABLED`.
 
 use crate::admission::{self, Table};
 use crate::config::Profile;
 use crate::ingest::{self, Event};
 use crate::reasons::{self, Reason};
 use anyhow::Result;
+
+mod ask_gate;
+#[cfg(test)]
+pub(crate) use ask_gate::tests::with_gate;
+pub(crate) use ask_gate::{is_ask_gate, waits_on_ask};
 
 /// What `ptask add` and `ptask file` exit with when the gate or the pause refuses a row: nothing was
 /// written, and the reason is on stderr. `notes inbox-triage` keeps a gate refusal as an
@@ -54,8 +58,8 @@ const ADMITS: [&str; 2] = ["urgent", "high"];
 const ASKED: &str = "requested";
 
 /// The urgent reason a verify pass gives a row already on the board with `ptask tag --why` (a fault
-/// pulled forward because it blocks landing or dispatch, answers a live red, or is a small fix;
-/// ar-6307). It is no red or outage: a new row carrying it is refused, and it passes no pause.
+/// pulled forward because it blocks landing or dispatch, answers a live red, or is a small fix). It
+/// is no red or outage: a new row carrying it is refused, and it passes no pause.
 const RANKED: &str = "quick-fault";
 
 /// The words every gate refusal carries. The shell tells a gate refusal from a pause (both
@@ -90,7 +94,7 @@ fn asked(t: &Table, id: &str, want: Option<&str>) -> bool {
 /// `project_tasks::inbox_followup` writes from a writer's `--want` (a caller's typed tag is
 /// refused, `project_tasks::refuse_carried_want`), when the channel is a human one and
 /// `notes-gate-want` is on. Triage files such a line with it, so a want an automated writer passed
-/// (`agent-queue add --want human`) is never gated or kept as an improvement (ar-12979).
+/// (`agent-queue add --want human`) is never gated or kept as an improvement.
 pub(crate) fn carried_want(text: &str) -> Option<&'static str> {
     let t = admission::table();
     crate::md::find_hashtags(text)
@@ -126,11 +130,11 @@ fn refusal_in(
     ))
 }
 
-/// The work an agent may not start on its own, whatever reason it gives (the human, 2026-12-31: "ci
-/// work should be blocked from getting in on the agent system"): each kind, the words that name it
-/// as a row's type, scope or bare topic tag only (`test:`, `fix(ci):`, `#deploy`, where the bare word
-/// is too common: "the api key is printed in the deploy output" is a security fault, "the e2e probe
-/// shows 502" an outage), and the words or phrases that name it anywhere (`flaky`, `demo build`).
+/// The work an agent may not start on its own, whatever reason it gives: each kind, the words that
+/// name it as a row's type, scope or bare topic tag only (`test:`, `fix(ci):`, `#deploy`, where the
+/// bare word is too common: "the api key is printed in the deploy output" is a security fault, "the
+/// e2e probe shows 502" an outage), and the words or phrases that name it anywhere (`flaky`, `demo
+/// build`).
 struct Kind {
     name: &'static str,
     heads: &'static [&'static str],
@@ -299,8 +303,8 @@ pub(crate) fn shared_red_line(line: &str, row: &str, filer: &str) -> bool {
 /// marketing work ([`human_only`]), or None. It comes before the evidence gate on both doors, and
 /// nothing that gate admits by (a critical reason, an epic, health work) lifts it: only the person's
 /// `--want` on a human channel, here, and what a door lifts (a carried origin, a plan phase's pass
-/// or a verify gap under its epic by [`pass_admits`], dispatch's verify row of a landed epic,
-/// shepherd's shared-red row): the plans the person approved. It carries
+/// a verify gap under its epic or a row held on an ask by [`pass_admits`], dispatch's verify row of a landed epic,
+/// shepherd's shared-red row): the plans the person approved and the asks they answer. It carries
 /// [`GATE_MARK`], so inbox-triage keeps the line as an improvement like any gate refusal.
 pub(crate) fn kind_refusal(project: &str, row: &str, want: Option<&str>) -> Option<String> {
     if !crate::config::gated_in(&crate::config::intake_gated(), project) {
@@ -322,8 +326,7 @@ fn kind_refusal_in(t: &Table, project: &str, row: &str, want: Option<&str>) -> O
 }
 
 /// The reasons whose `#why/` tag admits a row, while `notes-gate-why` is on: only critical work, a
-/// reason at urgent or high. The human, 2026-12-08: everything below goes to improvements,
-/// source-of-truth work too (it was admitted at any level, delightful-leaf P4).
+/// reason at urgent or high. Everything below goes to improvements, source-of-truth work too.
 fn admitting<'a>(t: &Table, all: &'a [Reason]) -> Vec<&'a str> {
     let evidence =
         |r: &&Reason| ADMITS.contains(&r.priority.as_str()) && r.slug != ASKED && r.slug != RANKED;
@@ -334,9 +337,8 @@ fn admitting<'a>(t: &Table, all: &'a [Reason]) -> Vec<&'a str> {
 }
 
 /// Whether `row`'s own `#why/` reason admits it: what `notes improve` refuses, so a line the gate
-/// admits by its reason is filed, never shelved (ar-9020: lines tagged `#why/runtime-fault` sat in
-/// agent-runtime's improvements.md).
-/// The list is read only for a row with a reason, so an untagged line never needs it.
+/// admits by its reason is filed, never shelved. The list is read only for a row with a reason,
+/// so an untagged line never needs it.
 pub(crate) fn evidenced(row: &str) -> Result<bool> {
     let Some(s) = reasons::slug_of(row) else {
         return Ok(false);
@@ -345,19 +347,23 @@ pub(crate) fn evidenced(row: &str) -> Result<bool> {
 }
 
 /// The reasons a plan phase's split is admitted at below high: its pass is the phase's own epic
-/// work, never a feature or polish the session thought of on the way (ar-5824 review). A normal
+/// work, never a feature or polish the session thought of on the way. A normal
 /// fault it finds is a phase of its plan (`agent-queue add --plan --phase`, planning.md "Found
-/// work") or an improvement, so `fault` is not one (ar-10721: 11 such rows reached the board).
+/// work") or an improvement, so `fault` is not one.
 const SPLIT: [&str; 1] = ["epic-turn"];
 
 /// Whether the gate's refusal of `row` is lifted by the pass it comes from: a plan phase's split
-/// ([`split_admits`]) or a verify pass's gap under its epic ([`verify_gap`]). `from` is the queue
+/// ([`split_admits`]) or a verify pass's gap under its epic ([`verify_gap`]); or by the ask it waits
+/// on ([`waits_on_ask`]), whoever filed it. `from` is the queue
 /// item the row came from: an outbox line's `#from/` when triage files it, or the writer itself
-/// when it files its own row while inbox-triage is off (ar-7321), so both doors admit one set of
-/// rows (ar-6520: the self-filing door had neither, and refused every verify gap).
+/// when it files its own row while inbox-triage is off, so both doors admit one set of rows.
 pub(crate) fn pass_admits(p: &Profile, from: Option<&str>, row: &str) -> bool {
     let from = from.map(str::to_lowercase);
     from.is_some_and(|f| split_admits(p, &f, row) || verify_gap(p, &f, row))
+        || waits_on_ask(row).unwrap_or_else(|e| {
+            eprintln!("its #ask/ gate was not read, so it admits nothing: {e:#}");
+            false
+        })
 }
 
 /// Whether `row`, from item `from`, is a pass of a plan phase the gate admits: its reason is one
@@ -407,8 +413,8 @@ pub(crate) fn rows_of<'a>(events: &'a [Event], from: &'a str) -> Vec<&'a str> {
 
 /// Whether `events` hold the `added` or `filed` event with origin `plan` of row `from`, or of a row
 /// the record ties to `from` as its item ([`rows_of`]). An `add --plan` item's slug is
-/// `<plan>-p<N>`, never its row's id, and a session's `#from/` is that slug: read as a row id alone,
-/// no phase item's follow-up was ever a plan phase's, and its timed remainder was dropped (ar-11894).
+/// `<plan>-p<N>`, never its row's id, and a session's `#from/` is that slug: read as a row id
+/// alone, no phase item's follow-up is a plan phase's, and its timed remainder is dropped.
 fn phase_of(events: &[Event], from: &str) -> bool {
     let rows = rows_of(events, from);
     events.iter().any(|e| {
@@ -424,8 +430,7 @@ fn phase_of(events: &[Event], from: &str) -> bool {
 /// `check(epics): verify <epic>` item in the record ([`verified_epic`]; fleet-dispatch
 /// reconcile_epics) and `row` sits under that epic (`#of/<epic>`). The gate admits it as a plan
 /// phase's pass and `notes improve` refuses it: a gap kept as an improvement leaves its epic with
-/// every leaf landed and its verify slug spent, so nothing ever checks it again (ar-6520: 33 gaps
-/// of 13 passes went to improvements, 14 epics stuck).
+/// every leaf landed and its verify slug spent, so nothing ever checks it again.
 fn verify_gap(p: &Profile, from: &str, row: &str) -> bool {
     admission::exempt(admission::GATE_VERIFY_GAP)
         && verify_epic_from(p, from).is_some_and(|epic| under_epic(row, &epic))
@@ -471,8 +476,8 @@ fn checked_epic(text: &str) -> Option<String> {
 /// Whether `row` is the verify of the epic it sits under: `check(epics): verify <epic> ...` with
 /// `#of/<epic>`, the story row of the verify item fleet-dispatch's reconcile_epics queues for a
 /// landed epic. The gate admits it from that runner alone (`Writer::verifies_epic`), and a paused
-/// board still holds it. Refused at the gate, no agent-runtime epic got a verify after 2026-12-02
-/// and landed_unverified only grew (ar-7586).
+/// board still holds it. Refused at the gate, a landed epic gets no verify and landed_unverified
+/// only grows.
 pub(crate) fn verify_check(row: &str) -> bool {
     checked_epic(row).is_some_and(|epic| under_epic(row, &epic))
 }
@@ -643,7 +648,7 @@ mod tests {
     fn source_of_truth_work_below_high_is_an_improvement() {
         let t = admission::fixture();
         let r = |row: &str| refusal_in(&t, &list(), "agent-runtime", row, None);
-        // source-of-truth work below high is no critical work: an improvement (the human, 2026-12-08)
+        // source-of-truth work below high is no critical work: an improvement
         for sot in [
             "- [ ] refactor(views): one reader for the budget, delete the copy #normal",
             "- [ ] refactor(views): one reader for the budget, delete the copy #normal #why/sot",
@@ -655,7 +660,7 @@ mod tests {
         }
     }
 
-    /// ar-8365: a `chore(plan): finish` row with no reason and no human want is refused. Its `chore`
+    /// A `chore(plan): finish` row with no reason and no human want is refused. Its `chore`
     /// type keeps it out of health work, so the first assert fails if that list starts to admit it.
     #[test]
     fn a_finish_plan_row_with_no_reason_and_no_want_is_refused() {
@@ -720,7 +725,7 @@ mod tests {
             "- [ ] chore(views): tidy the chip colours #low #why/upkeep",
             "- [ ] feat(views): a sparkline on the KPI tab #normal #why/feature",
             "- [ ] feat(sessions): a new watch on idle panes #high",
-            // a broken-behaviour word in a feature is no fault (ar-7912)
+            // a broken-behaviour word in a feature is no fault
             "- [ ] feat(sessions): a watch for stuck panes #high",
             "- [ ] feat(views): a chip it tagged itself #high #requested",
             "- [ ] feat(views): a chip nobody asked for #high #why/requested",
@@ -869,7 +874,7 @@ mod tests {
         }
     }
 
-    /// The record of an `add --plan` row and the item that works it (ar-11894), and a row no plan filed.
+    /// The record of an `add --plan` row and the item that works it, and a row no plan filed.
     fn item_record() -> Vec<Event> {
         let ev = |action: &str, id: &str, item: Option<&str>, origin: Option<&str>| {
             let mut e = Event::new(
@@ -900,7 +905,7 @@ mod tests {
         ]
     }
 
-    /// ar-11894: an `add --plan` item's slug is not its row's id, and its session's follow-up names
+    /// An `add --plan` item's slug is not its row's id, and its session's follow-up names
     /// the slug in `#from/`: the record's `item-added` ties the two, so the phase's remainder (P1b,
     /// sent to the outbox to run later) is a plan phase's pass.
     #[test]
@@ -950,7 +955,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// ar-10721: a plan phase's normal-priority fault follow-up is refused, as `intake_refusal`
+    /// A plan phase's normal-priority fault follow-up is refused, as `intake_refusal`
     /// judges it (the gate's refusal, lifted only by `pass_admits`); its epic pass and an evidenced
     /// fault from the same phase still reach the board.
     #[test]

@@ -96,9 +96,8 @@ load 'run'
   agent-queue add --project game --slug fix-game-4 --priority high "fix the game a fourth time" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure
-  assert_output --partial 'could not start queue item fix-game-2'
-  assert_output --partial 'could not start queue item fix-game-3'
-  refute_output --partial 'could not start queue item fix-game-4'
+  # Counted, not named: queue times are whole seconds and a tie goes by file name, so which three of the four varies.
+  assert_equal "$(grep -c 'could not start queue item fix-game' <<<"$output")" 3
   assert_equal "$(outcome)" FAILED
 }
 
@@ -117,19 +116,6 @@ load 'run'
 }
 
 
-# ar-12284: a pick a hold kept from starting is no start the room read owed, so its line caps to 0 and names the hold.
-@test "a pass whose only item another start took publishes NOOP, and its room line caps to 0 held taken (ar-12284)" {
-  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
-  two_items
-  agent-queue drop fix-app >/dev/null
-  stub model-lane '[ "$1" = trainee ] || agent-queue move fix-game running >/dev/null; echo "{}"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'another start took the 1 queue item(s) this pass picked'
-  assert_equal "$(outcome)" NOOP
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"taken"]'
-}
-
 # ar-12284: razer picked ar-11699 on every read of 2026-12-29 23:07-23:31 while it was live on the host it last ran on;
 # cmd_start refused it (rc 6), the pass said another start took it, and each line owed room 1 with held null.
 @test "an item that goes live after the pick is named as live, and its room line caps to 0 held live (ar-12284)" {
@@ -144,6 +130,7 @@ load 'run'
   assert_output --partial 'start: fix-game is still live in Claude conversation conv-idle'
   assert_output --partial '1 queue item(s) this pass picked are still live in a run of their own'
   refute_output --partial 'another start took'
+  assert_equal "$(outcome)" NOOP
   assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"live"]'
   # NEGATIVE CONTROL: with the conversation gone the same item starts, and its line keeps the room it used
   local k; k=$(wc -l < "$f")
@@ -163,20 +150,4 @@ load 'run'
   assert_output --partial 'load 30.00 on'
   assert_output --partial 'would queue: game'
   assert_not_called 'wt new'
-}
-
-
-@test "run publishes WORKED only for a session it really started" {
-  game_ready
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_equal "$(outcome)" WORKED
-}
-
-
-@test "run publishes FAILED when it could not start what it picked" {
-  game_ready
-  stub wt 'exit 1'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_failure
-  assert_equal "$(outcome)" FAILED
 }

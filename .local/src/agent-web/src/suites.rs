@@ -369,6 +369,7 @@ fn shown_run<'p>(lane: &junit::Lane<'p>, ids: &[u64]) -> &'p PickRun {
 /// another lane's results, nor waits behind their download. A project with more lanes than slots
 /// shares the last; a lane of another repo shares its rank's slot, so a visit there evicts that
 /// rank's default until the next warm.
+// limit(size): the kept reads' array; a lane past it shares the last slot
 const LANE_SLOTS: usize = 8;
 /// A finished run's results never change; this only bounds how long a stale `Loaded` (a failed
 /// report fixed by a re-fetch) could be kept.
@@ -637,9 +638,17 @@ async fn draw(src: Sources, q: Query) -> Drawn {
     Drawn { body, settled }
 }
 
+/// A test with its result's hue, which the page draws as sent.
+#[derive(Serialize)]
+struct CaseLine<'a> {
+    #[serde(flatten)]
+    case: &'a Case,
+    level: Level,
+}
+
 #[derive(Serialize)]
 struct CaseList<'a> {
-    cases: Vec<&'a Case>,
+    cases: Vec<CaseLine<'a>>,
     table: Summary,
 }
 
@@ -676,6 +685,13 @@ pub async fn cases(
         .ok_or_else(|| none("that suite is not in the run's results"))?;
     let page = q.cpg.parse().unwrap_or(1);
     table::page(&mut cases, &mut table, page, layout::page_rows("tests"));
+    let cases = cases
+        .into_iter()
+        .map(|case| CaseLine {
+            case,
+            level: case.level(),
+        })
+        .collect();
     serde_json::to_string(&CaseList { cases, table }).map_err(|e| bad(e.to_string()))
 }
 

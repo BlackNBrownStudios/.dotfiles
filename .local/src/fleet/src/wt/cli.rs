@@ -1,8 +1,8 @@
-//! The `wt` binary: the worktree panel's verbs and its picker. Ported from
-//! `.local/src/tmux/worktree.sh` (P8, ar-11692).
+//! The `wt` binary: the worktree panel's verbs and its picker.
 
+use super::run::Run;
 use super::state::PANEL;
-use super::{archive, done, new, orphans, pane, reap, rows};
+use super::{archive, done, hook, new, orphans, pane, reap, rows};
 use crate::panel;
 use std::process::{Command, Stdio};
 
@@ -45,6 +45,9 @@ Verbs:
                     reap every eligible worktree and NAME the ones it kept, one state word per
                     tree (README: \"Worktree states\"). --tsv prints state, action, name, path,
                     reason per tree and no total.
+  hook create|remove
+                    Claude Code's WorktreeCreate and WorktreeRemove hooks, the payload on stdin:
+                    create prints the path of ~/.worktrees/<repo>-<name>, remove reaps the tree.
   orphans [-n]      end every orphan daemon whose editor is gone, and name each by pid.
   --list            the picker's rows, TSV.
   preview <path>    the picker's preview pane for one worktree.
@@ -59,14 +62,14 @@ into project <repo> and agent N.
 /// `wt <verb> [args]`.
 pub fn run(args: &[String]) -> i32 {
     panel::ensure_local_bin();
-    // The slot claims of this run are not another `wt new` preparing it (slots::me).
-    std::env::set_var("WT_SELF_PID", std::process::id().to_string());
+    let mut run = Run::wt();
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
-        [] => pick(),
-        ["--list"] => crate::core_cli::print_lines(rows::list()),
-        ["new", rest @ ..] => new::new(rest),
+        [] => pick(&mut run),
+        ["--list"] => crate::core_cli::print_lines(rows::list(&run)),
+        ["new", rest @ ..] => new::new(run, rest),
         ["_prepare", m, p, n, k, rest @ ..] if rest.len() <= 2 => new::pane(
+            &run,
             m,
             p,
             n,
@@ -74,15 +77,16 @@ pub fn run(args: &[String]) -> i32 {
             rest.first().copied().unwrap_or(""),
             rest.get(1).copied().unwrap_or(""),
         ),
-        ["_recycle", p, n, base] => super::recycle::run(p, n, base),
-        ["done", rest @ ..] => done::done(rest),
-        ["reap", rest @ ..] => reap::reap(rest),
-        ["revive", rest @ ..] => reap::revive(rest),
-        ["archive", rest @ ..] => archive::archive(rest),
-        ["bundle-state", rest @ ..] => archive::bundle_state(rest),
-        ["gc", rest @ ..] => done::gc(rest),
+        ["_recycle", p, n, base] => super::recycle::run(&run, p, n, base),
+        ["done", rest @ ..] => done::done(&mut run, rest),
+        ["reap", rest @ ..] => reap::reap(&mut run, rest),
+        ["revive", rest @ ..] => reap::revive(&run, rest),
+        ["archive", rest @ ..] => archive::archive(&mut run, rest),
+        ["bundle-state", rest @ ..] => archive::bundle_state(&run, rest),
+        ["gc", rest @ ..] => done::gc(&mut run, rest),
+        ["hook", rest @ ..] => hook::run(&mut run, rest),
         ["orphans", ..] => orphans::run(&args[1..]),
-        ["preview", p] => crate::core_cli::print_lines(rows::preview(p)),
+        ["preview", p] => crate::core_cli::print_lines(rows::preview(&run, p)),
         ["layout-next"] => {
             println!("{}", panel::layout_next(PANEL));
             0
@@ -96,7 +100,7 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// The picker: enter lands in the row's session.
-fn pick() -> i32 {
+fn pick(run: &mut Run) -> i32 {
     if crate::which("fzf").is_none() {
         return panel::fail(PANEL, "fzf is not on PATH");
     }
@@ -122,29 +126,27 @@ fn pick() -> i32 {
         return panel::fail(PANEL, "fzf would not start");
     };
     if let Some(mut w) = child.stdin.take() {
-        let _ = std::io::Write::write_all(&mut w, (rows::list().join("\n") + "\n").as_bytes());
+        let _ = std::io::Write::write_all(&mut w, (rows::list(run).join("\n") + "\n").as_bytes());
     }
     let picked = child
         .wait_with_output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
     match picked.trim_end_matches('\n').split('\t').next() {
-        Some(path) if !path.is_empty() => land(path),
+        Some(path) if !path.is_empty() => land(run, path),
         _ => 0,
     }
 }
 
 /// Land in the session of the tree at `path`, on the agent world when it lives there.
-fn land(path: &str) -> i32 {
+fn land(run: &mut Run, path: &str) -> i32 {
     if !std::path::Path::new(path).is_dir() {
         return panel::fail(PANEL, &format!("no such worktree: {path}"));
     }
     let name = agent_core::paths::base_name(std::path::Path::new(path));
-    if let Some(world) = pane::agent_world(&name) {
-        std::env::set_var("WT_SERVER", world);
-    }
-    if !new::ensure_session(&name, path) {
+    run.use_world(&name);
+    if !new::ensure_session(run, &name, path) {
         return panel::fail(PANEL, &format!("could not create session {name}"));
     }
-    pane::focus(&name)
+    pane::focus(run, &name)
 }

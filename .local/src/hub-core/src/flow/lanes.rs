@@ -49,6 +49,7 @@ impl Row for LaneRow {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["project", "step"];
+    const KEY: &'static [&'static str] = &["project", "title"];
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["step", "here"];
     const STATUS: &'static str = "step";
@@ -132,8 +133,8 @@ pub fn read(queue: &Queue, p: Result<Option<&Pipeline>, &str>) -> Result<Option<
 /// Whether an item queued at `queued` (RFC 3339) was in the queue when the record was read at
 /// `as_of`; unknown either way counts as not, so a missing time never reads as a writer fault.
 fn before(queued: Option<&str>, as_of: Option<i64>) -> bool {
-    let at = queued.and_then(|q| chrono::DateTime::parse_from_rfc3339(q.trim()).ok());
-    matches!((at, as_of), (Some(t), Some(a)) if t.timestamp() <= a)
+    let at = queued.and_then(|q| crate::fleet::ts(q.trim()));
+    matches!((at, as_of), (Some(t), Some(a)) if t <= a)
 }
 
 /// The lanes table: its URL prefix and its id.
@@ -199,7 +200,7 @@ fn note(l: &Lanes, now: i64) -> Option<Part> {
     .collect();
     let miss = (!miss.is_empty()).then(|| format!("{}.", miss.join(", ")));
     let text: Vec<String> = at.into_iter().chain(miss).collect();
-    (!text.is_empty()).then(|| Part::line(&text.join(" "), Tone::Dim))
+    (!text.is_empty()).then(|| Part::line(&text.join(" "), Tone::Plain))
 }
 
 /// The table: each item's title opening it, its project, the step it is in, its stay there, and
@@ -405,7 +406,7 @@ mod tests {
             let (_, name, parts) = fold(section(read, &k, 0, true));
             assert_eq!(name, "Items by time in stage");
             assert!(
-                matches!(&parts[..], [Part::Line { runs }] if runs[0].text.full() == why && runs[0].tone == Tone::Bad)
+                matches!(&parts[..], [Part::Tiles { tiles }] if tiles[0].sub[0].text.full() == why && tiles[0].tone == Tone::Bad)
             );
         }
     }

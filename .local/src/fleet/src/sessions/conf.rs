@@ -55,12 +55,17 @@ pub struct LedgerPaths {
     pub dir: PathBuf,
     closed: PathBuf,
     nudges: PathBuf,
-    labels: PathBuf,
+    pub(super) labels: PathBuf,
     takeovers: String,
 }
 
 impl LedgerPaths {
-    fn under(dir: PathBuf) -> LedgerPaths {
+    /// $FLEET_SHEPHERD_DIR, else the shepherd store.
+    pub fn here() -> LedgerPaths {
+        LedgerPaths::under(store::env_dir("FLEET_SHEPHERD_DIR", "shepherd"))
+    }
+
+    pub(super) fn under(dir: PathBuf) -> LedgerPaths {
         LedgerPaths {
             closed: dir.join(".closed"),
             nudges: dir.join("nudges.jsonl"),
@@ -142,7 +147,7 @@ impl Conf {
         let bin = |name: &str| text(local.join("bin").join(name));
         Ok(Conf {
             state: agent_core::vocab::fleet_state_file(),
-            ledger: LedgerPaths::under(store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")),
+            ledger: LedgerPaths::here(),
             order: vocab::BUCKET_ORDER.join(" "),
             finished: vocab::BUCKET_FINISHED.join(" "),
             progress: vocab::BUCKET_IN_PROGRESS.join(" "),
@@ -163,7 +168,7 @@ impl Conf {
             assess: which("fleet-assess").map_or_else(|| bin("fleet-assess"), text),
             main_cache: ENV.value("MAIN_CACHE"),
             worktrees: crate::checkout_work::worktrees(),
-            panel_secs: crate::hosts::panel_secs(),
+            panel_secs: crate::hosts::PANEL_SECS.into(),
             map: ENV.value("SO_PROJECT_MAP"),
             gated_re: crate::planlinks::BOARD_GATED_RE.into(),
             edit_re: agent_core::transcript::edit_tools_re(),
@@ -351,37 +356,6 @@ mod tests {
             whole(k, &ENV.of(k).unwrap()).unwrap();
         }
         assert!(ENV.of("NOTES_DIR").unwrap().ends_with("/.notes"));
-    }
-
-    /// The line a bash lib sets `key` by, under .local/lib, with this default in it.
-    #[test]
-    fn a_default_a_shared_lib_sets_too_is_that_libs() {
-        const MAIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/main-state.sh");
-        const HOSTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/fleet-hosts.sh");
-        const PANEL: &str = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../lib/fleet-worker-panel.sh"
-        );
-        let cache = agent_core::paths::cache_home();
-        for (lib, key, line) in [
-            (MAIN, "MAIN_CACHE", ": \"${MAIN_CACHE:={}}\""),
-            (MAIN, "MAIN_STALE_HOURS", ": \"${MAIN_STALE_HOURS:={}}\""),
-            (PANEL, "FLEET_GATE_LOGS", ": \"${FLEET_GATE_LOGS:={}}\""),
-        ] {
-            let text = std::fs::read_to_string(lib).unwrap();
-            let want = line.replace("{}", &ENV.of(key).unwrap());
-            let want = want.replace(&*cache.to_string_lossy(), "${XDG_CACHE_HOME:-$HOME/.cache}");
-            assert!(text.lines().any(|l| l == want), "{lib} has no line {want}");
-        }
-        let want = format!(
-            "_FH_PANEL_SECS={}",
-            crate::hosts::default_of("_FH_PANEL_SECS").unwrap()
-        );
-        let text = std::fs::read_to_string(HOSTS).unwrap();
-        assert!(
-            text.lines().any(|l| l == want),
-            "{HOSTS} has no line {want}"
-        );
     }
 
     #[test]

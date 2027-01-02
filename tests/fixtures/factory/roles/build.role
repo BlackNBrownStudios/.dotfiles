@@ -1,1 +1,7 @@
-# A name only: the factory loader checks that a role a worker names exists.
+# The tools a fixture worker may use: all of them, as the real build role.
+ROLE_WRITE=yes
+ROLE_TASK=yes
+ROLE_BASH=yes
+ROLE_MCP=build
+ROLE_MCP_DENY=""
+ROLE_APPROVE="Read,Write,Edit,Bash,Glob,Grep,Task"

@@ -11,12 +11,11 @@
 //!
 //! `kpi --check` reads the chain counts through [`snapshot`] and [`unread`].
 
-use super::io::{self, Cache, Temp};
+use super::io::{self, Cache};
 use super::verbs::cache;
-use super::{chain_run, conf, reads};
+use super::{chain_links, chain_run, conf, reads};
 use crate::bench::pipeline::{holds, inbox, view};
-use crate::bench::{board, chain_local, chain_view, kpi, oldest_request, sources_read};
-use fleet_base::call::strs;
+use crate::bench::{board, chain_local, chain_view, kpi, notes, oldest_request, sources_read};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -89,10 +88,15 @@ pub(super) fn chain(args: &[String]) -> i32 {
             };
             io::out(&kpi::table(&kpis, days));
             if key.is_empty() {
-                notes(t, &cache)
-            } else {
-                0
+                return notes(t, &cache);
             }
+            if key == "merged_open_rows" {
+                let note = chain_links::merged_open_note(t, &cache);
+                if let Some(line) = notes::merged_open(note.as_deref()) {
+                    io::out(&(line + "\n"));
+                }
+            }
+            0
         }
     }
 }
@@ -145,7 +149,7 @@ fn check(cache: &Cache, kpis: &Value, counts: &str) -> i32 {
 /// its bound, epic_idle_h prints `RED epic <project>/<id>: ...` for each epic idle past it as
 /// evidence; its manifest's fault: '^RED (epic) ' keeps one cause, so its alert route's one ask owns
 /// every line (ar-10498). Past its bound, ready_unstarted_h prints `RED ready <project>:<key>: ...`
-/// for each ready row past it, with dispatch's reason.
+/// for each ready row past it, with dispatch's reason. Past its bound, dry_room_h prints one `RED dry: ...`.
 fn evidence(cache: &Cache, kpis: &Value) {
     let past = |k: &str| kpis.at(k).at("status").as_str() == Some("past");
     let threshold = |k: &str| kpis.at(k).at("threshold").text();
@@ -159,21 +163,24 @@ fn evidence(cache: &Cache, kpis: &Value) {
             });
         }
     }
-    if past("epic_idle_h") {
-        let mut args = strs(&[
-            "epics-read",
-            "--now",
-            &io::now().to_string(),
-            "--read-cache",
-        ]);
-        args.push(cache.dir.display().to_string());
-        args.extend(strs(&["--reds", &threshold("epic_idle_h")]));
-        io::out(&io::store(&args, b"").1);
+    let bound = |k: &str| match threshold(k).parse::<f64>() {
+        Ok(b) => Some(b),
+        Err(_) => {
+            io::say(&format!("{k}: its threshold is no number"));
+            None
+        }
+    };
+    if let Some(b) = past("epic_idle_h").then(|| bound("epic_idle_h")).flatten() {
+        io::out(&super::epics_run::idle_reds(io::now(), cache, b));
     }
-    if past("ready_unstarted_h") {
-        let (_, reds) =
-            chain_run::ready_unstarted(io::now(), &["--reds", &threshold("ready_unstarted_h")]);
-        io::out(&reds);
+    if let Some(b) = past("ready_unstarted_h")
+        .then(|| bound("ready_unstarted_h"))
+        .flatten()
+    {
+        io::out(&chain_run::ready_reds(io::now(), b));
+    }
+    if let Some(b) = past("dry_room_h").then(|| bound("dry_room_h")).flatten() {
+        io::out(&chain_run::dry_reds(io::now(), b));
     }
 }
 
@@ -212,34 +219,28 @@ fn notes(t: i64, cache: &Cache) -> i32 {
     if let Some(note) = chain_run::owned(cache).and_then(|i| chain_view::ownerless_note(&i)) {
         io::out(&(note + "\n"));
     }
-    let mut files: Vec<(&str, Temp)> = Vec::new();
-    let mut add = |flag: &'static str, text: &str| {
-        if let Ok(f) = Temp::new(text.as_bytes()) {
-            files.push((flag, f));
-        }
+    let orphans = chain_links::orphan_note(t, cache);
+    let merged_open = chain_links::merged_open_note(t, cache);
+    let value = |text: &str| json::parse(text.trim());
+    let landed = landed_note(cache);
+    let (unqueued, loose) = super::plan_links::plan_notes(cache);
+    let (days, lead_days) = (conf::get("CHAIN_DAYS"), conf::get("BENCH_LEAD_DAYS"));
+    let n = notes::Notes {
+        orphans: orphans.as_deref(),
+        merged_open: merged_open.as_deref(),
+        oldest: value(&oldest_requested(t, cache)),
+        links: super::board_links::links_value(t, cache),
+        plans_unqueued: &unqueued,
+        landed: &landed,
+        loose,
+        prio: value(&chain_run::prio_defaults(cache, "json").1),
+        release: super::release::release_notes(cache),
+        lead: chain_run::lead_at(t, cache).and_then(|l| value(&l)),
+        days: &days,
+        lead_days: &lead_days,
     };
-    if let Some(note) = chain_run::orphan_note(t, cache) {
-        add("--orphans", &note);
-    }
-    add("--oldest", &oldest_requested(t, cache));
-    add("--landed", &landed_note(cache));
-    add(
-        "--links",
-        &super::board_links::read(t, cache).unwrap_or_default(),
-    );
-    add("--prio", &chain_run::prio_defaults(cache, "json").1);
-    let (rc, lead) = chain_run::lead_at(t, cache);
-    if rc == 0 {
-        add("--lead", &lead);
-    }
-    let mut args = strs(&["chain-notes", "--days", &conf::get("CHAIN_DAYS")]);
-    args.extend(strs(&["--lead-days", &conf::get("BENCH_LEAD_DAYS")]));
-    args.push("--read-cache".into());
-    args.push(cache.dir.display().to_string());
-    args.extend(files.iter().flat_map(|(k, f)| [k.to_string(), f.arg()]));
-    let (rc, out) = io::store(&args, b"");
-    io::out(&out);
-    rc
+    io::out(&notes::lines(&n));
+    0
 }
 
 /// The line naming each landed_unverified epic with its last verify check and open ask (bench/landed_named.rs);
@@ -250,7 +251,7 @@ fn landed_note(cache: &Cache) -> String {
         (rc == 0).then_some(text)
     };
     let (Some(epics), Some(items), Some(asks)) = (
-        chain_run::landed_named(cache),
+        chain_links::landed_named(cache),
         read("BENCH_ALL_ITEMS_CMD").and_then(|t| board::values_in(&t, "items").ok()),
         read("BENCH_ASKS_ALL_CMD"),
     ) else {
@@ -454,10 +455,6 @@ fn probe(kind: &str, cache: &Cache) -> Result<String, Unread> {
         let (rc, out) = cache.read(&io::words(&conf::get(setting)));
         (rc == 0).then_some(out)
     };
-    let store = |args: &[String], input: &str| -> Option<String> {
-        let (rc, out) = io::store(args, input.as_bytes());
-        (rc == 0).then_some(out)
-    };
     match kind {
         "mix" => joined(mix_lines()),
         "held" => read("BENCH_ITEMS_CMD")
@@ -470,9 +467,11 @@ fn probe(kind: &str, cache: &Cache) -> Result<String, Unread> {
         "ask-hold" => {
             let asks = read("BENCH_ASKS_ALL_CMD").ok_or(Unread::Named("agent-ask list --all"))?;
             let failed = Unread::Named("the active queue items");
+            let said = |e: String| io::say(&format!("store: {e}"));
             let held = read("BENCH_ITEMS_CMD").and_then(|items| {
-                let asks = Temp::new(asks.as_bytes()).ok()?;
-                store(&strs(&["ask-hold", "--asks", &asks.arg()]), &items)
+                let items = board::values_in(&items, "the queue").map_err(said).ok()?;
+                let line = holds::ask_unheld(&items, &asks).map_err(said).ok()?;
+                Some(line.map(|l| l + "\n").unwrap_or_default())
             });
             held.ok_or(failed)
         }

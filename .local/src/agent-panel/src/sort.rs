@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use agent_core::agent::Agent;
+use agent_core::files;
 use agent_core::vocab::Vocab;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,7 +128,8 @@ impl Sort {
             Vocab::default()
         };
         let custom = match (self.key, order_file()) {
-            (Key::Custom, Some(file)) => load_order(&file),
+            // shown, not written back: an unreadable order lists the rows as found
+            (Key::Custom, Some(file)) => load_order(&file).unwrap_or_default(),
             _ => Vec::new(),
         };
         self.order_by(agents, &vocab, &custom);
@@ -220,15 +222,15 @@ pub fn order_file() -> Option<PathBuf> {
     panels_file("agent-panel.order")
 }
 
-/// The saved custom order, empty when there is none.
-pub fn load_order(file: &Path) -> Vec<String> {
-    fs::read_to_string(file)
-        .unwrap_or_default()
+/// The saved custom order, empty when there is none. An order that is there and unreadable is the
+/// error, so a move never saves a new order over it.
+pub fn load_order(file: &Path) -> std::io::Result<Vec<String>> {
+    Ok(files::read_or_empty(file)?
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(String::from)
-        .collect()
+        .collect())
 }
 
 /// Save the order as given, by rename: a reload rendering the custom sort while a move writes
@@ -239,7 +241,7 @@ pub fn save_order(file: &Path, order: &[String]) -> std::io::Result<()> {
     }
     let mut text = order.join("\n");
     text.push('\n');
-    agent_core::files::replace(file, text)
+    files::replace(file, text)
 }
 
 /// The saved sort, or project when there is none. A file that does not parse says so on
@@ -434,10 +436,18 @@ mod tests {
             assert_eq!(load(&file), Sort::default(), "{bad:?}");
         }
         let order_file = dir.join("panels/agent-panel.order");
-        assert!(load_order(&order_file).is_empty(), "no file is no order");
+        assert!(
+            load_order(&order_file).unwrap().is_empty(),
+            "no file is no order"
+        );
         let order = vec!["hub/a:1".to_string(), "lab/b:2".to_string()];
         save_order(&order_file, &order).unwrap();
-        assert_eq!(load_order(&order_file), order);
+        assert_eq!(load_order(&order_file).unwrap(), order);
+        fs::write(&order_file, b"hub/a:1\n\xff\n").unwrap();
+        assert!(
+            load_order(&order_file).is_err(),
+            "a bad byte is no empty order"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

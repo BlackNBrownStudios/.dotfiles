@@ -382,7 +382,7 @@ impl Pass {
 
     /// A board pass's end: its summary said and, outside a dry run, its verdict reported (NOOP,
     /// WORKED, BLOCKED at its budget, FAILED). A pass that did nothing because the runner is not
-    /// enabled reports none: intake-stuck reads the last outcome as the sweep's (ar-7203).
+    /// enabled reports none: intake-stuck reads the last outcome as the sweep's.
     fn pass_done(&mut self, rc: i32, count: u32, summary: &str) -> i32 {
         self.say(summary);
         if self.dry {
@@ -510,13 +510,12 @@ impl Pass {
         }
         // The pass runs as a machine, so the chain event log names the runner, not a session:
         // judge-eval reads a tag by inbox-triage as the pass's, and fleet-bench finds the last pass by it.
-        let ok = fleet_base::status(
+        let ok = fleet_base::succeeds(
             Command::new(NOTES)
                 .args(&argv)
                 .env("AGENTCTL_NAME", NAME)
                 .stdout(Stdio::null()),
-        )
-        .is_ok_and(|s| s.success());
+        );
         if !ok {
             self.say(&format!("{p} ({lane}): refused: {}", args.join(" ")));
             self.why(&format!("{p} ({lane}): ptask refused an edit"));
@@ -600,7 +599,7 @@ fn now() -> i64 {
     std::env::var("INBOX_NOW")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or_else(|| chrono::Local::now().timestamp())
+        .unwrap_or_else(agent_core::now)
 }
 
 /// A row's string field, empty when it is absent or not a string.
