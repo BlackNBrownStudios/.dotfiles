@@ -7,8 +7,8 @@
 
 use super::super::{conf, io};
 use super::live;
-use crate::bench::items::prkeys;
 use crate::bench::{holds, triage};
+use crate::item_prs::prkeys;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
