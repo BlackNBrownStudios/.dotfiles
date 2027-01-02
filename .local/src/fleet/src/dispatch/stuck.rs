@@ -541,7 +541,7 @@ mod tests {
             Some("requeued with ask a1's answer (retry)")
         );
         let moved = "agent-queue move t queued --cause blocked --if review --why on ask a1";
-        assert!(log[0].contains("a1=retry+close"), "{log:?}");
+        assert_eq!(log[0], "agent-queue set t tags=ask/a1/retry/close");
         assert_eq!(log[1], moved);
         // A requeue from before the answer delivered nothing.
         let early = r#"{"ask":"a1","requeued":"2026-12-01T00:00:00Z"}"#;

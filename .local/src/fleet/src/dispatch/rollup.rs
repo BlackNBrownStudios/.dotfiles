@@ -707,7 +707,8 @@ mod tests {
 
     #[test]
     fn a_trainee_cause_counts_its_failed_and_redone_runs_since_the_day() {
-        const AT: &str = "2026-12-02T00:00:00Z";
+        // A stamp is read to the second, with no zone letter.
+        const AT: &str = "2026-12-02T00:00:00";
         let redo = run("a", AT, "m", "left no diff");
         let rows = |log: &str| trainee(log, AT, &stamps("{}")).unwrap().len();
         assert_eq!(rows(&redo), 1, "a run at the bound counts");

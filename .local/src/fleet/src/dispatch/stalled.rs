@@ -31,7 +31,7 @@ use std::process::{Command, Stdio};
 
 pub(super) const OPS: &Ops = &[
     ("sprint-stalled", &[], 0, |c| {
-        answer(sprint_stalled(&c.stdin_text()?))
+        answer(sprint_stalled(&sys::dir(), &c.stdin_text()?))
     }),
     ("requested-stalled", &["--ingest"], 0, |c| {
         let ingest = need(c, "--ingest")?;
@@ -296,11 +296,10 @@ fn report_sprint(stalled: &[(&Value, i64)], min: i64) {
     ));
 }
 
-fn sprint_stalled(input: &str) -> Result<i32, String> {
-    let dir = sys::dir();
+fn sprint_stalled(dir: &std::path::Path, input: &str) -> Result<i32, String> {
     let seen_file = dir.join("sprint-stalled.tsv");
     let cannot = |e: std::io::Error| format!("{}: {e}", seen_file.display());
-    std::fs::create_dir_all(&dir).map_err(cannot)?;
+    std::fs::create_dir_all(dir).map_err(cannot)?;
     if paused() {
         let _ = std::fs::remove_file(&seen_file);
         emit("promote or dispatch is held (agent-hold), so no sprint row is stalled");
@@ -755,15 +754,13 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../../tests/fixtures/factory/factory"
         );
-        s.env("AGENT_FACTORY_DIR", fixture)
-            .env("FLEET_DISPATCH_STATE", &d.0.to_string_lossy())
-            .on(
-                "agent-hold check",
-                1,
-                "held: dispatch since 1 by me: load",
-                "",
-            );
-        assert_eq!(sprint_stalled(""), Ok(0));
+        s.env("AGENT_FACTORY_DIR", fixture).on(
+            "agent-hold check",
+            1,
+            "held: dispatch since 1 by me: load",
+            "",
+        );
+        assert_eq!(sprint_stalled(&d.0, ""), Ok(0));
         assert!(!seen.exists());
         assert_eq!(requested_stalled("", ""), Ok(0));
         // Nothing past the hold was read.

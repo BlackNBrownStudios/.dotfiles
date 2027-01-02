@@ -735,14 +735,16 @@ mod tests {
         json::parse(text).unwrap()
     }
 
+    /// The stages `agent-hold` is asked about: with none, every stage reads as held.
+    const FACTORY: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/factory/factory"
+    );
+
     #[test]
     fn a_row_whose_un_start_failed_is_left_for_the_next_reap() {
         let s = fleet_base::test_util::calls::Script::new();
-        let factory = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../tests/fixtures/factory/factory"
-        );
-        s.env("AGENT_FACTORY_DIR", factory)
+        s.env("AGENT_FACTORY_DIR", FACTORY)
             .ok("agent-hold check", "")
             .ok("agent-queue list", "")
             .ok("list --all", "a\tb\tgo-1\t- [/] fix the crash")
@@ -953,18 +955,13 @@ mod tests {
             ("- [ ] fix the crash", false),
             ("- [x] fix the crash", true),
         ] {
-            let d = Scratch::new("closers-not-started");
-            write(&d.join("stuck/x"), "1 0\nold\n");
             let s = Script::new();
-            s.env("FLEET_DISPATCH_STATE", d.0.to_str().unwrap())
+            s.env("AGENT_FACTORY_DIR", FACTORY)
                 .ok("agent-hold check", "")
                 .ok("list --all", &format!("a\tb\tgo-1\t{line}"));
             // Any read of the queue or the forge is a call this script does not answer.
             assert_eq!(close_row("x", &it, open), Did::Nothing, "{line}");
-            assert!(
-                !d.join("stuck/x").exists(),
-                "{line}: nothing is stuck on it"
-            );
+            assert_eq!(s.count("list --all"), 1, "{line}: the board was read");
         }
     }
 
@@ -974,14 +971,16 @@ mod tests {
         // 3: another item works it. Any other failure is an unread answer, which closes nothing either.
         for rc in [3, 1] {
             let s = Script::new();
-            s.ok("agent-hold check", "")
+            s.env("AGENT_FACTORY_DIR", FACTORY)
+                .ok("agent-hold check", "")
                 .ok("list --all", "a\tb\tgo-1\t- [/] fix the crash")
                 .on("owner-check --self x --row game:go-1", rc, "", "");
             assert_eq!(close_row("x", &it, false), Did::Nothing, "{rc}");
             assert_eq!(s.count("owner-check"), 1);
         }
         let s = Script::new();
-        s.on("agent-hold check", 1, "land held", "");
+        s.env("AGENT_FACTORY_DIR", FACTORY)
+            .on("agent-hold check", 1, "land held", "");
         assert_eq!(close_row("x", &it, false), Did::Nothing);
         assert_eq!(s.count("notes"), 0, "{:?}", s.log());
     }

@@ -141,49 +141,48 @@ mod tests {
         assert!(!scopes_hold_workflow("HTTP/2.0 200 OK\r\n\r\n{}"));
     }
 
-    /// workflow_scope_held at epoch 1000000 over a kept answer, with gh exiting RC on OUT: the answer, the gh
-    /// calls made, and what is kept after.
-    fn held(kept: &str, rc: i32, out: &str) -> (bool, usize, String) {
+    /// workflow_scope_held over the answer WAS kept AGE seconds ago, with gh exiting RC on OUT: the answer, the
+    /// gh calls made, and the word and age kept after. An answer holds 100000 s, a failed call is retried in 1000.
+    fn held(age: i64, was: &str, rc: i32, out: &str) -> (bool, usize, String, i64) {
         let d = Scratch::new("worker-scope");
         let file = d.join("scope");
-        write(&file, kept);
+        write(&file, &format!("{} {was}\n", clock::now() - age));
         let s = Script::new();
         s.env("WORKFLOW_SCOPE_FILE", file.to_str().unwrap())
-            .env("DISPATCH_WORKFLOW_SCOPE_TTL_S", "1000")
-            .env("DISPATCH_WORKFLOW_SCOPE_RETRY_S", "100")
-            .clock(1_000_000)
+            .env("DISPATCH_WORKFLOW_SCOPE_TTL_S", "100000")
+            .env("DISPATCH_WORKFLOW_SCOPE_RETRY_S", "1000")
             .on("gh api -i user", rc, out, "");
         let held = workflow_scope_held();
-        (
-            held,
-            s.count("gh api"),
-            std::fs::read_to_string(&file).unwrap(),
-        )
+        let kept = std::fs::read_to_string(&file).unwrap();
+        let (at, word) = kept.trim_end().split_once(' ').unwrap();
+        let age = clock::now() - at.parse::<i64>().unwrap();
+        (held, s.count("gh api"), word.into(), age)
     }
+
+    const SCOPED: &str = "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, workflow\r\n\r\n{}";
 
     #[test]
     fn a_kept_scope_answer_is_served_until_it_is_too_old_and_gh_is_asked_then() {
-        let scoped = "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, workflow\r\n\r\n{}";
-        assert_eq!(held("999500 yes\n", 0, "").0, true);
-        assert_eq!(held("999500 yes\n", 0, "").1, 0);
-        assert_eq!(held("999500 no\n", 0, scoped).0, false);
-        let (now, asked, kept) = held("998000 no\n", 0, scoped);
-        assert_eq!((now, asked), (true, 1));
-        assert!(kept.ends_with(" yes\n"), "{kept}");
-        // The age bound itself asks.
-        assert_eq!(held("999000 no\n", 0, scoped).1, 1);
-        assert_eq!(held("", 0, "HTTP/2.0 200 OK\r\n\r\n{}").0, false);
+        let (now, asked, ..) = held(50_000, "yes", 0, "");
+        assert_eq!((now, asked), (true, 0));
+        let (now, asked, ..) = held(50_000, "no", 0, SCOPED);
+        assert_eq!((now, asked), (false, 0));
+        // At its bound it is asked again, and the fresh answer is kept as of now.
+        let (now, asked, word, age) = held(100_000, "no", 0, SCOPED);
+        assert_eq!((now, asked, word.as_str()), (true, 1, "yes"));
+        assert!(age < 50_000, "{age}");
+        // NEGATIVE CONTROL: a token that lists no scope holds none
+        let (now, asked, word, _) = held(200_000, "yes", 0, "HTTP/2.0 200 OK\r\n\r\n{}");
+        assert_eq!((now, asked, word.as_str()), (false, 1, "no"));
     }
 
     #[test]
     fn a_failed_gh_call_keeps_the_last_answer_and_asks_again_after_the_retry() {
         for was in ["yes", "no"] {
-            let (now, asked, kept) = held(&format!("998000 {was}\n"), 1, "");
-            assert_eq!((now, asked), (was == "yes", 1));
-            let (at, word) = kept.trim_end().split_once(' ').unwrap();
-            assert_eq!(word, was);
-            // 1000 old in 100 seconds: kept as if read 900 ago.
-            assert_eq!(at.parse::<i64>().unwrap() / 10, 99_910, "{kept}");
+            let (now, asked, word, age) = held(200_000, was, 1, "");
+            assert_eq!((now, asked, word.as_str()), (was == "yes", 1, was));
+            // Too old in 1000 s, so not asked at once and not held for the whole term.
+            assert!((99_000..100_000).contains(&age), "{age}");
         }
     }
 }

@@ -1423,7 +1423,7 @@ mod tests {
         let d = fleet_base::test_util::Scratch::new("brief-decided");
         let ask = |id: &str, more: &str| {
             let text = format!("id: {id}\nproject: p\nquestion: go?\n{more}\n");
-            fleet_base::test_util::write(&d.join(&format!("p/{id}.md")), &text);
+            fleet_base::test_util::write(&d.join(format!("p/{id}.md")), &text);
         };
         ask(
             "a1",
