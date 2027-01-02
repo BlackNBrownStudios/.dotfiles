@@ -6,7 +6,7 @@ Name a file only when it sets or checks CI capacity, or is part of this gate: th
 
 Left off the list because they change too often to ask each time, each held by a listed check instead:
 
-- `fleet/src/land/gate/validate.rs`, which calls this gate: the `protected:` tests of `agent_land_gates.bats` hold that call.
+- `fleet/src/land/gate/validate.rs`, which calls this gate: the `protected:` tests in `agent_land_protected.bats` hold that call.
 - home-config's `ansible/inventory.yml`, which sizes the CI hosts and changes several times a day: its checks, listed here, fail a cut there unless a listed file changes with it, for a pinned mac runner the exporter's `PINNED_RUNNERS`, which a second agent reviews.
 
 ### Protected files
