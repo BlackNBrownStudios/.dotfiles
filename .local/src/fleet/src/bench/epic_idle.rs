@@ -27,7 +27,7 @@ use agent_core::at_gate::At;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use fleet_store::queue::asks::item_asks;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -534,9 +534,64 @@ pub fn reds(ej: &Value, bound: f64) -> String {
     .collect()
 }
 
+/// The asks named in `blocked_by` of each counted epic idle past `bound` hours, as
+/// `agent_core::store::epic_idle_file` keeps them: one per ask with the epic idle longest, ordered by
+/// ask id. `None` when a source could not be read. An ask holding such an epic holds work, so the
+/// needs pager pages it.
+pub fn ask_holds(ej: &Value, bound: f64, t: i64) -> Option<Value> {
+    if !ej.at("idle_sources").at("read").truthy() {
+        return None;
+    }
+    let mut by_ask: BTreeMap<String, (String, f64)> = BTreeMap::new();
+    for (_, e) in counted(ej) {
+        let h = e.at("idle_h").as_f64().unwrap_or(0.0);
+        if h <= bound {
+            continue;
+        }
+        let steps = e.at("blocked_by").items().iter().filter_map(Value::as_str);
+        for id in steps.filter_map(|s| s.strip_prefix("ask ")?.split(',').next()) {
+            if by_ask.get(id).is_none_or(|(_, most)| h > *most) {
+                by_ask.insert(id.to_string(), (e.at("id").text(), h));
+            }
+        }
+    }
+    let holds = by_ask.into_iter().map(|(ask, (epic, h))| {
+        Value::obj(vec![
+            ("ask", Value::Str(ask)),
+            ("epic", Value::Str(epic)),
+            ("idle_h", Value::Num(h)),
+        ])
+    });
+    Some(Value::obj(vec![
+        ("at", Value::Num(t as f64)),
+        ("holds", Value::Arr(holds.collect())),
+    ]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ask_blocking_an_epic_idle_past_the_bound_is_held_once_with_the_longest_idle() {
+        let doc = |read: bool| {
+            json::parse(&format!(
+                r#"{{"idle_sources":{{"read":{read}}},"projects":[{{"project":"p","epics":[
+               {{"id":"e1","idle_h":182,"idle_counts":true,"blocked_by":["after x","ask Mht, parked to 12-30 09:00"]}},
+               {{"id":"e2","idle_h":200,"idle_counts":true,"blocked_by":["ask Mht"]}},
+               {{"id":"e3","idle_h":300,"idle_counts":false,"blocked_by":["ask Off"]}},
+               {{"id":"e4","idle_h":24,"idle_counts":true,"blocked_by":["ask Fresh"]}},
+               {{"id":"e5","idle_h":90,"idle_counts":true,"blocked_by":["review r1 (o/r#1)"]}}]}}]}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            ask_holds(&doc(true), 24.0, 7).unwrap().to_json(),
+            r#"{"at":7,"holds":[{"ask":"Mht","epic":"e2","idle_h":200}]}"#
+        );
+        // A read that failed is no empty list.
+        assert!(ask_holds(&doc(false), 24.0, 7).is_none());
+    }
 
     #[test]
     fn at_ep_reads_a_tag_and_a_queue_hold_and_nothing_else() {

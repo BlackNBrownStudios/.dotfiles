@@ -1,4 +1,4 @@
-//! `fleet-bench epics`, and the chain's idle epics ([`idle_line`], [`idle_reds`]). It reads what the
+//! `fleet-bench epics`, and the chain's idle epics ([`idle_line`], [`idle_reds`], [`ask_holds`]). It reads what the
 //! pure documents (epics.rs, epic_idle.rs) take, side by side where the reads are independent, and hands
 //! it over.
 
@@ -169,6 +169,18 @@ pub(super) fn idle_reds(t: i64, cache: &Cache, bound: f64) -> String {
         },
         |doc| epic_idle::reds(&doc, bound),
     )
+}
+
+/// The asks that hold an epic idle past `bound` hours at `t` (`epic_idle::ask_holds`), or why they
+/// could not be read.
+pub(super) fn ask_holds(t: i64, cache: &Cache, bound: f64) -> Result<Value, String> {
+    let r = Run {
+        t,
+        cache,
+        quiet: false,
+    };
+    epic_idle::ask_holds(&epics_doc(&r, None, true)?, bound, t)
+        .ok_or_else(|| "a source of the idle epics could not be read".into())
 }
 
 fn usage(msg: &str) -> i32 {
