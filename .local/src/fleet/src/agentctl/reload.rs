@@ -125,14 +125,13 @@ pub(crate) fn timers_lag(env: &Env) -> Vec<String> {
 }
 
 fn systemctl(args: &[&str]) -> bool {
-    fleet_base::status(
+    fleet_base::succeeds(
         Command::new("systemctl")
             .arg("--user")
             .args(args)
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
     )
-    .is_ok_and(|s| s.success())
 }
 
 /// What one pass over the confs found.

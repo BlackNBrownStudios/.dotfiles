@@ -105,7 +105,7 @@ bats_require_minimum_version 1.5.0
   refute_output --partial 'unreadable:'
   exec 9>&-
   # a stage-gate FAIL is a project short of its stage, owned by its gap rows: not counted (ar-6518)
-  printf 'FAIL  lab project "shooter" fails 1 row(s) of #beta (at beta); see: project-stage-check shooter\n' > "$BENCH_DOCTOR_LAST"
+  printf '# scanned %s night 20261107 on h\nFAIL  lab project "shooter" fails 1 row(s) of #beta (at beta); see: project-stage-check shooter\n' "$BENCH_NOW" > "$BENCH_DOCTOR_LAST"
   run "$SUBJECT" chain --check --kpi doctor_fail
   assert_success
   rm -f "$FLEET_BENCH_DIR/chain.0.counts"
@@ -121,6 +121,13 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" chain --check --kpi doctor_fail
   assert_failure 1
   assert_output "$(printf '%s\n' 'doctor_fail 2 (max 0)' 'RED  line 4: an epic belongs on the human sheet' 'RED  project-stage-check is missing, so no stage of "shooter" was read')"
+  # a run past BENCH_DOCTOR_MAX_AGE_H is a runner that stopped: unreadable, and its old FAIL is no red. The file's
+  # mtime is now, as a fresh clone of the store leaves it, and does not make it current (ar-13035)
+  rm -f "$FLEET_BENCH_DIR/chain.0.counts"
+  printf '# scanned %s night 20261105 on h\nFAIL  line 4: an epic belongs on the human sheet\n' "$(( BENCH_NOW - 49 * 3600 ))" > "$BENCH_DOCTOR_LAST"
+  run "$SUBJECT" chain --check --kpi doctor_fail
+  assert_failure 2
+  assert_output 'unreadable: doctor_fail could not be counted'
   run "$SUBJECT" chain --check --kpi not_a_kpi
   assert_failure 2
   assert_output --partial 'not_a_kpi is not a chain KPI'
@@ -166,7 +173,7 @@ bats_require_minimum_version 1.5.0
   assert_success
   run jq -c 'with_entries(.value |= [.["7d"], .status])' <<<"$output"
   # the fixture has no chain record, so prio_default reads ?, never every row counted without filing times (ar-8982)
-  assert_output '{"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"landed_unverified":[0,"ok"],"epic_idle_h":[null,"-"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[0,"ok"],"copy_stock_over":[0,"-"],"fn_over_cap":[0,"ok"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"requested_unstarted_h":[0,"-"],"ready_unstarted_h":[null,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[null,"-"],"request_to_live_h":[null,"-"],"chain_drift":[null,"-"],"queue_net_24h":[null,"-"],"bash_left":[null,"-"],"code_total":[null,"-"]}'
+  assert_output '{"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"landed_unverified":[0,"ok"],"epic_idle_h":[null,"-"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[0,"ok"],"copy_stock_over":[0,"-"],"fn_over_cap":[0,"ok"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"requested_unstarted_h":[0,"-"],"ready_unstarted_h":[null,"-"],"dry_room_h":[null,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[null,"-"],"request_to_live_h":[null,"-"],"chain_drift":[null,"-"],"queue_net_24h":[null,"-"],"bash_left":[null,"-"],"code_total":[null,"-"]}'
   # the done items are read back a day past the window (8 days before T0, a local date), so an item
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"

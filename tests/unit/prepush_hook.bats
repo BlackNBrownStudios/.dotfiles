@@ -271,6 +271,8 @@ have_toolchain() { "$REPO/tests/rust.sh" --toolchain-ready; }
 
 # The tests/ files realrepo copies beside tests/lint*: what the lint helpers import or run, and the fixtures they read.
 REALREPO_TESTS=(cpus.sh ratchet_git.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-changed.sh rust-inputs.txt rust-toolchain)
+# The tree files outside tests/ the real lint reads or imports.
+REALREPO_TREE=(.config/fleet-dispatch/gates.tsv .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/dotfiles_tree.py .local/lib/shape_conf.py)
 # realrepo: the repo's real lint and rust tools over a one-crate fixture.
 realrepo() {
   mkrepo
@@ -282,9 +284,7 @@ realrepo() {
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
-  # the tree files the real lint reads
-  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py)
-  for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
+  for f in "${REALREPO_TREE[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   : >"$W/tests/broad.txt"
   # the layer lint's conf (RULE 18): one tool and its module, so the rule reads a tree here too
   mkdir -p "$W/.config/shape-grow" "$W/.local/src/fleet/src"
@@ -363,18 +363,18 @@ realrepo() {
 # Read: tests/ paths on lint.sh's code lines (not comments or echo lines) and the modules a tests/lint*.py imports
 # from tests/; regular files only (a directory such as tests/vendor is one lint.sh excludes), and a data file a helper
 # opens by its own default path is not read.
-@test "realrepo copies every tests/ file lint.sh runs or a lint helper imports" {
-  # uncopied <root>: those files under <root>/tests that realrepo leaves out
+@test "realrepo copies every tests/ file lint.sh runs and every tests/ or .local/lib module a lint helper imports" {
+  # uncopied <root>: those files under <root> that realrepo leaves out
   uncopied() {
     local f
     while read -r f; do
       [ -f "$1/$f" ] || continue
       case ${f#tests/} in lint*) continue ;; esac
-      [[ " ${REALREPO_TESTS[*]} " == *" ${f#tests/} "* ]] || echo "$f"
+      [[ " ${REALREPO_TESTS[*]/#/tests/} ${REALREPO_TREE[*]} " == *" $f "* ]] || echo "$f"
     done < <({
       grep -vE '^[[:space:]]*(#|echo )' "$1/tests/lint.sh" | grep -oE 'tests/[A-Za-z0-9_./-]+' | sed 's/[.]$//'
-      cat "$1"/tests/lint*.py 2>/dev/null | sed -nE 's/^(from ([A-Za-z0-9_]+) import|import ([A-Za-z0-9_]+)).*/tests\/\2\3.py/p'
-    } | sort -u)
+      cat "$1"/tests/lint*.py 2>/dev/null | sed -nE 's/^(from ([A-Za-z0-9_]+) import|import ([A-Za-z0-9_]+)).*/tests\/\2\3.py\n.local\/lib\/\2\3.py/p'
+    } | LC_ALL=C sort -u)
   }
   run uncopied "$REPO"
   assert_success
@@ -382,12 +382,12 @@ realrepo() {
   # Negative control: a run helper and an imported module outside the glob and the list are named; a lint* file,
   # a comment, an echo line and a stdlib import are not.
   local p="$BATS_TEST_TMPDIR/plant"
-  mkdir -p "$p/tests"
-  : >"$p/tests/not-copied.sh"; : >"$p/tests/lint-new.awk"; : >"$p/tests/in-comment.sh"; : >"$p/tests/new_util.py"
+  mkdir -p "$p/tests" "$p/.local/lib"
+  : >"$p/.local/lib/new_lib.py"; : >"$p/tests/not-copied.sh"; : >"$p/tests/lint-new.awk"; : >"$p/tests/in-comment.sh"; : >"$p/tests/new_util.py"
   printf 'bash tests/not-copied.sh\nawk -f tests/lint-new.awk x\n# tests/in-comment.sh\necho "see tests/in-comment.sh"\n' >"$p/tests/lint.sh"
-  printf 'import os\nfrom new_util import x\n' >"$p/tests/lint-new.py"
+  printf 'import os\nfrom new_util import x\nfrom new_lib import y  # noqa: E402\n' >"$p/tests/lint-new.py"
   run uncopied "$p"
-  assert_output "$(printf 'tests/new_util.py\ntests/not-copied.sh')"
+  assert_output "$(printf '.local/lib/new_lib.py\ntests/new_util.py\ntests/not-copied.sh')"
 }
 
 @test "lint.sh fails on a missing shellcheck only when it is required" {
@@ -582,7 +582,7 @@ PY
   if command -v flock >/dev/null; then [ -e "$RUSTUP_HOME/dotfiles-install.lock" ]; fi
 }
 
-@test "tests/rust.sh refuses a clippy sort_by hit, and a raw program start, fs::rename or environment write under the inherited workspace clippy.toml, naming the crate; passes a marked move or write, and agent-core's file bans the rename and the writes alone" {
+@test "tests/rust.sh refuses a clippy sort_by hit, and a raw program start, fs::rename, environment write, bare unwrap or uncommented unsafe under the inherited workspace clippy.toml, naming the crate; passes a marked move or write, and agent-core's file bans the rename and the writes alone" {
   have_toolchain || skip "the pinned rust toolchain is not installed here; the rust job runs tests/rust.sh itself"
   realrepo
   gate() { run --separate-stderr bash -c "cd '$W' && RUST_TESTS=0 tests/rust.sh .local/src/neg"; }
@@ -618,9 +618,27 @@ PY
     done
   }
   env_writes
+  # The workspace's own clippy levels (ar-13095), in the crate's [lints]: a bare unwrap and an unsafe block with no
+  # SAFETY comment each fail by name; a test's unwrap, an expect and a commented block pass.
+  { printf '\n[lints.clippy]\n'; sed -n '/^\[workspace\.lints\.clippy\]/,/^$/p' "$REPO/.local/src/Cargo.toml" | sed 1d; } >>"$W/.local/src/neg/Cargo.toml"
+  panics() {
+    printf 'fn main() {\n    println!("{}", "1".parse::<u8>().unwrap());\n}\n' >"$W/.local/src/neg/src/main.rs"
+    gate
+    assert_failure
+    [[ "$output$stderr" == *"used \`unwrap()\` on a \`Result\` value"* ]] || fail "$output$stderr"
+    printf 'fn main() {\n    let p = &1u8 as *const u8;\n    let v = unsafe { *p };\n    println!("{v}");\n}\n' >"$W/.local/src/neg/src/main.rs"
+    gate
+    assert_failure
+    [[ "$output$stderr" == *"unsafe block missing a safety comment"* ]] || fail "$output$stderr"
+    printf 'fn main() {\n    let p = &1u8 as *const u8;\n    // SAFETY: p points at a static.\n    let v = unsafe { *p };\n    println!("{v}");\n    println!("{}", "1".parse::<u8>().expect("a digit"));\n}\n\n#[cfg(test)]\nmod tests {\n    fn one() -> u8 {\n        "1".parse().unwrap()\n    }\n    #[test]\n    fn reads() {\n        assert_eq!(one(), 1);\n    }\n}\n' >"$W/.local/src/neg/src/main.rs"
+    gate
+    assert_success
+  }
+  panics
   # agent-core's file, which the crates under fleet-base link to: the rename and the writes still fail, a program start passes.
   cp "$REPO/.local/src/agent-core/clippy.toml" "$W/.local/src/neg/clippy.toml"
   env_writes
+  panics
   printf 'fn main() {\n    let _ = std::fs::rename("a.tmp", "a");\n}\n' >"$W/.local/src/neg/src/main.rs"
   gate
   assert_failure

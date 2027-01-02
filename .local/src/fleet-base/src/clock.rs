@@ -18,7 +18,7 @@ struct Tm {
     zone: *const std::os::raw::c_char,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn gmtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
     fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
     fn mktime(tm: *mut Tm) -> i64;

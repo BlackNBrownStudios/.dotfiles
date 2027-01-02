@@ -80,3 +80,19 @@ outcomes() {
   assert_line '1 function(s) with no break noticed of those tried (a sample, so not red), 1 with some:'
   assert_line --partial '| **fleet/src/a.rs:10 blind** | 1 of 1 |'
 }
+
+@test "the catch rate is listed per area, most missed first, and the areas add up to the run" {
+  outcomes "$BATS_TEST_TMPDIR/r" a:10:CaughtMutant a:10:MissedMutant a:10:Timeout a:10:Unviable
+  local f="$BATS_TEST_TMPDIR/r/fleet/mutants.out/outcomes.json"
+  # The same four breaks again in a fleet module directory, all missed, and in another crate.
+  jq '.outcomes += [.outcomes[1:][] | .scenario.Mutant.file = "fleet/src/dispatch/b.rs" | .summary = "MissedMutant"]
+      + [.outcomes[1] | .scenario.Mutant += {package: "hub-core", file: "hub-core/src/c.rs"}]' "$f" >"$f.new"
+  mv "$f.new" "$f"
+  run "$MUT" report --sampled "$BATS_TEST_TMPDIR/r"
+  assert_success
+  assert_line '| fleet/dispatch | 0 of 4 | 0% |'
+  assert_line '| fleet/a | 2 of 3 | 66% |'
+  assert_line '| hub-core | 1 of 1 | 100% |'
+  [[ "$output" == *"fleet/dispatch |"*"fleet/a |"*"hub-core |"* ]] || fail "want the most missed first: $output"
+  assert_line --partial '9 breaks over 1 run(s): 2 caught, 5 missed, 1 timed out (counted caught), 1 did not build.'
+}

@@ -26,7 +26,7 @@ pub const NOOP_RE: &str =
     "no new facts|nothing to capture|nothing met the bar|no new material|nothing to promote";
 
 /// How many distinct reasons one outcome line carries; the rest are counted.
-const WHY_MAX: usize = 3; // mechanism: the width of one outcome line, a display limit
+const WHY_MAX: usize = 3; // limit(size): the reasons on one outcome line; no work waits on it
 
 /// What a report reads from the runner's environment, each empty value read as unset.
 #[derive(Default, Clone)]
@@ -344,11 +344,23 @@ pub fn outcome(env: &Env, name: &str, verdict: &str, words: &str, whys: &[String
     }
 }
 
-/// [`outcome`] for the runner running this pass ($AGENTCTL_NAME), nothing outside agentctl.
+/// The runner whose pass this process is: $AGENTCTL_NAME, None outside agentctl. A session a runner
+/// started inherits the name, and a command it runs by hand is not that runner's pass: a triage the
+/// shepherd's session ran filed the shepherd as FAILED (ar-12480).
+pub fn runner_name() -> Option<String> {
+    runner_of(crate::env_set("AGENTCTL_NAME"), || {
+        agent_core::caller::current().claude
+    })
+}
+
+fn runner_of(name: Option<String>, in_session: impl FnOnce() -> bool) -> Option<String> {
+    name.filter(|_| !in_session())
+}
+
+/// [`outcome`] for the runner running this pass ([`runner_name`]), nothing outside one.
 pub fn runner_outcome(verdict: &str, words: &str) {
-    let env = Env::from_env();
-    if !env.name.is_empty() {
-        outcome(&env, &env.name, verdict, words, &[]);
+    if let Some(name) = runner_name() {
+        outcome(&Env::from_env(), &name, verdict, words, &[]);
     }
 }
 
@@ -397,6 +409,14 @@ pub fn start_args(env: &Env, name: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_never_reports_as_the_runner_that_started_it() {
+        let shepherd = || Some("shepherd".to_string());
+        assert_eq!(runner_of(shepherd(), || true), None);
+        assert_eq!(runner_of(shepherd(), || false), shepherd());
+        assert_eq!(runner_of(None, || false), None);
+    }
 
     fn env(root: &Path) -> Env {
         Env {

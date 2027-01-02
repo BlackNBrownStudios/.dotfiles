@@ -85,7 +85,7 @@ fn has_session(run: &Run, server: Option<&str>, name: &str) -> bool {
     let mut c = tmux(run, server);
     c.args(["has-session", "-t", &format!("={name}")])
         .stdout(Stdio::null());
-    fleet_base::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut c)
 }
 
 /// The server a live session named `name` is on, None when there is none.

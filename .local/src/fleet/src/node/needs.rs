@@ -154,7 +154,8 @@ fn image_behind(c: &Ctx) -> Option<String> {
 }
 
 /// One line per stowed dotfiles checkout below origin/main, fetched first (a failed fetch reads the last
-/// one). dotfiles-drift owns the comparison, including the grace a merge gets while its pull is in flight.
+/// one), and per git config that names a credential helper that is gone. dotfiles-drift owns both checks,
+/// including the grace a merge gets while its pull is in flight.
 fn behind(c: &Ctx) -> Vec<String> {
     let mut v: Vec<String> = image_behind(c).into_iter().collect();
     for repo in [&c.public, &c.private] {
@@ -183,6 +184,12 @@ fn behind(c: &Ctx) -> Vec<String> {
             };
             v.push(format!(
                 "{p} is behind origin/main ({}): dotfiles-autopull --now {p}",
+                f.at("detail").text()
+            ));
+        } else if f.at("type").text() == "HELPER" {
+            v.push(format!(
+                "{}: {}, so plain git there has no login: dotfiles-drift gives the fix",
+                f.at("path").text(),
                 f.at("detail").text()
             ));
         }
@@ -242,7 +249,7 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
 }
 
 /// One line per agent store remote this peer cannot reach the way store-sync and fleet-lease do
-/// (store-remote.sh): a holder renews the lease and syncs through both.
+/// (store_remote.rs): a holder renews the lease and syncs through both.
 fn store_unreachable(c: &Ctx) -> Vec<String> {
     let conf = crate::store_remote::conf_path(&c.home);
     let urls = crate::store_remote::urls(&conf);
@@ -275,20 +282,7 @@ fn store_reach(remote: &str, url: &str, key: &str) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    fleet_base::status(&mut g).is_ok_and(|s| s.success())
-}
-
-/// The kubeconfig a worker's lanes read: the scoped one when it exists, else the default.
-fn kubeconfig(c: &Ctx) -> String {
-    let scoped = crate::var_or(
-        "FLEET_KUBECONFIG_SCOPED",
-        &c.under_home(".config/schedules-sync/kubeconfig"),
-    );
-    if std::fs::File::open(&scoped).is_ok() {
-        scoped
-    } else {
-        crate::var_or("KUBECONFIG", &c.under_home(".kube/config"))
-    }
+    fleet_base::succeeds(&mut g)
 }
 
 /// One line per home-k3s call above that this peer's kubeconfig may not make, or one line when it cannot
@@ -297,7 +291,7 @@ fn kube_needs(c: &Ctx) -> Vec<String> {
     if crate::which("kubectl").is_none() {
         return vec!["kubectl is not installed: the singleton lanes read home-k3s with it".into()];
     }
-    let kcfg = kubeconfig(c);
+    let kcfg = crate::kubeconfig::path(&c.home);
     let first = kcfg.split(':').next().unwrap_or("");
     if std::fs::File::open(first).is_err() {
         return vec![format!("no kubeconfig for home-k3s at {kcfg}: the home-config fleet-worker play writes the scoped one")];
@@ -865,7 +859,7 @@ pub(crate) fn lease_needs(c: &Ctx, board_line: Option<&str>) -> Vec<String> {
 /// minute (fleet-lease), so nothing here may touch the network. The admin cluster contexts the tools lanes
 /// read (release-state's prod rows, the deploy checks) are one a line in a file the private overlay stows;
 /// with none, home-k3s alone. A fleet worker holds only the scoped home-k3s account, in its own file
-/// (fleet-kubeconfig.sh), so it never has these in the default kubeconfig. The mounts a `lease: tools`
+/// (`crate::kubeconfig`), so it never has these in the default kubeconfig. The mounts a `lease: tools`
 /// Sentinel watch reads are one a line in a file the private overlay may stow, none without it: a watch
 /// that reads a mount names it there, or a worker without it takes the lease and reads the watch as TRIP,
 /// as razer-laptop did for 13 days on the private NAS share (ar-7448).

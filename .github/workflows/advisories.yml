@@ -1,0 +1,32 @@
+name: Rust advisories
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: advisories-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TEST_IMAGE_KIND: rust
+  DOCKER_NETWORK: bridge
+
+jobs:
+  advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/test-image
+        with:
+          week: ${{ steps.week.outputs.week }}
+      - name: Reject a known advisory
+        run: tests/docker.sh --run tests/advisories.sh --self-test
+      - name: Check locked workspace advisories
+        run: tests/docker.sh --run tests/advisories.sh

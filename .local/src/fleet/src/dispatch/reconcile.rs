@@ -7,6 +7,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), one a reap step each, so the reap's
 //! pass_mark times each on its own:
 //! shaped-away       each queued shaping item whose row closed, cancelled as moot, a line each (cancel_shaped_away)
+//! sheets            each pending decision sheet tidied: no open row -> cancelled, finished lines off, one a board (sheettidy.rs tidy_sheets)
 //! failed-rows       each open agent row its failures hold, on its board's decision sheet, a line each (ask_failed_rows)
 //! answered-gates    each open agent row on a dead #ask/ gate, settled by its ask (settle_answered_gates)
 //! moved-gates       each open row gated #after/ on a dead row, moved to the rows its work went to (follow_moved_gates)
@@ -30,9 +31,11 @@ use fleet_base::clock;
 use fleet_base::ere::{re_quote, Ere};
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
     ("shaped-away", &[], 0, |_| Ok(cancel_shaped_away())),
+    ("sheets", &[], 0, |_| Ok(super::sheettidy::tidy_sheets())),
     ("failed-rows", &[], 0, |_| Ok(ask_failed_rows())),
     ("answered-gates", &[], 0, |_| {
         settle_answered_gates(&mut Pass::default())
@@ -248,14 +251,22 @@ pub(super) fn ask_failed_rows() -> i32 {
             continue;
         }
         let text = row_text(row);
-        let (n, hold, why) = failures(&p, &key);
+        let (n, hold, why) = match failures(&crate::dispatch_conf::verdicts_file(), &p, &key) {
+            Ok(f) => f,
+            Err(e) => {
+                sys::logline(&format!(
+                    "ask_failed_rows: {p} agent row {key} keeps its hold: {e}"
+                ));
+                continue;
+            }
+        };
         let rec = if hold { "sheet" } else { "start" };
         let line = format!("its last {n} runs failed: {why}; {text}");
         let at = Page {
             profile: &prof,
             project: &p,
         };
-        if !sheets.join(at, &key, rec, &line, &board, "") {
+        if !sheets.join(at, &key, rec, &line, "") {
             sys::logline(&format!(
                 "ask_failed_rows: {p} agent row {key} did not join its board's decision sheet"
             ));
@@ -302,13 +313,13 @@ fn record_cleared(p: &str, key: &str, aid: &str) -> bool {
         ("at", s(&clock::local_is(clock::now()))),
     ]);
     let file = crate::dispatch_conf::verdicts_file();
-    agent_core::files::append(&file, format!("{}\n", cleared.to_json())).is_ok()
+    crate::dispatch_conf::verdicts_append(&file, &format!("{}\n", cleared.to_json())).is_ok()
 }
 
 /// The agent row's failed records since its last `cleared`: their count, whether one holds at once, and their
-/// reasons, plain ASCII and at most 600 long.
-fn failures(p: &str, key: &str) -> (usize, bool, String) {
-    let text = std::fs::read_to_string(crate::dispatch_conf::verdicts_file()).unwrap_or_default();
+/// reasons, plain ASCII and at most 600 long. Err when the verdicts log at `file` does not read.
+fn failures(file: &Path, p: &str, key: &str) -> Result<(usize, bool, String), String> {
+    let text = crate::dispatch_conf::verdicts_read(file)?;
     let mine: Vec<Value> = text
         .lines()
         .filter_map(json::parse)
@@ -331,7 +342,7 @@ fn failures(p: &str, key: &str) -> (usize, bool, String) {
         .filter(|c| (' '..='~').contains(c))
         .take(600)
         .collect();
-    (since.len(), hold, why)
+    Ok((since.len(), hold, why))
 }
 
 /// sheet_pick: what the answer on a decision sheet does to one row's line: start, sheet or drop, else "" (the
@@ -428,11 +439,10 @@ impl Line<'_> {
     }
 }
 
-/// What one settle reads and keeps across rows: the pass's gates, the board, the sheet each board joined this run,
-/// and the done items.
+/// What one settle reads and keeps across rows: the pass's gates, the sheet each board joined this run, and the
+/// done items.
 struct Gates<'a> {
     pass: &'a mut Pass,
-    board: Value,
     sheets: Sheets,
     done: Done,
 }
@@ -462,7 +472,6 @@ pub fn settle_answered_gates(pass: &mut Pass) -> Result<i32, String> {
         .collect();
     let mut gs = Gates {
         pass,
-        board,
         sheets: Sheets::default(),
         done: Done::default(),
     };
@@ -846,7 +855,7 @@ impl Gates<'_> {
         } else {
             why.to_string()
         };
-        if self.sheets.join(l.at(), id, &rec, &text, &self.board, l.g) {
+        if self.sheets.join(l.at(), id, &rec, &text, l.g) {
             sys::logline(&format!(
                 "decision sheet {}: {} row {} -> the next sheet ({why})",
                 l.aid, l.p, l.id
@@ -877,10 +886,7 @@ impl Gates<'_> {
     /// sheet, the gate off in the same write: never a start or a drop, and never hidden for good on a gate that cannot
     /// clear (ar-8874). A sheet that will not take it leaves the gate for the next pass.
     fn sheet_dead(&mut self, l: &Line, why: &str) {
-        if self
-            .sheets
-            .join(l.at(), l.id, "sheet", why, &self.board, l.g)
-        {
+        if self.sheets.join(l.at(), l.id, "sheet", why, l.g) {
             let aid = self.sheets.of(l.at());
             sys::logline(&format!(
                 "put {} row {} on decision sheet {aid}: {why}",
@@ -1061,7 +1067,13 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
         );
         return None;
     }
-    let kind = repost_kind(l);
+    let kind = match repost_kind(l, &crate::dispatch_conf::verdicts_file()) {
+        Ok(k) => k,
+        Err(e) => {
+            say(TOOL, &format!("settle_answered_gates: cancelled ask {} waits for the next pass to be posed again for {} row {}: {e}", l.aid, l.p, l.id));
+            return None;
+        }
+    };
     let project = match field(l.ask, "project") {
         "" | "_unscoped" => l.p,
         ap => ap,
@@ -1099,12 +1111,13 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
 
 /// The kind a cancelled ask is posed again as: its own (question when unset), except a retry-or-drop approval
 /// ask_failed_rows posted (a `cleared` verdict names it), which goes back as the gate it is now, so the judge answers it.
-fn repost_kind<'a>(l: &Line<'a>) -> &'a str {
-    match field(l.ask, "kind") {
+/// Err when the verdicts log at `file`, read for an approval only, does not read.
+fn repost_kind<'a>(l: &Line<'a>, file: &Path) -> Result<&'a str, String> {
+    Ok(match field(l.ask, "kind") {
         "" => "question",
-        "approval" if cleared_ask(l.aid) => "gate",
+        "approval" if cleared_ask(file, l.aid)? => "gate",
         k => k,
-    }
+    })
 }
 
 /// The ask's options as post takes them, slug=meaning pipe-joined: `options:` holds the slugs and `option_notes:`
@@ -1131,12 +1144,11 @@ fn post_options(ask: &str) -> String {
 }
 
 /// Whether ask_failed_rows posted the ask: a `cleared` verdict names it. One posted before 2026-11-23 was an approval.
-fn cleared_ask(aid: &str) -> bool {
-    std::fs::read_to_string(crate::dispatch_conf::verdicts_file())
-        .unwrap_or_default()
+fn cleared_ask(file: &Path, aid: &str) -> Result<bool, String> {
+    Ok(crate::dispatch_conf::verdicts_read_raw(file)?
         .lines()
         .filter_map(json::parse)
-        .any(|v| v.str_at("verdict") == "cleared" && v.str_at("ask") == aid)
+        .any(|v| v.str_at("verdict") == "cleared" && v.str_at("ask") == aid))
 }
 
 /// cancelled_by_human: the cancel gives the human's words, "human <date>: <words>" (fleet-asks, "Stuck asks"): the
@@ -1204,6 +1216,40 @@ pub fn follow_moved_gates(pass: &mut Pass) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_verdicts_log_that_does_not_read_counts_no_failures_and_poses_no_approval() {
+        let d = fleet_base::test_util::Scratch::new("reconcile-fault");
+        let file = d.join("verdicts.jsonl");
+        let line = |ask: &'static str| Line {
+            prof: "",
+            p: "p",
+            id: "a-1",
+            g: "ask/a1",
+            aid: "a1",
+            ask,
+            tags: &[],
+        };
+        let approval = line("kind: approval\n");
+        assert_eq!(failures(&file, "p", "a-1"), Ok((0, false, String::new())));
+        assert_eq!(repost_kind(&approval, &file), Ok("approval"));
+        let row = r#""project":"p","owner":"agent","key":"a-1""#;
+        let log = format!(
+            "{{{row},\"verdict\":\"cleared\",\"ask\":\"a1\"}}\n{{{row},\"verdict\":\"failed\",\"reason\":\"red\"}}\n"
+        );
+        std::fs::write(&file, log).unwrap();
+        assert_eq!(failures(&file, "p", "a-1"), Ok((1, false, "red".into())));
+        assert_eq!(repost_kind(&approval, &file), Ok("gate"));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(failures(&file, "p", "a-1").is_err());
+        assert!(repost_kind(&approval, &file).is_err());
+        // NEGATIVE CONTROL: a question's kind needs no verdict
+        assert_eq!(
+            repost_kind(&line("kind: question\n"), &file),
+            Ok("question")
+        );
+    }
 
     #[test]
     fn a_field_is_its_first_line_with_the_spaces_after_the_colon_cut() {

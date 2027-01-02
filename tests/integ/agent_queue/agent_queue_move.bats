@@ -666,7 +666,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ "$(field "$f" account)" = main ]
 }
 
-@test "a move reports the outcome of the item's model-lane run with its cause: ok, failed, redo on a requeue, unrated on a cancel" {
+@test "a move reports the outcome of the item's model-lane run with its cause: ok, failed, redo on a requeue, unrated on a cancel; a close ok rates the run that built its PR too" {
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
   for s in ok fl rq cx; do "$AQ" add --project game --running --slug "$s" "$s" >/dev/null; "$AQ" set "$s" "lane_run=r-$s" >/dev/null; done
@@ -681,6 +681,29 @@ notes --profile bnb ptask game --owner agent run gm-9"
   assert_output $'model-lane outcome r-ok ok --cause close\nmodel-lane outcome r-fl failed --why its PR was closed unmerged --cause close\nmodel-lane outcome r-rq redo --cause requeue\nmodel-lane outcome r-cx unrated --cause cancel'
   # The requeued item's next start logs a run of its own.
   [ -z "$(field "$(item queued rq)" lane_run)" ]
+  # ar-13463: a PR-only run is rated ok when its lander lands its PR, not when the PR needed a fix. Each
+  # item's builder opens its PR #7 and ends; a requeue hands the PR on, and the next run lands it.
+  for s in green red; do
+    "$AQ" add --project game --running --slug "$s" "$s" >/dev/null
+    AQ_PR_PROVEN=1 "$AQ" set "$s" "lane_run=b-$s" "pr=o/$s#7" >/dev/null
+    "$AQ" move "$s" review >/dev/null
+    "$AQ" move "$s" queued --cause land >/dev/null
+    assert_equal "$(field "$(item queued "$s")" built_run)" "b-$s o/$s#7"
+    "$AQ" move "$s" running >/dev/null
+    "$AQ" set "$s" "lane_run=l-$s" >/dev/null
+  done
+  # NEGATIVE CONTROL: red's PR went red under its lander and a fix-ci run landed it.
+  "$AQ" move red queued --cause fix-ci >/dev/null
+  assert_equal "$(field "$(item queued red)" built_run)" ''
+  "$AQ" move red running >/dev/null
+  "$AQ" set red lane_run=f-red >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  for s in green red; do
+    AQ_PR_PROVEN=1 "$AQ" set "$s" merged=0123456789abcdef0123456789abcdef01234567 >/dev/null
+    "$AQ" move "$s" done --status ok >/dev/null
+  done
+  run grep '^model-lane' "$NOTES_FIXTURE/calls.log"
+  assert_output $'model-lane outcome l-green ok --cause close\nmodel-lane outcome b-green ok --cause close\nmodel-lane outcome f-red ok --cause close'
 }
 
 @test "move --end records why a run ended; a run that ended outside the model files unrated, that end its cause, on a close or a requeue; timeout and stopped still rate" {
@@ -962,7 +985,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   "$AQ" add --project game --running --slug m "m" >/dev/null; "$AQ" set m lane_run=r1 >/dev/null
   run "$AQ" move m done --status ok
   assert_success
-  assert_output --partial 'model-lane outcome r1 ok --cause close failed'
+  assert_output --partial 'model-lane outcome r1 ok --cause close failed: exit status: 1'
   [ -f "$(ls "$AGENT_QUEUE_DIR"/done/*/*-m.md)" ]
 }
 
@@ -1084,7 +1107,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ ! -s "$runs" ] || fail "an add went to the holder before its store has it: $(cat "$runs")"
   "$AQ" move w1 done --status ok
   run cat "$runs"
-  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=60 .*/fleet-host-run hub bash -c .*dispatch_wake_worker.* dispatch-wake wk [0-9]+ wk: item-moved w1$'
+  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=60 .*/fleet-host-run hub agent-core dispatch-wake worker wk [0-9]+ wk: item-moved w1$'
   local at
   at=$(awk '{ print $(NF - 3) }' "$runs")
   [ "$at" -ge "$(tail -n 1 "$NOTES_FIXTURE/recorded")" ] || fail "the mark $at is before the close's record line"

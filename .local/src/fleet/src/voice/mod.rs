@@ -19,8 +19,7 @@ const HEADER_COLS: usize = 100; // mechanism: fits the floating picker's window
 const DOING_CHARS: usize = 60; // mechanism: keeps a row on one line of the picker
 
 fn die(msg: &str) -> i32 {
-    eprintln!("{TOOL}: {msg}");
-    1
+    crate::die(TOOL, 1, msg)
 }
 
 pub fn run(argv: &[String]) -> i32 {

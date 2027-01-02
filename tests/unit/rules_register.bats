@@ -21,6 +21,16 @@ setup() {
   printf -- '- Keep it under ten.\n- Never force push.\n' > "$SANDBOX/rules.md"
   # What a rule row's enforced_by points at: a file that exists, so a fixture row has an enforcer.
   export ENF="test:$SANDBOX/rules.md"
+  # Both reads take the ledger of dropped clauses beside the register: each fixture rule is settled there, so none is unregistered.
+  export RULES_DROPPED="$SANDBOX/dropped.jsonl"
+  dropped_row "$SANDBOX/rules.md" 'under ten' judgment 'a reader decides'
+  dropped_row "$SANDBOX/rules.md" 'Never force push' judgment 'a reader decides'
+}
+
+# dropped_row <source> <anchor> <verdict> <reason>: one line of the ledger of dropped clauses.
+dropped_row() {
+  jq -nc --arg s "$1" --arg a "$2" --arg v "$3" --arg r "$4" \
+    '{source: $s, anchor: $a, verdict: $v, reason: $r}' >> "$RULES_DROPPED"
 }
 
 # row <anchor> <confidence> <measure> <max>: a provisional row on the sandbox source.
@@ -685,10 +695,148 @@ enf_row() {
   assert_output ''
 }
 
-@test "rules --check: a source on another machine is absent before its enforcer is read" {
+@test "rules --check: a dead enforcer fails whether or not the row's source is on this machine (ar-13464)" {
   enf_row '"hook:/nonexistent/h.sh"' /nonexistent/x.md
   run "$SUBJECT" rules --check
+  assert_failure 1
+  assert_output 'enforcer: x.md: Never force push: enforced_by hook:/nonexistent/h.sh does not resolve: no such file, or the test name is not in it'
+  run "$SUBJECT" rules --json
+  assert_equal "$(jq -r '.[0].state' <<<"$output")" enforcer
+}
+
+# ci_register_step: gate-guard.yml's own "Rules register" step, run as the runner does over a guard and a repo checkout.
+ci_register_step() {
+  python3 - "$REPO_ROOT/.github/workflows/gate-guard.yml" > "$SANDBOX/step.sh" <<'PY'
+import sys, yaml
+steps = [s for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values() for s in j["steps"]]
+print(next(s["run"] for s in steps if s.get("name", "").startswith("Rules register")))
+PY
+  run env -C "$SANDBOX/ci" -u RULES_DROPPED BASE_REF=main GH_TOKEN=t SERVER_URL=https://forge.invalid \
+    bash -eo pipefail "$SANDBOX/step.sh"
+}
+
+# ci_repo_base: $SANDBOX/ci/repo as it stands committed as the PR's base, its ledger the sandbox's.
+ci_repo_base() {
+  local r="$SANDBOX/ci/repo"
+  cp "$RULES_DROPPED" "$r/.config/agentctl/rules-dropped.jsonl"
+  git init -q -b work "$r"
+  git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
+  git -C "$r" update-ref refs/remotes/origin/main HEAD
+}
+
+@test "gate-guard's Rules register step fails a row whose check is gone from either checkout, and passes one that is there (ar-13464)" {
+  local ci="$SANDBOX/ci" reg
+  reg="$ci/repo/.config/agentctl/rules.jsonl"
+  mkdir -p "$ci/guard/.local/bin" "$ci/guard/hooks" "$ci/repo/tests" "${reg%/*}"
+  ln -s "$SUBJECT" "$ci/guard/.local/bin/fleet-bench"
+  echo 'review=1' > "$ci/repo/.config/agentctl/rules-prose-baseline"
+  : > "$ci/guard/hooks/h.sh"
+  printf '@test "held" {\n}\n' > "$ci/repo/tests/t.bats"
+  enf_row '"hook:~/.dotfiles/hooks/h.sh"' '~/.dotfiles/x.md'
+  enf_row '"test:~/.dotfiles-private/tests/t.bats::held"' '~/.dotfiles-private/x.md'
+  enf_row '"review"' '~/dev/other/x.md'
+  cp "$RULES_REGISTER" "$reg"
+  ci_repo_base
+  ci_register_step
   assert_success
+  local gone
+  for gone in 'hook:~/.dotfiles/hooks/gone.sh' 'test:~/.dotfiles-private/tests/t.bats::gone' 'hook:~/.config/gone.sh'; do
+    cp "$RULES_REGISTER" "$reg"
+    RULES_REGISTER="$reg" enf_row "\"$gone\"" '~/dev/other/x.md'
+    ci_register_step
+    assert_failure 1
+    assert_line --partial 'does not resolve'
+  done
+}
+
+@test "gate-guard's Rules register step fails a PR that removes a review row with no ledger line, read from both checkouts, and names a source it skips (ar-13473)" {
+  local ci="$SANDBOX/ci" reg src led
+  reg="$ci/repo/.config/agentctl/rules.jsonl" led="$ci/repo/.config/agentctl/rules-dropped.jsonl"
+  mkdir -p "$ci/guard/.local/bin" "${reg%/*}"
+  ln -s "$SUBJECT" "$ci/guard/.local/bin/fleet-bench"
+  echo 'review=3' > "$ci/repo/.config/agentctl/rules-prose-baseline"
+  printf 'Never force push\n' | tee "$ci/guard/x.md" > "$ci/repo/x.md"
+  for src in '~/.dotfiles/x.md' '~/.dotfiles-private/x.md' '~/dev/other/x.md'; do
+    enf_row '"review"' "$src"
+  done
+  cp "$RULES_REGISTER" "$reg"
+  ci_repo_base
+  ci_register_step
+  assert_success
+  # A row main gained after this branch was cut is not one the PR removed.
+  git -C "$ci/repo" checkout -q -b newer
+  jq -c '.source = "~/.dotfiles-private/x.md" | .anchor = "force push"' <(head -1 "$reg") >> "$reg"
+  git -C "$ci/repo" -c user.name=t -c user.email=t@t commit -qam newer
+  git -C "$ci/repo" update-ref refs/remotes/origin/main HEAD
+  git -C "$ci/repo" checkout -q work
+  ci_register_step
+  assert_success
+  echo 'review=0' > "$ci/repo/.config/agentctl/rules-prose-baseline"
+  jq -nc '{source: "~/.dotfiles/hook.sh", anchor: "x", kind: "invariant"}' > "$reg"
+  ci_register_step
+  assert_failure 1
+  assert_line --partial 'dropped: ~/.dotfiles/x.md: Never force push: its review row left the register'
+  assert_line --partial 'dropped: ~/.dotfiles-private/x.md: Never force push: its review row left the register'
+  assert_line 'rules --check: dropped clauses of ~/dev/other/x.md skipped: not checked out here'
+  refute_output --partial 'dropped: ~/dev/other'
+  for src in '~/.dotfiles/x.md' '~/.dotfiles-private/x.md'; do
+    RULES_DROPPED="$led" dropped_row "$src" 'Never force push' judgment 'a reader decides'
+  done
+  ci_register_step
+  assert_success
+}
+
+@test "rules --check: a review row removed since the base with its text still loaded needs a ledger line (ar-13473)" {
+  export RULES_PROSE_BASELINE="$SANDBOX/prose-baseline" RULES_BASE_REGISTER="$SANDBOX/base.jsonl"
+  rm "$RULES_DROPPED"
+  dropped_row "$SANDBOX/rules.md" 'under ten' judgment 'a reader decides'
+  enf_row '"review"'
+  row 'under ten' high 'echo 3' 10
+  mv "$RULES_REGISTER" "$RULES_BASE_REGISTER"
+  row 'under ten' high 'echo 3' 10
+  run "$SUBJECT" rules --check
+  assert_failure 1
+  assert_output "dropped: $SANDBOX/rules.md: Never force push: its review row left the register and the text is still in its source; add its line, with a verdict and a reason, to $RULES_DROPPED"
+  # A line with no verdict is on record and still open.
+  cp "$RULES_DROPPED" "$SANDBOX/settled"
+  dropped_row "$SANDBOX/rules.md" 'Never force push' open ''
+  run "$SUBJECT" rules --check
+  assert_failure 1
+  assert_output --partial "dropped: $SANDBOX/rules.md: Never force push: still in its source with no settled verdict"
+  mv "$SANDBOX/settled" "$RULES_DROPPED"
+  dropped_row "$SANDBOX/rules.md" 'Never force push' judgment 'a reader decides'
+  run "$SUBJECT" rules --check
+  assert_success
+  assert_output ''
+  # A row whose text left its source with it needs no line.
+  jq -c 'select(.anchor != "Never force push")' "$RULES_DROPPED" > "$SANDBOX/settled"
+  mv "$SANDBOX/settled" "$RULES_DROPPED"
+  printf -- '- Keep it under ten.\n' > "$SANDBOX/rules.md"
+  run "$SUBJECT" rules --check
+  assert_success
+}
+
+@test "rules --check: a review row re-anchored on the same rule text was not dropped (ar-13473)" {
+  export RULES_PROSE_BASELINE="$SANDBOX/prose-baseline" RULES_BASE_REGISTER="$SANDBOX/base.jsonl"
+  echo 'review=1' > "$RULES_PROSE_BASELINE"
+  rm "$RULES_DROPPED"
+  dropped_row "$SANDBOX/rules.md" 'under ten' judgment 'a reader decides'
+  enf_row '"review"'
+  jq -c '.rule = "never force push"' "$RULES_REGISTER" > "$RULES_BASE_REGISTER"
+  jq -c '.anchor = "force push."' "$RULES_BASE_REGISTER" > "$RULES_REGISTER"
+  run "$SUBJECT" rules --check
+  assert_success
+}
+
+@test "rules --check: a missing ledger or base register is a read error, never a pass (ar-13473)" {
+  row 'under ten' high 'echo 3' 10
+  RULES_BASE_REGISTER="$SANDBOX/none.jsonl" run "$SUBJECT" rules --check
+  assert_failure 2
+  assert_output --partial 'none.jsonl is missing or empty'
+  rm "$RULES_DROPPED"
+  run "$SUBJECT" rules --check
+  assert_failure 2
+  assert_output --partial 'dropped.jsonl is missing or empty'
 }
 
 @test "rules --check: the review rows only shrink against the baseline, in both directions" {
@@ -697,11 +845,11 @@ enf_row() {
   enf_row '"review"'
   run "$SUBJECT" rules --check
   assert_failure 1
-  assert_output --partial "prose-only: 2 rule rows name no check but review, and $RULES_PROSE_BASELINE has no review=N line"
+  assert_output --partial "prose-only: 2 rules name no check but review, and $RULES_PROSE_BASELINE has no review=N line"
   printf '# comment\nreview=1\n' > "$RULES_PROSE_BASELINE"
   run "$SUBJECT" rules --check
   assert_failure 1
-  assert_output --partial 'prose-only: 2 rule rows name no check but review, over the baseline 1'
+  assert_output --partial 'prose-only: 2 rules name no check but review, over the baseline 1'
   printf 'review=2\n' > "$RULES_PROSE_BASELINE"
   run "$SUBJECT" rules --check
   assert_success
@@ -711,6 +859,63 @@ enf_row() {
   assert_output --partial "under the baseline 3; lower review= in $RULES_PROSE_BASELINE to 2"
   run "$SUBJECT" rules
   assert_line 'prose_only=2'
+}
+
+@test "rules: an unregistered rule, one with no row and no ledger line, is named and counted until it has either (ar-13502)" {
+  export RULES_PROSE_BASELINE="$SANDBOX/prose-baseline" RULES_GLOBAL_SOURCES="$SANDBOX/global.md"
+  echo 'review=0' > "$RULES_PROSE_BASELINE"
+  printf '# Head\n\nKeep one home per fact.\n\n- Write plain ASCII.\n' > "$SANDBOX/global.md"
+  grow "$SANDBOX/global.md" 'plain ASCII' '{"applies":"all"}'
+  dropped_row "$SANDBOX/global.md" 'one home per fact' judgment 'a reader decides'
+  # NEGATIVE CONTROL: every rule settled reads clean.
+  run "$SUBJECT" rules --check
+  assert_success
+  assert_output ''
+  # A list item in any source, a paragraph in a global file only; a fenced line in neither.
+  printf -- '\nAsk before a new service.\n\n```\n- not a rule\n```\n' >> "$SANDBOX/global.md"
+  printf -- 'Only prose here.\n- Name the cluster first.\n' >> "$SANDBOX/rules.md"
+  local global="unregistered: $SANDBOX/global.md: Ask before a new service.: no register row and no verdict"
+  local item="unregistered: $SANDBOX/rules.md: Name the cluster first.: no register row and no verdict"
+  run "$SUBJECT" rules
+  assert_success
+  assert_line 'prose_only=2'
+  assert_line 'unregistered=2'
+  assert_line --partial "$global"
+  assert_line --partial "$item"
+  refute_output --partial 'not a rule'
+  refute_output --partial 'Only prose here'
+  run "$SUBJECT" rules --check
+  assert_failure 1
+  assert_line --partial 'prose-only: 2 rules name no check but review, over the baseline 0'
+  assert_line --partial "$global"
+  assert_line --partial "$item"
+  # A verdict line settles one, a row that names its check the other.
+  dropped_row "$SANDBOX/rules.md" 'Name the cluster first' judgment 'a reader decides'
+  grow "$SANDBOX/global.md" 'Ask before a new service' '{"applies":"all"}'
+  run "$SUBJECT" rules --check
+  assert_success
+  assert_output ''
+}
+
+@test "gate-guard's Rules register step fails a PR that adds an unregistered rule to its own repo, never one the other repo merged (ar-13502)" {
+  local ci="$SANDBOX/ci" reg src
+  reg="$ci/repo/.config/agentctl/rules.jsonl"
+  mkdir -p "$ci/guard/.local/bin" "${reg%/*}"
+  ln -s "$SUBJECT" "$ci/guard/.local/bin/fleet-bench"
+  git init -q "$ci/guard"
+  echo 'review=2' > "$ci/repo/.config/agentctl/rules-prose-baseline"
+  printf -- '- Never force push\n' | tee "$ci/guard/x.md" > "$ci/repo/x.md"
+  for src in '~/.dotfiles/x.md' '~/.dotfiles-private/x.md'; do enf_row '"review"' "$src"; done
+  cp "$RULES_REGISTER" "$reg"
+  ci_repo_base
+  echo '- Merged by the other repo.' >> "$ci/guard/x.md"
+  ci_register_step
+  assert_success
+  echo '- Added by this PR.' >> "$ci/repo/x.md"
+  ci_register_step
+  assert_failure 1
+  assert_line --partial 'unregistered: ~/.dotfiles-private/x.md: Added by this PR.'
+  refute_output --partial 'Merged by the other repo'
 }
 
 @test "rules --check: a mechanism row that says review is not a prose-only rule row" {
@@ -738,7 +943,8 @@ grow() {
 
 @test "rules --check: a global row names where it applies, and one repo is a layer fault (negative control)" {
   export RULES_GLOBAL_SOURCES="$SANDBOX/global.md"
-  printf -- '- Every session writes plain ASCII only.\n- The ticket CLI is for one repo only.\n- Another global rule for two repos.\n- And one more for everyone.\n' > "$SANDBOX/global.md"
+  printf -- '- Every session writes plain ASCII only.\n- The ticket CLI is for one repo only.\n- Another global rule for two repos.\n' > "$SANDBOX/global.md"
+  dropped_row "$SANDBOX/global.md" 'one repo only' judgment 'a reader decides'
   grow "$SANDBOX/global.md" 'plain ASCII only' '{"applies":"all"}'
   grow "$SANDBOX/global.md" 'Another global rule' '{"applies":["dotfiles","home-config"]}'
   run "$SUBJECT" rules --check
@@ -778,6 +984,7 @@ grow() {
   rm "$RULES_REGISTER"
   grow "$SANDBOX/global.md" 'Do not hard-wrap prose or bullets to a column' '{"applies":"all"}'
   grow "$SANDBOX/repo.md" 'Do not hard-wrap prose or bullets to a column, here too.' '{"layer_waiver":"teammates read this file alone"}'
+  grow "$SANDBOX/repo.md" 'Keep tables narrow in this repo' '{}'
   run "$SUBJECT" rules --check
   assert_success
 }
@@ -831,17 +1038,6 @@ real_register() { [ -s "$REAL" ] || skip "no register at $REAL"; }
       or ((.form // (if (.source | test("\\.md$")) then "rule" else "mechanism" end)) == "rule" and (.enforced_by // "") == "")
       or ((.enforced_by // "review") | test("^(review|(test|hook|ci):.+)$") | not)) | .anchor' "$REAL"
   assert_output ''
-}
-
-@test "register: every bullet of policy.md and standards.md has a row" {
-  real_register
-  local f miss=""
-  for f in "$REPO_ROOT/.config/fleet-dispatch/policy.md" "$REPO_ROOT/.local/src/docs/standards.md"; do
-    local anchors="$SANDBOX/anchors"
-    jq -r --arg b "/$(basename "$f")" 'select(.source | endswith($b)) | .anchor' "$REAL" > "$anchors"
-    miss+=$(grep -E '^- ' "$f" | grep -vFf "$anchors" | cut -c1-80)
-  done
-  assert_equal "$miss" ''
 }
 
 @test "register: the text of every rule here is still in its source, and every bounded measure prints a number" {

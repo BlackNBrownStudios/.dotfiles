@@ -326,7 +326,7 @@ fn open_pane(ctx: &Ctx, pane: &str, cmd: &str) -> String {
     };
     if !pane.is_empty() {
         let mut c = tmux(ctx, &["respawn-pane", "-k", "-t", &pane, "-c", &cwd, cmd]);
-        let ok = fleet_base::status(c.stdin(Stdio::null())).is_ok_and(|s| s.success());
+        let ok = fleet_base::succeeds(c.stdin(Stdio::null()));
         return if ok { pane } else { String::new() };
     }
     let at = format!("={}:", ctx.session);

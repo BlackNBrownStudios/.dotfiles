@@ -88,10 +88,15 @@ pub(super) fn chain(args: &[String]) -> i32 {
             };
             io::out(&kpi::table(&kpis, days));
             if key.is_empty() {
-                notes(t, &cache)
-            } else {
-                0
+                return notes(t, &cache);
             }
+            if key == "merged_open_rows" {
+                let note = chain_links::merged_open_note(t, &cache);
+                if let Some(line) = notes::merged_open(note.as_deref()) {
+                    io::out(&(line + "\n"));
+                }
+            }
+            0
         }
     }
 }
@@ -144,7 +149,7 @@ fn check(cache: &Cache, kpis: &Value, counts: &str) -> i32 {
 /// its bound, epic_idle_h prints `RED epic <project>/<id>: ...` for each epic idle past it as
 /// evidence; its manifest's fault: '^RED (epic) ' keeps one cause, so its alert route's one ask owns
 /// every line (ar-10498). Past its bound, ready_unstarted_h prints `RED ready <project>:<key>: ...`
-/// for each ready row past it, with dispatch's reason.
+/// for each ready row past it, with dispatch's reason. Past its bound, dry_room_h prints one `RED dry: ...`.
 fn evidence(cache: &Cache, kpis: &Value) {
     let past = |k: &str| kpis.at(k).at("status").as_str() == Some("past");
     let threshold = |k: &str| kpis.at(k).at("threshold").text();
@@ -173,6 +178,9 @@ fn evidence(cache: &Cache, kpis: &Value) {
         .flatten()
     {
         io::out(&chain_run::ready_reds(io::now(), b));
+    }
+    if let Some(b) = past("dry_room_h").then(|| bound("dry_room_h")).flatten() {
+        io::out(&chain_run::dry_reds(io::now(), b));
     }
 }
 
@@ -212,12 +220,14 @@ fn notes(t: i64, cache: &Cache) -> i32 {
         io::out(&(note + "\n"));
     }
     let orphans = chain_links::orphan_note(t, cache);
+    let merged_open = chain_links::merged_open_note(t, cache);
     let value = |text: &str| json::parse(text.trim());
     let landed = landed_note(cache);
     let (unqueued, loose) = super::plan_links::plan_notes(cache);
     let (days, lead_days) = (conf::get("CHAIN_DAYS"), conf::get("BENCH_LEAD_DAYS"));
     let n = notes::Notes {
         orphans: orphans.as_deref(),
+        merged_open: merged_open.as_deref(),
         oldest: value(&oldest_requested(t, cache)),
         links: super::board_links::links_value(t, cache),
         plans_unqueued: &unqueued,

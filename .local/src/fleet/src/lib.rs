@@ -1,11 +1,19 @@
 //! The fleet tools in Rust. Each tool keeps its old name as a `[[bin]]`.
 // The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
+)]
 
 pub mod acct;
 pub mod agent_agy;
 pub mod agent_codex;
 pub mod agent_web;
+pub mod agent_web_record;
 pub mod agentctl;
 pub mod ancestry;
 pub mod ask;
@@ -56,6 +64,7 @@ pub mod judge;
 pub mod judge_eval;
 pub mod kept;
 pub mod kinds;
+pub mod kubeconfig;
 pub mod land;
 pub mod lane_runs;
 pub mod layout_check;
@@ -63,6 +72,7 @@ pub mod lease;
 pub mod lessons;
 pub mod links_rules;
 pub mod live_sessions;
+pub mod lost_closes;
 pub mod lost_runner;
 pub mod machine;
 pub mod machine_mode_cli;
@@ -73,6 +83,7 @@ pub mod outcome_rows;
 pub mod outcomes;
 pub mod pane_guard;
 pub mod panel;
+pub mod phone;
 pub mod planlinks;
 pub mod planphase;
 pub mod planrules;
@@ -89,12 +100,15 @@ pub mod propose;
 pub mod quarantine_expiry;
 pub mod questions;
 pub mod queue;
+pub mod rbw_put;
 pub mod release_cut;
 pub mod release_state;
 pub mod request;
 pub mod requeue;
 pub mod research;
 pub mod retired;
+pub mod rgs;
+pub mod rotated;
 pub mod row_tags;
 pub mod run;
 pub mod runtypes;
@@ -131,19 +145,22 @@ pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
 pub mod voice;
+pub mod wake_signal;
 pub mod wave_roll;
 pub mod web_check;
 pub mod wind_down;
+pub mod worker_rows;
 pub mod wt;
 
 /// How long a job's GitHub reads may wait out a rate limit (`GH_APP_WAIT_UNTIL`, .local/bin/gh): a spent budget
 /// resets within the hour, so one hour covers any back-off. day-log's nightly reads and every deploy-step step use it.
 pub const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 
-/// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
-pub(crate) fn die(tool: &str, msg: &str) -> i32 {
+/// The bash `die` of a front: TOOL's message on stderr, then the exit code the caller returns (2 is a usage or
+/// config error).
+pub(crate) fn die(tool: &str, code: i32, msg: &str) -> i32 {
     eprintln!("{tool}: {msg}");
-    2
+    code
 }
 
 /// The project registry, None when it cannot be read.
@@ -190,6 +207,41 @@ pub(crate) fn exec_rc(e: &std::io::Error) -> i32 {
     } else {
         126
     }
+}
+
+/// `$(cmd 2>&1 </dev/null)`: the exit as bash reads it (127 or 126 for one that would not start,
+/// with the error as its text) and both streams in the order written, trailing newlines cut.
+/// The one reader of a command's merged output: wave_roll, autopull and user_units_failed call it.
+pub(crate) fn joined(c: &mut std::process::Command) -> (i32, String) {
+    use std::process::Stdio;
+    let Ok((mut r, w)) = std::io::pipe() else {
+        return (126, String::new());
+    };
+    let Ok(w2) = w.try_clone() else {
+        return (126, String::new());
+    };
+    c.stdin(Stdio::null()).stdout(w).stderr(w2);
+    let child = fleet_base::spawn(c);
+    // The parent's copies of the write end go, or the read never ends.
+    c.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = match child {
+        Ok(ch) => ch,
+        Err(e) => {
+            return (
+                exec_rc(&e),
+                format!("{}: {e}", c.get_program().to_string_lossy()),
+            )
+        }
+    };
+    let mut b = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut r, &mut b);
+    let rc = child.wait().map(rc_of).unwrap_or(1);
+    (
+        rc,
+        String::from_utf8_lossy(&b)
+            .trim_end_matches('\n')
+            .to_string(),
+    )
 }
 
 /// `${K:-default}`.
@@ -239,7 +291,7 @@ pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
         .find(|p| agent_core::paths::executable(p))
 }
 
-extern "C" {
+unsafe extern "C" {
     fn getuid() -> u32;
 }
 

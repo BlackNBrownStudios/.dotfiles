@@ -24,6 +24,7 @@ const W_PREFIX: f64 = 0.7;
 const W_TYPO: f64 = 0.8;
 
 /// How many vocabulary words a half-typed word may expand to (most common first).
+// limit(size): the words one search term reads; no work waits on it
 const MAX_PREFIX: usize = 8;
 
 /// A compiled knowledge article outranks a raw journal or lab note on the same words.
@@ -32,6 +33,7 @@ const KNOWLEDGE_BOOST: f64 = 1.25;
 pub(super) const PHRASE_BOOST: f64 = 1.5;
 
 /// Longest snippet printed per hit.
+// limit(size): one printed line per hit; no work waits on it
 const SNIPPET_MAX: usize = 160;
 
 /// Synonym groups from `<vault>/.search/aliases.toml`: `groups = [["oauth", "sso"], ...]`.

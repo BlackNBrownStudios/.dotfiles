@@ -1,7 +1,7 @@
 //! This machine's name: the kernel's, its short form, and the fleet name a start, a lease and a log
 //! segment ([`crate::seglog`]) carry.
 
-extern "C" {
+unsafe extern "C" {
     fn gethostname(name: *mut std::ffi::c_char, len: usize) -> i32;
 }
 
@@ -24,7 +24,7 @@ pub fn short_name() -> String {
     name.split('.').next().unwrap_or_default().to_string()
 }
 
-/// This machine's fleet name: FLEET_HOST, else its short name (fleet-hosts.sh).
+/// This machine's fleet name: FLEET_HOST, else its short name.
 pub fn this_host() -> String {
     std::env::var("FLEET_HOST")
         .ok()

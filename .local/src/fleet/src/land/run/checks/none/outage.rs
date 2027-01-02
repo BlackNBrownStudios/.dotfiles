@@ -123,6 +123,21 @@ fn an_incident_still_open_at_outage_wait_stops_at_checks_naming_it_with_nothing_
     assert_eq!(s.count(REOPEN) + s.count(FETCH), 0);
 }
 
+/// `--checks-only` writes nothing, so an outage that ends stops it with no merge-up push and no reopen.
+#[test]
+fn a_checks_only_wait_re_triggers_nothing_when_the_outage_ends() {
+    let s = Script::new();
+    s.on(WATCH, 1, NONE, "").ok(OPEN_COUNT, "0");
+    s.ok(OUTAGE, INCIDENT).ok(OUTAGE, "");
+    let mut l = on_ran_checks(&s, WORKFLOWS);
+    l.c.checks_only = true;
+    let why = checks_failed(l.wait_checks());
+    assert!(why.contains("--checks-only re-triggers nothing"), "{why}");
+    for write in [REOPEN, FETCH, "git merge", "git push"] {
+        assert_eq!(s.count(write), 0, "{write}: {:?}", s.log());
+    }
+}
+
 #[test]
 fn a_reopen_that_fails_stops_at_checks_with_its_line() {
     let s = Script::new();

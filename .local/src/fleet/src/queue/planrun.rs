@@ -318,6 +318,7 @@ impl<'a> Run<'a> {
         let planf = self.planf.clone();
         let (list, gs) = groups_of(&planf, self.settle_closed(&planf))?;
         self.settle_project()?;
+        self.settle_epic_home()?;
         let asks = agent_core::asks::root();
         let gated = planepic::gate(
             self.n,
@@ -482,6 +483,18 @@ impl<'a> Run<'a> {
         addops::die(format!(
             "--plan {planf}: no unchecked phase in its ## Phases checklist{sup}"
         ))
+    }
+
+    /// The project moves to the one the plan's `epic:` id names, or the add is refused (planepic::epic_home).
+    fn settle_epic_home(&mut self) -> R<()> {
+        let Some(epic) = plans::read(&self.planf).and_then(|t| plans::epic_id(&t)) else {
+            return Ok(());
+        };
+        let reg = Registry::from_path(&self.s.map);
+        let (map, flag, cur) = (&self.s.map, &self.a.project, &self.project);
+        self.project =
+            planepic::epic_home(map, reg.as_ref(), flag, cur, &epic).map_err(addops::die)?;
+        Ok(())
     }
 
     /// The project: --project or the one this directory is, resolved to a checkout.

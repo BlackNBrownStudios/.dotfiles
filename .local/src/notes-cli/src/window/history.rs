@@ -179,13 +179,13 @@ pub(super) fn cut_day(line: &str) -> Option<Day> {
 /// (`board::sprint_lines`); any other project's window still opens, scores its cut and sets its
 /// state word.
 pub(crate) fn runs_sprints(dir: &Path) -> bool {
-    projects::prio_of(dir) == "focus" || lock_runs(dir, chrono::Local::now().naive_local())
+    projects::prio_of(dir) == "focus" || lock_runs(dir, jiff::ZonedDateTime::now().datetime())
 }
 
 /// Whether project `dir`'s open window is a sprint lock whose cut is still ahead of `now`: a
 /// lock runs its project as a sprint until its cut, as it holds a focus project's focus that long
 /// (`projects::extend_focus`).
-pub(crate) fn lock_runs(dir: &Path, now: chrono::NaiveDateTime) -> bool {
+pub(crate) fn lock_runs(dir: &Path, now: jiff::civil::DateTime) -> bool {
     projects::open_version(dir)
         .and_then(|v| read(dir, v))
         .is_some_and(|s| s.locked.is_some() && s.cut.is_some_and(|c| c > now))
@@ -328,10 +328,10 @@ pub(crate) fn admit(dir: &Path, cur: Option<V>, block: Vec<String>) -> Vec<Strin
     let window = frozen_window(dir, cur);
     // What a row waits on, read once a filing: the window's end and the rows open on its sheets.
     let ends = window.map(|c| {
-        let now = chrono::Local::now().naive_local();
+        let now = jiff::ZonedDateTime::now().datetime();
         let home = home(dir);
         let end = read(&home, c).and_then(|s| s.end()).unwrap_or(now);
-        (now.date(), end, open_ids(&home))
+        (day::of(now), end, open_ids(&home))
     });
     let none = HashSet::new();
     block

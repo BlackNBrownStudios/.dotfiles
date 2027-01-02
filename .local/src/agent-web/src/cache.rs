@@ -46,7 +46,7 @@ pub const EVENT_FLOOR: Duration = Duration::from_secs(5);
 /// 4 s), and reads kept from the same moment go stale together, at start and after each burst,
 /// so unbounded they ran a dozen at once and peaked at 5 to 14 cores. The rest wait
 /// for a slot and keep answering their kept read meanwhile.
-// mechanism: bounds how many costly reads run at once, not an operator setting
+// limit(load): unbounded, the refreshes peaked at 5 to 14 cores; a waiting one answers its kept read
 pub const REFRESH_SLOTS: usize = 2;
 
 /// How long one refresh holds its slot. A slower one runs on without it, so a hung read holds
@@ -786,7 +786,10 @@ pub(crate) mod tests {
         Arc::new(AtomicUsize::new(0))
     }
 
-    fn count(reads: &Arc<AtomicUsize>, n: u32) -> impl Future<Output = Result<u32, String>> {
+    fn count(
+        reads: &Arc<AtomicUsize>,
+        n: u32,
+    ) -> impl Future<Output = Result<u32, String>> + use<> {
         let reads = reads.clone();
         async move {
             reads.fetch_add(1, Ordering::SeqCst);

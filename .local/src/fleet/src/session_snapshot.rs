@@ -77,7 +77,7 @@ fn records(lost: bool) -> Vec<PathBuf> {
 }
 
 fn quiet(cmd: &mut Command) -> bool {
-    fleet_base::status(cmd.stdout(Stdio::null())).is_ok_and(|s| s.success())
+    fleet_base::succeeds(cmd.stdout(Stdio::null()))
 }
 
 /// Lift one thing down set; false when the lever refused.
@@ -333,9 +333,7 @@ fn page(
         or(&summary(restore), "restore printed nothing"),
         or(&undone.join(" "), "nothing")
     );
-    if !fleet_base::status(Command::new("agent-notify").args(["-p", prio, "-t", &title, &body]))
-        .is_ok_and(|s| s.success())
-    {
+    if !fleet_base::succeeds(Command::new("agent-notify").args(["-p", prio, "-t", &title, &body])) {
         say("could not page");
     }
 }
@@ -392,7 +390,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     let m = match marker() {
         Ok(m) => m,
-        Err(e) => return crate::die("session-snapshot", &e),
+        Err(e) => return crate::die("session-snapshot", 2, &e),
     };
     let rest = &args[1..];
     // A dry run changes nothing, so it previews without waiting on a running down or up.

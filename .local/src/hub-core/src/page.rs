@@ -177,11 +177,7 @@ pub struct Page {
 impl Page {
     /// Sets `merges_today` from `rec`, the day record for today (the one the Log tab reads), with
     /// its hours in `tz`; `None` leaves it unread.
-    pub fn with_merges_today<Tz: chrono::TimeZone>(
-        &mut self,
-        rec: Option<&serde_json::Value>,
-        tz: &Tz,
-    ) {
+    pub fn with_merges_today(&mut self, rec: Option<&serde_json::Value>, tz: &jiff::tz::TimeZone) {
         self.merges_today = rec.map(|r| {
             crate::boards::project_hours(&crate::boards::merges_by_hour(r, tz), &self.project)
         });
@@ -1433,7 +1429,7 @@ mod tests {
                 project: name.into(),
                 ..Default::default()
             };
-            p.with_merges_today(rec, &chrono::Utc);
+            p.with_merges_today(rec, &jiff::tz::TimeZone::UTC);
             p.merges_today
         };
         let got = mine("dotfiles", Some(&rec)).unwrap();
@@ -1451,7 +1447,7 @@ mod tests {
             project: "dotfiles".into(),
             ..Default::default()
         };
-        p.with_merges_today(Some(&rec), &chrono::Utc);
+        p.with_merges_today(Some(&rec), &jiff::tz::TimeZone::UTC);
         assert_eq!(
             to_json(&p)["merges_today"]["counts"],
             serde_json::json!([2, 0, 1])
