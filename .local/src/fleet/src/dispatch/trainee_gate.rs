@@ -151,7 +151,7 @@ fn title_task(it: &Value, sep: &str) -> String {
 /// Without `<!-- ... -->` id comments and without `#tags` that open a word, one in brackets or
 /// quotes too.
 fn untagged(line: &str) -> String {
-    let plain = crate::queue::story::cut_markers(line);
+    let plain = fleet_store::queue::story::cut_markers(line);
     let tag = |c: char| c.is_ascii_alphanumeric() || "_/:.-".contains(c);
     let mut out = String::new();
     let mut prev: Option<char> = None;
@@ -276,30 +276,33 @@ pub(crate) fn repo_path(map: &Value, project: &str) -> String {
 
 impl Gate {
     pub(crate) fn load() -> Result<Gate, String> {
-        let conf = crate::env_set("TRAINEE_CONF")
+        let conf = fleet_base::env_set("TRAINEE_CONF")
             .and_then(|t| json::parse(&t))
             .filter(|v| matches!(v, Value::Obj(_)))
             .unwrap_or(Value::Obj(Vec::new()));
-        let kinds_file = crate::env_set("DISPATCH_KINDS").unwrap_or_default();
+        let kinds_file = fleet_base::env_set("DISPATCH_KINDS").unwrap_or_default();
         let projects = sys::project_map();
         // model-lane's run log: an item a trainee ran once is taken by no ladder run again.
-        let tried = crate::lane_runs::so_far(&sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
-            .map(|runs| {
-                runs.lines()
-                    .filter(|l| l.contains("trainee"))
-                    .filter_map(json::parse)
-                    .filter(|r| r.at("lane").as_str() == Some("trainee") && r.at("item").truthy())
-                    .map(|r| super::shell_text(r.at("item")))
-                    .collect()
-            })
-            .map_err(|e| e.to_string());
+        let tried =
+            fleet_store::lane_runs::so_far(&sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
+                .map(|runs| {
+                    runs.lines()
+                        .filter(|l| l.contains("trainee"))
+                        .filter_map(json::parse)
+                        .filter(|r| {
+                            r.at("lane").as_str() == Some("trainee") && r.at("item").truthy()
+                        })
+                        .map(|r| super::shell_text(r.at("item")))
+                        .collect()
+                })
+                .map_err(|e| e.to_string());
         Ok(Gate {
             conf,
             kinds: Kinds::load(std::path::Path::new(&kinds_file))?,
             kinds_text: read_kinds(&kinds_file),
             repos: sys::trainee_repos(),
-            cleanup_projects: crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default(),
-            cleanup_not: crate::env_set("DISPATCH_CLEANUP_NOT").unwrap_or_default(),
+            cleanup_projects: fleet_base::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default(),
+            cleanup_not: fleet_base::env_set("DISPATCH_CLEANUP_NOT").unwrap_or_default(),
             projects,
             tried,
             cache: Mutex::default(),
@@ -527,7 +530,7 @@ impl Gate {
     fn size_why(&self, it: &Value, sizes: &[String]) -> Option<String> {
         let mut band = first_text(it, &["size"]).to_ascii_lowercase();
         if band.is_empty() {
-            let size = crate::row_tags::size(&first_text(it, &["task"]));
+            let size = fleet_store::row_tags::size(&first_text(it, &["task"]));
             if size != "XL" {
                 band = size.to_ascii_lowercase();
             }

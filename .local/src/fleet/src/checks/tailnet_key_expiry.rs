@@ -52,8 +52,8 @@ pub fn cli(args: &[String]) -> i32 {
         Ok(d) => d,
         Err(code) => return code,
     };
-    let host = crate::hosts::host_name();
-    if crate::which("tailscale").is_none() {
+    let host = fleet_store::hosts::host_name();
+    if fleet_base::which("tailscale").is_none() {
         println!("unreadable: tailscale is not installed on {host}");
         return 1;
     }
@@ -68,7 +68,7 @@ pub fn cli(args: &[String]) -> i32 {
         println!("unreadable: tailscale status --json gave no BackendState on {host}");
         return 1;
     };
-    let now = crate::env_set("TAILNET_KEY_EXPIRY_NOW")
+    let now = fleet_base::env_set("TAILNET_KEY_EXPIRY_NOW")
         .unwrap_or_else(|| fleet_base::clock::now().to_string());
     let lines = match (json::number(&now), json::number(&days)) {
         (Some(n), Some(d)) => verdict(&status, n.f(), d.f()),

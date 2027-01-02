@@ -54,7 +54,7 @@ impl Drop for Cut {
 
 /// The template file: `PROJECT_MAP_SCAFFOLD`, else this checkout's.
 fn file() -> Result<PathBuf, String> {
-    if let Some(f) = crate::env_set("PROJECT_MAP_SCAFFOLD") {
+    if let Some(f) = fleet_base::env_set("PROJECT_MAP_SCAFFOLD") {
         return Ok(f.into());
     }
     super::checkout_file(".config/project-map/scaffold.json")
@@ -301,7 +301,7 @@ pub(super) fn check_repo_dir(dir: &str, m: &Value) -> Result<String, String> {
 /// gap (exit 1) is the to-do list of a new project, not a failed add; a check that cannot run
 /// (missing, or exit 2 and up) fails it. False when it failed.
 pub(super) fn stage_check(name: &str) -> bool {
-    let check = crate::var_or("STAGE_CHECK", "project-stage-check");
+    let check = fleet_base::var_or("STAGE_CHECK", "project-stage-check");
     if !crate::sandbox::on_path(&check) {
         eprintln!("project-map: {check} not found; {name} was not stage-checked (the entry stays)");
         return false;
@@ -314,7 +314,7 @@ pub(super) fn stage_check(name: &str) -> bool {
     if let Some(first) = out.split_whitespace().next() {
         c.args(["--stage", first]);
     }
-    let rc = fleet_base::status(&mut c).map_or(127, crate::rc_of);
+    let rc = fleet_base::status(&mut c).map_or(127, fleet_base::rc_of);
     match rc {
         0 => true,
         1 => {

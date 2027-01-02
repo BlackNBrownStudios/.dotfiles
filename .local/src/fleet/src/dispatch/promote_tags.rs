@@ -4,8 +4,8 @@
 use super::board::strip_box;
 use super::suggest::Keys;
 use crate::ask::scope::TAG as WORKFLOW_SCOPE;
-use crate::board_keys::{kpi_board, BOARD_TAGS_ERE};
 use fleet_base::ere::Ere;
+use fleet_store::board_keys::{kpi_board, BOARD_TAGS_ERE};
 
 /// Each row hashtag that gives its item a tag. `#requested` puts the item in the requested class
 /// (classes.json); `#needs/cluster` routes it to the machine with the cluster login and rbw; the other
@@ -137,7 +137,7 @@ pub(super) fn with_brief(task: &str, brief: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board_keys::KPI_BOARD;
+    use fleet_store::board_keys::KPI_BOARD;
 
     #[test]
     fn a_task_and_a_title_start_with_the_rows_key() {

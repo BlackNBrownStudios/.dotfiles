@@ -9,7 +9,7 @@ pub(super) fn systems(c: &Ctx, r: &mut Report) {
     let doc = crate::stage_check::systems_doc();
     if std::fs::read_to_string(&doc).is_err() {
         let m = format!("no systems doc at {doc}; cannot check the systems lists");
-        return match crate::env_set("SYSTEMS_DOC") {
+        return match fleet_base::env_set("SYSTEMS_DOC") {
             Some(_) => r.fail(m),
             None => r.skip(m),
         };

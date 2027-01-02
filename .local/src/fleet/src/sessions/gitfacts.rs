@@ -14,12 +14,12 @@ use super::pass::Pass;
 use super::prs;
 use super::runs::{self, OpenCi};
 use crate::checkout_work;
-use crate::text::dash;
 use agent_core::cmd::stdout_of;
 use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, git_cmd, url_repo};
 use fleet_base::field;
 use fleet_base::json::{self, Value};
+use fleet_base::text::dash;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Stdio;
@@ -163,7 +163,7 @@ pub(super) fn all_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
 fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
     let mut rows = all_rows(p, dir)?;
     let base = git::default_base(dir, &p.base());
-    rows.retain(|r| field(r, 0) != crate::text::after_slash(&base));
+    rows.retain(|r| field(r, 0) != fleet_base::text::after_slash(&base));
     Some(rows)
 }
 
@@ -227,7 +227,7 @@ fn upstream(dir: &str) -> String {
         ],
     )
     .unwrap_or_default();
-    crate::text::after_slash(&up).to_string()
+    fleet_base::text::after_slash(&up).to_string()
 }
 
 /// The row git_facts reads: `pr_of_head`'s, unless HEAD has files the base lacks and that PR is
@@ -287,7 +287,7 @@ pub fn pr_holding_head(p: &Pass, dir: &str, head: &str) -> Option<String> {
 fn merged_holding_head(p: &Pass, dir: &str, head: &str) -> Option<String> {
     let key = runs::prs_key(dir, p.cache)?;
     let base = git::default_base(dir, &p.base());
-    let base = crate::text::after_slash(base.trim_end_matches('\n'));
+    let base = fleet_base::text::after_slash(base.trim_end_matches('\n'));
     let bases = std::fs::read_to_string(format!("{key}.bases")).unwrap_or_default();
     let landed: Vec<&str> = bases
         .lines()
@@ -454,7 +454,7 @@ impl Pr {
     fn sync_base(&self, dir: &str, cache: &str, default: &str) -> String {
         if self.state != "OPEN"
             || self.base.is_empty()
-            || self.base == crate::text::after_slash(default)
+            || self.base == fleet_base::text::after_slash(default)
         {
             return default.to_string();
         }
@@ -671,7 +671,7 @@ pub fn worker_git_facts(p: &Pass, row: &str, clone: &str, own: &str) -> String {
     }
     let branch = dash(cell(3));
     // The panel reads `origin/<branch>`; the local path reads the branch alone (`upstream`).
-    let (head, up) = (cell(4), crate::text::after_slash(cell(5)));
+    let (head, up) = (cell(4), fleet_base::text::after_slash(cell(5)));
     let unpushed = cell(6).parse::<i64>().unwrap_or(0);
     let (ahead, based) = (cell(7), cell(8));
     let ahead = if ahead.is_empty() { "0" } else { ahead };
@@ -719,7 +719,7 @@ pub fn off_default_checkouts(p: &Pass, checkouts: &[&str]) -> Vec<String> {
             continue;
         }
         let base = git::default_base(d, &p.base());
-        if cur != crate::text::after_slash(base.trim_end_matches('\n')) {
+        if cur != fleet_base::text::after_slash(base.trim_end_matches('\n')) {
             if let Ok(real) = std::fs::canonicalize(d) {
                 off.push(real.to_string_lossy().into_owned());
             }
@@ -1489,9 +1489,9 @@ mod tests {
 
     #[test]
     fn after_slash_drops_the_remote() {
-        assert_eq!(crate::text::after_slash("origin/main"), "main");
-        assert_eq!(crate::text::after_slash("origin/feat/x"), "feat/x");
-        assert_eq!(crate::text::after_slash("main"), "main");
+        assert_eq!(fleet_base::text::after_slash("origin/main"), "main");
+        assert_eq!(fleet_base::text::after_slash("origin/feat/x"), "feat/x");
+        assert_eq!(fleet_base::text::after_slash("main"), "main");
     }
 }
 

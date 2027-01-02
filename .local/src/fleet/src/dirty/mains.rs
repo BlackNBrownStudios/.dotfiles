@@ -209,7 +209,7 @@ fn stale_stashes(repo: &str, cut: i64) -> usize {
 }
 
 fn home_tilde(path: &str) -> String {
-    match crate::env_set("HOME") {
+    match fleet_base::env_set("HOME") {
         Some(h) if path.starts_with(&h) => format!("~{}", &path[h.len()..]),
         _ => path.to_string(),
     }
@@ -223,16 +223,16 @@ pub fn run(args: &[String]) -> i32 {
             println!("{HELP}");
             return 0;
         }
-        Some(other) => return crate::die(TOOL, 2, &format!("unknown argument: {other}")),
+        Some(other) => return fleet_base::die(TOOL, 2, &format!("unknown argument: {other}")),
     };
-    let map = crate::env_set("DIRTY_MAINS_MAP").unwrap_or_else(|| {
+    let map = fleet_base::env_set("DIRTY_MAINS_MAP").unwrap_or_else(|| {
         format!(
             "{}/.config/shared-hooks/project-map.json",
-            crate::env_set("HOME").unwrap_or_default()
+            fleet_base::env_set("HOME").unwrap_or_default()
         )
     });
     let Some(paths) = map_paths(&map) else {
-        return crate::die(TOOL, 2, &format!("cannot read the paths of {map}"));
+        return fleet_base::die(TOOL, 2, &format!("cannot read the paths of {map}"));
     };
     let now = agent_core::now();
     let mut found = 0;

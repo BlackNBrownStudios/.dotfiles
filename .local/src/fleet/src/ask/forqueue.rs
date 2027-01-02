@@ -3,11 +3,11 @@
 //! and posting reads the asker from the environment: the child's has no session, item or window.
 
 use super::relay::human_words;
-use crate::queue::asks::is_id;
-use crate::queue::asktool::{AskTool, Post};
-use crate::store::caller::Caller;
-use crate::store::text::oneline;
 use fleet_base::clock;
+use fleet_store::queue::asks::is_id;
+use fleet_store::queue::asktool::{AskTool, Post};
+use fleet_store::store::caller::Caller;
+use fleet_store::store::text::oneline;
 use std::path::Path;
 use std::process::{Command, Stdio};
 

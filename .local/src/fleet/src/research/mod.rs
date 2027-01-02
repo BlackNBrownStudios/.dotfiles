@@ -60,16 +60,16 @@ struct Ctx {
 
 impl Ctx {
     fn new() -> Result<Ctx, String> {
-        let dir = match crate::env_set("RESEARCH_DIR") {
+        let dir = match fleet_base::env_set("RESEARCH_DIR") {
             Some(d) => PathBuf::from(d),
             None => agent_core::store_write_dir!("research").map_err(|e| format!("{e:#}"))?,
         };
-        let facets_file = crate::env_set("RESEARCH_FACETS").map_or_else(
+        let facets_file = fleet_base::env_set("RESEARCH_FACETS").map_or_else(
             || agent_core::session::home().join(".config/agentctl/research-facets.json"),
             PathBuf::from,
         );
         let map_file =
-            crate::env_set("RESEARCH_MAP").map_or_else(project_map::map_path, PathBuf::from);
+            fleet_base::env_set("RESEARCH_MAP").map_or_else(project_map::map_path, PathBuf::from);
         Ok(Ctx {
             facets_file,
             map_file,
@@ -284,7 +284,7 @@ fn queue(ctx: &Ctx, roster: &Value, id: &str) -> Result<String, ()> {
     );
     let (rc, text) = match out {
         Ok(o) => (
-            crate::rc_of(o.status),
+            fleet_base::rc_of(o.status),
             format!(
                 "{}{}",
                 String::from_utf8_lossy(&o.stdout),
@@ -418,7 +418,7 @@ fn add(ctx: &Ctx, board: &str, text: &str, cause: &str) -> i32 {
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
     ) {
-        Ok(s) => crate::rc_of(s),
+        Ok(s) => fleet_base::rc_of(s),
         Err(_) => 127,
     }
 }

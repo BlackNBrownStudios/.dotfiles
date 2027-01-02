@@ -99,8 +99,8 @@ fn section(out: &mut String, asks: &[&Ask], head: &str, who: fn(&Ask) -> &str) {
             a.id,
             who(a),
             wait(a),
-            crate::text::dash(&a.holds),
-            crate::text::dash(&a.recommend),
+            fleet_base::text::dash(&a.holds),
+            fleet_base::text::dash(&a.recommend),
             cell(&a.question)
         );
     }

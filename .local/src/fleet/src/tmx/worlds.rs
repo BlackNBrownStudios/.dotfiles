@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 /// The manifests' folder: TMUX_SERVERS_DIR, else ~/.config/tmux-servers.
 pub fn dir() -> PathBuf {
-    match crate::env_set("TMUX_SERVERS_DIR") {
+    match fleet_base::env_set("TMUX_SERVERS_DIR") {
         Some(d) => d.into(),
         None => Path::new(&var("HOME")).join(".config/tmux-servers"),
     }

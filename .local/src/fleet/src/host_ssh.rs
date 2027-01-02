@@ -9,9 +9,10 @@
 //!   skipped by every later call of the run (hp-victus, out of memory, kept the link up while its
 //!   command never returned, and held calls 2 to 50 min, 2026-12-10, ar-646)
 
-use crate::{hosts, rc_of};
 use fleet_base::json::Value;
+use fleet_base::rc_of;
 use fleet_base::{status, var};
+use fleet_store::hosts;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

@@ -867,7 +867,7 @@ impl<'a> Pass<'a> {
     /// The file lock the row's start would meet (promote's past_files), empty for none, as for a plan row.
     /// A queue that did not read adds none here: the promote reads it again and refuses.
     fn file_wait(&self, project: &str, row: &Row, x: &Extra, priority: &str) -> String {
-        if x.plan || crate::links_rules::row_plan(&x.brief).is_some() {
+        if x.plan || fleet_store::links_rules::row_plan(&x.brief).is_some() {
             return String::new();
         }
         let task = with_brief(&row_task(row.text), &x.brief);
@@ -1068,7 +1068,7 @@ pub(super) fn load_kinds() -> Result<Kinds, i32> {
     }
     Kinds::load(&file).map_err(|why| {
         say(sys::TOOL, &why);
-        crate::dispatch_conf::EX_CONFIG
+        fleet_store::dispatch_conf::EX_CONFIG
     })
 }
 
@@ -1136,7 +1136,7 @@ fn covered(held: &HashSet<String>, row: [&str; 3], line: &str, dsig: &str) -> bo
 
 /// latest_verdicts over the caller's VERDICTS file, else the store's.
 pub(super) fn latest() -> Result<Vec<Value>, i32> {
-    let file = crate::env_set("VERDICTS").map(PathBuf::from);
+    let file = fleet_base::env_set("VERDICTS").map(PathBuf::from);
     Ok(verbs::latest(file)?
         .iter()
         .filter_map(|l| json::parse(l))

@@ -94,7 +94,7 @@ pub(super) fn watch_keys(w: &Result<triage::WatchReds, String>) -> Result<String
 /// (<key>)" per row and writes nothing; every message goes to stderr. A row whose stamp fails, or whose
 /// key is too long for a cause, stays uncaused, so no pass retires it or files over it by title.
 pub(super) fn backfill(board: &str, dry: bool, rows: &mut [(String, Row)]) {
-    let key_re = Ere::new(crate::board_keys::BOARD_KEY_ERE);
+    let key_re = Ere::new(fleet_store::board_keys::BOARD_KEY_ERE);
     for (scope, r) in rows.iter_mut() {
         if !r.cause.is_empty() {
             continue;
@@ -113,7 +113,7 @@ pub(super) fn backfill(board: &str, dry: bool, rows: &mut [(String, Row)]) {
             say(WRITER, &format!("backfill: no id on {key}"));
             continue;
         };
-        let Some(c) = crate::board_keys::key_cause(&key) else {
+        let Some(c) = fleet_store::board_keys::key_cause(&key) else {
             say(WRITER, &format!("backfill: {key} is too long for a cause"));
             continue;
         };
@@ -151,7 +151,7 @@ pub(super) fn members_unowned(members: &str, board: &[(String, Row)]) -> String 
         .filter_map(|l| l.split_once('\t'))
         .filter(|(_, k)| !k.is_empty())
         .filter(|(_, k)| {
-            let Some(c) = crate::board_keys::key_cause(k) else {
+            let Some(c) = fleet_store::board_keys::key_cause(k) else {
                 return true;
             };
             !board
@@ -381,7 +381,7 @@ fn own_key(c: &Ctx, r: &Row) -> Option<String> {
     let key = Some(&r.origin)
         .filter(|o| *o == WRITER)
         .and_then(|_| reds::cause_key(&r.cause))
-        .filter(|k| crate::board_keys::key_cause(k).as_deref() == Some(r.cause.as_str()))?;
+        .filter(|k| fleet_store::board_keys::key_cause(k).as_deref() == Some(r.cause.as_str()))?;
     r.id()?;
     // only these kinds close on recovery; a lesson row is retro's (src/triage/retro_run.rs retire)
     const KINDS: [&str; 7] = [
@@ -480,7 +480,7 @@ mod tests {
     #[test]
     fn a_member_with_a_row_of_its_own_is_dropped() {
         let key = "check(watch): spend tripped";
-        let c = crate::board_keys::key_cause(key).unwrap();
+        let c = fleet_store::board_keys::key_cause(key).unwrap();
         let mut own = row(key, "- [ ] x");
         own.cause = c;
         own.origin = WRITER.into();

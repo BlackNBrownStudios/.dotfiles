@@ -7,7 +7,7 @@ use std::io::Write;
 
 pub fn run(args: &[String]) -> i32 {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let sys = Sys::over(crate::map_path());
+    let sys = Sys::over(fleet_store::map_path());
     if let ["creds", cmd @ ..] = words.as_slice() {
         if let Some((prog, rest)) = cmd.split_first() {
             let mut c = std::process::Command::new(prog);

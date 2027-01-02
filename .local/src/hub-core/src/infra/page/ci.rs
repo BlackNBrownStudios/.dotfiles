@@ -4,7 +4,7 @@
 //! `pagedraw` and agent-web's `page.js` only draw it.
 
 use agent_core::fmt::{counted, dur_secs, pct};
-use fleet_tools::text::dash;
+use fleet_base::text::dash;
 
 use super::{head, link, pre, state_cell, table_id, Infra, Opts};
 use crate::ci::{Ci, Slot};

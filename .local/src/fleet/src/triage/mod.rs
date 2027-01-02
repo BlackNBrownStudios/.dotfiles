@@ -227,7 +227,7 @@ fn file(kpi: &str, text: &str) -> Result<i32, i32> {
     let k = kpis()?;
     let t = target(&k, kpi)?;
     let mut text = format!("{text} #kpi/{kpi}");
-    if crate::row_tags::tag_of(&text, "size").is_empty() {
+    if fleet_store::row_tags::tag_of(&text, "size").is_empty() {
         text.push_str(" #size/s");
     }
     let detail = improve::check_detail(&t, &conf::get("BENCH_EFFECT_DAYS"));

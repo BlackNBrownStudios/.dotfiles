@@ -147,7 +147,7 @@ fn stage_of(def: &Factory, it: &Value) -> Result<String, String> {
 /// The tools role `name` denies. A role that asks for what a dispatched session cannot be held to is
 /// refused, never run without it.
 fn role_denies(name: &str) -> Result<String, String> {
-    let dir = crate::stage_hold::definition_dir();
+    let dir = fleet_store::stage_hold::definition_dir();
     let roles = dir.parent().unwrap_or(&dir).join("roles");
     // The role's own words, not what a runner's environment around this call gives.
     let mut env = CallEnv::default();

@@ -9,7 +9,7 @@ and a fn that prints `<tool>: <msg>` and gives an exit code each live in one mod
 The homes: the clock is agent-core `now`/`now_secs` and fleet-base `clock::since_epoch` (whole seconds `clock::now`);
 `days_from_civil` is agent-core's lib.rs; `stdout_of` is agent-core's cmd.rs and fleet-base's lib.rs (the same rule, the
 second with the test seam); `$HOME` is agent-core's `paths::home_or_empty` (`home_or_empty_string`) and `session::home`;
-"it ran and exited 0" is fleet-base's `succeeds`; the message and exit code is fleet's `die(tool, code, msg)`.
+"it ran and exited 0" is fleet-base's `succeeds`; the message and exit code is fleet-base's `die(tool, code, msg)`.
 A mtime read (`t.duration_since(UNIX_EPOCH)` on a file's time) is no clock read and is not matched.
 """
 import glob
@@ -88,7 +88,7 @@ RULES = (
     ('home', HOME, {'agent-core/src/paths.rs'},
      '$HOME read and emptied again: call agent_core::paths::home_or_empty or home_or_empty_string'),
     ('succeeds', Succeeds, {'fleet-base/src/lib.rs'}, 'status(..) read only for success: call fleet_base::succeeds'),
-    ('die', DIE, {'fleet/src/lib.rs'}, 'a second die: call crate::die(tool, code, msg)'),
+    ('die', DIE, {'fleet-base/src/lib.rs'}, 'a second die: call fleet_base::die(tool, code, msg)'),
 )
 
 

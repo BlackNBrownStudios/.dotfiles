@@ -1,9 +1,9 @@
 //! Run reservations and the one extra attempt the human may authorize after a stage's limit.
 
 use super::{key_text, stage, stage_route, stuck};
-use crate::queue::asktool::Post;
 use agent_core::factory::Factory;
 use fleet_base::json::Value;
+use fleet_store::queue::asktool::Post;
 
 pub fn next(slug: &str, root: &Value, def: &Factory, target: &str) -> Result<u32, String> {
     let why = match stage_route::next_run(def, target, root) {

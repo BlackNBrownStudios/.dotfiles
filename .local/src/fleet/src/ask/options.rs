@@ -1,6 +1,6 @@
 //! An ask's options as `slug=meaning` specs, as post reads them.
 
-use crate::store::text::oneline;
+use fleet_store::store::text::oneline;
 
 /// Each `slug=meaning` of a pipe-separated option spec as a (slug, meaning) pair, both one line;
 /// Err names the slugs with no meaning, comma-separated.

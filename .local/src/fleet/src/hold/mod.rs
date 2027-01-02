@@ -12,7 +12,7 @@ mod release;
 pub(crate) mod text;
 mod write;
 
-use crate::store::caller::Caller;
+use fleet_store::store::caller::Caller;
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -37,7 +37,7 @@ impl Ctx {
     fn new(root: PathBuf, group: String) -> Ctx {
         Ctx {
             root,
-            proc_root: PathBuf::from(crate::var_or("AGENT_HOLD_PROC", "/proc")),
+            proc_root: PathBuf::from(fleet_base::var_or("AGENT_HOLD_PROC", "/proc")),
             caller: OnceCell::new(),
             group,
         }
@@ -126,17 +126,17 @@ fn need_resource(r: &str) -> Result<(), i32> {
 }
 
 fn oneline(s: &str) -> String {
-    crate::store::text::oneline(s)
+    fleet_store::store::text::oneline(s)
 }
 
 /// Write `pairs` into the hold file under the holds' lock, as fm_set does; exit 1 when it cannot.
 fn fm_set(f: &Path, pairs: &[(&str, &str)]) -> Result<(), i32> {
     let pairs: Vec<_> = pairs
         .iter()
-        .map(|(k, v)| crate::store::set::pair(k, v))
+        .map(|(k, v)| fleet_store::store::set::pair(k, v))
         .collect();
     // gate: none
-    crate::store::set::set_fields(f, &pairs, false)
+    fleet_store::store::set::set_fields(f, &pairs, false)
         .map_err(|e| die(1, format!("fm_set: cannot rewrite {}: {e}", f.display())))
 }
 
@@ -276,7 +276,7 @@ fn release_verb(ctx: &Ctx, rest: &[String]) -> Run {
     let r = rest.first().map_or("", String::as_str);
     if run == Ok(0)
         && (r == "dispatch" || r == "runners" || r.starts_with("runners."))
-        && crate::store::shared(&ctx.root)
+        && fleet_store::store::shared(&ctx.root)
     {
         group::store_fresh();
         group::resume_answers();
@@ -331,7 +331,7 @@ pub fn main(args: &[String]) -> i32 {
     // exits. Before this a release sat uncommitted until the bulk pass, which --now traffic starved
     // for an hour on 2026-12-08, so hold-age stayed red on the lease holder (ar-8390).
     if matches!(verb, "set" | "claim" | "grant" | "lower" | "release") {
-        crate::store::sync_after(&ctx.root);
+        fleet_store::store::sync_after(&ctx.root);
     }
     match run {
         Ok(c) | Err(c) => c,

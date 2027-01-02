@@ -9,9 +9,9 @@ use super::health::{self, Rules};
 use super::pass::Pass;
 use super::{git, tasks};
 use crate::claude_end::claude_end;
-use crate::queue::redclose::{self, Progs};
 use fleet_base::ere;
 use fleet_base::json;
+use fleet_store::queue::redclose::{self, Progs};
 use std::path::Path;
 
 /// `read -r` of `n` fields from the first line of `s`, split on the `sep` characters as bash splits

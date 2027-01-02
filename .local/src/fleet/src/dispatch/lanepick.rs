@@ -14,11 +14,11 @@ use super::walkload::RowHead;
 use super::{key_text, launch, stage_worker};
 use crate::ask::sys::Opt;
 use crate::dispatch_constants::WORKER_PULL_SECS;
-use crate::queue::store::headline;
-use crate::row_tags;
-use crate::said::say;
 use fleet_base::call::need;
 use fleet_base::json::{self, Value};
+use fleet_base::said::say;
+use fleet_store::queue::store::headline;
+use fleet_store::row_tags;
 
 const NO_KEY: i32 = 3; // mechanism: model-lane classify's exit for a missing gateway key
 
@@ -147,7 +147,7 @@ fn classify(slug: &str, words: &[String]) -> Option<Value> {
 
 /// The round of picks' dir (PICK_SHARE, start_round_pick), None with no round open.
 fn round_dir() -> Option<String> {
-    crate::env_set("PICK_SHARE")
+    fleet_base::env_set("PICK_SHARE")
 }
 
 /// The slugs of the first `n` items, one JSON object a line.
@@ -279,7 +279,7 @@ pub(super) fn log(slug: &str, it: &Value, run: &Run, verdict: &Value) {
 /// The same run, under its id, in the worker's own log. Why: the log reaches a
 /// peer only on the store's 15-minute bulk pass (agent.attributes), and a close on the worker before that
 /// pass had no run to rate (ar-13252). The union merge brings the two rows together and every reader
-/// folds them by id (crate::lane_runs). Carrying the whole log in each start's push instead is the blob
+/// folds them by id (fleet_store::lane_runs). Carrying the whole log in each start's push instead is the blob
 /// growth ar-12658 removed.
 fn log_on_worker(slug: &str, host: &str, words: &[&str], id: &str) {
     let secs = WORKER_PULL_SECS.to_string();

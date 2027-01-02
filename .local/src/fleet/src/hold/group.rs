@@ -5,8 +5,8 @@
 //! nothing said which had read it (2026-12-28).
 
 use super::{expired, field, hold_root, release, write, Ctx};
-use crate::hosts;
-use crate::kept::Tool;
+use fleet_base::kept::Tool;
+use fleet_store::hosts;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 

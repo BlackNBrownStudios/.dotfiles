@@ -303,7 +303,7 @@ pub fn pending_wakes(tx: &str, since: &str, now: f64) -> Vec<String> {
         NO_START
     };
     let mut book = Book::default();
-    let vals = crate::text::records(tx)
+    let vals = fleet_base::text::records(tx)
         .filter(|l| {
             MARKS.iter().any(|m| l.contains(m)) && !l.starts_with("{\"type\":\"api-request")
         })
@@ -341,7 +341,7 @@ pub fn pending_wakes(tx: &str, since: &str, now: f64) -> Vec<String> {
 pub fn wake_phrase(wakes: &str) -> Option<String> {
     let mut first: Option<String> = None;
     let mut n = 0;
-    for line in crate::text::records(wakes) {
+    for line in fleet_base::text::records(wakes) {
         let mut f = line.splitn(3, '\t');
         let (kind, id, at) = (
             f.next().unwrap_or(""),

@@ -8,10 +8,10 @@ use super::upsert::Row;
 use super::WRITER;
 use crate::bench::findings_text::field as col;
 use crate::bench::native::reds;
-use crate::board_keys::key_cause;
 use agent_core::sheet_rows::row_id;
 use fleet_base::clock::jq_epoch;
 use fleet_base::json::{self, Value};
+use fleet_store::board_keys::key_cause;
 use std::collections::{HashMap, HashSet};
 
 /// The title prefix of a firing alert's red.

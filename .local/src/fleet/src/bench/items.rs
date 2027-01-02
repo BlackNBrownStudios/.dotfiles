@@ -3,9 +3,9 @@
 //! those PRs. The one home of those rules.
 
 pub use crate::lost_closes::landed;
-use crate::queue;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::queue;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 

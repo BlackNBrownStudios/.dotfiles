@@ -24,10 +24,10 @@ use super::routing::{agent, Pass, Router};
 use super::stack::{cut_dir, stack_dir, stacked_pr};
 use super::startrows::item_units;
 use super::{key_text, sys, worker};
-use crate::queue::hold::has_word;
 use agent_core::fmt::noun;
 use fleet_base::call::{emit, say, Call};
 use fleet_base::json::{self, Value};
+use fleet_store::queue::hold::has_word;
 use std::collections::BTreeMap;
 use std::path::Path;
 

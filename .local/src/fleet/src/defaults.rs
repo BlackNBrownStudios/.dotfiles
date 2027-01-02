@@ -1,8 +1,8 @@
 //! A tool's defaults.conf, one KEY=value a line, each with its why, under the env: how fleet-shepherd
 //! (shepherd/conf.rs), fleet-sessions (sessions/conf.rs) and fleet-triage (triage/asks.rs) read theirs.
 
-use crate::env_set;
 use agent_core::paths;
+use fleet_base::env_set;
 use std::path::PathBuf;
 
 /// The close timer both close readers share, fleet-sessions' close verdict (sessions/close.rs) and the

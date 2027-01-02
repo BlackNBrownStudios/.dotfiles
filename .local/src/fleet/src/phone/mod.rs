@@ -14,8 +14,7 @@ mod setup;
 #[cfg(test)]
 mod tests;
 
-use crate::{rc_of, var_or};
-use fleet_base::var;
+use fleet_base::{rc_of, var, var_or};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -74,7 +73,7 @@ fn pick<'a>(all: &'a [Bin], wanted: &[String]) -> Result<Vec<&'a Bin>, String> {
 }
 
 fn fail(msg: &str) -> i32 {
-    crate::die("phone-bins", 1, msg)
+    fleet_base::die("phone-bins", 1, msg)
 }
 
 /// `PATH` for the build: a non-interactive ssh run has no login profile, so rustup's bin dir may be missing.

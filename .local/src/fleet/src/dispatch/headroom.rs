@@ -536,8 +536,9 @@ fn write_op(c: &Call) -> Result<i32, String> {
     }
     let push = c.flag("--push").unwrap_or("");
     if !push.is_empty() {
-        let roster = crate::hosts::roster_text();
-        let peers = crate::hosts::but(&json::values(&roster), &crate::hosts::this_host());
+        let roster = fleet_store::hosts::roster_text();
+        let peers =
+            fleet_store::hosts::but(&json::values(&roster), &fleet_store::hosts::this_host());
         std::thread::scope(|s| {
             for h in &peers {
                 let (roster, body) = (&roster, &body);

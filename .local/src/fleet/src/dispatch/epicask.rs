@@ -14,11 +14,11 @@ use super::op::text_out;
 use super::stuck::ask_post;
 use super::sys::{self, TOOL};
 use crate::ask::post::ASK_ID;
-use crate::queue::asktool::Post;
-use crate::queue::story::project_board;
 use agent_core::asks::{files, root, Ask, Scope};
 use fleet_base::call::say;
 use fleet_base::json::Value;
+use fleet_store::queue::asktool::Post;
+use fleet_store::queue::story::project_board;
 use std::path::Path;
 
 /// The spent ask over the last try `slug` of a landed epic's verify, its new ask's id printed (reapepics.rs, once

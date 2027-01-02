@@ -3,9 +3,9 @@
 //! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
 use super::state;
-use crate::store::{drop, set};
 use agent_core::asks::{find, Ask};
 use fleet_base::clock;
+use fleet_store::store::{drop, set};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -184,7 +184,7 @@ pub fn mem0(args: &[&str], o: &Opt) -> Ran {
 /// (DISPATCH_PROMOTE_WAKE, else the notes state's board.changed), which fleet-promote.path watches, so the board
 /// rows it readies are promoted now. Best effort, as the wake is.
 pub fn dispatch_release_wake(why: &str) {
-    crate::wake_signal::wake(why);
+    fleet_store::wake_signal::wake(why);
     let f = agent_core::paths::state_dir("DISPATCH_PROMOTE_WAKE", "notes/board.changed");
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -313,7 +313,7 @@ impl Ctx {
             ("JUDGE_HARD_STOPS", judge_words("HARD_STOPS")),
             ("JUDGE_HUMAN_CRITERIA", judge_words("HUMAN_CRITERIA")),
             ("JUDGE_LEVELS", judge_words("LEVELS")),
-            ("FLEET_HOST", crate::hosts::this_host()),
+            ("FLEET_HOST", fleet_store::hosts::this_host()),
             (
                 "AGENTCTL_CALLS",
                 crate::calls::path().to_string_lossy().into_owned(),

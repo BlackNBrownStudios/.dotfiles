@@ -4,7 +4,7 @@
 //! the popup's `open` where to go once it closes.
 
 use super::{land, tm};
-use crate::var_or;
+use fleet_base::var_or;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -24,7 +24,7 @@ fn conf() -> Conf {
         session: "scratch".into(),
         to: "lab".into(),
         cmd: "claude-acct run".into(),
-        handoff: crate::env_set("SCRATCH_HANDOFF")
+        handoff: fleet_base::env_set("SCRATCH_HANDOFF")
             .map(PathBuf::from)
             .unwrap_or_else(|| tm::state("scratch-handoff")),
         exit_secs: var_or("SCRATCH_EXIT_TIMEOUT", "10"),
@@ -32,7 +32,7 @@ fn conf() -> Conf {
 }
 
 fn fail(msg: &str) -> i32 {
-    crate::die("tmx scratch", 1, msg)
+    fleet_base::die("tmx scratch", 1, msg)
 }
 
 /// open [dir]: attach the scratch (made in `dir` when new); once it closes on a send, go there.

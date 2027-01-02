@@ -2,9 +2,9 @@
 //! the hour's moves and starts.
 
 use super::runnow::slurp;
-use crate::queue::rowtries::{failed_since_clear, tries_left};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::rowtries::{failed_since_clear, tries_left};
 
 fn verdict_is(v: &Value, word: &str) -> bool {
     v.at("verdict").as_str() == Some(word)

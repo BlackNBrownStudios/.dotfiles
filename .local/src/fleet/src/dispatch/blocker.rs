@@ -6,10 +6,10 @@
 
 use super::adopt::row_key;
 use super::{key_text, sys};
-use crate::queue::board::{self, NOTES};
-use crate::queue::gatetag::Gate;
 use agent_core::forge::remote::url_repo;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::board::{self, NOTES};
+use fleet_store::queue::gatetag::Gate;
 
 /// What PR `pr`, which `it` records or returned with, waits on while that is open: the word of `it`'s
 /// `after:`, else the `#gate` of its row, else the kept item's. None on GitHub, for a `pr:` of several PRs,

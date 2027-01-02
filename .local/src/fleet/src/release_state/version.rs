@@ -39,7 +39,7 @@ pub fn tags_since(reg: &Registry, proj: &str) -> Vec<String> {
     let Some(s) = scope::tag_scope(reg, proj) else {
         return Vec::new();
     };
-    let since = crate::env_set("RELEASE_NOTES_SINCE")
+    let since = fleet_base::env_set("RELEASE_NOTES_SINCE")
         .unwrap_or_else(|| super::RELEASE_NOTES_SINCE.to_string());
     tags::tags_since(&s.repo, proj, s.scoped, &s.glob, &since)
         .iter()

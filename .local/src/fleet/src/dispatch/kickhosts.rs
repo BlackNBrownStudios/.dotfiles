@@ -28,7 +28,7 @@ pub fn remote_open(pass: &mut Pass) -> Result<i32, String> {
 /// build leave the last one, whose age the bar names (rc 1).
 pub fn hosts_write(pass: &mut Pass, arg: &str) -> Result<i32, String> {
     let snap =
-        crate::env_set("HOSTS_SNAP").unwrap_or_else(|| format!("{}/hosts.json", sys::state()));
+        fleet_base::env_set("HOSTS_SNAP").unwrap_or_else(|| format!("{}/hosts.json", sys::state()));
     let snap = Path::new(&snap);
     if let Some(dir) = snap.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -90,7 +90,7 @@ fn fails_text(fails: Value) -> String {
 /// when they do not build, which is said. With no queue (the snapshot's), stuck is null.
 fn host_rows(pass: &mut Pass, queue: &str, fails: &str) -> Result<String, String> {
     let me = pass.fleet_host.clone();
-    let listed = crate::hosts::roster()
+    let listed = fleet_store::hosts::roster()
         .iter()
         .any(|r| r.str_at("name") == me);
     let own = if listed {
@@ -159,7 +159,7 @@ fn host_fails(pass: &Pass) -> Value {
 /// the probe's, when headroom is unread. Nothing on a machine that does not hold the lease. The figures and the
 /// why are the holder-row op (hosts.rs), from the pass's headroom and, only when that held nothing, machine_why.
 fn holder_row(pass: &mut Pass, fails: &str) -> Result<String, String> {
-    if !crate::hosts::lease_held() {
+    if !fleet_store::hosts::lease_held() {
         return Ok(String::new());
     }
     let headroom = Path::new(&pass.pace.headroom);

@@ -120,7 +120,7 @@ pub fn cli(args: &[String]) -> i32 {
         Err(why) => {
             eprintln!("release-cut: {why}");
             if !dry {
-                crate::proof::runner_outcome("STALLED", &why);
+                fleet_store::proof::runner_outcome("STALLED", &why);
             }
             return 1;
         }
@@ -140,7 +140,7 @@ impl Cut {
             state: env_path("RELEASE_CUT_STATE")
                 .or_else(|| env_path("AGENTCTL_INBOX"))
                 .unwrap_or_else(|| home_state("agentctl/release-window")),
-            now: crate::var_or(
+            now: fleet_base::var_or(
                 "RELEASE_CUT_NOW",
                 &fleet_base::clock::local_minute(fleet_base::clock::now()),
             ),
@@ -191,7 +191,7 @@ impl Cut {
             eprintln!("release-cut: {e}");
             self.fail("cannot read the off switch (notes projects --switches): no project is cut while it is unknown");
             self.notify("offswitch", "release-cut holds every cut", "notes projects --switches failed, so which projects are off (#dispatch/off) is unknown: no project is cut until it reads");
-            crate::proof::runner_outcome("STALLED", "cannot read the off switch (notes projects --switches)");
+            fleet_store::proof::runner_outcome("STALLED", "cannot read the off switch (notes projects --switches)");
             1
         })?;
         let mut names: Vec<&String> = conf.entries().iter().map(|(k, _)| k).collect();
@@ -282,15 +282,18 @@ impl Cut {
             summary = format!("dry run: {summary}");
         }
         if self.failed > 0 {
-            crate::proof::runner_outcome("STALLED", &format!("{} failed; {summary}", self.failed));
+            fleet_store::proof::runner_outcome(
+                "STALLED",
+                &format!("{} failed; {summary}", self.failed),
+            );
             1
         } else if self.deferred > 0 {
             let d = self.deferred;
-            crate::proof::runner_outcome("BLOCKED", &format!("the GitHub App's budget is spent: gh deferred {d} step(s) to the next pass; {summary}"));
+            fleet_store::proof::runner_outcome("BLOCKED", &format!("the GitHub App's budget is spent: gh deferred {d} step(s) to the next pass; {summary}"));
             75
         } else {
             let worked = self.dispatched + self.filed > 0;
-            crate::proof::runner_outcome(if worked { "WORKED" } else { "NOOP" }, &summary);
+            fleet_store::proof::runner_outcome(if worked { "WORKED" } else { "NOOP" }, &summary);
             0
         }
     }
@@ -302,7 +305,7 @@ impl Cut {
     /// Print MSG and keep it in activity.log (a dry run keeps nothing).
     fn log(&self, msg: &str) {
         self.record(msg);
-        crate::text::say(format!("{msg}\n"));
+        fleet_base::text::say(format!("{msg}\n"));
     }
 
     fn record(&self, msg: &str) {
@@ -362,14 +365,14 @@ impl Cut {
         let line = self
             .forge_err
             .lines()
-            .find(|l| !l.chars().all(crate::text::is_space));
+            .find(|l| !l.chars().all(fleet_base::text::is_space));
         line.map_or(String::new(), |l| format!("; the forge said: {l}"))
     }
 
     /// Stop the pass, STALLED: the exit.
     fn stall(&mut self, why: &str) -> i32 {
         self.fail(why);
-        crate::proof::runner_outcome("STALLED", why);
+        fleet_store::proof::runner_outcome("STALLED", why);
         1
     }
 
@@ -419,11 +422,11 @@ fn say(msg: &str) {
     }
     let prefix = fleet_base::var("SAY_PREFIX");
     if fleet_base::var("SAY_COLOR") == "1" {
-        crate::text::say(format!("\x1b[1;36m==>\x1b[0m {msg}\n"));
+        fleet_base::text::say(format!("\x1b[1;36m==>\x1b[0m {msg}\n"));
     } else if !prefix.is_empty() {
         eprintln!("{prefix}: {msg}");
     } else {
-        crate::text::say(format!("{msg}\n"));
+        fleet_base::text::say(format!("{msg}\n"));
     }
 }
 

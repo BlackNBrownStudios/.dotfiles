@@ -57,7 +57,7 @@ pub(super) fn stages(roots: Option<&[String]>, c: &Ctx, r: &mut Report) {
     };
     // The checker built beside this binary, as the bash ran the one beside itself: a PATH one may be
     // another checkout's.
-    let stage_check = crate::env_set("STAGE_CHECK").unwrap_or_else(|| {
+    let stage_check = fleet_base::env_set("STAGE_CHECK").unwrap_or_else(|| {
         fleet_base::checkout::own_exe()
             .map(|me| {
                 me.with_file_name("project-stage-check")
@@ -162,7 +162,7 @@ pub(super) fn lab_stage(c: &Ctx, d: &Path) -> Option<String> {
     let text = std::fs::read_to_string(page).unwrap_or_default();
     let ladder: Vec<&str> = c.ladder.iter().map(String::as_str).collect();
     Some(
-        crate::text::head_tag(&text, &ladder)
+        fleet_base::text::head_tag(&text, &ladder)
             .unwrap_or("")
             .to_string(),
     )

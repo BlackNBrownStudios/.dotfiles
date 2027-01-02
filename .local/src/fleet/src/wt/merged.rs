@@ -127,7 +127,7 @@ pub fn merged_pr_heads(dir: &str, branch: &str, scan: &Scan) -> Vec<String> {
             dir,
             &Hosts::from_env(),
             &remote::state_dir(),
-            &crate::map_path(),
+            &fleet_store::map_path(),
         );
         if let Some(key) = key {
             let (heads, _) = store_heads(

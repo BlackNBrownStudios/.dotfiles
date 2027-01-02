@@ -17,7 +17,7 @@ const BRANCHES: [&str; 10] = [
 /// front matter, which ends at its first `---`.
 pub fn queue_twins(queue: &Path) -> Vec<String> {
     let mut files = Vec::new();
-    for state in crate::queue::store::ACTIVE {
+    for state in fleet_store::queue::store::ACTIVE {
         let Ok(rd) = std::fs::read_dir(queue.join(state)) else {
             continue;
         };

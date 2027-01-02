@@ -6,9 +6,9 @@
 //! The caps a call runs on come from its environment ([`Caps::read`]: BUDGET_CALL_USD,
 //! BUDGET_DAY_USD, MAX_CALLS_HOUR), an empty one read as unset, else the DEFAULT_* below.
 
-use crate::proof::{self, Env};
 use fleet_base::clock::today;
 use fleet_base::json;
+use fleet_store::proof::{self, Env};
 use std::path::PathBuf;
 
 /// The most one print call may spend: claude's --max-budget-usd.

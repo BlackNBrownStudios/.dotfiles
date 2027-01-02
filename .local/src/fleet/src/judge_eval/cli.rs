@@ -7,9 +7,9 @@
 use super::collect::{collect, registry};
 use super::score::{tern, Build, Params, Sources};
 use super::{ask, calls_json, kpi, text, Confs, TOOL};
-use crate::said::say;
 use fleet_base::call::answer;
 use fleet_base::json::Value;
+use fleet_base::said::say;
 
 /// What `--help` prints.
 const HELP: &str = include_str!("help.txt");
@@ -47,7 +47,7 @@ fn params(src: Vec<(String, String)>, nverdicts: usize) -> Result<Params, String
         .parse()
         .map_err(|_| "could not read agent-ask's settings".to_string())?;
     let env = crate::ask::sys::Env::load(crate::ask::sys::CONF)?;
-    let say_rule = &mut |e: String| crate::said::say("agent-ask", &e);
+    let say_rule = &mut |e: String| fleet_base::said::say("agent-ask", &e);
     let live = crate::ask::delay::live_with(&env, &crate::ask::delay::demoted(&env), say_rule)
         .delay
         .iter()
@@ -116,7 +116,7 @@ pub fn report_json(dir: &std::path::Path) -> Result<String, String> {
     let confs = Confs::at(dir);
     let src = registry(&confs);
     let agents: Vec<String> = src.iter().map(|(l, _)| l.clone()).collect();
-    let (read, said) = crate::said::kept(|| load(&confs, src, &agents, VERDICTS));
+    let (read, said) = fleet_base::said::kept(|| load(&confs, src, &agents, VERDICTS));
     let (p, sources) = read.map_err(|(_, e)| {
         // On a report that reads, what judge-eval said stays unshown, as the child's stderr was.
         std::iter::once(e.replace('\n', ": "))
@@ -133,7 +133,7 @@ pub fn report_json(dir: &std::path::Path) -> Result<String, String> {
 /// hub-core's lane page shows in process.
 pub fn prompts_page(dir: &std::path::Path, lane: &str) -> (String, Vec<String>) {
     let ((page, mut errors), said) =
-        crate::said::kept(|| super::prompts::page(&Confs::at(dir), lane));
+        fleet_base::said::kept(|| super::prompts::page(&Confs::at(dir), lane));
     if !errors.is_empty() {
         errors.extend(said); // a page with a problem shows what else judge-eval said, as its stderr did
     }

@@ -370,7 +370,7 @@ impl Run<'_> {
                 return Err(rc);
             }
         }
-        let title = title_of(&crate::queue::store::headline(it));
+        let title = title_of(&fleet_store::queue::store::headline(it));
         let trailer = format!("Direct: {}", self.drc);
         if git(&[NO_HOOKS, &["commit", "-q", "-m", &title, "-m", &trailer]].concat()) != 0 {
             return Err(self.back("the commit failed"));

@@ -12,7 +12,7 @@ const HELD: Stop = Stop::Exit(6);
 fn stamp() -> String {
     format!(
         "agent-queue set ship headless_land=0123456789abcdef {} red main",
-        crate::hosts::short_name()
+        fleet_store::hosts::short_name()
     )
 }
 

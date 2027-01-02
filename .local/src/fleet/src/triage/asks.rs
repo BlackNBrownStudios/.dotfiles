@@ -297,7 +297,7 @@ fn words(s: &Set, a: &Spent, fam: &str) -> (String, String, &'static str, String
         )
     } else {
         let cap = a.capability;
-        let again = if crate::board_keys::owned_route(a.route) {
+        let again = if fleet_store::board_keys::owned_route(a.route) {
             "only once it clears and trips again".to_string()
         } else {
             format!("once their {days}-day window ages out")

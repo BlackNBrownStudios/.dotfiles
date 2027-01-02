@@ -8,10 +8,10 @@
 
 use super::op::{lines, Ops};
 use super::sys;
-use crate::hosts;
-use crate::queue::add::queue_dir;
 use fleet_base::call::{need, Call};
 use fleet_base::json::{self, Value};
+use fleet_store::hosts;
+use fleet_store::queue::add::queue_dir;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -117,8 +117,12 @@ fn worker_sessions(items: &[Value], me: &str) -> Vec<(String, String)> {
             let (host, session) = (f("host"), f("session"));
             let (server, sess) = session.split_once(':')?;
             let held = f("state") != "queued" && f("mode") != "job";
-            (held && !host.is_empty() && host != me && crate::word(server) && crate::word(sess))
-                .then(|| (host.to_owned(), session.to_owned()))
+            (held
+                && !host.is_empty()
+                && host != me
+                && fleet_base::word(server)
+                && fleet_base::word(sess))
+            .then(|| (host.to_owned(), session.to_owned()))
         })
         .collect();
     out.sort();

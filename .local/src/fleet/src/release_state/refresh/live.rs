@@ -58,7 +58,7 @@ fn k8s(k: &Value) -> Value {
         format!("{{.spec.template.spec.containers[?(@.name==\"{ctr}\")].image}}")
     };
     let jp = format!("jsonpath={image}{{\"\\t\"}}{{.status.readyReplicas}}");
-    let kubectl = crate::var_or("KUBECTL", "kubectl");
+    let kubectl = fleet_base::var_or("KUBECTL", "kubectl");
     let mut c = tags::probe(&kubectl);
     c.args([
         "--context",

@@ -5,7 +5,7 @@
 //! apps/github-runner-exporter/fleet-read-rbac.yaml there), never an admin one; elsewhere it is
 //! kubectl's own (`$KUBECONFIG`, else `~/.kube/config`).
 
-use crate::var_or;
+use fleet_base::var_or;
 
 /// The kubeconfig to read home-k3s with under `home`: `$FLEET_KUBECONFIG_SCOPED` (else
 /// `~/.config/schedules-sync/kubeconfig`) when it is readable, else kubectl's own.

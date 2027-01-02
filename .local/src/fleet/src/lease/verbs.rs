@@ -17,7 +17,7 @@ fn config(rel: &str) -> String {
     let home = agent_core::session::home().display().to_string();
     format!(
         "{}/{rel}",
-        crate::var_or("XDG_CONFIG_HOME", &format!("{home}/.config"))
+        fleet_base::var_or("XDG_CONFIG_HOME", &format!("{home}/.config"))
     )
 }
 
@@ -25,7 +25,7 @@ fn config(rel: &str) -> String {
 /// (content: the private overlay's agentctl/lease-homes). Nothing reads it to move the lease: it says
 /// which machines must stay ready to be pinned (fleet-node peers --homes) and log in to each other.
 pub(super) fn homes() -> i32 {
-    let file = crate::var_or("FLEET_LEASE_HOMES_FILE", &config("agentctl/lease-homes"));
+    let file = fleet_base::var_or("FLEET_LEASE_HOMES_FILE", &config("agentctl/lease-homes"));
     let text = std::fs::read_to_string(file).unwrap_or_default();
     for l in text.lines() {
         let w: String = l
@@ -94,7 +94,7 @@ impl Lease {
                 .iter()
                 .map(|n| format!("agentctl@{n}.service")),
         );
-        let dir = PathBuf::from(crate::var_or(
+        let dir = PathBuf::from(fleet_base::var_or(
             "FLEET_LEASE_UNIT_DIR",
             &config("systemd/user"),
         ));
@@ -177,7 +177,7 @@ impl Lease {
             // `.holder` file naming who pushed it. A set with none is this machine's own, from a tenure it
             // no longer holds, and every reader here would show its frozen verdicts as current (ar-7981).
             let home = agent_core::session::home().display().to_string();
-            let state = PathBuf::from(crate::var_or(
+            let state = PathBuf::from(fleet_base::var_or(
                 "SENTINEL_STATE",
                 &format!("{home}/.local/state/watch-companion"),
             ));
@@ -230,8 +230,8 @@ impl Lease {
         } else {
             "backup"
         };
-        let notify = crate::env_set("FLEET_LEASE_NOTIFY").unwrap_or_else(|| {
-            crate::which("agent-notify").map_or_else(
+        let notify = fleet_base::env_set("FLEET_LEASE_NOTIFY").unwrap_or_else(|| {
+            fleet_base::which("agent-notify").map_or_else(
                 || {
                     format!(
                         "{}/.local/bin/agent-notify",
@@ -806,11 +806,11 @@ fn renew_on(h: &str, me: &str) {
         c.arg("renew");
         c
     } else {
-        let mut c = Command::new(crate::hosts::host_run());
+        let mut c = Command::new(fleet_store::hosts::host_run());
         c.args([h, "fleet-lease", "renew"]).env("FLEET_HOST", me);
         c
     };
-    let rc = fleet_base::status(&mut run).map_or(127, crate::rc_of);
+    let rc = fleet_base::status(&mut run).map_or(127, fleet_base::rc_of);
     if rc == 0 {
         println!("fleet-lease: renewed on {h}");
     } else {

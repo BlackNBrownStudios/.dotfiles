@@ -151,8 +151,8 @@ fn set_enabled(env: &Env, name: &str, want: &str) -> Result<(), String> {
     }
     let s = &env.settings;
     if !s.has(&key) {
-        let reg =
-            crate::env_set("SETTINGS_REGISTRY").unwrap_or_else(|| "the settings registry".into());
+        let reg = fleet_base::env_set("SETTINGS_REGISTRY")
+            .unwrap_or_else(|| "the settings registry".into());
         return Err(format!(
             "{key} is not a setting: {reg} cannot be read, or has no runner conf"
         ));
@@ -282,7 +282,7 @@ pub(crate) fn logs(env: &Env, args: &[String]) -> i32 {
 
 /// One `budget` row from the conf's budget keys and calls.jsonl; None for a name with no keys and no
 /// call today, which never calls a model.
-fn budget_row(benv: &crate::proof::Env, name: &str) -> Option<String> {
+fn budget_row(benv: &fleet_store::proof::Env, name: &str) -> Option<String> {
     use crate::budget;
     let caps = budget::Caps::of_conf(name);
     let (usd, calls) = budget::spent(name);
@@ -306,7 +306,7 @@ fn budget_row(benv: &crate::proof::Env, name: &str) -> Option<String> {
 /// `budget [NAME raise USD [CALLS]]`: spend against each runner's caps today, or lift one runner's
 /// day (and hour) cap for the rest of today; a raise adds to what is already raised today.
 pub(crate) fn budget(env: &Env, args: &[String]) -> i32 {
-    let benv = crate::proof::Env::from_env();
+    let benv = fleet_store::proof::Env::from_env();
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let Some((name, rest)) = a.split_first() else {
         println!(

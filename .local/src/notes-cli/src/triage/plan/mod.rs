@@ -84,7 +84,7 @@ struct Plan {
     cmd: Vec<String>,
     /// The notes binary every write goes through (a test's stub).
     notes: String,
-    env: fleet::proof::Env,
+    env: fleet_store::proof::Env,
     reasons: Option<Vec<Reason>>,
     reg: Option<project_map::Registry>,
     types: String,
@@ -114,7 +114,7 @@ pub(crate) fn run(a: &Args) -> i32 {
         prompt: agent_core::paths::expand_home(&a.prompt),
         cmd: words("INBOX_PLAN_CMD", "agentctl-run --agent inbox-plan"),
         notes: NOTES.into(),
-        env: fleet::proof::Env::from_env(),
+        env: fleet_store::proof::Env::from_env(),
         reasons: crate::reasons::load().ok(),
         reg: project_map::Registry::load(),
         ..Plan::default()
@@ -126,7 +126,7 @@ impl Plan {
     fn main(&mut self, a: &Args) -> i32 {
         let Some(board) = self.read_board() else {
             if !a.kick && !self.dry && !self.backfill {
-                fleet::proof::report(&self.env, &self.name, "FAILED", "", &self.whys);
+                fleet_store::proof::report(&self.env, &self.name, "FAILED", "", &self.whys);
             }
             return 1;
         };
@@ -190,7 +190,7 @@ impl Plan {
         } else {
             summary
         };
-        fleet::proof::report(&self.env, &self.name, verdict, &summary, &self.whys);
+        fleet_store::proof::report(&self.env, &self.name, verdict, &summary, &self.whys);
         self.report(&format!("detail={summary}"));
         rc
     }

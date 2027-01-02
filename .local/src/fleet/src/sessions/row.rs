@@ -181,7 +181,7 @@ fn but_last(s: &str) -> &str {
 }
 
 fn ids(text: &str) -> Vec<String> {
-    crate::text::records(text)
+    fleet_base::text::records(text)
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect()
@@ -219,7 +219,8 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
         .collect();
     let server = r.target.split('/').next().unwrap_or("");
     let pane = format!("{server}/{}", r.pane);
-    let heavy = r.local && !r.pane.is_empty() && crate::text::records(&p.heavy).any(|l| l == pane);
+    let heavy =
+        r.local && !r.pane.is_empty() && fleet_base::text::records(&p.heavy).any(|l| l == pane);
     let ran = item.clone(); // the handoff below rewrites `item` to moved:, which names no runs
     if let Some(line) = items::handoff_of(&p.hand, &item, asks, home) {
         let (ask, doc) = line.split_once('\t').unwrap_or((&line, ""));

@@ -139,7 +139,7 @@ pub(crate) fn computed(get: &dyn Fn(&str) -> Option<String>, lan: bool) -> Compu
             "service.name={}",
             or("CLAUDE_TELEMETRY_SERVICE", "claude-code")
         );
-        let host = format!("host.name={}", crate::hosts::host_name());
+        let host = format!("host.name={}", fleet_store::hosts::host_name());
         let runner = format!(
             "agentctl.runner={}",
             get("AGENTCTL_NAME").unwrap_or_default()
@@ -343,7 +343,7 @@ pub fn run(args: &[String]) -> i32 {
             let get = |k: &str| std::env::var(k).ok();
             let c = computed(&get, home_answers(&agent_core::session::home()));
             let exe = fleet_base::checkout::own_exe().unwrap_or_else(|_| "agent-core".into());
-            crate::out(&env_text(&c, &exe.to_string_lossy()));
+            fleet_base::out(&env_text(&c, &exe.to_string_lossy()));
             return 0;
         }
         ["launch", current, item, dir] => launch(current, item, &project_of(dir)),
@@ -517,7 +517,7 @@ mod tests {
             Some("1000"),
             "a launch-time interval wins"
         );
-        let host = crate::hosts::host_name();
+        let host = fleet_store::hosts::host_name();
         assert_eq!(
             v("OTEL_RESOURCE_ATTRIBUTES").unwrap(),
             format!("deployment.environment=lab,service.name=claude-code,host.name={host},agentctl.runner=shepherd")

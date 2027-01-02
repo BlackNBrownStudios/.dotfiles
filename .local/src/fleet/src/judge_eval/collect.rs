@@ -6,8 +6,8 @@
 
 use super::score::Sources;
 use super::{calls_of, calls_where_here, every_node, lane_shas, Confs, TOOL};
-use crate::said::say;
 use fleet_base::json::{tsv_escape, Value};
+use fleet_base::said::say;
 use std::collections::{HashMap, HashSet};
 use std::process::{Command, Stdio};
 
@@ -22,7 +22,7 @@ const KEPT_ACTIONS: [&str; 6] = ["filed", "planned", "edited", "dropped", "rehom
 
 /// The words of a command an env var may override, the default when it is unset or empty.
 fn cmd_words(var: &str, default: &str) -> Vec<String> {
-    let v = crate::env_set(var).unwrap_or_else(|| default.to_string());
+    let v = fleet_base::env_set(var).unwrap_or_else(|| default.to_string());
     v.split_whitespace().map(str::to_string).collect()
 }
 
@@ -30,14 +30,14 @@ fn cmd_words(var: &str, default: &str) -> Vec<String> {
 /// fleet-host-run. A lease holder and a peer run only `judge-eval calls`, which reads no other
 /// machine, so a read never recurses.
 fn hop_cmd() -> Vec<String> {
-    cmd_words("JUDGE_EVAL_PEER_RUN", &crate::hosts::host_run())
+    cmd_words("JUDGE_EVAL_PEER_RUN", &fleet_store::hosts::host_run())
 }
 
 /// The findings record's one reader (`review-findings`): its reviewers are the review-fixed lanes,
 /// and `label` scores them. JUDGE_EVAL_REVIEW_CMD is one executable path: an override with
 /// arguments goes in a wrapper script.
 fn review_cmd() -> String {
-    crate::env_set("JUDGE_EVAL_REVIEW_CMD").unwrap_or_else(|| {
+    fleet_base::env_set("JUDGE_EVAL_REVIEW_CMD").unwrap_or_else(|| {
         fleet_base::checkout::local()
             .map(|l| l.join("bin/review-findings").display().to_string())
             .unwrap_or_else(|_| "review-findings".into())
@@ -107,7 +107,7 @@ pub(crate) fn registry(confs: &Confs) -> Vec<(String, String)> {
 /// Why a read on `host` came back empty: ssh's own failure (exit 255) named by its one reader, any
 /// other the host's own first line.
 fn hop_why(host: &str, r: &Ran) -> String {
-    use crate::hosts::{agent_state, ssh_why, Cfg, SSH_LOST};
+    use fleet_store::hosts::{agent_state, ssh_why, Cfg, SSH_LOST};
     let lost = r.rc == Some(SSH_LOST);
     let why = if lost {
         ssh_why(host, &r.err, &Cfg::from_env().group, agent_state).0
@@ -149,7 +149,7 @@ fn peer_calls(every: &[String]) -> (Value, Vec<Value>) {
     let (mut read, mut unread, mut calls) = (Vec::new(), Vec::new(), Vec::new());
     let lanes = every.join(" ");
     // The roster: JUDGE_EVAL_PEERS (a command with its words, a test's stub), else `hosts::peers`.
-    let hosts = match crate::env_set("JUDGE_EVAL_PEERS") {
+    let hosts = match fleet_base::env_set("JUDGE_EVAL_PEERS") {
         _ if every.is_empty() => Ok(Vec::new()),
         Some(v) => {
             let r = run(&cmd_words("JUDGE_EVAL_PEERS", &v), &[]);
@@ -160,7 +160,9 @@ fn peer_calls(every: &[String]) -> (Value, Vec<Value>) {
                 Err(first(&r.err))
             }
         }
-        None => crate::hosts::peers(&crate::hosts::Cfg::from_env()).map_err(|e| first(&e)),
+        None => {
+            fleet_store::hosts::peers(&fleet_store::hosts::Cfg::from_env()).map_err(|e| first(&e))
+        }
     };
     let hosts = hosts.unwrap_or_else(|e| {
         let why = format!("the fleet roster did not read ({e})");
@@ -202,12 +204,12 @@ fn peer_calls(every: &[String]) -> (Value, Vec<Value>) {
     )
 }
 
-/// `f` on its own thread in `s`, saying through the caller's sink (`crate::said`).
+/// `f` on its own thread in `s`, saying through the caller's sink (`fleet_base::said`).
 fn go<'scope, T: Send + 'scope>(
     s: &'scope std::thread::Scope<'scope, '_>,
     f: impl FnOnce() -> T + Send + 'scope,
 ) -> std::thread::ScopedJoinHandle<'scope, T> {
-    s.spawn(crate::said::carried(f))
+    s.spawn(fleet_base::said::carried(f))
 }
 
 /// `f` of each item, each on its own thread, in the items' order.
@@ -297,7 +299,8 @@ fn my_calls(here: &[String]) -> Result<Vec<Value>, String> {
 }
 
 fn read_verdicts() -> Result<Vec<Value>, String> {
-    let text = crate::dispatch_conf::verdicts_read(&crate::dispatch_conf::verdicts_file())?;
+    let text =
+        fleet_store::dispatch_conf::verdicts_read(&fleet_store::dispatch_conf::verdicts_file())?;
     objects(&text, "verdicts")
 }
 

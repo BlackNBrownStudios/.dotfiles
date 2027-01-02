@@ -68,7 +68,7 @@ pub(super) fn gatus(c: &Ctx, r: &mut Report) {
         .filter(|(_, e)| !e.at("live").or("k8s", e.at("live").at("health")).is_null())
         .map(|(k, _)| k)
         .collect();
-    let url = crate::env_set("CC_GATUS_URL")
+    let url = fleet_base::env_set("CC_GATUS_URL")
         .or_else(gatus_env)
         .unwrap_or_default();
     if apps.is_empty() {
@@ -241,7 +241,7 @@ pub(super) fn forgejo(c: &Ctx, r: &mut Report) {
         .trackers()
         .filter_map(|(_, t)| t.at("forgejo").as_str().map(str::to_lowercase))
         .collect();
-    let ledger = crate::env_set("SCHEDULES_RUNS_LEDGER").map_or_else(
+    let ledger = fleet_base::env_set("SCHEDULES_RUNS_LEDGER").map_or_else(
         || agent_core::paths::state_home().join("ci/runs.jsonl"),
         PathBuf::from,
     );

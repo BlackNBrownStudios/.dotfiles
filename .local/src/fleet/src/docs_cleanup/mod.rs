@@ -89,7 +89,7 @@ pub fn run(args: &[String]) -> i32 {
 impl Night {
     fn new(dry: bool) -> Result<Night, String> {
         let home = fleet_base::var("HOME");
-        let inbox = crate::env_set("AGENTCTL_INBOX")
+        let inbox = fleet_base::env_set("AGENTCTL_INBOX")
             .map(PathBuf::from)
             .unwrap_or_else(|| Path::new(&home).join(".local/state/agentctl/docs-cleanup"));
         let now = agent_core::now();
@@ -98,7 +98,7 @@ impl Night {
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
         Ok(Night {
             dry,
-            name: crate::var_or("AGENTCTL_NAME", "docs-cleanup"),
+            name: fleet_base::var_or("AGENTCTL_NAME", "docs-cleanup"),
             inbox,
             dir,
             stamp,
@@ -133,8 +133,8 @@ impl Night {
     /// A dry run publishes no outcome: it is a look, not a run.
     fn report(&self, verdict: &str, words: &str) {
         if !self.dry {
-            crate::proof::outcome(
-                &crate::proof::Env::from_env(),
+            fleet_store::proof::outcome(
+                &fleet_store::proof::Env::from_env(),
                 &self.name,
                 verdict,
                 words,
@@ -183,7 +183,7 @@ fn to_files(cmd: &mut Command, out: &Path, err: Option<&Path>) -> i32 {
         },
     };
     cmd.stdin(Stdio::null()).stdout(o).stderr(e);
-    fleet_base::status(cmd).map_or(127, crate::rc_of)
+    fleet_base::status(cmd).map_or(127, fleet_base::rc_of)
 }
 
 /// `jq -e .` on a file: it holds JSON whose value is not null or false.

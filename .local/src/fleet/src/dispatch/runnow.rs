@@ -8,10 +8,10 @@
 //! round-pool --pick S [--reserved R] < pool the pool behind the pick S: the items after it and the one R reserved units for (queue.sh round_picks)
 
 use super::op::{item, lines, text_out, Ops};
-use crate::queue::order::{chain_high, human_ask, str_or_empty};
 use fleet_base::call::{need, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::order::{chain_high, human_ask, str_or_empty};
 
 /// The queue items on stdin, as `jq -s` reads them.
 pub(crate) fn slurp(text: &str) -> Result<Vec<Value>, String> {

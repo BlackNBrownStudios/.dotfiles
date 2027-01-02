@@ -163,13 +163,13 @@ pub(super) fn split_fault(size: &str, rows: &[String]) -> Option<String> {
 }
 
 /// The line as written, its leading #tags moved after its title, when that title opens with a
-/// key fleet-bench files a red row by (fleet::board_keys); None for any other line. Such a row
+/// key fleet-bench files a red row by (fleet_store::board_keys); None for any other line. Such a row
 /// keeps its words, uncut: board_upsert finds a red's row by its key, so a model's title left the
 /// next red of the same runner with no row, and it filed a twin.
 pub(super) fn keyed_title(t: &str) -> Option<String> {
-    let tags = Ere::new(fleet::board_keys::BOARD_TAGS_ERE).group(t, 0);
+    let tags = Ere::new(fleet_store::board_keys::BOARD_TAGS_ERE).group(t, 0);
     let rest = &t[tags.len()..];
-    if !Ere::new(fleet::board_keys::BOARD_KEY_ERE).is_match(rest) {
+    if !Ere::new(fleet_store::board_keys::BOARD_KEY_ERE).is_match(rest) {
         return None;
     }
     let tags = tags.strip_suffix(' ').unwrap_or(&tags);

@@ -113,7 +113,7 @@ fn settings_sweep(runs: &Path) {
 /// (the login) and the jail's tmp. A missing srt tool or agy refuses.
 pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
     // set-by: a test or a hand run names another agy runs file
-    let runs = crate::env_set("AGY_RUNS")
+    let runs = fleet_base::env_set("AGY_RUNS")
         .map(PathBuf::from)
         .or_else(|| {
             agent_core::store_write_dir!("agy")

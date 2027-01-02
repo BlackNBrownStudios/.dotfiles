@@ -128,7 +128,7 @@ fn slug(s: &str) -> String {
 
 /// `<text>` as `$(cat <file>)` reads it: trailing newlines dropped, empty for no file.
 fn cat(p: impl AsRef<Path>) -> String {
-    crate::text::cat(p).unwrap_or_default()
+    fleet_base::text::cat(p).unwrap_or_default()
 }
 
 /// `<p>` exists and was written under `<within>` seconds ago.
@@ -152,7 +152,7 @@ fn ok(cmd: &mut Command) -> bool {
 
 /// The widget key as curl options (`agent_web::key_args`); none when there is no curl.
 fn web_auth() -> Vec<String> {
-    if crate::which("curl").is_none() {
+    if fleet_base::which("curl").is_none() {
         return Vec::new();
     }
     crate::agent_web::key_args().unwrap_or_default()
@@ -162,8 +162,8 @@ fn web_auth() -> Vec<String> {
 /// sourcing it did.
 fn conf_file() -> Vec<(String, String)> {
     let home = agent_core::session::home().display().to_string();
-    let base = crate::env_set("XDG_CONFIG_HOME").unwrap_or_else(|| format!("{home}/.config"));
-    let path = crate::var_or("AGENT_MQTT_CONF", &format!("{base}/agent-mqtt.env"));
+    let base = fleet_base::env_set("XDG_CONFIG_HOME").unwrap_or_else(|| format!("{home}/.config"));
+    let path = fleet_base::var_or("AGENT_MQTT_CONF", &format!("{base}/agent-mqtt.env"));
     fs::read_to_string(path)
         .map(|t| agent_core::conf::assignments(&t, &home))
         .unwrap_or_default()
@@ -176,7 +176,7 @@ fn setting(file: &[(String, String)], k: &str) -> Option<String> {
         .rev()
         .find(|(n, _)| n == k)
         .map(|(_, v)| v.clone())
-        .or_else(|| crate::env_set(k))
+        .or_else(|| fleet_base::env_set(k))
         .filter(|v| !v.is_empty())
 }
 
@@ -294,7 +294,7 @@ struct Readers {
 
 /// `<tool> stats` as JSON when the tool is here, it answers, and `key` is a number in it.
 fn tool_stats(tool: &str, key: &str) -> Option<Value> {
-    crate::which(tool)?;
+    fleet_base::which(tool)?;
     match read_cmd(Command::new(tool).arg("stats")) {
         (true, s) => json::parse(&s).filter(|d| is_num(d.at(key))),
         _ => None,
@@ -316,7 +316,7 @@ impl Ctx {
         };
         let host_name = Some(get("AGENT_MQTT_HOST_ID"))
             .filter(|h| !h.is_empty())
-            .unwrap_or_else(crate::hosts::short_name);
+            .unwrap_or_else(fleet_store::hosts::short_name);
         Ok(Ctx {
             mode,
             quiet,
@@ -358,12 +358,12 @@ impl Ctx {
     /// This machine sends summary/dispatch: it describes the fleet's one queue, so only the lease
     /// holder sends it (ar-4306: a peer whose store clone stopped syncing sent 622 queued).
     fn dispatch_here(&self) -> bool {
-        crate::which("fleet-dispatch").is_some() && self.lease_held()
+        fleet_base::which("fleet-dispatch").is_some() && self.lease_held()
     }
 
     /// This machine reads the lease holder's views, summary/bar, summary/projects and summary/cards.
     fn bar_here(&self) -> bool {
-        crate::which("hub").is_some() && self.lease_held()
+        fleet_base::which("hub").is_some() && self.lease_held()
     }
 
     /// The sent file of `topic`: the last payload the broker accepted for it.
@@ -737,7 +737,7 @@ impl Ctx {
                     .ok()
                     .flatten()
             });
-        match (held, crate::mtime(read), crate::mtime(lock)) {
+        match (held, fleet_base::mtime(read), fleet_base::mtime(lock)) {
             (Some(_), Some(r), Some(l)) if r > l => cat(read),
             _ => last_read(read, sent),
         }
@@ -760,7 +760,7 @@ impl Ctx {
         let dispatch = self
             .dispatch_here()
             .then(|| self.slow_reader("dispatch", READER_TTL, v(&["fleet-dispatch", "stats"])));
-        let overview = crate::which("hub").map(|_| {
+        let overview = fleet_base::which("hub").map(|_| {
             self.slow_reader(
                 "overview",
                 READER_TTL,
@@ -903,7 +903,7 @@ impl Ctx {
     fn projects_changed(&self) -> bool {
         let record = agent_core::paths::home_state_dir("FLEET_DISPATCH_STATE", "agentctl/dispatch")
             .join("row-state.json");
-        let Some(written) = crate::mtime(&record) else {
+        let Some(written) = fleet_base::mtime(&record) else {
             return false;
         };
         let as_of = json::parse(&cat(self.tfile(&self.summary("projects"))))
@@ -962,7 +962,7 @@ impl Ctx {
     /// publish timeout and retried like one (ar-2310). A name with more than one address stays the
     /// name, so libmosquitto keeps trying each; with no getent (macOS) it stays the name too.
     fn broker_addr(&self) -> Option<String> {
-        if crate::which("getent").is_none() {
+        if fleet_base::which("getent").is_none() {
             return Some(self.host.clone());
         }
         for i in 0..=self.retries {
@@ -1083,7 +1083,7 @@ impl Ctx {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        fleet_base::status(&mut c).map_or(127, crate::rc_of)
+        fleet_base::status(&mut c).map_or(127, fleet_base::rc_of)
     }
 
     fn main(&self) -> i32 {
@@ -1094,7 +1094,7 @@ impl Ctx {
             }
             return 0;
         }
-        if crate::which("mosquitto_pub").is_none() {
+        if fleet_base::which("mosquitto_pub").is_none() {
             self.say("mosquitto_pub not installed");
             return 1;
         }
@@ -1246,7 +1246,7 @@ fn land_read(args: &[String]) -> i32 {
     c.stdin(Stdio::null()).stderr(Stdio::null());
     let (rc, out) = match fleet_base::output(&mut c) {
         Ok(o) => (
-            crate::rc_of(o.status),
+            fleet_base::rc_of(o.status),
             String::from_utf8_lossy(&o.stdout).into_owned(),
         ),
         Err(_) => (127, String::new()),

@@ -71,15 +71,15 @@ pub fn cli(args: &[String]) -> i32 {
         Err(why) => {
             eprintln!("wave-roll: {why}");
             if !dry {
-                let env = crate::proof::Env::from_env();
-                crate::proof::outcome(&env, "wave-roll", "STALLED", &why, &[]);
+                let env = fleet_store::proof::Env::from_env();
+                fleet_store::proof::outcome(&env, "wave-roll", "STALLED", &why, &[]);
             }
             return 1;
         }
     };
     let mut p = Pass {
         dry,
-        roll_bin: crate::var_or("WAVE_ROLL_BIN", &format!("{home}/.local/bin/notes-roll")),
+        roll_bin: fleet_base::var_or("WAVE_ROLL_BIN", &format!("{home}/.local/bin/notes-roll")),
         inbox,
         reg,
         fetched_repos: HashSet::new(),
@@ -284,8 +284,9 @@ impl Pass {
             "pass done: {} rolled, {} backfilled, {} tag notes recorded, {} failed, {} of {} tag fetches failed{parented}{unread_line}",
             self.rolled, self.backfilled, self.recorded, self.failed, self.fetch_failed, self.fetched
         ));
-        let env = crate::proof::Env::from_env();
-        let stalled = |words: &str| crate::proof::outcome(&env, "wave-roll", "STALLED", words, &[]);
+        let env = fleet_store::proof::Env::from_env();
+        let stalled =
+            |words: &str| fleet_store::proof::outcome(&env, "wave-roll", "STALLED", words, &[]);
         let worked = self.rolled + self.backfilled + self.recorded;
         if self.failed > 0 {
             stalled(&format!("{} roll(s) failed", self.failed));
@@ -301,7 +302,7 @@ impl Pass {
                 "{} rolled, {} backfilled, {} tag notes recorded",
                 self.rolled, self.backfilled, self.recorded
             );
-            crate::proof::report(&env, "wave-roll", "WORKED", &detail, &[]);
+            fleet_store::proof::report(&env, "wave-roll", "WORKED", &detail, &[]);
         } else {
             let mut detail = "nothing to roll".to_string();
             if self.fetch_failed > 0 {
@@ -310,7 +311,7 @@ impl Pass {
                     self.fetch_failed, self.fetched
                 );
             }
-            crate::proof::report(&env, "wave-roll", "NOOP", &detail, &[]);
+            fleet_store::proof::report(&env, "wave-roll", "NOOP", &detail, &[]);
         }
         i32::from(self.failed > 0)
     }

@@ -23,7 +23,7 @@
 use std::path::Path;
 
 use super::{field, hash_file, lines_of, merge_file, read, Ctx};
-use crate::text::records;
+use fleet_base::text::records;
 
 /// The lists, merged as both sides' entries.
 const LISTS: [&str; 5] = ["granted", "granted_ask", "roster", "scope", "lowered"]; // mechanism: agent-hold's list keys, its file format

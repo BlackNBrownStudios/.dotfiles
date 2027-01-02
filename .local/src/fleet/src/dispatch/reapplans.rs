@@ -3,25 +3,25 @@
 //! the cutover with open phases nothing carries, its chain filed (`agent-queue add --plan`). A plan whose
 //! checklist agent-queue refuses gets one fix(plan) row, closed again once the plan is no orphan.
 //!
-//! Before those, each `add --plan` the epic gate held is run again (crate::queue::planheld), approved or not.
+//! Before those, each `add --plan` the epic gate held is run again (fleet_store::queue::planheld), approved or not.
 //!
-//! The plans reconcile_plans may write to are crate::planlinks' reads (unheld, orphaned, loose, carried),
-//! which fleet-bench counts with too; the tick is crate::queue::plantick.
+//! The plans reconcile_plans may write to are fleet_store::planlinks' reads (unheld, orphaned, loose, carried),
+//! which fleet-bench counts with too; the tick is fleet_store::queue::plantick.
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
 //! reconcile-plans   the plans step of the reap, what it did a journal line each (reconcile_plans)
 
 use super::op::Ops;
 use super::sys::{self, TOOL};
-use crate::planlinks::{self, epoch_field as epoch, Commands, Feeds, Plans};
-use crate::queue::{
+use agent_core::names::basename;
+use fleet_base::call::{emit, say};
+use fleet_base::json::{text_at, Value};
+use fleet_store::planlinks::{self, epoch_field as epoch, Commands, Feeds, Plans};
+use fleet_store::queue::{
     addrun::{EX_FINISHED, EX_PLACED},
     admit::EX_HELD,
     planheld,
 };
-use agent_core::names::basename;
-use fleet_base::call::{emit, say};
-use fleet_base::json::{text_at, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
 use std::time::Duration;
@@ -39,7 +39,7 @@ fn newest_first(mut v: Vec<Value>) -> Vec<Value> {
 
 /// The numbers of the plan's open phases, joined by commas: the record plan_carried reads.
 fn open_phases(plan: &str) -> String {
-    crate::plans::phase_list(plan)
+    fleet_store::plans::phase_list(plan)
         .iter()
         .filter(|p| p.at("state").as_str() == Some("open"))
         .map(|p| p.at("n").text())
@@ -177,7 +177,7 @@ fn last(out: &str) -> &str {
 /// (ar-12392).
 pub fn reconcile_plans() {
     let waiting = retry_held();
-    let home = crate::env_set("HOME").unwrap_or_default();
+    let home = fleet_base::env_set("HOME").unwrap_or_default();
     let recent = planlinks::recent_transcripts(&home, planlinks::QUIET_MIN);
     let ledger = planlinks::approvals();
     let Some(unheld) = planlinks::unheld(&ledger, &Commands, &recent) else {
@@ -266,7 +266,7 @@ fn tick(unheld: &[Value]) {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    for line in crate::queue::plantick::tick_synced(&plans, &Commands) {
+    for line in fleet_store::queue::plantick::tick_synced(&plans, &Commands) {
         sys::logline(&line);
         emit(line);
     }
@@ -362,9 +362,9 @@ fn unfiled_clear(plan: &str) {
 fn plan_file_loose(plan: &str, project: Option<&str>, rows: &[(String, String)]) {
     let mut took = Vec::new();
     for (row, title) in rows {
-        let n = crate::planphase::next_label(&crate::plans::phase_list(plan));
-        let text = crate::planphase::loose_phase_text(n, row, title);
-        if crate::queue::planfile::append_phase(plan, &text).is_err() {
+        let n = fleet_store::planphase::next_label(&fleet_store::plans::phase_list(plan));
+        let text = fleet_store::planphase::loose_phase_text(n, row, title);
+        if fleet_store::queue::planfile::append_phase(plan, &text).is_err() {
             say(
                 TOOL,
                 &format!("could not add the phase for loose row {row} to {plan}"),

@@ -16,7 +16,7 @@ use std::path::Path;
 
 fn head_tag(page: &str, vocab: &[&str]) -> String {
     let text = std::fs::read(page).unwrap_or_default();
-    let tag = crate::text::head_tag(&String::from_utf8_lossy(&text), vocab);
+    let tag = fleet_base::text::head_tag(&String::from_utf8_lossy(&text), vocab);
     tag.map(|t| format!("{t}\n")).unwrap_or_default()
 }
 

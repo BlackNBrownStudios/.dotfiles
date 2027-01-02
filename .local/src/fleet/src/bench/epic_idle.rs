@@ -23,10 +23,10 @@
 
 use super::orphans;
 use crate::ask::list::COLUMNS;
-use crate::queue::asks::item_asks;
 use agent_core::at_gate::At;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::asks::item_asks;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader};

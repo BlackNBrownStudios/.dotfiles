@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 /// The agentctl state dir, in agentctl's precedence (proof.rs Env::state_dir).
 pub fn state_dir() -> PathBuf {
-    crate::proof::Env::from_env().state_dir
+    fleet_store::proof::Env::from_env().state_dir
 }
 
 /// The watch half of the reds (triage.rs WatchReds) as this run's settings give it: the routes
@@ -95,7 +95,7 @@ fn alert_out() -> PathBuf {
 /// row's title (ar-9641).
 pub fn alerts() -> String {
     let st = state().join(format!("{}.state", set("TRIAGE_ALERT_WATCH")));
-    let Some(out) = (crate::text::cat(st.display().to_string()).as_deref() == Some("TRIP"))
+    let Some(out) = (fleet_base::text::cat(st.display().to_string()).as_deref() == Some("TRIP"))
         .then(|| std::fs::read_to_string(alert_out()).ok())
         .flatten()
     else {
@@ -145,9 +145,9 @@ pub fn alert_trip(key: &str) -> Option<i64> {
         .min()
 }
 
-/// The failed user units (crate::failed_units::read) asked of TRIAGE_SYSTEMCTL; None when it cannot list them.
+/// The failed user units (fleet_base::failed_units::read) asked of TRIAGE_SYSTEMCTL; None when it cannot list them.
 pub fn failed_units() -> Option<String> {
-    crate::failed_units::read(&io::words(&conf::get("TRIAGE_SYSTEMCTL")))
+    fleet_base::failed_units::read(&io::words(&conf::get("TRIAGE_SYSTEMCTL")))
 }
 
 /// The `keys` a runner conf sets, read as sourcing it sets them (`agent_core::conf`).
@@ -233,7 +233,7 @@ pub fn runner_verdicts(sd: &Path) -> String {
 /// machine's tenure began, when it printed one.
 pub fn lease_tenure(of: &[&str]) -> (i32, Option<i64>) {
     let ten = fleet_base::output(
-        std::process::Command::new(crate::hosts::lease_tool())
+        std::process::Command::new(fleet_store::hosts::lease_tool())
             .arg("tenure")
             .args(of)
             .env("AGENTCTL_CONF_DIR", conf::get("LEDGER_CONF_DIR"))
@@ -310,7 +310,7 @@ fn runner_rows() -> String {
 /// exited 1). Left open: the reap moves the item to done before its `agent-queue add` and reset, so a
 /// pass inside that one call still files the unit.
 fn reaping_units(running: &Path, sd: &Path, owns: impl Fn(&str) -> bool) -> BTreeSet<String> {
-    use crate::queue::store;
+    use fleet_store::queue::store;
     store::items_in(running)
         .iter()
         .filter(|f| store::field(f, "mode") == "job")

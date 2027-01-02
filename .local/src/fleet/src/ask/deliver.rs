@@ -8,10 +8,10 @@ use super::route::board_of;
 pub(crate) use super::session::{live_row, Live};
 use super::state;
 use super::sys::{self, Env, Opt};
-use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
 use agent_core::send::BUSY_EXIT;
 use agent_core::sheet_rows::{answer_row_tag, ANSWER_ROW_LEAD};
+use fleet_store::store::text::oneline;
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -63,7 +63,7 @@ pub(crate) fn answer_row(ask: &Ask, answer: &str, by: &str, note: &str) -> Resul
         "hold" => (
             format!(
                 " ({}; {over}",
-                crate::store::text::cut(ask.get("answer_note"), 80)
+                fleet_store::store::text::cut(ask.get("answer_note"), 80)
             ),
             "",
         ),
@@ -225,7 +225,7 @@ fn carried_by(env: &Env, id: &str, answer: &str) -> Option<String> {
 /// (wake_signal.rs), behind every gate a pass holds a start to (room, load, run units), not at the
 /// timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
 fn start_held() {
-    crate::wake_signal::wake("agent-ask answer released held items");
+    fleet_store::wake_signal::wake("agent-ask answer released held items");
 }
 
 /// An ask from a live attended session is answered in that session too, so a board answer and a typed
@@ -265,7 +265,7 @@ fn send_to(live: &Live, msg: &str) -> i32 {
     if host.is_empty() {
         return sys::run(&send, &to_err).code;
     }
-    let bin = crate::hosts::host_run();
+    let bin = fleet_store::hosts::host_run();
     let mut words = vec![bin.as_str(), host];
     words.extend(send);
     sys::run(&words, &to_err).code

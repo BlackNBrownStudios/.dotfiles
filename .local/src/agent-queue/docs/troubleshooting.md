@@ -1,6 +1,6 @@
 # Queue troubleshooting
 
-Problems with the queue's store, the fleet lease and the tools that read them, each with its cause and fix. The code is `.local/bin/store-sync` (with `.local/src/fleet/src/store_sync/`), `.local/bin/fleet-lease` and `.local/src/fleet/src/queue/`. agent-web's own problems are in its [README](../../agent-web/README.md).
+Problems with the queue's store, the fleet lease and the tools that read them, each with its cause and fix. The code is `.local/bin/store-sync` (with `.local/src/fleet/src/store_sync/`), `.local/bin/fleet-lease` and `.local/src/fleet-store/src/queue/`. agent-web's own problems are in its [README](../../agent-web/README.md).
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |

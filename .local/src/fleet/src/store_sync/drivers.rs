@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::{lines_of, merge_ask, merge_file, merge_hold, merge_item, merge_plan, read, Ctx};
-use crate::text::records;
+use fleet_base::text::records;
 
 /// The verbs this module answers, `None` for any other.
 pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
@@ -469,7 +469,7 @@ fn mode(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
 /// machine last saw, with no network; renew refreshes it every minute, so a holder that lost the lease can win for at
 /// most that long. Under systemd the login PATH is absent, hence the ~/.local/bin fallback.
 pub fn lease_theirs() -> bool {
-    let l = crate::which("fleet-lease")
+    let l = fleet_base::which("fleet-lease")
         .unwrap_or_else(|| Path::new(&fleet_base::var("HOME")).join(".local/bin/fleet-lease"));
     if !agent_core::paths::executable(&l) {
         return false;

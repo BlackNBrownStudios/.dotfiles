@@ -53,10 +53,10 @@ pub fn cli(args: &[String]) -> i32 {
 /// `local` is `<checkout>/.local`, where the renew file is found unless `$TOKEN_EXPIRY_RENEW` names one.
 pub fn check(require: &[String], local: Option<&Path>) -> i32 {
     let renew = renew_file(local);
-    let now = crate::env_set("TOKEN_EXPIRY_NOW")
+    let now = fleet_base::env_set("TOKEN_EXPIRY_NOW")
         .map(|n| n.trim().parse().unwrap_or(0))
         .unwrap_or_else(fleet_base::clock::now);
-    if crate::which("rbw").is_none() || !unlocked() {
+    if fleet_base::which("rbw").is_none() || !unlocked() {
         println!("unreadable: rbw is missing or locked, so no token was checked (rbw unlock)");
         return 2;
     }
@@ -173,7 +173,7 @@ fn scan_entries(list: &str, renew: &Path, now: i64) -> Result<Scan, i32> {
 }
 
 fn renew_file(local: Option<&Path>) -> PathBuf {
-    match crate::env_set("TOKEN_EXPIRY_RENEW") {
+    match fleet_base::env_set("TOKEN_EXPIRY_RENEW") {
         Some(f) => PathBuf::from(f),
         None => local
             .and_then(Path::parent)

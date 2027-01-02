@@ -1,5 +1,5 @@
 //! `agent-core proof <verb>`: how a bash runner proves and reports what its run did, over
-//! [`crate::proof`]. The runner keeps its watch text and its reasons in its own shell and hands them
+//! [`fleet_store::proof`]. The runner keeps its watch text and its reasons in its own shell and hands them
 //! in as arguments, so each verb is one stateless call.
 //!
 //! - `watch FILE...`: print the watch text (T0, a newline, one `FILE=mtime:size` line each)
@@ -17,7 +17,7 @@
 //!   (recall-warm). Run by hand, with no AGENTCTL_NAME, it records nothing.
 
 use super::usage;
-use crate::proof::{self, Env, Watch};
+use fleet_store::proof::{self, Env, Watch};
 use std::io::Write;
 use std::path::Path;
 
@@ -54,7 +54,7 @@ fn exit(ok: bool) -> i32 {
 fn run_cmd(env: &Env, cmd: &[String]) -> i32 {
     let line = cmd.join(" ");
     let (rc, out) = crate::joined(std::process::Command::new(&cmd[0]).args(&cmd[1..]));
-    let name = crate::env_set("AGENTCTL_NAME");
+    let name = fleet_base::env_set("AGENTCTL_NAME");
     if rc == 0 {
         if let Some(n) = &name {
             proof::outcome(env, n, "WORKED", &format!("{line} exited 0"), &[]);
@@ -98,7 +98,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         ("runner-outcome", [verdict, words, ..]) => {
-            if let Some(name) = crate::env_set("AGENTCTL_NAME") {
+            if let Some(name) = fleet_base::env_set("AGENTCTL_NAME") {
                 proof::outcome(&env(), &name, verdict, words, &whys(2));
             }
             0

@@ -9,11 +9,11 @@ use super::fills::{board_feed, repo_prs};
 use super::git;
 use super::landing::{self, Ask, Keep};
 use super::pass::Pass;
-use crate::links_rules::joined;
-use crate::queue::owners::Item;
 use agent_core::forge::remote;
 use fleet_base::ere::{digits, Ere};
 use fleet_base::json::{self, Value};
+use fleet_store::links_rules::joined;
+use fleet_store::queue::owners::Item;
 use std::collections::BTreeSet;
 
 /// `row:<id>` when board row `row` (project:id) is open, waits on a gate (`gated_re`,

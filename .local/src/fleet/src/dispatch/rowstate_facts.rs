@@ -8,13 +8,13 @@ use super::rowstate_contract::{Contract, Facts, Judged, Skip};
 use super::stalled::{id_of, linked, plan_wait, reads, walk, Id};
 use super::{covered, picks, sys, verbs};
 use crate::ask::list;
-use crate::links_rules::gated_rows;
 use crate::switches;
 use agent_core::asks::Scope;
 use fleet_base::call::say;
 use fleet_base::clock;
 use fleet_base::json::{self, field, Value};
 use fleet_base::var;
+use fleet_store::links_rules::gated_rows;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
 
@@ -34,7 +34,7 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
     let begun = linked(r.items.iter().filter(|it| field(it, "state") != "queued"));
     let mut facts = Facts {
         queued: r.linked.difference(&begun).cloned().collect(),
-        gated: gated_rows(&r.board, crate::planlinks::BOARD_GATED_RE),
+        gated: gated_rows(&r.board, fleet_store::planlinks::BOARD_GATED_RE),
         story: story(&r.items),
         linked: r.linked,
         items: r.items,

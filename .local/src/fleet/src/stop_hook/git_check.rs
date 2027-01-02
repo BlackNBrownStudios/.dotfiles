@@ -139,7 +139,7 @@ impl Check<'_> {
             return;
         }
         let rc = fleet_base::output(&mut self.push_cmd(remote, branch, track))
-            .map_or(127, |o| crate::rc_of(o.status));
+            .map_or(127, |o| fleet_base::rc_of(o.status));
         if rc != 0 {
             let cut = match rc {
                 124 => format!(
@@ -162,9 +162,9 @@ impl Check<'_> {
 
     /// The push: no prompt, no hang, its output to the log file.
     fn push_cmd(&self, remote: &str, branch: &str, track: bool) -> Command {
-        let ssh = crate::env_set("GIT_SSH_COMMAND")
+        let ssh = fleet_base::env_set("GIT_SSH_COMMAND")
             .or_else(|| git(&["config", "core.sshCommand"]))
-            .unwrap_or_else(|| crate::quoted(&crate::var_or("GIT_SSH", "ssh")));
+            .unwrap_or_else(|| fleet_base::quoted(&fleet_base::var_or("GIT_SSH", "ssh")));
         let mut c = Command::new("timeout");
         c.args([
             PUSH_SECS,

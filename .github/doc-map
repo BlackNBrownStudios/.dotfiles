@@ -9,7 +9,7 @@
 .local/src/fleet/src/settings_cli/* .local/src/docs/settings.md
 .local/src/agent-core/src/settings/* .local/src/docs/settings.md
 # A stage's hold is its one switch (settings.md, Stage switches).
-.local/src/fleet/src/stage_hold.rs .local/src/docs/settings.md
+.local/src/fleet-store/src/stage_hold.rs .local/src/docs/settings.md
 # The priority words, their ranks and their reader.
 .config/priority/priorities.json .local/src/docs/priority.md
 .local/lib/priority.sh .local/src/docs/priority.md

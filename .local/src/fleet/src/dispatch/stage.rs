@@ -98,7 +98,7 @@ fn file(a: &Ask) -> i32 {
 
 pub fn definition(it: &Value) -> Result<Factory, String> {
     let project = key_text(it, "project");
-    factory::load(&crate::stage_hold::definition_dir(), Some(&project)).map(|e| e.factory)
+    factory::load(&fleet_store::stage_hold::definition_dir(), Some(&project)).map(|e| e.factory)
 }
 
 /// The landing's recorded facts survive the handoff to review and any later worker.
@@ -166,7 +166,7 @@ fn enqueue_locked(a: &Ask, def: &Factory, target: &str) -> Result<(), String> {
         .as_ref()
         .map(|p| key_text(p, "state"))
         .unwrap_or_default();
-    if crate::queue::store::ACTIVE.contains(&state.as_str()) {
+    if fleet_store::queue::store::ACTIVE.contains(&state.as_str()) {
         stamp(a, target, &slug)?;
         say(TOOL, &format!("validate: {slug} is filed already"));
         return Ok(());
@@ -214,7 +214,7 @@ fn stamp(a: &Ask, target: &str, slug: &str) -> Result<(), String> {
 pub fn locked<T>(action: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     let dir = super::sys::dir().join("stage");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    crate::store::set::locked(&dir.join("handoff"), false, || Ok(action()))
+    fleet_store::store::set::locked(&dir.join("handoff"), false, || Ok(action()))
         .map_err(|e| e.to_string())?
 }
 

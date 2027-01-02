@@ -50,7 +50,7 @@ pub(super) fn found(bin: &str) -> Option<PathBuf> {
     if bin.contains('/') {
         Some(PathBuf::from(bin)).filter(|b| executable(b))
     } else {
-        crate::which(bin)
+        fleet_base::which(bin)
     }
 }
 

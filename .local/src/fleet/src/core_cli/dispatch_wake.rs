@@ -1,4 +1,4 @@
-//! `agent-core dispatch-wake <verb>`: the dispatch wake signal ([`crate::wake_signal`]) for what is not this crate:
+//! `agent-core dispatch-wake <verb>`: the dispatch wake signal ([`fleet_store::wake_signal`]) for what is not this crate:
 //! schedules-sync, the kick and events units, and another machine over fleet-host-run.
 //!
 //! - `wake WHY...`: wake a kick; `green WHY...` for a PR whose head turned green
@@ -10,7 +10,7 @@
 //! Each but release-push exits 0 whatever happened: a wake not written is read by the next timed pass.
 
 use super::usage;
-use crate::wake_signal as signal;
+use fleet_store::wake_signal as signal;
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();

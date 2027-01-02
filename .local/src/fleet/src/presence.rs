@@ -38,7 +38,7 @@ enum Local {
 /// The epoch desktop input stopped; empty or absent means active. In the runtime dir, so a reboot
 /// clears it: a stale time would read as away right after login.
 fn idle_file() -> PathBuf {
-    crate::runtime_dir().join("fleet-desktop-idle")
+    fleet_base::runtime_dir().join("fleet-desktop-idle")
 }
 
 /// One file per publishing machine, "<epoch> <source>", which store-sync carries to every peer.
@@ -159,7 +159,7 @@ fn status(dir: &std::path::Path) -> i32 {
         verdict(
             newest,
             now,
-            &crate::var_or("AWAY_AFTER_MIN", AWAY_AFTER_MIN)
+            &fleet_base::var_or("AWAY_AFTER_MIN", AWAY_AFTER_MIN)
         )
     );
     0
@@ -173,11 +173,11 @@ fn desktop(args: &[String]) -> i32 {
             std::fs::write(&f, format!("{}\n", fleet_base::clock::now() - secs))
         }
         (Some("idle"), None) => {
-            return crate::die(TOOL, 2, "usage: fleet-presence desktop idle <seconds>")
+            return fleet_base::die(TOOL, 2, "usage: fleet-presence desktop idle <seconds>")
         }
         (Some("active"), _) => std::fs::write(&f, ""),
         _ => {
-            return crate::die(
+            return fleet_base::die(
                 TOOL,
                 2,
                 "usage: fleet-presence desktop idle <seconds> | desktop active",
@@ -186,7 +186,7 @@ fn desktop(args: &[String]) -> i32 {
     };
     match r {
         Ok(()) => 0,
-        Err(e) => crate::die(TOOL, 2, &format!("{}: {e}", f.display())),
+        Err(e) => fleet_base::die(TOOL, 2, &format!("{}: {e}", f.display())),
     }
 }
 
@@ -209,9 +209,9 @@ fn publish(dir: &std::path::Path) -> i32 {
         }
         Local::At(e, s) => (e, s),
     };
-    let host = crate::hosts::this_host();
+    let host = fleet_store::hosts::this_host();
     if !host_ok(&host) {
-        return crate::die(
+        return fleet_base::die(
             TOOL,
             2,
             &format!("this machine's name {host} cannot name a presence file"),
@@ -226,7 +226,7 @@ fn publish(dir: &std::path::Path) -> i32 {
     if let Err(e) = std::fs::create_dir_all(dir)
         .and_then(|()| agent_core::files::replace(&f, format!("{epoch} {source}\n")))
     {
-        return crate::die(TOOL, 2, &format!("cannot write {}: {e}", f.display()));
+        return fleet_base::die(TOOL, 2, &format!("cannot write {}: {e}", f.display()));
     }
     if !fleet_base::succeeds(Command::new("store-sync").args(["--now", "--bg"])) {
         eprintln!(
@@ -240,7 +240,7 @@ fn publish(dir: &std::path::Path) -> i32 {
 pub fn run(args: &[String]) -> i32 {
     let dir = match report_dir() {
         Ok(d) => d,
-        Err(e) => return crate::die(TOOL, 2, &e),
+        Err(e) => return fleet_base::die(TOOL, 2, &e),
     };
     match args.first().map(String::as_str) {
         None => status(&dir),
@@ -250,7 +250,7 @@ pub fn run(args: &[String]) -> i32 {
             println!("{HELP}");
             0
         }
-        Some(v) => crate::die(TOOL, 2, &format!("unknown verb: {v} (desktop, publish)")),
+        Some(v) => fleet_base::die(TOOL, 2, &format!("unknown verb: {v} (desktop, publish)")),
     }
 }
 

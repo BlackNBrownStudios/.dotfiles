@@ -12,12 +12,12 @@ use super::op::{int, Ops};
 use super::sys::{self, TOOL};
 use super::{key_text, verbs};
 use crate::ask::sys::Opt;
-use crate::links_rules::{gated_rows, row_key, row_owned};
 use agent_core::{files, paths};
 use fleet_base::call::{emit, say};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::links_rules::{gated_rows, row_key, row_owned};
 use std::collections::HashMap;
 
 pub(crate) const OPS: &Ops = &[(
@@ -203,7 +203,7 @@ fn orphan_item_ended(row: &BoardRow, done: &[Value]) -> bool {
     let Some(slug) = ended_item(done, &format!("{}:{}", row.project, row.key)) else {
         return false;
     };
-    match charged(&crate::dispatch_conf::verdicts_file(), &slug) {
+    match charged(&fleet_store::dispatch_conf::verdicts_file(), &slug) {
         Ok(false) => (),
         Ok(true) => return false,
         Err(why) => {
@@ -220,7 +220,7 @@ fn orphan_item_ended(row: &BoardRow, done: &[Value]) -> bool {
 /// Whether the verdicts log at `file` holds the failure item `slug`'s own end wrote.
 fn charged(file: &std::path::Path, slug: &str) -> Result<bool, String> {
     let end = format!("\"reason\":\"queue item {slug} ended");
-    Ok(crate::dispatch_conf::verdicts_read_raw(file)?.contains(&end))
+    Ok(fleet_store::dispatch_conf::verdicts_read_raw(file)?.contains(&end))
 }
 
 /// The newest agent item of the row that ended not ok, `done` oldest first.
@@ -311,12 +311,12 @@ pub(super) fn unstart_orphans(limits: &Limits) {
     else {
         return;
     };
-    owners.extend(gated_rows(&board, crate::planlinks::BOARD_GATED_RE));
+    owners.extend(gated_rows(&board, fleet_store::planlinks::BOARD_GATED_RE));
     let done = by_finished(done);
     let landed = landed(&done);
     let file = sys::dir().join("orphans.tsv");
     // unmovable and unreadable: no row's clock is known, so none times out and the file stays
-    let (before, kept) = match crate::store::read_or_set_aside(&file) {
+    let (before, kept) = match fleet_store::store::read_or_set_aside(&file) {
         Some(t) => (t, true),
         None => (String::new(), false),
     };

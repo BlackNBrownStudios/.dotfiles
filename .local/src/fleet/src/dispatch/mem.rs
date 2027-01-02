@@ -4,10 +4,10 @@
 
 use super::hosts::mem_figure;
 use crate::ask::sys::{run, Opt};
-use crate::dispatch_conf::Conf;
-use crate::hosts::{lease_held, lease_tool};
 use agent_core::fmt::noun;
 use fleet_base::clock;
+use fleet_store::dispatch_conf::Conf;
+use fleet_store::hosts::{lease_held, lease_tool};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -208,8 +208,9 @@ fn systemd_starts() -> HashMap<String, i64> {
 
 /// This machine's section, now. DISPATCH_CGROUP and DISPATCH_MEMINFO point it at another tree (tests).
 pub(crate) fn this_machine() -> String {
-    let at =
-        |k: &str, dflt: &str| PathBuf::from(crate::env_set(k).unwrap_or_else(|| dflt.to_string()));
+    let at = |k: &str, dflt: &str| {
+        PathBuf::from(fleet_base::env_set(k).unwrap_or_else(|| dflt.to_string()))
+    };
     let cg = at("DISPATCH_CGROUP", "/sys/fs/cgroup");
     let meminfo = fs::read_to_string(at("DISPATCH_MEMINFO", "/proc/meminfo")).unwrap_or_default();
     let uid = agent_core::procmap::euid().to_string();

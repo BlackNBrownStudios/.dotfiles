@@ -12,7 +12,8 @@
 #[cfg(test)]
 mod tests;
 
-use crate::{rc_of, var_or};
+use fleet_base::rc_of;
+use fleet_base::var_or;
 use fleet_base::{output, var};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -59,7 +60,7 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 fn fail(msg: &str) -> i32 {
-    crate::die("termux-lease", 1, msg)
+    fleet_base::die("termux-lease", 1, msg)
 }
 
 fn hosts_file() -> PathBuf {

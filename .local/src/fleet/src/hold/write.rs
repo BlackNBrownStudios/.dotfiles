@@ -225,7 +225,7 @@ fn set_body(ctx: &Ctx, f: &Path, resource: &str, a: &SetArgs, by: &str, u: Optio
             ("scope", a.scope.clone()),
             ("lowered", lowered),
             ("until", u.map(clock::local_iso).unwrap_or_default()),
-            ("quote", crate::store::text::cut(&a.quote, 300)),
+            ("quote", fleet_store::store::text::cut(&a.quote, 300)),
             ("pause_ask", oneline(&a.ask)),
             ("under", cover(ctx, f)),
         ]),
@@ -305,7 +305,7 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
 
 /// `body` replaces `f` whole, mode 0600 as the bash's mktemp made it, under the holds' lock.
 pub(super) fn replace(f: &Path, body: &str) -> std::io::Result<()> {
-    crate::store::set::locked(f, false, || {
+    fleet_store::store::set::locked(f, false, || {
         agent_core::files::replace_private(f, body.as_bytes())
     })
 }

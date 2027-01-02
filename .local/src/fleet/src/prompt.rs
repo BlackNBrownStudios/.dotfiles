@@ -16,8 +16,8 @@
 //! an included rule is a new prompt for every template that includes it. Its bash callers reach it
 //! through `agent-core prompt` ([`crate::core_cli`]).
 
-use crate::text::find;
 use agent_core::trim_newlines;
+use fleet_base::text::find;
 use std::path::Path;
 
 /// How deep `{{> path}}` includes nest before a file is refused as a cycle.

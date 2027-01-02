@@ -33,7 +33,7 @@ pub struct Config {
 
 impl Config {
     pub fn load() -> Result<Config, String> {
-        let file = crate::env_set("MEM0_ENV").unwrap_or_else(|| {
+        let file = fleet_base::env_set("MEM0_ENV").unwrap_or_else(|| {
             let home = agent_core::session::home();
             home.join(".config/agentctl/mem0.env")
                 .to_string_lossy()
@@ -41,9 +41,9 @@ impl Config {
         });
         let text =
             std::fs::read_to_string(&file).map_err(|_| format!("no mem0 config at {file}"))?;
-        let set = agent_core::conf::read(&text, &crate::env_set).set;
+        let set = agent_core::conf::read(&text, &fleet_base::env_set).set;
         let value = |name: &str| -> Result<String, String> {
-            if let Some(v) = crate::env_set(name) {
+            if let Some(v) = fleet_base::env_set(name) {
                 return Ok(v);
             }
             match set.iter().rev().find(|a| a.key == name) {
@@ -81,7 +81,7 @@ pub struct Credentials {
 impl Credentials {
     /// Each from the environment, else from the sops file `secret`, decrypted at most once.
     pub fn read(secret: &str) -> Result<Credentials, String> {
-        let held = [KEY, ACCESS_ID, ACCESS_SECRET].map(crate::env_set);
+        let held = [KEY, ACCESS_ID, ACCESS_SECRET].map(fleet_base::env_set);
         let file = if held.iter().all(Option::is_some) {
             String::new()
         } else {
@@ -247,8 +247,8 @@ impl Client {
 
     /// A call that changes nothing: a 429 or 5xx is tried again.
     fn read(&self, method: &str, path: &str, body: Option<&Value>) -> Result<String, String> {
-        let secs = crate::env_set("MEM0_TIMEOUT").unwrap_or_else(|| READ_SECS.into());
-        let tries = crate::env_set("MEM0_TRIES").and_then(|t| t.parse().ok());
+        let secs = fleet_base::env_set("MEM0_TIMEOUT").unwrap_or_else(|| READ_SECS.into());
+        let tries = fleet_base::env_set("MEM0_TRIES").and_then(|t| t.parse().ok());
         self.call(method, path, body, &secs, tries.unwrap_or(READ_TRIES))
     }
 

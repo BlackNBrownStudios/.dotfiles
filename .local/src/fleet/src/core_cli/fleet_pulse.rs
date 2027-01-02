@@ -256,7 +256,10 @@ fn resolve(o: &mut Opts, home: &Path) -> Result<(), String> {
     if o.name.is_empty() {
         let own = pick("", "FLEET_NAME");
         o.name = if own.is_empty() {
-            host_key(&crate::hosts::host_name(), &pick("", "FLEET_NAME_MAP"))
+            host_key(
+                &fleet_store::hosts::host_name(),
+                &pick("", "FLEET_NAME_MAP"),
+            )
         } else {
             own
         };

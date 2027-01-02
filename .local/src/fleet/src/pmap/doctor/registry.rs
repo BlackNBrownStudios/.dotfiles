@@ -169,7 +169,7 @@ pub(super) fn observed(c: &Ctx, r: &mut Report) {
             seen.push(("queue", p.trim_start_matches(' ').to_string()));
         }
     }
-    let runs = crate::env_set("CI_RUNS_FILE").map_or_else(
+    let runs = fleet_base::env_set("CI_RUNS_FILE").map_or_else(
         || agent_core::paths::state_home().join("ci/runs.jsonl"),
         PathBuf::from,
     );

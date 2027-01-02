@@ -15,8 +15,8 @@ use super::super::tail::{self, first_of, Cells, Tail, CELLS};
 use super::super::{fills, git, items, own_prs, probes, runs, waits};
 use super::reads::Real;
 use super::{note_or_say, Cfg, Cpu, Prof, QueueIndex};
-use crate::text::dash;
 use fleet_base::json::{self, truthy_text, Value};
+use fleet_base::text::dash;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::Path;
@@ -540,7 +540,7 @@ impl<'a> Row<'a> {
         if !self.is("landed", "-") && !self.is("state", "CLOSED") {
             let planf = self.s("planf");
             let canonical =
-                crate::plans::pointer(&planf, ctx.home).map_or(String::new(), |(f, _)| f);
+                fleet_store::plans::pointer(&planf, ctx.home).map_or(String::new(), |(f, _)| f);
             let plans = [planf, self.s("plist"), canonical];
             let landed = proof::landed_named(self.v("landed"), &plans);
             self.set("landed", landed);
@@ -885,7 +885,7 @@ fn gate_probes(
 
 /// The tmux session of a target `[host@]server/session:window`.
 fn tmux_session(target: &str) -> String {
-    let t = crate::text::after_slash(target);
+    let t = fleet_base::text::after_slash(target);
     t.rsplit_once(':').map_or(t, |(t, _)| t).to_string()
 }
 

@@ -191,8 +191,8 @@ fn host_of(feed: &str) -> &str {
 
 /// The roster file: PROVIDER_STATUS_ROSTER, else under XDG_CONFIG_HOME or ~/.config.
 fn roster_path() -> String {
-    crate::env_set("PROVIDER_STATUS_ROSTER").unwrap_or_else(|| {
-        let conf = crate::env_set("XDG_CONFIG_HOME")
+    fleet_base::env_set("PROVIDER_STATUS_ROSTER").unwrap_or_else(|| {
+        let conf = fleet_base::env_set("XDG_CONFIG_HOME")
             .unwrap_or_else(|| format!("{}/.config", fleet_base::var("HOME")));
         format!("{conf}/provider-status/providers.tsv")
     })

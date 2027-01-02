@@ -260,7 +260,7 @@ fn post(env: &CallEnv, url: &str, key: &str, dir: &std::path::Path) -> (i32, Str
     }
     match child.wait_with_output() {
         Ok(o) => (
-            crate::rc_of(o.status),
+            fleet_base::rc_of(o.status),
             String::from_utf8_lossy(&o.stdout).into_owned(),
             String::from_utf8_lossy(&o.stderr).into_owned(),
         ),

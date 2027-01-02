@@ -4,9 +4,9 @@
 
 use super::super::tick;
 use super::{lease_held, now};
-use crate::hosts::this_host;
 use crate::shepherd::marks::{self, Ledger};
 use agent_core::seglog;
+use fleet_store::hosts::this_host;
 use std::path::Path;
 
 /// The sweep a tick makes once it holds `watch.lock` and the lease, under this minute's stamp: a

@@ -10,9 +10,9 @@
 use super::op::Ops;
 use super::place::{maps_text, Table};
 use crate::ask::sys::{run, Opt};
-use crate::hosts;
 use fleet_base::call::Call;
 use fleet_base::json::Value;
+use fleet_store::hosts;
 use std::io::Write;
 
 pub(crate) const OPS: &Ops = &[("probe-table", &[], 0, probe_op)];

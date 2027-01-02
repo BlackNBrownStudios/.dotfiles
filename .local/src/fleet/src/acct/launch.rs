@@ -6,9 +6,10 @@
 use super::accounts::Ctx;
 use super::{cli, link, park, setup, token};
 use crate::core_cli::telemetry;
-use crate::{env_set, which};
 use agent_core::cmd::unit_part;
+use fleet_base::env_set;
 use fleet_base::json::{self, Value};
+use fleet_base::which;
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};

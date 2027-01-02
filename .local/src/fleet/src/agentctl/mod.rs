@@ -39,7 +39,7 @@ pub(crate) struct Env {
 
 /// `$K` as a path when set and not empty, else `dflt`.
 fn path_or(k: &str, dflt: PathBuf) -> PathBuf {
-    crate::env_set(k).map_or(dflt, PathBuf::from)
+    fleet_base::env_set(k).map_or(dflt, PathBuf::from)
 }
 
 impl Env {
@@ -143,7 +143,7 @@ pub(crate) fn read_trim(p: &Path) -> Option<String> {
 
 /// The bash `die`: the message behind `agentctl: ` on stderr, exit 1.
 pub(crate) fn die(msg: &str) -> i32 {
-    crate::die("agentctl", 1, msg)
+    fleet_base::die("agentctl", 1, msg)
 }
 
 /// Each runner whose name starts with `prefix` and whether it is on, by name. One whose conf is invalid

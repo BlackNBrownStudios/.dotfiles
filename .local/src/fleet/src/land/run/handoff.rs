@@ -13,7 +13,7 @@ pub(super) const HANDED_OFF: i32 = 6; // mechanism: the exit one-shot and the wi
 /// S as `printf %q` writes it: bare when plain, else each special character behind a backslash.
 fn word_of(s: &str) -> String {
     if s.is_empty() || s.chars().any(char::is_control) {
-        return crate::quoted(s);
+        return fleet_base::quoted(s);
     }
     let plain = |c: char| !c.is_ascii() || c.is_ascii_alphanumeric() || "_@%+=:./-".contains(c);
     s.chars()
@@ -183,7 +183,7 @@ impl Land {
 
     /// The stamp dispatch finishes this landing by: END is how it ended, `queue` or `red <base>` (dispatch/headless.rs).
     fn stamp(&self, end: &str) -> Result<(), String> {
-        let (head, host) = (&self.c.head, crate::hosts::short_name());
+        let (head, host) = (&self.c.head, fleet_store::hosts::short_name());
         let stamp = format!("headless_land={head} {host} {end}");
         self.c.aq_do(&["set", &self.c.item, &stamp])
     }
@@ -223,7 +223,7 @@ impl Land {
             "--dir",
             &from,
         ];
-        let got = crate::queue::TOOL.call(&args).run_both();
+        let got = fleet_store::queue::TOOL.call(&args).run_both();
         if got.rc != 0 {
             return Err(last(&got));
         }

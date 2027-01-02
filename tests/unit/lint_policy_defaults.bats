@@ -270,6 +270,23 @@ baserepo() {
   assert_output --partial ".local/bin/f2:1: BAR_CAP: 1 with no class here, 0 at HEAD"
 }
 
+@test "with --base, an old limit moved to another path passes (a module moved to another crate); a copy left behind fails" {
+  baserepo
+  echo 'FOO_MAX=3 # mechanism: old' >"$R/.local/bin/f1"
+  git -C "$R" add -A
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qm limit
+  mkdir -p "$R/.local/lib/moved"
+  git -C "$R" mv .local/bin/f1 .local/lib/moved/f1
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_success
+  # negative control: the old path keeps its copy, so the moved one is new
+  echo 'FOO_MAX=3 # mechanism: old' >"$R/.local/bin/f1"
+  git -C "$R" add -A
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_failure 1
+  assert_output --partial "FOO_MAX: 1 with no class here, 0 at HEAD"
+}
+
 @test "a dispatch gate whose class is not load, cost, order or fact fails, and so does one with no class" {
   run lint_gates $'machine\titem\tload\tthe machine is full'
   assert_success

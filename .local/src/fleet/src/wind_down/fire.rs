@@ -34,7 +34,7 @@ fn key(text: &str, k: &str) -> String {
 }
 
 fn history_dir() -> PathBuf {
-    crate::env_set("WIND_DOWN_HISTORY_DIR").map_or_else(
+    fleet_base::env_set("WIND_DOWN_HISTORY_DIR").map_or_else(
         || PathBuf::from(fleet_base::var("HOME")).join(".local/share/tmux-history"),
         PathBuf::from,
     )
@@ -66,7 +66,7 @@ fn history_file(dir: &Path, label: &str, sid: &str) -> PathBuf {
 fn prune(dir: &Path) {
     let max = std::time::Duration::from_secs((HISTORY_DAYS + 1) * 86_400);
     for p in agent_core::paths::files_named(dir, |n| n.ends_with(".txt")) {
-        let old = crate::mtime(&p)
+        let old = fleet_base::mtime(&p)
             .and_then(|m| m.elapsed().ok())
             .is_some_and(|age| age >= max);
         if old {
@@ -99,7 +99,7 @@ fn after_kill(worktree: &str, sid: &str, logf: &Path) -> String {
         );
     }
     if is_session_id(sid) {
-        let root = crate::env_set("CLAUDE_SCRATCH_ROOT")
+        let root = fleet_base::env_set("CLAUDE_SCRATCH_ROOT")
             .unwrap_or_else(|| format!("/tmp/claude-{}", agent_core::procmap::euid()));
         out += &format!("; rm -rf -- '{root}'/*/'{sid}'");
     }
@@ -172,7 +172,7 @@ pub(super) fn fire(spin: &Path, sentinel: &str, scheduled: &mut bool) -> i32 {
     save_screen(&tm, &target, killtarget, &sid);
     let kill_cmd = match close_cmd(&tm, &scope, &session, &target, &socket) {
         Ok(c) => c,
-        Err(e) => return crate::die(super::TOOL, 2, &e),
+        Err(e) => return fleet_base::die(super::TOOL, 2, &e),
     };
     let logs = logf.display();
     let chain = format!(
@@ -186,7 +186,7 @@ pub(super) fn fire(spin: &Path, sentinel: &str, scheduled: &mut bool) -> i32 {
             .args(["run-shell", "-b", "-c", "/", &chain])
             .stderr(Stdio::null()),
     )
-    .map_or(127, crate::rc_of);
+    .map_or(127, fleet_base::rc_of);
     scheduled_note(&logf, rc, &kill_cmd, scheduled)
 }
 
@@ -321,7 +321,7 @@ fn fire_bg(
         eprintln!("wind-down fire: bad background job '{target}'");
         return 1;
     }
-    let Some(claude) = crate::which("claude") else {
+    let Some(claude) = fleet_base::which("claude") else {
         eprintln!("wind-down fire: no claude on PATH to stop '{target}'");
         return 1;
     };
@@ -338,7 +338,7 @@ fn fire_bg(
         save = format!(
             "{claude} logs '{target}' > {hist} 2>/dev/null; [ -s {hist} ] || rm -f -- {hist}; "
         );
-        if crate::which("timeout").is_some() {
+        if fleet_base::which("timeout").is_some() {
             save = format!("timeout 10 {save}");
         }
     }
@@ -355,7 +355,7 @@ fn fire_bg(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let rc = fleet_base::status(&mut cmd).map_or(127, crate::rc_of);
+    let rc = fleet_base::status(&mut cmd).map_or(127, fleet_base::rc_of);
     scheduled_note(logf, rc, &kill_cmd, scheduled)
 }
 

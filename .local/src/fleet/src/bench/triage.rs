@@ -8,9 +8,9 @@
 
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
-use crate::board_keys::BOARD_KEY_ERE;
 use crate::rotated::Output;
 use fleet_base::ere::Ere;
+use fleet_store::board_keys::BOARD_KEY_ERE;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
@@ -302,7 +302,7 @@ fn unit_runner(unit: &str) -> Option<&str> {
 /// A runner's unit names its runner's row as its fault (triage_route's 4th column): one fault, one
 /// row (ar-9770 filed gc's unit beside ar-9771, gc's runner).
 pub fn unit_rows(failed: &str, gone: &BTreeSet<&str>) -> String {
-    crate::failed_units::lines(failed)
+    fleet_base::failed_units::lines(failed)
         .filter(|(u, ..)| !gone.contains(u))
         .map(|(u, res, load, trans)| {
             let why = unit_reset_why(u, load, trans).map_or(String::new(), |w| format!(", {w}"));
@@ -315,7 +315,7 @@ pub fn unit_rows(failed: &str, gone: &BTreeSet<&str>) -> String {
 /// triage-reset-gone's units (promote_run.rs): `<unit> TAB <Result> TAB <why>` for each failed unit with nothing
 /// left to fix but its failed state.
 pub fn units_gone(failed: &str) -> String {
-    crate::failed_units::lines(failed)
+    fleet_base::failed_units::lines(failed)
         .filter_map(|(u, res, load, trans)| {
             unit_reset_why(u, load, trans).map(|w| format!("{u}\t{res}\t{w}\n"))
         })
@@ -565,7 +565,7 @@ impl WatchReds {
     }
 
     fn state_file(&self, n: &str, ext: &str) -> Option<String> {
-        crate::text::cat(format!("{}/{n}.{ext}", self.ctx.state))
+        fleet_base::text::cat(format!("{}/{n}.{ext}", self.ctx.state))
     }
 
     /// watch_rank: a watch level is its own scale on the priority words: the level's rank, low's
@@ -601,7 +601,7 @@ impl WatchReds {
         match &self.off {
             Some(list) => format!(" {list} ").contains(&format!(" {p} ")),
             None => {
-                crate::stream::err_line(&format!("fleet-bench: watch {n}: the off projects (#dispatch/off) cannot be read, so it files as on"));
+                fleet_base::stream::err_line(&format!("fleet-bench: watch {n}: the off projects (#dispatch/off) cannot be read, so it files as on"));
                 false
             }
         }
@@ -786,7 +786,7 @@ impl WatchReds {
     pub fn keys(&self, state: &str) -> String {
         let mut out = String::new();
         for (path, n) in listed(&self.ctx.state, ".state") {
-            if crate::text::cat(&path).as_deref() != Some(state)
+            if fleet_base::text::cat(&path).as_deref() != Some(state)
                 || watch::paused(&self.ctx.watches, &n)
                 || self.off(&n)
             {

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn fail(msg: &str) -> i32 {
-    crate::die("rbw-put", 1, msg)
+    fleet_base::die("rbw-put", 1, msg)
 }
 
 fn usage() -> i32 {
@@ -139,7 +139,7 @@ fn put(folder: &str, name: &str) -> Result<(), String> {
 }
 
 pub fn main(args: &[String]) -> i32 {
-    if let Some(src) = crate::env_set("RBW_PUT_SRC") {
+    if let Some(src) = fleet_base::env_set("RBW_PUT_SRC") {
         return edit(&src, args);
     }
     let [folder, name] = args else {

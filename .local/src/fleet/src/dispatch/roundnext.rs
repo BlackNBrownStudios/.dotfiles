@@ -9,8 +9,8 @@
 #![cfg(target_os = "linux")]
 
 use crate::procs::ppid_of;
-use crate::wake_signal::mtime;
 use fleet_base::signals::{poll, PollFd};
+use fleet_store::wake_signal::mtime;
 use std::ffi::{c_char, CString, OsStr};
 use std::fs::File;
 use std::io::{self, Read};

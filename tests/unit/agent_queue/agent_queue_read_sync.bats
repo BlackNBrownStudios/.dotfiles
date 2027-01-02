@@ -10,7 +10,7 @@ setup() {
   load '../../helpers/sandbox'
   sandbox_init basic
   sandbox_split_tool agent-queue
-  AQ_FRONT="$REPO_ROOT/.local/src/fleet/src/queue/front.rs"
+  AQ_FRONT="$REPO_ROOT/.local/src/fleet-store/src/queue/front.rs"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_START=0
   unset AGENT_STORE_DIR AGENT_STORE_HOOK
   SYNC_LOG="$SANDBOX/sync.log"

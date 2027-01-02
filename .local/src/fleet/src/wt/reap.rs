@@ -39,7 +39,7 @@ pub(super) fn name_of(path: &str) -> String {
 
 /// `$PWD`, the directory a verb with no path acts on.
 pub(super) fn pwd() -> String {
-    crate::env_set("PWD").unwrap_or_else(|| ".".into())
+    fleet_base::env_set("PWD").unwrap_or_else(|| ".".into())
 }
 
 /// `fetch --all --prune` each of `mains` once per run, over this host's credentials. A failed one
@@ -102,7 +102,7 @@ fn settle(run: &Run, path: &str) {
     pids.extend(exe);
     pids.sort();
     pids.dedup();
-    state::await_exit(&pids);
+    fleet_base::await_exit(&pids);
 }
 
 /// `reap [--after-kill] [<path>]`: print what [`reap_tree`] did, or warn why not (rc 1).

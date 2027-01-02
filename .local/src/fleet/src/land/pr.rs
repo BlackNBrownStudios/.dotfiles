@@ -57,9 +57,9 @@ use agent_core::forge::remote::{self, Hosts, NotForgejo};
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
 use crate::gh_wrap::{POLL_SHARE_S, SHARE_ENV};
-use crate::kept::Ran;
 use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
+use fleet_base::kept::Ran;
 
 /// The landing flags that name a PR.
 pub(super) const PR_FLAGS: [&str; 4] = ["--pr", "--repo", "--fj", "--pr-ref"];
@@ -674,7 +674,7 @@ fn mirror_in(map: &Value, repo: &str) -> Option<String> {
 /// The project map the forge reads use: SO_PROJECT_MAP, else the stowed one.
 pub(super) fn so_map() -> String {
     let home = fleet_base::var("HOME");
-    crate::var_or(
+    fleet_base::var_or(
         "SO_PROJECT_MAP",
         &format!("{home}/.config/shared-hooks/project-map.json"),
     )

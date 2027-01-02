@@ -161,9 +161,9 @@ fn land_command(a: &Ask, it: &Value) -> Result<String, String> {
         return Err("inline land needs --pr owner/repo#N".into());
     }
     let forge = if a.fj.is_empty() {
-        format!(" --repo {}", crate::quoted(repo))
+        format!(" --repo {}", fleet_base::quoted(repo))
     } else {
-        format!(" --forgejo {}", crate::quoted(&a.fj))
+        format!(" --forgejo {}", fleet_base::quoted(&a.fj))
     };
     let phase = if a.partial {
         " --partial".into()
@@ -172,8 +172,8 @@ fn land_command(a: &Ask, it: &Value) -> Result<String, String> {
     };
     Ok(format!(
         "agent-land {}{forge} --item {}{phase}",
-        crate::quoted(number),
-        crate::quoted(root)
+        fleet_base::quoted(number),
+        fleet_base::quoted(root)
     ))
 }
 

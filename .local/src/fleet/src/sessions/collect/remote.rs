@@ -26,9 +26,9 @@
 
 use super::append;
 use crate::host_ssh::{Env, Guard};
-use crate::hosts;
 use crate::worker_rows::{self, GAP};
 use fleet_base::json::Value;
+use fleet_store::hosts;
 use std::io::Read;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;

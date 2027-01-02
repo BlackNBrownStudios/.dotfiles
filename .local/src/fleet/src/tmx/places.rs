@@ -33,7 +33,7 @@ pub fn before(tty: &str) -> Option<(String, String, String)> {
 /// The file holds "now" then "before"; the caller holds the lock.
 fn mark_one(tty: &str, here: &str) -> bool {
     let f = place_file(tty);
-    let Some(text) = crate::store::read_or_set_aside(&f) else {
+    let Some(text) = fleet_store::store::read_or_set_aside(&f) else {
         return false;
     };
     let now = text.lines().next().unwrap_or("");

@@ -11,8 +11,8 @@ use super::seen::Seen;
 use super::vague::first_word;
 use super::{capped, field, run_cmd, stop_word, Args, Line, Pass, EX_NO_PROJECT, NAME, NOTES};
 use anyhow::Result;
-use fleet::board_keys::BOARD_KEY_ERE;
 use fleet_base::ere::Ere;
+use fleet_store::board_keys::BOARD_KEY_ERE;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::process::{Command, Stdio};
@@ -583,7 +583,7 @@ impl Pass {
             _ => "NOOP",
         };
         let chain = |what: &str, why: &str| {
-            fleet::queue::itemevent::chain_event(
+            fleet_store::queue::itemevent::chain_event(
                 "intake",
                 what,
                 "outbox",
@@ -597,14 +597,14 @@ impl Pass {
         }
         if rc != 0 {
             // A stopped sweep leaves its lines waiting: the pipeline line's inbox node reads it from the record.
-            let why = Some(fleet::proof::reasons(&self.whys))
+            let why = Some(fleet_store::proof::reasons(&self.whys))
                 .filter(|w| !w.is_empty())
                 .unwrap_or_else(|| self.summary.clone());
             chain("sweep-stopped", &why);
         }
         // An apply is the human's, run by hand: the runner's proof stays its own last sweep's.
         if !self.apply {
-            fleet::proof::report(&self.env, NAME, verdict, &self.summary, &self.whys);
+            fleet_store::proof::report(&self.env, NAME, verdict, &self.summary, &self.whys);
             self.agentctl_report(&[&format!("detail={}", self.summary), "next="]);
         }
     }

@@ -16,11 +16,11 @@ use super::parked::Read;
 use super::prtree::{NoTree, Tree};
 use super::stuck::{ask_post, board_of, posting};
 use super::sys::logline;
-use crate::queue::asks;
-use crate::queue::asktool::Post;
-use crate::row_tags::human_approves;
 use fleet_base::call::need;
 use fleet_base::json::Value;
+use fleet_store::queue::asks;
+use fleet_store::queue::asktool::Post;
+use fleet_store::row_tags::human_approves;
 
 pub(crate) const OPS: &Ops = &[
     ("merge-ask-drop", &["--why"], 0, |c| {
@@ -248,7 +248,7 @@ pub(super) fn pr_open_at_filing(slug: &str, it: &Value, head: &str, fields: &str
 
 /// `${head:0:12}`.
 pub(super) fn short(head: &str) -> &str {
-    crate::text::prefix(head, 12)
+    fleet_base::text::prefix(head, 12)
 }
 
 #[cfg(test)]

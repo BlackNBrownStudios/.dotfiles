@@ -206,7 +206,7 @@ fn picks_back(picks: &str, base: Option<&str>) -> Option<String> {
 /// lib/hosts.sh:231 `candidates_write`: `suggest --write`, the `suggest --json` lines in CANDIDATES for the hub's
 /// Candidates fold, over the pass's gates and idle pools.
 pub fn candidates_write(pass: &mut Pass) -> Result<i32, String> {
-    let file = crate::env_set("CANDIDATES")
+    let file = fleet_base::env_set("CANDIDATES")
         .unwrap_or_else(|| format!("{}/candidates.jsonl", super::sys::state()));
     super::boardreads::suggest_store(pass, &["--write", &file])
 }
@@ -215,11 +215,12 @@ pub fn candidates_write(pass: &mut Pass) -> Result<i32, String> {
 /// did not land (none, or one older than this pass) or the judge wrote verdicts since. The boards read again (26 s on
 /// 170 rows, 2026-12-10) only then.
 pub fn candidates_end_write(pass: &mut Pass) -> Result<i32, String> {
-    let file = crate::env_set("CANDIDATES")
+    let file = fleet_base::env_set("CANDIDATES")
         .unwrap_or_else(|| format!("{}/candidates.jsonl", super::sys::state()));
     let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let snap = mtime(std::path::Path::new(&file));
-    let verdicts = crate::dispatch_conf::verdicts_modified(&crate::dispatch_conf::verdicts_file());
+    let verdicts =
+        fleet_store::dispatch_conf::verdicts_modified(&fleet_store::dispatch_conf::verdicts_file());
     if !candidates_due(
         snap,
         verdicts,
@@ -247,7 +248,7 @@ fn candidates_due(
 /// kick beside the pass wrote since (the snapshot's mtime is not the one hosts_probe_write kept), as its probe is
 /// newer (ar-8793); a pass whose probe write did not land writes it whole.
 pub fn hosts_end_write(pass: &mut Pass) -> Result<i32, String> {
-    let snap = crate::env_set("HOSTS_SNAP")
+    let snap = fleet_base::env_set("HOSTS_SNAP")
         .unwrap_or_else(|| format!("{}/hosts.json", super::sys::state()));
     let at_file = format!("{snap}.pass");
     let at = std::fs::read_to_string(&at_file).unwrap_or_default();
@@ -296,7 +297,7 @@ pub fn head_skip(pass: &mut Pass, gate: &str, q: &str) -> Result<i32, String> {
 /// lib/hosts.sh:172 `hosts_probe_write`: the probe's hosts snapshot, the mtime it wrote kept in `HOSTS_SNAP.pass`,
 /// which the pass's end write compares (hosts_end_write).
 pub fn hosts_probe_write(pass: &mut Pass) -> Result<i32, String> {
-    let snap = crate::env_set("HOSTS_SNAP")
+    let snap = fleet_base::env_set("HOSTS_SNAP")
         .unwrap_or_else(|| format!("{}/hosts.json", super::sys::state()));
     let at = format!("{snap}.pass");
     let _ = std::fs::remove_file(&at);
@@ -427,7 +428,7 @@ pub fn routed_record(pass: &mut Pass) -> Result<i32, String> {
 pub(super) fn row_state_read(pass: &mut Pass, args: &[&str]) -> Result<i32, String> {
     super::switch::load_gates(pass)?;
     let today = super::restorepull::walk_env(pass)?;
-    let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
+    let routes = fleet_base::env_set("TRIAGE_ROUTES").unwrap_or_default();
     // walk_frame '': the idle pools read now when no step before read them (a dry or BLOCKED pass).
     let input = super::restorepull::frame(pass, "", true);
     let mut env = vec![

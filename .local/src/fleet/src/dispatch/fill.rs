@@ -19,9 +19,9 @@ use super::sys;
 use super::{active, ledgers, snap, verbs};
 use crate::ask::sys::{run, Opt};
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
-use crate::queue::itemevent::chain_event;
 use fleet_base::call::{need, say, Call};
 use fleet_base::json::{self, Value};
+use fleet_store::queue::itemevent::chain_event;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -581,7 +581,7 @@ impl Fill {
         let (mut round, mut promoted) = (0, 0);
         while round < self.rounds {
             round += 1;
-            let seen = crate::mtime(&self.wake_file);
+            let seen = fleet_base::mtime(&self.wake_file);
             (
                 self.judge_rc,
                 self.filled,
@@ -605,7 +605,7 @@ impl Fill {
                 outcome("NOOP", &format!("promote: {}", self.held));
                 return 0;
             }
-            if crate::mtime(&self.wake_file) == seen {
+            if fleet_base::mtime(&self.wake_file) == seen {
                 break;
             }
         }
@@ -682,7 +682,7 @@ pub(super) fn judge_failed(why: &str) -> String {
 /// The fleet-promote unit's own outcome, never the pass's (settle, KICK); by hand (no runner_name) it publishes nothing.
 fn outcome(verdict: &str, words: &str) {
     say(sys::TOOL, &format!("fill --wake: {words}"));
-    crate::proof::runner_outcome(verdict, words);
+    fleet_store::proof::runner_outcome(verdict, words);
 }
 
 /// Why `project`'s open rows could not fill its floor: the last pass's candidates, each open row
@@ -766,7 +766,7 @@ fn held_record_op(c: &Call) -> Result<i32, String> {
 /// entry's run tail calls too (passentry.rs).
 pub(super) fn fill_held_record(fresh: &str) {
     let file = state_file("fill-held");
-    let Some(prev) = crate::store::read_or_set_aside(&file) else {
+    let Some(prev) = fleet_store::store::read_or_set_aside(&file) else {
         return;
     };
     let Some(next) = held_next(&prev, fresh, fleet_base::clock::now(), DISPATCH_STARVED_MIN) else {

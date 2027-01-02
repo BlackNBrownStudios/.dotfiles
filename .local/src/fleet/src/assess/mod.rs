@@ -57,7 +57,7 @@ impl Marks {
                 .iter()
                 .find(|(n, _)| *n == k)
                 .map_or("", |(_, v)| *v);
-            crate::var_or(k, d)
+            fleet_base::var_or(k, d)
         };
         Marks {
             hold_x: m("FLEET_HOLD_LOAD_X"),
@@ -159,8 +159,8 @@ fn beside(rel: &str) -> String {
 /// one Tctl reader, boot-cause's; `tctl_marks_are_cpu_temps` holds the marks to the lib's.
 pub(crate) fn tctl() -> (String, String, String) {
     (
-        crate::var_or("FLEET_HOT_TCTL", HOT_TCTL),
-        crate::var_or("FLEET_CRIT_TCTL", CRIT_TCTL),
+        fleet_base::var_or("FLEET_HOT_TCTL", HOT_TCTL),
+        fleet_base::var_or("FLEET_CRIT_TCTL", CRIT_TCTL),
         crate::checks::boot_cause::tctl(),
     )
 }
@@ -169,7 +169,7 @@ pub(super) const CRIT_TCTL: &str = "100"; // mechanism: cpu-temp.sh's critical m
 
 /// Field `i` (0-based, split on single blanks as `cut -d' '`) of a file's first line, else "0".
 fn load_field(i: usize) -> String {
-    let path = crate::var_or("FLEET_LOADAVG", "/proc/loadavg");
+    let path = fleet_base::var_or("FLEET_LOADAVG", "/proc/loadavg");
     match crate::read_text(path) {
         Some(t) => t
             .lines()
@@ -268,7 +268,7 @@ fn assess(flag: &str) -> i32 {
                 c,
                 &tctl,
                 &marks,
-                &crate::hosts::this_host(),
+                &fleet_store::hosts::this_host(),
             ));
         }
         return 1;

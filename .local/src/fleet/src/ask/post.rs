@@ -10,10 +10,10 @@ use super::view::{render_ask, Facts, Look};
 use super::{
     check, delay, due, floor, heldwait, judge, options, prs, route, scope, EX_BAD_CALL, EX_MISSING,
 };
-use crate::store::set;
-use crate::store::text::oneline;
 use agent_core::asks::{self, Ask, Scope};
 use fleet_base::var;
+use fleet_store::store::set;
+use fleet_store::store::text::oneline;
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;

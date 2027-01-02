@@ -7,10 +7,10 @@
 //! (`queue`), as every landing does (land/landing.rs).
 
 use crate::ask::sys::{run, Opt, Ran};
-use crate::kept::Call;
-use crate::planlinks::{Commands, Feeds};
-use crate::queue::moveverbs::Ends;
 use fleet_base::json::{self, Value};
+use fleet_base::kept::Call;
+use fleet_store::planlinks::{Commands, Feeds};
+use fleet_store::queue::moveverbs::Ends;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,7 +36,7 @@ pub(crate) const USER_SCOPE: [&str; 5] = [
 /// every file close-on-exec, and every descriptor above stderr this process was handed (a caller's
 /// `exec 7>lock`) is marked close-on-exec in the child before it execs, so no lock goes with it.
 pub(crate) fn no_inherit(argv: &[&str]) -> Command {
-    let mut cmd = match crate::env_set("INVOCATION_ID") {
+    let mut cmd = match fleet_base::env_set("INVOCATION_ID") {
         Some(_) => {
             let mut c = Command::new("systemd-run");
             c.args(USER_SCOPE);
@@ -56,8 +56,8 @@ pub(crate) fn no_inherit(argv: &[&str]) -> Command {
         cmd.env_remove("FLEET_SSH_DEADLINE")
             .env_remove("FLEET_SSH_WEDGED_DIR");
     }
-    if let Some(runtime) = crate::env_set("RUNTIME_DIRECTORY") {
-        let tmp = crate::env_set("TMPDIR").unwrap_or_default();
+    if let Some(runtime) = fleet_base::env_set("RUNTIME_DIRECTORY") {
+        let tmp = fleet_base::env_set("TMPDIR").unwrap_or_default();
         let inside = |d: &str| !d.is_empty() && Path::new(&tmp).starts_with(d);
         if runtime.split(':').any(inside) {
             cmd.env_remove("TMPDIR");
@@ -111,7 +111,7 @@ fn under_home(rel: &str) -> String {
 }
 
 pub(super) fn or_home(name: &str, rel: &str) -> String {
-    crate::env_set(name).unwrap_or_else(|| under_home(rel))
+    fleet_base::env_set(name).unwrap_or_else(|| under_home(rel))
 }
 
 /// `${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}`: this machine's dispatch state.
@@ -159,7 +159,7 @@ pub fn harnesses() -> String {
 
 /// DISPATCH_AGY_RUNS: each agy run's log (agent-agy), srt settings and tmp.
 pub fn agy_runs() -> String {
-    crate::env_set("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
+    fleet_base::env_set("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
         agent_core::store::path("agy")
             .join("runs")
             .display()
@@ -169,7 +169,7 @@ pub fn agy_runs() -> String {
 
 /// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (fleet-dispatch sets the same).
 pub fn run_types() -> String {
-    crate::env_set("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
+    fleet_base::env_set("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
         fleet_base::checkout::local()
             .map(|l| l.join("../.config/fleet-dispatch/run-types.json"))
             .unwrap_or_default()
@@ -190,12 +190,13 @@ pub use agent_core::store::dispatch_dir as dir;
 
 /// LANE_CACHE: the lane verdict of each item no source could take, `$DIR/lane-cache` (held.rs).
 pub fn lane_cache() -> String {
-    crate::env_set("LANE_CACHE").unwrap_or_else(|| dir().join("lane-cache").display().to_string())
+    fleet_base::env_set("LANE_CACHE")
+        .unwrap_or_else(|| dir().join("lane-cache").display().to_string())
 }
 
 /// ITEM_SKIPS: the gate each held queue item last had a skipped event for (core.sh item_skip).
 pub fn item_skips() -> String {
-    crate::env_set("ITEM_SKIPS").unwrap_or_else(|| format!("{}/item-skips.tsv", state()))
+    fleet_base::env_set("ITEM_SKIPS").unwrap_or_else(|| format!("{}/item-skips.tsv", state()))
 }
 
 /// DISPATCH_GRANT_CACHE: the forge bot's grant on each checkout, as the last probe read them
@@ -208,7 +209,8 @@ pub fn grant_cache() -> String {
 /// free one that sees the row and the repo, so the public dotfiles checkout alone (dotfiles-repos.sh
 /// PUB: `$DOTFILES`, else `~/.dotfiles`).
 pub fn trainee_repos() -> String {
-    crate::env_set("DISPATCH_TRAINEE_REPOS").unwrap_or_else(|| or_home("DOTFILES", ".dotfiles"))
+    fleet_base::env_set("DISPATCH_TRAINEE_REPOS")
+        .unwrap_or_else(|| or_home("DOTFILES", ".dotfiles"))
 }
 
 /// PROVIDER_ENDS: the provider-ends ledger provider_hold_scan writes.
@@ -218,7 +220,7 @@ pub fn provider_ends() -> String {
 
 /// LANE_RUNS and LANE_EVENTS: model-lane's run log and its demote events.
 pub fn lane_log(name: &str, file: &str) -> String {
-    crate::env_set(name).unwrap_or_else(|| {
+    fleet_base::env_set(name).unwrap_or_else(|| {
         agent_core::store::path("model-lane")
             .join(file)
             .display()
@@ -334,7 +336,7 @@ pub fn acct(args: &[&str]) -> Ran {
 
 /// `agent-queue <args>`, run in this process and not started yet.
 pub fn queue(args: &[&str]) -> Call {
-    crate::queue::TOOL.call(args)
+    fleet_store::queue::TOOL.call(args)
 }
 
 /// What a call left, both streams kept, as a child's.
@@ -364,7 +366,7 @@ pub fn queue_items(args: &[&str]) -> Option<Vec<Value>> {
 
 /// `notes board --json`, or its rows `ids` whatever version or state they are in; None when it was not read.
 pub fn board(ids: &[String]) -> Option<Value> {
-    json::parse(&Commands.board(&crate::planlinks::by_id(ids))?)
+    json::parse(&Commands.board(&fleet_store::planlinks::by_id(ids))?)
 }
 
 /// `agent-queue <args> >/dev/null`: its exit, its stderr shown.
@@ -423,7 +425,7 @@ pub fn last_line(r: &Ran) -> String {
 /// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
 /// else `$PROJECT_MAP_FILE` (`agent-core project map-file`), else the stowed one.
 pub fn map_path() -> PathBuf {
-    crate::queue::heldrows::map_path()
+    fleet_store::queue::heldrows::map_path()
 }
 
 /// The project map (project-map.json), null when unreadable.
@@ -506,13 +508,13 @@ mod tests {
 
     #[test]
     fn words_are_the_harness_and_session_id_shapes() {
-        assert!(harness_word("opencode-go") && crate::queue::asks::is_id("ses_A-1"));
+        assert!(harness_word("opencode-go") && fleet_store::queue::asks::is_id("ses_A-1"));
         // NEGATIVE CONTROL
         assert!(
             !harness_word("Codex")
                 && !harness_word("")
-                && !crate::queue::asks::is_id("a b")
-                && !crate::queue::asks::is_id("../x")
+                && !fleet_store::queue::asks::is_id("a b")
+                && !fleet_store::queue::asks::is_id("../x")
         );
     }
 

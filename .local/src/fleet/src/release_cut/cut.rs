@@ -9,8 +9,8 @@ use super::{
 use crate::ask::answer::key_value;
 use crate::release_state::tags::sort_v;
 use crate::sms::read::last_line;
-use crate::text::prefix;
 use agent_core::md::RELEASE_PREPARE;
+use fleet_base::text::prefix;
 use std::cmp::Ordering;
 use std::process::Command;
 
@@ -67,7 +67,7 @@ fn wait(repo: &str, secs: Option<i64>, args: &[&str]) -> i32 {
         None => Command::new("gh-run-wait"),
     };
     cmd.args(args).env("GH_REPO", repo);
-    fleet_base::status(&mut cmd).map_or_else(|e| crate::exec_rc(&e), crate::rc_of)
+    fleet_base::status(&mut cmd).map_or_else(|e| fleet_base::exec_rc(&e), fleet_base::rc_of)
 }
 
 /// The ids of NEED's `id=commit` rows whose commit is among UNPROMOTED's shas (one a line), each after
@@ -88,7 +88,7 @@ impl Cut {
         self.note.clear();
         self.cutwait = None;
         // 0.0.0-test is the cut workflow's own proof version, never a release.
-        if crate::text::unprefix(&self.ver, 'v').starts_with("0.0.0") {
+        if fleet_base::text::unprefix(&self.ver, 'v').starts_with("0.0.0") {
             return self.fail(&format!(
                 "{nv}: 0.0.0 is the cut workflow's proof version, not cut"
             ));
@@ -240,7 +240,7 @@ impl Cut {
         let (nv, repo, wf, why, sha) = (self.nv(), self.repo.clone(), d.wf, d.why, d.sha);
         if self.dry {
             let wait = self.cutwait.map_or("?".into(), |w| w.to_string());
-            let v = crate::text::unprefix(&self.ver, 'v');
+            let v = fleet_base::text::unprefix(&self.ver, 'v');
             self.log(&format!("would dispatch {wf} on {repo} at {}: tag {}, version={v} sha={sha}, then wait {wait}s on it ({why}){}", self.branch, d.tag, self.note));
             self.actions.push(format!("would cut {nv}"));
             return;
@@ -587,8 +587,8 @@ impl Cut {
             }
         };
         let (h, v) = (
-            crate::text::unprefix(&have, 'v'),
-            crate::text::unprefix(&self.ver, 'v'),
+            fleet_base::text::unprefix(&have, 'v'),
+            fleet_base::text::unprefix(&self.ver, 'v'),
         );
         if h != v {
             if sort_v(h, v).then_with(|| h.cmp(v)) == Ordering::Greater {

@@ -12,9 +12,9 @@ use crate::ask::sys::{run, Opt, Ran};
 use crate::dispatch_constants::{
     setting, DISPATCH_START_SSH_S, DISPATCH_START_WAIT, WORKER_PULL_SECS,
 };
-use crate::said::say;
-use crate::store::caller::Caller;
 use fleet_base::json::Value;
+use fleet_base::said::say;
+use fleet_store::store::caller::Caller;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -78,7 +78,7 @@ pub(super) fn sandboxed(src: &super::source_gate::Sources, h: &str) -> bool {
 
 fn sandboxed_with(src: &super::source_gate::Sources, h: &str, read: impl FnOnce() -> Ran) -> bool {
     let sandboxed = !src.text(h, "sandbox").is_empty();
-    if sandboxed && crate::env_set("TRAINEE_CONF").is_none() {
+    if sandboxed && fleet_base::env_set("TRAINEE_CONF").is_none() {
         let r = read();
         if r.code == 0
             && fleet_base::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_)))
@@ -198,7 +198,7 @@ impl St {
         if session.is_empty() || (wrc != 0 && !live()) {
             (self.item_lock, self.host_lock) = (None, None);
             self.srt_drop(wrc);
-            let this = crate::env_set("FLEET_HOST").unwrap_or_else(|| "this machine".into());
+            let this = fleet_base::env_set("FLEET_HOST").unwrap_or_else(|| "this machine".into());
             let wt_s = setting("DISPATCH_START_WT_S");
             let (rc, why) = wt_failed(&item, &cwd, &host, wrc, &wt_s, &this);
             say(TOOL, &why);
@@ -243,7 +243,7 @@ impl St {
             paired,
             host: &host,
         };
-        let headline = crate::queue::store::headline(&self.it);
+        let headline = fleet_store::queue::store::headline(&self.it);
         self.started(
             &headline,
             &format!("origin={} {model} on {}", self.origin, self.on),
@@ -432,7 +432,7 @@ impl St {
                 mute: true,
                 ..Opt::default()
             };
-            let bin = crate::hosts::host_run();
+            let bin = fleet_store::hosts::host_run();
             let r = run(&[&bin, &host, "claude-acct", "link"], &mute);
             if !r.ok() && r.code != 255 {
                 say(
@@ -527,7 +527,7 @@ impl St {
         // (hosts::start_host). FLEET_HOST alone missed a holder whose dispatch ran without it, and its
         // items' returns from another machine killed that machine's same-named sessions (ar-13004).
         let run_on = if host.is_empty() {
-            crate::hosts::start_host()
+            fleet_store::hosts::start_host()
         } else {
             host.clone()
         };
@@ -631,7 +631,7 @@ pub(super) fn worker_pull(host: &str, items: &[&str]) {
         return;
     }
     for item in items {
-        let bin = crate::hosts::host_run();
+        let bin = fleet_store::hosts::host_run();
         let shown = run(&[&bin, host, "agent-queue", "show", item], &Opt::quiet());
         let first = shown.out.lines().next().unwrap_or("");
         let st = first.strip_prefix("state: ").unwrap_or("");

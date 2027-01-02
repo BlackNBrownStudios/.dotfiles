@@ -20,10 +20,11 @@
 
 use super::{conf, empty_wakes, probes, waits};
 use crate::checkout_work as work;
-use crate::{claude_end::claude_end, rc_of, worker_rows::GAP};
+use crate::{claude_end::claude_end, worker_rows::GAP};
 use agent_core::forge::remote;
 use agent_core::merge_proof::merge_proof_ref;
 use fleet_base::json::{self, Value};
+use fleet_base::rc_of;
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Command, Stdio};

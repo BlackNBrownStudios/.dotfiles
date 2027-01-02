@@ -90,7 +90,7 @@ pub fn items(root: &Path) -> Vec<Item> {
     files(root, "md")
         .into_iter()
         .filter_map(|p| {
-            let header = crate::queue::items::header_last(p.to_str()?)?;
+            let header = fleet_store::queue::items::header_last(p.to_str()?)?;
             let f = |key| header.get(key).cloned().unwrap_or_default();
             let slug = f("slug");
             if slug.is_empty() {
@@ -110,7 +110,7 @@ pub fn items(root: &Path) -> Vec<Item> {
                 finished: stamp(&f("finished")),
                 size: f("size"),
                 outcome: f("outcome"),
-                kind: super::burn_lanes::item_kind(&f("type"), &crate::queue::hold::body(&p)),
+                kind: super::burn_lanes::item_kind(&f("type"), &fleet_store::queue::hold::body(&p)),
                 landed_by: f("landed_by")
                     .split_whitespace()
                     .map(str::to_owned)

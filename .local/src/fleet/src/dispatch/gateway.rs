@@ -14,13 +14,13 @@ use super::routing::Router;
 use super::{key_text, ladder, launch, ready, sys};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
-use crate::queue::planscan::{expand_home, realpath_m};
 use crate::sandbox;
 use agent_core::conf::shell_quote as q;
 use agent_core::forge::remote;
 use fleet_base::call::{need, Call};
 use fleet_base::clock;
 use fleet_base::json::Value;
+use fleet_store::queue::planscan::{expand_home, realpath_m};
 use std::path::Path;
 
 // Keep a failed resume readable after its pane process exits. Set this outside the jail.
@@ -233,7 +233,7 @@ impl Start<'_> {
         let line = if host.is_empty() {
             ready::prep(h, sid, Path::new(self.cwd)).ok()
         } else {
-            let bin = crate::hosts::host_run();
+            let bin = fleet_store::hosts::host_run();
             let r = run(
                 &[
                     &bin,

@@ -15,7 +15,6 @@ use super::op::{verdict, Ops};
 use super::{key_text, sys};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::dispatch_constants::DISPATCH_HOST_DEAD as DEAD;
-use crate::hosts;
 use agent_core::cmd::unit_part;
 use agent_core::files::touch;
 use agent_core::live;
@@ -24,6 +23,7 @@ use fleet_base::call::say;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
+use fleet_store::hosts;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 

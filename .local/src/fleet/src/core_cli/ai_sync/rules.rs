@@ -29,7 +29,7 @@ pub(super) fn rulesync(p: &Paths) -> Option<PathBuf> {
     p.rulesync_bin
         .clone()
         .filter(|b| executable(b))
-        .or_else(|| crate::which("rulesync"))
+        .or_else(|| fleet_base::which("rulesync"))
         .or_else(|| Some(p.home.join(".rulesync/bin/rulesync")).filter(|b| executable(b)))
 }
 
@@ -90,7 +90,7 @@ fn ran(cmd: &mut Command, s: &mut Said) -> i32 {
             {
                 s.err(l.to_string());
             }
-            crate::rc_of(o.status)
+            fleet_base::rc_of(o.status)
         }
         Err(e) => {
             s.err(format!("{:?}: {e}", cmd.get_program()));

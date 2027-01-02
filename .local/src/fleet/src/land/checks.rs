@@ -29,10 +29,10 @@ use super::cli::NO_ANSWER;
 use super::plumb::lastline;
 use super::pr::{gh, gh_aged, pause, reaped, Pr};
 use crate::gh_wrap::{POLL_SHARE_S, SHARE_ENV};
-use crate::kept::Ran;
 use crate::pr_ci::{Checks, Settings};
 use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
+use fleet_base::kept::Ran;
 
 /// The exit `gh pr checks` gives while a check is pending.
 const PENDING: i32 = 8; // mechanism: gh's own exit for a pending check

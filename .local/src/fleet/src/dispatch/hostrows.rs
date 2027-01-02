@@ -10,11 +10,11 @@ use super::op::Ops;
 use super::place::Table;
 use crate::ask::sys::{run, Opt};
 use crate::dispatch_constants::DISPATCH_REAP_GRACE;
-use crate::hosts::{self, lease_held, SSH_LOST};
 use crate::triage_files;
 use fleet_base::call::emit;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::hosts::{self, lease_held, SSH_LOST};
 use std::collections::BTreeSet;
 
 /// Where main's transcripts are, under HOME. `claude-acct link` shares it into every account, so a
@@ -107,7 +107,7 @@ fn transcripts(host: &str, names: &[String]) -> Option<String> {
 /// (TRIAGE_ALERT_WATCH): the bash entry's ALERTS_WATCH went with it (P239c), and an unset copy read
 /// no watch at all (P239d).
 pub(crate) fn alerts(name: &str) -> Vec<String> {
-    let setting = |k: &str| triage_files::setting(k, &crate::env_set);
+    let setting = |k: &str| triage_files::setting(k, &fleet_base::env_set);
     let (Ok(dir), Ok(watch)) = (setting("TRIAGE_WATCH_STATE"), setting("TRIAGE_ALERT_WATCH"))
     else {
         return vec![];

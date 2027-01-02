@@ -46,7 +46,7 @@ pub(super) fn get(var: &str) -> String {
         "DAYLOG_NOTES_DIR" => return format!("{}/.notes", home()),
         "DAYLOG_NOTES_CMD" => "notes",
         "DAYLOG_RUNS" => {
-            let dir = crate::proof::Env::from_env().state_dir;
+            let dir = fleet_store::proof::Env::from_env().state_dir;
             return dir.join("runs.jsonl").display().to_string();
         }
         "DAYLOG_CALLS" => return crate::calls::path().display().to_string(),

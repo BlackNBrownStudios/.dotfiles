@@ -148,7 +148,7 @@ fn become_command(words: &[String], mem0: &Client) -> i32 {
     cmd.args(&words[1..]).envs(mem0.exports());
     let e = cmd.exec();
     eprintln!("mem0 run: {}: {e}", words[0]);
-    crate::exec_rc(&e)
+    fleet_base::exec_rc(&e)
 }
 
 pub fn main(args: &[String]) -> i32 {

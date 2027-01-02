@@ -180,7 +180,7 @@ fn sync_submodules(run: &Run, path: &str, base: &str, main: &str) -> Vec<String>
             &format!("submodules in {path} are not at {base}; run git submodule update there"),
         );
     }
-    if crate::which("git-lfs").is_some() {
+    if fleet_base::which("git-lfs").is_some() {
         foreach(LFS_CHANGED, &[("WT_SUB_HEADS", &heads.join("\n"))]);
     }
     empty

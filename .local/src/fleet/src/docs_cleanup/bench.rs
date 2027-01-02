@@ -91,7 +91,7 @@ pub(super) fn record(n: &Night, knowledge: &Value, summary: &str) -> Result<(), 
             "night".into(),
             Value::Str(format!("{}-{}-{}", &s[..4], &s[4..6], &s[6..8])),
         ),
-        ("host".into(), Value::Str(crate::hosts::host_name())),
+        ("host".into(), Value::Str(fleet_store::hosts::host_name())),
         ("knowledge".into(), knowledge.clone()),
         ("summary".into(), Value::Str(summary.into())),
     ]);
@@ -116,7 +116,7 @@ pub(super) fn publish_stock(n: &Night) -> Result<(), String> {
         "# scanned {} night {} on {}\n",
         agent_core::now(),
         n.stamp,
-        crate::hosts::host_name()
+        fleet_store::hosts::host_name()
     );
     agent_core::files::replace(&last, head + &scan).map_err(|e| format!("{}: {e}", last.display()))
 }

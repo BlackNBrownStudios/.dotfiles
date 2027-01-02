@@ -136,7 +136,7 @@ fn found(prog: &str) -> bool {
     if prog.contains('/') {
         agent_core::paths::executable(std::path::Path::new(prog))
     } else {
-        crate::which(prog).is_some()
+        fleet_base::which(prog).is_some()
     }
 }
 
@@ -150,7 +150,7 @@ fn store_urls(conf: &str) -> String {
 
 /// A fresh scratch dir under TMPDIR, made a peer clone so the holder's renew reads as one.
 fn scratch_dir() -> Option<PathBuf> {
-    let base = crate::env_set("TMPDIR").unwrap_or_else(|| "/tmp".to_string());
+    let base = fleet_base::env_set("TMPDIR").unwrap_or_else(|| "/tmp".to_string());
     let d = PathBuf::from(base).join(format!(
         "fleet-lease-page-drill.{}.{}",
         std::process::id(),
@@ -172,9 +172,9 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
     let lease = val.unwrap_or_else(|| "drill".to_string());
     let me = c.me.clone();
     // The sibling fleet-lease, so a run from a worktree drills the worktree's code (tests point it at a stub).
-    let lease_bin = crate::var_or("FLEET_LEASE_BIN", &c.bin("fleet-lease"));
+    let lease_bin = fleet_base::var_or("FLEET_LEASE_BIN", &c.bin("fleet-lease"));
     // fleet-lease's own notifier variable, so the drill reads the ledger of the notifier that paged.
-    let notify = crate::var_or("FLEET_LEASE_NOTIFY", "agent-notify");
+    let notify = fleet_base::var_or("FLEET_LEASE_NOTIFY", "agent-notify");
     if let Some(why) = refusal(c, &lease, &lease_bin, &notify) {
         return fail(&why);
     }
@@ -205,8 +205,8 @@ fn refusal(c: &Ctx, lease: &str, lease_bin: &str, notify: &str) -> Option<String
     let root = agent_core::store::root();
     // The scratch holder has no store clone, so fleet-lease finds the remotes only in store.env (url_of).
     let store_env = c.under_home(".config/agentctl/store.env");
-    let conf =
-        crate::env_set("CONF").unwrap_or_else(|| crate::var_or("STORE_SYNC_CONF", &store_env));
+    let conf = fleet_base::env_set("CONF")
+        .unwrap_or_else(|| fleet_base::var_or("STORE_SYNC_CONF", &store_env));
     let lease_ok = agent_core::paths::executable(std::path::Path::new(lease_bin));
     let unpeered = format!(
         "{} is not a peer clone of the store (store-sync join), so its renew never pages",
@@ -269,7 +269,7 @@ fn drill(r: &mut Run, me: &str) -> Result<(), i32> {
     r.on_holder(&["renew"]);
     let out = r.on_me_renew();
     if !out.contains(&format!("cleared the holder-down page: {HOLDER}")) {
-        let said = crate::text::or_none(&out);
+        let said = fleet_base::text::or_none(&out);
         return Err(fail(&format!(
             "{HOLDER} renewed, but the next renew did not clear the page: {said}"
         )));
@@ -319,7 +319,7 @@ fn wait_page(r: &mut Run, renewed: i64) -> Result<i64, i32> {
         }
     }
     if paged == 0 {
-        let said = crate::text::or_none(&out);
+        let said = fleet_base::text::or_none(&out);
         return Err(fail(&format!(
             "no page after {max_renews} renews ({} s); the last renew said: {said}",
             max_renews * renew_s

@@ -48,7 +48,7 @@ pub fn focus(run: &Run, session: &str) -> i32 {
     c.args([verb, "-t", session])
         .stdin(Stdio::inherit())
         .stderr(Stdio::inherit());
-    fleet_base::status(&mut c).map_or(1, crate::rc_of)
+    fleet_base::status(&mut c).map_or(1, fleet_base::rc_of)
 }
 
 /// Stage `cmd` in a file only this user can read and return `(run, file)`: the short command a new pane
@@ -101,7 +101,7 @@ pub fn run_file(file: &str) -> i32 {
         return 1;
     };
     let _ = std::fs::remove_file(file);
-    let shell = crate::env_set("SHELL").unwrap_or_else(|| "/bin/sh".into());
+    let shell = fleet_base::env_set("SHELL").unwrap_or_else(|| "/bin/sh".into());
     eprintln!(
         "agent-core wt run: {}",
         std::process::Command::new(shell).args(["-c", &cmd]).exec()

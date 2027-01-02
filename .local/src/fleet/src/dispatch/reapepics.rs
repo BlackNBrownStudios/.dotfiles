@@ -1,5 +1,5 @@
 //! The epics step of the reap (P231 of the switch-over, P295): one verify item for each open epic whose
-//! every leaf has landed (crate::links_rules, the reading fleet-bench's landed_unverified counts). Its session
+//! every leaf has landed (fleet_store::links_rules, the reading fleet-bench's landed_unverified counts). Its session
 //! gathers proof of the outcome and closes the epic on it (reap.rs epic_verify_task), asking the human only
 //! when the proof is their word. Nothing else closes a landed epic (lifecycle.md, "Merged is not done"); once
 //! its checks are spent and no gap is live, the human gets one ask (epicask.rs, ar-11579).
@@ -25,11 +25,13 @@ use super::switch::Pass;
 use super::sys::{self, TOOL};
 use super::{epicask, key_text, parked};
 use crate::dispatch_constants::REAP_DIED_NOTE;
-use crate::planlinks::{Commands, Feeds};
-use crate::queue::{addcheck::EX_OWNED, addrun::EX_FINISHED, admit::EX_GATED, close::VERIFY_TITLE};
 use fleet_base::call::say;
 use fleet_base::ere::{re_quote, Ere};
 use fleet_base::json::{self, text_at, Value};
+use fleet_store::planlinks::{Commands, Feeds};
+use fleet_store::queue::{
+    addcheck::EX_OWNED, addrun::EX_FINISHED, admit::EX_GATED, close::VERIFY_TITLE,
+};
 use std::collections::{BTreeMap, HashMap};
 
 pub(super) const OPS: &Ops = &[("reconcile-epics", &[], 0, |_| {
@@ -270,7 +272,7 @@ fn say_held(held: BTreeMap<String, Vec<String>>) {
 /// The landed epics of the rollups whose profile keeps board automation on, one record per epic with its
 /// home project's metadata (links_rules::landed_epics); a tab or newline in a title is a space.
 fn landed(projects: &Value, board: &Value) -> Vec<Landed> {
-    crate::links_rules::landed_epics(projects, board, &sys::project_map())
+    fleet_store::links_rules::landed_epics(projects, board, &sys::project_map())
         .iter()
         .filter(|r| !matches!(r.at("automation"), Value::Bool(false)))
         .map(|r| Landed {

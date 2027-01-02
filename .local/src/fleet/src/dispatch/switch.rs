@@ -213,7 +213,7 @@ pub fn dispatch_event(_pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
         pairs.push(("--id", id));
     }
     pairs.push(("--by", super::sys::TOOL));
-    crate::queue::itemevent::chain_event("dispatch", action, project, text, &pairs);
+    fleet_store::queue::itemevent::chain_event("dispatch", action, project, text, &pairs);
     Ok(0)
 }
 
@@ -265,12 +265,12 @@ mod tests {
     fn a_failed_gates_read_reaches_the_reads_that_check_the_env() {
         export_gates_failed("gates unreadable");
         assert_eq!(
-            crate::env_set("GATES_FAILED").as_deref(),
+            fleet_base::env_set("GATES_FAILED").as_deref(),
             Some("gates unreadable")
         );
         // NEGATIVE CONTROL: a later good read clears it, so the next pass starts rows again
         export_gates_failed("");
-        assert_eq!(crate::env_set("GATES_FAILED"), None);
+        assert_eq!(fleet_base::env_set("GATES_FAILED"), None);
     }
 
     fn show(slug: &str) -> String {

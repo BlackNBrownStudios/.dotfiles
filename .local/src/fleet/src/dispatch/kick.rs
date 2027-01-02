@@ -18,10 +18,10 @@
 
 use super::worker;
 use crate::ask::sys::{run, Opt};
-use crate::hosts;
 use fleet_base::call::{emit, say};
 use fleet_base::clock;
 use fleet_base::json::{self, index, pct, Value};
+use fleet_store::hosts;
 
 /// The kick unit's activity log on the host this runs on: logrotate's rotated generations, then the
 /// live one, as one gzip stream, so a peer's history crosses ssh compressed. The state dir is the
@@ -43,8 +43,8 @@ const DAYS: i64 = 7; // mechanism: the window the epic's p95 is judged over
 /// One host's kick log text: `peer` over ssh, None this machine's. An Err is one that did not read whole.
 fn host_log(peer: Option<&str>) -> Result<String, ()> {
     let (bin, state) = (
-        crate::hosts::host_run(),
-        crate::proof::Env::from_env().state_dir,
+        fleet_store::hosts::host_run(),
+        fleet_store::proof::Env::from_env().state_dir,
     );
     let state = state.to_string_lossy();
     let mut words = vec!["bash", "-c", UNPACK, "kick-logs"];
@@ -122,7 +122,7 @@ pub(super) fn verb(args: &[String]) -> i32 {
         return 1;
     }
     let rounds = std::fs::read_to_string(format!("{}/round-steps.jsonl", worker::state_dir()));
-    let host = crate::hosts::short_name();
+    let host = fleet_store::hosts::short_name();
     emit(
         summary(
             &log,

@@ -73,7 +73,7 @@ import re
 import subprocess
 import sys
 
-from ratchet_git import ratchet_git
+from ratchet_git import ratchet_git, renamed_since
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
 from rust_tests import heads_test_module  # noqa: E402
@@ -95,7 +95,7 @@ LIMIT_MARKER = re.compile(r"(?:#|//)\s*limit\((?:" + "|".join(LIMIT_CLASSES) + r
 LIMIT_LITERAL = re.compile(r"^\s*(?:(?:local|export|readonly|declare(?:\s+-[a-zA-Z]+)?)\s+)?([A-Z_][A-Z0-9_]*)\s*=\s*[0-9][0-9_]*(?:\.[0-9]+)?(?![\w.])")
 GATES = ".config/fleet-dispatch/gates.tsv"
 # The start-path rule's files: fleet-dispatch and the Rust ssh layer under it.
-START_PATH = ("/.local/src/fleet-dispatch/", "/.local/src/fleet/src/hosts.rs", "/.local/src/fleet/src/host_ssh.rs")
+START_PATH = ("/.local/src/fleet-dispatch/", "/.local/src/fleet-store/src/hosts.rs", "/.local/src/fleet/src/host_ssh.rs")
 TIME_NAME = re.compile(r"SECS|_S$|TIMEOUT|DEADLINE|WAIT")
 # A Rust time limit: a const number, or a number as text (an argument of timeout or ssh). FRESH and RETRY name a
 # cadence, when to read again, and end no call.
@@ -439,8 +439,10 @@ def head_texts(root, files, whole):
 
 def base_texts(root, base, head):
     """(path, rel, text) for each file to scan at BASE: one changed since BASE read at BASE, the rest as
-    the work tree has them (unchanged, they read the same), so only the changed files cost a git call."""
+    the work tree has them (unchanged, they read the same), so only the changed files cost a git call. A file
+    renamed since BASE is counted under its new path, so a move (a module to another crate) adds no default."""
     changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base).splitlines())
+    moved = renamed_since(root, base)
     now = {path: (rel, text) for path, rel, text in head}
     for entry in ratchet_git(root, "-c", "core.quotePath=false", "ls-tree", "-r", base, "--", *SCOPE).splitlines():
         meta, path = entry.split("\t", 1)
@@ -453,7 +455,8 @@ def base_texts(root, base, head):
         if meta.startswith("120000"):
             continue  # a link changed since BASE: its target is counted on its own
         try:
-            yield path, path, subprocess.run(["git", "-C", root, "show", f"{base}:{path}"], check=True, capture_output=True).stdout.decode("utf-8")
+            text = subprocess.run(["git", "-C", root, "show", f"{base}:{path}"], check=True, capture_output=True).stdout.decode("utf-8")
+            yield moved.get(path, path), path, text
         except UnicodeDecodeError:
             continue
 

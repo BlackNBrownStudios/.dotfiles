@@ -4,9 +4,9 @@
 //! saying why not. Under a test the read answers from the script (`test_util::calls`) as the `agent-land-store` op did.
 
 use super::ctx::{told, Ctx};
-use crate::kept::Ran;
 use crate::land::checks;
 use crate::land::pr::{self, Pr};
+use fleet_base::kept::Ran;
 
 /// A PR as `--pr --repo --fj --pr-ref` name it.
 pub type Of<'a> = [&'a str; 4];

@@ -8,8 +8,8 @@ use super::locks::hold_files;
 use super::op::{int, lines, Ops};
 use super::sys;
 use crate::ask::sys::Ran;
-use crate::queue::heldrows::Queue;
 use fleet_base::json;
+use fleet_store::queue::heldrows::Queue;
 
 pub(super) const OPS: &Ops = &[
     ("reap-held-rows", &[], 0, |_| Ok(reap())),

@@ -40,7 +40,7 @@ const FIRST_READS: u32 = 3; // mechanism: a run `gh workflow run` just started c
 const USAGE: &str = "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] [--attempt <n>: after gh run rerun] <run-id: a run page number or API id> [label]";
 
 fn die(code: i32, msg: &str) -> i32 {
-    crate::die("gh-run-wait", code, msg)
+    fleet_base::die("gh-run-wait", code, msg)
 }
 
 /// A Forgejo run's own status is its result once it is done, so it reads as completed with it.
@@ -129,7 +129,7 @@ fn gh_read(id: &str, attempt: u64) -> Read {
         .stderr(Stdio::inherit());
     match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => Read::Line(String::from_utf8_lossy(&o.stdout).into_owned()),
-        Ok(o) if crate::rc_of(o.status) == fleet_base::EX_TEMPFAIL => Read::Deferred,
+        Ok(o) if fleet_base::rc_of(o.status) == fleet_base::EX_TEMPFAIL => Read::Deferred,
         _ => Read::Failed,
     }
 }

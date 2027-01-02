@@ -19,7 +19,7 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
 use crate::table::{Row, Sum, Val};
-use fleet_tools::text::dash;
+use fleet_base::text::dash;
 
 /// One lane: a harness and model, with what its real work says.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]

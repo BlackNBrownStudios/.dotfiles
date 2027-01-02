@@ -92,7 +92,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         ["-h" | "--help"] => {
-            crate::out(USAGE);
+            fleet_base::out(USAGE);
             0
         }
         [v, ..] => panel::fail(PANEL, &format!("unknown verb: {v} (try --help)")),
@@ -101,7 +101,7 @@ pub fn run(args: &[String]) -> i32 {
 
 /// The picker: enter lands in the row's session.
 fn pick(run: &mut Run) -> i32 {
-    if crate::which("fzf").is_none() {
+    if fleet_base::which("fzf").is_none() {
         return panel::fail(PANEL, "fzf is not on PATH");
     }
     let me = panel::me(PANEL);

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::process::{Command, Stdio};
 
 use super::Ctx;
-use crate::text::records;
+use fleet_base::text::records;
 
 /// What a merge left to fast-forward to after its twins and requeues, and the open copies it dropped, for
 /// record_kept_closes; Err names the items whose requeue it could not keep, so no merge.
@@ -517,7 +517,7 @@ pub(super) fn drop_headers(q: &[u8], out: &[u8]) -> Vec<u8> {
         .map(|l| key(&l))
         .filter(|k| !k.is_empty())
         .collect();
-    let drops: BTreeSet<&[u8]> = crate::requeue::REQUEUE_DROPS
+    let drops: BTreeSet<&[u8]> = fleet_store::requeue::REQUEUE_DROPS
         .iter()
         .map(|k| k.as_bytes())
         .collect();

@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::{field, keep_ours, lines_of, merge_file, read, Ctx};
-use crate::text::records;
+use fleet_base::text::records;
 
 /// The driver: 0 with the merge in `ours`, 1 a conflict.
 pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> i32 {

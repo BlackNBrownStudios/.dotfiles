@@ -412,7 +412,7 @@ pub(super) fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
         if std::fs::write(&f, body).is_err() {
             continue;
         }
-        let get = |k: &str| crate::queue::store::field(&f, k);
+        let get = |k: &str| fleet_store::queue::store::field(&f, k);
         let slug = get("slug");
         if slug.is_empty() {
             continue;
@@ -423,7 +423,7 @@ pub(super) fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
             get("status")
         );
         let (pr, sha) = (get("pr"), get("merged"));
-        crate::queue::itemevent::chain_event(
+        fleet_store::queue::itemevent::chain_event(
             "queue",
             "item-moved",
             &get("project"),

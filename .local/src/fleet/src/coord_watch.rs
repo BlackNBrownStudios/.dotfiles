@@ -299,10 +299,10 @@ fn tracked(plan: &Path) -> Result<HashSet<String>, Fail> {
 fn filter(plan: &Path, o: &Opts, rx: mpsc::Receiver<String>) -> Result<i32, Fail> {
     let tracked = tracked(plan)?;
     let mut writers: Vec<String> = Vec::new();
-    if let Some(item) = crate::env_set("AGENT_QUEUE_ITEM") {
+    if let Some(item) = fleet_base::env_set("AGENT_QUEUE_ITEM") {
         writers.push(item);
     }
-    if let Some(sid) = crate::env_set("CLAUDE_CODE_SESSION_ID") {
+    if let Some(sid) = fleet_base::env_set("CLAUDE_CODE_SESSION_ID") {
         writers.push(json::head(&sid, 8).to_string());
     }
     writers.extend(o.from.iter().cloned());
@@ -522,7 +522,7 @@ fn follow(args: &[String]) -> Result<i32, Fail> {
     let open = ids(plan)?;
     let state = state_dir();
     let _ = std::fs::create_dir_all(&state);
-    let sid = crate::env_set("CLAUDE_CODE_SESSION_ID");
+    let sid = fleet_base::env_set("CLAUDE_CODE_SESSION_ID");
     let abs = absolute(plan);
     // The session's plan, kept past the watch's exit (the mark below goes with it), so the Stop
     // check can tell a ticked ledger from a missing watch. Coordinate step 6 removes it.
@@ -538,7 +538,7 @@ fn follow(args: &[String]) -> Result<i32, Fail> {
         .unwrap_or_else(|_| now_ts());
     opts.cursor = Some(cursor);
     if until {
-        let b = crate::var_or("COORD_WATCH_BATCH_S", BATCH_S);
+        let b = fleet_base::var_or("COORD_WATCH_BATCH_S", BATCH_S);
         opts.batch = Some(b.parse().map_err(|_| usage())?);
     }
     tail_filter(plan, &opts)

@@ -4,9 +4,9 @@
 //! (`overdue`) and the state document driver/write.rs renames into place (`state_doc`). The
 //! driver (driver/) calls them in process.
 
-use crate::text::records;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_base::text::records;
 use std::collections::{HashMap, HashSet};
 
 /// awk's `$i` on a tab-split line: 1-based, empty past the last cell.

@@ -39,7 +39,7 @@ pub fn gate(c: &Ctx) -> Gate {
         let prs = got.or_else(|e| {
             let from = store.as_ref().map(|_| format!("the PR store: {e}")).unwrap_or_default();
             hold::pair_held(c, &format!("reading the PRs of {pair}'s branch {b}"), &from)?;
-            let from = crate::text::paren(&from);
+            let from = fleet_base::text::paren(&from);
             // gate: al-split-gate
             die(format!("split: reading the PRs of {pair}'s branch {b} failed, nothing touched{from}; re-run"))
         })?;
@@ -121,7 +121,7 @@ fn cached(pair: &str) -> Result<(String, String), String> {
 /// BRANCH's PRs in any state from the PR store's last snapshot of REPO; stderr names a snapshot past 30 minutes. A store
 /// with no answer fails.
 fn store_prs(repo: &str, branch: &str) -> Result<Vec<Value>, String> {
-    let mut cmd = Command::new(crate::var_or("SCHEDULES_SYNC", "schedules-sync"));
+    let mut cmd = Command::new(fleet_base::var_or("SCHEDULES_SYNC", "schedules-sync"));
     cmd.args([
         "prs",
         repo,

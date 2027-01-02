@@ -33,7 +33,7 @@ fn pr_store(args: &[&str]) -> (i32, String) {
     );
     match o {
         Ok(o) => {
-            let rc = crate::rc_of(o.status);
+            let rc = fleet_base::rc_of(o.status);
             let said = if rc != 0 && !o.stderr.is_empty() {
                 o.stderr
             } else {
@@ -97,16 +97,17 @@ fn note(slug: &str, words: &str) {
 
 /// A whole number from `name`, else its default.
 fn number(name: &str, default: &str) -> Result<u64, i32> {
-    let v = crate::var_or(name, default);
+    let v = fleet_base::var_or(name, default);
     v.parse()
-        .map_err(|_| crate::die(TOOL, 2, &format!("{name}='{v}' is not a whole number")))
+        .map_err(|_| fleet_base::die(TOOL, 2, &format!("{name}='{v}' is not a whole number")))
 }
 
 /// The create, in this pane's tty as it is for a person: script(1) keeps the tty and a transcript to read the
 /// session URL from. Its exit and that transcript.
 fn create(claude: &str, brief: &str) -> (i32, String) {
-    let rc_of = |r: std::io::Result<std::process::ExitStatus>| r.map(crate::rc_of).unwrap_or(127);
-    if crate::which("script").is_none() {
+    let rc_of =
+        |r: std::io::Result<std::process::ExitStatus>| r.map(fleet_base::rc_of).unwrap_or(127);
+    if fleet_base::which("script").is_none() {
         eprintln!("{TOOL}: no script(1); the session URL is not recorded");
         return (
             rc_of(fleet_base::status(
@@ -128,7 +129,7 @@ fn create(claude: &str, brief: &str) -> (i32, String) {
         eprintln!("{TOOL}: cannot make the transcript {}: {e}", log.display());
         return (1, String::new());
     }
-    let line = [claude, "--cloud", brief].map(crate::quoted).join(" ");
+    let line = [claude, "--cloud", brief].map(fleet_base::quoted).join(" ");
     let rc = rc_of(fleet_base::status(
         Command::new("script").arg("-qefc").arg(&line).arg(&log),
     ));
@@ -175,10 +176,10 @@ fn await_pr(
 
 pub fn main(args: &[String]) -> i32 {
     let [slug, repo, brief] = args else {
-        return crate::die(TOOL, 2, USAGE);
+        return fleet_base::die(TOOL, 2, USAGE);
     };
     if [slug, repo, brief].iter().any(|a| a.is_empty()) {
-        return crate::die(TOOL, 2, USAGE);
+        return fleet_base::die(TOOL, 2, USAGE);
     }
     let (timeout_min, poll) = match (
         number("CLOUD_TIMEOUT_MIN", TIMEOUT_MIN),
@@ -193,7 +194,7 @@ pub fn main(args: &[String]) -> i32 {
         return 2;
     }
     let started = fleet_base::clock::utc_z(fleet_base::clock::now());
-    let (rc, transcript) = create(&crate::var_or("CLAUDE_BIN", "claude"), brief);
+    let (rc, transcript) = create(&fleet_base::var_or("CLAUDE_BIN", "claude"), brief);
     if rc != 0 {
         note(slug, &format!("cloud session create failed (exit {rc})"));
         eprintln!("{TOOL}: claude --cloud exited {rc}; no session was created");

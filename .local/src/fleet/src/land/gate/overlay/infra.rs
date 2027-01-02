@@ -19,8 +19,8 @@ pub type Checkout = Box<dyn Fn() -> Option<(String, String)>>;
 
 /// [`Checkout`] as the roster readers resolve it, so one place knows which remote is canonical.
 pub(super) fn checkout() -> Option<(String, String)> {
-    let hc = crate::hosts::inventory_repo()?;
-    let rf = crate::hosts::roster_ref(&hc)?;
+    let hc = fleet_store::hosts::inventory_repo()?;
+    let rf = fleet_store::hosts::roster_ref(&hc)?;
     Some((hc, rf))
 }
 
@@ -64,7 +64,7 @@ pub(super) fn held(c: &Ctx, conf: &Conf, gone: &[String], private: &str) -> Gate
         // gate: al-overlay-gate
         return die(format!("overlay: #{pr} deletes {} file(s) and the project map names no home-config checkout here to read for callers; land it from a machine that has one", gone.len()));
     };
-    let fetched = crate::hosts::fetch_into(&hc, &rf, conf.fetch_timeout);
+    let fetched = fleet_store::hosts::fetch_into(&hc, &rf, conf.fetch_timeout);
     // gate: none
     let rev = git(&[
         "-C",

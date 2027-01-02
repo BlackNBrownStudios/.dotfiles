@@ -5,13 +5,13 @@ use super::covered;
 use super::promote::{skip, Row, Rules};
 use super::sys;
 use super::walkload::Kinds;
-use crate::links_rules::gated_rows;
-use crate::planlinks::{self, BOARD_GATED_RE};
-use crate::queue::owners::Item;
-use crate::queue::{admit, epicplans, story};
 use agent_core::caller::base;
 use fleet_base::call::say;
 use fleet_base::json::{self, field, Value};
+use fleet_store::links_rules::gated_rows;
+use fleet_store::planlinks::{self, BOARD_GATED_RE};
+use fleet_store::queue::owners::Item;
+use fleet_store::queue::{admit, epicplans, story};
 use std::path::Path;
 
 /// Take the epic `r` names on, the first path that fits:

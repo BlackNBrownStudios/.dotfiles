@@ -11,8 +11,7 @@
 //! - FLEET_GROUP              the check-in group (default android)
 
 use crate::termux_lease::ask;
-use crate::{rc_of, var_or};
-use fleet_base::var;
+use fleet_base::{rc_of, var, var_or};
 use std::io::{BufRead, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

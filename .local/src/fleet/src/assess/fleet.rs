@@ -100,7 +100,7 @@ pub(crate) fn cap_probe() -> String {
         .iter()
         .map(|s| format!("\"{s}\" "))
         .collect();
-    let dir = crate::var_or("FLEET_CAP_DROPIN_DIR", "/etc/systemd/user");
+    let dir = fleet_base::var_or("FLEET_CAP_DROPIN_DIR", "/etc/systemd/user");
     format!(
         r#"set -o pipefail; units=$(systemctl --user list-units --no-legend --plain --state=active {scopes}app-agentctl.slice "fleet-*.service" "agent-*.service" "claude-acct-*.service" schedules-sync.service store-sync.service | awk "{{print \$1}}") || exit 1; for u in $units; do printf "%s %s\n" "$u" "$(systemctl --user show "$u" -p EffectiveCPUs --value)"; done; printf "dropin %s\n" "$(cat {dir}/*.d/50-agent-cpus.conf 2>/dev/null | sed -n "s/^AllowedCPUs=//p" | sort -u | paste -sd" ")""#
     )
@@ -121,7 +121,7 @@ pub(crate) fn cap_target(h: &Value, me: &str) -> Option<(String, Vec<String>)> {
 /// one that ran past its deadline earlier in the run).
 fn cap_units(h: &Value) -> Option<String> {
     let cmd = ["bash".to_string(), "-c".into(), cap_probe()];
-    if let Some((dest, opts)) = cap_target(h, &crate::hosts::this_host()) {
+    if let Some((dest, opts)) = cap_target(h, &fleet_store::hosts::this_host()) {
         return crate::host_ssh::ssh_out(&dest, &opts, &cmd, &crate::host_ssh::Env::from_env());
     }
     let mut c = Command::new(&cmd[0]);
@@ -219,9 +219,9 @@ pub(crate) fn lines(
 
 /// `--fleet`: rc 1 when a host is over or a unit runs outside its cap.
 pub(crate) fn main() -> i32 {
-    let cfg = crate::hosts::Cfg::from_env();
-    let ci = crate::hosts::ci_only(&cfg, &cfg.group, &cfg.ci_group);
-    let (out, fail) = lines(&busy_rows(), &ci, &crate::hosts::cap(&cfg), cap_units);
+    let cfg = fleet_store::hosts::Cfg::from_env();
+    let ci = fleet_store::hosts::ci_only(&cfg, &cfg.group, &cfg.ci_group);
+    let (out, fail) = lines(&busy_rows(), &ci, &fleet_store::hosts::cap(&cfg), cap_units);
     out.iter().for_each(|l| out_line(l));
     i32::from(fail)
 }

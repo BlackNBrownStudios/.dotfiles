@@ -23,8 +23,8 @@ fn publish(ctx: &Ctx, verdict: &str, detail: &str) {
             "agentctl", "report", "--name", &ctx.name, &item,
         ]));
     }
-    crate::proof::outcome(
-        &crate::proof::Env::from_env(),
+    fleet_store::proof::outcome(
+        &fleet_store::proof::Env::from_env(),
         &ctx.name,
         verdict,
         detail,
@@ -301,7 +301,7 @@ fn leave(ctx: &Ctx, detail: &str) -> i32 {
 /// no pass.
 fn over_budget(ctx: &Ctx) -> bool {
     let caps = crate::budget::Caps::read(fleet_base::var);
-    match crate::budget::check(&crate::proof::Env::from_env(), &caps, &[]) {
+    match crate::budget::check(&fleet_store::proof::Env::from_env(), &caps, &[]) {
         Ok(()) => false,
         Err(over) => {
             println!("{}: no new pass: {over}", ctx.name);

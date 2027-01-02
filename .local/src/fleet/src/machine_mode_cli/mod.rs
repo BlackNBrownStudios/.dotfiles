@@ -36,7 +36,7 @@ struct Mm {
 }
 
 fn die(msg: &str) -> i32 {
-    crate::die("machine-mode", 1, msg)
+    fleet_base::die("machine-mode", 1, msg)
 }
 
 fn read(p: &PathBuf) -> Option<String> {
@@ -125,7 +125,7 @@ impl Mm {
 
     /// The hours row now (MACHINE_MODE_NOW, else the local clock) as part, window, mode, for.
     fn part(&self) -> Option<[&str; 4]> {
-        let now = crate::env_set("MACHINE_MODE_NOW")
+        let now = fleet_base::env_set("MACHINE_MODE_NOW")
             .unwrap_or_else(|| fleet_base::clock::local_clock(fleet_base::clock::now_f64() as i64));
         let row = mm::clock_part(&self.hours, &now)?;
         let mut f = row.splitn(4, '|');

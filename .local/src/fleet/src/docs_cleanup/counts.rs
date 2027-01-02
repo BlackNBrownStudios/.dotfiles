@@ -166,7 +166,7 @@ fn shown(v: Option<&Value>) -> String {
 /// The lessons: chains archived by script, each file's size, and the open correction chains.
 /// Returns the lessons' size in KB and the chain count.
 fn lessons(n: &Night) -> Result<(u64, usize), String> {
-    let store = crate::env_set("DOCS_CLEANUP_LESSONS")
+    let store = fleet_base::env_set("DOCS_CLEANUP_LESSONS")
         .map(PathBuf::from)
         .unwrap_or_else(|| agent_core::store::path("lessons"));
     let shown = store.display();

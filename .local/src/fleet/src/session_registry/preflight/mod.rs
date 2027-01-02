@@ -60,7 +60,7 @@ pub(super) fn main(_args: &[String]) -> i32 {
     let raw = if std::io::stdin().is_terminal() {
         String::new()
     } else {
-        crate::stdin()
+        fleet_base::stdin()
     };
     let payload = json::parse(&raw).unwrap_or_default();
     let prompt = payload.str_at("hook_event_name") == "UserPromptSubmit";
@@ -84,7 +84,7 @@ pub(super) fn main(_args: &[String]) -> i32 {
 
 impl Ctx {
     fn from_env(payload: Value, start: bool) -> Result<Ctx, String> {
-        let dir = crate::env_set("CLAUDE_PROJECT_DIR").unwrap_or_else(|| {
+        let dir = fleet_base::env_set("CLAUDE_PROJECT_DIR").unwrap_or_else(|| {
             std::env::current_dir()
                 .map(|d| d.display().to_string())
                 .unwrap_or_default()
@@ -96,7 +96,7 @@ impl Ctx {
         Ok(Ctx::new(dir, reg, payload).with(|c| {
             c.state = state;
             c.hooks = hooks;
-            c.gh = crate::which("gh").is_some();
+            c.gh = fleet_base::which("gh").is_some();
         }))
     }
 
@@ -161,7 +161,7 @@ impl Ctx {
 
     /// `$XDG_RUNTIME_DIR/<name>` (tmpfs, gone at reboot), None without one.
     pub fn runtime(name: &str) -> Option<PathBuf> {
-        crate::env_set("XDG_RUNTIME_DIR").map(|r| Path::new(&r).join(name))
+        fleet_base::env_set("XDG_RUNTIME_DIR").map(|r| Path::new(&r).join(name))
     }
 }
 
@@ -182,7 +182,7 @@ fn fleet_state(_local: &Path) -> Option<(PathBuf, i64)> {
 }
 
 /// A session id that is a plain token, safe as a file name.
-pub(super) use crate::queue::asks::is_id as valid_sid;
+pub(super) use fleet_store::queue::asks::is_id as valid_sid;
 
 /// The hook's JSON answer for `event`.
 pub(super) fn answer(event: &str, context: &str) -> String {
@@ -309,12 +309,12 @@ impl Assembly {
 /// sources before each Bash command; a count already set wins. Why: at cargo's default, a job per
 /// CPU, the overlapping builds of about 9 sessions paged NodeLoadHigh (2026-12-21, ar-11107).
 fn build_jobs(c: &Ctx) {
-    let Some(env_file) = crate::env_set("CLAUDE_ENV_FILE") else {
+    let Some(env_file) = fleet_base::env_set("CLAUDE_ENV_FILE") else {
         return;
     };
     let set = std::fs::read_to_string(&env_file)
         .is_ok_and(|t| t.lines().any(|l| l.starts_with("export CARGO_BUILD_JOBS=")));
-    if crate::env_set("CARGO_BUILD_JOBS").is_some() || set {
+    if fleet_base::env_set("CARGO_BUILD_JOBS").is_some() || set {
         return;
     }
     let line = format!("export CARGO_BUILD_JOBS={}\n", (c.build_jobs)());

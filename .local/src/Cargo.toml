@@ -12,6 +12,7 @@ members = [
     "agent-web",
     "fleet",
     "fleet-base",
+    "fleet-store",
     "hub-core",
     "hub-tui",
     "kblab",
@@ -82,6 +83,10 @@ lto = "off"
 # build 521s vs 683s. CI sets CARGO_INCREMENTAL=0 (tests/cargo-ci.env), which overrides this. The test
 # release_profile_is_incremental_without_lto in fleet/src/lib.rs keeps both.
 [profile.release.package.fleet]
+incremental = true
+
+# The queue and plans moved out of fleet (P5) and keep the same setting: an edit there rebuilds only this crate.
+[profile.release.package.fleet-store]
 incremental = true
 
 [profile.release.package.agent-panel]

@@ -18,12 +18,12 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_HOLDS_CMD", "dispatch_holds"),
     (
         "BENCH_ITEMS_CMD",
-        concat!("queue_view ", crate::queue::requests::active_cut!()),
+        concat!("queue_view ", fleet_store::queue::requests::active_cut!()),
     ),
     // given --since <day>: each item's task cut to its first line, since no reader of done items reads a body (ar-9435)
     (
         "BENCH_DONE_ITEMS_CMD",
-        concat!("queue_view ", crate::queue::requests::done_cut!()),
+        concat!("queue_view ", fleet_store::queue::requests::done_cut!()),
     ),
     // given --since <UTC time>: the PR store's merged PRs in one array, at most 10 minutes behind (merged_open_rows)
     (
@@ -240,7 +240,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // the main health and PR answers kept across passes, as fleet-sessions' defaults.conf has it
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
     // .local/lib/board-keys.sh's, which the build embeds
-    ("KPI_BOARD", crate::board_keys::KPI_BOARD),
+    ("KPI_BOARD", fleet_store::board_keys::KPI_BOARD),
 ];
 
 /// The values nothing sets: fixed, so the environment never overrides one.
@@ -344,7 +344,7 @@ pub const CHAIN_ORPHAN_GAP_S: i64 = 2 * CHAIN_SNAPSHOT_MAX_S;
 pub const CHAIN_FIX_KEYS: &str = "untracked_merged_prs merged_open_rows reds_unfixed";
 /// The KPI table rows `chain` prints and grades; what each counts is in the fleet-bench skill's references/kpis.md.
 pub const KPI_CHAIN: &str = include_str!("../../../../../lib/chain-kpis.conf").trim_ascii();
-pub use crate::planlinks::BOARD_GATED_RE;
+pub use fleet_store::planlinks::BOARD_GATED_RE;
 /// The nightly copy scan reads `?` once it is this old: one missed night still reads.
 // limit(fact): the scan is nightly, so a second missed night means the figure is not current
 pub const BENCH_STOCK_MAX_AGE_H: i64 = 48;
@@ -357,7 +357,7 @@ pub const BENCH_RECORD_TAIL: usize = 5000;
 
 /// `$KEY` when set and not empty, else what `or` gives.
 fn env_or(key: &str, or: impl FnOnce() -> String) -> String {
-    crate::env_set(key).unwrap_or_else(or)
+    fleet_base::env_set(key).unwrap_or_else(or)
 }
 
 /// `$<over>`, else `<agent store>/<store>/<file>`; empty when the store cannot be named.
@@ -591,7 +591,7 @@ mod tests {
         drop(script);
         assert_eq!(
             whole("BENCH_WINDOW_H"),
-            Ok(crate::queue::requests::WINDOW_H)
+            Ok(fleet_store::queue::requests::WINDOW_H)
         );
     }
 

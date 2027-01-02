@@ -9,13 +9,13 @@ use super::{json_rows, print_lines, publish, unreadable, Cfg, Eta};
 use crate::ask::list;
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
 use crate::live_sessions;
-use crate::proof;
 use crate::stopped_line;
 use agent_core::asks::{self, Scope};
 use agent_core::files;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use fleet_base::signals;
+use fleet_store::proof;
 use std::fs::{self, File};
 use std::path::Path;
 
@@ -105,7 +105,7 @@ fn document(
         text_of(&scratch.join("unreadable")),
         text_of(&scratch.join("silent")),
     );
-    let host = crate::hosts::this_host();
+    let host = fleet_store::hosts::this_host();
     let d = Doc {
         now: started,
         host: &host,
@@ -181,7 +181,7 @@ fn live_count(doc: &Value) -> Option<usize> {
 }
 
 fn wake(was: usize, now: usize) {
-    crate::wake_signal::wake(&format!("fleet-sessions: live sessions {was} -> {now}"));
+    fleet_store::wake_signal::wake(&format!("fleet-sessions: live sessions {was} -> {now}"));
 }
 
 #[cfg(test)]

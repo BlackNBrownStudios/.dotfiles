@@ -94,23 +94,24 @@ struct Cfg {
 
 impl Cfg {
     fn from_env() -> Result<Cfg, String> {
-        let host = crate::env_set("BOOT_CAUSE_HOST").unwrap_or_else(crate::hosts::host_name);
-        let dir = match crate::env_set("BOOT_CAUSE_DIR") {
+        let host =
+            fleet_base::env_set("BOOT_CAUSE_HOST").unwrap_or_else(fleet_store::hosts::host_name);
+        let dir = match fleet_base::env_set("BOOT_CAUSE_DIR") {
             Some(d) => d,
             None => agent_core::store_write_dir!("boots")
                 .map_err(|e| format!("store_dir: {e:#}"))?
                 .display()
                 .to_string(),
         };
-        let state = crate::env_set("BOOT_CAUSE_STATE").map_or_else(
+        let state = fleet_base::env_set("BOOT_CAUSE_STATE").map_or_else(
             || {
-                let base = crate::env_set("XDG_STATE_HOME")
+                let base = fleet_base::env_set("XDG_STATE_HOME")
                     .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
                 PathBuf::from(base).join("boot-cause")
             },
             PathBuf::from,
         );
-        let path = |k: &str, d: &str| PathBuf::from(crate::var_or(k, d));
+        let path = |k: &str, d: &str| PathBuf::from(fleet_base::var_or(k, d));
         Ok(Cfg {
             host,
             dir,
@@ -119,7 +120,7 @@ impl Cfg {
             power: path("BOOT_CAUSE_POWER", "/sys/class/power_supply"),
             thermal: sensor_root("BOOT_CAUSE_THERMAL", "/sys/class/thermal"),
             hwmon: sensor_root("BOOT_CAUSE_HWMON", "/sys/class/hwmon"),
-            boot_id: crate::env_set("BOOT_CAUSE_BOOT_ID")
+            boot_id: fleet_base::env_set("BOOT_CAUSE_BOOT_ID")
                 .unwrap_or_else(|| cat(Path::new("/proc/sys/kernel/random/boot_id"))),
         })
     }
@@ -131,7 +132,7 @@ impl Cfg {
 
 /// A sysfs root the temperature is read under; a test points it at a fixture tree.
 fn sensor_root(key: &str, default: &str) -> PathBuf {
-    PathBuf::from(crate::var_or(key, default))
+    PathBuf::from(fleet_base::var_or(key, default))
 }
 
 pub fn cli(args: &[String]) -> i32 {
@@ -305,7 +306,7 @@ fn apc_fields(report: &str) -> Option<String> {
 /// `name<TAB>status<TAB>charge%` from NUT or apcupsd, else `None`. Tab-separated because a NUT status
 /// is several words ("OB DISCHRG") and a name can hold a space.
 fn ups_state() -> Option<String> {
-    if crate::which("upsc").is_some() {
+    if fleet_base::which("upsc").is_some() {
         let (rc, out) = ups_run(&["upsc", "-l"]);
         let u = out.split('\n').next().unwrap_or("");
         if rc == 0 && !u.is_empty() {
@@ -314,7 +315,7 @@ fn ups_state() -> Option<String> {
             return Some(format!("{u}\t{status}\t{charge}"));
         }
     }
-    if crate::which("apcaccess").is_some() {
+    if fleet_base::which("apcaccess").is_some() {
         let (rc, out) = ups_run(&["apcaccess"]);
         return apc_fields(&out).filter(|_| rc == 0);
     }
@@ -413,7 +414,7 @@ fn cmd_sample(c: &Cfg) -> Result<(), String> {
     ])
     .to_json();
     let log = c.state.join("samples.log");
-    let old = crate::store::read_or_set_aside(&log)
+    let old = fleet_store::store::read_or_set_aside(&log)
         .ok_or_else(|| format!("cannot read {}", log.display()))?;
     let body = format!("{}{line}\n", tail(&old, SAMPLE_KEEP - 1));
     agent_core::files::replace(&log, body)
@@ -626,7 +627,7 @@ struct Found {
 /// The FLEET_HOT_TCTL threshold, checked here and not at the top of the run: a bad one must not
 /// stop the sample timer too.
 fn hot_threshold() -> Result<String, String> {
-    let hot = crate::env_set("FLEET_HOT_TCTL").unwrap_or_else(|| HOT_DEFAULT.to_string());
+    let hot = fleet_base::env_set("FLEET_HOT_TCTL").unwrap_or_else(|| HOT_DEFAULT.to_string());
     if !degrees(&hot) {
         return Err(format!(
             "FLEET_HOT_TCTL must be a number of degrees C, not '{hot}'"
@@ -637,7 +638,7 @@ fn hot_threshold() -> Result<String, String> {
 
 /// The boot's epoch as text: the test override, else btime from /proc/stat.
 fn boot_epoch_text() -> String {
-    crate::env_set("BOOT_CAUSE_BOOT_EPOCH").unwrap_or_else(|| {
+    fleet_base::env_set("BOOT_CAUSE_BOOT_EPOCH").unwrap_or_else(|| {
         fs::read_to_string("/proc/stat")
             .unwrap_or_default()
             .lines()
@@ -814,7 +815,7 @@ fn diagnose_unclean(c: &Cfg, rec: &str, f: &mut Found, log: Option<&str>, boot: 
 }
 
 fn cmd_record(c: &Cfg) -> Result<(), String> {
-    if crate::which("journalctl").is_none() {
+    if fleet_base::which("journalctl").is_none() {
         return Err("journalctl not found".into());
     }
     let hot = hot_threshold()?;

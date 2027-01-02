@@ -497,11 +497,11 @@ fn of_repos_json_skips_empty_and_repeated_names() {
 }
 
 /// A machine whose profile is given, so notes is never asked.
-fn machine_of(profile: &str) -> crate::machine::Machine<'static> {
+fn machine_of(profile: &str) -> fleet_store::machine::Machine<'static> {
     fn never(_: &str, _: &[&str]) -> (i32, String) {
         panic!("notes asked with a profile given")
     }
-    crate::machine::Machine::new(Some(profile.to_string()), &never)
+    fleet_store::machine::Machine::new(Some(profile.to_string()), &never)
 }
 
 #[test]

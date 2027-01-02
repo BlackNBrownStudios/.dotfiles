@@ -27,11 +27,11 @@ pub(crate) struct Need {
 }
 
 fn window_s() -> Option<u64> {
-    digits(&crate::var_or("FLEET_SIZE_WINDOW_S", "86400")).filter(|w| *w > 0)
+    digits(&fleet_base::var_or("FLEET_SIZE_WINDOW_S", "86400")).filter(|w| *w > 0)
 }
 
 fn margin() -> Option<f64> {
-    let m = crate::var_or("FLEET_READY_CPU_MARGIN", "2");
+    let m = fleet_base::var_or("FLEET_READY_CPU_MARGIN", "2");
     let (a, b) = m
         .split_once('.')
         .map_or((m.as_str(), None), |(a, b)| (a, Some(b)));
@@ -40,7 +40,7 @@ fn margin() -> Option<f64> {
 }
 
 fn margin_text() -> String {
-    crate::var_or("FLEET_READY_CPU_MARGIN", "2")
+    fleet_base::var_or("FLEET_READY_CPU_MARGIN", "2")
 }
 
 /// The user journal's "Consumed ... CPU time" lines since `since`, then one line of the same form for each
@@ -49,7 +49,7 @@ fn margin_text() -> String {
 /// it is left to that line. A unit with CPU accounting off reads [not set], or on an older systemd 2^64-1,
 /// which is no count and is skipped. FLEET_NODE_ULOG names a file that stands in for both (tests).
 fn ulog(since: i64, units: &[String]) -> String {
-    if let Some(f) = crate::env_set("FLEET_NODE_ULOG") {
+    if let Some(f) = fleet_base::env_set("FLEET_NODE_ULOG") {
         return std::fs::read_to_string(f).unwrap_or_default();
     }
     let mut out = journal_runs(since);
@@ -249,7 +249,7 @@ pub(crate) fn lease_cpu(c: &Ctx, lease: &str) -> Result<LeaseCpu, (i32, String)>
             2,
             format!(
                 "fleet-node: FLEET_SIZE_WINDOW_S is '{}', not a number of seconds",
-                crate::var_or("FLEET_SIZE_WINDOW_S", "86400")
+                fleet_base::var_or("FLEET_SIZE_WINDOW_S", "86400")
             ),
         ));
     };
@@ -385,7 +385,7 @@ pub(crate) fn home_cores() -> Result<u64, i32> {
         p.get("AllowedCPUs").to_string(),
     );
     let uid = crate::uid();
-    let cg = crate::var_or(
+    let cg = fleet_base::var_or(
         "FLEET_NODE_USER_CGROUP",
         &format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service"),
     );
@@ -467,7 +467,7 @@ pub(crate) fn holder_size(c: &Ctx) -> i32 {
         );
         return 2;
     }
-    for lease in crate::var_or("FLEET_LEASE_NAMES", "fleet tools").split_whitespace() {
+    for lease in fleet_base::var_or("FLEET_LEASE_NAMES", "fleet tools").split_whitespace() {
         let (mut peak, mut at) = (0u64, 0i64);
         match lease_cpu(c, lease) {
             Ok(m) => {

@@ -33,8 +33,8 @@
 
 use super::store_churn;
 use crate::deploy::classify::strip_last;
-use crate::hosts;
 use agent_core::forge::remote::git_cmd;
+use fleet_store::hosts;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -70,8 +70,8 @@ fn parse_opts(args: &[String], home: &str) -> Result<Opts, i32> {
         peers: false,
         notes: false,
         if_peer: false,
-        log: crate::var_or("AGENT_SYNC_LOG", &format!("{root}/.sync/sync.log")),
-        notes_log: crate::var_or(
+        log: fleet_base::var_or("AGENT_SYNC_LOG", &format!("{root}/.sync/sync.log")),
+        notes_log: fleet_base::var_or(
             "NOTES_SYNC_LOG",
             &format!("{home}/.local/state/notes-sync/sync.log"),
         ),
@@ -99,7 +99,7 @@ fn parse_opts(args: &[String], home: &str) -> Result<Opts, i32> {
 
 /// The clock, which a test fixes.
 fn now() -> i64 {
-    crate::env_set("STORE_SYNC_NOW")
+    fleet_base::env_set("STORE_SYNC_NOW")
         .and_then(|n| n.trim().parse().ok())
         .unwrap_or_else(fleet_base::clock::now)
 }
@@ -223,7 +223,7 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 fn usage(why: &str) -> i32 {
-    crate::die(ME, USAGE, why)
+    fleet_base::die(ME, USAGE, why)
 }
 
 /// `dirname`, as coreutils reads a path: `.` for a bare name, `/` for the root.
@@ -288,7 +288,7 @@ fn newest(text: &str) -> (Option<&str>, Option<&str>) {
     });
     let why = lines()
         .rfind(|l| is_problem(l))
-        .map(|l| crate::text::cut_bytes(l, WHY_BYTES));
+        .map(|l| fleet_base::text::cut_bytes(l, WHY_BYTES));
     (stamp, why)
 }
 
@@ -452,7 +452,7 @@ fn agent_verdict(o: &Opts, home: &str) -> (Vec<String>, i32) {
     if roster.trim_end_matches('\n').is_empty() {
         // No roster (no home-config checkout, no inventory, no group) checks no worker: say so
         // rather than pass green. A red here stays red; a green one reads as could-not-check.
-        let group = crate::var_or(
+        let group = fleet_base::var_or(
             "FLEET_HOSTS_GROUP",
             hosts::default_of("FLEET_HOSTS_GROUP").unwrap_or_default(),
         );
@@ -541,8 +541,8 @@ mod tests {
     fn a_problem_line_is_cut_to_200_bytes_on_a_character() {
         let long = format!("[t] [h] ERROR: {}", "e".repeat(300));
         assert_eq!(newest(&long).1.map(str::len), Some(200));
-        assert_eq!(crate::text::cut_bytes("a\u{e9}", 2), "a");
-        assert_eq!(crate::text::cut_bytes("abc", 9), "abc");
+        assert_eq!(fleet_base::text::cut_bytes("a\u{e9}", 2), "a");
+        assert_eq!(fleet_base::text::cut_bytes("abc", 9), "abc");
     }
 
     #[test]

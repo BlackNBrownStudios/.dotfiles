@@ -5,8 +5,8 @@
 //! roadmap cannot be read, or is not one JSON array, is left out and named on stderr.
 
 use super::sources_read::{read_cached, words};
-use crate::plans;
 use fleet_base::json::Value;
+use fleet_store::plans;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,7 +34,7 @@ pub fn read(r: &Reads) -> Result<Vec<Value>, String> {
     let mut argv = words(r.projects_cmd);
     argv.extend(r.project.map(String::from));
     // a named project's roadmap is read beside the list, not after it (ar-8853)
-    let (list, named) = crate::stream::scope(|s| {
+    let (list, named) = fleet_base::stream::scope(|s| {
         let rm = r
             .project
             .map(|p| s.spawn(move || roadmap(r.roadmap_cmd, p)));
@@ -52,7 +52,9 @@ pub fn read(r: &Reads) -> Result<Vec<Value>, String> {
         match rm {
             Some(rm) => out.push(project(name, profile, dir, rm)),
             None if r.quiet => {}
-            None => crate::stream::err_line(&format!("fleet-bench: epics: no roadmap for {name}")),
+            None => {
+                fleet_base::stream::err_line(&format!("fleet-bench: epics: no roadmap for {name}"))
+            }
         }
     }
     if out.is_empty() {
@@ -93,7 +95,7 @@ fn cell(v: &Value) -> String {
 fn roadmaps(cmd: &str, rows: &[(String, String, String)]) -> Vec<Option<Value>> {
     let next = AtomicUsize::new(0);
     let got = Mutex::new(vec![None; rows.len()]);
-    crate::stream::scope(|s| {
+    fleet_base::stream::scope(|s| {
         for _ in 0..ROADMAP_JOBS.min(rows.len()) {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);

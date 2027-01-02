@@ -29,8 +29,8 @@ use std::path::Path;
 
 use super::drivers::put;
 use super::Ctx;
-use crate::plans::{row_mark, space, MARK_END, ROW_MARK};
-use crate::text::records;
+use fleet_base::text::records;
+use fleet_store::plans::{row_mark, space, MARK_END, ROW_MARK};
 
 /// `merge-plan`: 0 with the merge in `<ours>`, 1 a conflict.
 pub fn plan(_ctx: &Ctx, b: &Path, o: &Path, t: &Path, _path: &str) -> i32 {

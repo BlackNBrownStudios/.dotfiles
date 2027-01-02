@@ -58,10 +58,10 @@
 //!   over the window, compact JSON (`hourly` only with `--hourly`), or with `--text` flow's lines.
 
 use super::{board, churn, flow, kpi, live, native, progress, queue, routes, sample};
-use crate::queue::requests;
-use crate::stream::{self, Errs};
 use fleet_base::call::Call;
 use fleet_base::json;
+use fleet_base::stream::{self, Errs};
+use fleet_store::queue::requests;
 use std::path::Path;
 
 mod events_cmd;

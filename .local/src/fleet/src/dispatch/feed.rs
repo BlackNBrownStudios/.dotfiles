@@ -49,7 +49,7 @@ pub(super) fn feed_text() -> Option<String> {
         ".cache/fleet-dispatch/promote-feed.json",
     ));
     // mechanism: how long a loop of promotes reuses one board read, a cache bound
-    let ttl = crate::env_set("DISPATCH_FEED_TTL").map_or(20, |t| t.parse().unwrap_or(0));
+    let ttl = fleet_base::env_set("DISPATCH_FEED_TTL").map_or(20, |t| t.parse().unwrap_or(0));
     if let Some(t) = fresh(&file, ttl) {
         return Some(t);
     }

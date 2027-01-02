@@ -105,7 +105,7 @@ pub fn run(argv: &[String]) -> i32 {
         false => &a.what,
     };
     let (mut n, mut rc) = (0, 0);
-    let host = crate::hosts::this_host();
+    let host = fleet_store::hosts::this_host();
     let files = file::files(&root, project);
     for why in &files.unread {
         eprintln!("agent-usage: {why}");

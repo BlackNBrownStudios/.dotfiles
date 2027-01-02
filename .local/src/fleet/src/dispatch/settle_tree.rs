@@ -27,10 +27,10 @@ use super::takeover::item_with_branch_pr;
 use super::verbs::held_line;
 use crate::ask::sys::Opt;
 use crate::dispatch_constants::{DISPATCH_ORPHAN_HOURS, PR_STATE_JSON};
-use crate::hosts;
-use crate::stage_hold::HOLD_BIN;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::hosts;
+use fleet_store::stage_hold::HOLD_BIN;
 use std::cell::RefCell;
 
 pub(super) const PARTIAL_REQUEUED: &str = "its final landing";

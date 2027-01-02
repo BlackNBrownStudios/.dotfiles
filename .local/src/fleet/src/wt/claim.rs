@@ -3,8 +3,8 @@
 //! A queue or PR store that cannot answer claims the tree: a reaper that fails open is the bug this
 //! check exists for.
 
-use crate::queue::owners::Item;
 use agent_core::forge::remote::{self, Hosts};
+use fleet_store::queue::owners::Item;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -18,7 +18,7 @@ struct Running {
     refs: Vec<String>,
 }
 
-/// The running items of this host: its `host:` is this machine ([`crate::hosts::this_host`], as
+/// The running items of this host: its `host:` is this machine ([`fleet_store::hosts::this_host`], as
 /// agent-queue writes it) or empty. Every host cuts the same slot names, so an item on a fleet worker
 /// names a session on THAT machine: matched by name alone, hp-victus and razer-laptop items held 54
 /// dotfiles slots here, none of them recycled (ar-9173). Frontmatter only: the body is the task text,
@@ -64,7 +64,7 @@ fn running_items(dir: &Path, me: &str) -> Result<Vec<Running>, String> {
 /// running items only; review items held 13 of hp-victus's 66 dotfiles trees with no session (2026-12-15).
 pub fn queue_claim(path: &str) -> Option<String> {
     let dir = agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue").join("running");
-    let items = match running_items(&dir, &crate::hosts::this_host()) {
+    let items = match running_items(&dir, &fleet_store::hosts::this_host()) {
         Ok(i) => i,
         Err(e) => return Some(format!("the agent queue could not be read ({e})")),
     };
@@ -112,7 +112,7 @@ fn pr_claim(path: &str, items: &[Running]) -> Option<String> {
         path,
         &Hosts::from_env(),
         &remote::state_dir(),
-        &crate::map_path(),
+        &fleet_store::map_path(),
     )?;
     const UNSURE: &str = "the PR store could not say whether it holds an open PR";
     let prs = match open_prs(&key, &head, &branch, &up) {

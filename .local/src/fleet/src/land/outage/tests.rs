@@ -10,7 +10,7 @@ use super::*;
 #[test]
 fn only_a_session_the_human_opened_may_land_past_the_gate() {
     let refusal = |kind: &str, origin: &str| {
-        let caller = crate::store::caller::Caller::parse(&format!(r#"{{"kind":"{kind}"}}"#));
+        let caller = fleet_store::store::caller::Caller::parse(&format!(r#"{{"kind":"{kind}"}}"#));
         crate::land::run::not_human(true, "it", origin, &caller)
     };
     for origin in ["", "hand"] {

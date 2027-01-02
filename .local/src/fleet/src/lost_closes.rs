@@ -140,7 +140,7 @@ fn lost_close(o: &Open, reopens: &Value, key: &str, f: Option<i64>) -> bool {
         .at(key)
         .as_f64()
         .unwrap_or(0.0)
-        .max(crate::row_tags::reopened_at(row) as f64);
+        .max(fleet_store::row_tags::reopened_at(row) as f64);
     if seen > f as f64 {
         return false;
     }

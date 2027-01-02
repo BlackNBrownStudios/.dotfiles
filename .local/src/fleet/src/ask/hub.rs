@@ -1,6 +1,6 @@
 //! The asks verbs hub-core runs in agent-web's own process: the human's answer from a board, park,
 //! unpark and the trace. Each returns the lines the verb would have said, Ok when it took, so a board
-//! shows them; a write starts the store sync as the command does (`crate::store::sync_after`). The rows a
+//! shows them; a write starts the store sync as the command does (`fleet_store::store::sync_after`). The rows a
 //! board reads are `list::rows`.
 
 use super::sys::{Env, CONF};
@@ -30,7 +30,7 @@ fn env() -> Result<Env, String> {
 /// A write, then the store sync it starts.
 fn write(verb: impl FnOnce(&Env, &mut dyn FnMut(String)) -> i32) -> Result<String, String> {
     let r = kept(&env()?, verb);
-    crate::store::sync_after(&agent_core::asks::root());
+    fleet_store::store::sync_after(&agent_core::asks::root());
     r
 }
 

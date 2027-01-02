@@ -19,9 +19,9 @@ pub(crate) const NO_DETACHED_EXPIRE: [&str; 6] = [
 
 /// The store's env file: CONF, else STORE_SYNC_CONF, else `<home>/.config/agentctl/store.env`.
 pub(crate) fn conf_path(home: &str) -> String {
-    crate::var_or(
+    fleet_base::var_or(
         "CONF",
-        &crate::var_or(
+        &fleet_base::var_or(
             "STORE_SYNC_CONF",
             &format!("{home}/.config/agentctl/store.env"),
         ),
@@ -30,9 +30,9 @@ pub(crate) fn conf_path(home: &str) -> String {
 
 /// The deploy key origin is reached with: SSH_KEY, else STORE_SYNC_SSH_KEY, else `<home>/.ssh/id_agent_sync`.
 pub(crate) fn key_path(home: &str) -> String {
-    crate::var_or(
+    fleet_base::var_or(
         "SSH_KEY",
-        &crate::var_or("STORE_SYNC_SSH_KEY", &format!("{home}/.ssh/id_agent_sync")),
+        &fleet_base::var_or("STORE_SYNC_SSH_KEY", &format!("{home}/.ssh/id_agent_sync")),
     )
 }
 
@@ -72,7 +72,7 @@ fn unquote(w: &str) -> String {
 /// The ControlPath store-sync's own calls share, one per key and cgroup, so a
 /// unit's connection never outlives its cgroup in another's; None with no runtime dir.
 fn mux_path(key: &str) -> Option<String> {
-    let run = crate::env_set("XDG_RUNTIME_DIR")?;
+    let run = fleet_base::env_set("XDG_RUNTIME_DIR")?;
     let cg = std::fs::read("/proc/self/cgroup")
         .map(|b| format!("-{}", crate::sandbox::cksum(&b)))
         .unwrap_or_default();

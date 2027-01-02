@@ -18,8 +18,10 @@ serde.workspace = true
 serde_json.workspace = true
 project-map = { path = "../project-map" }
 agent-core = { path = "../agent-core", features = ["cli", "md"] }
-# The one plan reader (fleet::plans), without the bash tools' fronts: live_plans asks it which plans are open.
+# The budget, holder-file and prompt readers, without the bash tools' fronts.
 fleet = { path = "../fleet", default-features = false }
+# The one plan reader (fleet_store::plans: live_plans asks it which plans are open), the queue, board keys, hosts and proof.
+fleet-store = { path = "../fleet-store" }
 # The sysexits codes every fleet tool shares (fleet_base::EX_TEMPFAIL).
 fleet-base = { path = "../fleet-base" }
 toml.workspace = true

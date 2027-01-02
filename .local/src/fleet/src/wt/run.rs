@@ -37,8 +37,8 @@ impl Run {
 
     fn of(pid: u32) -> Run {
         Run {
-            server: crate::env_set("WT_SERVER"),
-            in_tmux: crate::env_set("TMUX").is_some(),
+            server: fleet_base::env_set("WT_SERVER"),
+            in_tmux: fleet_base::env_set("TMUX").is_some(),
             new_cmd: fleet_base::var("WT_NEW_CMD"),
             pid: pid.to_string(),
             ..Run::default()

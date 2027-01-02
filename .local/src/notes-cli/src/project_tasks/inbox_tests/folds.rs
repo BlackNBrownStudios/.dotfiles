@@ -5,7 +5,7 @@ use super::*;
 /// The board under the standing epic sc-1 before the trio: two fix rows on other faults.
 const TASKS: &str = "- [ ] epic(dispatch): dispatch to standard <!-- id:sc-1 -->\n\
 - [ ] fix(dispatch): hand off a long merge-queue wait in fleet/src/land/queue.rs #size/s #of/sc-1 <!-- id:sc-2 -->\n\
-- [ ] fix(dispatch): cancel guards derive who() from agent_core::caller in fleet/src/queue/setverbs.rs #size/s #of/sc-1 <!-- id:sc-3 -->\n";
+- [ ] fix(dispatch): cancel guards derive who() from agent_core::caller in fleet-store/src/queue/setverbs.rs #size/s #of/sc-1 <!-- id:sc-3 -->\n";
 
 /// The session lines of 2026-12-22 behind ar-11414, its three joins, ar-11416 and ar-11419, as
 /// they sat in the Inbox (owner tags aside, so they file on the human lane the vault holds).

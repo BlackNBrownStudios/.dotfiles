@@ -4,17 +4,17 @@
 use super::sys::{self, cmd, now};
 use super::Ctx;
 use crate::acct::park::sys::tmux_servers;
-use crate::env_set;
-use crate::hosts::this_host;
 use agent_core::seglog::{cap_bytes, Log};
 use fleet_base::clock::utc_iso;
+use fleet_base::env_set;
+use fleet_store::hosts::this_host;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 /// The bash `die`: the message on stderr, exit 2.
 pub fn die(msg: &str) -> i32 {
-    crate::die("fleet-shepherd", 2, msg)
+    fleet_base::die("fleet-shepherd", 2, msg)
 }
 
 /// `HH:MM UTC MM-DD`, a log line's stamp.
@@ -453,7 +453,7 @@ mod tests {
             t,
         )
         .unwrap();
-        let before = crate::queue::requests::last_rundown(&ctx.ledger);
+        let before = fleet_store::queue::requests::last_rundown(&ctx.ledger);
         assert!(before.is_some());
         let ans = write_record(
             &ctx,
@@ -469,7 +469,10 @@ mod tests {
             std::fs::read_to_string(&ans).unwrap(),
             "# what is agent-48 doing\n\n2026-12-17 21:31 UTC\n\nOn it.\n"
         );
-        assert_eq!(crate::queue::requests::last_rundown(&ctx.ledger), before);
+        assert_eq!(
+            fleet_store::queue::requests::last_rundown(&ctx.ledger),
+            before
+        );
         let in_rundowns: Vec<_> = std::fs::read_dir(ctx.ledger.join("rundowns"))
             .unwrap()
             .collect();

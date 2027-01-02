@@ -113,7 +113,7 @@ impl Repo {
     }
 
     fn gh(&self, sys: &Sys, args: &[&str]) -> bool {
-        let gh = crate::var_or("FORGE_GH", "gh");
+        let gh = fleet_base::var_or("FORGE_GH", "gh");
         let mut w = vec![gh.as_str()];
         w.extend_from_slice(args);
         w.extend(["--repo", &self.slug]);

@@ -1,6 +1,7 @@
 //! What the fleet's Rust tools share that holds no fleet fact: the jq value model, bash's EREs, the
-//! `date` strings, sha1 and sha256 (agent-core's, re-exported), the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, and the one way
-//! to run a program. A module that names a queue, an ask, an account or a lane belongs above this
+//! `date` strings, sha1 and sha256 (agent-core's, re-exported), the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, the shell
+//! idioms (`text`), a tool's word to its caller (`said`), a verb run in process (`kept`), where a verb reads and writes (`stream`), and the one way to run a program.
+//! A module that names a queue, an ask, an account or a lane belongs above this
 //! crate; it depends on agent-core alone.
 #![warn(unused_crate_dependencies)]
 #![cfg_attr(
@@ -16,13 +17,18 @@ pub mod checkout;
 pub mod clock;
 pub mod ere;
 pub mod exported;
+pub mod failed_units;
 pub mod hash;
 pub mod json;
 pub mod jsonl;
+pub mod kept;
 pub mod promtext;
+pub mod said;
 pub mod sha1;
 pub mod signals;
+pub mod stream;
 pub mod systemd;
+pub mod text;
 pub mod tty;
 
 pub use agent_core::sha256;
@@ -138,6 +144,121 @@ pub fn var(k: &str) -> String {
 /// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
 pub fn field(row: &str, i: usize) -> &str {
     row.split('\t').nth(i).unwrap_or("")
+}
+
+/// The bash `die` of a front: TOOL's message on stderr, then the exit code the caller returns (2 is a usage or
+/// config error).
+pub fn die(tool: &str, code: i32, msg: &str) -> i32 {
+    eprintln!("{tool}: {msg}");
+    code
+}
+
+/// When `p` last changed, None when it cannot be read.
+pub fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+/// All of stdin as text for a verb that takes no [`call::Call`]: an unreadable stdin reads as empty, as `$(cat)`
+/// over a closed one did, and a byte that is not UTF-8 reads as a replacement character, which no word
+/// match takes for a letter.
+pub fn stdin() -> String {
+    let mut b = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut b);
+    String::from_utf8_lossy(&b).into_owned()
+}
+
+/// An exit status as bash reads it: the code, or 128 + the signal that killed it.
+pub fn rc_of(s: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
+}
+
+/// The exit a command that could not start takes, as bash's: 127 not found, else 126.
+pub fn exec_rc(e: &std::io::Error) -> i32 {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        127
+    } else {
+        126
+    }
+}
+
+/// `${K:-default}`.
+pub fn var_or(k: &str, default: &str) -> String {
+    env_set(k).unwrap_or_else(|| default.into())
+}
+
+/// The default a `(NAME, default)` settings table gives `name`, None for a name it does not list.
+pub fn table_default(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    table.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+}
+
+/// A variable as bash's `${NAME:-}` reads it: empty is unset.
+pub fn env_set(name: &str) -> Option<String> {
+    Some(crate::var(name)).filter(|v| !v.is_empty())
+}
+
+/// The first executable `name` on PATH, as `command -v` finds it.
+pub fn which(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join(name))
+        .find(|p| agent_core::paths::executable(p))
+}
+
+/// A shell word in single quotes, one word to bash and zsh.
+pub fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// One word of [A-Za-z0-9._-], safe to use as a file name or an unquoted shell word.
+pub fn word(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+/// The user's runtime dir, as the bash libs name it: `$XDG_RUNTIME_DIR`, else `/run/user/<uid>` (cron and
+/// ssh set none), so a writer and its reader always meet, never in a shared /tmp.
+pub fn runtime_dir() -> std::path::PathBuf {
+    env_set("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(format!("/run/user/{}", agent_core::procmap::euid()))
+        })
+}
+
+/// The stdout a verb prints, written whole: a closed pipe is no error.
+pub fn out(text: &str) {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    let _ = o.write_all(text.as_bytes());
+    let _ = o.flush();
+}
+
+/// A native verb: its arguments after the verb's name, and its exit code.
+pub type Verb = fn(&[String]) -> i32;
+
+/// `WT_SETTLE_SECS`, else 30. mechanism: a guard on an exit wait; the caller looks at what is still
+/// there afterwards.
+fn settle_secs() -> String {
+    env_set("WT_SETTLE_SECS")
+        .filter(|s| s.parse::<u32>().is_ok())
+        .unwrap_or_else(|| "30".into())
+}
+
+/// Wait for `pids` to exit (util-linux waitpid, which waits on the kernel's exit event, never a
+/// poll), at most [`settle_secs`].
+pub fn await_exit(pids: &[String]) {
+    if pids.is_empty() {
+        return;
+    }
+    let mut c = std::process::Command::new("waitpid");
+    c.args(["--exited", "--timeout", &settle_secs()])
+        .args(pids)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let _ = status(&mut c);
 }
 
 /// What the tests of this crate and of its dependents share.

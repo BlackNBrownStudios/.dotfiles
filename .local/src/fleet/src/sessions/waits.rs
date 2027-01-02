@@ -7,11 +7,11 @@
 
 use super::event_wait::event_wait;
 use super::tasks::{bash_command, open_tasks};
-use crate::text::records;
 use agent_core::cmd::stdout_of;
 use fleet_base::ere::re_quote;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_base::text::records;
 use std::collections::HashMap;
 use std::fs;
 use std::process::Command;

@@ -55,7 +55,7 @@ pub fn cli(args: &[String]) -> i32 {
                 }
                 0
             }
-            _ => crate::die(TOOL, 2, "usage: pool-test-failures cases <artifact dir>"),
+            _ => fleet_base::die(TOOL, 2, "usage: pool-test-failures cases <artifact dir>"),
         },
         Some("drop") => drop_ledger(),
         _ => {
@@ -67,10 +67,10 @@ pub fn cli(args: &[String]) -> i32 {
 
 /// The ledger, `$UNITY_POOL_FAILURES` else `${XDG_STATE_HOME:-~/.local/state}/unity-test-runs/pool-failures.tsv`.
 fn ledger() -> PathBuf {
-    match crate::env_set("UNITY_POOL_FAILURES") {
+    match fleet_base::env_set("UNITY_POOL_FAILURES") {
         Some(l) => PathBuf::from(l),
         None => {
-            let state = crate::env_set("XDG_STATE_HOME")
+            let state = fleet_base::env_set("XDG_STATE_HOME")
                 .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
             PathBuf::from(state).join("unity-test-runs/pool-failures.tsv")
         }
@@ -357,7 +357,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     let reg = scope::registry();
     let checkout = scope::repo_path(&reg, project);
     if checkout.is_empty() || !Path::new(&checkout).is_dir() {
-        return Err(crate::die(
+        return Err(fleet_base::die(
             TOOL,
             2,
             &format!("no checkout of {project} in project-map.json"),
@@ -366,7 +366,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     // artifactStore: the lister's path in the clone, the one place the summaries live.
     let store = reg.field(project, "artifactStore");
     if store.is_empty() {
-        return Err(crate::die(
+        return Err(fleet_base::die(
             TOOL,
             2,
             &format!("{project} declares no artifactStore in project-map.json"),
@@ -374,7 +374,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     }
     let repo = reg.field(project, "github");
     if repo.is_empty() {
-        return Err(crate::die(
+        return Err(fleet_base::die(
             TOOL,
             2,
             &format!("{project} has an artifactStore but no github slug in project-map.json"),
@@ -382,7 +382,7 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     }
     let store_cmd = format!("{checkout}/{store}");
     if !Path::new(&store_cmd).is_file() {
-        return Err(crate::die(
+        return Err(fleet_base::die(
             TOOL,
             2,
             &format!("artifact lister {store_cmd} is missing"),
@@ -455,11 +455,11 @@ fn trim_ledger(ledger: &Path) {
 
 fn sync() -> i32 {
     let start = Instant::now();
-    let project = crate::var_or("POOL_FAILURES_PROJECT", "unity-core-playground");
+    let project = fleet_base::var_or("POOL_FAILURES_PROJECT", "unity-core-playground");
     let ledger = ledger();
     let seen = beside(&ledger, "pool-runs.seen");
     let Some(scratch) = Scratch::open(TOOL) else {
-        return crate::die(TOOL, 2, "cannot make a scratch dir");
+        return fleet_base::die(TOOL, 2, "cannot make a scratch dir");
     };
     let (checkout, store_cmd, repo) = match target(&project) {
         Ok(t) => t,
@@ -471,7 +471,7 @@ fn sync() -> i32 {
     let lock = match File::create(with_suffix(&seen, ".lock")) {
         Ok(f) => f,
         Err(e) => {
-            return crate::die(
+            return fleet_base::die(
                 TOOL,
                 2,
                 &format!("cannot open {}.lock: {e}", seen.display()),
@@ -529,7 +529,7 @@ struct Scratch {
 
 impl Scratch {
     fn open(tool: &str) -> Option<Scratch> {
-        let tmp = PathBuf::from(crate::var_or("TMPDIR", "/tmp"));
+        let tmp = PathBuf::from(fleet_base::var_or("TMPDIR", "/tmp"));
         let root = RunDir::under(&tmp, tool).ok()?;
         fs::write(root.join("pid"), format!("{}\n", std::process::id())).ok()?;
         let s = Scratch {

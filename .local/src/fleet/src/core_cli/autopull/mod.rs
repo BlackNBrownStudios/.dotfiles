@@ -46,7 +46,7 @@ pub(crate) struct Ctx {
 impl Ctx {
     fn from_env() -> Result<Ctx, String> {
         let need = |k: &str| {
-            crate::env_set(k)
+            fleet_base::env_set(k)
                 .map(PathBuf::from)
                 .ok_or_else(|| format!("{k} is unset (dotfiles-autopull exports it)"))
         };
@@ -114,7 +114,7 @@ pub(super) const DEPLOY_SECS: u64 = 120; // mechanism: a guard on a hung deploy
 /// `timeout <secs> <prog> <args>`, or the call uncapped where there is no timeout (macOS): a guard on
 /// a hung step, never a budget.
 pub(super) fn capped(secs: u64, prog: &str, args: &[&str]) -> Command {
-    if crate::which("timeout").is_some() {
+    if fleet_base::which("timeout").is_some() {
         let mut c = Command::new("timeout");
         c.arg(secs.to_string()).arg(prog).args(args);
         c
@@ -187,7 +187,7 @@ pub fn run(args: &[String]) -> i32 {
         [verb @ ("restart" | "relink")] => ctx().map_or_else(
             |rc| rc,
             |c| {
-                let input = crate::stdin();
+                let input = fleet_base::stdin();
                 if *verb == "restart" {
                     restart::run(&c, &input)
                 } else {
@@ -199,7 +199,7 @@ pub fn run(args: &[String]) -> i32 {
         ["served-crates"] => ctx().map_or_else(
             |rc| rc,
             |c| {
-                served::run(&c, &crate::stdin());
+                served::run(&c, &fleet_base::stdin());
                 0
             },
         ),

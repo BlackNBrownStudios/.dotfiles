@@ -163,7 +163,7 @@ struct Req {
 
 /// The Requirements rows, each Dept checked; exit 2, said, on an unknown Dept or no rows.
 fn req_rows(stages_doc: &str) -> R<Vec<Req>> {
-    let dir = crate::var_or(
+    let dir = fleet_base::var_or(
         "SKILLS_DIR",
         &format!("{}/.claude/skills", fleet_base::var("HOME")),
     );

@@ -60,7 +60,7 @@ pub(crate) fn run_units(
     host: &str,
     on_roster: bool,
 ) -> Option<(String, Option<String>)> {
-    let fresh = crate::mtime(hr)
+    let fresh = fleet_base::mtime(hr)
         .and_then(|t| t.elapsed().ok())
         .is_some_and(|a| a.as_secs() < RUN_UNITS_FRESH_MIN * 60);
     let doc = fresh
@@ -157,15 +157,15 @@ pub(crate) fn main(dir: &str) -> i32 {
         rows::session_of(rows::pid_tmux(pid).as_ref())
     });
     let (_, crit, tctl) = super::tctl();
-    let host = crate::hosts::this_host();
-    let on_roster = crate::hosts::roster()
+    let host = fleet_store::hosts::this_host();
+    let on_roster = fleet_store::hosts::roster()
         .iter()
         .any(|h| h.at("name").text() == host);
     let hr = agent_core::store::dispatch_dir().join("headroom.json");
     let units = run_units(
         agent_count(),
         &hr,
-        crate::hosts::lease_held(),
+        fleet_store::hosts::lease_held(),
         &host,
         on_roster,
     );

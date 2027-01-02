@@ -49,7 +49,7 @@ fn origin_owner() -> Option<String> {
 
 /// Whether the call is a kind an App token can answer: a read on github.com, no `@me`, no `--watch`.
 fn app_kind(args: &[String]) -> bool {
-    if crate::var_or("GH_HOST", "github.com") != "github.com" {
+    if fleet_base::var_or("GH_HOST", "github.com") != "github.com" {
         return false;
     }
     let mut json = false;

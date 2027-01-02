@@ -166,7 +166,7 @@ pub(super) struct Pass {
     retag: String,
     prompts: PathBuf,
     max: i64,
-    env: fleet::proof::Env,
+    env: fleet_store::proof::Env,
     cmd: Vec<String>,
     /// This binary, whose change reloads the runner; its writes go through `notes` on PATH, as
     /// every caller's do.
@@ -323,7 +323,7 @@ impl Pass {
             retag: a.retag.clone().unwrap_or_default(),
             prompts,
             max,
-            env: fleet::proof::Env::from_env(),
+            env: fleet_store::proof::Env::from_env(),
             cmd: words("INBOX_TRIAGE_CMD", &format!("agentctl-run --agent {NAME}")),
             exe: fleet_base::checkout::own_exe()?,
             apply: a.verb.is_some(),
@@ -404,7 +404,7 @@ impl Pass {
         if rc == 1 {
             verdict = "FAILED";
         }
-        fleet::proof::report(&self.env, NAME, verdict, &summary, &self.whys);
+        fleet_store::proof::report(&self.env, NAME, verdict, &summary, &self.whys);
         rc
     }
 

@@ -63,7 +63,7 @@ fn show(item: &str, sid: &str) -> (i32, Value) {
     c.args(["show", item, "--json", "--sid", sid]);
     match fleet_base::output(c.stdin(Stdio::null())) {
         Ok(o) => (
-            crate::rc_of(o.status),
+            fleet_base::rc_of(o.status),
             json::parse(&String::from_utf8_lossy(&o.stdout)).unwrap_or(Value::Null),
         ),
         Err(_) => (127, Value::Null),
@@ -105,7 +105,7 @@ fn own_window() -> (String, String) {
     }
     let mut c = Command::new("tmux");
     c.args(["display-message", "-p"]);
-    if let Some(p) = crate::env_set("TMUX_PANE") {
+    if let Some(p) = fleet_base::env_set("TMUX_PANE") {
         c.args(["-t", &p]);
     }
     c.arg("#{session_name} #{window_id}");
@@ -195,7 +195,7 @@ fn closed_by(v: &Value, sid: &str, own: &str, win: &str) -> &'static str {
 
 /// `fleet-sessions close --self`: the verdict's first line, Err when the close refused.
 fn close(sid: &str) -> Result<String, String> {
-    let mut c = Command::new(crate::var_or("FLEET_SESSIONS_BIN", "fleet-sessions"));
+    let mut c = Command::new(fleet_base::var_or("FLEET_SESSIONS_BIN", "fleet-sessions"));
     c.args(["close", "--self", sid]);
     let (ok, verdict) = match fleet_base::output(c.stdin(Stdio::null())) {
         Ok(o) => (

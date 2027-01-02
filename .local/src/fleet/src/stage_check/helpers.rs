@@ -213,7 +213,7 @@ impl Tree {
 
 /// A command's exit code, 1 when it could not start (a missing folder as its cwd, as a failed `cd`).
 fn rc(c: &mut Command) -> i32 {
-    fleet_base::status(c).map_or(1, crate::rc_of)
+    fleet_base::status(c).map_or(1, fleet_base::rc_of)
 }
 
 /// `cat <path>`: 1 when it cannot be read, said on stderr when `say`.

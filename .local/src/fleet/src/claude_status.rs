@@ -96,7 +96,7 @@ fn labelled(session: &str, list: &str) -> String {
 
 /// Home's Needs you count: Some(digits) or None when it cannot be read ("?").
 fn needs() -> Option<u64> {
-    let tool = crate::var_or("QUESTIONS_NEEDS", "hub-figure");
+    let tool = fleet_base::var_or("QUESTIONS_NEEDS", "hub-figure");
     let mut cmd = Command::new(tool);
     cmd.arg("needs_headline").stderr(Stdio::null());
     let (_, out) = fleet_base::code_and_out(&mut cmd);

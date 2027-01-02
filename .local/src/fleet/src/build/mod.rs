@@ -134,13 +134,13 @@ impl Host {
         let dir = agent_core::paths::env_path("DOTFILES_AUTOPULL_BUILD_DIR")
             .unwrap_or_else(|| agent_core::paths::cache_home().join("dotfiles-autopull/build"));
         Host {
-            cgroup: crate::var_or("BUILD_CGROUP", "/sys/fs/cgroup").into(),
+            cgroup: fleet_base::var_or("BUILD_CGROUP", "/sys/fs/cgroup").into(),
             meminfo: "/proc/meminfo".into(),
-            dropins: crate::var_or("FLEET_CAP_DROPIN_DIR", "/etc/systemd/user").into(),
+            dropins: fleet_base::var_or("FLEET_CAP_DROPIN_DIR", "/etc/systemd/user").into(),
             dir,
             mem_override: fleet_base::var("DOTFILES_AUTOPULL_BUILD_MEM_MB"),
             cpus_override: fleet_base::var("DOTFILES_AUTOPULL_BUILD_CPUS"),
-            bus: crate::env_set("XDG_RUNTIME_DIR").map(|d| Path::new(&d).join("bus")),
+            bus: fleet_base::env_set("XDG_RUNTIME_DIR").map(|d| Path::new(&d).join("bus")),
             uid: crate::uid(),
             poll: ROOM_POLL,
             lock_secs: LOCK_SECS,
@@ -278,12 +278,12 @@ impl Host {
             None => self.jobs(turn.mem, Some(turn.jobs)),
         };
         let mut argv: Vec<OsString> = cmd.to_vec();
-        if crate::which("choom").is_some() {
+        if fleet_base::which("choom").is_some() {
             argv.splice(0..0, words(&["choom", "-n", "1000", "--"]));
         }
         if let Some(mem) = turn
             .mem
-            .filter(|_| self.bus_ok() && crate::which("systemd-run").is_some())
+            .filter(|_| self.bus_ok() && fleet_base::which("systemd-run").is_some())
         {
             if scope_takes(&["-p", "MemorySwapMax=0"]) {
                 let max = format!("MemoryMax={mem}M");
@@ -325,7 +325,7 @@ impl Host {
 /// 84 to 98% of a core for 45s+ on ctl-hel1's 4 CPUs (2026-12-18, hc-2234).
 pub fn idle(cmd: &[OsString]) -> Vec<OsString> {
     let mut out = words(&["nice", "-n", "19"]);
-    if crate::which("ionice").is_some() {
+    if fleet_base::which("ionice").is_some() {
         out.extend(words(&["ionice", "-c3", "-t"]));
     }
     out.extend(cmd.iter().cloned());

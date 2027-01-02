@@ -359,7 +359,7 @@ pub fn run(args: &[String]) -> i32 {
         Err(why) => {
             eprintln!("{BUDGET_USAGE}\nagent-usage budget: error: {why}");
             if runner {
-                crate::proof::runner_outcome(
+                fleet_store::proof::runner_outcome(
                     "FAILED",
                     &format!("agent-usage budget: error: {why}"),
                 );
@@ -386,14 +386,14 @@ pub fn run(args: &[String]) -> i32 {
                 } else {
                     out.trim_end()
                 };
-                crate::proof::runner_outcome("WORKED", words);
+                fleet_store::proof::runner_outcome("WORKED", words);
             }
             super::put(&out)
         }
         Err(e) => {
             eprintln!("{e}");
             if runner {
-                crate::proof::runner_outcome("FAILED", &e);
+                fleet_store::proof::runner_outcome("FAILED", &e);
             }
             1
         }

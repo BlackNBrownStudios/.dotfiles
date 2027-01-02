@@ -24,14 +24,14 @@ const VERBS: [&str; 5] = ["ci", "red-runs", "red-list", "infra", "line"];
 pub fn run(args: &[String]) -> i32 {
     let verb = match args {
         [v] if VERBS.contains(&v.as_str()) => v.as_str(),
-        [v, repo] if v == "steps" => return steps(repo, &crate::stdin()),
+        [v, repo] if v == "steps" => return steps(repo, &fleet_base::stdin()),
         _ => {
             let verbs = VERBS.join(", ");
             let more = "or steps <owner/repo>";
             return usage(&format!("pr-ci: one verb of {verbs}, {more}"));
         }
     };
-    match read(verb, &crate::stdin()) {
+    match read(verb, &fleet_base::stdin()) {
         Ok((out, code)) => {
             if let Some(out) = out {
                 println!("{out}");

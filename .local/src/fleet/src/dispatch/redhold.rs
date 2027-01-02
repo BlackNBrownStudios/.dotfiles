@@ -12,8 +12,8 @@ use super::switch::Pass;
 use super::sys::{forge_pr, last_line, logline, pr_dir, split_ref};
 use crate::ask::sys::{run, Opt};
 use crate::land::gate::red_main_ask;
-use crate::queue::writers::on_path;
 use fleet_base::json::Value;
+use fleet_store::queue::writers::on_path;
 
 /// Whether the item's PR at HEAD still waits on the red base its landing ended on.
 pub(super) fn red_hold(pass: &mut Pass, slug: &str, it: &Value, pr: &str, head: &str) -> bool {

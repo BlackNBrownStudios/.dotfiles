@@ -600,7 +600,7 @@ impl Land {
         if ids.is_empty() || ids == "-" {
             return String::new();
         }
-        let bin = crate::var_or(
+        let bin = fleet_base::var_or(
             "LOST_RUNNER_BIN",
             &format!("{}/ci-lost-runner", self.c.land_bin),
         );

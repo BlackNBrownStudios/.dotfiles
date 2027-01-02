@@ -58,7 +58,7 @@ pub(super) fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::
 /// lib/row-facts.sh:47 `walk_env`: the day a walk and judged_keys read, `DISPATCH_TODAY`, for a child's env. The rest
 /// of what the bash exported the entry's head sets in this process (entry.rs head), so a child inherits it.
 pub fn walk_env(_pass: &mut Pass) -> Result<String, String> {
-    Ok(crate::env_set("DISPATCH_TODAY").unwrap_or_else(fleet_base::clock::today))
+    Ok(fleet_base::env_set("DISPATCH_TODAY").unwrap_or_else(fleet_base::clock::today))
 }
 
 /// POOL_IDLE: `repo TAB pool` per repo whose CI runs on an idle pool (`store idle-repos`), once a pass.
@@ -91,7 +91,7 @@ pub(super) fn frame(pass: &mut Pass, judged: &str, with_pools: bool) -> String {
 fn picks_store(pass: &mut Pass, op: &str) -> Result<i32, String> {
     load_gates(pass)?;
     let today = walk_env(pass)?;
-    let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
+    let routes = fleet_base::env_set("TRIAGE_ROUTES").unwrap_or_default();
     let input = frame(pass, "", true);
     let r = store(
         &[op],
@@ -114,7 +114,7 @@ pub fn promote(
     mode: &str,
 ) -> Result<(), String> {
     let today = walk_env(pass)?;
-    let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
+    let routes = fleet_base::env_set("TRIAGE_ROUTES").unwrap_or_default();
     let args = promote_flags(pass, tags, task, repeat, mode);
     let gates = if pass.gates_out.is_empty() {
         String::new()
@@ -177,7 +177,7 @@ fn fill_op(
 ) -> Result<i32, String> {
     load_gates(pass)?;
     let today = walk_env(pass)?;
-    let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
+    let routes = fleet_base::env_set("TRIAGE_ROUTES").unwrap_or_default();
     let state = std::env::temp_dir().join(format!("fleet-fill-{}-{op}", std::process::id()));
     let pools = pool_idle(pass);
     let input = format!("{}{GS}{GS}{pools}{GS}", pass.gates_out);
@@ -203,16 +203,17 @@ fn fill_args(
     flags: &[(&str, String)],
     words: &[&str],
 ) -> Vec<String> {
-    let env = |k: &str| crate::env_set(k).unwrap_or_default();
+    let env = |k: &str| fleet_base::env_set(k).unwrap_or_default();
     let judge_rc = pass.run.judge_rc.map(|r| r.to_string()).unwrap_or_default();
-    let pull = crate::env_set("WORKER_PULL_SECS")
+    let pull = fleet_base::env_set("WORKER_PULL_SECS")
         .unwrap_or_else(|| crate::dispatch_constants::WORKER_PULL_SECS.to_string());
-    let wake = crate::env_set("DISPATCH_PROMOTE_WAKE").unwrap_or_else(|| {
-        let base = crate::env_set("XDG_STATE_HOME")
+    let wake = fleet_base::env_set("DISPATCH_PROMOTE_WAKE").unwrap_or_else(|| {
+        let base = fleet_base::env_set("XDG_STATE_HOME")
             .unwrap_or_else(|| format!("{}/.local/state", agent_core::session::home().display()));
         format!("{base}/notes/board.changed")
     });
-    let rounds = crate::env_set("DISPATCH_PROMOTE_ROUNDS").unwrap_or_else(|| PROMOTE_ROUNDS.into());
+    let rounds =
+        fleet_base::env_set("DISPATCH_PROMOTE_ROUNDS").unwrap_or_else(|| PROMOTE_ROUNDS.into());
     let mut a: Vec<String> = [
         op,
         "--state",
@@ -234,7 +235,7 @@ fn fill_args(
     ]
     .map(String::from)
     .to_vec();
-    if crate::env_set("JUDGE_NOWAIT").is_some() {
+    if fleet_base::env_set("JUDGE_NOWAIT").is_some() {
         a.extend(["--nowait".to_string(), "1".to_string()]);
     }
     for (k, v) in flags {
@@ -814,7 +815,8 @@ impl Plan {
                 ..Plan::bare(mode)
             };
         }
-        let template = crate::env_set("RESTORE_PROMPT").unwrap_or_else(|| RESTORE_PROMPT.into());
+        let template =
+            fleet_base::env_set("RESTORE_PROMPT").unwrap_or_else(|| RESTORE_PROMPT.into());
         Plan {
             prompt: template.replace("%s", &item),
             said: ", prompted to carry on",
@@ -1120,7 +1122,7 @@ fn restore_here(pass: &mut Pass, dry: bool, server: &str) -> bool {
     if !dry {
         restore_pace(pass, server);
     }
-    if !dry && crate::env_set("FLEET_RESTORE_PAGE").is_some() && (failed || unread) {
+    if !dry && fleet_base::env_set("FLEET_RESTORE_PAGE").is_some() && (failed || unread) {
         let kinds: Vec<&str> = [failed.then_some("failed"), unread.then_some("unread")]
             .into_iter()
             .flatten()

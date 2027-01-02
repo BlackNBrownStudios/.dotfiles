@@ -1,0 +1,28 @@
+[package]
+name = "fleet-store"
+version = "0.1.0"
+edition.workspace = true
+description = "The fleet's records: the agent queue and its ask store, plans, board keys, lane runs, hosts and the dispatch settings they read"
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The one Ask type (agent-core asks.rs), the clock, the factory, the stages registry and the md reader (queue story files).
+agent-core = { path = "../agent-core", features = ["md"] }
+# JSON, EREs, clock, hashes, running a program: everything here that holds no fleet fact.
+fleet-base = { path = "../fleet-base" }
+project-map = { path = "../project-map" }
+# The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads.
+yaml-rust2.workspace = true
+
+[dev-dependencies]
+fleet-base = { path = "../fleet-base", features = ["fixtures"] }
+
+[features]
+# The scripted-call seams (`fleet_base::test_util`) inside this crate, for a dependent crate's tests.
+fixtures = ["fleet-base/fixtures"]

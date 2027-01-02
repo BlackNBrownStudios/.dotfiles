@@ -73,7 +73,8 @@ impl Run {
     fn fork(&self, fwd: &[&str]) -> R<i32> {
         let exe = fleet_base::checkout::own_exe()
             .map_err(|e| die(&format!("cannot find its own binary: {e}")))?;
-        let cgf = crate::env_set("STORE_SYNC_CGROUP").unwrap_or_else(|| "/proc/self/cgroup".into());
+        let cgf =
+            fleet_base::env_set("STORE_SYNC_CGROUP").unwrap_or_else(|| "/proc/self/cgroup".into());
         let cg = std::fs::read_to_string(&cgf).unwrap_or_default();
         let cg = cgroup(&cg).unwrap_or("").to_string();
         let mut argv: Vec<String> = vec![
@@ -157,7 +158,7 @@ impl Run {
             if self.clean() {
                 return Ok(0);
             }
-            if crate::env_set("STORE_SYNC_FG").as_deref() != Some("1") {
+            if fleet_base::env_set("STORE_SYNC_FG").as_deref() != Some("1") {
                 return self.fork(&fwd);
             }
         }
@@ -445,7 +446,7 @@ impl Run {
         {
             return;
         }
-        let held = crate::which("fleet-lease").is_some_and(|l| {
+        let held = fleet_base::which("fleet-lease").is_some_and(|l| {
             let mut c = Command::new(l);
             c.arg("held");
             quiet(c) == 0
@@ -454,7 +455,7 @@ impl Run {
             return;
         }
         if lifted.is_empty() {
-            crate::wake_signal::wake("store-sync pulled a change in queue/");
+            fleet_store::wake_signal::wake("store-sync pulled a change in queue/");
         } else {
             crate::ask::sys::dispatch_release_wake(&format!(
                 "store-sync pulled a hold release: {}",
@@ -471,7 +472,7 @@ impl Run {
         {
             return;
         }
-        let Some(a) = crate::which("agentctl") else {
+        let Some(a) = fleet_base::which("agentctl") else {
             return;
         };
         let mut c = Command::new(a);

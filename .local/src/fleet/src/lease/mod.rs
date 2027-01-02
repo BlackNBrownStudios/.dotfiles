@@ -66,11 +66,11 @@ fn lane_word(s: &str) -> bool {
 }
 
 fn die(msg: &str) -> i32 {
-    crate::die("fleet-lease", 2, msg)
+    fleet_base::die("fleet-lease", 2, msg)
 }
 
 fn words(var: &str, default: &str) -> Vec<String> {
-    crate::var_or(var, default)
+    fleet_base::var_or(var, default)
         .split_whitespace()
         .map(str::to_string)
         .collect()
@@ -110,7 +110,7 @@ impl Lease {
         let sync = store.join(".sync");
         let conf = crate::store_remote::conf_path(&home);
         Lease {
-            me: crate::hosts::this_host(),
+            me: fleet_store::hosts::this_host(),
             ldir: sync.join("lease.git"),
             store,
             sync,
@@ -137,7 +137,7 @@ impl Lease {
     }
 
     fn now(&self) -> i64 {
-        crate::env_set("FLEET_LEASE_NOW")
+        fleet_base::env_set("FLEET_LEASE_NOW")
             .and_then(|v| v.parse().ok())
             .unwrap_or_else(agent_core::now)
     }
@@ -291,7 +291,7 @@ impl Lease {
         if self.name != "tools" {
             return None;
         }
-        let node = crate::env_set("FLEET_LEASE_NODE").unwrap_or_else(|| sibling("fleet-node"));
+        let node = fleet_base::env_set("FLEET_LEASE_NODE").unwrap_or_else(|| sibling("fleet-node"));
         let o = match fleet_base::output(
             std::process::Command::new(&node)
                 .arg("tools")

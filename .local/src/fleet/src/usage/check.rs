@@ -37,5 +37,5 @@ impl Prom {
 }
 
 pub(super) fn unread(reason: &str) -> i32 {
-    crate::die("unreadable", 2, reason)
+    fleet_base::die("unreadable", 2, reason)
 }

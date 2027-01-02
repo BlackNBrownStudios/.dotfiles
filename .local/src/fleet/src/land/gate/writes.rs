@@ -5,12 +5,12 @@
 
 use super::ctx::{told, Ctx};
 use super::facts::Of;
-use crate::kept::{self, Local, Ran, Seen};
 use crate::land::cli::answer;
 use crate::land::protected::{self, Ask};
 use crate::land::queue::{self, Merge};
 use crate::land::{checks, outage, pr, pr::Pr};
 use fleet_base::call::emit;
+use fleet_base::kept::{self, Local, Ran, Seen};
 
 /// The line a call is logged as under a test: NAME, the `--pr --repo --fj --pr-ref` of OF when it names a PR, FLAGS,
 /// `--`, WORDS.

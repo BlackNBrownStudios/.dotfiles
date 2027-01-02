@@ -410,7 +410,7 @@ impl Ctx {
         if super::BUILTINS.contains(&first) {
             return None;
         }
-        let Some(found) = crate::which(first) else {
+        let Some(found) = fleet_base::which(first) else {
             return Some(format!("no command {first}"));
         };
         if !Ere::new("^[a-z][a-z-]*$").is_match(sub) {

@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 fn agent_ask() -> String {
-    crate::var_or("AGENT_ASK", "agent-ask")
+    fleet_base::var_or("AGENT_ASK", "agent-ask")
 }
 
 /// Exit unless the quote, relayed by an agent session, names `res` and is words the human typed in

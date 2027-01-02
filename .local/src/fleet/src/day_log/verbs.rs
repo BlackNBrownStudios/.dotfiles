@@ -388,7 +388,7 @@ fn report(day: &str, failed: &[&str]) -> Done {
         fleet_base::call::say(TOOL, &format!("nightly {day} failed: {}", failed.join(" ")));
         why += &format!(", failed: {}", failed.join(" "));
     }
-    crate::proof::runner_outcome(if rc == 0 { "WORKED" } else { "FAILED" }, &why);
+    fleet_store::proof::runner_outcome(if rc == 0 { "WORKED" } else { "FAILED" }, &why);
     match rc {
         0 => Ok(()),
         _ => Err(Exit(rc)),

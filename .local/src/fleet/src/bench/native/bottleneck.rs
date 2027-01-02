@@ -176,7 +176,7 @@ pub(super) fn hold_line(res: &str) -> Option<String> {
 /// red. The two agentctl@.service and .local/lib/runners-hold.sh read, and as there only check's exit 1
 /// is a hold, so a broken agent-hold never reads held.
 fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
-    let holds = crate::agentctl::unit::holds();
+    let holds = fleet_store::stage_hold::runner_holds();
     holds.iter().find_map(|r| {
         let mark = format!("held: {r} since ");
         let line = hold_line(r)?;

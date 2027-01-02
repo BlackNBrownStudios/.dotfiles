@@ -20,8 +20,8 @@ pub use super::passreads::{
     probe_hosts, room_pick_back, routed_record, row_state_write, workers_free,
 };
 use super::switch::Pass;
-use crate::proof;
 use fleet_base::call::say;
+use fleet_store::proof;
 use std::time::Instant;
 
 /// The pass's state lib/pass.sh kept in globals, one field of [`Pass`] so no other part's commit
@@ -324,7 +324,7 @@ pub fn pass_steps_end(pass: &mut Pass, ran: &str, held: &str) -> Result<i32, Str
 pub(super) fn pass_steps_record(pass: &mut Pass, stopped: bool, held: &str) {
     let secs = pass.run.secs();
     let host = match pass.fleet_host.as_str() {
-        "" => crate::hosts::short_name(),
+        "" => fleet_store::hosts::short_name(),
         h => h.to_string(),
     };
     let r = &pass.run;
@@ -357,7 +357,7 @@ const TRIAGE_LINES: usize = 40; // mechanism: a bound on one pass's log, not a l
 
 /// A whole-number setting from the environment, its default when unset or not a number.
 fn env_num<T: std::str::FromStr>(name: &str, default: T) -> T {
-    crate::env_set(name)
+    fleet_base::env_set(name)
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(default)
 }
@@ -905,12 +905,12 @@ pub fn exits_pass(pass: &mut Pass) -> Result<i32, String> {
         &[("DISPATCH_TODAY", &today)],
     );
     fleet_base::call::put(&routed.out);
-    let off = crate::env_set("DISPATCH_OFF_PROJECTS").unwrap_or_default();
+    let off = fleet_base::env_set("DISPATCH_OFF_PROJECTS").unwrap_or_default();
     let plans = super::restorepull::store(
         &[
             "inbox-plan-items",
             "--shape",
-            crate::board_keys::SHAPE_TAG_ERE,
+            fleet_store::board_keys::SHAPE_TAG_ERE,
             "--off",
             &off,
         ],

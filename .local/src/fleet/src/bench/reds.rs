@@ -8,11 +8,11 @@ use super::causes::Cause;
 use super::comeback::{came_back, instance, later};
 use super::vals::{self, s};
 use super::R;
-use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use agent_core::md;
 use fleet_base::ere::Ere;
 use fleet_base::json::put_key as put;
 use fleet_base::json::{self, head, Value};
+use fleet_store::board_keys::{key_watch, WATCH_KEY_ERE};
 use std::cmp::Ordering;
 
 /// What reds_json gathered beside the queue items, and its settings.

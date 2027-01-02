@@ -9,8 +9,8 @@
 
 use super::usage;
 use crate::budget::{self, Caps};
-use crate::proof::Env;
 use fleet_base::EX_TEMPFAIL;
+use fleet_store::proof::Env;
 
 /// The caps of this process's environment.
 fn caps() -> Caps {
@@ -26,7 +26,7 @@ fn caps_for(name: &str) -> Caps {
 }
 
 fn refused(line: &str) -> i32 {
-    crate::die("agentctl-run", EX_TEMPFAIL, line)
+    fleet_base::die("agentctl-run", EX_TEMPFAIL, line)
 }
 
 /// `line` printed; exit 0.

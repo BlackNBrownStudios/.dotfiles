@@ -29,7 +29,7 @@ Verbs: <world> | ensure <world> [<session>] | ls | pick | rows | hop <world> | t
 
 /// `tmx: <msg>` on stderr, exit 1.
 pub fn die(msg: &str) -> i32 {
-    crate::die("tmx", 1, msg)
+    fleet_base::die("tmx", 1, msg)
 }
 
 fn hop_dir() -> PathBuf {
@@ -52,7 +52,7 @@ fn hop_client() -> Option<(String, String)> {
         .split(|b| *b == 0)
         .find_map(|kv| kv.strip_prefix(b"TMX_HOP_TOKEN=".as_slice()))?;
     let tok = String::from_utf8_lossy(tok).into_owned();
-    crate::word(&tok).then(|| (tty.to_string(), tok))
+    fleet_base::word(&tok).then(|| (tty.to_string(), tok))
 }
 
 /// On a hop client, hand the verb to the machine it came from: record it under the client's token,
@@ -102,7 +102,7 @@ fn hop_redirect(args: &[&str]) -> bool {
 /// hop-take <token>: print the recorded request and delete it (run on the worker by land).
 fn hop_take(tok: &str) -> i32 {
     let f = hop_dir().join(tok);
-    if crate::word(tok) {
+    if fleet_base::word(tok) {
         if let Ok(text) = std::fs::read_to_string(&f) {
             print!("{text}");
             let _ = std::fs::remove_file(&f);
@@ -188,7 +188,7 @@ mod tests {
         assert!(hop_dir().join("12.34").exists());
         assert_eq!(hop_take("12.34"), 0);
         assert!(!hop_dir().join("12.34").exists());
-        assert!(!crate::word("a b") && !crate::word("") && crate::word("1.a_b-c"));
+        assert!(!fleet_base::word("a b") && !fleet_base::word("") && fleet_base::word("1.a_b-c"));
     }
 
     #[test]

@@ -39,7 +39,7 @@ const FETCH_TIMEOUT_S: &str = "4";
 pub fn run() -> i32 {
     let home = agent_core::session::home();
     let env = fs::read_to_string(home.join(".config/fleet-pulse/env")).unwrap_or_default();
-    let set = settings(&env, &crate::env_set);
+    let set = settings(&env, &fleet_base::env_set);
     let setting = |k: &str| set.get(k).filter(|v| !v.is_empty()).cloned();
     let base = setting("GATUS_BASE").unwrap_or_else(|| GATUS_DEFAULT.into());
     let stale = setting("FLEET_STALE_AFTER").unwrap_or_else(|| STALE_AFTER_DEFAULT.into());

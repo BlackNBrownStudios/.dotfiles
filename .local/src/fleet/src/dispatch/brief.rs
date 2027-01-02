@@ -20,16 +20,16 @@ use super::trainee_gate::{kind_or, Gate};
 use super::walkload::{Kinds, RowHead};
 use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::ask::cli;
-use crate::board_keys::{key_watch, WATCH_KEY_ERE};
-use crate::dispatch_conf::Conf;
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
-use crate::queue::setlink::ref_id;
-use crate::row_tags::human_approves;
 use agent_core::md;
 use fleet_base::call::need;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
+use fleet_store::board_keys::{key_watch, WATCH_KEY_ERE};
+use fleet_store::dispatch_conf::Conf;
+use fleet_store::queue::setlink::ref_id;
+use fleet_store::row_tags::human_approves;
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
@@ -106,7 +106,7 @@ fn first_line(it: &Value) -> String {
 /// The id of each ask gate, in either spelling.
 fn tag_asks(tags: &str) -> impl Iterator<Item = String> + '_ {
     tags.split_whitespace()
-        .filter_map(crate::queue::gatetag::ask_id)
+        .filter_map(fleet_store::queue::gatetag::ask_id)
 }
 
 /// One line per ask: tag naming what was decided and by whom (`agent-ask decision --brief`). The ask
@@ -628,7 +628,7 @@ impl Start<'_> {
             }
         }
         let kinds = Kinds::load(Path::new(
-            &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
+            &fleet_base::env_set("DISPATCH_KINDS").unwrap_or_default(),
         ))?;
         Ok(self.work(&kinds))
     }

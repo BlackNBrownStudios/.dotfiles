@@ -1,5 +1,5 @@
 """The git reads the ratchet lints (tests/lint-port-ratchet.py, tests/lint-old-names.py) share: a git
-command's output in a checkout, a tracked file's text at head or at a revision, every tracked file's text at a
+command's output in a checkout, the files renamed since a revision, a tracked file's text at head or at a revision, every tracked file's text at a
 revision in three batched reads (texts_at), and the scratch repo their controls run in."""
 import os
 import subprocess
@@ -8,6 +8,16 @@ import sys
 
 def ratchet_git(root, *args):
     return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True).stdout
+
+
+def renamed_since(root, base):
+    """{old path: new path} for each file git pairs as renamed between BASE and the work tree."""
+    out = {}
+    for line in ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-status", "-M", base).splitlines():
+        status, *paths = line.split("\t")
+        if status.startswith("R") and len(paths) == 2:
+            out[paths[0]] = paths[1]
+    return out
 
 
 def read_at(root, path, rev=None):

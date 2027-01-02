@@ -45,7 +45,7 @@ pub fn attr(r: &Reads) -> Result<Value, String> {
         format!("sum by (user_email) (increase(claude_code_cost_usage_USD_total[{days}d]))");
     let mut items_argv = words(r.items_cmd);
     items_argv.extend(["--since".into(), clock::local_day(t - days * 86400)]);
-    let (rows, pts, first, usd, holds, (items_rc, items_text)) = crate::stream::scope(|s| {
+    let (rows, pts, first, usd, holds, (items_rc, items_text)) = fleet_base::stream::scope(|s| {
         let rows = s.spawn(|| ok_text(&words(r.sources_cmd)));
         let pts = s.spawn(|| vm_map(r.vm, "account", &pts_q, t));
         let first = s.spawn(|| vm_map(r.vm, "account", &first_q, t));

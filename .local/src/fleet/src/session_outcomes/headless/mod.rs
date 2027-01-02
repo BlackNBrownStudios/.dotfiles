@@ -38,7 +38,7 @@ impl Stores {
     fn of(map: &Value) -> Stores {
         let home = agent_core::session::home();
         let at = |name: &str, rel: &str| {
-            crate::env_set(name).map_or_else(|| home.join(rel), PathBuf::from)
+            fleet_base::env_set(name).map_or_else(|| home.join(rel), PathBuf::from)
         };
         let shared = at("SO_OPENCODE_DB", ".local/share/opencode/opencode.db");
         let mut opencode = vec![shared.display().to_string()];
@@ -46,7 +46,7 @@ impl Stores {
         Stores {
             opencode,
             codex: at("SO_CODEX_SESSIONS", ".codex/sessions"),
-            agy: match crate::env_set("SO_AGY_RUNS") {
+            agy: match fleet_base::env_set("SO_AGY_RUNS") {
                 Some(d) => d.into(),
                 None => agent_core::store::path("agy").join("runs"),
             },

@@ -444,7 +444,7 @@ impl Ctx {
         let errs = self.lint_fails();
         // Said on every run, so a pass in the public repo's CI is not read as the whole SYSTEM check.
         if self.profile == "full" && !self.map_read && self.map_bad.is_empty() {
-            let notice = if crate::env_set("GITHUB_ACTIONS").is_some() {
+            let notice = if fleet_base::env_set("GITHUB_ACTIONS").is_some() {
                 "::notice::"
             } else {
                 ""
@@ -505,7 +505,7 @@ impl Ctx {
         }
         // A line whose debt is gone would let that debt back in unnoticed. A warning, not a
         // failure: the fix is one deleted line, and it should not hold up unrelated work.
-        let warn = if crate::env_set("GITHUB_ACTIONS").is_some() {
+        let warn = if fleet_base::env_set("GITHUB_ACTIONS").is_some() {
             "::warning::"
         } else {
             ""

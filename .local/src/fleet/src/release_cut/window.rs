@@ -264,7 +264,7 @@ impl Cut {
         let carried = format!("carried to the next sprint:\n{}\n", t.open_rows);
         let carry = || {
             if n_open > 0 {
-                crate::text::say(&carried);
+                fleet_base::text::say(&carried);
             }
         };
         if committed == "0" && closed == "0" {
@@ -309,7 +309,7 @@ impl Cut {
         } else {
             let tagged = &t.tagged;
             say(&format!("{nv}: not ready: {n_open} of {committed} committed rows open{tagged}; cuts at {when}"));
-            crate::text::say(format!("{}\n", t.open_rows));
+            fleet_base::text::say(format!("{}\n", t.open_rows));
         }
     }
 

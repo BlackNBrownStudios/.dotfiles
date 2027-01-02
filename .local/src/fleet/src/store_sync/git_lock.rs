@@ -64,7 +64,7 @@ pub(super) fn clear(lk: &Path) -> (bool, String) {
             return (false, why);
         }
     }
-    if !crate::queue::lock::openers(&[("lock", (m.dev(), m.ino()))], &[]).is_empty() {
+    if !fleet_store::queue::lock::openers(&[("lock", (m.dev(), m.ino()))], &[]).is_empty() {
         return (
             false,
             format!("{shown} is held by a running process, so it stays"),

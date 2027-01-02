@@ -8,11 +8,11 @@
 use super::adopt::{forge_ready, lease_check, lease_held};
 use super::switch::{Pass, RowEnv};
 use super::{boardreads, hop, pass, passentry, restorepull, sys};
-use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::runtypes::{check::check, RunTypes};
 use fleet_base::call::say;
 use fleet_base::exported;
 use fleet_base::exported::var_os;
+use fleet_store::dispatch_conf::{Conf, EX_CONFIG};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -100,13 +100,13 @@ pub(super) fn head() -> Result<Head, String> {
     }
     let max_load = conf.max_load()?;
     tier3()?;
-    if crate::env_set("DISPATCH_HUMAN_RULES").is_none() {
+    if fleet_base::env_set("DISPATCH_HUMAN_RULES").is_none() {
         exported::set("DISPATCH_HUMAN_RULES", HUMAN_RULES);
     }
     exported::default("LAB_STAGES", crate::stage_check::ladder_text());
     // The runners hold (agentctl unit.rs runners_held, run_paused) reads through the stage hold's agent-hold, as the
     // bash entry's RUNNERS_HOLD_BIN=agent-hold did: unset, it read the checkout's own (P239d).
-    exported::default("RUNNERS_HOLD_BIN", crate::stage_hold::HOLD_BIN);
+    exported::default("RUNNERS_HOLD_BIN", fleet_store::stage_hold::HOLD_BIN);
     exported::set("VERDICTS", sys::dir().join("verdicts.jsonl"));
     exported::set("UNATTENDED_TIER_CEILING", TIER_CEILING);
     // Every registry lookup reads dispatch's map, a child's forge lookup too (au-33).
@@ -129,7 +129,7 @@ fn tier3() -> Result<(), String> {
         ("DISPATCH_T3_OBSERVER", "observer"),
         ("DISPATCH_CLEANUP_NOT", "cleanup_not"),
     ];
-    let empty = |k: &str| crate::env_set(k).is_none();
+    let empty = |k: &str| fleet_base::env_set(k).is_none();
     if keys.iter().any(|(k, _)| empty(k)) {
         let read = std::fs::read_to_string(&classes).ok();
         let v = read
@@ -158,9 +158,9 @@ fn refused(why: &str) -> i32 {
 
 /// The reap's pass, the settings lib/settle.sh passed it: each the environment's when set, else its default.
 fn reap_pass(head: &Head) -> Result<Pass, String> {
-    let env = |k: &str, d: &str| crate::env_set(k).unwrap_or_else(|| d.to_string());
+    let env = |k: &str, d: &str| fleet_base::env_set(k).unwrap_or_else(|| d.to_string());
     let secs = |k: &str| {
-        crate::env_set(k)
+        fleet_base::env_set(k)
             .map(|v| {
                 v.trim()
                     .parse()
@@ -176,16 +176,16 @@ fn reap_pass(head: &Head) -> Result<Pass, String> {
     }
     let mut pass = Pass {
         dir: sys::dir(),
-        fleet_host: crate::hosts::this_host(),
+        fleet_host: fleet_store::hosts::this_host(),
         harnesses: sys::harnesses(),
         proc_dir: env("DISPATCH_PROC", "/proc").into(),
         // set-by: a test or a hand run points claude-acct at another park dir
-        parked_dir: crate::env_set("PARKED_DIR").map_or_else(
+        parked_dir: fleet_base::env_set("PARKED_DIR").map_or_else(
             || agent_core::store::env_dir("CLAUDE_ACCT_PARKED_DIR", "parked"),
             PathBuf::from,
         ),
         panes: sys::dir().join("panes"),
-        panel_secs: crate::hosts::PANEL_SECS.into(),
+        panel_secs: fleet_store::hosts::PANEL_SECS.into(),
         reap_grace: secs("DISPATCH_REAP_GRACE")?,
         reap_confirm: secs("DISPATCH_REAP_CONFIRM")?,
         profiles: if faults.is_empty() {
@@ -215,7 +215,7 @@ pub fn reap_verb(args: &[String]) -> i32 {
     };
     if let Err((said, rc)) = lease_held("reap") {
         say(sys::TOOL, &said);
-        return if rc == 1 && crate::env_set("FLEET_DISPATCH_HOP").is_none() {
+        return if rc == 1 && fleet_base::env_set("FLEET_DISPATCH_HOP").is_none() {
             hop::holder_hop("reap", args)
         } else {
             1
@@ -293,7 +293,7 @@ impl Guards {
     const PREFIX: &'static str = "fleet-dispatch.";
 
     fn open() -> Guards {
-        let tmp = PathBuf::from(crate::var_or("TMPDIR", "/tmp"));
+        let tmp = PathBuf::from(fleet_base::var_or("TMPDIR", "/tmp"));
         // Only a dir this user owns is swept or used: a guessed name made by another user is left alone.
         let me = std::fs::metadata("/proc/self").map_or(u32::MAX, |m| m.uid());
         for e in std::fs::read_dir(&tmp).into_iter().flatten().flatten() {
@@ -329,7 +329,7 @@ impl Guards {
             "FLEET_SSH_DEADLINE",
             (crate::dispatch_constants::WORKER_PULL_SECS + 30).to_string(),
         );
-        if crate::env_set("FLEET_SSH_WEDGED_DIR").is_none() {
+        if fleet_base::env_set("FLEET_SSH_WEDGED_DIR").is_none() {
             self.wedged = super::record::wedged_dir();
             if let Some(d) = &self.wedged {
                 exported::set("FLEET_SSH_WEDGED_DIR", d);
@@ -378,7 +378,7 @@ fn entry_pass(head: &Head, guards: &Guards) -> Result<Pass, String> {
         unowned_log: format!("{dir}/unowned.jsonl"),
         gates: sys::or_home("DISPATCH_GATES", ".config/fleet-dispatch/gates.tsv"),
         plan_rules: head.plan_rules.clone(),
-        human_rules: crate::env_set("DISPATCH_HUMAN_RULES").unwrap_or_default(),
+        human_rules: fleet_base::env_set("DISPATCH_HUMAN_RULES").unwrap_or_default(),
     };
     Ok(pass)
 }
@@ -505,8 +505,8 @@ pub fn headroom_verb(args: &[String]) -> i32 {
         return hop::holder_hop("headroom", args);
     }
     let guards = Guards::open();
-    let kept =
-        crate::env_set("DISPATCH_KEPT_MIN").unwrap_or_else(|| super::hosts::KEPT_MIN.to_string());
+    let kept = fleet_base::env_set("DISPATCH_KEPT_MIN")
+        .unwrap_or_else(|| super::hosts::KEPT_MIN.to_string());
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match pass_or_say(&head, &guards) {
         Ok(pass) => failed(passentry::headroom(pass, &kept, &words)),

@@ -45,7 +45,7 @@ fn answer(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<Vec<Strin
         ("for-path", [path]) => vec![for_path(reg, path)],
         ("for-path", []) => vec![for_path(reg, &absolute(""))],
         ("map-file", []) => vec![project_map::map_path().display().to_string()],
-        ("wt-root", []) => vec![crate::var_or(
+        ("wt-root", []) => vec![fleet_base::var_or(
             "WT_ROOT",
             &format!("{}/.worktrees", fleet_base::var("HOME")),
         )],
@@ -117,7 +117,7 @@ fn release_exits(r: &Registry, verb: &str, args: &[&str]) -> Option<i32> {
             .into_iter()
             .collect()),
         ("release-tags-since", [p, day @ ..]) if day.len() <= 1 => {
-            let env = crate::var_or(
+            let env = fleet_base::var_or(
                 "RELEASE_NOTES_SINCE",
                 crate::release_state::RELEASE_NOTES_SINCE,
             );
@@ -144,11 +144,11 @@ fn release_exits(r: &Registry, verb: &str, args: &[&str]) -> Option<i32> {
 }
 
 /// This machine, its profile from PROJECT_MACHINE_PROFILE or notes.
-fn machine() -> crate::machine::Machine<'static> {
+fn machine() -> fleet_store::machine::Machine<'static> {
     fn notes(prog: &str, args: &[&str]) -> (i32, String) {
         crate::release_state::facts::quiet(prog, args)
     }
-    crate::machine::Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &notes)
+    fleet_store::machine::Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &notes)
 }
 
 /// The [`Registry::keys`] this machine lists: a client's project only on that client's machine.

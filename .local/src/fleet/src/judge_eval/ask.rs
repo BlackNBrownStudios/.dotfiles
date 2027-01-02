@@ -6,10 +6,10 @@ use super::cli::{ask_report, print};
 use super::score::tern;
 use super::text::{cut, lpad, p, pad};
 use super::{Confs, TOOL};
-use crate::queue::asktool::Post;
-use crate::said::say;
 use fleet_base::clock;
 use fleet_base::json::{sort_by, Value};
+use fleet_base::said::say;
+use fleet_store::queue::asktool::Post;
 use std::collections::HashMap;
 
 /// The rows `log` prints when no `--limit` is given.

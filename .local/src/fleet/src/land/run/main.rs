@@ -15,9 +15,9 @@ use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
 use crate::land::queue::{Merge, FIRST, QUEUED, TOOK};
-use crate::plans;
-use crate::queue::planscan::realpath_m;
 use fleet_base::signals;
+use fleet_store::plans;
+use fleet_store::queue::planscan::realpath_m;
 
 /// The PR as the landing first reads it, the branch name last: it may hold a space.
 const PR_FIELDS: &str = "state,baseRefName,url,headRefOid,isCrossRepository,headRefName";
@@ -97,7 +97,7 @@ impl Land {
             c.scratch = place::scratch().ok_or_else(|| {
                 format!(
                     "no scratch dir in {}, so nothing was landed",
-                    crate::var_or("TMPDIR", "/tmp")
+                    fleet_base::var_or("TMPDIR", "/tmp")
                 )
             })?;
         }
@@ -486,7 +486,7 @@ impl Land {
 
     /// One merge: the enqueue, or the direct merge. An urgent item's PR enters the queue first
     /// (`~/.local/src/docs/ci.md`), save one a red base holds: at the front it would fail on that red.
-    fn merge_op(&mut self) -> crate::kept::Ran {
+    fn merge_op(&mut self) -> fleet_base::kept::Ran {
         let queue = self.queue_base();
         let first = queue && !self.keep_place && self.c.of("priority") == "urgent";
         let c = &self.c;
@@ -508,7 +508,7 @@ impl Land {
 
     /// What a move to the front leaves on the item: `queued_first: <head>` once it is there, or, for a PR taken out
     /// and not put back, that the removal was ours.
-    fn mark_first(&self, r: &crate::kept::Ran) {
+    fn mark_first(&self, r: &fleet_base::kept::Ran) {
         let said = |start: &str| r.err.lines().any(|l| l.starts_with(start));
         if said(FIRST) && !self.c.item.is_empty() {
             let at = format!("queued_first={}", self.c.head);

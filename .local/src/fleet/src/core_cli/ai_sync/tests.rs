@@ -632,7 +632,7 @@ fn no_rulesync_fails_a_hand_run_and_is_one_line_in_an_autopull_one() {
     let gone = h.p("bin/none").to_string_lossy().into_owned();
     h.set("RULESYNC_BIN", &gone);
     h.set("HOME", &h.p("empty").to_string_lossy());
-    if crate::which("rulesync").is_some() {
+    if fleet_base::which("rulesync").is_some() {
         return; // a host with rulesync on PATH cannot show this
     }
     assert!(h.rules().failed);

@@ -5,11 +5,11 @@
 use super::closers::{close_row, tell};
 use super::{key_text, sys, verbs};
 use crate::lost_closes::{lost_closes, Landings};
-use crate::planlinks::{Commands, Feeds};
 use crate::store_sync::renumber::words_of;
 use agent_core::md;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::planlinks::{Commands, Feeds};
 use std::cmp::Reverse;
 
 /// Close the lost closes of the last `orphan_hours` plus a day, newest landing first; the day past

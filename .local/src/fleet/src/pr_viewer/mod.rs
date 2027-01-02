@@ -39,7 +39,7 @@ pub fn cli(args: &[String]) -> i32 {
             0
         }
         "-h" | "--help" => {
-            crate::out(USAGE);
+            fleet_base::out(USAGE);
             0
         }
         v => panel::fail(PANEL, &format!("unknown verb: {v} (try --help)")),
@@ -53,7 +53,7 @@ fn hint(msg: &str) {
 
 /// The repo list: PR_REPOS_CONF, else pr-repos.conf in the checkout's tmux dir.
 fn conf_path() -> std::path::PathBuf {
-    if let Some(c) = crate::env_set("PR_REPOS_CONF") {
+    if let Some(c) = fleet_base::env_set("PR_REPOS_CONF") {
         return c.into();
     }
     let local = fleet_base::checkout::local()
@@ -89,7 +89,7 @@ fn repos(text: &str) -> (Vec<String>, Vec<String>) {
 fn list() -> i32 {
     match rows() {
         Ok(r) => {
-            crate::out(&r);
+            fleet_base::out(&r);
             0
         }
         Err(e) => panel::fail(PANEL, &e),
@@ -98,7 +98,7 @@ fn list() -> i32 {
 
 /// Every configured repo's rows; Err for no gh, no credential or no repo to read.
 fn rows() -> Result<String, String> {
-    if crate::which("gh").is_none() {
+    if fleet_base::which("gh").is_none() {
         return Err("gh is not on PATH".into());
     }
     let mut auth = Command::new("gh");
@@ -122,8 +122,10 @@ fn rows() -> Result<String, String> {
     if good.is_empty() {
         return Err(format!("no valid repos in {}", conf.display()));
     }
-    let limit = crate::var_or("PR_LIMIT", "50");
-    let width = crate::var_or("PR_TITLE_WIDTH", "45").parse().unwrap_or(45);
+    let limit = fleet_base::var_or("PR_LIMIT", "50");
+    let width = fleet_base::var_or("PR_TITLE_WIDTH", "45")
+        .parse()
+        .unwrap_or(45);
     let (set, now) = (pr_ci::Settings::from_env(), agent_core::now());
     let mut out = String::new();
     for repo in &good {
@@ -228,7 +230,7 @@ fn show(repo: &str, number: &str) -> i32 {
     if repo.is_empty() || repo == "head" || number.is_empty() {
         return 0;
     }
-    if crate::which("gh").is_none() {
+    if fleet_base::which("gh").is_none() {
         hint("gh not on PATH");
         return 0;
     }
@@ -242,7 +244,7 @@ fn show(repo: &str, number: &str) -> i32 {
 }
 
 fn pick() -> i32 {
-    if crate::which("fzf").is_none() {
+    if fleet_base::which("fzf").is_none() {
         return panel::fail(PANEL, "fzf is not on PATH");
     }
     let me = panel::me(PANEL);

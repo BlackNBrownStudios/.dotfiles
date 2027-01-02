@@ -141,7 +141,7 @@ pub(super) fn walk(input: &str, board: &str) -> Result<Vec<Value>, ()> {
 /// "verdict[: reason]" of the last agent line in VERDICTS of each of `wanted`; None, said, when they do
 /// not read: the rows are stalled whatever was last judged, so each is still named.
 fn last_verdicts(wanted: &HashSet<&Id>) -> Option<HashMap<Id, String>> {
-    let text = crate::dispatch_conf::verdicts_read(Path::new(&var("VERDICTS")))
+    let text = fleet_store::dispatch_conf::verdicts_read(Path::new(&var("VERDICTS")))
         .map_err(|why| say(sys::TOOL, &why))
         .ok()?;
     let last = text
@@ -308,7 +308,7 @@ fn sprint_stalled(input: &str) -> Result<i32, String> {
         return Err("notes board --json failed or has no sprints".into());
     }
     let open = sprint_open(&reads.board_text, input)?;
-    let before = crate::store::read_or_set_aside(&seen_file)
+    let before = fleet_store::store::read_or_set_aside(&seen_file)
         .ok_or_else(|| format!("{}: unreadable, left as it is", seen_file.display()))?;
     let s = sight(
         &open,

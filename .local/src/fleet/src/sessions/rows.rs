@@ -241,7 +241,7 @@ fn main_row(slug: &str, line: &str, owners: &[String], down: &mut Vec<String>) -
         sid,
         reason,
         owners_of(owners, slug),
-        crate::text::dash(&settle).into(),
+        fleet_base::text::dash(&settle).into(),
     ))
 }
 

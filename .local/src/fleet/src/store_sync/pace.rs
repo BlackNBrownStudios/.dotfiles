@@ -22,7 +22,7 @@ const CARRYING: [&str; 4] = ["now", "fresh", "all", "bulk"];
 
 /// Wait out the host's pace: true to sync now, false to leave the write to the sync that already waits.
 pub(super) fn wait_turn(ctx: &Ctx) -> bool {
-    let pace = crate::env_set("STORE_SYNC_PACE_S")
+    let pace = fleet_base::env_set("STORE_SYNC_PACE_S")
         .and_then(|s| s.parse().ok())
         .unwrap_or(PACE_S);
     pace_for(ctx, pace, fleet_base::clock::now, |s| {

@@ -5,8 +5,9 @@
 //! reads as a worker that did not answer, until its next pull.
 
 use crate::host_ssh::{self, Env, Guard};
-use crate::{hosts, rc_of};
 use fleet_base::json::{self, Value};
+use fleet_base::rc_of;
+use fleet_store::hosts;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
@@ -22,7 +23,7 @@ pub fn call(
     roster: &[Value],
     e: &Env,
 ) -> Result<(Vec<String>, Guard), i32> {
-    let logs = crate::env_set("FLEET_GATE_LOGS").map(|l| format!("FLEET_GATE_LOGS={l}"));
+    let logs = fleet_base::env_set("FLEET_GATE_LOGS").map(|l| format!("FLEET_GATE_LOGS={l}"));
     let cmd = logs
         .into_iter()
         .chain(["timeout", secs, "agent-core", "hosts", "worker-panel"].map(String::from))

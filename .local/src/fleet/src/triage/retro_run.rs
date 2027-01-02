@@ -136,7 +136,7 @@ fn retire(guards: &[Guard], part: bool, e: &Effect) {
     if !part {
         let keep: Vec<String> = guards
             .iter()
-            .filter_map(|g| crate::board_keys::key_cause(&g.key))
+            .filter_map(|g| fleet_store::board_keys::key_cause(&g.key))
             .collect();
         if !retire_within("check.lesson:", &keep) {
             fleet_base::call::say(

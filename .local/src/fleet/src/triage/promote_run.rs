@@ -22,10 +22,10 @@ use crate::bench::causes::{items_of, Cause};
 use crate::bench::native::reds::live;
 use crate::bench::native::{self, conf};
 use crate::bench::{sources_read, triage};
-use crate::queue::order::strip_nl;
 use crate::triage_files::tab_read;
 use fleet_base::call::{say, Call, Input};
 use fleet_base::json::{self, Value};
+use fleet_store::queue::order::strip_nl;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
 use std::path::Path;
@@ -224,8 +224,8 @@ impl Pass {
         match words.split_first() {
             Some((w, rest)) if w == "stage_free" => {
                 let flags: Vec<&str> = rest.iter().skip(1).map(String::as_str).collect();
-                crate::stage_hold::stage_line(
-                    crate::stage_hold::HOLD_BIN,
+                fleet_store::stage_hold::stage_line(
+                    fleet_store::stage_hold::HOLD_BIN,
                     rest.first().map_or("", String::as_str),
                     &flags,
                 )
@@ -458,7 +458,7 @@ fn human_row(p: &Pass, line: &str) -> bool {
     if family::key_row_id(&have, key).is_some() {
         return false;
     }
-    let Some(c) = crate::board_keys::key_cause(key) else {
+    let Some(c) = fleet_store::board_keys::key_cause(key) else {
         say(
             WRITER,
             &format!("{key}: its key is longer than a cause notes takes, so it has no row"),
@@ -466,7 +466,7 @@ fn human_row(p: &Pass, line: &str) -> bool {
         return false;
     };
     let mut text = f[1].clone();
-    if crate::row_tags::tag_of(&text, "size").is_empty() {
+    if fleet_store::row_tags::tag_of(&text, "size").is_empty() {
         text += " #size/s";
     }
     let line = format!("{text} {pri}");
@@ -712,7 +712,7 @@ impl Run<'_> {
         }
         let kind = p.kind(key);
         let trip = trip_of(p, key, cause)?;
-        let owned = crate::board_keys::owned_route(route);
+        let owned = fleet_store::board_keys::owned_route(route);
         let trip_read = cause_read(p, key, cause, trip, owned || kind == " alert")?;
         let citems: &Value = trip_read.as_deref().unwrap_or(&self.items);
         let verdict = p.verdict(key)?;

@@ -41,7 +41,7 @@ pub(crate) struct Route {
 
 /// Where routes are looked up: AGENTCTL_ROUTES alone when set, else the user's, then the repo's.
 fn dirs() -> Vec<PathBuf> {
-    match crate::env_set("AGENTCTL_ROUTES") {
+    match fleet_base::env_set("AGENTCTL_ROUTES") {
         Some(d) => vec![d.into()],
         None => {
             let mut v = vec![agent_core::session::home().join(".config/agentctl/routes")];
@@ -235,7 +235,7 @@ impl Route {
                 return Ok(text.chars().filter(|c| *c != '\r' && *c != '\n').collect());
             }
             if let Some(n) = src.strip_prefix("rbw:") {
-                if crate::which("rbw").is_none() {
+                if fleet_base::which("rbw").is_none() {
                     continue;
                 }
                 // mechanism: rbw blocks on a locked vault's pinentry; a key call must not hang
@@ -289,14 +289,14 @@ impl Route {
     /// dir, or a name to pick), else `claude-acct pick`. Its OAuth token, when it has one, replaces
     /// whatever token the caller held.
     fn account(&mut self, env: &mut CallEnv) -> Result<(), Exit> {
-        let cmd = crate::var_or("AGENTCTL_ACCT_CMD", "claude-acct");
+        let cmd = fleet_base::var_or("AGENTCTL_ACCT_CMD", "claude-acct");
         let want = env.get("AGENTCTL_ACCOUNT");
         let from = if want.is_empty() {
             "claude-acct pick"
         } else {
             "$AGENTCTL_ACCOUNT"
         };
-        let on_path = crate::which(&cmd).is_some();
+        let on_path = fleet_base::which(&cmd).is_some();
         let dir = if want == "default" {
             String::new()
         } else if want.starts_with('/') {
@@ -346,9 +346,9 @@ impl Route {
     /// A plan run's room on its claude-acct source (SOURCE, else the harness's own): a source
     /// held at a cap refuses the run; one whose state did not read is let through.
     fn source_room(&mut self, default: &str, env: &CallEnv) -> Result<(), Exit> {
-        let cmd = crate::var_or("AGENTCTL_ACCT_CMD", "claude-acct");
+        let cmd = fleet_base::var_or("AGENTCTL_ACCT_CMD", "claude-acct");
         let src = env.get_or("SOURCE", default);
-        if crate::which(&cmd).is_none() {
+        if fleet_base::which(&cmd).is_none() {
             return Err(die(format!(
                 "no {cmd} on PATH: a plan run must check its source ({src})."
             )));

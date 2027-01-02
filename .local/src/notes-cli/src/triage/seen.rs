@@ -227,7 +227,7 @@ fn verify_line(l: &Line) -> bool {
 /// A validate item's story row: `check(validate):` (leading tags aside), from a session or with a
 /// validate item named in its details. A line a person typed is theirs and stays.
 fn validate_line(l: &Line) -> bool {
-    let bare = Ere::new(fleet::board_keys::BOARD_TAGS_ERE).replace(&l.text, "", false);
+    let bare = Ere::new(fleet_store::board_keys::BOARD_TAGS_ERE).replace(&l.text, "", false);
     Ere::new(VALIDATE_LINE).is_match(&bare)
         && (Ere::new(super::line::SESSION_RE).is_match(&l.text)
             || l.details.iter().any(|d| {

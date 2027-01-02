@@ -8,8 +8,8 @@
 
 use super::{git, tasks, waits};
 use crate::procs::ppid_of;
-use crate::text::records;
 use fleet_base::json::{self, Value};
+use fleet_base::text::records;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;

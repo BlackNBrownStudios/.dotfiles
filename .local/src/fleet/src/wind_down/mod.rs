@@ -52,7 +52,7 @@ pub fn run(args: &[String]) -> i32 {
 fn with_spin(f: impl FnOnce(PathBuf) -> i32) -> i32 {
     match agent_core::store_write_dir!("spin-down") {
         Ok(d) => f(d),
-        Err(e) => crate::die(TOOL, 2, &format!("{e:#}")),
+        Err(e) => fleet_base::die(TOOL, 2, &format!("{e:#}")),
     }
 }
 
@@ -106,7 +106,7 @@ fn is_session_id(s: &str) -> bool {
 /// the cwd.
 pub(crate) fn project() -> String {
     let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
-    let dir = crate::env_set("CLAUDE_PROJECT_DIR")
+    let dir = fleet_base::env_set("CLAUDE_PROJECT_DIR")
         .or_else(|| {
             (!sid.is_empty())
                 .then(|| crate::session_registry::start_dir(&sid))
@@ -140,7 +140,7 @@ fn worktree_of(dir: &str) -> String {
         &["git".into(), "-C".into(), dir.into()],
         &["rev-parse", "--show-toplevel"],
     );
-    let root = crate::var_or(
+    let root = fleet_base::var_or(
         "WT_ROOT",
         &format!("{}/.worktrees", fleet_base::var("HOME")),
     );
@@ -222,14 +222,14 @@ fn arm(args: &[String]) -> i32 {
         }
         if fleet_base::var("TMUX").is_empty() {
             eprintln!("wind-down: not inside tmux - nothing to spin down. (Note still written; no kill armed.)");
-            if let Some(dir) = crate::env_set("CLAUDE_JOB_DIR") {
+            if let Some(dir) = fleet_base::env_set("CLAUDE_JOB_DIR") {
                 let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
                 eprintln!("wind-down: CLAUDE_JOB_DIR={dir} is set, but its state.json does not name session '{sid}'.");
             }
             return 1;
         }
         let tm = vec!["tmux".to_string()];
-        let pane = crate::env_set("TMUX_PANE")
+        let pane = fleet_base::env_set("TMUX_PANE")
             .or_else(|| tmux(&tm, &["display-message", "-p", "#{pane_id}"]))
             .unwrap_or_default();
         if pane.is_empty() {
@@ -288,7 +288,7 @@ fn own_bg_job() -> Option<String> {
 /// Arm `claude stop <job>`. The stop runs detached through setsid (Linux; macOS has none), so with
 /// none this refuses rather than leave a sentinel whose fire can schedule nothing.
 fn arm_bg(spin: &Path, scope: &str, job: &str) -> i32 {
-    if crate::which("setsid").is_none() {
+    if fleet_base::which("setsid").is_none() {
         eprintln!("wind-down: no setsid here to stop background session '{job}' detached: nothing armed; end it with: claude stop {job}");
         return 1;
     }
@@ -372,7 +372,7 @@ fn note(draft: &str) -> i32 {
     }
     let dir = match agent_core::store_write_dir!("sessions") {
         Ok(d) => d.join(project()),
-        Err(e) => return crate::die(TOOL, 2, &format!("{e:#}")),
+        Err(e) => return fleet_base::die(TOOL, 2, &format!("{e:#}")),
     };
     let _ = fs::create_dir_all(&dir);
     let note = dir.join(format!(
@@ -381,7 +381,7 @@ fn note(draft: &str) -> i32 {
     ));
     // Two sessions winding down at once each add a whole block, never interleaved lines.
     let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&note) else {
-        return crate::die(TOOL, 2, &format!("cannot open {}", note.display()));
+        return fleet_base::die(TOOL, 2, &format!("cannot open {}", note.display()));
     };
     let _ = f.lock();
     let mut block = Vec::new();
@@ -393,7 +393,7 @@ fn note(draft: &str) -> i32 {
         block.push(b'\n');
     }
     if let Err(e) = f.write_all(&block) {
-        return crate::die(TOOL, 2, &format!("cannot write {}: {e}", note.display()));
+        return fleet_base::die(TOOL, 2, &format!("cannot write {}: {e}", note.display()));
     }
     println!("{}", note.display());
     0
@@ -406,7 +406,7 @@ fn disarm() -> i32 {
     let payload = if std::io::stdin().is_terminal() {
         String::new()
     } else {
-        crate::stdin()
+        fleet_base::stdin()
     };
     let from_payload = fleet_base::json::parse(&payload)
         .and_then(|v| {

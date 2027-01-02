@@ -4,14 +4,14 @@
 use super::rank::{dup, pick, Pick};
 use super::rewrite::{archive, compact, dump, md_files, supersede, Archive, Compact};
 use super::{chains, cut, parse, Doc, SHOWN};
-use crate::text::say;
 use fleet_base::clock::today;
+use fleet_base::env_set as env;
+use fleet_base::text::say;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::budget::awk_num;
-use crate::env_set as env;
 use agent_core::caller::base;
 use agent_core::digits;
 use agent_core::seglog::{cap_bytes, Log};
@@ -266,7 +266,7 @@ fn cmd_log(args: &[String]) -> i32 {
     let line = format!("{day}\t{project}\t{}", keys.join(","));
     let wrote = fs::create_dir_all(&dir).and_then(|()| {
         Log::at(&dir.join(format!("{}.tsv", &day[..7])))?.append(
-            &crate::hosts::this_host(),
+            &fleet_store::hosts::this_host(),
             line,
             cap_bytes(),
         )

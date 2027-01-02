@@ -7,10 +7,10 @@
 //! Delivery).
 
 use super::{exit_of, EX_BAD_CALL, EX_MISSING};
-use crate::store::set::{self, locked, pair, Pair};
-use crate::store::text::oneline;
 use agent_core::asks::{find, Ask};
 use fleet_base::clock::{iso_epoch, local_iso};
+use fleet_store::store::set::{self, locked, pair, Pair};
+use fleet_store::store::text::oneline;
 use std::fs;
 use std::io;
 use std::path::Path;

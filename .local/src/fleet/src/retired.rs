@@ -15,8 +15,8 @@
 //! `notes knowledge apply --retired` refuses an op that adds one (notes-cli knowledge_retired.rs).
 //! Exit 1 when the inventory cannot be read: an empty list would read as "nothing is retired".
 
-use crate::hosts;
 use agent_core::forge::remote::git;
+use fleet_store::hosts;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use yaml_rust2::{Yaml, YamlLoader};
@@ -25,7 +25,7 @@ const TOOL: &str = "knowledge-retired";
 const INVENTORY: &str = "ansible/inventory.yml";
 
 fn fail(msg: &str) -> i32 {
-    crate::die(TOOL, 1, msg)
+    fleet_base::die(TOOL, 1, msg)
 }
 
 /// Every host name under a `hosts:` mapping anywhere in the inventory.
@@ -190,7 +190,7 @@ pub fn main(_args: &[String]) -> i32 {
     };
     // A ref last fetched long ago lags the forge; refresh it the way a roster read does.
     hosts::fresh(&hc, &rf, &hosts::TIMING);
-    let aliases_path: PathBuf = match crate::env_set("KNOWLEDGE_RETIRED_ALIASES") {
+    let aliases_path: PathBuf = match fleet_base::env_set("KNOWLEDGE_RETIRED_ALIASES") {
         Some(p) => p.into(),
         None => match fleet_base::checkout::local() {
             Ok(l) => l.join("../.config/notes/retired-aliases.tsv"),
@@ -216,11 +216,11 @@ pub fn main(_args: &[String]) -> i32 {
         Ok(g) => g,
         Err(e) => return fail(&e),
     };
-    let repos: Vec<String> = match crate::env_set("KNOWLEDGE_RETIRED_REPOS") {
+    let repos: Vec<String> = match fleet_base::env_set("KNOWLEDGE_RETIRED_REPOS") {
         Some(r) => r.split_whitespace().map(String::from).collect(),
         None => vec![
-            crate::env_set("DOTFILES").unwrap_or_else(|| format!("{home}/.dotfiles")),
-            crate::env_set("DOTFILES_PRIVATE")
+            fleet_base::env_set("DOTFILES").unwrap_or_else(|| format!("{home}/.dotfiles")),
+            fleet_base::env_set("DOTFILES_PRIVATE")
                 .unwrap_or_else(|| format!("{home}/.dotfiles-private")),
         ],
     };

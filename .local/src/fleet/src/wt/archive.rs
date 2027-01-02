@@ -289,7 +289,7 @@ fn snapshot_commit(path: &str, main: &str, r#ref: &str, name: &str) -> Result<()
 /// Where `name`'s bundle goes: `<WT_ARCHIVE_DIR or the archive store>/<repo>/<name>@<stamp>.bundle`,
 /// its directory made, refused when a git repo there would commit it.
 fn bundle_file(repo: &str, name: &str) -> Result<String, Fail> {
-    let dir = match crate::env_set("WT_ARCHIVE_DIR") {
+    let dir = match fleet_base::env_set("WT_ARCHIVE_DIR") {
         Some(d) => d,
         None => agent_core::store_write_dir!("archive")
             .map(|d| d.join("worktrees").display().to_string())

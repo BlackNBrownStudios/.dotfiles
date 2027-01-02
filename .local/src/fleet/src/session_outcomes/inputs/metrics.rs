@@ -1,10 +1,10 @@
 //! The metrics, time use and session links of each due session's transcript.
 
 use super::Inputs;
-use crate::hosts;
 use crate::session_outcomes::{reads, workers};
 use fleet_base::json::{self, Value};
 use fleet_base::jsonl;
+use fleet_store::hosts;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

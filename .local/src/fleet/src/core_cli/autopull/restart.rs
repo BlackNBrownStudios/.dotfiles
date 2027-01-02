@@ -134,9 +134,9 @@ struct PaneRoot {
 /// Each pane on every live tmux server, with its root process's exe link. Each tmux call is capped, so
 /// a wedged server is skipped instead of holding the pass lock. A host with no /proc (macOS) has none.
 fn pane_roots() -> Vec<PaneRoot> {
-    let proc_dir = PathBuf::from(crate::var_or("DOTFILES_AUTOPULL_PROC", "/proc"));
+    let proc_dir = PathBuf::from(fleet_base::var_or("DOTFILES_AUTOPULL_PROC", "/proc"));
     let mut out = Vec::new();
-    if !proc_dir.is_dir() || crate::which("tmux").is_none() {
+    if !proc_dir.is_dir() || fleet_base::which("tmux").is_none() {
         return out;
     }
     // Unprobed: a wedged server would hang has-session, so the capped list-panes is the probe.

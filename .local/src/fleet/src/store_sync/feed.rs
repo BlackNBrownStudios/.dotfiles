@@ -23,7 +23,7 @@ pub(super) fn pulled(ctx: &Ctx, base: &str) {
         return;
     }
     // This machine's chain record, which the lease holder's import fills with its workers' lines.
-    let record = crate::env_set("PULLED_RECORD").unwrap_or_else(|| {
+    let record = fleet_base::env_set("PULLED_RECORD").unwrap_or_else(|| {
         format!(
             "{}/.local/state/notes/ingest.jsonl",
             fleet_base::var("HOME")

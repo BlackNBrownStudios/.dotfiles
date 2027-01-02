@@ -83,7 +83,7 @@ fn lookup<'a>(text: &'a str, key: &str, i: usize) -> &'a str {
 
 /// Keep the rows of the file `keep` keeps, rewritten through `.tmp` like the awk filters it replaces.
 fn filter_rows(p: &Path, keep: impl Fn(&str) -> bool) {
-    let Some(old) = crate::store::read_or_set_aside(p) else {
+    let Some(old) = fleet_store::store::read_or_set_aside(p) else {
         return;
     };
     let body: String = old
@@ -153,7 +153,7 @@ pub fn hand_keys(ctx: &Ctx, keys: &str) {
     let p = file(ctx, ".handed");
     sys::touch(&p);
     let now = sys::now();
-    let Some(old) = crate::store::read_or_set_aside(&p) else {
+    let Some(old) = fleet_store::store::read_or_set_aside(&p) else {
         return;
     };
     let fresh: Vec<String> = keys
@@ -330,7 +330,7 @@ fn count_unhandled(ctx: &Ctx, urgent: &Ere, t: &Tally, early: bool) {
         return;
     }
     sys::touch(&p);
-    let Some(old) = crate::store::read_or_set_aside(&p) else {
+    let Some(old) = fleet_store::store::read_or_set_aside(&p) else {
         return;
     };
     let count = |k: &str| -> i64 {

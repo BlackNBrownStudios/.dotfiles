@@ -16,9 +16,9 @@ use super::ledger::note;
 use super::rows::{s, tostring, tsv};
 use super::sys::{self, cmd, now};
 use super::Ctx;
-use crate::queue;
-use crate::text::ident;
 use fleet_base::json::{values, Value};
+use fleet_base::text::ident;
+use fleet_store::queue;
 use std::path::PathBuf;
 
 /// Whether `name` stands in `text` as a word: no word character or dot before it, no word
@@ -466,7 +466,7 @@ impl Shared<'_> {
     /// Keep the mappings of the document's live facts whose owner still owns the test.
     fn keep(&self) {
         let ctx = self.ctx;
-        let Some(items) = crate::store::read_or_set_aside(&self.items) else {
+        let Some(items) = fleet_store::store::read_or_set_aside(&self.items) else {
             return;
         };
         let mut keep = String::new();

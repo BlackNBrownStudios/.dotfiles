@@ -19,7 +19,7 @@ const HEADER_COLS: usize = 100; // mechanism: fits the floating picker's window
 const DOING_CHARS: usize = 60; // mechanism: keeps a row on one line of the picker
 
 fn die(msg: &str) -> i32 {
-    crate::die(TOOL, 1, msg)
+    fleet_base::die(TOOL, 1, msg)
 }
 
 pub fn run(argv: &[String]) -> i32 {
@@ -60,7 +60,7 @@ fn toast(title: &str, body: &str) {
 
 /// Where takes wait for the picker.
 fn takes_dir() -> PathBuf {
-    let run = crate::env_set("XDG_RUNTIME_DIR").unwrap_or_else(|| "/tmp".into());
+    let run = fleet_base::env_set("XDG_RUNTIME_DIR").unwrap_or_else(|| "/tmp".into());
     Path::new(&run).join("agent-voice")
 }
 
@@ -220,7 +220,7 @@ fn send_cli(argv: &[String]) -> i32 {
         return die("send: --to <target> (see --help)");
     }
     let text = if rest.is_empty() {
-        crate::stdin().trim_end_matches('\n').to_string()
+        fleet_base::stdin().trim_end_matches('\n').to_string()
     } else {
         rest.join(" ")
     };

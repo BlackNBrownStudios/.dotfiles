@@ -8,7 +8,7 @@ use std::process::Command;
 const USAGE: &str = "usage: tmux-close [-L name | -S path] window <id> | session <name> [--window <id>] | protected <name>";
 
 fn die(msg: &str) -> i32 {
-    crate::die("tmux-close", 2, msg)
+    fleet_base::die("tmux-close", 2, msg)
 }
 
 fn tmux(sock: &[String], args: &[&str]) -> i32 {

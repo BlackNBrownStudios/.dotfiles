@@ -45,7 +45,7 @@ pub fn workflow_scope_held() -> bool {
         format!("{}/gh-workflow-scope", state_dir())
     });
     // unreadable and unmovable: asked afresh and never written, so a failed gh call cannot write "no" over it
-    let read = crate::store::read_or_set_aside(Path::new(&file));
+    let read = fleet_store::store::read_or_set_aside(Path::new(&file));
     let kept = read.as_deref().unwrap_or_default();
     let mut f = kept.split_whitespace();
     let (at, was) = (

@@ -13,16 +13,16 @@ use super::reds::live;
 use super::{conf, launches, reads, room};
 use crate::ask::sys::Opt;
 use crate::bench::{ledger, own_reads, rules, vals, verbs, worktrees};
-use crate::hosts;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::hosts;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The proof state dir, none where no runner ever reported (a CI checkout).
 fn proof_dir() -> Option<PathBuf> {
-    Some(crate::proof::Env::from_env().state_dir).filter(|d| d.is_dir())
+    Some(fleet_store::proof::Env::from_env().state_dir).filter(|d| d.is_dir())
 }
 
 /// The roster's lines, read from the confs and the source tree alone, so CI can count a checkout (the
@@ -215,7 +215,7 @@ fn local(t: i64, lessons: Option<&Value>) -> String {
 
 /// The worktree-gc rows, the roster hosts they are held against and the hours a row may age.
 fn worktree_rows() -> Result<(Vec<Value>, Vec<String>, i64), String> {
-    let log = match crate::env_set("WORKTREE_GC_LOG") {
+    let log = match fleet_base::env_set("WORKTREE_GC_LOG") {
         Some(f) => PathBuf::from(f),
         None => agent_core::store::dir("telemetry")
             .map_err(|e| e.to_string())?
@@ -283,7 +283,7 @@ fn systems() -> String {
 /// `chain` is the chain section's lines, counted here when none: `kpi --check` hands over the pass's own
 /// chain count, or nothing when it could not count, and that is its answer (ar-7464).
 pub(super) fn counts(t: i64, cache: &Cache, chain: Option<String>) -> String {
-    crate::stream::scope(|s| {
+    fleet_base::stream::scope(|s| {
         let sections = [
             s.spawn(move || proof(t)),
             s.spawn(asks),

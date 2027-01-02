@@ -70,7 +70,7 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 fn usage(why: &str) -> i32 {
-    crate::die(ME, fleet_base::EX_USAGE, why)
+    fleet_base::die(ME, fleet_base::EX_USAGE, why)
 }
 
 /// The Alertmanager base and its host, the name every `unreadable:` line gives.
@@ -162,7 +162,7 @@ fn host_of(url: &str) -> String {
 /// is none; a missing state dir or a failed read leaves the last record as it was.
 fn record_silenced(am: &Am) {
     let home = fleet_base::var("HOME");
-    let sdir = std::path::PathBuf::from(crate::var_or(
+    let sdir = std::path::PathBuf::from(fleet_base::var_or(
         "SENTINEL_STATE",
         &format!("{home}/.local/state/watch-companion"),
     ));

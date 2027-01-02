@@ -4,8 +4,8 @@
 //! slot, DARK). `fleet-sessions escalate` runs it after the page it records.
 
 use super::sys;
-use crate::board_keys::{NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
 use fleet_base::json::Value;
+use fleet_store::board_keys::{NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
 use std::path::Path;
 
 /// The board that owns runner capacity: the runners and their scale sets live in home-config.
@@ -110,7 +110,7 @@ pub fn file_row(fact: &str, bench: &Path, now: i64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board_keys::NOTES_ADD_GATED;
+    use fleet_store::board_keys::NOTES_ADD_GATED;
 
     fn finding(class: &str, over: bool) -> Value {
         fleet_base::json::parse(&format!(

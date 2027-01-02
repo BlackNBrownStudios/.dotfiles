@@ -9,15 +9,15 @@
 //! STALLED, BLOCKED on exit 75 or FAILED on another non-zero exit, and one that declares WORKED or NOOP
 //! but exits non-zero is overruled the same way. The runner's word is the worst step's (FAILED, STALLED,
 //! BLOCKED, WORKED, NOOP in that order), its words name each step, and its reason is the reasons of the
-//! steps at that word, so a hold keeps the step's own reason (the budget gate's unhold, [`crate::proof`],
+//! steps at that word, so a hold keeps the step's own reason (the budget gate's unhold, [`fleet_store::proof`],
 //! matches it). A bad runner pass's bad_streak is its longest bad step's, not one more than its own last
 //! count. Run by hand (no `AGENTCTL_NAME`), nothing is recorded and a step's word is its exit code.
 //! Exit: 0 for WORKED or NOOP, 75 for BLOCKED (a held gate, not a failed unit), 1 otherwise, 2 for a bad
 //! STEPS or STEP_TIMEOUT.
 
-use crate::proof::{self, Env};
-use crate::text::cat;
 use agent_core::verdicts;
+use fleet_base::text::cat;
+use fleet_store::proof::{self, Env};
 use std::fs;
 use std::process::Command;
 
@@ -133,7 +133,7 @@ impl Run<'_> {
             c.env("AGENTCTL_NAME", n);
         }
         match fleet_base::status(&mut c) {
-            Ok(s) => crate::rc_of(s),
+            Ok(s) => fleet_base::rc_of(s),
             Err(e) => {
                 eprintln!("{TOOL}: timeout: {e}");
                 127

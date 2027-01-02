@@ -25,7 +25,7 @@ pub(super) fn sizes(c: &Call) -> Result<i32, Fail> {
     let items = match board::values(Path::new(need(c, "--items")?)) {
         Ok(v) => v,
         Err(e) => {
-            crate::stream::err_line(&format!(
+            fleet_base::stream::err_line(&format!(
                 "fleet-bench: store: sizes: the done queue items are unreadable ({e})"
             ));
             return Ok(1);
@@ -42,7 +42,7 @@ pub(super) fn sizes(c: &Call) -> Result<i32, Fail> {
     let j = match sizes::report(&i) {
         Ok(j) => j,
         Err(e) => {
-            crate::stream::err_line(&format!("fleet-bench: store: sizes: {e}"));
+            fleet_base::stream::err_line(&format!("fleet-bench: store: sizes: {e}"));
             return Ok(1);
         }
     };

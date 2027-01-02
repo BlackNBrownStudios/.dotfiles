@@ -70,7 +70,9 @@ impl Report {
 
 /// The front: every check over MAP (the registry's path when none is given), printed, exit 1 on a FAIL.
 pub(super) fn run(args: &[String]) -> i32 {
-    let map = args.first().map_or_else(crate::map_path, PathBuf::from);
+    let map = args
+        .first()
+        .map_or_else(fleet_store::map_path, PathBuf::from);
     let (types, unread) = match super::add::project_types() {
         Ok(t) => (t, None),
         Err(e) => (String::new(), Some(e)),
@@ -144,14 +146,15 @@ pub(super) fn check(path: &Path, types: &str) -> Report {
     r.pass(format!("map is valid JSON ({})", path.display()));
     let runner = |p: &str, a: &[&str]| crate::release_state::facts::quiet(p, a);
     let mut machine =
-        crate::machine::Machine::new(crate::env_set("PROJECT_MACHINE_PROFILE"), &runner);
+        fleet_store::machine::Machine::new(fleet_base::env_set("PROJECT_MACHINE_PROFILE"), &runner);
     let known: BTreeSet<String> = reg.keys().into_iter().collect();
     let listed = known
         .iter()
         .filter(|k| machine.sees(&reg, k))
         .cloned()
         .collect();
-    let agent = crate::env_set("AGENT_DIR").map_or_else(agent_core::store::root, PathBuf::from);
+    let agent =
+        fleet_base::env_set("AGENT_DIR").map_or_else(agent_core::store::root, PathBuf::from);
     let ladder = crate::stage_check::ladder_text()
         .split_whitespace()
         .map(String::from)

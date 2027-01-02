@@ -8,7 +8,7 @@ use super::conf;
 use super::io::{self, Cache};
 use super::review::outcome;
 use crate::bench::board;
-use crate::queue::landing::{self, Item};
+use fleet_store::queue::landing::{self, Item};
 use std::io::Write;
 
 /// `fleet-bench landing ...`.

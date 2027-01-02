@@ -69,8 +69,14 @@ fn first_value(text: &str, what: &str) -> Result<Value, String> {
 
 /// The proof record of the pass: its runner's, else fleet-bench's own.
 pub(crate) fn outcome(verdict: &str, words: &str) {
-    let name = crate::proof::runner_name().unwrap_or_else(|| "fleet-bench".into());
-    crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
+    let name = fleet_store::proof::runner_name().unwrap_or_else(|| "fleet-bench".into());
+    fleet_store::proof::outcome(
+        &fleet_store::proof::Env::from_env(),
+        &name,
+        verdict,
+        words,
+        &[],
+    );
 }
 
 /// The shell's exit for a run a signal ended, None while none did: the loop stops at the next PR and
@@ -120,7 +126,7 @@ impl Forgejo {
                 1
             }
         })?;
-        crate::stream::err(&err);
+        fleet_base::stream::err(&err);
         let line = agent_core::forge::api::json_line(&pr).map_err(crate::forge::fail)?;
         json::parse(&line).ok_or(1)
     }
@@ -137,13 +143,13 @@ impl Pass<'_> {
     /// A GitHub PR's view through `agent-core forge view` in the checkout its `dir` names.
     fn gh_pr(&self, repo: &str, n: &str) -> Result<Value, i32> {
         let r#ref = format!("{repo}#{n}");
-        let sys = crate::forge_pr::Sys::over(crate::map_path());
+        let sys = crate::forge_pr::Sys::over(fleet_store::map_path());
         let dir = crate::forge_pr::call(&["dir", &r#ref], &sys);
-        crate::stream::err(&dir.err);
+        fleet_base::stream::err(&dir.err);
         let fields = "headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit";
         let dir = dir.out.trim_end_matches('\n');
         let r = crate::forge_pr::call(&["view", &r#ref, dir, fields, "."], &sys);
-        crate::stream::err(&r.err);
+        fleet_base::stream::err(&r.err);
         if !r.ok() {
             return Err(1);
         }
@@ -174,7 +180,7 @@ impl Pass<'_> {
             Err(NoMove::Stayed)
         };
         if moved.is_err() {
-            crate::stream::err(&first.err);
+            fleet_base::stream::err(&first.err);
         }
         match moved {
             Err(NoMove::Unread) => return Err(1),

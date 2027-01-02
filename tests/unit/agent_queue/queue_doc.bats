@@ -18,8 +18,8 @@ setup() {
   DOC="$PRIV/.config/agentctl/QUEUE.md"
   LEASE="$PUB/.local/src/agent-queue/docs/lease.md"
   [ -f "$DOC" ] || skip "no private overlay at $PRIV"
-  AQ_STORE="$PUB/.local/src/fleet/src/queue/store.rs"
-  AQ_ADMIT="$PUB/.local/src/fleet/src/queue/admit.rs"
+  AQ_STORE="$PUB/.local/src/fleet-store/src/queue/store.rs"
+  AQ_ADMIT="$PUB/.local/src/fleet-store/src/queue/admit.rs"
   LAND="$PUB/.local/bin/agent-land"
   FL="$PUB/.local/src/fleet/src/lease/mod.rs"
 }
@@ -227,7 +227,7 @@ alert_named() {
   run outbox_named "$DOC" "$PRIV"
   assert_success
   grep -qF 'inboxed <slug> -> inbox' <<<"$(subsection 'Outbox to board')" || { echo "Outbox to board no longer quotes the inboxed line"; return 1; }
-  grep -qF 'format!("inboxed {name} -> inbox")' "$PUB/.local/src/fleet/src/queue/admit.rs" || { echo "agent-queue (fleet src/queue/admit.rs overflow_said) no longer prints 'inboxed <slug> -> inbox'"; return 1; }
+  grep -qF 'format!("inboxed {name} -> inbox")' "$PUB/.local/src/fleet-store/src/queue/admit.rs" || { echo "agent-queue (fleet src/queue/admit.rs overflow_said) no longer prints 'inboxed <slug> -> inbox'"; return 1; }
 }
 
 @test "Red triage: the routes file is tracked and the fleet crate's TRIAGE_ROUTES default, --coverage is a triage flag, routes_unresolved a KPI" {

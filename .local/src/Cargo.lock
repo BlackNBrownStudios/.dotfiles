@@ -696,6 +696,7 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "fleet-base",
+ "fleet-store",
  "project-map",
  "yaml-rust2",
 ]
@@ -705,6 +706,16 @@ name = "fleet-base"
 version = "0.1.0"
 dependencies = [
  "agent-core",
+]
+
+[[package]]
+name = "fleet-store"
+version = "0.1.0"
+dependencies = [
+ "agent-core",
+ "fleet-base",
+ "project-map",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -884,6 +895,7 @@ dependencies = [
  "agent-core",
  "fleet",
  "fleet-base",
+ "fleet-store",
  "jiff",
  "project-map",
  "regex",
@@ -1294,6 +1306,7 @@ dependencies = [
  "clap",
  "fleet",
  "fleet-base",
+ "fleet-store",
  "jiff",
  "project-map",
  "serde",

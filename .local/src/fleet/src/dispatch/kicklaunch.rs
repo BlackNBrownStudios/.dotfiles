@@ -49,7 +49,7 @@ const FAIL_RUN: i64 = 3; // mechanism: the bash's default, a fault every start h
 const EX_NO_RUN: i32 = 127; // mechanism: the shell's exit for a command that did not run
 
 pub(super) fn fail_run() -> i64 {
-    crate::env_set("DISPATCH_LAUNCH_FAIL_RUN")
+    fleet_base::env_set("DISPATCH_LAUNCH_FAIL_RUN")
         .and_then(|v| v.parse().ok())
         .unwrap_or(FAIL_RUN)
 }
@@ -727,7 +727,7 @@ fn serve_wait(
         if !next.iter().any(|n| n == "wake") || running.iter().all(|l| l.child.is_none()) {
             continue;
         }
-        served = crate::wake_signal::mtime(&wake);
+        served = fleet_store::wake_signal::mtime(&wake);
         // start_items' room (this round's caller) was read before the serve's starts, so they come off it.
         let started = pass.run.started;
         let rc = kick_serve(pass, &unfinished(running, later))?;

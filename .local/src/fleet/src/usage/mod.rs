@@ -43,7 +43,7 @@ mod wakes;
 
 use std::path::{Path, PathBuf};
 
-use crate::front::Verb;
+use fleet_base::Verb;
 
 /// The verbs the front runs here.
 pub const VERBS: &[(&str, Verb)] = &[

@@ -5,9 +5,9 @@
 //! `.[n-1]` in the JSON, as the awk and jq programs they replace read them.
 
 use super::tick::cell;
-use crate::text::dash;
 use agent_core::{fmt, whole};
 use fleet_base::json::{self, Value};
+use fleet_base::text::dash;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 

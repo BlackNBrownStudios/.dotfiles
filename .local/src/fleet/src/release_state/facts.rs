@@ -3,8 +3,8 @@
 //! the version a project's next tag would carry.
 
 use super::links;
-use crate::machine::Machine;
 use fleet_base::json::{self, str_or_null, text, Value};
+use fleet_store::machine::Machine;
 use project_map::Registry;
 use std::collections::HashMap;
 use std::path::Path;

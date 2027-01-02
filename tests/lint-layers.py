@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """A fleet tool's Rust imports no tool in a higher layer, runs no fleet tool's binary and sources no bash lib, and
-fleet and fleet-base run no program for what std and their own modules do: tests/lint.sh rule 18.
+fleet, fleet-store and fleet-base run no program for what std and their own modules do: tests/lint.sh rule 18.
 
 The layers are .config/shape-grow/coupling.conf's (stores < actors < observers). A tool's Rust is the module its `module <tool> <dir>...` line names under .local/src/fleet/src/
-(`<dir>/` and `<dir>.rs`), its test code left out (a `#[cfg(test)] mod` block or file). Three edges are read:
+or .local/src/fleet-store/src/ (`<dir>/` and `<dir>.rs`), its test code left out (a `#[cfg(test)] mod` block or file). Three edges are read:
 
 - import: every `crate::<dir>` path in it, a `use` or an inline path, and each name in a `crate::{...}` group, that
   names another tool's module. One of a tool in the same layer or one below passes; one up a layer fails, unless an
@@ -22,7 +22,7 @@ The layers are .config/shape-grow/coupling.conf's (stores < actors < observers).
   command starts (its start, a new line, after `;`, `&`, `|`, `{`, `(`, `then`, `do` or `else`): the Rust running a
   bash lib's function. A `sourced <tool> <max> <row>` line holds the known ones.
 
-A fourth check reads every file of fleet and fleet-base, a tool's or not: a program IN_CRATE names (`sleep`, `date`, `uname`,
+A fourth check reads every file of fleet, fleet-store and fleet-base, a tool's or not: a program IN_CRATE names (`sleep`, `date`, `uname`,
 `hostname`, `jq`) where a program name goes fails, with the function to call instead. `jq` stays in the files JQ_DATA
 names, whose filter is data written in jq's own language. Why: each run is an exec and a second reading of a time or a
 record the crate already reads, and `date -d` is GNU's alone, so the mac-mini read no time at all (ar-11094).
@@ -54,6 +54,8 @@ from rust_text import rust_code, rust_strings  # noqa: E402  (tests/rust_text.py
 from shape_conf import COUPLING_CONF, parse_coupling_conf  # noqa: E402
 
 SRC = '.local/src/fleet/src'
+STORE_SRC = '.local/src/fleet-store/src'  # the store tools' crate (agent-queue, fleet-store): their `module` dirs are here
+SRCS = (SRC, STORE_SRC)  # where a `module` line's dir is looked for
 BASE_SRC = '.local/src/fleet-base/src'  # what every tool's crate shares: no tool's module, so only program_runs reads it
 PATH = re.compile(r'\bcrate\s*::\s*(\w+|\{)')
 
@@ -91,8 +93,8 @@ def imports(code):
 
 
 # a program -> what the crate calls instead of it
-IN_CRATE = {'sleep': 'std::thread::sleep', 'date': 'fleet_base::clock', 'uname': 'crate::hosts::host_name',
-            'hostname': 'crate::hosts::host_name', 'jq': 'fleet_base::json'}
+IN_CRATE = {'sleep': 'std::thread::sleep', 'date': 'fleet_base::clock', 'uname': 'fleet_store::hosts::host_name',
+            'hostname': 'fleet_store::hosts::host_name', 'jq': 'fleet_base::json'}
 # a file under SRC that runs jq -> the data its filter is, so jq is the filter's own interpreter
 JQ_DATA = {'runtypes/mod.rs': "a run type's item_match, from the profile",
            'runtypes/check.rs': "a run type's item_match, which the check compiles",
@@ -156,8 +158,8 @@ def edges(text, bins, me=None):
 
 
 def program_runs(root):
-    """The problems as lines to print: each run of an IN_CRATE program in the non-test code of fleet and fleet-base."""
-    files = tool_files(root, '') + tool_files(root, '', BASE_SRC)
+    """The problems as lines to print: each run of an IN_CRATE program in the non-test code of fleet, fleet-store and fleet-base."""
+    files = tool_files(root, '', SRCS + (BASE_SRC,))
     skip, problems = test_files(files), []
     for path in files:
         rel = os.path.relpath(path, os.path.join(root, SRC))
@@ -171,12 +173,15 @@ def program_runs(root):
     return problems
 
 
-def tool_files(root, mod, src=SRC):
-    """The .rs files of the module dir <mod>: `<mod>.rs` and everything under `<mod>/`, sorted; the crate's for ''."""
-    base = os.path.join(root, src, mod).rstrip(os.sep)
-    found = [base + '.rs'] if os.path.isfile(base + '.rs') else []
-    for d, _, files in os.walk(base):
-        found += [os.path.join(d, f) for f in files if f.endswith('.rs')]
+def tool_files(root, mod, srcs=SRCS):
+    """The .rs files of the module dir <mod> in each crate src of srcs: `<mod>.rs` and everything under `<mod>/`,
+    sorted; each crate's whole tree for ''."""
+    found = []
+    for src in srcs:
+        base = os.path.join(root, src, mod).rstrip(os.sep)
+        found += [base + '.rs'] if os.path.isfile(base + '.rs') else []
+        for d, _, files in os.walk(base):
+            found += [os.path.join(d, f) for f in files if f.endswith('.rs')]
     return sorted(found)
 
 
@@ -240,7 +245,7 @@ def upward_imports(root, base=None):
     for src, mod in sorted((tool, mod) for mod, tool in tool_of.items()):
         files = tool_files(root, mod)
         if not files:
-            problems.append(f'{COUPLING_CONF}: module {src} {mod}: no {SRC}/{mod}/ or {mod}.rs, so nothing of it is checked')
+            problems.append(f'{COUPLING_CONF}: module {src} {mod}: no {mod}/ or {mod}.rs under {' or '.join(SRCS)}, so nothing of it is checked')
         bins = {t: t for t in module if t != src}
         skip = test_files(files)
         for path in files:
@@ -330,6 +335,7 @@ def planted_controls():
                'program-argv': ({'clock.rs': 'fn d() { run(&[\n    "date",\n    "-d",\n]); }\n'}, f'{SRC}/clock.rs:2: runs date'),
                'program-jq': ({'json.rs': 'fn j() { Command::new("jq"); }\n'}, f'{SRC}/json.rs:1: runs jq'),
                'program-base': ({'../../fleet-base/src/clock.rs': 'fn d() { Command::new("date"); }\n'}, f'{BASE_SRC}/clock.rs:1: runs date'),
+               'program-store': ({'../../fleet-store/src/hosts.rs': 'fn d() { Command::new("uname"); }\n'}, f'{STORE_SRC}/hosts.rs:1: runs uname'),
                'program-cfg': ({'../../fleet-base/src/sha1.rs': '#[cfg(unix)]\nmod x {\n    fn d() { Command::new("date"); }\n}\n'}, f'{BASE_SRC}/sha1.rs:3: runs date'),
                'sourced': ({'ask/so.rs': 'const S: &str = r#"set -u; . "$1" && f"#;\n'}, 'agent-ask sources'),
                'sourced-line': ({'ask/so.rs': 'const S: &str = "set -u\\n. \\"$1\\"";\n'}, 'agent-ask sources'),

@@ -9,9 +9,9 @@ use super::tail::RUNS;
 use super::views::{self, str_val, Shown};
 use super::{close, git, gitfacts, probes, proof, prs, wakes};
 use crate::checkout_work;
-use crate::hosts;
 use fleet_base::clock::now;
 use fleet_base::json::{self, Value};
+use fleet_store::hosts;
 use std::path::Path;
 
 /// Another machine holds the fleet lease and this one is a fleet worker:
@@ -172,7 +172,7 @@ fn pr_now(
                 .unwrap_or_default();
             let branch = branch.trim().to_string();
             let says_none = blockers(&row).iter().any(|b| b.ends_with(NO_PR));
-            let on_base = crate::text::after_slash(base) == branch;
+            let on_base = fleet_base::text::after_slash(base) == branch;
             if base.is_empty() || branch.is_empty() || on_base || !says_none {
                 return Ok((row, None));
             }
@@ -272,7 +272,9 @@ fn items_now(mut row: Value, me: &str) -> Value {
     let mut b = blockers(&row);
     b.retain(|b| {
         let Some(slug) = item_of(b) else { return true };
-        let shown = crate::queue::TOOL.call(&["show", slug, "--json"]).run();
+        let shown = fleet_store::queue::TOOL
+            .call(&["show", slug, "--json"])
+            .run();
         json::parse(&shown.out).is_none_or(|item| runs_here(&item, &host, me))
     });
     if b.iter().any(|b| close::ask_item(b).is_some()) {
@@ -290,7 +292,9 @@ fn failed_review_now(row: &mut Value, ahead: usize) -> Option<String> {
         return None;
     }
     let slug = row.at("item").at("slug").as_str()?.to_string();
-    let shown = crate::queue::TOOL.call(&["show", &slug, "--json"]).run();
+    let shown = fleet_store::queue::TOOL
+        .call(&["show", &slug, "--json"])
+        .run();
     failed_review(row, &slug, &shown.out)
 }
 

@@ -13,12 +13,12 @@ use super::load::{cpu_set, CPU_SPAN_MAX};
 use super::op::Ops;
 use super::sys::{logline, TOOL};
 use crate::ask::sys::{run, Opt, Ran};
-use crate::hosts;
 use agent_core::files::{replace, report_write};
 use agent_core::paths;
 use fleet_base::call::{say, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::hosts;
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -81,7 +81,7 @@ pub fn verb(args: &[String]) -> i32 {
     // ran past it on the first read is skipped on the second.
     let call = number("WORKER_CALL_SECS", WORKER_CALL_SECS);
     let deadline = number("FLEET_SSH_DEADLINE", call).min(call).to_string();
-    let given = crate::env_set("FLEET_SSH_WEDGED_DIR");
+    let given = fleet_base::env_set("FLEET_SSH_WEDGED_DIR");
     let own = if given.is_none() { wedged_dir() } else { None };
     let fleet = Fleet::read("record");
     let mut env = vec![
@@ -109,7 +109,7 @@ pub(super) fn wedged_dir() -> Option<String> {
 }
 
 fn number(name: &str, default: i64) -> i64 {
-    crate::env_set(name)
+    fleet_base::env_set(name)
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
 }
@@ -308,7 +308,7 @@ fn planned_reboot() -> bool {
     else {
         return false;
     };
-    let boot = crate::env_set("FLEET_BOOT_TIME")
+    let boot = fleet_base::env_set("FLEET_BOOT_TIME")
         .and_then(|v| v.parse().ok())
         .or_else(|| {
             text(Path::new("/proc/stat"))
@@ -347,14 +347,15 @@ fn restore_tick() {
 
 /// This minute's /proc/stat sample, kept for CPU_SPAN_MAX seconds in a file of this machine's.
 fn cpu_sample() {
-    let allow = cpu_set(&crate::env_set("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
-    let stat = crate::env_set("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
+    let allow = cpu_set(&fleet_base::env_set("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
+    let stat =
+        fleet_base::env_set("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
     let Some(jiffies) = super::pace::cpu_jiffies(&text(Path::new(&stat)), &allow) else {
         return;
     };
     let file = path_or_home("DISPATCH_CPU_SAMPLES", ".cache/fleet-dispatch/cpu-samples");
     let _ = file.parent().map(fs::create_dir_all);
-    let Some(old) = crate::store::read_or_set_aside(&file) else {
+    let Some(old) = fleet_store::store::read_or_set_aside(&file) else {
         return;
     };
     let kept = samples(&old, clock::now(), &jiffies);
@@ -434,7 +435,7 @@ fn on_workers(quiet: bool, names: &[String], verb: &str, rest: &[String], env: &
 /// pipeline's drift counted on 2026-11-23 ran on razer-laptop. Best effort, as every chain event is.
 fn worker_records(names: &[String], env: &Env) {
     // The cursors, beside wake_signal::wake_worker's woke marks.
-    let dir = crate::wake_signal::worker_dir();
+    let dir = fleet_store::wake_signal::worker_dir();
     // One read at a time per cursor: a hand-run record beside the minute tick would import twice.
     let lock = fs::create_dir_all(&dir).and_then(|()| File::create(dir.join(".lock")));
     let Ok(lock) = lock else {
@@ -459,7 +460,7 @@ fn worker_records(names: &[String], env: &Env) {
 /// would leave the drift where it was.
 fn worker_record_one(name: &str, dir: &Path, env: &Env) {
     let cursor = dir.join(name);
-    let Some(cur) = crate::store::read_or_set_aside(&cursor) else {
+    let Some(cur) = fleet_store::store::read_or_set_aside(&cursor) else {
         return;
     };
     let secs = WORKER_RECORD_SECS.to_string();
@@ -515,7 +516,7 @@ fn worker_wake(name: &str, lines: &str) {
     let Some((ns, ts)) = newest_event(lines) else {
         return;
     };
-    crate::wake_signal::wake_worker(
+    fleet_store::wake_signal::wake_worker(
         name,
         ns,
         &format!("record: {name} closed or queued an item ({ts})"),
@@ -642,7 +643,7 @@ fn take_rewind(ingest: &str, rewound: &Path) {
         ingest.strip_suffix(".jsonl").unwrap_or(ingest)
     );
     // Read before the mark is taken: an unread pull.rewound leaves both for the next read.
-    let Some(kept) = crate::store::read_or_set_aside(rewound) else {
+    let Some(kept) = fleet_store::store::read_or_set_aside(rewound) else {
         return;
     };
     let taken = PathBuf::from(format!("{mark}.{}", std::process::id()));
@@ -814,7 +815,7 @@ fn pull_one(pair: &Pair, here: bool, env: &Env) -> i32 {
 /// This machine's pull, detached by sys::no_inherit: a stop that kills systemd-run before the
 /// manager attaches it fails that scope, and the next read pulls again (ar-6516).
 fn pull_here(dir: &str) -> i32 {
-    let autopull = crate::env_set("DOTFILES_AUTOPULL").unwrap_or_else(|| {
+    let autopull = fleet_base::env_set("DOTFILES_AUTOPULL").unwrap_or_else(|| {
         fleet_base::checkout::local()
             .map(|l| l.join("bin/dotfiles-autopull").display().to_string())
             .unwrap_or_else(|_| "dotfiles-autopull".to_string())

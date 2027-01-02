@@ -248,7 +248,7 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
     };
     // Write through a symlinked config, never over the link; an empty file is a config not made yet.
     let Some(f) = readlink_f(&f) else { return };
-    let Some(text) = crate::store::read_back(&f) else {
+    let Some(text) = fleet_store::store::read_back(&f) else {
         return;
     };
     if text.is_empty() {

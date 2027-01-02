@@ -9,8 +9,8 @@
 //! (2026-11-21), and the deny reason reaches the session at the one moment the posture matters.
 //! Every path exits 0; the deny is the JSON on stdout, recorded once in the guards' denial record.
 
-use crate::queue::planstandard::{hook_out, record};
 use fleet_base::json::{self, Value};
+use fleet_store::queue::planstandard::{hook_out, record};
 
 pub(crate) const REASON: &str = "manual-mode-investigate: Manual mode is investigate-only: answer the question with evidence (file:line, command output) and change nothing: no edits, plan, commit, PR or board row. This overrides the global plan-first and land-changes rules while the mode lasts; end on the answer, not an offer. The human switches mode (Shift+Tab) to allow edits or a plan.";
 

@@ -8,14 +8,14 @@ use super::text::{dialog_choice, Dest, Shell};
 use crate::acct::accounts::{stdout_utf8, Ctx};
 use crate::acct::{core, launch};
 use crate::core_cli::telemetry;
-use crate::dispatch_conf::{fleet_started, Conf};
-use crate::env_set;
 use crate::procs::ppid_of;
-use crate::queue;
-use crate::store::text::cut;
 use agent_core::account::env_of;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::env_set;
 use fleet_base::json::{self, or_empty as field, Value};
+use fleet_store::dispatch_conf::{fleet_started, Conf};
+use fleet_store::queue;
+use fleet_store::store::text::cut;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -558,7 +558,7 @@ pub fn record(key: &str, msg: &str, action: Option<&str>, sid: &str) {
     audit_append(&by, &act, key, msg);
     let Some(action) = action else { return };
     let item = live_item(sid).unwrap_or_default();
-    crate::queue::itemevent::chain_event(
+    fleet_store::queue::itemevent::chain_event(
         "dispatch",
         action,
         "-",

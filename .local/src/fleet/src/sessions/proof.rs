@@ -5,10 +5,10 @@
 use super::git::{self, Base};
 use super::prs_store::{each, field, values};
 use crate::ancestry::adds_only_merges;
-use crate::plans;
 use fleet_base::ere::re_quote;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::plans;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
@@ -243,7 +243,7 @@ fn validate_of<'a>(all: &'a [Value], set: &str) -> Option<(&'a Value, &'a Value)
             continue;
         }
         let state = rec.at("state").as_str().unwrap_or_default();
-        if crate::queue::store::ACTIVE.contains(&state) {
+        if fleet_store::queue::store::ACTIVE.contains(&state) {
             return Some((v, rec));
         }
         named = named.or(Some(rec));
@@ -270,7 +270,7 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     if vd == "fail" && head_covers(h, &vh) {
         return Some(format!("failed {v}"));
     }
-    let live = crate::queue::store::ACTIVE.contains(&st.as_str());
+    let live = fleet_store::queue::store::ACTIVE.contains(&st.as_str());
     let sha = v.rsplit('-').next().unwrap_or_default();
     (live && vd != "fail" && head_covers(h, sha)).then(|| format!("{v}, a second agent's review"))
 }
@@ -291,17 +291,17 @@ pub fn ask_hold(q: &str, slugs: &str, ask_root: &Path) -> Option<String> {
         .filter(|rec| in_set(rec, &set).unwrap_or(false))
         .filter(|rec| {
             let st = rec.at("state").as_str().unwrap_or_default();
-            crate::queue::store::ACTIVE.contains(&st)
+            fleet_store::queue::store::ACTIVE.contains(&st)
         })
         .find_map(|rec| {
             // An answer that came before the item's start released it (a start gate) or was acted on:
             // only one that arrived while the item ran is a hold it has not yet carried out.
             let started =
                 fleet_base::clock::epoch_of(rec.at("started").as_str().unwrap_or_default());
-            crate::queue::asks::item_asks_held(rec)
+            fleet_store::queue::asks::item_asks_held(rec)
                 .into_iter()
                 .find_map(|id| {
-                    let ask = crate::queue::asks::read(ask_root, &id)?;
+                    let ask = fleet_store::queue::asks::read(ask_root, &id)?;
                     let at = fleet_base::clock::epoch_of(ask.get("answered_at"))?;
                     (ask.get("status") == "answered" && at > started?)
                         .then(|| format!("ask {id}, answered"))
@@ -357,7 +357,7 @@ pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
                 && !own.contains(&format!(",{slug},"))
                 && v.at("state")
                     .as_str()
-                    .is_some_and(|s| crate::queue::store::ACTIVE.contains(&s))
+                    .is_some_and(|s| fleet_store::queue::store::ACTIVE.contains(&s))
         })
         .flat_map(|v| {
             let both = format!("{} {}", v.at("open_pr").text(), v.at("pr").text());

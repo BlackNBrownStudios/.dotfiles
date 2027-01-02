@@ -1,8 +1,8 @@
 //! What a trainee run is made of: the kind of no-diff a run declared, a run's brief and the pairs a
 //! route offers. Which rows a run takes is trainee_gate's; its verbs are trainee_verbs'.
 
-use crate::lane_runs::lane_runs_each;
 use fleet_base::json::Value;
+use fleet_store::lane_runs::lane_runs_each;
 use std::collections::{BTreeSet, HashMap};
 
 /// The kind of no-diff a trainee declared on the first line of its worktree's .no-diff (`first`,

@@ -11,9 +11,9 @@
 //!   has since lifted.
 
 use super::{exit_of, EX_BAD_CALL, EX_MISSING};
-use crate::store::caller::Caller;
-use crate::store::set::{self, locked, pair};
 use agent_core::asks::{find, Ask};
+use fleet_store::store::caller::Caller;
+use fleet_store::store::set::{self, locked, pair};
 use std::path::Path;
 
 /// The answers that pause work.

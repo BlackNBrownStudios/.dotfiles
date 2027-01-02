@@ -1,6 +1,6 @@
 //! `agent-core hosts <verb>`: the fleet roster reads, over
-//! [`crate::hosts`]. Each setting (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP) is read
-//! from the environment, else [`crate::hosts::DEFAULTS`]. The one ssh path to a worker is
+//! [`fleet_store::hosts`]. Each setting (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP) is read
+//! from the environment, else [`fleet_store::hosts::DEFAULTS`]. The one ssh path to a worker is
 //! `fleet-host-run` (`host_ssh.rs`).
 //!
 //! - `stamp CHECKOUT`, `inventory`: the roster's fetch stamp and where it is read from; exit 1 when
@@ -12,8 +12,8 @@
 //!   by the machine that reads them (`sessions/worker_panel.rs`)
 
 use super::{print_lines, usage};
-use crate::hosts::{self, Cfg};
 use crate::sessions::worker_panel;
+use fleet_store::hosts::{self, Cfg};
 
 fn line(v: Option<String>) -> i32 {
     match v {

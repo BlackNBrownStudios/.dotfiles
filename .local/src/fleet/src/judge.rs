@@ -132,7 +132,10 @@ fn item_asks(item: &str) -> Vec<String> {
         .strip_prefix("ask:")
         .map(str::to_string)
         .into_iter()
-        .chain(tags.split(' ').filter_map(crate::queue::gatetag::ask_id))
+        .chain(
+            tags.split(' ')
+                .filter_map(fleet_store::queue::gatetag::ask_id),
+        )
         .collect();
     ids.sort();
     ids.dedup();
@@ -374,7 +377,7 @@ fn called(v: &Value) -> bool {
 /// at}. The level is the ask's judge_level, or the dispatch verdict's tier ("tier 2"), empty when none
 /// was recorded. Err when the dispatch verdicts do not read.
 pub fn verdicts(asks: &Path, verdicts: &Path) -> Result<Vec<Value>, String> {
-    let text = crate::dispatch_conf::verdicts_read(verdicts)?;
+    let text = fleet_store::dispatch_conf::verdicts_read(verdicts)?;
     let empty = Value::Str(String::new());
     let s = |x: String| Value::Str(x);
     let mut out: Vec<Value> = ask_docs(asks)

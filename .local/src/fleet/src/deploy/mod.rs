@@ -33,24 +33,24 @@ pub fn home() -> String {
 
 /// The public checkout: `$DOTFILES`, else `~/.dotfiles`.
 pub fn pub_repo() -> String {
-    crate::var_or("DOTFILES", &format!("{}/.dotfiles", home()))
+    fleet_base::var_or("DOTFILES", &format!("{}/.dotfiles", home()))
 }
 
 /// The private checkout: `$DOTFILES_PRIVATE`, else `~/.dotfiles-private`.
 pub fn priv_repo() -> String {
-    crate::var_or("DOTFILES_PRIVATE", &format!("{}/.dotfiles-private", home()))
+    fleet_base::var_or("DOTFILES_PRIVATE", &format!("{}/.dotfiles-private", home()))
 }
 
 /// The deployed skills dir: `$CLAUDE_SKILLS`, else `~/.claude/skills`.
 pub fn skills_dir() -> String {
-    crate::var_or("CLAUDE_SKILLS", &format!("{}/.claude/skills", home()))
+    fleet_base::var_or("CLAUDE_SKILLS", &format!("{}/.claude/skills", home()))
 }
 
 /// `work` on a work machine: `$DOTFILES_MACHINE_ENV` (default `~/.config/dotfiles/machine.env`, the
 /// file `.ai-rc` and machine-role.sh source) sets `DOTFILES_ROLE=work`. No file is a personal machine.
 /// Err when the file is there but cannot be read, so a deploy tool refuses rather than guess.
 pub fn is_work() -> Result<bool, String> {
-    let env = crate::var_or(
+    let env = fleet_base::var_or(
         "DOTFILES_MACHINE_ENV",
         &format!("{}/.config/dotfiles/machine.env", home()),
     );

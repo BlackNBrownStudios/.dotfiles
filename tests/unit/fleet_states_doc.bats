@@ -441,7 +441,7 @@ owner_sed() { sed "/\"fact\": \"$1/,/^    }/ $2" "$OWNERS"; }
   printf '%s\n' '  printf "%s" "${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"' > "$t/both"
   printf '%s\n' '        .or_else(|| env("AGENTCTL_STATE"))' > "$t/rust-old"
   printf '%s\n' 'STATE="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"' > "$t/one-new"
-  run check_owner_copies "$OWNERS" "$REPO_ROOT/.local/src/fleet/src/queue/outcome.rs" "$t/landed" "$t/one-old" "$t/both" "$t/rust-old" "$t/one-new"
+  run check_owner_copies "$OWNERS" "$REPO_ROOT/.local/src/fleet-store/src/queue/outcome.rs" "$t/landed" "$t/one-old" "$t/both" "$t/rust-old" "$t/one-new"
   assert_failure
   for f in landed one-old both rust-old; do assert_output --partial "$t/$f:1:"; done
   refute_output --partial "$t/one-new"

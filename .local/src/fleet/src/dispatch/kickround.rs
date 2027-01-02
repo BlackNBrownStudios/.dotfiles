@@ -16,9 +16,9 @@ use super::reap::oom_ask;
 use super::startrows::{item_units, pick_stop as stop_for, PickStop, Stop};
 use super::switch::Pass;
 use super::{held, place, runnow, sys};
-use crate::kept::Tool;
 use fleet_base::call::say;
 use fleet_base::json::{self, Value};
+use fleet_base::kept::Tool;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
@@ -226,7 +226,7 @@ pub(super) fn place_rc(pass: &Pass, args: &[&str]) -> Result<i32, String> {
 }
 
 /// place_store's run: the op's own answers 0 and 1, with what it said on stderr passed on; any other exit is Err.
-pub(super) fn place_ran(pass: &Pass, args: &[&str]) -> Result<crate::kept::Ran, String> {
+pub(super) fn place_ran(pass: &Pass, args: &[&str]) -> Result<fleet_base::kept::Ran, String> {
     let ran = place_call(pass, args).run();
     if !matches!(ran.rc, 0 | 1) {
         return Err(format!(
@@ -248,7 +248,7 @@ fn print_err(err: &str) {
 }
 
 /// The call place_store runs: the op with the table on stdin and the pass's state in its environment.
-fn place_call(pass: &Pass, args: &[&str]) -> crate::kept::Call {
+fn place_call(pass: &Pass, args: &[&str]) -> fleet_base::kept::Call {
     let (table, env) = place_input(pass);
     let mut call = STORE.call(args).stdin(&table);
     for (k, v) in env {

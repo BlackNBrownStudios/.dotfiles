@@ -32,8 +32,8 @@ fn usage(msg: &str) -> i32 {
 /// SO_FORGEJO_ENTRY) in place of forgejo-token's own.
 fn token_sources() -> Sources {
     Sources {
-        rbw: crate::var_or("SO_RBW", "rbw"),
-        entry: crate::var_or("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
+        rbw: fleet_base::var_or("SO_RBW", "rbw"),
+        entry: fleet_base::var_or("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
         ..Sources::from_env()
     }
 }

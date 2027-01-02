@@ -264,7 +264,7 @@ pub(crate) fn scan_ledger(file: &str, paths: &sys::EndPaths, me: &str) -> Result
         .iter()
         .filter_map(|it| scanned(&map, it))
         .collect();
-    let ledger = crate::store::read_or_set_aside(std::path::Path::new(file))
+    let ledger = fleet_store::store::read_or_set_aside(std::path::Path::new(file))
         .ok_or_else(|| format!("provider-hold-scan: {file}: unreadable, left as it is"))?;
     let end = |it: &Value| item_end(it, paths, me);
     let out = scan(&ledger, &map, &items, now, (win, &mtime, &end));

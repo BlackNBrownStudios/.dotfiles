@@ -64,7 +64,7 @@ pub(crate) fn sourced(f: &Path, env: &CallEnv) -> Result<Option<HashMap<String, 
 
 /// `$var` when set, else `~/<rel>`.
 pub(crate) fn env_dir(var: &str, rel: &str) -> PathBuf {
-    crate::env_set(var)
+    fleet_base::env_set(var)
         .map(PathBuf::from)
         .unwrap_or_else(|| agent_core::session::home().join(rel))
 }
@@ -179,7 +179,7 @@ fn stdin_prompt(args: &mut Vec<String>) {
     };
     let bare = args.get(i + 1).is_none_or(|v| v.starts_with('-'));
     if bare && !stdin_tty() {
-        let mut text = crate::stdin();
+        let mut text = fleet_base::stdin();
         text.truncate(text.trim_end_matches('\n').len());
         args.insert(i + 1, text);
     }
@@ -189,7 +189,7 @@ fn stdin_prompt(args: &mut Vec<String>) {
 /// the ones that were set (names only, never values; empty is the proof it ran and found none). An
 /// unreadable list refuses the run: a scrub that can skip itself is silent egress.
 fn scrub(env: &mut CallEnv) -> Result<String, Exit> {
-    let list = crate::env_set("AGENTCTL_SCRUB_LIST")
+    let list = fleet_base::env_set("AGENTCTL_SCRUB_LIST")
         .map(PathBuf::from)
         .or_else(|| lib_dir().map(|d| d.join("lib/scrub.list")));
     let text = list

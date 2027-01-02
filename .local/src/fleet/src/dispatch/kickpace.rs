@@ -13,9 +13,9 @@ use super::kickcycle::{item_skip, place_store, remote_open, runnable_held, start
 use super::pace::{acct_pick, gate_id, has_tag, Pick};
 use super::switch::{host_free, Pass};
 use super::{active, feed, gate as gates, live, load, marks, snap, sys};
-use crate::machine::Machine;
 use fleet_base::call::{say, Call};
 use fleet_base::json::{self, Value};
+use fleet_store::machine::Machine;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -208,7 +208,7 @@ pub(crate) fn headroom_ran(
     pass: &mut Pass,
     op: &str,
     rest: &[&str],
-) -> Result<crate::kept::Ran, String> {
+) -> Result<fleet_base::kept::Ran, String> {
     let args = headroom_args(pass, op, rest);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     super::kickround::place_ran(pass, &args)
@@ -331,7 +331,7 @@ pub fn held_mark(pass: &mut Pass) -> Result<i32, String> {
         return Ok(0);
     };
     // A map that cannot be read hides nothing, as project_visible.
-    let reg = project_map::Registry::from_path(&crate::map_path());
+    let reg = project_map::Registry::from_path(&fleet_store::map_path());
     let runner = crate::release_state::facts::quiet;
     let mut machine = Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
     for line in held.lines().take_while(|l| !l.is_empty()) {
@@ -339,7 +339,7 @@ pub fn held_mark(pass: &mut Pass) -> Result<i32, String> {
             continue;
         };
         let raw = it.str_at("project");
-        let project = crate::queue::additem::key_of(reg.as_ref(), raw);
+        let project = fleet_store::queue::additem::key_of(reg.as_ref(), raw);
         let skip =
             if !project.is_empty() && reg.as_ref().is_some_and(|r| !machine.sees(r, &project)) {
                 item_skip(pass, line, "hidden", it.str_at("slug"), "")
@@ -411,7 +411,7 @@ pub fn human_urgent(pass: &Pass, items: &str) -> Result<String, String> {
         now,
         fresh_h,
         &pass.run.plans_started,
-        crate::plans::superseded,
+        fleet_store::plans::superseded,
     )?;
     Ok(urgent
         .iter()

@@ -177,7 +177,7 @@ fn cmd_add(args: &[String]) -> R {
         &[],
         true,
     )?;
-    let text = crate::store::text::oneline(&rest.join(" "));
+    let text = fleet_store::store::text::oneline(&rest.join(" "));
     let (file, line) = (
         get(&o, "--file").unwrap_or(""),
         get(&o, "--line").unwrap_or(""),
@@ -297,7 +297,7 @@ fn send_queue(o: &Pairs, repo: &Repo, n: usize) -> R {
         "--want",
         "request",
         "--title",
-        &crate::store::text::oneline(&title),
+        &fleet_store::store::text::oneline(&title),
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped());
@@ -309,7 +309,7 @@ fn send_queue(o: &Pairs, repo: &Repo, n: usize) -> R {
     });
     let (rc, out) = ran.map_or((127, String::new()), |o| {
         (
-            crate::rc_of(o.status),
+            fleet_base::rc_of(o.status),
             String::from_utf8_lossy(&o.stdout)
                 .trim_end_matches('\n')
                 .to_string(),
@@ -350,7 +350,7 @@ fn send_pane(o: &Pairs, repo: &Repo, n: usize) -> R {
         sent.display()
     );
     let rc = fleet_base::status(Command::new("agent-panel").args(["send", "--pane", &pane, &line]))
-        .map_or(127, crate::rc_of);
+        .map_or(127, fleet_base::rc_of);
     match rc {
         0 => println!("sent {n} notes to {pane}"),
         UNSENT => eprintln!("agent-request: the line is in {pane}'s input box; press Enter there"),

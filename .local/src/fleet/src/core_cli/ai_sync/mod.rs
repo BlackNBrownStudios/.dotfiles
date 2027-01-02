@@ -78,7 +78,7 @@ impl Paths {
     }
 
     pub(crate) fn from_env() -> Paths {
-        Paths::from(&crate::env_set)
+        Paths::from(&fleet_base::env_set)
     }
 }
 

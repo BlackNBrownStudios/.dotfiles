@@ -30,7 +30,7 @@ A `--now --bg` sync commits at most once a minute per host (`agent-core store-sy
 
 ### Reading origin before a decision
 
-- Before an item transition (`claim`, `drop`, `return`, `move`, `requeue`, `handoff`, `start`, `reopen`, `restore`), `agent-queue` runs `store-sync fresh <slug>` outside its lock (`transition` in `.local/src/fleet/src/queue/setverbs.rs`, `fresh_item` in `lists.rs`). It fetches origin into a ref of its own. When origin changed that item since the merge base, it syncs the coordination paths, waiting at most `FRESH_LOCK_WAIT_S` (60 s) on a running sync and then skipping, so the caller goes on. Otherwise it costs one fetch.
+- Before an item transition (`claim`, `drop`, `return`, `move`, `requeue`, `handoff`, `start`, `reopen`, `restore`), `agent-queue` runs `store-sync fresh <slug>` outside its lock (`transition` in `.local/src/fleet-store/src/queue/setverbs.rs`, `fresh_item` in `lists.rs`). It fetches origin into a ref of its own. When origin changed that item since the merge base, it syncs the coordination paths, waiting at most `FRESH_LOCK_WAIT_S` (60 s) on a running sync and then skipping, so the caller goes on. Otherwise it costs one fetch.
 - With no slug, `store-sync fresh` is the whole-store read of fleet-dispatch fill and reap (`fresh_store` in `.local/src/fleet/src/store_sync/fresh.rs`): the fetch alone when origin is in HEAD, else a foreground sync with `--no-backup`. It exits 0 only when the fetched tip is in HEAD. Reap calls it (`stores_fresh` in `.local/src/fleet/src/dispatch/reaploop.rs`) before it settles an item a peer runs, and leaves the item for the next pass when it fails.
 
 ## One sync

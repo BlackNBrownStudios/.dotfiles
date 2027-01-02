@@ -26,11 +26,11 @@ pub fn base(path: &str) -> &str {
 /// the words after it.
 const SUBJECT_MIN: usize = 16;
 
-/// The name from a plan's text: its heading (`fleet::plans::heading`) up to the first clause
+/// The name from a plan's text: its heading (`fleet_store::plans::heading`) up to the first clause
 /// break (`, `, `; `, ` (`, ` - `, or `: ` after a subject of `SUBJECT_MIN`), capped at
 /// `NAME_MAX`. None when the text has no heading.
 pub fn name_of(text: &str) -> Option<String> {
-    let head = fleet_tools::plans::heading(text)?;
+    let head = fleet_store::plans::heading(text)?;
     let head = head.as_str();
     let colon = head
         .find(": ")

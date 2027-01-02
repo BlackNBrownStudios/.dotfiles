@@ -1,7 +1,7 @@
 [Unit]
 Description=Start a fleet-dispatch kick when work is queued, a slot frees or a hold lifts
 
-# Every writer rewrites ~/.agent/dispatch/.wake through `agent-core dispatch-wake` (fleet/src/wake_signal.rs);
+# Every writer rewrites ~/.agent/dispatch/.wake through `agent-core dispatch-wake` (fleet-store/src/wake_signal.rs);
 # the writers are listed in .local/src/fleet-dispatch/docs/contract.md (kick). Each write starts one
 # `fleet-dispatch kick`, the fast start-only path. PathChanged= is an edge: systemd stops watching while the
 # kick runs and does not look again when it stops, so a write that lands mid-run is dropped here and the kick

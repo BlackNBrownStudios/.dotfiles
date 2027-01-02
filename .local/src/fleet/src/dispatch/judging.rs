@@ -93,8 +93,8 @@ impl Judge {
             psig,
             doc,
             schema,
-            cmd: split(&crate::var_or("DISPATCH_JUDGE_CMD", JUDGE_CMD)),
-            file: crate::dispatch_conf::verdicts_file(),
+            cmd: split(&fleet_base::var_or("DISPATCH_JUDGE_CMD", JUDGE_CMD)),
+            file: fleet_store::dispatch_conf::verdicts_file(),
             why: String::new(),
         })
     }
@@ -123,7 +123,7 @@ impl Judge {
         // A budget stop is no verdict on any row, so it leaves no error line and they are judged again.
         if got.rc == EX_BUDGET {
             // The file is newer than the candidates snapshot, so the pass tail rewrites it.
-            if let Err(e) = crate::dispatch_conf::verdicts_touch(&self.file) {
+            if let Err(e) = fleet_store::dispatch_conf::verdicts_touch(&self.file) {
                 say(
                     sys::TOOL,
                     &format!("judge: could not mark {}: {e}", self.file.display()),
@@ -205,7 +205,7 @@ impl Judge {
     /// Lines appended to the cache, which it makes when missing.
     fn append(&self, lines: &[String]) {
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
-        if let Err(e) = crate::dispatch_conf::verdicts_append(&self.file, &text) {
+        if let Err(e) = fleet_store::dispatch_conf::verdicts_append(&self.file, &text) {
             say(
                 sys::TOOL,
                 &format!("judge: could not write {}: {e}", self.file.display()),

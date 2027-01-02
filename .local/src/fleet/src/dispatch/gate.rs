@@ -10,10 +10,10 @@ use super::pace::other_room;
 use fleet_base::call::{need, Call};
 use fleet_base::json;
 
-/// [`dispatch_hold`](crate::stage_hold::dispatch_hold) read by the dispatcher's own hold tool, for a
+/// [`dispatch_hold`](fleet_store::stage_hold::dispatch_hold) read by the dispatcher's own hold tool, for a
 /// `review` or for any other item.
 pub(super) fn hold_why(review: bool) -> String {
-    crate::stage_hold::dispatch_hold(crate::stage_hold::HOLD_BIN, &[], review)
+    fleet_store::stage_hold::dispatch_hold(fleet_store::stage_hold::HOLD_BIN, &[], review)
 }
 
 /// Every closed gate, each named: naming the first only hid a load hold behind an account hold for a

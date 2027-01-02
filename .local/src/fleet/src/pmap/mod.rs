@@ -29,7 +29,7 @@ const REFUSED: i32 = 2; // mechanism: the exit code callers read as "refused"
 
 /// `project-map: <msg>` on stderr, and the exit of a refused call.
 fn die(msg: &str) -> i32 {
-    crate::die("project-map", REFUSED, msg)
+    fleet_base::die("project-map", REFUSED, msg)
 }
 
 /// `<path>` in this binary's checkout, where its config lives.

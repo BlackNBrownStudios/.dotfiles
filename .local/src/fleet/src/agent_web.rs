@@ -5,7 +5,8 @@
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
-use crate::{env_set, hosts};
+use fleet_base::env_set;
+use fleet_store::hosts;
 
 /// agent-web's own port (agent-web src/main.rs DEFAULT_ADDR).
 pub const PORT: u16 = 8790; // mechanism: agent-web's own default address, a contract with its server

@@ -441,7 +441,7 @@ impl Tools for Live {
     }
 
     fn store(&mut self) -> (i32, String, String) {
-        let prog = crate::var_or("SCHEDULES_SYNC", "schedules-sync");
+        let prog = fleet_base::var_or("SCHEDULES_SYNC", "schedules-sync");
         let args = ["prs", "all", "--state", "open", "--stale-ok", "--by-repo"];
         match fleet_base::output(Command::new(&prog).args(args)) {
             Ok(o) => (

@@ -31,7 +31,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
         Ok(0)
     })();
     Some(result.unwrap_or_else(|e| {
-        crate::stream::err_line(&format!("fleet-bench: store: {e}"));
+        fleet_base::stream::err_line(&format!("fleet-bench: store: {e}"));
         1
     }))
 }
@@ -117,7 +117,7 @@ fn sec<'a>(name: &'static str, f: impl FnOnce() -> String + Send + 'a) -> Sectio
 /// Every section at once, each on a thread; a section that panicked printed nothing, as a failed
 /// bash section did.
 fn run_all(sections: Vec<Section>) -> Vec<(&'static str, String)> {
-    crate::stream::scope(|s| {
+    fleet_base::stream::scope(|s| {
         let running: Vec<_> = sections
             .into_iter()
             .map(|(name, f)| (name, s.spawn(f)))
@@ -248,7 +248,7 @@ pub(super) fn owned(cache: &Cache) -> Option<Vec<Value>> {
 fn board(r: &Run) -> String {
     match super::board_links::links_value(r.t, r.cache) {
         Some(bl) => crate::bench::chain_local::board_kv(&bl).unwrap_or_else(|e| {
-            crate::stream::err_line(&format!("chain: the board counts: {e}"));
+            fleet_base::stream::err_line(&format!("chain: the board counts: {e}"));
             String::new()
         }),
         None => BOARD_KEYS.iter().map(|k| format!("{k}=?\n")).collect(),
@@ -358,7 +358,10 @@ fn ready_inputs(dir: &Path, t: i64) -> ready::Inputs<'_> {
 /// line): what does not start then is on purpose.
 fn dispatch_held() -> bool {
     let held = |res: &str| super::bottleneck::hold_line(res).is_some();
-    held("dispatch") || crate::agentctl::unit::holds().iter().any(|r| held(r))
+    held("dispatch")
+        || fleet_store::stage_hold::runner_holds()
+            .iter()
+            .any(|r| held(r))
 }
 
 /// The ready_unstarted_h and dry_room_h lines, keeping the sightings in `chain.ready.tsv` and `chain.dry.tsv` of
@@ -507,7 +510,7 @@ fn stopped_read() -> Option<String> {
     if rc <= 1 {
         return Some(out);
     }
-    crate::stream::err_line(&format!(
+    fleet_base::stream::err_line(&format!(
         "fleet-bench: BENCH_STOPPED_CMD ({cmd}) answered {rc}, no stopped read"
     ));
     None
@@ -533,7 +536,7 @@ fn pipeline(r: &Run) -> (i32, String) {
     };
     let (factory, profile) = (agent_core::factory::dir(), profile());
     let (conf_dir, intake_dir) = (conf::get("LEDGER_CONF_DIR"), conf::intake_dir());
-    let holder = io::command_ok(&[&crate::hosts::lease_tool(), "holder"])
+    let holder = io::command_ok(&[&fleet_store::hosts::lease_tool(), "holder"])
         .map(|h| h.trim_end_matches('\n').to_string())
         .unwrap_or_default();
     let (ingest, headroom) = (PathBuf::from(r.ingest()), PathBuf::from(conf::headroom()));

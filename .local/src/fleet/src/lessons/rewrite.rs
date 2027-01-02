@@ -3,10 +3,10 @@
 //! lines only if the file still holds what it read, and appends what left to `_archive/`.
 
 use super::{c_space, chains, find, first_date, key_of, nonblank, parse, Doc, SHOWN};
-use crate::text::say;
 use agent_core::files;
 use agent_core::seglog::Log;
 use fleet_base::clock;
+use fleet_base::text::say;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;

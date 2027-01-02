@@ -7,10 +7,10 @@ use super::sys::{self, Env, Lock};
 use super::text::{resume_cmd, resume_prompt, split_target, Dest, Resume, GATEWAY_FROM};
 use crate::acct::accounts::Ctx;
 use crate::acct::{link, token};
-use crate::queue;
 use agent_core::parked::{self, Parked};
 use agent_core::paths::base_name;
 use fleet_base::json::{self, Value};
+use fleet_store::queue;
 use std::fs;
 use std::path::{Path, PathBuf};
 

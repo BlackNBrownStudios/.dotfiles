@@ -221,7 +221,7 @@ fn a_kpi_row_stays_while_its_newest_regressed_verdict_is_not_back_to_its_from() 
 
 #[test]
 fn key_cause_is_board_keys_sh_s() {
-    use crate::board_keys::key_cause;
+    use fleet_store::board_keys::key_cause;
     let k = "check(lesson): guard ab12cd34:";
     assert_eq!(
         key_cause(k).as_deref(),

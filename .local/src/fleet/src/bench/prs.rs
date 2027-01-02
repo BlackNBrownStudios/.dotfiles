@@ -6,10 +6,10 @@
 use super::review::{epoch, number, split};
 use super::rollup;
 use super::vals::n;
-use crate::queue::admit::land_step_refs;
-use crate::queue::returned::returned;
-use crate::queue::store::headline;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::admit::land_step_refs;
+use fleet_store::queue::returned::returned;
+use fleet_store::queue::store::headline;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -199,7 +199,7 @@ fn owners(
 fn human_merges(i: &Value) -> bool {
     fleet_base::json::field(i, "pr_owner") == "human"
         || !fleet_base::json::field(i, "held_prs").trim().is_empty()
-        || crate::row_tags::human_approves(fleet_base::json::field(i, "tags"))
+        || fleet_store::row_tags::human_approves(fleet_base::json::field(i, "tags"))
 }
 
 /// What a parked item waits on besides an agent, onto its owner: the approval ask dispatch files for it

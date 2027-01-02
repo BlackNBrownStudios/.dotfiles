@@ -5,14 +5,15 @@ use super::ledger::note;
 use super::rows::{clean, kept, s, tostring, Doc};
 use super::sys::{self, last_reason};
 use super::Ctx;
-use crate::{acct, queue};
+use crate::acct;
 use agent_core::forge::pr_ref;
 use fleet_base::json::{num, Value};
+use fleet_store::queue;
 
 /// A task's size and the dollars one queue item of it may spend before its session is parked: by
 /// row_tags::size's one size, and an xl or unsized item gets the unsized budget, having none of its own.
 pub fn size_of(task: &str) -> (&'static str, u32) {
-    match crate::row_tags::tag_of(task, "size")
+    match fleet_store::row_tags::tag_of(task, "size")
         .to_ascii_lowercase()
         .as_str()
     {
@@ -186,7 +187,7 @@ fn budget_park(ctx: &Ctx, c: &Checkpoint) {
 fn budget_mark(ctx: &Ctx, slug: &str, n: i64, state: &str, line: &str) {
     let file = ctx.ledger.join(".budget");
     let head = format!("{slug}\t");
-    if let Some(old) = crate::store::read_or_set_aside(&file) {
+    if let Some(old) = fleet_store::store::read_or_set_aside(&file) {
         let mut body: String = old
             .lines()
             .filter(|l| !l.starts_with(&head))
@@ -326,7 +327,7 @@ fn pr_park_state(ledger: &str, sid: &str, reff: &str) -> String {
 /// One outcome in the ledger (`-` clears it) and log.md.
 fn pr_park_mark(ctx: &Ctx, sid: &str, reff: &str, state: &str, line: &str) {
     let file = ctx.ledger.join(".pr-park");
-    if let Some(old) = crate::store::read_or_set_aside(&file) {
+    if let Some(old) = fleet_store::store::read_or_set_aside(&file) {
         let mut body: String = old
             .lines()
             .filter(|l| {

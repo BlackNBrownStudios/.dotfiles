@@ -35,7 +35,7 @@ use std::time::SystemTime;
 
 use agent_core::files::{flock_within, replace_private, touch, with_suffix, Mode};
 
-use crate::{env_set, var_or};
+use fleet_base::{env_set, var_or};
 
 mod pulse;
 use fleet_base::json::{self, Value};

@@ -4,8 +4,8 @@
 use super::{no, Post, Res};
 use crate::ask::sys::Env;
 use crate::ask::{consent, route, EX_BAD_CALL};
-use crate::store::text::oneline;
 use agent_core::asks::Ask;
+use fleet_store::store::text::oneline;
 
 /// What `--no-recommend` may say: a choice only the human's taste or a fact only they hold settles.
 const NO_RECOMMEND: [&str; 2] = ["taste", "knowledge"];

@@ -4,10 +4,10 @@
 
 use super::sys;
 use super::walk::Workers;
-use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::switches;
-use crate::text::head_tag;
 use fleet_base::call::say;
+use fleet_base::text::head_tag;
+use fleet_store::dispatch_conf::{Conf, EX_CONFIG};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -49,7 +49,7 @@ fn page_stage<'a>(page: &str, ladder: &[&'a str]) -> Option<&'a str> {
 
 /// The stage ladder's words, `notes projects --stages`; None, said, when notes printed none.
 pub(super) fn ladder(who: &str) -> Option<String> {
-    let stages = crate::env_set("LAB_STAGES")
+    let stages = fleet_base::env_set("LAB_STAGES")
         .unwrap_or_else(|| sys::read(&["notes", "projects", "--stages"], None).out);
     if stages.split_whitespace().next().is_none() {
         say(
@@ -82,7 +82,7 @@ pub fn verb(_: &[String]) -> i32 {
             return EX_CONFIG;
         }
     };
-    let file = crate::env_set("DISPATCH_WORKERS").map_or_else(
+    let file = fleet_base::env_set("DISPATCH_WORKERS").map_or_else(
         || agent_core::session::home().join(".config/fleet-dispatch/workers.json"),
         Into::into,
     );
@@ -125,12 +125,12 @@ pub fn verb(_: &[String]) -> i32 {
 /// which lists only its stage rollup rows and the rows under them. The last field says it is a draft.
 /// A failed read is an Err, never "no lab stage" for a project that has one.
 pub(super) fn unlisted_projects(names: &[&str]) -> Result<Vec<(String, String, bool)>, String> {
-    let stages = crate::env_set("LAB_STAGES").unwrap_or_default();
+    let stages = fleet_base::env_set("LAB_STAGES").unwrap_or_default();
     let ladder: Vec<&str> = stages.split_whitespace().collect();
     if ladder.is_empty() {
         return Err("unlisted_projects: no lab stages (notes projects --stages)".into());
     }
-    let profiles = crate::env_set("DISPATCH_PROFILES").unwrap_or_default();
+    let profiles = fleet_base::env_set("DISPATCH_PROFILES").unwrap_or_default();
     let mut why: Vec<(String, String, bool)> = names
         .iter()
         .map(|n| {
@@ -163,7 +163,7 @@ pub(super) fn unlisted_projects(names: &[&str]) -> Result<Vec<(String, String, b
                 (None, _) => format!("it has no lab stage ({})", ladder.join(", ")),
                 (_, None) => "its project map names no repo".to_string(),
                 (_, Some(r)) if !Path::new(r).is_dir() => {
-                    format!("no checkout of {r} on {}", crate::hosts::short_name())
+                    format!("no checkout of {r} on {}", fleet_store::hosts::short_name())
                 }
                 (Some(s), _) if !dispatchable(s, &ladder) => {
                     slot.2 = true;

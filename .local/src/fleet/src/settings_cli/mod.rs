@@ -569,7 +569,7 @@ fn shell_word(v: &str) -> String {
     {
         v.to_string()
     } else {
-        crate::quoted(v)
+        fleet_base::quoted(v)
     }
 }
 

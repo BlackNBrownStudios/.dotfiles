@@ -69,7 +69,7 @@ impl Drill {
 
     /// `words` run on the taker through fleet-host-run, each argument quoted there.
     fn on_taker(&self, words: &[&str], o: &Opt) -> Ran {
-        let hr = crate::hosts::host_run();
+        let hr = fleet_store::hosts::host_run();
         let mut w: Vec<&str> = vec![hr.as_str(), self.taker.as_str()];
         w.extend_from_slice(words);
         sh(&w, o)
@@ -240,7 +240,7 @@ fn pick_taker(d: &mut Drill) -> Result<(), i32> {
     if !ready.contains(&taker) {
         return Err(d.fail(&format!("{taker} is not lease-ready: fleet-node peers")));
     }
-    if !crate::hosts::roster()
+    if !fleet_store::hosts::roster()
         .iter()
         .any(|r| r.at("name").text() == taker)
     {
@@ -332,7 +332,7 @@ fn check_record(d: &Drill, c: &Ctx) -> Result<(), i32> {
     let rec = sh(&words, &o).out.trim_end_matches('\n').to_string();
     let words: Vec<&str> = rec.split_whitespace().collect();
     if !record_ok(&words, &ips) {
-        let shown = crate::text::or_none(&rec);
+        let shown = fleet_base::text::or_none(&rec);
         return Err(d.fail(&format!(
             "the agents Endpoints name '{shown}', not only addresses of {taker} ({})",
             ips.join(" ")

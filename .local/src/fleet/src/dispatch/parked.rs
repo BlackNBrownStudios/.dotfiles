@@ -244,7 +244,7 @@ fn kept_returned(it: &Value) -> Option<String> {
         return None;
     }
     sys::show(&k)
-        .filter(crate::queue::returned::waits)
+        .filter(fleet_store::queue::returned::waits)
         .map(|_| k)
 }
 
@@ -255,11 +255,15 @@ fn tag_held(it: &Value) -> Option<String> {
     let tags = key_text(it, "tags");
     if !tags
         .split_whitespace()
-        .any(|t| crate::queue::gatetag::hold_res(t).is_some())
+        .any(|t| fleet_store::queue::gatetag::hold_res(t).is_some())
     {
         return None;
     }
-    crate::queue::hold::resource_held(crate::stage_hold::HOLD_BIN, &tags, &key_text(it, "file"))
+    fleet_store::queue::hold::resource_held(
+        fleet_store::stage_hold::HOLD_BIN,
+        &tags,
+        &key_text(it, "file"),
+    )
 }
 
 /// INFRA (a pr-ci line, or a FAIL of jobs that ran no step or stopped at the image pull): the runners'
@@ -430,7 +434,7 @@ fn ask_human(p: &Pr, it: &Value, o: &Owner, r: &Read, a: &Asked) -> Option<Strin
 /// DISPATCH_FIX_TRIES from dispatch.conf, None (said under `who`) when the conf does not read: the
 /// caller then leaves the item as it was.
 pub(super) fn fix_tries(who: &str) -> Option<i64> {
-    crate::dispatch_conf::Conf::load()
+    fleet_store::dispatch_conf::Conf::load()
         .and_then(|c| c.whole("DISPATCH_FIX_TRIES"))
         .map_err(|why| logline(&format!("{who}: DISPATCH_FIX_TRIES did not read ({why})")))
         .ok()
@@ -453,7 +457,7 @@ fn requeue(
         "conflict" => lateconflict::cause(slug, it, head, p.ci),
         c => c,
     };
-    let cleanup = crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
+    let cleanup = fleet_base::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
     if o.owner == "land" && super::reads::item_tier(it, &cleanup) == 3 {
         clear.push("agent=claude".into());
     }
@@ -535,7 +539,7 @@ fn merge_queue_parked(slug: &str, it: &Value, head: &str) {
     let stamped = key_text(it, "headless_land").split_whitespace().next() == Some(head);
     let split = key_text(it, "partial") + &key_text(it, "later_prs");
     if !stamped && split.is_empty() {
-        let host = crate::hosts::short_name();
+        let host = fleet_store::hosts::short_name();
         set(slug, &[&format!("headless_land={head} {host} queue")]);
     }
     let (pr, h) = (key_text(it, "pr"), short(head));

@@ -75,7 +75,7 @@ fn gc(run: &Run, args: &[String]) -> R<i32> {
     }
     let at = format!(
         "gc.auto={}",
-        crate::env_set("STORE_SYNC_GC_AUTO").unwrap_or_else(|| GC_AUTO.into())
+        fleet_base::env_set("STORE_SYNC_GC_AUTO").unwrap_or_else(|| GC_AUTO.into())
     );
     let mut c = run.g();
     c.args(["-c", &at, "-c", "gc.autoDetach=false"])

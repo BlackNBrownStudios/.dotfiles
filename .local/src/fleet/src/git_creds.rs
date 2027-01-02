@@ -37,7 +37,7 @@ pub fn caller_count() -> usize {
 /// `~/.config/forgejo/token`) or this binary's checkout cannot be told.
 pub fn forgejo_helper() -> Option<String> {
     let home = fleet_base::var("HOME");
-    let token = crate::var_or(
+    let token = fleet_base::var_or(
         "FORGEJO_TOKEN_FILE",
         &format!("{home}/.config/forgejo/token"),
     );

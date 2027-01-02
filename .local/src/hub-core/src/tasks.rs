@@ -304,7 +304,7 @@ impl Row {
     /// What WHEN says of when it closes: its item's landing time (or `late`) over the forecast
     /// day, the forecast over its item's `no estimate`, which shows only with no forecast.
     fn lands_or(&self, forecast: Option<String>) -> Option<String> {
-        let no = fleet_tools::queue::landing::NO_ESTIMATE;
+        let no = fleet_store::queue::landing::NO_ESTIMATE;
         let lands = self.lands.clone();
         match lands.as_deref() {
             Some(l) if l != no => lands,

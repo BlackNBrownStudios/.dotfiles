@@ -173,7 +173,7 @@ fn repo(key: &str, iso: &str, rules: &Rules) -> Result<(), String> {
         let diff = match &mut forge {
             Some(c) => {
                 let r = c.get(key, &format!("pulls/{}.diff", p.n), &[]);
-                crate::stream::err(&String::from_utf8_lossy(&r.err));
+                fleet_base::stream::err(&String::from_utf8_lossy(&r.err));
                 (r.rc == 0).then(|| String::from_utf8_lossy(&r.body).into_owned())
             }
             None => {

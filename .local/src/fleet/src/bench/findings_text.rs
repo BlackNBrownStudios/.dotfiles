@@ -16,7 +16,7 @@ pub(crate) fn field<'a>(r: &[&'a str], i: usize) -> &'a str {
 /// The health table, one `part state detail` line per row (a `!` row a stale flows name), then
 /// its verdict line; true when a row is a TRIP or an ERROR, which the verb exits 1 on.
 pub fn health_text(rows: &str) -> (String, bool) {
-    let recs: Vec<Vec<&str>> = crate::text::records(rows)
+    let recs: Vec<Vec<&str>> = fleet_base::text::records(rows)
         .map(|r| r.split('\t').collect())
         .collect();
     let w = recs

@@ -18,7 +18,7 @@ const PLAN_PATH_RE: &str =
 /// `sessions sync-plans`: the PostToolUse hook; always exits 0.
 pub fn main() -> i32 {
     let mut stop = Stop::new(
-        &crate::stdin(),
+        &fleet_base::stdin(),
         crate::wind_down::project(),
         super::Roots::live(),
     );
@@ -54,7 +54,7 @@ pub(super) fn sync(stop: &mut Stop) {
     let live = root.join("_live");
     let fresh = SystemTime::now().checked_sub(DAY);
     for f in agent_core::paths::files_named(&live, |n| named.iter().any(|b| b == n)) {
-        if f.is_file() && fresh.is_some_and(|c| crate::mtime(&f).is_some_and(|t| t > c)) {
+        if f.is_file() && fresh.is_some_and(|c| fleet_base::mtime(&f).is_some_and(|t| t > c)) {
             link(&root, &f, &stop.project);
         }
     }
@@ -85,7 +85,7 @@ fn link(root: &Path, plan: &Path, project: &str) {
     let own = root.join(project);
     let epic = fs::read_to_string(plan)
         .ok()
-        .and_then(|t| crate::plans::epic_id(&t))
+        .and_then(|t| fleet_store::plans::epic_id(&t))
         .and_then(|id| {
             let code = id.rsplit_once('-')?.0.to_string();
             Some(crate::registry()?.of_code(&code)?.to_string())

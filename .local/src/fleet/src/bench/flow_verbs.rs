@@ -4,9 +4,9 @@
 use super::native::{conf, now, time_arg};
 use super::routes::say;
 use super::{board, flow, progress, waits};
-use crate::stream;
 use fleet_base::clock;
 use fleet_base::json::Value;
+use fleet_base::stream;
 use std::process::{Command, Stdio};
 
 /// A BENCH_*_CMD's words with `args` after them: its stdout when it exits 0, stderr passing through.
@@ -87,8 +87,8 @@ fn waits_run(args: &[String]) -> Result<i32, i32> {
     }
     let (from, to) = window(from, to, 7200)?;
     let since = clock::utc_z(from);
-    let jobs_cmd = crate::var_or("BENCH_JOBS_CMD", "schedules-sync jobs");
-    let runs_cmd = crate::var_or("BENCH_CI_RUNS_CMD", "schedules-sync runs");
+    let jobs_cmd = fleet_base::var_or("BENCH_JOBS_CMD", "schedules-sync jobs");
+    let runs_cmd = fleet_base::var_or("BENCH_CI_RUNS_CMD", "schedules-sync runs");
     let Some(jobs) = read(&jobs_cmd, &[&repo, "--since", &since]) else {
         say(&format!("waits: the job archive is unreadable for {repo}"));
         return Ok(1);

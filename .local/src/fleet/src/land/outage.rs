@@ -79,7 +79,7 @@ fn quiet_secs(given: &str) -> u64 {
 }
 
 fn cut(sha: &str) -> &str {
-    crate::text::prefix(sha, 12)
+    fleet_base::text::prefix(sha, 12)
 }
 
 /// The open incidents in provider-status's `--json GitHub` output; None when it holds no ok or
@@ -404,9 +404,9 @@ fn counted(out: &str) -> Option<&str> {
 /// checkouts.
 fn first_worker(ssh: &str, slug: &str) -> Result<(String, Vec<String>), String> {
     let found = workers(
-        &crate::hosts::roster(),
+        &fleet_store::hosts::roster(),
         &fleet_base::var("AGENT_LAND_OUTAGE_WORKERS"),
-        &crate::hosts::this_host(),
+        &fleet_store::hosts::this_host(),
     )?;
     first_of(&found, ssh, slug)
 }
@@ -457,7 +457,7 @@ fn failed_run(n: &str, w: &str, rc: i32, limit: u64, text: &str) -> String {
 fn run_on_worker(pr: &Pr, head: &str, bsha: &str, files: &str) -> Result<(String, String), String> {
     let n = &pr.n;
     let slug = pr.owner_repo();
-    let ssh = crate::hosts::host_run();
+    let ssh = fleet_store::hosts::host_run();
     let (w, repos) = first_worker(&ssh, slug)?;
     let limit = RUN_TIMEOUT_S;
     eprintln!(

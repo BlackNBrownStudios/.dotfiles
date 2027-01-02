@@ -258,7 +258,7 @@ fn holder_rows(
     confs: &[(String, Result<Agent, String>)],
 ) -> (Vec<String>, HashMap<String, String>) {
     let members = lease_members(confs);
-    let me = crate::hosts::this_host();
+    let me = fleet_store::hosts::this_host();
     let mut lead = vec![];
     let mut held_by: HashMap<String, String> = HashMap::new();
     let mut answers: HashMap<String, Option<String>> = HashMap::new();
@@ -318,7 +318,7 @@ pub(crate) fn plain(env: &Env) -> Vec<String> {
         format!("  {a:<w$}  {b:<8} {c:<14} {d:<13} {e}")
     };
     out.push(fmt("NAME", "STATE", "LAST", "NEXT", "PURPOSE"));
-    let cols: usize = crate::env_set("COLUMNS")
+    let cols: usize = fleet_base::env_set("COLUMNS")
         .and_then(|c| c.parse().ok())
         .unwrap_or(160);
     // One row per runner, even under `watch`: the purpose is cut to the terminal.
@@ -467,7 +467,7 @@ pub(crate) fn md(env: &Env) -> Vec<String> {
 
 /// Each harness's claude-acct source in harnesses.json (`.harnesses.<h>.source`), read once.
 fn harness_sources() -> HashMap<String, String> {
-    let config = crate::env_set("XDG_CONFIG_HOME").map_or_else(
+    let config = fleet_base::env_set("XDG_CONFIG_HOME").map_or_else(
         || agent_core::session::home().join(".config"),
         std::path::PathBuf::from,
     );

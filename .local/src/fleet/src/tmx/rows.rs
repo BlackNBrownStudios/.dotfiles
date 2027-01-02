@@ -32,7 +32,7 @@ pub struct Fleet {
 impl Fleet {
     /// The state file, unless it is older than the staleness bound or agent-panel could not read.
     pub fn load() -> Option<Fleet> {
-        let file = crate::env_set("FLEET_STATE_FILE")
+        let file = fleet_base::env_set("FLEET_STATE_FILE")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| agent_core::paths::state_home().join("fleet/state.json"));
         let max = crate::core_cli::state::stale_secs().ok()?;
@@ -418,7 +418,7 @@ fn host_rows() -> String {
 
 /// The scratch of the picker this verb runs under, as [`pick_fzf`] gave it.
 fn pick_dir() -> Option<std::path::PathBuf> {
-    crate::env_set("TMX_PICK_DIR").map(Into::into)
+    fleet_base::env_set("TMX_PICK_DIR").map(Into::into)
 }
 
 /// tree-rows [query]: [`tree_rows_in`] the picker that runs this verb.
@@ -476,7 +476,7 @@ pub fn tree_fold(key: &str) -> String {
         return String::new();
     }
     let f = dir.join("open");
-    let Some(text) = crate::store::read_or_set_aside(&f) else {
+    let Some(text) = fleet_store::store::read_or_set_aside(&f) else {
         return String::new();
     };
     let open: Vec<String> = text.lines().map(String::from).collect();

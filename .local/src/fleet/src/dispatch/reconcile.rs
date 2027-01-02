@@ -24,12 +24,12 @@ use super::sys::{self, TOOL};
 use super::{feed, key_text, movedgates, orphans, verbs};
 use crate::ask::due::SHEET_Q;
 use crate::ask::sys::Opt;
-use crate::dispatch_conf::Conf;
-use crate::queue::asktool::Post;
 use fleet_base::call::{emit, say};
 use fleet_base::clock;
 use fleet_base::ere::{re_quote, Ere};
 use fleet_base::json::{self, Value};
+use fleet_store::dispatch_conf::Conf;
+use fleet_store::queue::asktool::Post;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -251,7 +251,8 @@ pub(super) fn ask_failed_rows() -> i32 {
             continue;
         }
         let text = row_text(row);
-        let (n, hold, why) = match failures(&crate::dispatch_conf::verdicts_file(), &p, &key) {
+        let (n, hold, why) = match failures(&fleet_store::dispatch_conf::verdicts_file(), &p, &key)
+        {
             Ok(f) => f,
             Err(e) => {
                 sys::logline(&format!(
@@ -312,14 +313,14 @@ fn record_cleared(p: &str, key: &str, aid: &str) -> bool {
         ("ask", s(aid)),
         ("at", s(&clock::local_is(clock::now()))),
     ]);
-    let file = crate::dispatch_conf::verdicts_file();
-    crate::dispatch_conf::verdicts_append(&file, &format!("{}\n", cleared.to_json())).is_ok()
+    let file = fleet_store::dispatch_conf::verdicts_file();
+    fleet_store::dispatch_conf::verdicts_append(&file, &format!("{}\n", cleared.to_json())).is_ok()
 }
 
 /// The agent row's failed records since its last `cleared`: their count, whether one holds at once, and their
 /// reasons, plain ASCII and at most 600 long. Err when the verdicts log at `file` does not read.
 fn failures(file: &Path, p: &str, key: &str) -> Result<(usize, bool, String), String> {
-    let text = crate::dispatch_conf::verdicts_read(file)?;
+    let text = fleet_store::dispatch_conf::verdicts_read(file)?;
     let mine: Vec<Value> = text
         .lines()
         .filter_map(json::parse)
@@ -1067,7 +1068,7 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
         );
         return None;
     }
-    let kind = match repost_kind(l, &crate::dispatch_conf::verdicts_file()) {
+    let kind = match repost_kind(l, &fleet_store::dispatch_conf::verdicts_file()) {
         Ok(k) => k,
         Err(e) => {
             say(TOOL, &format!("settle_answered_gates: cancelled ask {} waits for the next pass to be posed again for {} row {}: {e}", l.aid, l.p, l.id));
@@ -1145,7 +1146,7 @@ fn post_options(ask: &str) -> String {
 
 /// Whether ask_failed_rows posted the ask: a `cleared` verdict names it. One posted before 2026-11-23 was an approval.
 fn cleared_ask(file: &Path, aid: &str) -> Result<bool, String> {
-    Ok(crate::dispatch_conf::verdicts_read_raw(file)?
+    Ok(fleet_store::dispatch_conf::verdicts_read_raw(file)?
         .lines()
         .filter_map(json::parse)
         .any(|v| v.str_at("verdict") == "cleared" && v.str_at("ask") == aid))

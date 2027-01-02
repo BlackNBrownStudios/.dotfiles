@@ -5,16 +5,16 @@
 //!
 //! The run-type profiles (run-types.json) provide the harness keys and lists used here.
 //! A mode's `item_match` is a jq filter, so native/models_run.rs tags each item with `canary` first.
-//! `lane_runs` (crate::lane_runs) is the run-log fold, shared with fleet-dispatch's rollup.
+//! `lane_runs` (fleet_store::lane_runs) is the run-log fold, shared with fleet-dispatch's rollup.
 
 use super::board;
 use super::items::{canon, itemkey, landed as is_landed, prkeys, sids};
 use super::kpi::{round_to, Obj};
-use crate::lane_runs::lane_runs;
 use agent_core::transcript::model_alias as alias;
 use fleet_base::clock::epoch;
 use fleet_base::json::put_key as put;
 use fleet_base::json::{self, count, text, Value};
+use fleet_store::lane_runs::lane_runs;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 

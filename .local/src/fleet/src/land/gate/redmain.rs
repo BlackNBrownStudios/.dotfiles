@@ -31,7 +31,7 @@ pub enum Main {
 /// One read: Err says why the PR is not enqueued.
 // gate: al-red-main
 pub fn gate(c: &Ctx) -> Result<Main, String> {
-    if !crate::queue::writers::on_path("hub-cases") {
+    if !fleet_store::queue::writers::on_path("hub-cases") {
         return open("no hub-cases on this machine");
     }
     match c.files() {

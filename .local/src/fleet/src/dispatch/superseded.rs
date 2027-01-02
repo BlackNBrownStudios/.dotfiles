@@ -7,9 +7,9 @@
 use super::closers::{pr_line, state_of};
 use super::key_text;
 use super::reapclose::{close_text, is_adopt, Unread};
-use crate::queue::cancelverbs::{pull_ref, PR_URL};
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
+use fleet_store::queue::cancelverbs::{pull_ref, PR_URL};
 
 /// The PRs that hold the item's work, each merged, `oids` their merge commits in step.
 #[derive(Debug, PartialEq)]

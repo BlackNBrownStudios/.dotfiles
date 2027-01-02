@@ -33,7 +33,7 @@ pub(super) fn passes(env: &Env, host: &str, cmd: &str) -> bool {
         return ok;
     }
     let secs = env.ctx.n("AGENT_ASK_CHECK_TIMEOUT", 10).to_string();
-    let bin = crate::hosts::host_run();
+    let bin = fleet_store::hosts::host_run();
     let ok = sys::run(
         &[&bin, host, "timeout", &secs, "bash", "-c", cmd],
         &Opt::silent(),

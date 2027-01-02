@@ -104,15 +104,15 @@ impl Gate {
     /// UNITY_SLOT_DIR, UNITY_RUN_LEDGER, PROC_LOCKS, WORKTREE_ROOT and FLEET_PROC over their defaults.
     pub fn from_env() -> Gate {
         let home = fleet_base::var("HOME");
-        let state = crate::var_or("XDG_STATE_HOME", &format!("{home}/.local/state"));
+        let state = fleet_base::var_or("XDG_STATE_HOME", &format!("{home}/.local/state"));
         let slots = format!(
             "{}/unity-test-slots",
-            crate::var_or("XDG_RUNTIME_DIR", "/tmp")
+            fleet_base::var_or("XDG_RUNTIME_DIR", "/tmp")
         );
         Gate {
-            slot_dir: crate::var_or("UNITY_SLOT_DIR", &slots).into(),
+            slot_dir: fleet_base::var_or("UNITY_SLOT_DIR", &slots).into(),
             locks: "/proc/locks".into(),
-            ledger: crate::var_or(
+            ledger: fleet_base::var_or(
                 "UNITY_RUN_LEDGER",
                 &format!("{state}/unity-test-runs/runs.tsv"),
             )

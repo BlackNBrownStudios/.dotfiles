@@ -16,14 +16,14 @@ use super::key_text;
 use super::op::{item, text_out, Ops};
 use super::sys::{self, TOOL};
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
-use crate::queue::asks;
-use crate::queue::asktool::Post;
-use crate::queue::story::project_board;
 use agent_core::asks::root;
 use agent_core::lines::one_line;
 use fleet_base::call::{need, say};
 use fleet_base::clock;
 use fleet_base::json::Value;
+use fleet_store::queue::asks;
+use fleet_store::queue::asktool::Post;
+use fleet_store::queue::story::project_board;
 
 pub(crate) const OPS: &Ops = &[
     ("reap-stuck", &["--reason", "--title"], 2, |c| {
@@ -129,7 +129,7 @@ pub(super) fn reap_stuck(
     let (reason, title) = (&one_line(reason), &one_line(title));
     let file = sys::dir().join("stuck").join(slug);
     // An unread marker may say asked: the next pass reads it again, and this one asks nothing twice.
-    let mark = crate::store::read_or_set_aside(&file)?;
+    let mark = fleet_store::store::read_or_set_aside(&file)?;
     let now = clock::now();
     let mut m = Mark::judge(&mark, title, !key_text(it, "ask").is_empty(), now);
     if m.fresh {

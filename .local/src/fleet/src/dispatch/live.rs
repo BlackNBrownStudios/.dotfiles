@@ -111,7 +111,7 @@ fn live_held(c: &Call) -> Result<i32, String> {
 /// live-held's lines over `sessions` (item_sessions' lines), the runner's own (`dispatch`) or the
 /// others', with the flags of live-held but `--runner`.
 pub(super) fn live_lines(c: &Call, dispatch: bool, sessions: &str) -> Result<Vec<String>, String> {
-    let me = crate::hosts::this_host();
+    let me = fleet_store::hosts::this_host();
     let snap = c.flag("--snap").unwrap_or_default();
     Ok(held_rows(c, dispatch, sessions)?
         .into_iter()

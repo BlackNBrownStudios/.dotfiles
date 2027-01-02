@@ -48,7 +48,7 @@ pub fn settle_hook(args: &[String]) -> i32 {
         return 0;
     };
     let (out, _) = settle_session(&env, &[sid, "answered".into(), prompt]);
-    crate::store::sync_after(&env.root);
+    fleet_store::store::sync_after(&env.root);
     // stdout is UserPromptSubmit context: the session is told which of its asks the reply
     // cancelled, so it stops calling them pending, or left pending and how to record the answer.
     // Only those notice lines pass.
@@ -76,7 +76,7 @@ fn fired_before(tp: &Path, prompt: &str) -> bool {
     let Ok(values) = json::slurp(&lines.join("\n"), "transcript") else {
         return false;
     };
-    let want = prompt.trim_matches(crate::text::is_space);
+    let want = prompt.trim_matches(fleet_base::text::is_space);
     let mut said = Vec::new();
     for v in &values {
         if v.str_at("type") != "user" || v.str_at("turnOrigin") != "scheduled" {
@@ -89,7 +89,7 @@ fn fired_before(tp: &Path, prompt: &str) -> bool {
         }
     }
     said.iter()
-        .any(|s| s.trim_matches(crate::text::is_space) == want)
+        .any(|s| s.trim_matches(fleet_base::text::is_space) == want)
 }
 
 /// A scheduled turn's content as the prompt it stands for: a string as is, an array's text parts

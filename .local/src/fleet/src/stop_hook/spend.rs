@@ -5,6 +5,7 @@
 //! a scrape and misses off-LAN sessions, fine for an alert.
 
 use super::{prune, Stop, Verdict, DAY};
+use fleet_base::{env_set, mtime, var_or};
 use std::fs;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -17,10 +18,8 @@ const EVERY_S: &str = "300"; // mechanism: a read cadence, not a limit
 pub(super) fn run(stop: &mut Stop) -> Verdict {
     let sid = stop.sid.clone();
     let valid = !sid.is_empty() && sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    let at: u64 = crate::var_or("CLAUDE_SESSION_ALERT_USD", ALERT_USD)
-        .parse()
-        .ok()?;
-    let every: u64 = crate::var_or("CLAUDE_SESSION_ALERT_EVERY", EVERY_S)
+    let at: u64 = var_or("CLAUDE_SESSION_ALERT_USD", ALERT_USD).parse().ok()?;
+    let every: u64 = var_or("CLAUDE_SESSION_ALERT_EVERY", EVERY_S)
         .parse()
         .unwrap_or(300);
     if !stop.item.is_empty() || !stop.attended || !valid {
@@ -31,10 +30,10 @@ pub(super) fn run(stop: &mut Stop) -> Verdict {
     // "<level paged>"; its mtime is the last read.
     let f = dir.join(&sid);
     let recent = SystemTime::now().checked_sub(Duration::from_secs(every));
-    if crate::mtime(&f).zip(recent).is_some_and(|(t, r)| t > r) {
+    if mtime(&f).zip(recent).is_some_and(|(t, r)| t > r) {
         return None;
     }
-    let had: u64 = crate::store::read_or_set_aside(&f)?
+    let had: u64 = fleet_store::store::read_or_set_aside(&f)?
         .trim()
         .parse()
         .unwrap_or(0);
@@ -87,7 +86,7 @@ fn level(usd: f64, at: u64) -> u64 {
 
 /// This pane's `<socket>/<session>:<window>`, for the page's jump link.
 fn pane_ref() -> Option<String> {
-    let pane = crate::env_set("TMUX_PANE")?;
+    let pane = env_set("TMUX_PANE")?;
     let mut c = Command::new("tmux");
     c.args([
         "display-message",

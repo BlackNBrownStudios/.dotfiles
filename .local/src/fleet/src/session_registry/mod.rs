@@ -88,7 +88,7 @@ impl Env {
 
     /// `claude-recall`, as the index and the full-text sweep run it.
     pub fn recall() -> String {
-        crate::var_or("CLAUDE_RECALL", "claude-recall")
+        fleet_base::var_or("CLAUDE_RECALL", "claude-recall")
     }
 }
 

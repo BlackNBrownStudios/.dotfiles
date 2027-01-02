@@ -26,7 +26,7 @@ fn runs(prog: &str) -> bool {
     if prog.contains('/') {
         agent_core::paths::executable(Path::new(prog))
     } else {
-        crate::which(prog).is_some()
+        fleet_base::which(prog).is_some()
     }
 }
 
@@ -222,7 +222,7 @@ pub(crate) fn search(env: &Env, args: &[String]) -> i32 {
     if q.is_empty() {
         interactive = true;
     }
-    if !std::io::stdout().is_terminal() || crate::which("fzf").is_none() {
+    if !std::io::stdout().is_terminal() || fleet_base::which("fzf").is_none() {
         interactive = false;
     }
     if !interactive {
@@ -241,7 +241,7 @@ pub(crate) fn search(env: &Env, args: &[String]) -> i32 {
         let _ = fleet_base::status(&mut cmd);
     }
     let rows = filter(env, true, all, &q);
-    let fzf_args = window_args(&crate::quoted(&me), &q, all);
+    let fzf_args = window_args(&fleet_base::quoted(&me), &q, all);
     let body: String = rows.iter().map(|(id, r)| format!("{id}\t{r}\n")).collect();
     let id = pick(&fzf_args, &body);
     if id.is_empty() {
@@ -329,7 +329,7 @@ fn pick(args: &[String], body: &str) -> String {
 /// `--pick`: an fzf picker over every registry's rows; the full id, empty for none. Err when fzf
 /// is not installed.
 pub(crate) fn pick_id(env: &Env) -> Result<String, ()> {
-    if crate::which("fzf").is_none() {
+    if fleet_base::which("fzf").is_none() {
         eprintln!("sessions: fzf not installed");
         return Err(());
     }

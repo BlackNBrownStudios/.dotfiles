@@ -139,10 +139,10 @@ type Step = fn(&mut Stop) -> Verdict;
 // gate: hook-pre-stop-checks
 pub fn main(args: &[String]) -> i32 {
     let checks_only = args.first().map(String::as_str) == Some("--checks-only");
-    if let Some(d) = crate::env_set("CLAUDE_PROJECT_DIR") {
+    if let Some(d) = fleet_base::env_set("CLAUDE_PROJECT_DIR") {
         let _ = std::env::set_current_dir(d);
     }
-    let payload = crate::stdin();
+    let payload = fleet_base::stdin();
     let project = crate::wind_down::project();
     let cache = agent_core::paths::cache_home().join("claude-stop-hook");
     let _ = fs::create_dir_all(&cache);
@@ -295,7 +295,7 @@ pub(crate) fn prune(dir: &Path, keep: impl Fn(&str) -> bool, age: Duration) {
         return;
     };
     for f in agent_core::paths::files_named(dir, keep) {
-        if crate::mtime(&f).is_some_and(|t| t < cut) {
+        if fleet_base::mtime(&f).is_some_and(|t| t < cut) {
             let _ = fs::remove_file(f);
         }
     }

@@ -186,7 +186,7 @@ impl Land {
 
     /// The record of a landing that closes its item.
     fn dry_whole(&self, out: &mut Vec<String>, values: &mut HashMap<&'static str, String>) {
-        let watch = crate::queue::TOOL
+        let watch = fleet_store::queue::TOOL
             .call(&["store", "json-watch"])
             .stdin(&self.c.it.to_json())
             .run();

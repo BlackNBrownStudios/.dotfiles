@@ -22,7 +22,6 @@ pub mod assess;
 pub mod base64;
 pub mod bench;
 pub mod bench_store;
-pub mod board_keys;
 pub mod budget;
 pub mod build;
 pub mod calls;
@@ -42,10 +41,8 @@ pub mod deploy;
 pub mod deploy_step;
 pub mod dirty;
 pub mod dispatch;
-pub mod dispatch_conf;
 pub mod dispatch_constants;
 pub mod docs_cleanup;
-pub mod failed_units;
 pub mod figure;
 pub mod fleet_agent;
 pub mod fleet_view;
@@ -59,23 +56,18 @@ pub mod git_creds;
 pub mod hold;
 pub mod holder_file;
 pub mod host_ssh;
-pub mod hosts;
 pub mod judge;
 pub mod judge_eval;
-pub mod kept;
 pub mod kinds;
 pub mod kubeconfig;
 pub(crate) mod lab_feed;
 pub mod land;
-pub mod lane_runs;
 pub mod layout_check;
 pub mod lease;
 pub mod lessons;
-pub mod links_rules;
 pub mod live_sessions;
 pub mod lost_closes;
 pub mod lost_runner;
-pub mod machine;
 pub mod machine_mode_cli;
 pub(crate) mod md_splice;
 pub mod mem0;
@@ -87,10 +79,6 @@ pub mod outcomes;
 pub mod pane_guard;
 pub mod panel;
 pub mod phone;
-pub mod planlinks;
-pub mod planphase;
-pub mod planrules;
-pub mod plans;
 pub mod pmap;
 pub mod pr_ci;
 pub mod pr_viewer;
@@ -98,24 +86,19 @@ pub mod presence;
 pub mod procs;
 pub mod projects_finder;
 pub mod prompt;
-pub mod proof;
 pub mod propose;
 pub mod quarantine_expiry;
 pub mod questions;
-pub mod queue;
 pub mod rbw_put;
 pub mod release_cut;
 pub mod release_state;
 pub mod request;
-pub mod requeue;
 pub mod research;
 pub mod retired;
 pub mod rgs;
 pub mod rotated;
-pub mod row_tags;
 pub mod run;
 pub mod runtypes;
-pub mod said;
 pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
@@ -127,20 +110,16 @@ pub mod shepherd;
 pub mod skill_drift;
 pub mod sms;
 pub mod stage_check;
-pub mod stage_hold;
 pub mod steps;
 pub mod stop_hook;
 pub mod stop_reason;
 pub mod stopped_line;
-pub mod store;
 pub mod store_fsck;
 pub mod store_remote;
 pub mod store_sync;
 pub mod streaks;
-pub mod stream;
 pub mod switches;
 pub mod termux_lease;
-pub mod text;
 pub mod timeline;
 pub mod tmx;
 pub mod triage;
@@ -148,7 +127,6 @@ pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
 pub mod voice;
-pub mod wake_signal;
 pub mod wave_roll;
 pub mod web_check;
 pub mod wind_down;
@@ -159,21 +137,9 @@ pub mod wt;
 /// resets within the hour, so one hour covers any back-off. day-log's nightly reads and every deploy-step step use it.
 pub const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 
-/// The bash `die` of a front: TOOL's message on stderr, then the exit code the caller returns (2 is a usage or
-/// config error).
-pub(crate) fn die(tool: &str, code: i32, msg: &str) -> i32 {
-    eprintln!("{tool}: {msg}");
-    code
-}
-
 /// The project registry, None when it cannot be read.
 pub(crate) fn registry() -> Option<project_map::Registry> {
-    project_map::Registry::from_path(&map_path())
-}
-
-/// The project map's path, its variables read through [`fleet_base::var`], so a test's scripted variables reach it.
-pub(crate) fn map_path() -> std::path::PathBuf {
-    project_map::map_path_by(fleet_base::var)
+    project_map::Registry::from_path(&fleet_store::map_path())
 }
 
 /// A file as text, invalid UTF-8 replaced; None when it cannot be read.
@@ -181,35 +147,6 @@ pub(crate) fn read_text(p: impl AsRef<std::path::Path>) -> Option<String> {
     std::fs::read(p)
         .ok()
         .map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-
-/// When `p` last changed, None when it cannot be read.
-pub fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
-}
-
-/// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
-/// over a closed one did, and a byte that is not UTF-8 reads as a replacement character, which no word
-/// match takes for a letter.
-pub(crate) fn stdin() -> String {
-    let mut b = Vec::new();
-    let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut b);
-    String::from_utf8_lossy(&b).into_owned()
-}
-
-/// An exit status as bash reads it: the code, or 128 + the signal that killed it.
-pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
-}
-
-/// The exit a command that could not start takes, as bash's: 127 not found, else 126.
-pub(crate) fn exec_rc(e: &std::io::Error) -> i32 {
-    if e.kind() == std::io::ErrorKind::NotFound {
-        127
-    } else {
-        126
-    }
 }
 
 /// `$(cmd 2>&1 </dev/null)`: the exit as bash reads it (127 or 126 for one that would not start,
@@ -231,14 +168,14 @@ pub(crate) fn joined(c: &mut std::process::Command) -> (i32, String) {
         Ok(ch) => ch,
         Err(e) => {
             return (
-                exec_rc(&e),
+                fleet_base::exec_rc(&e),
                 format!("{}: {e}", c.get_program().to_string_lossy()),
             )
         }
     };
     let mut b = Vec::new();
     let _ = std::io::Read::read_to_end(&mut r, &mut b);
-    let rc = child.wait().map(rc_of).unwrap_or(1);
+    let rc = child.wait().map(fleet_base::rc_of).unwrap_or(1);
     (
         rc,
         String::from_utf8_lossy(&b)
@@ -247,24 +184,9 @@ pub(crate) fn joined(c: &mut std::process::Command) -> (i32, String) {
     )
 }
 
-/// `${K:-default}`.
-pub(crate) fn var_or(k: &str, default: &str) -> String {
-    env_set(k).unwrap_or_else(|| default.into())
-}
-
-/// The default a `(NAME, default)` settings table gives `name`, None for a name it does not list.
-pub(crate) fn table_default(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
-    table.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
-}
-
-/// A variable as bash's `${NAME:-}` reads it: empty is unset.
-pub(crate) fn env_set(name: &str) -> Option<String> {
-    Some(fleet_base::var(name)).filter(|v| !v.is_empty())
-}
-
 /// A whole number from the environment, `default` when unset or not a number.
 pub(crate) fn env_i64(name: &str, default: i64) -> i64 {
-    env_set(name)
+    fleet_base::env_set(name)
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(default)
 }
@@ -286,14 +208,6 @@ pub(crate) fn nth(row: &[String], i: usize) -> &str {
     row.get(i).map_or("", String::as_str)
 }
 
-/// The first executable `name` on PATH, as `command -v` finds it.
-pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join(name))
-        .find(|p| agent_core::paths::executable(p))
-}
-
 unsafe extern "C" {
     fn getuid() -> u32;
 }
@@ -304,42 +218,12 @@ pub(crate) fn uid() -> u32 {
     unsafe { getuid() }
 }
 
-/// A shell word in single quotes, one word to bash and zsh.
-pub(crate) fn quoted(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
-}
-
-/// One word of [A-Za-z0-9._-], safe to use as a file name or an unquoted shell word.
-pub(crate) fn word(s: &str) -> bool {
-    !s.is_empty()
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
-
-/// The user's runtime dir, as the bash libs name it: `$XDG_RUNTIME_DIR`, else `/run/user/<uid>` (cron and
-/// ssh set none), so a writer and its reader always meet, never in a shared /tmp.
-pub(crate) fn runtime_dir() -> std::path::PathBuf {
-    env_set("XDG_RUNTIME_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::PathBuf::from(format!("/run/user/{}", agent_core::procmap::euid()))
-        })
-}
-
-/// The stdout a verb prints, written whole: a closed pipe is no error.
-pub(crate) fn out(text: &str) {
-    use std::io::Write;
-    let mut o = std::io::stdout().lock();
-    let _ = o.write_all(text.as_bytes());
-    let _ = o.flush();
-}
-/// A tool's `main` and its `--version` line, with the `front` feature only (Cargo.toml), and the verb type
-/// for every build.
+/// A tool's `main` and its `--version` line, with the `front` feature only (Cargo.toml).
 pub mod front {
     /// Whether this build has the `front` feature: hub-core's build asserts it off.
     pub const FRONT: bool = cfg!(feature = "front");
 
-    /// FNV-1a of this crate's and fleet-base's sources at build time.
+    /// FNV-1a of this crate's, fleet-store's and fleet-base's sources at build time.
     #[cfg(feature = "front")]
     pub const SRC_HASH: &str = env!("FLEET_SRC_HASH");
 
@@ -368,9 +252,6 @@ pub mod front {
         }
         std::process::exit(run(&args))
     }
-
-    /// A verb: its arguments after the verb's name, and its exit code.
-    pub type Verb = fn(&[String]) -> i32;
 }
 
 #[cfg(test)]
@@ -401,6 +282,7 @@ mod tests {
         let manifest = include_str!("../../Cargo.toml");
         for (table, line) in [
             ("profile.release.package.fleet", "incremental = true"),
+            ("profile.release.package.fleet-store", "incremental = true"),
             // Thin LTO, cargo's default, breaks an incremental library's link: Cargo.toml says how.
             ("profile.release", "lto = \"off\""),
         ] {
@@ -441,5 +323,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A raw print in bench, one on a thread started raw, or a program handed this stderr, escapes a kept run: hub-core would log it,
+    /// and a verb would mix a store op's answer into its own.
+    #[test]
+    fn bench_prints_only_through_fleet_bases_stream() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bench");
+        let raw = [
+            concat!("print", "ln!("),
+            concat!("print", "!("),
+            concat!("io::", "stdin()"),
+            concat!("io::", "stdout()"),
+            concat!("thread::", "scope("),
+            concat!("thread::", "spawn("),
+            concat!("Stdio::", "inherit("),
+        ];
+        let mut dirs = vec![dir];
+        let mut found = Vec::new();
+        while let Some(d) = dirs.pop() {
+            for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    found.extend(
+                        text.lines()
+                            .filter(|l| raw.iter().any(|r| l.contains(r)))
+                            .map(|l| format!("{}: {}", p.display(), l.trim())),
+                    );
+                }
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
     }
 }

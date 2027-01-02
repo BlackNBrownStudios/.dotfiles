@@ -377,7 +377,7 @@ fn readlink_e(p: &str) -> Option<String> {
 
 /// `readlink -m`: canonical where it exists, the rest appended.
 fn readlink_m(p: &str) -> String {
-    crate::queue::planscan::realpath_m(p)
+    fleet_store::queue::planscan::realpath_m(p)
 }
 
 /// Sorted in the locale's order, duplicates dropped, as `sort -u` prints lines.
@@ -417,7 +417,7 @@ fn pad(s: &str, n: usize) -> String {
 
 /// `command -v`: a builtin, a keyword or an executable on PATH.
 fn on_path(c: &str) -> bool {
-    BUILTINS.contains(&c) || crate::which(c).is_some()
+    BUILTINS.contains(&c) || fleet_base::which(c).is_some()
 }
 
 /// The type, skill, item and detail of a finding.
@@ -567,30 +567,33 @@ impl Ctx {
             })
             .unwrap_or_else(|| "/nonexistent".into());
         let bin = format!("{checkout}/.local/bin");
-        let retired = crate::var_or(
+        let retired = fleet_base::var_or(
             "SKILL_RETIRED",
             &format!("{checkout}/.config/skill-drift/retired"),
         );
         let mut c = Ctx {
-            agentctl: crate::var_or("AGENTCTL_CONF", &format!("{home}/.config/agentctl")),
-            commands: crate::var_or("CLAUDE_COMMANDS", &format!("{home}/.claude/commands")),
-            claude_md: crate::var_or("CLAUDE_MD", &format!("{home}/.claude/CLAUDE.md")),
-            settings: crate::var_or("SKILL_SETTINGS", &format!("{home}/.claude/settings.json")),
+            agentctl: fleet_base::var_or("AGENTCTL_CONF", &format!("{home}/.config/agentctl")),
+            commands: fleet_base::var_or("CLAUDE_COMMANDS", &format!("{home}/.claude/commands")),
+            claude_md: fleet_base::var_or("CLAUDE_MD", &format!("{home}/.claude/CLAUDE.md")),
+            settings: fleet_base::var_or(
+                "SKILL_SETTINGS",
+                &format!("{home}/.claude/settings.json"),
+            ),
             // The one usage counter, beside this checkout: a worktree run uses the worktree's copy.
-            recall: crate::var_or("CLAUDE_RECALL", &format!("{bin}/claude-recall")),
+            recall: fleet_base::var_or("CLAUDE_RECALL", &format!("{bin}/claude-recall")),
             // The owner of metadata.replaces (the hand-typed forms a skill retires).
             hand_methods: format!("{checkout}/.claude/hooks/hand_methods.py"),
-            systems_doc: crate::var_or(
+            systems_doc: fleet_base::var_or(
                 "SKILL_SYSTEMS_DOC",
                 &format!("{bin}/../src/docs/systems.md"),
             ),
-            fleet_triage: crate::var_or("SKILL_FLEET_TRIAGE", &format!("{bin}/fleet-triage")),
+            fleet_triage: fleet_base::var_or("SKILL_FLEET_TRIAGE", &format!("{bin}/fleet-triage")),
             fixes: format!("{checkout}/.config/skill-drift/fixes.txt"),
             retired_list: readlink_m(&retired),
-            skills: crate::var_or("CLAUDE_SKILLS", &format!("{home}/.claude/skills")),
-            publ: crate::var_or("DOTFILES", &format!("{home}/.dotfiles")),
-            priv_: crate::var_or("DOTFILES_PRIVATE", &format!("{home}/.dotfiles-private")),
-            lint_baseline: crate::var_or(
+            skills: fleet_base::var_or("CLAUDE_SKILLS", &format!("{home}/.claude/skills")),
+            publ: fleet_base::var_or("DOTFILES", &format!("{home}/.dotfiles")),
+            priv_: fleet_base::var_or("DOTFILES_PRIVATE", &format!("{home}/.dotfiles-private")),
+            lint_baseline: fleet_base::var_or(
                 "SKILL_LINT_BASELINE",
                 &format!("{}/tests/skill-lint.baseline", a.lint_dir),
             ),

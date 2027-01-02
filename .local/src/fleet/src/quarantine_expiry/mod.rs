@@ -4,8 +4,8 @@
 //! quarantine. The Sentinel `quarantine-expiry` watch runs it.
 
 use crate::ask::sys::{run, Opt};
-use crate::text::{ident, say};
 use fleet_base::json::{self, Value};
+use fleet_base::text::{ident, say};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[cfg(test)]

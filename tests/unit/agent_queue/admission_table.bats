@@ -40,7 +40,7 @@ check_schema() {
 ids_in_code() {
   {
     grep -rhoE 'admission_exempt (aq|notes)-[a-z0-9-]+' "$REPO_ROOT/.local/bin" "$REPO_ROOT/.local/lib" "$REPO_ROOT/.local/src" --include='*.sh' --include='agent-queue' --include='agentctl-*' 2>/dev/null | cut -d' ' -f2
-    sed -nE 's/^pub const PULL_[A-Z_]+: &str = "(aq-[a-z0-9-]+)";.*/\1/p' "$REPO_ROOT/.local/src/fleet/src/queue/admission.rs"
+    sed -nE 's/^pub const PULL_[A-Z_]+: &str = "(aq-[a-z0-9-]+)";.*/\1/p' "$REPO_ROOT/.local/src/fleet-store/src/queue/admission.rs"
     # a Rust id counts once its constant is read outside admission.rs, not for being defined there
     local name id src="$REPO_ROOT/.local/src/notes-cli/src"
     while read -r name id; do

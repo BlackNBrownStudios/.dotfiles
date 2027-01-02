@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::{keep_ours, merge_file, Ctx};
-use crate::text::records;
+use fleet_base::text::records;
 
 /// The driver: 0 with the merge in `ours`, 1 when it could not be written.
 pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> i32 {

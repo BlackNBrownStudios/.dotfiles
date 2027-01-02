@@ -328,7 +328,7 @@ impl Cut {
         ver: &str,
         sha: &str,
     ) -> Result<String, (i32, String)> {
-        let v = crate::text::unprefix(ver, 'v');
+        let v = fleet_base::text::unprefix(ver, 'v');
         if fj(&self.repo) {
             let inputs = Value::obj(vec![("version", json::text(v)), ("sha", json::text(sha))]);
             let body = Value::obj(vec![

@@ -6,8 +6,8 @@
 use crate::ask::list::COLUMNS;
 use crate::bench::R;
 use crate::dispatch::{key_text, locks::hold_files};
-use crate::queue::heldrows;
 use fleet_base::json::Value;
+use fleet_store::queue::heldrows;
 
 /// "<n> <what>: <the first five, comma-joined>", or None for none.
 fn line(hits: Vec<String>, what: &str) -> Option<String> {
@@ -61,7 +61,7 @@ pub fn ask_unheld(items: &[Value], asks: &str) -> R<Option<String>> {
         for (k, _) in pending.iter().filter(|(_, t)| *t == slug) {
             let held = tags
                 .split(' ')
-                .any(|t| crate::queue::gatetag::ask_id(t).as_deref() == Some(*k));
+                .any(|t| fleet_store::queue::gatetag::ask_id(t).as_deref() == Some(*k));
             if !held {
                 hits.push(format!("{slug} (ask {k})"));
             }

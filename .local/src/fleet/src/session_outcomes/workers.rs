@@ -3,8 +3,8 @@
 
 use super::TOOL;
 use crate::ask::sys::{run, with, Opt, Ran};
-use crate::env_set;
-use crate::hosts;
+use fleet_base::env_set;
+use fleet_store::hosts;
 
 /// How long one worker's read may take; past it, what is unread waits for the next run.
 const READ_SECS: &str = "300"; // mechanism: a guard on one worker's read

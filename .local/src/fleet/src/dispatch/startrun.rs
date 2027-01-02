@@ -19,10 +19,10 @@ use super::startload::{self, Asked, Runs};
 use super::sys::{self, TOOL};
 use super::{hostlive::Tmux, key_text};
 use crate::ask::sys::{run, Opt};
-use crate::queue::itemevent::chain_event;
 use agent_core::files::{flock_within, Mode};
 use fleet_base::call::{put, say, Call};
 use fleet_base::json::{self, Value};
+use fleet_store::queue::itemevent::chain_event;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -102,7 +102,7 @@ pub(super) fn lock(name: &str) -> Option<File> {
 /// DISPATCH_START_WAIT, or the seconds DISPATCH_START_LOCK_WAIT gives (the bash entry exports every constant, so the constant's own name cannot be the override): a test refuses a held lock
 /// without waiting the real wait out.
 pub(super) fn start_wait() -> i64 {
-    crate::env_set("DISPATCH_START_LOCK_WAIT")
+    fleet_base::env_set("DISPATCH_START_LOCK_WAIT")
         .and_then(|v| v.parse().ok())
         .unwrap_or(crate::dispatch_constants::DISPATCH_START_WAIT)
 }
@@ -157,7 +157,7 @@ pub(super) fn launch_call(op: &str, flags: &[(&str, &str)], cwd: &str, host: &st
 
 /// An environment value, empty when unset.
 pub(super) fn env(name: &str) -> String {
-    crate::env_set(name).unwrap_or_default()
+    fleet_base::env_set(name).unwrap_or_default()
 }
 
 /// `argv` detached from this process (sys::no_inherit), its stdout read: the exit and the text.
@@ -264,7 +264,7 @@ impl St {
             if a.item.is_empty() || !a.resume.is_empty() || !a.brief_file.is_empty() {
                 return Err(refuse(2, "--host starts a queued --item"));
             }
-            let named = crate::hosts::roster()
+            let named = fleet_store::hosts::roster()
                 .into_iter()
                 .find(|h| key_text(h, "name") == a.host);
             let Some(entry) = named else {
@@ -406,17 +406,18 @@ impl St {
     fn load_item(&mut self) -> Result<(), i32> {
         let a = &self.a;
         // set-by: a test or a hand run sets the reap watch wait
-        let wait = crate::env_set("REAP_WATCH_BUSY")
+        let wait = fleet_base::env_set("REAP_WATCH_BUSY")
             .unwrap_or_else(|| crate::dispatch_constants::REAP_WATCH_WAIT_S.to_string());
         let (harnesses, run_types) = (sys::harnesses(), sys::run_types());
         let threads = PathBuf::from(sys::or_home("DISPATCH_CODEX_SESSIONS", ".codex/sessions"));
-        let proc = PathBuf::from(crate::env_set("DISPATCH_PROC").unwrap_or_else(|| "/proc".into()));
+        let proc =
+            PathBuf::from(fleet_base::env_set("DISPATCH_PROC").unwrap_or_else(|| "/proc".into()));
         let runs = Runs {
             harnesses: &harnesses,
             run_types: &run_types,
             threads: &threads,
             proc: &proc,
-            host_secs: crate::hosts::PANEL_SECS,
+            host_secs: fleet_store::hosts::PANEL_SECS,
         };
         let asked = Asked {
             resume: &a.resume,
@@ -470,7 +471,8 @@ impl St {
 
     /// The item's whole brief on harness `h`: a session opened without one has no task.
     pub(super) fn brief(&self, h: &str) -> Result<String, i32> {
-        let tries = crate::dispatch_conf::Conf::load().and_then(|c| c.need("DISPATCH_FIX_TRIES"));
+        let tries =
+            fleet_store::dispatch_conf::Conf::load().and_then(|c| c.need("DISPATCH_FIX_TRIES"));
         let tries = tries.map_err(|e| {
             say(TOOL, &e);
             sys::EX_CONFIG
@@ -689,7 +691,7 @@ impl St {
         if joined {
             self.target = pane.clone();
         }
-        if let Some(file) = crate::env_set("START_PANE_FILE") {
+        if let Some(file) = fleet_base::env_set("START_PANE_FILE") {
             agent_core::files::report_write(
                 Path::new(&file),
                 fs::write(&file, format!("{pane}\n")),
@@ -704,7 +706,7 @@ impl St {
         let text = if a.item.is_empty() {
             format!("resume {}", a.resume)
         } else {
-            crate::queue::store::headline(&self.it)
+            fleet_store::queue::store::headline(&self.it)
         };
         let model = if a.model.is_empty() {
             String::new()

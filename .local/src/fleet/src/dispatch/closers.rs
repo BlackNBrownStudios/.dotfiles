@@ -20,13 +20,13 @@ use super::stuck::reap_stuck;
 use super::sys::{self, TOOL};
 use super::{candidates, key_text, verbs};
 use crate::ask::sys::{run, Opt, Ran};
-use crate::queue::itemevent::chain_event;
 use crate::runtypes::RunTypes;
 use agent_core::merge_proof;
 use fleet_base::call::{need, say, Call};
 use fleet_base::clock::{self, day_of, today_num};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::itemevent::chain_event;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -484,9 +484,9 @@ pub(super) fn record_failed(row: &BoardRow, reason: &str) {
         ("reason", s(reason)),
         ("at", s(&clock::local_is(clock::now()))),
     ]);
-    let file = crate::dispatch_conf::verdicts_file();
+    let file = fleet_store::dispatch_conf::verdicts_file();
     if let Err(e) =
-        crate::dispatch_conf::verdicts_append(&file, &format!("{}\n", verdict.to_json()))
+        fleet_store::dispatch_conf::verdicts_append(&file, &format!("{}\n", verdict.to_json()))
     {
         say(TOOL, &format!("settle-row: {}: {e}", file.display()));
     }

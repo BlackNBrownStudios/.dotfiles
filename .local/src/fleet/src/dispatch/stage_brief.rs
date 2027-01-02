@@ -8,10 +8,10 @@ use fleet_base::json::Value;
 /// ` --plan <file> --phase '<line>'` when the item holds one open phase of a plan, else nothing.
 pub fn plan_land_args(it: &Value) -> String {
     let (plan, ph) = (key_text(it, "plan"), key_text(it, "phases"));
-    if plan.is_empty() || ph.is_empty() || !crate::queue::plan::is_label(&ph) {
+    if plan.is_empty() || ph.is_empty() || !fleet_store::queue::plan::is_label(&ph) {
         return String::new();
     }
-    let open: Vec<Value> = crate::plans::phase_list(&plan)
+    let open: Vec<Value> = fleet_store::plans::phase_list(&plan)
         .into_iter()
         .filter(|p| p.at("state").as_str() == Some("open") && shell_text(p.at("n")) == ph)
         .collect();
@@ -68,9 +68,9 @@ pub fn worker(
         Some("review") => Ok(brief(a, slug, &plan_land_args(root))),
         Some("plan" | "item") => {
             let source = key_text(root, "task");
-            let stage_q = crate::quoted(target);
-            let root_q = crate::quoted(&a.slug);
-            Ok(format!("Factory stage {target}, queue item {slug}, for {}.\n\n{source}\n\nWork on PR {} at {}. Complete only stage {target}. Its outputs are {}. Do not land or close the parent item. When finished, run `fleet-dispatch stage-finish {root_q} {stage_q} <output> --pr {} --head {} --why <result>`. The completion command closes {slug} after recording its output.\n", a.slug, a.pr, a.head, stage.outputs.join(", "), crate::quoted(&a.pr), crate::quoted(&a.head)))
+            let stage_q = fleet_base::quoted(target);
+            let root_q = fleet_base::quoted(&a.slug);
+            Ok(format!("Factory stage {target}, queue item {slug}, for {}.\n\n{source}\n\nWork on PR {} at {}. Complete only stage {target}. Its outputs are {}. Do not land or close the parent item. When finished, run `fleet-dispatch stage-finish {root_q} {stage_q} <output> --pr {} --head {} --why <result>`. The completion command closes {slug} after recording its output.\n", a.slug, a.pr, a.head, stage.outputs.join(", "), fleet_base::quoted(&a.pr), fleet_base::quoted(&a.head)))
         }
         prompt => Err(format!(
             "stage {target} has no runnable prompt ({prompt:?})"

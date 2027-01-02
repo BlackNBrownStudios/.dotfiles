@@ -85,8 +85,8 @@ fn run_done(run: &mut Run, args: &[&str]) -> Result<Option<String>, String> {
     let job = format!(
         "{{ sleep 1; {}; {me} reap --after-kill {}; }} >> {} 2>&1; true",
         close_cmd(run, &name),
-        crate::quoted(&path),
-        crate::quoted(&log)
+        fleet_base::quoted(&path),
+        fleet_base::quoted(&log)
     );
     if !fleet_base::succeeds(state::tmux(run, None).args(["run-shell", "-b", "-c", "/", &job])) {
         return Err("could not schedule the teardown on the tmux server".into());
@@ -100,7 +100,7 @@ fn other_agent(run: &Run, name: &str) -> Result<Option<(String, String, String)>
     let Some(srv) = state::session_server(run, name) else {
         return Ok(None);
     };
-    let me = crate::env_set("TMUX_PANE")
+    let me = fleet_base::env_set("TMUX_PANE")
         .map(|p| format!("{}/{p}", state::current_server()))
         .unwrap_or_default();
     let mut c = Command::new("agent-panel");
@@ -132,8 +132,8 @@ fn other_agent(run: &Run, name: &str) -> Result<Option<(String, String, String)>
 /// so the session closes at its next clean Stop. False when any of that does not hold.
 fn arm(run: &Run, path: &str, name: &str) -> bool {
     let (Some(_), Some(pane)) = (
-        crate::env_set("CLAUDE_CODE_SESSION_ID"),
-        crate::env_set("TMUX_PANE"),
+        fleet_base::env_set("CLAUDE_CODE_SESSION_ID"),
+        fleet_base::env_set("TMUX_PANE"),
     ) else {
         return false;
     };
@@ -284,7 +284,7 @@ fn gc_idle(run: &Run, path: &str, reason: &str, dry: bool) -> Option<(String, St
             ));
         }
     }
-    state::await_exit(&pids);
+    fleet_base::await_exit(&pids);
     let (st, why) = state::state(run, path);
     let why = if why.is_empty() {
         why

@@ -4,9 +4,9 @@
 use super::conf;
 use super::io::{self, Cache, Temp};
 use crate::bench::{board, sources, sources_read, vals};
-use crate::hosts::lease_tool;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::hosts::lease_tool;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -208,7 +208,7 @@ pub fn holder() -> Option<String> {
 
 /// The lease holder's name when another machine holds it.
 pub fn holder_remote() -> Option<String> {
-    holder().filter(|h| *h != crate::hosts::this_host())
+    holder().filter(|h| *h != fleet_store::hosts::this_host())
 }
 
 /// The holder's shell for `holder_ingest`: the record as a path under its own home, whole or only the
@@ -220,7 +220,7 @@ const HOLDER_SH: &str = r#"case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$
 fn holder_ingest(holder: &str, record: &str) -> Option<Vec<u8>> {
     let home = format!("{}/", agent_core::session::home().display());
     let rel = record.strip_prefix(&home).unwrap_or(record);
-    let out = crate::stream::output(
+    let out = fleet_base::stream::output(
         Command::new("fleet-host-run")
             .args([holder, "sh", "-c", HOLDER_SH, "ingest-record", rel, ""])
             .stdin(Stdio::null()),

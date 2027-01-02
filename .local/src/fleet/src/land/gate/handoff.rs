@@ -36,7 +36,7 @@ fn reland(c: &Ctx, why: &str) {
         return;
     };
     if text(&cur, "state") != "queued"
-        || !crate::queue::gatetag::leads_with(&text(&cur, "hold"), "ask")
+        || !fleet_store::queue::gatetag::leads_with(&text(&cur, "hold"), "ask")
     {
         return;
     }

@@ -8,7 +8,6 @@
 mod coverage;
 
 use super::watch::{fail_subject, is_stage_red, red_lines, Sed};
-use crate::board_keys::{key_watch, WATCH_KEY_ERE, WATCH_ROW_RESERVED_ERE};
 use crate::triage_files::nonempty;
 pub use crate::triage_files::{
     process_env, read_table, routed, setting, tab_read, table_at, table_of, Line,
@@ -16,12 +15,13 @@ pub use crate::triage_files::{
 use agent_core::md;
 use fleet_base::ere::{collate, Ere};
 use fleet_base::json::Value;
+use fleet_store::board_keys::{key_watch, WATCH_KEY_ERE, WATCH_ROW_RESERVED_ERE};
 use std::collections::HashMap;
 
 /// The `date` triage_shape's watch row carries as a stand-in: 2026-01-01.
 const SHAPE_SINCE: i64 = 1_767_268_800; // mechanism: the same day the alert shape names
 
-pub(crate) use crate::text::is_space;
+pub(crate) use fleet_base::text::is_space;
 
 /// bash's default IFS, which an unquoted expansion splits on.
 pub(crate) fn is_ifs(c: char) -> bool {
@@ -35,7 +35,7 @@ pub(super) fn say(msg: &str) {
         return;
     }
     if std::env::var("SAY_QUIET").as_deref() != Ok("1") {
-        crate::stream::err_line(&format!("fleet-bench: {msg}"));
+        fleet_base::stream::err_line(&format!("fleet-bench: {msg}"));
     }
 }
 
@@ -711,7 +711,7 @@ fn short_sha(s: &str) -> String {
     fleet_base::sha256::hex(s.as_bytes())[..8].to_string()
 }
 
-pub use crate::board_keys::{is_error_key, WATCH_ERROR};
+pub use fleet_store::board_keys::{is_error_key, WATCH_ERROR};
 
 /// watch_key: a title's key, `check(watch): <watch> tripped since` without the day; a row title is
 /// its own key.

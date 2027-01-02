@@ -5,7 +5,7 @@
 use super::consent;
 use super::due::Out;
 use super::sys::Env;
-use crate::store::set;
+use fleet_store::store::set;
 
 /// `agent-ask unline <id> <row>...`: each named row's line comes off a pending decision sheet
 /// (ar-13132), the rest kept in order. rc 1 when the ask is not pending, 0 when nothing named is on it.

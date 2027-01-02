@@ -22,7 +22,7 @@ const KEEP: [&str; 4] = ["tmux: server", "rbw-agent", "ssh-agent", "gpg-agent"];
 /// A program of the node, by the environment variable a test points at a stub (the bash lib's
 /// `WT_SYSTEMCTL` and `WT_TMUX`), else by its own name.
 fn program(var: &str, default: &str) -> String {
-    crate::env_set(var).unwrap_or_else(|| default.into())
+    fleet_base::env_set(var).unwrap_or_else(|| default.into())
 }
 
 /// How many times a scope with a kept process is read and SIGKILLed by pid: a leftover that forks
@@ -45,7 +45,7 @@ fn kept(comm: &str) -> bool {
 }
 
 fn cgroup_root() -> String {
-    crate::env_set("WT_CGROUP_ROOT").unwrap_or_else(|| "/sys/fs/cgroup".into())
+    fleet_base::env_set("WT_CGROUP_ROOT").unwrap_or_else(|| "/sys/fs/cgroup".into())
 }
 
 fn procs_of(cg: &str) -> Vec<String> {
@@ -299,13 +299,13 @@ fn what(pids: &[String]) -> String {
 /// again each round for what forked between the read and the kill. What is left at the end.
 fn kill_hard(cg: &str, mut left: Vec<String>) -> Vec<String> {
     if !scope_keeps(cg) && write_kill(cg) {
-        state::await_exit(&left);
+        fleet_base::await_exit(&left);
         left = scope_leftovers(cg);
     }
     let mut round = 0;
     while !left.is_empty() && round < KILL_ROUNDS {
         signal("-KILL", &left);
-        state::await_exit(&left);
+        fleet_base::await_exit(&left);
         left = scope_leftovers(cg);
         round += 1;
     }
@@ -338,7 +338,7 @@ fn sweep_scopes(dry: bool) -> (bool, usize) {
             continue;
         }
         signal("-TERM", &pids);
-        state::await_exit(&pids);
+        fleet_base::await_exit(&pids);
         let mut left = scope_leftovers(&cg);
         if left.is_empty() {
             println!("ended {list}  {unit} ({what})");

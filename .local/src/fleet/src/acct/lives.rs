@@ -5,11 +5,11 @@
 //! (fetch.rs) counts these into a row's live, working and cost.
 
 use super::core;
-use crate::env_set;
-use crate::queue;
 use agent_core::fleet_state::{self, FleetState};
+use fleet_base::env_set;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::queue;
 use std::path::Path;
 
 /// A claude's state: working, or idle (waiting on its human, or silent past the active window).

@@ -55,7 +55,7 @@ pub(crate) fn main(args: &[String]) -> i32 {
     let project = match names.first() {
         Some(n) => n.clone(),
         None => {
-            let dir = crate::env_set("CLAUDE_PROJECT_DIR").unwrap_or_else(|| {
+            let dir = fleet_base::env_set("CLAUDE_PROJECT_DIR").unwrap_or_else(|| {
                 std::env::current_dir()
                     .unwrap_or_default()
                     .display()

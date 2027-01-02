@@ -64,7 +64,7 @@ impl Run {
     }
 
     fn file_limit(&self) -> Option<u64> {
-        if let Some(v) = crate::env_set("STORE_BACKUP_MAX_FILE_BYTES") {
+        if let Some(v) = fleet_base::env_set("STORE_BACKUP_MAX_FILE_BYTES") {
             return v.parse().ok();
         }
         let url = self

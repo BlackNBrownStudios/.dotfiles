@@ -6,9 +6,9 @@
 use super::io::{self, Cache, Temp};
 use super::{conf, reads};
 use crate::bench::{sources, sources_read};
-use crate::front::Verb;
-use crate::queue::requests::last_rundown;
 use fleet_base::clock;
+use fleet_base::Verb;
+use fleet_store::queue::requests::last_rundown;
 use std::path::PathBuf;
 
 /// The verbs and the function that runs each.
@@ -95,7 +95,7 @@ fn since_default(now: i64) -> Result<i64, i32> {
         io::say(&e);
         2
     })?;
-    Ok(last_rundown(&dir).unwrap_or(now - crate::queue::requests::WINDOW_H * 3600))
+    Ok(last_rundown(&dir).unwrap_or(now - fleet_store::queue::requests::WINDOW_H * 3600))
 }
 
 /// `fleet-bench requests [--json] [--since T]`: the human's requests, from the queue, the fleet state
@@ -290,7 +290,7 @@ fn churn_args(args: &[String]) -> Result<(String, bool, &'static str), i32> {
             "--days" => match it.next() {
                 Some(n) => days = n.clone(),
                 None => {
-                    crate::stream::err_line("fleet-bench: --days needs a number");
+                    fleet_base::stream::err_line("fleet-bench: --days needs a number");
                     return Err(1);
                 }
             },
@@ -389,7 +389,7 @@ fn inflow_args(args: &[String]) -> Result<(String, String, bool), i32> {
         match a.as_str() {
             "--project" | "--days" => {
                 let Some(v) = it.next() else {
-                    crate::stream::err_line(&format!("fleet-bench: {a} needs a value"));
+                    fleet_base::stream::err_line(&format!("fleet-bench: {a} needs a value"));
                     return Err(1);
                 };
                 if a == "--project" {

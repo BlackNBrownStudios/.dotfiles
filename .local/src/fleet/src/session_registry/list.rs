@@ -22,7 +22,7 @@ pub(crate) struct Row {
 
 /// A cell as the table prints it, `-` when empty.
 fn cell(s: String) -> String {
-    crate::text::dash(&s).to_string()
+    fleet_base::text::dash(&s).to_string()
 }
 
 /// What a jq `tostring` of a field gives: a string as it is, `null` for none.
@@ -295,7 +295,7 @@ pub(crate) fn what_of(r: &Row) -> String {
 }
 
 fn pwd() -> String {
-    crate::env_set("PWD").unwrap_or_else(|| {
+    fleet_base::env_set("PWD").unwrap_or_else(|| {
         std::env::current_dir()
             .map(|d| d.display().to_string())
             .unwrap_or_default()

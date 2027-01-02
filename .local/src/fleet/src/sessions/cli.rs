@@ -39,9 +39,9 @@ use super::pass::Pass;
 use super::runs;
 use super::{collect, driver, gitfacts, health, items, proof};
 use super::{probes, tick, verbs, waits};
-use crate::hosts;
 use fleet_base::call::{emit, front, need, takes_words, Call};
 use fleet_base::json;
+use fleet_store::hosts;
 use std::path::Path;
 
 pub use fleet_base::call::EX_USAGE;

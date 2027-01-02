@@ -6,13 +6,13 @@ use std::process::{Command, Stdio};
 use super::Stop;
 use crate::dispatch::adopt::row_key;
 pub(crate) use crate::dispatch::key_text as text;
-use crate::kept::Ran;
 use crate::land::plumb::lastline;
 use crate::land::pr::Pr;
-pub(crate) use crate::queue::hold::has_word;
-use crate::queue::itemevent::chain_event;
-use crate::rc_of;
 use fleet_base::json::{self, Value};
+use fleet_base::kept::Ran;
+use fleet_base::rc_of;
+pub(crate) use fleet_store::queue::hold::has_word;
+use fleet_store::queue::itemevent::chain_event;
 
 /// The land steps whose failure is no landing that stopped: a wrong checkout, an unfinished body and
 /// a refused --outage gate never began one, nor did a protected file waiting on the human's yes.
@@ -147,7 +147,7 @@ impl Ctx {
         let mut n = 1;
         loop {
             let call = env.iter().fold(
-                crate::queue::TOOL.call(args).env("AQ_PR_PROVEN", "1"),
+                fleet_store::queue::TOOL.call(args).env("AQ_PR_PROVEN", "1"),
                 |c, (k, v)| c.env(k, v),
             );
             let r = call.run();
@@ -225,7 +225,7 @@ impl Ctx {
     /// Where an `agent-core forge` call of this landing runs: over the project map, from `/` with the PR's repo in
     /// GH_REPO once the worktree is reaped (land::pr::reaped).
     pub fn forge_sys(&self) -> crate::forge_pr::Sys {
-        let mut sys = crate::forge_pr::Sys::over(crate::map_path());
+        let mut sys = crate::forge_pr::Sys::over(fleet_store::map_path());
         crate::land::pr::reaped_sys(&mut sys, &self.as_pr());
         sys
     }

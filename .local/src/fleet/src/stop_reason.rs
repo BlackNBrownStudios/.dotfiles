@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 /// `unit`'s reason file, which its planner writes and its stop hook reads and removes.
 pub(crate) fn file(unit: &str) -> PathBuf {
-    crate::runtime_dir().join("unit-stop-reason").join(unit)
+    fleet_base::runtime_dir()
+        .join("unit-stop-reason")
+        .join(unit)
 }
 
 /// Leave `reason` for `unit`'s stop hook. Never fails the stop.

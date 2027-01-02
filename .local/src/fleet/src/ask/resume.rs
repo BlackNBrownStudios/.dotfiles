@@ -66,7 +66,7 @@ pub fn main(args: &[String]) -> i32 {
         Ok(p) => p,
         Err(rc) => return rc,
     };
-    if crate::which("agent-ask").is_none() {
+    if fleet_base::which("agent-ask").is_none() {
         eprintln!("{TOOL}: agent-ask not on PATH");
         return 1;
     }
@@ -223,7 +223,7 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
     }
     run(&["agent-ask", "mark-resumed", id], &Opt::silent());
     eprintln!("{TOOL}: {id} ({project}) -> {cmd}");
-    let dir = crate::proof::Env::from_env().state_dir.join(TOOL);
+    let dir = fleet_store::proof::Env::from_env().state_dir.join(TOOL);
     let _ = std::fs::create_dir_all(&dir);
     let log = dir.join(format!("{project}.log"));
     let words = detach_words(shell, start, id, &cmd, &slug, &sid, q);
@@ -316,7 +316,7 @@ fn model_item(
     slug: &str,
     cmd: &str,
 ) -> Result<(String, String), i32> {
-    if crate::which("agentctl-run").is_none() {
+    if fleet_base::which("agentctl-run").is_none() {
         eprintln!("{TOOL}: agentctl-run not on PATH");
         return Err(1);
     }
@@ -350,7 +350,7 @@ fn model_resume_off(env: &Env, id: &str) -> bool {
 
 /// agent-hold's check in this process: its exit and stdout line. Only exit 1 is a hold.
 fn hold_check(args: &[&str]) -> (i32, String) {
-    let r = crate::kept::Tool::new("agent-hold", crate::hold::main)
+    let r = fleet_base::kept::Tool::new("agent-hold", crate::hold::main)
         .call(args)
         .run();
     (r.rc, r.out.trim_end().to_string())
@@ -358,7 +358,7 @@ fn hold_check(args: &[&str]) -> (i32, String) {
 
 /// The held line of the runners hold in force here (the fleet's, else this machine's), if one stands.
 fn runners_held() -> Option<String> {
-    let mine = format!("runners.{}", crate::hosts::short_name());
+    let mine = format!("runners.{}", fleet_store::hosts::short_name());
     ["runners", mine.as_str()].iter().find_map(|r| {
         let (rc, out) = hold_check(&["check", r, "--no-caller"]);
         if rc > 1 {

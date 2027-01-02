@@ -3,7 +3,7 @@
 //! (`bench::main`) with its streams kept (stream.rs), so the answer is the stdout the binary prints, Err what it
 //! says on stderr.
 
-use crate::stream::{self, Errs};
+use fleet_base::stream::{self, Errs};
 
 /// The verbs hub-core reads.
 const READS: [&str; 6] = ["epics", "reds", "models", "sections", "bottleneck", "queue"];

@@ -6,8 +6,8 @@ use super::io::{self, Cache};
 use super::{conf, reads, review};
 use crate::bench::epic_idle::Ask;
 use crate::bench::{board, epic_idle, epic_projects, epics, epics_view};
-use crate::queue::{epicplans, story::Real};
 use fleet_base::json::Value;
+use fleet_store::queue::{epicplans, story::Real};
 use std::collections::HashMap;
 
 const USAGE_EPICS: &str = "usage: fleet-bench epics [--json] [--project P]";
@@ -72,7 +72,7 @@ struct Gathered {
 }
 
 fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String> {
-    crate::stream::scope(|s| {
+    fleet_base::stream::scope(|s| {
         let items = s.spawn(|| all_items(r.cache));
         let projects = s.spawn(move || {
             epic_projects::read(&epic_projects::Reads {
@@ -83,7 +83,7 @@ fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String
                 project,
             })
         });
-        let plans = s.spawn(|| epicplans::read(&Real, &crate::planlinks::plan_dirs()));
+        let plans = s.spawn(|| epicplans::read(&Real, &fleet_store::planlinks::plan_dirs()));
         let extra = idle.then(|| {
             let feed = s.spawn(|| feed(r.cache));
             let asks = s.spawn(|| {

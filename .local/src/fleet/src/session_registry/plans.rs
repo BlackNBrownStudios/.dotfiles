@@ -12,7 +12,7 @@
 
 use super::reg::{ago, chars, tilde};
 use super::Env;
-use crate::plans;
+use fleet_store::plans;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -30,7 +30,7 @@ fn dir() -> PathBuf {
     agent_core::paths::cache_home().join("sessions")
 }
 
-use crate::mtime;
+use fleet_base::mtime;
 
 /// Where the nightly plan-archive runner moves a finished _live plan.
 fn archived(store: &Path) -> PathBuf {
@@ -158,7 +158,7 @@ fn build(store: &Path, file: &Path) {
 }
 
 fn bad(msg: &str) -> i32 {
-    crate::die("sessions plans", 2, msg)
+    fleet_base::die("sessions plans", 2, msg)
 }
 
 /// `plans`' options: days (digits), n (above 0), brief, the topic; Err the exit of a bad call.
@@ -197,7 +197,7 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
         Ok(o) => o,
         Err(rc) => return rc,
     };
-    let store = PathBuf::from(crate::planlinks::store());
+    let store = PathBuf::from(fleet_store::planlinks::store());
     let file = cache(&store);
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     if text.is_empty() {
@@ -292,7 +292,7 @@ fn line(path: &str, title: &str, age: &str, brief: bool) -> String {
     let epic = if brief {
         plans::epic_id(&text)
     } else {
-        crate::queue::planfile::epic(&crate::queue::story::Real, path)
+        fleet_store::queue::planfile::epic(&fleet_store::queue::story::Real, path)
             .and_then(|e| e.lines().next().map(str::to_string))
     }
     .unwrap_or_default();

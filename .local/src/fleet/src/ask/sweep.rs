@@ -11,12 +11,13 @@
 //! row, and files at most ASK_SWEEP_MAX rows a run.
 
 use crate::ask::sys::{run, Opt};
-use crate::{proof, schedules};
+use crate::schedules;
 use agent_core::forge::remote::{self, Hosts};
 use agent_core::paths::files_named;
 use agent_core::scratch::RunDir;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::proof;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader};

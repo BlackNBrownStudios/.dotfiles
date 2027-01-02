@@ -13,12 +13,12 @@ use super::heldrows::active;
 use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
-use crate::queue::close::note_over;
-use crate::queue::gatetag::{self, Gate};
-use crate::queue::heldrows::{boards, row_home, Queue, PENDING_ASK};
 use fleet_base::call::{need, say};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::close::note_over;
+use fleet_store::queue::gatetag::{self, Gate};
+use fleet_store::queue::heldrows::{boards, row_home, Queue, PENDING_ASK};
 
 pub(crate) const OPS: &Ops = &[
     ("ask-home", &["--tag", "--state", "--why"], 1, |c| {
@@ -187,8 +187,8 @@ fn pending(queued: &[Value]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::queue::heldrows::follows;
     use fleet_base::json;
+    use fleet_store::queue::heldrows::follows;
 
     fn v(text: &str) -> Value {
         json::parse(text).unwrap()

@@ -63,7 +63,7 @@ fn stdin_has_data() -> bool {
 fn exec_rg(pre: &[&str], args: &[String]) -> i32 {
     let e = Command::new("rg").args(pre).args(args).exec();
     eprintln!("rgs: rg: {e}");
-    crate::exec_rc(&e)
+    fleet_base::exec_rc(&e)
 }
 
 pub fn main(args: &[String]) -> i32 {
@@ -75,8 +75,8 @@ pub fn main(args: &[String]) -> i32 {
         return exec_rg(&["-n"], args);
     }
     // mechanism: the output shape of one call, which the caller sets per call
-    let ctx = crate::var_or("RGS_CONTEXT", "20");
-    let max: u64 = crate::var_or("RGS_MAX_HITS", "5").parse().unwrap_or(5);
+    let ctx = fleet_base::var_or("RGS_CONTEXT", "20");
+    let max: u64 = fleet_base::var_or("RGS_MAX_HITS", "5").parse().unwrap_or(5);
 
     // Matching lines per file. With none (no match, or only errors) the one rg call prints what rg
     // prints and exits as it does; an unreadable file among readable ones keeps its error and exit 2.
@@ -113,11 +113,11 @@ pub fn main(args: &[String]) -> i32 {
                     let _ = out.write_all(b"\n");
                 }
             }
-            child.wait().map(crate::rc_of).unwrap_or(1)
+            child.wait().map(fleet_base::rc_of).unwrap_or(1)
         }
         Err(e) => {
             eprintln!("rgs: rg: {e}");
-            crate::exec_rc(&e)
+            fleet_base::exec_rc(&e)
         }
     };
     println!("rgs: {hits} hits in {files} files, over {max}, so listed without context; narrow the pattern or path for their lines");

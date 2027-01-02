@@ -205,7 +205,7 @@ impl Run {
             tree
         };
         let target = tree.join(".local/src/target");
-        let cargo = crate::var_or("CARGO", "cargo");
+        let cargo = fleet_base::var_or("CARGO", "cargo");
         let manifest = tree.join(".local/src/fleet/Cargo.toml");
         let built = build_in_turn(
             [
@@ -309,7 +309,7 @@ fn judge(bin: &Path, sid: Option<&str>, input: &str, side: &str) -> Result<Vec<V
         .wait_with_output()
         .map_err(|e| failed(e.to_string()))?;
     if !done.status.success() {
-        return Err(failed(format!("exit {}", crate::rc_of(done.status))));
+        return Err(failed(format!("exit {}", fleet_base::rc_of(done.status))));
     }
     let text = String::from_utf8_lossy(&done.stdout);
     json::slurp(&text, "its output")

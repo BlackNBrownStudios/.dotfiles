@@ -235,7 +235,7 @@ fn failed(ledger: &Ledger, repo: &str, id: &str) -> Option<String> {
 /// generate (#1403, 2.7M lines), nor `pr view --json files`, which stops at 100. A squash holds the
 /// whole PR. The reds hold and the review pass's section paths both read it.
 pub fn commit_paths(repo: &str, sha: &str) -> Option<String> {
-    let sys = crate::forge_pr::Sys::over(crate::map_path());
+    let sys = crate::forge_pr::Sys::over(fleet_store::map_path());
     crate::forge_pr::commit_files(&sys, repo, sha)
         .map_err(|why| io::say(&format!("{repo}@{sha}: {why}")))
         .ok()
@@ -259,10 +259,10 @@ fn reaches(file: &str, body: &str, paths: &str) -> bool {
     let word = |n: &str| {
         let (b, n) = (body.as_bytes(), n.as_bytes());
         let mut from = 0;
-        while let Some(at) = crate::text::find(&b[from..], n) {
+        while let Some(at) = fleet_base::text::find(&b[from..], n) {
             let (s, e) = (from + at, from + at + n.len());
             let edge = |i: Option<&u8>| {
-                i.is_none_or(|&c| !crate::text::ident(c) && c != b'-' && c != b'.')
+                i.is_none_or(|&c| !fleet_base::text::ident(c) && c != b'-' && c != b'.')
             };
             if edge(s.checked_sub(1).and_then(|i| b.get(i))) && edge(b.get(e)) {
                 return true;

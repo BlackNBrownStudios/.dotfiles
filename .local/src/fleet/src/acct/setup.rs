@@ -6,11 +6,11 @@
 
 use super::accounts::{write_new, Ctx};
 use super::token::{acct_token, rbw_get, rbw_unlocked, TOKEN_ENTRY, TOKEN_HEAD};
-use crate::which;
 use agent_core::conf::shell_quote;
 use agent_core::scratch::RunDir;
 use fleet_base::clock;
 use fleet_base::signals;
+use fleet_base::which;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -311,7 +311,7 @@ fn setup_one(c: &Ctx, name: &str, dir: &str, renew: bool) -> bool {
 fn keep(tmp: &Tmp, name: &str, email: &str, tok: &str) -> Result<String, String> {
     if ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
         .iter()
-        .any(|v| crate::env_set(v).is_some())
+        .any(|v| fleet_base::env_set(v).is_some())
     {
         return Err("ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set, so the call would not bill the subscription; unset it and re-run".into());
     }

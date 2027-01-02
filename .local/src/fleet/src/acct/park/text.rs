@@ -2,8 +2,8 @@
 //! resume prompt and command, the flags a resume keeps, and the shell and dialog readers. No tmux,
 //! no /proc, no process: each takes its facts as arguments.
 
-use crate::store::text::cut;
 use agent_core::conf::shell_quote;
+use fleet_store::store::text::cut;
 
 /// The `from` of a session that ran on the gateway, the name agent-panel gives it: never an account dir.
 pub const GATEWAY_FROM: &str = agent_core::account::GATEWAY;

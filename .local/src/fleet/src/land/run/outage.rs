@@ -5,9 +5,9 @@
 use super::base::Up;
 use super::checks::Wait;
 use super::{Gate, Land};
-use crate::kept::Ran;
 use crate::land::gate::ctx::git;
 use crate::land::gate::fail;
+use fleet_base::kept::Ran;
 
 /// What a land knows of an outage.
 #[derive(Default)]

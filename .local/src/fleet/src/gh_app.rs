@@ -111,14 +111,14 @@ fn conf_value(text: &str, key: &str) -> Option<String> {
 
 impl App {
     fn from_env() -> App {
-        let xdg = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", home()));
+        let xdg = fleet_base::var_or("XDG_CACHE_HOME", &format!("{}/.cache", home()));
         App {
-            config: PathBuf::from(crate::var_or(
+            config: PathBuf::from(fleet_base::var_or(
                 "GH_APP_CONFIG",
                 &format!("{}/.config/gh-app/fleet.env", home()),
             )),
-            cache: PathBuf::from(crate::var_or("GH_APP_CACHE", &format!("{xdg}/gh-app"))),
-            api: crate::var_or("GH_APP_API", "https://api.github.com"),
+            cache: PathBuf::from(fleet_base::var_or("GH_APP_CACHE", &format!("{xdg}/gh-app"))),
+            api: fleet_base::var_or("GH_APP_API", "https://api.github.com"),
             id: String::new(),
             key: String::new(),
         }

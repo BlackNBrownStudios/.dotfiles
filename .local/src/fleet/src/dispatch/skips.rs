@@ -81,7 +81,7 @@ fn put(path: &Path, slug: &str, gate: Option<&str>, now: i64) {
         );
         return;
     };
-    let Some(text) = crate::store::read_or_set_aside(path) else {
+    let Some(text) = fleet_store::store::read_or_set_aside(path) else {
         return;
     };
     agent_core::files::report_write(

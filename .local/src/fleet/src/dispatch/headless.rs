@@ -88,7 +88,7 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
         return Land::Not;
     }
     let unit = format!("fleet-land-{slug}");
-    let host = crate::hosts::short_name();
+    let host = fleet_store::hosts::short_name();
     let stamp = key_text(it, "headless_land");
     let h = short(head);
     // The unit, not the stamp, says it runs: a stamp write that failed after the start leaves no stamp on a live unit.
@@ -189,7 +189,7 @@ fn again_due(
     }
     let unit = format!("fleet-land-{slug}");
     let live = ["systemctl", "--user", "is-active", "--quiet", unit.as_str()];
-    let elsewhere = !on.is_empty() && on != crate::hosts::short_name();
+    let elsewhere = !on.is_empty() && on != fleet_store::hosts::short_name();
     !run(&live, &Opt::silent()).ok() && !(elsewhere && on_host(on, &live, &Opt::silent()).ok())
 }
 
@@ -261,7 +261,7 @@ fn start(
     was: &Stop,
     retry: bool,
 ) -> Land {
-    let (h, host) = (short(head), crate::hosts::short_name());
+    let (h, host) = (short(head), fleet_store::hosts::short_name());
     let mut fields = vec![
         format!("headless_land={head} {host}"),
         format!("headless_at={}", clock::now()),
@@ -750,7 +750,7 @@ mod tests {
     fn here(extra: &str) -> String {
         format!(
             r#","headless_land":"{HEAD} {}"{extra}"#,
-            crate::hosts::short_name()
+            fleet_store::hosts::short_name()
         )
     }
 

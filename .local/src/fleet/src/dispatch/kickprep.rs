@@ -16,9 +16,9 @@ use super::source_gate::Sources;
 use super::switch::{dispatch_event, Pass};
 use super::trainee_gate::Gate;
 use super::{held, ladder, runnow, skips, stage_worker, sys};
-use crate::machine::Machine;
 use fleet_base::call::say;
 use fleet_base::json::{self, Value};
+use fleet_store::machine::Machine;
 use std::io::Write;
 
 /// lib/queue.sh:33 `run_queue` <item json lines> <room> -- start up to <room> queued items nothing holds. The
@@ -89,7 +89,7 @@ pub fn start_item_prep(pass: &mut Pass, item: &str, i: usize) -> Result<i32, Str
     // catches an item queued before that guard or written by hand (ar-6083). A map that cannot be read
     // hides nothing.
     let reg = crate::registry();
-    let project = crate::queue::additem::key_of(reg.as_ref(), it.str_at("project"));
+    let project = fleet_store::queue::additem::key_of(reg.as_ref(), it.str_at("project"));
     let profile = Some(fleet_base::var("PROJECT_MACHINE_PROFILE"));
     let mut machine = Machine::new(profile, &crate::release_state::facts::quiet);
     if !project.is_empty() && reg.as_ref().is_some_and(|r| !machine.sees(r, &project)) {
@@ -493,7 +493,7 @@ fn known_gate(gates: &str, gate: &str) -> bool {
 /// PASS_HELD: `<slug> TAB <gate id> TAB <cause>`, each item the last real pass (and the kicks since) held; a
 /// pass empties it before its triage (cmd_run).
 pub(super) fn pass_held_file() -> String {
-    crate::env_set("PASS_HELD").unwrap_or_else(|| format!("{}/pass-held.tsv", sys::state()))
+    fleet_base::env_set("PASS_HELD").unwrap_or_else(|| format!("{}/pass-held.tsv", sys::state()))
 }
 
 /// lib/core.sh pass_held <slug> <gate id> <cause> -- one line in PASS_HELD: the pass's own count of what it

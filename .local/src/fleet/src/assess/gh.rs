@@ -14,11 +14,11 @@ const TAIL_LINES: usize = 20000; // mechanism: past ten minutes of calls on the 
 
 /// GH_CALLS_DIR, else the state home's gh-calls.
 pub(crate) fn calls_dir() -> PathBuf {
-    let state = crate::var_or(
+    let state = fleet_base::var_or(
         "XDG_STATE_HOME",
         &format!("{}/.local/state", fleet_base::var("HOME")),
     );
-    crate::var_or("GH_CALLS_DIR", &format!("{state}/gh-calls")).into()
+    fleet_base::var_or("GH_CALLS_DIR", &format!("{state}/gh-calls")).into()
 }
 
 /// The top three user-token callers of the last CALLERS_WINDOW_S in today's log, "c xN" each.
@@ -108,7 +108,7 @@ pub(crate) fn budget() -> String {
         "github: {left}/{limit} REST calls left, resets {}",
         local_clock(reset)
     );
-    match crate::count(&crate::var_or(
+    match crate::count(&fleet_base::var_or(
         "GH_BUDGET_RESERVE",
         &agent_core::shlib::gh_budget_reserve(),
     )) {

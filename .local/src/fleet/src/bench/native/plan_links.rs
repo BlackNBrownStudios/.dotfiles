@@ -1,13 +1,13 @@
 //! plans_unqueued and plan_rows_loose, the two plan KPIs of `fleet-bench chain`, and the plan lines under
-//! its table: [`crate::planlinks`] over this run's cached reads.
+//! its table: [`fleet_store::planlinks`] over this run's cached reads.
 
 use super::conf;
 use super::io::{self, Cache};
-use crate::planlinks::{self, Feeds, Unfiled};
 use agent_core::names::basename;
 use fleet_base::call::strs;
 use fleet_base::clock;
 use fleet_base::json::Value;
+use fleet_store::planlinks::{self, Feeds, Unfiled};
 use std::collections::HashSet;
 
 /// The plan reads through the run's cache; `board` is the command that lists the board, to which a

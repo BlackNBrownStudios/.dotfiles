@@ -30,7 +30,7 @@ const LOADING: &str = "control loading> ";
 
 /// A verb that came without its key.
 fn need(verb: &str) -> i32 {
-    crate::die(
+    fleet_base::die(
         TOOL,
         2,
         &format!("usage: control-menu {verb} <key> [left|right] [arg]"),
@@ -43,9 +43,9 @@ pub fn cli(args: &[String]) -> i32 {
     match arg(0) {
         "" | "menu" => menu(),
         "rows" => rows(arg(1) == "--live").map_or_else(
-            |e| crate::die(TOOL, 2, &e),
+            |e| fleet_base::die(TOOL, 2, &e),
             |r| {
-                crate::out(&r);
+                fleet_base::out(&r);
                 0
             },
         ),
@@ -56,8 +56,8 @@ pub fn cli(args: &[String]) -> i32 {
             0
         }
         "on" if !arg(1).is_empty() => {
-            let Some(mark) = crate::env_set("CONTROL_MENU_MARK") else {
-                return crate::die(TOOL, 2, "CONTROL_MENU_MARK: set by the menu");
+            let Some(mark) = fleet_base::env_set("CONTROL_MENU_MARK") else {
+                return fleet_base::die(TOOL, 2, "CONTROL_MENU_MARK: set by the menu");
             };
             let ev = Event::from_env();
             // lossy: the mark lives only for this menu, and the press writes it afresh.
@@ -99,7 +99,8 @@ fn local() -> PathBuf {
 }
 
 fn hub() -> String {
-    crate::env_set("HUB").unwrap_or_else(|| format!("{}/.local/bin/hub", fleet_base::var("HOME")))
+    fleet_base::env_set("HUB")
+        .unwrap_or_else(|| format!("{}/.local/bin/hub", fleet_base::var("HOME")))
 }
 
 /// The registry and the waybar config (`.config/waybar`: modules.registry, config.base, config.pin-full).
@@ -110,7 +111,7 @@ struct Menu {
 
 /// The waybar dir: $XDG_CONFIG_HOME/waybar, else ~/.config/waybar.
 fn conf_dir() -> PathBuf {
-    crate::env_set("XDG_CONFIG_HOME")
+    fleet_base::env_set("XDG_CONFIG_HOME")
         .map_or_else(
             || Path::new(&fleet_base::var("HOME")).join(".config"),
             PathBuf::from,
@@ -233,7 +234,7 @@ fn sh(cmd: &str) -> Command {
 
 /// A temp dir removed when dropped: the live read's chip files and the menu's mark.
 fn scratch() -> Result<RunDir, String> {
-    let base = crate::env_set("TMPDIR").unwrap_or_else(|| "/tmp".to_string());
+    let base = fleet_base::env_set("TMPDIR").unwrap_or_else(|| "/tmp".to_string());
     RunDir::under(Path::new(&base), "control-menu")
         .map_err(|e| format!("cannot make a dir in {base}: {e}"))
 }
@@ -263,7 +264,7 @@ fn live_text(cmd: &str, raw: &Path, cap: &str) -> String {
             .stdout(file)
             .stderr(Stdio::null()),
     );
-    if matches!(st.map(crate::rc_of), Ok(124 | 137)) {
+    if matches!(st.map(fleet_base::rc_of), Ok(124 | 137)) {
         return "(timed out)".to_string();
     }
     let out = std::fs::read_to_string(raw).unwrap_or_default();
@@ -277,7 +278,7 @@ fn live_text(cmd: &str, raw: &Path, cap: &str) -> String {
 }
 
 fn hidden(id: &str) -> bool {
-    let base = crate::env_set("XDG_STATE_HOME")
+    let base = fleet_base::env_set("XDG_STATE_HOME")
         .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
     std::fs::read_to_string(Path::new(&base).join("waybar/modules.off"))
         .is_ok_and(|t| t.lines().any(|l| l == id))
@@ -386,13 +387,13 @@ fn preview(key: &str, arg: &str) -> i32 {
         return 0;
     }
     if key == "hub" {
-        let cols = crate::var_or("FZF_PREVIEW_COLUMNS", "80");
+        let cols = fleet_base::var_or("FZF_PREVIEW_COLUMNS", "80");
         let (_, page) = fleet_base::code_and_out(
             Command::new(hub())
                 .args(["--once", "--tab", arg])
                 .env("COLUMNS", cols),
         );
-        crate::out(&page);
+        fleet_base::out(&page);
         println!("\nenter: hub --popup --tab {arg}");
         return 0;
     }
@@ -404,7 +405,7 @@ fn preview(key: &str, arg: &str) -> i32 {
     let (rc, out, err) = run_chip(&id, &m.exec(&id));
     if rc != 0 || out.is_empty() {
         println!("{id}: exit {rc}, no output");
-        crate::out(&err);
+        fleet_base::out(&err);
     } else {
         println!("{}", pango::ansi(&chip_tip(&out)));
     }
@@ -430,7 +431,7 @@ fn run_chip(id: &str, cmd: &str) -> (i32, String, String) {
     }
     match fleet_base::output(sh(cmd).stdin(Stdio::null())) {
         Ok(o) => (
-            crate::rc_of(o.status),
+            fleet_base::rc_of(o.status),
             String::from_utf8_lossy(&o.stdout)
                 .trim_end_matches('\n')
                 .to_string(),
@@ -480,7 +481,7 @@ fn click(key: &str, side: &str, arg: &str) -> i32 {
                 .args(["dispatch", &d])
                 .stdout(Stdio::null()),
         );
-        return st.map_or(1, crate::rc_of);
+        return st.map_or(1, fleet_base::rc_of);
     }
     // HUP is ignored from before the detach until after setsid(): the pane closes as this returns,
     // and a child not yet detached would die with it, losing the click (ui control_menu.bats).
@@ -586,19 +587,19 @@ impl Event {
 }
 
 fn menu() -> i32 {
-    if crate::which("fzf").is_none() {
+    if fleet_base::which("fzf").is_none() {
         eprintln!("control-menu needs fzf");
         return 2;
     }
     let tmp = match scratch() {
         Ok(t) => t,
-        Err(e) => return crate::die(TOOL, 2, &e),
+        Err(e) => return fleet_base::die(TOOL, 2, &e),
     };
     // The first list is the registry alone, so the menu opens at once; the bar texts replace it on
     // its load, reload-sync, so that list stays on screen until then (a start:reload dropped it).
     let first = match rows(false) {
         Ok(r) => r,
-        Err(e) => return crate::die(TOOL, 2, &e),
+        Err(e) => return fleet_base::die(TOOL, 2, &e),
     };
     let me = panel::me(TOOL);
     let mut c = Command::new("fzf");
@@ -621,13 +622,13 @@ fn menu() -> i32 {
     c.env("CONTROL_MENU_MARK", tmp.join("mark"))
         .stdin(Stdio::piped());
     let Ok(mut child) = fleet_base::spawn(&mut c) else {
-        return crate::die(TOOL, 2, "cannot start fzf");
+        return fleet_base::die(TOOL, 2, "cannot start fzf");
     };
     if let Some(mut i) = child.stdin.take() {
         use std::io::Write;
         let _ = i.write_all(first.as_bytes());
     }
-    child.wait().map_or(1, crate::rc_of)
+    child.wait().map_or(1, fleet_base::rc_of)
 }
 
 #[cfg(test)]

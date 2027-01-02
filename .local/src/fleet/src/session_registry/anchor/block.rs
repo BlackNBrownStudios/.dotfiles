@@ -390,7 +390,7 @@ fn page(name: &str) -> Option<Value> {
 /// The hub's project cards (`hub projects --json`, about 1 s; `$HUB` names another hub), none when
 /// it is missing or answers anything else.
 fn cards() -> Vec<Value> {
-    let hub = crate::var_or("HUB", "hub");
+    let hub = fleet_base::var_or("HUB", "hub");
     if !crate::sandbox::on_path(&hub) {
         return Vec::new();
     }
@@ -423,7 +423,7 @@ fn active(dir: &Path, home: &Path) -> Active {
         plans
             .into_iter()
             .take(PLANS_READ)
-            .filter(|(_, n)| crate::plans::open(&dir.join(n).display().to_string(), &home))
+            .filter(|(_, n)| fleet_store::plans::open(&dir.join(n).display().to_string(), &home))
             .take(PLANS_SHOWN)
             .map(|(_, n)| n)
             .collect(),

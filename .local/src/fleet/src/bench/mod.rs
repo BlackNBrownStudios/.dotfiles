@@ -1,5 +1,5 @@
 //! fleet-bench: its verbs (`main`), its store ops (`fleet-bench store <op>`, cli), and its JSON reads in
-//! hub-core's own process (hub). All of it reads and writes through `crate::stream`.
+//! hub-core's own process (hub). All of it reads and writes through `fleet_base::stream`.
 
 pub mod board;
 pub(crate) mod causes;
@@ -85,7 +85,7 @@ pub fn main(args: &[String]) -> i32 {
     match word {
         "store" => return cli::run(rest),
         "-h" | "--help" => {
-            crate::stream::out_text(USAGE);
+            fleet_base::stream::out_text(USAGE);
             return 0;
         }
         _ => {}
@@ -97,7 +97,7 @@ pub fn main(args: &[String]) -> i32 {
     {
         Some((_, verb)) => verb(rest),
         None => {
-            crate::stream::err(USAGE);
+            fleet_base::stream::err(USAGE);
             2
         }
     }

@@ -8,10 +8,10 @@ use super::{
     answer, board, check, consent, delay, err, floor, judge, learn, list, prs, relay, route,
     session, Say,
 };
-use crate::store::set;
-use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
 use fleet_base::{clock, json};
+use fleet_store::store::set;
+use fleet_store::store::text::oneline;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -1277,7 +1277,7 @@ fn batch_take(env: &Env, file: &str) {
             eprintln!("agent-ask batch: {id} has no recommendation; left for its card");
             continue;
         }
-        let c = caller.get_or_insert_with(crate::store::caller::Caller::load);
+        let c = caller.get_or_insert_with(fleet_store::store::caller::Caller::load);
         // The stamp is how fleet-bench's human_answered_per_day tells a pick taken in the sitting
         // from one the human answered alone (ar-13062).
         if relay::cli_as(env, c, &[id.clone(), rec.to_string()]) == 0 {

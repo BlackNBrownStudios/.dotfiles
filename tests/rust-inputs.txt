@@ -75,7 +75,6 @@
 .local/src/fleet       tests/fixtures/ci-failures-kubelet-exec/
 .local/src/fleet       .local/lib/scratch.sh
 .local/src/fleet       .local/lib/human-ask.sh
-.local/src/fleet       tests/fixtures/requested-tags.tsv
 .local/src/fleet       tests/fixtures/project-relations.json
 .local/src/fleet       tests/fixtures/project-relations.tsv
 .local/src/fleet       tests/fixtures/version-next-ok.tsv
@@ -103,6 +102,14 @@
 .local/src/fleet-base  .local/src/Cargo.toml
 .local/src/fleet-base  .local/src/Cargo.lock
 .local/src/fleet-base  .config/agent-panel/time-use.conf
+.local/src/fleet-store .local/src/Cargo.toml
+.local/src/fleet-store .local/src/Cargo.lock
+.local/src/fleet-store .local/lib/board-keys.sh
+.local/src/fleet-store .local/lib/end-reasons.conf
+.local/src/fleet-store .local/lib/human-ask.sh
+.local/src/fleet-store tests/fixtures/factory/
+.local/src/fleet-store tests/fixtures/requested-tags.tsv
+.local/src/fleet-store .config/fleet-dispatch/kinds.json
 .local/src/fleet       .stow-local-ignore
 .local/src/fleet       .config/inbox-triage/rules/priority-reasons.tsv
 .local/src/fleet       .config/fleet-dispatch/run-types.json
@@ -125,6 +132,7 @@
 .local/src/agent-web    .local/src/clippy.toml
 .local/src/fleet        .local/src/clippy.toml
 .local/src/fleet-base   .local/src/clippy.toml
+.local/src/fleet-store  .local/src/clippy.toml
 .local/src/hub-core     .local/src/clippy.toml
 .local/src/hub-core    .local/src/schedules-sync/schedules_sync/config.py
 .local/src/hub-tui      .local/src/clippy.toml
@@ -140,6 +148,7 @@
 .local/src/agent-web    .local/src/rustfmt.toml
 .local/src/fleet        .local/src/rustfmt.toml
 .local/src/fleet-base   .local/src/rustfmt.toml
+.local/src/fleet-store  .local/src/rustfmt.toml
 .local/src/hub-core     .local/src/rustfmt.toml
 .local/src/hub-tui      .local/src/rustfmt.toml
 .local/src/kblab        .local/src/rustfmt.toml

@@ -174,7 +174,7 @@ fn record_path(unit: &str) -> Result<String, String> {
 
 /// The line for this verb; None when an exec-condition stop leaves nothing to record.
 fn verb_line(verb: &str, unit: &str, service_result: &str, now: i64) -> Option<Value> {
-    let host = crate::hosts::short_name();
+    let host = fleet_store::hosts::short_name();
     let at = fleet_base::clock::utc_z(now);
     Some(match verb {
         "start" => start_line(&at, &host),

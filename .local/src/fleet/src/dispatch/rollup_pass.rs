@@ -14,13 +14,13 @@
 use super::rollup;
 use super::sys::{self, TOOL};
 use crate::ask::sys::{run, Opt};
-use crate::board_keys::{NOTES_ADD_GATED, NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
 use crate::dispatch_constants::{
     DISPATCH_ROLLUP_BOARD, DISPATCH_ROLLUP_DAYS, DISPATCH_ROLLUP_MIN, DISPATCH_ROLLUP_TAGS,
 };
 use fleet_base::call::{emit, say};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::board_keys::{NOTES_ADD_GATED, NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
 use std::io::ErrorKind;
 
 struct Pass {
@@ -78,7 +78,7 @@ fn stamps_of(text: &str) -> Value {
 /// One input's cause lines; Err when it cannot be read, said on stderr.
 fn part(p: &Pass, which: &str, since: &str, stamps: &Value) -> Result<Vec<String>, ()> {
     let got = match which {
-        "causes" => crate::lane_runs::read(&p.lane_runs)
+        "causes" => fleet_store::lane_runs::read(&p.lane_runs)
             .map_err(|e| format!("lane runs: {e}"))
             .and_then(|log| rollup::trainee(&log, since, stamps)),
         "ends" => {
@@ -104,10 +104,10 @@ fn part(p: &Pass, which: &str, since: &str, stamps: &Value) -> Result<Vec<String
 /// pass declares nothing. 1 for FAILED, else 0.
 fn done(dry: bool, verdict: &str, words: &str) -> i32 {
     if !dry {
-        let env = crate::proof::Env::from_env();
+        let env = fleet_store::proof::Env::from_env();
         // outside agentctl there is no runner to report for
         if !env.name.is_empty() {
-            crate::proof::outcome(&env, &env.name.clone(), verdict, words, &[]);
+            fleet_store::proof::outcome(&env, &env.name.clone(), verdict, words, &[]);
         }
     }
     i32::from(verdict == "FAILED")
@@ -231,9 +231,9 @@ fn pass(p: &Pass) -> i32 {
     let f = &p.stamps;
     // Written back below, so an unread file ends the pass; a dry run moves no file aside.
     let read = if p.dry {
-        crate::store::read_back(f)
+        fleet_store::store::read_back(f)
     } else {
-        crate::store::read_or_set_aside(f)
+        fleet_store::store::read_or_set_aside(f)
     };
     let Some(text) = read else {
         return done(

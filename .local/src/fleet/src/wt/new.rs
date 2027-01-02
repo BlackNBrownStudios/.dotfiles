@@ -113,7 +113,7 @@ struct Opts {
 /// Parse `new`'s words; `--server` and `--claude` change the run the rest is given.
 fn parse(run: &mut Run, args: &[&str]) -> Result<Opts, String> {
     let mut o = Opts {
-        dir: crate::env_set("PWD").unwrap_or_else(|| ".".into()),
+        dir: fleet_base::env_set("PWD").unwrap_or_else(|| ".".into()),
         detach: false,
         host: String::new(),
         pin: String::new(),
@@ -300,7 +300,7 @@ fn staged(cmd: &str) -> std::io::Result<(String, String)> {
 /// `WT_NEW_CMD`. `dir` is a path on the worker; `pin` is `--base`, which the worker's own fetch must
 /// reach. Prints the session name the worker printed.
 fn remote(run: &Run, host: &str, dir: &str, pin: &str) -> Result<(), String> {
-    let mut c = Command::new(crate::hosts::host_run());
+    let mut c = Command::new(fleet_store::hosts::host_run());
     let env = format!("WT_NEW_CMD={}", run.new_cmd);
     c.args([host, env.as_str(), "wt", "new", "--detach", "-c", dir]);
     if !pin.is_empty() {
@@ -535,7 +535,7 @@ pub fn pane(run: &Run, main: &str, path: &str, n: &str, kind: &str, cmd: &str, p
     let c = rows::Palette::get();
     let off = c.off;
     println!("{}wt: {what}, fetching and checking out...{off}", c.dim);
-    let shell = crate::env_set("SHELL").unwrap_or_else(|| "/bin/sh".into());
+    let shell = fleet_base::env_set("SHELL").unwrap_or_else(|| "/bin/sh".into());
     let mut sh = Command::new(&shell);
     if prepare(run, main, path, n, kind, pin) {
         println!("{}wt: ready.{off}", c.green);

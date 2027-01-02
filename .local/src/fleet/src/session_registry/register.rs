@@ -7,9 +7,9 @@
 //! hook log's to say: a Stop is never held.
 
 use super::{file, Env};
-use crate::store::text::cut;
 use agent_core::forge::remote::git;
 use fleet_base::json::{self, Value};
+use fleet_store::store::text::cut;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -76,7 +76,7 @@ impl Hook {
             history: config.join("history.jsonl"),
             agentctl: var("AGENTCTL_NAME").unwrap_or_default(),
             harness: var("AGENT_HARNESS").unwrap_or("claude".into()),
-            host: crate::hosts::this_host(),
+            host: fleet_store::hosts::this_host(),
             usage: agent_usage,
         })
     }

@@ -3,8 +3,8 @@
 //! `round`) and its key order, so `--json` reads as it did. The standard, each lane's truth and the
 //! formulas: ~/.local/src/docs/judges.md.
 
-use crate::text::is_space;
 use fleet_base::json::{field as s, group_by, n, num_or_null as opt, sort_by, text as st, Value};
+use fleet_base::text::is_space;
 use std::cmp::Ordering::Equal;
 use std::collections::{BTreeMap, HashMap};
 

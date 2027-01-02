@@ -80,7 +80,7 @@ pub fn pass_order(pass: &Pass, items: &[Value]) -> String {
 /// lanes.yaml (`model-lane trainee`) in TRAINEE_CONF, read once a process so the store ops that read it reuse it;
 /// `{}` (no trainee lane) when it cannot be read.
 pub fn trainee_load(_pass: &mut Pass) -> Result<i32, String> {
-    if crate::env_set("TRAINEE_CONF").is_some() {
+    if fleet_base::env_set("TRAINEE_CONF").is_some() {
         return Ok(0);
     }
     let r = super::sys::read(&["model-lane", "trainee"], None);

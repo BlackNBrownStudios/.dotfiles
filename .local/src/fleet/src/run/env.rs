@@ -58,8 +58,8 @@ impl CallEnv {
     }
 
     /// What the call's outcome is filed under.
-    pub fn proof(&self) -> crate::proof::Env {
-        crate::proof::Env::read(|k| self.get(k))
+    pub fn proof(&self) -> fleet_store::proof::Env {
+        fleet_store::proof::Env::read(|k| self.get(k))
     }
 
     /// `program`, to run with this environment.

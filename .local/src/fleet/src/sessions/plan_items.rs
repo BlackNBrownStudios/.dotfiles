@@ -20,9 +20,9 @@ use super::fills::board_feed;
 use super::git::pass_fill;
 use super::own_prs::inflight_done;
 use super::pass::Pass;
-use crate::links_rules::{gated_rows, joined, open_rows, row_plan};
-use crate::queue::owners::{strip_icase, token, Item};
 use fleet_base::json::{self, Value};
+use fleet_store::links_rules::{gated_rows, joined, open_rows, row_plan};
+use fleet_store::queue::owners::{strip_icase, token, Item};
 
 /// plan_whole_rows: each open board row agent-queue add --plan filed for a whole plan,
 /// as `{slug: <row id>, plan: <its path>}`: dispatch promotes the row into the plan's chain, so until
@@ -266,7 +266,7 @@ fn next_cell(open: &[Open], it: &[Holder]) -> Option<String> {
 /// on (2026-11-14). A holders file or phase list it cannot read names the plan unreadable and
 /// the row blind, and reads "".
 pub fn plan_items(p: &Pass, row: &Row, plj: &str, home: &str) -> String {
-    let (canon, base) = crate::plans::pointer(row.list, home).unwrap_or_else(|| {
+    let (canon, base) = fleet_store::plans::pointer(row.list, home).unwrap_or_else(|| {
         let c = std::fs::canonicalize(row.list)
             .map(|c| c.to_string_lossy().into_owned())
             .unwrap_or_else(|_| row.list.to_string());

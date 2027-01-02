@@ -56,7 +56,7 @@ pub(super) fn desc_bytes(text: &str) -> Option<usize> {
     let v: String = ["description", "when_to_use"]
         .iter()
         .map(|k| match h.get(&Yaml::String((*k).into())) {
-            Some(y) if !falsy(y) => crate::hosts::py_str(y),
+            Some(y) if !falsy(y) => fleet_store::hosts::py_str(y),
             _ => String::new(),
         })
         .collect();

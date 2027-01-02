@@ -7,8 +7,8 @@
 use super::io::{self, Cache};
 use super::{chain_run, conf, room};
 use crate::bench::board::{self, Reads};
-use crate::links_rules::Owners;
 use fleet_base::json::{self, Value};
+use fleet_store::links_rules::Owners;
 use std::path::Path;
 
 const USAGE: &str = "usage: fleet-bench board [--json] [--vs FILE] [--oldest N] | --tree";

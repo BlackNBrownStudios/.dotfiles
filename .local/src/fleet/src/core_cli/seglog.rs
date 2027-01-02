@@ -77,7 +77,7 @@ fn adopt(path: &Path, log: &Log, host: &str, watches: &Path) -> std::io::Result<
 
 fn act(verb: &str, path: &str) -> std::io::Result<()> {
     let log = Log::at(Path::new(path))?;
-    let host = crate::hosts::this_host;
+    let host = fleet_store::hosts::this_host;
     match verb {
         "append" => {
             let mut text = Vec::new();

@@ -10,7 +10,7 @@ load 'common'
 # repo's files stay untouched. LAND runs the binary. No test writes the binary, so it is the run's one shared copy
 # (sandbox_share_built): a copy each test left 173 MB in unit 13/24's /tmp (merge_group run 52858537367, ar-12630).
 land_copy() {
-  mkdir -p "$SANDBOX/land/src/fleet/src/queue" "$SANDBOX/land/src/target/release"
+  mkdir -p "$SANDBOX/land/src/fleet/src" "$SANDBOX/land/src/fleet-store/src/queue" "$SANDBOX/land/src/target/release"
   cp -r "$REPO_ROOT/.local/src/fleet/src/land" "$SANDBOX/land/src/fleet/src/"
   LAND="$SANDBOX/land/src/target/release/agent-land"
   sandbox_share_built "$REPO_ROOT/.local/bin/agent-land" "$LAND"
@@ -23,7 +23,7 @@ land_copy() {
 moved_at_merge() {
   mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.main"
   gh_script <<EOF
-[ "\$1 \$2" != 'pr merge' ] || echo '// moved' >>"$SANDBOX/land/src/fleet/src/queue/moved.rs"
+[ "\$1 \$2" != 'pr merge' ] || echo '// moved' >>"$SANDBOX/land/src/fleet-store/src/queue/moved.rs"
 . "\$NOTES_FIXTURE/gh.main"
 EOF
 }
@@ -52,7 +52,7 @@ moved_at_checks() {
   gh_script <<EOF
 if [ "\$1 \$2" = 'pr checks' ] && [ ! -e "$SANDBOX/checks.moved" ]; then
   : >"$SANDBOX/checks.moved"
-  echo '// moved' >>"$SANDBOX/land/src/fleet/src/queue/moved.rs"
+  echo '// moved' >>"$SANDBOX/land/src/fleet-store/src/queue/moved.rs"
 fi
 . "\$NOTES_FIXTURE/gh.main"
 EOF

@@ -9,9 +9,9 @@
 
 use super::{colon_list, Confs, TOOL};
 use crate::prompt::{blob_sha, expand};
-use crate::said::say;
-use crate::text::{cat, or_none};
 use fleet_base::ere::Ere;
+use fleet_base::said::say;
+use fleet_base::text::{cat, or_none};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 

@@ -134,7 +134,7 @@ fn key(name: &str) -> Result<String, String> {
 }
 
 fn rbw_ready() -> Result<(), String> {
-    if crate::which("rbw").is_none() {
+    if fleet_base::which("rbw").is_none() {
         return Err("rbw is not installed".into());
     }
     let mut c = tags::probe("rbw");

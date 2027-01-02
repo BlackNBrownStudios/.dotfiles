@@ -8,9 +8,9 @@ use std::process::{Command, Stdio};
 
 use super::feed::args;
 use super::Ctx;
-use crate::queue::planfollow::{follow, store_plans, Rows};
 use fleet_base::ere::Ere;
 use fleet_base::json::{text_at, Value};
+use fleet_store::queue::planfollow::{follow, store_plans, Rows};
 
 /// `follow-renumbered MERGE...`: follow the renumbers the merges named.
 pub(super) fn follow_named(ctx: &Ctx, merges: &[&str]) -> i32 {
@@ -33,10 +33,10 @@ impl Here {
     fn find() -> Here {
         // Under systemd the login PATH is absent, as for notify.
         let home = format!("{}/.local/bin/agent-queue", fleet_base::var("HOME"));
-        let aq = crate::which("agent-queue").unwrap_or_else(|| home.into());
+        let aq = fleet_base::which("agent-queue").unwrap_or_else(|| home.into());
         Here {
             aq: agent_core::paths::executable(&aq).then_some(aq),
-            plans: crate::planlinks::store().into(),
+            plans: fleet_store::planlinks::store().into(),
         }
     }
 }

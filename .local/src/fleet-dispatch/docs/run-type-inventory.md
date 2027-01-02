@@ -105,7 +105,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 
 | File | Function | Kind | What it decides | Field | Phase |
 |---|---|---|---|---|---|
-| `.local/src/fleet/src/queue/setlink.rs` | `(top)` | name | SETTABLE lists agent, model and routed as plain item fields | - | keep |
+| `.local/src/fleet-store/src/queue/setlink.rs` | `(top)` | name | SETTABLE lists agent, model and routed as plain item fields | - | keep |
 | `.local/src/fleet/src/agentctl/list.rs` | `json_row` | branch | a codex harness with no source takes the codex source | harnesses | keep |
 | `.local/src/fleet/src/session_outcomes/inputs/metrics.rs` | `row_metrics` | branch | codex and agy rows keep their metrics | end_classifier | ar-3981 |
 | `.local/src/fleet/src/session_outcomes/push/gateway.rs` | `on_gateway` | branch | prices a non-claude item at the gateway | harnesses | keep |
@@ -125,13 +125,13 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/session_outcomes/headless/agy.rs` | `rows` | owner | the outcome rows of agy runs | end_classifier | ar-3981 |
 | `.local/src/fleet/src/session_outcomes/headless/codex.rs` | `rows` | owner | the outcome rows of Codex rollouts | end_classifier | ar-3981 |
 | `.local/src/fleet/src/session_outcomes/headless/opencode.rs` | `rows` | owner | the outcome rows of opencode sessions, read from session_v2 | end_classifier | ar-3981 |
-| `.local/src/fleet/src/queue/addsteps.rs` | `admit` | branch | a trainee or auto item is outside the daily intake cap | item_match | keep |
-| `.local/src/fleet/src/queue/add.rs` | `from_known` | name | --from names trainee as an origin | item_match | keep |
-| `.local/src/fleet/src/queue/addrun.rs` | `story` | name | a trainee item needs no story | item_match | keep |
-| `.local/src/fleet/src/queue/add.rs` | `parse` | default | an item's agent defaults to claude | default | keep |
-| `.local/src/fleet/src/queue/admit.rs` | `board_hold` | branch | a trainee item waits on no gate | item_match | keep |
-| `.local/src/fleet/src/queue/admit.rs` | `row_guard` | branch | --row refuses a trainee origin | item_match | keep |
-| `.local/src/fleet/src/queue/handverbs.rs` | `claim_locked` | branch | a claim by a claude item records its account, another harness's does not | default | keep |
+| `.local/src/fleet-store/src/queue/addsteps.rs` | `admit` | branch | a trainee or auto item is outside the daily intake cap | item_match | keep |
+| `.local/src/fleet-store/src/queue/add.rs` | `from_known` | name | --from names trainee as an origin | item_match | keep |
+| `.local/src/fleet-store/src/queue/addrun.rs` | `story` | name | a trainee item needs no story | item_match | keep |
+| `.local/src/fleet-store/src/queue/add.rs` | `parse` | default | an item's agent defaults to claude | default | keep |
+| `.local/src/fleet-store/src/queue/admit.rs` | `board_hold` | branch | a trainee item waits on no gate | item_match | keep |
+| `.local/src/fleet-store/src/queue/admit.rs` | `row_guard` | branch | --row refuses a trainee origin | item_match | keep |
+| `.local/src/fleet-store/src/queue/handverbs.rs` | `claim_locked` | branch | a claim by a claude item records its account, another harness's does not | default | keep |
 | `.local/src/fleet/src/run/mod.rs` | `run` | branch | a call context outside claude needs a role | - | keep |
 | `.local/src/fleet/src/run/role.rs` | `family_of` | name | a model id with codex or luna is the openai family | - | keep |
 | `.local/src/fleet/src/run/route.rs` | `apply` | branch | an openai-native route is the Codex CLI's own login | harnesses | keep |

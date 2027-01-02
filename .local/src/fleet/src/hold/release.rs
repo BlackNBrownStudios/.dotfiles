@@ -37,7 +37,7 @@ fn human_release(
     Ok(Some(if ctx.in_session() {
         format!(
             " (on the human's words: {})",
-            crate::store::text::cut(quote, 200)
+            fleet_store::store::text::cut(quote, 200)
         )
     } else {
         " (--by human, outside any session)".to_string()
@@ -153,8 +153,8 @@ fn released(ctx: &Ctx, resource: &str, reason: &str, note: &str) {
     // when another machine holds the fleet lease, have it pull the release (a kick skips itself
     // off the holder).
     crate::ask::sys::dispatch_release_wake(&format!("agent-hold release {resource}"));
-    if crate::store::shared(&ctx.root) {
-        crate::wake_signal::release_holder();
+    if fleet_store::store::shared(&ctx.root) {
+        fleet_store::wake_signal::release_holder();
     }
     notify(&["clear", "-i", &format!("hold:{resource}")]);
     notify(&[
@@ -204,7 +204,7 @@ fn end_hold(f: &Path, resource: &str, was: &str, note: &str) -> Option<String> {
             ));
         }
     }
-    let _ = crate::store::set::locked(f, false, || match std::fs::remove_file(f) {
+    let _ = fleet_store::store::set::locked(f, false, || match std::fs::remove_file(f) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     });

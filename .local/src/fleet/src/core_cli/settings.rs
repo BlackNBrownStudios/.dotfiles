@@ -153,10 +153,10 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
             let envs: Vec<&str> = s.conf_envs().into_iter().filter(|e| env_name(e)).collect();
             Answer::text(format!(
                 "SETTINGS_OVERRIDES={}\nSETTINGS_HISTORY={}\n_SETTINGS_ENVS={}\nSETTINGS_AGENT_ENV={}\nSETTINGS_STALE_DAYS={}\n",
-                crate::quoted(&paths.overrides.display().to_string()),
-                crate::quoted(&paths.history().display().to_string()),
-                crate::quoted(&envs.join(" ")),
-                crate::quoted(&settings::AGENT_ENV.join(" ")),
+                fleet_base::quoted(&paths.overrides.display().to_string()),
+                fleet_base::quoted(&paths.history().display().to_string()),
+                fleet_base::quoted(&envs.join(" ")),
+                fleet_base::quoted(&settings::AGENT_ENV.join(" ")),
                 stale_days().unwrap_or(STALE_DAYS)
             ))
         }
@@ -220,8 +220,8 @@ mod tests {
 
     #[test]
     fn a_shell_word_survives_its_quotes_and_an_env_name_is_checked() {
-        assert_eq!(crate::quoted("a b"), "'a b'");
-        assert_eq!(crate::quoted("it's"), r"'it'\''s'");
+        assert_eq!(fleet_base::quoted("a b"), "'a b'");
+        assert_eq!(fleet_base::quoted("it's"), r"'it'\''s'");
         assert!(super::env_name("CLAUDE_ACCT_PACE_CONF"));
         assert!(!super::env_name("a; rm") && !super::env_name("") && !super::env_name("1A"));
     }

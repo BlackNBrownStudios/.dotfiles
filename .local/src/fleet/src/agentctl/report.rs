@@ -14,7 +14,7 @@
 //! `<state>/runs.jsonl`, one line per finished run with its byte range in the shared logs.
 
 use super::{liveness, read_trim, Env};
-use crate::proof;
+use fleet_store::proof;
 use std::fs::{self, File, OpenOptions};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -116,7 +116,7 @@ fn status_write(env: &Env, name: &str, kvs: &[String], publish_async: bool) -> R
     fs::create_dir_all(&dir).map_err(|_| format!("cannot create {}", dir.display()))?;
     let f = dir.join("status");
     let text = merge(
-        &crate::store::read_or_set_aside(&f)
+        &fleet_store::store::read_or_set_aside(&f)
             .ok_or_else(|| format!("cannot read {}", f.display()))?,
         kvs,
         fleet_base::clock::now(),
@@ -133,10 +133,10 @@ fn status_write(env: &Env, name: &str, kvs: &[String], publish_async: bool) -> R
 /// ExecStopPost the whole publish is bounded by `AGENTCTL_MQTT_BUDGET` (5s) rather than killed with the
 /// cgroup (ar-5068, ar-8477).
 fn publish(name: &str, background: bool) {
-    let Some(bin) = crate::which("agent-mqtt-publish") else {
+    let Some(bin) = fleet_base::which("agent-mqtt-publish") else {
         return;
     };
-    let budget = crate::env_set("AGENTCTL_MQTT_BUDGET").unwrap_or_else(|| "5".into());
+    let budget = fleet_base::env_set("AGENTCTL_MQTT_BUDGET").unwrap_or_else(|| "5".into());
     let mut cmd = Command::new("timeout");
     cmd.args(["-k", "1", &budget])
         .arg(bin)
@@ -426,7 +426,7 @@ pub(crate) fn report(env: &Env, args: &[String]) -> i32 {
     }
     if freed {
         // Last, after the arguments are gone and the status is written: the kick starts the next job.
-        crate::wake_signal::wake(&format!(
+        fleet_store::wake_signal::wake(&format!(
             "{name} stopped: its runner is free for the next queued job"
         ));
     }

@@ -15,9 +15,9 @@ use super::review::map_file;
 use super::{conf, io, reads};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, prs, prs_view};
-use crate::queue::board as qboard;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::board as qboard;
 use std::time::Instant;
 
 const USAGE: &str =
@@ -304,7 +304,7 @@ fn off_repos(prs: &[Value]) -> Result<Vec<String>, String> {
         (r.code, r.out.trim().to_string())
     };
     let mut machine =
-        crate::machine::Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
+        fleet_store::machine::Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
     Ok(names
         .into_iter()
         .filter(|repo| {
@@ -358,7 +358,7 @@ fn returned_items(cache: &io::Cache, t: i64, lim: &Value) -> Result<Vec<Value>, 
     let at = |i: &Value, k: &str| i.at(k).as_str().unwrap_or("").to_owned();
     let mut back: Vec<Value> = board::values_in(&done, "the done queue items")?
         .into_iter()
-        .filter(|i| crate::queue::returned::returned(i) && at(i, "row").contains(':'))
+        .filter(|i| fleet_store::queue::returned::returned(i) && at(i, "row").contains(':'))
         .collect();
     let mut open: Vec<String> = Vec::new();
     let mut profiles: Vec<String> = back.iter().map(|i| at(i, "profile")).collect();
@@ -455,17 +455,17 @@ fn mark_approval_asks(items: &mut [Value], asks: &[Pending]) {
 /// parked-PR owner judges it (queue::hold::resource_held): that owner leaves its PR parked with no lander
 /// until the hold frees, so the PR waits on the hold, not an agent (`prs::orphan`, ar-12197).
 fn held(items: &mut [Value]) {
-    let bin = crate::stage_hold::HOLD_BIN;
+    let bin = fleet_store::stage_hold::HOLD_BIN;
     for i in items.iter_mut() {
         let tags = i.str_at("tags").to_string();
         if i.at("state").as_str() != Some("review")
             || !tags
                 .split_whitespace()
-                .any(|t| crate::queue::gatetag::hold_res(t).is_some())
+                .any(|t| fleet_store::queue::gatetag::hold_res(t).is_some())
         {
             continue;
         }
-        if let Some(why) = crate::queue::hold::resource_held(bin, &tags, i.str_at("file")) {
+        if let Some(why) = fleet_store::queue::hold::resource_held(bin, &tags, i.str_at("file")) {
             i.put("held", Value::Str(why));
         }
     }

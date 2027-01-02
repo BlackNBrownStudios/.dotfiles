@@ -25,10 +25,10 @@ const GUARD_STALE: Duration = Duration::from_secs(60);
 
 /// Where locks and slot claims live: `WT_LOCK_DIR`, else `$XDG_STATE_HOME/wt`.
 pub(crate) fn lock_dir() -> PathBuf {
-    crate::env_set("WT_LOCK_DIR").map_or_else(
+    fleet_base::env_set("WT_LOCK_DIR").map_or_else(
         || {
             PathBuf::from(
-                crate::env_set("XDG_STATE_HOME")
+                fleet_base::env_set("XDG_STATE_HOME")
                     .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME"))),
             )
             .join("wt")
@@ -56,7 +56,7 @@ fn holder(link: &Path) -> String {
 
 /// Take the lock at `path` as pid `me`, waiting up to `WT_LOCK_WAIT` seconds while a live process holds it.
 pub fn lock(path: &Path, me: &str) -> bool {
-    let wait = crate::env_set("WT_LOCK_WAIT")
+    let wait = fleet_base::env_set("WT_LOCK_WAIT")
         .and_then(|w| w.parse().ok())
         .unwrap_or(LOCK_WAIT_SECS);
     let end = Instant::now() + Duration::from_secs(wait);

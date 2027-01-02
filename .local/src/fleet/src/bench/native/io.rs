@@ -199,4 +199,4 @@ pub fn s(x: impl ToString) -> String {
     x.to_string()
 }
 
-pub(crate) use crate::stream::out_text as out;
+pub(crate) use fleet_base::stream::out_text as out;

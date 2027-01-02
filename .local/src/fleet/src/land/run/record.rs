@@ -7,10 +7,10 @@ use super::{Gate, Land};
 use crate::land::gate::ctx::{opt, run};
 use crate::land::gate::fail;
 use crate::land::plumb::lastline;
-use crate::plans;
-use crate::queue::rowverbs::row_id as is_row_id;
-use crate::queue::writers::row_id;
 use fleet_base::json::{self, Value};
+use fleet_store::plans;
+use fleet_store::queue::rowverbs::row_id as is_row_id;
+use fleet_store::queue::writers::row_id;
 
 /// How far back a returned item of a row is looked for.
 const RETURNED_DAYS: &str = "30d"; // mechanism: a stranded PR is adopted within days of its item's return

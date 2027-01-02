@@ -145,15 +145,15 @@ impl Knobs {
         Knobs {
             budget_stale_s: crate::env_i64("GH_BUDGET_STALE_S", 30),
             retry_tries: crate::env_i64("GH_RETRY_TRIES", 4),
-            retry_err: crate::var_or("GH_RETRY_ERR", RETRY_ERR),
+            retry_err: fleet_base::var_or("GH_RETRY_ERR", RETRY_ERR),
             retry_base_s: crate::env_i64("GH_RETRY_BASE_S", 2),
             retry_cap_s: crate::env_i64("GH_RETRY_CAP_S", 10),
-            rate_err: crate::var_or("GH_RATE_ERR", RATE_ERR),
+            rate_err: fleet_base::var_or("GH_RATE_ERR", RATE_ERR),
             rate_tries: crate::env_i64("GH_RATE_TRIES", 3),
             rate_pause_s: crate::env_i64("GH_RATE_PAUSE_S", 60),
             rate_wait_cap_s: crate::env_i64("GH_RATE_WAIT_CAP_S", 3600),
             rate_jitter_s: crate::env_i64("GH_RATE_JITTER_S", 20),
-            reserve_callers: crate::var_or("GH_RESERVE_CALLERS", RESERVE_CALLERS),
+            reserve_callers: fleet_base::var_or("GH_RESERVE_CALLERS", RESERVE_CALLERS),
         }
     }
 }
@@ -586,7 +586,7 @@ impl Gh {
         }
         match ran {
             Ok(o) => Ran {
-                rc: crate::rc_of(o.status),
+                rc: fleet_base::rc_of(o.status),
                 out: cap_out.then_some(o.stdout),
                 err: cap_err.then_some(o.stderr),
             },
@@ -637,7 +637,7 @@ impl Gh {
             .map(|c| if c == '\t' || c == '\n' { ' ' } else { c }) // a tab in an argument would add a field to the row
             .take(160)
             .collect();
-        let item = crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_else(|| "-".into());
+        let item = fleet_base::env_set("AGENT_QUEUE_ITEM").unwrap_or_else(|| "-".into());
         let row = format!(
             "{}\t{}\t{rc}\t{}\t{item}\t{what}\t{}\n",
             now(),
@@ -676,7 +676,7 @@ impl Gh {
         // GH_BUDGET_RESERVE (lib/gh-budget.sh, its one home, shared with fleet-assess): calls left
         // under which a read waits for the reset; the env wins, for a test. A value that is not a
         // number defers nothing, and says why on stderr.
-        let reserve = crate::env_set("GH_BUDGET_RESERVE")
+        let reserve = fleet_base::env_set("GH_BUDGET_RESERVE")
             .unwrap_or_else(agent_core::shlib::gh_budget_reserve);
         let Some(reserve) = crate::count(&reserve) else {
             eprintln!("gh: GH_BUDGET_RESERVE is not a whole number; no read waits for the reset");
@@ -820,7 +820,7 @@ impl Gh {
     /// Prints the answer another process fetched as young as GH_SHARE_S allows, or takes the slot to keep this one in.
     /// A terminal's gh prints its own colors, which no other caller wants, so it never shares.
     fn shared(&mut self) -> bool {
-        let max_age = crate::env_set(SHARE_ENV).and_then(|s| crate::count(&s));
+        let max_age = fleet_base::env_set(SHARE_ENV).and_then(|s| crate::count(&s));
         if self.stdout_tty {
             return false;
         }
@@ -1106,7 +1106,7 @@ fn sandboxed(home: &str) -> Option<String> {
 
 /// The real gh: GH_REAL, refused when it is this wrapper, else the first gh on PATH that is not a copy of it.
 fn real_gh(me: &Me) -> Option<String> {
-    if let Some(r) = crate::env_set("GH_REAL") {
+    if let Some(r) = fleet_base::env_set("GH_REAL") {
         me.refuse(&r);
         return Some(r);
     }
@@ -1129,10 +1129,10 @@ pub(crate) fn user_left(dir: &Path) -> Option<Left> {
 
 /// GH_CALLS_DIR, else gh-calls under XDG_STATE_HOME or HOME's .local/state: where the wrapper keeps its log and marks.
 fn calls_dir_of(home: &str) -> PathBuf {
-    crate::env_set("GH_CALLS_DIR")
+    fleet_base::env_set("GH_CALLS_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            crate::env_set("XDG_STATE_HOME")
+            fleet_base::env_set("XDG_STATE_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(format!("{home}/.local/state")))
                 .join("gh-calls")
@@ -1148,9 +1148,9 @@ pub fn main() -> i32 {
     // read before any capture of ours: a routed `gh api` writes to a pipe
     let stdout_tty = std::io::stdout().is_terminal();
     let me = Me::new();
-    if crate::env_set("GH_WRAPPED").is_some() {
+    if fleet_base::env_set("GH_WRAPPED").is_some() {
         // a gh that gh itself started: already counted
-        let Some(real) = crate::env_set("GH_REAL") else {
+        let Some(real) = fleet_base::env_set("GH_REAL") else {
             eprintln!("gh: GH_REAL: parameter null or not set");
             return 1;
         };
@@ -1194,7 +1194,7 @@ pub fn main() -> i32 {
 
 fn run(gh: &mut Gh) -> i32 {
     let (mut owner, mut okey, mut abkt) = (String::new(), String::new(), String::new());
-    if crate::env_set("GH_TOKEN").is_some() || crate::env_set("GITHUB_TOKEN").is_some() {
+    if fleet_base::env_set("GH_TOKEN").is_some() || fleet_base::env_set("GITHUB_TOKEN").is_some() {
         gh.bucket = "env".into();
     } else if gh.shared() {
         gh.exit(0);

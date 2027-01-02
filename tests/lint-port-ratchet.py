@@ -7,7 +7,7 @@
 Four counts, read from the tracked tree at head and at REV (tests/lint.sh passes its rule-5 base: a PR's
 merge commit's first parent in CI, else the merge base with origin/main):
 
-- bridge: in the fleet crates (.local/src/fleet/src and .local/src/fleet-base/src, not a test file or module by .local/lib/rust_tests.py),
+- bridge: in the fleet crates (.local/src/fleet/src, .local/src/fleet-store/src and .local/src/fleet-base/src, not a test file or module by .local/lib/rust_tests.py),
   a shell script that sources its `$0`/`$1` (`. "$1" && fn`), or a bash file named in a string literal
   (LIB_LITERAL): where Rust crosses into a bash lib, or runs a bash script. Counted per lib (its
   basename), and per crate file for a sourcing script whose lib comes from elsewhere.
@@ -97,7 +97,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 from dotfiles_tree import is_shell  # noqa: E402
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
-CRATE = (".local/src/fleet/src/", ".local/src/fleet-base/src/")
+CRATE = (".local/src/fleet/src/", ".local/src/fleet-store/src/", ".local/src/fleet-base/src/")
 TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench", "judge-eval",
          "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd", "agentctl-session-outcomes",
          "day-log")

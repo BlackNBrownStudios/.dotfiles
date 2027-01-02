@@ -18,12 +18,12 @@ use super::pass::{
 use super::restorepull::fill_day;
 use super::switch::{host_free, load_gates, Pass};
 use super::{runnow, sys, verbs};
-use crate::wake_signal::{
-    invocation, kick_unit_start, wake_mtime, wake_note, wake_unread, wake_words,
-};
 use agent_core::files::{flock_polled, report_write, Mode};
 use fleet_base::call::say;
 use fleet_base::json::Value;
+use fleet_store::wake_signal::{
+    invocation, kick_unit_start, wake_mtime, wake_note, wake_unread, wake_words,
+};
 use std::fs::{File, OpenOptions};
 use std::path::Path;
 
@@ -35,13 +35,13 @@ const KICK_WAIT_S: u64 = 120; // mechanism: the bash's default; measured: kick p
 const KICK_ROUNDS: i64 = 3; // mechanism: a bound on rounds for wakes systemd merged; the unit's rewake reads one past it
 
 fn kick_wait_s() -> u64 {
-    crate::env_set("KICK_WAIT_S")
+    fleet_base::env_set("KICK_WAIT_S")
         .and_then(|v| v.parse().ok())
         .unwrap_or(KICK_WAIT_S)
 }
 
 fn kick_rounds() -> i64 {
-    crate::env_set("KICK_ROUNDS")
+    fleet_base::env_set("KICK_ROUNDS")
         .and_then(|v| v.parse().ok())
         .unwrap_or(KICK_ROUNDS)
         .max(1)

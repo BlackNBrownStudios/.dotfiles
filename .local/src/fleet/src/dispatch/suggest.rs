@@ -7,11 +7,11 @@
 //! suggest [-- --json | -- --write F]   stdin `gates GS GS idle`; a line a row, JSON lines under --json, or those lines written whole to F (the candidates snapshot)
 
 use super::{board, candidates, rowfacts, sys, verbs};
-use crate::board_keys::{kpi_board, BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 use crate::triage_files;
 use fleet_base::call::{emit, say, Call};
 use fleet_base::ere::{has_word, Ere};
 use fleet_base::json::{self, field, Value};
+use fleet_store::board_keys::{kpi_board, BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::SystemTime;

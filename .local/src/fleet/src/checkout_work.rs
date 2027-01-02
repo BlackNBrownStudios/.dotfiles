@@ -3,9 +3,9 @@
 //! (`dirty_paths`). One home for the rule: fleet-sessions reads it in process (sessions/gitfacts.rs,
 //! handed.rs, held.rs), and so does a fleet worker's panel (sessions/worker_panel.rs).
 
-use crate::queue::planscan::realpath_m;
 use agent_core::cmd::stdout_of;
 use agent_core::forge::remote::{git, git_cmd};
+use fleet_store::queue::planscan::realpath_m;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};

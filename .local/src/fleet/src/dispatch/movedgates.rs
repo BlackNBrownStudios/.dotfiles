@@ -10,10 +10,10 @@ use super::closers::{self, BoardRow};
 use super::key_text;
 use super::sys::{self, TOOL};
 use crate::ask::sys::Opt;
-use crate::links_rules::open_rows;
 use fleet_base::call::say;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
+use fleet_store::links_rules::open_rows;
 use std::collections::{HashMap, HashSet};
 
 /// Each dead row with the open rows its work went to, for the row `gated` that waits on them, in the

@@ -15,9 +15,9 @@ use super::conf;
 use super::io::{self, Cache};
 use super::reads;
 use crate::bench::{chain, orphans};
-use crate::links_rules::{self, Owners};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::links_rules::{self, Owners};
 use std::fs;
 use std::path::{Path, PathBuf};
 

@@ -7,9 +7,9 @@ use super::super::collect::text_of;
 use super::super::views::{self, str_val};
 use super::lease_held;
 use crate::ask::sys::{self, Opt};
-use crate::quoted;
 use fleet_base::json::{self, Value};
 use fleet_base::promtext::{gauge, Series};
+use fleet_base::quoted;
 use fleet_base::signals;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -350,7 +350,7 @@ const MARK_SECS: u64 = 10; // mechanism: a bound under that lock wait
 /// other machine can reach them, and its own tick is skipped. A worker that does not answer keeps
 /// its last file, which ages out.
 fn workers(state: &Path, doc: &Value, roster: &str) {
-    let me = crate::hosts::this_host();
+    let me = fleet_store::hosts::this_host();
     let names = reached(&json::values(roster), doc, &me);
     std::thread::scope(|s| {
         for name in &names {

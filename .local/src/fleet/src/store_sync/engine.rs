@@ -83,20 +83,21 @@ type Layout = (
 /// Where the store `name` lives on this machine.
 fn layout(name: &str, home: &Path) -> R<Layout> {
     let key = |k: &str| {
-        crate::env_set("STORE_SYNC_SSH_KEY")
+        fleet_base::env_set("STORE_SYNC_SSH_KEY")
             .unwrap_or_else(|| home.join(".ssh").join(k).to_string_lossy().into_owned())
     };
     match name {
         "agent" => {
             let s = agent_core::store::root();
-            let conf = crate::env_set("STORE_SYNC_CONF")
+            let conf = fleet_base::env_set("STORE_SYNC_CONF")
                 .map_or_else(|| home.join(".config/agentctl/store.env"), PathBuf::from);
             let now = AGENT_NOW.iter().map(|p| p.to_string()).collect();
             let sd = s.join(".sync");
             Ok((s, sd, Some(conf), key("id_agent_sync"), now, vec![]))
         }
         "notes" => {
-            let s = crate::env_set("NOTES_DIR").map_or_else(|| home.join(".notes"), PathBuf::from);
+            let s =
+                fleet_base::env_set("NOTES_DIR").map_or_else(|| home.join(".notes"), PathBuf::from);
             let state = home.join(".local/state/notes");
             let locks = NOTES_LOCKS
                 .iter()
@@ -155,7 +156,7 @@ impl Run {
         let ctx = Ctx {
             store,
             sync_dir,
-            host: crate::hosts::short_name(),
+            host: fleet_store::hosts::short_name(),
             name: name.into(),
         };
         Ok(Run {
@@ -249,7 +250,7 @@ impl Run {
     /// login PATH is absent, hence the fallback.
     pub fn notify(&self, prio: &str, msg: &str) {
         let home = Path::new(&fleet_base::var("HOME")).join(".local/bin/agent-notify");
-        let n = crate::which("agent-notify").unwrap_or(home);
+        let n = fleet_base::which("agent-notify").unwrap_or(home);
         if !agent_core::paths::executable(&n) {
             return;
         }

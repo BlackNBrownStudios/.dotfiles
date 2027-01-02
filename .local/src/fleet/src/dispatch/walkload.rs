@@ -34,7 +34,7 @@ pub struct Gates {
 /// The hold tool load_gates reads scopes from: `$DISPATCH_AGENT_HOLD`, else this checkout's agent-hold.
 pub fn hold() -> Result<String, String> {
     // set-by: a test or a hand run names another agent-hold
-    crate::env_set("DISPATCH_AGENT_HOLD")
+    fleet_base::env_set("DISPATCH_AGENT_HOLD")
         .or_else(|| {
             let bin = fleet_base::checkout::local().ok()?.join("bin/agent-hold");
             Some(bin.to_string_lossy().into_owned())

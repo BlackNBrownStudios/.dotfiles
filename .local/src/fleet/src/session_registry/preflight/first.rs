@@ -185,7 +185,7 @@ impl Hint {
 /// in a week). Only core/ pages and the project's own count. Tuning: knowledge-hint.conf beside the
 /// shared hooks; without it, no hint. A failed or slow kblab call names nothing and says so.
 fn hub_pages(c: &Ctx, query: &str) -> String {
-    let conf = crate::env_set("KNOWLEDGE_HINT_CONF")
+    let conf = fleet_base::env_set("KNOWLEDGE_HINT_CONF")
         .map_or_else(|| c.hooks.join("knowledge-hint.conf"), Into::into);
     if !conf.is_file() {
         return String::new();

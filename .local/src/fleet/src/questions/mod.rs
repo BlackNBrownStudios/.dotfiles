@@ -51,12 +51,12 @@ pub fn cli(args: &[String]) -> i32 {
         ["rows", ..] => {
             let st = State::from_env();
             st.rows_build();
-            crate::out(&st.parked_filter(&st.rows_saved()));
+            fleet_base::out(&st.parked_filter(&st.rows_saved()));
             return 0;
         }
         ["saved", ..] => {
             let st = State::from_env();
-            crate::out(&st.parked_filter(&st.rows_saved()));
+            fleet_base::out(&st.parked_filter(&st.rows_saved()));
             return 0;
         }
         ["count", ..] => {
@@ -81,7 +81,7 @@ pub fn cli(args: &[String]) -> i32 {
     };
     match out {
         Ok(s) => {
-            crate::out(&s);
+            fleet_base::out(&s);
             0
         }
         Err(e) => {
@@ -94,7 +94,7 @@ pub fn cli(args: &[String]) -> i32 {
 /// kblab, the asks' front: `$QUESTIONS_KBLAB`, else the deployed one.
 fn kblab() -> Command {
     let home = fleet_base::var("HOME");
-    Command::new(crate::var_or(
+    Command::new(fleet_base::var_or(
         "QUESTIONS_KBLAB",
         &format!("{home}/.local/bin/kblab"),
     ))
@@ -102,17 +102,17 @@ fn kblab() -> Command {
 
 /// fleet-sessions' state document: a worker host's sessions, which no local read can see.
 fn state_file() -> PathBuf {
-    if let Some(f) = crate::env_set("FLEET_STATE_FILE") {
+    if let Some(f) = fleet_base::env_set("FLEET_STATE_FILE") {
         return f.into();
     }
-    let base = crate::env_set("XDG_STATE_HOME")
+    let base = fleet_base::env_set("XDG_STATE_HOME")
         .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
     PathBuf::from(base).join("fleet/state.json")
 }
 
 /// Home's Needs you count, from hub-figure's cache so a bar that ticks every 3 s starts no hub per tick.
 fn needs() -> String {
-    let mut cmd = Command::new(crate::var_or("QUESTIONS_NEEDS", "hub-figure"));
+    let mut cmd = Command::new(fleet_base::var_or("QUESTIONS_NEEDS", "hub-figure"));
     cmd.arg("needs_headline").stderr(Stdio::null());
     let (_, out) = fleet_base::code_and_out(&mut cmd);
     let n = out.trim_end_matches('\n');
@@ -207,7 +207,10 @@ fn run_err(mut cmd: Command, both: bool) -> (i32, String) {
                 t.push_str(&String::from_utf8_lossy(&o.stdout));
             }
             t.push_str(&String::from_utf8_lossy(&o.stderr));
-            (crate::rc_of(o.status), t.trim_end_matches('\n').to_string())
+            (
+                fleet_base::rc_of(o.status),
+                t.trim_end_matches('\n').to_string(),
+            )
         }
         Err(e) => (127, e.to_string()),
     }
@@ -249,8 +252,8 @@ struct State {
 impl State {
     fn from_env() -> State {
         State {
-            file: crate::env_set("QUESTIONS_STATE").map(PathBuf::from),
-            parked: crate::env_set("QUESTIONS_PARKED").map(PathBuf::from),
+            file: fleet_base::env_set("QUESTIONS_STATE").map(PathBuf::from),
+            parked: fleet_base::env_set("QUESTIONS_PARKED").map(PathBuf::from),
             bg: false,
             answered: fleet_base::var("QUESTIONS_ANSWERED"),
             me: panel::me(PANEL),
@@ -341,7 +344,7 @@ impl State {
         let mut out = String::new();
         let mut mode = String::new();
         if !self.bg {
-            if let (Some(jump), Some(pos)) = (self.side("jump"), crate::env_set("FZF_POS")) {
+            if let (Some(jump), Some(pos)) = (self.side("jump"), fleet_base::env_set("FZF_POS")) {
                 // lossy: only where the cursor lands after the reload
                 let _ = std::fs::write(jump, format!("{pos}\n"));
             }
@@ -867,13 +870,13 @@ fn card(args: &[&str]) -> i32 {
             if fleet_base::succeeds(&mut cmd) {
                 return 0;
             }
-            crate::out(&prompt_card(t));
+            fleet_base::out(&prompt_card(t));
             0
         }
         None => {
             let mut cmd = kblab();
             cmd.arg("ask").arg("show").args(args);
-            fleet_base::status(&mut cmd).map_or(127, crate::rc_of)
+            fleet_base::status(&mut cmd).map_or(127, fleet_base::rc_of)
         }
     }
 }
@@ -967,7 +970,7 @@ fn pick() -> i32 {
         panel::warn(PANEL, &e);
         1
     };
-    if crate::which("fzf").is_none() {
+    if fleet_base::which("fzf").is_none() {
         return fail("fzf is not on PATH".into());
     }
     let cycle = format!("{} layout", panel::me(PANEL));

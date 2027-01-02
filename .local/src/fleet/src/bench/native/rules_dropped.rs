@@ -171,7 +171,7 @@ pub(super) fn problems(
     }
     let absent: BTreeSet<String> = open.absent.into_iter().chain(gone.absent).collect();
     for source in absent {
-        crate::stream::err_line(&format!(
+        fleet_base::stream::err_line(&format!(
             "rules --check: dropped clauses of {source} skipped: not checked out here"
         ));
     }

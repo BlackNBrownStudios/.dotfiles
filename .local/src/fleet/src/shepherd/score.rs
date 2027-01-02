@@ -1,11 +1,11 @@
-//! Scoring the pass a run replaces: its verdict by the shared proof verdict (crate::proof) over
+//! Scoring the pass a run replaces: its verdict by the shared proof verdict (fleet_store::proof) over
 //! log.md and its own turns, its passes.tsv line, its cost line, and what the human said to it,
 //! handed to the next pass.
 
 use super::rows::s;
 use super::{sys, Ctx};
-use crate::proof::{Env, Watch};
 use fleet_base::json::Value;
+use fleet_store::proof::{Env, Watch};
 use std::path::Path;
 
 /// The first eight characters of a session id, as every message names a pass.

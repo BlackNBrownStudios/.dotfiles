@@ -316,7 +316,7 @@ fn run_merged(argv: &[String]) -> (i32, String) {
     };
     let mut buf = Vec::new();
     let _ = r.read_to_end(&mut buf);
-    let rc = child.wait().map_or(1, crate::rc_of);
+    let rc = child.wait().map_or(1, fleet_base::rc_of);
     (rc, String::from_utf8_lossy(&buf).into_owned())
 }
 
@@ -333,7 +333,7 @@ const KEEP_DAYS: &str = "90"; // limit(fact): long enough to stop a repeat
 
 impl Store {
     fn from_env(dir: PathBuf) -> Result<Store, String> {
-        let raw = crate::var_or("AGENT_PROPOSE_WINDOWS", "ci-failures=3");
+        let raw = fleet_base::var_or("AGENT_PROPOSE_WINDOWS", "ci-failures=3");
         let windows = parse_windows(&raw).map_err(|e| {
             format!("AGENT_PROPOSE_WINDOWS is not stream=days ... with days above 0: {raw} ({e})")
         })?;
@@ -790,7 +790,7 @@ fn answered_by(show: &str) -> String {
 }
 
 pub fn main(args: &[String]) -> i32 {
-    let dir = match crate::env_set("AGENT_PROPOSE_DIR") {
+    let dir = match fleet_base::env_set("AGENT_PROPOSE_DIR") {
         Some(d) => PathBuf::from(d),
         None => match agent_core::store_write_dir!("proposals") {
             Ok(d) => d,

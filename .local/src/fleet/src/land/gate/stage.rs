@@ -70,7 +70,7 @@ pub fn continue_workers(c: &Ctx, def: &Factory) -> Gate<bool> {
 
 fn after_worker(c: &Ctx, def: &Factory, slug: &str, stage: &str, child: &Value) -> Gate<Next> {
     let state = text(child, "state");
-    if crate::queue::store::ACTIVE.contains(&state.as_str()) {
+    if fleet_store::queue::store::ACTIVE.contains(&state.as_str()) {
         eprintln!(
             "agent-land: #{} waits on factory stage {stage} ({slug})",
             c.pr

@@ -54,7 +54,7 @@ pub fn next_run(def: &Factory, stage: &str, root: &Value) -> Result<u32, String>
 pub fn item_facts(root: &Value) -> Facts {
     let field = |key| super::key_text(root, key);
     let known = |key| Some(field(key)).filter(|s| !s.is_empty());
-    let size = known("size").unwrap_or_else(|| crate::row_tags::size(&field("task")).into());
+    let size = known("size").unwrap_or_else(|| fleet_store::row_tags::size(&field("task")).into());
     Facts {
         project: known("project"),
         kind: known("type"),
@@ -71,7 +71,7 @@ pub fn facts_from_json(value: &Value) -> Result<Facts, String> {
 }
 
 fn read_size(word: &str) -> Option<Size> {
-    match crate::row_tags::size_word(word) {
+    match fleet_store::row_tags::size_word(word) {
         "S" => Some(Size::S),
         "M" => Some(Size::M),
         "L" => Some(Size::L),

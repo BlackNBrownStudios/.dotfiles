@@ -6,8 +6,8 @@ use super::stack::cut_dir;
 use super::trainee_gate::repo_path;
 use super::{grants, key_text, sys};
 use crate::dispatch_constants::setting;
-use crate::hosts::lease_holder;
 use fleet_base::json::Value;
+use fleet_store::hosts::lease_holder;
 
 const CLUSTER: &str = "cluster login";
 const SSH: &str = "fleet ssh";

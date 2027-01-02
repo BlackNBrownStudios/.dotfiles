@@ -2,9 +2,9 @@
 //! hs why`), and the open board row a cause already has, with the cause id (`cid`) a column of the
 //! line, so the pass (rollup_pass.rs, the `rollup` verb) spawns nothing per row.
 
-use crate::lane_runs::lane_runs_each;
 use fleet_base::json::{self, Value};
 use fleet_base::sha1;
+use fleet_store::lane_runs::lane_runs_each;
 
 /// One run that did not land.
 struct Run {
@@ -218,7 +218,7 @@ fn stated_note(it: &Value) -> bool {
         && !it
             .at("note")
             .text()
-            .starts_with(crate::queue::close::NO_REASON)
+            .starts_with(fleet_store::queue::close::NO_REASON)
 }
 
 /// The non-landings among the done items `items` (agent-queue's JSON lines): a failed or no-pr one,

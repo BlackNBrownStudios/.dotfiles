@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 
 /// TRIAGE_ROUTES as the environment sets it, for a walk's child.
 fn routes() -> String {
-    crate::env_set("TRIAGE_ROUTES").unwrap_or_default()
+    fleet_base::env_set("TRIAGE_ROUTES").unwrap_or_default()
 }
 
 /// lib/row-facts.sh:81 `candidates`: one JSON line per open row a worker takes that no verdict holds (store walk
@@ -89,13 +89,13 @@ pub(super) fn row_state(pass: &mut Pass, words: &[&str]) -> Result<i32, String> 
 
 /// A state file a probe reads and writes: the environment's, else `name` in the dispatch state dir.
 fn state_file(k: &str, name: &str) -> String {
-    crate::env_set(k).unwrap_or_else(|| format!("{}/{name}", sys::state()))
+    fleet_base::env_set(k).unwrap_or_else(|| format!("{}/{name}", sys::state()))
 }
 
 /// The run units free at the last pass's end, from its headroom snapshot while it is younger than DISPATCH_KEPT_MIN:
 /// its free slots (none below 0) plus the workers' free units. Empty when the snapshot is stale or unread.
 fn free_units(headroom: &str) -> String {
-    let min = crate::env_set("DISPATCH_KEPT_MIN")
+    let min = fleet_base::env_set("DISPATCH_KEPT_MIN")
         .and_then(|v| v.parse().ok())
         .unwrap_or(super::hosts::KEPT_MIN);
     let Some(hr) = super::status::kept(std::path::Path::new(headroom), min)
@@ -230,8 +230,8 @@ pub(super) fn starved(pass: &mut Pass, _words: &[&str]) -> Result<i32, String> {
 /// the queued items no worker can take (route.rs unplaced).
 pub(super) fn hosts_live(pass: &mut Pass, words: &[&str]) -> Result<i32, String> {
     let json = words.contains(&"--json");
-    let cfg = crate::hosts::Cfg::from_env();
-    crate::hosts::fetch(&cfg, crate::hosts::FETCH_SECS);
+    let cfg = fleet_store::hosts::Cfg::from_env();
+    fleet_store::hosts::fetch(&cfg, fleet_store::hosts::FETCH_SECS);
     if !json {
         lease_status();
     }
@@ -240,7 +240,7 @@ pub(super) fn hosts_live(pass: &mut Pass, words: &[&str]) -> Result<i32, String>
     let rows = kickhosts::live_rows(pass, &queue)?;
     if rows.trim().is_empty() {
         if !json {
-            let inv = crate::hosts::inventory(&cfg).unwrap_or_else(|| "the inventory".into());
+            let inv = fleet_store::hosts::inventory(&cfg).unwrap_or_else(|| "the inventory".into());
             say(sys::TOOL, &format!("no fleet workers in {inv}"));
         }
         return Ok(0);
@@ -260,7 +260,7 @@ pub(super) fn hosts_live(pass: &mut Pass, words: &[&str]) -> Result<i32, String>
 fn lease_status() {
     use std::os::fd::AsFd;
     let _ = std::io::stdout().flush();
-    let mut cmd = Command::new(crate::hosts::lease_tool());
+    let mut cmd = Command::new(fleet_store::hosts::lease_tool());
     cmd.arg("status");
     if let Ok(fd) = std::io::stdout().as_fd().try_clone_to_owned() {
         cmd.stderr(Stdio::from(fd));
@@ -279,7 +279,7 @@ pub(super) fn start(pass: &mut Pass, words: &[&str]) -> Result<i32, String> {
         .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
         .env(
             "START_PULL",
-            crate::env_set("START_PULL").unwrap_or_default(),
+            fleet_base::env_set("START_PULL").unwrap_or_default(),
         )
         .env("ITEM_SKIPS", sys::item_skips())
         .env("DISPATCH_TODAY", &today)
