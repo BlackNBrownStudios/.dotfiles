@@ -24,10 +24,10 @@ use serde_json::Value;
 
 use crate::builds::{self, Run};
 use crate::display::Shown;
-use crate::pipeline::dated;
 use crate::queue::{self, Item};
 use crate::releases::{self, Deploy, Release};
 use crate::session_actions::Runner;
+use fleet_base::clock::local_md_hm;
 
 mod items;
 mod link_checks;
@@ -1154,9 +1154,7 @@ fn shipped_before(shipped: &str, rolled: &str) -> bool {
 
 /// `2026-11-11`: the day the links are held from.
 pub fn since_day(since: i64) -> String {
-    chrono::DateTime::from_timestamp(since, 0)
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .unwrap_or_default()
+    fleet_base::clock::day_of(since.div_euclid(86_400))
 }
 
 /// The checks of `hub releases check`, as two lists: where the stores disagree (`Graph::check`)
@@ -1169,12 +1167,11 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
         Default::default()
     });
     // The done items since the date, not only today's: a PR landed yesterday names its row there.
-    let since_day = chrono::TimeZone::timestamp_opt(&chrono::Local, snap.links.since, 0)
-        .single()
-        .map(|d| d.format("%Y-%m-%d").to_string());
-    let items = match since_day.filter(|_| snap.links.since > 0) {
-        Some(day) => queue::list_since(runner, "all", &day),
-        None => queue::list(runner, "all"),
+    let since = snap.links.since;
+    let items = if since > 0 {
+        queue::list_since(runner, "all", &fleet_base::clock::local_day(since))
+    } else {
+        queue::list(runner, "all")
     }
     .unwrap_or_else(|e| {
         errors.push(format!("agent-queue list: {e}"));
@@ -1336,7 +1333,9 @@ pub fn history(line: &Line, channels: &[Release]) -> Vec<Shipment> {
                 reached
                     .iter()
                     .map(|x| {
-                        let when = x.at.map(|a| format!(" {}", dated(a))).unwrap_or_default();
+                        let when =
+                            x.at.map(|a| format!(" {}", local_md_hm(a)))
+                                .unwrap_or_default();
                         let how = match x.kind.as_str() {
                             "pin" => " (pin)",
                             "live" => " (live)",
@@ -1353,7 +1352,7 @@ pub fn history(line: &Line, channels: &[Release]) -> Vec<Shipment> {
                 sha: t.sha.clone(),
                 at: t.at,
                 prev: t.prev.clone(),
-                at_text: Shown::note(&t.at.map_or(crate::reading::NOT_READ.into(), dated)),
+                at_text: Shown::note(&t.at.map_or(crate::reading::NOT_READ.into(), local_md_hm)),
                 prev_text: Shown::sub(t.prev.as_deref().unwrap_or("first tag")),
                 reached,
                 reached_text,

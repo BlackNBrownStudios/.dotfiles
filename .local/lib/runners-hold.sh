@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2034 # RUNNERS_HOLD_DIR and RUNNERS_HELD are read by the scripts that source this
+# shellcheck shell=bash disable=SC2034 # RUNNERS_HELD is read by the scripts that source this
 # runners-hold.sh - the agent-hold resources that stop oneshot runner starts, and their one reader.
 # agentctl@.service checks the same two in its ExecCondition (there %l is this host):
 #   runners          every machine: `agent-hold set runners "<why>"` (a session adds --until), lifted by `agent-hold release runners`
@@ -11,11 +11,6 @@
 
 RUNNERS_HOLD_HOST="runners.$(uname -n | cut -d. -f1)"
 RUNNERS_HOLDS=(runners "$RUNNERS_HOLD_HOST")
-# shellcheck source=agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
-# Tried quietly at load: agentctl sources this on every worker, jq or not, and runners_held reads no dir. A
-# reader of RUNNERS_HOLD_DIR resolves it loudly when the load could not.
-RUNNERS_HOLD_DIR="${AGENT_HOLD_DIR:-$(store_dir holds 2>/dev/null)}"
 RUNNERS_HOLD_BIN="${RUNNERS_HOLD_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-hold}"   # a caller that reads its other holds through another agent-hold sets it first (fleet-dispatch)
 RUNNERS_HELD=""   # the resource the last runners_held found held, for a caller that is not a subshell
 

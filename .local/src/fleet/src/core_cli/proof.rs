@@ -1,11 +1,15 @@
-//! `agent-core proof <verb>`: the verbs agent-proof.sh's functions wrap, over [`crate::proof`]. A
-//! wrapper keeps its watch (T0 and the fingerprint) and its reasons in the runner's shell and hands
-//! them in as arguments, so each verb is one stateless call.
+//! `agent-core proof <verb>`: how a bash runner proves and reports what its run did, over
+//! [`crate::proof`]. The runner keeps its watch text and its reasons in its own shell and hands them
+//! in as arguments, so each verb is one stateless call.
 //!
 //! - `watch FILE...`: print the watch text (T0, a newline, one `FILE=mtime:size` line each)
-//! - `changed T0 PRE`: exit 0 when a watched file changed, 1 when not
-//! - `verdict LOG RC T0 PRE`: print the verdict word; exit 1 on FAILED and STALLED
+//! - `changed WATCH`: exit 0 when a watched file changed since that watch text, 1 when not
+//! - `verdict LOG RC WATCH`: print the verdict word; exit 1 on FAILED and STALLED
+//!   (both also take the watch as two arguments, T0 and the rest, for agent-proof.sh)
 //! - `report NAME VERDICT DETAIL [WHY...]`, `outcome NAME VERDICT WORDS [WHY...]`
+//! - `runner-outcome VERDICT WORDS [WHY...]`: `outcome` for the runner this pass runs as
+//!   (`$AGENTCTL_NAME`); nothing outside agentctl. For a tool also run by hand: under agentctl a pass
+//!   that declares no outcome becomes STALLED
 //! - `start-args NAME`
 //! - `run CMD [ARG...]`: run CMD with stdin closed and its output held, then record the outcome of the runner
 //!   AGENTCTL_NAME names from its exit (WORKED on 0, else FAILED with the output), and exit as CMD did. A
@@ -22,6 +26,20 @@ fn watch(t0: &str, pre: &str) -> Watch {
         t0: t0.to_string(),
         pre: pre.to_string(),
     }
+}
+
+/// A watch from the whole text `watch` printed, or from no watch at all ("").
+fn watch_text(text: &str) -> Watch {
+    let (t0, pre) = text.split_once('\n').unwrap_or((text, ""));
+    watch(t0, pre)
+}
+
+fn verdict(log: &str, rc: &str, watch: Watch) -> i32 {
+    let log = (!log.is_empty()).then(|| Path::new(log));
+    let rc = if rc.is_empty() { "0" } else { rc };
+    let (word, good) = watch.verdict(log, rc, proof::STALL_RE, &Env::from_env());
+    println!("{word}");
+    exit(good)
 }
 
 fn exit(ok: bool) -> i32 {
@@ -68,19 +86,21 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         ("changed", [t0, pre]) => exit(watch(t0, pre).changed()),
-        ("verdict", [log, rc, t0, pre]) => {
-            let log = (!log.is_empty()).then(|| Path::new(log));
-            let rc = if rc.is_empty() { "0" } else { rc };
-            let (word, good) = watch(t0, pre).verdict(log, rc, proof::STALL_RE, &env());
-            println!("{word}");
-            exit(good)
-        }
+        ("changed", [text]) => exit(watch_text(text).changed()),
+        ("verdict", [log, rc, t0, pre]) => verdict(log, rc, watch(t0, pre)),
+        ("verdict", [log, rc, text]) => verdict(log, rc, watch_text(text)),
         ("report", [name, verdict, detail, ..]) => {
             proof::report(&env(), name, verdict, detail, &whys(3));
             0
         }
         ("outcome", [name, verdict, words, ..]) => {
             proof::outcome(&env(), name, verdict, words, &whys(3));
+            0
+        }
+        ("runner-outcome", [verdict, words, ..]) => {
+            if let Some(name) = crate::env_set("AGENTCTL_NAME") {
+                proof::outcome(&env(), &name, verdict, words, &whys(2));
+            }
             0
         }
         ("start-args", [name]) => {
@@ -104,7 +124,7 @@ mod tests {
     fn a_bad_call_is_the_usage_error() {
         assert_eq!(code(&[]), fleet_base::EX_USAGE);
         assert_eq!(code(&["bogus"]), fleet_base::EX_USAGE);
-        assert_eq!(code(&["changed", "0"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["changed"]), fleet_base::EX_USAGE);
         assert_eq!(code(&["report", "n", "WORKED"]), fleet_base::EX_USAGE);
         assert_eq!(code(&["run"]), fleet_base::EX_USAGE);
     }
@@ -113,5 +133,7 @@ mod tests {
     fn verdict_exit_is_its_class() {
         assert_eq!(code(&["verdict", "", "2", "0", ""]), 1);
         assert_eq!(code(&["changed", "0", ""]), 1);
+        assert_eq!(code(&["verdict", "", "2", ""]), 1);
+        assert_eq!(code(&["changed", "0"]), 1);
     }
 }

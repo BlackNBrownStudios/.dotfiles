@@ -4,7 +4,7 @@
 //! A source that could not be read carries its reason and no amount, so it is said as not read,
 //! never as $0.
 
-use chrono::NaiveDate;
+use agent_core::day;
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
@@ -100,12 +100,10 @@ const TRADER: [(&str, &str, &str); 2] = [
 
 /// `day`'s local midnight and the next one, in unix seconds; None for a date that does not parse.
 pub fn day_bounds(day: &str) -> Option<(i64, i64)> {
-    let next = NaiveDate::parse_from_str(day, "%Y-%m-%d")
-        .ok()?
-        .succ_opt()?;
+    let next = day::add(day::parse(day)?, 1);
     Some((
         crate::home::day_start(day)?,
-        crate::home::day_start(&next.format("%Y-%m-%d").to_string())?,
+        crate::home::day_start(&day::text(next))?,
     ))
 }
 

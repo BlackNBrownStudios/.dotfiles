@@ -236,7 +236,7 @@ pub fn gather() -> Value {
         Some(&feed),
         &projects::fleet_state(),
         Some(&queue),
-        chrono::Utc::now(),
+        agent_core::now(),
     )
     .cards;
     json!({

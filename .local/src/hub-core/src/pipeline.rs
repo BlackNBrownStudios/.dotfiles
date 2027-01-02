@@ -8,9 +8,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use chrono::{Local, TimeZone};
-
-use crate::capacity::clock;
 use crate::display::Shown;
 
 /// One reason work stops at a step and how many items or passes it covers, counted by
@@ -240,25 +237,6 @@ pub fn written() -> Option<std::time::SystemTime> {
         .ok()
 }
 
-/// The stamp: a clock time for today, with the date when the snapshot was last written on an
-/// earlier day, so a writer that stopped cannot pass for a fresh reading.
-pub(crate) fn stamp(epoch: i64, now: i64) -> String {
-    let day = |e| Local.timestamp_opt(e, 0).single().map(|t| t.date_naive());
-    match Local.timestamp_opt(epoch, 0).single() {
-        Some(t) if day(epoch) != day(now) => t.format("%m-%d %H:%M").to_string(),
-        _ => clock(epoch),
-    }
-}
-
-/// A history cell's time, always with its date (`11-11 00:16`), so today's row reads like the
-/// ones beside it from earlier days.
-pub(crate) fn dated(epoch: i64) -> String {
-    Local
-        .timestamp_opt(epoch, 0)
-        .single()
-        .map_or_else(|| "-".into(), |t| t.format("%m-%d %H:%M").to_string())
-}
-
 impl Pipeline {
     /// The step or stage with this registry id.
     pub fn step(&self, name: &str) -> Option<&Step> {
@@ -281,12 +259,14 @@ impl Pipeline {
 
     /// When the snapshot was written, if known; a date is added from an earlier day.
     pub fn as_of_label(&self) -> Option<String> {
-        self.as_of.map(|t| stamp(t, Local::now().timestamp()))
+        self.as_of.map(|t| crate::view::clock(t, agent_core::now()))
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use fleet_base::clock::local_clock;
+
     use super::*;
 
     /// A snapshot as fleet-bench's `bench::pipeline` writes it, one `(step, wip, age p90, ratio)` per row: the
@@ -396,23 +376,12 @@ pub(crate) mod tests {
     fn the_stamp_says_when_the_snapshot_was_written() {
         let mut p = snapshot(&[("queued", 3, 60.0, 0.5)]);
         assert_eq!(p.as_of_label(), None, "unknown age adds nothing");
-        let t = Local::now().timestamp() - 60;
+        let t = agent_core::now() - 60;
         p.as_of = Some(t);
         // A minute ago is yesterday in the first minute of a day, so the label may carry the date
-        // (CI, 2026-12-08 00:00:05Z); the day rule is checked on a fixed clock below.
+        // (CI, 2026-12-08 00:00:05Z); `view::clock`'s own test checks the day rule on a fixed clock.
         let label = p.as_of_label().unwrap();
-        assert!(label.ends_with(&clock(t)), "{label}");
-    }
-
-    #[test]
-    fn a_stamp_from_an_earlier_day_carries_its_date() {
-        let now = 1_794_010_893;
-        assert_eq!(stamp(now - 60, now), clock(now - 60));
-        let old = stamp(now - 3 * 86_400, now);
-        assert_eq!(old.len(), "11-04 12:40".len(), "{old}");
-        // A history cell carries the date even for today.
-        assert_eq!(dated(now - 60).len(), "11-04 12:40".len());
-        assert!(dated(now - 60).ends_with(&clock(now - 60)));
+        assert!(label.ends_with(&local_clock(t)), "{label}");
     }
 
     #[test]

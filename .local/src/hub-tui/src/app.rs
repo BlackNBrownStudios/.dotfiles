@@ -390,7 +390,7 @@ pub struct Boards {
 impl Boards {
     pub fn read(f: &BoardFiles, day: Option<&str>) -> Boards {
         let rec = boards::record(&f.daylog, day);
-        let today = chrono::Local::now().date_naive().to_string();
+        let today = agent_core::day::today().to_string();
         let today_rec = match day {
             Some(d) if d != today => boards::record(&f.daylog, Some(&today)),
             _ => None,

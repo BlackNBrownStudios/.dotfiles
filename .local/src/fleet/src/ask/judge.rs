@@ -180,7 +180,6 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     let mem0 = env.ctx.s("AGENT_ASK_MEM0_CMD");
     let hits = if mem0.is_empty() {
         sys::mem0(
-            None,
             &["search", "-n", "3", "--", &q],
             &Opt {
                 env: &[("MEM0_TRIES", "1"), ("MEM0_TIMEOUT", "5")],

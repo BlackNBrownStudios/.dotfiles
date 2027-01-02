@@ -92,6 +92,7 @@ pub mod restore;
 pub mod returnchain;
 pub mod returned;
 pub mod returnverbs;
+pub mod rowbrief;
 pub mod rowparent;
 pub mod rowtries;
 pub mod rowverbs;
