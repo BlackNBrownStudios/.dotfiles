@@ -112,6 +112,86 @@ fn question_prs(
     (!prs.is_empty()).then_some(prs)
 }
 
+/// Words that make a merge wait on something a landing cannot see done, so a yes to the question is not yet one to merge.
+const WAITS: [&str; 8] = [
+    "after", "before", "if", "once", "provided", "unless", "until", "when",
+];
+
+/// The number of the PR a question asks to merge: its first word is Merge or Land and the PR is what follows, only
+/// "the", "PR" and a repo's name between them. None for a question that names another PR beside it ("Land the fix once
+/// #7 merges?" is no yes to #7), one that merges on a condition (`WAITS`), or a link.
+pub(super) fn merge_number(question: &str, registered: impl Fn(&str) -> bool) -> Option<u64> {
+    if question.contains("://") || question.contains("/pull") {
+        return None; // as question_prs: a link may name a second PR
+    }
+    let low = question.to_lowercase();
+    let waits = |w: &str| WAITS.contains(&w.trim_matches(|c: char| !c.is_ascii_alphanumeric()));
+    if low.split_whitespace().any(waits) {
+        return None;
+    }
+    let mut words = question.split_whitespace();
+    let verb = words.next()?;
+    if !["merge", "land"]
+        .iter()
+        .any(|v| verb.eq_ignore_ascii_case(v))
+    {
+        return None;
+    }
+    let small = |w: &str| ["pr", "the"].iter().any(|s| w.eq_ignore_ascii_case(s));
+    let named = words.find(|w| !small(w) && !registered(w))?;
+    let n = pr_number(named)?;
+    words
+        .filter(|w| w.contains('#'))
+        .all(|w| pr_number(w) == Some(n))
+        .then_some(n)
+}
+
+/// The number of a word that is a PR, `#7` or `<repo>#7`, bar the punctuation around it.
+fn pr_number(word: &str) -> Option<u64> {
+    let word = word.trim_matches(|c: char| "(),.:;?!".contains(c));
+    word.split_once('#')?.1.parse().ok()
+}
+
+/// The PR a question asks to merge (`merge_number`), as `<owner>/<repo>#<N>`. A repo named without its owner is the one
+/// `full` gives for that name.
+pub(super) fn merge_pr(
+    question: &str,
+    here: &str,
+    registered: impl Fn(&str) -> bool,
+    full: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let n = merge_number(question, &registered)?;
+    let mut prs = question_prs(question, here, &registered)?
+        .into_iter()
+        .map(|(repo, n)| {
+            let repo = if repo.contains('/') {
+                Some(repo)
+            } else {
+                full(&repo)
+            };
+            repo.map(|r| format!("{r}#{n}"))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    prs.dedup();
+    let [pr] = &prs[..] else { return None };
+    (agent_core::md::is_pr_ref(pr) && pr.ends_with(&format!("#{n}"))).then(|| pr.clone())
+}
+
+/// `<owner>/<repo>` of the registered checkout a question calls `name`; None when two repos fit.
+pub(super) fn repo_named(name: &str) -> Option<String> {
+    let mut repos: Vec<String> = project_map::cached()?
+        .checkout_paths()
+        .iter()
+        .filter(|p| repo_word(p).eq_ignore_ascii_case(name.trim_start_matches('.')))
+        .map(|p| agent_core::paths::expand_home(p).display().to_string())
+        .map(|dir| agent_core::forge::remote::origin_repo(&dir))
+        .filter(|r| !r.is_empty())
+        .collect();
+    repos.sort();
+    repos.dedup();
+    (repos.len() == 1).then(|| repos.remove(0))
+}
+
 /// The other repo a bare number at `words[i]` belongs to: its name stands right before it ("home-config
 /// #2350", "home-config PR #2350", "the home-config repo's #2350") or right after an "in", "of" or "on" ("#2350 in home-config"). A name
 /// elsewhere in the question is a plain word ("or send it to the lab first").
@@ -280,6 +360,46 @@ mod tests {
         assert_eq!(of("Use #333fff for the border?"), None);
         assert_eq!(of("Is #7's gate wrong?"), is("o/.dots#7"));
         assert_eq!(question_prs("Merge #1?", "", |_| false), None);
+    }
+
+    #[test]
+    fn a_question_to_merge_gives_the_one_pr_that_follows_the_verb() {
+        let of = |q: &str| {
+            let known = |w: &str| ["dots", "infra"].contains(&w);
+            merge_pr(q, "o/.dots", known, |r| {
+                (r == "infra").then(|| "k/infra".to_string())
+            })
+        };
+        let is = |s: &str| Some(s.to_string());
+        assert_eq!(of("Merge o/r#7?"), is("o/r#7"));
+        assert_eq!(of("Merge PR o/r#7?"), is("o/r#7"));
+        assert_eq!(
+            of("Land #8 (hub build preempt), or close it?"),
+            is("o/.dots#8")
+        );
+        assert_eq!(of("merge the infra PR #5, the disk fix?"), is("k/infra#5"));
+        assert_eq!(of("Merge infra#5?"), is("k/infra#5"));
+        // NEGATIVE CONTROLS: the PR is not what is merged, another PR beside it, a condition, a link, a repo with no
+        // known owner, a range, a PR's revert
+        for q in [
+            "Land the fix once #7 merges?",
+            "Merge the green waybar PR #7?",
+            "Rework it, or merge #7?",
+            "Close #7?",
+            "Merge or close #7?",
+            "Merge #7 and #8?",
+            "Merge #7 into #8?",
+            "Merge dots#7 past nope#8?",
+            "Merge nope#7?",
+            "Land #7 once the race is fixed?",
+            "Merge #7, after the rollback?",
+            "Merge #7 as https://h/o/r/pull/8 asks?",
+            "Merge #1-#3?",
+            "Merge #7's revert?",
+            "Merge it?",
+        ] {
+            assert_eq!(of(q), None, "{q}");
+        }
     }
 
     #[test]

@@ -203,9 +203,16 @@ fn prompt(
     }
     let board = epic_board(w, reg, project);
     let rule = |l: &&str| {
-        ["Chain: ", "Phases: ", "Owners: ", "Removes: ", "Rejected: "]
-            .iter()
-            .any(|p| l.starts_with(p))
+        [
+            "Chain: ",
+            "Phases: ",
+            "Merges: ",
+            "Owners: ",
+            "Removes: ",
+            "Rejected: ",
+        ]
+        .iter()
+        .any(|p| l.starts_with(p))
     };
     let pick = |f: &dyn Fn(&&str) -> bool| -> Vec<String> {
         doc_text
@@ -301,6 +308,7 @@ fn gaps(plan: &str, w: &World, reg: &Registry, project: &str, mine: bool) -> Vec
         .filter_map(|p| p.at("name").as_str().map(String::from))
         .collect();
     let mut gaps = open_gaps(&unfenced, &open, reg, project);
+    gaps.extend(rules::merges_gap(&unfenced, &open));
     let changes = rules::section(plan, "Changes");
     gaps.extend(rules::removes_gap(&changes));
     let touched = rules::touched(&changes);

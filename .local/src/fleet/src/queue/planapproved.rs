@@ -12,6 +12,7 @@ use super::planstandard::{hook_out, plan_project, run};
 use super::reads;
 use super::story::{Notes, Real};
 use super::whereis;
+use crate::forge_pr::heads::at_heads;
 use crate::plans;
 use crate::store::caller::Caller;
 use fleet_base::json::{self, Value};
@@ -77,22 +78,19 @@ pub fn main(_args: &[String]) -> i32 {
         .as_ref()
         .and_then(|r| r.board(&project))
         .unwrap_or_default();
-    let ledger = crate::env_set("PLAN_LEDGER").map_or_else(
-        || agent_core::store::path("plans").join("approved.jsonl"),
-        PathBuf::from,
-    );
     let a = Approval {
         plan: plan.into(),
         project,
         board,
         session: s("session_id"),
-        ledger,
+        ledger: plans::ledger(),
         caller: &caller,
         notes: &Real,
         add: &run_add,
         place: &place_of,
     };
-    a.line("plan", &[("cwd", Value::Str(cwd))]);
+    let merges = at_heads(&plans::merges(&text).unwrap_or_default().prs, &a.project);
+    a.line("plan", &[("cwd", Value::Str(cwd)), named(&merges)]);
     let said = approve(&a);
     if !said.is_empty() {
         println!(
@@ -107,6 +105,13 @@ pub fn main(_args: &[String]) -> i32 {
         );
     }
     0
+}
+
+/// The ledger's `merges`: each PR the plan's `merges:` line names at its head now, so this approval is the merge yes
+/// for it (ask/earlier.rs). Written when there is none too: a plan approved again without a PR names it no more.
+fn named(merges: &[String]) -> (&'static str, Value) {
+    let prs = merges.iter().map(|m| Value::Str(m.clone())).collect();
+    ("merges", Value::Arr(prs))
 }
 
 /// The approved plan's file: the real path the hook's response names, none for a subagent's plan or a

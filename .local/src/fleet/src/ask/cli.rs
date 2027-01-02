@@ -210,7 +210,7 @@ fn brief_line(ask: &Ask) -> String {
 /// a hold's (`human_answer`; an ask from before that field has only `judge_override`, whose `kept`
 /// and `none` can also be an option's name), else the ask's own. An empty `answered_by` is the
 /// human's (legacy).
-fn standing_answer(ask: &Ask) -> (&str, &str) {
+pub(super) fn standing_answer(ask: &Ask) -> (&str, &str) {
     let beside = ask.get("human_answer");
     if !beside.is_empty() {
         return (beside, "human");

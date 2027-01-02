@@ -16,6 +16,7 @@ use super::parked::Read;
 use super::prtree::{NoTree, Tree};
 use super::sys::logline;
 use crate::ask::forqueue::{ask_post, board_of, posting};
+use crate::ask::{consent, earlier};
 use crate::queue::asks;
 use crate::queue::asktool::Post;
 use crate::row_tags::human_approves;
@@ -63,7 +64,7 @@ pub(super) fn human_merges_pr(
 /// Where the human stands on a human_approves item's PR at one head.
 #[derive(Debug, PartialEq)]
 pub(super) enum Stand {
-    /// They answered its merge ask approve.
+    /// They answered its merge ask approve, or said yes to a plan or ask that named the PR.
     Approved,
     /// Its ask is open, or answered with anything else.
     Asked,
@@ -73,10 +74,38 @@ pub(super) enum Stand {
     Unread,
 }
 
+/// Where the human stands on the item's PR at `head`: what they said to its merge ask, or a yes they gave the PR by
+/// name in a plan or another ask (named_yes).
+pub(super) fn stand(slug: &str, it: &Value, head: &str) -> Stand {
+    match asked(slug, it, head) {
+        Stand::Approved => Stand::Approved,
+        at => named_yes(it, head).map_or(at, |_| Stand::Approved),
+    }
+}
+
+/// What the human's yes to a plan or an ask that named the item's PR was given to (ask/earlier.rs, `ask <id>` or
+/// `plan <file>`), while the PR's own lines at `head` are those of the head it was given at. None when that
+/// cannot be told.
+pub(super) fn named_yes(it: &Value, head: &str) -> Option<String> {
+    let pr = key_text(it, "pr");
+    if head.is_empty() || !agent_core::md::is_pr_ref(&pr) {
+        return None;
+    }
+    let yes = earlier::yes(&consent::all(), &pr)?;
+    if yes.head != head {
+        let tree = Tree::of(it).ok()?;
+        tree.fetch(head).ok()?;
+        if !tree.same_lines(&yes.head, head) {
+            return None;
+        }
+    }
+    Some(yes.by)
+}
+
 /// The item's merge ask read at `head`. An ask is for the PR's own lines, so one recorded for another head
 /// stands, pending or answered, while those lines are the same (prtree.rs same_lines), and its stamp moves to
 /// this head. One the PR's lines left behind, cancelled (expire, or by hand) or gone asked nobody about these.
-pub(super) fn stand(slug: &str, it: &Value, head: &str) -> Stand {
+fn asked(slug: &str, it: &Value, head: &str) -> Stand {
     let stamp = key_text(it, "merge_ask");
     let mut w = stamp.split_whitespace();
     let (Some(id), Some(at)) = (w.next(), w.next()) else {

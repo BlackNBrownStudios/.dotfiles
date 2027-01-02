@@ -128,11 +128,24 @@ fn human_decided(tags: &str) -> bool {
     tag_asks(tags).any(|id| !cli::human_decision(&root, &id).is_empty())
 }
 
+/// What the human's yes to merging the item's PR at `head` was given to: its merge ask (recorded_yes), else the plan
+/// or ask that named the PR (mergeask.rs named_yes), which only a PR of theirs to merge needs.
+pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
+    recorded_yes(it, head)
+        .map(|id| format!("ask {id}"))
+        .or_else(|| theirs(it).then(|| super::mergeask::named_yes(it, head))?)
+}
+
+/// Whether the item's PR is the human's to merge: by its tags, or its stamp.
+pub(super) fn theirs(it: &Value) -> bool {
+    human_approves(&key_text(it, "tags")) || key_text(it, "pr_owner") == "human"
+}
+
 /// The merge ask the item records for `head` (`merge_ask: <id> <head>`), when the human answered it
 /// approve (or approved) and nothing else but case and closing punctuation: the word anywhere in free
 /// text would read "do not approve, fix the contact address" as a go and merge a PR the human declined
 /// (validate-ar-10621-08f723bf).
-pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
+fn recorded_yes(it: &Value, head: &str) -> Option<String> {
     let ask = key_text(it, "merge_ask");
     let mut w = ask.split_whitespace();
     let (id, at) = (w.next()?, w.next()?);
@@ -769,8 +782,8 @@ impl Start<'_> {
         }];
         out.extend(land_stop_line(it, &t.head));
         if human_approves(&self.tags) {
-            out.push(if let Some(id) = merge_approved(it, head) {
-                format!("This PR is the human's to approve, and they approved its merge at {} in ask {id}: land it as it stands; a change to it needs their approval again.", short(head))
+            out.push(if let Some(by) = merge_approved(it, head) {
+                format!("This PR is the human's to approve, and they approved its merge at {} in {by}: land it as it stands; a change to it needs their approval again.", short(head))
             } else {
                 format!("This PR is the human's to approve, and they have not approved it{}: no agent merges it, so fix what blocks it and leave it parked for their approval.", at_head(head))
             });

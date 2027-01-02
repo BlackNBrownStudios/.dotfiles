@@ -62,23 +62,6 @@ load 'common'
   assert_equal "$(merges)" 1
 }
 
-@test "protected: a yes covers the content it showed, never an edited one" {
-  protected_change 46 19
-  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
-  run "$LAND" 42 --item cap
-  assert_failure 1
-  ask_answer "$(asks)" approve human
-  protected_change 46 5
-  run "$LAND" 42 --item cap
-  assert_failure 1
-  assert_output --partial 'posted ask '
-  assert_equal "$(merges)" 0
-  protected_change 46 19
-  run "$LAND" 42 --item cap
-  assert_success
-  assert_equal "$(merges)" 1
-}
-
 @test "protected: an edited change drops the PR's old open ask and posts the new one, in one session" {
   protected_change 46 19
   echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
@@ -179,6 +162,63 @@ load 'common'
   g update-ref refs/remotes/origin/main HEAD
   echo a >"$r/$f"$'.\xff'; g add .; g commit -qm odd
   run gate; assert_failure; assert_output --partial 'git did not print a change for each of those files'
+}
+
+# ar-13614: the human approved a plan for two PRs, and answered land to an ask on a third, and the gate asked again for each.
+@test "protected: a PR named in an approved plan or a yes-ed ask merges with no ask, and a changed protected line asks again" {
+  local list="$REPO_ROOT/.config/agent-ask/protected-files.md" f=apps/actions-runner-controller/repo-scale-sets.yaml
+  local r=$BATS_TEST_TMPDIR/named n head
+  item cap
+  # The real git, before the sandbox's stub.
+  mkdir "$BATS_TEST_TMPDIR/git"; ln -s "$(PATH="${PATH#"$SANDBOX/bin:"}" command -v git)" "$BATS_TEST_TMPDIR/git/git"
+  PATH="$BATS_TEST_TMPDIR/git:$PATH"
+  export PLAN_LEDGER="$BATS_TEST_TMPDIR/approved.jsonl"
+  g() { git -C "$r" -c user.name=t -c user.email=t@t "$@"; }
+  gate() { (cd "$r" && "$LAND" store protected-gate --pr "$1" --repo o/r --pr-ref "o/r#$1" --remote origin --base main --item cap --project dotfiles --list "$list"); }
+  # said <id> <answer> <second>: the human's answer to "Merge o/r#8?", asked at $head
+  said() {
+    mkdir -p "$AGENT_ASK_ROOT/dotfiles"
+    printf '%s\n' "id: $1" 'kind: question' 'status: answered' 'question: Merge o/r#8?' "merges: o/r#8@$head" "answer: $2" 'answered_by: human' "answered_at: 2027-01-02T00:00:0$3Z" >"$AGENT_ASK_ROOT/dotfiles/$1.md"
+  }
+  git init -q -b main "$r"; mkdir -p "$r/${f%/*}"
+  printf '%s\n' 'slots: 46' a b c d e f 'pool: 1' >"$r/$f"; g add .; g commit -qm base; g update-ref refs/remotes/origin/main HEAD
+  g checkout -q --detach; sed -i 's/46/19/' "$r/$f"; g commit -qam change; head=$(g rev-parse HEAD)
+
+  printf '{"epoch":1767312000,"plan":"/p/cut.md","merges":["o/r#7@%s"]}\n' "$head" >"$PLAN_LEDGER"
+  said yes8 land 1
+  run gate 7
+  assert_success
+  assert_output "protected: #7 changes $f, and the human approved it (plan cut.md)"
+  run gate 8
+  assert_success
+  assert_output "protected: #8 changes $f, and the human approved it (ask yes8)"
+  assert_equal "$(ask_count)" 1
+
+  # The base moves the same file's other lines and is merged in, and the PR gains a file nothing protects: both hold.
+  g checkout -q main; sed -i 's/pool: 1/pool: 2/' "$r/$f"; g commit -qam pool; g update-ref refs/remotes/origin/main HEAD
+  g checkout -q --detach "$head"; g merge -q --no-edit main; echo x >"$r/x"; g add x; g commit -qm x
+  for n in 7 8; do run gate "$n"; assert_success; done
+  assert_equal "$(ask_count)" 1
+
+  # A later no voids the yes before it.
+  said no8 hold 2
+  run gate 8
+  assert_failure
+  assert_output --partial 'which only the human may approve: posted ask '
+  rm "$AGENT_ASK_ROOT/dotfiles/no8.md"
+  run gate 8
+  assert_success
+
+  # A protected line changes: each PR is held for a yes of its own.
+  sed -i 's/19/18/' "$r/$f"; g commit -qam more
+  for n in 7 8; do
+    run gate "$n"
+    assert_failure 3
+    assert_output --partial 'which only the human may approve: posted ask '
+  done
+  # Put back, it is the content they said yes to.
+  sed -i 's/18/19/' "$r/$f"; g commit -qam back
+  for n in 7 8; do run gate "$n"; assert_success; done
 }
 
 @test "protected: a yes after a hold takes the human's stamp back off the item, and a legal-pr item keeps its own" {

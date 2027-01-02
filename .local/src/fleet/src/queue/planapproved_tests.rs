@@ -443,3 +443,18 @@ fn an_epic_new_chain_with_an_unknown_verdict_logs_a_note_and_tells_the_session_i
     assert!(add.words().is_empty() && !notes.saw("ptask"));
     assert_eq!(t.log(), ["epic unknown 2 null"]);
 }
+
+#[test]
+fn an_approvals_line_names_each_pr_of_its_merges_line_at_its_head() {
+    let t = T::new("# P\n");
+    let (who, notes) = (Caller::parse(HUMAN), Fake::new(&[]));
+    let a = t.approval(&who, &notes, &|_| (0, String::new(), 0, false));
+    a.line("plan", &[named(&["o/r#7@abc".into(), "o/r#8".into()])]);
+    a.line("plan", &[named(&[])]);
+    let log = std::fs::read_to_string(t.0 .0.join("plans/approved.jsonl")).unwrap();
+    let merges: Vec<String> = log
+        .lines()
+        .map(|l| json::parse(l).unwrap().at("merges").to_json())
+        .collect();
+    assert_eq!(merges, [r#"["o/r#7@abc","o/r#8"]"#, "[]"]);
+}

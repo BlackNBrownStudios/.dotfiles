@@ -94,6 +94,22 @@ load 'common'
   # an asker that runs an item of its own records both: task: the item that asked, about_pr: the PR
   grep -qx 'about_pr: o/r#8053' "$HOME/.agent/asks/demo/$id.md"
   grep -qx 'task: mine' "$HOME/.agent/asks/demo/$id.md"
+  # ar-13614: a yes to "Merge <pr>?" is the merge yes for that PR, so the ask records it at its head; another
+  # question records none, and a head that does not read is said
+  local head=0123456789abcdef0123456789abcdef01234567
+  mkdir -p "$SANDBOX/ghbin"
+  printf '#!/bin/sh\necho %s\n' "$head" >"$SANDBOX/ghbin/gh"; chmod +x "$SANDBOX/ghbin/gh"
+  merges() { sed -n 's/^merges: //p' "$HOME/.agent/asks/demo/$1.md"; }
+  PATH="$SANDBOX/ghbin:$PATH"
+  id="$(CLAUDE_CODE_SESSION_ID=sid-11 post demo 'Merge o/r#8053?')"
+  assert_equal "$(merges "$id")" "o/r#8053@$head"
+  id="$(CLAUDE_CODE_SESSION_ID=sid-12 post demo 'Land the fix once o/r#8053 merges?')"
+  assert_equal "$(merges "$id")" ''
+  printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/ghbin/gh"
+  CLAUDE_CODE_SESSION_ID=sid-13 run --separate-stderr post demo 'Merge o/r#8054?'
+  assert_success
+  [[ "$stderr" == *'the head of o/r#8054 did not read'* ]]
+  assert_equal "$(merges "${lines[-1]}")" 'o/r#8054'
 }
 
 @test "a session with a pending ask cannot post a second one, and is told how to fold it" {
