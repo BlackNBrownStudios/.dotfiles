@@ -747,6 +747,36 @@ fn a_close_over_open_children_names_both_flags_and_drop_closes_every_one() {
     assert!(row_of(&v, "sc-4").starts_with("- [ ]"));
 }
 
+// Closing the child takes `#after/sc-2` off the parent's line, which still has to close.
+#[test]
+fn a_parent_gated_on_its_own_child_closes_with_it() {
+    let tree = TREE.replace(
+        "the menu #high <!-- id:sc-1",
+        "the menu #high #after/sc-2 <!-- id:sc-1",
+    );
+    let line = tree.lines().next().unwrap();
+    for (query, exact) in [(line, true), ("feat(ui): the menu", false)] {
+        let v = vault("gated-kids", "", &tree);
+        let pick = Pick::new(query, exact).unwrap();
+        let pick = pick.resolve_owned(&v.sheet(), Lane::Human).unwrap();
+        let kids = Some(&Children::Close);
+        assert_eq!(
+            drop(v.row(&pick), Some("superseded"), None, kids).unwrap(),
+            0
+        );
+        for id in ["sc-1", "sc-2", "sc-3"] {
+            assert!(row_of(&v, id).starts_with("- [x]"), "{}", v.read());
+        }
+    }
+    // A line that changed since it was read is still no row.
+    let v = vault("gated-gone", "", TREE);
+    let gone = Pick::new(line, true).unwrap();
+    assert_eq!(
+        gone.clone().resolve_owned(&v.sheet(), Lane::Human).unwrap(),
+        gone
+    );
+}
+
 #[test]
 fn a_drop_moves_its_children_where_children_names() {
     let v = vault("drop-kids", "", TREE);

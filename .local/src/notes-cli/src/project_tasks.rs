@@ -368,7 +368,29 @@ impl Pick {
     /// [`Pick::resolve_in`] for the rows `lane` owns: words pick among them, and the one they
     /// hit becomes its line, so the verb cannot act on an earlier row of the other owner. An id
     /// or a line names one row already.
+    /// The row it settles on is held by its id, when it has one ([`Pick::by_id`]).
     pub(crate) fn resolve_owned(self, sheet: &Path, lane: Lane) -> Result<Pick> {
+        Ok(self.owned_in(sheet, lane)?.by_id(sheet))
+    }
+
+    /// An exact pick of an open row whose id no other open row has, as that id: closing the
+    /// row's children can rewrite its line (their `#after/` comes off), and the verb must still
+    /// find it. A line that is not there stays exact, so a changed row is still a miss.
+    fn by_id(self, sheet: &Path) -> Pick {
+        let Pick::Exact(raw) = &self else { return self };
+        let Some(id) = md::row_id(raw).map(Pick::Id) else {
+            return self;
+        };
+        let content = fs::read_to_string(sheet).unwrap_or_default();
+        let rows = id.hits_in(&content).unwrap_or_default();
+        match rows[..] {
+            [row] if self.hits(row) => id,
+            _ => self,
+        }
+    }
+
+    /// The row of [`Pick::resolve_owned`], as the words, id or line that picked it.
+    fn owned_in(self, sheet: &Path, lane: Lane) -> Result<Pick> {
         if !matches!(self, Pick::Words(_)) {
             return self.resolve_in(sheet);
         }
