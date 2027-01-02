@@ -307,4 +307,21 @@ mod tests {
         assert!(ended(None) > 1_700_000_000);
         assert!(ended(Some(&s.0.join("gone"))) > 1_700_000_000);
     }
+
+    #[test]
+    fn an_entry_says_its_string_or_its_text_parts_and_an_id_is_named_by_eight() {
+        let text = |content: &str| {
+            let e = format!(r#"{{"message":{{"content":{content}}}}}"#);
+            said(&fleet_base::json::parse(&e).unwrap())
+        };
+        assert_eq!(text(r#""plain""#), "plain");
+        assert_eq!(
+            text(
+                r#"[{"type":"text","text":"a"},{"type":"tool_use","text":"x"},{"type":"text","text":"b"}]"#
+            ),
+            "a\nb"
+        );
+        assert_eq!(text("null"), "");
+        assert_eq!((short("0123456789"), short("ab")), ("01234567", "ab"));
+    }
 }

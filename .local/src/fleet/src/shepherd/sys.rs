@@ -317,4 +317,27 @@ mod tests {
         assert!(!within(300, 5));
         assert!(!within(0, 0));
     }
+
+    #[test]
+    fn a_pane_is_shown_only_as_the_active_window_of_an_attached_session() {
+        let st = |out: &str| {
+            let p = parse_pane_state(out);
+            (p.in_mode, p.shown, p.fg)
+        };
+        assert_eq!(st("0 1 1 claude"), (false, true, "claude".into()));
+        assert_eq!(st("1 0 1 zsh"), (true, false, "zsh".into()));
+        assert_eq!(st("0 1 0 zsh"), (false, false, "zsh".into()));
+        assert_eq!(st(""), (true, true, String::new()), "unread: leave it be");
+    }
+
+    #[test]
+    fn a_files_age_is_counted_from_its_last_write() {
+        let d = fleet_base::test_util::Scratch::new("shep-age");
+        let p = d.0.join("f");
+        assert_eq!(age_secs(&p), None);
+        let f = std::fs::File::create(&p).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(600))
+            .unwrap();
+        assert!(age_secs(&p).is_some_and(|a| a >= 600));
+    }
 }

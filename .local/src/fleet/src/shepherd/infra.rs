@@ -242,4 +242,14 @@ mod tests {
         assert_eq!(owned(r#","hold":"at:x","state":"running""#), 1);
         assert_eq!(owned(r#","tags":"reds x""#), 0);
     }
+
+    #[test]
+    fn each_sampled_infra_line_is_due_as_it_was_written() {
+        let d = fleet_base::test_util::Scratch::new("infra-due");
+        let c = crate::shepherd::cli::tests::ctx(&d.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        assert!(infra_due(&c).is_empty());
+        std::fs::write(c.ledger.join(".infra"), "infra: a\nwatch: b\n").unwrap();
+        assert_eq!(infra_due(&c), ["infra: a", "watch: b"]);
+    }
 }

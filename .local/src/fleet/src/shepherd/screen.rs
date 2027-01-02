@@ -146,4 +146,9 @@ mod tests {
         );
         assert!(!busy_footer(&screen("❯ ", "  · the shell · ")));
     }
+
+    #[test]
+    fn two_rules_with_no_line_between_are_no_input_box() {
+        assert!(!idle_prompt(&format!("talk\n{RULE}\n{RULE}\n")));
+    }
 }

@@ -675,6 +675,11 @@ mod tests {
         let c = ctx(&d.0);
         let start = now();
         let how = |close, start, in_mode| close_how(&c, &row(close), start, in_mode, "");
+        let rule = "─".repeat(9);
+        let idle = format!("talk\n{rule}\n❯ \n{rule}\n");
+        let typed = |in_mode| close_how(&c, &row("DONE"), start, in_mode, &idle);
+        assert_eq!(typed(false).as_deref(), Some(""), "typed at an idle prompt");
+        assert!(typed(true).is_some_and(|w| w.starts_with("its prompt not idle")));
         assert_eq!(
             how("WINDOW", start, false),
             None,
@@ -739,5 +744,14 @@ mod tests {
             ..row("DONE")
         };
         assert!(!close_one(&c, &r, now()));
+    }
+
+    #[test]
+    fn a_row_quiet_for_exactly_the_close_time_is_ready() {
+        let d = doc(
+            r#"{"session_id":"a","target":"hub/d:1","close":{"items":["ar-1"]},"idle_min":30,"age_min":30}"#,
+        );
+        assert_eq!(item_rows(&d, 30).len(), 1);
+        assert!(item_rows(&d, 31).is_empty());
     }
 }

@@ -645,6 +645,12 @@ mod tests {
             Some(("o/r".into(), "7".into(), "sweep/x".into(), 2, 3))
         );
         assert_eq!(held(&[&sweep, &pr]), None, "half is not most");
+        let small = on("workflow_dispatch", "sweep/y", "9");
+        assert_eq!(
+            held(&[&sweep, &sweep, &sweep, &small]),
+            Some(("o/r".into(), "7".into(), "sweep/x".into(), 3, 4)),
+            "the largest run, whichever comes first"
+        );
         assert_eq!(held(&[&pr, &pr]), None, "no dispatch");
         assert_eq!(held(&[&other, &other]), None, "no sweep branch");
         assert_eq!(held(&[]), None);

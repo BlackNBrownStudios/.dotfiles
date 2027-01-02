@@ -677,6 +677,9 @@ mod tests {
         );
         assert_eq!(added("inboxed shared-red-A.B -> inbox"), None);
         assert_eq!(added("queued  -> /q/x.md"), None, "no slug names no owner");
+        for item in ["held s -> /q/s.md", "queued s -> a:b"] {
+            assert_eq!(added(item), Some("s".into()), "an item, not a row: {item}");
+        }
         assert_eq!(
             added("agent-queue: shared-red-A.B is already in the queue: shared-red-A.B"),
             None

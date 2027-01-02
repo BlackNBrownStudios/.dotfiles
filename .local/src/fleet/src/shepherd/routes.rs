@@ -215,4 +215,17 @@ mod tests {
         assert_eq!(t.route("nudge a"), None);
         assert_eq!(t.role("nudge a"), "");
     }
+
+    #[test]
+    fn a_pass_prompt_names_its_roles_and_where_to_read_only_when_it_has_any() {
+        let s = fleet_base::test_util::Scratch::new("shep-pass-roles");
+        let c = crate::shepherd::cli::tests::ctx(&s.0);
+        std::fs::write(&c.functions, TSV).unwrap();
+        let some = pass_roles(&c, "nudge a\n");
+        assert!(
+            some.starts_with("Roles due: shepherd\nRead, per role:\n"),
+            "{some}"
+        );
+        assert_eq!(pass_roles(&c, ""), "Roles due: none\n");
+    }
 }

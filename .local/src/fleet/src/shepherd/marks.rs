@@ -1452,4 +1452,33 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_nightly_fact_loses_its_newest_run_and_no_other_bracket() {
+        let cut = drop_newest_run;
+        assert_eq!(
+            cut("a (3 branches, newest run 12), b (1 PRs)"),
+            "a (3 branches), b (1 PRs)"
+        );
+        for whole in [
+            "(3 branches, newest run 12 x)",
+            "(3 branches, newest run )",
+            "( branches, newest run 12)",
+        ] {
+            assert_eq!(cut(whole), whole);
+        }
+    }
+
+    #[test]
+    fn a_session_may_not_give_itself_the_humans_label() {
+        let f = Fix::new("ledger-self-manual");
+        with(&f, |l| {
+            let code = |op: &str| {
+                let r = l.label("self", &[op.to_string()], &live(""));
+                r.is_err_and(|e| format!("{e:?}").contains("manual is the human's label"))
+            };
+            assert!(code("+manual") && code("^manual"));
+            assert!(!code("+stay") && !code("-manual"));
+        });
+    }
 }
