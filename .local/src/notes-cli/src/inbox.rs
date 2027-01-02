@@ -456,7 +456,7 @@ mod tests {
         assert!(parse_date_prefix("notes").is_none());
         assert!(parse_date_prefix("system-h").is_none());
         // A letter of two bytes across byte 10, as a phone names a file.
-        assert!(parse_date_prefix("caf\u{e9} idee\u{e9}s").is_none());
+        assert!(parse_date_prefix("caf\u{e9} ide\u{e9}s").is_none());
         assert!(parse_date_prefix("123456789\u{e9}").is_none());
     }
 
