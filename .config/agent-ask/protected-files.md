@@ -2,21 +2,19 @@
 
 A PR that changes a file named here, or adds or removes a line the Protected lines section names, merges only on the human's own yes (agent-land's `protected-gate`, `.local/src/fleet/src/land/protected.rs`). A changed path, a rename's old path included, matches when it contains a name. No judge and no second agent can give that yes, and the PR's other reviews still run. Why: agents cut the CI runner slots from 46 to 19 (home-config #2622, 2026-12-20) on a judge's approval and CI stopped on 2026-12-22.
 
-Name a file when a wrong edit stops shared work, or removes a view the human asked to keep, and it changes seldom enough to ask each time. What a file does stays in its own docs. The gate and this list are those of the agent-land that runs, for `kblab land merge` the main checkout's. A branch's own copy could drop the whole gate, so reading the list from the base would add nothing.
+Name a file only when it sets or checks CI capacity, or is part of this gate: the list, `protected.rs`, the yes check (`yes.rs`) and the release guard. Any other file that needs a second look goes on the Second review list of `policy.md`, and a second agent's pass merges it. Why: a longer list asked about 73 PRs in the week from 2026-12-24, and the human said yes to 34 of the 35 asks they answered. What a file does stays in its own docs. The gate and this list are those of the agent-land that runs, for `kblab land merge` the main checkout's. A branch's own copy could drop the whole gate, so reading the list from the base would add nothing.
 
 Left off the list because they change too often to ask each time, each held by a listed check instead:
 
-- `agent-land/lib/gates.sh`, which calls this gate and changes several times a day: the `protected:` tests of `agent_land_gates.bats` hold that call.
-- home-config's `ansible/inventory.yml`, which sizes the CI hosts and changes several times a day: its checks, listed here, fail a cut there unless a listed file changes with it, for a pinned mac runner the exporter's `PINNED_RUNNERS`.
-- hub-tui's `src/app/tests.rs` (10 PRs in 2026-12), whose `mod kept_views;` line compiles the listed `kept_views.rs` into the test build: `tests/unit/hub_kept_views_mod.bats`, listed here, fails unless that line and app.rs's `#[cfg(test)] mod tests;` stand ungated.
+- `fleet/src/land/gate/validate.rs`, which calls this gate: the `protected:` tests of `agent_land_gates.bats` hold that call.
+- home-config's `ansible/inventory.yml`, which sizes the CI hosts and changes several times a day: its checks, listed here, fail a cut there unless a listed file changes with it, for a pinned mac runner the exporter's `PINNED_RUNNERS`, which a second agent reviews.
 
 ### Protected files
 
 - `agent-ask/protected-files.md`
 - `fleet/src/land/protected.rs`
-- `fleet/src/ask/consent.rs`
+- `fleet/src/ask/yes.rs`
 - `.claude/hooks/release-guard.py`
-- `agentctl/factory/`
 - `actions-runner-controller/repo-scale-sets.yaml`
 - `actions-runner-controller/org-pool/`
 - `actions-runner-controller/kustomization.yaml`
@@ -25,13 +23,11 @@ Left off the list because they change too often to ask each time, each held by a
 - `actions-runner-controller/forgejo-mirror-scaledjob.yaml`
 - `actions-runner-controller/unity-scale-sets.yaml`
 - `actions-runner-controller/priorityclass.yaml`
-- `actions-runner-controller/big-job-room/`
+- `actions-runner-controller/big-job-room/deployment.yaml`
+- `actions-runner-controller/big-job-room/kustomization.yaml`
 - `actions-runner-controller/listener-values.yaml`
 - `scripts/ci/check-scale-set-sizes.py`
 - `scripts/ci/render-ci-topology.py`
-- `github-runner-exporter/deployment.yaml`
-- `hub-tui/src/app/tests/kept_views.rs`
-- `tests/unit/hub_kept_views_mod.bats`
 
 ### Protected lines
 

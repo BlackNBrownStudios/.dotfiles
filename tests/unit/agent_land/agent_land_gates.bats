@@ -344,7 +344,7 @@ EOF
   assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
 }
 
-# protected_change <old> <new>: the item cap, and a git whose read of the protected change (consent.rs DIFF, by path from
+# protected_change <old> <new>: the item cap, and a git whose read of the protected change (yes.rs DIFF, by path from
 # the repo's top) prints slots: <old> -> <new>; no words, no change
 protected_change() {
   [ -e "$SANDBOX/bin/git.land" ] || { item cap; mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.land"; }
@@ -461,7 +461,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   local f
   protected_change 46 19
   gate() { "$LAND" store protected-gate --pr 42 --pr-ref o/r#42 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
-  for f in apps/actions-runner-controller/{big-job-room/room.py,listener-values.yaml} scripts/ci/{check-scale-set-sizes,render-ci-topology}.py apps/github-runner-exporter/deployment.yaml; do
+  for f in apps/actions-runner-controller/{big-job-room/deployment.yaml,listener-values.yaml} scripts/ci/{check-scale-set-sizes,render-ci-topology}.py; do
     printf '%s\n' ansible/inventory.yml "$f" >"$NOTES_FIXTURE/files"
     run gate
     assert_failure 3
@@ -472,6 +472,17 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   run gate
   assert_success
   assert_output 'protected: no protected file changed'
+}
+
+@test "protected: a file on the Second review list posts no ask and merges only on a second agent's pass" {
+  protected_change 46 19
+  printf '%s\n' README.md .config/agentctl/factory/factory.json >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_failure 5
+  assert_line 'protected: no protected file changed'
+  assert_output --partial 'the diff touches .config/agentctl/factory/factory.json, a Second review name in'
+  assert_equal "$(ask_count)" 0
+  assert_equal "$(merges)" 0
 }
 
 @test "protected: the human's yes does not stand in for a second agent on the PR's other files" {

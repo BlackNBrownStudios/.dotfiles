@@ -42,6 +42,7 @@ pub mod sys;
 pub mod trace;
 pub mod unroute;
 pub mod view;
+mod yes;
 
 use std::io;
 

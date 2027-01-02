@@ -65,6 +65,17 @@ The same list gates landing, apart from anything you score: a PR with a changed 
 - `delay.rs`
 - `capabilities.sh`
 
+### Second review
+
+Landing alone reads this list, and it changes no ask: a PR with a changed path that contains one of these names is critical work too, and merges only on a second agent's pass. They decide what merges or what CI runs, or keep a view the human asked for, and the human's own yes is not needed (`protected-files.md` names the files that need it).
+
+- `fleet/src/ask/consent.rs`
+- `agentctl/factory/`
+- `actions-runner-controller/big-job-room/`
+- `github-runner-exporter/deployment.yaml`
+- `hub-tui/src/app/tests/kept_views.rs`
+- `tests/unit/hub_kept_views_mod.bats`
+
 ### Fleet floor
 
 An ask naming any of these is `fleet` at least.
