@@ -45,13 +45,13 @@ A new setting is a registry row by PR to the private repo, plus its conf line wh
 
 ## Who may set a key
 
-An agent session may not set or end a `who: human` key: the human sets it on agent-web's Settings page, and an agent asks with `kblab ask add`. A `who: human` key bounds the fleet itself (pace, the load cap, runner budgets, the judge's bars); the rest are `who: any`. The registry's `who` field is the list, and the `rules.jsonl` rows `settings-who-human` and `settings-who-any` carry the rule.
+Only the human sets or ends a `who: human` key, on agent-web's Settings page; an agent asks with `kblab ask add`. Such a key bounds the fleet itself (pace, the load cap, runner budgets, the judge's bars); the rest are `who: any`. The `rules.jsonl` rows `settings-who-human` and `settings-who-any` carry the rule.
 
 An ask names the set per option, `kblab ask add --options 'on=...|off=...' --set 'KEY=VALUE|'`, and the human's answer applies the picked option (`setting` in `.local/src/fleet/src/ask/answer.rs`), its `by` reading `agent-web (ask <id>)`; a refused set leaves the ask pending. Post refuses a `--check` on a `who: human` key with no `--set` for it. Only the human's own answer on a pending ask applies a set: the judge, an agent, a standing order, a relayed answer or a pick in chat applies nothing, so the session gives the human the `kblab setting set` command.
 
-`set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) treat a caller as an agent session when one of the `AGENT_ENV` variables is set or an agent CLI is above it in the process tree (`agent_core::caller::current`), `kblab` calls included, and log the refusal as op `refused`; `agent_core::caller::who` reads the same list for agent-queue writes. A caller the process tree does not show (a sandbox with its own PID namespace, a Mac) is refused too. agent-web drops those variables and has no agent above it, so its clicks pass; one started by hand from an agent session is refused. A shell that inherited a variable (a tmux server an agent started) is refused too. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
+`set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) refuse a caller with an `AGENT_ENV` variable set (a shell that inherited one too) or an agent CLI above it in the process tree (`agent_core::caller::current`), and one that tree does not show (a sandbox, a Mac), and log op `refused`. agent-web has neither, so its clicks pass, unless an agent session started it. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
 
-A locked key is refused to everyone, agent-web included: `kblab setting show` prints nothing for it, an override row of it is ignored, and changing one is a PR to its `file`, under its rule.
+A locked key is refused to everyone: `kblab setting show` prints nothing for it, an override row of it is ignored, and changing one is a PR to its `file`.
 
 ## Coverage
 
@@ -140,17 +140,17 @@ The `runners` hold, `runner.<n>.ENABLED` and the machine mode are not stage swit
 
 ## Apps
 
-The feature flags of the apps we run are not registry keys: their one home is `apps/<app>/flags.properties` in home-config on Forgejo master (home-config `docs/app-lifecycle.md`, Feature flags), and agent-web shows them on Releases' Flags inner tab (`dashboards.md`). `app-flags` is the one reader and writer, and its header is the usage: `app-flags set APP NAME true|false` commits one line to master and Flux rolls the app, only a true/false flag is flipped, and a flag under `confirm` (auth, compliance) needs `--confirm`. Its config, `~/.config/app-flags/app-flags.json`, comes from the private overlay. PMP's in-app flags live in its own admin screen, which the page links to.
+The feature flags of the apps we run are not registry keys: their home is `apps/<app>/flags.properties` in home-config on Forgejo master (home-config `docs/app-lifecycle.md`), and agent-web shows them on Releases' Flags inner tab (`dashboards.md`). `app-flags` is the one reader and writer, and its header is the usage: `app-flags set APP NAME true|false` commits one line to master and Flux rolls the app; a flag under `confirm` (auth, compliance) needs `--confirm`. Its config, `~/.config/app-flags/app-flags.json`, comes from the private overlay. PMP's in-app flags live in its admin screen, which the page links to.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | A reader exits 1 naming a row "in ~/.agent/settings/overrides is not key\|value\|from\|until\|by" | a hand edit left a malformed row, which stops its readers (fleet-dispatch exits 78) | `kblab setting end KEY` |
-| `kblab setting set` says "KEY is who: human, and the process tree does not show who runs this" | a sandbox or a Mac, where the caller cannot be read | set it on agent-web's Settings page, or from a terminal on a Linux fleet machine |
+| `kblab setting set` says "the process tree does not show who runs this" | a sandbox or a Mac | agent-web's Settings page, or a terminal on a Linux fleet machine |
 | `kblab setting set` says "KEY is who: human, and this is an agent session" | an agent session tried a human key | `kblab ask add`; a key agents keep needing may become `who: any` by PR |
 | `kblab setting set` says "KEY above its default of N needs an end" | the row has `raise_needs_end` | add `--for` or `--until`; a lasting change is a PR to the default |
-| A reader exits 1 with "cannot read the settings registry ..." | the private repo is not stowed on this host | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |
+| A reader exits 1 with "cannot read the settings registry ..." | the private repo is not stowed | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |
 | `settings stale` exits 1, or `settings-stale` is red | an override past `stale_days`, or of a dropped key | `settings promote KEY` to keep it, `kblab setting end KEY` to drop it |
 | `settings promote` refuses a sources token, a JSON file with no one matching line, a value with a quote, `$`, backtick or backslash, or a file outside a checkout | promote makes only a one-line edit in a checkout | change the default by PR or by hand, then `kblab setting end KEY` |
 | A runner prints "agent-core conf: <file> sets no NAME" | its conf lacks the tunable | add the line by PR; in a test, `agent_conf_set <id> NAME value` |
