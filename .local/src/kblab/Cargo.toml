@@ -17,7 +17,7 @@ project-map = { path = "../project-map" }
 serde_json.workspace = true
 
 [dev-dependencies]
-# The `settings` CLI `kblab setting` calls (examples/settings.rs, for tests/setting_human.rs);
+# The fleet programs the tests run with a named caller (examples/, for tests/setting_human.rs and lease_human.rs);
 # renamed, as this crate has its own `fleet` module, and without `front`, as hub-core takes it.
 fleet-tools = { package = "fleet", path = "../fleet", default-features = false }
 # Running a program in a test: fleet_base::output retries ETXTBSY (the workspace clippy.toml bans the raw call).

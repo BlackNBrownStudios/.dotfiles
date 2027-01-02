@@ -7,9 +7,10 @@ fleet-lease - the one machine that runs the fleet's singleton lanes, chosen by a
                                and pages urgent when the holder of a pinned lease stopped renewing it;
                                exit 1, with the reason on stderr, when the lease lock stays busy or no
                                remote takes the renewal of a lease this machine's record names it holder of
-  fleet-lease pin <host> [--lease L]  the human's hand, never an agent's: write <host> as the holder of the
-                               lease (fleet by default) on both remotes, then renew on the old holder and
-                               on <host> so the singletons move now. The only way a pinned lease moves.
+  fleet-lease pin <host> [--lease L]  the human's hand, never an agent's or an unknown caller's: write <host>
+                               as the holder of the lease (fleet by default) on both remotes, then renew on
+                               the old holder and on <host> so the singletons move now. The only way a
+                               pinned lease moves.
   fleet-lease held [--lease L] what this machine last read, no network: exit 0 it holds the lease,
                                1 another machine does (or this one never may), 2 no holder known
   fleet-lease held --lane N    the same for the lease lane N's conf names; exit 0 for an every-node lane

@@ -15,9 +15,8 @@ mod history;
 mod list;
 mod promote;
 
-use agent_core::caller;
 use agent_core::settings::write::{self as w, Kept, NoRow, Row};
-use agent_core::settings::{self, Paths, Settings};
+use agent_core::settings::{self, NotHuman, Paths, Settings};
 
 const SETTINGS_USAGE: &str = include_str!("usage.txt");
 const TOOL: &str = "settings";
@@ -159,10 +158,11 @@ impl Cx {
         let Some(why) = s.refusal(key) else {
             return Ok(());
         };
-        let who = settings::agent_session().unwrap_or_else(|| {
-            let hidden = caller::current().kind == caller::Kind::Unknown;
-            if hidden { "unknown" } else { by }.to_string()
-        });
+        let who = match settings::not_the_human() {
+            Some(NotHuman::Session(s)) => s,
+            Some(NotHuman::Unknown) => "unknown".into(),
+            None => by.into(),
+        };
         self.log("refused", key, v, "", "", &who);
         die(why)
     }

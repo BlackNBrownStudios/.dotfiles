@@ -6,9 +6,12 @@
 //! on the layer itself.
 
 use super::usage;
-use agent_core::settings::{self, Paths, Settings};
+use agent_core::settings::{self, NotHuman, Paths, Settings};
 use std::io::Write;
 use std::path::Path;
+
+/// `agent-session`'s exit for a caller the process tree does not show; 2 is a usage error's.
+pub(crate) const UNKNOWN_CALLER: i32 = 3; // mechanism: an exit code its callers match on
 
 /// Days after which a standing override reads as stale; SETTINGS_STALE_DAYS (a test's) overrides it.
 pub(crate) const STALE_DAYS: f64 = 14.0; // mechanism: the store judging its own overrides
@@ -183,7 +186,16 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
 /// A verb that does not read the registry.
 fn plain(verb: &str) -> Answer {
     match verb {
-        "agent-session" => Answer::some(settings::agent_session()),
+        // Exit 0 printing the agent session, 1 for the human's own run or a unit's, UNKNOWN_CALLER for one the
+        // process tree does not show. A reader that guards what only the human does passes on 1 alone.
+        "agent-session" => match settings::not_the_human() {
+            Some(NotHuman::Session(s)) => Answer::text(s),
+            Some(NotHuman::Unknown) => Answer {
+                rc: UNKNOWN_CALLER,
+                ..Answer::code(false)
+            },
+            None => Answer::code(false),
+        },
         v => Answer::usage(&format!("settings: unknown verb '{v}'")),
     }
 }

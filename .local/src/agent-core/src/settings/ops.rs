@@ -40,16 +40,36 @@ fn session_of(var: impl Fn(&str) -> Option<String>, c: &Caller) -> Option<String
         })
 }
 
-/// Why the caller `c`, whose agent session is `session`, may not change a who: human key; None when
-/// it may: no agent is above it, and the process tree shows that.
-fn not_the_human(session: Option<String>, c: &Caller) -> Option<String> {
-    match session {
-        Some(s) => Some(format!("this is an agent session ({s})")),
-        None if c.kind == Kind::Unknown => {
-            Some("the process tree does not show who runs this".into())
+/// Why a run may not do what only the human does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotHuman {
+    /// It is part of this agent session ([`agent_session`]).
+    Session(String),
+    /// No agent is found, and the process tree does not show every ancestor: a container, a Mac.
+    Unknown,
+}
+
+impl std::fmt::Display for NotHuman {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotHuman::Session(s) => write!(f, "this is an agent session ({s})"),
+            NotHuman::Unknown => f.write_str("the process tree does not show who runs this"),
         }
-        None => None,
     }
+}
+
+/// The one decision of who may do what only the human does: a who: human key ([`Settings::refusal`]),
+/// `fleet-lease pin`, and the failover drill through `agent-core settings agent-session`. None when this
+/// run may: no agent is above it, and the process tree shows that.
+pub fn not_the_human() -> Option<NotHuman> {
+    decide(|v| std::env::var(v).ok(), &caller::current())
+}
+
+/// [`not_the_human`] of the environment `var` reads and the caller `c` the process tree gives.
+fn decide(var: impl Fn(&str) -> Option<String>, c: &Caller) -> Option<NotHuman> {
+    session_of(var, c)
+        .map(NotHuman::Session)
+        .or_else(|| (c.kind == Kind::Unknown).then_some(NotHuman::Unknown))
 }
 
 impl Paths {
@@ -164,7 +184,7 @@ impl Settings {
         if r.who != "human" {
             return None;
         }
-        let why = not_the_human(agent_session(), &caller::current())?;
+        let why = not_the_human()?;
         let rule = if r.rule.is_empty() {
             "settings-who-human"
         } else {
@@ -400,7 +420,7 @@ mod tests {
         ] {
             let got = session_of(none, &c);
             assert_eq!(got.as_deref(), Some(want));
-            assert!(not_the_human(got, &c).unwrap().contains(want));
+            assert_eq!(decide(none, &c), got.map(NotHuman::Session));
         }
         // With no agent above, the environment still names one; an empty variable does not.
         let hand = caller("human", false, "", "");
@@ -411,11 +431,14 @@ mod tests {
 
     #[test]
     fn a_caller_the_process_tree_does_not_show_is_not_the_human() {
-        let why = |kind| {
-            let c = caller(kind, false, "", "");
-            not_the_human(session_of(|_| None, &c), &c)
-        };
-        assert!(why("unknown").unwrap().contains("does not show who"));
+        let why = |kind| decide(|_| None, &caller(kind, false, "", ""));
+        assert_eq!(why("unknown"), Some(NotHuman::Unknown));
+        // An agent's variable still names the session of a caller the tree hides.
+        let env = |v: &str| (v == "CLAUDECODE").then(|| "1".into());
+        assert_eq!(
+            decide(env, &caller("unknown", false, "", "")),
+            Some(NotHuman::Session("CLAUDECODE=1".into()))
+        );
         // NEGATIVE CONTROL: a terminal or the hub, and a unit's deploy step, have no agent above them.
         assert_eq!(why("human"), None);
         assert_eq!(why("machine"), None);

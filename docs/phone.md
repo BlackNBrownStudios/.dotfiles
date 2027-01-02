@@ -49,7 +49,7 @@ Two Termux:Widget shortcuts reach the fleet lease when no desk is at hand. `leas
 
 `phone-setup` asks for the ssh destinations to try, in order, when there is no list: the workstation, then razer-laptop. They are kept in `~/.config/termux-lease/hosts`, one a line; edit the file to change them. Each host must accept this phone's key (`~/.ssh/id_ed25519.pub` in its `authorized_keys`). `install` writes `~/.shortcuts/lease-status` and `~/.shortcuts/lease-pin`, each running `~/.local/bin/termux-lease`, so a `phone-bins` fetch updates them. <!-- skill-drift: ignore (paths on the phone only) -->
 
-`lease-pin` lists the hosts from `fleet-lease homes`, plus `o` to type another name. After a y/N it runs `fleet-lease pin`, then shows the new status. `fleet-lease pin` applies its own refusals (a host with no lease-ready record, or one that never holds the lease) and says which one. The agent-session refusal does not apply here, because the phone is the human's.
+`lease-pin` lists the hosts from `fleet-lease homes`, plus `o` to type another name. After a y/N it runs `fleet-lease pin`, then shows the new status. `fleet-lease pin` applies its own refusals (a host with no lease-ready record, or one that never holds the lease) and says which one. It is not refused as an agent's, because it runs in the human's own ssh login.
 
 ## Rust binaries on the phone
 

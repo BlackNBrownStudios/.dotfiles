@@ -39,11 +39,15 @@ EOF
 n=$#; prefix=${@:n-1:1}; cmd=${@:n:1}
 exec env -u AGENT_STORE_DIR HOME="$RAZER_HOME" sh -c "$prefix $cmd"
 EOF
+  # Who runs the drill: $WHO is the exit of `settings agent-session` (1 the human's own run), which a CI container
+  # cannot show; empty, the real verb answers. A faked caller through the real verb: .local/src/kblab/tests/lease_human.rs.
+  export WHO=1
+  printf '#!/bin/sh\n[ "$1 $2" != "settings agent-session" ] || [ -z "$WHO" ] || exit "$WHO"\nexec "%s" "$@"\n' "$REPO_ROOT/.local/bin/agent-core" >"$SANDBOX/bin/agent-core"
   printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/bin/pgrep"
   printf '#!/bin/sh\necho 192.0.2.9\n' >"$SANDBOX/bin/kubectl"
   printf '#!/bin/sh\nprintf "2: eth0    inet 10.0.0.1/24 brd 10.0.0.255 scope global eth0\\n3: wlan0    inet 192.0.2.9/24 scope global wlan0\\n"\n' >"$SANDBOX/bin/ip"
   printf '#!/bin/sh\necho "$*" >>"%s/notify.log"\n' "$SANDBOX" >"$SANDBOX/bin/agent-notify"
-  chmod +x "$SANDBOX/bin/"{fleet-lease,ssh,pgrep,kubectl,ip,agent-notify}
+  chmod +x "$SANDBOX/bin/"{agent-core,fleet-lease,ssh,pgrep,kubectl,ip,agent-notify}
 }
 
 # ready_peers <host>... -> exactly these machines publish a fresh lease-ready record, as `fleet-node publish` writes it.
@@ -79,15 +83,19 @@ drill() { "$FLEET_NODE" drill failover "$@"; }
   grep -q 'DONE: both moves held' "$ev"
 }
 
-@test "an agent session is refused before any pin" {
-  CLAUDECODE=1 run drill
+@test "an agent session, or a caller nothing shows, is refused before any pin" {
+  WHO="" CLAUDECODE=1 run drill
   assert_failure 1
-  assert_output --partial 'an agent session (CLAUDECODE=1) never moves the lease'
+  assert_output --partial 'this is an agent session (CLAUDECODE=1), and only the human moves the lease'
   [ ! -e "$SANDBOX/pins.log" ]
   # The key the refusal names is a human-only key, so agent-ask post files the ask for the drill (ar-10100).
   assert_output --partial 'capability: fleet-lease-pin'
   . "$REPO_ROOT/.local/lib/capabilities.sh"
   grep -qx fleet-lease-pin <<<"$(capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md")"
+  WHO=3 run drill
+  assert_failure 1
+  assert_output --partial 'the process tree does not show who runs this, and only the human moves the lease'
+  [ ! -e "$SANDBOX/pins.log" ]
   # A verb that cannot answer (no agent-core on PATH) is no proof of a hand run: refused the same way.
   mkdir -p "$SANDBOX/noagent"; printf '#!/bin/sh\nexit 127\n' >"$SANDBOX/noagent/agent-core"; chmod +x "$SANDBOX/noagent/agent-core"
   PATH="$SANDBOX/noagent:$PATH" run drill

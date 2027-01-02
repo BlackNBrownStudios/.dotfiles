@@ -633,8 +633,8 @@ impl Lease {
     /// The human moves the lease (fleet by default) to `to`. Origin must answer and take the write;
     /// backup follows it as take does. Then renew runs on the old holder (verify stops its singletons)
     /// and on `to` (it renews what now names it and starts them), each best effort: a holder that is down
-    /// stops nothing, and its record says the pin once it is back. An agent session is refused: an agent
-    /// never moves the lease (2026-12-15).
+    /// stops nothing, and its record says the pin once it is back. Only the human's own run may
+    /// (`settings::not_the_human`): an agent never moves the lease (2026-12-15).
     pub(super) fn cmd_pin(&mut self, args: &[String]) -> i32 {
         let to = match args {
             [to] if lane_word(to)
@@ -646,8 +646,8 @@ impl Lease {
             _ => return die("usage: fleet-lease pin <host> [--lease L]"),
         };
         let (me, name) = (self.me.clone(), self.name.clone());
-        if let Some(h) = agent_core::settings::agent_session() {
-            eprintln!("fleet-lease: an agent session ({h}) never moves the {name} lease: the human runs fleet-lease pin {to} (ask with capability: fleet-lease-pin)");
+        if let Some(why) = agent_core::settings::not_the_human() {
+            eprintln!("fleet-lease: {why}, and only the human moves the {name} lease: they run fleet-lease pin {to} from their own shell on a Linux fleet machine (ask with capability: fleet-lease-pin)");
             return 1;
         }
         if let Err(rc) = pin_target(&to) {

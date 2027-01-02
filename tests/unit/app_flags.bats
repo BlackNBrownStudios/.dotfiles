@@ -100,12 +100,22 @@ cm() {
 }
 
 @test "set: a run by agent-web's audited routes says so in the commit" {
-  run bash -c "AGENT_AUDITED=\$\$ '$APP' set a X_ENABLED false; :"
+  # a test container does not show who runs it, so the verb's answer for agent-web's own run is stubbed
+  local rc; for rc in 1 3; do
+    mkdir "$S/rc$rc"; printf '#!/bin/sh\nexit %s\n' "$rc" > "$S/rc$rc/agent-core"; chmod +x "$S/rc$rc/agent-core"
+  done
+  run bash -c "PATH='$S/rc1':\$PATH AGENT_AUDITED=\$\$ '$APP' set a X_ENABLED false; :"
   assert_success
   run jq -r .message "$S/put.json"
   assert_output 'flags(a): X_ENABLED true -> false (by agent-web)'
   # kblab uses the same runner: one an agent session ran is not agent-web's
   run bash -c "CLAUDECODE=1 AGENT_AUDITED=\$\$ '$APP' set a X_ENABLED false; :"
+  assert_success
+  run jq -r .message "$S/put.json"
+  assert_output 'flags(a): X_ENABLED true -> false (by hand)'
+  # neither is one whose caller is not shown (exit 3)
+  rm "$S/put.json"
+  run bash -c "PATH='$S/rc3':\$PATH AGENT_AUDITED=\$\$ '$APP' set a X_ENABLED false; :"
   assert_success
   run jq -r .message "$S/put.json"
   assert_output 'flags(a): X_ENABLED true -> false (by hand)'
