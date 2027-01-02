@@ -1,5 +1,6 @@
 //! agent-land's protected files: a PR that changes one `.config/agent-ask/protected-files.md` names,
-//! or a line its Protected lines section names, merges only on the human's own yes to an ask this gate posts (ask/consent.rs). It stands beside the
+//! or a line its Protected lines section names, merges only on the human's own yes: to an ask this gate posts
+//! (ask/consent.rs), or to a plan or an ask that named the PR while its protected lines were these (ask/earlier.rs). It stands beside the
 //! second agent's review, never in its place. The landing calls `answer` (`gate::writes`); the tests call it as an
 //! `agent-land store` op, which takes the landing (`--pr --repo --fj --pr-ref --base`):
 //! - `protected-gate --remote R --item SLUG --project P --list FILE`: run at the PR's head, it reads
@@ -39,7 +40,7 @@ pub(super) struct Ask<'a> {
 fn gate(a: &Ask) -> Result<String, Refused> {
     let [n, _, _, pr] = a.of;
     let base = format!("{}/{}", a.remote, a.base);
-    let (range, hits) = consent::touched(a.list, &base)?;
+    let (range, hits) = consent::touched(a.list, &base, "HEAD")?;
     let Some(first) = hits.first() else {
         consent::settled(pr, a.item);
         return Ok("protected: no protected file changed".to_string());
@@ -50,6 +51,12 @@ fn gate(a: &Ask) -> Result<String, Refused> {
     // run at the PR's head (module doc), so HEAD is the commit a yes approves
     let head =
         git(&["rev-parse", "HEAD"]).map_err(|e| format!("{what}: git rev-parse HEAD: {e}"))?;
+    let at = |head: &str| {
+        let (range, hits) = consent::touched(a.list, &base, head).ok()?;
+        consent::change(&range, &hits)
+            .ok()
+            .filter(|_| !hits.is_empty())
+    };
     let title = || told(pr::view(&Pr::new(a.of), a.token, "title", ".title"));
     // gate: al-protected-gate
     consent::approved(&Change {
@@ -61,8 +68,10 @@ fn gate(a: &Ask) -> Result<String, Refused> {
         project: a.project,
         diff: &diff,
         head: head.trim(),
+        base: a.base,
+        at: &at,
     })
-    .map(|id| format!("protected: {what}, and the human approved it (ask {id})"))
+    .map(|by| format!("protected: {what}, and the human approved it ({by})"))
 }
 
 /// The gate's line, printed: who approved or that none is protected (0), else why nothing merges (HUMANS_TURN when it

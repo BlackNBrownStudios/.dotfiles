@@ -12,6 +12,7 @@ pub mod consent;
 pub mod delay;
 pub mod deliver;
 pub mod due;
+pub mod earlier;
 pub mod floor;
 pub mod forqueue;
 mod heldwait;

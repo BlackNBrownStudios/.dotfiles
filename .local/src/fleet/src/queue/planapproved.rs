@@ -77,22 +77,21 @@ pub fn main(_args: &[String]) -> i32 {
         .as_ref()
         .and_then(|r| r.board(&project))
         .unwrap_or_default();
-    let ledger = crate::env_set("PLAN_LEDGER").map_or_else(
-        || agent_core::store::path("plans").join("approved.jsonl"),
-        PathBuf::from,
-    );
     let a = Approval {
         plan: plan.into(),
         project,
         board,
         session: s("session_id"),
-        ledger,
+        ledger: plans::ledger(),
         caller: &caller,
         notes: &Real,
         add: &run_add,
         place: &place_of,
     };
-    a.line("plan", &[("cwd", Value::Str(cwd))]);
+    // Only a session with the human at it gives their merge yes, as with an answer it relays (ask/relay.rs).
+    let hook = if caller.human() { &v } else { &Value::Null };
+    let [merges, call] = plans::shown(hook);
+    a.line("plan", &[("cwd", Value::Str(cwd)), merges, call]);
     let said = approve(&a);
     if !said.is_empty() {
         println!(

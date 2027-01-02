@@ -1,6 +1,6 @@
 # Protected files
 
-A PR that changes a file named here, or adds or removes a line the Protected lines section names, merges only on the human's own yes (agent-land's `protected-gate`, `.local/src/fleet/src/land/protected.rs`). A changed path, a rename's old path included, matches when it contains a name. No judge and no second agent can give that yes, and the PR's other reviews still run. Why: agents cut the CI runner slots from 46 to 19 (home-config #2622, 2026-12-20) on a judge's approval and CI stopped on 2026-12-22.
+A PR that changes a file named here, or adds or removes a line the Protected lines section names, merges only on the human's own yes (agent-land's `protected-gate`, `.local/src/fleet/src/land/protected.rs`): to the ask the gate posts, or to a plan or an ask that named the PR while its protected lines were these (`fleet/src/ask/earlier.rs`). A changed path, a rename's old path included, matches when it contains a name. No judge and no second agent can give that yes, and the PR's other reviews still run. Why: agents cut the CI runner slots from 46 to 19 (home-config #2622, 2026-12-20) on a judge's approval and CI stopped on 2026-12-22.
 
 Name a file when a wrong edit stops shared work, or removes a view the human asked to keep, and it changes seldom enough to ask each time. What a file does stays in its own docs. The gate and this list are those of the agent-land that runs, for `kblab land merge` the main checkout's. A branch's own copy could drop the whole gate, so reading the list from the base would add nothing.
 
@@ -15,6 +15,9 @@ Left off the list because they change too often to ask each time, each held by a
 - `agent-ask/protected-files.md`
 - `fleet/src/land/protected.rs`
 - `fleet/src/ask/consent.rs`
+- `fleet/src/ask/earlier.rs`
+- `fleet/src/plans/merges.rs`
+- `fleet/src/forge_pr/heads.rs`
 - `.claude/hooks/release-guard.py`
 - `agentctl/factory/`
 - `actions-runner-controller/repo-scale-sets.yaml`

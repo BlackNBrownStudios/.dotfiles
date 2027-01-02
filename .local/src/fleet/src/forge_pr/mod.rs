@@ -28,6 +28,7 @@ mod commit;
 mod failover;
 mod fetch;
 mod files;
+pub mod heads;
 mod view;
 
 pub use commit::commit_files;

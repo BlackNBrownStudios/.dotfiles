@@ -359,3 +359,30 @@ fn reopened_lists_ticked_boxes_a_write_leaves_open_matched_by_row_mark_else_plac
         ["P1"]
     );
 }
+
+#[test]
+fn a_phase_that_lands_an_open_pr_needs_a_merges_line_that_names_prs_in_full() {
+    let gap = |plan: &str, phases: &[&str]| merges_gap(plan, &s(phases));
+    let none = gap("# P\n", &["Land infra #2904, then #2976"]).unwrap();
+    assert!(none.contains("no merges: line"), "{none}");
+    assert!(gap("# P\n", &["fix the gate", "ci: merge the green PR o/r#7"]).is_some());
+    assert_eq!(
+        gap(
+            "# P\nmerges: k/infra#2904 k/infra#2976\n",
+            &["Land infra #2904"]
+        ),
+        None
+    );
+    assert_eq!(gap("merges: none\n", &["Land infra #2904"]), None);
+    let odd = gap("merges: infra#2904\n", &[]).unwrap();
+    assert!(odd.contains("infra#2904"), "{odd}");
+    // NEGATIVE CONTROLS: a tag, a PR that is no landing, a number far from the verb
+    for ph in [
+        "land the gate #size/m",
+        "fix what #7 broke",
+        "merge the two loops into one helper as the review of #7 said",
+        "merging notes #7",
+    ] {
+        assert_eq!(gap("# P\n", &[ph]), None, "{ph}");
+    }
+}

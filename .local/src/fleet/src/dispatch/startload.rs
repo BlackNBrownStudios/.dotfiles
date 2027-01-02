@@ -199,12 +199,12 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<Valu
 /// started a fresh session just to land the PR (ar-12395).
 fn approved_landing(slug: &str, it: &Value, pr_head: &str) -> Option<i32> {
     let (pr, head) = pr_head.split_once(' ')?;
-    let id = super::brief::merge_approved(it, head)?;
+    let by = super::brief::merge_approved(it, head)?;
     let h = super::mergeask::short(head);
     match headless::headless_land(slug, it, pr, head, &UNGATED) {
         Land::Taken(_) => Some(super::claude_start::refuse(
             MERGED,
-            &format!("{slug} not started: the human approved PR {pr} at {h} (ask {id}), so it lands headless"),
+            &format!("{slug} not started: the human approved PR {pr} at {h} ({by}), so it lands headless"),
         )),
         Land::Not => None,
     }

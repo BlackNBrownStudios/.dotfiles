@@ -9,7 +9,7 @@ use super::story::Real;
 use crate::plans;
 use fleet_base::json::Value;
 use project_map::Registry;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 const USAGE: &str = "usage: agent-queue plan-epic-answer <plan> <project> <ask id>";
@@ -80,10 +80,7 @@ pub fn main(args: &[String]) -> i32 {
             return 1;
         }
     }
-    let ledger = crate::env_set("PLAN_LEDGER").map_or_else(
-        || agent_core::store::path("plans").join("approved.jsonl"),
-        PathBuf::from,
-    );
+    let ledger = plans::ledger();
     if let Err(e) = ledger_line(&ledger, plan, project) {
         eprintln!("plan-epic-answer: {e}");
         return 1;

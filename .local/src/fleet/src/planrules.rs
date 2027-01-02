@@ -100,6 +100,42 @@ fn says_none(v: &str) -> bool {
     Ere::icase("^(none|nothing|n/a|-+)([^[:alnum:]]|$)").is_match(v)
 }
 
+/// How many words may stand between Land or Merge and the PR a phase lands ("Merge the green waybar PR #7").
+const LANDS_WITHIN: usize = 5; // mechanism: past it the number is an aside, not what the verb takes
+
+/// Whether a phase lands a PR that is already open: Land or Merge, and a PR's number close behind it.
+fn lands_pr(phase: &str) -> bool {
+    let low = phase.to_lowercase();
+    let words: Vec<&str> = low.split_whitespace().collect();
+    let bare = |w: &str| {
+        let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        matches!(w, "land" | "merge")
+    };
+    let pr = |w: &&str| {
+        w.split_once('#')
+            .is_some_and(|(_, n)| n.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    words
+        .iter()
+        .enumerate()
+        .any(|(i, w)| bare(w) && words[i + 1..].iter().take(LANDS_WITHIN).any(pr))
+}
+
+/// The Merges: rule: a plan that lands an open PR names it on a `merges:` line, which its approval makes the merge
+/// yes for, and the line names each PR in full, or the yes reaches none.
+pub fn merges_gap(unfenced: &str, open: &[String]) -> Option<String> {
+    match crate::plans::merges(unfenced) {
+        Some(m) if !m.odd.is_empty() => Some(format!(
+            "merges: line says \"{}\": name each PR as <owner>/<repo>#<N> and nothing else, or write merges: none",
+            cut(&m.odd.join(" "), 80)
+        )),
+        Some(_) => None,
+        None => open.iter().find(|ph| lands_pr(ph)).map(|ph| {
+            format!("phase \"{}\" lands an open PR but the plan has no merges: line: write merges: <owner>/<repo>#<N> for each PR this plan's approval is the merge yes for, or merges: none", cut(ph, 80))
+        }),
+    }
+}
+
 /// The Removes: rule, Subtract First at plan time: `## Changes` names what the plan deletes, or
 /// `none: <why>` in a few words.
 pub fn removes_gap(changes: &str) -> Option<String> {

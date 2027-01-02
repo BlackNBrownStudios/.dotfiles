@@ -82,8 +82,9 @@ pub fn human_words(c: &Caller, quote: &str, since: &str) -> Result<Vec<Hit>, Str
 /// Why an attended session may record the human's answer to `id` (Ok: the note's lead, empty
 /// unless the session read which option their words mean), or what is missing. The quote passes
 /// `human_words` since the ask was posted, so a go typed before the ask was shown counts; only an
-/// ask at the human floor, marked human-only by the judge, or for one protected change
-/// (`consent::asks_for_one`), also needs its id in that entry's words or in what they were shown. The
+/// ask at the human floor, marked human-only by the judge, for one protected change
+/// (`consent::asks_for_one`), or whose yes merges a PR (`merges:`, earlier.rs), also needs its id in
+/// that entry's words or in what they were shown. The
 /// answer names one of the ask's options when it has any, and the words do not contradict it: neither the quote nor the human's whole
 /// entry names another option ("don't keep them, drop them" does not pick keep). Words that name no
 /// option ("yes, go off your recs") are the human answering in the session, which reads which
@@ -120,7 +121,8 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
     let floor = floor::human_floor(env, &text, Some(&f), Some(said));
     let alone = floor.is_some()
         || ask.get("judge_human_only") == "true"
-        || super::consent::asks_for_one(&ask);
+        || super::consent::asks_for_one(&ask)
+        || !ask.get("merges").is_empty();
     if alone {
         let n = norm(id);
         if !hits

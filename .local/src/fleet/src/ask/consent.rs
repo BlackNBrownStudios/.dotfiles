@@ -1,12 +1,14 @@
 //! The human's yes to one change: the ask for it, and what their answer to that ask means. An ask
 //! ends in a token of the lines the change itself adds and removes, so a yes covers those lines alone,
 //! a merge of the base or of another PR into the same file keeps it, and an edited change is asked
-//! again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
+//! again, its old ask dropped. A yes they gave the PR earlier, in a plan or an ask that named it, covers the same
+//! lines (earlier.rs). agent-land's protected files (land/protected.rs) ask through it.
 
 use agent_core::asks::{self, Ask, Scope};
 use std::collections::HashMap;
 use std::path::Path;
 
+use super::earlier;
 use super::post::{HOLDS_ONE, QUESTION_MAX};
 use crate::row_tags::human_approves;
 use crate::store::text::oneline;
@@ -31,6 +33,10 @@ pub struct Change<'a> {
     pub diff: &'a str,
     /// The PR's head the gate reads it at, which a posted ask records on the item.
     pub head: &'a str,
+    /// The branch the PR merges into.
+    pub base: &'a str,
+    /// What git prints for the PR's protected change at an earlier head of it, None when that does not read.
+    pub at: &'a dyn Fn(&str) -> Option<String>,
 }
 
 /// How the question may end: naming the file, or without it when that is too long (the context names it).
@@ -138,11 +144,11 @@ fn git(args: &[&str]) -> Result<String, String> {
         .map_err(|e| format!("git {}: {}", args.join(" "), e.lines().last().unwrap_or("")))
 }
 
-/// The range HEAD's change on BASE is read over, and the protected paths in it. When a history has
+/// The range the change on BASE at HEAD, a commit, is read over, and the protected paths in it. When a history has
 /// several merge bases `BASE...HEAD` reads from one of them and can miss a change, so a protected path
 /// seen from any of them is refused until the base is merged in.
-pub fn touched(list: &str, base: &str) -> Result<(String, Vec<String>), String> {
-    let range = format!("{base}...HEAD");
+pub fn touched(list: &str, base: &str, head: &str) -> Result<(String, Vec<String>), String> {
+    let range = format!("{base}...{head}");
     let rules = line_rules(list);
     let hits = |of: &[&str]| -> Result<Vec<String>, String> {
         let paths = git(&[&NAMES[..], of].concat())?;
@@ -166,10 +172,10 @@ pub fn touched(list: &str, base: &str) -> Result<(String, Vec<String>), String> 
         }
         Ok(out)
     };
-    let bases = git(&["merge-base", "--all", base, "HEAD"])?;
+    let bases = git(&["merge-base", "--all", base, head])?;
     if bases.lines().count() > 1 {
         for b in bases.lines() {
-            if let Some(p) = hits(&[b, "HEAD"])?.first() {
+            if let Some(p) = hits(&[b, head])?.first() {
                 return Err(format!("this branch and {base} have several merge bases, and from {b} it changes the protected file {p}: merge {base} into the branch, then run this landing again"));
             }
         }
@@ -252,9 +258,13 @@ pub fn asks_for_one(a: &Ask) -> bool {
 /// The PR (`owner/repo#7`) an ask `post` made is for, read from its token's tail; None for any
 /// other ask.
 pub fn pr_of(a: &Ask) -> Option<&str> {
-    let (_, t) = a.get("context").rsplit_once("(change ")?;
-    let of = t.strip_suffix(')')?.get(12..)?.strip_prefix(" of ")?;
-    (a.get("kind") == "approval").then_some(of)
+    token_pr(a.get("context")).filter(|_| a.get("kind") == "approval")
+}
+
+/// The PR a context that ends in a token is for.
+pub(super) fn token_pr(context: &str) -> Option<&str> {
+    let (_, t) = context.rsplit_once("(change ")?;
+    t.strip_suffix(')')?.get(12..)?.strip_prefix(" of ")
 }
 
 /// The pending asks `post` made under `root`, by the PR each is for (lowercased) to its id: each
@@ -442,18 +452,37 @@ impl From<String> for Refused {
     }
 }
 
-/// The ask the human said yes to C in, else why nothing goes ahead: their no, the ask still open,
-/// or the one this call posted.
+/// The yes the human gave to merging C's PR before this gate asked, when it covers C: the PR merges into the same base,
+/// and its protected change is the same now as at the head they were asked at. One that named the PR while it changed no
+/// protected file covers none.
+fn covered(c: &Change) -> Option<String> {
+    let yes = earlier::yes(c.of).filter(|y| y.base == c.base)?;
+    let then = (c.at)(&yes.head)?;
+    (token(&then, c.of) == token(c.diff, c.of)).then_some(yes.by)
+}
+
+/// What the human said yes to C in (`ask <id>`, or the plan that named its PR), else why nothing goes ahead: their
+/// no, the ask still open, or the one this call posted.
 pub fn approved(c: &Change) -> Result<String, Refused> {
     let held = all();
     const THEN: &str = "Nothing merged; re-run once they answer";
     let needs = format!("{}, which only the human may approve", c.what);
-    match stand_in(&held, |q| worded(q, c.of, c.name), &context(c)) {
-        Stand::Yes(id) => {
+    let stand = stand_in(&held, |q| worded(q, c.of, c.name), &context(c));
+    let earlier = match stand {
+        Stand::Yes(_) => None,
+        _ => covered(c),
+    };
+    match (stand, earlier) {
+        (Stand::Yes(id), _) => {
             lift(c.item, c.of);
-            Ok(id)
+            Ok(format!("ask {id}"))
         }
-        Stand::No(id, said) => {
+        (_, Some(by)) => {
+            drop_older(&held, c.of);
+            lift(c.item, c.of);
+            Ok(by)
+        }
+        (Stand::No(id, said), None) => {
             let no = format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer (agent-ask answer {id} approve) and this landing is run again");
             // Still the human's no when the hold cannot be written: the gate refuses all the same.
             let why = match hold(c.item, c.of) {
@@ -462,12 +491,12 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
             };
             Err(Refused::Human(why))
         }
-        Stand::Waiting(id) => Err(Refused::Human(format!(
+        (Stand::Waiting(id), None) => Err(Refused::Human(format!(
             "{needs}: ask {id} is waiting on them. {THEN}{}",
             // at this head: a push that left the protected change alone keeps the ask, and their yes comes after it
             record(c, &id)
         ))),
-        Stand::Unasked => {
+        (Stand::Unasked, None) => {
             let title = (c.title)().map_err(|why| {
                 format!("{needs}, and the PR's title could not be read for the ask: {why}")
             })?;

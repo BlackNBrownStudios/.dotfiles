@@ -399,7 +399,12 @@ login_push() {
   run item_brief "$(agent-queue show fix-crash --json)"
   assert_output --partial "they approved its merge at ${PR_HEAD:0:12} in ask $id2"
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
-  # NEGATIVE CONTROL: that yes is for those lines alone; an edit after it is asked about again, with no lander
+  # NEGATIVE CONTROL: that yes is for those lines alone, and so is one to a plan that named the PR (ar-13614); an edit
+  # after them is asked about again, with no lander
+  named() { printf '{"epoch":1767312000,"plan":"/p/terms.md","session":"s1","call":"c1","merges":["o/game#12@%s:main"]}\n' "$PR_HEAD" >>"$HOME/.agent/plans/approved.jsonl"; }
+  mkdir -p "$HOME/.agent/plans" "$HOME/.claude/projects/p"; named
+  printf '%s\n' '{"message":{"content":[{"type":"tool_use","id":"c1","name":"ExitPlanMode"}]}}' \
+    '{"message":{"content":[{"type":"tool_result","tool_use_id":"c1"}]},"toolUseResult":{"plan":"merges: o/game#12"}}' >"$HOME/.claude/projects/p/s1.jsonl"
   login_push edit SEVEN
   fix_ended "$PR_HEAD" PASS
   run cmd_reap
@@ -408,6 +413,16 @@ login_push() {
   read -r id3 at <<<"$(agent-queue show fix-crash --json | jq -r .merge_ask)"
   assert_equal "$at" "$PR_HEAD"
   grep -qx 'status: answered' <<<"$(agent-ask show "$id2")" || fail "the answered ask $id2 was touched"
+  # the plan approved again with the PR as it is now is their yes, though ask id3 is still open, and a base merge keeps it
+  named
+  login_push base
+  fix_ended "$PR_HEAD" PASS
+  reap_to_lander
+  refute_output --partial 'merge ask'
+  assert_output --partial 'land queue item fix-crash (PR o/game#12 green'
+  run item_brief "$(agent-queue show fix-crash --json)"
+  assert_output --partial "they approved its merge at ${PR_HEAD:0:12} in plan terms.md"
+  fix_ended "$PR_HEAD" PASS
   # the human merges it by hand: the item closes and its pending merge ask goes with it
   printf 'MERGED %s %s PASS\n' "$OID" "$PR_HEAD" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap

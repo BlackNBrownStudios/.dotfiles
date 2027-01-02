@@ -4,6 +4,9 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
 
   agent-ask post [opts] "question?"   create a pending ask; print its id
     --options a=..|b=..  the fixed answer vocabulary, each option with its meaning (required)
+                      "Merge <owner>/<repo>#<N>?" (a title in parentheses may follow) with approve,
+                      merge or land among them is the merge yes for that PR as it is now: no
+                      merge gate asks again while what it checks and its base are unchanged
     --recommend b     which of them YOU recommend; shown marked on the card
     --why "reason"    why you recommend it, one sentence; shown under that option
     --no-recommend r  taste | knowledge: why a session's ask with options names no pick; post
