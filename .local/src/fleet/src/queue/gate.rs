@@ -1149,6 +1149,7 @@ mod tests {
             assert!(l.state == State::Clear, "{t}: {}", l.why);
         }
         let mut t = Taken::with_rows(&w, &[("ar-1", Some(&["ask/Dr1/drop/move"]))], &[]);
+        t.g.prepare(&tags);
         let (why, dead) = t.wait(&["ar-1".to_string()], &[]).unwrap();
         assert!(dead, "{why}");
     }
