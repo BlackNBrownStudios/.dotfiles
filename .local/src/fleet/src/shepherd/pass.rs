@@ -577,6 +577,7 @@ mod tests {
         assert_eq!(
             sys::slurp(&c.ledger.join(".handed"))
                 .lines()
+                .filter_map(|l| Some(l.split_once('\t')?.0))
                 .collect::<Vec<_>>(),
             [k.key("nightly red: a"), k.key("nightly red: b")]
         );

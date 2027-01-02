@@ -1275,7 +1275,7 @@ mod tests {
         let s = Script::new();
         s.ok(
             "pr-view",
-            "After deploy: make a\nAfter deploy: at:2027-01-21T09:30 make b\nAfter deploy: make c\nAfter deploy: tell the team\nAfter deploy: tell the team\n",
+            "After deploy: make x\nAfter deploy: at:2027-01-21T09:30 make b\nAfter deploy: make c\nAfter deploy: tell the team\nAfter deploy: tell the team\n",
         )
         .ok("agent-queue show", r#"{"deploy_rows":"old"}"#)
         .ok("agent-queue set", "")
@@ -1287,7 +1287,7 @@ mod tests {
         let added = adds(&s);
         assert_eq!(added.len(), 3, "{added:?}");
         let a = slug_of(&added[0]);
-        assert!(added[0].contains("--after up check(deploy): make a "));
+        assert!(added[0].contains("--after up check(deploy): make x "));
         assert!(added[1].contains("--tags needs:cluster at:2027-01-21T09:30 "));
         for add in &added[1..] {
             assert!(
@@ -1311,12 +1311,12 @@ mod tests {
         let l = merged(&s);
         let known = format!(
             "{} {}",
-            l.row_id("", "make a"),
+            l.row_id("", "make x"),
             l.row_id("", "tell the team")
         );
         s.ok(
             "pr-view",
-            "After deploy: make a\nAfter deploy: tell the team\n",
+            "After deploy: make x\nAfter deploy: tell the team\n",
         )
         .ok(
             "agent-queue show",
