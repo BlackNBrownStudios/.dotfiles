@@ -14,11 +14,12 @@
 //! and skipped. `~` in a source is RULES_DROPPED_HOME, where CI links its checkouts.
 
 use super::{conf, io};
+use crate::bench::board;
 use crate::bench::rules::{home_sub, text_or_empty};
-use crate::bench::{board, rules_source};
+use crate::bench::rules_source::Sources;
 use fleet_base::json::Value;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Clauses still in their source, as (source, anchor), and the sources that are not here.
 #[derive(Default)]
@@ -40,9 +41,9 @@ fn key(row: &Value) -> Result<(String, String), String> {
 }
 
 /// Which of `rows` still have their anchor in their source.
-fn still_held(rows: &[Value], home: &str) -> Result<Found, String> {
+fn still_held(rows: &[Value], home: &str, sources: &mut Sources) -> Result<Found, String> {
     let mut found = Found::default();
-    for (row, held) in rows.iter().zip(rules_source::anchored(rows, home)?) {
+    for (row, held) in rows.iter().zip(sources.anchored(rows, home)?) {
         let (source, anchor) = key(row)?;
         match held {
             Some(true) => found.held.push((source, anchor)),
@@ -76,14 +77,14 @@ fn settled(row: &Value) -> Result<bool, String> {
 }
 
 /// The ledger's open lines, in ledger order, and every source of the ledger that is not here.
-fn open_lines(ledger: &[Value], home: &str) -> Result<Found, String> {
+fn open_lines(ledger: &[Value], home: &str, sources: &mut Sources) -> Result<Found, String> {
     let mut unsettled = BTreeSet::new();
     for row in ledger {
         if !settled(row)? {
             unsettled.insert(key(row)?);
         }
     }
-    let mut found = still_held(ledger, home)?;
+    let mut found = still_held(ledger, home, sources)?;
     // remove, not contains: a clause with two lines is listed once
     found.held.retain(|k| unsettled.remove(k));
     Ok(found)
@@ -95,6 +96,7 @@ fn unrecorded(
     register: &[Value],
     ledger: &[Value],
     home: &str,
+    sources: &mut Sources,
 ) -> Result<Found, String> {
     let known = register
         .iter()
@@ -118,25 +120,48 @@ fn unrecorded(
             gone.push(row.clone());
         }
     }
-    still_held(&gone, home)
+    still_held(&gone, home, sources)
 }
 
-/// `--check`'s lines for the dropped clauses, and the sources it skipped. No register and no base is a
-/// machine without the private overlay: nothing to hold.
-fn check(
-    register: &[Value],
-    base: Option<&Path>,
-    ledger: &Path,
-    home: &str,
-) -> Result<(Vec<String>, BTreeSet<String>), String> {
-    if register.is_empty() && base.is_none() {
-        return Ok((Vec::new(), BTreeSet::new()));
+/// What the register is held against beside its own rows.
+pub(super) struct Record {
+    /// The ledger file, as the lines name it.
+    pub(super) at: PathBuf,
+    pub(super) ledger: Vec<Value>,
+    /// The register a PR started from, None for no comparison.
+    pub(super) base: Option<Vec<Value>>,
+    /// What `~` is in a source.
+    pub(super) home: String,
+}
+
+/// The ledger and the base register. None on a machine without the private overlay (no register and no
+/// base): nothing to hold.
+pub(super) fn record(register: &[Value]) -> Result<Option<Record>, String> {
+    let base = conf::get("RULES_BASE_REGISTER");
+    if register.is_empty() && base.is_empty() {
+        return Ok(None);
     }
-    let lines = rows_of(ledger)?;
-    let base = base.map(rows_of).transpose()?.unwrap_or_default();
-    let open = open_lines(&lines, home)?;
-    let gone = unrecorded(&base, register, &lines, home)?;
-    let at = ledger.display();
+    let at = PathBuf::from(conf::get("RULES_DROPPED"));
+    let ledger = rows_of(&at)?;
+    let base = (!base.is_empty()).then(|| rows_of(Path::new(&base)));
+    Ok(Some(Record {
+        at,
+        ledger,
+        base: base.transpose()?,
+        home: conf::get("RULES_DROPPED_HOME"),
+    }))
+}
+
+/// What `rules --check` fails on here. Each source not on this machine is named on stderr.
+pub(super) fn problems(
+    register: &[Value],
+    rec: &Record,
+    sources: &mut Sources,
+) -> Result<Vec<String>, String> {
+    let base = rec.base.as_deref().unwrap_or_default();
+    let open = open_lines(&rec.ledger, &rec.home, sources)?;
+    let gone = unrecorded(base, register, &rec.ledger, &rec.home, sources)?;
+    let at = rec.at.display();
     let mut out = Vec::new();
     for (source, anchor) in open.held {
         out.push(format!("dropped: {source}: {anchor}: still in its source with no settled verdict in {at}; give its line a verdict and a reason"));
@@ -144,30 +169,18 @@ fn check(
     for (source, anchor) in gone.held {
         out.push(format!("dropped: {source}: {anchor}: its review row left the register and the text is still in its source; add its line, with a verdict and a reason, to {at}"));
     }
-    Ok((out, open.absent.into_iter().chain(gone.absent).collect()))
-}
-
-/// What `rules --check` fails on here. Each source not on this machine is named on stderr.
-pub(super) fn problems(register: &[Value]) -> Result<Vec<String>, String> {
-    let base = conf::get("RULES_BASE_REGISTER");
-    let base = (!base.is_empty()).then(|| Path::new(&base));
-    let (lines, absent) = check(
-        register,
-        base,
-        Path::new(&conf::get("RULES_DROPPED")),
-        &conf::get("RULES_DROPPED_HOME"),
-    )?;
+    let absent: BTreeSet<String> = open.absent.into_iter().chain(gone.absent).collect();
     for source in absent {
         crate::stream::err_line(&format!(
             "rules --check: dropped clauses of {source} skipped: not checked out here"
         ));
     }
-    Ok(lines)
+    Ok(out)
 }
 
 /// `--dropped`'s lines.
 fn listed(ledger: &Path, home: &str) -> Result<Vec<String>, String> {
-    let open = open_lines(&rows_of(ledger)?, home)?;
+    let open = open_lines(&rows_of(ledger)?, home, &mut Sources::default())?;
     if let Some(source) = open.absent.first() {
         return Err(format!("{} is not a file here", home_sub(source, home)));
     }
