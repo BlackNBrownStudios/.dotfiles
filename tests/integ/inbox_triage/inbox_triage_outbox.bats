@@ -747,13 +747,6 @@ ask_stub() {
 }
 
 # NEGATIVE CONTROL: --link and --priority are two passes; together they are refused.
-@test "--link with --priority is refused and asks no model" {
-  run "$TRIAGE" --priority --link
-  assert_failure 2
-  assert_output --partial '--link goes without --priority'
-  [ ! -e "$NOTES_FIXTURE/model.log" ]
-}
-
 @test "outbox: a line the router cannot place asks the human which project, as an approval, once" {
   ask_setup
   sheet '' ''

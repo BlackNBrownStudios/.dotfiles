@@ -141,7 +141,7 @@ steam_page() {
   assert_success
   PROM_TEXTFILE_DIR="$SANDBOX/none" AGENTCTL_NAME=store-reviews AGENTCTL_STATE_DIR="$SANDBOX/astate" run "$SR" publish
   assert_equal "$(cat "$SANDBOX/astate/store-reviews/last-outcome")" FAILED
-  run grep -F "no textfile directory $SANDBOX/none" "$SANDBOX/astate/store-reviews/activity.log"
+  run grep -F "no textfile directory on this machine" "$SANDBOX/astate/store-reviews/activity.log"
   assert_success
   # negative control: outside agentctl nothing is declared
   AGENTCTL_STATE_DIR="$SANDBOX/bstate" run env -u AGENTCTL_NAME "$SR" publish

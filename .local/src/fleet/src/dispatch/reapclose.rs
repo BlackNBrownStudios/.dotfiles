@@ -19,7 +19,7 @@ use super::startload::BUSY;
 use super::stats::REAP_BY;
 use super::stuck::{reap_stuck, stood};
 use super::sys::{self, forge_pr, logline, pr_dir};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
 use crate::kept::Call;
 use crate::queue::redclose::{self, json_watch, sentinel_state, watch_close_held};

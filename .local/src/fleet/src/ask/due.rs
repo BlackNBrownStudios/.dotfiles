@@ -3,16 +3,17 @@
 //! (the human's, from agent-web). Each op
 //! returns what it printed on stdout and its exit; what the bash printed on stderr goes to stderr.
 
-use super::sys::{self, fm_drop, fm_set, Env, Opt};
+use super::sys::{self, fm_drop, fm_set, Env};
 use super::{
     answer, board, check, consent, delay, err, floor, judge, learn, list, prs, relay, route,
     session, Say,
 };
+use crate::child::{self, Opt};
 use crate::store::set;
 use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
 use fleet_base::{clock, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// What an op printed on stdout, and its exit.
@@ -72,7 +73,7 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
             let exe = fleet_base::checkout::own_exe()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| "agent-ask".into());
-            sys::run(
+            child::run(
                 &[&exe, "store", "judge", "--", &id],
                 &Opt {
                     quiet: true,
@@ -182,7 +183,7 @@ pub fn rejudge_missed(env: &Env) {
         rejudge(env, &f, Some(&reason));
         // Still no verdict (a budget stop, a judge that wrote none): the back of the line next pass.
         if env.ask(&f).get("judge").is_empty() {
-            sys::run(&["touch", "--", &f.to_string_lossy()], &Opt::quiet());
+            child::run(&["touch", "--", &f.to_string_lossy()], &Opt::quiet());
         }
         return;
     }
@@ -407,7 +408,7 @@ fn demote(env: &Env, rule: &str, level: &str, id: &str, why: &str) {
         mute: true,
         ..Opt::default()
     };
-    sys::run(
+    child::run(
         &[
             "agent-notify",
             "-p",
@@ -418,7 +419,7 @@ fn demote(env: &Env, rule: &str, level: &str, id: &str, why: &str) {
         ],
         &quiet,
     );
-    sys::run(
+    child::run(
         &[
             "notes",
             "ptask",
@@ -664,7 +665,7 @@ fn row_answers(env: &Env, codes: &[String]) -> HashMap<String, (i64, String, Str
 
 /// The queue item `slug` as `agent-queue show --json` prints it; None when the queue shows none.
 pub(super) fn queue_item(env: &Env, slug: &str) -> Option<json::Value> {
-    let r = sys::run(
+    let r = child::run(
         &sys::with(env.ctx.s("AGENT_ASK_QUEUE_CMD"), &["show", slug, "--json"]),
         &Opt::quiet(),
     );
@@ -841,9 +842,6 @@ struct Expiry {
     landed_rows: HashMap<String, Option<(i64, String)>>,
     /// Each task row read this pass: the drop's words when it is dropped with no hand-off.
     dropped_rows: HashMap<String, Option<String>>,
-    /// The asks an open board row is gated on, read once a pass when a drop needs it; None inside
-    /// when the board could not be read.
-    open_gates: Option<Option<HashSet<String>>>,
     reopen: String,
 }
 
@@ -886,7 +884,6 @@ impl Expiry {
             prs: prs::Store::default(),
             landed_rows: HashMap::new(),
             dropped_rows: HashMap::new(),
-            open_gates: None,
             reopen: env.ctx.s("REOPEN_RESUME").to_string(),
         })
     }
@@ -978,7 +975,7 @@ impl Expiry {
             .entry(row.clone())
             .or_insert_with(|| board::row_dropped(notes, codes, &row))
             .clone()?;
-        (!self.gated(env, ask)?).then_some((row, why))
+        (!env.gated(ask.get("id"))?).then_some((row, why))
     }
 
     /// Unparks an ask the system parked that an open board row is now gated on, with its line in
@@ -993,7 +990,7 @@ impl Expiry {
         dry: bool,
         out: &mut String,
     ) -> bool {
-        if ask.get("parked_by").is_empty() || self.gated(env, ask) != Some(true) {
+        if ask.get("parked_by").is_empty() || env.gated(ask.get("id")) != Some(true) {
             return false;
         }
         *out += &format!(
@@ -1005,17 +1002,6 @@ impl Expiry {
             unpark_file(env, f);
         }
         true
-    }
-
-    /// Whether an open board row is gated on the ask; None when the board could not be read. The
-    /// board is read once a pass, and only when some ask needs it.
-    fn gated(&mut self, env: &Env, ask: &Ask) -> Option<bool> {
-        let notes = env.ctx.s("AGENT_ASK_NOTES_CMD");
-        let gates = self
-            .open_gates
-            .get_or_insert_with(|| board::open_gates(notes))
-            .as_ref()?;
-        Some(gates.contains(&ask.get("id").to_lowercase()))
     }
 
     /// What to do with the ask, and why: `cancel` or `park`; None to leave it. `(born, now)`.
@@ -1052,7 +1038,7 @@ impl Expiry {
         }
         // A row gated on it waits on the answer: a park would hide the row's blocker and a cancel
         // leave the row waiting on nothing. A board that cannot be read parks and closes nothing.
-        if self.gated(env, ask) != Some(false) {
+        if env.gated(ask.get("id")) != Some(false) {
             return None;
         }
         Some(if ask.get("parked_by") == "idle" {
@@ -1240,7 +1226,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
             .map(|l| l.split('\t').next().unwrap_or("").to_string())
     });
     if first_day.as_deref() == Some(today.as_str()) {
-        return (batch_rows(file), 0);
+        return (batch_said(env, file), 0);
     }
     // An ask store that cannot be read lists nothing; that must not replace the batch with an empty one.
     if std::fs::read_dir(&env.root).is_err() && Path::new(file).exists() {
@@ -1257,7 +1243,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
         return (String::new(), 1);
     }
     eprintln!("agent-ask batch: cut today's batch");
-    (batch_rows(file), 0)
+    (batch_said(env, file), 0)
 }
 
 /// Answer each pending pick of the batch with its recommendation, as the caller (the `answer`
@@ -1293,7 +1279,11 @@ fn batch_take(env: &Env, file: &str) {
             continue;
         }
         let c = caller.get_or_insert_with(crate::store::caller::Caller::load);
-        relay::cli_as(env, c, &[id.clone(), rec.to_string()]);
+        // The stamp is how fleet-bench's human_answered_per_day tells a pick taken in the sitting
+        // from one the human answered alone (ar-13062).
+        if relay::cli_as(env, c, &[id.clone(), rec.to_string()]) == 0 {
+            fm_set(&f, &[("batch_taken", &env.now_iso())]);
+        }
     }
     eprintln!("agent-ask batch: took the recommendation on each pending pick");
 }
@@ -1319,15 +1309,31 @@ fn batch_cut(env: &Env, today: &str) -> String {
         let c: Vec<&str> = r.split('\t').collect();
         let col = |i: usize| c.get(i - 1).copied().unwrap_or("");
         if list::batched(&r) {
-            let q: String = col(6)
-                .chars()
-                .map(|ch| if matches!(ch, '\t' | '\n') { ' ' } else { ch })
-                .take(300)
-                .collect();
+            let q = batch_q(col(6));
             text += &format!("{today}\t{}\t{}\t{}\t{q}\n", col(1), col(2), col(11));
         }
     }
     text
+}
+
+/// What `batch` prints: the day's rows, then each judge's answer against what the human decided
+/// before ([`list::past_rulings`]), read now and never kept in the file, so one they reversed is gone
+/// at once and `--take` never meets it.
+fn batch_said(env: &Env, file: &str) -> String {
+    let mut text = batch_rows(file);
+    for p in list::past_rulings(&env.root, env.now()) {
+        let q = batch_q(&format!("Answered for you: {}", p.question));
+        text += &format!("{}\t{}\t{}\t{q}\n", p.id, p.project, p.answer);
+    }
+    text
+}
+
+/// A question as one batch cell.
+fn batch_q(q: &str) -> String {
+    q.chars()
+        .map(|ch| if matches!(ch, '\t' | '\n') { ' ' } else { ch })
+        .take(300)
+        .collect()
 }
 
 #[cfg(test)]

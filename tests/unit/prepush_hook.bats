@@ -272,7 +272,7 @@ have_toolchain() { "$REPO/tests/rust.sh" --toolchain-ready; }
 # The tests/ files realrepo copies beside tests/lint*: what the lint helpers import or run, and the fixtures they read.
 REALREPO_TESTS=(cpus.sh ratchet_git.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-changed.sh rust-inputs.txt rust-toolchain)
 # The tree files outside tests/ the real lint reads or imports.
-REALREPO_TREE=(.config/fleet-dispatch/gates.tsv .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/dotfiles_tree.py .local/lib/shape_conf.py)
+REALREPO_TREE=(.config/fleet-dispatch/gates.tsv .local/lib/dotfiles-repos.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/dotfiles_tree.py .local/lib/shape_conf.py)
 # realrepo: the repo's real lint and rust tools over a one-crate fixture.
 realrepo() {
   mkrepo

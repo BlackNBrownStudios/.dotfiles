@@ -3,7 +3,7 @@
 //! still takes. place.rs reads the room of every machine in a pass's table from here.
 
 use super::hosts::mem_figure;
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::dispatch_conf::Conf;
 use crate::hosts::{lease_held, lease_tool};
 use agent_core::fmt::noun;

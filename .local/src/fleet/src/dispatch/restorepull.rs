@@ -13,7 +13,7 @@ use super::restore::{newest_owner, panes_dir, restore_defer_op, restore_page_op}
 use super::switch::{load_gates, Pass};
 use super::sys::{last_line, logline, own_tool, queue_read, show, TOOL};
 use super::{claude_start::resume_mode, record, verbs};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use fleet_base::call::{emit, say, Call};
 use fleet_base::json::{self, Value};
 use std::fs::{self, File};
@@ -41,7 +41,7 @@ const MUTE: Opt = Opt {
 // --- the store ops the fill and the promote run, over the frame the bash built -------------------------------------
 
 /// One `fleet-dispatch store <op>` over `stdin`: its answer, its status and, on a refusal, the last line it said.
-pub(super) fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::ask::sys::Ran {
+pub(super) fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::child::Ran {
     let me = own_tool();
     let mut words = vec![me.as_str(), "store"];
     words.extend(args);

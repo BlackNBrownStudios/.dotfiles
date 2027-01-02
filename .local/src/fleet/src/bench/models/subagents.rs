@@ -7,11 +7,11 @@ use fleet_base::clock::epoch;
 use fleet_base::json::Value;
 use std::collections::BTreeMap;
 
-/// Since when a report split `by` counts subagent runs: only by role, and not by class, which no
-/// run carries.
+/// Since when a report split `by` counts subagent runs: only by role, and not by class or factory,
+/// which no run carries.
 pub fn subagents_since(by: &str, now: i64, days: &Value) -> Option<i64> {
     let split = |k: &str| by.split(',').any(|b| b == k);
-    (split("role") && !split("class")).then(|| window_start(now, days))
+    (split("role") && !split("class") && !split("factory")).then(|| window_start(now, days))
 }
 
 /// The subagent runs an outcome row lists that started since `since`.
@@ -46,6 +46,7 @@ pub(super) fn subagent_pairs(ctx: &Ctx, i: &Inputs) -> BTreeMap<Pair, usize> {
             account: ctx
                 .ac
                 .then(|| super::text_or(row.at("account"), "unrecorded")),
+            factory: None,
         };
         *out.entry(pair).or_insert(0) += 1;
     }

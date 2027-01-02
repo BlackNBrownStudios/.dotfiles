@@ -306,15 +306,18 @@ fn a_failed_last_deploy_is_amber_and_stops_the_row_folding() {
         read(&snapshot(vec![v])).rows.remove(0)
     };
     let at = 1_794_002_400;
-    let now = chrono::Local::now().timestamp();
+    let now = agent_core::now();
     let ok = with("ok");
     assert_eq!(ok.prev_text, "v1");
-    assert_eq!(ok.last_deploy_text.full(), format!("{} ok", stamp(at, now)));
+    assert_eq!(
+        ok.last_deploy_text.full(),
+        format!("{} ok", crate::view::clock(at, now))
+    );
     assert!(ok.green());
     let failed = with("fail");
     assert_eq!(
         failed.last_deploy_text.full(),
-        format!("{} fail", stamp(at, now))
+        format!("{} fail", crate::view::clock(at, now))
     );
     assert_eq!(
         (failed.deploy_level, failed.level),
@@ -726,8 +729,8 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
         quarantine: dir.join("quarantine.json"),
         run_tags: dir.join("run-tags.jsonl"),
     };
-    let now = chrono::Utc::now();
-    let iso = |ago: i64| (now - chrono::Duration::seconds(ago)).to_rfc3339();
+    let now = agent_core::now();
+    let iso = |ago: i64| fleet_base::clock::utc_iso(now - ago);
     let run = |id: u64,
                attempt: u32,
                name: &str,
@@ -797,7 +800,7 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
         snapshot: super::snapshot(&fake),
         items: &[],
     };
-    let b = builds::read(&paths, Some(join()), now.timestamp());
+    let b = builds::read(&paths, Some(join()), now);
     let mut r = read(&fake);
     r.with_builds(&b.rows);
     assert!(r.errors.is_empty());
@@ -847,7 +850,7 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
     assert_eq!(said.matches("building").count(), 1);
     // negative control: no ledger is no builds, and the cell names no build.
     std::fs::remove_dir_all(&dir).unwrap();
-    let b = builds::read(&paths, Some(join()), now.timestamp());
+    let b = builds::read(&paths, Some(join()), now);
     r.with_builds(&b.rows);
     assert_eq!(r.apps[0].builds.len(), 0);
     assert!(!r.apps[0].released_text.full().contains("building"));
@@ -877,8 +880,8 @@ fn one_release_run(dir: &std::path::Path) -> builds::Paths {
         quarantine: dir.join("quarantine.json"),
         run_tags: dir.join("run-tags.jsonl"),
     };
-    let now = chrono::Utc::now();
-    let iso = |ago: i64| (now - chrono::Duration::seconds(ago)).to_rfc3339();
+    let now = agent_core::now();
+    let iso = |ago: i64| fleet_base::clock::utc_iso(now - ago);
     let run = serde_json::json!({"forge": "github", "repo": "Acme/game", "id": 10, "attempt": 1,
         "workflow": "Release builds", "path": ".github/workflows/release.yml",
         "title": "Release builds", "branch": "main", "event": "workflow_dispatch",
@@ -898,7 +901,7 @@ fn one_release_run(dir: &std::path::Path) -> builds::Paths {
 fn a_page_of_releases_and_runs_reads_release_state_once() {
     let dir = std::env::temp_dir().join(format!("hub-rel-once-{}", std::process::id()));
     let paths = one_release_run(&dir);
-    let now = chrono::Utc::now();
+    let now = agent_core::now();
     let raw = r#"{"generated_epoch": 7, "rows": [{"project": "game", "id": "game-steam",
           "channel": "prod", "status": "ok", "live": {"value": "v0.5.0-game7"}}],
           "releases": {"game": {"line": "build", "repo": "Acme/game", "tags": [
@@ -910,7 +913,7 @@ fn a_page_of_releases_and_runs_reads_release_state_once() {
         snapshot,
         items: &[],
     };
-    let b = builds::read(&paths, Some(join(snap)), now.timestamp());
+    let b = builds::read(&paths, Some(join(snap)), now);
     r.with_builds(&b.rows);
     // One read: the releases and the runs' join are both drawn from it.
     assert_eq!(count.0.get(), 1);
@@ -931,7 +934,7 @@ fn a_page_of_releases_and_runs_reads_release_state_once() {
     let b = builds::read(
         &paths,
         Some(join(Err("release-state show: boom".into()))),
-        now.timestamp(),
+        now,
     );
     assert_eq!(b.rows[0].release, None);
     assert!(b

@@ -119,15 +119,6 @@ pub fn scope_norm(list: &str) -> Result<String, String> {
     Ok(out.join(","))
 }
 
-/// The value of `key` in a flat `key: value` text: its first line that starts `<key>: `.
-pub fn field_of(text: &str, key: &str) -> String {
-    let head = format!("{key}: ");
-    text.split('\n')
-        .find_map(|l| l.strip_prefix(&head))
-        .unwrap_or("")
-        .to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,7 +193,5 @@ mod tests {
         assert_eq!(class_rank("other"), Some(5));
         assert_eq!(class_rank("nope"), None);
         assert!(in_list("b", "a,b,c") && !in_list("b", "abc"));
-        assert_eq!(field_of("by: x\ngranted: \nby: y\n", "by"), "x");
-        assert_eq!(field_of("granted: \n", "granted"), "");
     }
 }

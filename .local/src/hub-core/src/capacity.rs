@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{Local, TimeZone};
+use fleet_base::clock::local_clock;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -94,14 +94,6 @@ pub struct Sources {
     pub errors: Vec<Shown>,
 }
 
-/// A clock time as the header prints it.
-pub fn clock(epoch: i64) -> String {
-    Local
-        .timestamp_opt(epoch, 0)
-        .single()
-        .map_or("?".into(), |t| t.format("%H:%M").to_string())
-}
-
 /// The live sessions by who started them (fleet-sessions' `by`): dispatch's runs; the shepherd and
 /// the NIGHTLY and SHARED rows are the fleet's own; every other one (hand, resume) is by hand.
 fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize) {
@@ -136,7 +128,7 @@ fn timer_part(
     };
     match timers.get(service) {
         Some(&next) => {
-            let next = (next > 0).then(|| format!("next {}", clock(next)));
+            let next = (next > 0).then(|| format!("next {}", local_clock(next)));
             Part::timer(name, "on", last.into_iter().chain(next).collect())
         }
         None => Part {
@@ -155,8 +147,8 @@ fn last_pass(stats: Option<&Value>) -> Option<String> {
     let last = stats?["last_pass_epoch"].as_i64().filter(|e| *e > 0)?;
     Some(
         match stats?["last_verdict"].as_str().filter(|v| !v.is_empty()) {
-            Some(v) => format!("last {} {v}", clock(last)),
-            None => format!("last {}", clock(last)),
+            Some(v) => format!("last {} {v}", local_clock(last)),
+            None => format!("last {}", local_clock(last)),
         },
     )
 }
@@ -390,14 +382,8 @@ mod tests {
 
     #[test]
     fn the_shepherd_part_carries_its_last_pass_and_verdict() {
-        let at = Local
-            .with_ymd_and_hms(2026, 11, 6, 12, 49, 0)
-            .unwrap()
-            .timestamp();
-        let next = Local
-            .with_ymd_and_hms(2026, 11, 6, 13, 4, 0)
-            .unwrap()
-            .timestamp();
+        let at = fleet_base::clock::epoch_of("2026-11-06 12:49").unwrap();
+        let next = fleet_base::clock::epoch_of("2026-11-06 13:04").unwrap();
         let mut timers = on();
         timers.insert("agentctl@shepherd.service".into(), next);
         let c = build(

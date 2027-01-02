@@ -13,16 +13,17 @@ use super::locks::{partial_rest, words};
 use super::op::{item, text_out, verdict, Ops};
 use super::reapclose::red_retried;
 use super::routing::last_thread;
-use super::stage::{fj_pr_read, plan_land_args};
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::{kind_or, Gate};
 use super::walkload::{Kinds, RowHead};
 use super::{covered, key_text, reads, shell_text, sys, trainee};
+use crate::ask::answer::approve_said;
 use crate::ask::cli;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::dispatch_conf::Conf;
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
+use crate::land::stage::{fj_pr_read, plan_land_args};
 use crate::queue::setlink::ref_id;
 use crate::row_tags::human_approves;
 use agent_core::md;
@@ -132,33 +133,18 @@ fn human_decided(tags: &str) -> bool {
 /// text would read "do not approve, fix the contact address" as a go and merge a PR the human declined
 /// (validate-ar-10621-08f723bf).
 pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
-    merge_approved_in(&agent_core::asks::root(), it, "merge_ask", head)
-}
-
-/// merge_approved over the asks under `root`, read from the item's KEY: `merge_ask` for dispatch's
-/// lander, `force_ask` for an agent's forced merge past the queue (land/unjam/yes.rs), so a yes to
-/// one never answers the other.
-pub(crate) fn merge_approved_in(
-    root: &std::path::Path,
-    it: &Value,
-    key: &str,
-    head: &str,
-) -> Option<String> {
-    let ask = key_text(it, key);
+    let ask = key_text(it, "merge_ask");
     let mut w = ask.split_whitespace();
     let (id, at) = (w.next()?, w.next()?);
     if at != head {
         return None;
     }
-    let said = cli::human_answer(root, id)?;
-    approve_said(&said).then(|| id.to_string())
+    approved(id).then(|| id.to_string())
 }
 
-/// Whether the human's answer is approve: the word alone, bar case, closing punctuation and the
-/// prefix of an answer typed in a session.
-pub(crate) fn approve_said(said: &str) -> bool {
-    let said = said.strip_prefix("in session: ").unwrap_or(said);
-    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$").is_match(&said.to_lowercase())
+/// Whether the human answered ask `id` approve.
+pub(super) fn approved(id: &str) -> bool {
+    cli::human_answer(&agent_core::asks::root(), id).is_some_and(|said| approve_said(&said))
 }
 
 /// The PRs a partial has merged: each pr: with its merged: commit while the two lists are in step,
@@ -503,7 +489,7 @@ fn plan_stage(slug: &str, tags: &str) -> Vec<String> {
         ];
     }
     vec![
-        format!("This is a plan item: plan first, and change nothing in any repo until the human approves the plan. Write it to ~/.claude/plans/{slug}.md, then post it: agent-ask post --kind approval --options 'approve=build the plan as written|revise=change the plan first' --recommend approve --why \"<one sentence>\" --context \"The plan is ~/.claude/plans/{slug}.md\" \"Approve the plan for {slug}?\". Post it with --task {slug} and stop: reap puts the item back on its board row behind the ask, and the answer starts it again, with the decision in its brief; you build only once it approves."),
+        format!("This is a plan item: plan first, and change nothing in any repo until the human approves the plan. Write it to ~/.claude/plans/{slug}.md, then post it: agent-ask post --kind approval --options 'approve=build the plan as written|revise=change the plan first' --recommend approve --why \"<one sentence>\" --context \"The plan is ~/.claude/plans/{slug}.md. capability: plan-approval\" \"Approve the plan for {slug}?\". Post it with --task {slug} and stop: reap puts the item back on its board row behind the ask, and the answer starts it again, with the decision in its brief; you build only once it approves."),
         "Once the plan is approved, build it as below.".to_string(),
         String::new(),
     ]
@@ -1103,6 +1089,23 @@ mod tests {
             cleanup: String::new(),
         };
         f(&s).join("\n")
+    }
+
+    /// The plan stage's own post passes agent-ask's check on a session's approval (session_approval):
+    /// the key it names is one of the hard gates.
+    #[test]
+    fn a_plan_stage_posts_under_a_key_agent_ask_takes() {
+        let out = plan_stage("s", "").join("\n");
+        let key = out
+            .split_once("capability: ")
+            .and_then(|(_, t)| t.split_once('"'))
+            .map(|(k, _)| k)
+            .expect("the plan stage's post names a capability");
+        let gates = include_str!("../ask/defaults.conf")
+            .lines()
+            .find_map(|l| l.strip_prefix("HARD_GATES="))
+            .unwrap();
+        assert!(gates.split_whitespace().any(|g| g == key), "{key}: {gates}");
     }
 
     #[test]

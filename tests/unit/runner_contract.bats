@@ -10,7 +10,7 @@
 #
 # Which runners publish is not checked here: the roster is the private overlay's confs, so
 # tests/runner-outcome.bats in ~/.dotfiles-private checks that every enabled runner's COMMAND
-# declares an outcome (agentctl report, proof_report, proof_outcome or proof_runner_outcome).
+# declares an outcome (`agentctl report`, or `agent-core proof` report, outcome or runner-outcome).
 
 setup() {
   load '../vendor/bats-support/load'

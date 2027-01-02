@@ -1,5 +1,5 @@
 //! What the fleet's Rust tools share that holds no fleet fact: the jq value model, bash's EREs, the
-//! `date` strings, sha1 and sha256, the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, and the one way
+//! `date` strings, sha1 and sha256 (agent-core's, re-exported), the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, and the one way
 //! to run a program. A module that names a queue, an ask, an account or a lane belongs above this
 //! crate; it depends on agent-core alone.
 #![warn(unused_crate_dependencies)]
@@ -21,10 +21,11 @@ pub mod json;
 pub mod jsonl;
 pub mod promtext;
 pub mod sha1;
-pub mod sha256;
 pub mod signals;
 pub mod systemd;
 pub mod tty;
+
+pub use agent_core::sha256;
 
 /// The usage error (sysexits EX_USAGE), every front's.
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
@@ -109,6 +110,28 @@ pub fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
 pub fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
     exported::apply(cmd);
     busy_retry(BUSY_BUDGET, || cmd.spawn())
+}
+
+/// CMD fed TEXT on stdin, its output as [`output`] takes it. A program that answers before it reads all of
+/// TEXT closes the pipe, and its exit is the answer.
+pub fn output_fed(
+    cmd: &mut std::process::Command,
+    text: &str,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    #[cfg(any(test, feature = "fixtures"))]
+    if let Some(o) = test_util::calls::ran(cmd) {
+        return Ok(o);
+    }
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = spawn(cmd)?;
+    if let Some(mut w) = child.stdin.take() {
+        let _ = w.write_all(text.as_bytes());
+    }
+    child.wait_with_output()
 }
 
 /// `cmd.status()` through `busy_retry`: the one raw call clippy.toml allows.

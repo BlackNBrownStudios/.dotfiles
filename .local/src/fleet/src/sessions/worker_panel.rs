@@ -44,6 +44,15 @@ const CMD_MAX: usize = 500; // limit(size): bounds one row's size, no work waits
 /// The transcript lines [`claude_end`] reads.
 const END_LINES: usize = 100; // mechanism: claude_end's own window
 
+/// The `agent-core` program: `hosts worker-panel` ([`main`]), which reads the sessions modules, and
+/// [`crate::core_cli::run`] for the rest, so `core_cli` imports none of them.
+pub fn front(args: &[String]) -> i32 {
+    match args {
+        [group, verb] if group == "hosts" && verb == "worker-panel" => main(),
+        _ => crate::core_cli::run(args),
+    }
+}
+
 /// `agent-core hosts worker-panel`.
 pub fn main() -> i32 {
     let mut c = Command::new("agent-panel");

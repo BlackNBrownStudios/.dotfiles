@@ -542,7 +542,7 @@ pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
     if !id.is_empty() {
         human_answer("grant", resource, &id, &f, &clean)?;
     } else if field(&f, "by") == "human" {
-        return Err(die(1, format!("agent-hold grant: the human set {resource}, so only the human grants on it (--ask <id>: an ask they answered grant, naming {resource} and {listed}). A session it stops posts no grant ask: it puts its item behind the hold (agent-queue requeue <item> --hold {resource}) and ends, and the release starts it again")));
+        return Err(die(1, format!("agent-hold grant: the human set {resource}, so only the human grants on it (--ask <id>: an ask they answered grant, naming {resource} and {listed}). A session it stops posts no grant ask: it puts its item behind the hold (agent-queue requeue <item> --hold {resource}) and ends; it waits on its board row when that row can carry the hold, and the release starts it again")));
     }
     let (granted, asks) = granted_lists(
         &field(&f, "granted"),

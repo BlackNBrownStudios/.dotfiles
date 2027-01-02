@@ -518,7 +518,7 @@ pub fn read(
     };
     let records = release_page::records(&paths.jobs, &run_keys(&apps, runs, version));
     let (prs, pr_errors) = release_graph::read_prs(&paths.prs);
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let today = fleet_base::clock::today();
     let mut page = build(
         project,
         version,

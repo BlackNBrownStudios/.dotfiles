@@ -1,6 +1,6 @@
 //! The data lines the shared bash libs own and Rust reads too: exit-codes.sh's codes, judge.sh's criteria, levels and hard stops, panel-palette.sh's colour
 //! names, gh-budget.sh's REST reserve and agent-units.sh's pane scope globs. Each stays one line in its lib, which bash sources, and is read here from that same file
-//! embedded at build time, as verdicts.rs reads agent-proof.sh's words. Their logic is the fleet
+//! embedded at build time. Their logic is the fleet
 //! crate's calls.rs and judge.rs.
 
 const EXIT: &str = include_str!("../../../lib/exit-codes.sh");

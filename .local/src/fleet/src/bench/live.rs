@@ -49,15 +49,15 @@ fn ask(line: &str) -> Option<Ask> {
         a: epoch(or(8)),
         x: epoch(or(13)),
         chat: or(23).starts_with("in session") || or(14).contains("replied in session"),
-        // The daily batch's own test: an approval the judge levelled is listed there and answered
-        // in that sitting, so it is no one-at-a-time touch.
-        batched: crate::ask::list::batched(line),
+        // Taken in the daily batch's sitting (`agent-ask batch --take` stamps batch_taken): one pick
+        // of many, no one-at-a-time touch. A batched ask answered alone, relayed or by name, is one.
+        batched: !or(34).is_empty(),
     })
 }
 
 /// ask_kpi: human_answered_per_day, the human's touches a day on the asks that reach them one at
-/// a time (answered by the human or in the asking session, outside the daily Decisions batch),
-/// dated by answered_at, else closed_at.
+/// a time (answered by the human or in the asking session, but not taken in a daily Decisions batch
+/// sitting), dated by answered_at, else closed_at.
 fn asks(text: &str, t: i64) -> Obj {
     let r: Vec<Ask> = text
         .split('\n')
@@ -195,12 +195,13 @@ pub fn report(i: &Inputs, t: i64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ask::list::COLUMNS;
 
     #[test]
     fn asks_count_the_human_touches() {
         let t = 1_796_741_527;
         let row = |status: &str, c: &str, a: &str, by: &str| {
-            let mut f = vec![""; 34];
+            let mut f = vec![""; COLUMNS.len()];
             (f[3], f[11], f[8], f[17], f[4]) = (status, c, a, by, "question");
             f.join("\t")
         };
@@ -223,12 +224,12 @@ mod tests {
     }
 
     #[test]
-    fn asks_leave_a_levelled_approval_to_the_batch() {
-        // ar-9620: the daily batch lists an approval the judge levelled below critical and the
-        // human answers it there by name, so it is no touch; unlevelled or an audit, it is one.
+    fn asks_leave_only_a_pick_the_batch_took() {
+        // ar-13062: an ask the daily batch carries that the human answered alone (relayed, in its
+        // chat or by name) is a touch; only a pick `agent-ask batch --take` stamped is not.
         let t = 1_796_741_527;
-        let row = |kind: &str, level: &str, audit: &str| {
-            let mut f = vec![""; 34];
+        let row = |kind: &str, level: &str, taken: &str| {
+            let mut f = vec![""; COLUMNS.len()];
             (f[3], f[11], f[8], f[17], f[4]) = (
                 "answered",
                 "2026-12-08T13:52:07Z",
@@ -236,7 +237,7 @@ mod tests {
                 "human",
                 kind,
             );
-            (f[32], f[33]) = (audit, level);
+            (f[33], f[34]) = (level, taken);
             f.join("\t")
         };
         let touches = |rows: &[String]| {
@@ -244,15 +245,16 @@ mod tests {
                 .at("human_answered_per_day")
                 .to_json()
         };
-        let none = r#"{"7d":0,"28d":0}"#;
-        assert_eq!(touches(&[row("approval", "repo", "")]), none);
-        assert_eq!(touches(&[row("approval", "fleet", "")]), none);
-        assert_eq!(touches(&[row("question", "self", "")]), none);
-        // negative controls: the same answer is a touch when the batch does not carry its ask
         let one = r#"{"7d":0.1,"28d":0}"#;
-        assert_eq!(touches(&[row("approval", "", "")]), one);
+        assert_eq!(touches(&[row("approval", "repo", "")]), one);
+        assert_eq!(touches(&[row("question", "self", "")]), one);
         assert_eq!(touches(&[row("approval", "critical", "")]), one);
-        assert_eq!(touches(&[row("approval", "repo", "j1")]), one);
+        // negative control: the same answer taken in the batch sitting is no touch
+        let taken = "2026-12-08T14:22:07Z";
+        assert_eq!(
+            touches(&[row("question", "repo", taken)]),
+            r#"{"7d":0,"28d":0}"#
+        );
     }
 
     #[test]

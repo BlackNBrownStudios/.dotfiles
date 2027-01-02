@@ -26,7 +26,7 @@ mod pick;
 
 use super::link::{epics_open, Epic};
 use super::model::{self, clean, jstr};
-use super::{field, run_cmd, words, Out, NOTES};
+use super::{field, outcome, run_cmd, words, Out, NOTES};
 use crate::reasons::Reason;
 use agent_core::day;
 use clap::Args as ClapArgs;
@@ -94,15 +94,19 @@ struct Plan {
     n: Counts,
 }
 
-pub(crate) fn run(a: &Args) -> i32 {
-    let misuse = if a.max.is_some() && !a.backfill {
+/// The flag combinations no pass takes, as the line that says so.
+fn misuse(a: &Args) -> Option<&'static str> {
+    if a.max.is_some() && !a.backfill {
         Some("--max goes with --backfill")
     } else if a.kick && a.backfill {
         Some("--backfill is a hand run, never kicked")
     } else {
         None
-    };
-    if let Some(m) = misuse {
+    }
+}
+
+pub(crate) fn run(a: &Args) -> i32 {
+    if let Some(m) = misuse(a) {
         eprintln!("{NAME}: {m}");
         return 2;
     }
@@ -176,23 +180,21 @@ impl Plan {
         if self.dry || self.backfill {
             return rc;
         }
-        let n = &self.n;
-        let verdict = match rc {
-            1 => "FAILED",
-            fleet_base::EX_TEMPFAIL => "BLOCKED",
-            _ if n.declined > 0 => "BLOCKED",
-            _ if n.planned + n.held + n.improved > 0 => "WORKED",
-            _ => "NOOP",
-        };
-        // "budget: " is what agentctl-briefing reads on the last outcome line.
-        let summary = if rc == fleet_base::EX_TEMPFAIL {
-            format!("budget: {summary}")
-        } else {
-            summary
-        };
+        let (verdict, summary) = self.outcome(rc, summary);
         fleet::proof::report(&self.env, &self.name, verdict, &summary, &self.whys);
         self.report(&format!("detail={summary}"));
         rc
+    }
+
+    /// The verdict of a pass that ended `rc`, and its summary: a declined line blocks a pass that
+    /// did not fail, and "budget: " is what agentctl-briefing reads on the last outcome line.
+    fn outcome(&self, rc: i32, summary: String) -> (&'static str, String) {
+        let n = &self.n;
+        match rc {
+            0 if n.declined > 0 => ("BLOCKED", summary),
+            fleet_base::EX_TEMPFAIL => (outcome(rc, true), format!("budget: {summary}")),
+            _ => (outcome(rc, n.planned + n.held + n.improved > 0), summary),
+        }
     }
 
     fn summary(&self) -> String {
@@ -579,3 +581,6 @@ fn open_beside(r: &Value, row: &Value) -> bool {
         && field(r, "state") != "done"
         && r.get("id") != Some(&Value::String(field(row, "id").into()))
 }
+
+#[cfg(test)]
+mod tests;

@@ -488,7 +488,7 @@ fn checkout_why(
 /// Why this machine cannot cut item `it`'s worktree now, read from the project map and the disk
 /// alone (no route table): what the `checkout` gate held it on, for the starved page.
 pub(super) fn here_checkout_why(it: &Value, map: &Value) -> Option<String> {
-    let own = super::trainee_gate::repo_path(map, &project(it));
+    let own = crate::repo_path(map, &project(it));
     let dir = cut_dir(map, it, &own).unwrap_or(own);
     checkout_why(it, &dir, &|pr, project, dir| {
         stack_dir(pr, project, dir).is_some()

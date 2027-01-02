@@ -2,7 +2,7 @@
 
 One definition says how work moves through the factory: the pipeline of states and arrows, the stages, the worker each runs on, the rules that route between them and the merge gates. It is `~/.config/agentctl/factory/factory.json` in the private overlay, read only by `agent_core::factory` (`.local/src/agent-core/src/factory.rs`).
 
-The pipeline, gates and stage handoffs run from it. Views and counts read `pipeline`; agent-land runs `gates.order` and routes its ready head through the `land` stage's `to` rules. The stage runner (`dispatch/stage.rs`) files each worker stage selected by a completed stage. Review is its first caller: its existing validate item identity, independent session and commit-status proof are preserved. A review failure follows its configured route; a route back to the author's build stage resumes that item, so there is one owner of the PR. Further workers must finish before land continues. Each stage's role, harness, model and effort come from its worker ("How a worker is applied").
+The pipeline, gates and stage handoffs run from it. Views and counts read `pipeline`; agent-land runs `gates.order` and routes its ready head through the `land` stage's `to` rules. The stage runner (`land/stage.rs`) files each worker stage selected by a completed stage. Review is its first caller: its existing validate item identity, independent session and commit-status proof are preserved. A review failure follows its configured route; a route back to the author's build stage resumes that item, so there is one owner of the PR. Further workers must finish before land continues. Each stage's role, harness, model and effort come from its worker ("How a worker is applied").
 
 `max_runs` bounds stage attempts on the root item (`stage_runs_<stage>`). Repeating a live handoff repairs its metadata without consuming another run. Handoffs and reservations share a lock. At the limit, the item parks on an approval ask; only the human's unused `continue` answer authorizes one extra attempt. The count remains intact.
 
@@ -16,6 +16,12 @@ The pipeline, gates and stage handoffs run from it. Views and counts read `pipel
 | `fleet-dispatch stage-finish ROOT STAGE OUTPUT [--pr owner/repo#N --head SHA --why TEXT --facts JSON]` | Routes a worker output, files its next worker, resumes the author, or prints the command for inline land. It records and closes the completed child. A review verdict goes through `kblab land merge --verdict` |
 
 To check an edit before it lands: `AGENT_FACTORY_DIR=<worktree>/.config/agentctl/factory kblab factory check`.
+
+## Its hash, the stamp and the views
+
+A definition's hash is the first 12 hex digits of SHA-256 over its merged JSON with every object's keys sorted (`agent_core::factory::hash`), so a reorder of keys keeps it and any changed value moves it. `kblab factory show` prints it first. Each move of a queue item to `running` stamps the hash of its project's definition as `factory:` (agent-queue `docs/contract.md`), and `fleet-bench models --by factory` gives one row per hash with its cost, escaped rework and first-pass CI, so two versions of the definition compare by the work that ran on each. An item started before the stamp, or on a definition that did not load, reads `unstamped`.
+
+agent-web's Flow tab shows each definition on its Factory inner tab (`#flow/factory`, `/api/factory`, `hub_core::factory`): the base, then each project file, each with its hash, what it changes from the base, its stages with their workers and routes, and its gates in order. The hub TUI's Flow tab draws the short form under INBOX, a line per definition with its hash, stages and gate count.
 
 ## The parts
 
