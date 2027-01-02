@@ -54,7 +54,7 @@ setup() {
   settle 'no'
   run "$AGENT_ASK" show "$a"; assert_line 'status: answered'; assert_line 'answer: no'
   # An ask an earlier turn posted was on the human's list, so the message still takes it off.
-  a="$(ask --options 'a=do it|b=skip it' 'bar chip?')"
+  a="$(ask --no-recommend knowledge --options 'a=do it|b=skip it' 'bar chip?')"
   sed -i 's/^created: .*/created: 2026-10-01T10:00:00+0000/' "$HOME"/.agent/asks/*/"$a.md"
   run settle 'the widgets look better'
   assert_output --partial "ask $a (\"bar chip?\") was cancelled"
@@ -69,7 +69,7 @@ setup() {
 
 @test "a reply that cancels an ask tells the session; an answer and a pending ask say nothing" {
   local a b
-  a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=do it|b=skip it' "bar chip?")"
+  a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --options 'a=do it|b=skip it' "bar chip?")"
   # 2026-11-17 qAlEej: cancelled in silence, the session kept saying "still ask qAlEej".
   run settle_hook answered <<<'{"session_id":"sid-1","prompt":"i already clicked that"}'
   assert_success
@@ -82,7 +82,7 @@ setup() {
   run "$AGENT_ASK" show "$a"
   assert_line 'status: cancelled'
   # Negative control: an answer naming an option cancels nothing, so the hook prints nothing.
-  b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=do it|b=skip it' "bar chip?")"
+  b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --options 'a=do it|b=skip it' "bar chip?")"
   run settle_hook answered <<<'{"session_id":"sid-1","prompt":"b"}'
   assert_success
   assert_output ''
@@ -116,7 +116,7 @@ setup() {
 
 @test "/wind-down closing the window leaves the session's asks pending" {
   local a
-  a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=set it up|b=retire it' "phone widget?")"
+  a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --options 'a=set it up|b=retire it' "phone widget?")"
   # 2026-11-16 fleet-shepherd typed this into a finished window and it cancelled the ask unseen.
   settle_hook answered <<<'{"session_id":"sid-1","prompt":"/wind-down auto"}'
   settle_hook answered <<<'{"session_id":"sid-1","prompt":"/wind-down"}'
@@ -131,7 +131,7 @@ setup() {
 
 @test "a restore, a dispatch brief or a resume the fleet typed leaves the session's asks pending" {
   local a
-  a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=merge it|b=close it' "merge #12?")"
+  a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --options 'a=merge it|b=close it' "merge #12?")"
   # Taken as the human, each names none of the options and would cancel the ask.
   settle_hook answered <<<'{"session_id":"sid-1","prompt":"fleet-dispatch restore reopened this session after its tmux server was lost (a crash or reboot). Carry on with queue item x: merge it once CI is green."}'
   settle_hook answered <<<'{"session_id":"sid-1","prompt":"/one-shot close it\n\nThis is agent-queue item x, and that item is its only record."}'
@@ -460,7 +460,7 @@ delivery() { sed -n 's/^delivery: //p' "$HOME/.agent/asks/demo/$1.md"; }
 }
 
 @test "an answer typed in its own session queues no delivery" {
-  local a; a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' 'arm it?')"
+  local a; a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'yes=do it|no=leave it' 'arm it?')"
   printf '{"session_id":"sid-1","transcript_path":"%s","prompt":"yes"}' "$SANDBOX/t.jsonl" | settle_hook answered
   run "$AGENT_ASK" show "$a"; assert_line 'status: answered'; refute_line --partial 'delivery'
 }
