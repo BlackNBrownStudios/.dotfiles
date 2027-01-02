@@ -553,7 +553,7 @@ fn peer_handoff(name: &str, p: &Peer) -> ([bool; 2], usize) {
         None => r.s.on("host-claudes", 255, "", ""),
     };
     r.s.ok("agent-queue show", &item)
-        .ok("agent-queue list", &format!("[{item}{}]", p.others))
+        .ok("agent-queue list", &format!("{item}\n{}", p.others))
         .on("tmux-close", p.close, "", "");
     r.quiet();
     r.pass.panel_secs = "5".into();
@@ -593,7 +593,7 @@ fn a_peers_handed_off_item_ends_by_its_claude_not_its_session_name() {
     assert_eq!(peer_handoff("peer-stuck", &stuck), (NO, 2));
     // Another item runs on the lane there: ended, never closed.
     let taken = Peer {
-        others: r#",{"slug":"u","state":"running","host":"far","session":"lab:lane-1","started":"2026-12-31T22:00:00Z"}"#,
+        others: r#"{"slug":"u","state":"running","host":"far","session":"lab:lane-1","started":"2026-12-31T22:00:00Z"}"#,
         ..idle()
     };
     assert_eq!(peer_handoff("peer-taken", &taken), ([true, true], 0));
