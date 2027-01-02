@@ -9,7 +9,9 @@ use super::line::{ask_project_of, is_session, ID_LINE_RE, SESSION_RE};
 use super::model::jstr;
 use super::seen::Seen;
 use super::vague::first_word;
-use super::{capped, field, run_cmd, stop_word, Args, Line, Pass, EX_NO_PROJECT, NAME, NOTES};
+use super::{
+    capped, field, outcome, run_cmd, stop_word, Args, Line, Pass, EX_NO_PROJECT, NAME, NOTES,
+};
 use anyhow::Result;
 use fleet::board_keys::BOARD_KEY_ERE;
 use fleet_base::ere::Ere;
@@ -420,7 +422,13 @@ impl Pass {
         if take.is_empty() {
             return true;
         }
-        let r = self.route(take, None);
+        let rc = self.route(take, None);
+        self.routed_some(rc, size, take)
+    }
+
+    /// What the call over batch `take` leaves the sweep, by its exit `r` at batch size `size`;
+    /// false when it failed.
+    fn routed_some(&mut self, r: i32, size: usize, take: &[Line]) -> bool {
         // Capped: the next pass asks the same lines at the halved size. One line that caps alone
         // is refused, so it waits for the person. `capped` holds until a call fits, so a sweep
         // whose passes all capped ends FAILED.
@@ -482,10 +490,7 @@ impl Pass {
         ok &= self.vague_post();
         self.ask_wake = self.vague_wake();
         ok &= !self.capped;
-        let rc = match (ok, self.budget_stop) {
-            (false, _) => 1,
-            (true, stop) => i32::from(stop) * fleet_base::EX_TEMPFAIL,
-        };
+        let rc = self.verdict(!ok);
         let batch = fleet::budget::batch(&self.env, NAME, self.max);
         self.summary = format!(
             "moved {} from the outbox, filed {}, left {}, refused {}, answered {}, asked you {}, dropped {}, improvements {}, batch {batch}",
@@ -574,12 +579,6 @@ impl Pass {
         if rc == fleet_base::EX_TEMPFAIL {
             self.summary = format!("{}: {}", stop_word(), self.summary);
         }
-        let verdict = match rc {
-            1 => "FAILED",
-            fleet_base::EX_TEMPFAIL => "BLOCKED",
-            _ if handled > 0 => "WORKED",
-            _ => "NOOP",
-        };
         let chain = |what: &str, why: &str| {
             fleet::queue::itemevent::chain_event(
                 "intake",
@@ -602,7 +601,13 @@ impl Pass {
         }
         // An apply is the human's, run by hand: the runner's proof stays its own last sweep's.
         if !self.apply {
-            fleet::proof::report(&self.env, NAME, verdict, &self.summary, &self.whys);
+            fleet::proof::report(
+                &self.env,
+                NAME,
+                outcome(rc, handled > 0),
+                &self.summary,
+                &self.whys,
+            );
             self.agentctl_report(&[&format!("detail={}", self.summary), "next="]);
         }
     }
@@ -917,5 +922,38 @@ mod tests {
         assert_eq!(p.flag_state(), "3");
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(p.router_since(), 0);
+    }
+
+    #[test]
+    fn a_calls_exit_says_whether_its_lines_wait_are_refused_or_failed() {
+        let lines = [
+            line_of("outbox", &out("", "a")),
+            line_of("p", &out("", "b")),
+        ];
+        // (ok, capped, over, kept, failed)
+        let after = |rc: i32, size: usize| {
+            let mut p = dry();
+            p.capped = true;
+            let ok = p.routed_some(rc, size, &lines[..size.min(2)]);
+            (ok, p.capped, p.over, p.kept, p.failed)
+        };
+        assert_eq!(after(0, 2), (true, false, false, 0, 0));
+        assert_eq!(after(1, 2), (false, false, false, 0, 0));
+        assert_eq!(
+            after(fleet_base::EX_TEMPFAIL, 2),
+            (true, false, false, 2, 0)
+        );
+        // the next pass asks them again at the halved size
+        assert_eq!(after(capped(), 2), (true, true, true, 2, 0));
+        // one line that caps alone is refused
+        assert_eq!(after(capped(), 1), (true, false, false, 0, 1));
+    }
+
+    #[test]
+    fn an_empty_batch_makes_no_call() {
+        let mut p = dry();
+        p.max = 5;
+        assert!(p.route_some(&[]));
+        assert_eq!((p.kept, p.over, p.failed), (0, false, 0));
     }
 }

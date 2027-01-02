@@ -253,6 +253,11 @@ fn env_or<T: std::str::FromStr>(n: &str, dflt: T) -> T {
 /// A tunable of the runner's conf: a whole number from 1 to `max`, else the line saying why not.
 fn conf_number(n: &str, max: i64) -> Result<i64> {
     let v = agent_core::conf::runner_value(NAME, n).map_err(anyhow::Error::msg)?;
+    whole(n, &v, max)
+}
+
+/// `v`, the conf's words for `n`, as a whole number from 1 to `max`.
+fn whole(n: &str, v: &str, max: i64) -> Result<i64> {
     match v.parse::<i64>() {
         Ok(x) if (1..=max).contains(&x) && !v.starts_with('0') => Ok(x),
         _ => anyhow::bail!("{n} in {NAME}.conf is '{v}', not a whole number from 1 to {max}"),
@@ -388,22 +393,11 @@ impl Pass {
         if self.dry {
             return rc;
         }
-        let mut verdict = if count > 0 { "WORKED" } else { "NOOP" };
-        let mut summary = summary.to_string();
-        if rc == fleet_base::EX_TEMPFAIL {
-            if stop_word() == "off" {
-                if count == 0 {
-                    self.say("the pass made no call: runner.inbox-triage.ENABLED is not yes");
-                    return rc;
-                }
-            } else {
-                verdict = "BLOCKED";
-                summary = format!("budget: {summary}");
-            }
-        }
-        if rc == 1 {
-            verdict = "FAILED";
-        }
+        let off = rc == fleet_base::EX_TEMPFAIL && stop_word() == "off";
+        let Some((verdict, summary)) = board_outcome(rc, count, off, summary) else {
+            self.say("the pass made no call: runner.inbox-triage.ENABLED is not yes");
+            return rc;
+        };
         fleet::proof::report(&self.env, NAME, verdict, &summary, &self.whys);
         rc
     }
@@ -571,6 +565,30 @@ fn managed(mut b: Value) -> Value {
     b
 }
 
+/// A pass's verdict on the record by its exit, `did` when it changed anything.
+fn outcome(rc: i32, did: bool) -> &'static str {
+    match rc {
+        1 => "FAILED",
+        fleet_base::EX_TEMPFAIL => "BLOCKED",
+        _ if did => "WORKED",
+        _ => "NOOP",
+    }
+}
+
+/// A board pass's verdict and summary for the record. `off`: its call was refused because the
+/// runner is not enabled, which is no budget stop, and with nothing done is no outcome (None).
+fn board_outcome(rc: i32, count: u32, off: bool, summary: &str) -> Option<(&'static str, String)> {
+    if off {
+        return (count > 0).then(|| (outcome(0, true), summary.into()));
+    }
+    let budget = if rc == fleet_base::EX_TEMPFAIL {
+        "budget: "
+    } else {
+        ""
+    };
+    Some((outcome(rc, count > 0), format!("{budget}{summary}")))
+}
+
 /// The command `var` names, split on whitespace, else `default`'s words.
 fn words(var: &str, default: &str) -> Vec<String> {
     let v = std::env::var(var).ok().filter(|c| !c.trim().is_empty());
@@ -653,153 +671,113 @@ mod tests {
         assert_eq!(by_line(g[1].1.clone())[0]["line"], 2);
     }
 
-    /// A case's name, the flags it sets, and how its refusal starts (empty: allowed).
-    type Misuse = (&'static str, fn(&mut Args), &'static str);
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(flatten)]
+        args: Args,
+    }
+
+    fn args(words: &str) -> Args {
+        use clap::Parser;
+        Cli::parse_from(std::iter::once("t").chain(words.split_whitespace())).args
+    }
 
     #[test]
     fn a_mode_takes_only_the_flags_that_go_with_it() {
-        const H: &str = "0123456789";
-        let alone = "--report, --change and apply go alone";
-        let cases: &[Misuse] = &[
-            ("a plain sweep", |_| {}, ""),
-            (
-                "one project's dry run",
-                |a| (a.dry_run, a.project) = (true, Some("p".into())),
-                "",
-            ),
-            ("link", |a| a.link = true, ""),
-            (
-                "priority",
-                |a| {
-                    (a.priority, a.dry_run, a.reasons, a.retag) =
-                        (true, true, true, Some("high".into()))
-                },
-                "",
-            ),
-            ("watch", |a| a.watch = true, ""),
-            ("answer", |a| a.answer = Some("a-1".into()), ""),
-            (
-                "report",
-                |a| (a.report, a.json, a.project) = (true, true, Some("p".into())),
-                "",
-            ),
-            ("change", |a| a.change = vec![H.into(), "{}".into()], ""),
-            (
-                "apply one answer",
-                |a| (a.verb, a.only) = (Some("apply".into()), vec![H.into()]),
-                "",
-            ),
-            (
-                "retag a word",
-                |a| (a.priority, a.retag) = (true, Some("soon".into())),
-                "--retag takes",
-            ),
-            (
-                "only a short hash",
-                |a| (a.verb, a.only) = (Some("apply".into()), vec![H.into(), "01".into()]),
-                "--only takes",
-            ),
-            (
-                "only an upper-case hash",
-                |a| (a.verb, a.only) = (Some("apply".into()), vec!["ABCDEF0123".into()]),
-                "--only takes",
-            ),
-            (
-                "change no hash",
-                |a| a.change = vec!["x".into(), "{}".into()],
-                "--change takes",
-            ),
-            (
-                "priority and link",
-                |a| (a.priority, a.link) = (true, true),
-                "--link goes without",
-            ),
-            (
-                "retag alone",
-                |a| a.retag = Some("high".into()),
-                "--retag goes with",
-            ),
-            ("reasons alone", |a| a.reasons = true, "--reasons goes with"),
-            (
-                "report and priority",
-                |a| (a.report, a.priority) = (true, true),
-                "--report goes without",
-            ),
-            (
-                "report and link",
-                |a| (a.report, a.link) = (true, true),
-                "--report goes without",
-            ),
-            (
-                "only without apply",
-                |a| a.only = vec![H.into()],
-                "--only goes with",
-            ),
-            ("json alone", |a| a.json = true, "--json goes with"),
-            (
-                "report and change",
-                |a| (a.report, a.change) = (true, vec![H.into(), "{}".into()]),
-                alone,
-            ),
-            (
-                "report and apply",
-                |a| (a.report, a.verb) = (true, Some("apply".into())),
-                alone,
-            ),
-            (
-                "change and apply",
-                |a| (a.verb, a.change) = (Some("apply".into()), vec![H.into(), "{}".into()]),
-                alone,
-            ),
-            (
-                "apply and priority",
-                |a| (a.verb, a.priority) = (Some("apply".into()), true),
-                alone,
-            ),
-            (
-                "apply and watch",
-                |a| (a.verb, a.watch) = (Some("apply".into()), true),
-                alone,
-            ),
-            (
-                "a dry change",
-                |a| (a.dry_run, a.change) = (true, vec![H.into(), "{}".into()]),
-                alone,
-            ),
-            (
-                "report and answer",
-                |a| (a.report, a.answer) = (true, Some("a-1".into())),
-                alone,
-            ),
-            (
-                "priority and watch",
-                |a| (a.priority, a.watch) = (true, true),
-                "--priority and --link go without",
-            ),
-            (
-                "link and answer",
-                |a| (a.link, a.answer) = (true, Some("a-1".into())),
-                "--priority and --link go without",
-            ),
-            (
-                "a dry watch",
-                |a| (a.watch, a.dry_run) = (true, true),
-                "--watch takes no",
-            ),
-            (
-                "one project's watch",
-                |a| (a.watch, a.project) = (true, Some("p".into())),
-                "--watch takes no",
-            ),
-        ];
-        for (name, set, want) in cases {
-            let mut a = Args::default();
-            set(&mut a);
-            match misuse(&a) {
-                None => assert_eq!(*want, "", "{name} was allowed"),
-                Some(e) => assert!(!want.is_empty() && e.starts_with(want), "{name}: {e}"),
-            }
+        for ok in [
+            "",
+            "--dry-run --project p",
+            "--link",
+            "--priority --dry-run --reasons --retag high",
+            "--watch",
+            "--answer a-1",
+            "--report --json --project p",
+            "--change 0123456789 {}",
+            "apply --only 0123456789",
+        ] {
+            assert_eq!(misuse(&args(ok)), None, "{ok}");
         }
+        let alone = "--report, --change and apply go alone";
+        for (bad, want) in [
+            ("--priority --retag soon", "--retag takes"),
+            ("apply --only 0123456789 --only 01", "--only takes"),
+            ("apply --only ABCDEF0123", "--only takes"),
+            ("--change x {}", "--change takes"),
+            ("--priority --link", "--link goes without"),
+            ("--retag high", "--retag goes with"),
+            ("--reasons", "--reasons goes with"),
+            ("--report --priority", "--report goes without"),
+            ("--report --link", "--report goes without"),
+            ("--only 0123456789", "--only goes with"),
+            ("--json", "--json goes with"),
+            ("--report --change 0123456789 {}", alone),
+            ("apply --report", alone),
+            ("apply --change 0123456789 {}", alone),
+            ("apply --priority", alone),
+            ("apply --watch", alone),
+            ("--dry-run --change 0123456789 {}", alone),
+            ("--report --answer a-1", alone),
+            ("--priority --watch", "--priority and --link go"),
+            ("--link --answer a-1", "--priority and --link go"),
+            ("--watch --dry-run", "--watch takes no"),
+            ("--watch --project p", "--watch takes no"),
+        ] {
+            let said = misuse(&args(bad)).unwrap_or("");
+            assert!(said.starts_with(want), "{bad}: {said:?}");
+        }
+        assert_eq!(run(&args("--json")), 2);
+    }
+
+    #[test]
+    fn a_pass_takes_its_settings_from_the_flags() {
+        let p = Pass::with_max(&args("--priority --reasons --retag high --dry-run"), 7).unwrap();
+        assert!(p.dry && p.reasons && !p.apply);
+        assert_eq!((p.retag.as_str(), p.only.as_str(), p.max), ("high", "", 7));
+        assert!(p.prompts.ends_with(".config/inbox-triage") && p.prompts.is_absolute());
+        let p = Pass::with_max(&args("apply --only 0123456789 --project p"), 1).unwrap();
+        assert!(p.apply && !p.dry && !p.reasons);
+        assert_eq!(
+            (p.only.as_str(), p.only_hashes),
+            ("p", vec!["0123456789".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_tunable_is_a_whole_number_in_its_range() {
+        for (v, want) in [
+            ("1", Some(1)),
+            ("200", Some(200)),
+            ("201", None),
+            ("0", None),
+        ] {
+            assert_eq!(whole("N", v, 200).ok(), want, "{v}");
+        }
+        for v in ["", "x", "-3", "010", "1.5"] {
+            let e = whole("N", v, 200).unwrap_err().to_string();
+            assert!(
+                e.contains(&format!("is '{v}', not a whole number from 1 to 200")),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_passes_verdict_is_its_exits_and_then_what_it_did() {
+        const STOP: i32 = fleet_base::EX_TEMPFAIL;
+        assert_eq!(
+            (outcome(1, true), outcome(STOP, true)),
+            ("FAILED", "BLOCKED")
+        );
+        assert_eq!((outcome(0, true), outcome(0, false)), ("WORKED", "NOOP"));
+        let got = |rc, count, off| board_outcome(rc, count, off, "s");
+        let said = |v: &'static str, s: &str| Some((v, s.to_string()));
+        assert_eq!(got(0, 1, false), said("WORKED", "s"));
+        assert_eq!(got(0, 0, false), said("NOOP", "s"));
+        assert_eq!(got(1, 1, false), said("FAILED", "s"));
+        assert_eq!(got(STOP, 1, false), said("BLOCKED", "budget: s"));
+        // a switched-off runner is no budget stop
+        assert_eq!(got(STOP, 1, true), said("WORKED", "s"));
+        assert_eq!(got(STOP, 0, true), None);
     }
 
     #[test]
