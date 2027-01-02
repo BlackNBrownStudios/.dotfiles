@@ -39,10 +39,7 @@ struct Item {
 /// Parse a leading `YYYY-MM-DD` date from a filename stem (the rest is free text:
 /// `2026-06-16`, `2026-06-16-analysis`, `2026-01-16_ghee-sheets_plan`).
 fn parse_date_prefix(stem: &str) -> Option<Day> {
-    if stem.len() < 10 {
-        return None;
-    }
-    day::parse(&stem[..10])
+    stem.get(..10).and_then(day::parse)
 }
 
 /// A markdown horizontal rule (`---`, `***`, `___`, `- - -`) — never a title.
@@ -458,6 +455,9 @@ mod tests {
         );
         assert!(parse_date_prefix("notes").is_none());
         assert!(parse_date_prefix("system-h").is_none());
+        // A letter of two bytes across byte 10, as a phone names a file.
+        assert!(parse_date_prefix("caf\u{e9} idee\u{e9}s").is_none());
+        assert!(parse_date_prefix("123456789\u{e9}").is_none());
     }
 
     #[test]
