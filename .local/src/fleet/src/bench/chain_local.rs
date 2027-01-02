@@ -4,9 +4,21 @@
 
 use super::reds::key as idx;
 use super::vals::each;
+use crate::queue::redclose::{red_held, Progs};
 use crate::text::records;
 use fleet_base::json::{self, Value};
+use std::path::Path;
 use std::process::{Command, Stdio};
+
+/// mark_red_held: `watch_held: true` on each review item whose close its own watch, still tripping under the Sentinel
+/// state dir `st`, holds.
+pub(crate) fn mark_red_held(items: &mut [Value], p: &dyn Progs, st: &Path) {
+    for it in items {
+        if it.at("state").as_str() == Some("review") && red_held(p, st, it) {
+            it.put("watch_held", Value::Bool(true));
+        }
+    }
+}
 
 /// items_owned: each item, a review item marked `validate_live: true` when its validator is a live
 /// item or a live `validate`-tagged item runs after it.
@@ -266,6 +278,24 @@ mod tests {
             "orphan_request_rows=0\nnext_up_blocked=2\ndone_inline_old=0\n"
         );
         assert!(board_kv(&json::parse(r#"{"orphans":true}"#).unwrap()).is_err());
+    }
+
+    /// ar-13375: a landed red fix in review waits on its watch while that trips. NEGATIVE CONTROLS: a watch that reads OK,
+    /// an item that is no red, and one not in review.
+    #[test]
+    fn a_review_red_is_marked_held_only_while_its_own_watch_trips() {
+        let st = fleet_base::test_util::Scratch::new("chain-red-held");
+        std::fs::write(st.0.join("spend.state"), "TRIP\n").unwrap();
+        std::fs::write(st.0.join("quiet.state"), "OK\n").unwrap();
+        let mut items = vals(
+            r#"{"state":"review","tags":"red watch","title":"check(watch): spend tripped since 2026-11-20"}
+{"state":"review","tags":"red watch","title":"check(watch): quiet tripped since 2026-11-20"}
+{"state":"review","tags":"","title":"fix: spend"}
+{"state":"running","tags":"red watch","title":"check(watch): spend tripped since 2026-11-20"}"#,
+        );
+        mark_red_held(&mut items, &crate::queue::redclose::NoRoutes, &st.0);
+        let held: Vec<bool> = items.iter().map(|i| i.at("watch_held").truthy()).collect();
+        assert_eq!(held, [true, false, false, false]);
     }
 
     #[test]
