@@ -3,7 +3,7 @@
 //! `markdown` for a file such as the briefing's), so a figure, a word or a column is written here
 //! and nowhere else. Costs is the first page built on it (`costs::page`).
 
-use chrono::{Local, TimeZone};
+use fleet_base::clock::{local_clock, local_day, local_md_hm};
 use serde::Serialize;
 
 use crate::display::Shown;
@@ -820,18 +820,25 @@ pub struct Swatch {
 
 /// A unix time as the local clock: HH:MM today, else MM-DD HH:MM.
 pub fn clock(ts: i64, now: i64) -> String {
-    let (Some(t), Some(n)) = (
-        Local.timestamp_opt(ts, 0).single(),
-        Local.timestamp_opt(now, 0).single(),
-    ) else {
-        return "-".into();
-    };
-    if t.date_naive() == n.date_naive() {
-        t.format("%H:%M").to_string()
+    if local_day(ts) == local_day(now) {
+        local_clock(ts)
     } else {
-        t.format("%m-%d %H:%M").to_string()
+        local_md_hm(ts)
     }
 }
 
 #[cfg(test)]
 mod sentence_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clock_from_an_earlier_day_carries_its_date() {
+        let now = 1_794_010_893;
+        assert_eq!(clock(now - 60, now), local_clock(now - 60));
+        let old = now - 3 * 86_400;
+        assert_eq!(clock(old, now), local_md_hm(old));
+    }
+}

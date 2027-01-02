@@ -384,27 +384,69 @@ fn returned_items(cache: &io::Cache, t: i64, lim: &Value) -> Result<Vec<Value>, 
     Ok(back)
 }
 
-/// Marks each review item with the pending approval ask filed for it (`agent-ask post --kind approval
-/// --task`, parked or not) as `asked: <id>`: its PR's merge waits on the human's yes, not an agent
-/// (`prs::orphan`). agent-land's protected-file gate posts such an ask and records nothing on the item,
-/// so home-config#2736 and #2740 read stranded a day while asks HXlnO2 and cgAtGg waited on the human
-/// (ar-11823). Only an approval ask counts: a question filed for the item says nothing about who
-/// merges its PR. An asks root that cannot be read marks none, so its PRs read stranded.
-fn asked(items: &mut [Value]) {
+/// Marks each review or running item with the pending approval ask filed for its PR's merge (`agent-ask
+/// post --kind approval`, parked or not) as `approval_ask: <id>`: the merge waits on the human's yes, not
+/// an agent (`prs::orphan`, and a running item's green PR is no stuck lander). agent-land's protected-file
+/// gate posts such an ask and records nothing on the item, so home-config#2736 and #2740 read stranded a
+/// day while asks HXlnO2 and cgAtGg waited on the human (ar-11823), and .dotfiles-private#884 and
+/// .dotfiles#7521 read blocked while their running items waited on HGfflO and N0xMTG (ar-12281). Only an
+/// approval ask counts: a question filed for the item says nothing about who merges its PR. An asks root
+/// that cannot be read marks none, so its PRs read stranded or blocked.
+fn approval_asks(items: &mut [Value]) {
     use agent_core::asks::{self, Ask, Scope};
-    let by_task: std::collections::HashMap<String, String> = asks::files(&asks::root(), Scope::All)
+    let pending: Vec<Pending> = asks::files(&asks::root(), Scope::All)
         .iter()
         .filter_map(|f| Ask::read(f).map(|a| (f, a)))
         .filter(|(_, a)| a.get("status") == "pending" && a.get("kind") == "approval")
-        .filter(|(_, a)| !a.get("task").is_empty())
-        .map(|(f, a)| (a.get("task").to_string(), a.id_or(f).to_string()))
+        .map(|(f, a)| Pending {
+            id: a.id_or(f).to_string(),
+            task: a.get("task").to_string(),
+            pr: crate::ask::consent::pr_of(&a).map(bare_ref),
+        })
         .collect();
+    mark_approval_asks(items, &pending);
+}
+
+/// One pending approval ask: its id, the item it was posted for, the PR a protected-file ask is for.
+struct Pending {
+    id: String,
+    task: String,
+    pr: Option<String>,
+}
+
+/// A PR ref's repo and number, lowercased, with no forge host: a protected-file ask names a Forgejo PR
+/// as `owner/repo#N` while its item records `host/owner/repo#N`. The GitHub mirror's same number never
+/// mixes in: prs::class_pr classes a mirror PR before any owner is read.
+fn bare_ref(r: &str) -> String {
+    let r = r.to_ascii_lowercase();
+    match r.matches('/').count() {
+        2 => r
+            .split_once('/')
+            .map_or(r.clone(), |(_, rest)| rest.to_string()),
+        _ => r,
+    }
+}
+
+/// `approval_ask` on each review or running item whose PR an ask is for (consent::pr_of): the
+/// ask is the change's, so a PR a second item took over (ar-12918 took .dotfiles#7521 from the
+/// cancelled ar-12226, whose ask N0xMTG still waits) waits on it too. A review item also takes an
+/// approval ask posted for it by task, as before (ar-11823); a running item does not, since an
+/// approval of anything else says nothing about why its green PR has not landed.
+fn mark_approval_asks(items: &mut [Value], asks: &[Pending]) {
     for i in items.iter_mut() {
-        if i.at("state").as_str() != Some("review") {
-            continue;
-        }
-        if let Some(id) = by_task.get(i.str_at("slug")) {
-            i.put("asked", Value::Str(id.clone()));
+        let review = match i.at("state").as_str() {
+            Some("review") => true,
+            Some("running") => false,
+            _ => continue,
+        };
+        let slug = i.str_at("slug").to_string();
+        let prs: Vec<String> = prs::item_refs(i).iter().map(|r| bare_ref(r)).collect();
+        let hit = asks.iter().find(|a| {
+            (review && !slug.is_empty() && a.task == slug)
+                || a.pr.as_ref().is_some_and(|p| prs.contains(p))
+        });
+        if let Some(a) = hit {
+            i.put("approval_ask", Value::Str(a.id.clone()));
         }
     }
 }
@@ -450,7 +492,7 @@ fn prs_json(t: i64) -> Result<Value, String> {
     let lim = json::parse(&reads::kpi_limits()).unwrap_or(Value::Null);
     let mut items = board::values_in(&items, "the queue items")?;
     items.extend(returned_items(&cache, t, &lim)?);
-    asked(&mut items);
+    approval_asks(&mut items);
     held(&mut items);
     let mut input = prs::PrsIn {
         prs: all,
@@ -539,6 +581,48 @@ fn check_out(j: &Value, class: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_approval_ask_marks_the_item_it_was_posted_for_or_the_one_holding_its_pr() {
+        let ask = |id: &str, task: &str, pr: &str| Pending {
+            id: id.into(),
+            task: task.into(),
+            pr: Some(bare_ref(pr)),
+        };
+        let asks = [
+            ask("HGfflO", "ar-12886", "o/p#884"),
+            ask("N0xMTG", "ar-12226", "BlackNBrownStudios/.dotfiles#7521"),
+            ask("rbwKey", "ar-1", "o/other#1"),
+            ask("Rev123", "r2", "o/other#2"),
+        ];
+        let mut items: Vec<Value> = [
+            r#"{"slug":"ar-12886","state":"running","pr":"forge.example/o/p#884"}"#,
+            r#"{"slug":"ar-12918","state":"running","pr":"blacknbrownstudios/.dotfiles#7521","asked":"2026-12-31"}"#,
+            r#"{"slug":"q","state":"queued","pr":"BlackNBrownStudios/.dotfiles#7521"}"#,
+            r#"{"slug":"r","state":"review","pr":"BlackNBrownStudios/.dotfiles#75"}"#,
+            r#"{"slug":"ar-1","state":"running","pr":"o/a#3"}"#,
+            r#"{"slug":"r2","state":"review","pr":"o/a#4"}"#,
+            r#"{"slug":"c","state":"running","pr":"o/a#9,o/p#884"}"#,
+        ]
+        .iter()
+        .map(|j| json::parse(j).unwrap())
+        .collect();
+        mark_approval_asks(&mut items, &asks);
+        let got: Vec<&Value> = items.iter().map(|i| i.at("approval_ask")).collect();
+        // by task; by the PR it is for, a host or case apart (ar-12281)
+        assert_eq!(got[0], &Value::Str("HGfflO".into()));
+        assert_eq!(got[1], &Value::Str("N0xMTG".into()));
+        // NEGATIVE CONTROLS: a queued item is no lander yet, and #75 is not #7521
+        assert_eq!(got[2], &Value::Null);
+        assert_eq!(got[3], &Value::Null);
+        // a running item's own ask about another PR leaves its PR blocked; a review item's still counts (ar-11823)
+        assert_eq!(got[4], &Value::Null);
+        assert_eq!(got[5], &Value::Str("Rev123".into()));
+        // a comma-separated pr: is read as prs::item_refs reads it
+        assert_eq!(got[6], &Value::Str("HGfflO".into()));
+        // the item's own asked: stays the day it was asked
+        assert_eq!(items[1].at("asked"), &Value::Str("2026-12-31".into()));
+    }
 
     #[test]
     fn the_pr_search_asks_for_at_most_50_a_page() {

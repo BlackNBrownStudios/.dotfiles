@@ -292,7 +292,7 @@ pub fn sources(runner: &dyn Runner) -> Sources {
     let home = agent_core::paths::home_or_empty_string();
     let mut s = Sources {
         at: crate::jobs::now(),
-        off: chrono::Local::now().offset().local_minus_utc(),
+        off: fleet_base::clock::gmtoff(agent_core::now()) as i32,
         ..Default::default()
     };
     let state = schedules::state_path(&home);
@@ -846,10 +846,7 @@ mod tests {
     const H: i64 = 3600;
 
     fn iso(t: i64) -> String {
-        chrono::DateTime::from_timestamp(t, 0)
-            .unwrap()
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string()
+        fleet_base::clock::utc_z(t)
     }
 
     /// A finished run `age` seconds ago that took 10 minutes: its path, title, event, branch and

@@ -589,8 +589,8 @@ mod tests {
             Some("https://git.example.org/k/home-config/pulls/9")
         );
         assert_eq!(by("ar-2").pr, None);
-        let at = chrono::DateTime::parse_from_rfc3339("2026-11-06T19:31:45Z").unwrap();
-        assert_eq!(by("ar-2").age(at.timestamp()), "2h");
+        let at = crate::fleet::ts("2026-11-06T19:31:45Z").unwrap();
+        assert_eq!(by("ar-2").age(at), "2h");
         assert_eq!(Red::default().age(0), "-");
         assert_eq!(pr_url("a/b#1 #2, c/d#3"), None, "a list is not one PR");
     }

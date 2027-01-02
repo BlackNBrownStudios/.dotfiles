@@ -7,9 +7,6 @@
 # of a behind checkout (fleet-node ready) runs only on a lease home, which the mini is not. It runs pull and reads REPOS,
 # CACHE_DIR and write_stamp, so only dotfiles-autopull sources it.
 
-# shellcheck source=../../../lib/prom-textfile.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/prom-textfile.sh"   # prom_textfile_target
-
 # pass_pull <checkout> -> pull's lines in $line, PASS_MOVED set when it fast-forwarded, and the checkout's stuck count
 # moved (stuck).
 pass_pull() {
@@ -41,23 +38,25 @@ stuck() {
 
 # stuck_metric: every checkout's count as the gauge dotfiles_autopull_stuck_passes{checkout}, in dotfiles_autopull.prom,
 # replaced whole so node-exporter never reads half of it. The dir is $DOTFILES_AUTOPULL_TEXTFILE_DIR when the host's role
-# names one (a Mac's, home-config roles/fleet-worker), else the collector's own (prom_textfile_target), so a --now pass,
+# names one (a Mac's, home-config roles/fleet-worker), else the collector's own ($PROM_TEXTFILE_DIR, or the first of dirs that exists), so a --now pass,
 # which runs outside the role's unit, publishes too. Why: only the unit's pass did, and it skips while another pass holds
 # the lock, so the gauge read 232 for a checkout that had moved (the workstation, 2027-01-01, ar-13373). With no
-# collector nothing is written, and a dir it cannot write is logged.
+# collector nothing is written, and a dir it cannot write is logged. dirs is DIRS of fleet-base's promtext.rs, which
+# prom_textfile.bats holds it to: this file cannot ask agent-core, whose broken build is what the gauge may report.
 stuck_metric() {
-  local dir r n out
-  dir=$(prom_textfile_target "${DOTFILES_AUTOPULL_TEXTFILE_DIR:-}") || return 0
+  local r n out d list dir=${DOTFILES_AUTOPULL_TEXTFILE_DIR:-}
+  local dirs=/var/lib/node_exporter/textfile:/var/lib/node-exporter-textfile
+  IFS=: read -ra list <<<"${PROM_TEXTFILE_DIR:-$dirs}"
+  for d in "${list[@]}"; do [ -n "$dir" ] || [ ! -d "$d" ] || dir=$d; done
+  [ -n "$dir" ] || return 0
   # A dir the pass cannot write would leave the host with no gauge and so no page; the log says so.
   [ -d "$dir" ] && [ -w "$dir" ] || { log "stuck: $dir is not a dir this user can write, so dotfiles_autopull_stuck_passes is not published"; return 0; }
   out='# HELP dotfiles_autopull_stuck_passes Passes in a row that left the checkout off its upstream at one HEAD (dotfiles-autopull)'
   out+=$'\n''# TYPE dotfiles_autopull_stuck_passes gauge'
   for r in "${REPOS[@]}"; do
     [ -d "$r/.git" ] || continue
-    n=''
-    read -r _ n 2>/dev/null <"$CACHE_DIR/stuck-${r##*/}"
-    [[ "$n" =~ ^[0-9]+$ ]] || n=0
-    out+=$'\n'"dotfiles_autopull_stuck_passes{checkout=\"${r##*/}\"} $n"
+    n=$(sed -n '1s/^[^ ]* \([0-9][0-9]*\)$/\1/p' "$CACHE_DIR/stuck-${r##*/}" 2>/dev/null)
+    out+=$'\n'"dotfiles_autopull_stuck_passes{checkout=\"${r##*/}\"} ${n:-0}"
   done
   write_stamp "$dir/dotfiles_autopull.prom" "$out"
 }
