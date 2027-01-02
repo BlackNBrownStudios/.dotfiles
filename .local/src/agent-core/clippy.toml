@@ -7,6 +7,9 @@
 # #[allow(clippy::disallowed_methods, reason = "...")] naming what it moves.
 # The process environment is not written: every thread shares it, so a write beside one is undefined behaviour
 # (ar-13093). A write no thread can race carries the same allow, naming what rules the race out.
+# The workspace manifest turns unwrap_used on. A test may unwrap: `#[test]` functions and `cfg(test)` modules are exempt here; an
+# integration test's helpers and a fixture behind a feature are neither to clippy, so they carry an allow with its reason.
+allow-unwrap-in-tests = true
 disallowed-methods = [
     { path = "std::fs::rename", reason = "write a file through agent_core::files::replace; a real move carries an allow saying what it moves" },
     { path = "std::env::set_var", reason = "pass the value as an argument or on the child's Command; a write no thread can race carries an allow saying why" },

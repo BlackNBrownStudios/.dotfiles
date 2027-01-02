@@ -167,7 +167,7 @@ fn by_time(events: &mut Vec<Event>) {
     let mut keyed: Vec<_> = std::mem::take(events)
         .into_iter()
         .map(|e| {
-            let at = chrono::DateTime::parse_from_rfc3339(&e.ts).ok().or(last);
+            let at = crate::moment::instant(&e.ts).or(last);
             last = at;
             (at, e)
         })

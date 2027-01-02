@@ -51,7 +51,7 @@ pub async fn kept() -> Result<Arc<Projects>, String> {
 fn shown(p: &Projects, q: &TableQuery) -> Value {
     let view = View::new::<Card>(&q.q, &q.s, &q.sort, &q.dir);
     let (cards, mut table) = view.summary(&p.cards);
-    table.links = hub_core::table::links(&cards);
+    table.beside(&cards);
     let mut out = projects::to_json(&Projects {
         cards: cards.into_iter().cloned().collect(),
         unlinked: p.unlinked.clone(),
@@ -84,7 +84,7 @@ const PAGE_WAIT: Duration = Duration::from_millis(1500);
 
 /// The most projects kept at once; past it the kept pages are dropped, so a name typed into the
 /// URL cannot grow the map without bound.
-const PAGES_MAX: usize = 64; // mechanism: a memory bound above the project count
+const PAGES_MAX: usize = 64; // limit(size): pages kept in memory, above the project count
 
 /// What one read of a page keeps: the JSON the page route answers, and the `Page` the project's
 /// lists (`project_lists`) narrow, so a keystroke in a list's search box never re-runs the page's reads.
@@ -188,9 +188,9 @@ async fn read_page(name: String) -> Read {
         let cov = rt.block_on(coverage).ok();
         p.with_department_needs(cov.as_ref().and_then(|c| c.product(&name)));
         // Today's day record, the one the Log tab reads: the page holds this project's row of it.
-        let today = chrono::Local::now().date_naive().to_string();
+        let today = fleet_base::clock::today();
         let day = hub_core::boards::record(&hub_core::boards::daylog_dir(), Some(&today));
-        p.with_merges_today(day.as_ref(), &chrono::Local);
+        p.with_merges_today(day.as_ref(), &jiff::tz::TimeZone::system());
         Ok::<_, String>(p)
     })
     .await??;

@@ -1,7 +1,7 @@
 [package]
 name = "fleet"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "The fleet tools in Rust, one [[bin]] per tool under its old name"
 build = "build.rs"
 
@@ -14,14 +14,17 @@ path = "src/lib.rs"
 default = ["front"]
 front = []
 
+[lints]
+workspace = true
+
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
 agent-core = { path = "../agent-core", features = ["md"] }
 # JSON, EREs, clock, hashes, running a program: everything here that holds no fleet fact.
 fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
-# The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads; no default features, no encoding detection.
-yaml-rust2 = { version = "0.13", default-features = false }
+# The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads.
+yaml-rust2.workspace = true
 
 [dev-dependencies]
 # The throwaway git repo a test builds (agent_core::git_fixture).
@@ -56,6 +59,16 @@ required-features = ["front"]
 [[bin]]
 name = "termux-lease"
 path = "src/bin/termux-lease.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "phone-bins"
+path = "src/bin/phone-bins.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "phone-setup"
+path = "src/bin/phone-setup.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -229,6 +242,11 @@ path = "src/bin/hub-figure.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agent-web-record"
+path = "src/bin/agent-web-record.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-web-seat-check"
 path = "src/bin/agent-web-seat-check.rs"
 required-features = ["front"]
@@ -349,6 +367,11 @@ path = "src/bin/agent-agy.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "store-sync"
+path = "src/bin/store-sync.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-request"
 path = "src/bin/agent-request.rs"
 required-features = ["front"]
@@ -394,6 +417,11 @@ required-features = ["front"]
 [[bin]]
 name = "machine-mode"
 path = "src/bin/machine-mode.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-host-run"
+path = "src/bin/fleet-host-run.rs"
 required-features = ["front"]
 
 [[bin]]

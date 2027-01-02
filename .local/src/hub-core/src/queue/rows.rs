@@ -106,11 +106,11 @@ pub enum Seen<'a> {
 }
 
 impl Queue {
-    /// Every item as a table row, timed at `now`, in the table's own order: what needs the human,
-    /// then running by the longest run, then the queued (agent-queue's order; the held ones last), then done, the
-    /// newest finish first.
-    pub fn rows(&self, now: chrono::DateTime<chrono::Utc>) -> Vec<QueueRow<'_>> {
-        let midnight = crate::text::local_day_start(now.timestamp());
+    /// Every item as a table row, timed at `now` (epoch seconds), in the table's own order: what
+    /// needs the human, then running by the longest run, then the queued (agent-queue's order; the
+    /// held ones last), then done, the newest finish first.
+    pub fn rows(&self, now: i64) -> Vec<QueueRow<'_>> {
+        let midnight = crate::text::local_day_start(now);
         let mut rows: Vec<QueueRow<'_>> = self
             .items
             .iter()
@@ -126,11 +126,9 @@ impl Queue {
                     start: None,
                     session,
                     stuck: stuck_on(item, session, &timing),
-                    today: item
-                        .finished_at()
-                        .is_some_and(|f| f.timestamp() >= midnight),
+                    today: item.finished_at().is_some_and(|f| f >= midnight),
                     pr: self.prs.as_ref().and_then(|p| p.of(item)),
-                    now: now.timestamp(),
+                    now,
                 }
             })
             .collect();

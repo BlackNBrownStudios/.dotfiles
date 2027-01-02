@@ -34,17 +34,24 @@ the prediction once it does. Model-free; the shepherd only reads it.
                                asks, open board rows; --check fails when one may only shrink grew,
                                or on --unlisted's lines: a launch file with no row in the PIPELINES.md
                                launch table (LEDGER_PIPELINES), or a row whose file no longer launches
-  fleet-bench rules [--json|--check|--scenarios|--gates [BASE]|--changed SINCE|--new [--days N|--since T] [--until D] [--json|--line]] [--live]
+  fleet-bench rules [--json|--check|--scenarios|--gates [BASE]|--changed SINCE|--new [--days N|--since T] [--until D] [--json|--line]|--dropped] [--live]
                                the rule register (RULES_REGISTER): kinds, confidence, actions, and each
                                rule's number re-measured; --check fails when one moved against its
                                recorded confidence, its measure died, or a rule's text left its source,
                                a rule row has no enforced_by that resolves (test:, hook:, ci: or review), the review rows outgrow
                                RULES_PROSE_BASELINE (or sit under it), a global-file row applies to fewer than 2 repos or names no `applies`, a repo
-                               row restates a global one (`layer`), or a lesson found twice names no enforced_by check;
+                               row restates a global one (`layer`), or a lesson found twice names no enforced_by check,
+                               or a clause that left the register is still in its source and unsettled: open in the RULES_DROPPED ledger, or a
+                               review row of RULES_BASE_REGISTER (a PR's base; empty for none) gone with no ledger line; a source not here is named on stderr and skipped;
+                               or a source has an unregistered rule: a list item (in a RULES_GLOBAL_SOURCES file a paragraph too) that no row
+                               and no ledger line anchors. The plain read names each too, and they count in prose_only and against the baseline;
+                               with RULES_BASE_REGISTER only the sources in the ledger's own repo are held;
                                --scenarios lists the hard scenarios a context trim must keep, 1 when any is stale;
                                --gates lists the gate markers (# gate: <id>) with no register row, a hook that denies with none, and a refusal
                                a diff against BASE (default origin/main) added with none: 1 when any; --check fails a gate row with no valid
                                asked_by, or an agent-asked routes: human row that no removal item covers;
+                               --dropped lists each clause of the RULES_DROPPED ledger still in its source with verdict open,
+                               or check or judgment and no reason, then dropped_open=N; a missing ledger or source, an unspelled verdict or a line with no anchor is exit 2, open lines alone exit 0;
                                --changed lists every rule line a PR merged since SINCE (epoch or a date) added
                                or removed, read from GitHub, one tab-separated line each (the briefing's list);
                                --new lists the gate rows whose `added` date is in the window (default the last 7 days),
@@ -106,7 +113,8 @@ the prediction once it does. Model-free; the shepherd only reads it.
                                sampler or no bound (stalled too); a run older than the window reads whole;
                                --check pools (the pool-wait watch) exits 1 when any pool's jobs of completed runs
                                created in the last 24h waited a mean past pool_wait_mean_minutes_max minutes a job, naming each pool
-                               with its jobs and the workflow that waited most, 2 on no bound or a failed Prometheus query (an empty list is no wait);
+                               with its jobs and the workflow that waited most, then a "value: <pool> <mean> <bound>"
+                               line each, which pages a standing trip again once it grows several times over, 2 on no bound or a failed Prometheus query (an empty list is no wait);
                                --check stalled exits 1 when a session STALLED in the newest sample has
                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and
                                paged stalls not counted), naming each, 2 on a stale sampler or no bound

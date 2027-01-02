@@ -8,7 +8,7 @@
 //!   `missing` (dotfiles-deploy --apply --missing, then the user manager reload and the units whose
 //!   file is back), `wanted` (timers and path units a stow after boot left inactive), `skills`
 //!   (skill-deploy), `runners` (a persistent agentctl runner older than its script), `timers`
-//!   (agentctl reload --if-stale). A work machine's work-deploy stays in the bash: it builds no Rust.
+//!   (agentctl reload --if-stale), `ai-config` (`agent-core ai-sync` when one of its inputs moved). A work machine's work-deploy stays in the bash: it builds no Rust.
 //! - `restart`: the binary paths on stdin, as the build rounds list them: a running unit older than its
 //!   binary is restarted and its .local/bin/<unit>-deploy-check run, and a tmux pane whose own process runs a
 //!   replaced binary is respawned.
@@ -108,9 +108,12 @@ impl Ctx {
 /// Lines of a failed step's output the log keeps.
 const REPORT_LINES: usize = 40; // mechanism: as the bash's log_report kept
 
+/// A guard on a hung step, never a budget: a deploy, or a child of the ai-config sync.
+pub(super) const DEPLOY_SECS: u64 = 120; // mechanism: a guard on a hung deploy
+
 /// `timeout <secs> <prog> <args>`, or the call uncapped where there is no timeout (macOS): a guard on
 /// a hung step, never a budget.
-fn capped(secs: u64, prog: &str, args: &[&str]) -> Command {
+pub(super) fn capped(secs: u64, prog: &str, args: &[&str]) -> Command {
     if crate::which("timeout").is_some() {
         let mut c = Command::new("timeout");
         c.arg(secs.to_string()).arg(prog).args(args);

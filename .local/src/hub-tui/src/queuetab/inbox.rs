@@ -26,8 +26,7 @@ pub(super) fn fold(
             None,
         );
     };
-    let mut section =
-        hub_core::flow::inbox::section(r, &v.approved, chrono::Utc::now().timestamp());
+    let mut section = hub_core::flow::inbox::section(r, &v.approved, agent_core::now());
     for part in &mut section.parts {
         if let hub_core::view::Part::Table(t) = part {
             for row in &mut t.rows {

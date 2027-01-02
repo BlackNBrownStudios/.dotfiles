@@ -25,6 +25,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "BENCH_DONE_ITEMS_CMD",
         concat!("queue_view ", crate::queue::requests::done_cut!()),
     ),
+    // given --since <UTC time>: the PR store's merged PRs in one array, at most 10 minutes behind (merged_open_rows)
+    (
+        "BENCH_MERGED_PRS_CMD",
+        "schedules-sync prs all --state merged",
+    ),
     // one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
     (
         "BENCH_CHURN_MERGES_CMD",
@@ -178,6 +183,12 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // the counts --check holds to the baseline; a direct launch is held per file (launches.rs)
     ("LEDGER_GATED", "runners timers"),
     ("RULES_REGISTER", "$HOME/.config/agentctl/rules.jsonl"),
+    // the clauses dropped from the register, each with its verdict (rules --dropped)
+    ("RULES_DROPPED", "$HOME/.config/agentctl/rules-dropped.jsonl"),
+    // what ~ is in a dropped clause's source: CI links its two checkouts under one directory
+    ("RULES_DROPPED_HOME", "$HOME"),
+    // the register a PR started from, for --check to find the review rows it removes; empty for none
+    ("RULES_BASE_REGISTER", ""),
     // review=N: the most rule rows that may name no check but review; lower it when rows gain one
     ("RULES_PROSE_BASELINE", "$HOME/.config/agentctl/rules-prose-baseline"),
     // seconds one rule's measure may run
@@ -337,6 +348,9 @@ pub use crate::planlinks::BOARD_GATED_RE;
 /// The nightly copy scan reads `?` once it is this old: one missed night still reads.
 // limit(fact): the scan is nightly, so a second missed night means the figure is not current
 pub const BENCH_STOCK_MAX_AGE_H: i64 = 48;
+/// The nightly doctor run reads `?` once it is this old: one missed night still reads.
+// limit(fact): project-index runs the doctors nightly, so a second missed night means the FAILs are not current
+pub const BENCH_DOCTOR_MAX_AGE_H: i64 = 48;
 /// The dispatch record's lines the pipeline reads: more than a day of passes (about 1000, 2026-11-23).
 // mechanism: the read bound of the dispatch record, past a day of passes
 pub const BENCH_RECORD_TAIL: usize = 5000;

@@ -228,6 +228,24 @@ work_role() {
   refute_output --partial ' linked ~/.config/nvim'
 }
 
+@test "a dropped link whose removal fails stays in the record, and the next --apply removes it" {
+  work_role
+  local rec="$HOME/.config/dotfiles/work-links" bin="$BATS_TEST_TMPDIR/bin"
+  "$WD" --apply >/dev/null
+  sed -i '/^\.zshrc$/d' "$UP/work-machine/manifest" && commit "$UP"
+  mkdir -p "$bin" && printf '#!/bin/sh\nexit 1\n' >"$bin/rm" && chmod +x "$bin/rm" # fails for root too, as a read-only directory would not
+  run env PATH="$bin:$PATH" "$WD" --apply
+  assert_failure 1
+  assert_output --partial 'FAILED to remove ~/.zshrc'
+  [ -L "$HOME/.zshrc" ]
+  assert_equal "$(sort "$rec")" "$(printf '%s\n' .claude/CLAUDE.md .claude/skills/debug .config/nvim/init.lua .config/nvim/lua/a.lua .zshrc)"
+  run "$WD" --apply
+  assert_success
+  assert_output --partial 'removed ~/.zshrc'
+  [ ! -L "$HOME/.zshrc" ]
+  assert_equal "$(sort "$rec")" "$(printf '%s\n' .claude/CLAUDE.md .claude/skills/debug .config/nvim/init.lua .config/nvim/lua/a.lua)"
+}
+
 @test "git variables of another repo do not reach the pull or the row list" {
   work_role
   mkrepo "$HOME/job" a.txt

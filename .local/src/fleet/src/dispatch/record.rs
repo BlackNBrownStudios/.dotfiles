@@ -126,7 +126,7 @@ fn text(path: &Path) -> String {
 }
 
 /// One read of the roster for a whole fan-out: the workers, and the roster every `fleet-host-run`
-/// is handed so none reads it again (fleet-hosts.sh fleet_hosts).
+/// is handed so none reads it again (hosts::roster).
 struct Fleet {
     names: Vec<String>,
     json: String,
@@ -433,8 +433,8 @@ fn on_workers(quiet: bool, names: &[String], verb: &str, rest: &[String], env: &
 /// the record `notes log --steps` and `fleet-bench pipeline` read: 156 of the 184 items the
 /// pipeline's drift counted on 2026-11-23 ran on razer-laptop. Best effort, as every chain event is.
 fn worker_records(names: &[String], env: &Env) {
-    // The wake lib's dispatch_worker_dir: the cursors here, the woke marks there.
-    let dir = paths::state_dir("WORKER_RECORD_DIR", "fleet/worker-record");
+    // The cursors, beside wake_signal::wake_worker's woke marks.
+    let dir = crate::wake_signal::worker_dir();
     // One read at a time per cursor: a hand-run record beside the minute tick would import twice.
     let lock = fs::create_dir_all(&dir).and_then(|()| File::create(dir.join(".lock")));
     let Ok(lock) = lock else {
@@ -507,23 +507,18 @@ fn worker_record_one(name: &str, dir: &Path, env: &Env) {
 }
 
 /// A close or an add on a worker wakes a kick here, as agent-queue's item_event does for one on this
-/// machine. A worker's close wakes this machine's kick itself, at once (dispatch_wake_holder), and
+/// machine. A worker's close wakes this machine's kick itself, at once (wake_signal::wake_holder), and
 /// marks it; this minute read wakes for an add, which this store has only once it pulls it, and for a
-/// close whose call did not get here (ar-8320). The wake lib's dispatch_wake_worker keeps the newest
+/// close whose call did not get here (ar-8320). wake_signal::wake_worker keeps the newest
 /// event woken for, since the import cursor repeats two hours of lines.
 fn worker_wake(name: &str, lines: &str) {
     let Some((ns, ts)) = newest_event(lines) else {
         return;
     };
-    let Ok(local) = fleet_base::checkout::local() else {
-        return;
-    };
-    let lib = local.join("lib").join(crate::queue::itemevent::WAKE_LIB);
-    let why = format!("record: {name} closed or queued an item ({ts})");
-    let lib = lib.display().to_string();
-    run(
-        &["bash", &lib, "worker", name, &ns.to_string(), &why],
-        &Opt::default(),
+    crate::wake_signal::wake_worker(
+        name,
+        ns,
+        &format!("record: {name} closed or queued an item ({ts})"),
     );
 }
 

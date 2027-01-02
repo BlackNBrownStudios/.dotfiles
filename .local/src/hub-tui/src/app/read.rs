@@ -166,7 +166,7 @@ impl App {
             .map(|f| {
                 f.sprint_rows(
                     Some((&profile, &project)),
-                    chrono::Local::now().naive_local(),
+                    jiff::ZonedDateTime::now().datetime(),
                 )
                 .into_iter()
                 .map(|r| r.version)
@@ -194,7 +194,7 @@ impl App {
         if self.pv.across.is_some() {
             return;
         }
-        let now = chrono::Local::now().naive_local();
+        let now = jiff::ZonedDateTime::now().datetime();
         let (open, note) = match &self.tasks {
             None => return,
             Some(Ok(f)) => (
@@ -1487,9 +1487,9 @@ impl App {
     pub(super) fn read_log(&mut self, r: LogRef) {
         let tx = self.tx.clone();
         let paths = self.paths.clone();
-        let gen = self.log_gen;
+        let generation = self.log_gen;
         std::thread::spawn(move || {
-            let _ = tx.send(Msg::Log(gen, jobs::read_log(&paths, &r)));
+            let _ = tx.send(Msg::Log(generation, jobs::read_log(&paths, &r)));
         });
     }
 }

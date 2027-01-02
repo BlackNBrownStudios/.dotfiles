@@ -5,14 +5,18 @@
 //! log-lane --harness H --model M [--pair P] [--verdict V] SLUG < item   the started item's record in model-lane's log, its run id on the item (startfresh.rs)
 //! item-size < item   the size its lane is picked for and its start records, or nothing (core.sh item_size)
 
+use super::hostlive::on_host;
 use super::op::{item, json_of, line, text_out, Ops};
 use super::startrows::{lane_route, LaneRoute};
-use super::sys::{self, logline};
+use super::sys::{self, logline, TOOL};
 use super::trainee_gate::kind_or;
 use super::walkload::RowHead;
 use super::{key_text, launch, stage_worker};
+use crate::ask::sys::Opt;
+use crate::dispatch_constants::WORKER_PULL_SECS;
 use crate::queue::store::headline;
 use crate::row_tags;
+use crate::said::say;
 use fleet_base::call::need;
 use fleet_base::json::{self, Value};
 
@@ -73,6 +77,7 @@ pub(crate) const OPS: &Ops = &[
                 harness: need(c, "--harness")?,
                 model: need(c, "--model")?,
                 paired: !c.flag("--pair").unwrap_or("").is_empty(),
+                host: "",
             };
             log(slug, &item(c)?, &run, &verdict);
             Ok(0)
@@ -202,6 +207,8 @@ pub(super) struct Run<'a> {
     pub model: &'a str,
     /// A trainee or direct run: its harness:model pair is what the log scores.
     pub paired: bool,
+    /// The fleet worker it runs on, empty for this machine.
+    pub host: &'a str,
 }
 
 /// The lane record of a run, None when it logs none. A trainee or direct run logs under lane trainee
@@ -230,7 +237,8 @@ fn route(run: &Run, verdict: &Value) -> Option<LaneRoute> {
 /// Log the started item's pick with model-lane, with the verdict's task class and the headline's area
 /// as its role (fleet-bench models --by role reads it for an item no outcome row names a system for),
 /// and put the run id on the item as `lane_run`, so the item's close reports the outcome (agent-queue
-/// move) and the lane, or a candidate promoted for the class, can demote on evidence.
+/// move) and the lane, or a candidate promoted for the class, can demote on evidence. The worker that
+/// runs the item gets the run in its own log last: a slow worker never holds up the stamp.
 pub(super) fn log(slug: &str, it: &Value, run: &Run, verdict: &Value) {
     let Some(r) = route(run, verdict).filter(|r| !r.lane.is_empty()) else {
         return;
@@ -255,34 +263,52 @@ pub(super) fn log(slug: &str, it: &Value, run: &Run, verdict: &Value) {
     }
     let id = sys::read(&words, None);
     if !id.ok() || id.out.is_empty() {
-        let why = "it runs unrated";
-        return logline(&format!(
-            "model-lane log failed for queue item {slug}; {why}"
+        return loud(&format!(
+            "model-lane log failed for queue item {slug}; it runs unrated"
         ));
     }
-    let stamps = stamps(&r.lane, &id.out);
-    let mut set = vec!["set", slug];
-    set.extend(stamps.iter().map(String::as_str));
-    if sys::queue_quiet(sys::queue(&set)) != 0 {
-        let stamps = stamps.join(" ");
-        logline(&format!("could not stamp {stamps} on queue item {slug}"));
+    let stamp = format!("lane_run={}", id.out);
+    if sys::queue_quiet(sys::queue(&["set", slug, &stamp])) != 0 {
+        logline(&format!("could not stamp {stamp} on queue item {slug}"));
+    }
+    if !run.host.is_empty() {
+        log_on_worker(slug, run.host, &words, &id.out);
     }
 }
 
-/// The run id's headers on the item: `lane_run`, which the next start replaces, and for a run logged
-/// under lane trainee `trainee_run` too, which stays: an approved diff is landed by a later Claude
-/// start, and the close rates the trainee's run by it (agent-queue move, trainee_outcome; ar-11913).
-fn stamps(lane: &str, id: &str) -> Vec<String> {
-    let mut s = vec![format!("lane_run={id}")];
-    if lane == "trainee" {
-        s.push(format!("trainee_run={id}"));
+/// The same run, under its id, in the worker's own log. Why: the log reaches a
+/// peer only on the store's 15-minute bulk pass (agent.attributes), and a close on the worker before that
+/// pass had no run to rate (ar-13252). The union merge brings the two rows together and every reader
+/// folds them by id (crate::lane_runs). Carrying the whole log in each start's push instead is the blob
+/// growth ar-12658 removed.
+fn log_on_worker(slug: &str, host: &str, words: &[&str], id: &str) {
+    let secs = WORKER_PULL_SECS.to_string();
+    let mut argv = vec!["timeout", &secs];
+    argv.extend(words);
+    argv.extend(["--id", id]);
+    let o = Opt {
+        capture_err: true,
+        ..Opt::default()
+    };
+    let r = on_host(host, &argv, &o);
+    if !r.ok() {
+        let why = r.err.trim().lines().last().unwrap_or("no reason given");
+        loud(&format!(
+            "model-lane log of run {id} failed on {host} ({why}); a close of queue item {slug} there before the next bulk store sync goes unrated"
+        ));
     }
-    s
+}
+
+/// A lost lane record, said in the journal and to whoever started the item.
+fn loud(msg: &str) {
+    logline(msg);
+    say(TOOL, msg);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     fn lane(
         harness: &str,
@@ -293,6 +319,7 @@ mod tests {
             harness,
             model: "ran",
             paired,
+            host: "",
         };
         let v = json::parse(verdict).unwrap_or(Value::Null);
         route(&run, &v).map(|r| (r.lane, r.by, r.picked, r.class))
@@ -342,10 +369,53 @@ mod tests {
         assert_eq!(lane("nim", true, ""), rec("trainee", "rule", "ran", ""));
     }
 
+    /// `log` for a sonnet start of item it-1 on HOST.
+    fn logged(host: &str) {
+        let run = Run {
+            harness: "claude",
+            model: "s5",
+            paired: false,
+            host,
+        };
+        let it = json::parse(r#"{"task":"fix(menu): sides"}"#).unwrap();
+        log("it-1", &it, &run, &json::parse(V).unwrap());
+    }
+
+    // ar-13252: ar-13203 closed on its worker 39 s after its start, and its run came there 7 minutes later,
+    // with the store's bulk pass. So the start writes it to the worker's own log, after the item's stamp.
     #[test]
-    fn a_trainee_run_keeps_its_id_past_the_next_start() {
-        assert_eq!(stamps("sonnet", "r1"), ["lane_run=r1"]);
-        assert_eq!(stamps("trainee", "t1"), ["lane_run=t1", "trainee_run=t1"]);
+    fn a_worker_start_logs_the_run_on_the_worker_too() {
+        let s = Script::new();
+        s.ok("fleet-host-run", "r1")
+            .ok("model-lane log", "r1\n")
+            .ok("agent-queue set", "");
+        logged("razer");
+        let log = s.log();
+        assert_eq!(log.len(), 3, "{log:?}");
+        assert!(log[0].starts_with("model-lane log --item it-1 "));
+        assert_eq!(log[1], "agent-queue set it-1 lane_run=r1");
+        let there = log[2].strip_prefix("fleet-host-run razer timeout 60 ");
+        assert_eq!(there, Some(format!("{} --id r1", log[0]).as_str()));
+    }
+
+    #[test]
+    fn a_start_on_this_machine_logs_its_run_once() {
+        let s = Script::new();
+        s.ok("model-lane log", "r1\n").ok("agent-queue set", "");
+        logged("");
+        assert_eq!(s.log().len(), 2, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_worker_that_cannot_log_the_run_is_said_and_the_item_still_names_it() {
+        let s = Script::new();
+        s.on("fleet-host-run", 1, "", "model-lane: disk full\n")
+            .ok("logger", "")
+            .ok("model-lane log", "r1\n")
+            .ok("agent-queue set", "");
+        logged("razer");
+        assert_eq!(s.count("failed on razer (model-lane: disk full)"), 1);
+        assert_eq!(s.count("agent-queue set it-1 lane_run=r1"), 1);
     }
 
     #[test]

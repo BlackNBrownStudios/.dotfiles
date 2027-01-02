@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::epics::{self, Chain, Epic};
 use crate::session_actions::Runner;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 /// How many projects with no feature epic the no-epic line names before it says `+N more`.
 pub const NAMED: usize = 6;
@@ -77,6 +77,8 @@ impl Row for Deliverable {
     ];
     const STATES: &'static [&'static str] = &["all", VERIFY];
     const FACETS: &'static [&'static str] = &["project", "sys"];
+    const KEY: &'static [&'static str] = &["project", "epic"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("prs", Sum::Count), ("left", Sum::Count)];
     const LEAD: &'static str = "epic";
     const GLANCE: &'static [&'static str] = &["project", "done", "left"];
 

@@ -481,20 +481,25 @@ fn a_red_ntfy_line_tones_health_though_every_chip_is_green() {
 }
 
 /// alerts.js reads a control's `pr`, `count` and `hold.{paused,held,can}` by name, so a renamed
-/// field fails here and not as a dead button.
+/// field fails here and not as a dead button. A flag that is off is left out, and it reads that
+/// as false.
 #[test]
 fn a_control_sends_the_fields_alerts_js_reads() {
-    let hold = Ctl {
-        hold: Some(WatchHold {
-            paused: true,
-            held: false,
-            can: true,
-        }),
-        ..Ctl::new("watch-hold", "nightly")
+    let sent = |paused, held, can| {
+        let hold = Some(WatchHold { paused, held, can });
+        serde_json::to_value(Ctl {
+            hold,
+            ..Ctl::new("watch-hold", "nightly")
+        })
+        .unwrap()
     };
     assert_eq!(
-        serde_json::to_value(&hold).unwrap(),
-        serde_json::json!({"ctl": "watch-hold", "target": "nightly", "hold": {"paused": true, "held": false, "can": true}})
+        sent(true, true, true),
+        serde_json::json!({"ctl": "watch-hold", "target": "nightly", "hold": {"paused": true, "held": true, "can": true}})
+    );
+    assert_eq!(
+        sent(false, false, false),
+        serde_json::json!({"ctl": "watch-hold", "target": "nightly", "hold": {}})
     );
     let flush = Ctl {
         count: Some(2),

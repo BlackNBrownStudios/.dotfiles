@@ -299,7 +299,9 @@ load 'common'
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'start the next phase?')"
   AQ="$AGENT_ASK_QUEUE_CMD" legacy next-phase "tags: tier3 ask:$a=go+later" --project demo "the next phase" >/dev/null
-  "$AGENT_ASK" settle-session sid-1 answered "ok thanks, can you wind down"
+  run "$AGENT_ASK" settle-session sid-1 answered "ok thanks, can you wind down"
+  assert_output --partial "ask $a (\"start the next phase?\") stays pending: a queue item waits on its answer"
+  assert_output --partial "agent-ask answer --by human --quote '<their words>' $a <one of: go, later>"
   run "$AGENT_ASK" show "$a"
   assert_line 'status: pending'
   # Naming an option still answers it.

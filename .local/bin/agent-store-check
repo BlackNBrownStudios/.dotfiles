@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent-store-check - every ~/.agent store has one registry line, and code reaches it by name.
 
-  agent-store-check [check] [--registry] [--names] [--writes] [--writers] [--paths] [--dirs] [--merges] [--root DIR] [--store DIR]
+  agent-store-check [check] [--registry] [--names] [--writes] [--writers] [--bash] [--readers] [--paths] [--dirs] [--merges] [--root DIR] [--store DIR]
   agent-store-check count [--json]   stores, how many name one writer, many or none, and the pins
   agent-store-check files            the files still spelling a store path by hand (P3's worklist)
   agent-store-check list             each store: its writers, synced or local, what it holds
@@ -27,6 +27,19 @@ agent-core's `store` module resolve a name against it. `check` runs every part u
               `extra_writers_pinned`, and the stores naming no writer `no_writer_pinned`; a second
               writer added to a store, or a new store with none, fails, and so does one fewer (lower
               the pin), so both only fall
+  --bash      a store is written by a Rust or Python program: each shell file that writes one (a
+              writer the registry names, a `store_dir <name> --write`, or a write into a path it
+              resolved for reading, .local/lib/shell_writes.py) is in `bash_writers` with why it
+              stays shell, and is a writer its store names; a line there whose file is gone or
+              writes no store fails too, so the list only shrinks. A `private:` file is read only
+              where the overlay is checked out
+  --readers   a store that lists `readers` (code file: why it reads the records itself) is parsed by its
+              owner alone: the files in the directories of its writers, its writers and the helpers may
+              spell its path; any other code file that does (`.agent/<name>`, `store_dir <name>`, a
+              `store::path("<name>")` style resolver, `join("<name>")`, a `"<name>/` path, or the store's
+              `AGENT_<NAME>_DIR`) is a second parser and fails, so it goes through the owner's `--json` or
+              agent-core's type; a listed line whose file no longer reads the store fails too, so the
+              list only shrinks
   --paths     the files that spell the store's home outside the helpers number exactly
               `paths_pinned`: a new one fails (resolve the store with store_dir), and so does one
               fewer (lower the pin), so the count only falls; LITERAL (the fleet settings.json) is not counted
@@ -48,8 +61,9 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
-from dotfiles_tree import HOME, REPO, TREES, code_lines, private_root  # noqa: E402
+from dotfiles_tree import HOME, REPO, TREES, code_lines, is_shell, private_root  # noqa: E402
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
+from shell_writes import NAME, store_writes  # noqa: E402
 
 REGISTRY_REL = ".config/agent-stores/stores.json"
 # The helpers are the files allowed to spell the home; this check spells it in its patterns.
@@ -57,11 +71,10 @@ HELPERS = {".local/lib/agent-store.sh", ".local/lib/agent_store.py", ".local/src
 # Data the harness matches literally, so it cannot call a helper: a Claude Code permission rule is a
 # path glob. Its store names still count for --names; only the --paths count skips it.
 LITERAL = {".claude/fleet/settings.json"}
-PARTS = ["registry", "names", "writes", "writers", "paths", "dirs", "merges"]
+PARTS = ["registry", "names", "writes", "writers", "bash", "readers", "paths", "dirs", "merges"]
 # The ratchets: each is a count in the registry that must equal what it counts, so it only falls.
 PINS = ["extra_writers_pinned", "no_writer_pinned", "paths_pinned"]
 
-NAME = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
 # The store's home itself: ~/.agent, $HOME/.agent, "$HOME"/.agent, ${HOME:-...}/.agent, an interpolated
 # home (Python f"{HOME}/.agent", Rust format!("{}/.agent")), or a ".agent" path segment, alone or
 # leading a string (".agent/prs").
@@ -304,6 +317,117 @@ def check_writers(reg):
                   "name the file that writes the new store as its writer")
 
 
+def shell_file(base, rel):
+    """Whether `rel` under `base` is a shell file; one that is not there or not text is none."""
+    try:
+        with open(os.path.join(base, rel), encoding="utf-8") as f:
+            return is_shell(rel, f.readline())
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def bash_writes(root, reg, writes):
+    """{(shell file, store it writes): the line that does}, the file as the registry spells it; the line
+    is "" for a writer the registry names and for a write-mode call (`writes`)."""
+    found = {(rel, n): "" for rel, n in writes if shell_file(root, rel)}
+    priv = private_root()
+    for name, e in reg.get("stores", {}).items():
+        for w in writers_of(e) if isinstance(e, dict) else []:
+            base = priv if w.startswith("private:") else root
+            if base and shell_file(base, w.removeprefix("private:")):
+                found[w, name] = ""
+    for rel in code_files(root):
+        if shell_file(root, rel):
+            for name, line in store_writes(file_code_lines(root, rel)).items():
+                found.setdefault((rel, name), line)
+    return found
+
+
+def check_bash(root, reg, writes):
+    listed = reg.get("bash_writers", {})
+    if not isinstance(listed, dict):
+        return ["bash_writers is not an object of shell file: why it stays shell"]
+    stores = reg.get("stores", {})
+    found = bash_writes(root, reg, writes)
+    bad = [f"{w}: in bash_writers with no why" for w, why in listed.items() if not (isinstance(why, str) and why.strip())]
+    for (w, name), line in sorted(found.items()):
+        at = f" (`{line}`)" if line else ""
+        if w not in listed:
+            bad.append(f"{w}: a shell file writes the store '{name}'{at}: write it through a Rust or Python program, "
+                       f"or list the file in bash_writers ({REGISTRY_REL}) with why it stays shell")
+        elif line and name in stores and not any(writes_here(x, w) for x in writers_of(stores[name])):
+            bad.append(f"{w}: writes the store '{name}'{at}, which does not name it as a writer: "
+                       f"resolve it with store_dir {name} --write and name the file there")
+    writers = {w for w, _ in found}
+    if not private_root():
+        # The overlay is not here to read, so a private line stands while a store still names its file.
+        writers |= {w for e in stores.values() if isinstance(e, dict) for w in writers_of(e) if w.startswith("private:")}
+    return bad + [f"{w}: in bash_writers, but no shell file there writes a store: delete its line" for w in listed if w not in writers]
+
+
+def python_shebang(root, rel):
+    """Whether `rel` is a Python script with no .py name (a tool in a bin dir)."""
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            first = f.readline()
+            return first.startswith("#!") and "python" in first
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def reads_store(name, text):
+    """Whether code `text` reaches the store `name` by its path: the spellings --names reads, any mode of
+    `store_dir`, a literal join or path prefix, the store's directory variable."""
+    n = re.escape(name)
+    env = "AGENT_" + re.sub(r"\W", "_", name).upper() + "_DIR"
+    rxs = [
+        rf"\.agent/{n}(?![\w-])",
+        rf"""\bstore_dir\s*\(?\s*["']?{n}["']?(?![\w-])""",
+        rf"""(?:join|under|store_under|path|dir)\(\s*(?:[^()"']*,\s*)?["']{n}["']\s*\)""",
+        rf"""["']{n}/""",
+        rf"\b{env}\b",
+    ]
+    if any(re.search(rx, text) for rx in rxs):
+        return True
+    return name in resolver_names(text)[0]
+
+
+def check_readers(root, reg):
+    """Each code file that reads a store which lists `readers`, outside its owner, is listed with a why."""
+    bad = []
+    for name, e in sorted((reg.get("stores") or {}).items()):
+        if not isinstance(e, dict) or "readers" not in e:
+            continue
+        listed = e["readers"]
+        if not isinstance(listed, dict):
+            bad.append(f"stores.{name}.readers is not an object of file: why it reads the records itself")
+            continue
+        bad += [f"{r}: in stores.{name}.readers with no why" for r, why in listed.items()
+                if not (isinstance(why, str) and why.strip())]
+        # A Rust writer's module is its owner; any other writer owns its own file only (a bin dir is no module).
+        owners = [w.rsplit("/", 1)[0] + "/" for w in writers_of(e)
+                  if w.endswith(".rs") and not w.startswith("private:") and not w.rsplit("/", 2)[-2:-1] == ["src"]]
+        own = set(writers_of(e))
+        found = set()
+        for rel in code_files(root):
+            if rel in own or any(rel.startswith(o) for o in owners):
+                continue
+            if not (rel.endswith((".rs", ".py")) or shell_file(root, rel) or python_shebang(root, rel)):
+                continue
+            if reads_store(name, "\n".join(file_code_lines(root, rel))):
+                found.add(rel)
+                if rel not in listed:
+                    bad.append(f"{rel}: reads the store '{name}' outside its owner: take the records from the owner's "
+                               f"`--json` or agent-core's type, or list the file in stores.{name}.readers "
+                               f"({REGISTRY_REL}) with why it reads them itself")
+        for r in listed:
+            if r in own or any(r.startswith(o) for o in owners):
+                bad.append(f"{r}: in stores.{name}.readers, but it is the store's owner and needs no line: delete it")
+            elif r not in found:
+                bad.append(f"{r}: in stores.{name}.readers, but no code file there reads the store: delete its line")
+    return bad
+
+
 def check_paths(reg, spelled):
     return check_pin(reg, "paths_pinned", len(spelled), "files spell a ~/.agent path",
                      "resolve the store with store_dir (.local/lib/agent-store.sh), "
@@ -380,12 +504,14 @@ def synced(store, name):
 
 def run_check(root, reg, store, parts):
     """`check`: the FAIL lines of the named parts, or one ok line; the exit code."""
-    spelled, names, unread, writes = scan_tree(root) if {"names", "writes", "paths"} & set(parts) else ([], {}, [], set())
+    spelled, names, unread, writes = scan_tree(root) if {"names", "writes", "bash", "paths"} & set(parts) else ([], {}, [], set())
     checks = {
         "registry": lambda: check_registry(root, reg),
         "names": lambda: check_names(reg, names, unread),
         "writes": lambda: check_writes(reg, writes, names if "names" in parts else ()),
         "writers": lambda: check_writers(reg),
+        "bash": lambda: check_bash(root, reg, writes),
+        "readers": lambda: check_readers(root, reg),
         "paths": lambda: check_paths(reg, spelled),
         "dirs": lambda: check_dirs(reg, store),
         "merges": lambda: check_merges(store),

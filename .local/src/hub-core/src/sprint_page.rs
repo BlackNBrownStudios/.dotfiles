@@ -5,6 +5,7 @@
 //! row's group from `crate::areas` and the rollup, so agent-web and the hub TUI say the same
 //! numbers and nothing is tallied a second time on a surface.
 
+use jiff::civil::DateTime;
 use serde::{Deserialize, Serialize};
 
 use crate::areas::Areas;
@@ -12,7 +13,7 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::project_sprints::{self, Past};
 use crate::session_actions::Runner;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 use crate::tasks::Feed;
 
 /// One row of the window with its outcome, as notes-cli prints it, plus its group.
@@ -267,12 +268,7 @@ pub fn across(pages: &[Page], profile: &str, project: &str) -> Across {
 
 /// The project's open windows in the board feed: the column a scored history lacks (a queued
 /// window has no row done yet, so it has none).
-pub fn open_windows(
-    f: &Feed,
-    profile: &str,
-    project: &str,
-    now: chrono::NaiveDateTime,
-) -> Vec<String> {
+pub fn open_windows(f: &Feed, profile: &str, project: &str, now: DateTime) -> Vec<String> {
     f.sprint_rows(Some((profile, project)), now)
         .into_iter()
         .filter(|r| !r.queued)
@@ -512,6 +508,8 @@ impl Row for SprintRow {
     ];
     const STATES: &'static [&'static str] = &["all", "delivered", "carried", "open", "dropped"];
     const FACETS: &'static [&'static str] = &["group", "scope", "outcome", "type", "interrupt"];
+    const KEY: &'static [&'static str] = &["id", "title"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("pts", Sum::Count)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["outcome", "pts"];
@@ -551,6 +549,13 @@ impl Row for AreaLine {
         &["group", "rows", "delivered", "pending", "dropped", "pts"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["group"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("rows", Sum::Count),
+        ("delivered", Sum::Count),
+        ("pending", Sum::Count),
+        ("dropped", Sum::Count),
+    ];
     const LEAD: &'static str = "group";
     const GLANCE: &'static [&'static str] = &["rows", "delivered", "pts"];
 
@@ -584,6 +589,7 @@ impl Row for AcrossLine {
     const COLUMNS: &'static [&'static str] = &["group"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["group"];
     const LEAD: &'static str = "group";
 
     fn val(&self, col: &str) -> Val {

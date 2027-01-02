@@ -4,7 +4,7 @@
 
 use super::driver::{self, Mode};
 use super::views::{self, Shown};
-use super::{cli, close as chain, conf::Conf, held};
+use super::{cli, close as chain, conf::Conf, gone_coordinators, held};
 use crate::shepherd::marks::{Live, Refused};
 use agent_core::seglog;
 use fleet_base::clock::now;
@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 
 /// What `fleet-sessions --help` prints.
 const SYNOPSIS: &str = include_str!("usage.txt");
-const VERBS: &str = "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages|gate-run";
+const VERBS: &str = "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages|gone-coordinators|gate-run";
 /// A call no verb takes.
 const EX_USAGE: i32 = 2; // mechanism: the usage exit the ledger verbs refuse with too
 
@@ -33,6 +33,10 @@ pub fn main(args: &[String]) -> i32 {
     // gate-run reads no conf: it only marks a run (waits.rs marked_run).
     if verb == "gate-run" {
         return gate_run(words);
+    }
+    // Nor does gone-coordinators: a setting it never uses would exit 1 here, its "a coordinator is gone".
+    if verb == "gone-coordinators" {
+        return shown(&gone_coordinators::probe(now()));
     }
     // --fresh runs the pass whatever it is before: the table, --json or --write.
     let (verb, words) = match (verb, words.first()) {

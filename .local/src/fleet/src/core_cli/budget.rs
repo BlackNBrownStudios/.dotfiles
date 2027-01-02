@@ -26,8 +26,7 @@ fn caps_for(name: &str) -> Caps {
 }
 
 fn refused(line: &str) -> i32 {
-    eprintln!("agentctl-run: {line}");
-    EX_TEMPFAIL
+    crate::die("agentctl-run", EX_TEMPFAIL, line)
 }
 
 /// `line` printed; exit 0.

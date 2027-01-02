@@ -157,13 +157,6 @@ impl Setting {
         }
     }
 
-    /// The program an item event runs for its dispatch wake (item_event's --wake-lib).
-    pub(super) fn wake_lib(&self) -> String {
-        self.lib(super::itemevent::WAKE_LIB)
-            .to_string_lossy()
-            .into_owned()
-    }
-
     /// A tool beside this binary (`.local/bin/<name>`).
     pub(super) fn tool(&self, name: &str) -> PathBuf {
         self.bin.join(name)
@@ -924,7 +917,6 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ),
         ("--sid", x.sid.clone()),
         ("--aq-by", x.aq_by.clone()),
-        ("--wake-lib", s.wake_lib()),
     ];
     v.into_iter()
         .flat_map(|(k, x)| [k.to_string(), x])
@@ -948,13 +940,12 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         if store::header(&f, "overlaps").is_some_and(|v| !v.is_empty()) {
             return;
         }
-        let set = fleet_base::status(
+        let set = fleet_base::succeeds(
             Command::new(&s.entry)
                 .args(["set", o, &format!("overlaps={slug}")])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null()),
-        )
-        .is_ok_and(|st| st.success());
+        );
         if !set {
             eprintln!("agent-queue: {o} did not take overlaps: {slug}; mark it with agent-queue set {o} overlaps={slug}");
         }
@@ -969,14 +960,13 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         return;
     };
     let msg = format!("agent-queue: {slug} (a session started by hand) works a row like this item's ({o}): agent-queue show {slug}. Check its work before you build the same thing.");
-    let sent = fleet_base::status(
+    let sent = fleet_base::succeeds(
         Command::new("agent-panel")
             .args(["send", "--wait", "0", "--pane", &pane, &msg])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
-    )
-    .is_ok_and(|st| st.success());
+    );
     if !sent {
         eprintln!("agent-queue: could not tell {o}'s session about the overlap");
     }

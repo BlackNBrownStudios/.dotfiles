@@ -477,7 +477,7 @@ rule_fork_loop() {
 }
 
 # RULE 15: dead code no compiler reports, this repo's knip (ar-10441). rustc fails a crate on what it sees (dead_code,
-# and the unused_crate_dependencies and dead_code_pub_in_binary each crate root turns on, through
+# the unused_crate_dependencies each crate root turns on and the dead_code_pub_in_binary of the workspace lints, through
 # tests/rust.sh's clippy -D warnings); tests/lint-dead-code.py finds the rest: a .local/lib shell function, a library
 # pub fn, a top-level Python def with no caller outside tests, a .local/bin tool or .local/src dir nothing names, and an
 # agent-core verb or fleet-bench store op no tracked file calls (ar-12369).
@@ -740,7 +740,8 @@ rule_scratch_copy() {
 }
 
 # RULE 21: the fleet's small helpers have one home each (epic ar-10964, P11): no raw epoch read of the system clock, no
-# second days_from_civil or stdout_of, and no $HOME read that falls back to empty outside the home module of each.
+# second days_from_civil or stdout_of, no $HOME read that falls back to empty, no status(..) read only for success and
+# no second die (a tool's message and its exit code) outside the home module of each.
 # tests/lint-helpers.py holds the rule and its homes; its --self-test plants each copy and is the negative control.
 rule_helpers() {
   local hp_hits
@@ -782,6 +783,33 @@ rule_one_key_bind() {
     rc=1
   else
     echo "house-rules: no script asks tmux for one key's bind"
+  fi
+}
+
+# RULE 27: a y/N at the terminal is asked through fleet_base::tty::yes, which drops the keys typed before the prompt
+# shows; a hand-written prompt took a typed-ahead Enter or y as its answer (ar-12945, ar-12948). tty.rs is the helper.
+# phone/setup.rs and kblab's main.rs still ask their own way: the cleanup row filed from ar-12948 moves them and drops
+# their two exclusions here.
+rule_yes_no() {
+  local yn_re='\[(y/N|Y/n)\]' yn_hits yn_rc=0
+  if ! grep -qE "$yn_re" <<<'    eprint!("{q} [y/N] ");' || grep -qE "$yn_re" <<<'    if !tty::yes("archive it?") {'; then
+    echo "house-rules: FAILED - the y/N match misread a planted line (tests/lint.sh rule 27 is broken)" >&2
+    rc=1
+    return
+  fi
+  yn_hits=$(git grep -nE "$yn_re" -- '*.rs' ':!.local/src/fleet-base/src/tty.rs' \
+    ':!.local/src/fleet/src/phone/setup.rs' ':!.local/src/kblab/src/main.rs') || yn_rc=$?
+  # git grep exits 1 for no match; above that the scan itself failed, which is no pass.
+  if [ "$yn_rc" -gt 1 ]; then
+    echo "house-rules: FAILED - the y/N scan did not run cleanly (git grep status $yn_rc)" >&2
+    rc=1
+  elif [ "$yn_rc" -eq 0 ]; then
+    echo "house-rules: FAILED - Rust asks its own y/N, which a key typed before it shows answers:" >&2
+    printf '%s\n' "$yn_hits" | sed 's/^/  /' >&2
+    echo "  Ask it with fleet_base::tty::yes(question), which adds the [y/N]. See tests/lint.sh rule 27." >&2
+    rc=1
+  else
+    echo "house-rules: every Rust y/N asks through fleet_base::tty::yes"
   fi
 }
 
@@ -836,7 +864,7 @@ rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules untraced-source
 py_rules mktemp-owner
-rules redirect-order fork-loop built-copy linux-ffi scratch-copy raw-git one-key-bind exec-stub
+rules redirect-order fork-loop built-copy linux-ffi scratch-copy raw-git one-key-bind exec-stub yes-no
 py_rules dead-code port-ratchet old-names layers doc-paths helpers lost-io
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))

@@ -20,7 +20,7 @@ const M_ARENA_MAX: std::ffi::c_int = -8;
 pub fn cap_arenas() -> bool {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
         }
         // SAFETY: mallopt sets one malloc tunable and takes no pointers.

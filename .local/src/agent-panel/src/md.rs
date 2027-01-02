@@ -185,22 +185,22 @@ fn pair(s: &str, m: &str) -> Option<(usize, usize)> {
 /// or written `\|` is part of its cell.
 fn cells(row: &str) -> Vec<String> {
     let inner = row.trim().strip_prefix('|').unwrap_or(row.trim());
-    let mut cells = vec![String::new()];
+    let mut cells = Vec::new();
+    let mut cell = String::new();
     let mut code = false;
     let mut chars = inner.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
-            '\\' if chars.peek() == Some(&'|') => {
-                cells.last_mut().unwrap().push(chars.next().unwrap())
-            }
+            '\\' if chars.peek() == Some(&'|') => cell.extend(chars.next()),
             '`' => {
                 code = !code;
-                cells.last_mut().unwrap().push(c);
+                cell.push(c);
             }
-            '|' if !code => cells.push(String::new()),
-            _ => cells.last_mut().unwrap().push(c),
+            '|' if !code => cells.push(std::mem::take(&mut cell)),
+            _ => cell.push(c),
         }
     }
+    cells.push(cell);
     if cells.len() > 1 && cells.last().is_some_and(|c| c.trim().is_empty()) {
         cells.pop();
     }

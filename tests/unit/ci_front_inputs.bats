@@ -68,9 +68,8 @@ if "fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)" in loop:
 else:
     m = re.search(r"for b in ([^;]+); do", loop)
     checked = sorted(m.group(1).split()) if m else []
-def up(job):
-    s = next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact")
-             or s.get("with", {}).get("name") == "fleet-bin-base")
+def up(job, artifact):
+    s = next(s for s in jobs[job]["steps"] if s.get("with", {}).get("name") == artifact)
     path = s["with"].get("path", s["with"].get("paths")).strip()
     step = next((s for s in jobs[job]["steps"] if s.get("id") == "fronts"), {}).get("run", "")
     if path == "${{ steps.fronts.outputs.paths }}" and "fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)" in step \
@@ -79,8 +78,8 @@ def up(job):
     if path == "${{ steps.match.outputs.paths }}":
         return checked
     return sorted(l.strip().rsplit("/", 1)[-1] for l in path.splitlines() if l.strip())
-print(" ".join(up("queue-bin")) or "none")
-print(" ".join(up("queue-bin-base")) or "none")
+print(" ".join(up("queue-bin", "fleet-bin")) or "none")
+print(" ".join(up("queue-bin-base", "fleet-bin-base")) or "none")
 print(" ".join(checked) or "none")
 print(" ".join(fronts) or "none")
 PY

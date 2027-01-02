@@ -8,7 +8,7 @@
 #
 # Gatus says which host is not up, for the dots and the hosts the hover names. It polls the
 # gatus statuses API, looks at the "fleet" group (machines that push
-# heartbeats via ~/.local/src/fleet-pulse/push.sh), and judges freshness HERE
+# check-ins by curl -K ~/.config/fleet-pulse/curl.conf), and judges freshness HERE
 # rather than trusting gatus: a host is healthy only if its last result is a
 # success AND newer than $FLEET_STALE_AFTER seconds. That way a pusher that dies
 # leaves a stale last-result and correctly shows amber.

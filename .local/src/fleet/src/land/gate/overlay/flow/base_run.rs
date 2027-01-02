@@ -38,8 +38,8 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
         (vec![pr], started),
         // A schedule run building the tip is named past the newer pull request's, and none is started.
         (vec![pr, (31, "schedule", "in_progress", "")], "tests.yml run 31 on main is building its tip {t} (in_progress): re-run agent-land once it is green; to wait without a session, `agent-queue return hc-x --why \"main has no build\" --gate ci/o/r/tests.yml/{base}`"),
-        // A green run whose fleet-bin fits nothing is named with a rerun, never a second dispatch or a ci gate it passes.
-        (vec![(31, "workflow_dispatch", "completed", "success")], "tests.yml run 31 on main built its tip {t} green but left no fleet-bin that fits: `gh run rerun 31 -R o/r`, then re-run agent-land once it is green"),
+        // A green run whose build fits nothing is named with a rerun, never a second dispatch or a ci gate it passes.
+        (vec![(31, "workflow_dispatch", "completed", "success")], "tests.yml run 31 on main built its tip {t} green but left no agent-core build that fits: `gh run rerun 31 -R o/r`, then re-run agent-land once it is green"),
     ] {
         let answer = tip_runs(&runs);
         let mut f = Fx::new("ov-main-nobuild");
@@ -57,7 +57,7 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
         no_ci(&s);
         let t = short(&base);
         let want = format!(
-            "overlay: agent-core at {t} has no CI build of the same inputs (no tests.yml run on {t}, the base tip or the PR's head kept a fleet-bin artifact), and the gate builds none here, nothing touched: {}",
+            "overlay: agent-core at {t} has no CI build of the same inputs (no tests.yml run on {t}, the base tip or the PR's head kept an agent-core artifact), and the gate builds none here, nothing touched: {}",
             remedy.replace("{t}", t).replace("{base}", &base)
         );
         assert_eq!(f.refused(), want);
@@ -84,7 +84,7 @@ fn onto_port(f: &mut Fx) -> String {
     tip
 }
 
-/// The port tip's only tests.yml run with a fleet-bin is 21, its own PR's, which built it merged with main (#7745);
+/// The port tip's only tests.yml run with a build is 21, its own PR's, which built it merged with main (#7745);
 /// the head has none, and a workflow_dispatch the gate starts is answered.
 fn port_runs(s: &Script, tip: &str) {
     ci_run_on(s, tip, "21", "0".repeat(40));
