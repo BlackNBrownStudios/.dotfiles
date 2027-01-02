@@ -22,7 +22,7 @@ pub fn is_match(line: &str, query: &str) -> bool {
 /// the `fixtures` feature.
 #[cfg(any(test, feature = "fixtures"))]
 pub fn date(s: &str) -> Day {
-    day::parse(s).unwrap()
+    day::parse(s).expect("a test date is YYYY-MM-DD")
 }
 
 /// `s` in kebab case: lowercase ASCII letters and digits, every other run one `-`, none at

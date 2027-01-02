@@ -4,6 +4,13 @@
 //! A module that names a queue, an ask, an account or a lane belongs above this
 //! crate; it depends on agent-core alone.
 #![warn(unused_crate_dependencies)]
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
+)]
 
 pub mod call;
 pub mod checkout;
@@ -254,6 +261,10 @@ pub fn await_exit(pids: &[String]) {
 }
 
 /// What the tests of this crate and of its dependents share.
+#[allow(
+    clippy::unwrap_used,
+    reason = "test code behind a feature, which clippy's test exemption does not reach"
+)]
 #[cfg(any(test, feature = "fixtures"))]
 pub mod test_util {
     pub mod calls;

@@ -7,6 +7,13 @@
 //! "Project identity".
 // The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
+)]
 
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -256,11 +263,9 @@ fn suffixes(name: &str) -> Vec<String> {
     let mut out = Vec::new();
     for i in 0..segs.len() {
         let s = segs[i..].join("/");
-        let bare = s.strip_prefix('.').unwrap_or(&s).to_string();
+        let bare = s.strip_prefix('.').map(str::to_string);
         out.push(s);
-        if bare != *out.last().unwrap() && !bare.is_empty() {
-            out.push(bare);
-        }
+        out.extend(bare.filter(|b| !b.is_empty()));
     }
     out
 }

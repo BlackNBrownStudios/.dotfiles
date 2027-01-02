@@ -384,20 +384,24 @@ fn merged_lines(
     std::thread::scope(|s| {
         for _ in 0..jobs.min(todo.len()) {
             s.spawn(|| loop {
-                let Some((i, (slug, it))) = next.lock().unwrap().next() else {
+                let todo = next.lock().expect("no holder of this lock panics").next();
+                let Some((i, (slug, it))) = todo else {
                     break;
                 };
                 if let Ok(line) = item_pr_state(slug, it, fields) {
                     if line.starts_with("MERGED ") {
-                        done.lock()
-                            .unwrap()
-                            .push((i, slug.clone(), it.clone(), line));
+                        done.lock().expect("no holder of this lock panics").push((
+                            i,
+                            slug.clone(),
+                            it.clone(),
+                            line,
+                        ));
                     }
                 }
             });
         }
     });
-    let mut done = done.into_inner().unwrap();
+    let mut done = done.into_inner().expect("no holder of this lock panics");
     done.sort_by_key(|d| d.0);
     done.into_iter().map(|(_, s, it, l)| (s, it, l)).collect()
 }

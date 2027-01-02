@@ -390,10 +390,10 @@ impl Settle {
                 continue;
             }
             let k = self.bare(l);
-            let gone = live(&k) && del.get(&k).is_some_and(|&d| d > 0);
-            if self.orphan(l, gone) || gone {
-                if gone {
-                    *del.get_mut(&k).unwrap() -= 1;
+            let left = del.get_mut(&k).filter(|d| live(&k) && **d > 0);
+            if self.orphan(l, left.is_some()) || left.is_some() {
+                if let Some(d) = left {
+                    *d -= 1;
                 }
                 continue;
             }
@@ -415,17 +415,17 @@ impl Settle {
         self.dead = false;
         for (i, l) in t.iter().enumerate() {
             let k = self.bare(l);
-            if !self.orphan(l, cnt(cb, &k) > cnt(co, &k))
-                && !used.contains(&i)
-                && live(&k)
-                && add.get(&k).is_some_and(|&a| a > 0)
-            {
-                *add.get_mut(&k).unwrap() -= 1;
-                if live(&self.prev) && (l.starts_with('#') || (i > 0 && !live(t[i - 1]))) {
-                    self.put("");
-                }
-                self.put(l);
+            if self.orphan(l, cnt(cb, &k) > cnt(co, &k)) || used.contains(&i) {
+                continue;
             }
+            let Some(left) = add.get_mut(&k).filter(|a| live(&k) && **a > 0) else {
+                continue;
+            };
+            *left -= 1;
+            if live(&self.prev) && (l.starts_with('#') || (i > 0 && !live(t[i - 1]))) {
+                self.put("");
+            }
+            self.put(l);
         }
     }
 }
