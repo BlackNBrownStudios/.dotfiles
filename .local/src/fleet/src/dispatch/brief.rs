@@ -24,7 +24,7 @@ use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::dispatch_conf::Conf;
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
 use crate::queue::setlink::ref_id;
-use crate::row_tags::human_approves;
+use agent_core::human_wait::human_approves;
 use agent_core::md;
 use fleet_base::call::need;
 use fleet_base::clock;

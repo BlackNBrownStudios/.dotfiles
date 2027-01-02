@@ -120,7 +120,7 @@ pub struct OpenPr<'a> {
     pub oid: &'a str,
     pub chain: &'a str,
     pub islugs: &'a str,
-    /// The pending ask its protected file waits on (ask/consent.rs waiting), or "-".
+    /// The pending ask its protected file waits on (agent_core::human_wait), or "-".
     pub consent: &'a str,
     pub base_reds: &'a [String],
 }

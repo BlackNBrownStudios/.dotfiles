@@ -173,6 +173,15 @@
       "debt": "-"
     },
     {
+      "fact": "Whether a PR waits on the human: a pending approval ask holds it, or the human merges it (`pr_owner: human`, `held_prs`, a `legal-pr` or `auth-pr` tag) and was asked or its item runs",
+      "writer": "`.local/src/agent-core/src/human_wait.rs:on_human` (fleet-bench prs reads it for pr-stranded and pr-blocked; fleet-sessions reads its Approvals of_pr, dispatch's human_merges_pr its human_merges)",
+      "home": "the ask file under `~/.agent/asks/<project>/` and the queue item's `pr_owner`, `held_prs`, `merge_ask` and `tags`",
+      "copy": "`== \"legal-pr\" \\|\\|`, `\"held_prs\"\\)\\.trim\\(\\)\\.is_empty`, `split_once\\(\"\\(change ` (a second test of who merges a PR, or a second read of a protected-file ask's PR)",
+      "lock": "-",
+      "pinned": "`a_pr_waits_on_the_human_once_asked_or_while_its_item_runs_to_their_merge`, `a_pending_approval_ask_holds_the_pr_it_names_or_the_review_item_it_was_posted_for`, `the_human_merges_a_stamped_held_or_tagged_pr_and_no_other`, `a_green_pr_its_running_item_holds_on_an_approval_ask_is_not_blocked`",
+      "debt": "-"
+    },
+    {
       "fact": "Which Claude sessions are running: a `~/.claude*/sessions/<pid>.json` whose pid is alive, not a zombie, and whose procStart (when recorded) matches, so a reused pid is no session",
       "writer": "`.local/src/agent-core/src/live.rs:rows_in` (ids, alive and pid_alive build on it; a registry it cannot list is an error, exit 2 from the verbs, never no session; the agent-core live verbs (rows, files, ids, alive) serve them to bash: agent-ask, fleet-dispatch claude_pid_live, agent-usage export check, fleet-shepherd pass_entry, sessions live_lines, tmx scratch, the agent-web walk and the private reapers)",
       "home": "the per-process registry files under each account's `sessions/`",

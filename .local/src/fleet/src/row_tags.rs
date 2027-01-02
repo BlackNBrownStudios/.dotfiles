@@ -51,13 +51,6 @@ pub fn size_word(word: &str) -> &'static str {
     }
 }
 
-/// Whether a queue item's `tags` make its PR the human's to approve whatever its `pr_owner`: a
-/// `legal-pr` or `auth-pr` item, as fleet-dispatch's human_approves_pr reads it.
-pub fn human_approves(tags: &str) -> bool {
-    tags.split_whitespace()
-        .any(|t| t == "legal-pr" || t == "auth-pr")
-}
-
 /// When a board row (a `notes board --json` row) was last reopened: the epoch of the first
 /// `reopened:<UTC second>` token on its marker that has a value, 0 for none or one that is not
 /// `%Y-%m-%dT%H:%M:%SZ` (jq's `fromdateiso8601`, so a fraction reads 0). `notes ptask reopen` stamps
@@ -100,18 +93,6 @@ mod tests {
             "a fraction"
         );
         assert_eq!(reopened_at(&json::parse("{}").unwrap()), 0);
-    }
-
-    #[test]
-    fn a_legal_or_auth_pr_item_is_the_humans_to_approve() {
-        for (tags, want) in [
-            ("agent auth-pr", true),
-            ("legal-pr", true),
-            ("red legal-prose", false),
-            ("", false),
-        ] {
-            assert_eq!(human_approves(tags), want, "{tags}");
-        }
     }
 
     #[test]

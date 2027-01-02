@@ -50,6 +50,7 @@ pub mod forge;
 pub mod git_fixture;
 pub mod heap;
 pub mod host;
+pub mod human_wait;
 pub mod launch_ready;
 pub mod lines;
 pub mod live;

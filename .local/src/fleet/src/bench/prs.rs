@@ -9,6 +9,7 @@ use super::vals::n;
 use crate::queue::admit::land_step_refs;
 use crate::queue::returned::returned;
 use crate::queue::store::headline;
+use agent_core::human_wait;
 use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -180,7 +181,8 @@ fn owners(
         if returned(i) {
             who.put("returned", i.at("row").clone());
         }
-        if human_merges(i) {
+        let text = |k| fleet_base::json::field(i, k);
+        if human_wait::human_merges(text("tags"), text("pr_owner"), text("held_prs")) {
             who.put("human_merges", Value::Bool(true));
         }
         waits_on(i, &back, &mut who);
@@ -193,18 +195,9 @@ fn owners(
     Ok(own)
 }
 
-/// The human merges it: stamped pr_owner human, a PR held on the human's no (held_prs, which a fix-ci
-/// restamp of pr_owner leaves), or a legal-pr or auth-pr item whatever its pr_owner, as fleet-dispatch's
-/// human_merges_pr (dispatch/mergeask.rs) reads it, so no watch asks an agent to land it.
-fn human_merges(i: &Value) -> bool {
-    fleet_base::json::field(i, "pr_owner") == "human"
-        || !fleet_base::json::field(i, "held_prs").trim().is_empty()
-        || crate::row_tags::human_approves(fleet_base::json::field(i, "tags"))
-}
-
 /// What a parked item waits on besides an agent, onto its owner: the approval ask dispatch files for it
 /// (merge_ask, `<id> <head>`), the pending approval ask filed for a review
-/// or running item (native/prs.rs approval_asks: `approval_ask`), the agent-hold in force a hold: tag of one names (native/prs.rs held), and
+/// or running item (agent_core::human_wait: `approval_ask`), the agent-hold in force a hold: tag of one names (native/prs.rs held), and
 /// the returned item a keeper keeps the PR mergeable for (`keeps`, fleet-dispatch adopt.rs).
 fn waits_on(i: &Value, back: &HashSet<&str>, who: &mut Value) {
     if !fleet_base::json::field(i, "merge_ask").is_empty() {
@@ -241,34 +234,36 @@ fn ran_h(p: &Value, t: i64) -> Value {
     }
 }
 
-/// Whether a PR's owner leaves it with nobody to land it: no item names it, or a review item does. A review
-/// item the human merges, with the merge ask dispatch filed for it (`merge_ask: <id>
-/// <head>`), waits on the human, not an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask
-/// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded. So does a
-/// review item a pending approval ask was filed for (`approval_ask`, as agent-land's protected-file gate files one: ar-11823,
-/// home-config#2736 waiting on ask HXlnO2). So does a review item a hold: tag holds (`held`): dispatch
-/// leaves its PR parked until the hold frees (ar-12197). So does a keeper (`keeps`): its green PR waits
-/// for the returned item it keeps to land it from its row (ar-12812).
+/// Whether the owner `o` leaves its PR to the human: `agent_core::human_wait`'s one rule over its marks.
+fn on_human(o: &Value) -> bool {
+    human_wait::Wait {
+        running: o.at("state").as_str() == Some("running"),
+        human_merges: *o.at("human_merges") == Value::Bool(true),
+        merge_ask: *o.at("merge_ask") != Value::Null,
+        approval_ask: *o.at("approval_ask") != Value::Null,
+    }
+    .on_human()
+}
+
+/// Whether a PR's owner leaves it with nobody to land it: no item names it, or a review item does that
+/// waits on nothing. One that waits on the human does not (`on_human`; ar-11823: #6855, auth-pr, read
+/// stranded 9 days while ask lJByYs sat parked with them). Nor does one a hold: tag holds (`held`):
+/// dispatch leaves its PR parked until the hold frees (ar-12197). Nor does a keeper (`keeps`): its green
+/// PR waits for the returned item it keeps to land it from its row (ar-12812).
 fn orphan(p: &Value) -> bool {
     let o = p.at("owner");
-    let merges = *o.at("human_merges") == Value::Bool(true) && *o.at("merge_ask") != Value::Null;
-    let asked = merges
-        || ["approval_ask", "held", "keeps"]
-            .iter()
-            .any(|k| *o.at(k) != Value::Null);
-    *o == Value::Null || o.at("state").as_str() == Some("review") && !asked
+    let waits = on_human(o) || ["held", "keeps"].iter().any(|k| *o.at(k) != Value::Null);
+    *o == Value::Null || o.at("state").as_str() == Some("review") && !waits
 }
 
 /// A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
 /// proof of progress. On 2026-12-15, 30 such PRs sat 1 to 6 days after a forge outage while every
-/// watch read their running item as the owner at work. One the human merges waits on them, and so
-/// does one whose merge waits on a pending approval ask (ar-12281: .dotfiles#7521 and
-/// .dotfiles-private#884 read blocked while asks N0xMTG and HGfflO waited on the human).
+/// watch read their running item as the owner at work. One that waits on the human is not
+/// (`on_human`; ar-12281: .dotfiles#7521 read blocked while ask N0xMTG waited on them).
 fn unlanded(p: &Value, checks: Option<&str>, state: &str, t: i64, b: &Value) -> bool {
     checks == Some("SUCCESS")
         && state == "running"
-        && *p.at("owner").at("human_merges") != Value::Bool(true)
-        && *p.at("owner").at("approval_ask") == Value::Null
+        && !on_human(p.at("owner"))
         && json::cmp(&ran_h(p, t), b.at("blocked_h")) != Ordering::Less
 }
 

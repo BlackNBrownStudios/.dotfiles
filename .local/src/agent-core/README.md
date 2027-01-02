@@ -34,6 +34,7 @@ Sessions are split across tmux servers, one per socket (`hub`, `lab`, ... see `t
 - `jsonl.rs`: tail the transcript; row summary, plan mode, plan file, a closing question, time use, usage
 - `dialog.rs`: read an open plan or question dialog off a pane capture, and answer it with keys
 - `asks.rs`: which Claude sessions own a pending ask (`agent-ask`)
+- `human_wait.rs`: whether a PR waits on the human: who merges it, and the pending approval ask that holds it
 - `account.rs`: claude-acct's account name for a claude's `CLAUDE_CONFIG_DIR`
 - `parked.rs`: the `claude-acct park` ledgers under `~/.agent/parked`, so a parked session still shows as a row
 - `names.rs`: worktree basename, row label, pane title without its glyph (the project is `project_map::project_for_path`)
