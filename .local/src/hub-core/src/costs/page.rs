@@ -17,6 +17,8 @@ mod burn;
 use burn::burn;
 mod budget;
 use budget::budget;
+#[cfg(test)]
+mod tests;
 
 /// The view keys the page reads past the board's own: the tokens section's window (`tw=day`) and
 /// the tool rows opened (`tok`, each a path like `Bash` or `Other/Edit`).
