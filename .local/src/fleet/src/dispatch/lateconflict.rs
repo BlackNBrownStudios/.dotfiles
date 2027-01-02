@@ -3,10 +3,13 @@
 //! project's checkout: the PR's head with its base as it stood at the item's `review:` stamp.
 
 use super::key_text;
-use super::sys::{forge_pr, logline, pr_dir};
+use super::sys::{forge_fetch, forge_pr, logline, pr_dir};
 use crate::ask::sys::{run, Opt, Ran};
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
 use fleet_base::json::{self, Value};
+
+/// mechanism: a hung forge holds the reap this long per fetch, then the conflict is filed as one that cannot be told.
+const FETCH_SECS: &str = "60";
 
 /// The cause a requeue of a conflicting PR files on its run's outcome (MOVE_CAUSES, lib/end-reasons.conf): `conflict`,
 /// a redo, when the run left it conflicting or that cannot be told; `late-conflict`, unrated, when it merged
@@ -52,17 +55,16 @@ fn clean_at_end(it: &Value, head: &str) -> Result<bool, String> {
 
 /// The base branch fetched, and the PR's head when the checkout lacks it.
 fn fetch(dir: &str, remote: &str, base: &str, num: &str, head: &str) -> Result<(), String> {
-    let refspec = format!("+refs/heads/{base}:refs/remotes/{remote}/{base}");
-    if !git(dir, &["fetch", "-q", remote, &refspec]).ok() {
-        return Err(format!("{remote}/{base} did not fetch"));
+    let get = |what: &str| {
+        let r = forge_fetch(dir, FETCH_SECS, &[remote, what]);
+        let why = || format!("{what} did not fetch from {remote}: {}", r.out.trim());
+        r.ok().then_some(()).ok_or_else(why)
+    };
+    get(&format!("+refs/heads/{base}:refs/remotes/{remote}/{base}"))?;
+    if has(dir, head) {
+        return Ok(());
     }
-    if !has(dir, head) {
-        git(
-            dir,
-            &["fetch", "-q", remote, &format!("refs/pull/{num}/head")],
-        );
-    }
-    Ok(())
+    get(&format!("refs/pull/{num}/head"))
 }
 
 /// Whether `head` merges clean with `base` as it stood at `ended`: its newest first-parent commit up to then.

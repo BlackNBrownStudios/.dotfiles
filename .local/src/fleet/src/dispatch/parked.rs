@@ -446,6 +446,11 @@ fn requeue(
 ) -> Option<()> {
     let (slug, head) = (p.slug, p.head);
     let pr = key_text(it, "pr");
+    // Before the item is written: it may wait on a fetch.
+    let cause = match o.cause {
+        "conflict" => lateconflict::cause(slug, it, head, p.ci),
+        c => c,
+    };
     let cleanup = crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
     if o.owner == "land" && super::reads::item_tier(it, &cleanup) == 3 {
         clear.push("agent=claude".into());
@@ -469,10 +474,6 @@ fn requeue(
     if !set(slug, &fields) {
         return None;
     }
-    let cause = match o.cause {
-        "conflict" => lateconflict::cause(slug, it, head, p.ci),
-        c => c,
-    };
     sys::call_ran(sys::queue(&[
         "move", slug, "queued", "--cause", cause, "--if", "review",
     ]))
