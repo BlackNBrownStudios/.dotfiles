@@ -1,9 +1,8 @@
-//! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed
-//! other than ok, an `after:` board row not closed done, another item at work on a board row it works, a
-//! validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
-//! turn, an rbw entry, a green build. One evaluator answers the listing, dispatch, a hand start and the gate verb;
-//! every answer an external program gives is asked once per call, so
-//! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
+//! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed other than ok,
+//! an `after:` board row not closed done, another item at work on a board row it works, a validate item's reviewed
+//! PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk turn, an rbw entry, a green build. One
+//! evaluator answers the listing, dispatch, a hand start and the gate verb; every answer an external program gives is
+//! asked once per call, so a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
 //!
 //! The rbw host hop (fleet-host-run) and the forge reads go through agent-queue's own `glue` verb
 //! (glue.rs), as one program, until the forge client is ported (P43).
