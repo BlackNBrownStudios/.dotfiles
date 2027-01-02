@@ -44,7 +44,7 @@ use anyhow::Result;
 mod ask_gate;
 #[cfg(test)]
 pub(crate) use ask_gate::tests::with_gate;
-pub(crate) use ask_gate::waits_on_ask;
+pub(crate) use ask_gate::{is_ask_gate, waits_on_ask};
 
 /// What `ptask add` and `ptask file` exit with when the gate or the pause refuses a row: nothing was
 /// written, and the reason is on stderr. `notes inbox-triage` keeps a gate refusal as an

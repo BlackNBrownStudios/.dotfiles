@@ -48,9 +48,11 @@ fn line_gate(w: &str) -> bool {
     if let Some(at) = w.strip_prefix("#at/") {
         return crate::at_gate::At::board(at).is_some();
     }
+    if w.starts_with("#ask/") {
+        return crate::gate::is_ask_gate(w);
+    }
     [
         "^#pr/[^/]+/[^/]+/[0-9]+$",
-        "^#ask/[A-Za-z0-9]+(/[A-Za-z0-9][A-Za-z0-9._-]*)*$",
         "^#hold/[A-Za-z0-9][A-Za-z0-9._-]*$",
         "^#needs/[a-z][a-z-]*$",
     ]

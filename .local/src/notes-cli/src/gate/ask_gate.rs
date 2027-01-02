@@ -14,6 +14,12 @@ fn ask_tags(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether the word `w` carries an `#ask/` gate, so a door that copies gates to a row copies each one
+/// [`ask_tags`] reads.
+pub(crate) fn is_ask_gate(w: &str) -> bool {
+    !ask_tags(w).is_empty()
+}
+
 /// Whether `row` is held on an ask the human still has to answer, or has answered with an option
 /// the gate names, while `notes-gate-ask` is on. Shelved, its answer would release nothing. An
 /// error is an agent-queue that could not be read: the filing door then refuses the row and
@@ -27,11 +33,8 @@ fn waits_in(t: &Table, row: &str) -> Result<bool> {
     if tags.is_empty() || !t.on(admission::GATE_ASK) {
         return Ok(false);
     }
-    let args: Vec<String> = ["gate", "--json"]
-        .map(String::from)
-        .into_iter()
-        .chain(tags.iter().cloned())
-        .collect();
+    let mut args = vec!["gate".to_string(), "--json".to_string()];
+    args.extend_from_slice(&tags);
     // 3 is a gate that is not clear.
     let (_, said) = ask_queue(&queue_bin(), &args, &[0, 3]).context("agent-queue gate")?;
     Ok(tags.iter().all(|tag| holds(tag, &said)))
@@ -40,12 +43,11 @@ fn waits_in(t: &Table, row: &str) -> Result<bool> {
 /// Whether the gate lines `said` hold `tag` for the human: pending, or clear by an option it names.
 /// A bare `ask/<id>` that is clear approves nothing, so an old ask cannot be cited to pass.
 fn holds(tag: &str, said: &str) -> bool {
-    let state = said
+    let line = said
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .find(|v| v["tag"] == tag)
-        .and_then(|v| v["state"].as_str().map(String::from));
-    match state.as_deref() {
+        .find(|v| v["tag"] == tag);
+    match line.as_ref().and_then(|v| v["state"].as_str()) {
         Some("pending") => true,
         Some("clear") => tag.splitn(3, '/').nth(2).is_some_and(|o| !o.is_empty()),
         _ => false,
@@ -93,6 +95,21 @@ pub(crate) mod tests {
         }
         assert!(!holds(gate, &said("ask/abc12x/a/b", "pending")), "cased");
         assert!(!holds(gate, ""), "a tag the gate did not answer for");
+    }
+
+    #[test]
+    fn a_gate_word_is_any_the_reader_takes() {
+        for w in [
+            "#ask/AbC12x",
+            "#ask/AbC12x/a/b",
+            "#ask/AbC12x/",
+            "#ask/a-b_c",
+        ] {
+            assert!(is_ask_gate(w), "{w}");
+        }
+        for w in ["#ask/", "#ask/<id>", "ask/AbC12x", "#pr/o/r/1"] {
+            assert!(!is_ask_gate(w), "{w}");
+        }
     }
 
     #[test]
