@@ -9,13 +9,14 @@ use agent_core::fmt::usd_est;
 /// rows whose work class is the fleet's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DayWork {
-    pub landed: u64,
+    /// None when the queue read failed: unknown, never 0.
+    pub landed: Option<u64>,
     pub fleet_usd: f64,
 }
 
 /// Fill the day rows' landed, $ per PR and fleet share from `work`, which answers None for a day
-/// the queue read did not cover (its row keeps `-`). `all` is what `build` was given; the day rows
-/// are its newest priced days, newest first.
+/// the queue read did not cover (its row keeps `-`, as landed and $ per PR do when `landed` is
+/// None). `all` is what `build` was given; the day rows are its newest priced days, newest first.
 pub fn with_work(h: &mut History, all: &[Day], work: impl Fn(&Day) -> Option<DayWork>) {
     let newest = all.iter().rev().filter(|d| d.usd > 0.0);
     let rows = h.rows.iter_mut().filter(|r| r.kind == "day");
@@ -23,9 +24,11 @@ pub fn with_work(h: &mut History, all: &[Day], work: impl Fn(&Day) -> Option<Day
         let Some(w) = work(d).filter(|_| d.date.get(5..) == Some(r.when.as_str())) else {
             continue;
         };
-        r.landed = Shown::chip(&w.landed.to_string());
-        if w.landed > 0 {
-            r.per_pr = Shown::chip(&usd_est(d.usd / w.landed as f64));
+        if let Some(landed) = w.landed {
+            r.landed = Shown::chip(&landed.to_string());
+            if landed > 0 {
+                r.per_pr = Shown::chip(&usd_est(d.usd / landed as f64));
+            }
         }
         if !d.sessions.is_empty() {
             r.fleet = Shown::chip(&format!(

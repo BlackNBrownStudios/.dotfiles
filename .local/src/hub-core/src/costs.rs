@@ -347,8 +347,8 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
         Err(e) => c.errors.note(format!("fleet-bench sections: {e}")),
     }
     read_files(&mut c, paths, now);
-    read_work(&mut c, runner);
-    day_work(&mut c);
+    let queue_read = read_work(&mut c, runner);
+    day_work(&mut c, queue_read);
     read_burn_card(&mut c, paths, now);
     c.consumers = crate::gateway::read(runner, &paths.gateway);
     c
@@ -356,8 +356,8 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
 
 /// The `work` cut's inputs: the class map, and the queue items the window's session rows name,
 /// from the queue memo's list, then for any it did not hold from [`older_items`]. No row naming an
-/// item runs no list.
-fn read_work(c: &mut Costs, runner: &dyn Runner) {
+/// item runs no list. False when a list failed (named in `errors`), so `items` may miss some.
+fn read_work(c: &mut Costs, runner: &dyn Runner) -> bool {
     let (classes, err) = Classes::load();
     c.classes = classes;
     if let Some(e) = err {
@@ -371,20 +371,28 @@ fn read_work(c: &mut Costs, runner: &dyn Runner) {
         .filter(|s| !s.is_empty())
         .collect();
     if named.is_empty() {
-        return;
+        return true;
     }
+    let mut complete = true;
     let found = |items: &[queue::Item], c: &mut Costs| take_named(&mut c.items, items, &named);
     let since = queue::days_ago(queue::DONE_DAYS - 1);
     match queue::list_since(runner, "all", &since) {
         Ok(items) => found(&items, c),
-        Err(e) => c.errors.note(format!("agent-queue list: {e}")),
+        Err(e) => {
+            c.errors.note(format!("agent-queue list: {e}"));
+            complete = false;
+        }
     }
     if named.iter().any(|s| !c.items.contains_key(s)) {
         match older_items(runner) {
             Ok(items) => found(&items, c),
-            Err(e) => c.errors.note(format!("agent-queue list: {e}")),
+            Err(e) => {
+                c.errors.note(format!("agent-queue list: {e}"));
+                complete = false;
+            }
         }
     }
+    complete
 }
 
 /// The facts of each item in `items` that `named` holds and `into` does not: the memo's read
@@ -398,8 +406,9 @@ fn take_named(into: &mut Items, items: &[queue::Item], named: &BTreeSet<String>)
 
 /// The History day rows' landed, $ per PR and fleet share, for the days the `work` read covered
 /// (the longest window's nightly days): each landed item a session row names, on the local day it
-/// finished, and each session row's dollars under its work class.
-fn day_work(c: &mut Costs) {
+/// finished, and each session row's dollars under its work class. Landed is unknown on every day
+/// when `queue_read` is false: a count over a partial list reads as a real one.
+fn day_work(c: &mut Costs, queue_read: bool) {
     let mut history = std::mem::take(&mut c.history);
     let covered: BTreeSet<String> = window_days(c, longest())
         .into_iter()
@@ -413,7 +422,7 @@ fn day_work(c: &mut Costs) {
         covered
             .contains(&d.date)
             .then(|| crate::spend_history::DayWork {
-                landed: landed.get(d.date.as_str()).copied().unwrap_or(0),
+                landed: queue_read.then(|| landed.get(d.date.as_str()).copied().unwrap_or(0)),
                 fleet_usd: d
                     .sessions
                     .iter()
