@@ -385,6 +385,8 @@ fn parse_events(text: &str) -> Vec<Event> {
 }
 
 #[cfg(test)]
+mod steps;
+#[cfg(test)]
 mod tests {
     use super::*;
 

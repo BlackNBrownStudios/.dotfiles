@@ -67,6 +67,13 @@ fn mark_lines(all: &mut [Line]) {
     }
 }
 
+/// The epoch the hold written in `file` ends at; None when it names none.
+fn until_in(file: &std::path::Path) -> Option<i64> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let until = text.lines().find_map(|l| l.strip_prefix("until: "))?.trim();
+    crate::moment::instant(until).map(|t| t.as_second())
+}
+
 impl Pass {
     /// The sweep's settings: the conf tunables, notes' state files and the reason list.
     pub(super) fn sweep_setup(&mut self, a: &Args) -> Result<()> {
@@ -475,9 +482,7 @@ impl Pass {
     fn hold_until(&self, res: &str) -> Option<i64> {
         let dir = agent_core::paths::env_path("AGENT_HOLD_DIR")
             .or_else(|| agent_core::store::dir("holds").ok())?;
-        let text = std::fs::read_to_string(dir.join(res)).ok()?;
-        let until = text.lines().find_map(|l| l.strip_prefix("until: "))?.trim();
-        crate::moment::instant(until).map(|t| t.as_second())
+        until_in(&dir.join(res))
     }
 
     /// One sweep; its exit is 0, 1 (a step failed) or 75 (stopped at its budget).
@@ -711,6 +716,8 @@ impl Pass {
     }
 }
 
+#[cfg(test)]
+mod steps;
 #[cfg(test)]
 mod tests {
     use super::*;
