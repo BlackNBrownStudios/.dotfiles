@@ -10,7 +10,7 @@ use super::engine::{both, stamp, Run};
 use super::{drivers, settle, twins};
 
 /// merge_err for a merge a signal cut short: the next sync tries it again.
-pub(super) const STOPPED: &str = "git was stopped before the merge ended";
+const STOPPED: &str = "git was stopped before the merge ended";
 
 /// The refused run in a row that pages.
 const REFUSED_PAGE_AT: u32 = 2; // mechanism: one refused run is a race with a local write, two are not (ar-13549)
@@ -266,8 +266,18 @@ impl Run {
     /// pair (nothing to retry). A refused merge leaves its cause in push_err.
     pub fn commit_and_merge(&mut self, r: &str, rf: &str) -> Option<Merged> {
         let m = self.try_merge(r, rf);
-        if m == Some(Merged::Refused) {
-            self.push_err = format!("merging {r}: {}", self.merge_err);
+        // sync_one records a clean one, also when there was nothing to merge.
+        self.merges.remove(r);
+        match m {
+            Some(Merged::Refused) => {
+                self.push_err = format!("merging {r}: {}", self.merge_err);
+                if self.merge_err != STOPPED {
+                    self.merges
+                        .insert(r.to_string(), Some(self.merge_err.clone()));
+                }
+            }
+            None => self.conflict_files.clear(),
+            Some(_) => {}
         }
         m
     }

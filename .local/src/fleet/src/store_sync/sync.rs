@@ -10,7 +10,7 @@ use crate::dispatch::sys::USER_SCOPE;
 use crate::shepherd::sys::quiet;
 
 use super::engine::{die, last_line, stamp, Exit, Run, EXIT_NO_COMMIT, R};
-use super::merge::{record_conflict, Merged, STOPPED};
+use super::merge::{record_conflict, Merged};
 
 /// Rounds a sync makes while a remote refuses or fails it.
 const TRIES: u32 = 3; // mechanism: the bash's round count, a retry of a refused remote
@@ -372,19 +372,9 @@ impl Run {
             let m = self.commit_and_merge(r, &rf);
             self.write_unlock();
             match m {
-                Some(Merged::Refused) => {
-                    if self.merge_err != STOPPED {
-                        self.merges
-                            .insert(r.to_string(), Some(self.merge_err.clone()));
-                    }
-                    return 3;
-                }
-                None => {
-                    self.conflict_files.clear();
-                    return 2;
-                }
+                Some(Merged::Refused) => return 3,
+                None => return 2,
                 Some(Merged::Conflict) => {
-                    self.merges.remove(r);
                     // Page on entering the stuck state only: a notes conflict once sat unseen for two days.
                     if !conflict.is_file() {
                         let f = if self.conflict_files.is_empty() {
