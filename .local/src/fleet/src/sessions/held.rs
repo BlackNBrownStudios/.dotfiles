@@ -7,7 +7,7 @@ use super::conf::Conf;
 use super::driver::{self, Scratch};
 use super::tail::RUNS;
 use super::views::{self, str_val, Shown};
-use super::{close, git, gitfacts, probes, prs, wakes};
+use super::{close, git, gitfacts, probes, proof, prs, wakes};
 use crate::checkout_work;
 use crate::hosts;
 use fleet_base::clock::now;
@@ -62,6 +62,9 @@ fn self_row(conf: &Conf, me: &str, live: &[Value]) -> Result<Value, Shown> {
         }
     }
     let mut row = items_now(row, me);
+    if let Some(head) = failed_review_now(&mut row, ahead) {
+        ahead = beyond(&cwd, ahead, &[&head]);
+    }
     left_here(&mut row, dirty, ahead);
     if let Some(wake) = wake_of(live, me) {
         row.put("wake", str_val(&wake));
@@ -133,8 +136,13 @@ fn left_here(row: &mut Value, dirty: usize, ahead: usize) {
 /// files read as work left here (ar-13453: dotfiles#7964). A head this clone lacks or cannot compare says nothing, so all stay.
 fn beyond_pr(dir: &str, ahead: usize, remote: &str, found: &str) -> usize {
     let pushed = format!("refs/remotes/{remote}/{}", fleet_base::field(found, 0));
-    [fleet_base::field(found, 4), &pushed]
-        .into_iter()
+    beyond(dir, ahead, &[fleet_base::field(found, 4), &pushed])
+}
+
+/// How many of the `ahead` files off the default branch are off every one of `heads` too: the fewest off one.
+fn beyond(dir: &str, ahead: usize, heads: &[&str]) -> usize {
+    heads
+        .iter()
         .filter(|head| gitfacts::has_commit(dir, head))
         .filter_map(|head| checkout_work::ahead_proven(dir, head))
         .fold(ahead, usize::min)
@@ -280,6 +288,39 @@ fn items_now(mut row: Value, me: &str) -> Value {
     row
 }
 
+/// The row of a reviewer that failed its PR, read against this machine's queue (`failed_review`). A row with
+/// no blocker and no file off the default branch has nothing to settle, so it costs no queue read.
+fn failed_review_now(row: &mut Value, ahead: usize) -> Option<String> {
+    if ahead == 0 && blockers(row).is_empty() {
+        return None;
+    }
+    let slug = row.at("item").at("slug").as_str()?.to_string();
+    let shown = crate::queue::TOOL.call(&["show", &slug, "--json"]).run();
+    failed_review(row, &slug, &shown.out)
+}
+
+/// The head the row's item `slug` (its queue record `shown`) reviewed, when it is a validate item done with a
+/// fail verdict; the row then loses the blockers of the PR it reviewed and of a plan it never had. The PR is
+/// its author's to fix, as the holder's own pass reads it (landing::pr_not_here), but the holder's row is up to
+/// a tick behind the verdict, and the reviewer's detached HEAD names no branch to find the PR by, so its author's
+/// files read as work left here (ar-13506: validate-pmp-614-d6b500a3).
+fn failed_review(row: &mut Value, slug: &str, shown: &str) -> Option<String> {
+    let item = json::parse(shown)?;
+    if item.at("state").as_str() != Some("done") || !proof::validate_failed_here(shown, slug) {
+        return None;
+    }
+    let (_, n) = item.at("review_pr").as_str()?.rsplit_once('#')?;
+    let pr = format!("PR #{n} ");
+    let mut b = blockers(row);
+    b.retain(|b| {
+        !(b.starts_with(&pr)
+            || b.starts_with("no plan file and ")
+            || b == "its plan file is missing")
+    });
+    set_blockers(row, &b);
+    Some(item.at("verdict_head").text())
+}
+
 /// Each item that waited on an ask no longer in `open` runs here again: the answer came after the row's tick, so
 /// its work is this session's, and with no pending ask reap would fail it.
 fn asks_now(b: &mut [String], open: &[String]) {
@@ -310,6 +351,15 @@ fn runs_here(item: &Value, host: &str, me: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git;
+
+    /// A commit in `dir` that adds `file`: its id.
+    fn commit(dir: &str, file: &str) -> String {
+        std::fs::write(Path::new(dir).join(file), file).unwrap();
+        git(dir, &["add", file]);
+        git(dir, &["commit", "-qm", file]);
+        git(dir, &["rev-parse", "HEAD"])
+    }
 
     fn row(blockers: &[&str]) -> Value {
         let mut r = json::parse(r#"{"pr":"7","pr_state":"OPEN","ci":"PENDING"}"#).unwrap();
@@ -379,15 +429,9 @@ mod tests {
     /// ar-13453: the holder's row of a session whose open PR another item took has no blocker.
     #[test]
     fn a_handed_off_prs_own_pushed_files_are_not_work_left_here() {
-        use agent_core::git_fixture::git;
         let s = fleet_base::test_util::Scratch::new("held-beyond-pr");
         let dir = s.0.to_str().unwrap();
-        let commit = |file: &str| {
-            std::fs::write(s.0.join(file), file).unwrap();
-            git(dir, &["add", file]);
-            git(dir, &["commit", "-qm", file]);
-            git(dir, &["rev-parse", "HEAD"])
-        };
+        let commit = |file: &str| commit(dir, file);
         git(dir, &["init", "-q", "-b", "main"]);
         let base = commit("a");
         commit("b");
@@ -420,6 +464,64 @@ mod tests {
         // a commit since the push is the one file left here
         commit("d");
         assert_eq!(left(&head), off(1));
+    }
+
+    /// ar-13506: validate-pmp-614-d6b500a3 failed platform#2104 and read keep: land it on its author's PR.
+    #[test]
+    fn a_reviewer_that_failed_its_pr_is_not_held_by_it() {
+        let slug = "validate-pmp-614-d6b500a3";
+        let item = |state: &str, verdict: &str, tags: &str| {
+            format!(
+                r#"{{"slug":"{slug}","state":"{state}","tags":"{tags}","verdict":"{verdict}","verdict_head":"d6b500a3","review_pr":"o/r#2104"}}"#
+            )
+        };
+        let had = [
+            "PR #2104 open, CI PENDING",
+            "no plan file and nothing merged",
+            "1 open ask",
+            "1 dirty file(s): a",
+            "PR #21 open, CI PASS",
+            "unlanded work in /w/other: PR #2104 open",
+        ];
+        let read = |shown: &str| {
+            let mut r = row(&had);
+            let head = failed_review(&mut r, slug, shown);
+            (head, blockers(&r))
+        };
+        let (head, left) = read(&item("done", "fail", "validate needs:workflow-scope"));
+        assert_eq!(head.as_deref(), Some("d6b500a3"));
+        assert_eq!(left, had[2..]);
+        // negative controls: still running, passed, the author's own item, a read that failed
+        for shown in [
+            item("running", "fail", "validate"),
+            item("done", "pass", "validate"),
+            item("done", "fail", "fix"),
+            String::new(),
+        ] {
+            let (head, left) = read(&shown);
+            assert!(head.is_none(), "{shown}");
+            assert_eq!(left, had, "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_reviewers_detached_head_leaves_only_files_beyond_the_head_it_reviewed() {
+        let s = fleet_base::test_util::Scratch::new("held-reviewed-head");
+        let dir = s.0.to_str().unwrap();
+        let commit = |file: &str| commit(dir, file);
+        git(dir, &["init", "-q", "-b", "main"]);
+        let base = commit("a");
+        let reviewed = commit("b");
+        git(dir, &["checkout", "-q", "--detach"]);
+        let left = |head: &str| {
+            let ahead = checkout_work::ahead_paths(dir, &base).len();
+            beyond(dir, ahead, &[head])
+        };
+        assert_eq!(left(&reviewed), 0);
+        // negative controls: no recorded head, then a commit of the reviewer's own
+        assert_eq!(left(""), 1);
+        commit("c");
+        assert_eq!(left(&reviewed), 1);
     }
 
     #[test]
