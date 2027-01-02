@@ -113,7 +113,7 @@ holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
     started_item "$1" "lab:game-$1" run '' '' "${5:-review}"
     sed -i -e "/^---\$/i pr: $2" -e "/^---\$/i open_pr: $3" -e "/^---\$/i landed_by: $4" -e "/^---\$/i partial: yes" \
       "$AGENT_QUEUE_DIR/${5:-review}"/*-"$1".md
-    [ "${5:-review}" != queued ] || sed -i '/^---$/i tags: ask:a1' "$AGENT_QUEUE_DIR/queued"/*-"$1".md
+    [ "${5:-review}" != queued ] || sed -i '/^---$/i tags: ask/a1' "$AGENT_QUEUE_DIR/queued"/*-"$1".md
     [ "${5:-review}" != review ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"
       printf '1 0\n%s\n' 'chore(land): o/core#3 merged as a partial and two runs ended without the final landing; land the rest or close it' \
         > "$FLEET_DISPATCH_DIR/stuck/$1"; }
@@ -325,11 +325,11 @@ resumable() {
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   local f="$AGENT_ASK_ROOT/game/j1.md"
   printf 'id: j1\nquestion: which room?\nstatus: answered\nanswer: a\nanswered_by: judge\noptions: a|b|c\noption_notes: two hosts|one host|none\n' > "$f"
-  it() { jq -cn --arg x "$1" '{slug: "s", mode: "oneshot", title: "plain task", task: "plain task", tags: "ask:j1=a+b+c"} + ($x | fromjson)'; }
+  it() { jq -cn --arg x "$1" '{slug: "s", mode: "oneshot", title: "plain task", task: "plain task", tags: "ask/j1/a/b/c"} + ($x | fromjson)'; }
   local line='The judge, not the human, answered this in ask j1, so follow it: which room? Answer: a (two hosts)'
   # The gate: held while the ask is pending, clear on the judge's answer, so the item starts and its brief must name it.
   held() { agent-queue list --json --state queued,held | jq -r 'select(.slug == "held") | .hold // ""'; }
-  agent-queue add --project game --slug held --tags 'ask:j1=a+b+c' "plain task" >/dev/null
+  agent-queue add --project game --slug held --tags 'ask/j1/a/b/c' "plain task" >/dev/null
   assert_equal "$(held)" ''
   sed -i 's/^status: answered/status: pending/' "$f"
   [ -n "$(held)" ] || fail "a pending ask did not hold the item"

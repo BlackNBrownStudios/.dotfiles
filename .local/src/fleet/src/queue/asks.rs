@@ -1,4 +1,4 @@
-//! What an `ask:<id>[=<option>[+<option>]]` hold waits on: the ask's own file under the asks root
+//! What an `ask/<id>[/<option>[/<option>]]` hold waits on: the ask's own file under the asks root
 //! (`<root>/<project>/<id>.md`), its `status:`, `answer:` and `options:` read through agent-core's
 //! [`Ask`], the one reader of an ask file, so the queue reads an ask as agent-ask does. The decision
 //! is a pure function of the ask.
@@ -21,7 +21,7 @@ pub fn is_id(s: &str) -> bool {
 }
 
 /// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
-/// agent-land waits on) and each ask gate tag, `ask/<id>[/...]` or `ask:<id>[=...]`.
+/// agent-land waits on) and each ask gate tag, `ask/<id>[/...]`.
 pub fn item_asks(i: &Value) -> Vec<String> {
     let mut v: Vec<String> = i
         .str_at("tags")
@@ -367,7 +367,7 @@ mod tests {
                 &format!("ask-reopen-{n}"),
                 &answered("reopen ar-1", delivery),
             );
-            // the asker row's #ask/X1 gate and its held item's ask:X1=reopen tag
+            // the asker row's #ask/X1 gate and its held item's ask/X1/reopen tag
             assert_eq!(why(&s, "X1"), REOPENING, "delivery {delivery}");
             assert_eq!(why(&s, "X1=reopen"), REOPENING);
             assert!(!dead(REOPENING));
@@ -542,7 +542,7 @@ mod tests {
     #[test]
     fn item_asks_reads_the_field_then_each_tag_then_the_merge_ask() {
         let i = fleet_base::json::parse(
-            r#"{"ask":"a1","tags":"x ask:b2=yes ask:c3","merge_ask":"d4 1ef8"}"#,
+            r#"{"ask":"a1","tags":"x ask/b2/yes ask/c3","merge_ask":"d4 1ef8"}"#,
         )
         .unwrap();
         assert_eq!(item_asks(&i), ["a1", "b2", "c3", "d4"]);

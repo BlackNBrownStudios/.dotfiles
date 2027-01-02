@@ -60,7 +60,7 @@ fn granted_for(granted: &str, me: &[String], work: &[String]) -> Option<String> 
 }
 
 /// check: exit 1 (and print the hold) while held; 0 when free, past its until, or when the caller
-/// is granted or holds the claim. --no-caller asks as no session (agent-queue's hold:<resource>
+/// is granted or holds the claim. --no-caller asks as no session (agent-queue's hold/<resource>
 /// asks for a session that does not exist yet), so neither counts. --for names the work asked
 /// about (its row, epic and plan ids), and a grant naming any passes, every granted one said, so
 /// one call answers a batch of rows (agent-queue gate --all).

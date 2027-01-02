@@ -462,7 +462,7 @@ mod tests {
         // a validate item gets one only behind an ask (ar-12008), an adopt item behind any gate (ar-13416)
         let validate = item(
             "e.md",
-            "project: ar\nfrom: auto:validate\ntags: validate ask:Ab1=x",
+            "project: ar\nfrom: auto:validate\ntags: validate ask/Ab1/x",
         );
         assert!(files_row(&r, &validate, true));
         assert!(!files_row(&r, &validate, false));

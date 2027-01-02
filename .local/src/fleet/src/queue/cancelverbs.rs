@@ -1041,7 +1041,6 @@ mod tests {
         let ok = |tags: &str, ask: &str| ask_guard(&w, "ar-1", tags, ask).is_ok();
         assert!(ok("size/m ask/Dr1", "Dr1"));
         assert!(ok("ask/Dr1/drop/move", "Dr1"));
-        assert!(ok("ask:Dr1=drop+move", "Dr1"));
         // NEGATIVE CONTROLS: no gate on it, a gate on another ask, and a gate on an ask answered otherwise.
         assert!(!ok("size/m", "Dr1"));
         assert!(!ok("ask/Dr12", "Dr1"));

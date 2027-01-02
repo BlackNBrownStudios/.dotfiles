@@ -53,7 +53,7 @@ load 'run'
   stub agent-hold 'exec "'"$REPO_ROOT"'/.local/bin/agent-hold" "$@"'
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
-  agent-queue add --project game --slug fix-game --priority high --tags hold:ar-8003-landings "fix the game" >/dev/null
+  agent-queue add --project game --slug fix-game --priority high --tags hold/ar-8003-landings "fix the game" >/dev/null
   agent-queue add --project app --slug fix-app --priority low "fix the app" >/dev/null
   stub model-lane '[ "$1" = trainee ] || agent-hold claim ar-8003-landings --by landings "land ar-8003" >/dev/null; echo "{}"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

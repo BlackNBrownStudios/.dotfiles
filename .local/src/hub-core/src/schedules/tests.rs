@@ -544,7 +544,7 @@ fn red(slug: &str, what: &str, outcome: &str) -> Red {
 fn an_open_red_names_the_triage_and_the_route_fills_after() {
     let w = watch("nightly", "TRIP");
     let routes = reds::parse_routes(
-        "watch nightly\tagent\tnightly-fix\t#size/m nightly:app\nother\t-\t-\t\n",
+        "watch nightly\tagent\tnightly-fix\t#size/m nightly/app\nother\t-\t-\t\n",
     );
     assert_eq!(routes.len(), 1, "a dash is no route");
     let held = Held {
@@ -567,7 +567,7 @@ fn an_open_red_names_the_triage_and_the_route_fills_after() {
         [
             "Sentinel nightly (pages urgent, tripped)",
             "triage agent nightly-fix",
-            "nightly:app releases 2 held items",
+            "nightly/app releases 2 held items",
         ]
     );
     join(&mut row, &[&w], &routes, &[], &held, "2026-11-25");
@@ -602,7 +602,7 @@ fn a_nightly_hold_counts_its_queued_items_and_the_board_rows_due_that_night() {
         tags: tags.into(),
         ..Default::default()
     };
-    let held = Held::read(&[item("nightly:App size/s"), item("after:x")], Some(&f));
+    let held = Held::read(&[item("nightly/App size/s"), item("after:x")], Some(&f));
     assert_eq!(
         held.count("app", "2026-11-25"),
         3,

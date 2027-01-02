@@ -3,7 +3,7 @@ record it makes itself and says, per control, whether it ran or why not.
 
 The record: one queue item and the story row agent-queue files for it. Only an add the queue pulls goes
 in (agent-queue pull_ok, lib/caller.sh); any other is filed on the board, leaving no item to drive. So
-the walk adds by who calls it (`agent-panel caller`): the human's add is held behind a far `at:`
+the walk adds by who calls it (`agent-panel caller`): the human's add is held behind a far `at/`
 (WALK_HOLD), so dispatch never starts it; a session's is `--running --session <its own tmux session>`
 with the same hold, pulled as a session's own record, then moved back to queued, where agent-web
 draws Return to board (the pipeline's actions) and the hold keeps it. With the session named, agent-queue
@@ -58,7 +58,7 @@ import sys
 import time
 
 # The hold that keeps the walk's item from ever starting: a moment far past any run of it.
-WALK_HOLD = "at:2099-01-01T00:00"
+WALK_HOLD = "at/2099-01-01/0000"
 WALK_PROJECT = "agent-runtime"
 WALK_TAG = "walked"
 WALK_FROM, WALK_TO = "low", "normal"

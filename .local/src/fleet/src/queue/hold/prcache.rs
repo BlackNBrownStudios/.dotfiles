@@ -1,4 +1,4 @@
-//! The PR state cache behind a `pr:` hold and a merge proof: pr_state and pr_state_now on Eval,
+//! The PR state cache behind a `pr/` hold and a merge proof: pr_state and pr_state_now on Eval,
 //! and warm_prs, which fills it for a whole listing at once.
 
 use super::{has_word, pr_ref, run, Eval, World};
@@ -54,7 +54,7 @@ impl<'a> Eval<'a> {
     }
 
     /// The PRs the hold of one queued item asks for: its review stack's, those its closed `after:` reviews
-    /// left, and, when no `after:` holds it, its `pr:` tags'.
+    /// left, and, when no `after:` holds it, its `pr/` tags'.
     fn asked_prs(&mut self, i: &Asks<'_>) -> Vec<String> {
         let mut out = Vec::new();
         if has_word(i.tags, "validate") {
@@ -83,7 +83,7 @@ pub(in crate::queue) struct Asks<'f> {
     pub review_pr: &'f str,
 }
 
-/// The PR a `pr:` or `pr/` gate waits on; None for any other tag.
+/// The PR a `pr/` gate waits on; None for any other tag.
 pub(in crate::queue) fn gate_pr(tag: &str) -> Option<String> {
     match Gate::parse(tag)? {
         Gate::Pr(r) => pr_ref(&r).map(String::from),
@@ -245,7 +245,7 @@ mod tests {
         let mut e = Eval::new(&w).with_taken(gate::Taken::of_read(&w, read));
         let asks = [Asks {
             after: "",
-            tags: "pr:o/a#1",
+            tags: "pr/o/a/1",
             review_pr: "",
         }];
         e.warm_prs(&asks);
@@ -268,9 +268,9 @@ mod tests {
                 review_pr,
             })
         };
-        assert_eq!(asked("", "x pr:o/a#1 pr/o/b/2", ""), ["o/a#1", "o/b#2"]);
+        assert_eq!(asked("", "x pr/o/a/1 pr/o/b/2", ""), ["o/a#1", "o/b#2"]);
         // An after: that holds answers before any tag; only a validate item asks for its review_pr:.
-        assert!(asked("live", "pr:o/a#1", "o/a#3").is_empty());
+        assert!(asked("live", "pr/o/a/1", "o/a#3").is_empty());
         assert_eq!(asked("live", "validate", "o/a#3"), ["o/a#3"]);
     }
 }

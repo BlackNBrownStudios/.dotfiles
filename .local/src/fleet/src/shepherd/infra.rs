@@ -238,8 +238,8 @@ mod tests {
             red_watches(&item).len()
         };
         assert_eq!(owned(""), 1);
-        assert_eq!(owned(r#","hold":"at:x""#), 0);
-        assert_eq!(owned(r#","hold":"at:x","state":"running""#), 1);
+        assert_eq!(owned(r#","hold":"at/x""#), 0);
+        assert_eq!(owned(r#","hold":"at/x","state":"running""#), 1);
         assert_eq!(owned(r#","tags":"reds x""#), 0);
     }
 

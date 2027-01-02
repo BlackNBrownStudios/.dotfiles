@@ -193,7 +193,7 @@ load 'fleet_dispatch_reap_pr'
     "$v" > "$AGENT_QUEUE_DIR/done/2026-11-03/20261103-100000-$v.md"
   started_item land-private "" "" "" item:fix-crash queued
   agent-queue set land-private "after=$v" 'title=land o/private#30 once o/game#12 merges' >/dev/null
-  assert_equal "$(land_hold)" "pr:o/game#12 not merged, which $v reviewed"
+  assert_equal "$(land_hold)" "pr/o/game/12 not merged, which $v reviewed"
   run agent-queue move land-private running
   assert_failure
   fix_ended "$h1" PASS

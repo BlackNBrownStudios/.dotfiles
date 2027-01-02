@@ -140,7 +140,8 @@ pub(super) fn indep_at(b: &[u8], i: usize) -> Option<usize> {
     bare_at(b, i, "(independent")
 }
 
-/// `\(at YYYY-MM-DD HH:MM([;,][^)]*)?\)` at `i`: its end and the `at:YYYY-MM-DDTHH:MM` tag.
+/// `\(at YYYY-MM-DD HH:MM([;,][^)]*)?\)` at `i`: its end and the `at/YYYY-MM-DD/HHMM` gate, spelled
+/// from the shape alone so a time that is no real one still reaches `check_tags`, which refuses it.
 fn at_at(b: &[u8], i: usize) -> Option<(usize, String)> {
     if !lit(b, i, "(at ") {
         return None;
@@ -154,7 +155,7 @@ fn at_at(b: &[u8], i: usize) -> Option<(usize, String)> {
     fits.then_some(())?;
     let end = tail_close(b, i + 4 + shape.len())?;
     let s = String::from_utf8_lossy(s);
-    Some((end, format!("at:{}T{}", &s[..10], &s[11..])))
+    Some((end, format!("at/{}/{}{}", &s[..10], &s[11..13], &s[14..16])))
 }
 
 /// `\(urgent([;,][^)]*)?\)` at `i`, outside a code span (a line may name the marker): its end.
@@ -352,7 +353,7 @@ pub(super) fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
     }
     let n = n_text(&p.n);
     if let Some(body) = unread_after(&p.name) {
-        return Err(format!("phase {n}: (after {body}) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P{n} --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"));
+        return Err(format!("phase {n}: (after {body}) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P{n} --after <its row id or item slug>, or --tags pr/<owner>/<repo>/<N>"));
     }
     let m = match found.as_slice() {
         [] => return Ok(Vec::new()),
@@ -420,7 +421,7 @@ pub struct Group {
     /// marked line only, so an item filed while an unmarked line waited on the one before keeps it.
     pub marked: bool,
     pub phases: Vec<Label>,
-    /// Its first phase's `at:` tag, empty with none.
+    /// Its first phase's `at/` gate, empty with none.
     pub at: String,
     /// A line of it carries `(urgent)`.
     pub urgent: bool,
@@ -807,7 +808,7 @@ pub fn goal_check_line(l: &str) -> bool {
 }
 
 /// plan_item_rows: one TSV row per item of plan_groups' output: slug, dep, phases, brief, the full
-/// name, the names joined by ` | `, the at: tag (empty with none), `urgent` for a marked item (empty
+/// name, the names joined by ` | `, the at/ gate (empty with none), `urgent` for a marked item (empty
 /// with none), its needs: tags joined by a space, and its size/ tag (empty with none).
 pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>, String> {
     let Value::Arr(gs) = groups else {
@@ -1025,7 +1026,7 @@ mod tests {
         // The line that started while #6784 was still open (ar-11241).
         assert_eq!(
             one("P1 build-run (after #6784; needs its `build_run`)").unwrap_err(),
-            "phase 1: (after #6784; needs its `build_run`) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P1 --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"
+            "phase 1: (after #6784; needs its `build_run`) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P1 --after <its row id or item slug>, or --tags pr/<owner>/<repo>/<N>"
         );
         assert_eq!(
             one("P1 a (after the session line)"),
@@ -1238,7 +1239,7 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(gs.len(), 1);
-        assert_eq!(gs[0].at, "at:2026-12-01T09:30");
+        assert_eq!(gs[0].at, "at/2026-12-01/0930");
         assert_eq!(
             gs[0].names,
             vec!["fix the thing. More words here", "the other"]
@@ -1247,7 +1248,7 @@ mod tests {
         assert_eq!(gs[0].full(), "fix the thing. More words here; the other");
         assert_eq!(
             gs[0].to_value().to_json(),
-            r#"{"dep":"base","marked":false,"phases":[1,2],"at":"at:2026-12-01T09:30","urgent":false,"needs":[],"size":"","names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
+            r#"{"dep":"base","marked":false,"phases":[1,2],"at":"at/2026-12-01/0930","urgent":false,"needs":[],"size":"","names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
         );
         assert_eq!(bare_name("3. step three"), "step three");
         assert_eq!(bare_name("3) step three"), "step three");
@@ -1298,15 +1299,20 @@ mod tests {
             ("open", "P2 two #needs/gpu (with 1)"),
         ]))
         .unwrap();
-        assert_eq!(gs[0].at, "at:2026-12-23T03:00");
+        assert_eq!(gs[0].at, "at/2026-12-23/0300");
         assert_eq!(gs[0].needs, vec!["needs:cluster", "needs:gpu"]);
         let v = Value::Arr(gs.iter().map(Group::to_value).collect());
         let rows = item_rows("pre", "/p/plan.md", &v).unwrap();
         let cells: Vec<&str> = rows[0].split('\t').collect();
         assert_eq!(
             (cells[6], cells[8]),
-            ("at:2026-12-23T03:00", "needs:cluster needs:gpu")
+            ("at/2026-12-23/0300", "needs:cluster needs:gpu")
         );
+        // A marker whose time is no real one still carries its gate, so add --plan refuses it
+        // (tags::check, "a time tag is ...") instead of filing the phase with no hold.
+        let bad = groups(&list(&[("open", "P1 one (at 2026-12-31 24:30)")])).unwrap();
+        assert_eq!(bad[0].at, "at/2026-12-31/2430");
+        assert!(crate::queue::tags::time_gate("2026-12-31T24:30").is_none());
         let two = list(&[("open", "P1 one (at 2026-12-23 03:00) #at/2026-12-24/0300")]);
         assert_eq!(
             tag_refusal(&two[0], false).as_deref(),

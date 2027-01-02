@@ -65,7 +65,7 @@ struct Reopen {
     queue: bool,
     /// Its row's promote reopens it, which claimed the row past its gates: returned_open is not read again.
     promoted: bool,
-    /// The promote's tags, added to the item's own (an `ask:<id>=<options>` tag carries the human's answer to
+    /// The promote's tags, added to the item's own (an `ask/<id>/<option>` tag carries the human's answer to
     /// the brief), and its priority, which replaces the item's; empty keeps the item's.
     tags: String,
     priority: String,
@@ -771,8 +771,8 @@ mod tests {
     /// A returned close reopened to queued keeps its work and loses the return's stamps (ar-11992).
     #[test]
     fn a_promote_adds_its_tags_to_the_items_once_each() {
-        assert_eq!(tag_union("x ask:k1=a+b", "ask:k1=a+b y"), "x ask:k1=a+b y");
-        assert_eq!(tag_union("", "ask:k1=a+b"), "ask:k1=a+b");
+        assert_eq!(tag_union("x ask/k1/a/b", "ask/k1/a/b y"), "x ask/k1/a/b y");
+        assert_eq!(tag_union("", "ask/k1/a/b"), "ask/k1/a/b");
     }
 
     #[test]

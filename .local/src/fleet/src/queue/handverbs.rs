@@ -24,7 +24,7 @@ const HANDOFF_START_USAGE: &str = "usage: agent-queue handoff-start <session id>
 /// AGENT_HANDOFF_MAX unset: the handoffs one item may make before its run finishes where it is.
 const HANDOFF_MAX: u64 = 2; // limit(cost): each handoff buys one more session start; past it the run goes on where it is
 
-/// requeue's tags: `hold/<res>` added once (a hold on `res` in either spelling counts), and with a class,
+/// requeue's tags: `hold/<res>` added once (a hold on `res` already there counts), and with a class,
 /// every desk: class replaced by that one (one class per item).
 fn requeue_tags(tags: &str, res: &str, cls: &str) -> String {
     let mut words: Vec<String> = tags.split_whitespace().map(String::from).collect();
@@ -233,7 +233,7 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
 /// dispatch starts it once the resource frees. For a session that finds a resource it needs held by another
 /// (`agent-hold claim` said busy). A wait on the human is no requeue (ar-7309): a run posts its ask
 /// (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts the item on its board row behind
-/// the ask, or holds it in queued/ on the ask (ask_home, an `ask:<id>` tag). Not a redo: the model did nothing
+/// the ask, or holds it in queued/ on the ask (ask_home, an `ask/<id>` tag). Not a redo: the model did nothing
 /// wrong, so its lane run is dropped, not reported to model-lane, as a cancel is. The session that asked is
 /// not closed: it is the caller, and stops.
 pub fn requeue(args: &[String]) -> i32 {
@@ -638,7 +638,6 @@ mod tests {
     #[test]
     fn requeue_adds_its_hold_once_and_one_class() {
         assert_eq!(requeue_tags("", "gpu", ""), "hold/gpu");
-        assert_eq!(requeue_tags("a hold:gpu", "gpu", ""), "a hold:gpu");
         assert_eq!(requeue_tags("a hold/gpu", "gpu", ""), "a hold/gpu");
         assert_eq!(
             requeue_tags("desk:cpu a", "gpu", "gpu"),

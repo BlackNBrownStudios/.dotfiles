@@ -104,13 +104,13 @@ fn first_line(it: &Value) -> String {
     t.split('\n').next().unwrap_or("").to_string()
 }
 
-/// The id of each ask gate, in either spelling.
+/// The id of each ask gate.
 fn tag_asks(tags: &str) -> impl Iterator<Item = String> + '_ {
     tags.split_whitespace()
         .filter_map(crate::queue::gatetag::ask_id)
 }
 
-/// One line per ask: tag naming what was decided and by whom (`agent-ask decision --brief`). The ask
+/// One line per `ask/` tag naming what was decided and by whom (`agent-ask decision --brief`). The ask
 /// that released an item has no session left to hear its answer, so the brief is where the answer
 /// reaches the work; a judge's answer releases one too (ar-10766).
 fn ask_decisions(tags: &str) -> Vec<String> {
@@ -122,7 +122,7 @@ fn ask_decisions(tags: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the human answered any ask: tag: a plan builds only on their approval, never a judge's.
+/// Whether the human answered any `ask/` tag: a plan builds only on their approval, never a judge's.
 fn human_decided(root: &Path, tags: &str) -> bool {
     tag_asks(tags).any(|id| !cli::human_decision(root, &id).is_empty())
 }
@@ -1429,10 +1429,10 @@ mod tests {
         );
         ask("a3", "status: pending");
         let decided = |tags: &str| human_decided(&d.0, tags);
-        assert!(decided("plan ask:a1"));
-        assert!(decided("ask:a3 ask:a1=approve"), "any one of its asks");
+        assert!(decided("plan ask/a1"));
+        assert!(decided("ask/a3 ask/a1/approve"), "any one of its asks");
         // NEGATIVE CONTROL: the judge's answer, one still open, one with no file, and no ask
-        for tags in ["ask:a2", "ask:a3", "ask:a4", "plan", ""] {
+        for tags in ["ask/a2", "ask/a3", "ask/a4", "plan", ""] {
             assert!(!decided(tags), "{tags}");
         }
     }

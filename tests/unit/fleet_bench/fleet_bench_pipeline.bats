@@ -480,7 +480,7 @@ pipeline_flow_fixture() {
   r() { item "$1" queued high "board:game:$1" "$(jq -cn --arg s "$1" --arg h "$2" --argjson x "${3:-{\}}" '{row: "game:\($s)", hold: $h} + $x')"; }
   # NEGATIVE CONTROLS: no hold, a desk turn (it starts on the next release), a running hold
   items_stub "$(r base '' '{"open_pr":"o/game#3"}')" "$(item p1 queued high plan:x)" \
-    "$(r desk 'hold:unity (behind c, unity-build)')" \
+    "$(r desk 'hold/unity (behind c, unity-build)')" \
     "$(item run running high board:game:run '{"row":"game:run","hold":"after up"}')"
   export BENCH_ITEMS_CMD=items-stub
   run "$SUBJECT" pipeline --check held
@@ -489,14 +489,14 @@ pipeline_flow_fixture() {
   # what a reap step returns (a wait after an item with an open PR, a far at:, a pending ask its row can carry, each on an
   # item with its own PR too), and what none does (a plan chain with no rows, a dated job); the check names at most five
   cat >> "$SANDBOX/items.jsonl" <<<"$(r stacked 'after base')
-$(r owned 'ask:k1=a+b (pending)' '{"pr":"o/game#1"}')
-$(r pr-at 'at:2099-01-01T09:00' '{"open_pr":"o/game#2"}')
-$(r far 'at:2099-01-01T09:00')
-$(r asked 'ask:k2=a+b (pending)')
+$(r owned 'ask/k1/a+b (pending)' '{"pr":"o/game#1"}')
+$(r pr-at 'at/2099-01-01/0900' '{"open_pr":"o/game#2"}')
+$(r far 'at/2099-01-01/0900')
+$(r asked 'ask/k2/a+b (pending)')
 $(item p2 queued high plan:x '{"hold":"after p1"}')"
   run "$SUBJECT" pipeline --check held
   assert_failure 1
-  assert_output '6 queued with a hold: stacked (after base), owned (ask:k1=a+b (pending)), pr-at (at:2099-01-01T09:00), far (at:2099-01-01T09:00), asked (ask:k2=a+b (pending))'
+  assert_output '6 queued with a hold: stacked (after base), owned (ask/k1/a+b (pending)), pr-at (at/2099-01-01/0900), far (at/2099-01-01/0900), asked (ask/k2/a+b (pending))'
   # the check and the starved branch's held_queued count and name the same items, read from the same queue
   local line=$output slugs
   ln -sf items-stub "$SANDBOX/bin/agent-queue"
@@ -833,19 +833,19 @@ SH
 # ask_line <id> <status> <task>: one agent-ask list --all line, its first eight columns
 ask_line() { printf '%s\tagent-runtime\tdefault\t%s\tchoice\tq?\ta|b\t%s\n' "$1" "$2" "$3" >> "$ASKSALL"; }
 
-@test "pipeline --check ask-hold: a queued item a pending ask names trips it unless an ask:<id> tag holds it; running items, answered asks and other tasks pass; an unreadable source exits 2 (ar-10134)" {
+@test "pipeline --check ask-hold: a queued item a pending ask names trips it unless an ask/<id> tag holds it; running items, answered asks and other tasks pass; an unreadable source exits 2 (ar-10134)" {
   export BENCH_ITEMS_CMD=items-stub
   : > "$ASKSALL"
   ask_line k1 pending a; ask_line k2 pending b; ask_line k3 pending c; ask_line k4 answered d; ask_line k5 pending row-77
   # the live list is thousands of asks: past 128 KB it cannot go to jq as one argument
   for n in $(seq 3000); do printf 'old%s\tagent-runtime\tdefault\tanswered\tchoice\tq?\ta|b\tgone\n' "$n"; done >> "$ASKSALL"
-  items_stub "$(item a queued high human '{"tags":"ask:k1"}')" "$(item b queued high human '{"tags":"cleanup ask:k2=land+close"}')" \
+  items_stub "$(item a queued high human '{"tags":"ask/k1"}')" "$(item b queued high human '{"tags":"cleanup ask/k2/land/close"}')" \
     "$(item c running high human '{"sessions":"s1"}')" "$(item d queued high human)"
   run "$SUBJECT" pipeline --check ask-hold
   assert_success
   assert_output ''
-  # NEGATIVE CONTROL: a queued item with no ask tag, and one tagged for another ask (ask:k10 is not ask:k1)
-  items_stub "$(item a queued high human '{"tags":"ask:k10"}')" "$(item b queued high human)" "$(item c queued high human '{"tags":"ask:k3"}')"
+  # NEGATIVE CONTROL: a queued item with no ask tag, and one tagged for another ask (ask/k10 is not ask/k1)
+  items_stub "$(item a queued high human '{"tags":"ask/k10"}')" "$(item b queued high human)" "$(item c queued high human '{"tags":"ask/k3"}')"
   run "$SUBJECT" pipeline --check ask-hold
   assert_failure 1
   assert_output '2 queued that a pending ask names but no ask/<id> tag holds: a (ask k1), b (ask k2)'

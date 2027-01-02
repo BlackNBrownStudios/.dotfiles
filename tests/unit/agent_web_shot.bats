@@ -425,7 +425,7 @@ ALL_AUDITED='{"at":NOW,"action":"session.parked","target":"aw-walk/aw-walk-t:1",
   WALK_AUDIT=$ALL_AUDITED run walk
   assert_success
   assert_line --index 0 --partial "run: agent-panel caller --json"
-  assert_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add --project agent-runtime --priority low --tags at:2099-01-01T00:00 --slug aw-walk-t"
+  assert_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add --project agent-runtime --priority low --tags at/2099-01-01/0000 --slug aw-walk-t"
   # park and unpark run before the item controls, on the walk's own claude, removed right after
   assert_line --index 3 "host: start"
   assert_line --index 4 "$(printf 'ok park\t/out/walk-park.png')"
@@ -528,7 +528,7 @@ PY
 
 @test "agent-web-shot --walk from a session adds its item --running on the session's own tmux session, held, moves it to queued, tags its story row, and removes both" {
   TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_AUDIT=$ALL_AUDITED run walk
-  assert_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add --project agent-runtime --priority low --running --session lab:dotfiles-agent-7 --tags at:2099-01-01T00:00 --slug aw-walk-t"
+  assert_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add --project agent-runtime --priority low --running --session lab:dotfiles-agent-7 --tags at/2099-01-01/0000 --slug aw-walk-t"
   # with no Claude session id, so session outcomes never join the caller to the throwaway item
   # agent-web draws Return to board on a queued item only, and the move drops the session
   assert_line "run: agent-queue move aw-walk-t queued --if running"

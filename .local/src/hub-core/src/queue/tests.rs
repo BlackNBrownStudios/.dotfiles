@@ -29,7 +29,7 @@ const LIST: &str = concat!(
     r#"{"slug":"w","project":"game","mode":"plan","priority":"high","from":"human","agent":"claude","queued":"2026-11-03T10:00:00Z","session":"lab:game-agent-2","state":"waiting","file":"/q/waiting/w.md","task":"Pick a side\nthen more"}"#,
     "\n",
     "not json\n",
-    r#"{"slug":"q","project":"dotfiles","mode":"oneshot","priority":"high","tags":"night at:02:30","after":"w","queued":"2026-11-03T11:00:00Z","state":"queued","task":"later","hold":"after w"}"#,
+    r#"{"slug":"q","project":"dotfiles","mode":"oneshot","priority":"high","tags":"night at/0230","after":"w","queued":"2026-11-03T11:00:00Z","state":"queued","task":"later","hold":"after w"}"#,
     "\n",
     r#"{"slug":"nostate","task":"x"}"#,
     "\n",
@@ -89,7 +89,7 @@ fn table() -> Queue {
             "\n",
             r#"{"slug":"c","state":"done","project":"dotfiles","type":"feat","size":"m","account":"k2","started":"2026-11-06T08:00:00Z","finished":"2026-11-06T10:00:00Z","task":"feat(hub): timing"}"#,
             "\n",
-            r#"{"slug":"d","state":"queued","tags":"ask:x1","hold":"ask:x1 (pending)","project":"dotfiles","type":"fix","started":"2026-11-06T10:00:00Z","task":"fix(ask): pick one"}"#,
+            r#"{"slug":"d","state":"queued","tags":"ask/x1","hold":"ask/x1 (pending)","project":"dotfiles","type":"fix","started":"2026-11-06T10:00:00Z","task":"fix(ask): pick one"}"#,
         )),
         ..Queue::default()
     }

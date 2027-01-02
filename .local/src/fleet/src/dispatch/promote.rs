@@ -430,15 +430,22 @@ fn past_gates(r: &Row, line: &str, ask: &Ask) -> Option<Cleared> {
     if !ask.now {
         past_bake(r, &c.gates)?;
     }
-    // all but a time of day, which would hold the item again the next morning
-    let hour = Ere::new("^at:[0-9][0-9]:");
     for g in &c.gates {
         let words = gates.queue(g).split_whitespace();
         c.tags
-            .extend(words.filter(|q| !hour.is_match(q)).map(String::from));
+            .extend(words.filter(|q| carried(q)).map(String::from));
     }
     c.off.extend(c.gates.iter().cloned());
     Some(c)
+}
+
+/// Whether a cleared gate's queue word goes onto the item: all but a time of day (`at/HHMM`), which would hold the
+/// item again the next morning.
+fn carried(word: &str) -> bool {
+    !matches!(
+        crate::queue::gatetag::Gate::parse(word),
+        Some(crate::queue::gatetag::Gate::Clock(_))
+    )
 }
 
 /// A row whose needs: line asks to start N days after the fix its cleared #after/ waits on merged: an #at/
@@ -1106,6 +1113,15 @@ pub fn verb(args: &[String]) -> i32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_cleared_time_of_day_stays_off_the_item_and_every_other_gate_goes_on() {
+        assert!(!carried("at/0930"));
+        // Negative controls: a dated time, a hold and a plain tag are carried.
+        for w in ["at/2027-01-06/0900", "hold/gpu", "ask/A1/go", "urgent"] {
+            assert!(carried(w), "{w}");
+        }
+    }
+
     fn args(a: &str) -> Vec<String> {
         a.split(' ').map(String::from).collect()
     }
@@ -1156,7 +1172,7 @@ mod tests {
     fn a_fill_refuses_a_pending_after_or_ask_and_start_now_passes_the_after_alone() {
         let pass = "\x1eafter/ar-2\x1fpending\x1fopen\x1f\x1fwaits on ar-2\n\
                     ask/K1/approve\x1fpending\x1fin review\x1f\x1fwaits on ask K1\n\
-                    ask/K2/approve\x1fclear\x1f\x1fask:K2=approve\x1f";
+                    ask/K2/approve\x1fclear\x1f\x1fask/K2/approve\x1f";
         let r = Row {
             project: "p".into(),
             key: "ar-1".into(),
@@ -1175,7 +1191,7 @@ mod tests {
         assert_eq!(now.off, ["after/ar-2"]);
         // NEGATIVE CONTROL: an answered ask clears, and its queue words go on the item
         let clear = gated("- [ ] x #ask/K2/approve", false).expect("a clear ask passes");
-        assert_eq!(clear.tags, ["ask:K2=approve"]);
+        assert_eq!(clear.tags, ["ask/K2/approve"]);
     }
 
     #[test]

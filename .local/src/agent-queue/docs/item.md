@@ -79,7 +79,7 @@ sessions: <id> <id>
 | `run` | A `mode: job` item only: the runner and its arguments | `add --run` |
 | `priority` | `urgent`, `high`, `normal` or `low` (table below) | `add`, `set` |
 | `weight` | `heavy` or `light`: the run units it holds (2 or 1). Job: light. Plan mode or two or more phases: heavy. A Unity checkout: heavy. Else light. `--weight` overrides | `add` |
-| `tags` | Free tags. The queue holds on `at:`, `pr:`, `ask:`, `hold:`, `rbw:`, `nightly:` and `ci:` ([order.md](order.md)) | `add`, `set` |
+| `tags` | Free tags. The queue holds on `at/`, `pr/`, `ask/`, `hold/`, `rbw/`, `nightly/` and `ci/` ([order.md](order.md)) | `add`, `set` |
 | `after` | Start only once every slug named is done ok. Space separated; `--after` and `set after=` take a comma or space list and refuse an unknown slug, the item's own and a cycle. An item live with an open PR still holds it until it closes ok, and a plan phase's too, except a `#why/red-main` fix, which holds only until its test passes on main. A `validate` item stacks on the PR it reviews | `add`, `set` |
 | `from` | Where it came from: `human`, `session`, `shepherd`, `trainee`, `research:<facet>`, `auto:<filer>`, `item:<slug>`, `ask:<id>` or `board:<project>:<id>`. An old `canary` value is read only. `--row` is refused for `board:` and trainee items | `add` |
 | `row` | The item's row: from `board:`, else the open row named by `--row` or the title's subject, else the story row `add` filed. agent-land closes it; settable | `add` |
@@ -125,7 +125,7 @@ A slug whose latest item finished ok is refused unless `add --repeat` says the n
 | `review/` | On its open PR: its session ended or stopped there, and reap closes it when the PR merges. A partial landing waits here for its final one | `kblab dispatch reap`, or the session (agent-queue `move <slug> review` after a `--pr-only` run) |
 | `done/<date>/` | Finished; `status: ok`, `failed` or `cancelled` | agent-land, agent-queue `move <slug> done`, `drop` (it folds cancel in), or `reap` when the session is gone |
 
-The active states are `queued`, `running` and `review` (`ACTIVE` in `store.rs`). Once a session that named a pending ask ends with the work unfinished, `fleet-dispatch` `ask_home` (`dispatch/askhome.rs`) sends the item back to its board row gated `#ask/<id>` (agent-queue `return <slug> --gate #ask/<id>`) when that row can carry the wait, keeping `pr:`, the branch and the salvage. Otherwise it keeps the item in `queued/` tagged `ask:<id>[=<options>]`. Dispatch starts nothing held on a pending ask, and the answer releases it.
+The active states are `queued`, `running` and `review` (`ACTIVE` in `store.rs`). Once a session that named a pending ask ends with the work unfinished, `fleet-dispatch` `ask_home` (`dispatch/askhome.rs`) sends the item back to its board row gated `#ask/<id>` (agent-queue `return <slug> --gate #ask/<id>`) when that row can carry the wait, keeping `pr:`, the branch and the salvage. Otherwise it keeps the item in `queued/` tagged `ask/<id>[/<option>...]`. Dispatch starts nothing held on a pending ask, and the answer releases it.
 
 ## Which project an item counts on
 

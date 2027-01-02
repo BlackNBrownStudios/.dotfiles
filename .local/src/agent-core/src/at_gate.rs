@@ -1,6 +1,6 @@
 //! A row's `#at/` gate: when dispatch may start it. The board forms are `#at/<YYYY-MM-DD>/<HHMM>` and
-//! `#at/<HHMM>` (today), local time; an older queue item spells them `at:<YYYY-MM-DD>T<HH:MM>` and
-//! `at:<HH:MM>`. [`At`] is the one reader of both: the queue's hold, which dispatch obeys, the gate verb,
+//! `#at/<HHMM>` (today), local time; a closed item from before ar-12177, a PR body's hold and a
+//! plan's `(at ...)` spell the time `<YYYY-MM-DD>T<HH:MM>` or `<HH:MM>`. [`At`] is the one reader of both: the queue's hold, which dispatch obeys, the gate verb,
 //! a plan line, the board feed's `held_until`, a window's snapshot and the sweep's release cut all take
 //! a gate's time from it, so the label cannot drift from the hold. `tests/fixtures/at-gates.tsv` pins its
 //! answers, and a row writer refuses a tag in neither form ([`refuse_unread`]).
@@ -76,7 +76,7 @@ impl At {
         }
     }
 
-    /// Its value after `at:`, as an older item has it.
+    /// Its value after `at:`, as a closed older item and a PR body have it.
     pub fn colon_form(&self) -> String {
         let time = self.time.strftime("%H:%M");
         match self.day {

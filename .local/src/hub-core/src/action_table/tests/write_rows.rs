@@ -93,7 +93,7 @@ fn a_build_is_queued_as_the_games_job_and_a_form_not_ready_runs_nothing() {
     assert!(r.is_ok(), "{r:?}");
     assert_eq!(
         said,
-        ["agent-queue add --from human --project unity-core-playground --mode job --priority normal --run game-build cut 0.5.6 --tags night hold:unity"]
+        ["agent-queue add --from human --project unity-core-playground --mode job --priority normal --run game-build cut 0.5.6 --tags night hold/unity"]
     );
     assert_eq!(audit_action(&find("build-queue").unwrap()), "build.queued");
     // negative control: a version that is not one is refused in the form's words, and nothing runs

@@ -120,8 +120,8 @@ fn line_with<'a>(paths: &'a str, hit: &str) -> &'a str {
         .unwrap_or("")
 }
 
-/// The ask ids a queue item carries out: `from: ask:<id>` and each `ask:<id>` tag (a tag's
-/// `=...` cut), sorted and distinct.
+/// The ask ids a queue item carries out: `from: ask:<id>` and each `ask/<id>` tag (its
+/// options cut), sorted and distinct.
 fn item_asks(item: &str) -> Vec<String> {
     let Some(it) = json::parse(item) else {
         return Vec::new();
@@ -622,7 +622,7 @@ mod tests {
         let (l, e) = lv("{}", "a\n.local/lib/capabilities.sh\n").unwrap();
         assert_eq!(l, "critical");
         assert!(e.contains("touches .local/lib/capabilities.sh, a Judge authority name in"));
-        let (l, e) = lv(r#"{"tags":"x ask:abc=b"}"#, "a.sh").unwrap();
+        let (l, e) = lv(r#"{"tags":"x ask/abc/b"}"#, "a.sh").unwrap();
         assert_eq!(
             (l.as_str(), e.as_str()),
             (

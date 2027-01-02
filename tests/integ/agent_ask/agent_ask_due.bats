@@ -46,7 +46,7 @@ load 'common'
   held="$(post other 'start the next phase?')"
   young="$(CLAUDE_CODE_SESSION_ID=sid-new post third 'flash the board?')"
   hand="$(CLAUDE_CODE_SESSION_ID=sid-hand post fourth 'swap the cable?')"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask:$held=approve" --project other "the next phase" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask/$held/approve" --project other "the next phase" >/dev/null
   aged "$idle" '-4 days'; aged "$live" '-4 days'; aged "$held" '-4 days'; aged "$young" '-2 days'; aged "$hand" '-4 days'
   run "$AGENT_ASK" expire
   assert_success
@@ -157,7 +157,7 @@ rpost() { "$AGENT_ASK" post --project "$1" --context "About: ${*: -1}" "${@:2}";
   live="$(CLAUDE_CODE_SESSION_ID=sid-live rpost home-config 'Is hc-820 still needed?')"
   held="$(rpost home-config 'Close hc-820 now?')"
   # agent-queue wants a checkout for a project the registry names, so the item is filed with none.
-  PROJECT_MAP_FILE= AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask:$held=approve" --project other "the hc-820 work" >/dev/null
+  PROJECT_MAP_FILE= AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask/$held/approve" --project other "the hc-820 work" >/dev/null
   other="$(rpost agent-runtime 'Start board row ar-4328 again after its last 2 runs failed?')"
   two="$(rpost home-config 'Fold hc-820 into hc-821?')"
   # A row id inside another word is not the row.
@@ -349,7 +349,7 @@ FAKE
   late="$("$AGENT_ASK" post --project demo 'Run the backup this evening?')"
   plain="$("$AGENT_ASK" post --project demo 'Which playtest build ships?')"
   held="$("$AGENT_ASK" post --project other 'Start the today phase?')"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask:$held=approve" --project other "the today phase" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask/$held/approve" --project other "the today phase" >/dev/null
   for id in "$past" "$plain" "$held" "$live" "$resumes"; do aged "$id" '-2 days'; done
   # Posted at the end of yesterday: its day is over, so DATED_HOURS since the post decide it.
   sed -i "s/^created: .*/created: $(date -d 'yesterday 23:59' +%Y-%m-%dT%H:%M:%S%z)/" "$(ask_file "$late")"
@@ -629,7 +629,7 @@ SH
   delay_setup
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   local id; id="$(armed sid-1 'fix the flake?')"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask:$id=fix" --project demo "the next phase" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask/$id/fix" --project demo "the next phase" >/dev/null
   "$AGENT_ASK" settle-session sid-1 answered "what is going on here?"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'; assert_line 'assume_answer: fix'

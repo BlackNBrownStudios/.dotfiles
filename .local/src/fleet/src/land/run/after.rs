@@ -36,6 +36,8 @@ struct Step {
     job: bool,
     /// The item slugs a job waits on (`--after`), dropped when it goes in as a session.
     after: String,
+    /// The hold as the PR body writes it (body::at_hold), "" for none: a row in the job's place is gated and recorded by it.
+    at: String,
 }
 
 /// How a step goes into the queue: a job with its runner and the items it waits on, or a session.
@@ -112,14 +114,16 @@ fn add_args<'a>(project: &'a str, from: &'a str, slug: &'a str, tags: &'a str) -
     a
 }
 
-/// The board gate of an item hold (body::at_hold): `#at/<date>/<HHMM>` for `at:<date>T<HH:MM>`, `#at/<HHMM>` for a
-/// time of day `at:<HH:MM>`, None for no hold.
+/// The board gate of a body hold (body::at_hold): `at/<date>/<HHMM>` for `at:<date>T<HH:MM>`, `at/<HHMM>` for a time
+/// of day `at:<HH:MM>`, None for no hold. The item's tag and the row's hashtag both.
 fn at_gate(at: &str) -> Option<String> {
-    let hold = at.strip_prefix("at:").filter(|h| !h.is_empty())?;
-    Some(match hold.split_once('T') {
-        Some((date, time)) => format!("#at/{date}/{}", time.replace(':', "")),
-        None => format!("#at/{}", hold.replace(':', "")),
-    })
+    crate::queue::tags::time_gate(at.strip_prefix("at:")?)
+}
+
+/// The tags of a deploy step's job held until AT, its gate when it has one.
+fn job_tags(at: &str) -> String {
+    let gate = at_gate(at).map(|g| format!(" {g}")).unwrap_or_default();
+    format!("needs:cluster{gate}")
 }
 
 /// What the steps below a step that already ran wait on, from the add's refusal OUT (exit 4): the -fix session of one
@@ -443,18 +447,18 @@ impl Land {
                 eprintln!("deploy: warning: {step}: {warn}");
                 body += &format!("\n{warn}");
             }
-            let tags = format!("needs:cluster{}", crate::land::gate::ctx::opt(" ", &at));
             let wait = self.add_step(
                 &project,
                 Step {
                     label: "deploy",
                     slug: deploy_slug(pr, &key, self.c.nwo().unwrap_or("")),
-                    tags,
+                    tags: job_tags(&at),
                     title: String::new(),
                     step,
                     body,
                     job: true,
                     after: waits.join(" "),
+                    at: at.clone(),
                 },
             );
             // a held step is no wait: the steps below it would sit until its hold
@@ -474,7 +478,7 @@ impl Land {
         if self.row_known(at, step) {
             return;
         }
-        let gate = at_gate(at).map(|g| format!(" {g}")).unwrap_or_default();
+        let gate = at_gate(at).map(|g| format!(" #{g}")).unwrap_or_default();
         let row = format!(
             "#agent #p:{project} check(deploy): {step} (left by {} merge {}) #high #size/s #needs/cluster{gate}",
             self.c.pr_ref,
@@ -552,6 +556,7 @@ impl Land {
                 body,
                 job: false,
                 after: String::new(),
+                at: String::new(),
             },
         );
     }
@@ -696,6 +701,7 @@ impl Land {
                 body,
                 job,
                 after: String::new(),
+                at: String::new(),
             },
         );
         queued.map(|_| slug)
@@ -719,6 +725,7 @@ impl Land {
             body,
             job,
             after,
+            at,
         } = s;
         if title.is_empty() {
             title = format!("check(deploy): {step} (left by {})", self.c.pr_ref);
@@ -753,7 +760,7 @@ impl Land {
                 println!("{label}: {slug} already queued: {step}");
                 return Some(slug);
             }
-            _ if label == "deploy" && self.runner_row(project, &tags, &step, &slug, &last(&r)) => {}
+            _ if label == "deploy" && self.runner_row(project, &at, &step, &slug, &last(&r)) => {}
             _ => eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{} '{title}'", last(&r), mode.shown()),
         }
         (r.rc == 0).then_some(slug)
@@ -761,20 +768,12 @@ impl Land {
 
     /// A deploy step's job the queue refused for its runner, L its last line, kept as an outbox row: ar-10744, a host
     /// whose stowed confs lag a runner conf that just merged. False for any other refusal.
-    fn runner_row(&self, project: &str, tags: &str, step: &str, slug: &str, l: &str) -> bool {
+    fn runner_row(&self, project: &str, at: &str, step: &str, slug: &str, l: &str) -> bool {
         if !l.starts_with("agent-queue: --run ") {
             return false;
         }
         eprintln!("deploy: warning: {slug} refused for its runner: {l}");
-        let at = tags
-            .split_whitespace()
-            .find(|w| crate::queue::gatetag::is_time(w));
-        self.deploy_row(
-            project,
-            at.unwrap_or(""),
-            step,
-            "a job the queue refused for its runner",
-        );
+        self.deploy_row(project, at, step, "a job the queue refused for its runner");
         true
     }
 
@@ -832,14 +831,14 @@ mod tests {
     fn a_holds_board_gate_is_its_date_and_time() {
         assert_eq!(
             at_gate("at:2027-01-21T09:30").as_deref(),
-            Some("#at/2027-01-21/0930")
+            Some("at/2027-01-21/0930")
         );
         assert_eq!(
             at_gate("at:2027-01-21T00:00").as_deref(),
-            Some("#at/2027-01-21/0000")
+            Some("at/2027-01-21/0000")
         );
         // NEGATIVE CONTROL: no hold, no gate
-        assert_eq!(at_gate("at:18:30").as_deref(), Some("#at/1830"));
+        assert_eq!(at_gate("at:18:30").as_deref(), Some("at/1830"));
         assert_eq!(at_gate(""), None);
     }
 
@@ -1190,12 +1189,13 @@ mod tests {
                 Step {
                     label,
                     slug: "s".into(),
-                    tags: "needs:cluster at:2027-01-21T09:30".into(),
+                    tags: job_tags("at:2027-01-21T09:30"),
                     title: String::new(),
                     step: "make a".into(),
                     body: "b".into(),
                     job: true,
                     after: String::new(),
+                    at: "at:2027-01-21T09:30".into(),
                 },
             );
             (
@@ -1252,6 +1252,7 @@ mod tests {
                 body: "b".into(),
                 job: true,
                 after: "gone".into(),
+                at: String::new(),
             },
         );
         assert_eq!(got.as_deref(), Some("s"));
@@ -1278,7 +1279,7 @@ mod tests {
         assert_eq!(added.len(), 3, "{added:?}");
         let a = slug_of(&added[0]);
         assert!(added[0].contains("--after up check(deploy): make x "));
-        assert!(added[1].contains("--tags needs:cluster at:2027-01-21T09:30 "));
+        assert!(added[1].contains("--tags needs:cluster at/2027-01-21/0930 "));
         for add in &added[1..] {
             assert!(
                 add.contains(&format!("--after up {a} check(deploy)")),
@@ -1293,6 +1294,36 @@ mod tests {
             )),
             1
         );
+    }
+
+    /// ar-12177: the row's hold was read back from the item's at/ tag, which the row writer finds no gate in, so the
+    /// row could start at once, under a key the next landing did not know.
+    #[test]
+    fn a_held_step_refused_for_its_runner_is_a_row_with_its_gate_recorded_by_the_bodys_hold() {
+        for (hold, gate) in [
+            ("at:2027-01-21T09:30", "#at/2027-01-21/0930"),
+            ("at:18:30", "#at/1830"),
+        ] {
+            let s = Script::new();
+            s.ok("pr-view", &format!("After deploy: {hold} make b\n"))
+                .ok("agent-queue show", "{}")
+                .ok("agent-queue set", "")
+                .on(
+                    "agent-queue add",
+                    2,
+                    "",
+                    "agent-queue: --run names no agentctl runner",
+                )
+                .ok("bash -c", "")
+                .ok("notes outbox add", "");
+            let l = merged(&s);
+            l.deploy_steps(&[]);
+            assert_eq!(s.count("notes outbox add"), 1, "{hold}");
+            assert_eq!(s.count(&format!("#needs/cluster {gate}")), 1, "{hold}");
+            let id = l.row_id(hold, "make b");
+            let set = format!("agent-queue set ship deploy_rows={id}");
+            assert_eq!(s.count(&set), 1, "{hold}");
+        }
     }
 
     #[test]

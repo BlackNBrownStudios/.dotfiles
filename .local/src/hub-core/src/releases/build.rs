@@ -2,7 +2,7 @@
 //! model session (agent-queue/docs/jobs.md "Job items"). The runner owns its grammar (`agentctl-game-build`:
 //! `cut <version> [<sha>]`, `resend <tag> [<players>...]`), so the patterns and players here are
 //! its words, and its workflows own every check (a cut reads the green Tests (all) run of its
-//! commit). The item keeps every queue hold: `night`, `at:HH:MM`, and `hold:unity`, so a build never
+//! commit). The item keeps every queue hold: `night`, `at/HHMM`, and `hold/unity`, so a build never
 //! starts while urgent game work holds the pool.
 //!
 //! The form (`form`) is what each hub offers and the `build-queue` action row (`Req`) is what checks
@@ -19,7 +19,7 @@ const PROJECT: &str = "unity-core-playground";
 const PLAYERS: [&str; 4] = ["linux", "windows", "server", "mac"];
 
 /// The hold a build always waits on, so it never starts under urgent game work.
-const HOLD: &str = "hold:unity";
+const HOLD: &str = "hold/unity";
 
 /// How many of an app's newest releases the form offers as tags to resend.
 pub const TAGS_PER_APP: usize = 6; // mechanism: the form's list length, not an operator choice
@@ -107,7 +107,7 @@ impl Req {
         match self.when.as_str() {
             "" | "now" => Ok(HOLD.into()),
             "night" => Ok(format!("night {HOLD}")),
-            "at" if is_time(&self.at) => Ok(format!("at:{} {HOLD}", self.at)),
+            "at" if is_time(&self.at) => Ok(format!("at/{} {HOLD}", self.at.replace(':', ""))),
             "at" => Err("Pick the time.".into()),
             _ => Err("When is now, night or at.".into()),
         }
@@ -283,7 +283,7 @@ mod tests {
         let ok = |s: &str, t: &str| Ok((s.to_string(), t.to_string()));
         assert_eq!(
             built(&[("action", "cut"), ("version", "0.5.6")]),
-            ok("game-build cut 0.5.6", "hold:unity")
+            ok("game-build cut 0.5.6", "hold/unity")
         );
         assert_eq!(
             built(&[
@@ -292,7 +292,7 @@ mod tests {
                 ("sha", "abc1234"),
                 ("when", "night")
             ]),
-            ok("game-build cut 0.0.0-test abc1234", "night hold:unity")
+            ok("game-build cut 0.0.0-test abc1234", "night hold/unity")
         );
         assert_eq!(
             built(&[
@@ -301,7 +301,7 @@ mod tests {
                 ("when", "at"),
                 ("at", "03:30")
             ]),
-            ok("game-build cut 1.2.3", "at:03:30 hold:unity")
+            ok("game-build cut 1.2.3", "at/0330 hold/unity")
         );
         let add = req(&[("action", "cut"), ("version", "1.2.3")])
             .add()

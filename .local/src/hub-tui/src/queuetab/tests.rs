@@ -6,7 +6,7 @@ use hub_core::queue_verdict::{Line as VerdictLine, Verdict};
 
 pub fn fixture() -> Queue {
     let jsonl = concat!(
-        r#"{"slug":"pick-sides","project":"game","mode":"plan","weight":"heavy","priority":"high","queued":"2026-11-03T10:00:00Z","started":"2026-11-03T10:05:00Z","session":"lab:game-agent-2","state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)","task":"Pick a side\nmore"}"#,
+        r#"{"slug":"pick-sides","project":"game","mode":"plan","weight":"heavy","priority":"high","queued":"2026-11-03T10:00:00Z","started":"2026-11-03T10:05:00Z","session":"lab:game-agent-2","state":"queued","tags":"ask/a1","hold":"ask/a1 (pending)","task":"Pick a side\nmore"}"#,
         "\n",
         r#"{"slug":"fix-menu","project":"game","mode":"oneshot","priority":"high","queued":"2026-11-03T10:10:00Z","started":"2026-11-03T10:20:00Z","session":"lab:game-agent-3","state":"running","task":"Fix the menu"}"#,
         "\n",

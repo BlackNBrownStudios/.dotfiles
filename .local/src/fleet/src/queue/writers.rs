@@ -49,7 +49,7 @@ pub(crate) fn row_id(row: &str) -> &str {
 /// The board gate tags (space-separated) for what an item still waits on, so its row waits on the board
 /// for the same: each live `after:` slug as `after/<its row's id>`, or `after/<slug>` for an item with no
 /// row (gate.rs item_line reads the item, ar-12084), and each hold tag holding it now. An
-/// `ask:` tag goes back answered or not, so the human's answer still reaches the work when the row is
+/// `ask/` tag goes back answered or not, so the human's answer still reaches the work when the row is
 /// promoted again. An `after:` slug that closed ok is met, and one that closed otherwise is the dead
 /// cause the return settles, so neither goes, but each failed item a settle-after return keeps goes as
 /// `after/<its row's id>`, since that row runs again. A validate item goes as `pr/<the PR it reviews>` until
@@ -73,7 +73,7 @@ fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, Stri
         if matches!(st.as_str(), "" | "ok") && !p.chain.contains(&format!(" {s} ")) {
             // One closed unmerged goes too: the board settles that gate (fleet-dispatch status).
             let open = e.unmerged_review(s, &own);
-            if let Some(g) = open.and_then(|(r, _)| tags::board_tag(&format!("pr:{r}"), None)) {
+            if let Some(g) = open.and_then(|(r, _)| tags::row_gate(&Gate::Pr(r).board(), None)) {
                 out.push(g);
                 continue;
             }
@@ -104,35 +104,36 @@ fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, Stri
 /// Whether a tag goes back to the row as a gate: false for a gate on the item's own PR or on an ask that
 /// does not exist, which are dropped with a line saying so. `desk:` is no gate either.
 fn tag_gate(w: &World, e: &mut Eval, p: &Pending, t: &str, attag: &str) -> Result<bool, String> {
-    // A return strips a gate on the item's own PR: its row would wait on the merge of the work it is
-    // about to restart, and never start (ar-4042).
-    if let Some(r) = t.strip_prefix("pr:").filter(|r| !r.is_empty()) {
-        if own_prs(&w.dir, p.slug, p.own_pr_set)?
-            .split_whitespace()
-            .any(|o| o.eq_ignore_ascii_case(r))
-        {
-            eprintln!(
-                "agent-queue: {}: dropped {t} from the gates, it is the item's own PR",
-                p.slug
-            );
-            return Ok(false);
+    match Gate::parse(t) {
+        // A return strips a gate on the item's own PR: its row would wait on the merge of the work it
+        // is about to restart, and never start (ar-4042).
+        Some(Gate::Pr(r)) => {
+            if own_prs(&w.dir, p.slug, p.own_pr_set)?
+                .split_whitespace()
+                .any(|o| o.eq_ignore_ascii_case(&r))
+            {
+                eprintln!(
+                    "agent-queue: {}: dropped {t} from the gates, it is the item's own PR",
+                    p.slug
+                );
+                return Ok(false);
+            }
         }
-    }
-    if t.starts_with("ask:") && t.len() > 4 {
         // A gate on an ask that does not exist waits on nothing anyone can answer.
-        if e.ask_pending(&t[4..]) == "no such ask" {
-            eprintln!(
-                "agent-queue: {}: dropped {t} from the gates, no agent-ask has that id",
-                p.slug
-            );
-            return Ok(false);
+        Some(Gate::Ask(spec)) => {
+            if e.ask_pending(&spec) == "no such ask" {
+                eprintln!(
+                    "agent-queue: {}: dropped {t} from the gates, no agent-ask has that id",
+                    p.slug
+                );
+                return Ok(false);
+            }
+            return Ok(true);
         }
-        return Ok(true);
+        Some(_) => {}
+        None => return Ok(false),
     }
-    if Gate::parse(t).is_none() {
-        return Ok(false);
-    }
-    // Judged with the item's at: date, as a nightly is judged: on that night.
+    // Judged with the item's at/ date, as a nightly is judged: on that night.
     let tags = if attag.is_empty() {
         t.to_string()
     } else {
@@ -141,37 +142,37 @@ fn tag_gate(w: &World, e: &mut Eval, p: &Pending, t: &str, attag: &str) -> Resul
     Ok(e.hold("", &tags, "", "", false).why.starts_with(t))
 }
 
-/// The board gate of each hold tag holding the item now (either spelling), and the desk rank beside a
-/// held `hold/`.
+/// The board gate of each hold tag holding the item now, and the desk rank beside a held `hold/`.
 fn tag_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
-    // Each gate judged in its colon twin, so both spellings go back to the row alike.
-    let colon: Vec<String> = p
+    let (attag, day) = p
         .tags
         .split_whitespace()
-        .map(|t| Gate::parse(t).map_or_else(|| t.to_string(), |g| g.colon()))
-        .collect();
-    let attag = colon
-        .iter()
         .rev()
-        .find(|t| at_date(t))
-        .map_or("", String::as_str);
+        .find_map(|t| match Gate::parse(t) {
+            Some(Gate::Moment(m)) => Some((t, m[..10].to_string())),
+            _ => None,
+        })
+        .map_or(("", None), |(t, d)| (t, Some(d)));
+    let fix = if p.chain.is_empty() {
+        "pass --tags without it".to_string()
+    } else {
+        format!("set {} tags= without it first", p.slug)
+    };
     let (mut out, mut desk) = (Vec::new(), String::new());
-    for t in colon.iter().map(String::as_str) {
+    for t in p.tags.split_whitespace() {
         if t.starts_with("desk:") && t.len() > 5 {
             // Not a gate: the rank its hold: gives it among the desk's waiters, which promote puts back.
             desk = format!("desk/{}", &t[5..]);
             continue;
         }
+        // A stored colon gate is refused, never dropped: dropped, the row would start ungated.
+        if let Some(why) = tags::retired_colon(t) {
+            return Err(format!("cannot {} {}: {why}; {fix}", p.verb, p.slug));
+        }
         if !tag_gate(w, e, p, t, attag)? {
             continue;
         }
-        let day = (!attag.is_empty()).then(|| &attag[3..13]);
-        let Some(gb) = tags::board_tag(t, day) else {
-            let fix = if p.chain.is_empty() {
-                "pass --tags without it".to_string()
-            } else {
-                format!("set {} tags= without it first", p.slug)
-            };
+        let Some(gb) = tags::row_gate(t, day.as_deref()) else {
             return Err(format!("cannot {} {}: its hold {t} has no board form (a hashtag is letters, digits and _ . / -); {fix}", p.verb, p.slug));
         };
         out.push(gb);
@@ -180,19 +181,6 @@ fn tag_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String
         out.push(desk);
     }
     Ok(out)
-}
-
-/// `at:YYYY-MM-DDT...`: a nightly's date.
-fn at_date(t: &str) -> bool {
-    let b = t.as_bytes();
-    b.len() >= 14
-        && t.starts_with("at:")
-        && b[7] == b'-'
-        && b[10] == b'-'
-        && b[13] == b'T'
-        && b[3..7].iter().all(u8::is_ascii_digit)
-        && b[8..10].iter().all(u8::is_ascii_digit)
-        && b[11..13].iter().all(u8::is_ascii_digit)
 }
 
 /// What an add waits on: its `after:` words that are items, the ones that are open board rows, and the
@@ -718,9 +706,7 @@ mod tests {
         let mut w = world(&s);
         let board = "ci/o/r/t.yml/0a1b2c3";
         let back = |w: &World, tags: &str| pending_gates(w, &pending("x", "", tags, "", "return"));
-        for tag in [board, "ci:o/r/t.yml/0a1b2c3"] {
-            assert_eq!(back(&w, &format!("ui {tag}")).unwrap(), board);
-        }
+        assert_eq!(back(&w, &format!("ui {board}")).unwrap(), board);
         w.glue = script(&s.0.join("bin/glue-green"), "echo GREEN");
         w.pr_cache = s.0.join("pr-green");
         assert_eq!(back(&w, board).unwrap(), "");
@@ -761,19 +747,19 @@ mod tests {
         let s = Scratch::new("pg-tags");
         let w = held_world(&s);
         let f = |tags: &str| pending_gates(&w, &pending("x", "", tags, "", "return")).unwrap();
-        assert_eq!(f("ask:Zzzzzz"), "", "no agent-ask has that id");
+        assert_eq!(f("ask/Zzzzzz"), "", "no agent-ask has that id");
         assert_eq!(
-            f("ask:KxL6vp"),
+            f("ask/KxL6vp"),
             "ask/KxL6vp",
             "a real ask goes back, answered or not"
         );
         assert_eq!(
-            f("ask:KxL6vp=hold+now"),
+            f("ask/KxL6vp/hold/now"),
             "ask/KxL6vp/now",
             "a wait option is not carried to the row (ar-9073)"
         );
-        assert_eq!(f("hold:busy desk:triage"), "hold/busy desk/triage");
-        assert_eq!(f("hold:free desk:triage"), "", "no held hold, no desk rank");
+        assert_eq!(f("hold/busy desk:triage"), "hold/busy desk/triage");
+        assert_eq!(f("hold/free desk:triage"), "", "no held hold, no desk rank");
         assert_eq!(f("desk:triage"), "");
     }
 
@@ -781,9 +767,34 @@ mod tests {
     fn a_hold_with_no_board_form_names_the_fix_and_never_the_chain() {
         let s = Scratch::new("pg-noform");
         let w = held_world(&s);
-        let e = pending_gates(&w, &pending("x", "", "hold:a#b", "", "hold")).unwrap_err();
-        assert_eq!(e, "cannot hold x: its hold hold:a#b has no board form (a hashtag is letters, digits and _ . / -); pass --tags without it");
-        let e = pending_gates(&w, &pending("x", "", "hold:a#b", " y ", "return")).unwrap_err();
+        let e = pending_gates(&w, &pending("x", "", "hold/a#b", "", "hold")).unwrap_err();
+        assert_eq!(e, "cannot hold x: its hold hold/a#b has no board form (a hashtag is letters, digits and _ . / -); pass --tags without it");
+        let e = pending_gates(&w, &pending("x", "", "hold/a#b", " y ", "return")).unwrap_err();
+        assert!(e.ends_with("; set x tags= without it first"), "{e}");
+    }
+
+    #[test]
+    fn a_stored_colon_gate_is_refused_and_never_dropped() {
+        let s = Scratch::new("pg-colon");
+        let w = held_world(&s);
+        for t in [
+            "ask:KxL6vp",
+            "pr:o/r#7",
+            "at:09:00",
+            "hold:busy",
+            "rbw:f/n",
+            "nightly:r",
+        ] {
+            let e = pending_gates(&w, &pending("x", "", t, "", "return")).unwrap_err();
+            assert!(
+                e.starts_with(&format!(
+                    "cannot return x: {t} is the retired colon spelling"
+                )),
+                "{e}"
+            );
+            assert!(e.ends_with("; pass --tags without it"), "{e}");
+        }
+        let e = pending_gates(&w, &pending("x", "", "ask:KxL6vp", " y ", "hold")).unwrap_err();
         assert!(e.ends_with("; set x tags= without it first"), "{e}");
     }
 
@@ -904,7 +915,7 @@ mod tests {
             let e = Eval::new(&w).owning(prs);
             start_gate(e, "x", "v", "", "start", "f", "")
         };
-        assert!(of("").unwrap_err().contains("pr:o/r#7 not merged"));
+        assert!(of("").unwrap_err().contains("pr/o/r/7 not merged"));
         assert!(of("o/r#7").is_ok());
         assert_eq!(
             waits_turn("x", "normal").unwrap(),
@@ -949,9 +960,6 @@ mod tests {
         ] {
             assert_eq!(row_shaped(s), ok, "{s}");
         }
-        assert!(
-            at_date("at:2026-12-08T12:00") && !at_date("at:2026-12-08") && !at_date("at:12:00")
-        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ load 'common'
     "$SANDBOX" "$SANDBOX" "$SANDBOX" "$SANDBOX" > "$SANDBOX/rbw-fake"
   chmod +x "$SANDBOX/rbw-fake"
   export AGENT_QUEUE_RBW="$SANDBOX/rbw-fake"
-  legacy held "tags: rbw:trading/key" --project game "deploy the key" >/dev/null
+  legacy held "tags: rbw/trading/key" --project game "deploy the key" >/dev/null
   "$AQ" list --json > "$SANDBOX/read.out" 3>&- &
   READER=$!
   # Opened read-write, a fifo never blocks the open: the read's timeout and the go are the only waits,
@@ -25,7 +25,7 @@ load 'common'
   wait "$READER"
   # The read answers from what it read before the write, hold included.
   [ "$(jq -sr 'map(.slug) | join(",")' "$SANDBOX/read.out")" = held ]
-  [ "$(jq -r .hold "$SANDBOX/read.out")" = "rbw:trading/key (not in rbw yet)" ]
+  [ "$(jq -r .hold "$SANDBOX/read.out")" = "rbw/trading/key (not in rbw yet)" ]
   run "$AQ" list --json
   [ "$(jq -sr 'map(.slug) | sort | join(",")' <<<"$output")" = held,later ]
 }

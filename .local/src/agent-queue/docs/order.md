@@ -21,7 +21,7 @@ The class mix is `~/.config/fleet-dispatch/classes.json`: `on`, `window_days`, a
 
 Only a `validate` item stacks on a PR that is not merged. It needs `review_pr:`, exactly one `after:` slug that is live or closed ok, and the PR open. It carries no hold, and its stack is `<author>=<PR>`. `kblab item start` cuts its worktree from that PR's head. A validate item whose `after:` names no author is dead.
 
-If the `after:` item closed ok but the reviewed PR closed unmerged, the item is dead. If that PR is still open, it holds as `pr:<repo> not merged, which <slug> reviewed`.
+If the `after:` item closed ok but the reviewed PR closed unmerged, the item is dead. If that PR is still open, it holds as `pr/<owner>/<repo>/<N> not merged, which <slug> reviewed`.
 
 ## Red cleared
 
@@ -35,11 +35,11 @@ The answer is `hub-cases main-green --project|--repo ... --from --by FILE...`. E
 
 ## Gates
 
-Every hold on an item is a gate. The board spelling is the one to write: `at/HHMM`, `at/YYYY-MM-DD/HHMM`, `pr/<owner>/<repo>/<N>`, `ask/<id>[/<option>...]`, `hold/<resource>`, `rbw/<folder>/<name>`, `nightly/<repo>`, `ci/<owner>/<repo>/<workflow file>/<sha>` and `after/<row>`. The colon spellings (`at:`, `pr:owner/repo#N`, `ask:id=opt`, `hold:`, `rbw:`, `nightly:`, `ci:`) are still read by `queue/gatetag.rs`. `tags.rs` refuses an unreadable tag at add, and a gate tag that `Gate::parse` cannot read is dead.
+Every hold on an item is a gate. It is written in the board spelling: `at/HHMM`, `at/YYYY-MM-DD/HHMM`, `pr/<owner>/<repo>/<N>`, `ask/<id>[/<option>...]`, `hold/<resource>`, `rbw/<folder>/<name>`, `nightly/<repo>`, `ci/<owner>/<repo>/<workflow file>/<sha>` and `after/<row>`. `tags.rs` refuses an unreadable tag at add, and the retired colon spelling (`at:`, `ask:<id>=<a>`) with it, and a gate tag that `Gate::parse` cannot read is dead.
 
 A gated add goes to its board row: the output is `held <slug> -> <board>:<id> (#<gate>...)` and the exit is 5 (`EX_HELD`), or 6 (`EX_GATED`). Dispatch's own adds and items from `auto:validate` or `auto:stage` may wait in `queued/` on a gate (`queue_holds`). An add with no board row files a new row; a project with no board exits 1. A job never goes to a row (see [jobs.md](jobs.md)).
 
-An item is held while any gate holds. A dead gate never releases. When an item dies, `agent-queue settle-after --all` (run by `kblab dispatch reap`) returns it and the items after it to their board rows, the row carrying the `#ask/`, `#after/` or `#pr/` gate. If an item of the chain has no row, it files one ask. Exit 0; 1 when a return or ask failed; 75 when the queue lock stayed busy. Moving an item to running strips its `hold:` tags.
+An item is held while any gate holds. A dead gate never releases. When an item dies, `agent-queue settle-after --all` (run by `kblab dispatch reap`) returns it and the items after it to their board rows, the row carrying the `#ask/`, `#after/` or `#pr/` gate. If an item of the chain has no row, it files one ask. Exit 0; 1 when a return or ask failed; 75 when the queue lock stayed busy. Moving an item to running strips its `hold/` tags.
 
 `after/<id>` holds until every named slug closed ok. A live item holds. Any other close, `dropped` included, is dead. The exception is an item `return` closed whose new row is still on its way (a line waiting for triage, or an open row not linked yet, names it): that wait holds until triage links the row, and goes dead if the line is dropped. A board row id reads through its status: clear is ok, dropped is dead, open is live. A dead `after/<id>` with no row gets a hint from `after_fix` (`gate.rs`): a date is an `at` gate, a four-digit time is an `at` gate, an agent-ask id is an `ask` gate. `fleet-dispatch pull-after <row id> [--queue-only]` promotes open rows gated `#after/<id>` once that item closes ok; nothing is pulled while the promote hold is on, and it runs on the lease holder only.
 

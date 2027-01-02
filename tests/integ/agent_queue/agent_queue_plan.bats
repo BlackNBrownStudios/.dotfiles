@@ -42,7 +42,7 @@ load 'common'
   mkdir -p "$AGENT_QUEUE_DIR/queued"
   printf '%s\n' --- 'slug: my-plan-p3' 'project: game' 'mode: oneshot' 'priority: high' 'weight: light' \
     "plan: $SANDBOX/my-plan.md" 'phases: 3' 'from: human' 'agent: claude' 'queued: 2026-11-16T18:57:46Z' \
-    'after: base' 'tags: at:2099-12-15T10:00' --- 'Phase 3 of the plan: not before 2099-12-15 10:00.' \
+    'after: base' 'tags: at/2099-12-15/1000' --- 'Phase 3 of the plan: not before 2099-12-15 10:00.' \
     > "$AGENT_QUEUE_DIR/queued/20261116-105746-my-plan-p3.md"
   run "$AQ" move base done --status ok
   assert_success
@@ -681,7 +681,7 @@ EOF2
 EOF
   run "$AQ" add --plan "$SANDBOX/timed.md" --project level --priority urgent --dry-run
   assert_success
-  assert_line --index 2 --regexp '^would queue timed-p2	phases 2	after -	at:2099-01-01T21:00 high$'
+  assert_line --index 2 --regexp '^would queue timed-p2	phases 2	after -	at/2099-01-01/2100 high$'
   assert_line --index 3 --partial 'of the plan '"$SANDBOX"'/timed.md: Cut the build. Read the plan whole'
   # NEGATIVE CONTROL: an unmarked phase keeps the plan's priority and has no at: hold.
   assert_line --index 4 --regexp '^would queue timed-p3	phases 3	after -$'
@@ -709,7 +709,7 @@ EOF
 EOF
   run "$AQ" add --plan "$SANDBOX/tagged.md" --project level --dry-run
   assert_success
-  assert_line --regexp '^would queue tagged-p2	phases 2	after -	at:2099-01-01T21:00 [a-z]+	needs:cluster$'
+  assert_line --regexp '^would queue tagged-p2	phases 2	after -	at/2099-01-01/2100 [a-z]+	needs:cluster$'
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tagged.md" --project level
   assert_success
   assert_equal "$("$AQ" show tagged-p2 --json | jq -r '.tags')" "needs:cluster size/s at/2099-01-01/2100"
@@ -737,11 +737,11 @@ EOF
   assert_output "second -> high"
   # An after: that released leaves a pr: hold, which bump does not name (ar-39 review).
   "$AQ" move first done --status ok >/dev/null
-  sed -i '/^from: /i tags: pr:Org/game#11' "$(item queued second)"
+  sed -i '/^from: /i tags: pr/Org/game/11' "$(item queued second)"
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "cat \"$SANDBOX/pr-\$3\""
   echo CLOSED > "$SANDBOX/pr-11"
-  [[ "$("$AQ" show second --json | jq -r .hold)" == "pr:Org/game#11 closed unmerged"* ]]
+  [[ "$("$AQ" show second --json | jq -r .hold)" == "pr/Org/game/11 closed unmerged"* ]]
   run "$AQ" bump second urgent
   assert_output "second -> urgent"
 }

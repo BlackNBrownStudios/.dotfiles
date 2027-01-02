@@ -33,8 +33,9 @@ use fleet_base::json::{self, Value};
 use std::fs;
 use std::process::{Command, Stdio};
 
-/// Whether `tag` is a gate on an event, not a predecessor (an ask, PR, nightly, ci, rbw or hold gate in
-/// either spelling): such an item's ready time is not its handoff.
+/// Whether `tag` is a gate on an event, not a predecessor (an ask, PR, nightly, ci, rbw or hold gate):
+/// such an item's ready time is not its handoff. A closed item written before ar-12177 still
+/// carries the retired colon spelling, so this history reader takes both.
 fn event_gate(tag: &str) -> bool {
     use crate::queue::gatetag::Gate;
     matches!(
@@ -47,7 +48,9 @@ fn event_gate(tag: &str) -> bool {
                 | Gate::Rbw(_)
                 | Gate::Hold(_)
         )
-    )
+    ) || ["ask:", "pr:", "nightly:", "ci:", "rbw:", "hold:"]
+        .iter()
+        .any(|p| tag.starts_with(p))
 }
 
 /// The passes.jsonl gate of a pass the weekly pace held: claude-acct's verdict, cut by dispatch/pass_lines.rs
@@ -1050,6 +1053,30 @@ mod tests {
     }
 
     const NOW: f64 = 1_793_000_000.0; // 2026-10-26T07:33:20Z
+
+    #[test]
+    fn an_event_gate_reads_in_either_spelling_and_a_time_is_none() {
+        let sha = "0123456789abcdef";
+        for t in [
+            "ask/A1/go",
+            "pr/o/r/7",
+            "nightly/game",
+            &format!("ci/o/r/tests.yml/{sha}"),
+            "rbw/infra/k",
+            "hold/gpu",
+            "ask:A1=go",
+            "pr:o/r#7",
+            "nightly:game",
+            &format!("ci:o/r/tests.yml/{sha}"),
+            "rbw:infra/k",
+            "hold:gpu",
+        ] {
+            assert!(event_gate(t), "{t}");
+        }
+        for t in ["at/0930", "at:09:30", "cleanup", "askew"] {
+            assert!(!event_gate(t), "{t}");
+        }
+    }
 
     #[test]
     fn a_hold_kind_is_the_gate_kind_in_either_spelling() {

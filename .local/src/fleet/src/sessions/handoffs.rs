@@ -118,7 +118,7 @@ mod tests {
         let q = r#"{"slug":"fix-a","state":"running","from":"item:ar-1","session":"hub:2","sessions":"s9"}
 {"slug":"fix-b","state":"running","from":"item:ar-1","session":"hub:1"}
 {"slug":"fix-c","state":"running","from":"item:ar-1","session":"hub:3","sessions":"s1 s2"}
-{"slug":"fix-d","state":"queued","tags":"ask:A1","from":"item:ar-1","session":"hub:3"}
+{"slug":"fix-d","state":"queued","tags":"ask/A1","from":"item:ar-1","session":"hub:3"}
 {"slug":"fix-e","state":"running","from":"item:ar-11","session":"hub:3"}
 "#;
         assert_eq!(carried_by(q, "s1", "own:ar-1", "hub:1", NOW), "fix-a");
