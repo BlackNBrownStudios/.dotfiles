@@ -134,6 +134,34 @@ fn a_caller_the_process_tree_does_not_show_cannot_set_a_human_key() {
     assert!(!out.status.success(), "the set went through");
     assert!(err.contains("does not show who runs this"), "{err}");
     assert_eq!(b.file("overrides"), "");
+    let history = b.file("history.jsonl");
+    assert!(history.contains(r#""unknown""#), "{history}");
+}
+
+/// The hub's audited route on the human's click sets a human key as agent-web, and a machine's own
+/// run ends it.
+#[test]
+fn the_hub_sets_a_human_key_and_a_machine_run_ends_it() {
+    let b = Sandbox::new("hub");
+    let settings = |caller: &str, words: &[&str]| {
+        b.run(
+            Command::new(b.0.join("bin/settings"))
+                .args(words)
+                .env_clear()
+                .env("AGENT_CALLER_FAKE", caller)
+                .env("AGENT_AUDITED", std::process::id().to_string()),
+        )
+    };
+    let out = settings(r#"{"kind":"human"}"#, &["set", "cap.HUMAN", "5"]);
+    assert!(out.status.success(), "{out:?}");
+    let row = b.file("overrides");
+    assert!(
+        row.starts_with("cap.HUMAN|5|") && row.trim_end().ends_with("|agent-web"),
+        "{row}"
+    );
+    let out = settings(r#"{"kind":"machine"}"#, &["end", "cap.HUMAN"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!b.file("overrides").contains("cap.HUMAN|"));
 }
 
 #[test]

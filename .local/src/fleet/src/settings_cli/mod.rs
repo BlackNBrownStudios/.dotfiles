@@ -15,6 +15,7 @@ mod history;
 mod list;
 mod promote;
 
+use agent_core::caller;
 use agent_core::settings::write::{self as w, Kept, NoRow, Row};
 use agent_core::settings::{self, Paths, Settings};
 
@@ -152,17 +153,16 @@ impl Cx {
         }
     }
 
-    /// Nothing when this run may change KEY; else the refusal logged, by agent-web or else the agent
-    /// session it came from, and its words.
+    /// Nothing when this run may change KEY; else the refusal logged, by the agent session it came from,
+    /// `unknown` when the process tree does not show who runs it, or BY, and its words.
     fn allowed(&self, s: &Settings, key: &str, v: &str, by: &str) -> Result<(), Stop> {
         let Some(why) = s.refusal(key) else {
             return Ok(());
         };
-        let who = if by == "agent-web" {
-            by.to_string()
-        } else {
-            settings::agent_session().unwrap_or_else(|| by.to_string())
-        };
+        let who = settings::agent_session().unwrap_or_else(|| {
+            let hidden = caller::current().kind == caller::Kind::Unknown;
+            if hidden { "unknown" } else { by }.to_string()
+        });
         self.log("refused", key, v, "", "", &who);
         die(why)
     }
