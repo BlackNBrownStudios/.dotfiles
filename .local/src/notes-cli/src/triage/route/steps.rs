@@ -1,25 +1,13 @@
 //! Each verdict on a line, against stand-in programs: what it writes, and where the line goes when
 //! the board, the gate or the door refuses it.
 
-use super::super::stub::{arm, stubbed, Stubs};
+use super::super::stub::{arm, line, stubbed, Stubs};
 use super::*;
+use agent_core::cmd::argv;
 use serde_json::json;
 
 const GATED: &str = "echo \"nc takes a session's row only as an evidenced fault\" >&2; exit 6";
 const EPIC: &str = "echo '  - [ ] epic(menu): one outcome <!-- id:nc-9 -->'";
-
-fn line(from: &str, text: &str) -> Line {
-    Line {
-        from: from.into(),
-        raw: format!("- {text}"),
-        text: text.into(),
-        ..Default::default()
-    }
-}
-
-fn rows(words: &[&str]) -> Vec<String> {
-    words.iter().map(|w| w.to_string()).collect()
-}
 
 fn says(v: Value) -> Answer {
     Answer::parse(&v.to_string()).unwrap()
@@ -80,7 +68,7 @@ fn a_lines_rows_file_under_the_epic_it_names() {
             &l,
             "nc",
             "epic(menu): one outcome",
-            rows(&["fix(a): b", "fix(c): d"]),
+            argv(&["fix(a): b", "fix(c): d"]),
             vec![],
         );
         assert_eq!((rc, p.filed), (0, 1), "twin {twin}");
@@ -101,10 +89,10 @@ fn rows_go_on_without_an_epic_they_do_not_need_or_cannot_have() {
     let (mut p, s) = stubbed(&arm("notes ptask nc add", "echo 'Error: full' >&2; exit 1"));
     let l = line("nc", "fix a");
     let epic = "epic(menu): one outcome";
-    let own = rows(&["fix(a): b #of/nc-2"]);
+    let own = argv(&["fix(a): b #of/nc-2"]);
     assert_eq!(p.file_routed(&l, "nc", epic, own, vec![]), 0);
     assert_eq!(s.after("notes ptask nc add ").len(), 0);
-    let none = rows(&["fix(a): b"]);
+    let none = argv(&["fix(a): b"]);
     assert_eq!(p.file_routed(&l, "nc", epic, none, vec![]), 0);
     assert_eq!(s.after("notes ptask nc add ").len(), 1);
     let want = [
@@ -127,7 +115,7 @@ fn a_new_epic_goes_again_when_its_rows_are_refused_and_a_standing_one_stays() {
         let cases = arm("notes ptask nc add", &format!("{EPIC}{add}"))
             + &arm("notes ptask nc --exact file", file);
         let (mut p, s) = stubbed(&cases);
-        let (l, r) = (line("nc", "fix a"), rows(&["fix(a): b"]));
+        let (l, r) = (line("nc", "fix a"), argv(&["fix(a): b"]));
         let got = p.file_routed(&l, "nc", "epic(menu): one outcome", r, vec![]);
         assert_eq!(got, rc, "{add} {file}");
         assert_eq!(s.after("notes ptask nc drop "), drops, "{add} {file}");
@@ -221,7 +209,7 @@ fn landed(cases: &str, from: &str, answer: Value) -> ([String; 3], Stubs) {
     let lines = [line(from, "fix a")];
     let mut r = Route::new(&lines, json!({}));
     r.n = 1;
-    p.land_verdict(&mut r, &says(answer), vec![], rows(&["fix(a): b"]), "w");
+    p.land_verdict(&mut r, &says(answer), vec![], argv(&["fix(a): b"]), "w");
     let of = |m: &HashMap<usize, String>| m.get(&1).cloned().unwrap_or_default();
     ([of(&r.line_id), of(&r.line_dest), of(&r.line_left)], s)
 }

@@ -3,13 +3,10 @@
 
 use super::super::stub::{arm, stubbed};
 use super::*;
+use agent_core::cmd::argv;
 use serde_json::json;
 
 const ROW: &str = "echo '  - [ ] fix(a): b <!-- id:nc-1 -->'";
-
-fn args(words: &str) -> Vec<String> {
-    words.split_whitespace().map(String::from).collect()
-}
 
 #[test]
 fn a_line_is_recorded_with_its_reason_and_the_projects_beside_it() {
@@ -82,7 +79,15 @@ fn a_filed_line_stands_as_its_new_row_its_twin_or_the_row_it_joined() {
         (":", "--owner agent", ""),
     ] {
         let (mut p, s) = stubbed(&arm("notes ptask nc", says));
-        assert_eq!(p.file_line("nc", "fix a", "fix a", &args(given)), 0);
+        assert_eq!(
+            p.file_line(
+                "nc",
+                "fix a",
+                "fix a",
+                &argv(&given.split_whitespace().collect::<Vec<_>>())
+            ),
+            0
+        );
         assert_eq!((p.filed_id.as_str(), p.filed), (want, 1), "{says} {given}");
         let words = ["notes ptask nc --exact file", given, "-- fix a"];
         assert_eq!(s.calls(), [words.join(" ").replace("  ", " ")]);
@@ -179,7 +184,15 @@ fn a_session_lines_row_takes_over_the_rows_waiting_on_it() {
     let gated = |raw: &str, board: &str| {
         let (mut p, s) = stubbed(&arm("notes ptask nc", ROW));
         on_nc(&mut p);
-        assert_eq!(p.file_line("nc", raw, raw, &args(board)), 0);
+        assert_eq!(
+            p.file_line(
+                "nc",
+                raw,
+                raw,
+                &argv(&board.split_whitespace().collect::<Vec<_>>())
+            ),
+            0
+        );
         s.after("agent-queue outbox-filed ")
     };
     assert_eq!(gated("fix a #from/it-1", ""), ["it-1 nc:nc-1 profile=home"]);
@@ -330,7 +343,7 @@ fn a_look_with_no_answer_is_recorded_so_it_waits_for_the_person() {
 #[test]
 fn a_which_project_ask_is_recorded_by_its_id() {
     let (mut p, s) = stubbed(&arm("agent-ask post", "echo posted; echo abc123"));
-    p.ask_project("fix a", "", "", &args("nc ar"));
+    p.ask_project("fix a", "", "", &argv(&["nc", "ar"]));
     assert_eq!((p.asked, p.kept), (1, 0));
     let noted = "--action asked --from outbox --why abc123 -- fix a";
     assert_eq!(s.after("notes ingest record "), [noted]);
@@ -348,14 +361,14 @@ fn a_which_project_ask_is_recorded_by_its_id() {
 fn a_which_project_ask_that_did_not_post_leaves_the_line_and_the_cap_defers_it() {
     for says in ["echo abc123; exit 1", ":"] {
         let (mut p, s) = stubbed(&arm("agent-ask post", says));
-        p.ask_project("fix a", "", "", &args("nc ar"));
+        p.ask_project("fix a", "", "", &argv(&["nc", "ar"]));
         assert_eq!((p.asked, p.kept), (0, 1), "{says}");
         assert_eq!(s.after("notes ingest record --action left").len(), 1);
     }
     let (mut p, s) = stubbed(&arm("agent-ask post", "echo abc123"));
     p.asked = ASK_PROJECT_MAX - 1;
-    p.ask_project("the last", "", "", &args("nc"));
-    p.ask_project("one over", "", "", &args("nc"));
+    p.ask_project("the last", "", "", &argv(&["nc"]));
+    p.ask_project("one over", "", "", &argv(&["nc"]));
     assert_eq!((p.asked, p.kept), (ASK_PROJECT_MAX, 1));
     assert!(p.deferred.contains("one over") && !p.deferred.contains("the last"));
     assert_eq!(s.after("agent-ask post").len(), 1);

@@ -1,7 +1,7 @@
 //! The programs a pass works through, stood in for by one shell script, so a test holds what a
 //! step runs and what it does with each answer, and no real program is reached.
 
-use super::Pass;
+use super::{Line, Pass};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -56,6 +56,16 @@ impl Stubs {
 impl Drop for Stubs {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A line of the sheet `from` that says `text`.
+pub(super) fn line(from: &str, text: &str) -> Line {
+    Line {
+        from: from.into(),
+        raw: format!("- {text}"),
+        text: text.into(),
+        ..Default::default()
     }
 }
 

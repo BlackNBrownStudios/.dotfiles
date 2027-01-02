@@ -1,16 +1,7 @@
 //! The kept answers from a dry run's file to their rows, against stand-in programs.
 
-use super::super::stub::{arm, stubbed, Stubs};
+use super::super::stub::{arm, line, stubbed, Stubs};
 use super::*;
-
-fn line(from: &str, text: &str) -> Line {
-    Line {
-        from: from.into(),
-        raw: format!("- {text}"),
-        text: text.into(),
-        ..Default::default()
-    }
-}
 
 /// Adds the kept `answer` of a source's line `text`; its hash back.
 fn keep(s: &Stubs, from: &str, text: &str, answer: Value) -> String {
