@@ -253,11 +253,11 @@ fn env_or<T: std::str::FromStr>(n: &str, dflt: T) -> T {
 /// A tunable of the runner's conf: a whole number from 1 to `max`, else the line saying why not.
 fn conf_number(n: &str, max: i64) -> Result<i64> {
     let v = agent_core::conf::runner_value(NAME, n).map_err(anyhow::Error::msg)?;
-    whole(n, &v, max)
+    whole_in(n, &v, max)
 }
 
 /// `v`, the conf's words for `n`, as a whole number from 1 to `max`.
-fn whole(n: &str, v: &str, max: i64) -> Result<i64> {
+fn whole_in(n: &str, v: &str, max: i64) -> Result<i64> {
     match v.parse::<i64>() {
         Ok(x) if (1..=max).contains(&x) && !v.starts_with('0') => Ok(x),
         _ => anyhow::bail!("{n} in {NAME}.conf is '{v}', not a whole number from 1 to {max}"),
@@ -750,10 +750,10 @@ mod tests {
             ("201", None),
             ("0", None),
         ] {
-            assert_eq!(whole("N", v, 200).ok(), want, "{v}");
+            assert_eq!(whole_in("N", v, 200).ok(), want, "{v}");
         }
         for v in ["", "x", "-3", "010", "1.5"] {
-            let e = whole("N", v, 200).unwrap_err().to_string();
+            let e = whole_in("N", v, 200).unwrap_err().to_string();
             assert!(
                 e.contains(&format!("is '{v}', not a whole number from 1 to 200")),
                 "{e}"
