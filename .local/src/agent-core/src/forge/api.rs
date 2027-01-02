@@ -391,6 +391,15 @@ pub struct Label {
     pub name: Value,
 }
 
+/// The labels of a Forgejo PR, none when it lists none.
+fn labels(v: &Value) -> Vec<Label> {
+    let all = v.get("labels").and_then(Value::as_array);
+    let named = |l| Label {
+        name: field(l, "name"),
+    };
+    all.map_or_else(Vec::new, |ls| ls.iter().map(named).collect())
+}
+
 impl Pr {
     pub fn from_api(v: &Value) -> Pr {
         let state = if truthy(v.get("merged")) {
@@ -412,7 +421,6 @@ impl Pr {
                 .get("repo")
                 .map_or(Value::Null, |r| field(r, "full_name"))
         };
-        let labels = v.get("labels").and_then(Value::as_array);
         Pr {
             state,
             head_ref_name: format!("#{number}"),
@@ -438,13 +446,7 @@ impl Pr {
             } else {
                 "UNKNOWN"
             },
-            labels: labels.map_or_else(Vec::new, |ls| {
-                ls.iter()
-                    .map(|l| Label {
-                        name: field(l, "name"),
-                    })
-                    .collect()
-            }),
+            labels: labels(v),
             title: field(v, "title"),
             head_branch: side("head")
                 .get("ref")

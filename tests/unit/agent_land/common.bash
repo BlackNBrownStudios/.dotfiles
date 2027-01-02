@@ -489,3 +489,25 @@ review_json() {
   jq -nc --arg s "$1" --arg d "$2" --arg c "$(sed -n 's/^REVIEW_CONTEXT=//p' "$REPO_ROOT/.local/src/fleet/src/pr_ci/defaults.conf")" \
     '[{state: $s, context: $c, description: $d}]' >"$NOTES_FIXTURE/review.json"
 }
+
+# protected_change <old> <new>: the item cap, and a git whose read of the protected change (consent.rs DIFF, by path from
+# the repo's top) prints slots: <old> -> <new>; no words, no change
+protected_change() {
+  [ -e "$SANDBOX/bin/git.land" ] || { item cap; mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.land"; }
+  : >"$NOTES_FIXTURE/protected.diff"
+  [ $# -eq 0 ] || printf '%s\n' ":100644 100644 blob$1 blob$2 M s" '' 'diff --git a/s b/s' '@@ -1 +1 @@' "-slots: $1" "+slots: $2" >"$NOTES_FIXTURE/protected.diff"
+  cat >"$SANDBOX/bin/git" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+*' --raw '*' :(top,literal)'*) cat "$NOTES_FIXTURE/protected.diff" ;;
+'diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/main...HEAD') tr '\n' '\0' <"$NOTES_FIXTURE/files" ;;
+*) exec "$0.land" "$@" ;;
+esac
+EOF
+  chmod +x "$SANDBOX/bin/git"
+}
+
+# the asks a landing posted, one path a line, and an answer written to one as agent-ask records it
+asks() { find "$AGENT_ASK_ROOT" -mindepth 2 -name '*.md' 2>/dev/null | sort; }
+ask_count() { asks | wc -l; }
+ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'status: answered\nanswer: %s\nanswered_by: %s\n' "$2" "$3" >>"$1"; }
