@@ -265,6 +265,13 @@ fn repo_export_dead(root: &Path, target: &str) -> Option<bool> {
     Some(!(root.join(target).is_file() || root.join(format!("{target}.md")).is_file()))
 }
 
+/// Whether a link no scanned note matched is still good: a `.repos` link that is not dead, or a
+/// file the scan does not read (`_log/`, `lab/`, `journal/`) that `notes show` opens.
+fn opens_unscanned(p: &Profile, roots: &[PathBuf], target: &str) -> bool {
+    repo_export_dead(&p.root, target) == Some(false)
+        || crate::show::resolve_link(p, roots, target).is_some()
+}
+
 pub fn scan(p: &Profile) -> Result<Scan> {
     let mut raw: Vec<(Kind, PathBuf, String)> = Vec::new();
     for (path, content) in collect(&p.zettel, false)? {
@@ -322,9 +329,7 @@ pub fn scan(p: &Profile) -> Result<Scan> {
                     .entry(notes[t].link.clone())
                     .or_default()
                     .push(note.link.clone()),
-                None if repo_export_dead(&p.root, target) == Some(false) => {}
-                // A file the scan does not read (`_log/`, `lab/`, `journal/`) still opens.
-                None if crate::show::resolve_link(p, &roots, target).is_some() => {}
+                None if opens_unscanned(p, &roots, target) => {}
                 None => dead.push((note.link.clone(), target.clone())),
             }
         }
