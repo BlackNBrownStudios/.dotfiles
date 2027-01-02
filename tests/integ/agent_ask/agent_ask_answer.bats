@@ -379,7 +379,10 @@ set_ask() {
   run "$AGENT_ASK" show "$a"; assert_line 'answer: keep'
   run grep -c '^pace\.PACE_SLACK_PCT|' "$SETTINGS_OVERRIDES"; assert_output 0
   b="$(set_ask 'stop release rows now?')"
-  AGENT_AUDITED=$BASHPID "$AGENT_ASK" answer "$b" off 2>/dev/null
+  # On a who: any copy of the key: who may set a who: human one is kblab's tests/setting_human.rs, since a
+  # test container hides who runs the suite.
+  sed 's/"who": "human"/"who": "any"/' "$SETTINGS_REGISTRY" > "$SANDBOX/any-registry.json"
+  SETTINGS_REGISTRY="$SANDBOX/any-registry.json" AGENT_AUDITED=$BASHPID "$AGENT_ASK" answer "$b" off 2>/dev/null
   run "$AGENT_ASK" show "$b"; assert_line 'answer: off'; assert_line 'answered_by: human'
   run grep '^pace\.PACE_SLACK_PCT|' "$SETTINGS_OVERRIDES"
   assert_output --regexp "^pace\.PACE_SLACK_PCT\|0\|[0-9]+\|\|agent-web \(ask $b\)$"

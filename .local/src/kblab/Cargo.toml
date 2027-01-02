@@ -22,4 +22,4 @@ serde_json.workspace = true
 fleet-tools = { package = "fleet", path = "../fleet", default-features = false }
 # Running a program in a test: fleet_base::output retries ETXTBSY (the workspace clippy.toml bans the raw call).
 fleet-base = { path = "../fleet-base" }
-agent-core = { path = "../agent-core" }
+agent-core = { path = "../agent-core", features = ["fixtures"] }
