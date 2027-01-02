@@ -326,4 +326,16 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_stamp_reads_as_its_first_two_words() {
+        let words = |t: &str| {
+            let it = json::parse(&format!(r#"{{"k":"{t}"}}"#)).unwrap();
+            let (a, b) = words2(&it, "k");
+            format!("{a}|{b}")
+        };
+        assert_eq!(words(" abc  2 more"), "abc|2");
+        assert_eq!(words("abc"), "abc|");
+        assert_eq!(words(""), "|");
+    }
 }

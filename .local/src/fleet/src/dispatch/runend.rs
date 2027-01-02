@@ -491,4 +491,20 @@ mod tests {
         assert_eq!(classifier(&map, &rt, "nobody"), None);
         assert_eq!(classifier(&map, "/nonexistent/rt.json", "claude"), None);
     }
+
+    #[test]
+    fn an_end_is_asked_for_a_harness_word_and_session_ids_only() {
+        // Each word goes into a file name, so a path or a flag in one is refused before any read.
+        let end = |a: &[&str]| end_of_words(&a.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        for bad in [
+            &[][..],
+            &[""],
+            &["Claude"],
+            &["../claude"],
+            &["claude", "../s1"],
+            &["claude", "s1", "a/b"],
+        ] {
+            assert_eq!(end(bad), Err(2), "{bad:?}");
+        }
+    }
 }

@@ -51,7 +51,7 @@ pub fn room() -> String {
     let hr = if hop::reads_here() {
         headroom(&sys::dir())
     } else {
-        let state = worker::setting("XDG_STATE_HOME", || {
+        let state = crate::env_set("XDG_STATE_HOME").unwrap_or_else(|| {
             let home = agent_core::session::home();
             home.join(".local/state").display().to_string()
         });

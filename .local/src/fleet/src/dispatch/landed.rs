@@ -428,6 +428,7 @@ pub(super) fn settle_after() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     fn phase(n: u64, state: &str, name: &str) -> Value {
         Value::obj(vec![
@@ -496,5 +497,62 @@ mod tests {
         assert!(own_prs(it(vec![("slug", "a"), ("pr", "o/r#2"), ("partial", "yes")])).is_none());
         assert!(own_prs(it(vec![("slug", "a"), ("pr", "o/r#2"), ("merged", "abc")])).is_none());
         assert!(own_prs(it(vec![("slug", "a"), ("pr", "o/r#2"), ("mode", "job")])).is_none());
+    }
+
+    #[test]
+    fn a_full_ref_is_an_owner_a_repo_and_a_number() {
+        assert!(full_ref("o/r#12"));
+        for bad in [
+            "", "o", "o/r", "/r#1", "o/#1", "o/r#", "o/r#x", "o/r#1x", "a b/r#1", "o/r r#1",
+            "o/a/r#1",
+        ] {
+            assert!(!full_ref(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_phase_lands_by_its_ticked_prs_only_when_each_one_merged() {
+        let none = json::parse("{}").unwrap();
+        let refs = |it: &str, view: i32, line: &str, refs: &[&str]| {
+            let s = Script::new();
+            s.ok("agent-core forge dir", "")
+                .on("agent-core forge view", view, "{}", "")
+                .ok("agent-core pr-ci line", line);
+            let refs: Vec<String> = refs.iter().map(|r| r.to_string()).collect();
+            let got = merged_refs(&json::parse(it).unwrap(), &refs, &none, "state");
+            (got, s.count("forge view"))
+        };
+        let item = r#"{"slug":"t","project":"p"}"#;
+        // One PR under two spellings is read and counted once.
+        let (got, reads) = refs(item, 0, "MERGED abc\n", &["o/r#1", "O/R#1", "o/r#2"]);
+        let (prs, oids) = got.unwrap();
+        assert_eq!(
+            (prs.join(" "), oids.join(" ")),
+            ("o/r#1 o/r#2".into(), "abc abc".into())
+        );
+        assert_eq!(reads, 2);
+        // NEGATIVE CONTROL: open, merged with no commit, unread, and an item with a PR of its own. Only the
+        // unread one is asked again.
+        let (got, _) = refs(item, 0, "OPEN -\n", &["o/r#1"]);
+        assert_eq!(
+            got.unwrap_err(),
+            ("PR o/r#1 OPEN, not merged".into(), false)
+        );
+        let (got, _) = refs(item, 0, "MERGED -\n", &["o/r#1"]);
+        assert_eq!(
+            got.unwrap_err(),
+            ("PR o/r#1 MERGED, not merged".into(), false)
+        );
+        let (got, _) = refs(item, 1, "", &["o/r#1"]);
+        assert_eq!(
+            got.unwrap_err(),
+            ("PR o/r#1 could not be read".into(), true)
+        );
+        for own in [r#"{"pr":"o/r#9"}"#, r#"{"open_pr":"o/r#9","pr":"o/r#9"}"#] {
+            let (got, reads) = refs(own, 0, "MERGED abc\n", &["o/r#1"]);
+            let (why, unread) = got.unwrap_err();
+            assert_eq!(why, "it records a PR of its own, o/r#9, which settles it");
+            assert_eq!((unread, reads), (false, 0));
+        }
     }
 }
