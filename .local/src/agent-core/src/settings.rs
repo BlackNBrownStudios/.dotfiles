@@ -928,7 +928,7 @@ mod tests {
             s.check(KEY, "maybe").unwrap_err(),
             "runner.kick.ENABLED takes one of yes, no, not 'maybe'"
         );
-        assert_eq!(s.refusal(KEY, "hand"), None);
+        assert_eq!(s.refusal(KEY), None);
         assert!(!s.keys("runner").contains(&KEY));
         put("runners/kick.conf", "ENABLED='no '\n");
         assert_eq!(s.get(KEY).unwrap(), "no");
