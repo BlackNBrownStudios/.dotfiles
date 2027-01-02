@@ -543,7 +543,7 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   assert_line --regexp '^dispatch +-'
 }
 
-# ar-4387: any start ends the hold (agent-proof.sh), so a hold that stands is stopped. It once read "held,
+# ar-4387: any start ends the hold (`agent-core proof`), so a hold that stands is stopped. It once read "held,
 # floors started N" while floor starts kept it standing (ar-4985).
 @test "pipeline: a standing hold reads dispatch stopped, from the live hold even with no dispatch record (ar-4985, ar-4387)" {
   pipeline_fixture
@@ -638,7 +638,7 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   run "$SUBJECT" pipeline --json
   run jq -r '.headline.step' <<<"$output"
   assert_output 'dispatch'
-  # NEGATIVE CONTROL: a pass that works ends the hold (agent-proof removes held_since), so intake is no longer stopped
+  # NEGATIVE CONTROL: a pass that works ends the hold (`agent-core proof` removes held_since), so intake is no longer stopped
   rm "$BENCH_INTAKE_DIR/held_since" "$BENCH_INTAKE_DIR/held_why"
   run "$SUBJECT" pipeline --json
   run jq -c '.stages[] | select(.stage == "intake") | [.measure, .score, .verdict, .held]' <<<"$output"

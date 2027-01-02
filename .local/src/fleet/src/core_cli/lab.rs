@@ -79,12 +79,17 @@ mod tests {
 
     #[test]
     fn a_splice_writes_only_a_whole_block_that_differs() {
+        use std::os::unix::fs::MetadataExt;
         let dir = fleet_base::test_util::Scratch::new("lab-splice");
         let file = dir.join("s.md");
         std::fs::write(&file, "top\n<A>\nold\n</A>\nend\n").unwrap();
         let go = |block: &str| splice_block(&file, "<A>", "</A>", block);
         assert_eq!(go("<A>\nnew\n</A>\n"), Ok("changed"));
+        // a write renames a new file into place, so an unwritten one keeps its inode
+        let inode = || file.metadata().unwrap().ino();
+        let before = inode();
         assert_eq!(go("<A>\nnew\n</A>"), Ok("same"));
+        assert_eq!(inode(), before);
         for cut in ["", "<A>\nnew\n"] {
             assert!(go(cut).unwrap_err().contains("lacks"));
         }
@@ -94,5 +99,22 @@ mod tests {
             splice_block(&file, "<B>", "</B>", "<B></B>"),
             Ok("no-marker")
         );
+    }
+
+    /// ar-2940: the write is a sibling renamed over the file, whose mode and link must survive it.
+    #[test]
+    fn a_splice_keeps_the_mode_and_the_link_and_leaves_no_temp() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = fleet_base::test_util::Scratch::new("lab-splice-link");
+        let (file, link) = (dir.join("s.md"), dir.join("link.md"));
+        std::fs::write(&file, "<A>\nold\n</A>\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        symlink(&file, &link).unwrap();
+        let go = |f: &Path| splice_block(f, "<A>", "</A>", "<A>\nnew\n</A>\n");
+        assert_eq!(go(&link), Ok("changed"));
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        assert!(go(&dir.join("gone.md")).is_err());
     }
 }

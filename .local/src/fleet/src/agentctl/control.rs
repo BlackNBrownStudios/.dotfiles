@@ -74,7 +74,7 @@ fn write_args(env: &Env, name: &str, args: &[String]) -> Result<(), String> {
 
 /// `start NAME [--no-block] [-- ARGS]`: --no-block queues the start and returns (agent-ask's held
 /// start); without it, start returns when the run ends. ARGS are this run's own (a queued job item's),
-/// read by the runner with proof_start_args and removed by its stop report. A runner holds one run at a
+/// read by the runner with `agent-core proof start-args` and removed by its stop report. A runner holds one run at a
 /// time, so a start with arguments is refused while the unit runs or a start's arguments are unread.
 pub(crate) fn start(env: &Env, args: &[String]) -> i32 {
     const USE: &str = "usage: agentctl start <name> [--no-block] [-- args...]";
