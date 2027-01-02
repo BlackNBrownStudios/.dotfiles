@@ -204,18 +204,19 @@ fn orphan_settle_by(row: &BoardRow, story: &str, done: &[Value], ingest: &std::p
 /// copy), when the item does not read, has no row or is on this one, or when the drop failed.
 fn second_story(row: &BoardRow, story: &str, done: &[Value]) -> bool {
     let (p, id) = (&row.project, &row.key);
-    let here = format!("{p}:{id}");
-    if story.is_empty() || done.iter().any(|it| key_text(it, "row") == here) {
+    // The id alone, in any case: a row that moved boards keeps its id.
+    let is_here = |at: &str| {
+        at.split_once(':')
+            .is_some_and(|(_, k)| k.eq_ignore_ascii_case(id))
+    };
+    if story.is_empty() || done.iter().any(|it| is_here(&key_text(it, "row"))) {
         return false;
     }
     let had = sys::show(story)
         .map(|it| key_text(&it, "row"))
         .unwrap_or_default();
-    // The id alone is compared: a row that moved boards keeps its id.
-    let Some((_, other)) = had.split_once(':').filter(|(_, k)| !k.is_empty()) else {
-        return false;
-    };
-    if other.eq_ignore_ascii_case(id) {
+    let named = had.split_once(':').is_some_and(|(_, k)| !k.is_empty());
+    if !named || is_here(&had) {
         return false;
     }
     let why = format!("a second story row of item {story}, which works {had}");
@@ -664,8 +665,10 @@ mod tests {
             let item = format!(r#"{{"slug":"pr-7","row":"{on}"}}"#);
             assert_eq!(run("pr-7", (0, &item), ""), (false, 0), "{on}");
         }
-        let done = r#"{"slug":"old","row":"p:ar-1"}"#;
-        assert_eq!(run("pr-7", other, done), (false, 0));
+        for on in ["p:ar-1", "q:AR-1"] {
+            let done = format!(r#"{{"slug":"old","row":"{on}"}}"#);
+            assert_eq!(run("pr-7", other, &done), (false, 0), "{on}");
+        }
     }
 
     #[test]

@@ -304,7 +304,9 @@ pub fn repoint_row(
         ));
         return said;
     };
-    if !items.iter().any(|i| i.row == row && i.slug != slug) {
+    // In any case, as a row's id is matched elsewhere (rehome_hits).
+    let works_it = |i: &Item| i.row.eq_ignore_ascii_case(row) && i.slug != slug;
+    if !items.iter().any(works_it) {
         let u = unstart_row(n, row, prof, owner, "", false, "");
         if u.ok {
             said.out.push(format!(
@@ -467,5 +469,23 @@ mod tests {
             unstart_takes(&n, &|_| false, &rows).unwrap_err(),
             ["agent-queue: taken rows not un-started: notes board --json failed"]
         );
+    }
+
+    #[test]
+    fn a_left_row_stays_started_while_another_item_names_it_in_any_case() {
+        let run = |slug: &str, row: &str| {
+            let n = Fake::new(&[]);
+            let items = [Item {
+                slug: slug.into(),
+                row: row.into(),
+                ..Item::default()
+            }];
+            let who = ("ours", "/q/running/ours.md");
+            let dir = Path::new("/q");
+            repoint_row(&n, Some(&items), dir, who, "ar:ar-9", "", "agent");
+            n.saw("unstart ar-9")
+        };
+        assert!(!run("theirs", "ar:ar-9") && !run("theirs", "ar:AR-9"));
+        assert!(run("theirs", "ar:ar-10") && run("ours", "ar:ar-9"));
     }
 }

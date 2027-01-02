@@ -296,6 +296,12 @@ fn rehome_item(ctx: &Ctx, aq: &Path, r: &Moved, item: &Value, hint: &str, short:
         format!("renumber: {slug} works {p}:{x}, now {y}, and rehome failed; run {run}")
     };
     ctx.log(true, &line);
+    // The item moved, so no retry reaches the row it left: what rehome warned of that row is said here.
+    for warn in String::from_utf8_lossy(&said).lines() {
+        if moved && warn.starts_with("agent-queue: ") {
+            ctx.log(true, &format!("renumber: {warn}"));
+        }
+    }
     i32::from(!moved)
 }
 
