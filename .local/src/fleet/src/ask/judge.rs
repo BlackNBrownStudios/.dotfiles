@@ -521,19 +521,22 @@ pub(crate) fn human_approval(ask: &Ask) -> Option<&'static str> {
 /// recommendation or stays the human's: the judge never gives one an answer of its own.
 fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
     let (rule, answer) = (v("rule"), v("answer"));
-    if human_approval(ask).is_some() {
+    let humans = || -> (String, String) {
         let kept = if rule == "takes-away" {
             rule.as_str()
         } else {
             "gate"
         };
-        return ("human".into(), kept.into());
+        ("human".into(), kept.into())
+    };
+    if human_approval(ask).is_some() {
+        return humans();
     }
     if v("answerable") != "true" {
         return ("human".into(), rule);
     }
     if ask.get("kind") == "approval" && !answer.is_empty() && answer != ask.get("recommend") {
-        ("human".into(), "gate".into())
+        humans()
     } else if !answer.is_empty() {
         (format!("answer:{}", oneline(&answer)), rule)
     } else if !ask.get("recommend").is_empty() {
@@ -872,7 +875,7 @@ mod tests {
 
     #[test]
     fn an_approval_is_the_humans_under_gate_unless_it_takes_something_away() {
-        let ask = Ask::parse("kind: approval\nrecommend: yes\n");
+        let ask = Ask::parse("kind: approval\nrecommend: yes\nhuman_yes: yes\n");
         for (rule, kept) in [
             ("takes-away", "takes-away"),
             ("fleet-scope", "gate"),
@@ -886,6 +889,9 @@ mod tests {
                 }
             };
             assert_eq!(first_call(&ask, &v), ("human".into(), kept.into()));
+            // One judged as a question is keeps the same rule when the judge's pick ("true") is not its recommendation.
+            let judged = Ask::parse("kind: approval\nrecommend: yes\n");
+            assert_eq!(first_call(&judged, &v), ("human".into(), kept.into()));
         }
     }
 
