@@ -292,7 +292,9 @@ fn failed_review_now(row: &mut Value, ahead: usize) -> Option<String> {
         return None;
     }
     let slug = row.at("item").at("slug").as_str()?.to_string();
-    let shown = crate::queue::TOOL.call(&["show", &slug, "--json"]).run();
+    let shown = fleet_store::queue::TOOL
+        .call(&["show", &slug, "--json"])
+        .run();
     failed_review(row, &slug, &shown.out)
 }
 
