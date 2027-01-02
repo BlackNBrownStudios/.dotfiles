@@ -208,9 +208,7 @@ impl Pass {
             _ => format!("the sweep failed; it runs again in {w}s unless a save comes first"),
         });
         let at = now() + w;
-        let hm = chrono::DateTime::from_timestamp(at, 0)
-            .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-            .unwrap_or_default();
+        let hm = fleet_base::clock::local_clock(at);
         self.agentctl_report(&[
             &format!("detail={}; retry {hm}", self.summary),
             &format!("next={at}"),

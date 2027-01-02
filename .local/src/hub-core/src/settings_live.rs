@@ -23,6 +23,7 @@ pub const HOLD_HOURS: [u32; 4] = [1, 4, 12, 24];
 /// The `hours` of a hold the human keeps until they release it (`agent-hold set --until released`).
 pub const UNTIL_RELEASED: &str = "released";
 /// The longest a reason runs, in characters.
+// limit(size): one line on a card, and the maxlength of the page's reason inputs
 const REASON_MAX: usize = 200;
 /// Who the page signs a reason as when none is typed.
 const DEFAULT_REASON: &str = "set from agent-web Settings";
@@ -209,7 +210,7 @@ pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
 }
 
 pub fn read(runner: &dyn Runner) -> Live {
-    read_at(runner, &Paths::from_env(), chrono::Utc::now().timestamp())
+    read_at(runner, &Paths::from_env(), agent_core::now())
 }
 
 fn reason_of(raw: &str) -> Result<String, String> {
@@ -422,18 +423,18 @@ pub fn unquarantine_argv(w: &[Watch], req: &UnquarantineReq) -> Result<Vec<Strin
 
 /// The holds in force now (`action_table`'s `hold-release` checks its target against them).
 pub fn holds_now() -> Holds {
-    holds_of(&Paths::from_env(), chrono::Utc::now().timestamp())
+    holds_of(&Paths::from_env(), agent_core::now())
 }
 
 /// Every watch now, paused and quarantined included: what a control checks its target against.
 fn watches_now() -> Result<Vec<Watch>, String> {
-    Paths::from_env().every_watch(chrono::Utc::now().timestamp())
+    Paths::from_env().every_watch(agent_core::now())
 }
 
 /// Park a red watch under its owner for a span.
 pub fn quarantine(runner: &dyn Runner, req: &QuarantineReq) -> Result<String, String> {
     let w = watches_now()?;
-    runner.run(&quarantine_argv(&w, req, chrono::Utc::now().timestamp())?)
+    runner.run(&quarantine_argv(&w, req, agent_core::now())?)
 }
 
 /// End a quarantine early.

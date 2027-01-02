@@ -13,7 +13,8 @@ carries one, deletes one, pushes a tag glob, or pushes `--tags`, `--follow-tags`
 `gh release create` (or an API release write) of a release tag not yet on origin; an API write to
 `git/refs` or `git/tags` naming a release tag; `gh workflow run cut.yml` (or `cut-<app>.yml`), or a workflow named by id
 or by a release-like display name, and an API dispatch of a cut or release workflow or of one named by id; a run of a cut script (`scripts/release/{ship,release,publish}.sh`,
-or a repo's `scripts/release.sh`, `scripts/publish.sh`); a `gh api` or curl write to `rulesets`,
+or a repo's `scripts/release.sh`, `scripts/publish.sh`), and of platform's `scripts/release/deploy.sh` in any form that
+pushes its tags; a `gh api` or curl write to `rulesets`,
 `environments` or `keys`, and an environment's `gh secret`/`gh variable` write (the ruleset
 bypass, the environments, the deploy key); a `gh variable set` or `delete`, or an API write to
 `actions/variables` (every run reads one at once, with no PR or review: `CI_POOL_SHARDS` on
@@ -22,7 +23,7 @@ workflow's `untested-reason` input). Wrappers (`timeout`, `nice`, `setsid`, `std
 walked through.
 Allowed: a re-send, `gh workflow run <release workflow> -f tag=<t>` (or `--ref <t>`) when every
 release tag it names is already on origin, `steam.yml -f run-id=<release run>` (an upload of a built tag), and
-`gh run rerun`, and a branch pushed to a new name that looks like a release tag (`HEAD:fix-v1.2-bug`), which git makes a branch when the name is a tag neither here nor on origin. `phone-release.yml` and `ios-release.yml` also need `--ref <t>` naming that same tag,
+`gh run rerun`, `deploy.sh <component> <bump> --prepare` (it stops before any tag) and any `deploy.sh ... --dry-run`, and a branch pushed to a new name that looks like a release tag (`HEAD:fix-v1.2-bug`), which git makes a branch when the name is a tag neither here nor on origin. `phone-release.yml` and `ios-release.yml` also need `--ref <t>` naming that same tag,
 since their game job refuses any other ref. A release workflow dispatch that
 names no release tag is denied, since it could only cut.
 
@@ -48,6 +49,8 @@ TAG_REF_WORKFLOWS = {"phone-release.yml", "ios-release.yml"}
 # A repo's cut workflow: the playground's cut.yml, platform's cut-<app>.yml (cut-binks.yml, bk-316).
 CUT_WORKFLOW = re.compile(r"cut(?:-[\w.-]+)?\.ya?ml")
 CUT_SCRIPTS = {("release", "ship.sh"), ("release", "release.sh"), ("release", "publish.sh"), ("scripts", "release.sh"), ("scripts", "publish.sh")}
+# platform's release script: `ship`, or a bump run without --prepare, pushes the tags (ar-13487).
+PREPARE_SCRIPT = ("release", "deploy.sh")
 GUARDED_API = re.compile(r"/(rulesets|environments|keys)(?:/|$)")
 VARIABLE_API = re.compile(r"/(?:actions|dependabot|codespaces)/variables(?:/|$)")
 DISPATCH_API = re.compile(r"/actions/workflows/([^/]+)/dispatches$")
@@ -332,15 +335,24 @@ def check_api(head, argv, cwd):
     return deny(shown, miss[1]) if miss else None
 
 
-def cut_script(argv, cwd):
-    """The cut script argv runs, directly or through a shell (`bash scripts/release/release.sh`)."""
-    cands = [argv[0]]
-    if os.path.basename(argv[0]) in FORGE.SHELLS:
-        cands += [a for a in argv[1:] if not a.startswith("-")][:1]
-    for c in cands:
-        parts = os.path.normpath(FORGE.resolve(cwd, c) or c).split(os.sep)
-        if len(parts) >= 2 and (parts[-2], parts[-1]) in CUT_SCRIPTS:
-            return c
+def check_script(argv, cwd):
+    """The deny reason when argv runs a cut script, or deploy.sh in a form that pushes tags: directly,
+    sourced, or through a shell (`bash -o errexit scripts/release/release.sh`). None otherwise."""
+    cands = [0]
+    if os.path.basename(argv[0]) in FORGE.SHELLS | {"source", "."}:
+        # a short cluster ending in o or O (`-o errexit`, `-eo pipefail`) takes the next word
+        cands += [j for j, a in enumerate(argv) if j and a[:1] not in ("-", "+")
+                  and not re.fullmatch(r"[-+][A-Za-z]*[oO]", argv[j - 1])][:1]
+    for j in cands:
+        script = tuple(os.path.normpath(FORGE.resolve(cwd, argv[j]) or argv[j]).split(os.sep)[-2:])
+        if script in CUT_SCRIPTS:
+            return deny(argv[j], "cut a release from this session")
+        if script == PREPARE_SCRIPT:
+            args = argv[j + 1 :]
+            if "--dry-run" in args or ("--prepare" in args and "ship" not in args):
+                return None
+            return deny(" ".join(argv[j:]), "push the release tags, the human's one approval: run `deploy.sh <component> "
+                        "<bump> --prepare`, which stops before any tag, and hand them `deploy.sh ship <component>`")
     return None
 
 
@@ -363,9 +375,9 @@ def check(head, argv, env, cwd):
         return deny("%s=..." % OVERRIDE_ENV, "ship past a red Tests run")
     if head in ("export", "declare", "typeset", "local") and any(a.startswith(OVERRIDE_ENV + "=") for a in argv[1:]):
         return deny("%s %s=..." % (head, OVERRIDE_ENV), "ship past a red Tests run")
-    script = cut_script(argv, cwd)
-    if script:
-        return deny(script, "cut a release from this session")
+    ran = check_script(argv, cwd)
+    if ran:
+        return ran
     if head == "git":
         d, i = FORGE.git_verb(cwd, argv)
         if i < len(argv) and argv[i] == "tag":
@@ -396,7 +408,7 @@ def check(head, argv, env, cwd):
 
 def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    cmd = hooklib.bash_command(data, ("tag", "push", "workflow", "release", "publish", "ship.sh", "api", "rulesets",
+    cmd = hooklib.bash_command(data, ("tag", "push", "workflow", "release", "publish", "ship.sh", "deploy.sh", "api", "rulesets",
                                       "environments", "keys", "deploy-key", "secret", "variable", OVERRIDE_ENV))
     return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
 

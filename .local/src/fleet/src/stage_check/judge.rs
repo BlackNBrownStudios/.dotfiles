@@ -32,7 +32,7 @@ impl Ctx {
             .map(|h| format!("{h}() {{ \"$PSC_SELF\" --helper {h} \"$@\"; }}\n"))
             .collect();
         script.push_str("eval \"$PSC_PRED\"\n");
-        fleet_base::status(
+        fleet_base::succeeds(
             Command::new("bash")
                 .args(["-uc", &script])
                 .current_dir(&self.check_dir)
@@ -53,7 +53,6 @@ impl Ctx {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
         )
-        .is_ok_and(|s| s.success())
     }
 }
 

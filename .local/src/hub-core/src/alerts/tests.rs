@@ -607,11 +607,7 @@ fn a_source_that_fails_is_an_error_line_never_an_empty_green() {
 
 #[test]
 fn history_is_the_alert_senders_pages_of_the_window_newest_first_capped() {
-    let stamp = |ago: i64| {
-        chrono::DateTime::from_timestamp(NOW - ago, 0)
-            .unwrap()
-            .to_rfc3339()
-    };
+    let stamp = |ago: i64| fleet_base::clock::utc_iso(NOW - ago);
     let mut log = String::new();
     for i in 0..(FOLD_ROWS as i64 + 3) {
         log += &format!(
@@ -1091,9 +1087,8 @@ fn the_pending_list_is_agent_notify_pending_line_by_line() {
 
 /// A page spooled `mins` minutes before `NOW`, as agent-notify writes its time.
 pub(super) fn spooled(mins: i64) -> Pending {
-    let at = chrono::DateTime::from_timestamp(NOW - mins * 60, 0).unwrap();
     Pending {
-        at: at.to_rfc3339(),
+        at: fleet_base::clock::utc_iso(NOW - mins * 60),
         priority: "high".into(),
         title: Shown::name("Sentinel: spend"),
     }

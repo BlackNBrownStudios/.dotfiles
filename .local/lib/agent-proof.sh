@@ -100,11 +100,4 @@ proof_outcome() {
 # args`), one a line. Use: mapfile -t args < <(proof_start_args "$NAME").
 proof_start_args() { _proof_core start-args "$1" || true; }
 
-# proof_runner_outcome VERDICT WORDS - proof_outcome for the runner this pass runs as
-# ($AGENTCTL_NAME, exported into every unit); outside agentctl it does nothing. For a tool that
-# is also run by hand: under agentctl a pass that declares no outcome is promoted to STALLED,
-# which trips fleet-liveness.
-proof_runner_outcome() {
-  [ -z "${AGENTCTL_NAME:-}" ] || proof_outcome "$AGENTCTL_NAME" "$1" "${2:-}"
-}
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

@@ -192,13 +192,20 @@ fn holds(r: &Value) -> Value {
     Value::Bool(within)
 }
 
+/// Whether no check holds the row: its enforcer is missing, bad or dead. It is judged wherever the
+/// row's source is, since the enforcer is a path of its own (ar-13464).
+fn unheld(r: &Value) -> bool {
+    matches!(r.at("enforcer").as_str(), Some("missing" | "bad" | "dead"))
+}
+
 /// The first of the states a derived row is in.
 fn state_name(r: &Value) -> &'static str {
     let flag = |k: &str| *r.at(k) == Value::Bool(true);
+    let unheld = unheld(r);
     let anchored = r.at("anchored");
     if *anchored == Value::Bool(false) {
         "stale"
-    } else if *anchored == Value::Null || flag("limited") {
+    } else if !unheld && (*anchored == Value::Null || flag("limited")) {
         "absent"
     } else if flag("dead") {
         "dead"
@@ -208,7 +215,7 @@ fn state_name(r: &Value) -> &'static str {
         "moved"
     } else if *r.at("layer") != EMPTY {
         "layer"
-    } else if matches!(r.at("enforcer").as_str(), Some("missing" | "bad" | "dead")) {
+    } else if unheld {
         "enforcer"
     } else {
         "ok"
@@ -402,14 +409,9 @@ fn row_problems(r: &Value, today: &str, out: &mut Vec<String>) -> R<()> {
         "layer" => out.push(format!("layer: {f}: {anchor}: {}", r.at("layer").text())),
         _ => {}
     }
-    let enforcer = r.at("enforcer");
-    if ["missing", "bad", "dead"]
-        .iter()
-        .any(|e| *enforcer == Value::Str((*e).into()))
-        && *r.at("anchored") != Value::Null
-    {
+    if unheld(r) {
         let enforced_by = r.at("enforced_by").text();
-        let why = match enforcer.as_str() {
+        let why = match r.at("enforcer").as_str() {
             Some("missing") => "names no enforced_by; give test:<path>, hook:<path>, ci:<path>, or review when only a reader holds it".to_string(),
             Some("bad") => format!("enforced_by {enforced_by} is not review, test:<path>[::<test name>], hook:<path> or ci:<path>"),
             _ => format!("enforced_by {enforced_by} does not resolve: no such file, or the test name is not in it"),
@@ -443,9 +445,14 @@ fn prose_only(states: &[Value]) -> usize {
 
 /// rules_prose_problems: the line --check fails on when the prose-only rule rows are not exactly
 /// the baseline file's last `review=N`. `baseline` is the file's text (None when unreadable) and
-/// `path` what the line calls it.
-pub fn prose_problems(states: &[Value], baseline: Option<&str>, path: &str) -> R<Option<String>> {
-    let n = prose_only(states);
+/// `path` what the line calls it. `unregistered` is how many rules have no row: each is one more.
+pub fn prose_problems(
+    states: &[Value],
+    unregistered: usize,
+    baseline: Option<&str>,
+    path: &str,
+) -> R<Option<String>> {
+    let n = prose_only(states) + unregistered;
     let base = baseline
         .into_iter()
         .flat_map(|t| t.split('\n'))
@@ -460,15 +467,16 @@ pub fn prose_problems(states: &[Value], baseline: Option<&str>, path: &str) -> R
     };
     Ok(match base {
         None if n == 0 => None,
-        None => Some(format!("prose-only: {n} rule rows name no check but review, and {path} has no review=N line")),
-        Some(b) if n > b => Some(format!("prose-only: {n} rule rows name no check but review, over the baseline {b}; give the new row a test, hook or ci enforcer")),
-        Some(b) if n < b => Some(format!("prose-only: {n} rule rows name no check but review, under the baseline {b}; lower review= in {path} to {n}")),
+        None => Some(format!("prose-only: {n} rules name no check but review, and {path} has no review=N line")),
+        Some(b) if n > b => Some(format!("prose-only: {n} rules name no check but review, over the baseline {b}; give the new rule a test, hook or ci enforcer")),
+        Some(b) if n < b => Some(format!("prose-only: {n} rules name no check but review, under the baseline {b}; lower review= in {path} to {n}")),
         Some(_) => None,
     })
 }
 
-/// rules_summary: the counts, key=value, a line each.
-pub fn summary(states: &[Value]) -> Vec<String> {
+/// rules_summary: the counts, key=value, a line each. `prose_only` is every rule no check holds: the
+/// `review` rows and the `unregistered` rules, which have no row.
+pub fn summary(states: &[Value], unregistered: usize) -> Vec<String> {
     let n = |k: &str, v: Value| states.iter().filter(|r| *r.at(k) == v).count();
     let s = |v: &str| Value::Str(v.into());
     let measured = states
@@ -494,7 +502,8 @@ pub fn summary(states: &[Value]) -> Vec<String> {
         format!("holds={}", n("holds", Value::Bool(true))),
         format!("past={}", n("holds", Value::Bool(false))),
         format!("mechanisms={}", n("form", s("mechanism"))),
-        format!("prose_only={}", prose_only(states)),
+        format!("prose_only={}", prose_only(states) + unregistered),
+        format!("unregistered={unregistered}"),
         format!("limited={limited}"),
         format!("scenarios={scenarios}"),
     ]
@@ -681,6 +690,11 @@ mod tests {
         assert_eq!(at(reg, f(Some(false), "9", false, "ok")), "stale");
         assert_eq!(at(reg, f(None, "9", false, "ok")), "absent");
         assert_eq!(
+            at(reg, f(None, "", false, "dead")),
+            "enforcer",
+            "no source here excuses no dead enforcer (ar-13464)"
+        );
+        assert_eq!(
             *row(reg, f(None, "", false, "ok")).at("dead"),
             Value::Bool(false),
             "a source not on this machine ran no measure (ar-10318)"
@@ -816,9 +830,9 @@ mod tests {
         );
         put(&mut r, "anchored", Value::Null);
         assert_eq!(
-            problems(&[r], "2026-12-08").0.len(),
-            1,
-            "an unanchored row has no enforcer to fault"
+            problems(&[r], "2026-12-08").0,
+            lines,
+            "a row whose source is not here still has its enforcer judged"
         );
     }
 
@@ -922,7 +936,7 @@ mod tests {
             v(r#"{"form":"rule","enforced_by":"test:x"}"#),
             v(r#"{"form":"mechanism","enforced_by":"review"}"#),
         ];
-        let p = |b: Option<&str>| prose_problems(&rows, b, "/b").unwrap();
+        let p = |b: Option<&str>| prose_problems(&rows, 0, b, "/b").unwrap();
         assert_eq!(p(Some("x\nreview=1\n")), None);
         assert_eq!(p(Some("review=0\nreview=1")), None, "the last line wins");
         assert!(p(Some("review=0\n"))
@@ -936,7 +950,11 @@ mod tests {
             p(Some("review=x\nreview=\n")).is_some(),
             "no number is no baseline"
         );
-        assert_eq!(prose_problems(&[], None, "/b").unwrap(), None);
+        assert_eq!(prose_problems(&[], 0, None, "/b").unwrap(), None);
+        let one_more = prose_problems(&rows, 1, Some("review=1"), "/b").unwrap();
+        assert!(one_more
+            .unwrap()
+            .contains("2 rules name no check but review, over the baseline 1"));
     }
 
     #[test]
@@ -951,8 +969,8 @@ mod tests {
             v(r#"{"confidence":"med","action":"rewrite","holds":null}"#),
         ];
         assert_eq!(
-            summary(&rows).join(" "),
-            "rules=3 invariant=1 provisional=1 confidence_high=1 confidence_med=1 confidence_low=1 keep=1 rewrite=1 drop=1 measured=2 holds=1 past=1 mechanisms=1 prose_only=1 limited=1 scenarios=1"
+            summary(&rows, 2).join(" "),
+            "rules=3 invariant=1 provisional=1 confidence_high=1 confidence_med=1 confidence_low=1 keep=1 rewrite=1 drop=1 measured=2 holds=1 past=1 mechanisms=1 prose_only=3 unregistered=2 limited=1 scenarios=1"
         );
     }
 

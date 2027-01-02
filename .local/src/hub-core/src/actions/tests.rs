@@ -36,7 +36,7 @@ fn a_search_for_an_item_id_finds_the_action_whose_shown_line_dropped_it() {
     assert_eq!(found, 1, "the search reads the line as written");
 }
 
-use chrono::FixedOffset;
+use jiff::tz::{offset, TimeZone};
 
 const SHEPHERD: &str = "## 2026-10-24 (pass 4)
 - buckets: STALLED 1, WORKING 11
@@ -87,11 +87,11 @@ not json
 "#;
 
 fn utc(s: &str) -> i64 {
-    DateTime::parse_from_rfc3339(s).unwrap().timestamp()
+    crate::fleet::ts(s).unwrap()
 }
 
-fn pst() -> FixedOffset {
-    FixedOffset::west_opt(8 * 3600).unwrap()
+fn pst() -> TimeZone {
+    TimeZone::fixed(offset(-8))
 }
 
 fn verbs(a: &[Action]) -> Vec<&str> {
@@ -512,6 +512,19 @@ not json"#;
     let g = gather(&p, a[2].at, &[]);
     assert_eq!(verbs(&g.actions), ["sweep", "added", "left"]);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_failed_run_rotated_out_of_the_live_ledger_is_still_an_action() {
+    let d = dir("rotated");
+    let p = paths(&d);
+    let run = r#"{"name":"dream","invocation":"x","started":90,"finished":100,"result":"exit-code","exit":"1","outcome":"FAILED","out":[0,0],"err":[0,0]}"#;
+    std::fs::write(&p.runs, "").unwrap();
+    std::fs::write(d.join("runs.jsonl.1"), format!("{run}\n")).unwrap();
+    let w = window(&p, 50, &[]);
+    assert_eq!(verbs(&w.actions), ["failed"], "{:?}", w.errors);
+    assert!(window(&p, 200, &[]).actions.is_empty());
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 #[test]

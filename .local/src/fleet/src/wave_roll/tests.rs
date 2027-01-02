@@ -1,5 +1,6 @@
-use super::steps::{joined, tail_line};
+use super::steps::tail_line;
 use super::{has_sheet, patch_after};
+use crate::joined;
 use crate::release_state::tags;
 use fleet_base::test_util::Scratch;
 use std::process::Command;

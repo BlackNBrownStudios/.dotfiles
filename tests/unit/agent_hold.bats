@@ -1206,7 +1206,7 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   [ ! -s "$runs" ] || fail "a set, or holds outside the store, reached the holder: $(cat "$runs")"
   "$HOLD" release dispatch
   run cat "$runs"
-  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=900 bash -c .*dispatch_release_push .* dispatch-release .*/dispatch-wake.sh hub '
+  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=900 .*/agent-core dispatch-wake release-push hub '
 }
 
 @test "the holder is asked to pull a release only once origin holds it, though the sync exits 0 either way" {
@@ -1223,12 +1223,12 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   chmod +x "$SANDBOX/bin/fleet-host-run" "$SANDBOX/bin/store-sync"
   rm "$store/holds/dispatch"
   # A sync that left its write to another: exit 0, nothing pushed.
-  run bash -c '. "$1"; dispatch_release_push hub "$2"' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh" "$store"
+  run agent-core dispatch-wake release-push hub "$store"
   assert_failure
   assert_output --partial 'hub was not asked to pull'
   [ ! -e "$calls" ] || fail "the holder pulled before the push: $(cat "$calls")"
   printf '#!/bin/sh\ncd "%s" && git -c user.name=t -c user.email=t@t commit -qam lifted && git push -q\n' "$store" > "$SANDBOX/bin/store-sync"
-  run bash -c '. "$1"; dispatch_release_push hub "$2"' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh" "$store"
+  run agent-core dispatch-wake release-push hub "$store"
   assert_success
   run cat "$calls"
   assert_output --regexp '^hub bash -c .*store-sync --store agent fresh'
@@ -1311,13 +1311,13 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
 
 # group_fleet <host>...: a roster of this machine (here) and these peers, each a store of its own under $SANDBOX/peers
 # that a `sync` call copies this one into, as store-sync does. A name in $SANDBOX/down does not answer; one in
-# $SANDBOX/late never syncs. fleet-host-run runs the stub fleet_host_run of FLEET_HOSTS_LIB.
+# $SANDBOX/late never syncs. The stub ssh answers as each peer, which its address names.
 group_fleet() {
   local p
-  export GROUP_SBX="$SANDBOX" FLEET_HOSTS_LIB="$SANDBOX/fleet-hosts.sh" HOLD FLEET_HOST=here FLEET_INVENTORY="$SANDBOX/inventory.yml"
+  export GROUP_SBX="$SANDBOX" HOLD FLEET_HOST=here FLEET_INVENTORY="$SANDBOX/inventory.yml"
   {
     printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        here:\n          fleet_place: false\n'
-    for p in "$@"; do printf '        %s:\n          ansible_host: 192.0.2.40\n' "$p"; done
+    for p in "$@"; do printf '        %s:\n          ansible_host: %s\n' "$p" "$p"; done
   } > "$FLEET_INVENTORY"
   : > "$SANDBOX/calls"; : > "$SANDBOX/down"; : > "$SANDBOX/late"
   rm -f "$SANDBOX/bin/store-sync" "$SANDBOX/bin/ask-resume"
@@ -1325,16 +1325,18 @@ group_fleet() {
     "$SANDBOX/calls" "$SANDBOX/offline" > "$SANDBOX/bin/store-sync"
   printf '#!/usr/bin/env bash\necho "ask-resume $*" >> "%s"\n[ ! -e "%s" ]\n' "$SANDBOX/calls" "$SANDBOX/noresume" > "$SANDBOX/bin/ask-resume"
   chmod +x "$SANDBOX/bin/store-sync" "$SANDBOX/bin/ask-resume"
-  cat > "$FLEET_HOSTS_LIB" <<'EOF'
-fleet_host_run() {
-  local h=$1; shift
-  ! grep -qx "$h" "$GROUP_SBX/down" || return 255
-  local how=$5 root="$GROUP_SBX/peers/$h"
-  mkdir -p "$root"
-  if [ "$how" = sync ] && ! grep -qx "$h" "$GROUP_SBX/late"; then rm -rf "$root"; cp -r "$AGENT_HOLD_DIR" "$root"; fi
-  AGENT_HOLD_DIR="$root" "$HOLD" list
-}
+  cat > "$SANDBOX/bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+h=${*: -3:1}
+! grep -qx "$h" "$GROUP_SBX/down" || exit 255
+eval "set -- ${*: -1}"
+while [[ $1 == *=* ]]; do shift; done
+how=$5 root="$GROUP_SBX/peers/$h"   # bash -c <script> group-host <how> <secs>
+mkdir -p "$root"
+if [ "$how" = sync ] && ! grep -qx "$h" "$GROUP_SBX/late"; then rm -rf "$root"; cp -r "$AGENT_HOLD_DIR" "$root"; fi
+AGENT_HOLD_DIR="$root" "$HOLD" list
 EOF
+  chmod +x "$SANDBOX/bin/ssh"
 }
 
 @test "set fleet holds each member and release fleet ends them, every machine confirmed" {

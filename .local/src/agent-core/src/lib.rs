@@ -12,11 +12,20 @@
 //! sessions, a transcript, the state document's freshness) are the fleet crate's `agent-core` bin.
 // The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
+)]
 
 pub mod account;
 pub mod admission;
 pub mod agent;
 pub mod asks;
+#[cfg(feature = "md")]
+pub mod at_gate;
 pub mod audit;
 pub mod board_count;
 pub mod board_feed;
@@ -61,6 +70,7 @@ pub mod seglog;
 pub mod send;
 pub mod session;
 pub mod settings;
+pub mod sha256;
 pub mod sheet_rows;
 pub mod shlib;
 pub mod stages;

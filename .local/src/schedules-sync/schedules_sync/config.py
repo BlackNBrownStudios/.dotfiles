@@ -63,7 +63,7 @@ KNOWN_FAILS = re.compile(r"^\s+KNOWN\s+(.+) \(\d+(?:\.\d+)?s\)$", re.M)  # resul
 # The exporter's changes feed, through the API server's Service proxy: no ingress, and the
 # kubeconfig this machine already has is the credential.
 FEED = "/api/v1/namespaces/monitoring/services/github-runner-exporter:9320/proxy/api/ci/details"
-FEED_LIMIT = 100
+FEED_LIMIT = 100  # limit(size): records in one feed page; the pager reads on from the cursor
 FEED_PAGES = 50  # a cold 24h window is ~1,500 runs; this bounds one pass at 5,000
 # gh calls a pass may spend on job detail it reads itself, newest run first; the rest waits for
 # the next pass. Live is the last day of repos outside the exporter's; backfill is older runs of
@@ -77,6 +77,13 @@ GAP_CALLS = int(os.environ.get("SCHEDULES_GAP_CALLS", "30"))
 # 47977256956 attempt 2 (65 jobs) answered 502 to every per_page=65 or 100 read, served pages of 50 and 30 (ar-2940).
 JOBS_PAGE = 30
 ATTEMPT_READS = 50  # a repo's superseded attempts read a pass: the first pass after ar-4126 met about 200 in one repo
+# When a GitHub repo's job detail is late (jobs_late): of the runs in the feed's window that ended over JOBS_LATE ago,
+# more than JOBS_LATE_MIN and JOBS_LATE_SHARE of them have no complete record. A share, not one run's age: on a good
+# day (2026-12-30, 5,431 runs) a record came 31 min after the run's end at p95 but 303 min at p99, and with the
+# exporter's job reads stopped 3 of 4 runs had none for 15 h (ar-13425).
+JOBS_LATE = timedelta(hours=1)
+JOBS_LATE_SHARE = 0.1
+JOBS_LATE_MIN = 5
 JOB_KEYS = ("id", "name", "conclusion", "runner_name", "labels", "created_at", "started_at", "completed_at")
 STEP_KEYS = ("number", "name", "conclusion", "started_at", "completed_at")
 CURL = os.environ.get("SCHEDULES_CURL", "curl")
@@ -121,4 +128,4 @@ NIGHT_TIMEOUT = timedelta(hours=12)
 WIDE_START = timedelta(minutes=30)
 PRS_ONLY = "prs-only"  # a tracker with prsOnly: the PR store reads the repo, nothing else does
 LIB_DIR = os.path.join(BIN_DIR, "..", "lib")  # .local/lib: the shared shell and Python helpers
-WAKE_LIB = os.path.join(LIB_DIR, "dispatch-wake.sh")
+AGENT_CORE = os.path.join(BIN_DIR, "agent-core")

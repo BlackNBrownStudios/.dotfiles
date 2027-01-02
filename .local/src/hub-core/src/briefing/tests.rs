@@ -284,8 +284,7 @@ fn a_night_row_cuts_its_line_and_details_and_counts_the_rest() {
 #[test]
 fn last_night_is_six_in_the_evening_before_today() {
     let t = last_night(NOW);
-    let d = Local.timestamp_opt(t, 0).single().unwrap();
-    assert_eq!(d.format("%H:%M").to_string(), "18:00");
+    assert_eq!(local_clock(t), "18:00");
     assert!(t < NOW && NOW - t <= 30 * 3600 + 3600, "{t}");
 }
 

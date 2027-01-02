@@ -9,6 +9,7 @@
 
 use crate::config::Profile;
 use agent_core::cli::Logger;
+use agent_core::day;
 use anyhow::{bail, Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -486,7 +487,7 @@ fn record(p: &Profile, moves: &[Move]) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     }
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     let rows: String = moves
         .iter()
         .map(|m| {

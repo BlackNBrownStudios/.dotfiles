@@ -25,6 +25,7 @@ The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: th
 | [release.md](release.md) | What every release is held to across repos: gates, tags and versions, proof of live, rollback, who takes each public step, per store |
 | [release-windows.md](release-windows.md) | How versions are numbered and cut, and the release window (sprint) each open version runs as |
 | [roles.md](roles.md) | What a role must have before another model may take it: a rung, a checker, a rating, a score, cross-family review, safe routes |
+| [rust-advisories.md](rust-advisories.md) | The scheduled Rust dependency advisory scan, its negative control and troubleshooting |
 | [rust.md](rust.md) | The rules for the Rust we write, each with its why and the lint or review that enforces it |
 | [settings.md](settings.md) | The settings registry, the overrides and windows `settings` lays over each default without a PR, and where the hub shows them |
 | [skills.md](skills.md) | What every skill, command and agent file holds to; `skill-drift` checks it |

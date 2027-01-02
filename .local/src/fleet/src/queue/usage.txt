@@ -123,6 +123,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       ~/.local/src/docs/planning.md: the hook JSON on stdin, a deny naming each gap on stdout (planstandard.rs)
   plan-approved   the Claude hook on an approved ExitPlanMode: a line in the plans store's approved.jsonl, the chain of a plan with more than
       one open phase filed (add --plan), an epic: new proposed (planapproved.rs)
+  plan-epic-answer <plan> <project> <ask id>   the resume of the ask add --plan posts for a plan whose epic: new was never
+      proposed: approve files the epic, writes the approved.jsonl line and queues the phases; drop leaves it (planepicanswer.rs)
   codex-stop      the Codex Stop hook: the hook JSON on stdin; a fleet run whose $AGENT_QUEUE_ITEM is running with no PR, no
       pending ask filed for it and this thread among its sessions gets one block naming how to close it (codexstop.rs)
   first-edit      the Claude PreToolUse hook on the edit tools: the hook JSON on stdin; an attended session with no queue item
@@ -168,7 +170,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       UNRATED_ENDS one is not the model's doing, so the run's model-lane outcome is filed unrated, that end its cause.
       A failed close with no --end and no end_reason on the item records `failed`, so every failed run says how it ended (ar-8501, ar-9764); `stopped` is reap's, a run that ended without closing its item (ar-11268).
       --cause (a requeue) tells the run's outcome why it went back, one of MOVE_CAUSES (lib/end-reasons.sh); an
-      UNRATED_CAUSES one (a green PR handed to a lander, a lost host) files it unrated. Every outcome carries a cause.
+      UNRATED_CAUSES one (a green PR handed to a lander, a conflict that came after the run ended, a lost host) files it unrated. Every outcome carries a cause.
       A started item's requeue records requeue_cause: (--cause, else deferred behind an at: hold still ahead or an open after:, else --end, else hand from the human, else unclassed,
       the counted defect) and appends requeue/<class>@<UTC> to its backs: (fleet-bench repeat_start_share, ar-12393).
       A close stamps the item's landing verdict, outcome: landed, no-pr, unrated, failed or cancelled (fleet src/queue/outcome.rs),

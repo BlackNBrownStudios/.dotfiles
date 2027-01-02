@@ -1,6 +1,8 @@
 use super::*;
 use agent_core::day::{self, Day};
 
+const NOON: Time = jiff::civil::time(12, 0, 0, 0);
+
 fn sprint(dir: &Path, cur: V) -> Option<Sprint> {
     tasks(dir, cur).map(|ts| sprint_of(&ts))
 }
@@ -231,7 +233,7 @@ fn a_sprint_lock_replaces_the_snapshot_with_what_fits_its_hours() {
     // per week is 0.3, which rounds up to 1 with no float error.
     assert_eq!(sprint_capacity(&dir, 32 * 60), 4);
     assert_eq!(sprint_capacity(&dir, 144), 1);
-    let now = today.and_hms_opt(12, 0, 0).unwrap();
+    let now = day::at(today, NOON);
     let l = lock_sprint(&dir, "demo", (0, 2, 0), now, 32 * 60, &ix).unwrap();
     assert_eq!((l.rows, l.capacity, l.replaced), (2, 4, before));
     // `heavy` (8) is urgent and did not fit.
@@ -244,22 +246,22 @@ fn a_sprint_lock_replaces_the_snapshot_with_what_fits_its_hours() {
     // The stats JSON says a sprint runs: the open window carries the lock moment.
     assert_eq!(
         open(&dir, (0, 2, 0), &ix).unwrap().locked,
-        Some(now.format(CUT_FORMAT).to_string())
+        Some(now.strftime(CUT_FORMAT).to_string())
     );
     let mut keys: Vec<String> = snap.keys.into_iter().collect();
     keys.sort();
     assert_eq!(keys, ["db-44", "db-48"]);
-    let cut = now + chrono::Duration::hours(32);
+    let cut = now + SignedDuration::from_hours(32);
     assert_eq!(snap.cut, Some(cut));
     let note = fs::read_to_string(sprint_path(&dir, (0, 2, 0))).unwrap();
     assert_eq!(note.matches(&format!("## {COMMITTED}")).count(), 1);
     assert!(
-        note.contains(&format!("cut={}", cut.format(CUT_FORMAT))),
+        note.contains(&format!("cut={}", cut.strftime(CUT_FORMAT))),
         "{note}"
     );
-    // A zero-minute or over-long sprint is refused, and the snapshot stays.
+    // A zero-minute sprint, or one that cuts past the calendar, is refused, and the snapshot stays.
     assert!(lock_sprint(&dir, "demo", (0, 2, 0), now, 0, &ix).is_err());
-    assert!(lock_sprint(&dir, "demo", (0, 2, 0), now, MAX_SPRINT_MINUTES + 1, &ix).is_err());
+    assert!(lock_sprint(&dir, "demo", (0, 2, 0), now, u32::MAX, &ix).is_err());
     assert_eq!(read(&dir, (0, 2, 0)).unwrap().keys.len(), 2);
     let _ = fs::remove_dir_all(&dir);
     // A project that shipped nothing has no capacity: the lock is refused, the week kept.
@@ -290,7 +292,7 @@ fn a_lock_runs_any_project_as_a_sprint() {
     let dir = project("sprint-lock", "", "", &board);
     let v = (0, 2, 0);
     let ix = Index::of(&dir, Some(v));
-    let now = today.and_hms_opt(12, 0, 0).unwrap();
+    let now = day::at(today, NOON);
     // NEGATIVE CONTROL: a window recorded at a cut is no sprint on a project off focus.
     record(&dir, "demo", v, today, None, &ix).unwrap();
     assert!(!lock_runs(&dir, now));
@@ -344,7 +346,7 @@ fn a_sprint_lock_ranks_the_cut_epics_rows_before_requested() {
     assert!(ix.blocks_release(&row("db-88"), (0, 3, 0)));
     // 21 shipped over the week: 16 hours hold 2.
     assert_eq!(sprint_capacity(&dir, 16 * 60), 2);
-    let now = today.and_hms_opt(12, 0, 0).unwrap();
+    let now = day::at(today, NOON);
     let l = lock_sprint(&dir, "demo", (0, 2, 0), now, 16 * 60, &ix).unwrap();
     assert_eq!(l.rows, 2);
     // NEGATIVE CONTROL: ranked as before, `asked for` (#requested) took the first slot.
@@ -373,7 +375,7 @@ fn a_queued_sprint_starts_at_the_open_cut_and_opens_on_the_roll() {
         );
     let dir = project("queue", "", "", &board);
     let (open, next) = ((0, 2, 0), (0, 2, 1));
-    let now = today.and_hms_opt(12, 0, 0).unwrap();
+    let now = day::at(today, NOON);
     // NEGATIVE CONTROL: nothing to queue behind before the open window is locked.
     assert!(queue_sprint(&dir, "demo", open, None, now, 24 * 60).is_err());
     let o = lock_sprint(
@@ -387,13 +389,13 @@ fn a_queued_sprint_starts_at_the_open_cut_and_opens_on_the_roll() {
     .unwrap();
     let q = queue_sprint(&dir, "demo", open, None, now, 24 * 60).unwrap();
     assert_eq!((q.version, q.start), (next, o.cut));
-    assert_eq!(q.cut, o.cut + chrono::Duration::hours(24));
+    assert_eq!(q.cut, o.cut + SignedDuration::from_hours(24));
     let snap = read(&dir, next).unwrap();
     assert_eq!(
         (snap.start, snap.locked, snap.cut),
         (Some(o.cut), Some(now), Some(q.cut))
     );
-    assert_eq!(snap.opened, o.cut.date());
+    assert_eq!(snap.opened, day::of(o.cut));
     // Only #v0.2.1 rows, and db-73 still waits on db-75, which the open sprint left out.
     let mut keys: Vec<String> = snap.keys.into_iter().collect();
     keys.sort();
@@ -410,7 +412,7 @@ fn a_queued_sprint_starts_at_the_open_cut_and_opens_on_the_roll() {
     assert!(!frame(&dir, open).unwrap().queued);
     let s = sprint_of(&tasks(&dir, next).unwrap());
     let line = sprint_line("demo", "v0.2.1", s, (&f, None), today);
-    let from = o.cut.format("%H:%M").to_string();
+    let from = o.cut.strftime("%H:%M").to_string();
     assert!(
         line.contains(", queued from ") && line.ends_with(&from),
         "{line}"
@@ -437,13 +439,13 @@ fn a_queued_sprint_starts_at_the_open_cut_and_opens_on_the_roll() {
     // NEGATIVE CONTROL: a roll on time keeps the locked cut.
     assert_eq!(open_queued(&dir, next, o.cut).unwrap(), Some(q.cut));
     // A roll 36 hours late keeps the 24-hour length: start and cut move to the roll.
-    let late = o.cut + chrono::Duration::hours(36);
-    let moved = late + chrono::Duration::hours(24);
+    let late = o.cut + SignedDuration::from_hours(36);
+    let moved = late + SignedDuration::from_hours(24);
     assert_eq!(open_queued(&dir, next, late).unwrap(), Some(moved));
     let snap = read(&dir, next).unwrap();
     assert_eq!(
         (snap.start, snap.cut, snap.due),
-        (Some(late), Some(moved), Some(moved.date()))
+        (Some(late), Some(moved), Some(day::of(moved)))
     );
     assert_eq!(snap.keys.len(), 2);
     // An open window with no start= is not a queued one.
@@ -467,7 +469,7 @@ fn queued_sprints_chain_one_behind_another() {
     );
     let dir = project("chain", "", "", &board);
     let (open, second, third) = ((0, 2, 0), (0, 2, 1), (0, 2, 2));
-    let now = today.and_hms_opt(12, 0, 0).unwrap();
+    let now = day::at(today, NOON);
     let o = lock_sprint(
         &dir,
         "demo",
@@ -483,7 +485,7 @@ fn queued_sprints_chain_one_behind_another() {
     assert_eq!((q2.version, q2.start), (second, o.cut));
     let q3 = queue_sprint(&dir, "demo", open, None, now, 24 * 60).unwrap();
     assert_eq!((q3.version, q3.start), (third, q2.cut));
-    assert_eq!(q3.cut, q2.cut + chrono::Duration::hours(24));
+    assert_eq!(q3.cut, q2.cut + SignedDuration::from_hours(24));
     assert_eq!(queued_chain(&dir, open), [second, third]);
     // dc-83 waits on dc-81, which the second window committed, so it is in.
     let mut keys: Vec<String> = read(&dir, third).unwrap().keys.into_iter().collect();
@@ -498,7 +500,7 @@ fn queued_sprints_chain_one_behind_another() {
     let s3 = read(&dir, third).unwrap();
     assert_eq!(
         (s3.start, s3.cut),
-        (Some(r2.cut), Some(r2.cut + chrono::Duration::hours(24)))
+        (Some(r2.cut), Some(r2.cut + SignedDuration::from_hours(24)))
     );
     assert_eq!(s3.keys.len(), 2);
     // Refused: the open version itself, one past the chain's end, and a patch-0 version.
@@ -1011,7 +1013,7 @@ fn a_sprint_line_reads_project_version_count_cut_build_and_carried() {
     };
     let cut = |at: &str, build| {
         Some(Cut {
-            at: day(&at[..10]).and_hms_opt(14, 0, 0).unwrap(),
+            at: day::at(day(&at[..10]), jiff::civil::time(14, 0, 0, 0)),
             build,
         })
     };

@@ -160,6 +160,7 @@ impl Row for Alert {
     ];
     const STATES: &'static [&'static str] = &["all", "trip", "error", "no owner", ALERTMANAGER];
     const FACETS: &'static [&'static str] = &["sev", "project", "system", "source", "state"];
+    const KEY: &'static [&'static str] = &["project", "what", "source"];
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["sev", "since", "state"];
     const STATUS: &'static str = "state";
@@ -247,6 +248,7 @@ impl Row for Watch {
     const STATES: &'static [&'static str] =
         &["all", "trip", "error", "new", "ok", "quarantined", "paused"];
     const FACETS: &'static [&'static str] = &["severity", "project", "system"];
+    const KEY: &'static [&'static str] = &["name"];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "since"];
     const STATUS: &'static str = "state";
@@ -399,6 +401,7 @@ impl Row for Pending {
     const COLUMNS: &'static [&'static str] = &["at", "priority", "title"];
     const STATES: &'static [&'static str] = &["all", "page", "clear"];
     const FACETS: &'static [&'static str] = &["priority"];
+    const KEY: &'static [&'static str] = &["at", "title"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["at", "priority"];

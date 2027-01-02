@@ -156,7 +156,7 @@ roster_of() {
   assert_line 'worktrees_gc_dark=?'
   run "$SUBJECT" kpi --check worktrees_held
   assert_failure 2
-  assert_output --partial 'fleet_hosts read no roster'
+  assert_output --partial 'hosts list` read no roster'
 }
 
 @test "kpi: worktrees_held_over_7d trips --check past its fixed bar" {

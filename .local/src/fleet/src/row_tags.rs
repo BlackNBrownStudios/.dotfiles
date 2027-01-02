@@ -52,7 +52,7 @@ pub fn size_word(word: &str) -> &'static str {
 }
 
 /// Whether a queue item's `tags` make its PR the human's to approve whatever its `pr_owner`: a
-/// `legal-pr` or `auth-pr` item, as fleet-dispatch's human_approves_pr (adopt.sh) reads it.
+/// `legal-pr` or `auth-pr` item, as fleet-dispatch's human_approves_pr reads it.
 pub fn human_approves(tags: &str) -> bool {
     tags.split_whitespace()
         .any(|t| t == "legal-pr" || t == "auth-pr")

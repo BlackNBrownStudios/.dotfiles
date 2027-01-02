@@ -1,5 +1,4 @@
-//! `wt new`'s slots and locks. Ported from worktree-rows.sh's wt_lock, wt_slot_take, wt_slot_drop,
-//! wt_slot_claimed, wt_slot_candidates and wt_next_slot (P7c, ar-12271).
+//! `wt new`'s slots and locks.
 //!
 //! A lock and a slot claim are each a symlink whose target is the holder's pid: `symlink` is atomic and
 //! carries the pid in the same step, where create-then-write leaves a window with a lock and no owner.
@@ -46,8 +45,7 @@ fn alive(pid: &str) -> bool {
     }
     !pid.is_empty()
         && pid.bytes().all(|b| b.is_ascii_digit())
-        && fleet_base::status(std::process::Command::new("kill").args(["-0", pid]))
-            .is_ok_and(|s| s.success())
+        && fleet_base::succeeds(std::process::Command::new("kill").args(["-0", pid]))
 }
 
 fn holder(link: &Path) -> String {

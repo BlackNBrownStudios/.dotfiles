@@ -114,7 +114,7 @@ impl ProcMap {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn geteuid() -> u32;
 }
 

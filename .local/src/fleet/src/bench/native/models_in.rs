@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// The fields models_json reads of a done item: each item is cut to them before it is held.
-pub(super) const ITEM_FIELDS: [&str; 14] = [
+pub(super) const ITEM_FIELDS: [&str; 15] = [
     "slug",
     "model",
     "harness",
@@ -28,6 +28,7 @@ pub(super) const ITEM_FIELDS: [&str; 14] = [
     "pr",
     "prs",
     "canary",
+    "factory",
 ];
 
 /// What one models report is asked for: the window, the split and where its sessions come from.

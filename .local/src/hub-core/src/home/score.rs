@@ -20,7 +20,7 @@ pub struct Score {
     pub value: i64,
     /// What it holds, in words: "session, 3 phases, 2 queued", empty when nothing.
     pub holds: Shown,
-    /// The idle epic this ask holds: its id and idle hours (`epics::idle_asks`). Such an ask holds
+    /// The idle epic this ask holds: its id and idle hours (`signals::join`'s `epic_holds`). Such an ask holds
     /// work, so it cannot wait (`Need::can_wait`) and pages once.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub epic: Option<(String, u64)>,

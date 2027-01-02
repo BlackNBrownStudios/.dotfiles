@@ -10,7 +10,7 @@ use crate::app_status::Incident;
 use crate::release_graph::Shipment;
 use crate::release_page::Cut;
 use crate::releases::{self, AppBuild, Release};
-use crate::table::{phone_table, PhoneTable, Row, Val};
+use crate::table::{phone_table, PhoneTable, Row, Sum, Val};
 use crate::version_page::{self, AppRelease};
 
 /// The Releases lists' phone layouts; table::phone_tables lists them with every other table's.
@@ -33,6 +33,7 @@ impl Row for Release {
         &["channel", "id", "live", "pinned", "status", "where"];
     const STATES: &'static [&'static str] = &["all", "attention", "ok"];
     const FACETS: &'static [&'static str] = &["channel", "status"];
+    const KEY: &'static [&'static str] = &["channel", "id"];
     const LEAD: &'static str = "channel";
     const GLANCE: &'static [&'static str] = &["live", "status", "where"];
     const STATUS: &'static str = "status";
@@ -71,6 +72,7 @@ impl Row for Shipment {
     const COLUMNS: &'static [&'static str] = &["tag", "at", "prev", "reached", "prs", "rows"];
     const STATES: &'static [&'static str] = &["all", "reached", "not reached"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["tag"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "tag";
     const GLANCE: &'static [&'static str] = &["at", "reached"];
@@ -119,6 +121,7 @@ impl Row for AppBuild {
     const COLUMNS: &'static [&'static str] = &["tag", "workflow", "state", "started", "ended"];
     const STATES: &'static [&'static str] = &["all", "running", "failed"];
     const FACETS: &'static [&'static str] = &["workflow", "state"];
+    const KEY: &'static [&'static str] = &["tag", "workflow", "started"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "tag";
     const GLANCE: &'static [&'static str] = &["state", "started"];
@@ -174,6 +177,7 @@ impl Row for Flag<'_> {
     /// `by pr` is a flag the page cannot flip (its value is not a yes or no).
     const STATES: &'static [&'static str] = &["all", "on", "off", "by pr"];
     const FACETS: &'static [&'static str] = &["app"];
+    const KEY: &'static [&'static str] = &["app", "name"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["value"];
@@ -209,6 +213,7 @@ impl Row for Cut {
         "all", "red", "running", "queued", "green", "other", "no runs",
     ];
     const FACETS: &'static [&'static str] = &["app", "state"];
+    const KEY: &'static [&'static str] = &["app", "tag"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "tag";
     const GLANCE: &'static [&'static str] = &["at", "state", "wall"];
@@ -250,6 +255,7 @@ impl Row for version_page::Row {
         &["id", "title", "state", "priority", "assignee", "prs"];
     const STATES: &'static [&'static str] = &["all", "open", "doing", "done", "dropped"];
     const FACETS: &'static [&'static str] = &["state", "priority", "assignee"];
+    const KEY: &'static [&'static str] = &["id"];
     const HIDE_EMPTY: bool = true;
     const PIN: &'static str = "id";
     const LEAD: &'static str = "title";
@@ -285,6 +291,8 @@ impl Row for AppRelease {
     const COLUMNS: &'static [&'static str] = &["app", "tag", "state", "reached", "fixing", "cuts"];
     const STATES: &'static [&'static str] = &["all", "attention", "ok"];
     const FACETS: &'static [&'static str] = &["state"];
+    const KEY: &'static [&'static str] = &["app"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("cuts", Sum::Count)];
     const LEAD: &'static str = "app";
     const GLANCE: &'static [&'static str] = &["tag", "state"];
     const STATUS: &'static str = "state";
@@ -315,6 +323,8 @@ impl Row for Incident {
     const COLUMNS: &'static [&'static str] = &["check", "from", "to", "fails"];
     const STATES: &'static [&'static str] = &["all", "ongoing", "ended"];
     const FACETS: &'static [&'static str] = &["check"];
+    const KEY: &'static [&'static str] = &["check", "from"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("fails", Sum::Count)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "check";
     const GLANCE: &'static [&'static str] = &["from", "to"];

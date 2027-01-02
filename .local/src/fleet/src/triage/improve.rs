@@ -7,10 +7,10 @@ use crate::bench::vals::s;
 use fleet_base::json::{self, Value};
 
 /// Never picked. board_days and board_open: a session whose job is shrinking the board would delete
-/// rows the human filled on purpose. systems_no_skill is report-only, as a system with no skill yet is
+/// rows the human filled on purpose. dry_room_h: one whose job is filling the room would invent work. systems_no_skill is report-only, as a system with no skill yet is
 /// a gap to read, not a red. The churn_* rows are report-only too: a row filed to bring runtime merges
 /// down is itself runtime churn, and the runtime-churn watch is what reports them.
-const NEVER: [&str; 3] = ["board_days", "board_open", "systems_no_skill"];
+const NEVER: [&str; 4] = ["board_days", "board_open", "dry_room_h", "systems_no_skill"];
 
 /// The KPI furthest past its threshold that no live claim and no outbox line (`waiting`) owns, as
 /// {kpi, value, threshold, bound, last}; None when none is.

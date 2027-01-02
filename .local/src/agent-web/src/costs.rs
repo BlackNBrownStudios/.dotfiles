@@ -108,7 +108,7 @@ fn kept(c: &Costs) -> bool {
 /// The one kept read, the tab's and the Overview's Costs card's.
 pub async fn read() -> Result<Arc<Costs>, String> {
     let read = off(|| {
-        let now = chrono::Utc::now().timestamp();
+        let now = agent_core::now();
         costs::read(&System, &costs::Paths::from_env(), now)
     });
     LAST.get_if((), read, kept).await
@@ -154,9 +154,8 @@ fn board(c: &Costs, q: &CostsQuery, all: &HashMap<String, String>) -> Board {
         page_rows("table"),
     );
     b.rows = rows.into_iter().cloned().collect();
-    // Section rows link nothing, so the cut cells need no new `links`.
     if let Some(t) = b.sections.table.as_mut() {
-        t.pager = table::page_of(&mut b.sections.rows, sec.page(), page_rows("sections"));
+        t.cut(&mut b.sections.rows, sec.page(), page_rows("sections"));
     }
     b.consumers = costs::consumers(c, Keys::of(all, "c"));
     b.budget.view(Keys::of(all, "b"), page_rows("budget"));
@@ -226,6 +225,12 @@ mod tests {
         let s = b.sections.table.as_ref().unwrap();
         assert_eq!((b.sections.rows.len(), s.shown), (2, sper + 2));
         assert_eq!(s.pager.map(|p| p.page), Some(2));
+        let keys: Vec<_> = s.picks.rows.iter().map(|p| p.key.clone()).collect();
+        assert_eq!(
+            keys,
+            [format!("s{sper}"), format!("s{}", sper + 1)],
+            "a box for each row sent"
+        );
         let first = board(
             &c,
             &CostsQuery {

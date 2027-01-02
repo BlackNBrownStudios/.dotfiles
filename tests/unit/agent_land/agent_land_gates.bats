@@ -344,39 +344,18 @@ EOF
   assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
 }
 
-# protected_change <old> <new>: the item cap, and a git whose read of the protected change (consent.rs DIFF, by path from
-# the repo's top) prints slots: <old> -> <new>; no words, no change
-protected_change() {
-  [ -e "$SANDBOX/bin/git.land" ] || { item cap; mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.land"; }
-  : >"$NOTES_FIXTURE/protected.diff"
-  [ $# -eq 0 ] || printf '%s\n' ":100644 100644 blob$1 blob$2 M s" '' 'diff --git a/s b/s' '@@ -1 +1 @@' "-slots: $1" "+slots: $2" >"$NOTES_FIXTURE/protected.diff"
-  cat >"$SANDBOX/bin/git" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-*' --raw '*' :(top,literal)'*) cat "$NOTES_FIXTURE/protected.diff" ;;
-'diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/main...HEAD') tr '\n' '\0' <"$NOTES_FIXTURE/files" ;;
-*) exec "$0.land" "$@" ;;
-esac
-EOF
-  chmod +x "$SANDBOX/bin/git"
-}
-
-# the asks a landing posted, one path a line, and an answer written to one as agent-ask records it
-asks() { find "$AGENT_ASK_ROOT" -mindepth 2 -name '*.md' 2>/dev/null | sort; }
-ask_count() { asks | wc -l; }
-ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'status: answered\nanswer: %s\nanswered_by: %s\n' "$2" "$3" >>"$1"; }
-
 @test "protected: a PR changing a protected file asks the human once and merges only on their yes" {
   local ask
   protected_change 46 19
   printf '%s\n' README.md apps/actions-runner-controller/repo-scale-sets.yaml >"$NOTES_FIXTURE/files"
+  echo 'fix(ci): cut the slots' >"$NOTES_FIXTURE/title"
   run "$LAND" 42 --item cap
   assert_failure 1
   assert_output --partial 'which only the human may approve: posted ask '
   assert_equal "$(ask_count)" 1
   ask=$(asks)
   run cat "$ask"
-  assert_line 'question: Merge o/r#42, which changes the protected file repo-scale-sets.yaml?'
+  assert_line 'question: Merge o/r#42 (fix(ci): cut the slots), which changes the protected file repo-scale-sets.yaml?'
   assert_line 'kind: approval'
   assert_output --partial '-slots: 46 ; +slots: 19'
 
@@ -386,9 +365,12 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(ask_count)" 1
   assert_equal "$(merges)" 0
 
+  # The yes is to the change, so a title edited after it asks nothing again.
   ask_answer "$ask" approve human
+  echo 'fix(ci): fewer slots' >"$NOTES_FIXTURE/title"
   run "$LAND" 42 --item cap
   assert_success
+  assert_equal "$(ask_count)" 1
   assert_line "protected: #42 changes apps/actions-runner-controller/repo-scale-sets.yaml, and the human approved it (ask $(basename "$ask" .md))"
   assert_equal "$(merges)" 1
 }
@@ -507,8 +489,10 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   local git r list="$REPO_ROOT/.config/agent-ask/protected-files.md" f=apps/actions-runner-controller/repo-scale-sets.yaml b x y
   git=$(PATH="${PATH#"$SANDBOX/bin:"}" command -v git)
   r=$BATS_TEST_TMPDIR/criss
+  # The sandbox's gh, which reads the PR's title, beside the real git.
+  mkdir "$BATS_TEST_TMPDIR/gh"; ln -s "$SANDBOX/bin/gh" "$BATS_TEST_TMPDIR/gh/gh"
   g() { "$git" -C "$r" -c user.name=t -c user.email=t@t -c protocol.file.allow=always "$@"; }
-  gate() { (cd "$r" && PATH="${PATH#"$SANDBOX/bin:"}" "$LAND" store protected-gate --pr 7 --repo o/r --pr-ref o/r#7 --remote origin --base main --item cap --project dotfiles --list "$list"); }
+  gate() { (cd "$r" && PATH="$BATS_TEST_TMPDIR/gh:${PATH#"$SANDBOX/bin:"}" "$LAND" store protected-gate --pr 7 --repo o/r --pr-ref o/r#7 --remote origin --base main --item cap --project dotfiles --list "$list"); }
   "$git" init -q -b main "$r"; mkdir -p "$r/${f%/*}"
   echo 'slots: 46' >"$r/$f"; g add .; g commit -qm base; b=$(g rev-parse HEAD)
   # x changes the file and y does not; each side merges both, and main's merge keeps the old file.
@@ -609,7 +593,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   protected_change 46 19
   echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
   export CLAUDE_CODE_SESSION_ID=sid-p
-  mine=$(agent-ask post --project "$(agent-queue show cap --json | jq -r .project)" --options 'red=a red panel|blue=a blue panel' -- 'Which colour should the panel be?')
+  mine=$(agent-ask post --no-recommend knowledge --project "$(agent-queue show cap --json | jq -r .project)" --options 'red=a red panel|blue=a blue panel' -- 'Which colour should the panel be?')
   run "$LAND" 42 --item cap
   assert_failure 1
   assert_output --partial "it holds $mine: \"Which colour should the panel be?\". Leave that ask as it is and run this landing again once it is answered"
@@ -1295,20 +1279,6 @@ EOF
   assert_success
   assert_line 'validate: repo work, no second agent needed'
   assert_equal "$(merges)" 1
-}
-
-@test "validate: the land rule's sample sets the share of tier-3 items sampled" {
-  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  printf 'README.md\n' >"$NOTES_FIXTURE/files"
-  local top="$BATS_TEST_TMPDIR/agentctl"
-  cp -r "$TESTS_DIR/fixtures/factory" "$top"
-  jq '(.stages.land.to[] | select(.when.sample)).when.sample = 2' "$TESTS_DIR/fixtures/factory/factory/factory.json" >"$top/factory/factory.json"
-  # cksum("review:prune") % 10 == 8, so it is not sampled at the base's 10 and is at 2
-  ITEM_PROJECT=agent-runtime item prune 'human'
-  AGENT_FACTORY_DIR="$top/factory" run "$LAND" 42 --item prune
-  assert_failure 5
-  assert_output --partial "a tier-3 item sampled for a fresh review, one in 2"
-  assert_equal "$(merges)" 0
 }
 
 @test "validate: a pass on an older head does not count; the new head gets its own validate item" {

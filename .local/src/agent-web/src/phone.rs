@@ -35,9 +35,9 @@ use crate::{auth, bad, signed_in, widget, ApiResult, Shared};
 /// The audit actor of a request the HA token opened (a login names a session's).
 pub const TOKEN_ACTOR: &str = "ha-token";
 /// The longest item text or line one request takes, in bytes: a checkbox line, not a note.
-const TEXT_MAX: usize = 1024;
+const TEXT_MAX: usize = 1024; // limit(size): one checkbox line; no work waits on it
 /// The longest `line` naming an existing item: a hand-written item may be longer than `TEXT_MAX`.
-const SELECTOR_MAX: usize = 16 * 1024;
+const SELECTOR_MAX: usize = 16 * 1024; // limit(size): one line passed as an argument
 /// The longest a `notes` run may take. A hung CLI answers a 502 instead of holding the request.
 const RUN_MAX: Duration = Duration::from_secs(10);
 /// What `notes phone` exits with when no line matches.

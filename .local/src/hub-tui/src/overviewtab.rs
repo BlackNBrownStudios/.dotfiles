@@ -192,6 +192,7 @@ mod tests {
             question: Shown::name(q),
             level,
             parts: Shown::notes(parts),
+            lead: Default::default(),
         };
         Vitals {
             head: Shown::sub("1 of 2 off target"),

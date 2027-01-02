@@ -37,7 +37,7 @@ fn cards(recall: &str, args: &[&str], out: &Path) -> bool {
     };
     let mut cmd = Command::new(recall);
     cmd.arg("cards").args(args).stdout(f).stderr(Stdio::null());
-    fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut cmd)
 }
 
 /// Build the index whole (`rebuild`, or none yet), else card only what changed since its newest

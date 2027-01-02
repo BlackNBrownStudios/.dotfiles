@@ -76,7 +76,7 @@ pub struct Cfg<'a> {
     pub parked: &'a str,
     /// The two checkouts stow deploys (PUB, PRIV).
     pub checkouts: [&'a str; 2],
-    /// fleet-hosts.sh's _FH_PANEL_SECS, the worker walk's.
+    /// hosts.rs's PANEL_SECS, the worker walk's.
     pub panel_secs: &'a str,
     /// FLEET_SHARED_RED_OWN.
     pub shared_own: &'a str,
@@ -107,6 +107,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
         panel: &src.panel_rows,
         off: &src.off,
         asks: AskPass::read(Path::new(p.cache)),
+        consent: crate::ask::consent::waiting(Path::new(cfg.asks)),
         qblind: src.qblind,
         now,
         home: &home,
@@ -704,7 +705,8 @@ mod tests {
             oid: "abc",
             chain: "",
             islugs: "a",
-            health: "GREEN",
+            consent: "-",
+            base_reds: &[],
         };
         let wait = landing::pr_wait(&q.row("a"), &pr, "", &base, std::path::Path::new("/none"));
         assert_eq!(wait, "failed validate-a-1");

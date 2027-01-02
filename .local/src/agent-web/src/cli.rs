@@ -25,11 +25,11 @@ pub enum Outcome<T> {
     Failed(Failure),
 }
 
-/// Text a page may write: CRLF folded, at most `max` bytes, and no control character but
-/// newline and tab, so the page cannot write anything a hand edit could not.
-pub fn plain_text(t: &str, max: usize) -> Option<String> {
+/// Text a page may write: CRLF folded, and no control character but newline and tab, so
+/// the page cannot write anything a hand edit could not.
+pub fn plain_text(t: &str) -> Option<String> {
     let t = t.replace("\r\n", "\n");
-    (t.len() <= max && !t.chars().any(|c| c.is_control() && c != '\n' && c != '\t')).then_some(t)
+    (!t.chars().any(|c| c.is_control() && c != '\n' && c != '\t')).then_some(t)
 }
 
 /// A base is the hex hash the page last read.
@@ -108,13 +108,12 @@ mod tests {
     }
 
     #[test]
-    fn the_text_is_plain_lines_under_the_cap() {
-        assert_eq!(plain_text("a\r\nb\tc\n", 64).unwrap(), "a\nb\tc\n");
+    fn the_text_is_plain_lines() {
+        assert_eq!(plain_text("a\r\nb\tc\n").unwrap(), "a\nb\tc\n");
         assert!(
-            plain_text("a\u{1b}[2J", 64).is_none(),
+            plain_text("a\u{1b}[2J").is_none(),
             "an escape is not a line"
         );
-        assert!(plain_text(&"x".repeat(65), 64).is_none());
         assert!(is_base("00ff") && !is_base("") && !is_base("zz") && !is_base("a b"));
     }
 

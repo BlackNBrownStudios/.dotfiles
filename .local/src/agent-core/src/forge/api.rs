@@ -6,7 +6,6 @@
 use crate::truthy;
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -14,6 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::remote::Hosts;
+use super::token::Sources;
 use super::{repo_host, repo_path, PAGE};
 
 /// Tries of a call the proxy refuses (a plain-text 403) when `SO_FORGEJO_GATE_TRIES` does not name
@@ -118,17 +118,9 @@ impl Net for Curl {
 }
 
 /// May the token go to `repo`'s host, and which token: `have` (a token the caller already read)
-/// when it is not empty, else what `bin` (forgejo-token) prints, asked with
-/// `rbw` and `entry` as its rbw seams. rc 2: the host is not listed, nothing is read. rc 1: no
-/// token, and why (forgejo-token's reason names every source it tried).
-pub fn auth(
-    repo: &str,
-    hosts: &Hosts,
-    have: &str,
-    bin: &Path,
-    rbw: &str,
-    entry: &str,
-) -> Result<String, Fail> {
+/// when it is not empty, else the one `src` reads. rc 2: the host is not listed, nothing is read.
+/// rc 1: no token, and why (the reason names every source tried).
+pub fn auth(repo: &str, hosts: &Hosts, have: &str, src: &Sources) -> Result<String, Fail> {
     let host = repo_host(repo);
     if !hosts.listed(host) {
         return Err(Fail::new(
@@ -139,32 +131,8 @@ pub fn auth(
     if !have.is_empty() {
         return Ok(have.to_string());
     }
-    if !crate::paths::executable(bin) {
-        return Err(Fail::new(
-            1,
-            format!("no token: {} is missing, {repo} unread", bin.display()),
-        ));
-    }
-    let out = Command::new(bin)
-        .env("FORGEJO_TOKEN_RBW", rbw)
-        .env("FORGEJO_TOKEN_ENTRY", entry)
-        .stdin(Stdio::null())
-        .output();
-    let (ok, said) = match out {
-        // On success forgejo-token prints only the token, on a failure only its reason.
-        Ok(o) => {
-            let mut all = o.stdout;
-            all.extend_from_slice(&o.stderr);
-            let said = String::from_utf8_lossy(crate::trim_newlines(&all)).into_owned();
-            (o.status.success(), said)
-        }
-        Err(e) => (false, format!("{}: {e}", bin.display())),
-    };
-    if ok && !said.is_empty() {
-        return Ok(said);
-    }
-    let why = said.strip_prefix("forgejo-token: ").unwrap_or(&said);
-    Err(Fail::new(1, format!("{why}, {repo} unread")))
+    src.read()
+        .map_err(|why| Fail::new(1, format!("{why}, {repo} unread")))
 }
 
 /// The proxy's refusal: curl's HTTP-error exit with the bare body `Forbidden`. Forgejo's own errors
@@ -382,7 +350,7 @@ fn field(v: &Value, k: &str) -> Value {
 
 /// A Forgejo PR in the JSON shape gh's PR view prints for state, headRefName, headRefOid, body,
 /// createdAt, mergedAt, closedAt, additions, deletions, changedFiles, mergeCommit, baseRefName, url,
-/// isCrossRepository, mergeable and labels: the Forgejo side of fleet's `agent-core forge view` and
+/// isCrossRepository, mergeable, labels and title: the Forgejo side of fleet's `agent-core forge view` and
 /// agent-land's pr-view (fleet land/pr.rs), the one copy of that shape. headRefName is `#N`, the
 /// branch the run ledger files a Forgejo PR's runs under (schedules-sync forgejo_rows): the API's
 /// head.ref reads refs/pull/N/head once the branch is deleted. `with_branch` gives the branch itself.
@@ -407,6 +375,7 @@ pub struct Pr {
     pub is_cross_repository: bool,
     pub mergeable: &'static str,
     pub labels: Vec<Label>,
+    pub title: Value,
     /// head.ref, the PR's branch.
     #[serde(skip)]
     pub head_branch: String,
@@ -420,6 +389,15 @@ pub struct Oid {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Label {
     pub name: Value,
+}
+
+/// The labels of a Forgejo PR, none when it lists none.
+fn labels(v: &Value) -> Vec<Label> {
+    let all = v.get("labels").and_then(Value::as_array);
+    let named = |l| Label {
+        name: field(l, "name"),
+    };
+    all.map_or_else(Vec::new, |ls| ls.iter().map(named).collect())
 }
 
 impl Pr {
@@ -443,7 +421,6 @@ impl Pr {
                 .get("repo")
                 .map_or(Value::Null, |r| field(r, "full_name"))
         };
-        let labels = v.get("labels").and_then(Value::as_array);
         Pr {
             state,
             head_ref_name: format!("#{number}"),
@@ -469,13 +446,8 @@ impl Pr {
             } else {
                 "UNKNOWN"
             },
-            labels: labels.map_or_else(Vec::new, |ls| {
-                ls.iter()
-                    .map(|l| Label {
-                        name: field(l, "name"),
-                    })
-                    .collect()
-            }),
+            labels: labels(v),
+            title: field(v, "title"),
             head_branch: side("head")
                 .get("ref")
                 .and_then(Value::as_str)
@@ -834,7 +806,7 @@ mod tests {
         let (pr, _) = c.pr(REPO, "12").unwrap();
         assert_eq!(
             serde_json::to_string(&pr).unwrap(),
-            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","closedAt":"z","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"},"baseRefName":null,"url":null,"isCrossRepository":false,"mergeable":"UNKNOWN","labels":[]}"##
+            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","closedAt":"z","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"},"baseRefName":null,"url":null,"isCrossRepository":false,"mergeable":"UNKNOWN","labels":[],"title":null}"##
         );
         let open = Pr::from_api(
             &json!({"number": 1, "merged": false, "state": "open", "merge_commit_sha": null}),
@@ -847,7 +819,7 @@ mod tests {
     fn a_pr_reads_agent_lands_fields_and_its_branch() {
         // The fields agent-land's pr-view reads (land/pr.rs), from the API shape: a fork's PR, open,
         // a null body, Forgejo still checking the head.
-        let api = json!({"number": 7, "merged": false, "state": "open", "html_url": "u", "body": null,
+        let api = json!({"number": 7, "merged": false, "state": "open", "html_url": "u", "title": "fix x", "body": null,
             "base": {"ref": "main", "repo": {"full_name": "o/r"}},
             "head": {"sha": "abc", "ref": "fix-x", "repo": {"full_name": "f/r"}},
             "mergeable": false, "created_at": "t", "merged_at": null, "merge_commit_sha": null,
@@ -856,7 +828,7 @@ mod tests {
         assert_eq!(pr.head_ref_name, "#7", "fleet-forge keeps the ledger's #N");
         assert_eq!(
             serde_json::to_string(&pr.with_branch()).unwrap(),
-            r#"{"state":"OPEN","headRefName":"fix-x","headRefOid":"abc","body":"","createdAt":"t","mergedAt":null,"closedAt":null,"additions":null,"deletions":null,"changedFiles":null,"mergeCommit":null,"baseRefName":"main","url":"u","isCrossRepository":true,"mergeable":"UNKNOWN","labels":[{"name":"x"}]}"#
+            r#"{"state":"OPEN","headRefName":"fix-x","headRefOid":"abc","body":"","createdAt":"t","mergedAt":null,"closedAt":null,"additions":null,"deletions":null,"changedFiles":null,"mergeCommit":null,"baseRefName":"main","url":"u","isCrossRepository":true,"mergeable":"UNKNOWN","labels":[{"name":"x"}],"title":"fix x"}"#
         );
         let same = Pr::from_api(
             &json!({"merged": true, "mergeable": true, "merge_commit_sha": "m",
@@ -1037,8 +1009,13 @@ mod tests {
     #[test]
     fn auth_refuses_an_unlisted_host_and_takes_a_token_already_read() {
         let hosts = Hosts("git.example.test".into());
-        let none = Path::new("/nonexistent/forgejo-token");
-        let f = auth("other.test/o/r", &hosts, "tok", none, "rbw", "e").unwrap_err();
+        let none = Sources {
+            env: String::new(),
+            file: "/nonexistent/token".into(),
+            rbw: "false".into(),
+            entry: "e".into(),
+        };
+        let f = auth("other.test/o/r", &hosts, "tok", &none).unwrap_err();
         assert_eq!(
             f,
             Fail::new(
@@ -1046,14 +1023,13 @@ mod tests {
                 "other.test is not in SO_FORGEJO_HOSTS, other.test/o/r unread"
             )
         );
-        assert_eq!(auth(REPO, &hosts, "tok", none, "rbw", "e").unwrap(), "tok");
-        let f = auth(REPO, &hosts, "", none, "rbw", "e").unwrap_err();
-        assert_eq!(
-            f,
-            Fail::new(
-                1,
-                format!("no token: {} is missing, {REPO} unread", none.display())
-            )
+        assert_eq!(auth(REPO, &hosts, "tok", &none).unwrap(), "tok");
+        let f = auth(REPO, &hosts, "", &none).unwrap_err();
+        assert_eq!(f.rc, 1);
+        assert!(
+            f.err.ends_with(&format!("rbw e unread, {REPO} unread")),
+            "{}",
+            f.err
         );
     }
 }
