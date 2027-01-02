@@ -31,7 +31,7 @@ setup() {
 
 # ── fixture builders ─────────────────────────────────────────────────────────
 
-# stow_link <link-path> <source> — the link stow itself writes, its text relative from the link's physical parent.
+# stow_link <link-path> <source>: the link stow itself writes, its text relative from the link's physical parent.
 stow_link() {
   local at to
   at="$(cd -P -- "$(dirname -- "$1")" && pwd -P)" || return 1

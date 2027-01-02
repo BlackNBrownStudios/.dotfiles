@@ -40,11 +40,19 @@ pub(crate) enum Hold {
 /// Whether a runners hold stops oneshot starts. Only check's exit 1 is a hold, as in agentctl@.service,
 /// so a broken agent-hold stops no start, and liveness reports it. `say` prints each failed check.
 pub(crate) fn runners_held(say: bool) -> Hold {
-    let bin = hold_bin();
+    held_by(&hold_bin(), |failed| {
+        if say {
+            eprintln!("{failed}");
+        }
+    })
+}
+
+/// [`runners_held`] through the agent-hold `bin`, each failed check's line handed to `note`.
+fn held_by(bin: &str, mut note: impl FnMut(String)) -> Hold {
     let mut failed = false;
     for r in holds() {
         let (rc, out) = fleet_base::code_and_out(
-            Command::new(&bin)
+            Command::new(bin)
                 .args(["check", &r, "--no-caller"])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null()),
@@ -63,9 +71,7 @@ pub(crate) fn runners_held(say: bool) -> Hold {
                 return Hold::Held { line, res, name: r };
             }
             _ => {
-                if say {
-                    eprintln!("agent-hold check {r} failed (exit {rc})");
-                }
+                note(format!("agent-hold check {r} failed (exit {rc})"));
                 failed = true;
             }
         }
@@ -74,5 +80,46 @@ pub(crate) fn runners_held(say: bool) -> Hold {
         Hold::Failed
     } else {
         Hold::Free
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fleet_base::test_util::Scratch;
+
+    /// What [`held_by`] answers, and the lines it notes, through an agent-hold whose `check` runs `host`
+    /// for this machine's hold and exits 3 for `runners`.
+    fn with_runners_broken(name: &str, host: &str) -> (Hold, Vec<String>) {
+        let s = Scratch::new(name);
+        let bin = s.0.join("agent-hold");
+        let body = format!("#!/bin/sh\n[ \"$2\" = runners ] && exit 3\n{host}\n");
+        agent_core::exec_stub::write_exec(&bin, &body);
+        let mut said = Vec::new();
+        let hold = held_by(&bin.display().to_string(), |l| said.push(l));
+        (hold, said)
+    }
+
+    /// A broken agent-hold stops no start, and says which check failed.
+    #[test]
+    fn a_check_that_cannot_run_is_failed_and_says_so() {
+        let (hold, said) = with_runners_broken("hold-broken", "exit 0");
+        assert!(matches!(hold, Hold::Failed));
+        assert_eq!(said, ["agent-hold check runners failed (exit 3)"]);
+    }
+
+    #[test]
+    fn a_failed_check_does_not_hide_the_other_hold() {
+        let (hold, said) = with_runners_broken(
+            "hold-other",
+            "echo \"held: $2 since now by test: reboot\"; exit 1",
+        );
+        let Hold::Held { line, res, name } = hold else {
+            panic!("the host hold is held");
+        };
+        let [_, host] = holds();
+        assert_eq!(line, format!("held: {host} since now by test: reboot"));
+        assert_eq!((res, name), (host.clone(), host));
+        assert_eq!(said, ["agent-hold check runners failed (exit 3)"]);
     }
 }

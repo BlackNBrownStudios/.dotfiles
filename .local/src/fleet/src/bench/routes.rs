@@ -3,7 +3,7 @@
 //! `triage --route` and `--coverage` readers fleet-triage answers with. The route table
 //! (`TRIAGE_ROUTES`) and a watch's `fault:` are POSIX EREs, matched by libc's regcomp as bash's `=~`
 //! matched them (fleet_base::ere). fleet-triage, native/reds and hub-core
-//! call them in process; sentinel-manifest asks `store watch-fault` (cli).
+//! call them in process; sentinel-manifest asks `store watch-row` (cli).
 
 mod coverage;
 
