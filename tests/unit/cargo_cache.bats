@@ -235,3 +235,66 @@ SH
   assert_equal "$(cat "$GITHUB_OUTPUT")" cache-hit=true
   assert_equal "$(cat "$STUB/ws/a/notes")" binary
 }
+
+# storing_registry: a curl on PATH that is a registry keeping each blob and manifest it is sent. $STUB/got lists the blobs fetched.
+storing_registry() {
+  export STUB="$BATS_TEST_TMPDIR" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" REGISTRY=registry:1 PASSWORD=x KEY=k RESTORE_KEYS=
+  export RUNNER_TEMP="$STUB" CACHE_DIR="$STUB/src" PATH="$STUB/bin:$PATH"
+  mkdir -p "$STUB/bin" "$STUB/blobs" "$STUB/src/rel" "$STUB/ws"
+  cat >"$STUB/bin/curl" <<'SH'
+#!/usr/bin/env bash
+verb=GET
+for a; do
+  case ${prev-} in -o) out=$a ;; -X) verb=$a ;; -T) body=$a ;; --data-binary) body=${a#@} ;; esac
+  case $a in http://*) url=$a ;; esac
+  prev=$a
+done
+case "$verb $url" in
+  "GET "*/tags/list) jq -n --arg t "$(cat "$STUB/tag")" '{tags: [$t]}' >"$out"; printf 200 ;;
+  "GET "*/manifests/*) cat "$STUB/manifest" >"$out" ;;
+  "GET "*/blobs/*) echo "${url##*/}" >>"$STUB/got"; cat "$STUB/blobs/${url##*/}" >"$out" ;;
+  "POST "*) printf 'Location: /v2/up\r\n' ;;
+  "PUT "*/manifests/*) echo "${url##*/}" >"$STUB/tag"; cp "$body" "$STUB/manifest" ;;
+  "PUT "*) cp "$body" "$STUB/blobs/${url##*digest=}" ;;
+esac
+SH
+  chmod +x "$STUB/bin/curl"
+  local f
+  for f in one two three; do echo "$f" >"$STUB/src/rel/$f"; done
+}
+
+@test "a restore of one named path fetches that path's layer alone (ar-13583)" {
+  storing_registry
+  CACHE_PATHS=$'rel/one\nrel/two\nrel/gone\nrel/three' run "$SUBJECT" save
+  assert_success
+  assert_equal "$(jq -c '[.layers[].annotations["org.opencontainers.image.title"]]' "$STUB/manifest")" '["rel/one","rel/two","rel/three"]'
+  CACHE_DIR="$STUB/ws" CACHE_PATHS=rel/two run "$SUBJECT" restore
+  assert_success
+  assert_equal "$(cat "$GITHUB_OUTPUT")" cache-hit=true
+  assert_equal "$(ls "$STUB/ws/rel")" two
+  assert_equal "$(wc -l <"$STUB/got")" 1
+  # All the paths are all the layers.
+  rm -rf "$STUB/ws/rel" "$GITHUB_OUTPUT"
+  CACHE_DIR="$STUB/ws" CACHE_PATHS=$'rel/one\nrel/two\nrel/gone\nrel/three' run "$SUBJECT" restore
+  assert_success
+  assert_equal "$(ls "$STUB/ws/rel" | xargs)" 'one three two'
+  # Negative control: a path the tag does not hold is a miss that names it, never an empty hit.
+  rm -f "$GITHUB_OUTPUT"
+  CACHE_DIR="$STUB/ws" CACHE_PATHS=rel/gone run "$SUBJECT" restore
+  assert_success
+  assert_output --partial 'holds none of rel/gone'
+  assert_equal "$(tail -n 1 "$GITHUB_OUTPUT")" cache-hit=false
+}
+
+@test "the cargo cache stays one untitled layer, which any restore takes (ar-13583)" {
+  storing_registry
+  mkdir -p "$STUB/src/.cargo-ci/git" "$STUB/src/.local/src/a/target"
+  echo a >"$STUB/src/.cargo-ci/git/f"
+  echo b >"$STUB/src/.local/src/a/target/f"
+  run "$SUBJECT" save
+  assert_success
+  assert_equal "$(jq -c '[.layers[] | has("annotations")]' "$STUB/manifest")" '[false]'
+  CACHE_DIR="$STUB/ws" CACHE_PATHS=rel/one run "$SUBJECT" restore
+  assert_success
+  assert_equal "$(cat "$STUB/ws/.cargo-ci/git/f" "$STUB/ws/.local/src/a/target/f" | xargs)" 'a b'
+}

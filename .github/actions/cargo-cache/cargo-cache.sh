@@ -15,9 +15,11 @@
 # packs from (default the workspace). RESTORE_SECS ends a restore, every request and the unpack, after that
 # many seconds as a miss, its tar dead, for a caller that has another source and will write the same paths.
 #
-# The cache is an OCI image under kblab-ci/dotfiles/<name> whose one layer is a tar.gz of the
-# paths, moved with curl over the registry's HTTP API, so the runner needs no docker and the layer is
-# never stored twice. A tag is <prefix>-<UTC stamp>-<key>, each a 16-hex sha256 of RESTORE_KEYS and
+# The cache is an OCI image under kblab-ci/dotfiles/<name> whose layers are tar.gz files, moved with curl over the
+# registry's HTTP API, so the runner needs no docker and a layer is never stored twice. The cargo cache is one layer.
+# With CACHE_PATHS each path is a layer of its own, titled with the path, and a restore fetches only the layers of the
+# paths it names, so a job that runs one front does not pull all of them (274 MB took 171 s on a busy pool node and ran
+# the job past its 5 minutes, ar-13583). A layer with no title is always fetched. A tag is <prefix>-<UTC stamp>-<key>, each a 16-hex sha256 of RESTORE_KEYS and
 # KEY (a tag holds 128 characters, a key about 150): an exact restore takes the newest tag of the
 # key, a prefix restore the newest of the restore-keys (none when they are empty), as actions/cache
 # does. cache-hit is true only for an exact key. How long a tag stays is the
@@ -157,9 +159,18 @@ unpack() {
   return "$rc"
 }
 
+# wanted_layers: the digests of the manifest's layers this restore takes, one a line: each with no title, and each
+# titled with one of the paths. Fails on a manifest that names no layer.
+wanted_layers() {
+  jq -er --arg paths "$(paths)" '($paths | split("\n")) as $want
+    | if (.layers | length) > 0 then .layers else error("no layer") end
+    | [.[] | (.annotations["org.opencontainers.image.title"] // null) as $t
+        | select($t == null or ($want | index([$t]) != null)) | .digest // "none"] | join("\n")' "$tmp/manifest.json"
+}
+
 # cache_fetch: lookup or restore the tag pick_tag takes.
 cache_fetch() {
-  local list tag how start digest size
+  local list tag how start layers digest size=0
   list=$(twice tags) || miss "listing $base failed: $(last_err)"
   read -r tag how <<<"$(pick_tag "$KEY" "$RESTORE_KEYS" <<<"$list")" || true
   if [ -z "${tag-}" ]; then
@@ -174,13 +185,16 @@ cache_fetch() {
   start=$SECONDS
   twice manifest "$tag" ||
     miss "reading the manifest of $tag failed: $(last_err)"
-  digest=$(jq -r '.layers[0].digest // empty' "$tmp/manifest.json" 2>/dev/null) || digest=
-  [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || miss "the manifest of $tag is not JSON naming a layer"
-  twice layer "$digest" ||
-    miss "fetching $tag failed after $((SECONDS - start)) s: $(last_err)"
-  [ "sha256:$(sha256sum "$tmp/layer.tgz" | cut -d' ' -f1)" = "$digest" ] || miss "the layer of $tag does not match its digest $digest"
-  size=$(stat -c %s "$tmp/layer.tgz")
-  unpack 2>"$tmp/err" || miss "unpacking $tag failed after $((SECONDS - start)) s: $(last_err)"
+  layers=$(wanted_layers 2>/dev/null) || miss "the manifest of $tag is not JSON naming a layer"
+  [ -n "$layers" ] || miss "$tag holds none of $(paths | paste -sd' ')"
+  while read -r digest; do
+    [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || miss "the manifest of $tag is not JSON naming a layer"
+    twice layer "$digest" ||
+      miss "fetching $tag failed after $((SECONDS - start)) s: $(last_err)"
+    [ "sha256:$(sha256sum "$tmp/layer.tgz" | cut -d' ' -f1)" = "$digest" ] || miss "a layer of $tag does not match its digest $digest"
+    size=$((size + $(stat -c %s "$tmp/layer.tgz")))
+    unpack 2>"$tmp/err" || miss "unpacking $tag failed after $((SECONDS - start)) s: $(last_err)"
+  done <<<"$layers"
   [ "$how" != exact ] || hit=true
   echo "cargo cache: registry hit ($how match) $tag, $size B in $((SECONDS - start)) s"
 }
@@ -195,34 +209,56 @@ upload() {
   reg --max-time 600 --speed-limit 1000000 --speed-time 30 -X PUT -H 'Content-Type: application/octet-stream' -T "$1" -o /dev/null "$loc${sep}digest=$2"
 }
 
-# cache_save: the paths that exist, as one gzip -1 layer (hashed as it is written) under a new tag.
+# add_layer <title> <path>...: the paths as one gzip -1 layer (hashed as it is written), uploaded and added to
+# $tmp/layers. An empty title is none.
+add_layer() {
+  local title=$1 digest size
+  shift
+  digest="sha256:$(tar -c "$@" | gzip -1 | tee "$tmp/layer.tgz" | sha256sum | cut -d' ' -f1)" || return 1
+  size=$(stat -c %s "$tmp/layer.tgz")
+  total=$((total + size))
+  twice upload "$tmp/layer.tgz" "$digest" || return 1
+  jq -n --arg d "$digest" --argjson s "$size" --arg t "$title" '
+    {mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d, size: $s}
+    + if $t == "" then {} else {annotations: {"org.opencontainers.image.title": $t}} end' >>"$tmp/layers"
+}
+
+# push_layers: a layer for each path that exists with CACHE_PATHS, else one of them all.
+push_layers() {
+  local p have all=()
+  while read -r p; do
+    # shellcheck disable=SC2206  # the globs in paths are meant to expand here
+    have=($p)
+    [ ${#have[@]} -gt 0 ] && [ -e "${have[0]}" ] || continue
+    if [ -n "${CACHE_PATHS-}" ]; then add_layer "$p" "${have[@]}" || return 1; else all+=("${have[@]}"); fi
+  done < <(paths)
+  [ ${#all[@]} -eq 0 ] || add_layer '' "${all[@]}"
+}
+
+# cache_save: the paths that exist, under a new tag.
 cache_save() {
-  local start=$SECONDS have=() p digest size tag
+  local start=$SECONDS total=0 tag
   shopt -s nullglob
   cd "$DIR"
-  # shellcheck disable=SC2046  # the globs in paths are meant to expand here
-  for p in $(paths); do
-    if [ -e "$p" ]; then have+=("$p"); fi
-  done
-  [ ${#have[@]} -gt 0 ] || { echo "::error::cargo cache: none of $(paths | paste -sd' ') exists to save"; exit 1; }
-  digest="sha256:$(tar -c "${have[@]}" | gzip -1 | tee "$tmp/layer.tgz" | sha256sum | cut -d' ' -f1)"
-  size=$(stat -c %s "$tmp/layer.tgz")
   printf '{}' >"$tmp/config"
+  : >"$tmp/layers"
   tag="$(h16 "$RESTORE_KEYS")-$(date -u +%Y%m%dT%H%M%SZ)-$(h16 "$KEY")"
-  jq -n --arg d "$digest" --slurpfile s <(printf '%s\n' "$size") --arg e "$EMPTY" '{
-    schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    artifactType: "application/vnd.kblab.cargo-cache.v1",
-    config: {mediaType: "application/vnd.oci.empty.v1+json", digest: $e, size: 2},
-    layers: [{mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d, size: $s[0]}]
-  }' >"$tmp/manifest.json"
-  if twice upload "$tmp/config" "$EMPTY" && twice upload "$tmp/layer.tgz" "$digest" &&
-    twice reg --max-time 30 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag"; then
-    echo "cargo cache: pushed $tag for $KEY, $size B in $((SECONDS - start)) s"
-  else
-    echo "::error::cargo cache: pushing $tag to $base failed after $((SECONDS - start)) s: $(last_err)"
-    exit 1
+  if twice upload "$tmp/config" "$EMPTY" && push_layers; then
+    [ -s "$tmp/layers" ] || { echo "::error::cargo cache: none of $(paths | paste -sd' ') exists to save"; exit 1; }
+    jq -s --arg e "$EMPTY" '{
+      schemaVersion: 2,
+      mediaType: "application/vnd.oci.image.manifest.v1+json",
+      artifactType: "application/vnd.kblab.cargo-cache.v1",
+      config: {mediaType: "application/vnd.oci.empty.v1+json", digest: $e, size: 2},
+      layers: .
+    }' "$tmp/layers" >"$tmp/manifest.json"
+    if twice reg --max-time 30 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag"; then
+      echo "cargo cache: pushed $tag for $KEY, $total B in $((SECONDS - start)) s"
+      return
+    fi
   fi
+  echo "::error::cargo cache: pushing $tag to $base failed after $((SECONDS - start)) s: $(last_err)"
+  exit 1
 }
 
 case $mode in save) cache_save ;; *) cache_fetch ;; esac

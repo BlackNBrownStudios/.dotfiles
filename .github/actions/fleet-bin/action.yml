@@ -15,7 +15,7 @@ inputs:
     description: the checkout of this repo to fill, relative to the workspace
     required: true
   fronts:
-    description: the fronts to check after the restore, space separated (fleet-bench, agent-queue, ...)
+    description: the fronts to fetch and check, space separated (fleet-bench, agent-queue, ...); list every one the job runs, no other is there
     required: true
   set:
     description: "fronts, or notes: the notes CLI's debug build, left in .local/src/target/debug (its fronts input is notes)"

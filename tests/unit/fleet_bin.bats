@@ -232,6 +232,19 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/slept")" 15
 }
 
+@test "fetch asks the cache for the named fronts and no other (ar-13583)" {
+  local act="$BATS_TEST_TMPDIR/actions" rel="$REPO/.local/src/target/release"
+  mkdir -p "$act/fleet-bin" "$act/cargo-cache" "$rel"
+  cp "$SUBJECT" "$act/fleet-bin/"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$CACHE_PATHS" >"%s/asked"\necho cache-hit=true >>"$GITHUB_OUTPUT"\n' "$BATS_TEST_TMPDIR" >"$act/cargo-cache/cargo-cache.sh"
+  printf '#!/bin/sh\necho v 1\n' | tee "$rel/fleet-bench" >"$rel/agent-core"
+  chmod +x "$act/cargo-cache/cargo-cache.sh" "$rel/fleet-bench" "$rel/agent-core"
+  export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR"
+  run "$act/fleet-bin/fleet-bin.sh" fetch "$REPO" fleet-bench agent-core
+  assert_success
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/asked")" $'.local/src/target/release/fleet-bench\n.local/src/target/release/agent-core'
+}
+
 @test "the notes set has a key, a path and a registry copy of its own (ar-13176)" {
   local before
   mkdir -p "$REPO/.local/src/notes-cli" "$REPO/.local/src/target/debug" "$BATS_TEST_TMPDIR/actions/fleet-bin" "$BATS_TEST_TMPDIR/actions/cargo-cache"
