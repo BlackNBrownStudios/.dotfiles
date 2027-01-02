@@ -1,4 +1,4 @@
-//! The human's yes to one change: the ask for it, and what their answer to that ask means. An ask
+//! The ask for the human's yes to one change; what counts as that yes is yes.rs. An ask
 //! ends in a token of the lines the change itself adds and removes, so a yes covers those lines alone,
 //! a merge of the base or of another PR into the same file keeps it, and an edited change is asked
 //! again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::post::{HOLDS_ONE, QUESTION_MAX};
+use super::yes::{mark, parts, stand_in, token, Part, Stand, Yes, APPROVE, DIFF, HOLD};
 use crate::row_tags::human_approves;
 use crate::store::text::oneline;
 use fleet_base::json::Value;
@@ -70,17 +71,6 @@ fn worded(asked: &str, pr: &str, name: &str) -> bool {
         .iter()
         .filter_map(|t| rest.strip_suffix(oneline(t).as_str()))
         .any(|t| t.is_empty() || (t.starts_with(" (") && t.ends_with(')')))
-}
-
-/// Where the human stands on a change.
-#[derive(Debug, PartialEq)]
-enum Stand {
-    /// Ask id.
-    Yes(String),
-    /// Ask id, answer.
-    No(String, String),
-    Waiting(String),
-    Unasked,
 }
 
 /// The `paths` (as `NAMES` prints them, each ended by a NUL) a name in `list`'s "Protected files" matches. None when the list cannot be
@@ -192,57 +182,6 @@ pub fn change(range: &str, paths: &[String]) -> Result<String, String> {
     }
 }
 
-/// The git words that print a change for a `Change`: a `:` line per file with its modes, blobs and
-/// status, then its lines. No attribute, textconv, rename read or git config can hide a line or
-/// change the token.
-pub(crate) const DIFF: [&str; 18] = [
-    "-c",
-    "core.quotePath=false",
-    "diff",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    "--raw",
-    "--patch",
-    "--unified=0",
-    "--no-abbrev",
-    "--no-renames",
-    "--text",
-    "--no-textconv",
-    "--no-ext-diff",
-    "--no-color",
-    "--no-relative",
-    "--ignore-submodules=none",
-    "--submodule=short",
-    "--diff-algorithm=myers",
-];
-
-/// The end of every token of the PR `of`.
-fn mark(of: &str) -> String {
-    format!(" of {of})")
-}
-
-/// The token of a change to the PR `of`: each file's path, modes and status, and the lines it adds
-/// and removes. Not the blobs or a hunk's place: those move when the base or another PR changes other
-/// lines of the same file, and the human's yes was to these lines.
-pub(crate) fn token(diff: &str, of: &str) -> String {
-    let mut said: Vec<String> = diff
-        .lines()
-        .filter_map(|l| l.strip_prefix(':'))
-        .map(|raw| {
-            let (meta, path) = raw.split_once('\t').unwrap_or((raw, ""));
-            let f: Vec<&str> = meta.split(' ').collect();
-            let kept = [0, 1, 4].map(|i| f.get(i).copied().unwrap_or_default());
-            format!(":{} {path}", kept.join(" "))
-        })
-        .collect();
-    said.extend(parts(diff).into_iter().map(|p| match p {
-        Part::File(name) => format!("diff {name}"),
-        Part::Mode(l) | Part::Line(l) | Part::Note(l) => l.to_string(),
-    }));
-    let hex = fleet_base::sha256::hex(said.join("\n").as_bytes());
-    format!("(change {}{}", &hex[..12], mark(of))
-}
-
 /// Whether an ask is one `post` made. No standing order answers it or is proposed from it: a yes
 /// covers one change, and the order would answer as the judge.
 pub fn asks_for_one(a: &Ask) -> bool {
@@ -302,42 +241,6 @@ fn line(l: &str) -> String {
     }
 }
 
-/// What a reader of a change is told, in its order.
-#[derive(Debug, PartialEq)]
-enum Part<'a> {
-    /// A file's path.
-    File(&'a str),
-    /// A mode line before its hunks.
-    Mode(&'a str),
-    /// A line added (`+`) or removed (`-`).
-    Line(&'a str),
-    /// A `\` note on the line before it.
-    Note(&'a str),
-}
-
-/// The parts of a change, as git prints it with `DIFF`.
-fn parts(diff: &str) -> Vec<Part<'_>> {
-    let (mut out, mut hunk) = (Vec::new(), false);
-    // Not `lines()`, which would drop the carriage return a change adds or removes.
-    for l in diff.split('\n') {
-        if let Some(names) = l.strip_prefix("diff --git ") {
-            hunk = false;
-            // `a/x b/x`: the same path twice, whatever it holds.
-            let name = names.get(names.len() / 2 + 1..).unwrap_or(names);
-            out.push(Part::File(name.strip_prefix("b/").unwrap_or(name)));
-        } else if l.starts_with("@@") {
-            hunk = true;
-        } else if hunk && l.starts_with(['+', '-']) {
-            out.push(Part::Line(l));
-        } else if hunk && l.starts_with('\\') {
-            out.push(Part::Note(l));
-        } else if !hunk && l.contains(" mode ") {
-            out.push(Part::Mode(l));
-        }
-    }
-    out
-}
-
 /// The first changed lines of a change under their files, and how many more there are.
 fn shown(diff: &str) -> String {
     let (mut out, mut lines) = (Vec::new(), 0);
@@ -367,14 +270,6 @@ fn shown(diff: &str) -> String {
     out.join(" ; ")
 }
 
-/// Whether an answer is a yes: approve and nothing else but case and closing punctuation, as
-/// fleet-dispatch's merge_approved reads one ("do not approve" names the word too).
-fn is_yes(answer: &str) -> bool {
-    let a = answer.trim().to_lowercase();
-    let a = a.trim_end_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace());
-    a == "approve" || a == "approved"
-}
-
 /// Why no word of an ask `post` made is changed: the gate takes the human's answer only to the ask as
 /// it posted it, so a reworded one would void their yes or no.
 pub fn fixed(ask: &Ask) -> Option<String> {
@@ -382,34 +277,6 @@ pub fn fixed(ask: &Ask) -> Option<String> {
         let id = ask.get("id");
         format!("ask {id} is for one protected change, and its words stay as they were posted")
     })
-}
-
-/// The human's stand on a change among the asks whose question ASKS_IT accepts and whose context is
-/// CONTEXT. A no outranks a yes; a judge's or an agent's answer, and an ask closed with none, is no
-/// stand. The whole ask must be what `post` writes: one that words the change another way is no yes to it.
-fn stand_in(asks: &[Ask], asks_it: impl Fn(&str) -> bool, context: &str) -> Stand {
-    let ours = |a: &Ask| {
-        asks_it(a.get("question"))
-            && a.get("context") == context
-            && a.get("option_notes") == format!("{APPROVE}|{HOLD}")
-            && ["recommend", "recommend_why", "previews"]
-                .iter()
-                .all(|k| a.get(k).is_empty())
-    };
-    let mut at = Stand::Unasked;
-    for a in asks {
-        if !ours(a) {
-            continue;
-        }
-        let id = a.get("id").to_string();
-        match (a.get("status"), a.get("answered_by"), a.get("answer")) {
-            ("answered", "human", said) if is_yes(said) => at = Stand::Yes(id),
-            ("answered", "human", said) => return Stand::No(id, said.to_string()),
-            ("pending", _, _) if at == Stand::Unasked => at = Stand::Waiting(id),
-            _ => {}
-        }
-    }
-    at
 }
 
 /// Every ask on file.
@@ -442,16 +309,16 @@ impl From<String> for Refused {
     }
 }
 
-/// The ask the human said yes to C in, else why nothing goes ahead: their no, the ask still open,
+/// The human's yes to C, else why nothing goes ahead: their no, the ask still open,
 /// or the one this call posted.
-pub fn approved(c: &Change) -> Result<String, Refused> {
+pub fn approved(c: &Change) -> Result<Yes, Refused> {
     let held = all();
     const THEN: &str = "Nothing merged; re-run once they answer";
     let needs = format!("{}, which only the human may approve", c.what);
     match stand_in(&held, |q| worded(q, c.of, c.name), &context(c)) {
-        Stand::Yes(id) => {
+        Stand::Yes(yes) => {
             lift(c.item, c.of);
-            Ok(id)
+            Ok(yes)
         }
         Stand::No(id, said) => {
             let no = format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer (agent-ask answer {id} approve) and this landing is run again");
@@ -590,10 +457,6 @@ fn drop_older(held: &[Ask], of: &str) {
     }
 }
 
-/// What each option of the ask does.
-const APPROVE: &str = "this change merges";
-const HOLD: &str = "nothing merges and the PR stays open";
-
 /// The ask's context, as it is stored.
 fn context(c: &Change) -> String {
     oneline(&format!(
@@ -624,9 +487,8 @@ fn post(c: &Change, question: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::yes::SLOTS;
     use super::*;
-
-    const SLOTS: &str = ":100644 100644 aaa bbb M\ts\n\ndiff --git a/s b/s\nindex aaa..bbb 100644\n--- a/s\n+++ b/s\n@@ -1 +1 @@\n-slots: 46\n+slots: 19\n";
 
     #[test]
     fn a_protected_path_is_one_the_list_names_and_an_unread_list_is_none() {
@@ -643,6 +505,40 @@ mod tests {
         assert_eq!(at("list.md"), None);
         std::fs::remove_file(&list).unwrap();
         assert_eq!(at("list.md"), None);
+    }
+
+    /// The lists as they ship: a file is the human's to approve or a second agent's to review, never neither.
+    #[test]
+    fn a_file_off_the_protected_list_is_critical_work() {
+        let conf = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../.config/agent-ask");
+        let (list, policy) = (
+            format!("{conf}/protected-files.md"),
+            format!("{conf}/policy.md"),
+        );
+        let asks = std::path::Path::new("/nonexistent");
+        let level = |p: &str| crate::judge::work_level(&policy, asks, "{}", p).unwrap().0;
+        for p in [
+            ".local/src/fleet/src/ask/consent.rs",
+            ".config/agentctl/factory/factory.json",
+            "apps/actions-runner-controller/big-job-room/room.py",
+            "apps/github-runner-exporter/deployment.yaml",
+            ".local/src/hub-tui/src/app/tests/kept_views.rs",
+            "tests/unit/hub_kept_views_mod.bats",
+        ] {
+            assert_eq!(protected(&list, p), Some(vec![]), "{p}");
+            assert_eq!(level(p), "critical", "{p}");
+        }
+        for p in [
+            ".config/agent-ask/protected-files.md",
+            ".local/src/fleet/src/land/protected.rs",
+            ".local/src/fleet/src/ask/yes.rs",
+            ".claude/hooks/release-guard.py",
+            "apps/actions-runner-controller/big-job-room/deployment.yaml",
+            "apps/actions-runner-controller/forgejo-scaledjob.yaml",
+        ] {
+            assert_eq!(protected(&list, p), Some(vec![p]), "{p}");
+        }
+        assert_eq!(level("README.md"), "repo");
     }
 
     #[test]
@@ -677,12 +573,7 @@ mod tests {
     }
 
     #[test]
-    fn a_token_is_the_content_and_the_ask_says_what_it_leaves_out() {
-        let at = |diff: &str| token(diff, "o/r#7");
-        assert_eq!(at(SLOTS), at(&SLOTS.replace("@@ -1 +1", "@@ -9 +9")));
-        assert_ne!(at(SLOTS), at(&SLOTS.replace("+slots: 19", "+slots: 18")));
-        assert_ne!(at(SLOTS), token(SLOTS, "o/r#70"));
-        assert!(at(SLOTS).ends_with(" of o/r#7)"));
+    fn an_ask_says_what_it_leaves_out() {
         assert_eq!(shown(SLOTS), "[s] ; -slots: 46 ; +slots: 19");
         // A changed line that reads like a header is still a line.
         let odd = SLOTS.replace("-slots: 46", "--- slots: 46");
@@ -716,28 +607,6 @@ mod tests {
         assert_eq!(at("-a", "+a \r"), "[s] ; -a ; +a \\r");
         assert_eq!(at("-a", "+\u{430}"), "[s] ; -a ; +\\u{430}");
         assert_eq!(at("-a", "+a "), "[s] ; -a ; +a[1 spaces]");
-    }
-
-    #[test]
-    fn a_yes_survives_a_merge_into_the_same_file_and_not_a_new_line() {
-        let at = |diff: &str| token(diff, "o/r#7");
-        // Main changed other lines of s and was merged in: new blobs, the hunk moved, same lines.
-        let merged = SLOTS
-            .replace("aaa bbb", "ddd eee")
-            .replace("aaa..bbb", "ddd..eee")
-            .replace("@@ -1 +1", "@@ -40 +41");
-        assert_eq!(at(SLOTS), at(&merged));
-        let added = SLOTS.replace("+slots: 19\n", "+slots: 19\n+pool: 3\n");
-        assert_ne!(at(SLOTS), at(&added));
-        assert_ne!(at(SLOTS), at(&SLOTS.replace("-slots: 46\n", "")));
-        assert_ne!(at(SLOTS), at(&SLOTS.replace("+slots: 19", "+slots: 20")));
-        assert_ne!(at(SLOTS), at(&SLOTS.replace("\ts\n", "\tt\n")));
-        assert_ne!(at(SLOTS), at(&SLOTS.replace(" M\t", " A\t")));
-        assert_ne!(at(SLOTS), at(&SLOTS.replace(":100644", ":100755")));
-        let cr = SLOTS.replace("+slots: 19\n", "+slots: 19\r\n");
-        assert_ne!(at(SLOTS), at(&cr));
-        let gone = SLOTS.replace("+slots: 19\n", "+slots: 19\n\\ No newline at end of file\n");
-        assert_ne!(at(SLOTS), at(&gone));
     }
 
     #[test]
@@ -849,65 +718,5 @@ mod tests {
         ] {
             assert!(!worded(other, "o/r#7", "a.yaml"), "{other}");
         }
-    }
-
-    #[test]
-    fn only_a_plain_approve_is_a_yes() {
-        for a in ["approve", "Approve.", " approved! "] {
-            assert!(is_yes(a), "{a}");
-        }
-        for a in ["do not approve", "approve - but watch CI", "hold", ""] {
-            assert!(!is_yes(a), "{a}");
-        }
-    }
-
-    #[test]
-    fn only_the_humans_own_answer_is_a_stand() {
-        let ask = |id: &str, status: &str, by: &str, said: &str| {
-            Ask::parse(&format!("id: {id}\nstatus: {status}\nquestion: q?\noption_notes: {APPROVE}|{HOLD}\ncontext: x (change abc)\nanswer: {said}\nanswered_by: {by}\n"))
-        };
-        let asked = |q: &str| q == "q?";
-        let at = |asks: &[Ask]| stand_in(asks, asked, "x (change abc)");
-        let yes = ask("Y", "answered", "human", "approve");
-        assert_eq!(at(std::slice::from_ref(&yes)), Stand::Yes("Y".into()));
-        assert_eq!(
-            stand_in(std::slice::from_ref(&yes), asked, "x (change abd)"),
-            Stand::Unasked
-        );
-        assert_eq!(
-            stand_in(std::slice::from_ref(&yes), |_| false, "x (change abc)"),
-            Stand::Unasked
-        );
-        // An ask with the right token but other words is not the one `post` writes.
-        for more in [
-            "context: harmless (change abc)",
-            "option_notes: a|b",
-            "previews: p",
-            "recommend: approve",
-        ] {
-            let said = "status: answered\nquestion: q?\nanswer: approve\nanswered_by: human";
-            let rest = [
-                "context: x (change abc)".to_string(),
-                format!("option_notes: {APPROVE}|{HOLD}"),
-            ];
-            let key = more.split(':').next().unwrap();
-            let kept: Vec<String> = rest.into_iter().filter(|r| !r.starts_with(key)).collect();
-            let odd = Ask::parse(&format!("id: Z\n{said}\n{more}\n{}\n", kept.join("\n")));
-            assert_eq!(at(&[odd]), Stand::Unasked, "{more}");
-        }
-        for by in ["judge", "agent", ""] {
-            assert_eq!(
-                at(&[ask("J", "answered", by, "approve")]),
-                Stand::Unasked,
-                "{by}"
-            );
-        }
-        assert_eq!(at(&[ask("X", "cancelled", "", "")]), Stand::Unasked);
-        assert_eq!(
-            at(&[ask("P", "pending", "", "")]),
-            Stand::Waiting("P".into())
-        );
-        let no = ask("N", "answered", "human", "hold");
-        assert_eq!(at(&[no, yes]), Stand::No("N".into(), "hold".into()));
     }
 }

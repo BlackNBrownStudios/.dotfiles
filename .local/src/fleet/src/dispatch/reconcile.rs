@@ -712,7 +712,7 @@ impl Gates<'_> {
     fn repose(&mut self, l: &Line, rsn: &str) -> bool {
         let ctx = field(l.ask, "context");
         // Nor an ask for one protected change: a copy holds content its PR may no longer have, and agent-land takes a
-        // yes only to the ask as it posted it (ask/consent.rs), so it could approve nothing (ar-12346).
+        // yes only to the ask as it posted it (ask/yes.rs), so it could approve nothing (ar-12346).
         if ctx.starts_with(REPOSED_MARK) || ask_read(self.pass, &["successor", l.aid]).is_ok() {
             return false;
         }

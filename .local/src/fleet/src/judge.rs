@@ -140,8 +140,8 @@ fn item_asks(item: &str) -> Vec<String> {
 }
 
 /// A queue item's work, its PR's changed `paths`, rated on the ask levels: `(level, evidence)`.
-/// critical is what no judge ever decides: a path a "Judge authority" name matches, or an item
-/// carrying out an ask the judge flagged human-only. fleet is a "Fleet floor" match, else repo.
+/// critical is what no judge ever decides: a path a "Judge authority" or "Second review" name matches,
+/// or an item carrying out an ask the judge flagged human-only. fleet is a "Fleet floor" match, else repo.
 /// None when the policy cannot be read or lists no Judge authority: a failed read must not open
 /// the door.
 pub fn work_level(policy: &str, asks: &Path, item: &str, paths: &str) -> Option<(String, String)> {
@@ -150,12 +150,14 @@ pub fn work_level(policy: &str, asks: &Path, item: &str, paths: &str) -> Option<
     }
     let paths = paths.trim_end_matches('\n');
     let pick = |level: &str, ev: String| Some((level.to_string(), ev));
-    if let Some(hit) = floor_hit(policy, paths, &["Judge authority"]) {
-        let ev = format!(
-            "the diff touches {}, a Judge authority name in {policy}",
-            line_with(paths, &hit)
-        );
-        return pick("critical", ev);
+    for list in ["Judge authority", "Second review"] {
+        if let Some(hit) = floor_hit(policy, paths, &[list]) {
+            let ev = format!(
+                "the diff touches {}, a {list} name in {policy}",
+                line_with(paths, &hit)
+            );
+            return pick("critical", ev);
+        }
     }
     for id in item_asks(item) {
         let mut files: Vec<PathBuf> = std::fs::read_dir(asks)

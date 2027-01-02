@@ -65,6 +65,17 @@ The same list gates landing, apart from anything you score: a PR with a changed 
 - `delay.rs`
 - `capabilities.sh`
 
+### Second review
+
+Landing alone reads this list, and it changes no ask: a changed path containing one of these names makes the PR critical work too. `protected-files.md` names what needs the human.
+
+- `fleet/src/ask/consent.rs`
+- `agentctl/factory/`
+- `actions-runner-controller/big-job-room/`
+- `github-runner-exporter/deployment.yaml`
+- `hub-tui/src/app/tests/kept_views.rs`
+- `tests/unit/hub_kept_views_mod.bats`
+
 ### Fleet floor
 
 An ask naming any of these is `fleet` at least.

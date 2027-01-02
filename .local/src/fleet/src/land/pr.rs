@@ -28,7 +28,7 @@
 //!   catch_up polls it out, and the merge step names a real conflict.
 //! - A refusal ends stderr with Forgejo's reason (a protected branch, a 409 stale head), or the
 //!   client's line naming the proxy that refused it before Forgejo saw it, which fail prints last.
-//! - A rename's old path is listed: moving a file out of a Judge authority name is critical
+//! - A rename's old path is listed: moving a file out of a Judge authority or Second review name is critical
 //!   (validate gate).
 //! - Statuses are read on every page, since CI statuses posted after a verdict would push it off the
 //!   first one; Forgejo's own list, not head_checks, which reads a warning as a pass.

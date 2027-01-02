@@ -99,18 +99,18 @@ load 'common'
   assert_equal "$(asks | xargs -d '\n' grep -h '^status:' | sort -u)" 'status: cancelled'
 }
 
-@test "protected: each file that sizes CI or checks its size asks alone, and the CI inventory alone does not" {
+@test "protected: each file that sizes CI or checks its size asks alone, and the CI inventory and the files a second agent reviews do not" {
   local f
   protected_change 46 19
   gate() { "$LAND" store protected-gate --pr 42 --pr-ref o/r#42 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
-  for f in apps/actions-runner-controller/{big-job-room/room.py,listener-values.yaml} scripts/ci/{check-scale-set-sizes,render-ci-topology}.py apps/github-runner-exporter/deployment.yaml; do
+  for f in apps/actions-runner-controller/{big-job-room/deployment.yaml,listener-values.yaml} scripts/ci/{check-scale-set-sizes,render-ci-topology}.py; do
     printf '%s\n' ansible/inventory.yml "$f" >"$NOTES_FIXTURE/files"
     run gate
     assert_failure 3
     assert_output --partial "#42 changes $f, which only the human may approve"
   done
   # A cut made in the inventory is refused by the size check in home-config's CI, so an ordinary host edit lands unasked.
-  echo ansible/inventory.yml >"$NOTES_FIXTURE/files"
+  printf '%s\n' ansible/inventory.yml apps/actions-runner-controller/big-job-room/room.py apps/github-runner-exporter/deployment.yaml .config/agentctl/factory/factory.json .local/src/fleet/src/ask/consent.rs >"$NOTES_FIXTURE/files"
   run gate
   assert_success
   assert_output 'protected: no protected file changed'

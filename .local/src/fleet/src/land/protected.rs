@@ -11,6 +11,7 @@ use super::cli::NO_ANSWER;
 use super::gate::ctx::told;
 use super::pr::{self, Pr, PR_FLAGS};
 use crate::ask::consent::{self, Change, Refused};
+use crate::ask::yes::Yes;
 use crate::land::body::git;
 use fleet_base::call::{emit, Call};
 
@@ -52,7 +53,7 @@ fn gate(a: &Ask) -> Result<String, Refused> {
         git(&["rev-parse", "HEAD"]).map_err(|e| format!("{what}: git rev-parse HEAD: {e}"))?;
     let title = || told(pr::view(&Pr::new(a.of), a.token, "title", ".title"));
     // gate: al-protected-gate
-    consent::approved(&Change {
+    let yes: Yes = consent::approved(&Change {
         what: &what,
         of: pr,
         title: &title,
@@ -61,8 +62,11 @@ fn gate(a: &Ask) -> Result<String, Refused> {
         project: a.project,
         diff: &diff,
         head: head.trim(),
-    })
-    .map(|id| format!("protected: {what}, and the human approved it (ask {id})"))
+    })?;
+    Ok(format!(
+        "protected: {what}, and the human approved it (ask {})",
+        yes.ask()
+    ))
 }
 
 /// The gate's line, printed: who approved or that none is protected (0), else why nothing merges (HUMANS_TURN when it

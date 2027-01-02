@@ -3,7 +3,7 @@
 
 use super::key_text;
 use super::sys::{forge_fetch, forge_pr, pr_dir};
-use crate::ask::consent;
+use crate::ask::yes;
 use crate::child::{run, Opt, Ran};
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
 use fleet_base::json::{self, Value};
@@ -105,7 +105,7 @@ impl Tree {
     }
 
     /// Whether the PR's own lines on its base are the same at two heads, by the token a yes to a change
-    /// is held to (consent.rs). False whenever that cannot be proven: a commit the checkout lacks, a
+    /// is held to (yes.rs). False whenever that cannot be proven: a commit the checkout lacks, a
     /// history with several merge bases (a diff from one can miss a change), a byte that is not UTF-8.
     pub(super) fn same_lines(&self, old: &str, new: &str) -> bool {
         let at_old = self.own_lines(old);
@@ -119,9 +119,9 @@ impl Tree {
         let (Some(from), None, true) = (from.next(), from.next(), bases.ok()) else {
             return None;
         };
-        let diff = self.git(&[&consent::DIFF[..], &[from, head, "--"]].concat());
+        let diff = self.git(&[&yes::DIFF[..], &[from, head, "--"]].concat());
         (diff.ok() && !diff.out.contains(char::REPLACEMENT_CHARACTER))
-            .then(|| consent::token(&diff.out, &self.pr))
+            .then(|| yes::token(&diff.out, &self.pr))
     }
 
     /// A tree of the repo at `dir` whose base is its remote-tracking `main`.

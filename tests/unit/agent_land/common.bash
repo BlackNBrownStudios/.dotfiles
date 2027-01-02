@@ -490,7 +490,7 @@ review_json() {
     '[{state: $s, context: $c, description: $d}]' >"$NOTES_FIXTURE/review.json"
 }
 
-# protected_change <old> <new>: the item cap, and a git whose read of the protected change (consent.rs DIFF, by path from
+# protected_change <old> <new>: the item cap, and a git whose read of the protected change (yes.rs DIFF, by path from
 # the repo's top) prints slots: <old> -> <new>; no words, no change
 protected_change() {
   [ -e "$SANDBOX/bin/git.land" ] || { item cap; mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.land"; }
