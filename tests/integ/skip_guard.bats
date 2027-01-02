@@ -150,6 +150,7 @@ each() {
   each denied "$T/wt" "gh api repos/o/r/statuses/abc -f state=success -f context=$c -f description=x" \
     "gh api -X POST repos/o/r/statuses/abc -f context=$c -f state=success" "gh api --method POST repos/o/r/statuses/abc -F context=$c" \
     "gh api repos/o/r/statuses/abc --raw-field=context=$c -f state=success" "gh api repos/o/r/statuses/abc -Fcontext=$c" \
+    "gh api repos/o/r/statuses/abc -ifcontext=$c" "gh api -X POST repos/o/r/statuses/abc --input=/tmp/s.json" \
     "gh api -X POST repos/o/r/statuses/abc --input /tmp/s.json" "cd '$T/wt' && gh api repos/o/r/statuses/abc -f context=$c"
   run at "$T/wt" "gh api repos/o/r/statuses/abc -f state=success -f context=$c"
   assert_output --partial 'agent-land'
@@ -164,7 +165,7 @@ each() {
   each denied "$T/wt" "gh pr edit 5 --add-label $label" "gh pr edit 5 --add-label bug,$label" "gh -R o/r pr edit 5 --add-label=$label" \
     "gh issue edit 5 --add-label $label" "gh pr create --title t --body b --label $label" "gh pr create -l $label -t t -b b" \
     "gh api repos/o/r/issues/5/labels -f labels[]=$label" "gh api --method POST repos/o/r/issues/5/labels -f \"labels[]=$label\"" \
-    "cd '$T/wt' && gh pr edit 5 --add-label $label" "gh pr edit 5 --add-label ${label^^}" "gh pr create -t t -b b -l$label" \
+    "cd '$T/wt' && gh pr edit 5 --add-label $label" "gh pr edit 5 --add-label ${label^^}" "gh pr create -t t -b b -l$label" "gh pr create -t t -b b -l=$label" "gh pr create -dl$label -t t -b b" \
     "gh api repos/o/r/issues/5/labels --input /tmp/l.json" "gh api -X POST repos/o/r/issues/5/labels -F labels[]=@f"
   run at "$T/wt" "gh pr edit 5 --add-label $label"
   assert_output --partial 'the label only the human applies'

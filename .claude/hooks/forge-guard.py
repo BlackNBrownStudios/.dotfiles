@@ -39,6 +39,7 @@ is denied too, naming `agent-land`, which lands a Forgejo PR through that API an
 those 62 were home-config and bnb-game-servers PRs merged by a raw Forgejo call (ar-1213).
 """
 import functools
+import itertools
 import json
 import os
 import re
@@ -92,6 +93,12 @@ CURL_BODY = ("-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", 
 GH_BODY = ("-f", "--raw-field", "-F", "--field", "--input")
 # Short flags of curl and gh api that take a value: in a cluster, the rest of the token is that value.
 SHORT_VALUE = set("AbcCDeEHKmoPqQrtuUwxyYz")
+
+# gh's short options that take no value, by command (`gh <command> --help`, gh 2.105). Any other letter
+# takes one, so gh_args reads the rest of its token, or the next token, as that value.
+GH_SWITCHES = {"api": "i", "issue create": "ew", "pr create": "defw", "pr merge": "dmrs", "release create": "dp",
+               "secret set": "u", "secret delete": "u", "secret remove": "u"}
+GH_DEPTH = {"api": 1, "repo deploy-key": 3}  # how many words name a gh command, where it is not 2
 
 
 @functools.lru_cache(maxsize=None)
@@ -348,15 +355,66 @@ def check_git(cwd, argv):
     return MSG.format(top=top, marker=marker, what="`git push %s` (%s)" % (target, url), forgejo=forgejo_remote(top))
 
 
+def gh_command(argv):
+    """(words, args) of a gh argv: the command it names and every other word, found as gh finds it. Until
+    the command is named, a `-x` or `--name` takes the next word (`gh -e prod secret set X` is a secret
+    set) and an attached value (`-eprod`) takes none."""
+    words, args, rest = [], [], iter(argv[1:])
+    for a in rest:
+        if a.startswith("-"):
+            args.append(a)
+            if "=" not in a and (len(a) == 2 or a.startswith("--")):
+                args += itertools.islice(rest, 1)
+            continue
+        words.append(a)
+        if len(words) >= GH_DEPTH.get(" ".join(words), 2):
+            break
+    return words, [*args, *rest]
+
+
 def gh_words(argv):
     """gh's command words, without its flags: `gh -R o/r pr merge 1` is a merge too."""
-    words, rest = [], iter(argv[1:])
+    return gh_command(argv)[0]
+
+
+def gh_args(argv):
+    """A gh argv with its command words first and each short option apart from its value, as gh's flag
+    parser reads it: `-eprod`, `-e=prod` and `-e prod` are all `-e`, `prod`, and a cluster splits (`-dRo/r`
+    is `-d`, `-R`, `o/r`). A value is never split. forge-guard, skip-guard and release-guard match a gh
+    command's options on this (ar-4040, ar-13593); request_method reads a `gh api` method, as it does curl's."""
+    words, args = gh_command(argv)
+    switches = GH_SWITCHES.get(" ".join(words), "")
+    out, rest = [argv[0], *words], iter(args)
     for a in rest:
-        if a in ("-R", "--repo"):
+        if a == "--":
+            return out + [a, *rest]
+        if len(a) < 2 or a[0] != "-" or a[1] == "-":
+            out.append(a)
+            continue
+        for k, c in enumerate(a[1:], 2):
+            tail = a[k:]
+            if c in switches and not tail.startswith("="):
+                out.append("-" + c)
+                continue
+            if c in switches:
+                out.append("-" + c + tail)  # -d=false
+            else:
+                value = tail.removeprefix("=") if len(tail) > 1 else tail
+                out += ["-" + c, *([value] if value else itertools.islice(rest, 1))]
+            break
+    return out
+
+
+def gh_operands(args, valued):
+    """The words of a gh_args argv that are neither an option nor the value of one in valued, the
+    command's own words first."""
+    out, rest = [], iter(args[1:])
+    for a in rest:
+        if a in valued:
             next(rest, None)
         elif not a.startswith("-"):
-            words.append(a)
-    return words
+            out.append(a)
+    return out
 
 
 def check_gh(cwd, argv, env):
@@ -364,8 +422,8 @@ def check_gh(cwd, argv, env):
     if words[:1] != ["pr"] or words[1:2] not in (["create"], ["merge"]):
         return None
     slug = env.get("GH_REPO") or os.environ.get("GH_REPO")
-    i = argv.index("merge") if "merge" in argv else len(argv)
-    pr = next((a for j, a in enumerate(argv[i + 1 :], i + 1) if a.isdigit() and argv[j - 1] not in MERGE_VALUE_FLAGS), "<N>")
+    argv = gh_args(argv)
+    pr = next((a for a in gh_operands(argv, MERGE_VALUE_FLAGS) if a.isdigit()), "<N>")
     for j, a in enumerate(argv):
         url = re.search(r"github\.com/([^/\s]+/[^/\s]+)/pull/([0-9]+)", a)
         if url:

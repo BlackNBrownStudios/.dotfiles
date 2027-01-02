@@ -64,6 +64,29 @@ gh pr merge 62 --squash --delete-branch 2>&1 | tail -1"
   denied
 }
 
+@test "a gh short option gets one verdict attached to its value or apart from it (ar-13593)" {
+  local pair spaced
+  for pair in 'gh pr create -f -R Kblack0610/home-config|gh pr create -f -RKblack0610/home-config' \
+              'gh pr create -f -R Kblack0610/home-config|gh pr create -fRKblack0610/home-config' \
+              'gh pr create -t x -R Kblack0610/home-config|gh pr create -tx -R=Kblack0610/home-config' \
+              'gh -R Kblack0610/home-config pr create -f|gh -RKblack0610/home-config pr create -f' \
+              'gh -t x pr merge 62 -R o/engine|gh -tx pr merge 62 -Ro/engine' \
+              'gh pr merge -s -b 12 62 -R o/engine|gh pr merge -sb12 62 -Ro/engine'; do
+    run at /tmp "${pair%%|*}"
+    denied
+    spaced="$output"
+    run at /tmp "${pair#*|}"
+    denied
+    assert_output "$spaced"
+  done
+  assert_output --partial 'agent-land 62 --repo o/engine'
+  # a -R that names a repo not on Forgejo wins over the Forgejo checkout it runs in, either way
+  run at "$T/hc" 'gh pr create -f -R Kblack0610/personal-sites'
+  allowed
+  run at "$T/hc" 'gh pr create -fRKblack0610/personal-sites'
+  allowed
+}
+
 @test "Forgejo pushes, reads, and repos that are not Forgejo-canonical pass" {
   run at "$T/wt" 'git push -u forgejo feat/x'
   allowed

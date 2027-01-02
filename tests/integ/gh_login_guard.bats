@@ -21,7 +21,7 @@ allowed() { assert_success; assert_output ''; }
 @test "gh auth login, logout, refresh and switch are denied, saying the login is the human's" {
   local c
   for c in "gh auth logout" "gh auth logout -h github.com -u Kblack0610" "gh auth login --with-token < /tmp/t" \
-    "gh auth refresh -s admin:org" "gh auth switch" "command gh auth logout" "bash -c 'gh auth logout'" \
+    "gh auth refresh -s admin:org" "gh auth -h github.com login" "gh auth switch" "command gh auth logout" "bash -c 'gh auth logout'" \
     "HOME=\$HOME gh auth logout" "GH_CONFIG_DIR=$G gh auth login"; do
     run at "$c"
     denied

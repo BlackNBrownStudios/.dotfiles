@@ -42,7 +42,7 @@ allowed() { assert_success; assert_output ''; }
            'git switch fix/x' 'git switch -c new' 'git switch --detach main' 'git switch -' 'gh pr checkout 1240' \
            "git -C $T/dots switch fix/x" 'bash -c "git switch fix/x"' \
            'git checkout -qb new' 'git checkout --orphan=new' 'git checkout fix/x --' 'git checkout only-on-origin' \
-           'gh -R o/r pr checkout 1240' 'gh pr --repo o/r checkout 1240' 'gh pr checkout -R o/r 1240'; do
+           'gh -R o/r pr checkout 1240' 'gh pr --repo o/r checkout 1240' 'gh pr checkout -R o/r 1240' 'gh pr -b x checkout 1240'; do
     run at "$T/dots" "$c"
     denied
   done

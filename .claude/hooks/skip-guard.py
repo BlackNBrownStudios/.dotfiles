@@ -134,10 +134,10 @@ def review_context():
 def api_write(argv, rest, path, named):
     """True when a `gh api` argv is a write (any method but GET or HEAD) on a path holding `path`
     whose fields name the target (named(rest), called only for such a path) or come from a file or
-    stdin (`--input`, `-F x=@file`), which this cannot read. rest is argv[2:], as the caller matches it."""
+    stdin (`--input`, `-F x=@file`), which this cannot read. rest is gh_args(argv)[2:], as the caller matches it."""
     if FORGE.gh_words(argv)[:1] != ["api"] or not any(path in a for a in rest):
         return False
-    unread = "--input" in rest or any("=@" in a for a in rest)
+    unread = any(a == "--input" or a.startswith("--input=") or "=@" in a for a in rest)
     return (unread or named(rest)) and FORGE.request_method("gh api", argv) not in (None, "GET", "HEAD")
 
 
@@ -148,28 +148,26 @@ def posts_status(argv):
     the conf beside it."""
     def named(rest):
         field = "context=" + review_context().casefold()
-        return any(a == field or a.endswith(("=" + field, "-f" + field)) for a in rest)  # -F casefolds to -f
-    return api_write(argv, [a.casefold() for a in argv[2:]], "statuses/", named)
+        return any(a == field or a.endswith("=" + field) for a in rest)
+    return api_write(argv, [a.casefold() for a in FORGE.gh_args(argv)[2:]], "statuses/", named)
 
 
 def applies_label(argv, label):
     """True when a gh argv applies label (any case: GitHub label names are case-insensitive): an
-    edit's --add-label, a create's --label or -l (also attached, `-lname`), or a `gh api` write on a
+    edit's --add-label, a create's --label or -l (attached or not: gh_args), or a `gh api` write on a
     labels path that names it or reads its body unseen (api_write)."""
     words, label = FORGE.gh_words(argv), label.casefold()
     if words[:1] == ["api"]:
-        return api_write(argv, [a.casefold() for a in argv[2:]], "labels", lambda rest: any(label in a for a in rest))
+        return api_write(argv, [a.casefold() for a in FORGE.gh_args(argv)[2:]], "labels", lambda rest: any(label in a for a in rest))
     if words[:1] not in (["pr"], ["issue"]) or words[1:2] not in (["edit"], ["create"]):
         return False
     flags = ("--add-label",) if words[1] == "edit" else ("--label", "-l")
-    it = iter(argv[1:])
+    it = iter(FORGE.gh_args(argv)[1:])
     for a in it:
         if a in flags:
             value = next(it, "")
         elif a.startswith(tuple(f + "=" for f in flags)):
             value = a.split("=", 1)[1]
-        elif "-l" in flags and a.startswith("-l") and not a.startswith("--"):
-            value = a[2:]
         else:
             continue
         if label in (v.strip().casefold() for v in value.split(",")):

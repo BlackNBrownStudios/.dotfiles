@@ -71,7 +71,9 @@ TAG_LIST_EQ = ("--list=", "--contains=", "--no-contains=", "--merged=", "--no-me
 TAG_OPT_ARG = {"-m", "--message", "-F", "--file", "-u", "--local-user", "--cleanup", "--trailer"}
 PUSH_ALL_TAGS = {"--tags", "--follow-tags", "--mirror"}
 WF_FIELD = {"-f", "--raw-field", "-F", "--field"}
-WF_OPT_ARG = {"-R", "--repo", "-r", "--ref", "--json"} | WF_FIELD
+CREATE_OPT_ARG = {"-R", "--repo", "-t", "--title", "-n", "--notes", "-F", "--notes-file", "--target",
+                  "--discussion-category", "--notes-start-tag"}
+WF_OPT_ARG = {"-R", "--repo", "-r", "--ref"} | WF_FIELD
 
 WHY = ("No agent cuts a release: the repo's own cut does (release.md: the playground's cut.yml on "
        "the sprint's window, bnb-game-servers' registry.yaml on each merge; ucp-2709, the human "
@@ -213,23 +215,8 @@ def gh_repo(argv, env):
     return slug
 
 
-def split_short(argv):
-    """argv with each attached short option value split off as gh's flag parser reads it: `-ftag=x`,
-    `-f=tag=x`, `-rv1.0`, `-Ro/r`. Matched only when given apart, an attached field or ref went
-    unread: `-funtested-reason=x` passed (ar-4040)."""
-    out = []
-    for a in argv:
-        if len(a) > 2 and a[0] == "-" and a[1] in "fFrR":
-            out += [a[:2], a[3:] if a[2] == "=" else a[2:]]
-        else:
-            out.append(a)
-    return out
-
-
 def check_workflow_run(argv, env, cwd):
-    argv = split_short(argv)
-    i = argv.index("run", argv.index("workflow"))
-    wf, fields, refs, j = None, [], [], i + 1
+    wf, fields, refs, j = None, [], [], 3  # past gh_args' `gh workflow run`
     while j < len(argv):
         a, nxt = argv[j], argv[j + 1] if j + 1 < len(argv) else ""
         if a in WF_FIELD:
@@ -271,11 +258,7 @@ def check_workflow_run(argv, env, cwd):
 
 
 def check_release_create(argv, env, cwd):
-    i = argv.index("create")
-    tag = next((a for j, a in enumerate(argv[i + 1 :], i + 1)
-                if not a.startswith("-") and argv[j - 1] not in ("-R", "--repo", "-t", "--title", "-n", "--notes",
-                                                                  "-F", "--notes-file", "--target", "--discussion-category",
-                                                                  "--notes-start-tag")), None)
+    tag = next(iter(FORGE.gh_operands(argv, CREATE_OPT_ARG)[2:]), None)
     if not tag or not release_tag(tag):
         return None
     miss = missing_tags(cwd, gh_repo(argv, env), [tag])
@@ -322,7 +305,7 @@ def check_api(head, argv, cwd):
                     "`gh workflow run <file>.yml`" % wf.group(1))
     if not TAG_API.search(path):
         return None
-    body = api_body(argv, cwd)
+    body = api_body(argv if head == "curl" else FORGE.gh_args(argv), cwd)  # `-ftag=x` holds no word `tag`
     if body is None:
         return deny(shown, "write a tag or a release from a body this guard cannot read")
     tags = [t for t in BODY_TAG.findall(body) if release_tag(t)]
@@ -392,6 +375,7 @@ def check(head, argv, env, cwd):
     words = FORGE.gh_words(argv)
     if words[:1] == ["api"]:
         return check_api(head, argv, cwd)
+    argv = FORGE.gh_args(argv)
     if words[:1] in (["secret"], ["variable"]) and words[1:2] in (["set"], ["delete"], ["remove"]) \
             and any(a in ("-e", "--env") or a.startswith("--env=") for a in argv):
         return deny("gh %s %s --env" % tuple(words[:2]), LOCKS)
