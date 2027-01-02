@@ -44,7 +44,6 @@ input .local/bin/agent-web-shot
 input .local/bin/agentctl
 input .local/bin/comms-lint
 input .local/bin/settings
-input .local/lib/agent-proof.sh
 input .local/lib/agent-units.sh
 input .local/lib/agent_web_walk.py
 input .local/lib/board-keys.sh
