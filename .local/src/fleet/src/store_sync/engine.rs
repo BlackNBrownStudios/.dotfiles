@@ -139,6 +139,8 @@ pub(super) struct Run {
     pub down: HashSet<String>,
     pub why: HashMap<String, String>,
     pub merge_err: String,
+    /// How this run's last merge of each remote ended: why it was refused, or none (track_refused).
+    pub merges: HashMap<String, Option<String>>,
     pub conflict_files: String,
     pub push_err: String,
     pub fetch_err: String,

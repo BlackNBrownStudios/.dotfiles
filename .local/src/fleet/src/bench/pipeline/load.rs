@@ -18,7 +18,7 @@ pub struct Sources<'a> {
     pub ingest: Option<&'a Path>,
     /// the runner confs (LEDGER_CONF_DIR), whose NAMEs are the flow's runner doors
     pub conf_dir: Option<&'a Path>,
-    /// the intake runner's agent-proof state (BENCH_INTAKE_DIR) and how many pass lines to read
+    /// the intake runner's proof state (BENCH_INTAKE_DIR) and how many pass lines to read
     pub intake_dir: Option<&'a str>,
     pub intake_tail: usize,
     pub stopped: Option<&'a str>,

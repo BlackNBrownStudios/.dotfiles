@@ -41,6 +41,7 @@ pub mod glue;
 pub mod handoffprune;
 pub mod handplan;
 pub mod handverbs;
+pub mod heldrows;
 pub mod hold;
 #[cfg(test)]
 mod hold_desk_tests;
@@ -118,5 +119,5 @@ pub mod takes;
 pub mod tallies;
 pub mod waiting;
 pub(crate) mod waitpath;
-mod whereis;
+pub(crate) mod whereis;
 pub mod writers;

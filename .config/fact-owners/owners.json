@@ -156,9 +156,9 @@
     },
     {
       "fact": "`buckets`: Which buckets are finished (work done, ready to wind down) or in progress",
-      "writer": "`.local/src/fleet/src/sessions/tick.rs:state_doc` (the document `.local/src/fleet/src/sessions/driver/write.rs:replace` renames into place, from conf.rs BUCKET_FINISHED and BUCKET_IN_PROGRESS; Rust reads it through agent-core Vocab)",
+      "writer": "`.local/src/fleet/src/sessions/tick.rs:state_doc` (the document `.local/src/fleet/src/sessions/driver/write.rs:replace` renames into place, from conf.rs BUCKET_FINISHED and BUCKET_IN_PROGRESS; Rust reads it through agent-core Vocab); one session's bucket is computed in `.local/src/fleet/src/sessions/tail/mod.rs:bucket_step` from `.local/src/fleet/src/sessions/bucket.rs:bucket_facts`",
       "home": "state.json `vocab` (`finished`, `in_progress`)",
-      "copy": "`bucket == \"(DONE|LANDED)\"|\"STALLED\" . \"DONE\"|IN\\(\"DONE\",\"LANDED\"` (a second finished set: the one hub-core carried that left LANDED out, in either spelling, or the shepherd's own `IN(...)` lists, which now read `vocab.finished`)",
+      "copy": "`bucket == \"(DONE|LANDED)\"|\"STALLED\" . \"DONE\"|IN\\(\"DONE\",\"LANDED\"|bucket_(facts|step)\\(` (a second finished set: the one hub-core carried that left LANDED out, in either spelling, or the shepherd's own `IN(...)` lists, which now read `vocab.finished`; or a view that computes a session's bucket again in place of reading the document)",
       "lock": "-",
       "pinned": "`the_finished_set_comes_from_the_document`, `a_live_landed_row_is_done_today_not_running`, `a_live_landed_session_counts_as_done_not_working`",
       "debt": "-"
@@ -311,16 +311,16 @@
       "fact": "`end-reasons`: Which run ends say nothing about the model (`UNRATED_ENDS`; the other ends and the move causes are in the same lib)",
       "writer": "`.local/src/fleet/src/queue/moveverbs.rs:unrated_end` (bash reads the list from end-reasons.sh)",
       "home": "`UNRATED_ENDS` in `.local/lib/end-reasons.conf`",
-      "copy": "generated: a quoted list of 3 or more of its words outside the lib (the private model-lane's `VOIDABLE`, a classifier's own list of ends)",
+      "copy": "generated: a quoted list of 3 or more of its words outside that file (the private model-lane's `VOIDABLE`, a classifier's own list of ends)",
       "lock": "-",
       "pinned": "`end-reasons.sh: the ends that say nothing about the model, one list for every reader`",
       "debt": "-"
     },
     {
       "fact": "`agent-verdicts`: A runner pass's verdict word (`AGENT_VERDICTS`: worked, noop, blocked, failed, stalled)",
-      "writer": "`.local/lib/agent-proof.sh:proof_verdict`",
-      "home": "`AGENT_VERDICTS` in that file, with its classes `AGENT_VERDICTS_BAD` and `AGENT_VERDICTS_WAIT` (day-log and agent-mqtt-publish read them through `AGENT_VERDICT_JQ`, agent-core's verdicts module through `include_str!`, for hub-core's `word_ok` and fleet's proof writer)",
-      "copy": "generated: a quoted list of 3 or more of its words outside the lib (a severity map, a failed-or-stalled set)",
+      "writer": "`.local/src/fleet/src/proof.rs:verdict`",
+      "home": "`AGENT_VERDICTS` in `.local/src/agent-core/src/verdicts.rs`, with its classes `AGENT_VERDICTS_BAD` and `AGENT_VERDICTS_WAIT`, asked by hub-core's `word_ok`, day-log and fleet's proof writer; bash by `agent-core proof`",
+      "copy": "generated: a quoted list of 3 or more of its words outside that file (a severity map, a failed-or-stalled set)",
       "lock": "-",
       "pinned": "`a non-zero exit is FAILED even when the artifact changed`, `exit 0 with a changed artifact is WORKED (negative control for the test above)`",
       "debt": "-"

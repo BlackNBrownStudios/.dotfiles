@@ -558,6 +558,14 @@ why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r -
   AGENT_QUEUE_ITEM=gm-1 run agent-queue return gm-1 --why "blocked"
   assert_failure
   assert_output --partial "from its own session with no --gate"
+  # The tier-3 gate merges only what the judge dispatched at S or M: an L verdict and a skip are not its rows.
+  rm "$NOTES_FIXTURE/board.rows" "$NOTES_FIXTURE/rows.game.agent"
+  local k
+  for k in small mid large vague; do row game agent "$k" "- [ ] fix(ci): the $k one #tier/3"; done
+  pr_lane_verdict small a true S game; pr_lane_verdict mid b true M game
+  pr_lane_verdict large c true L game; pr_lane_verdict vague d false S game
+  run t3_taken
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'mid,small'
 }
 
 # hc-2277: its first session took the shaping tag off its item by hand while its task stayed the shaping brief, so

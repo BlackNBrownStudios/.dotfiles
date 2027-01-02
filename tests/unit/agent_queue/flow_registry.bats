@@ -183,13 +183,13 @@ check_schema() {
   assert_output ''
 }
 
-@test "the fixture names the four arrows, seven loops and six exits of the work flow, in order" {
+@test "the fixture names the four arrows, seven loops and five exits of the work flow, in order" {
   run jq -r '[.arrows[].id] | join(" ")' "$FIXTURE"
   assert_output 'intake promote dispatch land'
   run jq -r '[.loops[].id] | join(" ")' "$FIXTURE"
   assert_output 'requeue back-to-queue ask reopen restore follow-up return'
   run jq -r '[.exits[].id] | join(" ")' "$FIXTURE"
-  assert_output 'dropped dup refused capped to-sheet cancelled'
+  assert_output 'dropped dup refused to-sheet cancelled'
 }
 
 @test "negative control: a planted extra arrow with no owner, over an unknown state, sharing a hold is reported" {

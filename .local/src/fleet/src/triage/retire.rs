@@ -13,7 +13,9 @@
 //! three readings of the alert watch in a row are without its alert (alerts_held), a runner row unless
 //! its runner's last-outcome reads a verdict that is not FAILED or STALLED, every check(red) row when
 //! TRIAGE_RED_CMD failed, and a ci- hold whose merge has left the REDS_DAYS window. A row that fails to
-//! close is said and tried again next pass: retiring never stops new reds being filed.
+//! close is said and tried again next pass: retiring never stops new reds being filed. An alert's started
+//! row whose items no run has started closes too, each item dropped first, so a fault that cleared on its own
+//! opens no session (ar-13569).
 //!
 //! A row's key is read off its fleet-bench cause (cause_key) and the row closed by its id, so a row
 //! someone retitled still retires (ar-9808), on the human sheet as on the agent board.
@@ -327,6 +329,52 @@ fn close(board: &str, scope: &str, id: &str, raw: &str, key: &str, t: i64) -> bo
     false
 }
 
+/// The items of an alert's agent row `raw` that no run has started; none for another kind of row or a sheet's.
+fn to_drop(s: &Snap, scope: &str, key: &str, raw: &str) -> Vec<String> {
+    if scope.is_empty() || !key.starts_with(family::ALERT) {
+        return Vec::new();
+    }
+    family::unstarted(&s.items, raw)
+}
+
+/// Drops each item of `slugs`, a cleared alert's that no run has started; whether all are gone. `--if queued` is
+/// read under the queue's lock, so an item a run started meanwhile stays, and its row with it. Cancelled and not
+/// closed ok: an ok close is a fix the red came back after, and two make it a loop.
+fn drop_items(slugs: &[String], key: &str) -> bool {
+    let why = format!("{key} cleared before the item started");
+    slugs.iter().all(|slug| {
+        let mut argv = match super::asks::cmd("TRIAGE_DROP_CMD") {
+            Ok(a) => a,
+            Err(e) => {
+                say(WRITER, &e);
+                return false;
+            }
+        };
+        argv.extend(
+            [
+                slug.as_str(),
+                "--as",
+                "moot",
+                "--if",
+                "queued",
+                "--why",
+                why.as_str(),
+            ]
+            .map(str::to_string),
+        );
+        let gone = super::run(&argv, None, true).0 == 0;
+        if !gone {
+            say(
+                WRITER,
+                &format!(
+                    "retire: {key} stays open: its item {slug} could not be dropped or has started"
+                ),
+            );
+        }
+        gone
+    })
+}
+
 /// The row's own key when it is one of this writer's, and a kind that closes on recovery.
 fn own_key(c: &Ctx, r: &Row) -> Option<String> {
     // a cause is a key's only when it reads back as itself: another fleet-bench cause of the same shape is not
@@ -390,18 +438,18 @@ pub(super) fn retire(c: &Ctx, s: &Snap) -> u32 {
         }
         // A started sheet row is the human's (or a hand session's), which no queue item tracks: it stays.
         let raw = r.raw.as_str();
+        let alert = key.starts_with(family::ALERT);
+        let waiting = to_drop(s, scope, &key, raw);
+        let started = !scope.is_empty() && raw.starts_with("- [/]");
         let open = raw.starts_with("- [ ]")
-            || (!scope.is_empty() && raw.starts_with("- [/]") && !family::in_hand(&s.items, raw));
-        if !open
-            || (key.starts_with("check(alert): ") && rd.all_held)
-            || rd.kind_holds(s, &key, raw)
-        {
+            || (started && (!waiting.is_empty() || !family::in_hand(&s.items, raw)));
+        if !open || (alert && rd.all_held) || rd.kind_holds(s, &key, raw) {
             continue;
         }
         if c.dry {
             println!("retire: {key}");
             retired += 1;
-        } else if close(c.board, scope, &id, raw, &key, t) {
+        } else if drop_items(&waiting, &key) && close(c.board, scope, &id, raw, &key, t) {
             retired += 1;
         }
     }

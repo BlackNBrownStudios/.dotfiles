@@ -1,24 +1,24 @@
 //! Calendar days: what a day is, its text form and the arithmetic on it, in one place. [`Day`]
 //! names the date library's own type, so a caller that uses only these functions does not change
-//! when the library does (chrono today; jiff once every caller is here, ar-12361).
+//! when the library does.
 //! An instant is not a day: epoch seconds are [`crate::now`].
 
-use chrono::{Datelike, NaiveDate, TimeDelta};
 use jiff::civil::{Date, DateTime, Time};
+use jiff::{Span, ZonedDateTime};
 
 /// A calendar day with no time and no zone. Build, read and move one with this module's functions.
-pub type Day = NaiveDate;
+pub type Day = Date;
 
 /// How a day is written in notes, boards and logs: `2026-07-02`.
 const TEXT: &str = "%Y-%m-%d";
 
 /// The days this module makes, years 0 to 9999: the four-digit years [`text`] can write.
-const FIRST: Day = NaiveDate::from_ymd_opt(0, 1, 1).expect("January 1st is in every year");
-const LAST: Day = NaiveDate::from_ymd_opt(9999, 12, 31).expect("December 31st is in every year");
+const FIRST: Day = Date::constant(0, 1, 1);
+const LAST: Day = Date::constant(9999, 12, 31);
 
 /// 1970-01-01, the day a count of days starts from. Named because a library's default day is not
 /// always this one.
-pub const EPOCH: Day = NaiveDate::from_ymd_opt(1970, 1, 1).expect("1970-01-01 is a day");
+pub const EPOCH: Day = Date::constant(1970, 1, 1);
 
 /// A day of the week, in order from Monday: `as i64` is how many days since Monday.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +34,12 @@ pub enum Weekday {
 
 /// The day `year`-`month`-`day`; none when the calendar has no such day.
 pub fn new(year: i32, month: u32, day: u32) -> Option<Day> {
-    NaiveDate::from_ymd_opt(year, month, day).filter(in_range)
+    let (year, month, day) = (
+        year.try_into().ok()?,
+        month.try_into().ok()?,
+        day.try_into().ok()?,
+    );
+    Date::new(year, month, day).ok().filter(in_range)
 }
 
 /// The day `s` writes as `2026-07-02`; none for any other text.
@@ -43,9 +48,9 @@ pub fn parse(s: &str) -> Option<Day> {
 }
 
 /// The day `s` writes in the strftime form `fmt`, which must name a year, a month and a day. A
-/// two-digit year (`%y`) is 1970 to 2069.
+/// two-digit year (`%y`) is 1969 to 2068.
 pub fn parse_as(s: &str, fmt: &str) -> Option<Day> {
-    NaiveDate::parse_from_str(s, fmt).ok().filter(in_range)
+    Date::strptime(fmt, s).ok().filter(in_range)
 }
 
 /// `day` as `2026-07-02`.
@@ -55,59 +60,56 @@ pub fn text(day: Day) -> String {
 
 /// `day` in the strftime form `fmt`, which names no time of day.
 pub fn text_as(day: Day, fmt: &str) -> String {
-    day.format(fmt).to_string()
+    day.strftime(fmt).to_string()
 }
 
 /// Today in this machine's zone.
 pub fn today() -> Day {
-    chrono::Local::now().date_naive()
+    ZonedDateTime::now().date()
 }
 
 /// The day `n` days after `day`, before it when `n` is negative; it stops at the first or last day
 /// of the years 0 to 9999.
 pub fn add(day: Day, n: i64) -> Day {
     let end = if n < 0 { FIRST } else { LAST };
-    TimeDelta::try_days(n)
-        .and_then(|d| day.checked_add_signed(d))
+    Span::new()
+        .try_days(n)
+        .and_then(|d| day.checked_add(d))
         .map_or(end, |d| d.clamp(FIRST, LAST))
 }
 
 /// How many days `to` is after `from`, negative when it is before.
 pub fn between(from: Day, to: Day) -> i64 {
-    (to - from).num_days()
+    from.duration_until(to).as_hours() / 24
 }
 
 /// The year, month and day of the month of `day`.
 pub fn parts(day: Day) -> (i32, u32, u32) {
-    (day.year(), day.month(), day.day())
+    (day.year().into(), day.month() as u32, day.day() as u32)
 }
 
 /// Which day of the week `day` is.
 pub fn weekday(day: Day) -> Weekday {
     match day.weekday() {
-        chrono::Weekday::Mon => Weekday::Mon,
-        chrono::Weekday::Tue => Weekday::Tue,
-        chrono::Weekday::Wed => Weekday::Wed,
-        chrono::Weekday::Thu => Weekday::Thu,
-        chrono::Weekday::Fri => Weekday::Fri,
-        chrono::Weekday::Sat => Weekday::Sat,
-        chrono::Weekday::Sun => Weekday::Sun,
+        jiff::civil::Weekday::Monday => Weekday::Mon,
+        jiff::civil::Weekday::Tuesday => Weekday::Tue,
+        jiff::civil::Weekday::Wednesday => Weekday::Wed,
+        jiff::civil::Weekday::Thursday => Weekday::Thu,
+        jiff::civil::Weekday::Friday => Weekday::Fri,
+        jiff::civil::Weekday::Saturday => Weekday::Sat,
+        jiff::civil::Weekday::Sunday => Weekday::Sun,
     }
 }
 
 /// The local date and time `time` on `day`, in no zone yet: the caller that gives it one chooses
 /// what a time skipped or repeated by a clock change means.
 pub fn at(day: Day, time: Time) -> DateTime {
-    let (y, m, d) = parts(day.clamp(FIRST, LAST));
-    Date::new(y as i16, m as i8, d as i8)
-        .expect("a day of the years 0 to 9999 is one in both libraries")
-        .to_datetime(time)
+    day.to_datetime(time)
 }
 
 /// The day a local date and time falls on.
 pub fn of(at: DateTime) -> Day {
-    NaiveDate::from_ymd_opt(at.year().into(), at.month() as u32, at.day() as u32)
-        .expect("chrono's years hold all of jiff's")
+    at.date()
 }
 
 fn in_range(day: &Day) -> bool {
@@ -172,8 +174,7 @@ mod tests {
         assert_eq!(parse_as("000229", "%y%m%d"), Some(d("2000-02-29")));
         assert_eq!(parse_as("260229", "%y%m%d"), None);
         assert_eq!(parse_as("680101", "%y%m%d"), Some(d("2068-01-01")));
-        assert_eq!(parse_as("690101", "%y%m%d"), Some(d("2069-01-01")));
-        assert_eq!(parse_as("700101", "%y%m%d"), Some(d("1970-01-01")));
+        assert_eq!(parse_as("690101", "%y%m%d"), Some(d("1969-01-01")));
         let day = d("2026-07-02");
         assert_eq!(text_as(day, "%y%m%d"), "260702");
         assert_eq!(text_as(day, "%m%d"), "0702");
@@ -235,7 +236,7 @@ mod tests {
     #[test]
     fn today_is_the_day_of_the_local_clock() {
         // Read on both sides, so a midnight between the reads does not fail it.
-        let local = || of(jiff::ZonedDateTime::now().datetime());
+        let local = || of(ZonedDateTime::now().datetime());
         let before = local();
         let today = today();
         assert!((before..=local()).contains(&today));

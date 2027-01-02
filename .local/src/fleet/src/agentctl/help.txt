@@ -10,7 +10,7 @@ Usage:
   agentctl budget                Spend against each runner's caps today (budget.rs)
   agentctl budget <n> raise <usd> [calls]  Lift <n>'s day cap (and hour cap) for the rest of today
   agentctl report [k=v ...]      Publish this runner's status (runner-side; see below)
-  agentctl start <name> [--no-block] [-- args...]  Start agent (oneshot: run now; persistent: spawn; call: refused, its caller starts it); args are this run's, read by the runner (proof_start_args)
+  agentctl start <name> [--no-block] [-- args...]  Start agent (oneshot: run now; persistent: spawn; call: refused, its caller starts it); args are this run's, read by the runner (agent-core proof start-args)
   agentctl busy <name>           Exit 0 while a run of <name> is in flight, its stop report not yet run (what a start with arguments waits on)
   agentctl stop <name>           Stop a running agent
   agentctl restart <name>        Restart agent
@@ -29,7 +29,7 @@ See ~/.config/agentctl/README.md for the schema.
 
 Headless LLM runs go through agentctl-run, the one launcher: it applies the role and
 route contract and refuses (exit 78) rather than degrade. A runner's COMMAND, or a script
-it calls, invokes it; the caller scores the run with proof_verdict (agent-proof.sh).
+it calls, invokes it; the caller scores the run with agent-core proof verdict.
 A model call made inside a script (a judge) is a KIND=call conf, started by its caller as
 `agentctl-run --agent <name>`; each call is one line in ~/.local/state/agentctl/calls.jsonl.
 

@@ -80,7 +80,7 @@ impl Forgejo {
         if self.mode != "id" {
             // a failed read is not "no such run"
             let list = fleet_base::json::parse(
-                &self.get(&format!("actions/runs?run_number={id}&limit=1"))?,
+                &self.get(&format!("actions/runs?run_number={id}&limit=1&page=1"))?,
             )?;
             let first = list.at("workflow_runs").items().first();
             if let Some(run) = first.filter(|r| is_run(r, "index_in_repo", n)) {

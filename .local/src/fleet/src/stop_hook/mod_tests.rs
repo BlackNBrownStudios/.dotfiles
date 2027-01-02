@@ -16,6 +16,8 @@ pub(crate) fn stop_at(dir: &Path, extra: &str) -> Stop {
         spin: dir.join("spin"),
         marks: dir.join("marks"),
         coord: dir.join("coord"),
+        events: dir.join("ingest.jsonl"),
+        placed: dir.join("placed"),
     };
     Stop::new(&payload, "demo".into(), at)
 }
@@ -92,11 +94,49 @@ fn no_stop_step_calls_a_model() {
         read += 1;
     }
     assert!(read >= 5);
+    // Nor does what counts a session's quality: session-outcomes, and the KPIs over its rows.
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut counted = vec![src.join("bench/kpi.rs")];
+    sources(&src.join("session_outcomes"), &mut counted);
+    assert!(counted.len() >= 20, "{counted:?}");
+    for p in counted {
+        let text = fs::read_to_string(&p).unwrap();
+        for bad in LAUNCHES {
+            assert!(!text.contains(bad), "{} holds {bad}", p.display());
+        }
+    }
+}
+
+/// How a program here starts a model; a bare `"claude"` is also an agent's name in a row. A shell line that starts one
+/// is the launch scan's (`fleet-bench ledger --unlisted`).
+const LAUNCHES: [&str; 4] = [
+    "new(\"claude\"",
+    "\"claude\", ",
+    "\"agentctl-run",
+    "ask-local",
+];
+
+/// Every Rust file under DIR that is no test, into OUT.
+fn sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+        if p.is_dir() {
+            if name != "tests" {
+                sources(&p, out);
+            }
+        } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
+            out.push(p);
+        }
+    }
 }
 
 thread_local!(static POSTED: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) });
 
-fn posted(_: &mut Stop, armed: bool, failed: bool) {
+fn posted(stop: &mut Stop, armed: bool, failed: bool) {
+    assert_eq!(
+        stop.held, failed,
+        "a failed check holds what a step tells once"
+    );
     POSTED.with(|p| p.set(Some((armed, failed))));
 }
 

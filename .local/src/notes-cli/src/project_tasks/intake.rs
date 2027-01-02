@@ -293,8 +293,8 @@ fn board_or_nothing(p: &Profile, d: &Draft, row: &str, inbox: bool) -> Result<Op
         .file_name()
         .map_or(d.row.name.into(), |n| n.to_string_lossy());
     // The kind check first, as triage would meet the line (filing.rs followup_refusal): a carried
-    // origin and shepherd's shared-red row skip it, and a pass lifts both checks.
-    if writer.files_shared_red(row) {
+    // origin and a runner's own row skip it, and a pass lifts both checks.
+    if writer.files_runner_row(row) {
         return Ok(None);
     }
     let carried = writer.carried() && crate::admission::exempt(crate::admission::GATE_HAND_TOOL);
