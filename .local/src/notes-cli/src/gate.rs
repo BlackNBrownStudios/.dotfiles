@@ -15,15 +15,16 @@
 //! Every skip is a row of `admission.json` ([`crate::admission`]), named by id where the code would
 //! skip, and a row that is absent or inactive is no skip: the want, an epic, health work, the reason
 //! list, a plan phase's split pass ([`split_admits`]), a verify pass's gap under its epic
-//! ([`verify_gap`]), both through [`pass_admits`] on either filing door, fleet-dispatch's
+//! ([`verify_gap`]), a row that waits on the human's answer to an ask ([`waits_on_ask`]), all three
+//! through [`pass_admits`] on either filing door, fleet-dispatch's
 //! verify row of a landed epic ([`verify_check`]), a plan's phase or story row (by its
 //! carried origin) and the person at a terminal each have one.
 //! The table says who, trigger and why; this file holds only the mechanism.
 //!
 //! The kind check ([`kind_refusal`]) comes first on both doors: an agent's CI, test, build, deploy
 //! or marketing row is refused whatever reason it gives, passing only the
-//! person's want, a carried origin (a plan's phases, a story row), a plan phase's pass or verify gap
-//! ([`pass_admits`]), dispatch's verify row of a landed epic and shepherd's one row for a test red
+//! person's want, a carried origin (a plan's phases, a story row), a plan phase's pass, a verify gap
+//! or a row held on an ask ([`pass_admits`]), dispatch's verify row of a landed epic and shepherd's one row for a test red
 //! on several branches at once (`notes-gate-shared-red`).
 //!
 //! The per-project pause (`#intake/paused`, set on the Projects tab or by `notes projects
@@ -39,6 +40,11 @@ use crate::config::Profile;
 use crate::ingest::{self, Event};
 use crate::reasons::{self, Reason};
 use anyhow::Result;
+
+mod ask_gate;
+#[cfg(test)]
+pub(crate) use ask_gate::tests::with_gate;
+pub(crate) use ask_gate::waits_on_ask;
 
 /// What `ptask add` and `ptask file` exit with when the gate or the pause refuses a row: nothing was
 /// written, and the reason is on stderr. `notes inbox-triage` keeps a gate refusal as an
@@ -297,8 +303,8 @@ pub(crate) fn shared_red_line(line: &str, row: &str, filer: &str) -> bool {
 /// marketing work ([`human_only`]), or None. It comes before the evidence gate on both doors, and
 /// nothing that gate admits by (a critical reason, an epic, health work) lifts it: only the person's
 /// `--want` on a human channel, here, and what a door lifts (a carried origin, a plan phase's pass
-/// or a verify gap under its epic by [`pass_admits`], dispatch's verify row of a landed epic,
-/// shepherd's shared-red row): the plans the person approved. It carries
+/// a verify gap under its epic or a row held on an ask by [`pass_admits`], dispatch's verify row of a landed epic,
+/// shepherd's shared-red row): the plans the person approved and the asks they answer. It carries
 /// [`GATE_MARK`], so inbox-triage keeps the line as an improvement like any gate refusal.
 pub(crate) fn kind_refusal(project: &str, row: &str, want: Option<&str>) -> Option<String> {
     if !crate::config::gated_in(&crate::config::intake_gated(), project) {
@@ -347,12 +353,17 @@ pub(crate) fn evidenced(row: &str) -> Result<bool> {
 const SPLIT: [&str; 1] = ["epic-turn"];
 
 /// Whether the gate's refusal of `row` is lifted by the pass it comes from: a plan phase's split
-/// ([`split_admits`]) or a verify pass's gap under its epic ([`verify_gap`]). `from` is the queue
+/// ([`split_admits`]) or a verify pass's gap under its epic ([`verify_gap`]); or by the ask it waits
+/// on ([`waits_on_ask`]), whoever filed it. `from` is the queue
 /// item the row came from: an outbox line's `#from/` when triage files it, or the writer itself
 /// when it files its own row while inbox-triage is off, so both doors admit one set of rows.
 pub(crate) fn pass_admits(p: &Profile, from: Option<&str>, row: &str) -> bool {
     let from = from.map(str::to_lowercase);
     from.is_some_and(|f| split_admits(p, &f, row) || verify_gap(p, &f, row))
+        || waits_on_ask(row).unwrap_or_else(|e| {
+            eprintln!("its #ask/ gate was not read, so it admits nothing: {e:#}");
+            false
+        })
 }
 
 /// Whether `row`, from item `from`, is a pass of a plan phase the gate admits: its reason is one

@@ -271,6 +271,38 @@ fn a_verify_gap_under_its_epic_is_board_work_on_its_text_or_its_session_line() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// A row held on an ask, CI work too: kept here, the answer would release nothing (ar-13504).
+#[test]
+fn a_row_held_on_a_pending_ask_is_board_work_and_one_the_answer_ruled_out_is_kept() {
+    let (root, p, log) = project("ask");
+    let line = "fix(ci): open the big-job room #ask/AbC12x/approve #agent #from/ab12cd34";
+    let gate = |state: &str| format!("{{\"tag\":\"ask/AbC12x/approve\",\"state\":\"{state}\"}}");
+    crate::gate::with_gate("improve-pending", &gate("pending"), || {
+        let words = "fix(ci): open the big-job room";
+        assert!(board_work(&p, line, None).unwrap().is_some());
+        assert!(
+            board_work(&p, words, Some(line)).unwrap().is_some(),
+            "its gate on the session line"
+        );
+        assert_eq!(
+            save(&p, &log, "demo", None, line, None).unwrap(),
+            HEALTH_EXIT
+        );
+        // NEGATIVE CONTROL: the same words with no ask.
+        assert_eq!(board_work(&p, words, None).unwrap(), None);
+    });
+    crate::gate::with_gate("improve-dead", &gate("dead"), || {
+        assert_eq!(board_work(&p, line, None).unwrap(), None);
+    });
+    assert!(
+        save(&p, &log, "demo", None, line, None).is_err(),
+        "an unread gate keeps nothing, so the line waits for the next pass"
+    );
+    let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+    assert!(!f.exists(), "nothing was shelved");
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[test]
 fn check_asks_without_writing() {
     assert!(health_of("meet the prod stage standard #low #agent").is_some());
