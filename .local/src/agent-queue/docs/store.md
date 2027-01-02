@@ -72,7 +72,7 @@ The `item` driver's full order, including requeues, two moves to one state and t
 
 `dispatch/panes/`, `compact/` and `spin-down/` are in the store's `.gitignore`: each names a pane or transcript on this machine only. Untracking a path is a commit on every peer before they next merge (`git rm -r --cached <dir>` plus the same `.gitignore` line), or each peer's adds meet the other's deletes as conflicts.
 
-A git checkout under the store (a worktree or a clone) is never committed: no peer holds the commit its gitlink would name. The commit step (`.local/src/fleet/src/store_sync/stage.rs`) leaves it on disk, takes out a gitlink a past sync committed, and logs `WARN: <path> is a nested git checkout, left out of the store`. Files at that path sync again once the checkout is gone.
+A git checkout under the store (a worktree or a clone) is never committed: no peer holds the commit its gitlink would name. The commit step (`.local/src/fleet/src/store_sync/stage.rs`) leaves it on disk, takes out a gitlink a past sync committed, and logs `WARN: <path> is a nested git checkout, left out of the store`. It does not count as a change, so a background sync of an otherwise clean store still does nothing. Files at that path sync again once the checkout is gone.
 
 ## sync.log and the watch
 

@@ -31,6 +31,21 @@ pub(super) fn stage(ctx: &Ctx, paths: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether [`stage`] has something to commit under those paths: a nested checkout it leaves out is no change, or the
+/// store would never read as clean while one sits in it. False when git fails.
+pub(super) fn dirty(ctx: &Ctx, paths: &[&str]) -> bool {
+    let mut a = vec!["status", "-z", "--porcelain", "--no-renames", "-uall", "--"];
+    a.extend(paths);
+    ctx.run(&a, None).is_some_and(|out| has_change(&out))
+}
+
+/// A record of `status -z -uall` output that is not a nested checkout (`?? <dir>/`: -uall lists any other directory's
+/// files one by one).
+fn has_change(out: &[u8]) -> bool {
+    let nested = |r: &[u8]| r.starts_with(b"?? ") && r.ends_with(b"/");
+    out.split(|b| *b == 0).any(|r| !r.is_empty() && !nested(r))
+}
+
 /// A git's stdout, or why it failed: what it said on stderr, on one line.
 fn git<P: AsRef<std::ffi::OsStr>>(ctx: &Ctx, verb: &[&str], ps: &[P]) -> Result<Vec<u8>, String> {
     let mut c = ctx.git();
@@ -62,6 +77,14 @@ mod tests {
     fn nested_checkouts_are_the_entries_with_a_trailing_slash() {
         let out = b"plans/wt/\0queue/item.md\0b/dead/f\0";
         assert_eq!(super::nested_checkouts(out), vec!["plans/wt"]);
+    }
+
+    #[test]
+    fn a_nested_checkout_alone_is_no_change() {
+        assert!(!super::has_change(b""));
+        assert!(!super::has_change(b"?? plans/wt/\0"));
+        assert!(super::has_change(b"?? plans/wt/\0?? plans/p.md\0"));
+        assert!(super::has_change(b" M queue/item.md\0"));
     }
 
     #[test]

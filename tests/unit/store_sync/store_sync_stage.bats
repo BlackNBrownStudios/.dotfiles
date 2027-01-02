@@ -68,6 +68,11 @@ SH
   [ -f "$SANDBOX/a/plans/old/.git" ] || fail "the sync removed the checkout itself"
   git -C "$src" worktree remove --force "$SANDBOX/a/plans/old"
   assert_equal "$(git -C "$SANDBOX/a" status --porcelain -uall)" "?? plans/wt/"
+  # The checkout is no change: a write hook's sync finds the store clean and does nothing.
+  local log; log=$(cat "$SANDBOX/a/.sync/sync.log")
+  STORE_SYNC_FG=1 run on a --now --bg
+  assert_success
+  assert_equal "$(cat "$SANDBOX/a/.sync/sync.log")" "$log"
   # Once the checkout is gone, real files at its path sync: nothing of the guard outlives it.
   git -C "$src" worktree remove --force "$SANDBOX/a/plans/wt"
   mkdir -p "$SANDBOX/a/plans/wt"
