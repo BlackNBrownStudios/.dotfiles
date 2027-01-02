@@ -60,15 +60,20 @@ pub fn written_within(p: &Path, now: i64, gap: i64) -> bool {
 }
 
 /// The free run units of a room line written inside the gap, 0 when no account had room.
-fn room(i: &Inputs) -> Option<f64> {
+pub(super) fn room(i: &Inputs) -> Option<f64> {
     let r = i.room.as_ref()?;
     let at = r.at("ts").as_str().and_then(epoch)?;
     let free = r.at("free").as_f64()?;
     (i.now - at < i.gap).then_some(free)
 }
 
+/// The hours from `first` to `now`, cut to one decimal.
+pub(super) fn hours(now: i64, first: f64) -> f64 {
+    ((now as f64 - first) / 360.0).floor() / 10.0
+}
+
 /// The `project:key` of each ready row, or `None` when the row-state cannot be read.
-fn ready_rows(i: &Inputs) -> Option<Vec<String>> {
+pub(super) fn ready_rows(i: &Inputs) -> Option<Vec<String>> {
     let rows = i.state.as_ref()?.at("rows");
     if !matches!(rows, Value::Arr(_)) {
         return None;
@@ -105,7 +110,7 @@ fn aged(i: &Inputs, keep: Option<u64>) -> Result<Option<Vec<(String, f64)>>, Str
     };
     let mut out: Vec<(String, f64)> = orphans::seen(&s, &rows, keep)?
         .into_iter()
-        .map(|(k, f)| (k, ((i.now as f64 - f) / 360.0).floor() / 10.0))
+        .map(|(k, f)| (k, hours(i.now, f)))
         .collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1));
     Ok(Some(out))

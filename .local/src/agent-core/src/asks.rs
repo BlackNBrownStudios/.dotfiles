@@ -4,7 +4,7 @@
 //! carrying a `status: pending` line, and it belongs to the session named on its
 //! `claude_session: <id>` line. Only the asking session owns an ask; the tmux
 //! session name is not a fallback. A parked ask (`parked_until` still ahead) is not pending,
-//! the test of `agent-ask:is_parked` (fleet-states.md Owners, "Whether an ask is pending").
+//! the test of `agent-ask:is_parked` (owners.json, "Whether an ask is pending").
 //!
 //! [`Ask`] is the one reader of an ask file: `agent-ask`'s native verbs (the fleet crate), the
 //! bash libs through its `store` ops and every view here read a file through it, so no reader
@@ -127,30 +127,6 @@ impl Ask {
         let (row, opt) = (self.get("waits_row"), self.get("waits_option"));
         (self.get("status") == "pending" && !row.is_empty() && !opt.is_empty())
             .then_some((row, opt))
-    }
-
-    /// Its check will answer this ask, so it asks no person: a question or gate with a check, that
-    /// the judge did not send to the human, that is no physical act or credential (a check on one
-    /// only observes it), and that the settle does not refuse (`check_left:`, agent-ask check.rs).
-    pub fn machine_wait(&self) -> bool {
-        matches!(self.get("kind"), "question" | "gate")
-            && !self.get("check").is_empty()
-            && !self.get("host").is_empty()
-            && self.get("audit_of").is_empty()
-            && self.get("set").replace('|', "").is_empty()
-            && self.get("judge") != "human"
-            && self.get("judge_human_only") != "true"
-            && !matches!(
-                self.get("judge_type"),
-                "human_physical_action" | "credential_or_account"
-            )
-            && self.get("check_left").is_empty()
-    }
-
-    /// A machine wait that has outlasted the p99 of the settled ones (`check_late:`, written by the
-    /// due pass): its check may never pass, so it is stuck on the board and back with the human.
-    pub fn check_late(&self) -> bool {
-        self.machine_wait() && self.get("check_late") == "true"
     }
 
     /// The answer delivery runs: a human's given beside the judge's or a hold's
@@ -386,6 +362,8 @@ pub struct Pending {
     pub parked_until: String,
     /// The queue item it was filed for (`agent-ask post --task`), empty for none.
     pub task: String,
+    /// The PR its question is about (`<owner>/<repo>#<N>`), empty for none.
+    pub about_pr: String,
 }
 
 /// Every pending ask under `root`, parked or not, by path.
@@ -415,6 +393,7 @@ pub fn pending_all(root: &Path, now: u64) -> Vec<Pending> {
                 sessions,
                 parked_until: until.to_string(),
                 task: ask.get("task").to_string(),
+                about_pr: ask.get("about_pr").to_string(),
             })
         })
         .collect()
@@ -450,39 +429,15 @@ pub fn without_live_owner(root: &Path, live: &HashSet<&str>) -> usize {
         .count()
 }
 
+/// Whether the `asks` a session row counts all wait on something other than the session: the human parked
+/// them, or a session outside its item filed them (`outside`). The hub and the shepherd both ask this.
+pub fn none_its_own(asks: i64, parked: i64, outside: i64) -> bool {
+    parked + outside > 0 && parked + outside >= asks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_check_wait_is_a_machines_except_for_a_persons_act_or_decision() {
-        let base = "kind: gate\ncheck: gh pr view 42\nhost: worker\n";
-        assert!(Ask::parse(base).machine_wait());
-        assert!(Ask::parse(&base.replace("gate", "question")).machine_wait());
-        for extra in [
-            "judge_type: human_physical_action\njudge_rule: knowledge\n",
-            "judge_type: credential_or_account\n",
-            "judge_human_only: true\n",
-            "audit_of: older\n",
-            "set: capacity=4\n",
-            "judge: human\njudge_rule: gate\n",
-            "judge: human\njudge_rule: ci-capacity\n",
-            "judge: human\njudge_rule: unclear-ask\n",
-            "check_left: its answer releases no item\n",
-        ] {
-            assert!(
-                !Ask::parse(&format!("{base}{extra}")).machine_wait(),
-                "{extra}"
-            );
-        }
-        for text in [
-            "kind: gate\n",
-            "kind: approval\ncheck: true\nhost: worker\n",
-            "kind: gate\ncheck: true\n",
-        ] {
-            assert!(!Ask::parse(text).machine_wait(), "{text}");
-        }
-    }
 
     fn ask(root: &Path, project: &str, id: &str, status: &str, session: &str) {
         let dir = root.join(project);

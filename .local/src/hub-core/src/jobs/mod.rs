@@ -1,7 +1,8 @@
 //! Every job that runs on its own, in one list: queued, running, and what finished in the
 //! window, each with its start, duration, result and a way to read its log.
 //!
-//! Sources, and where each one's truth lives (nothing here keeps a copy):
+//! Sources, and where each one's truth lives (the one copy is `timer-runs.json` in hub's
+//! cache dir, the timer runs already read from journald: `systemd.rs`):
 //!
 //! | source   | running / queued                         | finished                                        |
 //! |----------|------------------------------------------|-------------------------------------------------|
@@ -90,11 +91,14 @@ pub enum State {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum LogRef {
     /// An agentctl runner's `<name>.stdout.log` and `.stderr.log`, between byte offsets. `None`
-    /// as the end means "to the end of the file": the run is still going.
+    /// as the end means "to the end of the file": the run is still going. `ran` is when a finished
+    /// run started and finished, which finds its bytes once the logs have rotated.
     Runner {
         name: String,
         out: (u64, Option<u64>),
         err: (u64, Option<u64>),
+        #[serde(default)]
+        ran: Option<(i64, i64)>,
     },
     /// One systemd invocation in the user journal.
     Journal { invocation: String },
@@ -192,6 +196,11 @@ impl crate::table::Row for Job {
     ];
     const STATES: &'static [&'static str] = &["all", "running", "waiting", "done", "failed"];
     const FACETS: &'static [&'static str] = &["state", "source", "result", "host"];
+    const KEY: &'static [&'static str] = &["source", "name"];
+    const SUMS: &'static [(&'static str, crate::table::Sum)] = &[
+        ("runs", crate::table::Sum::Count),
+        ("took", crate::table::Sum::Secs),
+    ];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "started", "result"];
     const STATUS: &'static str = "state";
@@ -280,7 +289,7 @@ pub struct Paths {
     /// The local test-run ledger and the dir of runs live now, both written by `tests/run-bats.sh`.
     pub test_runs: PathBuf,
     pub test_live: PathBuf,
-    /// Where finished GitHub logs are kept once fetched.
+    /// Hub's cache dir: finished GitHub logs once fetched, the timer runs read from journald.
     pub cache: PathBuf,
     /// The CI run ledger the Infra head counts.
     pub builds: crate::builds::Paths,
@@ -344,8 +353,8 @@ pub fn agentctl_runs(paths: &Paths, since: i64) -> (Vec<Job>, Vec<String>) {
 }
 
 /// Every timer-started unit's runs since `since`, none folded.
-pub(crate) fn timer_runs(since: i64, at: i64) -> (Vec<Job>, Vec<String>) {
-    systemd::timers(since, at)
+pub(crate) fn timer_runs(paths: &Paths, since: i64, at: i64) -> (Vec<Job>, Vec<String>) {
+    systemd::timers(paths, since, at)
 }
 
 /// Every CronJob's Jobs since `since`, none folded.
@@ -420,7 +429,7 @@ pub fn collect(paths: &Paths, opts: &Opts) -> Jobs {
                 s.spawn(move || {
                     let got = match src {
                         Source::Agentctl => systemd::agentctl(paths, since, at),
-                        Source::Timer => systemd::timers(since, at),
+                        Source::Timer => systemd::timers(paths, since, at),
                         Source::Unity => {
                             let (mut j, mut e) = local::unity(paths, since);
                             let (g, ge) = remote::gates(at);
@@ -580,6 +589,7 @@ mod tests {
             name: "dream".into(),
             out: (0, None),
             err: (4, Some(9)),
+            ran: Some((1, 2)),
         });
         crate::assert_reads_back(&read);
         let listed = crate::table::View::new::<Job>(UNITY_FAILED, "", "", "")

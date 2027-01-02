@@ -435,7 +435,6 @@ pub fn queue(
     if c.level == Level::Nodata && !q.items.is_empty() {
         c.level = Level::Ok;
     }
-    let at = chrono::DateTime::from_timestamp(now, 0).unwrap_or_default();
     let ready = crate::bar::ready(q, now);
     c = c
         .part("Urgent", ready.urgent, Level::Ok)
@@ -444,7 +443,7 @@ pub fn queue(
         let n = r.failed_24h as usize;
         c = c.part("Failed 24h", n, lvl(n, Level::Warn));
     }
-    let c = queue_lists(c, q, &ready, queued, at);
+    let c = queue_lists(c, q, &ready, queued, now);
     queue_flow(c, q, &ready, pipeline.map(Result::as_ref))
 }
 
@@ -462,11 +461,11 @@ fn item_link(i: &crate::queue::Item) -> Option<Link> {
 }
 
 /// A Running row: the item, its project and how long it has run.
-fn running_row(i: &crate::queue::Item, at: chrono::DateTime<chrono::Utc>) -> First {
+fn running_row(i: &crate::queue::Item, now: i64) -> First {
     let sub = format!(
         "{} - {}",
         i.project.trim(),
-        agent_core::fmt::dur_min(i.timing(at).in_state)
+        agent_core::fmt::dur_min(i.timing(now).in_state)
     );
     row(i.title(), sub, Level::Ok, item_link(i))
 }
@@ -505,10 +504,10 @@ fn queue_lists(
     q: &crate::queue::Queue,
     ready: &crate::bar::Ready,
     queued: Option<crate::queue::Queued>,
-    at: chrono::DateTime<chrono::Utc>,
+    now: i64,
 ) -> Card {
     use crate::queue::State;
-    let working = q.in_state(State::Running).map(|i| running_row(i, at));
+    let working = q.in_state(State::Running).map(|i| running_row(i, now));
     let parked = q.in_state(State::Review).map(parked_row);
     let next = ready.items.iter().map(next_row);
     c.list(

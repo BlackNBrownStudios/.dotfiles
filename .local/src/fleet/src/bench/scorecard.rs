@@ -1,5 +1,4 @@
-//! The verbs left from the bash scorecard (headline, sessions, bottleneck), over the files the bash
-//! gathers; the page itself is hub-core's scorecard. Each prints what the jq it replaced printed, byte
+//! The headline, sessions and bottleneck verbs' figures, over what native gathers; the page itself is hub-core's scorecard. Each prints what the jq it replaced printed, byte
 //! for byte. Arithmetic on a number a row lacks reads 0 where that jq failed; a median the headline
 //! cannot take still fails, as it did.
 
@@ -402,7 +401,8 @@ pub(super) fn bottleneck_now(w: &[Value], max: &Value, (k, words): (&str, &str))
 /// jobs waited most), or nothing (no rows, an empty finished-job list, is nothing); an error when a row
 /// has no hours (the Prometheus pool query failed) or no job count to divide them by. A mean and not
 /// the hours summed: job-hours grow with the jobs a day, so a fixed bound tripped on volume alone
-/// (ask fk1NdO: 24 job-hours at 7,000 jobs a day was a 12s mean).
+/// (ask fk1NdO: 24 job-hours at 7,000 jobs a day was a 12s mean). Under it, a `value: <pool> <mean> <max>`
+/// line each: Sentinel pages a standing trip again once one is several times what it last paged (ar-13524).
 pub(super) fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String> {
     let rows = d.at("rows").items();
     if rows.iter().any(|r| *r.at("h") == Value::Null) {
@@ -418,16 +418,26 @@ pub(super) fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<Stri
         return Ok(String::new());
     }
     sort_desc(&mut past, |r| mean(r));
+    let pool = |r: &Value| {
+        let key = r.at("key").text();
+        key.strip_prefix("pool:").unwrap_or(&key).to_string()
+    };
     let each: Vec<String> = (past.iter())
         .map(|r| {
-            let key = r.at("key").text();
-            let pool = key.strip_prefix("pool:").unwrap_or(&key).to_string();
-            format!("{pool} {}h ({})", num1(f(r.at("h"))), r.at("detail").text())
+            format!(
+                "{} {}h ({})",
+                pool(r),
+                num1(f(r.at("h"))),
+                r.at("detail").text()
+            )
         })
         .collect();
     let max = max.text();
+    let values: String = (past.iter())
+        .map(|r| format!("value: {} {} {max}\n", pool(r), num1(mean(r))))
+        .collect();
     Ok(format!(
-        "pool mean waits past {max}m a job over the last {win}h: {}\n",
+        "pool mean waits past {max}m a job over the last {win}h: {}\n{values}",
         each.join(", ")
     ))
 }
@@ -588,11 +598,11 @@ mod tests {
         );
         assert_eq!(
             bottleneck_pools(&d, &v("2"), "24").unwrap(),
-            "pool mean waits past 2m a job over the last 24h: a 2h (6 jobs in 24h waited a mean 20m), b 4h (48 jobs in 24h waited a mean 5m; most: .dotfiles shell tests 3.2h)\n"
+            "pool mean waits past 2m a job over the last 24h: a 2h (6 jobs in 24h waited a mean 20m), b 4h (48 jobs in 24h waited a mean 5m; most: .dotfiles shell tests 3.2h)\nvalue: a 20 2\nvalue: b 5 2\n"
         );
         assert_eq!(
             bottleneck_pools(&d, &v("6"), "24").unwrap(),
-            "pool mean waits past 6m a job over the last 24h: a 2h (6 jobs in 24h waited a mean 20m)\n"
+            "pool mean waits past 6m a job over the last 24h: a 2h (6 jobs in 24h waited a mean 20m)\nvalue: a 20 6\n"
         );
         assert_eq!(
             bottleneck_pools(&d, &v("20"), "24").unwrap(),

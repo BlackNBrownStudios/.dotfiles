@@ -7,10 +7,10 @@ use crate::bench::vals::s;
 use fleet_base::json::{self, Value};
 
 /// Never picked. board_days and board_open: a session whose job is shrinking the board would delete
-/// rows the human filled on purpose. systems_no_skill is report-only, as a system with no skill yet is
+/// rows the human filled on purpose. dry_room_h: one whose job is filling the room would invent work. systems_no_skill is report-only, as a system with no skill yet is
 /// a gap to read, not a red. The churn_* rows are report-only too: a row filed to bring runtime merges
 /// down is itself runtime churn, and the runtime-churn watch is what reports them.
-const NEVER: [&str; 3] = ["board_days", "board_open", "systems_no_skill"];
+const NEVER: [&str; 4] = ["board_days", "board_open", "dry_room_h", "systems_no_skill"];
 
 /// The KPI furthest past its threshold that no live claim and no outbox line (`waiting`) owns, as
 /// {kpi, value, threshold, bound, last}; None when none is.
@@ -342,22 +342,6 @@ pub fn subject_ok(subject: &str) -> bool {
         }
         None => row_id(subject),
     }
-}
-
-/// The id notes printed for an added row: the first `<!-- id:<prefix>-<n>` of its output.
-pub fn added_id(out: &str) -> Option<String> {
-    out.match_indices("<!-- id:").find_map(|(i, lead)| {
-        let rest = &out[i + lead.len()..];
-        let dash = rest.find(|c: char| !c.is_ascii_lowercase())?;
-        if dash == 0 || !rest[dash..].starts_with('-') {
-            return None;
-        }
-        let tail = &rest[dash + 1..];
-        let digits = tail
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(tail.len());
-        (digits > 0).then(|| rest[..dash + 1 + digits].to_string())
-    })
 }
 
 /// improve list's rows: the live claims with their age and whether their work is open, how many

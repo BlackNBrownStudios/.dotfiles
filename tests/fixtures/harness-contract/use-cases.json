@@ -44,7 +44,7 @@
     "cloud": [
      {
       "file": "tests/unit/fleet_dispatch/fleet_dispatch_rank.bats",
-      "test": "item_brief: an item held on an ask is told the human's answer, in the cloud brief too"
+      "test": "item_brief: an item the judge's answer released is told that answer as the judge's, or the human's override (ar-10766)"
      }
     ]
    }
@@ -133,7 +133,7 @@
     "headless": [
      {
       "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore_part2.bats",
-      "test": "reap: a Codex run that hit its usage limit with its PR open goes back to the queue, not to review, and keeps the PR",
+      "test": "reap: a Codex run that hit its usage limit goes back to the queue with end_reason limit and model-lane files it unrated, the limit its cause",
       "launchers": [
        "codex"
       ]
@@ -171,7 +171,7 @@
       ]
      },
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore_part3.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore_part2.bats",
       "test": "reap: an opencode run that finished its turn and never closed is stopped, failed and still reported to model-lane (negative control)",
       "launchers": [
        "opencode"

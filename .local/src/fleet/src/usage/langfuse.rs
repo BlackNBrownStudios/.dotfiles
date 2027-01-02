@@ -6,8 +6,8 @@ use std::process::{Command, Stdio};
 const EXEC: &str = "claude_code.tool.execution";
 const GATEWAY: &str = "litellm_request";
 const TAGS: &str = "attributes.langfuse.trace.tags";
-const ROW_LIMIT: usize = 1000; // mechanism: Langfuse's metrics maximum and observations page size.
-const MAX_PAGES: usize = 20; // mechanism: the existing 20,000-error page bound; truncated marks partial counts.
+const ROW_LIMIT: usize = 1000; // limit(size): one Langfuse read: its metrics maximum and observations page size
+const MAX_PAGES: usize = 20; // limit(size): the pages one report reads (20,000 errors); truncated marks partial counts
 
 fn setting(name: &str) -> String {
     let value = fleet_base::var(name);
@@ -107,7 +107,7 @@ impl Client {
         let wrote = child
             .stdin
             .take()
-            .unwrap()
+            .expect("stdin is piped above")
             .write_all(format!("user = \"{}\"\n", self.key).as_bytes());
         let out = child
             .wait_with_output()

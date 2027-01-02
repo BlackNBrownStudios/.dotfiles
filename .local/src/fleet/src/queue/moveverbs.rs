@@ -15,6 +15,7 @@
 use super::add::{self, Setting};
 use super::addops::die;
 use super::backs::{deferred_cause, requeue_pairs};
+use super::built;
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
 use super::events::{self, Ask};
 use super::gatetag;
@@ -429,7 +430,7 @@ pub(super) struct Moved {
     end: String,
 }
 
-pub(super) fn event(s: &Setting, action: &str, f: &Path, to: &str, why: &str) {
+pub(super) fn event(action: &str, f: &Path, to: &str, why: &str) {
     itemevent::record(&Event {
         action,
         file: &f.to_string_lossy(),
@@ -437,7 +438,6 @@ pub(super) fn event(s: &Setting, action: &str, f: &Path, to: &str, why: &str) {
         why,
         by: "",
         aq_by: &env("AGENT_QUEUE_BY"),
-        wake_lib: &s.wake_lib(),
     });
 }
 
@@ -516,7 +516,7 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
     let why = move_gates(s, m, &f, &from, ends)?;
     stamp_own_run(&f)?;
     let run = store::field(&f, "lane_run");
-    let end = state_write(s, m, &f, &why)?;
+    let end = state_write(s, m, &f, &why, ends)?;
     if m.to != "done" && !end.is_empty() {
         write(&f, &[pair("end_reason", &end)], &[])?;
     }
@@ -526,7 +526,7 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
     let day = clock::local_day(clock::now());
     let dest = store::move_to(&s.dir, &f, &m.to, &day)
         .map_err(|e| die(format!("could not move {fs}: {e}")))?;
-    event(s, "item-moved", &dest, &m.to, &moved_said(&from, m, &why));
+    event("item-moved", &dest, &m.to, &moved_said(&from, m, &why));
     Ok(Some(Moved {
         from,
         dest,
@@ -625,21 +625,34 @@ pub(super) fn queued_stamps(f: &Path, now: &str) -> Vec<Pair> {
     pairs
 }
 
+/// A move to queued's writes: its stamps, its back (backs.rs), the run that built its PR kept or dropped
+/// (built.rs), and the headers a requeue loses.
+fn requeue_write(s: &Setting, m: &Move, f: &Path, now: &str, ends: &Ends) -> Result<(), i32> {
+    let mut pairs = queued_stamps(f, now);
+    let back = requeue_pairs(m, f, now, after_open(s), || {
+        super::setverbs::caller().human()
+    });
+    let mut drops = REQUEUE_DROPS.to_vec();
+    // No class is an item never started: no run ended, so its builder stands.
+    if let Some((_, class)) = back.iter().find(|(k, _)| k == "requeue_cause") {
+        match built::requeue_pair(ends, f, class, &m.end) {
+            Some(p) => pairs.push(p),
+            None => drops.push(built::KEY),
+        }
+    }
+    pairs.extend(back);
+    write(f, &pairs, &drops)
+}
+
 /// The header writes of the state the item goes to, and a close's stamps (close-stamp, close.rs, writes the
 /// close, end_reason and why in one header write). Ok is the end the outcome reads: the caller's --end, none
 /// for a close ok (but one landed_by_other) or a cancel.
-fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32> {
+fn state_write(s: &Setting, m: &Move, f: &Path, why: &str, ends: &Ends) -> Result<String, i32> {
     let fs = f.to_string_lossy().into_owned();
     let now = clock::utc_z(clock::now());
     let mut end = m.end.clone();
     match m.to.as_str() {
-        "queued" => {
-            let mut pairs = queued_stamps(f, &now);
-            pairs.extend(requeue_pairs(m, f, &now, after_open(s), || {
-                super::setverbs::caller().human()
-            }));
-            write(f, &pairs, &REQUEUE_DROPS)?
-        }
+        "queued" => requeue_write(s, m, f, &now, ends)?,
         "running" => start_write(s, f, &now)?,
         "review" => {
             let (mut pairs, mut drop) = (vec![pair("review", &now)], Vec::new());
@@ -787,28 +800,6 @@ fn lane_outcome(
     Some((o.to_string(), c, why))
 }
 
-/// What a done ok close files on the trainee's run (`trainee_run`, lanepick's stamp) when the item's
-/// `review_fix` records that the batch review approved its diff (none or small): ok, cause close, as
-/// the diff the trainee made is what landed. The approved diff's lander is a later Claude start whose
-/// own run replaced lane_run, and the land requeue between filed the trainee's run unrated, so the
-/// close is the one point that knows the diff landed (ar-11913). A reject leaves review_fix empty, so a
-/// row Claude redid never rates the trainee ok; a close that already rates the trainee's run as its
-/// lane_run, or an end that rates nothing (landed_by_other), files nothing here.
-fn trainee_outcome(
-    ends: &Ends,
-    trainee_run: &str,
-    run: &str,
-    to: &str,
-    status: &str,
-    end: &str,
-    review_fix: &str,
-) -> Option<(String, String, String)> {
-    if trainee_run == run || !matches!(review_fix, "none" | "small") {
-        return None;
-    }
-    lane_outcome(ends, trainee_run, "review", to, status, end, "", "").filter(|(o, _, _)| o == "ok")
-}
-
 /// after_open for deferred_cause: whether an `after:` value has a word still open, read from the hold world;
 /// a world that cannot be read is said on stderr and holds nothing.
 fn after_open(s: &Setting) -> impl FnOnce(&str) -> bool + '_ {
@@ -817,18 +808,26 @@ fn after_open(s: &Setting) -> impl FnOnce(&str) -> bool + '_ {
 
 /// File an outcome on a model-lane run; a failure is said on stderr and never fails the move.
 fn file_lane(run: &str, o: &str, c: &str, why: &str) {
+    if let Err(reason) = rate_run(run, o, c, why) {
+        eprintln!("agent-queue: model-lane outcome {run} {o} --cause {c} failed: {reason}");
+    }
+}
+
+/// `model-lane outcome`, the error its own last stderr line, or its exit when it said nothing.
+fn rate_run(run: &str, o: &str, c: &str, why: &str) -> Result<(), String> {
     let mut cmd = Command::new("model-lane");
     cmd.args(["outcome", run, o]);
     if !why.is_empty() {
         cmd.args(["--why", why]);
     }
-    cmd.args(["--cause", c]);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if !fleet_base::status(&mut cmd).is_ok_and(|st| st.success()) {
-        eprintln!("agent-queue: model-lane outcome {run} {o} --cause {c} failed");
+    cmd.args(["--cause", c]).stdin(Stdio::null());
+    let out = fleet_base::output(&mut cmd).map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
     }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let said = err.trim().lines().last().map(str::to_string);
+    Err(said.unwrap_or_else(|| out.status.to_string()))
 }
 
 /// After the lock is gone: the item read where it is now (it may have moved on), the "from -> to" line, its
@@ -863,18 +862,16 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
     if let Some((o, c, why)) = filed {
         file_lane(&mv.run, &o, &c, &why);
     }
-    let trainee_run = store::field(&dest, "trainee_run");
-    let approved = trainee_outcome(
+    let built = store::field(&dest, built::KEY);
+    if let Some(builder) = built::landed(
         ends,
-        &trainee_run,
+        &built,
         &mv.run,
-        &m.to,
+        &store::field(&dest, "pr"),
         &m.status,
         &mv.end,
-        &store::field(&dest, "review_fix"),
-    );
-    if let Some((o, c, why)) = approved {
-        file_lane(&trainee_run, &o, &c, &why);
+    ) {
+        file_lane(builder, "ok", "close", "");
     }
     let verb = match m.to.as_str() {
         "running" => "run",
@@ -1050,24 +1047,30 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<String, i32> {
 
 /// settle-after <slug> in a process of its own, the lock gone: a failed close settles the items after it.
 fn settle_after(s: &Setting, slug: &str) {
-    let ok = fleet_base::status(Command::new(s.entry()).args(["settle-after", slug]))
-        .is_ok_and(|st| st.success());
+    let ok = fleet_base::succeeds(Command::new(s.entry()).args(["settle-after", slug]));
     if !ok {
         eprintln!("agent-queue: the items after {slug} were not settled; fleet-dispatch reap runs agent-queue settle-after --all again");
     }
 }
 
-/// An item that closed ok asks dispatch to pull the board rows gated #after/<its row> now (an event,
+/// An item that closed ok asks dispatch to pull the board rows gated #after/<its row>, or #after/<its slug> when it
+/// has no row (writers.rs after_gates), now (an event,
 /// events.rs; cmd_pull_after promotes them behind the same gates and room a pass checks and starts the urgent
 /// and high ones), so a row that waits on this one (an add --after its row id, a phase kept on its row) takes
 /// the slot the closing session frees and waits for no timed pass; a phase queued as an item is released by its
-/// own after: instead. An item with no row, or a hand-written row keyed by its text, which no #after/ tag can name,
-/// has nothing waiting on it there. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls, queueing the rows
+/// own after: instead. A hand-written row keyed by its text, which no #after/ tag can name, has nothing waiting on
+/// it there. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls, queueing the rows
 /// and starting none (2026-11-21: ar-4357 sat 10h behind ar-4356, which the shepherd closed with the pull skipped and
 /// a fleet cap kept a pass from filling it). Runs with the lock gone.
 fn pull_after(s: &Setting, dest: &Path) {
-    let row = hold::item_row(&dest.to_string_lossy());
-    let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
+    let file = dest.to_string_lossy();
+    let row = hold::item_row(&file);
+    let slug = store::header(dest, "slug").unwrap_or_default();
+    let id = if row.is_empty() {
+        slug.as_str()
+    } else {
+        writers::row_id(&row)
+    };
     if id.is_empty() || !events::plain(id) {
         return;
     }
@@ -1084,6 +1087,17 @@ fn pull_after(s: &Setting, dest: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_outcome_gives_model_lanes_own_reason() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.on("outcome r1", 1, "", "model-lane: no run r1\n");
+        s.on("outcome r2", 1, "", "").ok("outcome r3", "");
+        let rate = |run| rate_run(run, "ok", "close", "");
+        assert_eq!(rate("r1"), Err("model-lane: no run r1".into()));
+        assert_eq!(rate("r2"), Err("exit status: 1".into()));
+        assert_eq!(rate("r3"), Ok(()));
+    }
 
     /// The real lists: a test of the end rules reads the one copy, never its own.
     fn ends() -> Ends {
@@ -1311,6 +1325,14 @@ mod tests {
             t("redo", "fix-ci", "")
         );
         assert_eq!(
+            of("review", "queued", "", "", "conflict"),
+            t("redo", "conflict", "")
+        );
+        assert_eq!(
+            of("review", "queued", "", "", "late-conflict"),
+            t("unrated", "late-conflict", "")
+        );
+        assert_eq!(
             of("running", "queued", "", "", "land"),
             t("unrated", "land", "")
         );
@@ -1347,30 +1369,6 @@ mod tests {
             lane_outcome(&e, "r1", "running", "queued", "", "", "", ""),
             Some(("redo".into(), "requeue".into(), String::new()))
         );
-    }
-
-    // ar-11913: an approved diff landed by a later Claude start rates the trainee's run ok as well.
-    #[test]
-    fn an_approved_trainee_diff_that_lands_rates_the_trainee_run_ok() {
-        let e = ends();
-        let of = |trainee: &str, to: &str, st: &str, end: &str, fix: &str| {
-            trainee_outcome(&e, trainee, "c1", to, st, end, fix)
-        };
-        let ok = Some(("ok".to_string(), "close".to_string(), String::new()));
-        assert_eq!(of("t1", "done", "ok", "", "none"), ok);
-        assert_eq!(of("t1", "done", "ok", "", "small"), ok);
-        // a reject (no review_fix), no trainee run, or the close's own run: nothing more to file
-        assert_eq!(of("t1", "done", "ok", "", ""), None);
-        assert_eq!(of("", "done", "ok", "", "none"), None);
-        assert_eq!(
-            trainee_outcome(&e, "c1", "c1", "done", "ok", "", "none"),
-            None
-        );
-        // the diff did not land: another PR did it, the lander failed, or it went back to the queue
-        assert_eq!(of("t1", "done", "ok", "landed_by_other", "none"), None);
-        assert_eq!(of("t1", "done", "failed", "", "none"), None);
-        assert_eq!(of("t1", "done", "cancelled", "", "none"), None);
-        assert_eq!(of("t1", "queued", "", "", "none"), None);
     }
 
     #[test]

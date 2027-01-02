@@ -1,7 +1,7 @@
 //! What is red now, read only: a scheduled runner's FAILED or STALLED verdict, a failed user unit,
 //! a Sentinel watch held at TRIP, a runner stderr error that recurs, a cc:red_now item, and the
 //! aggregate alert watch's firing alerts. reds_json reads them as its live keys, and fleet-triage
-//! files and retires its rows from them (lib/core.sh's one-line wrappers, until P23).
+//! files and retires its rows from them.
 
 use super::super::{conf, io};
 use super::{set, state};
@@ -145,42 +145,9 @@ pub fn alert_trip(key: &str) -> Option<i64> {
         .min()
 }
 
-/// "<unit> TAB <Result> TAB <LoadState> TAB <Transient>" for each failed user unit; None when
-/// systemctl cannot list them, so a reader can tell "none failed" from "could not read".
+/// The failed user units (crate::failed_units::read) asked of TRIAGE_SYSTEMCTL; None when it cannot list them.
 pub fn failed_units() -> Option<String> {
-    let sc = io::words(&conf::get("TRIAGE_SYSTEMCTL"));
-    let argv = |extra: &[&str]| -> Vec<String> {
-        let mut a = sc.clone();
-        a.push("--user".into());
-        a.extend(extra.iter().map(|s| s.to_string()));
-        a
-    };
-    let call = |a: Vec<String>, any: bool| {
-        let a: Vec<&str> = a.iter().map(String::as_str).collect();
-        if any {
-            Some(io::command_any(&a))
-        } else {
-            io::command_ok(&a)
-        }
-    };
-    let list = call(
-        argv(&["list-units", "--failed", "--plain", "--no-legend"]),
-        false,
-    )?;
-    let mut out = String::new();
-    for u in list.lines().filter_map(|l| l.split_whitespace().next()) {
-        let show = |p: &str| {
-            let v = call(argv(&["show", "-p", p, "--value", u]), true).unwrap_or_default();
-            v.trim_end_matches('\n').to_string()
-        };
-        out += &format!(
-            "{u}\t{}\t{}\t{}\n",
-            show("Result"),
-            show("LoadState"),
-            show("Transient")
-        );
-    }
-    Some(out)
+    crate::failed_units::read(&io::words(&conf::get("TRIAGE_SYSTEMCTL")))
 }
 
 /// The `keys` a runner conf sets, read as sourcing it sets them (`agent_core::conf`).

@@ -12,8 +12,10 @@ use super::admit;
 use super::cli;
 use super::owners::{self, Ask};
 use super::plan::{self, Group};
+use super::plandrop::Closed;
 use super::planepic;
 use super::planfile;
+use super::planheld;
 use super::planhold::{base, word_in};
 use super::planseq;
 use super::plantakes::{self, Rank, Waits};
@@ -316,6 +318,7 @@ impl<'a> Run<'a> {
         let planf = self.planf.clone();
         let (list, gs) = groups_of(&planf, self.settle_closed(&planf))?;
         self.settle_project()?;
+        self.settle_epic_home()?;
         let asks = agent_core::asks::root();
         let gated = planepic::gate(
             self.n,
@@ -327,6 +330,10 @@ impl<'a> Run<'a> {
             },
             &planf,
         );
+        // a board row's own add is not kept: dispatch promotes the row again
+        if gated == Err(admit::EX_HELD) && !self.a.dry && self.plan_row.is_empty() {
+            planheld::hold(self.a, &planf, &self.project);
+        }
         self.epic_held = match gated {
             Ok(()) => false,
             Err(admit::EX_HELD) if !self.a.keep.is_empty() && !self.a.dry => true,
@@ -361,16 +368,14 @@ impl<'a> Run<'a> {
     /// the file, or on --dry-run only read so, so neither queues a phase its row already closed (ar-11961).
     /// The phases as they read when the board cannot be read.
     fn settle_closed(&self, planf: &str) -> Vec<Value> {
-        let board = |ids: &[String]| {
+        let board = |words: &[String]| {
             let mut ask = vec!["board", "--json"];
-            ask.extend(ids.iter().flat_map(|i| ["--id", i.as_str()]));
+            ask.extend(words.iter().map(String::as_str));
             let (rc, out) = super::story::call(self.n, "", &ask);
             (rc == 0).then_some(out)
         };
-        let Some(closed) = plantick::closes_of(
-            plantick::row_ids(&plans::phase_list(planf)).into_iter(),
-            &board,
-        ) else {
+        let now = plans::read(planf).unwrap_or_default();
+        let Some(closed) = Closed::read(std::iter::once((planf, now.as_str())), &board) else {
             eprintln!("agent-queue: could not read the board rows of {planf}'s phases, so a phase whose row closed is not settled first");
             return plans::phase_list(planf);
         };
@@ -478,6 +483,18 @@ impl<'a> Run<'a> {
         addops::die(format!(
             "--plan {planf}: no unchecked phase in its ## Phases checklist{sup}"
         ))
+    }
+
+    /// The project moves to the one the plan's `epic:` id names, or the add is refused (planepic::epic_home).
+    fn settle_epic_home(&mut self) -> R<()> {
+        let Some(epic) = plans::read(&self.planf).and_then(|t| plans::epic_id(&t)) else {
+            return Ok(());
+        };
+        let reg = Registry::from_path(&self.s.map);
+        let (map, flag, cur) = (&self.s.map, &self.a.project, &self.project);
+        self.project =
+            planepic::epic_home(map, reg.as_ref(), flag, cur, &epic).map_err(addops::die)?;
+        Ok(())
     }
 
     /// The project: --project or the one this directory is, resolved to a checkout.

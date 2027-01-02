@@ -31,12 +31,13 @@ pub const OPEN: [&str; 7] = [
     "fixing",
     "queued",
 ];
-/// The outcomes that need nothing: the fix held, the red cleared itself, the item was dropped, its
+/// The outcomes that need nothing: the fix held, its alert fired on while the fix settled, the red cleared itself, the item was dropped, its
 /// red is routed to alert (its watch pages the human on a KPI no merge clears), an owner holds it (an
 /// `owned:` route's row or a live quarantine's owner), or a cleanup merge held, is inside its hold
 /// window, or broke and the red is over.
-pub const SETTLED: [&str; 8] = [
+pub const SETTLED: [&str; 9] = [
     "fixed",
+    "lagged",
     "cleared",
     "cancelled",
     "alert route",
@@ -206,6 +207,7 @@ impl Row for Red {
     const COLUMNS: &'static [&'static str] = &["outcome", "row", "red", "project", "queued"];
     const STATES: &'static [&'static str] = &["open", "settled", "all"];
     const FACETS: &'static [&'static str] = &["outcome", "project"];
+    const KEY: &'static [&'static str] = &["row", "red"];
     const LEAD: &'static str = "red";
     const GLANCE: &'static [&'static str] = &["outcome", "queued"];
     const STATUS: &'static str = "outcome";

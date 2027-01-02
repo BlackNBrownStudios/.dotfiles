@@ -24,6 +24,7 @@ pub const GONE_EXIT: i32 = 3; // mechanism: an exit code two programs agree on, 
 const CHUNK: u64 = 256 * 1024;
 /// A forward read larger than this means the client fell far behind; it gets the
 /// newest page instead and starts over.
+// limit(size): one read and one response; past it the client gets the newest page
 const MAX_FORWARD: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Serialize, PartialEq)]

@@ -19,7 +19,10 @@ mod test_util;
 mod time_use;
 mod usage;
 
-pub use ask::{asks_human_at, dialog_this_turn_at, open_plan_at, open_question_at, Question};
+pub use ask::{
+    asks_human_at, dialog_this_turn_at, open_plan_at, open_question_at, running_turn_start_at,
+    Question,
+};
 pub use human::{human_said_at, HumanSaid};
 pub use prompt::queued_prompt;
 pub use read::{clip, iso_epoch, str_of, tool_input};
@@ -126,6 +129,9 @@ pub struct FleetInfo {
     /// an open dialog (`asks_human`, the Stop check's rule). fleet-sessions reads an idle session
     /// with it as NEEDS, not STALLED.
     pub asks_human: bool,
+    /// The kind of the dialog or question open at its last entry (`Question::kind`: `choice`, `plan`,
+    /// `tool`, `text`), empty when none. The one read of it: a worker's row carries it to the holder.
+    pub dialog: &'static str,
     /// How many times the context was compacted.
     pub compactions: u64,
     /// Epoch seconds of the newest prompt the human typed (`human_at`), None when there is none.
@@ -148,6 +154,7 @@ pub fn fleet_info(path: &Path) -> FleetInfo {
         doing,
         said,
         asks_human: ask::asks_human(&text),
+        dialog: ask::open_question(&text).map_or("", |q| q.kind),
         compactions: compactions(&text),
         human_at: human_at(&text),
     }
@@ -188,7 +195,7 @@ fn last_event_in(text: &str) -> String {
 }
 
 /// The permission mode a row marks. Manual is Claude's `default` mode, which
-/// `manual-mode-investigate.sh` makes investigate-only: the session answers and changes nothing,
+/// `sessions manual-mode` makes investigate-only: the session answers and changes nothing,
 /// so a tab left in it does no work on its own. `acceptEdits`, bypass and the rest are `Other`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {

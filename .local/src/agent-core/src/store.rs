@@ -17,7 +17,7 @@ use serde_json::Value;
 const REGISTRY: &str = include_str!("../../../../.config/agent-stores/stores.json");
 
 /// The built-in registry, parsed once a process.
-fn registry() -> &'static Value {
+pub(crate) fn registry() -> &'static Value {
     static V: OnceLock<Value> = OnceLock::new();
     V.get_or_init(|| {
         serde_json::from_str(REGISTRY).expect("stores.json is JSON (agent-store-check)")
@@ -52,6 +52,12 @@ pub fn env_dir(var: &str, name: &'static str) -> PathBuf {
 /// The dispatcher's state directory.
 pub fn dispatch_dir() -> PathBuf {
     env_dir("FLEET_DISPATCH_DIR", "dispatch")
+}
+
+/// The asks that hold an idle epic, `{"at": <epoch>, "holds": [{ask, epic, idle_h}]}`: every
+/// `fleet-bench sample` pass writes it, and the hub's state join reads it.
+pub fn epic_idle_file() -> PathBuf {
+    env_dir("FLEET_BENCH_DIR", "bench").join("epic-idle.json")
 }
 
 /// The store `name` under a given `home` (`<home>/.agent/<name>`), for a caller that holds an

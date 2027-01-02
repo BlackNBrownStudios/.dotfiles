@@ -219,13 +219,21 @@ impl Land {
     pub(super) fn dequeue(&self) -> bool {
         let got = self.c.dequeue(&self.c.base);
         print!("{}", got.out);
-        if got.out.starts_with(crate::land::queue::TOOK) && !self.c.item.is_empty() {
-            let ours = format!("dequeued={}", self.c.head);
-            if let Err(why) = self.c.aq_do(&["set", &self.c.item, &ours]) {
-                eprintln!("agent-land: {} does not say this dequeue was ours ({why}), so dispatch reads it as a person's hold", self.c.item);
-            }
+        if got.out.starts_with(crate::land::queue::TOOK) {
+            self.mark_dequeued();
         }
         got.rc == 0
+    }
+
+    /// `dequeued: <head>` on the item.
+    pub(super) fn mark_dequeued(&self) {
+        if self.c.item.is_empty() {
+            return;
+        }
+        let ours = format!("dequeued={}", self.c.head);
+        if let Err(why) = self.c.aq_do(&["set", &self.c.item, &ours]) {
+            eprintln!("agent-land: {} does not say this dequeue was ours ({why}), so dispatch reads it as a person's hold", self.c.item);
+        }
     }
 
     /// Why the base's move touches the head's own work: a file whose hunks on both sides lie near each other. None when
@@ -254,8 +262,9 @@ impl Land {
     /// The landing in flight on the base that this step would make stale ("#N, <why>"). Strict: an open PR up to date
     /// with the base whose checks are pending lands first, and a merge-up beside it would be outrun. Not strict: a
     /// marked head in its checks that shares a file with this head's own changes; a marked head of this PR lands
-    /// without waiting, since it already lost one race and is green.
-    fn landing_blocker(&self, merge_up: bool, strict: bool) -> Option<String> {
+    /// without waiting, since it already lost one race and is green. The open PRs are as another landing read them up
+    /// to SECS seconds ago.
+    fn landing_blocker(&self, merge_up: bool, strict: bool, secs: u64) -> Option<String> {
         let onto = self.c.onto();
         let mut own = BTreeSet::new();
         if !strict {
@@ -264,7 +273,7 @@ impl Land {
             }
             own = own_files("HEAD", &onto).filter(|f| !f.is_empty())?;
         }
-        let list = self.c.open_pending(&self.c.base).ok()?;
+        let list = self.c.open_pending(&self.c.base, secs).ok()?;
         for line in list.lines() {
             let (n, oid) = (word(line, 0), word(line, 1));
             let here = git_ok(&["cat-file", "-e", &format!("{oid}^{{commit}}")]);
@@ -310,7 +319,18 @@ impl Land {
         }
         let step = if merge_up { "merge-up" } else { "land" };
         let mut seen = String::new();
-        while let Some(who) = self.landing_blocker(merge_up, strict) {
+        // The turn is taken only on a read of its own (0): another landing's older one may miss a run started since.
+        // The reads of a wait are shared, younger than its own last one, since every waiting landing asks the same.
+        let mut secs = 0;
+        loop {
+            let Some(who) = self.landing_blocker(merge_up, strict, secs) else {
+                if secs == 0 {
+                    break;
+                }
+                secs = 0;
+                continue;
+            };
+            secs = self.k.poll.saturating_sub(1);
             if who != seen {
                 println!("fetch: {who} lands first; waiting for it before this {step}");
                 seen = who;
@@ -600,11 +620,7 @@ mod tests {
     fn a_trial_merge_is_1_on_a_content_conflict_and_0_when_clean() {
         let s = Scratch::new("land-trial-merge");
         let d = s.0.to_string_lossy().to_string();
-        let g = |args: &[&str]| {
-            let mut all = vec!["-C", &d, "-c", "user.name=t", "-c", "user.email=t@t"];
-            all.extend(args);
-            git(&all).unwrap()
-        };
+        let g = |args: &[&str]| agent_core::git_fixture::git(&d, args);
         g(&["init", "-q", "-b", "main"]);
         let commit = |text: &str, file: &str| {
             std::fs::write(format!("{d}/{file}"), text).unwrap();

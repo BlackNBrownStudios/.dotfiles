@@ -3,8 +3,9 @@
 use super::*;
 use crate::agent_sheet::Lane;
 use crate::cli::{DomainCmd, KnowledgeCmd, PtaskCmd, RowCmd, TagArgs};
-use crate::project_tasks::Pick;
+use crate::project_tasks::{Pick, RowEdit};
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::bail;
 use config::Profile;
 
@@ -55,7 +56,7 @@ fn each_stdin_line(mut f: impl FnMut(&str) -> std::io::Result<()>) -> Result<()>
 }
 
 /// Days one per line, or as a JSON array of strings.
-fn print_days(days: &[chrono::NaiveDate], json: bool) -> Result<()> {
+fn print_days(days: &[Day], json: bool) -> Result<()> {
     let days: Vec<String> = days.iter().map(|d| d.to_string()).collect();
     if json {
         println!("{}", serde_json::to_string(&days)?);
@@ -86,7 +87,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             gate,
             retired,
         } => {
-            let gate = gate.as_deref().map(knowledge_gate::load).transpose()?;
+            let gate = knowledge_gate::or_pass(gate.as_deref(), &file)?;
             let gone = knowledge_retired::load(retired.as_deref())?;
             knowledge::apply(prof, log, &file, started, dry_run, gate.as_ref(), &gone)?;
             0
@@ -100,7 +101,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             backfill,
             today,
         } => {
-            let today = today.unwrap_or_else(|| chrono::Local::now().date_naive());
+            let today = today.unwrap_or_else(day::today);
             let days = if backfill {
                 knowledge::backfill(prof)
             } else {
@@ -114,7 +115,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             0
         }
         KnowledgeCmd::Trace { target, json } => {
-            knowledge::trace(prof, &target, chrono::Local::now().date_naive(), json)?
+            knowledge::trace(prof, &target, day::today(), json)?
         }
         KnowledgeCmd::Lint { json, retired } => {
             knowledge_lint::run(prof, json, &knowledge_retired::load(retired.as_deref())?)?;
@@ -152,7 +153,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
                 canonical,
                 repo_docs: Vec::new(),
             };
-            let today = chrono::Local::now().date_naive();
+            let today = day::today();
             for f in knowledge_registry::add(prof, log, d, today)? {
                 println!("{}", f.display());
             }
@@ -197,14 +198,10 @@ pub(super) fn ptask_close(
             children,
             query,
         } => project_tasks::done(
-            prof,
-            log,
-            name,
-            &pick(&query)?,
+            RowEdit::new(prof, log, name, &pick(&query)?, lane),
             proof.as_deref(),
             unverified.as_deref(),
             on.as_deref(),
-            lane,
             children.as_ref(),
         ),
         PtaskCmd::Drop {
@@ -213,32 +210,19 @@ pub(super) fn ptask_close(
             children,
             query,
         } => project_tasks::drop(
-            prof,
-            log,
-            name,
-            &pick(&query)?,
+            RowEdit::new(prof, log, name, &pick(&query)?, lane),
             why.as_deref(),
             dup.as_deref(),
-            lane,
             children.as_ref(),
         ),
         _ => bail!("ptask_close takes done and drop only"),
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 /// `ptask tag`: its `--add` tags plus `--why`'s reason and priority, then the retag.
-pub(super) fn ptask_tag(
-    prof: &config::Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    t: TagArgs,
-    lane: Lane,
-    writer: &project_tasks::Writer,
-) -> Result<i32> {
+pub(super) fn ptask_tag(e: RowEdit, t: TagArgs, writer: &project_tasks::Writer) -> Result<i32> {
     let add = reasons::tag_adds(t.add, t.why.as_deref())?;
-    project_tasks::tag(prof, log, name, pick, &add, &t.remove, lane, writer)
+    project_tasks::tag(e, &add, &t.remove, writer)
 }
 
 /// All of stdin as text, for the commands that take their body there.
@@ -250,6 +234,21 @@ struct AddRow {
     to: Option<String>,
     want: Option<String>,
     writer: project_tasks::Writer,
+}
+
+impl AddRow {
+    /// The row as the intake takes it, aimed at `name`'s sheet on `lane`.
+    fn intake<'a>(&'a self, name: &'a str, lane: Lane) -> project_tasks::intake::Intake<'a> {
+        project_tasks::intake::Intake {
+            name,
+            text: &self.text,
+            details: &self.detail,
+            to: self.to.as_deref(),
+            want: self.want.as_deref(),
+            lane,
+            writer: &self.writer,
+        }
+    }
 }
 
 fn add_row(add: &PtaskCmd, owner: Option<Lane>) -> Result<Option<AddRow>> {
@@ -292,22 +291,44 @@ pub(super) fn ptask_add(
     add: PtaskCmd,
 ) -> Result<i32> {
     let r = add_row(&add, owner)?.expect("ptask_add takes the add verb only");
-    let (to, want) = (r.to.as_deref(), r.want.as_deref());
-    project_tasks::add(
-        prof, log, name, &r.text, &r.detail, to, want, lane, &r.writer,
-    )
+    project_tasks::add(prof, log, &r.intake(name, lane))
 }
 
-/// An add of a human-lane `decide(` row by an automated writer is an ask (`project_tasks::decision`):
-/// Some(exit) once posted, None for any other verb or row. It runs before the ptask lock, which the
-/// `agent-ask` it calls may need through `notes ptask add`.
+/// A human-lane `decide(` row from an automated writer is an ask (`project_tasks::decision`), by
+/// `add` or by triage's `file` of an inbox line: Some(exit) once posted, None for any other verb or
+/// row. It runs before the ptask lock, which the `agent-ask` it calls may need through
+/// `notes ptask add`. A split's choices are asked and taken out of its `--as` rows, the rest filed.
 pub(super) fn ptask_decision(
+    prof: &Profile,
     log: &Logger,
     name: &str,
     lane: Lane,
     owner: Option<Lane>,
-    sub: &Option<PtaskCmd>,
+    exact: bool,
+    sub: &mut Option<PtaskCmd>,
 ) -> Result<Option<i32>> {
+    if let Some(PtaskCmd::File {
+        rows,
+        dup: None,
+        project,
+        detail,
+        query,
+        ..
+    }) = sub
+    {
+        return project_tasks::file_decision(
+            prof,
+            log,
+            project_tasks::ASK_RUNNER,
+            name,
+            &Pick::line(&query.join(" "), exact)?,
+            project.as_deref(),
+            rows,
+            detail,
+            lane,
+            &project_tasks::Writer::from_env(None),
+        );
+    }
     let Some(r) = sub
         .as_ref()
         .map(|s| add_row(s, owner))
@@ -316,54 +337,27 @@ pub(super) fn ptask_decision(
     else {
         return Ok(None);
     };
-    let (to, want) = (r.to.as_deref(), r.want.as_deref());
-    let ask = project_tasks::ask_if_decision;
-    ask(
-        project_tasks::ASK_RUNNER,
-        log,
-        name,
-        &r.text,
-        &r.detail,
-        to,
-        want,
-        lane,
-        &r.writer,
-    )
+    project_tasks::ask_if_decision(project_tasks::ASK_RUNNER, log, &r.intake(name, lane))
 }
 
 /// `notes ptask <name> move <query> (--to vX.Y.Z | --project <dest> [--to vX.Y.Z] [--children drop|ID])`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn ptask_move(
-    prof: &config::Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     to: Option<String>,
     project: Option<String>,
-    lane: Lane,
     writer: &project_tasks::Writer,
     children: Option<&project_tasks::Children>,
 ) -> Result<i32> {
     match (project, to) {
         (Some(dest), to) => {
-            let rc = project_tasks::move_to_project(
-                prof,
-                log,
-                name,
-                &dest,
-                pick,
-                to.as_deref(),
-                lane,
-                writer,
-                children,
-            )?;
+            let rc = project_tasks::move_to_project(e, &dest, to.as_deref(), writer, children)?;
             if rc == 0 {
                 lab_refresh::kick();
             }
             Ok(rc)
         }
         // clap's `required_unless_present` guarantees --to here.
-        (None, Some(to)) => project_tasks::move_task(prof, log, name, pick, &to, lane, writer),
+        (None, Some(to)) => project_tasks::move_task(e, &to, writer),
         (None, None) => unreachable!("clap requires --to without --project"),
     }
 }

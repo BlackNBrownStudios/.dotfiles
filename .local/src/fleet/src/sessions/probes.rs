@@ -1,10 +1,9 @@
 //! fleet-sessions' process probes: the pass's one /proc snapshot (`Snap`, the file pair
-//! lib/fleet-worker-panel.sh proc_snapshot writes), the processes a session runs (`procs_of`, the
-//! twin of wp_procs), whether its checkout is its own (`checkout_alone`), how old its gate's logs
+//! `Snap::at` keeps for the next reader), the processes a session runs (`procs_of`), whether its checkout is its own (`checkout_alone`), how old its gate's logs
 //! are (`gate_log_min`), and the reads a row takes over them: an idle session's detached gate
 //! (`detached_gate`), the idle minutes a gate's log writes reset (`gate_log_idle`) and the landing
 //! wait of its oldest queue gate (`queue_gate_of`, `queue_wait`). A worker's row reads its wait in
-//! their place (wp_wait, read on the worker, which stays bash: fleet-hosts.sh ships it there). No
+//! their place (worker_panel.rs, which reads it there through these same probes). No
 //! event API names a session's processes, so these read /proc.
 
 use super::{git, tasks, waits};
@@ -58,6 +57,15 @@ impl Snap {
             }
         }
         Snap::parse(&p, &c)
+    }
+
+    /// `pid<TAB>command line` of each process running in `cwd` or below it, or below claude `root`
+    /// whatever its cwd, less this process's own tree; none for a cwd that does not resolve.
+    pub(super) fn procs(&self, cwd: &str, root: &str) -> String {
+        fs::canonicalize(cwd).map_or_else(
+            |_| String::new(),
+            |real| procs_of(self, &real.to_string_lossy(), root, &ancestors(), cmdline),
+        )
     }
 }
 
@@ -131,8 +139,7 @@ fn below(up: &HashMap<String, String>, p: &str, root: u64) -> bool {
 }
 
 /// `pid<TAB>command line` of each process of `snap` running in `cwd` (a real path) or below it,
-/// or below claude `root` whatever its cwd, less `skip` and a process with no argv (wp_procs'
-/// pick). `cmdline` reads a process's argv.
+/// or below claude `root` whatever its cwd, less `skip` and a process with no argv. `cmdline` reads a process's argv.
 fn procs_of(
     snap: &Snap,
     cwd: &str,
@@ -160,15 +167,10 @@ fn procs_of(
 /// worker's from its `wait`, a local row's from the snapshot at `snap` (`procs_of` over `cwd`
 /// and claude pid `root`, less this process's own tree), none for a cwd that does not resolve.
 pub fn session_procs(snap: &str, cwd: &str, root: &str, wait: &str) -> Vec<(String, String)> {
-    let raw = match fs::canonicalize(cwd) {
-        Ok(real) if wait.is_empty() => procs_of(
-            &Snap::at(snap),
-            &real.to_string_lossy(),
-            root,
-            &ancestors(),
-            cmdline,
-        ),
-        _ => String::new(),
+    let raw = if wait.is_empty() && Path::new(cwd).exists() {
+        Snap::at(snap).procs(cwd, root)
+    } else {
+        String::new()
     };
     waits::wait_procs(&raw, wait)
 }
@@ -225,7 +227,7 @@ pub struct Row<'a> {
     pub idle: i64,
     /// The transcript path, `-` for none.
     pub tx: &'a str,
-    /// A worker row's wait (wp_wait's JSON), empty for a local row.
+    /// A worker row's wait (worker_panel.rs), empty for a local row.
     pub wait: &'a str,
 }
 
@@ -344,7 +346,7 @@ pub struct QueueGate {
 }
 
 /// `(age in seconds, pid)` of each of `pids` still running: `ps -o etimes=,pid=`, one call.
-fn ps_ages(pids: &[&str]) -> Vec<(u64, String)> {
+pub(super) fn ps_ages(pids: &[&str]) -> Vec<(u64, String)> {
     let mut ps = Command::new("ps");
     ps.args(["-o", "etimes=,pid=", "-p", &pids.join(",")]);
     // ps exits 1 when one of the pids is gone, and still prints the others
@@ -447,7 +449,7 @@ fn flag_value<'a>(cmd: &'a str, flag: &str) -> Option<&'a str> {
 fn item_repo(queue: &str, slug: &str, pr: &str) -> String {
     let text = text_of(queue).unwrap_or_default();
     let end = format!("#{pr}");
-    let repo = records(&text)
+    records(&text)
         .filter(|l| l.contains(slug))
         .filter_map(json::parse)
         .filter(|v| v.get("slug").and_then(Value::as_str) == Some(slug))
@@ -456,8 +458,7 @@ fn item_repo(queue: &str, slug: &str, pr: &str) -> String {
             let hit = prs.split(' ').find(|p| p.ends_with(&end))?;
             Some(hit.split('#').next().unwrap_or("").to_string())
         })
-        .unwrap_or_default();
-    repo
+        .unwrap_or_default()
 }
 
 /// The repo and PR a queue gate's `cmd` lands, agent-land's own order for the repo: --repo, else

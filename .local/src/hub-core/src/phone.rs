@@ -22,9 +22,9 @@ use crate::vocab::Vocab;
 use agent_core::fmt::{age, plural};
 
 /// How much of an ask the oldest row keeps: "oldest 13h: " plus this fills one line at 4x4.
-const ASK_MAX: usize = 44;
+const ASK_MAX: usize = 44; // limit(size): bounds one ask shown on the widget
 /// One whole widget line at 4x4: the oldest-ask row's "oldest 13h: " plus `ASK_MAX`.
-const LINE_MAX: usize = 12 + ASK_MAX;
+const LINE_MAX: usize = 12 + ASK_MAX; // limit(size): bounds one widget line
 /// How many projects the needs row names before the rest fold under "+N more".
 const PROJECTS: usize = 3;
 /// How many projects the Done section lists, busiest first, before the last folds the rest under "+N more": the widget is full

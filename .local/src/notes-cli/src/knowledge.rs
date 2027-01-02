@@ -17,7 +17,9 @@
 //!     `knowledge_retired.rs`), so a sold machine is never written back as a host;
 //!   - a hand-written article is copied to `_log/originals/` the first time it is rewritten;
 //!   - every date gets exactly one immutable log, `_log/YYYY/MM/YYYY-MM-DD.md`, which is also
-//!     the checkpoint: git syncs it, so no machine re-runs a date another already did.
+//!     the checkpoint: git syncs it, so no machine re-runs a date another already did;
+//!   - a batch with no gate is a hand batch: it names its `pass` and logs to
+//!     `YYYY-MM-DD-<pass>.md`, which is no checkpoint, so the day is still compiled.
 //!
 //! `morning_lines` renders the knowledge half of the daily note's `## Morning` from those logs.
 
@@ -29,8 +31,8 @@ use crate::knowledge_repo::Read;
 use crate::knowledge_retired::List;
 use crate::{knowledge_lint, knowledge_mv, knowledge_repo, md, outbox};
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::{bail, Context, Result};
-use chrono::{Duration, NaiveDate};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -50,6 +52,7 @@ const LOG_DIR: &str = "_log";
 /// The log section with one outcome per gated source, which `trace` reads.
 const DISPOSITIONS: &str = "Dispositions";
 /// A batch bigger than this is a model that lost the plot, not a busy night.
+// limit(size): one batch, the number the engine's prompt gives the model
 const MAX_OPS: usize = 20;
 /// Frontmatter keys every article must carry.
 pub(crate) const REQUIRED: [&str; 4] = ["title", "summary", "tags", "updated"];
@@ -61,6 +64,7 @@ const REPO_COPY_LINES: usize = 5;
 /// Only a line this long counts toward [`REPO_COPY_LINES`]; a short line is a coincidence.
 const REPO_COPY_MIN: usize = 40;
 /// Excerpt length kept per source in the log.
+// limit(size): one source in the log; no work waits on it
 const EXCERPT_MAX: usize = 1500;
 
 #[derive(Deserialize)]
@@ -70,6 +74,10 @@ pub struct Batch {
     pub sources: Vec<Source>,
     #[serde(default, deserialize_with = "null_default")]
     pub ops: Vec<Op>,
+    /// The cleanup pass a hand batch belongs to. Its log is `<date>-<pass>.md`, so the nightly
+    /// still owes the day.
+    #[serde(default)]
+    pub pass: Option<String>,
 }
 
 /// A field the batch contract lets the model leave out reads the same when it writes `null`
@@ -147,12 +155,39 @@ pub(crate) fn frontmatter(content: &str) -> Option<BTreeMap<String, String>> {
     Some(out)
 }
 
-pub fn log_path(p: &Profile, date: NaiveDate) -> PathBuf {
+pub fn log_path(p: &Profile, date: Day) -> PathBuf {
     p.knowledge
         .join(LOG_DIR)
-        .join(date.format("%Y").to_string())
-        .join(date.format("%m").to_string())
-        .join(format!("{}.md", date.format("%Y-%m-%d")))
+        .join(day::text_as(date, "%Y"))
+        .join(day::text_as(date, "%m"))
+        .join(format!("{}.md", day::text(date)))
+}
+
+/// A hand batch's log, beside the day's own and never read as one (`log_dates`).
+fn pass_log_path(p: &Profile, date: Day, pass: &str) -> Result<PathBuf> {
+    if pass.is_empty()
+        || !pass
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        bail!("pass `{pass}` is not a slug (a-z, 0-9, -)");
+    }
+    Ok(log_path(p, date).with_file_name(format!("{}-{pass}.md", day::text(date))))
+}
+
+/// A batch applied with no gate must name its pass: under the day's own name its log would mark
+/// the day compiled, and the nightly would never read that day's sources.
+pub fn require_pass(batch_file: &Path) -> Result<()> {
+    if parse_batch(batch_file)?.pass.is_none() {
+        bail!("a batch with no --gate names its `pass` (\"pass\": \"docs-cleanup\"): its log would claim the day");
+    }
+    Ok(())
+}
+
+fn parse_batch(batch_file: &Path) -> Result<Batch> {
+    let raw = fs::read_to_string(batch_file)
+        .with_context(|| format!("reading {}", batch_file.display()))?;
+    serde_json::from_str(&raw).context("parsing the ops batch")
 }
 
 /// The tag vocabulary: every backticked word in the template's `## Tags` section, plus the last
@@ -322,7 +357,7 @@ pub fn write_schema(p: &Profile) -> Result<PathBuf> {
 
 /// The health line: articles, lint drift per class, the last compiled log, and whether retired
 /// names were checked (only `apply` has the retired list; `init` and `domain add` do not).
-fn health(p: &Profile, gone: &List, today: NaiveDate) -> Result<String> {
+fn health(p: &Profile, gone: &List, today: Day) -> Result<String> {
     let r = crate::knowledge_lint::lint(p, gone)?;
     let drift: Vec<String> = r
         .classes
@@ -358,7 +393,7 @@ fn health(p: &Profile, gone: &List, today: NaiveDate) -> Result<String> {
 
 /// Regenerate `knowledge/README.md`, the hub's front door: the template, the registry's domain
 /// index and the health line. Returns the file.
-pub fn write_readme(p: &Profile, gone: &List, today: NaiveDate) -> Result<PathBuf> {
+pub fn write_readme(p: &Profile, gone: &List, today: Day) -> Result<PathBuf> {
     let file = p.knowledge.join(README_FILE);
     let reg = registry::load(p)?;
     let text = README_TEMPLATE
@@ -380,7 +415,7 @@ pub fn init(p: &Profile, log: &Logger, force: bool) -> Result<()> {
         log.info("knowledge", &format!("wrote {}", file.display()));
         println!("{}", file.display());
     }
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     println!("{}", write_readme(p, &List::default(), today)?.display());
     Ok(())
 }
@@ -490,9 +525,7 @@ fn check(
             }
             // A backfill day compiles an old date: it may add to an article, never age it.
             let day = |fm: &BTreeMap<String, String>, k: &str| {
-                fm.get(k)
-                    .and_then(|v| v.get(..10))
-                    .and_then(|v| NaiveDate::parse_from_str(v, "%Y-%m-%d").ok())
+                fm.get(k).and_then(|v| v.get(..10)).and_then(day::parse)
             };
             if let Some(was) = fs::read_to_string(&file).ok().and_then(|t| frontmatter(&t)) {
                 for k in ["updated", "reviewed"] {
@@ -637,13 +670,15 @@ fn read_batch(
     p: &Profile,
     batch_file: &Path,
     gate: Option<&Gate>,
-) -> Result<(Batch, NaiveDate, PathBuf)> {
-    let raw = fs::read_to_string(batch_file)
-        .with_context(|| format!("reading {}", batch_file.display()))?;
-    let batch: Batch = serde_json::from_str(&raw).context("parsing the ops batch")?;
-    let date = NaiveDate::parse_from_str(&batch.date, "%Y-%m-%d")
+) -> Result<(Batch, Day, PathBuf)> {
+    let batch = parse_batch(batch_file)?;
+    let date = day::parse(&batch.date)
         .with_context(|| format!("batch date `{}` is not YYYY-MM-DD", batch.date))?;
-    let log_file = log_path(p, date);
+    // A gate makes it the nightly's batch: a `pass` its model wrote never moves the checkpoint.
+    let log_file = match (&batch.pass, gate) {
+        (Some(pass), None) => pass_log_path(p, date, pass)?,
+        _ => log_path(p, date),
+    };
     refuse_batch(&batch, gate, &log_file)?;
     Ok((batch, date, log_file))
 }
@@ -711,16 +746,13 @@ pub fn apply(
     let mut compiled = Compiled::new(&batch);
     // Domains first, so a page in the same batch can land in a domain it registers.
     let mut reg = registry::load(p)?;
-    let mut changes = apply_domains(
+    let run = BatchRun {
         p,
         log,
-        batch.ops.iter().filter(|o| o.op == "domain"),
-        &mut reg,
         date,
         dry_run,
-        &mut out,
-        &mut compiled,
-    )?;
+    };
+    let mut changes = apply_domains(&run, &batch.ops, &mut reg, &mut out, &mut compiled)?;
 
     let rules = Rules::new(p, reg, &batch, gate, retired);
     let mut warnings = Vec::new();
@@ -744,7 +776,7 @@ pub fn apply(
     if dry_run {
         print!("{s}");
     } else {
-        fs::create_dir_all(log_file.parent().unwrap())?;
+        fs::create_dir_all(log_file.parent().expect("a log is in the log dir"))?;
         md::write_atomic(&log_file, &s)?;
         after_log(p, log, retired, &items, &compiled);
         log.info("knowledge", &format!("{}: {}", batch.date, counts(&out)));
@@ -838,7 +870,7 @@ fn write_page(p: &Profile, op: &Op, file: &Path) -> Result<()> {
 /// an error here would mark a night as failed that applied. The README is regenerated, the repo
 /// docs the batch read are ledgered, and a hub section an engine update dropped returns.
 fn after_log(p: &Profile, log: &Logger, retired: &List, items: &[Item], compiled: &Compiled) {
-    if let Err(e) = write_readme(p, retired, chrono::Local::now().date_naive()) {
+    if let Err(e) = write_readme(p, retired, day::today()) {
         log.warn("knowledge", &format!("README not regenerated: {e:#}"));
     }
     let verdict = |i: &Item| {
@@ -854,7 +886,7 @@ fn after_log(p: &Profile, log: &Logger, retired: &List, items: &[Item], compiled
     };
     // The day the run read them, not the batch's: a catch-up night carries a past date, and the
     // rejected wait counts from the read.
-    let today = chrono::Local::now().date_naive().to_string();
+    let today = day::text(day::today());
     crate::knowledge_repo::ledger(p, items, verdict, &today, log);
     if let Err(e) = crate::knowledge_hubs::refresh(p, log) {
         log.warn("knowledge", &format!("repo docs not linked: {e:#}"));
@@ -923,22 +955,27 @@ fn reasons(batch: &Batch) -> BTreeMap<&str, &str> {
         .collect()
 }
 
+/// Where a batch's ops are applied: the vault and its log, the batch's date, and whether the run
+/// only shows what it would write.
+struct BatchRun<'a> {
+    p: &'a Profile,
+    log: &'a Logger,
+    date: Day,
+    dry_run: bool,
+}
+
 /// Register each domain op the registry accepts, and return its Changes lines. A vault with no
 /// registry refuses every one: the first domain turns the registry rules on for every page, so
 /// a person makes it. The sources a domain op cites are recorded in `c` like a page op's.
-#[allow(clippy::too_many_arguments)]
-fn apply_domains<'a>(
-    p: &Profile,
-    log: &Logger,
-    ops: impl Iterator<Item = &'a Op>,
+fn apply_domains(
+    run: &BatchRun,
+    ops: &[Op],
     reg: &mut Option<registry::Registry>,
-    date: NaiveDate,
-    dry_run: bool,
     out: &mut Outcome,
     c: &mut Compiled,
 ) -> Result<Vec<String>> {
     let mut changes = Vec::new();
-    for op in ops {
+    for op in ops.iter().filter(|o| o.op == "domain") {
         let d = Domain {
             id: op.id.trim().to_string(),
             is: op.is.trim().to_string(),
@@ -970,8 +1007,8 @@ fn apply_domains<'a>(
             d.is,
             cites(&op.sources)
         ));
-        if !dry_run {
-            registry::add(p, log, d.clone(), date)?;
+        if !run.dry_run {
+            registry::add(run.p, run.log, d.clone(), run.date)?;
         }
         if let Some(r) = reg.as_mut() {
             r.domain.push(d);
@@ -1118,7 +1155,7 @@ fn snapshot_original(p: &Profile, file: &Path) -> Result<()> {
     if copy.exists() {
         return Ok(());
     }
-    fs::create_dir_all(copy.parent().unwrap())?;
+    fs::create_dir_all(copy.parent().expect("a copy is under originals/"))?;
     fs::write(&copy, old)?;
     Ok(())
 }
@@ -1131,12 +1168,12 @@ fn snapshot_original(p: &Profile, file: &Path) -> Result<()> {
 /// Keyed on a DATE read from the previous note, not on the previous note containing each link:
 /// the "nothing new" line links the last log too, so a quiet day still carries the key forward
 /// and a log listed two notes ago is not listed again.
-pub fn morning_lines(p: &Profile, prev_note: Option<&str>, today: NaiveDate) -> String {
+pub fn morning_lines(p: &Profile, prev_note: Option<&str>, today: Day) -> String {
     let listed = prev_note.and_then(newest_linked_log);
     let (mut created, mut updated) = (0, 0);
-    let mut span: Option<(NaiveDate, NaiveDate)> = None;
+    let mut span: Option<(Day, Day)> = None;
     for back in (1..=NEW_SECTION_DAYS).rev() {
-        let date = today - Duration::days(back);
+        let date = day::add(today, -back);
         if listed.is_some_and(|l| date <= l) {
             continue;
         }
@@ -1159,13 +1196,13 @@ pub fn morning_lines(p: &Profile, prev_note: Option<&str>, today: NaiveDate) -> 
         updated += u;
         span = Some((span.map_or(date, |(first, _)| first), date));
     }
-    let link = |d: NaiveDate| config::wikilink(&p.root, &log_path(p, d));
+    let link = |d: Day| config::wikilink(&p.root, &log_path(p, d));
     let done = log_dates(p);
     let last = done.last().copied();
     let mut line = match (span, last) {
         (Some((first, last)), _) => {
             let when = if first == last {
-                format!("{last}")
+                day::text(last)
             } else {
                 format!("{first} to {last}")
             };
@@ -1199,17 +1236,17 @@ pub fn morning_lines(p: &Profile, prev_note: Option<&str>, today: NaiveDate) -> 
 }
 
 /// The date of the newest knowledge log a note links (`[[.../_log/YYYY/MM/YYYY-MM-DD]]`).
-fn newest_linked_log(note: &str) -> Option<NaiveDate> {
+fn newest_linked_log(note: &str) -> Option<Day> {
     note.split("[[")
         .skip(1)
         .filter_map(|r| r.split("]]").next())
         .filter(|t| t.contains(&format!("{LOG_DIR}/")))
-        .filter_map(|t| NaiveDate::parse_from_str(t.rsplit('/').next()?, "%Y-%m-%d").ok())
+        .filter_map(|t| day::parse(t.rsplit('/').next()?))
         .max()
 }
 
 /// Every date with a log under `knowledge/_log/YYYY/MM/` (`_log/originals/` is not a year).
-fn log_dates(p: &Profile) -> BTreeSet<NaiveDate> {
+fn log_dates(p: &Profile) -> BTreeSet<Day> {
     let mut out = BTreeSet::new();
     let Ok(years) = fs::read_dir(p.knowledge.join(LOG_DIR)) else {
         return out;
@@ -1222,10 +1259,7 @@ fn log_dates(p: &Profile) -> BTreeSet<NaiveDate> {
         for m in fs::read_dir(y.path()).into_iter().flatten().flatten() {
             for f in fs::read_dir(m.path()).into_iter().flatten().flatten() {
                 let name = f.file_name().to_string_lossy().into_owned();
-                if let Some(Ok(d)) = name
-                    .strip_suffix(".md")
-                    .map(|stem| NaiveDate::parse_from_str(stem, "%Y-%m-%d"))
-                {
+                if let Some(d) = name.strip_suffix(".md").and_then(day::parse) {
                     out.insert(d);
                 }
             }

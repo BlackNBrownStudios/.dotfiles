@@ -51,6 +51,8 @@ pub struct Ctx {
     pub partial: bool,
     pub dry: bool,
     pub outage: bool,
+    /// The run only waits for the PR's checks: no landing, so its stop is no failed one.
+    pub checks_only: bool,
     /// The checkout is agent-land's own clone, or a worktree it cut.
     pub clone: bool,
     /// The item was not named by `--item`.
@@ -320,7 +322,7 @@ impl Ctx {
 
     /// Whether a stop at STEP goes on the record.
     fn recorded(&self, step: &str) -> bool {
-        !self.dry && !NOT_BEGUN.contains(&step)
+        !self.dry && !self.checks_only && !NOT_BEGUN.contains(&step)
     }
 
     /// The landing that stopped at STEP, on the record the pipeline line's done node reads.

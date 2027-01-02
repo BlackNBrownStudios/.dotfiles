@@ -256,14 +256,15 @@ case "$url" in */pulls/9 | */pulls/10) cat "$NOTES_FIXTURE/fj.pr" ;; *) exit 22 
   assert_not_called 'gh pr view'
 }
 
-@test "adopt-prs: --dry-run names what it would adopt and writes nothing" {
+@test "adopt-prs: --dry-run names every PR it would adopt and writes nothing" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
+  stranded o/game#7 SUCCESS MERGEABLE
   stranded o/game#8 FAILURE MERGEABLE
   gh_head
   run adopt_prs --dry-run
   assert_success
-  assert_output 'would adopt o/game#8 as pr-o-game-8 (fix-ci)'
+  assert_output "$(printf '%s\n' 'would adopt o/game#7 as pr-o-game-7 (land)' 'would adopt o/game#8 as pr-o-game-8 (fix-ci)')"
   [ -z "$(agent-queue show pr-o-game-8 --json 2>/dev/null)" ] || fail "the dry run queued pr-o-game-8"
   assert [ ! -e "$FLEET_DISPATCH_DIR/adopt-prs" ]
 }
@@ -445,17 +446,6 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
   [ -z "$(agent-queue show pr-o-game-13 --json 2>/dev/null)" ] || fail "pr-o-game-13 was queued"
 }
 
-@test "adopt-prs: --dry-run lists every PR the real pass would adopt" {
-  project game beta "$SANDBOX/repos/game"
-  : > "$SANDBOX/prs.jsonl"
-  stranded o/game#16 SUCCESS MERGEABLE
-  stranded o/game#17 FAILURE MERGEABLE
-  gh_head
-  run adopt_prs --dry-run
-  assert_success
-  assert_output "$(printf '%s\n' 'would adopt o/game#16 as pr-o-game-16 (land)' 'would adopt o/game#17 as pr-o-game-17 (fix-ci)')"
-}
-
 @test "adopt-prs: an off project's stranded PR gets no owner item (DISPATCH_OFF_PROJECTS)" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
@@ -474,7 +464,7 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
 
 # adopt_closed <tags> <comment> [from] -- pr_item's fix-crash as adopt-prs files it (from <from>, default auto:adopt,
 # its row game gm-7 started, tags <tags>), its PR o/game#12 closed with <comment> made a second before the close, an older and a
-# later comment that each cite a decision; gh runs its real -q filter for the close read. Ask ywriLY is answered
+# later comment that each cite a decision. Ask ywriLY is answered
 # close, ask keepIT answered keep, ask pendNG pending, ask othrPR answered close about #99.
 adopt_closed() {
   pr_item CLOSED
@@ -490,8 +480,6 @@ adopt_closed() {
     {body: "an earlier note: superseded by #77", createdAt: "2026-11-25T18:40:34Z"},
     {body: $b, createdAt: "2026-11-28T14:25:04Z"},
     {body: "a later comment, superseded by #99", createdAt: "2026-11-29T09:00:00Z"}]}' > "$NOTES_FIXTURE/pr.close.json"
-  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
-case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
 }
 
 # ar-7876: pr-kblack0610-dotfiles-3595's session closed #3595 as superseded on ask ywriLY, reap failed the
@@ -507,7 +495,7 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   grep -qF -- '- [x] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7 dropped: PR o/game#12 closed unmerged by decision: Closing as superseded.' \
     "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started, so dispatch would promote it again"
-  ! grep -qs '"verdict":"failed"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a close by decision was recorded failed"
+  ! grep -qs '"verdict":"failed"' <(verdicts_log) || fail "a close by decision was recorded failed"
   run cmd_reap
   refute_output --partial 'dropped'
   refute_output --partial 'un-started'

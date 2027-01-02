@@ -5,7 +5,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! pass-record --outcome O --gate G --started N --floor 0|1 --paced 0|1 WHY   an outcome a pass published (pass.sh settle)
-//! room-log --picks N|null|none --kick 0|1 [--held WHY] LINE   a room read, `<epoch> <runnable> <room|null> <live> <free> [<wake>]`, once its picks are known, with what held them (pass.sh room_flush)
+//! room-log --picks N|null|none --kick 0|1 [--held WHY] LINE   a room read, `<epoch> <runnable> <room|null> <live> <free> [<wake|-> [<units>]]`, once its picks are known, with what held them (pass.sh room_flush)
 //! pass-steps --file F --host H --stopped 0|1 --settled O --started N --secs S --open S --steps T [HELD]   a pass's step times (pass.sh pass_steps_record)
 
 use super::op::{int, Ops};
@@ -223,6 +223,8 @@ fn room_line(read: &str, picks: &str, why: &str) -> Option<Value> {
         ("free", free),
         ("wake", num(5).map_or(Value::Null, Value::Num)),
         ("held", held.map_or(Value::Null, text)),
+        // the run units the runnable items take, a heavy one 2
+        ("units", num(6).map_or(Value::Null, Value::Num)),
     ]))
 }
 
@@ -381,6 +383,10 @@ mod tests {
                 "load N.N over N",
             ),
             ("budget: out (until 09:00)", "budget"),
+            (
+                "at 6 run units held, none free (this machine's memory room 0), starting nothing",
+                "at N run units held, none free, starting nothing",
+            ),
             ("no account has room", "no account has room"),
             ("", ""),
         ] {
@@ -404,6 +410,14 @@ mod tests {
         assert_eq!(line("1000 4 3 7 9", "1"), want("1", "null"));
         assert_eq!(line("1000 4 3 7 9 990", "5"), want("3", "990"));
         assert_eq!(line("1000 4 3 7 9 990", "0"), want("0", "990"));
+        // the units of its runnable items come after the wake, "-" for none
+        let units = |read: &str| {
+            let v = room_line(read, "1", "").unwrap();
+            v.fields(&["wake", "units"]).to_json()
+        };
+        assert_eq!(units("1000 4 3 7 9 - 6"), r#"{"wake":null,"units":6}"#);
+        assert_eq!(units("1000 4 3 7 9 990 6"), r#"{"wake":990,"units":6}"#);
+        assert_eq!(units("1000 4 3 7 9"), r#"{"wake":null,"units":null}"#);
         // NEGATIVE CONTROL: a read a fault stopped owes what fit, and one its launches emptied stays null
         assert_eq!(line("1000 4 3 7 9", "null"), want("3", "null"));
         assert_eq!(
@@ -450,6 +464,8 @@ mod tests {
         );
         let live = "1 queue item(s) this pass picked are still live in a run of their own, and another start took 1";
         assert_eq!(held("1000 4 3 7 9", "0", live), r#""live""#);
+        let taken = "another start took the 1 queue item(s) this pass picked";
+        assert_eq!(held("1000 1 1 7 9", "0", taken), r#""taken""#);
         assert_eq!(held("1000 4 3 7 9", "0", "something new"), r#""other""#);
         let gate = "gate: held (agent-hold dispatch); a reboot";
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""hold""#);

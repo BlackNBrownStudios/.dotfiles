@@ -99,7 +99,6 @@
       ],
       "window": 10,
       "readers": [
-        ".local/src/fleet-bench/fleet-bench",
         ".local/src/fleet/src/sessions/bucket.rs"
       ]
     }
@@ -122,6 +121,6 @@
     }
   ],
   "schema_docs": [
-    ".local/src/docs/fleet-states.md"
+    ".local/src/fleet/docs/fleet-state.md"
   ]
 }

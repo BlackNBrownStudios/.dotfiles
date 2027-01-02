@@ -27,24 +27,31 @@ use super::lists::{self, How, Sel};
 use super::reads::{print, setting};
 use super::store::ACTIVE;
 use crate::text::or_none;
-use agent_core::priority;
+use agent_core::{audit, priority};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::fs;
 use std::process::{Command, Stdio};
 
-/// Whether `tag` is a gate on an event, not a predecessor (an ask, PR, nightly, rbw or hold gate in
+/// Whether `tag` is a gate on an event, not a predecessor (an ask, PR, nightly, ci, rbw or hold gate in
 /// either spelling): such an item's ready time is not its handoff.
 fn event_gate(tag: &str) -> bool {
     use crate::queue::gatetag::Gate;
     matches!(
         Gate::parse(tag),
-        Some(Gate::Ask(_) | Gate::Pr(_) | Gate::Nightly(_) | Gate::Rbw(_) | Gate::Hold(_))
+        Some(
+            Gate::Ask(_)
+                | Gate::Pr(_)
+                | Gate::Nightly(_)
+                | Gate::Ci(_)
+                | Gate::Rbw(_)
+                | Gate::Hold(_)
+        )
     )
 }
 
 /// The passes.jsonl gate of a pass the weekly pace held: claude-acct's verdict, cut by dispatch/pass_lines.rs
-/// (fleet-dispatch lib/pass.sh) to its first clause.
+/// to its first clause.
 const PACE_GATE: &str = "no account has room";
 
 /// The holds that stop every start: `runners` keeps fleet-dispatch's unit from running at all
@@ -54,7 +61,7 @@ const STOP_HOLDS: [&str; 2] = ["dispatch", "runners"];
 /// The longest a pass's record speaks for: past it no pass ran, so the gap is a quiet dispatcher's,
 /// not the pace's, and stays the chain's for chain-lag to see. measured: p99 1397 s of the 3312 gaps
 /// between passes in passes.jsonl, 2026-12-02 to 12-21 (p50 144 s, p90 932 s).
-const PACE_SPAN_MAX_S: i64 = 1400; // mechanism: the dispatch cadence measured, never a tuning
+const PACE_SPAN_MAX_S: i64 = 1400; // limit(size): the span one pass record speaks for in a report; no work waits on it
 
 /// The options of `agent-queue stats`: --json, --flow, the day --since names, the --fix-since epoch.
 struct Opts {
@@ -344,8 +351,8 @@ struct Off {
 
 /// A record's text, "" when it is missing; one that cannot be read is named, so its minutes stay
 /// the chain's.
-fn record_text(path: &std::path::Path, what: &str) -> String {
-    match fs::read_to_string(path) {
+fn record_text(path: &std::path::Path, text: std::io::Result<String>, what: &str) -> String {
+    match text {
         Ok(text) => text,
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
@@ -362,13 +369,11 @@ fn record_text(path: &std::path::Path, what: &str) -> String {
 /// The pace spans of fleet-dispatch's passes.jsonl (pace_spans) and the stop hold spans of the audit
 /// log (hold_spans). A missing record takes nothing out, so every minute counts as the chain's.
 fn off_record() -> Off {
-    let passes = record_text(
-        &crate::proof::Env::from_env()
-            .state_dir
-            .join("fleet-dispatch/passes.jsonl"),
-        "the weekly pace",
-    );
-    let audit = record_text(&agent_core::audit::path(), "a dispatch hold");
+    let passes = crate::proof::Env::from_env()
+        .state_dir
+        .join("fleet-dispatch/passes.jsonl");
+    let passes = record_text(&passes, fs::read_to_string(&passes), "the weekly pace");
+    let audit = record_text(&audit::path(), audit::read(), "a dispatch hold");
     let now = clock::now_f64() as i64;
     Off {
         paced: pace_spans(&passes, now),

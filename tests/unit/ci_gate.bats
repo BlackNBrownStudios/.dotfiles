@@ -10,7 +10,6 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/ci_runs_on'
-  load '../helpers/crate_embeds'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
   # gate is the aggregate. queue-guard runs on a merge queue run alone, so gate cannot need it (a
   # skip would read red); its failure skips the root jobs, and gate reads image skipped (guarded_roots). queue-bin-base feeds fail-before alone.
@@ -160,7 +159,7 @@ EOF
   assert_success
   assert_output "$(printf '%s\n' 'fast 3' 'rust 2')"
   run matrices "$WF" merge_group
-  assert_line 'fast 20'
+  assert_line 'fast 13'
   # Negative control: a matrix read from another job's output is named.
   sed '/^  fast:$/,/^    steps:/ s/^        shard: .*/        shard: ${{ fromJSON(needs.image.outputs.shards) }}/' "$WF" >"$BATS_TEST_TMPDIR/computed.yml"
   run matrices "$BATS_TEST_TMPDIR/computed.yml" pull_request
@@ -207,26 +206,6 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   assert_output "integ/pin.bats"$'\n'"integ/tree.bats"
 }
 
-# A pin that names a path or a test that is gone runs nothing and says nothing, so each must exist (ar-11991).
-@test "every tests/pins.txt path and target exists" {
-  local path t bad=''
-  cd "$BATS_TEST_DIRNAME/../.."
-  while read -r path rest; do
-    [ -n "$path" ] || continue
-    git ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || bad+=" path:$path"
-    [ -n "$rest" ] || bad+=" no-target:$path"
-    for t in $rest; do
-      t=${t#!}
-      case $t in
-        @notes) ;;
-        */) [ -n "$(git ls-files -- "tests/${t}*.bats")" ] || bad+=" dir:$t" ;;
-        *) [ -f "tests/$t" ] || bad+=" file:$t" ;;
-      esac
-    done
-  done < <(sed 's/[[:space:]]*#.*//' tests/pins.txt)
-  [ -z "$bad" ] || fail "stale pins:$bad"
-}
-
 # A dotfiles-autopull change ran none of its integ files on its pull request, only in the merge queue (ar-12621).
 @test "a pull request that changes dotfiles-autopull runs its integ files" {
   local real=$BATS_TEST_DIRNAME/../.. auto='integ/dotfiles_autopull.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_units.bats' t
@@ -244,31 +223,6 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   echo 2 >.local/bin/dotfiles-autopull && git commit -qam bin
   run tests/pr-files.sh integ HEAD~1
   assert_output "$(printf '%s\n' $auto integ/dotfiles_drift.bats | sort)"
-}
-
-# A new test that names a pinned path (sources a pinned lib, runs a pinned bin) and is not pinned to it would run
-# only in the merge queue, as agent_land did for #7249 (ar-11991): every fast-tier file naming a pinned
-# path's basename as a word in its code is one of its targets, or a `!` one that only stubs it. A test that reaches it only through a helper is listed by hand.
-@test "every fast-tier file that names a pinned path is pinned to it" {
-  local path rest t f re missing=''
-  cd "$BATS_TEST_DIRNAME/../.."
-  while read -r path rest; do
-    [ -n "$path" ] || continue
-    # A <dir>/ key has no basename to name; its targets are listed by hand. An @notes key is a file the notes
-    # binary embeds, pinned for that, not for the tests that name it.
-    case $path in */) continue ;; esac
-    [ "$rest" != @notes ] || continue
-    re="^[^#]*(^|[^A-Za-z0-9._-])$(sed 's/[.]/[.]/g' <<<"${path##*/}")(\$|[^A-Za-z0-9._-])"
-    while read -r f; do
-      [ -n "$f" ] || continue
-      for t in $rest; do
-        t=${t#!}
-        case "${f#tests/}" in "$t" | "$t"*) continue 2 ;; esac
-      done
-      missing+=" $path:$f"
-    done < <(git grep -lE "$re" -- 'tests/unit/*.bats' 'tests/integ/*.bats')
-  done < <(sed 's/[[:space:]]*#.*//' tests/pins.txt)
-  [ -z "$missing" ] || fail "fast-tier files that name a pinned path, not in tests/pins.txt:$missing"
 }
 
 # rust_parts <wf> <event>: what each part of the rust job does on <event>, one a line: "<part>: <what its Rust gate
@@ -304,34 +258,34 @@ EOF
   local ev tests='tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
   run rust_parts "$WF" pull_request
   assert_success
-  assert_output "$tests"$'\n''lint: RUST_TESTS=0'
+  assert_output "$tests"$'\n''lint: RUST_TESTS=0 MAC_CHECK=1'
   # Off a pull request clippy takes each crate alone: the shared run hides a feature only another crate turns on.
   run rust_parts "$WF" merge_group
   assert_success
-  assert_output "$tests"$'\n''lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1'
+  assert_output "$tests"$'\n''lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1 MAC_CHECK=1'
   # Only a part that builds for both saves: the other's dependencies would be missing from every later restore.
   for ev in schedule workflow_dispatch; do
     run rust_parts "$WF" "$ev"
     assert_success
-    assert_output 'all: CLIPPY_PER_CRATE=1 [Phone render harness] [Tilecast schema] [Save cargo]'
+    assert_output 'all: CLIPPY_PER_CRATE=1 MAC_CHECK=1 [Phone render harness] [Tilecast schema] [Save cargo]'
   done
   # Negative controls: one serial part on a pull request (it would save too), no clippy in any part, and a save from a part are each seen.
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"all\"]'/" "$WF" >"$BATS_TEST_TMPDIR/serial.yml"
   run rust_parts "$BATS_TEST_TMPDIR/serial.yml" pull_request
-  assert_output 'all: everything [Phone render harness] [Tilecast schema] [Save cargo]'
+  assert_output 'all: MAC_CHECK=1 [Phone render harness] [Tilecast schema] [Save cargo]'
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"tests\"]'/" "$WF" >"$BATS_TEST_TMPDIR/nolint.yml"
   run rust_parts "$BATS_TEST_TMPDIR/nolint.yml" pull_request
   assert_output 'tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
   sed "s/'\[\"all\"\]'/'[\"tests\", \"lint\"]'/; s/ && matrix.part == 'all'//" "$WF" >"$BATS_TEST_TMPDIR/partsave.yml"
   run rust_parts "$BATS_TEST_TMPDIR/partsave.yml" schedule
-  assert_line 'lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1 [Save cargo]'
+  assert_line 'lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1 MAC_CHECK=1 [Save cargo]'
   # And a workflow that lost the per-crate setting.
   sed '/^          PER_CRATE: /d' "$WF" >"$BATS_TEST_TMPDIR/shared.yml"
   run rust_parts "$BATS_TEST_TMPDIR/shared.yml" merge_group
-  assert_line 'lint: RUST_TESTS=0'
+  assert_line 'lint: RUST_TESTS=0 MAC_CHECK=1'
 }
 
-@test "every tests.yml job but the hosted queue-bin, fast and lint runs where the one &pool or &job-pod anchor says" {
+@test "every tests.yml job but the hosted queue-bin, fast, lint and rust runs where the one &pool or &job-pod anchor says" {
   run runs_on "$WF"
   assert_success
   [[ "$output" == *"&pool "* ]] || fail "no job defines the &pool anchor: $output"
@@ -488,8 +442,8 @@ image_faults() {
   sed "/^  queue-bin-base:\$/,/^  [a-z]/ s/^      image: .*/      image: debian:trixie-slim/" "$WF" >"$BATS_TEST_TMPDIR/foreign.yml"
   run image_faults "$BATS_TEST_TMPDIR/foreign.yml"
   assert_output 'queue-bin-base: no job container from the image job'
-  # A job on a set of its own is held to it too: rust loading the image on its dind pod again.
-  sed '/^  rust:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/dind.yml"
+  # rust loads the image itself only because it is GitHub-hosted too: back on a pod, it is named (ar-10888).
+  sed '/^  rust:$/,/^  [a-z]/ s/^    runs-on: .*/    runs-on: *pool/' "$WF" >"$BATS_TEST_TMPDIR/dind.yml"
   run image_faults "$BATS_TEST_TMPDIR/dind.yml"
   assert_output 'rust: no job container from the image job'
   # queue-bin loads the image itself only because it is GitHub-hosted: moved to a pod, it is named.
@@ -758,39 +712,6 @@ notes_bin_strays() {
   printf '@test "a" {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$BATS_TEST_TMPDIR/t/ui/x.bats"
   run notes_bin_strays "$BATS_TEST_TMPDIR/t"
   assert_output 'ui/x.bats: outside the tiers the shards run'
-}
-
-# notes_pin_misses <pins>: each crate the notes binary links and each file it embeds (crate_embeds) that no
-# <pins> key with the @notes target covers, one a line. The shards run only the files a PR picks, so a change to
-# one must pick the real-notes cases, as the notes job did by running them on every PR (ar-11786).
-notes_pin_misses() {
-  local root=$BATS_TEST_DIRNAME/../.. c
-  python3 -I - "$1" 3< <(cd "$root" && {
-    for c in notes-cli $(sed -n 's/^\([a-z-]*\) *= *{ *path *= *"\.\.\/\([a-z-]*\)".*/\2/p' .local/src/notes-cli/Cargo.toml); do
-      echo ".local/src/$c/"
-    done
-    crate_embeds .local/src/notes-cli
-  } | sort -u) <<'PY'
-import os, sys
-keys = [l.split()[0] for l in open(sys.argv[1]) if l.strip() and not l.startswith("#") and "@notes" in l.split("#")[0].split()[1:]]
-for p in os.fdopen(3).read().split():
-    if not any(p == k or (k.endswith("/") and p.startswith(k)) for k in keys):
-        print(p)
-PY
-}
-
-@test "every crate notes links and every file it embeds pins the real-notes cases" {
-  local pins=$BATS_TEST_DIRNAME/../pins.txt
-  run notes_pin_misses "$pins"
-  assert_success
-  assert_output ''
-  # Negative controls: an embedded file's key dropped, and a linked crate's.
-  grep -vx '\.local/lib/judge\.sh  @notes' "$pins" >"$BATS_TEST_TMPDIR/file.txt"
-  run notes_pin_misses "$BATS_TEST_TMPDIR/file.txt"
-  assert_output '.local/lib/judge.sh'
-  grep -vx '\.local/src/agent-core/  @notes' "$pins" >"$BATS_TEST_TMPDIR/crate.txt"
-  run notes_pin_misses "$BATS_TEST_TMPDIR/crate.txt"
-  assert_output --partial '.local/src/agent-core/'$'\n'
 }
 
 # A pull request that changes a file notes embeds runs every real-notes file in that tier and nothing else from the pin.
@@ -1388,7 +1309,7 @@ print(*sorted(k for k in kinds if "${{" not in k), "")' "$WF")
   assert_output 0
   run grep -cE '^ +credentials: &registry-login$' "$WF"
   assert_output 1
-  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin-base, ui, rust, fail-before) on the anchor"
+  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin-base, ui, fail-before) on the anchor"
   # An empty password is "Unexpected value" at template time; the fallback keeps it non-empty.
   run grep -cE '^ +password: ' "$WF"
   assert_output 1

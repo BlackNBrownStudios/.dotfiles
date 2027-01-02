@@ -23,7 +23,7 @@ use crate::display::{Notes, Shown};
 use crate::links::{Kind, Link};
 use crate::schedules::{self, CiRepo, CiState, CiWorkflow, Starts};
 use crate::session_actions::Runner;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 pub mod page;
 
@@ -95,6 +95,8 @@ impl Row for Pipeline {
     ];
     const STATES: &'static [&'static str] = &["all", "red", "amber", "ok", "off"];
     const FACETS: &'static [&'static str] = &["repo", "trigger", "nightly"];
+    const KEY: &'static [&'static str] = &["repo", "pipeline", "file"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("runs", Sum::Count)];
     const LEAD: &'static str = "pipeline";
     const GLANCE: &'static [&'static str] = &["state", "next", "pass"];
     const STATUS: &'static str = "state";
@@ -239,6 +241,8 @@ impl Row for DetailRun {
         &["started", "result", "branch", "event", "title", "took"];
     const STATES: &'static [&'static str] = &["all", "failed", "passed"];
     const FACETS: &'static [&'static str] = &["result", "branch", "event"];
+    const KEY: &'static [&'static str] = &["started", "title", "branch"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("took", Sum::Secs)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["started", "result"];

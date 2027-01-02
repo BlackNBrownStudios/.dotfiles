@@ -1,8 +1,8 @@
-//! feed-pulled: one chain-shaped line in `$SYNC_DIR/pulled.jsonl` for each queue item a pull brought into a new
+//! The pull feed: one chain-shaped line in `$SYNC_DIR/pulled.jsonl` for each queue item a pull brought into a new
 //! state (added, or moved to another state dir), and one per intake-ledger line a pull brought in, so a reader on
 //! any machine (coord-watch) sees what peers did. The chain record is each machine's own and only the lease
 //! holder imports workers' lines, so a coordinator elsewhere slept five hours through a close made on razer-laptop
-//! (2026-12-03, hc-1467, ar-7518). SYNC_BASE is the pre-pull HEAD, so a line is only what came in; its ts is the
+//! (2026-12-03, hc-1467, ar-7518). The base is the pre-pull HEAD, so a line is only what came in; its ts is the
 //! pull's, in the record's local form, so a reader's cursor compares it with this machine's clock only.
 
 use std::collections::{HashMap, HashSet};
@@ -17,28 +17,25 @@ use fleet_base::json::Value;
 /// lines a day, 2026-12-17); trimmed once the feed is twice this.
 const KEEP: usize = 10000; // mechanism: the feed file's own trim size, sized to the move rate above, no operator choice
 
-/// The verbs this module answers, `None` for any other.
-pub fn run(ctx: &Ctx, verb: &str, _args: &[&str]) -> Option<i32> {
-    if verb != "feed-pulled" {
-        return None;
+/// After a sync: the feed lines of what the pull from `base`, the pre-pull HEAD, brought in (the agent store only).
+pub(super) fn pulled(ctx: &Ctx, base: &str) {
+    if ctx.name != "agent" || base.is_empty() {
+        return;
     }
-    if let (true, Some(base)) = (ctx.name == "agent", crate::env_set("SYNC_BASE")) {
-        // This machine's chain record, which the lease holder's import fills with its workers' lines.
-        let record = crate::env_set("PULLED_RECORD").unwrap_or_else(|| {
-            format!(
-                "{}/.local/state/notes/ingest.jsonl",
-                fleet_base::var("HOME")
-            )
-        });
-        let head = ctx.text(&["rev-parse", "HEAD"], None);
-        if let Some(head) = head.filter(|h| *h != base) {
-            let ts = stamp();
-            let mut out = moves(ctx, &base, &head, &ts);
-            out.extend(ledger(ctx, &base, &head, Path::new(&record), &ts));
-            append(&ctx.sync_dir.join("pulled.jsonl"), &out);
-        }
+    // This machine's chain record, which the lease holder's import fills with its workers' lines.
+    let record = crate::env_set("PULLED_RECORD").unwrap_or_else(|| {
+        format!(
+            "{}/.local/state/notes/ingest.jsonl",
+            fleet_base::var("HOME")
+        )
+    });
+    let head = ctx.text(&["rev-parse", "HEAD"], None);
+    if let Some(head) = head.filter(|h| h != base) {
+        let ts = stamp();
+        let mut out = moves(ctx, base, &head, &ts);
+        out.extend(ledger(ctx, base, &head, Path::new(&record), &ts));
+        append(&ctx.sync_dir.join("pulled.jsonl"), &out);
     }
-    Some(0)
 }
 
 /// The pull's stamp, `2026-12-30T08:00:00.123456000-08:00`: microseconds, so two pulls in one second still
@@ -129,15 +126,16 @@ fn move_line(item: &str, ts: &str, act: &str, from: &str, to: &str, host: &str) 
     (!slug.is_empty()).then(|| line.to_json())
 }
 
-/// One line per intake-ledger line the pull appended (notes-cli intake_ledger.rs, `intake/<host>/<day>.jsonl`):
+/// One line per intake-ledger line the pull appended (notes-cli intake_ledger.rs, `intake/<host>/<day>.jsonl`
+/// and the segments in `intake/<host>/<day>.d/`):
 /// a peer's triage verdict or dispatch step reaches only that host's chain record (ar-10172, ar-10400, ar-10587).
 /// A peer's line arrives after its own stamp, so it takes the pull's ts, its stamp and host going in why.
 fn ledger(ctx: &Ctx, base: &str, head: &str, record: &Path, ts: &str) -> Vec<String> {
-    let day = Ere::new("^intake/[^/]+/[0-9]{4}-[0-9]{2}-[0-9]{2}\\.jsonl$");
+    let day = Ere::new("^intake/[^/]+/[0-9]{4}-[0-9]{2}-[0-9]{2}(\\.jsonl|\\.d/[^/]+\\.jsonl)$");
     let diff = "diff --no-color --no-ext-diff --no-renames --no-prefix -U0";
     let diff = ctx.run(&args(diff, &[base, head, "--", "intake/"]), None);
     let diff = String::from_utf8_lossy(&diff.unwrap_or_default()).into_owned();
-    let (mut host, mut pairs) = ("", Vec::new());
+    let (mut host, mut pairs, mut gone) = ("", Vec::new(), HashMap::<&str, usize>::new());
     for l in diff.split('\n') {
         if let Some(p) = l.strip_prefix("+++ ") {
             // awk's `split($2, p, "/")`: the second field's second part.
@@ -145,8 +143,19 @@ fn ledger(ctx: &Ctx, base: &str, head: &str, record: &Path, ts: &str) -> Vec<Str
             host = word.and_then(|w| w.split('/').nth(1)).unwrap_or("");
         } else if !host.is_empty() && l.starts_with("+{") {
             pairs.push((host, &l[1..]));
+        } else if l.starts_with("-{") {
+            *gone.entry(&l[1..]).or_default() += 1;
         }
     }
+    // A segment the peer sealed holds lines its live file held before, so they left one file as they
+    // came into the other: a moved line is not a new one, and each removal cancels one addition.
+    pairs.retain(|(_, l)| match gone.get_mut(l) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            false
+        }
+        _ => true,
+    });
     let fed = not_held(pairs, record).into_iter();
     fed.filter_map(|(h, l)| stamped(h, l, ts)).collect()
 }
@@ -206,7 +215,8 @@ fn append(feed: &Path, out: &[String]) {
     let text = super::read(feed);
     if text.matches('\n').count() > KEEP * 2 {
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
-        let _ = agent_core::files::replace(feed, lines[lines.len() - KEEP..].concat());
+        let kept = lines[lines.len() - KEEP..].concat();
+        agent_core::files::report_write(feed, agent_core::files::replace(feed, kept));
     }
 }
 
@@ -224,29 +234,14 @@ fn path_state(p: &str) -> Option<&'static str> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    pub(crate) use agent_core::git_fixture::git;
     use fleet_base::test_util::{write, Scratch};
-
-    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
-        agent_core::git_fixture::git(dir, args)
-    }
 
     pub(crate) fn commit(dir: &Path, msg: &str) -> String {
         git(dir, &["add", "-A"]);
-        let who = [
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ];
         git(
             dir,
-            &[
-                &who[..],
-                &["-c", "core.hooksPath=/dev/null", "commit", "-qm", msg],
-            ]
-            .concat(),
+            &["-c", "core.hooksPath=/dev/null", "commit", "-qm", msg],
         );
         git(dir, &["rev-parse", "HEAD"])
     }
@@ -350,6 +345,37 @@ pub(super) mod tests {
                 .lines()
                 .count(),
             3
+        );
+    }
+
+    #[test]
+    fn a_pull_feeds_a_segments_new_lines_and_not_the_lines_a_seal_moved() {
+        let s = Scratch::new("feed-seg");
+        let st = s.0.join("store");
+        git(&s.0, &["init", "-q", "store"]);
+        let live = "intake/h/2026-12-31.d/live-h.jsonl";
+        write(&st.join(live), "{\"a\":1}\n{\"a\":2}\n");
+        let base = commit(&st, "peer: live");
+        // The peer sealed its live file (the same lines under a new name) and went on in a new live one.
+        std::fs::remove_file(st.join(live)).unwrap();
+        write(
+            &st.join("intake/h/2026-12-31.d/1798000000-h.jsonl"),
+            "{\"a\":1}\n{\"a\":2}\n",
+        );
+        write(&st.join(live), "{\"a\":3}\n");
+        // NEGATIVE CONTROL: a file under the day's directory that is no segment feeds nothing.
+        write(&st.join("intake/h/2026-12-31.d/notes.txt"), "{\"a\":9}\n");
+        let head = commit(&st, "peer: sealed");
+        let ctx = Ctx {
+            store: st,
+            sync_dir: s.0.join("sync"),
+            host: "w".into(),
+            name: "agent".into(),
+        };
+        let out = ledger(&ctx, &base, &head, &s.0.join("none.jsonl"), "TS");
+        assert_eq!(
+            out,
+            [r#"{"a":3,"why":"pulled by store-sync from h, stamped -","ts":"TS"}"#]
         );
     }
 }

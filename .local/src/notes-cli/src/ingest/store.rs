@@ -2,12 +2,12 @@
 //! keeps it to its last days.
 
 use super::*;
+use jiff::{SignedDuration, Timestamp};
 use std::fs;
 use std::io::Write;
 
 /// The days the record keeps: a week, so judge-eval's 48h settle window leaves five days of
-/// scored verdicts. It kept 30 under a fixed 32 MB cap, which at the fleet's volume held under two
-/// days, so every settle-window verdict stayed pending (ar-5881).
+/// scored verdicts.
 pub(super) const KEEP_DAYS: i64 = 7;
 /// One day of the record at the fleet's volume, with headroom: 10.5 to 12 MB a day, measured
 /// 2026-11-24..25. Thirty such days would be over 300 MB, read whole by every full reader (`notes
@@ -20,6 +20,7 @@ pub(super) const PRUNE_TO_BYTES: usize = KEEP_DAYS as usize * DAY_BYTES;
 /// Past this size the record is pruned. It is a quarter over the cut, so a prune runs once per that
 /// many bytes of appends, never on each: a rewrite replaces the file, and a `tail -F` reader
 /// (coord-watch) re-reads it whole.
+// limit(size): the record every full reader loads whole; past it old lines go, no work waits
 pub(super) const MAX_BYTES: u64 = (PRUNE_TO_BYTES + PRUNE_TO_BYTES / 4) as u64;
 
 /// Append `ev`. Best effort, like the inbox flag: a record that cannot be written must not
@@ -43,6 +44,20 @@ pub fn record_splits(p: &Profile, from: &str, lists: &[(String, usize)]) {
 /// after. One write, so two sessions appending at once cannot interleave within a line. An intake or
 /// row-write event with no [`Event::key`] has it stamped here, so every writer's events carry it.
 pub(crate) fn append(path: &std::path::Path, ev: &Event) -> std::io::Result<u64> {
+    let line = encode(ev)?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    f.write_all(format!("{line}\n").as_bytes())?;
+    Ok(f.metadata()?.len())
+}
+
+/// `ev` as its JSONL line with no newline, its [`Event::key`] stamped as [`append`] says.
+pub(crate) fn encode(ev: &Event) -> std::io::Result<String> {
     let keyed;
     let ev = if ev.key.is_none() && ev.is_intake() {
         keyed = Event {
@@ -53,16 +68,7 @@ pub(crate) fn append(path: &std::path::Path, ev: &Event) -> std::io::Result<u64>
     } else {
         ev
     };
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    let line = serde_json::to_string(ev).map_err(std::io::Error::other)?;
-    f.write_all(format!("{line}\n").as_bytes())?;
-    Ok(f.metadata()?.len())
+    serde_json::to_string(ev).map_err(std::io::Error::other)
 }
 
 pub fn record(p: &Profile, ev: &Event) {
@@ -86,12 +92,12 @@ pub fn record(p: &Profile, ev: &Event) {
 /// does not hold word for word, and the instant the next read starts from (two hours before the
 /// newest any line of `input` carries). A line that does not read as an event is skipped.
 /// A row write with no item counts too: notes sync carries the worker's sheets, never its
-/// record, so fleet-bench dated a row reopened on a worker by its first add (tr-550, ar-6525).
+/// record, and without the write fleet-bench dates a row reopened on a worker by its first add.
 pub(super) fn lines_to_import<'a>(
     have: &std::collections::HashSet<&str>,
     input: &'a str,
 ) -> (Vec<&'a str>, Option<String>) {
-    let mut newest: Option<(chrono::DateTime<chrono::FixedOffset>, String)> = None;
+    let mut newest: Option<jiff::ZonedDateTime> = None;
     let mut take: Vec<&str> = vec![];
     // A worker's first read, with no cursor, is its whole record: tens of thousands of lines.
     let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
@@ -99,9 +105,9 @@ pub(super) fn lines_to_import<'a>(
         let Ok(e) = serde_json::from_str::<Event>(l) else {
             continue;
         };
-        if let Ok(at) = chrono::DateTime::parse_from_rfc3339(&e.ts) {
-            if newest.as_ref().is_none_or(|(n, _)| at > *n) {
-                newest = Some((at, e.ts.clone()));
+        if let Some(at) = crate::moment::parse(&e.ts) {
+            if newest.as_ref().is_none_or(|n| at > *n) {
+                newest = Some(at);
             }
         }
         if !have.contains(l) && seen.insert(l) {
@@ -111,9 +117,10 @@ pub(super) fn lines_to_import<'a>(
     // An overlap behind the newest line read: the reader compares instants as text, which misorders
     // lines across a DST change (one hour) and a line stamped just before the cursor but written
     // after it. The overlap is re-read and dropped as already held.
-    let cursor = newest.map(|(at, _)| {
-        (at - chrono::Duration::seconds(IMPORT_OVERLAP_SECS))
-            .to_rfc3339_opts(chrono::SecondsFormat::Nanos, false)
+    let cursor = newest.map(|at| {
+        (at - SignedDuration::from_secs(IMPORT_OVERLAP_SECS))
+            .strftime("%Y-%m-%dT%H:%M:%S%.9f%:z")
+            .to_string()
     });
     (take, cursor)
 }
@@ -139,7 +146,7 @@ pub fn import(p: &Profile, input: &str) -> std::io::Result<(usize, Option<String
         // Older than the overlap, appended they would end hub-core record_day's backward read early:
         // they go in at their stamps' place, and only the bytes from there on are rewritten.
         let mut last = None;
-        let mut tail: Vec<(Option<chrono::DateTime<chrono::FixedOffset>>, &str)> = have_text[at..]
+        let mut tail: Vec<(Option<Timestamp>, &str)> = have_text[at..]
             .lines()
             .chain(take.iter().copied())
             .map(|l| {
@@ -177,7 +184,7 @@ const IMPORT_OVERLAP_SECS: i64 = 2 * 3600; // mechanism: covers a DST hour and a
 /// None when an append keeps the record readable back from its end, as it does for every import
 /// within the overlap, so a reader following the file (coord-watch's `tail -F`) sees no rewrite then.
 fn catch_up_at(have: &str, take: &[&str]) -> Option<usize> {
-    let overlap = chrono::Duration::seconds(IMPORT_OVERLAP_SECS);
+    let overlap = SignedDuration::from_secs(IMPORT_OVERLAP_SECS);
     let oldest = take.iter().filter_map(|l| stamp(l)).min()?;
     // Read back only to a line more than the overlap older than the newest so far: no line is
     // stamped more than the overlap before any line ahead of it, so none before is newer.
@@ -221,13 +228,13 @@ pub(super) fn rewound(path: &std::path::Path, at: usize) -> std::io::Result<()> 
 
 /// Keep the events of the last [`KEEP_DAYS`], then only the newest lines that fit in `keep_bytes`,
 /// newest by stamp, not by place: `import` appends a worker's older lines at the end, and a cut by
-/// place dropped this machine's later lines and kept them (ar-4902: 28 closes lost, chain drift).
-/// The kept lines are written in stamp order. A line with no stamp is dated by the line before it.
+/// place would drop this machine's later lines and keep them. The kept lines are written in stamp
+/// order. A line with no stamp is dated by the line before it.
 pub(super) fn prune(path: &std::path::Path, keep_bytes: usize) -> std::io::Result<()> {
-    let cut = chrono::Local::now().fixed_offset() - chrono::Duration::days(KEEP_DAYS);
+    let cut = Timestamp::now() - SignedDuration::from_hours(KEEP_DAYS * 24);
     let text = fs::read_to_string(path)?;
     let mut last = None;
-    let mut recent: Vec<(chrono::DateTime<chrono::FixedOffset>, &str)> = text
+    let mut recent: Vec<(Timestamp, &str)> = text
         .lines()
         .filter_map(|l| {
             last = stamp(l).or(last);
@@ -254,17 +261,17 @@ pub(super) fn prune(path: &std::path::Path, keep_bytes: usize) -> std::io::Resul
 
 /// The lock every writer of the record holds: `record` and `import` around each append, and a prune
 /// around its read and rename, so a line appended between the two is never lost. The age prune
-/// ([`outlived`]) runs that rewrite daily on every machine, where the size one ran rarely (ar-7910).
+/// ([`outlived`]) runs that rewrite daily on every machine.
 fn lock(path: &std::path::Path) -> std::io::Result<crate::md::FileLock> {
     crate::md::lock_file(&path.with_extension("lock")).map_err(std::io::Error::other)
 }
 
 /// Whether the record's first line is more than a day past [`KEEP_DAYS`], so a prune runs about once
-/// a day on age as well as on size. A worker's own appends never reach [`MAX_BYTES`], so its record
-/// kept every day it ever wrote; once it took the fleet lease, the closes of its worker-era items,
-/// written on the old holder and pruned there, were never in it, and fleet-bench read each as chain
-/// drift for good: 27 on razer-laptop, from 11-18 on 2026-12-07 (ar-7910). After a prune the first
-/// line is the oldest, so it is the one to read.
+/// a day on age as well as on size. A worker's own appends never reach [`MAX_BYTES`], so on size
+/// alone its record keeps every day it ever wrote; once it takes the fleet lease, the closes of its
+/// worker-era items, written on the last holder and pruned there, are not in it, and fleet-bench
+/// reads each as chain drift for good. After a prune the first line is the oldest, so it is the one
+/// to read.
 pub(super) fn outlived(path: &std::path::Path) -> bool {
     use std::io::BufRead;
     let mut first = String::new();
@@ -272,13 +279,13 @@ pub(super) fn outlived(path: &std::path::Path) -> bool {
         .and_then(|f| std::io::BufReader::new(f).read_line(&mut first))
         .is_ok_and(|_| {
             stamp(&first).is_some_and(|t| {
-                t < chrono::Local::now().fixed_offset() - chrono::Duration::days(KEEP_DAYS + 1)
+                t < Timestamp::now() - SignedDuration::from_hours((KEEP_DAYS + 1) * 24)
             })
         })
 }
 
 /// The `ts` a record line opens with (`{"ts":"<RFC 3339>",...`), any zone.
-pub(super) fn stamp(l: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+pub(super) fn stamp(l: &str) -> Option<Timestamp> {
     let rest = l.strip_prefix("{\"ts\":\"")?;
-    chrono::DateTime::parse_from_rfc3339(&rest[..rest.find('"')?]).ok()
+    crate::moment::instant(&rest[..rest.find('"')?])
 }

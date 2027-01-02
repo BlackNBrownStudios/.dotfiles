@@ -46,7 +46,7 @@ esac'
   assert_output --partial '--project unity-core-playground'
   assert_output --partial '--slug shared-red-FooTests.Bar'
   assert_output --partial 'config/ci/quarantine.txt'
-  grep -q 'owned by queue item shared-red-footests' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'owned by queue item shared-red-footests' "$SHLOG"
   # the same episode on the next check files nothing more
   "$SH" check >/dev/null
   run grep -c '^add ' "$HOME/aq.calls"
@@ -96,7 +96,7 @@ esac'
   # an item for the row that is no fix item is no owner, so the row is, and sessions merge main at once
   shared_round '{"project":"unity-core-playground","slug":"foo-epic","type":"feat","priority":"high","task":"the foo yard","row":"unity-core-playground:ucp-9"}'
   assert_line 'nudge SHARED: P.Tests.FooTests.Bar("x") is quarantined on main under board row ucp-9; tell sid-1: do not gate again on it, merge main to take the quarantine; then: fleet-sessions mark shared-P_Tests "SHARED P.Tests.FooTests.Bar("x") @100"'
-  grep -q 'owned by board row ucp-9 (quarantined on main)' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'owned by board row ucp-9 (quarantined on main)' "$SHLOG"
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 0
   # an entry with no parameters covers every case
@@ -107,7 +107,7 @@ esac'
   quarantine 'P.Tests.FooTests.Bar' 2000-01-01
   STUB_ACTIVE='{"project":"unity-core-playground","slug":"other","task":"x"}' run checked
   assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
-  grep -q 'no longer owned by board row ucp-9' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'no longer owned by board row ucp-9' "$SHLOG"
   # negative controls: another case quarantined, a lane whose read failed, and no quarantine file own nothing
   quarantine 'P.Tests.FooTests.Bar("y")' 2999-01-01
   shared_round '{"project":"unity-core-playground","slug":"other","task":"x"}'
@@ -138,7 +138,7 @@ esac'
   assert_success
   assert_line 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by board row ucp-77 on unity-core-playground, which dispatch starts; tell sid-1: do not gate again on it, merge main once it lands; then: fleet-sessions mark shared-P_Tests "SHARED P.Tests.FooTests.Bar("x") @100"'
   refute_output --partial 'shared red:'
-  refute grep -q 'could not file an owner' "$FLEET_SHEPHERD_DIR/log.md"
+  refute grep -q 'could not file an owner' "$SHLOG"
   # the open row keeps the episode: the next check files nothing more
   run checked
   assert_line --partial 'is owned by board row ucp-77 on unity-core-playground'
@@ -147,12 +147,12 @@ esac'
   # dispatch starts the row: the item made of it owns the episode
   STUB_ACTIVE='{"project":"unity-core-playground","slug":"ucp-77","priority":"high","task":"fix(test): FooTests.Bar red on several branches at once","row":"unity-core-playground:ucp-77"}' run checked
   assert_line --partial 'is owned by queue item ucp-77; tell sid-1'
-  grep -q 'owned by queue item ucp-77, started from board row ucp-77 on unity-core-playground' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'owned by queue item ucp-77, started from board row ucp-77 on unity-core-playground' "$SHLOG"
   # negative control: a row that closed with no item is no owner, so one is filed again
   printf '%s\t%s\n' 'SHARED P.Tests.FooTests.Bar("x") @100' board:unity-core-playground:ucp-77 > "$FLEET_SHEPHERD_DIR/.shared"
   echo '{"rows":[]}' > "$HOME/board.json"
   run checked
-  grep -q 'no longer owned by board row ucp-77 on unity-core-playground' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'no longer owned by board row ucp-77 on unity-core-playground' "$SHLOG"
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 2
 }
@@ -175,7 +175,7 @@ esac'
   refute_output --partial 'nudge SHARED'
   refute_output --partial 'owned by queue item'
   [ ! -s "$FLEET_SHEPHERD_DIR/.shared" ]
-  grep -q 'could not file an owner for P.Tests.FooTests.Bar("x"): its row went to the outbox, not the queue' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'could not file an owner for P.Tests.FooTests.Bar("x"): its row went to the outbox, not the queue' "$SHLOG"
   # the next sample still finds no owner: it files to the outbox again and records nothing, until the pass escalates it
   run checked
   assert_line --partial 'shared red: P.Tests.FooTests.Bar("x") red on 3 branches'
@@ -218,7 +218,7 @@ esac'
   run cat "$HOME/notes.calls"
   assert_output --partial '--profile bnb ptask unity-core-playground --owner agent edit ucp-71 --detail Also red on several branches at once'
   assert_output --partial 'P.Tests.FooTests.Qux red on 3 branches in 2h: a, b, c'
-  grep -q 'appended to board row ucp-71 on unity-core-playground, which owns a red in FooTests' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'appended to board row ucp-71 on unity-core-playground, which owns a red in FooTests' "$SHLOG"
   # the next check keeps both episodes on that row: nothing filed, nothing appended twice
   run checked
   assert_line --partial 'nudge SHARED: P.Tests.FooTests.Qux is owned by board row ucp-71'
@@ -229,7 +229,7 @@ esac'
   # dispatch starts the row: the item made of it, naming only Bar, keeps Qux's episode too
   STUB_ACTIVE='{"project":"unity-core-playground","slug":"ucp-71","type":"fix","state":"running","priority":"high","title":"fix(test): FooTests.Bar red on several branches at once","row":"unity-core-playground:ucp-71"}' run checked
   assert_line --partial 'nudge SHARED: P.Tests.FooTests.Qux is owned by queue item ucp-71'
-  refute grep -q 'Qux is no longer owned' "$FLEET_SHEPHERD_DIR/log.md"
+  refute grep -q 'Qux is no longer owned' "$SHLOG"
   # negative control: a method of another class gets its own owner
   class_doc 'P.Tests.FooTests.Bar("x")' 'P.Tests.FooTests.Qux' 'P.Tests.BazTests.Bar'
   STUB_ACTIVE='{"project":"unity-core-playground","slug":"ucp-71","type":"fix","state":"running","priority":"high","title":"fix(test): FooTests.Bar red on several branches at once","row":"unity-core-playground:ucp-71"}' run checked
@@ -291,14 +291,14 @@ esac'
   run checked
   run checked
   assert_line --partial 'nudge SHARED: P.Tests.FooTests.Qux is owned by queue item court'
-  refute grep -q 'Qux is no longer owned' "$FLEET_SHEPHERD_DIR/log.md"
+  refute grep -q 'Qux is no longer owned' "$SHLOG"
   run grep -c ' edit ucp-8 ' "$HOME/notes.calls"
   assert_output 1
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 0
   # negative control: once the item stops naming Bar, it owns neither, and one owner is filed for the class
   STUB_ACTIVE='{"project":"unity-core-playground","slug":"court","type":"fix","state":"running","priority":"high","title":"fix(gameplay): court flake","task":"x","row":"unity-core-playground:ucp-8"}' run checked
-  grep -q 'Qux is no longer owned by queue item court' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'Qux is no longer owned by queue item court' "$SHLOG"
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
 }
@@ -326,7 +326,7 @@ esac'
   refute_output --partial fix-red-shared
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
-  grep -q 'no longer owned by queue item fix-red-shared' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'no longer owned by queue item fix-red-shared' "$SHLOG"
   run cat "$FLEET_SHEPHERD_DIR/.shared"
   assert_output "$(printf '%s\t%s' 'SHARED P.Tests.FooTests.Bar("x") @100' shared-red-footests)"
   # negative controls: a queue that cannot be read, or reads empty, keeps every owner as it is and files nothing
@@ -454,7 +454,7 @@ STUB
   assert_success
   run jq -r '[.fact, .actor, .action, .ref] | join("|")' "$FLEET_BENCH_DIR/responses.jsonl"
   assert_output 'starved pool:unity @1700000000|shepherd|cancelled|https://github.com/o/r/actions/runs/42'
-  run grep -c 'cancelled sweep run 42 (sweep/frames)' "$FLEET_SHEPHERD_DIR/log.md"
+  run grep -c 'cancelled sweep run 42 (sweep/frames)' "$SHLOG"
   assert_output 1
 }
 
@@ -559,7 +559,7 @@ esac'
   run grep -cE 'cancel|DELETE' "$HOME/gh.calls"
   assert_output 0
   # A verdict is no act: the rundown gets nothing from a dry run.
-  [ ! -e "$FLEET_SHEPHERD_DIR/log.md" ] || ! grep -q 'ghost run' "$FLEET_SHEPHERD_DIR/log.md"
+  [ ! -e "$SHLOG" ] || ! grep -q 'ghost run' "$SHLOG"
   assert_equal "$(cut -f2,3 "$FLEET_SHEPHERD_DIR/ghost-runs.tsv" | sort | tr '\t\n' ' |')" \
     'kept https://github.com/o/r/actions/runs/2|kept https://github.com/o/r/actions/runs/3|would-cancel https://github.com/o/r/actions/runs/1|'
   # Judged runs are not asked about again inside the age.
@@ -580,7 +580,7 @@ esac'
   assert_output 'ghost-runs: cancelled https://github.com/o/r/actions/runs/1 (48h)'
   run grep -x 'api -X POST repos/o/r/actions/runs/1/cancel' "$HOME/gh.calls"
   assert_success
-  run grep -c 'ghost run https://github.com/o/r/actions/runs/1: cancelled, queued 48h with no jobs' "$FLEET_SHEPHERD_DIR/log.md"
+  run grep -c 'ghost run https://github.com/o/r/actions/runs/1: cancelled, queued 48h with no jobs' "$SHLOG"
   assert_output 1
   run grep -c 'runs/[23]' "$HOME/gh.calls"
   assert_output 0
@@ -610,7 +610,7 @@ esac'
   # Only the ghost: a young run and one with a job are never deleted.
   run grep -c 'DELETE' "$HOME/gh.calls"
   assert_output 1
-  run grep -cF 'ghost run https://github.com/o/r/actions/runs/1: deleted, queued 48h with no jobs; cancel and force-cancel answered HTTP 409' "$FLEET_SHEPHERD_DIR/log.md"
+  run grep -cF 'ghost run https://github.com/o/r/actions/runs/1: deleted, queued 48h with no jobs; cancel and force-cancel answered HTTP 409' "$SHLOG"
   assert_output 1
   assert_equal "$(grep runs/1 "$FLEET_SHEPHERD_DIR/ghost-runs.tsv" | cut -f2)" deleted
   # A deleted run is judged: the next run inside the age asks GitHub nothing about it.
@@ -619,7 +619,7 @@ esac'
   assert_output ''
   [ ! -e "$HOME/gh.calls" ]
   # A DELETE GitHub refuses is cancel-failed with its answer, logged once, and tried again each run.
-  rm -f "$FLEET_SHEPHERD_DIR/ghost-runs.tsv" "$FLEET_SHEPHERD_DIR/log.md" "$HOME/gh.calls"
+  rm -f "$FLEET_SHEPHERD_DIR/ghost-runs.tsv" "$SHLOG" "$HOME/gh.calls"
   local refused='delete: gh: Forbidden (HTTP 403)'
   STUB_DELETE_ERROR=1 run "$SH" ghost-runs
   assert_line "ghost-runs: cancel-failed https://github.com/o/r/actions/runs/1 (48h; $refused)"
@@ -627,7 +627,7 @@ esac'
   assert_line "ghost-runs: cancel-failed https://github.com/o/r/actions/runs/1 (48h; $refused)"
   run grep -c 'DELETE' "$HOME/gh.calls"
   assert_output 2
-  run grep -cF "ghost run https://github.com/o/r/actions/runs/1: cancel-failed, queued 48h with no jobs ($refused); tried again each run" "$FLEET_SHEPHERD_DIR/log.md"
+  run grep -cF "ghost run https://github.com/o/r/actions/runs/1: cancel-failed, queued 48h with no jobs ($refused); tried again each run" "$SHLOG"
   assert_output 1
   run "$SH" ghost-runs
   assert_line 'ghost-runs: deleted https://github.com/o/r/actions/runs/1 (48h)'
@@ -640,7 +640,7 @@ esac'
   local refused='delete: gh: Could not delete the workflow run (HTTP 403)'
   run "$SH" ghost-runs
   assert_line "ghost-runs: undeletable https://github.com/o/r/actions/runs/1 (48h; $refused)"
-  run grep -cF "ghost run https://github.com/o/r/actions/runs/1: undeletable, queued 48h with no jobs ($refused)" "$FLEET_SHEPHERD_DIR/log.md"
+  run grep -cF "ghost run https://github.com/o/r/actions/runs/1: undeletable, queued 48h with no jobs ($refused)" "$SHLOG"
   assert_output 1
   # Judged: the next run inside the age makes no GitHub call about it.
   rm -f "$HOME/gh.calls"
@@ -654,7 +654,7 @@ esac'
   assert_line "ghost-runs: undeletable https://github.com/o/r/actions/runs/1 (48h; $refused)"
   run grep -c 'DELETE' "$HOME/gh.calls"
   assert_output 1
-  run grep -c 'ghost run .*undeletable' "$FLEET_SHEPHERD_DIR/log.md"
+  run grep -c 'ghost run .*undeletable' "$SHLOG"
   assert_output 1
   # A GitHub that lets the delete through ends it.
   unset STUB_DELETE_FAILED
@@ -673,7 +673,7 @@ esac'
   run grep -c 'DELETE' "$HOME/gh.calls"
   assert_output 0
   assert_equal "$(grep runs/1 "$FLEET_SHEPHERD_DIR/ghost-runs.tsv" | cut -f2)" kept
-  [ ! -e "$FLEET_SHEPHERD_DIR/log.md" ] || ! grep -q 'ghost run' "$FLEET_SHEPHERD_DIR/log.md"
+  [ ! -e "$SHLOG" ] || ! grep -q 'ghost run' "$SHLOG"
   # The second read failing judges nothing: no delete, no verdict, asked again next run.
   rm -f "$FLEET_SHEPHERD_DIR/ghost-runs.tsv" "$HOME/gh.calls"
   STUB_AFTER_FORCE=down run "$SH" ghost-runs
@@ -699,17 +699,17 @@ esac'
   assert_output 0
   run "$SH" ghost-runs
   assert_line 'ghost-runs: cancel-failed https://github.com/o/r/actions/runs/1 (48h; gh: Forbidden (HTTP 403))'
-  run grep -c 'ghost run https://github.com/o/r/actions/runs/1: cancel-failed, queued 48h with no jobs (gh: Forbidden (HTTP 403))' "$FLEET_SHEPHERD_DIR/log.md"
+  run grep -c 'ghost run https://github.com/o/r/actions/runs/1: cancel-failed, queued 48h with no jobs (gh: Forbidden (HTTP 403))' "$SHLOG"
   assert_output 1
   # A run cancel calls not cancellable and force-cancel refuses for another reason names the
   # force-cancel answer, and is never deleted: only a 409 on both cancels is.
   unset STUB_CANCEL_DENIED
-  rm -f "$FLEET_SHEPHERD_DIR/ghost-runs.tsv" "$FLEET_SHEPHERD_DIR/log.md" "$HOME/gh.calls"
+  rm -f "$FLEET_SHEPHERD_DIR/ghost-runs.tsv" "$SHLOG" "$HOME/gh.calls"
   STUB_CANCEL_REFUSED=1 STUB_FORCE_DENIED=1 run "$SH" ghost-runs
   local refused='force-cancel: gh: Forbidden (HTTP 403)'
   assert_line "ghost-runs: cancel-failed https://github.com/o/r/actions/runs/1 (48h; $refused)"
   assert_equal "$(grep runs/1 "$FLEET_SHEPHERD_DIR/ghost-runs.tsv" | cut -f4)" "48h; $refused"
-  run grep -cF "ghost run https://github.com/o/r/actions/runs/1: cancel-failed, queued 48h with no jobs ($refused)" "$FLEET_SHEPHERD_DIR/log.md"
+  run grep -cF "ghost run https://github.com/o/r/actions/runs/1: cancel-failed, queued 48h with no jobs ($refused)" "$SHLOG"
   assert_output 1
   run grep -c 'DELETE' "$HOME/gh.calls"
   assert_output 0
@@ -757,6 +757,12 @@ brow() { jq -n --arg b "$1" '{target:"lab/w-agent-1:1", bucket:$b, nudged:false,
 parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
 
 @test "budget <task text> prints the size and budget of its #size/ tag, and no text fails" {
+  run "$SH" budget 'do it #size/s'
+  assert_success
+  assert_output "s 12"
+  run "$SH" budget 'do it #size/m'
+  assert_success
+  assert_output "m 25"
   run "$SH" budget 'do it #size/l'
   assert_success
   assert_output "l 50"
@@ -773,12 +779,12 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   export STUB_COST='{"s-old1":10,"s-old2":8,"s-now":9,"other":500}'   # $27: 1x of the unsized $25
   run checked
   run checked
-  assert_equal "$(grep -c 'budget: lab/w-agent-1:1 (q1 spent \$27, 1x its \$25 unsized budget), still working: carries on to 2x' "$FLEET_SHEPHERD_DIR/log.md")" 1
+  assert_equal "$(grep -c 'budget: lab/w-agent-1:1 (q1 spent \$27, 1x its \$25 unsized budget), still working: carries on to 2x' "$SHLOG")" 1
   assert_equal "$(parks)" 0
   run grep -q 'not taken over' "$HOME/pages"; assert_failure
   export STUB_COST='{"s-now":51}'   # the next checkpoint is news again
   run checked
-  grep -q 'q1 spent \$51, 2x its \$25 unsized budget), still working: carries on to 3x' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'q1 spent \$51, 2x its \$25 unsized budget), still working: carries on to 3x' "$SHLOG"
 }
 
 @test "budget: a 200 KB cost JSON is read without 'Argument list too long', and its checkpoint fires (ar-9052)" {
@@ -790,7 +796,7 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   export STUB_COST_FILE="$HOME/cost.json"
   run checked
   refute_output --partial 'Argument list too long'
-  grep -q 'budget: lab/w-agent-1:1 (q1 spent \$30, 1x its \$25 unsized budget), still working: carries on to 2x' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'budget: lab/w-agent-1:1 (q1 spent \$30, 1x its \$25 unsized budget), still working: carries on to 2x' "$SHLOG"
 }
 
 @test "budget: a STALLED session at its size budget is parked and paged once; an unpark buys one more budget" {
@@ -802,7 +808,7 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   assert_equal "$(parks)" 1
   # The park names its owner, so unpark --all and the pace line leave it to the human it pages.
   assert_equal "$(cat "$HOME/park.calls")" 'lab/w-agent-1:1 --why budget'
-  grep -q 'budget: parked lab/w-agent-1:1 (q1 spent \$13, 1x its \$12 s budget, STALLED)' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'budget: parked lab/w-agent-1:1 (q1 spent \$13, 1x its \$12 s budget, STALLED)' "$SHLOG"
   # The title leads with what happened, the tmux target after it (comms-lint item-id, ar-3865).
   assert_equal "$(grep -c 'Session parked at its budget: lab/w-agent-1:1' "$HOME/pages")" 1
   grep -q 'claude-acct unpark lab/w-agent-1:1' "$HOME/pages"
@@ -818,12 +824,12 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   run checked
   run checked
   assert_equal "$(parks)" 2
-  grep -q 'budget: lab/w-agent-1:1 (q1 spent \$80, 3x its \$25 unsized budget, WORKING) parks once its turn ends' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'budget: lab/w-agent-1:1 (q1 spent \$80, 3x its \$25 unsized budget, WORKING) parks once its turn ends' "$SHLOG"
   grep -q 'Session past its budget: lab/w-agent-1:1' "$HOME/pages"
   unset STUB_PARK_BUSY
   run checked
   assert_equal "$(parks)" 3
-  grep -q 'budget: parked lab/w-agent-1:1' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'budget: parked lab/w-agent-1:1' "$SHLOG"
   assert_equal "$(grep -c . "$HOME/pages")" 1
   run checked
   assert_equal "$(parks)" 3
@@ -838,7 +844,7 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   export STUB_COST='{"s-now":30}'
   run checked
   assert_equal "$(parks)" 0
-  grep -q 'budget: lab/w-agent-1:1 (q1 spent \$30, 1x its \$25 unsized budget), NEEDS: not parked, it is not spending' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'budget: lab/w-agent-1:1 (q1 spent \$30, 1x its \$25 unsized budget), NEEDS: not parked, it is not spending' "$SHLOG"
 }
 
 # --- a session waiting on CI or its landing turn parks, never idles (ar-5871) ---------------------
@@ -862,7 +868,7 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
   doc "[$(prrow)]"
   STUB_PANE="$IDLE" run "$SH" check
   assert_equal "$(cat "$HOME/park.calls")" 'lab/1:1 --why pr --for q1 --pr o/r#12'
-  grep -q 'pr park: parked lab/1:1 on o/r#12' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'pr park: parked lab/1:1 on o/r#12' "$SHLOG"
   refute_output --partial 'nudge'
   [ ! -s "$HOME/panel.calls" ]
   assert_equal "$(claims)" ''
@@ -914,12 +920,12 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
   STUB_PANE="$IDLE" run "$SH" check
   STUB_PANE="$IDLE" run "$SH" check
   assert_equal "$(grep -c . "$HOME/park.calls")" 2
-  assert_equal "$(grep -c 'pr park: lab/1:1 waits on o/r#12 (q1) and parks once its turn and background shells end' "$FLEET_SHEPHERD_DIR/log.md")" 1
+  assert_equal "$(grep -c 'pr park: lab/1:1 waits on o/r#12 (q1) and parks once its turn and background shells end' "$SHLOG")" 1
   [ ! -s "$HOME/panel.calls" ]
   unset STUB_PARK_BUSY
   STUB_PANE="$IDLE" run "$SH" check
   assert_equal "$(grep -c . "$HOME/park.calls")" 3
-  grep -q 'pr park: parked lab/1:1 on o/r#12' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'pr park: parked lab/1:1 on o/r#12' "$SHLOG"
 }
 
 @test "pr park: a refusal that is not a busy turn is logged once and tried again; an item whose PR is not recorded is skipped" {
@@ -929,7 +935,7 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
   run "$SH" check
   run "$SH" check
   assert_equal "$(grep -c . "$HOME/park.calls")" 2
-  assert_equal "$(grep -c 'pr park: could not park lab/1:1 on o/r#12 (q1): o/r#12 is not open in the PR store' "$FLEET_SHEPHERD_DIR/log.md")" 1
+  assert_equal "$(grep -c 'pr park: could not park lab/1:1 on o/r#12 (q1): o/r#12 is not open in the PR store' "$SHLOG")" 1
   : > "$HOME/park.calls"
   doc "[$(prrow '{"pr":"99"}')]"
   run "$SH" check
@@ -955,9 +961,9 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
   # agent-queue move: the item is done in the store, and what the verb printed is not in the check's own output.
   grep -qx 'status: ok' "$HOME"/.agent/queue/done/*/*-fin-1.md
   refute_output --partial 'fin-1 ->'
-  grep -q 'close: lab/2:1: closed its item fin-1' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/2:1: closed its item fin-1' "$SHLOG"
   # agent-queue show (a spawned one fails, and the row is skipped), then claude-acct park, refused as no such session runs here.
-  grep -q 'pr park: could not park lab/1:1 on o/r#12 (q1): .' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'pr park: could not park lab/1:1 on o/r#12 (q1): .' "$SHLOG"
   # agent-ask reopen-on-answer
   grep -qx 'resume: run: agent-ask reopen' "$HOME/.agent/asks/demo/Ab12.md"
   run grep -E '^(agent-queue move|claude-acct (park|cost|room)|agent-ask reopen)' "$HOME/spawned"

@@ -2,6 +2,11 @@
 //! every verb writes one event naming its row's id, an agent row is refused untyped,
 //! size-less and near-duplicate rows, and concurrent writers mint distinct ids under the lock.
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use agent_core::scratch::Scratch;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -434,7 +439,7 @@ fn the_agent_board_refuses_untyped_and_near_duplicate_rows_and_takes_an_unsized_
     );
     assert_eq!(
         ids(&h.sheet()),
-        ["dm-1", "dm-2"], // the fix dm-1 ranks above the same-priority feat dm-2 (hc-1703)
+        ["dm-1", "dm-2"], // the fix dm-1 ranks above the same-priority feat dm-2
         "the refused add wrote nothing"
     );
 }
@@ -491,7 +496,7 @@ fn doctor_lists_each_untyped_row_with_the_edit_that_types_it() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("0 untyped row(s)"));
 }
 
-// nc-86: `edit --text` keeps the old text's own size tag; a typed one replaces it.
+// `edit --text` keeps the old text's own size tag; a typed one replaces it.
 #[test]
 fn edit_text_keeps_the_rows_size_tag() {
     let h = Home::new("edit-tags");
@@ -545,7 +550,7 @@ fn ambiguous_words_write_nothing() {
     assert_eq!(h.sheet(), before);
 }
 
-// nc-47: start and drop (rm) refuse an ambiguous match like done does.
+// start and drop (rm) refuse an ambiguous match like done does.
 #[test]
 fn start_and_drop_refuse_ambiguous_words_too() {
     let h = Home::new("ambig-verbs");
@@ -890,7 +895,7 @@ fn closing_an_epics_last_leaf_leaves_the_epic_open_and_files_no_row() {
     );
 }
 
-/// The playtest lane is gone (2026-12-01): no `--playtest` flag reads or closes a check.
+/// There is no playtest lane: no `--playtest` flag reads or closes a check.
 #[test]
 fn ptask_has_no_playtest_flag() {
     let h = Home::new("playtest");
@@ -1011,9 +1016,9 @@ fn edit_brief_replaces_the_brief_and_a_checklist_in_it_files_no_row() {
     assert!(!out.status.success(), "--brief with --text is refused");
 }
 
-/// ar-9989: `edit --brief` asks the ready check's brief test (`needs_brief`) before it writes, as
-/// `split` does: a brief with no `goal:` (ar-9902 was shaped with ctx/approach/test/check alone),
-/// or none at all, would leave the open agent row unbriefed and dispatch would shape it again.
+/// `edit --brief` asks the ready check's brief test (`needs_brief`) before it writes, as
+/// `split` does: a brief with no `goal:`, or none at all, would leave the open agent row
+/// unbriefed and dispatch would shape it again.
 #[test]
 fn edit_brief_refuses_a_brief_that_leaves_an_agent_row_unbriefed() {
     let h = Home::new("brief-refused");
@@ -1181,7 +1186,7 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
     );
     // The same calls from the named script, which vouches for the name, still wait: a queue
     // item's row goes through ingest whatever tool writes it, bar a vouched plan phase, which
-    // files at once while notes-admit-plan-phase is on (ar-10518).
+    // files at once while notes-admit-plan-phase is on.
     assert_eq!(
         code(add_from(
             &h,
@@ -1241,7 +1246,7 @@ fn a_runners_row_waits_and_a_persons_shell_files_its_own_and_its_want() {
 }
 
 #[test]
-fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
+fn a_queue_items_epic_goes_to_the_outbox_and_its_human_lane_fix_is_refused() {
     let h = Home::new("human-lane");
     let sess = ("AGENT_QUEUE_ITEM", "abcdef01");
     let human = |flags: &[&str], text: &str| {
@@ -1253,17 +1258,15 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
         fleet_base::output(&mut c).unwrap()
     };
     let before = h.sheet();
-    assert_eq!(
-        human(&[], "fix(ui): a human-lane row").status.code(),
-        Some(4)
-    );
+    // A typed row that is no `run` or `check` act never reaches the human sheet, not even as a
+    // proposal (capabilities.md, the one door); an epic is exempt and stays a proposal.
+    for (flags, text) in [
+        (&[][..], "fix(ui): a human-lane row"),
+        (&["--want", "human"][..], "fix(ui): a want by hand"),
+    ] {
+        assert_eq!(human(flags, text).status.code(), Some(1), "{text}");
+    }
     assert_eq!(human(&[], "epic(ui): a new epic").status.code(), Some(4));
-    assert_eq!(
-        human(&["--want", "human"], "fix(ui): a want by hand")
-            .status
-            .code(),
-        Some(4)
-    );
     // An epic on the board from a session is a proposal too, not a refusal.
     assert_eq!(
         add_as(&h, &[sess], &[], "epic(ui): a board epic")
@@ -1275,13 +1278,12 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
     assert!(ids(&h.sheet()).is_empty());
     let ob = outbox(&h);
     for line in [
-        "#p:demo #from/abcdef01 fix(ui): a human-lane row",
         "#p:demo #from/abcdef01 epic(ui): a new epic",
-        "#p:demo #from/abcdef01 #want/human fix(ui): a want by hand",
         "#p:demo #from/abcdef01 epic(ui): a board epic",
     ] {
         assert!(ob.contains(line), "{line}\n{ob}");
     }
+    assert!(!ob.contains("fix(ui)"), "{ob}");
     assert!(
         // An epic is the human's, so even an --owner agent one carries no #agent for triage.
         !ob.contains("#agent #p:demo #from/abcdef01 fix(ui): a human")

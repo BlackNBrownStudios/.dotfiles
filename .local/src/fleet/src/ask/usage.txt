@@ -21,7 +21,9 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                       one only from under the outbound ledger dir
     --check '<cmd>'   a command that exits 0 once what the ask waits on is done; post refuses
                       the ask while it passes, and assume-due answers it with --recommend once
-                      it does (README "An ask with a check"). A check that reads `settings get KEY` of a
+                      it does (README "An ask with a check"). An ask that only waits
+                      on a merge, a CI run, a row or a hold is refused, exit 2, naming the queue
+                      gate for it. A check that reads `settings get KEY` of a
                       who: human key needs --set naming KEY
     --set 'k=v|'      a setting per option, in --options order (empty: none): the human's own
                       answer applies the picked one's (`settings set k v --ask <id>`, by
@@ -119,7 +121,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       close every pending ask a Claude session owns (the
                                       UserPromptSubmit hook): answered when the text picks an
                                       option (ask/reply.rs picked_option) or the ask has none, pending when
-                                      it only names one, else cancelled
+                                      it only names one or a queue item or board row waits on it, else
+                                      cancelled
   agent-ask settle-hook answered      the UserPromptSubmit hook: settle-session for the session in
                                       the payload on stdin, skipping a prompt the transcript records
                                       as scheduled; prints only the cancel notices, always exits 0
@@ -144,6 +147,7 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       something still holds back to pending (agent-ask-due.service,
                                       which fleet-state.service starts each pass)
   agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it
+                                      was posted, each whose PRs all merged or closed since it
                                       was posted, each today or tonight ask once its day is over
                                       (DATED_HOURS), and each audit older than AUDIT_HOURS or on a
                                       row whose item landed since it was posted, and each ask whose

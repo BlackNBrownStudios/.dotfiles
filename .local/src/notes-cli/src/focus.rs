@@ -16,8 +16,8 @@ use crate::daily;
 use crate::md::{self, is_match, FOCUS};
 use crate::project_tasks::Pick;
 use agent_core::cli::Logger;
+use agent_core::day;
 use anyhow::{bail, Result};
-use chrono::Local;
 use std::fs;
 
 /// Open Focus tasks in `content` (prose, `---` rules, checked items and the empty `- [ ]`
@@ -133,7 +133,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
             note.display()
         );
     }
-    let today = Local::now().date_naive();
+    let today = day::today();
     // Born with a priority, so it is never briefly unranked. A task the user typed a tag
     // into keeps that tag; only an untagged one takes the default.
     let line = md::with_focus_priority(&md::stamp_line(&format!("- [ ] {text}"), today, today));
@@ -450,10 +450,10 @@ after
         assert!(out.contains("\n    - [x]"));
     }
 
-    /// The regression test for the bug this module shipped with: an in-progress `- [/]`
-    /// task passes the open-task filter, so `close_first` matched it and reported success
-    /// — but the mutation was `replacen("- [ ]", "- [x]")`, which finds nothing in a
-    /// `- [/]` line. The task silently stayed open. This is the cockpit's ctrl-x path.
+    /// An in-progress `- [/]` task passes the open-task filter, so `close_first` matches
+    /// it, and the close must rewrite its `[/]` too: a mutation of `- [ ]` alone finds
+    /// nothing there and leaves the task open while reporting success. This is the
+    /// cockpit's ctrl-x path.
     #[test]
     fn close_first_closes_an_in_progress_task() {
         let note = "## Focus\n- [/] wire it up (2d) <!-- since:2026-07-14 -->\n\n## Notes\n";
@@ -480,10 +480,9 @@ after
         assert!(out.contains("- [ ] other"));
     }
 
-    /// Read and write must agree about which tasks exist. The hand-rolled walks used to
-    /// re-arm on a SECOND `## Focus` heading while `md::capture` stopped at the first
-    /// section end, so `list` hid a task that `done`/`rm` would happily edit. Sharing
-    /// `md::section_span` makes both sides see only the first section.
+    /// Read and write must agree about which tasks exist. Both go through
+    /// `md::section_span`, so both see only the first `## Focus` section and `list` hides
+    /// no task that `done`/`rm` would edit.
     #[test]
     fn read_and_write_agree_on_a_duplicated_focus_heading() {
         let note = "## Focus\n- [ ] first\n\n## Notes\n\n## Focus\n- [ ] second\n";

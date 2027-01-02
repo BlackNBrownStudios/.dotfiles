@@ -8,8 +8,9 @@ use serde::Serialize;
 
 use agent_core::conf::{kv, langfuse_sessions};
 use agent_core::settings::{self, Settings};
+use fleet_tools::rotated;
 
-use super::{tail, ts, Eval, Paths};
+use super::{ts, Eval, Paths};
 use crate::costs::DAY;
 use crate::display::Shown;
 
@@ -82,13 +83,9 @@ pub(super) fn read_calls(
     errors: &mut Vec<String>,
 ) -> HashMap<String, Calls> {
     let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
-    match tail(&paths.calls, CALLS_TAIL) {
-        Ok((text, _)) => calls(&text, &lf, at),
-        Err(e) => {
-            errors.push(format!("calls: {e}"));
-            HashMap::new()
-        }
-    }
+    let (text, _, unread) = rotated::tail(&paths.calls, CALLS_TAIL);
+    errors.extend(unread.map(|e| format!("calls: {e}")));
+    calls(&text, &lf, at)
 }
 
 /// One runner's config: only what the tab shows.

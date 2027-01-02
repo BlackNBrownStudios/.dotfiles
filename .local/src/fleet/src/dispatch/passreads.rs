@@ -142,7 +142,7 @@ fn room_fits(pass: &mut Pass, room: i64, before: i64) -> Result<i32, String> {
     }
     let free = if pass.round.acct_rc == 0 { room } else { 0 };
     if !kept.is_empty() && !pass.pace.acct_rows.is_empty() && kept_text.is_empty() {
-        let _ = std::fs::write(&kept, &pass.pace.acct_rows);
+        agent_core::files::report_write(kept.as_ref(), std::fs::write(&kept, &pass.pace.acct_rows));
     }
     let (room_s, before_s) = (room.to_string(), before.to_string());
     let fits = place_routed(
@@ -150,14 +150,17 @@ fn room_fits(pass: &mut Pass, room: i64, before: i64) -> Result<i32, String> {
         &["room-fits", "--room", &room_s, "--before", &before_s],
     )
     .unwrap_or_default();
-    let (fits, runnable) = fits_words(&fits);
+    let (fits, rest) = fits_words(&fits);
+    let (runnable, units) = fits_words(rest);
     let r = &mut pass.run;
     if !runnable.is_empty() {
         r.room_picks = "0".into();
         r.room_held.clear();
-        let wake = r.kick_wake.split(' ').next().unwrap_or("");
+        // "-" for no wake, so the units after it keep their place
+        let wake = r.kick_wake.split(' ').next().filter(|w| !w.is_empty());
+        let wake = wake.unwrap_or("-");
         r.room_line = format!(
-            "{} {runnable} {fits} {} {free} {wake}",
+            "{} {runnable} {fits} {} {free} {wake} {units}",
             fleet_base::clock::now(),
             pass.pace.total_live
         );
@@ -169,7 +172,7 @@ fn room_fits(pass: &mut Pass, room: i64, before: i64) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `read -r fits runnable`: the first word of room-fits' first line and the rest of it.
+/// The first word of a line of room-fits (what fits, the runnable items, their run units) and the rest of it.
 fn fits_words(text: &str) -> (&str, &str) {
     let line = text.lines().next().unwrap_or("").trim_start();
     match line.split_once(char::is_whitespace) {
@@ -216,7 +219,7 @@ pub fn candidates_end_write(pass: &mut Pass) -> Result<i32, String> {
         .unwrap_or_else(|| format!("{}/candidates.jsonl", super::sys::state()));
     let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let snap = mtime(std::path::Path::new(&file));
-    let verdicts = mtime(&crate::dispatch_conf::verdicts_file());
+    let verdicts = crate::dispatch_conf::verdicts_modified(&crate::dispatch_conf::verdicts_file());
     if !candidates_due(
         snap,
         verdicts,
