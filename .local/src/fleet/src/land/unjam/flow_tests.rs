@@ -22,6 +22,8 @@ const E502: &str = "gh: Server Error (HTTP 502)\n";
 /// The place reads of a forced run: the first look, the bypass read before the y/N and again after it, the read after
 /// the bypass opened, and the read after it closed.
 const FORCED: [(u32, &str); 5] = [(0, "[]"), (0, "[]"), (0, "[]"), (1, OURS), (0, "[]")];
+/// An agent's forced run reads it once less: it has no y/N to read the bypass after.
+const AGENT_FORCED: [(u32, &str); 4] = [(0, "[]"), (0, "[]"), (1, OURS), (0, "[]")];
 
 /// The suite's runs on a head, newest first. Its own: green, red, red with its gate green, and one still going. By hand:
 /// green and red.
@@ -54,6 +56,7 @@ struct Pr {
     status: &'static str,
     conclusion: &'static str,
     review: Option<&'static str>,
+    body: &'static str,
 }
 
 impl Pr {
@@ -67,6 +70,7 @@ impl Pr {
             status: "COMPLETED",
             conclusion: "SUCCESS",
             review: Some("SUCCESS"),
+            body: "Item: x",
         }
     }
 
@@ -76,7 +80,8 @@ impl Pr {
             format!(r#",{{"context":"{review}","state":"{s}"}}"#)
         });
         format!(
-            r#"{{"number":{n},"title":"pr {n}","state":"{}","isDraft":{},"mergeable":"{}","headRefOid":"{}","baseRefName":"main","statusCheckRollup":[{{"name":"{}","workflowName":"tests","status":"{}","conclusion":"{}","detailsUrl":"https://x/actions/runs/1/job/2"}}{status}]}}"#,
+            r#"{{"number":{n},"title":"pr {n}","body":"{}","state":"{}","isDraft":{},"mergeable":"{}","headRefOid":"{}","baseRefName":"main","statusCheckRollup":[{{"name":"{}","workflowName":"tests","status":"{}","conclusion":"{}","detailsUrl":"https://x/actions/runs/1/job/2"}}{status}]}}"#,
+            self.body,
             self.state,
             self.draft,
             self.mergeable,
@@ -330,31 +335,234 @@ fn no_yes_no_change_an_n_and_a_closed_stdin() {
     }
 }
 
+/// The asks under a scratch root, and queue item x, which #7's body names and whose force ask holds the human's yes.
+struct Asks(fleet_base::test_util::Scratch);
+
+impl Asks {
+    fn new() -> Asks {
+        Asks(fleet_base::test_util::Scratch::new("unjam-yes"))
+    }
+
+    /// Ask ID, the force ask for #7 at head7, its STATE lines after its question.
+    fn ask(&self, id: &str, state: &str) {
+        self.ask_of(id, "Merge PR o/r#7 at head7 now, past the queue?", state);
+    }
+
+    /// Ask ID asking QUESTION.
+    fn ask_of(&self, id: &str, question: &str, state: &str) {
+        let body = format!(
+            "id: {id}\nkind: approval\nquestion: {question}\noptions: approve|hold\n{state}"
+        );
+        fleet_base::test_util::write(&self.0 .0.join(format!("agent-runtime/{id}.md")), &body);
+    }
+
+    /// Point S at these asks, item x recording FORCE_ASK, and a post that files ask B2.
+    fn hold(&self, s: &Script, force_ask: &str) {
+        self.hold_with(s, force_ask, "");
+    }
+
+    /// hold, with item x also recording the lander's MERGE_ASK.
+    fn hold_with(&self, s: &Script, force_ask: &str, merge_ask: &str) {
+        let item = format!(
+            r#"{{"slug":"x","project":"agent-runtime","title":"t","force_ask":"{force_ask}","merge_ask":"{merge_ask}"}}"#
+        );
+        s.env("AGENT_ASK_ROOT", &self.0 .0.to_string_lossy())
+            .env("AGENT_ASK", "agent-ask")
+            .ok("agent-queue show x --json", &item)
+            .ok("agent-ask post", "B2\n")
+            .ok("agent-ask drop", "")
+            .ok("agent-queue set x", "");
+        self.ask("B2", "status: pending\n");
+    }
+}
+
+const APPROVED: &str = "status: answered\nanswer: approve\nanswered_by: human\n";
+
 #[test]
-fn an_agent_and_the_humans_own_claude_session_are_refused_and_given_the_humans_command() {
+fn an_agent_merges_one_pr_on_the_humans_yes_at_its_head_with_no_tty_and_the_bypass_closes() {
     for who in [AGENT, HUMAN_CLAUDE] {
         let mut r = Repo::new();
         r.caller = who;
+        r.place = AGENT_FORCED.to_vec();
         let s = r.script();
-        assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
-        assert!(
-            says(
-                &s,
-                "Give them this line: kblab land unjam 7 --anyway 8 --repo o/r"
-            ),
-            "{:?}",
-            s.said()
-        );
-        // an agent hands the price over with the command
-        assert!(says(&s, "A forced merge restarts every build in flight"));
-        assert_eq!(unjam(&["--close"]), 1);
-        assert!(says(
+        let asks = Asks::new();
+        asks.ask("A1", APPROVED);
+        asks.hold(&s, "A1 head7");
+        assert_eq!(unjam(&["7"]), 0, "{:?}", s.said());
+        assert!(said(
             &s,
-            "Give them this line: kblab land unjam --close --repo o/r"
+            "#7: merging past the queue on the human's yes (ask A1)"
         ));
-        assert!(steps(&s).is_empty());
+        assert!(said(&s, "#7: merged") && said(&s, "bypass: off"));
+        assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
+        assert_eq!(s.count("tty "), 0);
+        assert_eq!(s.count("agent-ask post"), 0);
+    }
+}
+
+#[test]
+fn the_humans_yes_lets_past_what_the_pr_lacks_and_says_so() {
+    let red = Pr {
+        conclusion: "FAILURE",
+        ..Pr::of("7")
+    };
+    let mut r = Repo::new().pr("7", vec![red]);
+    r.caller = AGENT;
+    r.place = AGENT_FORCED.to_vec();
+    let s = r.script();
+    let asks = Asks::new();
+    asks.ask("A1", APPROVED);
+    asks.hold(&s, "A1 head7");
+    assert_eq!(unjam(&["7"]), 0, "{:?}", s.said());
+    assert!(said(
+        &s,
+        "#7 pr 7: ready by the human's yes, though its checks are red"
+    ));
+    assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
+}
+
+#[test]
+fn no_yes_a_pending_ask_a_judges_yes_a_hold_and_a_yes_at_an_older_head_merge_nothing_and_open_no_bypass(
+) {
+    // (force_ask, A1's state, what it says, whether it posts a new ask)
+    let cases = [
+        ("", "", "asked them in ask B2", true),
+        (
+            "A1 head7",
+            "status: pending\n",
+            "waits on the human's yes on ask A1",
+            false,
+        ),
+        (
+            "A1 head7",
+            "status: answered\nanswer: approve\nanswered_by: judge\n",
+            "answered \"approve\" by judge",
+            false,
+        ),
+        (
+            "A1 head7",
+            "status: answered\nanswer: hold\nanswered_by: human\n",
+            "answered \"hold\" by human",
+            false,
+        ),
+        ("A1 head6", APPROVED, "asked them in ask B2", true),
+        (
+            "A1 head7",
+            "status: cancelled\n",
+            "asked them in ask B2",
+            true,
+        ),
+    ];
+    for (force_ask, state, says_, posts) in cases {
+        let mut r = Repo::new();
+        r.caller = AGENT;
+        let s = r.script();
+        let asks = Asks::new();
+        if !state.is_empty() {
+            asks.ask("A1", state);
+        }
+        asks.hold(&s, force_ask);
+        assert_eq!(unjam(&["7"]), 1, "{force_ask} {state}");
+        assert!(says(&s, says_), "{force_ask} {state}: {:?}", s.said());
+        assert!(says(&s, "A forced merge restarts every build in flight"));
+        assert_eq!(
+            s.count("agent-ask post"),
+            usize::from(posts),
+            "{force_ask} {state}"
+        );
+        if posts {
+            assert_eq!(s.count("agent-queue set x force_ask=B2 head7"), 1);
+            assert!(s.log().iter().any(|l| l
+                .contains("Merge PR o/r#7 at head7 now, past the queue?")
+                && l.contains("A forced merge restarts every build in flight")));
+        }
+        assert!(steps(&s).is_empty(), "{force_ask} {state}");
+        // the first look's read alone: the bypass is never read again, let alone opened
+        assert_eq!(s.count("bypassActors"), 1);
         assert_eq!(s.count("tty "), 0);
     }
+}
+
+/// The human's yes to the lander's own merge ask (merge it in turn) is no yes to force it past the queue:
+/// it posts the force ask and leaves the merge ask alone.
+#[test]
+fn a_yes_to_the_landers_merge_ask_at_this_head_forces_nothing_and_that_ask_is_kept() {
+    let mut r = Repo::new();
+    r.caller = AGENT;
+    let s = r.script();
+    let asks = Asks::new();
+    asks.ask("M1", APPROVED);
+    asks.hold_with(&s, "", "M1 head7");
+    assert_eq!(unjam(&["7"]), 1, "{:?}", s.said());
+    assert!(says(&s, "asked them in ask B2"), "{:?}", s.said());
+    assert_eq!(s.count("agent-queue set x force_ask=B2 head7"), 1);
+    assert_eq!(s.count("merge_ask="), 0);
+    assert_eq!(s.count("agent-ask drop"), 0);
+    assert!(steps(&s).is_empty());
+}
+
+/// A session can set its item's force_ask to any ask's id, so the human's yes to another question, or to forcing
+/// another PR, is no yes to force this one: it posts the force ask.
+#[test]
+fn a_yes_to_another_question_recorded_as_the_force_ask_forces_nothing() {
+    for question in [
+        "Merge PR o/r#7 at head7?",
+        "Merge PR o/r#8 at head7 now, past the queue?",
+    ] {
+        let mut r = Repo::new();
+        r.caller = AGENT;
+        let s = r.script();
+        let asks = Asks::new();
+        asks.ask_of("M1", question, APPROVED);
+        asks.hold(&s, "M1 head7");
+        assert_eq!(unjam(&["7"]), 1, "{question}: {:?}", s.said());
+        assert!(says(&s, "asked them in ask B2"), "{:?}", s.said());
+        assert_eq!(s.count("agent-ask post"), 1);
+        assert!(steps(&s).is_empty(), "{question}");
+    }
+}
+
+#[test]
+fn a_ci_change_with_a_red_check_is_refused_even_on_the_humans_yes() {
+    let mut r = Repo::new();
+    r.caller = AGENT;
+    r.files = vec![("7", ".github/workflows/tests.yml")];
+    r.runs = vec![("7", vec![&[OWN_RED] as Runs])];
+    let s = r.script();
+    let asks = Asks::new();
+    asks.ask("A1", APPROVED);
+    asks.hold(&s, "A1 head7");
+    assert_eq!(unjam(&["7"]), 1);
+    assert!(said(&s, "agent-land: none of these can be merged"));
+    assert_eq!(s.count("agent-queue show"), 0);
+    assert!(steps(&s).is_empty());
+}
+
+#[test]
+fn an_agent_names_one_pr_with_an_item_and_never_empties_the_bypass_list() {
+    let mut r = Repo::new().pr(
+        "9",
+        vec![Pr {
+            body: "no item here",
+            ..Pr::of("9")
+        }],
+    );
+    r.caller = AGENT;
+    let s = r.script();
+    assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
+    assert!(says(&s, "an agent forces one PR a run, on the human's yes on its force ask; a batch is the human's, from their own terminal: kblab land unjam 7 --anyway 8 --repo o/r"), "{:?}", s.said());
+    // an agent hands the price over with the command
+    assert!(says(&s, "A forced merge restarts every build in flight"));
+    assert_eq!(unjam(&["--close"]), 1);
+    assert!(says(&s, "an agent never empties the bypass list"));
+    assert_eq!(unjam(&["9"]), 1);
+    assert!(says(
+        &s,
+        "#9 names no queue item (no Item: line in its body)"
+    ));
+    assert!(steps(&s).is_empty());
+    assert_eq!(s.count("tty "), 0);
+    assert_eq!(s.count("agent-ask post"), 0);
 }
 
 #[test]
@@ -489,6 +697,50 @@ fn a_pr_that_merges_outside_history_and_a_red_one_that_changes_ci_stay_out_even_
     assert!(steps(&s).is_empty());
 }
 
+#[test]
+fn critical_work_with_no_passed_review_merges_on_the_humans_yes_and_else_is_asked_about_by_name() {
+    // the yes at this head, and negative control: one at an older head
+    for (review, held, rc) in [
+        (None, "A1 head7", 0),
+        (Some("PENDING"), "A1 head7", 0),
+        (Some("FAILURE"), "A1 head7", 0),
+        (None, "A1 head6", 1),
+    ] {
+        let unreviewed = Pr {
+            review,
+            ..Pr::of("7")
+        };
+        let mut r = Repo::new().pr("7", vec![unreviewed]);
+        r.caller = AGENT;
+        if rc == 0 {
+            r.place = AGENT_FORCED.to_vec();
+        }
+        r.files = vec![("7", ".local/src/fleet/src/judge.rs")];
+        let s = r.script();
+        let policy = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../.config/agent-ask/policy.md"
+        );
+        s.env("AGENT_ASK_PROMPT", policy);
+        let asks = Asks::new();
+        asks.ask("A1", APPROVED);
+        asks.hold(&s, held);
+        assert_eq!(unjam(&["7"]), rc, "{review:?} {held}: {:?}", s.said());
+        assert!(
+            says(&s, "it is critical work (the diff touches .local/src/fleet/src/judge.rs, a Judge authority name in "),
+            "{:?}",
+            s.said()
+        );
+        let asked = s
+            .log()
+            .iter()
+            .filter(|l| l.contains("agent-ask post") && l.contains("it is critical work"))
+            .count();
+        assert_eq!(asked, usize::from(rc == 1), "{review:?} {held}");
+        assert_eq!(steps(&s).is_empty(), rc == 1, "{review:?} {held}");
+    }
+}
+
 /// #8 changes FILES and its review reads as REVIEWS in order, rated by the repo's own ask policy, or with
 /// POLICY false by one that is not there.
 fn rated(files: &'static str, reviews: &[Option<&'static str>], policy: bool) -> Script {
@@ -506,27 +758,32 @@ fn rated(files: &'static str, reviews: &[Option<&'static str>], policy: bool) ->
 }
 
 #[test]
-fn critical_work_stays_out_even_with_anyway_until_its_review_passes() {
+fn critical_work_merges_unreviewed_only_by_anyway_and_says_so() {
     const JUDGE: &str = "docs/a.md\n.local/src/fleet/src/judge.rs";
     for review in [None, Some("PENDING"), Some("FAILURE")] {
         let s = rated(JUDGE, &[review], true);
-        assert_eq!(unjam(&["--anyway", "8"]), 1, "{review:?}");
+        assert_eq!(unjam(&["8"]), 1, "{review:?}");
         assert!(
-            says(&s, "#8 pr 8: skipped, it is critical work (the diff touches .local/src/fleet/src/judge.rs, a Judge authority name in "),
+            says(&s, "it is critical work (the diff touches .local/src/fleet/src/judge.rs, a Judge authority name in "),
             "{:?}",
             s.said()
         );
         assert!(steps(&s).is_empty());
+        let s = rated(JUDGE, &[review], true);
+        assert_eq!(unjam(&["--anyway", "8"]), 0, "{review:?}: {:?}", s.said());
+        assert!(says(&s, "#8 pr 8: ready by --anyway, though "));
+        assert!(says(&s, "it is critical work ("));
+        assert_eq!(steps(&s), MERGED);
     }
     {
         let s = rated(JUDGE, &[Some("SUCCESS")], true);
         assert_eq!(unjam(&["8"]), 0);
         assert_eq!(steps(&s), MERGED);
     }
-    // the review turns on the same head after the yes
+    // the review turns on the same head after a yes that was shown it as passed
     let s = rated(JUDGE, &[Some("SUCCESS"), Some("FAILURE")], true);
-    assert_eq!(unjam(&["--anyway", "8"]), 1);
-    assert!(says(&s, "#8: NOT merged, it is critical work"));
+    assert_eq!(unjam(&["8"]), 1);
+    assert!(says(&s, "it is critical work ("));
     assert_eq!(steps(&s), ["bypass on", "bypass off"]);
 }
 

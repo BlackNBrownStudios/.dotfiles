@@ -13,7 +13,7 @@
 
 use super::closers::unstuck;
 use super::key_text;
-use super::mergeask::merge_ask_drop;
+use super::mergeask::item_asks_drop;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::startload::BUSY;
 use super::stats::REAP_BY;
@@ -204,7 +204,7 @@ pub(super) fn reap_close_ok<'a>(
                 ));
             }
             unstuck(slug);
-            merge_ask_drop(it, &format!("queue item {slug} closed: {what}"));
+            item_asks_drop(it, &format!("queue item {slug} closed: {what}"));
             return (Shut::Closed, None);
         }
         fleet_base::EX_TEMPFAIL => {
@@ -447,7 +447,7 @@ pub(super) fn settle_closed(
     end: &str,
     rules: &CloseRules,
 ) -> Option<String> {
-    merge_ask_drop(it, &format!("PR {pr} closed"));
+    item_asks_drop(it, &format!("PR {pr} closed"));
     let decision = match adopt_close_decision(it, pr, rules) {
         Err(Unread) => return close_unread(slug, sess, it, pr),
         Ok(d) => d,

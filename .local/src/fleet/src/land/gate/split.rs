@@ -102,8 +102,9 @@ fn half<'a>(hits: &'a [Value], item: &str, forge: &str, name: &str) -> Vec<&'a V
     hits.iter().filter(named).collect()
 }
 
-/// The slug on a PR body's first "Item:" line, "" with none, as own_item reads it.
-fn first_item(pr: &Value) -> String {
+/// The slug on a PR body's first "Item:" line, "" with none, as own_item reads it; also the item whose merge ask holds
+/// the human's yes on an agent's forced merge (unjam/yes.rs).
+pub(in crate::land) fn first_item(pr: &Value) -> String {
     let body = text(pr, "body").replace('\r', "");
     let line = body.lines().find_map(|l| l.strip_prefix("Item:"));
     let rest = line.unwrap_or("").trim_start_matches(' ');

@@ -14,6 +14,7 @@ Left off the list because they change too often to ask each time, each held by a
 
 - `agent-ask/protected-files.md`
 - `fleet/src/land/protected.rs`
+- `fleet/src/land/unjam.rs`
 - `fleet/src/ask/consent.rs`
 - `.claude/hooks/release-guard.py`
 - `agentctl/factory/`
