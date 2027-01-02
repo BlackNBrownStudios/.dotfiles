@@ -428,7 +428,7 @@ impl Route {
         s += &if k.is_empty() {
             format!("key:         {ks} (none sent)\n")
         } else {
-            let sha = agent_core::sha256::hex(k.as_bytes());
+            let sha = fleet_base::sha256::hex(k.as_bytes());
             format!("key:         {ks} (present, sha256:{})\n", &sha[..12])
         };
         let note = self.get("ROUTE_NOTE");

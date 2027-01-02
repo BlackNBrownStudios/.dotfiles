@@ -11,10 +11,10 @@
 //! lane-cache SLUG 0|1 < verdict          cache the verdict of an item no source could take for the rest of the day, 1 marking one claude alone could try (queue.sh start_item_prep)
 
 use super::op::{int, line, lines, Ops};
-use agent_core::sha256;
 use fleet_base::call::{need, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_base::sha256;
 
 /// `pass_held`: the last record of each runnable item in PASS_HELD (`<slug>\t<gate id>[\t<cause>]`
 /// lines, `rec`), counted by gate id and cause as `[{kind, cause, n}]` in jq's order of

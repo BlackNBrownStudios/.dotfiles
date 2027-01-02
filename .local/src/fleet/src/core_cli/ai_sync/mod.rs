@@ -212,7 +212,7 @@ pub(crate) fn fingerprint(p: &Paths) -> String {
         .map(|m| format!("{} {:?}", m.len(), m.modified().ok()))
         .unwrap_or_default();
     put("exe", exe.as_bytes());
-    agent_core::sha256::hex(&buf)
+    fleet_base::sha256::hex(&buf)
 }
 
 /// What [`tree`] found under a dir, links followed.

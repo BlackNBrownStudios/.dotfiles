@@ -200,7 +200,7 @@ fn token(diff: &str, of: &str) -> String {
         Part::File(name) => format!("diff {name}"),
         Part::Mode(l) | Part::Line(l) | Part::Note(l) => l.to_string(),
     }));
-    let hex = agent_core::sha256::hex(said.join("\n").as_bytes());
+    let hex = fleet_base::sha256::hex(said.join("\n").as_bytes());
     format!("(change {}{}", &hex[..12], mark(of))
 }
 

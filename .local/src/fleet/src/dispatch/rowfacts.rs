@@ -14,10 +14,10 @@
 use super::op::{text_out, Ops};
 use super::walkload::{row_kinds, Kinds};
 use crate::row_tags::said;
-use agent_core::sha256;
 use fleet_base::call::emit;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, field, Value};
+use fleet_base::sha256;
 use std::collections::BTreeMap;
 use std::path::Path;
 

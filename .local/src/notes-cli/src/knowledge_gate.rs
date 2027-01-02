@@ -489,7 +489,7 @@ fn gate_one(
         }
     };
     let repo = file.starts_with(p.vault.join(EXPORT_DIR));
-    let sha = repo.then(|| agent_core::sha256::hex(raw.as_bytes()));
+    let sha = repo.then(|| fleet_base::sha256::hex(raw.as_bytes()));
     if let Some(s) = skip_reason(p, date, file, &raw, repo) {
         return Ok((vec![skip(s)], sha));
     }
@@ -942,12 +942,12 @@ mod tests {
         let doc = by(".repos/home/docs/todo.md");
         assert_eq!((doc.kind, doc.tasks.len()), (Kind::Note, 0), "{doc:?}");
         assert!(doc.read.is_some());
-        assert_eq!(doc.sha, agent_core::sha256::hex(tasks.as_bytes()));
+        assert_eq!(doc.sha, fleet_base::sha256::hex(tasks.as_bytes()));
         let blank = by(".repos/home/docs/empty.md");
         assert_eq!(blank.kind, Kind::Empty);
         assert_eq!(
             blank.sha,
-            agent_core::sha256::hex(b"\n"),
+            fleet_base::sha256::hex(b"\n"),
             "a skip is still ledgered"
         );
         // Negative control: the same list outside `.repos` is still routed to the outbox.

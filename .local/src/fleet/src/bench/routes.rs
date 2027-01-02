@@ -708,7 +708,7 @@ fn route_known(r: &str) -> bool {
 }
 
 fn short_sha(s: &str) -> String {
-    agent_core::sha256::hex(s.as_bytes())[..8].to_string()
+    fleet_base::sha256::hex(s.as_bytes())[..8].to_string()
 }
 
 pub use crate::board_keys::{is_error_key, WATCH_ERROR};

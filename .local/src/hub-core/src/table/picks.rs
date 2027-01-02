@@ -61,7 +61,7 @@ fn short(key: String) -> String {
     if key.len() <= KEY_MAX {
         return key;
     }
-    let mut digest = agent_core::sha256::hex(key.as_bytes());
+    let mut digest = fleet_base::sha256::hex(key.as_bytes());
     digest.truncate(KEY_MAX);
     digest
 }

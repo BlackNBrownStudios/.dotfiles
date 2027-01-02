@@ -95,7 +95,7 @@ fn key(args: &[String]) -> Option<String> {
     }
     let repo = named_repo(args).filter(|r| !r.is_empty())?;
     let asks = format!("{repo}\0{}", args.join("\0"));
-    Some(agent_core::sha256::hex(asks.as_bytes()))
+    Some(fleet_base::sha256::hex(asks.as_bytes()))
 }
 
 /// FILE's answer when its fetch began at most MAX_AGE before ASKED.
