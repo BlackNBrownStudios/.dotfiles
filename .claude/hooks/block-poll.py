@@ -133,9 +133,10 @@ def heredoc_lines(cmd):
     lines, q, i = cmd.split("\n"), None, 0
     while i < len(lines):
         line = lines[i]
-        flags, _ = quote_flags(line, q)
+        flags, left = quote_flags(line, q)
         end = next((m.start() for m in COMMENT.finditer(line) if not flags[m.start()]), len(line))
-        _, q = quote_flags(line[:end], q)  # a quote mark in a comment opens nothing
+        # a quote mark in a comment opens nothing
+        q = left if end == len(line) else quote_flags(line[:end], q)[1]
         m = next((m for m in hooklib.HEREDOC.finditer(line[:end]) if not flags[m.start()]), None)
         body = []
         if m:
@@ -145,11 +146,6 @@ def heredoc_lines(cmd):
                 body.append(b)
         yield line, end, m, body
         i += 1 + len(body) + (1 if m else 0)
-
-
-def strip_heredocs(cmd):
-    """Drop heredoc bodies. A `<<WORD` inside quoted text opens no heredoc."""
-    return "\n".join(line for line, _, _, _ in heredoc_lines(cmd))
 
 
 PLAIN_WORD = re.compile(r"[A-Za-z0-9_.,:@%+=-]+")
@@ -287,8 +283,9 @@ def pgrep_waits(text):
 def scripts(cmd):
     """cmd with its heredoc bodies dropped, then each body a shell or ssh reads as code (`ssh host bash
     -s <<EOF`), nested ones too; a body written to a file (`cat > x.sh <<EOF`) is not run here."""
-    out = [strip_heredocs(cmd)]
-    for line, end, m, body in heredoc_lines(cmd):
+    lines = list(heredoc_lines(cmd))
+    out = ["\n".join(line for line, _, _, _ in lines)]
+    for line, end, m, body in lines:
         rest = line[: m.start()] + " " + line[m.end() : end] if m else ""
         if m and (STDIN_SHELL.search(rest) or SSH_BARE.search(line[: m.start()])):
             out += scripts("\n".join(body))
@@ -355,15 +352,16 @@ def decide(data):
     tool = data.get("tool_name", "Bash")
     tin = data.get("tool_input") or {}
     monitor = tool == "Monitor" or (tool == "Bash" and "timeout_ms" in tin)
+    texts = shell_texts(tin.get("command") or "")
     if tool == "Read":
         reason = live_reason(tin.get("file_path") or "")
     elif tool not in ("Bash", "Monitor"):
         return None
-    elif any(pgrep_waits(t) for t in shell_texts(tin.get("command") or "")):
+    elif any(pgrep_waits(t) for t in texts):
         reason = PGREP_MSG
     elif tin.get("run_in_background") or monitor:
         return None
-    elif any(polls(t) for t in shell_texts(tin.get("command") or "")):
+    elif any(polls(t) for t in texts):
         reason = LOOP_MSG
     else:
         reason = live_reason(tin.get("command") or "")
