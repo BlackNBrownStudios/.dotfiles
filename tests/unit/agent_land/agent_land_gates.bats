@@ -457,7 +457,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(asks | xargs -d '\n' grep -h '^status:' | sort -u)" 'status: cancelled'
 }
 
-@test "protected: each file that sizes CI or checks its size asks alone, and the CI inventory alone does not" {
+@test "protected: each file that sizes CI or checks its size asks alone, and the CI inventory and the files a second agent reviews do not" {
   local f
   protected_change 46 19
   gate() { "$LAND" store protected-gate --pr 42 --pr-ref o/r#42 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
@@ -468,7 +468,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
     assert_output --partial "#42 changes $f, which only the human may approve"
   done
   # A cut made in the inventory is refused by the size check in home-config's CI, so an ordinary host edit lands unasked.
-  echo ansible/inventory.yml >"$NOTES_FIXTURE/files"
+  printf '%s\n' ansible/inventory.yml apps/actions-runner-controller/big-job-room/room.py apps/github-runner-exporter/deployment.yaml .config/agentctl/factory/factory.json .local/src/fleet/src/ask/consent.rs >"$NOTES_FIXTURE/files"
   run gate
   assert_success
   assert_output 'protected: no protected file changed'
