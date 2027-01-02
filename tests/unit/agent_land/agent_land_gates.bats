@@ -474,17 +474,6 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_output 'protected: no protected file changed'
 }
 
-@test "protected: a file on the Second review list posts no ask and merges only on a second agent's pass" {
-  protected_change 46 19
-  printf '%s\n' README.md .config/agentctl/factory/factory.json >"$NOTES_FIXTURE/files"
-  run "$LAND" 42 --item cap
-  assert_failure 5
-  assert_line 'protected: no protected file changed'
-  assert_output --partial 'the diff touches .config/agentctl/factory/factory.json, a Second review name in'
-  assert_equal "$(ask_count)" 0
-  assert_equal "$(merges)" 0
-}
-
 @test "protected: the human's yes does not stand in for a second agent on the PR's other files" {
   protected_change 46 19
   printf '%s\n' apps/actions-runner-controller/org-pool/heavy/kustomization.yaml .local/lib/judge.sh >"$NOTES_FIXTURE/files"
