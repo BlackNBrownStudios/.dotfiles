@@ -73,8 +73,11 @@ load 'common'
   assert_failure; assert_output --partial "is done, duplicate or moot, not gone"
   run "$AQ" drop d1 --as duplicate
   assert_failure; assert_output --partial "duplicate drops the item's board row with its --why"
+  # --if: another state leaves the item, exit 3; the item's own state drops it (ar-13569)
+  run "$AQ" drop d1 --as duplicate --if running --why "x"
+  assert_failure 3; assert_output --partial "d1 is queued, not running: left as it is"
   [ -n "$(item queued d1)" ]
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop d1 --as duplicate --why "duplicate of d2"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop d1 --as duplicate --if queued --why "duplicate of d2"
   assert_success
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-d1.md)"
   [ "$(field "$f" cancel_as)" = duplicate ]
@@ -116,27 +119,6 @@ load 'common'
   run "$AQ" drop r3
   assert_success
   [ -z "$(field "$(done_item r3)" cancel_as)" ]
-}
-
-# ar-13569: triage drops a cleared alert's item only while no run has started it.
-@test "drop --if drops an item only in that state, and leaves one that moved on or is gone with exit 3" {
-  "$AQ" add --project game --slug i1 "never started" >/dev/null
-  "$AQ" add --project game --slug i2 "started" >/dev/null
-  "$AQ" move i2 running >/dev/null
-  run "$AQ" drop i1 --as moot --if queued --why "the alert cleared"
-  assert_success
-  [ "$(field "$(done_item i1)" cancel_as)" = moot ]
-  run "$AQ" drop i2 --as moot --if queued --why "the alert cleared"
-  assert_failure 3
-  assert_output --partial "i2 is running, not queued: left as it is"
-  [ -n "$(item running i2)" ]
-  run "$AQ" drop i3 --as moot --if queued --why "the alert cleared"
-  assert_failure 3
-  assert_output --partial "i3 is not active, not queued"
-  # evidence says its own reason, so it takes no state
-  run "$AQ" drop i2 --done-by o/r#1 --if queued --why "x"
-  assert_failure
-  assert_output --partial "--dup-of and --done-by are their own proof"
 }
 
 # 2026-11-12: two cleanup sessions cancelled 425 items and the items said only "cancelled".

@@ -63,7 +63,7 @@ alert_seen() {
 # alert_rows <n> <text>: n open rows on the board name it
 alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
 
-@test "triage: each alert name that fires is one row and one red item, and the aggregate watch files none" {
+@test "triage: each alert name that fires is one row and one red item, on 16 labels and a 17th that starts later too, and the aggregate watch files none" {
   alert_setup
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
@@ -79,6 +79,33 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '3 queued as red fixes'
+  # 2026-12-31: TraderWatchBotBlind fired on 16 bots and opened 16 sessions for one cause already fixed (ar-13569)
+  local id; : > "$BOARD"; : > "$PLOG"
+  # blind <n>: the alert fires on bots 1 to n
+  blind() {
+    local b; echo 'TRIP exit 1 (want 0)'
+    for b in $(seq "$1"); do printf 'TraderWatchBotBlind bot-%s\nsince: %s TraderWatchBotBlind bot-%s\n' "$b" "$((T0 - 7200))" "$b"; done
+  }
+  blind 16 > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
+  run bash -c "'$SUBJECT_TRIAGE' triage --causes | grep -c '^red alert cause:'"
+  assert_output 16
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial '1 queued as red fixes'
+  alert_rows 1 TraderWatchBotBlind
+  assert_equal "$(wc -l < "$PLOG")" 1
+  assert_equal "$(sed 's/ --raw .*//' "$PLOG" | grep -o ' cause:[0-9a-f]*' | sort -u | wc -l)" 16
+  # the item is in hand when a 17th bot goes blind: the open row takes its symptom and nothing is queued
+  id=$(grep TraderWatchBotBlind "$BOARD" | sed -E 's/.*<!-- id:([^ ]+) .*/\1/')
+  sed -i '/TraderWatchBotBlind/s/- \[ \]/- [\/]/' "$BOARD"
+  jq -cn --arg s "$id" --arg q "$(date -u -d "@$((T0 - 600))" +%FT%TZ)" \
+    '{slug: $s, title: "check(alert): TraderWatchBotBlind bot-1 firing", tags: "red alert", state: "running", row: "agent-runtime:\($s)", queued: $q}' >> "$ITEMS"
+  : > "$PLOG"; : > "$NLOG"; blind 17 > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  alert_rows 1 TraderWatchBotBlind
+  [ ! -s "$PLOG" ]
+  grep -q -- "edit $id .*--detail check(alert): TraderWatchBotBlind bot-17 firing" "$NLOG"
 }
 
 # 2026-12-07: ConvergenceDrift took 23 items in 7 days, one a host a firing, most closing as it cleared.
@@ -172,55 +199,6 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   run grep -c 'ConvergenceDrift' "$PLOG"
   assert_output 1
   grep -q -- ' cause retry:ar-1,ar-2 --raw ' "$PLOG"
-}
-
-# 2026-12-31: TraderWatchBotBlind fired on 16 bots and opened 16 sessions for one cause already fixed (ar-13569).
-@test "triage: one alert firing on 16 labels files one row and one item with each label's cause, and a label that starts later joins both" {
-  alert_setup
-  local id
-  # blind <n>: the alert fires on bots 1 to n
-  blind() {
-    local b; echo 'TRIP exit 1 (want 0)'
-    for b in $(seq "$1"); do printf 'TraderWatchBotBlind bot-%s\nsince: %s TraderWatchBotBlind bot-%s\n' "$b" "$((T0 - 7200))" "$b"; done
-  }
-  blind 16 > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
-  run bash -c "'$SUBJECT_TRIAGE' triage --causes | grep -c '^red alert cause:'"
-  assert_output 16
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  assert_output --partial '1 queued as red fixes'
-  alert_rows 1 TraderWatchBotBlind
-  assert_equal "$(wc -l < "$PLOG")" 1
-  assert_equal "$(sed 's/ --raw .*//' "$PLOG" | grep -o ' cause:[0-9a-f]*' | sort -u | wc -l)" 16
-  # the item is in hand when a 17th bot goes blind: the open row takes its symptom and nothing is queued
-  id=$(grep TraderWatchBotBlind "$BOARD" | sed -E 's/.*<!-- id:([^ ]+) .*/\1/')
-  sed -i '/TraderWatchBotBlind/s/- \[ \]/- [\/]/' "$BOARD"
-  jq -cn --arg s "$id" --arg q "$(date -u -d "@$((T0 - 600))" +%FT%TZ)" \
-    '{slug: $s, title: "check(alert): TraderWatchBotBlind bot-1 firing", tags: "red alert", state: "running", row: "agent-runtime:\($s)", queued: $q}' >> "$ITEMS"
-  : > "$PLOG"; : > "$NLOG"; blind 17 > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  alert_rows 1 TraderWatchBotBlind
-  [ ! -s "$PLOG" ]
-  grep -q -- "edit $id .*--detail check(alert): TraderWatchBotBlind bot-17 firing" "$NLOG"
-}
-
-@test "triage: a fix still proving on one label of an alert does not hold its other labels" {
-  alert_setup
-  local proving other
-  printf 'TRIP exit 1 (want 0)\nHomelabCronJobFailed nas/rollover\nHomelabCronJobFailed nas/mirror\nsince: %s HomelabCronJobFailed nas/rollover\nsince: %s HomelabCronJobFailed nas/mirror\n' \
-    "$((T0 - 7200))" "$((T0 - 7200))" > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
-  cause() { "$SUBJECT_TRIAGE" triage --causes | awk -F'\t' -v l="$1" 'index($0, l) { sub(/.*cause:/, "", $1); print $1 }'; }
-  at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
-  proving=$(cause nas/rollover); other=$(cause nas/mirror)
-  [ -n "$proving" ] && [ -n "$other" ] && [ "$proving" != "$other" ]
-  jq -cn --arg t "red alert cause:$proving" --arg q "$(at -4200)" --arg f "$(at -3600)" --arg p "$(at 86400)" \
-    '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, finished: $f, pr: "o/r#5", merged: "abc", proves_at: $p, proves_run: $p}' > "$ITEMS"
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --tags red alert cause:$other --raw .*nas/mirror"
-  assert_equal "${#lines[@]}" 1
 }
 
 @test "triage: each alert's red loads its rule's system skills, else the watch's system" {
@@ -352,6 +330,16 @@ EOS
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial "triage: $cause ($key) has a fix its probe cannot read yet: no row"
+  # another label of the alert is not held by that fix: it gets the item (ar-13569)
+  cp "$o" "$SANDBOX/one-label"; : > "$PLOG"
+  printf 'HomelabCronJobFailed nas/mirror\nsince: %s HomelabCronJobFailed nas/mirror\n' "$((T0 - 7200))" >> "$o"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --project agent-runtime --tags red alert cause:[0-9a-f]+ --raw .*nas/mirror"
+  refute_output --partial "cause:$cause"
+  assert_equal "${#lines[@]}" 1
+  cp "$SANDBOX/one-label" "$o"
   # no fix, and the board holds the row back: the pass says the whole key has no row
   : > "$ITEMS"
   printf '#!/usr/bin/env bash\nif [ "$5" = add ] && [[ "$6" == *"trader-kalshi"* ]]; then echo "inboxed earlier: #from/fleet-bench $6"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
@@ -362,7 +350,7 @@ EOS
   assert_output --partial "held, notes says 'inboxed earlier: #from/fleet-bench $key"
 }
 
-@test "triage: a cleared alert's row closes while the others stay" {
+@test "triage: a cleared alert's row closes while the others stay, a started one only when no run has its item" {
   alert_setup
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
   board_row ' ' 'check(alert): ConvergenceDrift razer-laptop firing, x #high'
@@ -378,10 +366,7 @@ EOS
   alert_pass 30
   alert_rows 0 'NodeDown windows-media-ci'
   alert_rows 1 'ConvergenceDrift razer-laptop'
-}
-
-# ar-13569: a cleared alert's item still opened a session, which found nothing to fix.
-@test "triage: a cleared alert's started row closes with its item dropped when no run started it, and stays otherwise" {
+  # a started row closes with its item dropped when no run started it: the item opened a session with nothing to fix (ar-13569)
   local key='check(alert): nodedown windows-media-ci firing'
   # cleared <item state> [DROP_RC]: the alert's row is started on an item in that state, and it clears for three readings
   cleared() {

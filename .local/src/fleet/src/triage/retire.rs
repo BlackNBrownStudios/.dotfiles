@@ -329,6 +329,14 @@ fn close(board: &str, scope: &str, id: &str, raw: &str, key: &str, t: i64) -> bo
     false
 }
 
+/// The items of an alert's agent row `raw` that no run has started; none for another kind of row or a sheet's.
+fn to_drop(s: &Snap, scope: &str, key: &str, raw: &str) -> Vec<String> {
+    if scope.is_empty() || !key.starts_with(family::ALERT) {
+        return Vec::new();
+    }
+    family::unstarted(&s.items, raw)
+}
+
 /// Drops each item of `slugs`, a cleared alert's that no run has started; whether all are gone. `--if queued` is
 /// read under the queue's lock, so an item a run started meanwhile stays, and its row with it. Cancelled and not
 /// closed ok: an ok close is a fix the red came back after, and two make it a loop.
@@ -431,11 +439,7 @@ pub(super) fn retire(c: &Ctx, s: &Snap) -> u32 {
         // A started sheet row is the human's (or a hand session's), which no queue item tracks: it stays.
         let raw = r.raw.as_str();
         let alert = key.starts_with(family::ALERT);
-        let waiting = if alert && !scope.is_empty() {
-            family::unstarted(&s.items, raw)
-        } else {
-            Vec::new()
-        };
+        let waiting = to_drop(s, scope, &key, raw);
         let started = !scope.is_empty() && raw.starts_with("- [/]");
         let open = raw.starts_with("- [ ]")
             || (started && (!waiting.is_empty() || !family::in_hand(&s.items, raw)));

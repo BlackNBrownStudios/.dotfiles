@@ -560,8 +560,6 @@ fn cause_loop(
 
 /// What one row asks of its group's item.
 enum Want {
-    /// Nothing: its route queues none, or its cause is spent, seen already or waits on a fix no probe can read yet.
-    Nothing,
     /// That the group queues none: an item or a settling fix stands for its cause.
     Wait,
     Item(Ask),
@@ -649,17 +647,17 @@ pub(super) fn promote(p: &Pass, rows: &str, state: upsert::State, members: Strin
     };
     let lines: Vec<&str> = rows.lines().collect();
     let of = family::groups(&lines);
-    let wants: Vec<Want> = lines.iter().map(|l| run.want(l)).collect();
+    let wants: Vec<Option<Want>> = lines.iter().map(|l| run.want(l)).collect();
     let mut n = 0;
     for g in (0..lines.len()).filter(|g| of[*g] == *g) {
         let mine: Vec<usize> = (g..lines.len()).filter(|i| of[*i] == g).collect();
-        if mine.iter().any(|i| matches!(wants[*i], Want::Wait)) {
+        if mine.iter().any(|i| matches!(wants[*i], Some(Want::Wait))) {
             continue;
         }
         let asks: Vec<Ask> = mine
             .iter()
             .filter_map(|i| match &wants[*i] {
-                Want::Item(a) => Some(a.clone()),
+                Some(Want::Item(a)) => Some(a.clone()),
                 _ => None,
             })
             .collect();
@@ -680,41 +678,52 @@ pub(super) fn promote(p: &Pass, rows: &str, state: upsert::State, members: Strin
     n
 }
 
+/// Whether a cause past its tries (`tried`) has had its escalation, so it queues nothing more: its final ask is
+/// filed here, once, and the cause is spent.
+fn final_item(
+    p: &Pass,
+    items: &Value,
+    spent: &mut SpentLines,
+    tried: &[&Value],
+    cause: &str,
+    key: &str,
+    route: &str,
+) -> bool {
+    let Some(fin) = family::final_of(tried) else {
+        return false;
+    };
+    if !spent_has(spent, cause) {
+        let id = final_ask(p, items, &fin, cause, key, route, tried);
+        spent.push((cause.into(), key.into(), id));
+    }
+    true
+}
+
 impl Run<'_> {
-    /// What one row (`key TAB - TAB - TAB route TAB cause TAB tags`) asks of its group's item.
-    fn want(&mut self, line: &str) -> Want {
+    /// What one row (`key TAB - TAB - TAB route TAB cause TAB tags`) asks of its group's item. None for
+    /// nothing: its route queues none, or its cause is spent, seen already or waits on a fix no probe can read yet.
+    fn want(&mut self, line: &str) -> Option<Want> {
         let p = self.p;
         let f = tab_read(line, 6);
         let (key, route, cause, tags) =
             (f[0].as_str(), f[3].as_str(), f[4].as_str(), f[5].as_str());
         if !p.queues(key, route) || (route == "alert" && self.asked(key, cause)) {
-            return Want::Nothing;
+            return None;
         }
         let kind = p.kind(key);
-        let Some(trip) = trip_of(p, key, cause) else {
-            return Want::Nothing;
-        };
+        let trip = trip_of(p, key, cause)?;
         let owned = crate::board_keys::owned_route(route);
-        let Some(trip_read) = cause_read(p, key, cause, trip, owned || kind == " alert") else {
-            return Want::Nothing;
-        };
+        let trip_read = cause_read(p, key, cause, trip, owned || kind == " alert")?;
         let citems: &Value = trip_read.as_deref().unwrap_or(&self.items);
-        let Some(verdict) = p.verdict(key) else {
-            return Want::Nothing;
-        };
+        let verdict = p.verdict(key)?;
         // An unreadable count is neither spent nor a try.
-        let Ok(mine) = items_of(citems, cause) else {
-            return Want::Nothing;
-        };
+        let mine = items_of(citems, cause).ok()?;
         let rule = p.cause(trip, owned, verdict);
         let tries = rule.tries(&mine);
         if tries < 0 {
             // a fix its probe cannot read yet says nothing of the alert's other labels; nor does an owned red's
-            return if self.seen.insert(cause.to_string()) && !owned && !rule.proving(&mine) {
-                Want::Wait
-            } else {
-                Want::Nothing
-            };
+            let first = self.seen.insert(cause.to_string());
+            return (first && !owned && !rule.proving(&mine)).then_some(Want::Wait);
         }
         let tried = p.cause(trip, owned, 0).tried(&mine);
         let mut backs = Vec::new();
@@ -722,27 +731,21 @@ impl Run<'_> {
         if let (false, Some(t)) = (owned, trip) {
             match cause_loop(p, &self.items, cause, key, t, &mut self.spent) {
                 Some(b) => backs = b,
-                None if spent_has(&self.spent, cause) => return Want::Nothing,
-                None => return Want::Wait,
+                None if spent_has(&self.spent, cause) => return None,
+                None => return Some(Want::Wait),
             }
         }
         let last_try = tries > p.fix_tries && backs.is_empty();
         // its escalation did not hold: one final item, then spent; a loop's one owner is its cause item instead
-        if last_try {
-            if let Some(fin) = family::final_of(&tried) {
-                if !spent_has(&self.spent, cause) {
-                    let id = final_ask(p, &self.items, &fin, cause, key, route, &tried);
-                    self.spent.push((cause.into(), key.into(), id));
-                }
-                return Want::Nothing;
-            }
+        if last_try && final_item(p, &self.items, &mut self.spent, &tried, cause, key, route) {
+            return None;
         }
         if !self.seen.insert(cause.to_string()) {
-            return Want::Nothing;
+            return None;
         }
         let (more, model) =
             retry_tags(tries, p.fix_tries, &family::slugs(&tried), &backs, last_try);
-        Want::Item(Ask {
+        Some(Want::Item(Ask {
             key: key.into(),
             kind,
             cause: cause.into(),
@@ -751,7 +754,7 @@ impl Run<'_> {
             looped: !backs.is_empty(),
             more,
             model,
-        })
+        }))
     }
 
     /// Queues the one item of a group's `asks` on the row its `keys` are filed on: true when it did. A row of the

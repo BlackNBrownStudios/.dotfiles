@@ -154,6 +154,16 @@ fn drop_in(s: &Setting, args: &[String]) -> Result<(), i32> {
     }
 }
 
+/// Why a drop --if leaves the item: it is not in state `expect`, or has no active file. None for no --if.
+fn moved_on(dir: &Path, slug: &str, file: Option<&Path>, expect: &str) -> Option<String> {
+    let state = file.map_or_else(
+        || "not active".to_string(),
+        |f| store::state_of(dir, &f.to_string_lossy()),
+    );
+    (!expect.is_empty() && state != expect)
+        .then(|| format!("{slug} is {state}, not {expect}: left as it is"))
+}
+
 /// A drop on the caller's word: its guards, then the close.
 fn word_in(s: &Setting, slug: &str, a: &DropArgs) -> Result<(), i32> {
     let by = who();
@@ -167,18 +177,9 @@ fn word_in(s: &Setting, slug: &str, a: &DropArgs) -> Result<(), i32> {
     }
     let _lock = exclusive(s)?;
     let found = find(s, slug, false)?;
-    if !a.expect.is_empty() {
-        let state = found.as_ref().map_or_else(
-            || "not active".to_string(),
-            |f| store::state_of(&s.dir, &f.to_string_lossy()),
-        );
-        if state != a.expect {
-            eprintln!(
-                "agent-queue: {slug} is {state}, not {}: left as it is",
-                a.expect
-            );
-            return Err(EX_MOVED_ON);
-        }
+    if let Some(no) = moved_on(&s.dir, slug, found.as_deref(), &a.expect) {
+        eprintln!("agent-queue: {no}");
+        return Err(EX_MOVED_ON);
     }
     let Some(f) = found else {
         if !a.as_.is_empty() {
@@ -1020,6 +1021,29 @@ mod tests {
         // Another live item lists it: it was handed over.
         item(&w, "queued", "taker", "open_pr: O/r#5\n");
         assert!(!held("pr: o/r#5\nmerged: deadbeef\n"));
+    }
+
+    /// ar-13569: triage drops a cleared alert's item only while no run has started it.
+    #[test]
+    fn a_drop_if_leaves_an_item_that_moved_on_or_is_gone() {
+        let s = Scratch::new("cancel-drop-if");
+        let w = world(&s);
+        let queued = item(&w, "queued", "i1", "");
+        let running = item(&w, "running", "i2", "");
+        let left = |f: Option<&str>, expect: &str| moved_on(&w.dir, "i", f.map(Path::new), expect);
+        assert_eq!(left(Some(&queued), "queued"), None);
+        assert_eq!(
+            left(Some(&running), "queued").as_deref(),
+            Some("i is running, not queued: left as it is")
+        );
+        assert_eq!(
+            left(None, "queued").as_deref(),
+            Some("i is not active, not queued: left as it is")
+        );
+        assert_eq!(left(Some(&running), ""), None);
+        // evidence is its own reason, so it takes no state
+        let args = ["i2", "--done-by", "o/r#1", "--if", "queued", "--why", "x"].map(String::from);
+        assert!(drop_args(&args).is_err());
     }
 
     /// ar-12873: dispatch reuses session names, and returning an item in review whose run had long ended killed
