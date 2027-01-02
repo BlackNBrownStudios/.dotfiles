@@ -261,3 +261,11 @@ unit_runs() {
   assert_failure 2
   assert_output --partial 'no memory peak'
 }
+
+@test "unit-cost counts no run from before the watch's fix (SENTINEL_SINCE)" {
+  unit_runs '9s 1G' '9s 1G'
+  echo '2026-12-07T11:30:00 host systemd[1]: x.service: Consumed 1s CPU time over 2s wall clock time, 200M memory peak.' >> "$QB_JOURNAL"
+  SENTINEL_SINCE="$(date -d 2026-12-07T11:15:00 +%s)" run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M
+  assert_success
+  assert_output --partial 'x.service: 1 runs'
+}

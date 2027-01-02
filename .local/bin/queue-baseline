@@ -13,7 +13,8 @@
                                                the runtime check of one oneshot service: the median run
                                                of the window against its budget (SIZE as systemd writes
                                                it: 400M). Exit 0 under it, 1 over it, 2 with no run to
-                                               judge. The median, so one run on a loaded machine is no red
+                                               judge. The median, so one run on a loaded machine is no red;
+                                               SENTINEL_SINCE (an epoch, a watch's fix) drops earlier runs
   queue-baseline calls [--hours N] [--json]    agent-queue calls per verb that Claude sessions made,
                                                from the Bash tool calls in the transcripts
   queue-baseline latency [--runs N] [--json]   wall time of the hot read verbs, p50/p95/max, run live
@@ -125,6 +126,13 @@ def journal_lines(hours):
     return out.stdout.splitlines()
 
 
+def line_time(line):
+    try:
+        return datetime.fromisoformat(line.split()[0]).astimezone().replace(tzinfo=None)
+    except ValueError:
+        sys.exit(f"queue-baseline: a journal line has no ISO time to place it in the window: {line[:120]}")
+
+
 def cmd_cpu(args):
     if args.from_json:
         if not args.record:
@@ -142,10 +150,7 @@ def cmd_cpu(args):
         if not m:
             continue
         unit = "(session scopes)" if m["unit"].endswith(".scope") else m["unit"]
-        try:
-            stopped = datetime.fromisoformat(line.split()[0]).astimezone().replace(tzinfo=None)
-        except ValueError:
-            sys.exit(f"queue-baseline: a journal line has no ISO time to place it in the window: {line[:120]}")
+        stopped = line_time(line)
         wall = duration_secs(m["wall"] or "")
         share = window_share(wall, (stopped - since).total_seconds())
         r = rows[unit]
@@ -183,9 +188,13 @@ def cmd_cpu(args):
 
 def cmd_unit_cost(args):
     runs = []
+    mark = os.environ.get("SENTINEL_SINCE", "")
+    fixed = datetime.fromtimestamp(int(mark)) if mark.isdigit() else datetime.min
     for line in journal_lines(args.hours):
         m = CONSUMED.search(line)
         if m and m["unit"] == args.unit:
+            if line_time(line) < fixed:
+                continue
             # A run with no memory peak has no figure to hold to the budget.
             if not m["mem"]:
                 print(f"queue-baseline: a run of {args.unit} has no memory peak: {line[:160]}", file=sys.stderr)
