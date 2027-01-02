@@ -1278,7 +1278,11 @@ fn batch_take(env: &Env, file: &str) {
             continue;
         }
         let c = caller.get_or_insert_with(crate::store::caller::Caller::load);
-        relay::cli_as(env, c, &[id.clone(), rec.to_string()]);
+        // The stamp is how fleet-bench's human_answered_per_day tells a pick taken in the sitting
+        // from one the human answered alone (ar-13062).
+        if relay::cli_as(env, c, &[id.clone(), rec.to_string()]) == 0 {
+            fm_set(&f, &[("batch_taken", &env.now_iso())]);
+        }
     }
     eprintln!("agent-ask batch: took the recommendation on each pending pick");
 }

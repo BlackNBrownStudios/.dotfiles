@@ -802,6 +802,11 @@ impl Add<'_> {
         } else {
             String::new()
         };
+        let factory = if self.running() {
+            super::factorystamp::hash_or_said(&self.r.project, &self.r.slug)
+        } else {
+            String::new()
+        };
         let f = |k| self.f(k);
         Item {
             slug: &self.r.slug,
@@ -824,6 +829,7 @@ impl Add<'_> {
             agent: f("--agent"),
             now,
             running: f("--running"),
+            factory: &factory,
             session: f("--session"),
             window: f("--window"),
             host: f("--host"),

@@ -20,6 +20,9 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod session_form;
+use session_form::{session_approval, session_recommend};
+
 /// The judge step's "go on": the ask is still the human's, so deliver it.
 const GO_ON: i32 = 10; // mechanism: the bash post's continue code
 /// How often `--wait` reads the ask.
@@ -52,6 +55,8 @@ struct Post {
     options: String,
     option_notes: String,
     recommend: String,
+    /// --no-recommend: why a session's ask with options names no pick, `taste` or `knowledge`.
+    no_recommend: String,
     why: String,
     resume: String,
     context: String,
@@ -124,6 +129,7 @@ fn slot<'a>(p: &'a mut Post, flag: &str) -> Option<&'a mut String> {
         "--kind" => &mut p.kind,
         "--options" => &mut p.options,
         "--recommend" => &mut p.recommend,
+        "--no-recommend" => &mut p.no_recommend,
         "--why" => &mut p.why,
         "--resume" => &mut p.resume,
         "--context" => &mut p.context,
@@ -1065,6 +1071,18 @@ fn deliver(env: &Env, file: &Path, wait: bool) -> Out {
     }
 }
 
+/// The ask's kind once the human floor has read its text `all`, a session's approval checked, and
+/// the options a gate or approval has when the post names none.
+fn settle_kind(env: &Env, p: &mut Post, all: &str) -> Res<()> {
+    let asked = p.kind.clone();
+    p.kind = kind_floor(env, &p.kind, all)?;
+    session_approval(env, p, asked != p.kind)?;
+    if p.kind != "question" && p.options.is_empty() {
+        p.options = "approve|hold".into();
+    }
+    Ok(())
+}
+
 /// Every check before the file: the form, the options, the project, the session, the kind.
 fn ready(env: &Env, words: &[String]) -> Res<Post> {
     let mut p = parse(words)?;
@@ -1107,12 +1125,10 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     p.owner = var("CLAUDE_CODE_SESSION_ID");
     p.session = session_name(&p.session);
     one_per_session(env, &p.owner, &p.blocker)?;
-    p.kind = kind_floor(env, &p.kind, &all)?;
-    if p.kind != "question" && p.options.is_empty() {
-        p.options = "approve|hold".into();
-    }
+    settle_kind(env, &mut p, &all)?;
     check_recommend(&p.options, &p.recommend, &p.why)?;
     machine_wait(&p)?;
+    session_recommend(&p)?;
     post_check(env, &mut p)?;
     sets_check(&mut p)?;
     if scope_question(&p) {
