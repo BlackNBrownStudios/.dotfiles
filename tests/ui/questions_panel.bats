@@ -99,8 +99,8 @@ card_col() { screen | sed 's/│/|/g' | awk '/\| asking you/ { print index($0, "
   mkdir -p "$HOME/.agent/sessions/delta"
   printf '{"session_id":"sid-r","title":"runner-pool-tonight"}\n' >"$HOME/.agent/sessions/delta/sessions.jsonl"
   live_session sid-r
-  CLAUDE_CODE_SESSION_ID=sid-gone "$AGENT_ASK" post --project delta --session delta-agent-7 --options 'a=the first|b=the second' 'Gone?' >/dev/null
-  local id; id="$(CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" post --project delta --session delta-agent-4 --options 'a=the first|b=the second' \
+  CLAUDE_CODE_SESSION_ID=sid-gone "$AGENT_ASK" post --no-recommend knowledge --project delta --session delta-agent-7 --options 'a=the first|b=the second' 'Gone?' >/dev/null
+  local id; id="$(CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" post --no-recommend knowledge --project delta --session delta-agent-4 --options 'a=the first|b=the second' \
     --context "$(printf 'Context sentence %d of a card longer than the screen. ' $(seq 1 60))" 'Which goes first?')"
   sed -i 's/^created: .*/created: 2026-10-30T10:00:00-0800/' "$(ask_file "$id")"
   TM_WIDTH=144 TM_HEIGHT=33 open_panel

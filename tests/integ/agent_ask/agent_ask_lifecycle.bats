@@ -38,13 +38,13 @@ load 'common'
 
 @test "settle-session leaves a parked ask on other talk in its session, and a named option still answers it" {
   local id other
-  id="$(CLAUDE_CODE_SESSION_ID=sid-p "$AGENT_ASK" post --project demo --options 'worn=it is on|later=not yet' 'wear the headset?')"
+  id="$(CLAUDE_CODE_SESSION_ID=sid-p "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'worn=it is on|later=not yet' 'wear the headset?')"
   park_ask "$id" '+2 days'
   "$AGENT_ASK" settle-session sid-p answered "can you also fix the lint?"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
   # Negative control: the same reply cancels an ask that is not parked.
-  other="$(CLAUDE_CODE_SESSION_ID=sid-q "$AGENT_ASK" post --project demo --options 'worn=it is on|later=not yet' 'wear it now?')"
+  other="$(CLAUDE_CODE_SESSION_ID=sid-q "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'worn=it is on|later=not yet' 'wear it now?')"
   "$AGENT_ASK" settle-session sid-q answered "can you also fix the lint?"
   run "$AGENT_ASK" show "$other"
   assert_line 'status: cancelled'

@@ -118,14 +118,14 @@ bats_require_minimum_version 1.5.0
   assert_failure 2
 }
 
-# ask_row <id> <status> <created epoch> <answered epoch|""> <answered_by> <closed epoch|""> [TZ] [closed_reason] [answer_note] [judge_level] [kind] [audit_of]: one agent-ask list --all line
+# ask_row <id> <status> <created epoch> <answered epoch|""> <answered_by> <closed epoch|""> [TZ] [closed_reason] [answer_note] [judge_level] [kind] [audit_of] [batch_taken]: one agent-ask list --all line
 ask_row() {
   local st; st() { [ -n "$1" ] && TZ="${2:-UTC}" date -d "@$1" +%Y-%m-%dT%H:%M:%S%z; }
-  printf '%s\tgame\tdefault\t%s\t%s\tq?\ta|b\t\t%s\t\ta\t%s\ts\t%s\t%s\t\t\t%s\t\t\t\t\t\t%s\t\t\t\t\t\t\t\t\t%s\t%s\n' \
-    "$1" "$2" "${11:-choice}" "$(st "$4" "$7")" "$(st "$3" "$7")" "$(st "$6" "$7")" "${8:-}" "$5" "${9:-}" "${12:-}" "${10:-}" >> "$ASKSALL"
+  printf '%s\tgame\tdefault\t%s\t%s\tq?\ta|b\t\t%s\t\ta\t%s\ts\t%s\t%s\t\t\t%s\t\t\t\t\t\t%s\t\t\t\t\t\t\t\t\t%s\t%s\t%s\n' \
+    "$1" "$2" "${11:-choice}" "$(st "$4" "$7")" "$(st "$3" "$7")" "$(st "$6" "$7")" "${8:-}" "$5" "${9:-}" "${12:-}" "${10:-}" "${13:-}" >> "$ASKSALL"
 }
 
-@test "kpi: ask load counts the human's touches, in-session replies too, on asks the daily batch does not carry; improve names the one past its threshold" {
+@test "kpi: ask load counts the human's touches, in-session replies too, on asks not taken in a daily batch sitting; improve names the one past its threshold" {
   kpi_setup
   printf '%s\n' human_answered_per_day_max=0.2 >> "$KPI_THRESHOLDS"
   local d=86400
@@ -141,18 +141,20 @@ ask_row() {
   ask_row c1 cancelled $((T0 - 5*d)) "" "" "$T0"
   ask_row o1 answered $((T0 - 20*d)) $((T0 - 20*d + 1800)) human ""     # 28d window only
   ask_row p1 pending $((T0 - 6*d)) "" "" ""                             # still open, no touch
-  # negative control: a non-critical ask the daily batch carries is not a touch, answered in or out of its chat
-  ask_row b1 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" repo
+  # an ask the daily batch carries that the human answered alone is a touch, relayed, in its chat or by name (ar-13062)
   ask_row b3 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" self
-  ask_row b4 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" repo approval   # a levelled approval rides the batch too (ar-9620)
-  ask_row b5 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" fleet approval   # and is answered by name in the batch sitting
+  ask_row b4 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" repo approval
+  ask_row b5 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" fleet approval
+  ask_row b6 answered $((T0 - 2*d)) $((T0 - d)) human "" UTC "" "relayed in session s1: go" repo
+  # negative control: a pick taken in the batch sitting (agent-ask batch --take stamps batch_taken) is not a touch
+  ask_row b1 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" repo choice "" "$(date -u -d "@$((T0 - 2*d + 300))" +%FT%TZ)"
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '[.human_answered_per_day["7d"], .human_answered_per_day["28d"], .human_answered_per_day.status]' <<<"$output"
   # the pending ask, the cancelled one and the judge's answer are not in either number
-  assert_output '[1.1,0.3,"past"]'
+  assert_output '[1.7,0.5,"past"]'
   run "$SUBJECT" kpi
-  assert_line '| human_answered_per_day | 1.1 | 0.3 | max 0.2 | past |'
+  assert_line '| human_answered_per_day | 1.7 | 0.5 | max 0.2 | past |'
   run "$SUBJECT_TRIAGE" improve --json
   assert_success
   assert_equal "$(jq -r .kpi <<<"$output")" human_answered_per_day
