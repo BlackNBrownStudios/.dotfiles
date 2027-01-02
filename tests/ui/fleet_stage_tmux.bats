@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Tier 3: `fleet-sessions` copies each session's stage and labels onto its tmux window
-# (`store publish`), and .tmux.conf's @fleet_fmt renders them, against REAL tmux servers under the
+# (`store publish`), and .tmux.conf's @fleet_fmt and window trees render them, against REAL tmux servers under the
 # sandbox's $TMUX_TMPDIR, inside the container and nowhere else (shepherd_lease.bats pattern).
 
 setup() {
@@ -52,6 +52,18 @@ shown() { t display-message -p -t "$1" '#{E:@fleet_fmt}' | sed 's/#\[[^]]*\]//g'
   assert_equal "$(shown '=one:1')" ''
 }
 
+@test "a worker marks its own windows from the copy it was sent, past tmux's argument limit" {
+  # 300 closed windows first: as one command line this is "command too long", and a missing target ends the chain.
+  jq --arg s "$SRV" '.sessions = [range(300) | {session_id: "x\(.)", target: "\($s)/closed-session-\(.):0", bucket: "WORKING", labels: ["stay"]}] + .sessions' \
+    "$DOC" > "$DOC.big"
+  FLEET_STATE_FILE="$DOC.big" run "$REPO_ROOT/.local/bin/fleet-sessions" store windows
+  assert_success
+  refute_output --partial failed
+  assert_equal "$(t show-options -wv -t '=one:0' @fleet_stage)" STALLED
+  assert_equal "$(t show-options -wv -t '=one:0' @fleet_labels)" manual
+  assert_equal "$(t show-options -wqv -t '=two:0' @fleet_stage)" ''
+}
+
 @test "a label change lands on the window at once, without a tick" {
   publish
   export FLEET_STATE_FILE="$DOC"
@@ -66,4 +78,29 @@ shown() { t display-message -p -t "$1" '#{E:@fleet_fmt}' | sed 's/#\[[^]]*\]//g'
   run "$REPO_ROOT/.local/bin/fleet-sessions" store label -- b -quality:x
   assert_equal "$output" -
   assert_equal "$(t show-options -wqv -t '=one:1' @fleet_labels)" ''
+}
+
+@test "Prefix+w and Prefix+C-w are one unfiltered list, its rows ending in stage and labels, a bare row left alone" {
+  grep -E '^%hidden TREE_FMT=|^bind .*choose-tree' "$REPO_ROOT/.tmux.conf" > "$SANDBOX/tree.conf"
+  assert_equal "$(wc -l < "$SANDBOX/tree.conf")" 3
+  t source-file "$SANDBOX/tree.conf"
+  t select-pane -t '=one:0.0' -T busy
+  t select-pane -t '=one:1.0' -T quiet
+  t rename-window -t '=one:0' w0
+  t rename-window -t '=one:1' w1
+  publish
+
+  # Run the bind's own words through list-windows, which takes the same -F and -f as the tree.
+  local all
+  all="$(t list-keys -T prefix | bind_cmd w)"
+  assert_equal "${all%% *}" choose-tree
+  # A Ctrl still down from the prefix sends C-w: a filter on it hid every session with no label (#8046).
+  assert_equal "$(t list-keys -T prefix | bind_cmd C-w)" "$all"
+  refute_regex "$all" ' -f '
+  printf '%s\n' "${all/choose-tree -Zw/list-windows -t =one:}" > "$SANDBOX/all.conf"
+
+  run bash -c "sed 's/#\[[^]]*\]//g' <<<\"\$('$REAL_TMUX' -L '$SRV' source-file '$SANDBOX/all.conf')\""
+  assert_line --regexp '^w0.* \(1 panes\) "busy" STALLED \[manual\] $'
+  # Negative control: WORKING with no label adds nothing, not even a space.
+  assert_line --regexp '^w1.* \(1 panes\) "quiet"$'
 }

@@ -13,7 +13,7 @@ const END: &str = "INBOX-TRIAGE-END";
 /// Model text as one printable ASCII line of at most `width` characters, punctuation folded
 /// rather than dropped (then every other byte outside space..~ removed), cut at a
 /// word's end, never inside one: a row cut mid-tag kept the stub (`#o` of `#of/<id>`) beside the
-/// whole tag the filer carries back (ar-12175). One word wider than `width` is cut at it.
+/// whole tag the filer carries back. One word wider than `width` is cut at it.
 pub(super) fn clean(s: &str, width: usize) -> String {
     let s = s.replace('\u{2014}', " - ").replace('\u{2026}', "...");
     let s = s.replace('\u{2192}', "->").replace('\u{2190}', "<-");
@@ -275,5 +275,125 @@ mod tests {
         assert_eq!(jstr(v.get("c")), "x");
         assert_eq!(jstr(v.get("d")), "3");
         assert_eq!(jstr(v.get("e")), "");
+    }
+
+    #[test]
+    fn each_row_takes_its_first_valid_answer() {
+        let lines = [
+            r#"{"n": 2, "a": "first"}"#,
+            "chatter",
+            r#"{"n": 2, "a": "second"}"#,
+            r#"{"n": 0}"#,
+            r#"{"n": 3}"#,
+            r#"{"n": 1}"#,
+        ]
+        .map(String::from);
+        let got = answered(&lines, 2);
+        let rows: Vec<usize> = got.iter().map(|(i, _)| *i).collect();
+        assert_eq!((rows, &got[0].1["a"]), (vec![1, 0], &"first".into()));
+    }
+
+    #[test]
+    fn a_numbered_row_counts_from_one_and_is_cut() {
+        assert_eq!(numbered(0, "s-1", "(x) ", "words"), "1. [s-1] (x) words");
+        assert_eq!(numbered(0, "s-1", "", &"x".repeat(400)).len(), 300);
+    }
+
+    #[test]
+    fn a_failed_call_is_reported_by_its_first_written_line() {
+        for (out, err, want) in [
+            ("\n  \nno login\nmore", "stderr", "no login"),
+            ("", "\nboom\n", "boom"),
+            ("", "", "no output"),
+        ] {
+            let mut p = Pass::default();
+            assert_eq!(p.call_failed("route", out, err), 1);
+            assert_eq!(p.whys, [format!("model call failed: {want}")]);
+        }
+    }
+
+    /// A pass whose model is `body`, a shell script, over a one-line prompt at eight rows a call;
+    /// `batch` is the size it learned before.
+    fn modelled(name: &str, body: &str, batch: Option<i64>) -> (Pass, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("triage-model-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let model = dir.join("model");
+        let body = format!("#!/bin/sh\n{body}\n");
+        agent_core::exec_stub::write_exec(&model, &body);
+        std::fs::write(dir.join("t.md"), "rows: {{rows}}\n").unwrap();
+        let mut p = Pass {
+            max: 8,
+            prompts: dir.clone(),
+            cmd: vec![model.display().to_string()],
+            ..Default::default()
+        };
+        p.env.state_dir = dir.join("state");
+        if let Some(n) = batch {
+            // what a capped call of twice as many rows leaves
+            fleet::budget::batch_note(&p.env, NAME, true, 2 * n);
+        }
+        (p, dir)
+    }
+
+    fn next_batch(p: &Pass) -> i64 {
+        fleet::budget::batch(&p.env, NAME, p.max)
+    }
+
+    #[test]
+    fn a_call_gives_back_its_answer_block_and_a_full_one_grows_the_batch() {
+        let echo = "echo INBOX-TRIAGE-START; cat; echo INBOX-TRIAGE-END";
+        let (mut p, dir) = modelled("ok", echo, Some(4));
+        let got = p.ask("t.md", &[("other", "x"), ("rows", "one")], 4, "route");
+        assert_eq!(got.unwrap()[0], "rows: one");
+        assert_eq!((next_batch(&p), p.whys.len()), (5, 0));
+        // an #ask answer's own command leaves the size alone
+        let own = p.cmd.clone();
+        assert!(p
+            .call_model("t.md", &[("rows", "one")], 5, "ask", Some(&own))
+            .is_ok());
+        assert_eq!(next_batch(&p), 5);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn output_with_no_answer_block_or_a_missing_prompt_fails_the_call() {
+        let (mut p, dir) = modelled("bare", "cat", None);
+        assert_eq!(p.ask("t.md", &[("rows", "one")], 1, "route"), Err(1));
+        assert_eq!(p.whys, ["route: the model returned no answer block"]);
+        assert_eq!(p.ask("gone.md", &[], 1, "route"), Err(1));
+        assert!(p.whys[1].contains("gone.md did not render"), "{:?}", p.whys);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_capped_call_halves_the_next_batch_but_not_for_an_ask() {
+        let (mut p, dir) = modelled("cap", &format!("exit {}", capped()), None);
+        let own = p.cmd.clone();
+        let asked = p.call_model("t.md", &[("rows", "one")], 8, "ask", Some(&own));
+        assert_eq!((asked, next_batch(&p)), (Err(capped()), 8));
+        let routed = p.ask("t.md", &[("rows", "one")], 8, "route");
+        assert_eq!((routed, next_batch(&p)), (Err(capped()), 4));
+        assert!(
+            p.whys[1].ends_with("with 8 items; the next carries 4"),
+            "{:?}",
+            p.whys
+        );
+        assert!(!p.budget_stop);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_budget_stop_is_told_from_a_failed_call() {
+        let (mut p, dir) = modelled("stop", "exit 75", None);
+        let stop = Err(fleet_base::EX_TEMPFAIL);
+        assert_eq!(p.ask("t.md", &[("rows", "one")], 1, "route"), stop);
+        assert!(p.budget_stop);
+        assert_eq!(p.whys, ["stopped at its budget"]);
+        std::fs::remove_dir_all(dir).unwrap();
+        let (mut p, dir) = modelled("fail", "echo no login; exit 2", None);
+        assert_eq!(p.ask("t.md", &[("rows", "one")], 1, "route"), Err(1));
+        assert!(!p.budget_stop);
+        assert_eq!(p.whys, ["model call failed: no login"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

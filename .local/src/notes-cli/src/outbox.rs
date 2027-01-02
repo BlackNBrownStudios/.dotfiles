@@ -246,10 +246,9 @@ pub(crate) const INBOXED_WHY: &str = "not ready for its board: it waits in its p
 /// Whether `e` is a verdict that turned a proposal away, whichever project it was for: triage's
 /// `dropped` of a line (not a page edit's, [`PUT_WHY`], and not the close of a board row: that
 /// row was filed, so its done, dup or drop turned nothing away and a key that trips again is a
-/// new proposal, ar-8910), or the `moved` of a line left waiting in its project's Inbox
+/// new proposal), or the `moved` of a line left waiting in its project's Inbox
 /// ([`INBOXED_WHY`]). The keyed dedupe (`project_tasks::proposed_earlier`) reads these, and the
-/// intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another host's too
-/// (ar-8529).
+/// intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another host's too.
 pub(crate) fn turns_away(e: &ingest::Event) -> bool {
     match e.action.as_str() {
         "dropped" => e.why.as_deref() != Some(PUT_WHY) && !e.is_row_write(),
@@ -321,6 +320,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
         bail!("nothing to add (provide the item's text)");
     }
     crate::project_tasks::refuse_carried_tags(text)?;
+    refuse_typed_from(text)?;
     crate::project_tasks::refuse_carried_cause(text)?;
     crate::split_phase::refuse_row_text(text)?;
     crate::projects::refuse_retired_tag("", text)?;
@@ -328,6 +328,19 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
     append(p, log, std::slice::from_ref(&line))?;
     println!("outbox: {line}");
     Ok(0)
+}
+
+/// Refuse a typed `#from/<writer>`: `notes ptask add` stamps it from the caller's own identity, and
+/// the gate takes a runner's own row by it (`gate/runner_row.rs`), so a typed one could claim to be
+/// that runner.
+fn refuse_typed_from(text: &str) -> Result<()> {
+    if md::find_hashtags(text)
+        .iter()
+        .any(|t| t.starts_with("from/"))
+    {
+        bail!("#from/ is the tag notes writes for a line's writer, never a caller's, so nothing was added: file a follow-up with notes ptask add");
+    }
+    Ok(())
 }
 
 /// What [`append`] did with a block.
@@ -789,13 +802,15 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
         let rc = project_tasks::intake::file(
             p,
             log,
-            &w.project,
-            &w.text,
-            &l.details,
-            None,
-            w.want.as_deref(),
-            w.lane,
-            &writer,
+            &project_tasks::intake::Intake {
+                name: &w.project,
+                text: &w.text,
+                details: &l.details,
+                to: None,
+                want: w.want.as_deref(),
+                lane: w.lane,
+                writer: &writer,
+            },
             Some(crate::standing::SYSTEMS_BIN),
         );
         match rc
@@ -852,6 +867,7 @@ mod tests {
     use super::*;
     use crate::line_store;
     use crate::project_tasks::Pick;
+    use agent_core::day;
 
     /// A vault with one project, `demo`, and its human sheet.
     fn vault(tag: &str) -> (std::path::PathBuf, Profile, Logger) {
@@ -873,6 +889,16 @@ mod tests {
         p.project_index = Some(index);
         let log = Logger::new(root.join(".state/log"), false);
         (root, p, log)
+    }
+
+    #[test]
+    fn add_refuses_a_typed_writer() {
+        let (_root, p, log) = vault("add-from");
+        let row =
+            "#agent #p:demo #from/release-cut run(release): prepare game v1.2.0: ship it #size/s";
+        let err = add(&p, &log, row).unwrap_err().to_string();
+        assert!(err.contains("#from/"), "{err}");
+        assert!(lines(&p).unwrap().is_empty());
     }
 
     #[test]
@@ -1010,7 +1036,7 @@ mod tests {
         );
         let left: Vec<String> = lines(&p).unwrap().into_iter().map(|l| l.text).collect();
         assert_eq!(left, ["stays"]);
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let note = fs::read_to_string(p.captures.join(format!("{day}.md"))).unwrap();
         assert!(
             note.contains("ask: is my mac ok? - Yes, up 3 days.\n  * load 0.2\n"),
@@ -1038,7 +1064,7 @@ mod tests {
         let raw = "- [ ] #p:demo #high #investigate why is the nas slow";
         fs::write(&p.outbox, format!("{}{raw}\n", skeleton())).unwrap();
         assert_eq!(answer(&p, &log, raw, "Disk 3 is resyncing.").unwrap(), 0);
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let note = fs::read_to_string(p.captures.join(format!("{day}.md"))).unwrap();
         assert!(
             note.contains("investigate: why is the nas slow - Disk 3 is resyncing."),
@@ -1113,7 +1139,7 @@ mod tests {
         );
         let left: Vec<String> = lines(&p).unwrap().into_iter().map(|l| l.text).collect();
         assert_eq!(left, ["stays"]);
-        let ev = ingest::on_day(&p, &chrono::Local::now().format("%Y-%m-%d").to_string());
+        let ev = ingest::on_day(&p, &day::text(day::today()));
         assert_eq!(
             (
                 ev[0].action.as_str(),
@@ -1315,7 +1341,7 @@ mod tests {
         else {
             panic!()
         };
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let ev = ingest::on_day(&p, &day);
         let after: Vec<(&str, String)> = ev
             .iter()
@@ -1344,7 +1370,7 @@ mod tests {
         let raw = "- [ ] #p:demo #high #ask is my mac ok? #from/bd-9";
         fs::write(&p.outbox, format!("{}{raw}\n", skeleton())).unwrap();
         assert_eq!(answer(&p, &log, raw, "Yes.").unwrap(), 0);
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let ev = ingest::on_day(&p, &day);
         let a = ev.iter().find(|e| e.action == "answered").unwrap();
         assert_eq!(a.text, "is my mac ok? #from/bd-9");
@@ -1363,7 +1389,7 @@ mod tests {
             take_line(&p, &log, raw, "moved", "demo", Some("why")).unwrap(),
             0
         );
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let ev = ingest::on_day(&p, &day);
         let m = ev.iter().find(|e| e.action == "moved").unwrap();
         assert_eq!((m.from.as_str(), m.to.as_str()), ("outbox", "demo"));
@@ -1428,7 +1454,7 @@ mod tests {
             format!("{got}\n- [ ] Wings, pauper to king #c1209 #urgent\n    on OLED too\n\n## Doc notes\n\n- readme: say X\n")
         );
 
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let ev = ingest::on_day(&p, &day);
         let d = ev.iter().find(|e| e.action == "dropped").unwrap();
         assert_eq!(d.why.as_deref(), Some("moved: demo ideas.md"));

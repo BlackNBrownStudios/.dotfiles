@@ -8,7 +8,7 @@ use super::ctx::{cut, git, last, text, Ctx};
 use super::review::{self, covers, head_of, live, own_validate, reread, reviews, worked_item};
 use super::{fail, Gate, Stop};
 use crate::ancestry::{is_ancestor, merges_clean};
-use crate::dispatch::validate::{validate_slug, verb};
+use crate::dispatch::stage::{validate_slug, verb, worker_slug};
 use crate::judge;
 use crate::kept::Tool;
 use crate::land::protected::Ask;
@@ -29,6 +29,12 @@ pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
     let Some(why) = why else {
         return Ok(());
     };
+    let target = route(c, def, &mut facts, &mut Seen::default())?
+        .stage
+        .clone();
+    if target != REVIEW {
+        return other_worker(c, def, &target, &why, &facts);
+    }
     claim(c)?;
     let pr = c.pr.clone();
     let Some(vslug) = own_validate(c) else {
@@ -48,6 +54,7 @@ pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
         };
         if let Posted::Verdict(v) = got {
             judged(c, &vslug, vit, &v, &why)?;
+            super::stage::after_review(c, def)?;
             return passed(c, def, &mut facts);
         }
         if live(vit) {
@@ -67,11 +74,23 @@ pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
         }
     }
     let vslug = validate_slug(&c.item, &c.head);
-    if let Err(e) = file(c, &vslug, &why) {
+    if let Err(e) = file(c, &vslug, &why, REVIEW, &facts) {
         // gate: al-validate-gate
         return fail("validate", format!("#{pr} needs a second agent's review ({why}), and its validate item could not be filed: {e}"));
     }
     wait(c, &format!("#{pr} needs a second agent's review ({why}), so it merges only on a pass: queued {vslug}, whose session reviews it and lands it on a pass"))
+}
+
+fn other_worker(c: &Ctx, def: &Factory, target: &str, why: &str, facts: &Facts) -> Gate {
+    if super::stage::continue_workers(c, def)? {
+        return Ok(());
+    }
+    let slug = worker_slug(target, &c.item, &c.head);
+    file(c, &slug, why, target, facts).or_else(|e| fail("stage", e))?;
+    wait(
+        c,
+        &format!("#{} waits on factory stage {target}: {slug}", c.pr),
+    )
 }
 
 /// Why this PR waits on a second agent, by the land rule a ready head the review has not passed takes; None, said,
@@ -82,10 +101,7 @@ fn why(c: &Ctx, def: &Factory) -> Gate<(Option<String>, Facts)> {
         // gate: al-validate-gate
         fail("validate", format!("could not read #{pr}'s changed files ({e}), so whether its work is critical is unknown; re-run"))
     })?;
-    let policy = judge::conf(
-        "PROMPT",
-        &format!("{}/../../.config/agent-ask/policy.md", c.land_bin),
-    );
+    let policy = judge::policy(&c.land_bin);
     let asks = agent_core::asks::root();
     let Some((level, evidence)) = judge::work_level(&policy, &asks, &c.it.to_json(), &files) else {
         // gate: al-validate-gate
@@ -140,7 +156,7 @@ fn why(c: &Ctx, def: &Factory) -> Gate<(Option<String>, Facts)> {
 /// A rule that lands an unproven run with no review: refused, so a definition that names no rule for `unproven`
 /// fails closed rather than landing a free model's work unread.
 fn lands_unproven(rule: &Route, facts: &Facts) -> bool {
-    rule.stage == DONE && facts.unproven == Some(true) && facts.reviewed != Some(true)
+    rule.stage != REVIEW && facts.unproven == Some(true) && facts.reviewed != Some(true)
 }
 
 /// What a rule read that the landing reads only when a rule names it: the label gate-guard names, when the PR has it.
@@ -169,10 +185,6 @@ fn route<'a>(c: &Ctx, def: &'a Factory, facts: &mut Facts, seen: &mut Seen) -> G
         if lands_unproven(r, facts) {
             // gate: al-validate-gate
             return fail("validate", format!("#{pr} is the run of a free model model-lane has not promoted for its class ({}), and no land rule in the factory definition sends it to review", c.of("trainee")));
-        }
-        if r.stage != DONE && r.stage != REVIEW {
-            // gate: al-validate-gate
-            return fail("validate", format!("the factory definition's land rules send #{pr} to {}, a stage agent-land does not run", r.stage));
         }
         return Ok(r);
     }
@@ -206,18 +218,8 @@ fn passed(c: &Ctx, def: &Factory, facts: &mut Facts) -> Gate {
 /// A PR that changes a file `.config/agent-ask/protected-files.md` names merges only on the human's own yes, whatever
 /// else holds it (`land/protected.rs`, which posts the ask).
 pub fn protected(c: &Ctx) -> Gate {
-    let list = protected_list(c);
-    let project = c.of("project");
-    let ask = Ask {
-        pr: &c.pr,
-        pr_ref: &c.pr_ref,
-        base: &c.base,
-        remote: &c.remote,
-        item: &c.item,
-        project: &project,
-        list: &list,
-    };
-    let r = c.protected_gate(c.own(), &ask, &[]);
+    let names = [c.bare_ref(), c.of("project"), protected_list(c)];
+    let r = c.protected_gate(&protected_ask(c, &names), &[]);
     // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
     eprint!("{}", r.err);
     let said = r.out.trim_end_matches('\n');
@@ -234,6 +236,21 @@ pub fn protected(c: &Ctx) -> Gate {
         // gate: al-protected-gate
         HUMANS_TURN => fail("protected", why),
         _ => fail("protected-gate", why),
+    }
+}
+
+/// The protected-file ask of this landing; NAMES are its PR's ref, its project and the list. The ask is found again
+/// by the ref, so it is the bare one: an adopted PR's host prefix asked the human about one PR twice (ar-13537).
+fn protected_ask<'a>(c: &'a Ctx, [pr_ref, project, list]: &'a [String; 3]) -> Ask<'a> {
+    let [n, repo, fj, _] = c.own();
+    Ask {
+        of: [n, repo, fj, pr_ref],
+        token: &c.token,
+        base: &c.base,
+        remote: &c.remote,
+        item: &c.item,
+        project,
+        list,
     }
 }
 
@@ -349,9 +366,10 @@ fn judged(c: &Ctx, vslug: &str, vit: &Value, verdict: &Verdict, why: &str) -> Ga
 }
 
 /// Files the validate item for this head and points the author item's validate: at it.
-fn file(c: &Ctx, vslug: &str, why: &str) -> Result<(), String> {
+fn file(c: &Ctx, vslug: &str, why: &str, target: &str, facts: &Facts) -> Result<(), String> {
     let mut args = vec!["validate", &c.item, "--pr", &c.pr_ref, "--head", &c.head];
-    args.extend(["--why", why]);
+    let facts = facts.json()?;
+    args.extend(["--why", why, "--stage", target, "--facts", &facts]);
     if !c.fj.is_empty() {
         args.extend(["--forgejo", &c.fj]);
     }
@@ -364,7 +382,11 @@ fn file(c: &Ctx, vslug: &str, why: &str) -> Result<(), String> {
     if r.rc != 0 {
         return Err(last(&r));
     }
-    c.aq_do(&["set", &c.item, &format!("validate={vslug}")])
+    if target == REVIEW {
+        c.aq_do(&["set", &c.item, &format!("validate={vslug}")])
+    } else {
+        c.aq_do(&["set", &c.item, &format!("factory_next={vslug}")])
+    }
 }
 
 /// Exit 5 with the author's running item parked in review/, where it waits on the validate item's verdict, as
@@ -460,6 +482,19 @@ fn by(desc: &str, vslug: &str, review_pr: &str, ours: &str, exact: bool) -> By {
 mod tests {
     use super::*;
 
+    /// One PR has one ask under both spellings of its ref (ar-13537).
+    #[test]
+    fn a_host_prefixed_pr_asks_by_its_bare_ref() {
+        for pr_ref in ["git.example/o/r#7", "o/r#7"] {
+            let c = Ctx {
+                pr_ref: pr_ref.into(),
+                ..Ctx::default()
+            };
+            let names = [c.bare_ref(), String::new(), String::new()];
+            assert_eq!(protected_ask(&c, &names).of[3], "o/r#7");
+        }
+    }
+
     #[test]
     fn a_fail_is_another_prs_when_it_names_another_item_or_pr() {
         let (ours, vslug) = ("o/r#5", "validate-a-01234567");
@@ -504,6 +539,7 @@ mod tests {
             ..Facts::default()
         };
         assert!(lands_unproven(&to(DONE), &on(Some(true), Some(false))));
+        assert!(lands_unproven(&to("audit"), &on(Some(true), Some(false))));
         // NEGATIVE CONTROL: to review, after a pass, a promoted run, or an unread fact, it is no hit
         assert!(!lands_unproven(&to(REVIEW), &on(Some(true), Some(false))));
         assert!(!lands_unproven(&to(DONE), &on(Some(true), Some(true))));

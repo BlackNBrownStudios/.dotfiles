@@ -317,6 +317,11 @@ SH
   [ "$(jq -r .nudged <<<"$output")" = false ]
   [ "$(jq -r .pane <<<"$output")" = %7 ]
 
+  # A typed close is no nudge: read as one, a session that stalls after it is never nudged or taken over (ar-13404).
+  fs store mark-close -- sid-9
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_equal "$(jq -r '"close_sent \(.close_sent) nudged \(.nudged)"' <<<"$output")" 'close_sent true nudged false'
+
   # The table of a full pass (--fresh): bucket heading, then the reason as the last column with no pane glued on.
   run "$REPO_ROOT/.local/bin/fleet-sessions" --fresh
   assert_line --index 0 LANDED
@@ -859,7 +864,7 @@ SH
   "${g[@]}" -C "$SANDBOX/wt" add External/core; "${g[@]}" -C "$SANDBOX/wt" commit -q -m 'pin the pin-merge'
   "${g[@]}" -C "$SANDBOX/wt" push -q origin HEAD:main 2>/dev/null; "${g[@]}" -C "$SANDBOX/wt" fetch -q origin
   run ahead_files "$sm" origin/master; assert_output 1                               # the old read: off master
-  # the default reader (wp_base) names the superproject's origin/main, whose pin is HEAD
+  # super_base names the superproject's origin/main, whose pin is HEAD
   run submodule_pin "$sm"; assert_output "$(git -C "$sm" rev-parse HEAD)"
   run unlanded_files "$sm" origin/master; assert_output 0
   # a commit past the pin that is on neither branch is ahead of the pin too

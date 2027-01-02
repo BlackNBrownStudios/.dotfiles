@@ -295,6 +295,12 @@ pub fn live_answer(live: &Live, ask: &Ask) -> Option<String> {
     Some(ans.to_string())
 }
 
+/// Whether an answer of the judge's to `ask`, of type `rule` at `level`, goes out, now or after its
+/// wait (`live_answer`, asked before the verdict is written).
+pub fn answers(live: &Live, ask: &Ask, rule: &str, level: &str) -> bool {
+    !has_check(ask) && find(&live.delay, rule, level).is_some()
+}
+
 /// The grace answer to an ask the judge sent to the human: the asker's recommendation, when every
 /// human criterion it met (`judge_rule` and each in `judge_met`) has a grace cell at its level, the
 /// judge held no answer of its own back for the human floor, its type is no hard stop past its

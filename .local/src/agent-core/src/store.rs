@@ -4,7 +4,7 @@
 //! [`store_write_dir!`](crate::store_write_dir)) gives a path to write only to that writer. A
 //! literal name goes through [`path`], [`env_dir`] or [`under`], which need no `Result`: the
 //! registry is built in, and `agent-store-check --names` fails CI on a name passed to them that it
-//! lacks. The shell side is `.local/lib/agent-store.sh`; `agent-store-check` counts the files still
+//! lacks. A shell asks `agent-core store`; `agent-store-check` counts the files still
 //! spelling a store path by hand.
 
 use std::path::{Path, PathBuf};
@@ -52,6 +52,12 @@ pub fn env_dir(var: &str, name: &'static str) -> PathBuf {
 /// The dispatcher's state directory.
 pub fn dispatch_dir() -> PathBuf {
     env_dir("FLEET_DISPATCH_DIR", "dispatch")
+}
+
+/// The asks that hold an idle epic, `{"at": <epoch>, "holds": [{ask, epic, idle_h}]}`: every
+/// `fleet-bench sample` pass writes it, and the hub's state join reads it.
+pub fn epic_idle_file() -> PathBuf {
+    env_dir("FLEET_BENCH_DIR", "bench").join("epic-idle.json")
 }
 
 /// The store `name` under a given `home` (`<home>/.agent/<name>`), for a caller that holds an

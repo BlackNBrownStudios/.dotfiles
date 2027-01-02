@@ -286,6 +286,9 @@ fn run(argv: &[String]) -> Result<i32, Exit> {
 
     let (route, class) = routed(&declared, &role.route, &harness, &mut env)?;
     harness_check(&harness, &f.agent, &env)?;
+    if harness == "claude" {
+        launch_env(&mut env);
+    }
     let call = Call {
         role,
         args: f.args,
@@ -297,6 +300,19 @@ fn run(argv: &[String]) -> Result<i32, Exit> {
     };
     let held = enforce(&harness, &call, lane.as_ref().map(|(_, p)| p))?;
     launch(&harness, call, &held, &class, &model, loaded.as_ref())
+}
+
+/// claude's launch environment (`agent-core telemetry`), for a caller that does not hold it.
+fn launch_env(env: &mut CallEnv) {
+    let dir = std::env::current_dir().unwrap_or_default();
+    let add = crate::core_cli::telemetry::headless(
+        &|k| env.var(k),
+        &agent_core::session::home(),
+        &dir.to_string_lossy(),
+    );
+    for (k, v) in add {
+        env.set(&k, &v);
+    }
 }
 
 /// ROUTE, then the interlock, BEFORE the harness is chosen: the harness is never invoked on a

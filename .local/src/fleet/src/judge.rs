@@ -8,6 +8,7 @@
 
 use agent_core::shlib;
 use fleet_base::json::{self, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 fn words(key: &str) -> Vec<String> {
@@ -78,6 +79,14 @@ pub fn conf(key: &str, default: &str) -> String {
         std::env::var(k).ok()
     };
     conf_from(key, default, &var, &agent_core::session::home())
+}
+
+/// The ask policy `work_level` rates by: ask-judge.conf's PROMPT, else the one beside the tools in `bin`.
+pub fn policy(bin: &str) -> String {
+    conf(
+        "PROMPT",
+        &format!("{bin}/../../.config/agent-ask/policy.md"),
+    )
 }
 
 /// [`conf`] with the environment read through `var` and `home` as HOME, so a test can give it the
@@ -229,6 +238,10 @@ fn widest<'a>(ds: &'a [Value], levels: &[String]) -> &'a Value {
 /// harm reaches someone who was not asked, outside the fleet or in the work that loses something.
 const HUMAN_ONLY: [&str; 2] = ["external", "takes-away"];
 
+/// The human criterion an undoable ask's recommendation may go against (`past_said`, `past_yields`):
+/// what they decided before. The answer is listed for them to reverse (`ask::list::past_rulings`).
+pub const PAST_RULING: &str = "against-precedent";
+
 /// The first evidence said for a `HUMAN_ONLY` criterion met or a `reversible` not met, over the
 /// decisions.
 fn human_only_said(ds: &[Value]) -> Value {
@@ -260,6 +273,20 @@ fn rule_said(ds: &[Value], by: Option<&String>, is_human: impl Fn(&str) -> bool)
     )
 }
 
+/// Every quote that shows the act goes against what the human decided before, when `only` that
+/// stands in its way; "" otherwise, and when one decision meets it with no quote.
+fn past_said(ds: &[Value], only: bool) -> String {
+    let said: Vec<&str> = ds
+        .iter()
+        .filter(|d| only && met(d, PAST_RULING).truthy())
+        .map(|d| d.at(PAST_RULING).at("evidence").as_str().unwrap_or(""))
+        .collect();
+    if said.contains(&"") {
+        return String::new();
+    }
+    said.join("; ")
+}
+
 /// An ask-judge reply (verdict.schema.json) as its verdict: `rule`, what decides it (the human
 /// criterion met, or the needed one missing; else the ask's type), `answerable`, `type`, the
 /// criteria that held (`met`), `evidence`, `level` and `level_evidence` (the widest impact),
@@ -289,6 +316,8 @@ pub fn derive(reply: &str) -> Option<Value> {
         .or_else(|| needed.iter().find(|c| !holds(c)));
     let top = widest(ds, &levels);
     let human_only = HUMAN_ONLY.iter().any(|c| holds(c)) || !holds("reversible");
+    let past_only =
+        human.iter().all(|c| c == PAST_RULING || !holds(c)) && needed.iter().all(|c| holds(c));
     let evidence = rule_said(ds, by, is_human);
     let human_only_evidence = if human_only {
         human_only_said(ds)
@@ -305,6 +334,7 @@ pub fn derive(reply: &str) -> Option<Value> {
     Some(Value::obj(vec![
         ("rule", by.map_or_else(|| v.at("type").clone(), |b| s(b))),
         ("answerable", Value::Bool(by.is_none())),
+        ("past_said", s(&past_said(ds, past_only))),
         ("type", v.at("type").clone()),
         ("met", s(&met_all.join(" "))),
         ("evidence", evidence),
@@ -363,8 +393,9 @@ fn called(v: &Value) -> bool {
 
 /// Every verdict that names its call: {agent, subject, project, value, rule, reason, level, judge_call,
 /// at}. The level is the ask's judge_level, or the dispatch verdict's tier ("tier 2"), empty when none
-/// was recorded.
-pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<Value> {
+/// was recorded. Err when the dispatch verdicts do not read.
+pub fn verdicts(asks: &Path, verdicts: &Path) -> Result<Vec<Value>, String> {
+    let text = crate::dispatch_conf::verdicts_read(verdicts)?;
     let empty = Value::Str(String::new());
     let s = |x: String| Value::Str(x);
     let mut out: Vec<Value> = ask_docs(asks)
@@ -385,7 +416,6 @@ pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<Value> {
             ])
         })
         .collect();
-    let text = std::fs::read_to_string(verdicts).unwrap_or_default();
     out.extend(json::values(&text).iter().filter(|v| called(v)).map(|v| {
         let tier = v.or("tier", &empty);
         let level = if tier == &empty {
@@ -413,22 +443,21 @@ pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<Value> {
             ("at", v.at("at").clone()),
         ])
     }));
-    out
+    Ok(out)
 }
 
-/// Each call id's session id, the last line of an id winning; a call with none is left out.
-fn call_sessions(calls: &str) -> Vec<(String, Value)> {
-    let mut sid: Vec<(String, Value)> = Vec::new();
-    for c in json::values(calls) {
-        let (Some(id), s) = (c.at("id").as_str(), c.at("session_id")) else {
-            continue;
-        };
-        if s.truthy() {
-            sid.retain(|(k, _)| k != id);
-            sid.push((id.to_string(), s.clone()));
-        }
-    }
-    sid
+/// Each call id's session id, the last line of an id winning; a call with none, and a torn line, is left out.
+fn call_sessions(calls: &str) -> HashMap<String, Value> {
+    let sid = |c: Value| {
+        let s = c.at("session_id");
+        let id = c.at("id").as_str().filter(|_| s.truthy())?;
+        Some((id.to_string(), s.clone()))
+    };
+    calls
+        .lines()
+        .filter_map(json::parse)
+        .filter_map(sid)
+        .collect()
 }
 
 /// A verdict's score metadata: subject, project, rule, judge call, and its level when it has one.
@@ -465,7 +494,7 @@ pub fn langfuse_events(
         .filter_map(|v| {
             let e = v.at("at").as_str().and_then(fleet_base::clock::epoch)?;
             let call = v.at("judge_call").text();
-            let session = sid.iter().find(|(k, _)| *k == call).map(|(_, s)| s)?;
+            let session = sid.get(&call)?;
             if e <= mark || e < since {
                 return None;
             }
@@ -647,7 +676,7 @@ mod tests {
         let v = derive(&ok).unwrap();
         assert_eq!(
             v.to_json(),
-            r#"{"rule":"session_status","answerable":true,"type":"session_status","met":"reversible grounded","evidence":"grounded ev","level":"repo","level_evidence":"repo ev","human_only":false,"human_only_evidence":"","reason":"r","answer":"","settled_by":""}"#
+            r#"{"rule":"session_status","answerable":true,"past_said":"","type":"session_status","met":"reversible grounded","evidence":"grounded ev","level":"repo","level_evidence":"repo ev","human_only":false,"human_only_evidence":"","reason":"r","answer":"","settled_by":""}"#
         );
         let ext = format!(
             "{{\"type\":\"t\",\"decisions\":[{},{}]}}",
@@ -724,6 +753,43 @@ mod tests {
     }
 
     #[test]
+    fn only_a_past_decision_alone_on_an_undoable_act_is_past_only() {
+        let one = |d: &str| format!("{{\"type\":\"ship_deploy\",\"decisions\":[{d}]}}");
+        let (clear, irreversible) = (
+            decision("self", false, true),
+            decision("self", false, false),
+        );
+        let met = |d: &str, c: &str| {
+            d.replacen(
+                &format!("\"{c}\":{{\"met\":false"),
+                &format!("\"{c}\":{{\"met\":true"),
+                1,
+            )
+        };
+        let said = |d: &str| derive(&one(d)).unwrap().at("past_said").text();
+        let past_only = |d: &str| !said(d).is_empty();
+        let past = met(&clear, PAST_RULING);
+        let (quote, second) = (
+            "against-precedent ev",
+            past.replace("against-precedent ev", "P4"),
+        );
+        assert_eq!(
+            said(&format!("{past},{clear},{second}")),
+            format!("{quote}; P4")
+        );
+        // one quote missing leaves the whole ask the human's
+        assert!(!past_only(&format!("{past},{}", past.replace(quote, ""))));
+        assert!(past_only(&past) && !past_only(&clear));
+        assert!(!past_only(&met(&irreversible, PAST_RULING)));
+        for c in words("HUMAN_CRITERIA") {
+            if c != PAST_RULING {
+                assert!(!past_only(&met(&past, &c)), "{c}");
+                assert!(!past_only(&format!("{past},{}", met(&clear, &c))), "{c}");
+            }
+        }
+    }
+
+    #[test]
     fn ask_docs_keep_a_keys_first_line_and_verdicts_need_a_call() {
         let d = tmp("docs");
         std::fs::create_dir_all(d.join("p")).unwrap();
@@ -736,14 +802,17 @@ mod tests {
         assert_eq!(docs[1].at("judge_call").text(), "c1");
         let vf = d.join("verdicts.jsonl");
         std::fs::write(&vf, "{\"project\":\"q\",\"owner\":\"agent\",\"key\":\"k\",\"verdict\":\"go\",\"tier\":2,\"judge_call\":\"c3\",\"at\":\"2026-12-07T21:00:06Z\"}\n{\"judge_call\":\"\"}\n").unwrap();
-        let vs = verdicts(&d, &vf);
+        // one that does not read is an Err, never the asks' verdicts alone
+        std::fs::create_dir(d.join("torn.jsonl")).unwrap();
+        assert!(verdicts(&d, &d.join("torn.jsonl")).is_err());
+        let vs = verdicts(&d, &vf).unwrap();
         assert_eq!(vs.len(), 2);
         assert_eq!(
             vs[0].to_json(),
             r#"{"agent":"ask-judge","subject":"b","project":"p","value":"answer","rule":"","reason":"","level":"","judge_call":"c1","at":"2026-12-07T13:00:05-0800"}"#
         );
         assert!(vs[1].at("subject").text() == "q/agent/k" && vs[1].at("level").text() == "tier 2");
-        let calls = "{\"id\":\"c1\",\"session_id\":\"s1\"}\n{\"id\":\"c3\"}\n";
+        let calls = "{torn\n{\"id\":\"c1\",\"session_id\":\"s1\"}\n{\"id\":\"c3\"}\n";
         let ev = langfuse_events(calls, 0, 0, &vs);
         assert_eq!(ev.len(), 1, "{ev:?}");
         assert_eq!(

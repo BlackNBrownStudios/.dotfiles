@@ -74,7 +74,7 @@ fn write_args(env: &Env, name: &str, args: &[String]) -> Result<(), String> {
 
 /// `start NAME [--no-block] [-- ARGS]`: --no-block queues the start and returns (agent-ask's held
 /// start); without it, start returns when the run ends. ARGS are this run's own (a queued job item's),
-/// read by the runner with proof_start_args and removed by its stop report. A runner holds one run at a
+/// read by the runner with `agent-core proof start-args` and removed by its stop report. A runner holds one run at a
 /// time, so a start with arguments is refused while the unit runs or a start's arguments are unread.
 pub(crate) fn start(env: &Env, args: &[String]) -> i32 {
     const USE: &str = "usage: agentctl start <name> [--no-block] [-- args...]";
@@ -132,12 +132,11 @@ fn settings_bin() -> Result<PathBuf, String> {
 /// Run `settings ARGS` quietly; Err with `fail` when it does not succeed.
 fn settings(args: &[&str], fail: &str) -> Result<(), String> {
     let bin = settings_bin()?;
-    let ok = fleet_base::status(
+    let ok = fleet_base::succeeds(
         Command::new(bin)
             .args(args)
             .stdout(std::process::Stdio::null()),
-    )
-    .is_ok_and(|s| s.success());
+    );
     ok.then_some(()).ok_or_else(|| fail.to_string())
 }
 

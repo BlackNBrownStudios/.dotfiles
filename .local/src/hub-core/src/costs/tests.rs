@@ -254,7 +254,7 @@ fn s1() -> Sess {
     )
 }
 
-fn costs() -> Costs {
+pub(super) fn costs() -> Costs {
     let live = Day {
         date: crate::spend_history::LIVE.into(),
         ..day("", vec![s1()])
@@ -1058,7 +1058,7 @@ fn every_costs_section_the_layout_names_has_a_builder() {
 
 #[test]
 fn the_models_read_takes_a_row_fleet_bench_could_not_price() {
-    // fleet-bench writes `"work_usd": null` for a run type with no cost source (kpi.sh cmd_models).
+    // fleet-bench writes `"work_usd": null` for a run type with no cost source.
     let doc = r#"{"days":30,"models":[
         {"model":"opus","run_type":"oneshot","landed":4,"landed_n":5,"cost_usd":26.0,"work_usd":20.0,"priced":4,"source":"list"},
         {"model":"opus","run_type":"review","landed":2,"landed_n":2,"cost_usd":null,"work_usd":null,"priced":0,"source":"-"}]}"#;
@@ -1331,4 +1331,86 @@ fn a_sessions_model_key_is_the_name_its_item_and_its_lane_use() {
     ] {
         assert_eq!(keyed(said, asked), want, "{said:?} asked {asked:?}");
     }
+}
+
+/// The token window's three tiles as `(value, tone)`.
+fn token_figures(b: &Board) -> Vec<(String, crate::view::Tone)> {
+    page_of(b, &Opts::default(), &["tokens"])[0]
+        .parts
+        .iter()
+        .find_map(|p| match p {
+            crate::view::Part::Tiles { tiles } if tiles[0].label.full() == "Context" => Some(tiles),
+            _ => None,
+        })
+        .expect("the token window is three figures")
+        .iter()
+        .map(|t| (t.value.full().to_string(), t.tone))
+        .collect()
+}
+
+#[test]
+fn token_figures_are_tiles_and_partial_coverage_warns() {
+    use crate::view::Tone;
+    let mut b = board(
+        &costs(),
+        "harness",
+        "7d",
+        "",
+        "",
+        "",
+        Keys::default(),
+        &Default::default(),
+    );
+    let week = crate::tokens::Split {
+        days: 7,
+        partial: 1,
+        context: 2000,
+        per_response: 100,
+        carried_share: 0.15,
+        ..Default::default()
+    };
+    let want = |tone| {
+        vec![
+            (agent_core::fmt::tokens(Some(2000.0)), Tone::Plain),
+            (agent_core::fmt::tokens(Some(100.0)), Tone::Plain),
+            ("15.0%".to_string(), tone),
+        ]
+    };
+    let t = b.tokens.insert(crate::tokens::Tokens {
+        week,
+        ..Default::default()
+    });
+    t.date = "2027-01-14".into();
+    assert_eq!(token_figures(&b), want(Tone::Warn), "partial coverage");
+    b.tokens.as_mut().unwrap().week.partial = 0;
+    assert_eq!(token_figures(&b), want(Tone::Plain), "complete coverage");
+}
+
+#[test]
+fn cost_read_errors_keep_their_reason_in_the_error_panel() {
+    use crate::view::{Part, Tone};
+    let c = costs();
+    let mut b = board(
+        &c,
+        "harness",
+        "7d",
+        "",
+        "",
+        "",
+        Keys::default(),
+        &Default::default(),
+    );
+    b.errors = vec![Shown::note_kept("tokens: snapshot does not parse")];
+    let page = page_of(&b, &Opts::default(), &["totals"]);
+    let error = page[0]
+        .parts
+        .iter()
+        .find_map(|p| match p {
+            Part::Tiles { tiles } => tiles.iter().find(|t| t.label.full() == "Read"),
+            _ => None,
+        })
+        .expect("a failed source must remain visible");
+    assert_eq!(error.value.full(), crate::reading::NOT_READ);
+    assert_eq!(error.sub[0].text.full(), "tokens: snapshot does not parse");
+    assert_eq!(error.tone, Tone::Warn);
 }

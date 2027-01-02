@@ -362,7 +362,7 @@ fn stage(profile: &str, name: &str) -> i32 {
 }
 
 fn archive(profile: &str, name: &str) -> i32 {
-    if ask(&format!("archive {profile}/{name}? [y/N] ")) != "y" {
+    if !fleet_base::tty::yes(&format!("archive {profile}/{name}?")) {
         return 0;
     }
     write(&["notes", "--profile", profile, "projects", "--archive", name])

@@ -188,8 +188,8 @@ after
         assert!(out.contains(&format!("{}\n### somejob\n- [ ] theirs", md::ROLLUP_START)));
     }
 
-    // The lanes are the whole of Focus, so a note with nothing in it still has them, and the
-    // empty `- [ ]` slot that used to sit above them goes.
+    // The lanes are the whole of Focus, so a note with nothing in it still has them, and an
+    // empty `- [ ]` slot above them goes.
     #[test]
     fn a_note_with_only_the_slot_opens_on_the_bare_lanes() {
         let lanes = "## Focus\n### Urgent\n\n### High\n\n### Normal\n\n### Low\n\n### Parked\n\n---\n### Done\n\n## Notes\n";
@@ -217,8 +217,8 @@ after
     }
 
     // A bare bullet and a plain line both stay in Focus as open tasks, in the lane they sit
-    // under, else Low; indented notes stay under them. Measured before this: 37 pasted lines
-    // in one note (2026-11-04) were read by nothing and lost with their day.
+    // under, else Low; indented notes stay under them. Left as they are, pasted lines are
+    // read by nothing and lost with their day.
     #[test]
     fn every_line_of_text_becomes_a_task_where_it_stands() {
         let note = "## Focus\nplain line\n- bare bullet\n    a note under it\n* star bullet\n\n### Urgent\ndropped in urgent\n\n## Notes\n";

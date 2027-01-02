@@ -1,5 +1,5 @@
 //! A brief over what the dispatch judge reads (`DISPATCH_DETAIL_CHARS`) is
-//! written with a warning that names the limit; one that fits is written with none (ar-11440).
+//! written with a warning that names the limit; one that fits is written with none.
 
 use super::caller::as_writer;
 use super::{err, ok, Home};

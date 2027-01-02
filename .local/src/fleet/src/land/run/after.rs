@@ -430,10 +430,16 @@ impl Land {
                 }
                 continue;
             }
+            // a job refused for its runner is a row already (runner_row): the runner being there now makes no second one
+            if self.row_known(&at, &step) {
+                continue;
+            }
             let mut body = format!(
                 "{pr_ref} (merge {}) left this step for once its change is live: {step}\n",
                 json::head(&self.oid, 12)
             );
+            // the branch it merged into, which may not be the one the checkout tracks (deploy_step LIVE_BASE)
+            body += &format!("{}{}\n", crate::deploy_step::BASE, self.c.base);
             body += "deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge and the merge's after-merge items and the steps above it in the body closed ok, before any other rollout: a step that needs one waits on it in its own command. ";
             body += "Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.";
             if ssh_quote(&step) {
@@ -464,8 +470,14 @@ impl Land {
 
     /// A STEP of PROJECT the queue takes as no job (WHY: a step in words, or a runner it refused), held until AT when
     /// set, as an outbox row: inbox-triage files it on the project's board (a line whose row is open joins it), where a
-    /// session takes it in its turn, never ahead of the board as a session item would (deploy_steps).
+    /// session takes it in its turn, never ahead of the board as a session item would (deploy_steps). Each row filed is
+    /// recorded on the item (`deploy_rows:`, a hash of the PR, merge, hold and step each), and one recorded is not filed
+    /// again: a merged PR's landing that ended on a fault runs again (dispatch/headless.rs land_merged), and the outbox
+    /// knows a line only until it is triaged.
     fn deploy_row(&self, project: &str, at: &str, step: &str, why: &str) {
+        if self.row_known(at, step) {
+            return;
+        }
         let gate = at_gate(at).map(|g| format!(" {g}")).unwrap_or_default();
         let row = format!(
             "#agent #p:{project} check(deploy): {step} (left by {} merge {}) #high #size/s #needs/cluster{gate}",
@@ -473,8 +485,57 @@ impl Land {
             json::head(&self.oid, 12)
         );
         match super::record::notes(&["outbox", "add", "--", &row]) {
-            (0, _) => println!("deploy: {why}, so a row, not a session: {row}"),
+            (0, _) => {
+                println!("deploy: {why}, so a row, not a session: {row}");
+                self.row_filed(at, step);
+            }
             (rc, out) => eprintln!("deploy: {why}, not filed (notes exit {rc}: {}); file it by hand: notes outbox add -- '{row}'", out.lines().last().unwrap_or("")),
+        }
+    }
+
+    /// The item's `deploy_rows:` as the queue holds it now, since this landing may have just filed one;
+    /// None for no item, or one the queue does not show.
+    fn rows_filed(&self) -> Option<String> {
+        if self.c.item.is_empty() {
+            return None;
+        }
+        let it = self.c.show(&self.c.item)?;
+        Some(it.at("deploy_rows").as_str().unwrap_or("").to_string())
+    }
+
+    /// The key `deploy_rows:` holds a row of STEP held until AT under.
+    fn row_id(&self, at: &str, step: &str) -> String {
+        hash(&format!("{} {} {at} {step}", self.c.pr_ref, self.oid), 12)
+    }
+
+    /// Whether an earlier landing of this merge filed STEP as a row, said when so. An item that cannot be read knows none:
+    /// a step filed twice is seen on the board, one never filed is not.
+    fn row_known(&self, at: &str, step: &str) -> bool {
+        let id = self.row_id(at, step);
+        let known = self
+            .rows_filed()
+            .is_some_and(|f| f.split(' ').any(|k| k == id));
+        if known {
+            println!("deploy: row already filed: {step}");
+        }
+        known
+    }
+
+    /// Record STEP's row beside the ones filed, never over ones that could not be read.
+    fn row_filed(&self, at: &str, step: &str) {
+        if self.c.item.is_empty() {
+            return;
+        }
+        let id = self.row_id(at, step);
+        let set = match self.rows_filed() {
+            Some(filed) => {
+                let field = format!("deploy_rows={}", format!("{filed} {id}").trim());
+                self.c.aq_do(&["set", &self.c.item, &field])
+            }
+            None => Err("the item could not be read".into()),
+        };
+        if let Err(e) = set {
+            eprintln!("deploy: row not recorded on {} ({e}): a second landing of this merge may file it again", self.c.item);
         }
     }
 

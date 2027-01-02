@@ -12,7 +12,7 @@
 //!     cadence is weekly) and nothing has fired or started it (timer_seed: a LastTriggerUSec systemd read
 //!     back from the stamp of its first arming is not a fire)
 //!   - last-outcome STALLED or FAILED for BAD_STREAK passes in a row (a bad verdict with no bad_streak file
-//!     was not counted by proof_report, so it pages: fails closed), but not the FAILED of a run a session item
+//!     was not counted by `agent-core proof`, so it pages: fails closed), but not the FAILED of a run a session item
 //!     was filed for (fail_filed), nor a day-old FAILED on a runner with no schedule or autostart once a board
 //!     row owns it (fail_handoff); or PENDING with the unit not running
 //!   - a timer fire with no run recorded after it: the start was refused or died before ExecStartPost, so
@@ -42,22 +42,22 @@ use std::process::{Command, Stdio};
 
 // mechanism: a skipped fire past this is a missed run, moved from agentctl unchanged
 const HELD_SKIP_S: i64 = 86400;
-// mechanism: passes a bad verdict holds before it pages (proof_report's bad_streak), moved from agentctl unchanged
+// mechanism: passes a bad verdict holds before it pages (`agent-core proof`'s bad_streak), moved from agentctl unchanged
 pub(crate) const BAD_STREAK: i64 = 2;
 // mechanism: unexplained skips on the lease holder before liveness pages, moved from agentctl unchanged
 const SKIP_STREAK: i64 = 3;
 // mechanism: how long after a fire the stop hook's lease_skip still names it, moved from agentctl unchanged
 const LEASE_SKIP_S: i64 = 300;
-// mechanism: every start skipped this long is a fault whatever skipped it (2 days, ar-11646), moved from skips.sh unchanged
+// mechanism: every start skipped this long is a fault whatever skipped it (2 days, ar-11646)
 const SKIP_AGE_S: i64 = 172800;
-// mechanism: a FAILED with no schedule and no autostart goes to a board row after this (ar-11940), moved from skips.sh unchanged
+// mechanism: a FAILED with no schedule and no autostart goes to a board row after this (ar-11940)
 const UNSCHEDULED_FAIL_S: i64 = 86400;
 const HANDOFF_BOARD: &str = "agent-runtime";
-// mechanism: passes in a row a fault stands before it prints (ar-7120), moved from skips.sh unchanged
+// mechanism: passes in a row a fault stands before it prints (ar-7120)
 const FAULT_STREAK: i64 = 2;
-// mechanism: a run this soon after the last counted pass is that pass again (the watch runs every 15 minutes), moved from skips.sh unchanged
+// mechanism: a run this soon after the last counted pass is that pass again (the watch runs every 15 minutes)
 const PASS_GAP_S: i64 = 600;
-// mechanism: a count older than this is no longer in a row, moved from skips.sh unchanged
+// mechanism: a count older than this is no longer in a row
 const PASS_STALE_S: i64 = 2700;
 // mechanism: an unfired timer armed this recently is waiting on its first fire (the longest cadence is weekly), moved from agentctl unchanged
 const ARMED_WAIT_S: i64 = 8 * 86400;
@@ -177,8 +177,8 @@ fn skip_aged(env: &Env, name: &str, now: i64) -> Option<String> {
     (result(name) == "exec-condition").then(|| fmt_dur(now - s))
 }
 
-/// NAME's FAILED or STALLED has held for BAD_STREAK passes in a row (proof_report's bad_streak). A bad
-/// verdict with no count on file came from a writer other than proof_report, so it stands: fails closed.
+/// NAME's FAILED or STALLED has held for BAD_STREAK passes in a row (`agent-core proof`'s bad_streak). A bad
+/// verdict with no count on file came from a writer other than `agent-core proof`, so it stands: fails closed.
 pub(crate) fn outcome_standing(env: &Env, name: &str) -> bool {
     let Ok(s) = std::fs::read_to_string(env.state(name, "bad_streak")) else {
         return true;
@@ -699,13 +699,12 @@ pub(crate) fn catch_up(env: &Env) -> i32 {
             continue;
         }
         let unit = unit::service(&n);
-        let ok = fleet_base::status(Command::new("systemctl").args([
+        let ok = fleet_base::succeeds(Command::new("systemctl").args([
             "--user",
             "start",
             "--no-block",
             &unit,
-        ]))
-        .is_ok_and(|s| s.success());
+        ]));
         if ok {
             println!("catch-up: started {n}, its last start skipped by {d}");
             started += 1;

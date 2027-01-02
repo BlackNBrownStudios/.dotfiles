@@ -1,11 +1,12 @@
 //! A public head and the item's private PR that each need the other (a fact checked both ways) land back to back, the
 //! public one first, so the public one lands only while the private one can follow at once: its protected files have
-//! the human's yes and its own checks are green. Why: public #7484 merged on the both-ways pass while its private half,
-//! dotfiles-private#801, waited on the human's yes to factory.json, so private main stayed red and every private push
-//! waited behind it (2026-12-29, ar-12342). The protected-file op and its consent store are called, not copied.
+//! the human's yes, its head holds private main and its own checks are green. Why: public #7484 merged on the both-ways
+//! pass while its private half, dotfiles-private#801, waited on the human's yes to factory.json, so private main stayed
+//! red and every private push waited behind it (2026-12-29, ar-12342). The protected-file op and its consent store are
+//! called, not copied.
 
 use super::{die, fail, git, Gate, Trees};
-use crate::land::gate::ctx::last;
+use crate::land::gate::ctx::{cut, git_ok, last};
 use crate::land::gate::validate::{protected_list, HUMANS_TURN};
 use crate::land::plumb::{lastline, origin_url};
 use crate::land::protected::Ask;
@@ -29,9 +30,12 @@ pub(super) fn ready(t: &Trees, pr: &str, ppr: &str, (head, main): (&str, &str)) 
     let them = [n, of, fj.as_str(), ppr];
     let why = match protected(t, them, head, main)? {
         Some(why) => why,
-        None => match checks(t, them, head)? {
+        None => match behind(t, head, main) {
             Some(why) => why,
-            None => return Ok(()),
+            None => match checks(t, them, head)? {
+                Some(why) => why,
+                None => return Ok(()),
+            },
         },
     };
     // gate: al-overlay-gate
@@ -55,8 +59,8 @@ fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<
     let c = t.c;
     let (list, project) = (protected_list(c), c.of("project"));
     let ask = Ask {
-        pr: them[0],
-        pr_ref: them[3],
+        of: them,
+        token: &c.token,
         base: "main",
         remote: "overlay",
         item: &c.item,
@@ -68,7 +72,7 @@ fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<
         ("GIT_DIR", git_dir.as_str()),
         ("GIT_WORK_TREE", rows.as_str()),
     ];
-    let r = c.protected_gate(them, &ask, &env);
+    let r = c.protected_gate(&ask, &env);
     let said = lastline(r.out.trim_end_matches('\n')).to_string();
     Ok(match r.rc {
         0 => None,
@@ -78,6 +82,17 @@ fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<
             last(&r)
         )),
     })
+}
+
+/// Why HEAD's checks cannot stand for a landing on MAIN, None when HEAD holds MAIN. Forgejo runs a PR's checks on its
+/// head alone, not merged with its base, so green checks on a head behind main prove nothing about the tree that lands.
+/// Why: public #7589 landed on #877's checks from seven hours before; merged with private main, #877 went red on five
+/// checks and could not follow, so private main stayed red for three hours and every private PR with it (ar-13057).
+// gate: none
+fn behind(t: &Trees, head: &str, main: &str) -> Option<String> {
+    let rows = t.path("priv");
+    let holds = git_ok(&["-C", &rows, "merge-base", "--is-ancestor", main, head]);
+    (!holds).then(|| format!("its head {} does not hold private main {}, so its checks do not show it lands on main; merge private main into it, push, and wait for its checks", cut(head), cut(main)))
 }
 
 /// Why THEM's checks on HEAD are not green, None when they are.

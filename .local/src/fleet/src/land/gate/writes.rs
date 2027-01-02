@@ -212,6 +212,7 @@ impl Ctx {
         flags.extend(
             [
                 ("--queue", m.queue),
+                ("--first", m.first),
                 ("--cross", m.cross),
                 ("--admin", m.admin),
             ]
@@ -298,9 +299,9 @@ impl Ctx {
         )
     }
 
-    /// The protected-file gate on the PR OF, as A names it, with each of ENV set while it runs: its line on stdout,
+    /// The protected-file gate on the PR A names, with each of ENV set while it runs: its line on stdout,
     /// exit 0, 3 (the human's turn) or 1.
-    pub fn protected_gate(&self, of: Of, a: &Ask, env: &[(&'static str, &str)]) -> Ran {
+    pub fn protected_gate(&self, a: &Ask, env: &[(&'static str, &str)]) -> Ran {
         let flags = [
             "--base",
             a.base,
@@ -313,7 +314,7 @@ impl Ctx {
             "--list",
             a.list,
         ];
-        let call = self.write(Some(of), ("protected-gate", &flags, &[]), || {
+        let call = self.write(Some(a.of), ("protected-gate", &flags, &[]), || {
             protected::answer(a)
         });
         caught(env.iter().fold(call, |c, (k, v)| c.env(k, v)).run())

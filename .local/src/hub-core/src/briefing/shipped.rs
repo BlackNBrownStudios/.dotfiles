@@ -301,7 +301,7 @@ pub(super) fn builds(i: &Inputs) -> Vec<String> {
                             r.project,
                             r.channel,
                             d.version,
-                            clock(d.at)
+                            local_clock(d.at)
                         ),
                         ITEM_MAX,
                     ));
@@ -345,13 +345,12 @@ pub(super) fn builds(i: &Inputs) -> Vec<String> {
         ));
     }
     if !green.is_empty() {
-        out.push(cap(
-            &format!("Nightlies green: {}.", names(&green, 4)),
-            ITEM_MAX,
-        ));
+        let line = format!("Nightlies green: {}.", names(&green, 4));
+        out.push(cap(&line, ITEM_MAX));
     }
     if out.is_empty() {
-        out.push(format!("No release changes since {}.", clock(i.since)));
+        let since = local_clock(i.since);
+        out.push(format!("No release changes since {since}."));
     }
     out
 }

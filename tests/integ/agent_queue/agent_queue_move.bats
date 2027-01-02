@@ -22,20 +22,24 @@ load 'common'
   assert_called "ptask game --owner agent tag --add after/gm-7 gm-8"
   # The gates go on while the row is still started.
   [ "$(grep -n 'tag --add after/gm-9' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" -lt "$(grep -n 'unstart gm-7' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" ]
-  # An after: on an item with no row has no board form: the return is refused and nothing closes.
+  # An after: on an item with no row goes back as that item's slug, which the gate reads (ar-12084).
   "$AQ" add --project game --running --from shepherd --slug norow "no row" >/dev/null
   legacy behind "after: norow" --project game --from shepherd "behind"
   "$AQ" set behind row=game:gm-6 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" return behind --class hand --why "back"
-  assert_failure
-  assert_output --partial "cannot return behind: it waits on norow, which has no board row"
-  [ -n "$(item queued behind)" ]
-  # Returning norow takes behind with it: norow closes here, so behind's row waits on nothing.
+  assert_success
+  assert_called "ptask game --owner agent tag --add after/norow gm-6"
+  run "$AQ" gate after/norow
+  assert_output --partial "after norow (open)"
+  # Returning norow takes the item after it along: norow closes here, so that one's row waits on nothing.
+  legacy behind2 "after: norow" --project game --from shepherd "behind it too"
+  "$AQ" set behind2 row=game:gm-4 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" return norow --class hand --why "back"
   assert_success
-  assert_called "ptask game --owner agent unstart gm-6"
-  [ -z "$(grep "tag .*gm-6" "$NOTES_FIXTURE/calls.log")" ]
+  assert_called "ptask game --owner agent unstart gm-4"
+  [ -z "$(grep "tag .*gm-4" "$NOTES_FIXTURE/calls.log")" ]
   # --drop closes the rows, so it writes no gate.
   : > "$NOTES_FIXTURE/calls.log"
   legacy dg "tags: rbw:infra/y" --project game --from shepherd "dropped"
@@ -271,12 +275,12 @@ load 'common'
   assert_equal "$(field "$(done_item s5)" end_reason)" ""
 }
 
-@test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
+@test "requeue --hold returns a paused item to its row and is not a model redo (ar-613, ar-12092)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
   "$AQ" add --project game --running --slug forms --tags "ui" "fill the store forms" >/dev/null
-  "$AQ" set forms "lane_run=r-forms" row=game:gm-4 >/dev/null
+  "$AQ" set forms "lane_run=r-forms" row=game:gm-4 open_pr=o/game#42 >/dev/null
   run "$AQ" requeue forms --hold "../x"
   assert_failure
   run "$AQ" requeue forms
@@ -285,23 +289,39 @@ load 'common'
   run "$AQ" requeue forms --hold mac-desktop
   assert_failure; assert_output --partial "claim it"
   "$REPO_ROOT/.local/bin/agent-hold" claim mac-desktop --by other "steam forms" >/dev/null
-  # The wait is the item's own: with no board row it waits in queued/ on its hold: tag.
+  # The shared selection returns this paused item to its row with its hold, from the item's own session too.
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" requeue forms --hold mac-desktop
+  AGENT_QUEUE_ITEM=forms run "$AQ" requeue forms --hold mac-desktop
   assert_success
-  f="$(item queued forms)"
-  [ -n "$f" ] || fail "forms is not queued"
+  assert_output --partial "it waits on its board row"
+  f="$(done_item forms)"
+  [ "$(field "$f" end_reason)" = returned ]
   [ "$(field "$f" tags)" = "ui hold/mac-desktop" ]
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-forms.md 2>/dev/null)" ] || fail "forms closed instead of waiting"
-  # No board gate, and the model is not charged a redo.
-  assert_not_called "tag --add hold/"
-  # Its row goes back to Next up: the move runs in a subshell, and its mark still reaches the row.
+  [ "$(field "$f" open_pr)" = "o/game#42" ]
+  assert_called "tag --add hold/mac-desktop gm-4"
+  # The row mark still reaches the row, and the model is not charged a redo.
   assert_called "ptask game --owner agent start gm-4"
   run grep '^model-lane' "$NOTES_FIXTURE/calls.log"
   assert_failure
+  # NEGATIVE CONTROL: a machine-filed item with no row cannot return, so it waits in queued/.
+  "$AQ" add --project game --running --slug norow "fix(menu): finish the credits page" >/dev/null
+  "$AQ" set norow row= from=auto:plans >/dev/null
+  run "$AQ" requeue norow --hold mac-desktop
+  assert_success
+  assert_output --partial "it waits in the queue"
+  [ -n "$(item queued norow)" ] || fail "norow is not queued"
+  # A board write that fails after the item closes stays an error.
+  "$AQ" add --project game --running --slug broken "fix(audio): repair the mixer" >/dev/null
+  "$AQ" set broken row=game:gm-5 from=board:game:gm-5 >/dev/null
+  printf '#!/usr/bin/env bash\necho "notes $*" >> "$NOTES_FIXTURE/calls.log"\ncase "$*" in *" tag "*) exit 1 ;; esac\n' > "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  AGENT_QUEUE_ITEM=broken run "$AQ" requeue broken --hold mac-desktop
+  assert_failure
+  assert_output --partial "did not take its gates"
+  [ "$(field "$(done_item broken)" end_reason)" = returned ]
 }
 
-@test "requeue --hold of a hand-queued item with no board row files no row and waits in queued/ (ar-4237)" {
+@test "requeue --hold files a row for a hand item when the shared selection allows it (ar-4237, ar-12092)" {
   story_notes
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   # The row write is refused at add (a failed notes), so the item starts with none.
@@ -313,11 +333,11 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" requeue hand --hold mac-desktop
   assert_success
-  assert_not_called "ptask level --owner agent add"
-  f="$(item queued hand)"
-  [ -n "$f" ] || fail "hand is not queued"
+  assert_called "ptask level --owner agent add"
+  assert_called "hold/mac-desktop"
+  f="$(done_item hand)"
+  [ "$(field "$f" end_reason)" = returned ]
   [ "$(field "$f" tags)" = hold/mac-desktop ]
-  [ -z "$(field "$f" row)" ] || fail "a requeue filed a row"
 }
 
 @test "one waiter per release: the best desk class starts, the rest wait behind it, desk:auth only while the human is here" {
@@ -411,14 +431,14 @@ load 'common'
   assert_failure; assert_output --partial "usage"
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue forms --hold mac-desktop --class legal >/dev/null
-  assert_not_called "tag --add hold/"
-  [ "$(field "$(item queued forms)" tags)" = "hold/mac-desktop desk:legal" ]
+  assert_called "tag --add hold/mac-desktop --add desk/legal gm-9"
+  [ "$(field "$(done_item forms)" tags)" = "hold/mac-desktop desk:legal" ]
   # One class per item: a --class replaces the one it had.
   "$AQ" add --project game --running --slug legal --tags desk:legal "sign the terms" >/dev/null
   "$AQ" set legal row=game:gm-8 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue legal --hold mac-desktop --class auth >/dev/null
-  [ "$(field "$(item queued legal)" tags)" = "hold/mac-desktop desk:auth" ]
+  [ "$(field "$(done_item legal)" tags)" = "hold/mac-desktop desk:auth" ]
 }
 
 # ar-900: reap failed a live item on one agent-panel read, and the shepherd had to mv its file back by hand.
@@ -646,7 +666,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ "$(field "$f" account)" = main ]
 }
 
-@test "a move reports the outcome of the item's model-lane run with its cause: ok, failed, redo on a requeue, unrated on a cancel" {
+@test "a move reports the outcome of the item's model-lane run with its cause: ok, failed, redo on a requeue, unrated on a cancel; a close ok rates the run that built its PR too" {
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
   for s in ok fl rq cx; do "$AQ" add --project game --running --slug "$s" "$s" >/dev/null; "$AQ" set "$s" "lane_run=r-$s" >/dev/null; done
@@ -661,6 +681,29 @@ notes --profile bnb ptask game --owner agent run gm-9"
   assert_output $'model-lane outcome r-ok ok --cause close\nmodel-lane outcome r-fl failed --why its PR was closed unmerged --cause close\nmodel-lane outcome r-rq redo --cause requeue\nmodel-lane outcome r-cx unrated --cause cancel'
   # The requeued item's next start logs a run of its own.
   [ -z "$(field "$(item queued rq)" lane_run)" ]
+  # ar-13463: a PR-only run is rated ok when its lander lands its PR, not when the PR needed a fix. Each
+  # item's builder opens its PR #7 and ends; a requeue hands the PR on, and the next run lands it.
+  for s in green red; do
+    "$AQ" add --project game --running --slug "$s" "$s" >/dev/null
+    AQ_PR_PROVEN=1 "$AQ" set "$s" "lane_run=b-$s" "pr=o/$s#7" >/dev/null
+    "$AQ" move "$s" review >/dev/null
+    "$AQ" move "$s" queued --cause land >/dev/null
+    assert_equal "$(field "$(item queued "$s")" built_run)" "b-$s o/$s#7"
+    "$AQ" move "$s" running >/dev/null
+    "$AQ" set "$s" "lane_run=l-$s" >/dev/null
+  done
+  # NEGATIVE CONTROL: red's PR went red under its lander and a fix-ci run landed it.
+  "$AQ" move red queued --cause fix-ci >/dev/null
+  assert_equal "$(field "$(item queued red)" built_run)" ''
+  "$AQ" move red running >/dev/null
+  "$AQ" set red lane_run=f-red >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  for s in green red; do
+    AQ_PR_PROVEN=1 "$AQ" set "$s" merged=0123456789abcdef0123456789abcdef01234567 >/dev/null
+    "$AQ" move "$s" done --status ok >/dev/null
+  done
+  run grep '^model-lane' "$NOTES_FIXTURE/calls.log"
+  assert_output $'model-lane outcome l-green ok --cause close\nmodel-lane outcome b-green ok --cause close\nmodel-lane outcome f-red ok --cause close'
 }
 
 @test "move --end records why a run ended; a run that ended outside the model files unrated, that end its cause, on a close or a requeue; timeout and stopped still rate" {
@@ -942,7 +985,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   "$AQ" add --project game --running --slug m "m" >/dev/null; "$AQ" set m lane_run=r1 >/dev/null
   run "$AQ" move m done --status ok
   assert_success
-  assert_output --partial 'model-lane outcome r1 ok --cause close failed'
+  assert_output --partial 'model-lane outcome r1 ok --cause close failed: exit status: 1'
   [ -f "$(ls "$AGENT_QUEUE_DIR"/done/*/*-m.md)" ]
 }
 
@@ -1029,7 +1072,8 @@ notes --profile bnb ptask game --owner agent run gm-9"
   "$AQ" move w1 review
   [ ! -e "$wake" ] || fail "a set or a move to running or review wrote a wake"
   "$AQ" move w1 done --status ok
-  grep -q 'item-moved w1' "$wake" || fail "a close wrote no wake"
+  # the ok close asks for a pull of the rows gated #after/w1, and that ask is the wake's last word (ar-12084)
+  grep -q 'asked: pull w1$' "$wake" || fail "a close wrote no wake: $(cat "$wake" 2>/dev/null)"
   # What the queue asks for wakes a kick too, after its event is written, so that kick finds it.
   "$AQ" add --project game --mode plan --slug p1 "p1"
   grep -q 'asked: start p1$' "$wake" || fail "a start asked for wrote no wake: $(cat "$wake")"
@@ -1063,7 +1107,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ ! -s "$runs" ] || fail "an add went to the holder before its store has it: $(cat "$runs")"
   "$AQ" move w1 done --status ok
   run cat "$runs"
-  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=60 .*/fleet-host-run hub bash -c .*dispatch_wake_worker.* dispatch-wake wk [0-9]+ wk: item-moved w1$'
+  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=60 .*/fleet-host-run hub agent-core dispatch-wake worker wk [0-9]+ wk: item-moved w1$'
   local at
   at=$(awk '{ print $(NF - 3) }' "$runs")
   [ "$at" -ge "$(tail -n 1 "$NOTES_FIXTURE/recorded")" ] || fail "the mark $at is before the close's record line"

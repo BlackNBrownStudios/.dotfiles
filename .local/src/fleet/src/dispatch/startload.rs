@@ -2,7 +2,7 @@
 //! resume, and the close of one whose PR has already merged.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR --host-secs S [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits), 6 a run of its own is live, 7 a hold is pending (startrun.rs load_item)
+//! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR --host-secs S [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits) or the human approved its open PR at its head, which lands headless, 6 a run of its own is live, 7 a hold is pending (startrun.rs load_item)
 //! start-merged --watch-wait S [--held WHY] SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy, 4 a headless agent-land records it or it is held unrecorded (landed.rs queued_merged)
 //! pr-owner-drop SLUG [FIELD=]... < item   drop own_parked_pr's stamps and the fields named; exit is agent-queue set's (adopt.sh pr_owner_drop)
 //!
@@ -77,7 +77,7 @@ pub(super) struct Runs<'a> {
     pub run_types: &'a str,
     pub threads: &'a Path,
     pub proc: &'a Path,
-    /// The bound of a worker's live read (fleet-hosts.sh `_FH_PANEL_SECS`).
+    /// The bound of a worker's live read (hosts.rs `PANEL_SECS`).
     pub host_secs: &'a str,
 }
 
@@ -182,10 +182,32 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<Valu
         let why = format!("{slug} {why}; it stays queued until that run ends");
         return Err(super::claude_start::refuse(LIVE, &why));
     }
-    if let Some(head) = pr_head(&waited(&it), &line) {
+    let head = pr_head(&waited(&it), &line);
+    if let Some(rc) = head.as_deref().and_then(|h| approved_landing(slug, &it, h)) {
+        return Err(rc);
+    }
+    if let Some(head) = head {
         it.put("pr_head", Value::Str(head));
     }
     Ok(it)
+}
+
+/// A yes on the item's merge ask at the head its open PR is at now (brief::merge_approved) is the whole of
+/// what is left: the PR lands by a headless agent-land pinned to that head, and no session starts. Exit 4,
+/// which leaves the item queued for agent-land to record. A head pushed after the yes is not approved, so a
+/// session starts as before, and agent-land refuses one pushed after this read (`--head`). Why: a yes
+/// started a fresh session just to land the PR (ar-12395).
+fn approved_landing(slug: &str, it: &Value, pr_head: &str) -> Option<i32> {
+    let (pr, head) = pr_head.split_once(' ')?;
+    let id = super::brief::merge_approved(it, head)?;
+    let h = super::mergeask::short(head);
+    match headless::headless_land(slug, it, pr, head, &UNGATED) {
+        Land::Taken(_) => Some(super::claude_start::refuse(
+            MERGED,
+            &format!("{slug} not started: the human approved PR {pr} at {h} (ask {id}), so it lands headless"),
+        )),
+        Land::Not => None,
+    }
 }
 
 /// `<pr> <head>`: the head its forge reads now of the one open PR the item waits on, which the brief
@@ -316,7 +338,7 @@ impl Runs<'_> {
     }
 
     /// Why the item may still be live on the host its last run was on (`ran_on:`, kept by the requeue),
-    /// asked there over fleet-host-run as reap asks a worker (settle.sh host_claude_live). A host that
+    /// asked there over fleet-host-run as reap asks a worker (hostlive.rs host_claudes). A host that
     /// answers live holds the item; any other answer lets the start go on, said when it is not a plain
     /// none-live: a read that fails (ssh lost, past its bound, an unreadable registry, no /proc or
     /// agent-core) may fail on every pass, and a hold on it would keep the item queued with no run
@@ -328,12 +350,11 @@ impl Runs<'_> {
         if host.is_empty() || host == crate::hosts::this_host() || ids.is_empty() {
             return None;
         }
-        match super::hostlive::host_claude_live(&host, &ids, self.host_secs) {
-            0 => Some(format!(
-                "is still live in a Claude conversation on {host}, where it last ran"
-            )),
-            1 => None,
-            rc => {
+        match super::hostlive::host_claudes(&host, self.host_secs) {
+            Ok(live) => ids.iter().any(|id| live.iter().any(|l| l == id)).then(|| {
+                format!("is still live in a Claude conversation on {host}, where it last ran")
+            }),
+            Err(rc) => {
                 say(TOOL, &format!("start: {host}, where {} last ran, could not say whether its run lives (exit {rc}), so it starts", key_text(it, "slug")));
                 None
             }
@@ -372,6 +393,13 @@ const UNGATED: Held<'static> = Held {
 /// reap_stuck's title for a merged PR agent-land never recorded, which the reap's unstuck case matches (settle_state.rs).
 pub(super) const MERGE_UNRECORDED: &str = "agent-land never recorded its merge";
 
+/// The title a merged PR agent-land never recorded is held under, queued or in review: one text, since the stuck marker's
+/// clock (reap_stuck) and the hourly start again (headless.rs land_merged) both read it.
+pub(super) fn unrecorded(slug: &str, pr: &str) -> String {
+    let (repo, n) = split_ref(pr);
+    format!("chore(land): PR {pr} merged and {MERGE_UNRECORDED}, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land {n} --repo {repo} --item {slug} to record them, or close the item")
+}
+
 /// A partial that holds a fix or land try, own_parked_pr's stamp on a PR while it was open.
 fn stale_try(it: &Value) -> bool {
     let set = |k: &str| !key_text(it, k).is_empty();
@@ -393,8 +421,8 @@ fn waited(it: &Value) -> Value {
 /// A queued item whose `pr:` its forge reads MERGED, with a merge commit (`line` is its PR_STATE when
 /// the caller already read it), is done ok with that PR and merge recorded, and its row closes on
 /// merge proof, a row handed back while the item was held too. The reap calls it for a queued item held
-/// from starting, its `pr:` the union of `pr:` and `open_pr:`. A validate item, which reviews its
-/// author's PR, is never closed by it. Why: an item on a PR another session had already merged started a session that
+/// from starting, its `pr:` the union of `pr:` and `open_pr:`. A queued validate item closes moot when
+/// its `review_pr:` merged; its author's `pr:` is not its own work. Why: an item on a PR another session had already merged started a session that
 /// found nothing to do (#2539).
 ///
 /// A PR that is open, closed unmerged, unreadable or has no merge commit lets the start go on, and so
@@ -420,9 +448,12 @@ pub(super) fn start_merged(
     wait: &str,
     held: &Held,
 ) -> Merged {
+    if tagged(it, "validate") {
+        return merged_review(slug, it);
+    }
     let pr = key_text(it, "pr");
     // A red item reap requeued because its merged fix did not hold (red_retried) starts for a new fix.
-    if pr.is_empty() || tagged(it, "validate") || red_retried(it) {
+    if pr.is_empty() || red_retried(it) {
         return Merged::GoOn;
     }
     let read = match line {
@@ -451,6 +482,35 @@ pub(super) fn start_merged(
         return Merged::GoOn;
     }
     close_merged(slug, it, &pr, &oid, wait)
+}
+
+/// A verdict cannot be posted after merge, so the queued review has no work left. Read review_pr
+/// itself: a caller's cached line describes pr, which can name different work.
+fn merged_review(slug: &str, it: &Value) -> Merged {
+    let pr = key_text(it, "review_pr");
+    if key_text(it, "state") != "queued" || pr.is_empty() {
+        return Merged::GoOn;
+    }
+    let read = closers::pr_line(&pr, &key_text(it, "project"), "state,mergeCommit", ".");
+    if !read.is_ok_and(|line| closers::state_of(&line).0 == "MERGED") {
+        return Merged::GoOn;
+    }
+    if !closers::own_record(slug, it) {
+        return Merged::Busy;
+    }
+    let why = format!("review PR {pr} already merged; no verdict can be posted");
+    let rc = sys::queue_quiet(sys::queue(&["drop", slug, "--as", "moot", "--why", &why]));
+    if rc != 0 {
+        sys::logline(&format!(
+            "start: queue item {slug} not started: {why}; moot close refused (exit {rc})"
+        ));
+        return Merged::Busy;
+    }
+    sys::logline(&format!(
+        "start: queue item {slug} not started: {why}; closed moot"
+    ));
+    super::claude_start::refuse(0, &format!("{slug} not started: {why}; closed moot"));
+    Merged::Closed(sys::show(slug).unwrap_or(Value::Null), Did::Nothing)
 }
 
 /// start_merged's close of an item whose PR agent-land cannot take, or one held: `merged:` recorded, then done ok
@@ -488,25 +548,25 @@ fn close_merged(slug: &str, it: &Value, pr: &str, oid: &str, wait: &str) -> Merg
 
 /// start_merged's PR at merge commit OID, handed to a headless agent-land that records it and closes the item: Landing
 /// while that run is live or waits on its gate. A run at OID that ended without closing it (its stamp was on OID before
-/// this call) holds the item on an ask (reap_stuck, kept queued), as merged_handoff in lib/settle.sh holds a handed-off
-/// one, so a step agent-land would file is never dropped by a close that skips it. A start that failed (no stamp on OID
+/// this call) is started again hourly (land_merged), the item held stuck meanwhile and then on an ask (reap_stuck, kept
+/// queued), as merged_handoff holds a handed-off one, so a step agent-land would file is never dropped by a close that skips it. A start that failed (no stamp on OID
 /// before) is tried again next pass; one whose systemd-run failed after its stamp reads as ended then, and reap_stuck
 /// asks only once it has stood DISPATCH_ORPHAN_HOURS.
 fn landed_merged(slug: &str, it: &Value, pr: &str, oid: &str, held: &Held) -> Merged {
     let oid = oid.split_whitespace().last().unwrap_or(oid);
     let tried = key_text(it, "headless_land").split_whitespace().next() == Some(oid);
-    if let Land::Taken(said) = headless::headless_land(slug, it, pr, oid, held) {
+    let title = unrecorded(slug, pr);
+    if let Land::Taken(said) = headless::land_merged(slug, it, (pr, oid), held, &title) {
         return Merged::Landing(said);
     }
     if !tried {
         return Merged::Landing(None);
     }
-    let (repo, n) = split_ref(pr);
     let said = reap_stuck(
         slug,
         it,
         &format!("queue item {slug} held, not closed: PR {pr} merged and {MERGE_UNRECORDED}"),
-        &format!("chore(land): PR {pr} merged and {MERGE_UNRECORDED}, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land {n} --repo {repo} --item {slug} to record them, or close the item"),
+        &title,
         true,
     );
     Merged::Landing(said)
@@ -636,6 +696,102 @@ mod tests {
         }
     }
 
+    fn review_world(line: &str, rc: i32) -> (fleet_base::test_util::calls::Script, Value) {
+        let s = fleet_base::test_util::calls::Script::new();
+        let it = v(
+            r#"{"slug":"x","file":"f","state":"queued","project":"p","tags":"validate","after":"author","review_pr":"o/r#7","pr":"o/other#8"}"#,
+        );
+        s.ok("agent-core forge dir", "/r/p")
+            .on("agent-core forge view o/r#7", rc, "{}", "")
+            .ok("agent-core pr-ci line", line)
+            .ok("agent-queue show x --json", &it.to_json())
+            .ok(
+                "agent-queue show x --json",
+                r#"{"state":"done","status":"cancelled","cancel_as":"moot"}"#,
+            )
+            .ok("agent-queue drop x --as moot --why", "")
+            .ok("logger", "");
+        (s, it)
+    }
+
+    #[test]
+    fn a_queued_validate_item_whose_review_pr_merged_closes_moot_before_any_session_starts() {
+        let (s, it) = review_world("MERGED abc", 0);
+        let runs = Runs {
+            harnesses: "",
+            run_types: "",
+            threads: Path::new("/nonexistent"),
+            proc: Path::new("/nonexistent"),
+            host_secs: "0",
+        };
+        assert!(
+            matches!(fresh_load("x", it, "0", &runs), Err(MERGED)),
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("agent-queue drop x --as moot --why review PR o/r#7 already merged"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        for absent in [
+            "wt new",
+            "claude",
+            "systemd-run",
+            "agent-queue move",
+            "agent-queue set author",
+            "agent-core forge view o/other#8",
+        ] {
+            assert_eq!(s.count(absent), 0, "{absent}: {:?}", s.log());
+        }
+    }
+
+    #[test]
+    fn only_a_confirmed_merge_of_a_queued_items_review_pr_cancels_the_review() {
+        for (line, rc) in [("OPEN -", 0), ("CLOSED -", 0), ("", 0), ("MERGED abc", 1)] {
+            let (s, it) = review_world(line, rc);
+            assert!(
+                matches!(
+                    start_merged("x", &it, Some("MERGED other"), "0", &UNGATED),
+                    Merged::GoOn
+                ),
+                "{line}: {:?}",
+                s.log()
+            );
+            assert_eq!(s.count("agent-queue drop"), 0, "{:?}", s.log());
+        }
+        for (key, value) in [("review_pr", ""), ("state", "running"), ("state", "review")] {
+            let (s, mut it) = review_world("MERGED abc", 0);
+            it.put(key, Value::Str(value.into()));
+            assert!(matches!(
+                start_merged("x", &it, Some("MERGED other"), "0", &UNGATED),
+                Merged::GoOn
+            ));
+            assert_eq!(s.count("agent-queue drop"), 0, "{:?}", s.log());
+            assert_eq!(s.count("agent-core forge view"), 0, "{:?}", s.log());
+        }
+    }
+
+    #[test]
+    fn a_refused_moot_close_of_a_merged_review_does_not_allow_a_start() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.on("agent-queue drop", 75, "", "busy");
+        s.ok("agent-core forge dir", "/r/p")
+            .ok("agent-core forge view", "{}")
+            .ok("agent-core pr-ci line", "MERGED abc")
+            .ok("agent-queue show x --json", r#"{"file":"f"}"#)
+            .ok("logger", "");
+        let it = v(r#"{"file":"f","state":"queued","tags":"validate","review_pr":"o/r#7"}"#);
+        assert!(
+            matches!(start_merged("x", &it, None, "0", &UNGATED), Merged::Busy),
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(s.count("agent-queue drop"), 1, "{:?}", s.log());
+        assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
+    }
+
     /// A queued item x whose one PR o/r#7 the queue merged at abc, read under a script that answers its queue record and
     /// forge: REF_FORGE is ref-forge's exit (1 GitHub, 0 Forgejo), RUN systemd-run's.
     fn merged_world(ref_forge: i32, run: i32) -> (fleet_base::test_util::calls::Script, Value) {
@@ -756,6 +912,26 @@ mod tests {
         }
         assert_eq!(pr_head(&v(r#"{"pr":"o/a#1 o/b#2"}"#), line), None);
         assert_eq!(pr_head(&v("{}"), line), None);
+    }
+
+    /// No merge ask, or one at another head (a push after the yes), starts the session as before: neither reads an
+    /// answer or starts a landing (ar-12395).
+    #[test]
+    fn a_merge_ask_at_another_head_lands_nothing_headless() {
+        for it in [
+            r#"{"pr":"o/a#1"}"#,
+            r#"{"pr":"o/a#1","merge_ask":"a1 abc"}"#,
+        ] {
+            assert_eq!(
+                approved_landing("x", &v(it), "o/a#1 f2eda43f"),
+                None,
+                "{it}"
+            );
+        }
+        assert_eq!(
+            approved_landing("x", &v(r#"{"merge_ask":"a1 abc"}"#), "abc"),
+            None
+        );
     }
 
     #[test]

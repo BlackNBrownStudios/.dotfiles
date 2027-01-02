@@ -1,6 +1,6 @@
-//! Whether a new row overlaps work a live agent-queue item holds (ar-7421): two sessions that
-//! filed the same work in other words (ar-7418 against ar-7410..ar-7412, 2026-12-02) ran it twice.
-//! The filer reports the overlap and the queue acts on it (agent-queue `add`); nothing here refuses.
+//! Whether a new row overlaps work a live agent-queue item holds: two sessions that file the same
+//! work in other words would run it twice. The filer reports the overlap and the queue acts on it
+//! (agent-queue `add`); nothing here refuses.
 
 use super::*;
 
@@ -10,12 +10,12 @@ pub(crate) const QUEUE_BIN: &str = "agent-queue";
 /// The agent-queue a close asks whether a live item holds a parent ([`super::close_spent_parents`]):
 /// [`QUEUE_BIN`], and in a test the stand-in its thread set ([`QUEUE`]), none by default.
 #[cfg(not(test))]
-pub(super) fn queue_bin() -> String {
+pub(crate) fn queue_bin() -> String {
     QUEUE_BIN.to_string()
 }
 
 #[cfg(test)]
-pub(super) fn queue_bin() -> String {
+pub(crate) fn queue_bin() -> String {
     QUEUE.with(|q| q.borrow().clone())
 }
 
@@ -55,7 +55,7 @@ fn bare_names(line: &str) -> Words {
 
 /// The repo a row's work lands in, from the `(<repo> PR)` a plan phase's title carries (`(platform
 /// PR)`, `(unity-core-playground PR)`), lower-cased; none when the title names no PR. Plans for two
-/// repos share most title words (platform and ucp copy-stock-zero, ar-8658), and a plain repo name
+/// repos share most title words (platform and ucp copy-stock-zero), and a plain repo name
 /// like `platform` is no [`names`] unit, so the repo is read here: the last word before `PR` in the last such
 /// group, so `(the platform PR)` reads as `platform`. A row naming no repo is never told apart by this.
 fn target_repo(line: &str) -> Option<String> {
@@ -102,7 +102,7 @@ pub(super) fn candidates(content: &str, text: &str) -> Vec<(usize, String)> {
 
 /// `<bin> <args>` run once: its exit code and stdout when the code is one of `ok`, else why not
 /// (the last line of its stderr, or why it could not start). Every question notes asks agent-queue.
-pub(super) fn ask_queue(bin: &str, args: &[String], ok: &[i32]) -> Result<(i32, String)> {
+pub(crate) fn ask_queue(bin: &str, args: &[String], ok: &[i32]) -> Result<(i32, String)> {
     let out = fleet_base::output(std::process::Command::new(bin).args(args))?;
     match out.status.code().filter(|c| ok.contains(c)) {
         Some(c) => Ok((c, String::from_utf8_lossy(&out.stdout).into_owned())),
@@ -187,7 +187,7 @@ mod tests {
         let hits = candidates(&board(&PHASES), text);
         assert_eq!(hits.first().map(|h| h.1.as_str()), Some("ar-7411"));
         assert!(hits.iter().all(|h| h.1 != "ar-7410"), "{hits:?}");
-        // An ordinal is a twin's name (ar-9798) but no phase marker here: the next pass still overlaps.
+        // An ordinal is a twin's name but no phase marker here: the next pass still overlaps.
         let rows = ["- [/] chore(usage): usage-cleanup pass 9: run the usage-cleanup skill on the baseline <!-- id:ar-8266 -->"];
         let text =
             "chore(usage): usage-cleanup pass 10: run the usage-cleanup skill on the baseline";

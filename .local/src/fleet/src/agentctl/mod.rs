@@ -91,7 +91,7 @@ impl Env {
         self.state_dir.join(name).join(file)
     }
 
-    /// The runner's verdict file, written by proof_report.
+    /// The runner's verdict file, written by `agent-core proof`.
     pub(crate) fn outcome_file(&self, name: &str) -> PathBuf {
         self.state(name, "last-outcome")
     }
@@ -143,8 +143,7 @@ pub(crate) fn read_trim(p: &Path) -> Option<String> {
 
 /// The bash `die`: the message behind `agentctl: ` on stderr, exit 1.
 pub(crate) fn die(msg: &str) -> i32 {
-    eprintln!("agentctl: {msg}");
-    1
+    crate::die("agentctl", 1, msg)
 }
 
 /// Each runner whose name starts with `prefix` and whether it is on, by name. One whose conf is invalid

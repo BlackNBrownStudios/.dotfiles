@@ -18,12 +18,9 @@
 WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
 
 # The rules (interval grammar, staleness, trip level, red lines, quarantine cover) are fleet-bench's
-# (src/bench/watch.rs); each function here is one call, by the binary beside this lib, so a reader
-# on any machine runs the one build dotfiles-autopull keeps. A test's false is status 1; a call that
-# failed (no build, or one that predates the op) is status 2, said on stderr, so a reader can tell
-# "not stale" from "could not read". A reader keeps the three apart (ar-8863): 2 is UNKNOWN, never fresh,
-# unquarantined or normal (fleet-bench health reads
-# UNKNOWN as ERROR), so `watch_x && flag=...` alone is wrong for a reader.
+# (src/bench/watch.rs); watch_uncovered is one call, by the binary beside this lib, so a reader
+# on any machine runs the one build dotfiles-autopull keeps. A call that failed (no build, or one that
+# predates the op) is status 2, said on stderr, so a reader can tell "all covered" from "could not read" (ar-8863).
 _WATCH_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-bench"
 _watch_store() {
   local rc=0
@@ -33,11 +30,6 @@ _watch_store() {
   return 2
 }
 
-# watch_is_stale <manifest> <lastrun-epoch> [now] -> exit 0 when the last poll is older than three
-# poll intervals (`interval:`, watch-companion-loop's grammar and 300s default). A missing or
-# non-numeric lastrun is NOT stale: the watch was never polled, and its state says so.
-watch_is_stale() { _watch_store watch-stale "$1" "${2:-}" "${3:-}"; }
-
 # A quarantine is one record for the whole fleet, in the store every machine clones (`~/.agent`,
 # store-sync), never beside a machine's watch state: Sentinel runs on whichever machine holds the
 # fleet lease, and a copy kept on the old holder was lost at each handover (ar-7628).
@@ -46,9 +38,7 @@ watch_is_stale() { _watch_store watch-stale "$1" "${2:-}" "${3:-}"; }
 # one machine against a renewal on another stops the store's merge). watch-companion-loop writes them
 # and reads SENTINEL_QUARANTINE the same way.
 # watch_quarantine_dir -> that directory.
-# shellcheck source=agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
-watch_quarantine_dir() { local d; d="${SENTINEL_QUARANTINE:-$(store_dir quarantine)}" || return 2; printf '%s' "$d"; }
+watch_quarantine_dir() { local d; d="${SENTINEL_QUARANTINE:-$("$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-core" store dir quarantine)}" || return 2; printf '%s' "$d"; }
 
 # watch_uncovered <state dir> <name> -> each red line of the watch's evidence (<state dir>/<name>.out,
 # this machine's probe output: each RED line, else a vendor-check's worst rows, else its last line)
@@ -63,14 +53,4 @@ watch_uncovered() {
   _watch_store watch-uncovered "$1" "$2" --quarantine "$q"
 }
 
-# watch_quarantined <state dir> <name> [now] -> exit 0 while a quarantine holds: <name>.quarantine's
-# UNTIL is ahead of now and every red line the watch names now (<state dir>/<name>.out) is one it
-# covers (ar-3916). A quarantined red counts as a warning, not red; past UNTIL, or once it names a red
-# the quarantine was not taken on, it reads red again. A reading with a `source held: ` line (its probe's
-# source is stale only because a hold stops the runner that writes it, ar-11648) holds the same way.
-watch_quarantined() {
-  local q
-  q="$(watch_quarantine_dir)" || return 2   # not "not quarantined": the dir could not be read
-  _watch_store watch-quarantined "$1" "$2" "${3:-}" --quarantine "$q"
-}
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: telemetry

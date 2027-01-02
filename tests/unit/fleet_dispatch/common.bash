@@ -100,7 +100,7 @@ setup() {
   stubs_open   # to stubs_close below: nothing in between runs a stub
   agent_conf_seed
   echo false > "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.queue"   # no PR is in a merge queue unless a test says so (stubs/gh)
-  # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unpinned, fleet-hosts.sh sets FLEET_HOST to the hostname, so on razer-laptop the fixture's worker of that name read as this machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
+  # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unset, FLEET_HOST is the hostname, so on razer-laptop the fixture's worker of that name read as this machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
   # The user journal reap's oom_killed reads, a worker's or this machine's, is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
   # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
@@ -191,24 +191,22 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_PROJECT_MAP="$DISPATCH_PROJECT_MAP" AGENT_QUEUE_START=0
   # Fixtures seed the queue as dispatch's pull would; a test of the board-only rule unsets it.
   export AGENT_CALLER_FAKE='{"kind":"dispatch"}'
-  # The launch env as stow deploys it, off the LAN (getent fails), so a start reads its defaults
+  # The launch env off the LAN (getent fails), so a start reads its defaults
   # (dropped_tools) and adds no telemetry unless a test stubs getent to answer the home address (stub_on_lan).
-  mkdir -p "$HOME/.config/shared-hooks" "$HOME/.config/command-center"
+  mkdir -p "$HOME/.config/command-center"
   echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
-  ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
   # The map a start reads when no test points DISPATCH_HARNESSES elsewhere: claude's ready, as the real map states it.
   mkdir -p "$HOME/.config/agentctl"
   jq -n "{harnesses: {claude: {ready: $READY_TUI}}}" > "$HOME/.config/agentctl/harnesses.json"
   stub getent 'exit 2'
   stubs_close
   unset CLAUDE_AUTO_DROP_TOOLS
-  # The prefix every launch line starts with (agent-core telemetry launch-env, tested in claude_telemetry.bats).
+  # The prefix every launch line starts with (agent-core telemetry launch-env).
   LAUNCH_ENV=$("$REPO_ROOT/.local/bin/agent-core" telemetry launch-env "$PWD" 2>/dev/null)
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
   # capabilities.md's reader (capability_keys)
   source_untraced "$REPO_ROOT/.local/lib/capabilities.sh"
-  source_untraced "$REPO_ROOT/.local/lib/agent-store.sh"
   fd_entry_env
   # A sandboxed launch line runs claude under the built agent-core, named by its real path.
   AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")
@@ -262,7 +260,7 @@ $2"; else stub_bin "$1" "$2"; fi
   agent-ask) export AGENT_ASK="$SANDBOX/bin/agent-ask" ;;
   esac
 }
-# stub_on_lan: getent answers hp-victus with the home address in setup's command-center env, so the launch env exports telemetry.
+# stub_on_lan: getent answers hp-victus.lan with the home address in setup's command-center env, so the launch env exports telemetry.
 stub_on_lan() { stub getent "echo '10.0.0.9        STREAM hp-victus.lan'"; }
 # stub_pr_files '<body>' -- gh's PR files read (`gh api repos/<owner/repo>/pulls/<N>/files ...`, which agent-core forge's
 # `files` runs in process) runs <body> ($1 the repo, $2 the number); every other gh call gets the stub's canned answers.
@@ -609,6 +607,12 @@ walk_of() {
   echo "${f[4]}|${f[6]}"
 }
 
+# The verdicts log is the one-file path (what a test writes as a fixture) and the per-host segments in verdicts.d/ (what
+# the fleet writes, agent-core seglog): read it with verdicts_log, and replace it whole with verdicts_put or verdicts_reset.
+verdicts_log() { cat "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR"/verdicts.d/*.jsonl 2>/dev/null || true; }
+verdicts_reset() { rm -rf "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR/verdicts.d"; mkdir -p "$FLEET_DISPATCH_DIR/verdicts.d"; }
+verdicts_put() { rm -rf "$FLEET_DISPATCH_DIR/verdicts.d"; mv "$1" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
+
 # verdict <project> <lane> <key> <verdict> [size] [tier] [area] -- made under the current policy for the row's current text
 verdict() {
   mkdir -p "$FLEET_DISPATCH_DIR"
@@ -633,11 +637,11 @@ plan_fixture() {
   board_row game agent ga-6 '["plan"]' '[]'
   board_row game human gh-1 '[]' '[]'
   rule() { verdict game "$1" "$2" skip; jq -c --arg r "$3" 'if .key == "'"$2"'" then .rule = $r else . end' \
-    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
+    <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"; }
   rule agent ga-1 unclear; rule agent ga-2 design; rule agent ga-3 unclear; rule agent ga-5 unclear
   rule agent ga-7 bundle; rule human gh-1 unclear
   # ga-2 is a design skip the judge says needs a person, so it keeps the human exit
-  jq -c 'if .key == "ga-2" then .agent_only = false | .capability = "taste" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c 'if .key == "ga-2" then .agent_only = false | .capability = "taste" else . end' <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"
   verdict game agent ga-4 dispatch
   # ga-5 was edited after its verdict
   sed -i 's/row ga-5/row ga-5 now longer/' "$NOTES_FIXTURE/rows.game.agent"
@@ -652,10 +656,6 @@ plan_fixture() {
 board_workers() {
   echo '{"board": {"max_tier": 2}}' > "$DISPATCH_WORKERS"
 }
-
-# c_area <key> <feed rank>: a candidate on project game
-# bounded: a test fixture value
-c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", owner: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
 
 # task_item <slug> <session> <state> <project> <task text> -- a queue item whose task text names paths.
 # worktree_changing <name> <file>... -- a git worktree under $HOME/.worktrees that differs from its origin in those files, as its PR will list them.
@@ -773,7 +773,7 @@ dispatch_sessions() {
   jq -c '.sessions |= map(. + {by: "dispatch"})' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }
 
-# outcome: what the pass told fleet-liveness, through the real agent-proof.sh the sandbox links.
+# outcome: what the pass told fleet-liveness, through the real `agent-core proof`.
 # agentctl calls a run that says nothing STALLED.
 outcome() { cat "$HOME/.local/state/agentctl/fleet-dispatch/last-outcome" 2>/dev/null; }
 
@@ -928,7 +928,8 @@ qfield() { awk -v k="$2: " '$0 == "---" { exit } index($0, k) == 1 { print subst
 qitem() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md 2>/dev/null; }
 
 # pr_item <state> -- a board item on a gone session, its PR o/game#12 in <state> per the gh stub,
-# its row started, and the project's checkout a real clone whose origin/main holds one commit (OID).
+# its row started, and the project's checkout a real clone whose origin/main holds one commit (OID). gh runs its real
+# -q filter over pr.close.json for the read of a PR's close, which here has no comment.
 pr_item() {
   # Named o/game.git: forge_pr::pr_dir trusts a checkout only when a remote has the ref's repo name.
   git init -q --bare "$SANDBOX/o/game.git"
@@ -942,7 +943,9 @@ pr_item() {
   started_item fix-crash lab:game-agent-1 run '' 'board:game:fix crash'
   agent-queue set fix-crash pr=o/game#12 owner=agent >/dev/null
   printf '%s %s\n' "$1" "${2:-$OID}" > "$NOTES_FIXTURE/pr.state"
-  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+  echo '{"closedAt": null, "comments": []}' > "$NOTES_FIXTURE/pr.close.json"
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1
+case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
 }
 
 # fj_item <state> <status> [merge sha] -- pr_item's fix-crash on fj_checkout's Forgejo checkout. Forgejo's API
@@ -961,6 +964,7 @@ fj_checkout() {
   git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
   # merge proof reads the forgejo remote's main, as fetched; https is refused, so its fetch leaves it as set here
   git -C "$SANDBOX/repos/game" update-ref refs/remotes/forgejo/main "$OID"
+  echo '[]' > "$NOTES_FIXTURE/fj.comments"
   export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test GIT_ALLOW_PROTOCOL=file
   printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
@@ -1115,7 +1119,7 @@ units_left() {
   printf '{"slots_free":%s,"workers_free":%s}\n' "$1" "${2:-0}" > "$HEADROOM"
 }
 
-# hold_for <minutes ago> <why>: the hold agent-proof.sh keeps for fleet-dispatch.
+# hold_for <minutes ago> <why>: the hold `agent-core proof` keeps for fleet-dispatch.
 hold_for() {
   local d="$HOME/.local/state/agentctl/fleet-dispatch"; mkdir -p "$d"
   echo "$(( $(date +%s) - $1 * 60 ))" > "$d/held_since"; printf '%s' "$2" > "$d/held_why"
@@ -1315,32 +1319,6 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 
 # --- fleet workers -----------------------------------------------------------------------
 
-# both_listed <state's fleet_harnesses> <razer-laptop's> <harness-ready line> [state's host vars] -- after worker(): list
-# both machines in fleet_workers, so this one's row (FLEET_HOST) has a harness column, read by its own probe here: kit
-# claude, codex and srt, and harness-ready answering <line>. The other's probe is worker()'s ssh answer.
-both_listed() {
-  cat > "$FLEET_INVENTORY" <<EOF
-all:
-  children:
-    desktops:
-      hosts:
-        state: {${4:-}}
-    laptops:
-      hosts:
-        razer-laptop: {ansible_host: 192.0.2.26, ansible_user: kb}
-    fleet_workers:
-      vars:
-        fleet_place: true
-        fleet_repos:
-          - dest: "$SANDBOX/repos/game"
-            repo: game
-      hosts:
-        state: {fleet_harnesses: $1}
-        razer-laptop: {fleet_harnesses: $2}
-EOF
-  stub fleet-dispatch "case \$1 in kit) echo claude codex srt ;; harness-ready) echo '$3' ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
-}
-
 # worker <load cores ready mem% [conflict [notes]]> [place] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
@@ -1463,6 +1441,3 @@ provider_hold_why() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fle
 # trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests,
 # and with a harness, a ladder slot open on it (`store trainee-why`, trainee_gate.rs).
 trainee_why() { trainee_load; route_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
-
-# gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
-gateway_up() { echo '{"status":"healthy","db":"connected"}' > "$NOTES_FIXTURE/gateway"; }

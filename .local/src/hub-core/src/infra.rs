@@ -559,9 +559,8 @@ impl Infra {
     /// a feed line that changed with the stamp would read as a new alert.
     fn until(&self) -> String {
         let t = self.get("rate_reset").first().and_then(|s| s.value);
-        t.filter(|t| *t > chrono::Utc::now().timestamp() as f64)
-            .and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
-            .map(|d| format!(" until {}", d.with_timezone(&chrono::Local).format("%H:%M")))
+        t.filter(|t| *t > agent_core::now() as f64)
+            .map(|t| format!(" until {}", fleet_base::clock::local_clock(t as i64)))
             .unwrap_or_default()
     }
 
@@ -810,7 +809,7 @@ mod tests {
         i.instant
             .insert("rate_reset", one("reset", 1_765_240_539.0));
         assert_eq!(i.unread().as_deref(), Some("GitHub rate-limited"));
-        let soon = chrono::Utc::now().timestamp() as f64 + 600.0;
+        let soon = agent_core::now() as f64 + 600.0;
         i.instant.insert("rate_reset", one("reset", soon));
         assert!(i
             .unread()

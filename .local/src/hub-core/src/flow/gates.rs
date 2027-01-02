@@ -4,7 +4,8 @@
 //! draws them with its Settings drawer. The writers (a setting, a board's switch) go through the
 //! action table, reached by the hubs' controls.
 
-use crate::capacity;
+use fleet_base::clock;
+
 use crate::display::Shown;
 use crate::intake_trace::Hour;
 use crate::settings_page::ProjectRow;
@@ -40,7 +41,12 @@ pub fn hours(hours: &[Hour], errors: &[Shown]) -> Section {
     let sum = |f: fn(&Hour) -> usize| hours.iter().map(f).sum::<usize>();
     let mut parts: Vec<Part> = errors
         .iter()
-        .map(|e| Part::line(e.full(), Tone::Bad))
+        .map(|e| Part::Tiles {
+            tiles: vec![
+                crate::view::Tile::figure("Intake", crate::reading::NOT_READ, Tone::Bad)
+                    .noted(e.full()),
+            ],
+        })
         .collect();
     parts.push(Part::table(Table {
         id: HOURS_ID,
@@ -56,7 +62,7 @@ pub fn hours(hours: &[Hour], errors: &[Shown]) -> Section {
             .iter()
             .map(|h| {
                 Row::of(vec![
-                    Cell::new(&capacity::clock(h.at)),
+                    Cell::new(&clock::local_clock(h.at)),
                     figure(h.came_in, false),
                     figure(h.admitted, false),
                     figure(h.refused, true),
@@ -68,7 +74,7 @@ pub fn hours(hours: &[Hour], errors: &[Shown]) -> Section {
         empty: Some(Shown::note_kept("No hour in the intake record.")),
         ..Table::default()
     }));
-    parts.push(Part::line(COUNTED, Tone::Dim));
+    parts.push(Part::line(COUNTED, Tone::Plain));
     Section {
         id: HOURS_ID,
         head: Some(Head {
@@ -144,7 +150,12 @@ pub fn gates(
     view: Option<Summary>,
 ) -> Section {
     let part = match error {
-        Some(why) => Part::line(&format!("Projects: {}", why.full()), Tone::Bad),
+        Some(why) => Part::Tiles {
+            tiles: vec![
+                crate::view::Tile::figure("Projects", crate::reading::NOT_READ, Tone::Bad)
+                    .noted(&format!("Projects: {}", why.full())),
+            ],
+        },
         None => Part::table(boards(rows, total, view)),
     };
     Section {

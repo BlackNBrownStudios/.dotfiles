@@ -30,15 +30,6 @@ pub(super) fn batch_unit(u: &str) -> bool {
         .any(|(p, s)| u.len() >= p.len() + s.len() && u.starts_with(p) && u.ends_with(s))
 }
 
-extern "C" {
-    fn getuid() -> u32;
-}
-
-fn uid() -> u32 {
-    // SAFETY: getuid takes nothing and cannot fail.
-    unsafe { getuid() }
-}
-
 /// Why a process has no unit to lower.
 #[derive(PartialEq, Debug)]
 enum NoUnit {
@@ -81,7 +72,7 @@ fn unit_in(cgroup: &str, uid: u32) -> Result<String, NoUnit> {
 
 fn unit_of(proc_root: &Path, pid: &str) -> Result<String, NoUnit> {
     let cg = std::fs::read(proc_root.join(pid).join("cgroup")).map_err(|_| NoUnit::Gone)?;
-    unit_in(&String::from_utf8_lossy(&cg), uid())
+    unit_in(&String::from_utf8_lossy(&cg), crate::uid())
 }
 
 /// Every pid under `pid`, breadth first, from the kernel's children lists.
@@ -125,14 +116,13 @@ fn lower_unit(f: &Path, lowered: &mut String, unit: &str, what: &str) -> Result<
         format!("{lowered},{unit}")
     };
     fm_set(f, &[("lowered", lowered)])?;
-    let set = fleet_base::status(Command::new("systemctl").args([
+    let set = fleet_base::succeeds(Command::new("systemctl").args([
         "--user",
         "set-property",
         "--runtime",
         unit,
         LOW_CPU_WEIGHT,
-    ]))
-    .is_ok_and(|s| s.success());
+    ]));
     if set {
         println!("lowered: {unit} ({what})");
         return Ok(true);

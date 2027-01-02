@@ -1,14 +1,18 @@
 //! A red's family and the texts triage keeps about it, with no reads: which items are a cause's or its alert's
 //! family, the closes a red came back after (backs), the owner a loop got, the final try, a pass's row groups,
-//! the row a key is filed on, whether a live item holds a row, and the spent, held and reds files' lines.
+//! the open row an alert's new label joins, the row a key is filed on, the live items that hold a row, and the
+//! spent, held and reds files' lines.
 //! promote_run reads the queue, the board and the asks and hands them here.
 
 use super::upsert::Row;
 use super::WRITER;
 use crate::bench::findings_text::field as col;
+use crate::bench::native::reds;
+use crate::board_keys::key_cause;
+use agent_core::sheet_rows::row_id;
 use fleet_base::clock::jq_epoch;
 use fleet_base::json::{self, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The title prefix of a firing alert's red.
 pub(super) const ALERT: &str = "check(alert): ";
@@ -33,12 +37,6 @@ pub(super) fn kind(watch: bool, key: &str) -> &'static str {
 pub(super) fn alert_name(key: &str) -> Option<&str> {
     let w = key.strip_prefix(ALERT)?;
     Some(&w[..w.find(' ').unwrap_or(w.len())])
-}
-
-/// family_prefix: `check(alert): <name> ` for an alert key, the prefix every item of its family starts
-/// with, so one alert on many hosts counts its closes as one red; "" for any other key.
-pub(super) fn family_prefix(key: &str) -> String {
-    alert_name(key).map_or_else(String::new, |n| format!("{ALERT}{n} "))
 }
 
 /// `^check\(alert\): ([^ ]+) ([^ ]+)`: an alert title's name and label.
@@ -269,28 +267,53 @@ fn records(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// triage_group: one board_upsert line a cause (`key TAB text TAB priority TAB route TAB members`). Rows that
-/// share a route cause (column 5; `-` or empty is none) are one fault: the first leads, the priority is the
-/// group's highest, the route the lead's, and members each other row as `key \036 text`, joined by \037.
+/// The group of each of a pass's `rows`, as the number of the group's first row. Rows that share a route cause
+/// (column 5; `-` or empty is none) are one fault, and so is one alert name on every label it fires on: 16 bots'
+/// TraderWatchBotBlind opened 16 sessions for one cause (ar-13569).
+pub(super) fn groups(rows: &[&str]) -> Vec<usize> {
+    let mut of: Vec<usize> = Vec::new();
+    let mut by: HashMap<String, usize> = HashMap::new();
+    for (n, line) in rows.iter().enumerate() {
+        let f = cols(line);
+        let mut marks: Vec<String> = Vec::new();
+        if !matches!(col(&f, 4), "" | "-") {
+            marks.push(format!("cause {}", col(&f, 4)));
+        }
+        if let Some(a) = alert_name(col(&f, 0)) {
+            marks.push(format!("alert {a}"));
+        }
+        let met: Vec<usize> = marks.iter().filter_map(|m| by.get(m).copied()).collect();
+        let g = met.iter().copied().min().unwrap_or(n);
+        // a row whose cause and alert name are in two groups makes them one
+        for old in of.iter_mut().chain(by.values_mut()) {
+            if met.contains(old) {
+                *old = g;
+            }
+        }
+        by.extend(marks.into_iter().map(|m| (m, g)));
+        of.push(g);
+    }
+    of
+}
+
+/// triage_group: one board_upsert line a group (`key TAB text TAB priority TAB route TAB members`): its first
+/// row leads, the priority is the group's highest, the route the lead's, and members each other row as
+/// `key \036 text`, joined by \037.
 pub(super) fn group(rows: &str) -> String {
     struct G {
-        id: String,
+        id: usize,
         lead: String,
         pri: String,
         route: String,
         more: String,
     }
-    let mut groups: Vec<G> = Vec::new();
-    for (n, line) in records(rows).into_iter().enumerate() {
-        let f: Vec<&str> = line.split('\t').collect();
-        let at = |i: usize| f.get(i).copied().unwrap_or("");
-        let id = if at(4).is_empty() || at(4) == "-" {
-            format!("\u{1}{n}")
-        } else {
-            at(4).to_string()
-        };
-        match groups.iter_mut().find(|g| g.id == id) {
-            None => groups.push(G {
+    let mut out: Vec<G> = Vec::new();
+    let rows = records(rows);
+    for (line, id) in rows.iter().zip(groups(&rows)) {
+        let f = cols(line);
+        let at = |i: usize| col(&f, i);
+        match out.iter_mut().find(|g| g.id == id) {
+            None => out.push(G {
                 id,
                 lead: format!("{}\t{}", at(0), at(1)),
                 pri: at(2).to_string(),
@@ -308,50 +331,85 @@ pub(super) fn group(rows: &str) -> String {
             }
         }
     }
-    groups
-        .iter()
+    out.iter()
         .map(|g| format!("{}\t{}\t{}\t{}\n", g.lead, g.pri, g.route, g.more))
         .collect()
 }
 
-/// key_row_id: the id of the first open row fleet-bench filed with the key's cause.
-pub(super) fn key_row_id(rows: &[Row], key: &str) -> Option<String> {
-    let c = crate::board_keys::key_cause(key)?;
-    rows.iter()
-        .filter(|r| r.cause == c && r.origin == WRITER)
-        .find_map(|r| r.id().map(str::to_string))
-}
-
-/// The first `id:([a-z]+-[0-9]+)` of a raw row.
-pub(super) fn row_id(raw: &str) -> Option<&str> {
-    let mut from = 0;
-    while let Some(at) = raw[from..].find("id:").map(|a| a + from + 3) {
-        from = at;
-        let rest = &raw[at..];
-        let lower = rest
-            .find(|c: char| !c.is_ascii_lowercase())
-            .unwrap_or(rest.len());
-        let digits = rest[lower..].strip_prefix('-').map_or(0, |d| {
-            d.find(|c: char| !c.is_ascii_digit()).unwrap_or(d.len())
-        });
-        if lower > 0 && digits > 0 {
-            return Some(&rest[..lower + 1 + digits]);
+/// The member lines (`id TAB key`) that put each alert of `rows` with no open row of its own, and on no row's
+/// members, on the open agent row its alert name already has: a label that starts firing later joins that row, so
+/// the item in hand there holds it back.
+pub(super) fn joins(board: &[(String, Row)], members: &str, rows: &str) -> String {
+    let ours = || {
+        board
+            .iter()
+            .filter(|(lane, r)| lane == "agent" && r.origin == WRITER)
+            .map(|(_, r)| r)
+    };
+    let mut open: HashMap<String, String> = HashMap::new();
+    for r in ours() {
+        let key = reds::cause_key(&r.cause).unwrap_or_default().to_lowercase();
+        if let (Some(a), Some(id)) = (alert_name(&key), r.id()) {
+            open.entry(a.to_string()).or_insert(id);
         }
     }
-    None
+    let mut out = String::new();
+    for line in records(rows) {
+        let key = col(&cols(line), 0).to_lowercase();
+        let Some(id) = alert_name(&key).and_then(|a| open.get(a)) else {
+            continue;
+        };
+        let own = key_cause(&key).is_some_and(|c| ours().any(|r| r.cause == c));
+        let member = members
+            .lines()
+            .any(|l| l.split_once('\t').is_some_and(|(_, k)| k == key));
+        if !own && !member {
+            out += &format!("{id}\t{key}\n");
+        }
+    }
+    out
 }
 
-/// row_in_hand: a live item (not done) holds the row its id names (`.row` that id or ending `:<id>`), or the
-/// row names no id. A `[/]` row no item holds is orphaned, so triage queues it again (ar-4654).
-pub(super) fn in_hand(items: &Value, raw: &str) -> bool {
-    let Some(id) = row_id(raw) else {
-        return true;
-    };
+/// key_row_id: the id of the first open row fleet-bench filed with the key's cause.
+pub(super) fn key_row_id(rows: &[Row], key: &str) -> Option<String> {
+    let c = key_cause(key)?;
+    rows.iter()
+        .filter(|r| r.cause == c && r.origin == WRITER)
+        .find_map(Row::id)
+}
+
+/// The live items (not done) that hold the row its id names (`.row` that id or ending `:<id>`); None when the
+/// row names no id.
+fn holders<'a>(items: &'a Value, raw: &str) -> Option<Vec<&'a Value>> {
+    let id = row_id(raw)?;
     let tail = format!(":{id}");
-    items.items().iter().any(|i| {
-        let row = text(i, "row");
-        text(i, "state") != "done" && (row == id || row.ends_with(&tail))
-    })
+    Some(
+        items
+            .items()
+            .iter()
+            .filter(|i| {
+                let row = text(i, "row");
+                text(i, "state") != "done" && (row == id || row.ends_with(&tail))
+            })
+            .collect(),
+    )
+}
+
+/// row_in_hand: a live item holds the row, or the row names no id. A `[/]` row no item holds is orphaned, so
+/// triage queues it again (ar-4654).
+pub(super) fn in_hand(items: &Value, raw: &str) -> bool {
+    holders(items, raw).is_none_or(|h| !h.is_empty())
+}
+
+/// The slugs of the items that hold the row when no run of any has started; none when one has, so its work is
+/// never dropped. A requeued item is queued again but ran (`first_started`).
+pub(super) fn unstarted(items: &Value, raw: &str) -> Vec<String> {
+    let held = holders(items, raw).unwrap_or_default();
+    let waits = |i: &&Value| text(i, "state") == "queued" && text(i, "first_started").is_empty();
+    if !held.iter().all(waits) {
+        return Vec::new();
+    }
+    held.iter().map(|i| text(i, "slug").to_string()).collect()
 }
 
 /// A field of `agent-ask show`: the rest of its first `<name>: ` line.
@@ -586,6 +644,68 @@ mod tests {
     }
 
     #[test]
+    fn one_alert_name_is_one_group_on_every_label_and_cause() {
+        let rows = [
+            "check(alert): Disk h1\tt\t#low\tagent\tc1",
+            "check(alert): Cpu h1\tt\t#low\tagent\tc2",
+            "check(alert): Disk h2\tt\t#high\tagent\tc3",
+            "fix(unit): x\tt\t#low\tagent\tc3",
+            "fix(unit): y\tt\t#low\tagent\t-",
+            "fix(unit): z\tt\t#low\tagent\t-",
+        ];
+        assert_eq!(groups(&rows), [0, 1, 0, 0, 4, 5]);
+        // a later row that shares one group's cause and another's alert name joins the two
+        let joined = [
+            rows[1],
+            rows[0],
+            "check(alert): Disk h3\tt\t#low\tagent\tc2",
+        ];
+        assert_eq!(groups(&joined), [0, 0, 0]);
+    }
+
+    #[test]
+    fn a_new_label_joins_the_open_row_of_its_alert_name() {
+        let row = |lane: &str, cause: &str, id: &str| {
+            let row = Row {
+                text: String::new(),
+                raw: format!("- [/] x <!-- id:{id} -->"),
+                cause: cause.into(),
+                origin: WRITER.into(),
+            };
+            (lane.to_string(), row)
+        };
+        let cause = |k: &str| key_cause(k).unwrap();
+        let board = [
+            row("-", &cause("check(alert): Cpu h1"), "ar-1"),
+            row("agent", &cause("check(alert): Disk h1"), "ar-2"),
+        ];
+        let rows = "check(alert): Disk h1\tt\ncheck(alert): Disk h2\tt\ncheck(alert): Disk h3\tt\ncheck(alert): Cpu h2\tt\n";
+        assert_eq!(
+            joins(&board, "ar-9\tcheck(alert): disk h3\n", rows),
+            "ar-2\tcheck(alert): disk h2\n"
+        );
+    }
+
+    #[test]
+    fn only_items_no_run_started_are_unstarted() {
+        let raw = "- [/] x <!-- id:ar-12 -->";
+        let of = |s: &str| unstarted(&v(s), raw);
+        assert_eq!(
+            of(
+                r#"[{"slug":"a","state":"queued","row":"p:ar-12"},{"slug":"b","state":"done","row":"ar-12"}]"#
+            ),
+            ["a"]
+        );
+        for held in [
+            r#"[{"slug":"a","state":"queued","row":"ar-12"},{"slug":"b","state":"running","row":"ar-12"}]"#,
+            r#"[{"slug":"a","state":"queued","row":"ar-12","first_started":"2026-12-01T00:00:00Z"}]"#,
+            r#"[{"slug":"a","state":"queued","row":"ar-13"}]"#,
+        ] {
+            assert!(of(held).is_empty(), "{held}");
+        }
+    }
+
+    #[test]
     fn a_row_is_in_hand_while_a_live_item_holds_its_id() {
         let items = v(
             r#"[{"state":"running","row":"agent-runtime:ar-12"},{"state":"done","row":"ar-13"}]"#,
@@ -593,7 +713,9 @@ mod tests {
         assert!(in_hand(&items, "- [/] x <!-- id:ar-12 -->"));
         assert!(!in_hand(&items, "- [/] x <!-- id:ar-13 -->"));
         assert!(in_hand(&items, "- [/] x"));
-        assert_eq!(row_id("id:AR-1 id:ar-x id:ar-77z"), Some("ar-77"));
+        // only the marker's whole id counts: a near id, or one in the row's words, names no row
+        assert!(in_hand(&items, "- [/] x <!-- id:ar-13z -->"));
+        assert!(in_hand(&items, "- [/] x id:ar-13 <!-- id:ar-12 -->"));
     }
 
     #[test]

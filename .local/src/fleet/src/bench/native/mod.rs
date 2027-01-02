@@ -1,5 +1,4 @@
-//! fleet-bench's native verbs, run by the front (`front::main_with`) instead of the bash entry. The
-//! bash entry stays the home of every verb not listed in `VERBS`.
+//! fleet-bench's verbs, run by `bench::main`.
 
 mod asks;
 mod board_links;
@@ -32,8 +31,10 @@ mod repeats;
 mod review;
 mod room;
 mod rules_changed;
+mod rules_dropped;
 mod rules_gates;
 mod rules_run;
+mod rules_unregistered;
 mod sample_run;
 mod scorecard_run;
 mod throughput_run;

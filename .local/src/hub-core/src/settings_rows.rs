@@ -58,6 +58,7 @@ impl Row for SettingRow {
     const STATES: &'static [&'static str] =
         &["all", "changed", "window", "stale", "human", "locked"];
     const FACETS: &'static [&'static str] = &["section", "source", "by"];
+    const KEY: &'static [&'static str] = &["section", "setting", "key"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "setting";
     const GLANCE: &'static [&'static str] = &["value", "source"];
@@ -127,6 +128,7 @@ impl Row for HoldRow {
     const COLUMNS: &'static [&'static str] = &["resource", "kind", "by", "since", "until", "why"];
     const STATES: &'static [&'static str] = &["all", "load", "resource", "claim", "standing"];
     const FACETS: &'static [&'static str] = &["kind", "by"];
+    const KEY: &'static [&'static str] = &["resource", "kind"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "resource";
     const GLANCE: &'static [&'static str] = &["kind", "until", "why"];
@@ -170,6 +172,7 @@ impl Row for Event {
     const COLUMNS: &'static [&'static str] = &["when", "setting", "by", "what"];
     const STATES: &'static [&'static str] = &["all", "set", "end", "refused"];
     const FACETS: &'static [&'static str] = &["setting", "by"];
+    const KEY: &'static [&'static str] = &["when", "setting", "by"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "setting";
     const GLANCE: &'static [&'static str] = &["when", "by", "what"];
@@ -220,6 +223,7 @@ impl Row for IntakeSwitches {
     const COLUMNS: &'static [&'static str] = &["project", "intake", "inbox"];
     const STATES: &'static [&'static str] = &["all", "paused", "inbox off"];
     const FACETS: &'static [&'static str] = &["intake", "inbox"];
+    const KEY: &'static [&'static str] = &["project"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["intake", "inbox"];
 
@@ -255,6 +259,7 @@ impl Row for DispatchSwitches {
     const COLUMNS: &'static [&'static str] = &["project", "stage", "dispatch", "focus"];
     const STATES: &'static [&'static str] = &["all", "off", "focus"];
     const FACETS: &'static [&'static str] = &["stage", "dispatch", "focus"];
+    const KEY: &'static [&'static str] = &["project"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage"];
 

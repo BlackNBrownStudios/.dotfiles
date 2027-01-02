@@ -17,13 +17,13 @@
       "row": "agent-verdicts",
       "name": "agent-verdict",
       "source": {
-        "shell_var": [
-          ".local/lib/agent-proof.sh",
+        "rust_list": [
+          ".local/src/agent-core/src/verdicts.rs",
           "AGENT_VERDICTS"
         ]
       },
       "home": [
-        ".local/lib/agent-proof.sh"
+        ".local/src/agent-core/src/verdicts.rs"
       ]
     },
     {
@@ -99,7 +99,6 @@
       ],
       "window": 10,
       "readers": [
-        ".local/src/fleet-bench/fleet-bench",
         ".local/src/fleet/src/sessions/bucket.rs"
       ]
     }

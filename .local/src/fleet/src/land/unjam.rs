@@ -14,6 +14,7 @@ use super::cli::NO_ANSWER;
 use super::plumb::lastline;
 use super::pr::{gh, gh_required, gh_text, pause, Pr};
 use super::queue::{entry, mutate, MERGE_WAIT_S};
+use crate::judge;
 use crate::pr_ci::{Checks, Settings};
 use crate::store::caller::Caller;
 use fleet_base::call::strs;
@@ -35,6 +36,8 @@ const CI_PATHS: [&str; 3] = [".github/workflows/", ".github/actions/", "tests/"]
 const SUITE: &str = "tests.yml"; // mechanism: the repo layout
 const LISTED_FILES: usize = 3000; // mechanism: GitHub's cap on pulls/<n>/files
 const LISTED_COMMITS: usize = 250; // mechanism: GitHub's cap on pulls/<n>/commits
+const LISTED_MOVES: usize = 100; // mechanism: GitHub's cap on activity?per_page
+const LISTED_COMPARED: usize = 300; // mechanism: GitHub's cap on compare's files
 
 /// GitHub answers 405 while it works a PR's mergeable state out again after another merge, and sends no event when it
 /// is done, so a merge is tried again, MERGE_WAIT_S apart.
@@ -505,10 +508,20 @@ struct Facts {
     lacks: Vec<String>,
     /// Its head has no review status at all.
     unruled: bool,
+    /// Its head's review status is a success.
+    reviewed: bool,
+    /// What makes it critical work, read at the first look.
+    critical: Option<String>,
     /// The checks the base requires that have not passed on its head.
     unpassed: Vec<String>,
     /// The first file its head changes that tests every PR, read at the first look.
     ci: Option<String>,
+    /// When its head was committed, read at the first look: its checks built the base as it stood at the push that
+    /// started them, which is no earlier. A start time is no such bound, since a re-run builds the merge ref it was
+    /// first given.
+    began: Option<String>,
+    /// The files its head changes, one a line, read at the first look.
+    files: String,
 }
 
 impl Facts {
@@ -528,14 +541,26 @@ impl Facts {
             f.lacks.push("it has no review status and is not in the queue, so no landing has settled whether it needs a review".into());
         }
         let path = format!("repos/{}/pulls/{n}/commits?per_page=100", at.repo);
-        let each = ".[] | {sha, parents: [.parents[].sha]}";
+        let each = ".[] | {sha, parents: [.parents[].sha], date: .commit.committer.date}";
         let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
         f.never.extend(unsquashable(&f.head, &ans, &at.base));
+        f.began = committed(&f.head, &ans);
         let path = format!("repos/{}/pulls/{n}/files?per_page=100", at.repo);
         let each = ".[] | .filename, (.previous_filename // empty)";
-        let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
-        f.read_ci(at, &pr, changes_ci(&ans))?;
+        f.files = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
+        f.hold_critical(critical(n, &f.files));
+        f.read_ci(at, &pr, changes_ci(&f.files))?;
+        f.read_base(at, &pr)?;
         Ok(f)
+    }
+
+    /// Stop critical work whose review has not passed, whatever the human says (#7544). The review can change on the same
+    /// head, so the re-read before the merge asks this again.
+    fn hold_critical(&mut self, critical: Option<String>) {
+        self.critical = critical;
+        if let (Some(why), false) = (&self.critical, self.reviewed) {
+            self.never.push(format!("it is critical work ({why}) and its review has not passed, so it merges only on a second agent's pass: kblab land merge {}", self.n));
+        }
     }
 
     /// Keep what the head changes in CI and what its runs of the suite say. A check can be re-run on the same head, so
@@ -543,6 +568,59 @@ impl Facts {
     fn read_ci(&mut self, at: &Place, pr: &Pr, ci: Option<String>) -> Result<(), String> {
         let suite = suite_runs(at, pr, &self.head)?;
         self.hold_ci(&at.repo, ci, suite);
+        Ok(())
+    }
+
+    /// Hold a PR when a commit the base took after its head was committed changes a file it changes too: the two merge clean
+    /// and were never built together. #7645's checks ran at 11:47, #7589 changed planfile.rs at 12:15, and the forced
+    /// merge at 12:43 left main unable to compile for 28 minutes (ar-13043). The base's moves come from the activity
+    /// API, by when they landed: a queued commit carries the time the queue built it, not when it reached the base.
+    /// Each forced merge moves the base, so the re-read before the merge asks this again.
+    fn read_base(&mut self, at: &Place, pr: &Pr) -> Result<(), String> {
+        let Some(began) = self.began.as_deref() else {
+            return Ok(());
+        };
+        let path = format!(
+            "repos/{}/activity?ref=refs/heads/{}&per_page={LISTED_MOVES}",
+            at.repo, at.base
+        );
+        let each = ".[] | {timestamp, before, after}";
+        let ans = gh_text(&strs(&["api", &path, "--jq", each]), pr)?;
+        let moves = json::values(&ans);
+        let since: Vec<&Value> = moves
+            .iter()
+            .take_while(|m| m.at("timestamp").as_str().is_some_and(|t| t > began))
+            .collect();
+        let (Some(newest), Some(oldest)) = (since.first(), since.last()) else {
+            return Ok(());
+        };
+        let rebuild = format!("merge {} into its branch so its checks build both", at.base);
+        if since.len() >= LISTED_MOVES {
+            self.lacks.push(format!(
+                "{} moved more than {LISTED_MOVES} times since its head was committed at {began}: {rebuild}",
+                at.base
+            ));
+            return Ok(());
+        }
+        let sha = |m: &Value, k: &str| m.at(k).as_str().unwrap_or_default().to_string();
+        let (from, to) = (sha(oldest, "before"), sha(newest, "after"));
+        let path = format!("repos/{}/compare/{from}...{to}", at.repo);
+        let each = ".files[] | .filename, (.previous_filename // empty)";
+        let theirs = gh_text(&strs(&["api", &path, "--jq", each]), pr)?;
+        let shared = theirs.lines().find(|f| self.files.lines().any(|g| g == *f));
+        let what = match shared {
+            Some(f) => format!("{f}, which it changes too"),
+            None if theirs.lines().count() >= LISTED_COMPARED => {
+                "more files than GitHub compares".into()
+            }
+            None => return Ok(()),
+        };
+        self.lacks.push(format!(
+            "{} changed {what}, after its head was committed at {began} ({}..{}): {rebuild}",
+            at.base,
+            &from[..from.len().min(8)],
+            &to[..to.len().min(8)]
+        ));
         Ok(())
     }
 
@@ -610,7 +688,7 @@ impl Facts {
             _ => f.lacks.push("it has no checks".into()),
         }
         match review(&v, set) {
-            Some(s) if s == "SUCCESS" => {}
+            Some(s) if s == "SUCCESS" => f.reviewed = true,
             Some(s) => f.lacks.push(format!("its review is {}", s.to_lowercase())),
             None => f.unruled = true,
         }
@@ -637,6 +715,13 @@ impl Facts {
         };
         format!("#{n} {}: {verdict}", self.title)
     }
+}
+
+/// When HEAD was committed, from the PR's own commits (one JSON object a line); None when they do not list it.
+fn committed(head: &str, commits: &str) -> Option<String> {
+    let rows = json::values(commits);
+    let row = rows.iter().find(|c| c.at("sha").as_str() == Some(head))?;
+    row.at("date").as_str().map(String::from)
 }
 
 /// Whether the head has a passed check NAME. A skipped one is no pass: GitHub takes it, but it tested nothing.
@@ -713,9 +798,24 @@ fn changes_ci(files: &str) -> Option<String> {
     Some(f.unwrap_or("more files than GitHub lists").into())
 }
 
+/// What makes PR N critical work by the FILES it changes, one path a line: the rating the landing's validate gate holds
+/// it to (gate/validate.rs), less the item's own asks, since no item is read here. None, said, when the policy cannot
+/// be read: a stuck queue is not held on that.
+fn critical(n: &str, files: &str) -> Option<String> {
+    let bin = fleet_base::checkout::local().map(|d| d.join("bin").display().to_string());
+    let policy = judge::policy(&bin.unwrap_or_default());
+    let Some((level, why)) = judge::work_level(&policy, &agent_core::asks::root(), "", files)
+    else {
+        err(format!("the ask policy ({policy}) could not be read, so whether #{n} is critical work is unknown"));
+        return None;
+    };
+    (level == "critical").then_some(why)
+}
+
 /// Why a squash would lose history, as the landing's merge-method step reads it (gate/tree.rs foreign): on the head's
 /// first-parent line a merge whose first parent is on BASE and another is not. COMMITS are the PR's own commits, one
-/// JSON object a line, so a parent that is not among them is on the base.
+/// JSON object a line, so a parent that is not among them is on the base. A PR stacked on a landed one reads as such too
+/// (the landing asks GitHub, `in_landed_pr`), so it stays out here and lands by the queue.
 fn unsquashable(head: &str, commits: &str, base: &str) -> Option<String> {
     let rows = json::values(commits);
     let parents = |sha: &str| {
@@ -794,7 +894,12 @@ impl Force<'_> {
             if now.head != shown.head {
                 return Err("its head changed after it was shown".into());
             }
-            now.read_ci(self.at, &self.at.pr(&shown.n), shown.ci.clone())?;
+            let pr = self.at.pr(&shown.n);
+            now.hold_critical(shown.critical.clone());
+            now.read_ci(self.at, &pr, shown.ci.clone())?;
+            now.files.clone_from(&shown.files);
+            now.began.clone_from(&shown.began);
+            now.read_base(self.at, &pr)?;
             if let Some(stop) = now.stop(self.anyway.contains(&shown.n)) {
                 return Err(stop);
             }

@@ -1,6 +1,7 @@
 //! moving, finishing, reopening, tagging and dropping rows
 
 use super::*;
+use agent_core::day::{self, Day};
 
 /// `notes ptask <name> move <query> --to vX.Y.Z` - aim the first open task matching `<query>`
 /// at `<ver>`. The row stays where it is; only its tag changes.
@@ -8,15 +9,14 @@ use super::*;
 /// The verb that splits a pile into a roadmap, and the one the release gate points at: a
 /// version that still has open work does not close, so either finish the task or say
 /// explicitly which version it belongs to instead.
-pub fn move_task(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    to: &str,
-    lane: Lane,
-    writer: &Writer,
-) -> Result<i32> {
+pub fn move_task(e: RowEdit, to: &str, writer: &Writer) -> Result<i32> {
+    let RowEdit {
+        p,
+        log,
+        name,
+        pick,
+        lane,
+    } = e;
     let dir = projects::project_dir(p, name)?;
     let Some(path) = task_sheet(&dir) else {
         bail!("'{name}' has no task sheet yet — add one with `notes ptask {name} add \"…\"`");
@@ -92,35 +92,33 @@ pub(super) fn find_open(content: &str, pick: &Pick) -> Option<String> {
 ///
 /// The row's open children (`#of/<its id>`) stay on SRC, where no row may name a parent on
 /// DEST, so they are settled first as `drop` settles them: refused, unless `children` moves
-/// them under a row of SRC or drops them. Left alone, one closed on DEST (ucp-2590, dup-closed
-/// after its move) strands them under a closed parent no close of DEST can see (ar-6522).
-#[allow(clippy::too_many_arguments)]
+/// them under a row of SRC or drops them. Left alone, one closed on DEST strands them under a
+/// closed parent no close of DEST can see.
 pub fn move_to_project(
-    p: &Profile,
-    log: &Logger,
-    src: &str,
+    e: RowEdit,
     dest: &str,
-    pick: &Pick,
     to: Option<&str>,
-    lane: Lane,
     writer: &Writer,
     children: Option<&Children>,
 ) -> Result<i32> {
+    let RowEdit {
+        p, log, name: src, ..
+    } = e;
     let src_dir = projects::project_dir(p, src)?;
     let dest_dir = projects::project_dir(p, dest)?;
     let Some(src_sheet) = task_sheet(&src_dir) else {
         bail!("'{src}' has no task sheet yet - nothing to move");
     };
     let Some(dest_sheet) = task_sheet(&dest_dir) else {
-        let flag = lane.flag();
+        let flag = e.lane.flag();
         bail!("'{dest}' has no task sheet with a `## Tasks` to move into - add one with `notes ptask {dest}{flag} add \"...\"`");
     };
     // A move writes a row on DEST as an add would, so it is refused an epic on the board too,
     // and it takes the row out of SRC's open sprint.
     let src_content = fs::read_to_string(&src_sheet)?;
-    if let Some(row) = find_open(&src_content, pick) {
+    if let Some(row) = find_open(&src_content, e.pick) {
         let brief = brief_of(&src_content, &row);
-        door(p, dest, lane, &row, &brief, &format!("moved to {dest}"))?;
+        door(p, dest, e.lane, &row, &brief, &format!("moved to {dest}"))?;
         let what = format!("moving to {dest}");
         let src_proj = projects::project_dir(p, src)?;
         crate::window::refuse_held(
@@ -134,15 +132,15 @@ pub fn move_to_project(
     }
     let held = row_ids(&projects::project_dir(p, dest)?);
     // Every refusal of the move itself comes before a child is written.
-    let lifted = || plan_move(&src_sheet, &dest_sheet, pick, to, &held);
+    let lifted = || plan_move(&src_sheet, &dest_sheet, e.pick, to, &held);
     let mut moved = lifted()?;
     if moved.is_some() {
-        settle_left_children(p, log, src, dest, pick, children)?;
+        settle_left_children(e, dest, children)?;
         // Read again: settling the children may have rewritten the source sheet.
         moved = lifted()?;
     }
     let Some(moved) = moved else {
-        eprintln!("no open task matches '{pick}' in {src}");
+        eprintln!("no open task matches '{}' in {src}", e.pick);
         return Ok(1);
     };
     transfer(&src_sheet, &dest_sheet, &moved)?;
@@ -156,7 +154,7 @@ pub fn move_to_project(
     );
     crate::ingest::record(
         p,
-        &crate::ingest::Event::row("rehomed", src, dest, lane.name(), &moved.line),
+        &crate::ingest::Event::row("rehomed", src, dest, e.lane.name(), &moved.line),
     );
     println!("moved {}\n  {src} -> {dest}", moved.line.trim());
     if let Some(id) = md::row_id(&moved.line) {
@@ -164,7 +162,7 @@ pub fn move_to_project(
         if org.is_none() {
             eprintln!("note: {dest} resolves to no configured profile, so a queue item's profile: is left as it was");
         }
-        rehome_items(REHOME_BIN, &id, src, dest, org.as_deref(), lane);
+        rehome_items(REHOME_BIN, &id, src, dest, org.as_deref(), e.lane);
     }
     if let Some(id) = &moved.unlinked {
         // Kept in the journal log, so a child moved ahead of its epic can be linked again.
@@ -181,7 +179,7 @@ pub fn move_to_project(
 /// exit). The row stays where it is and keeps its id, tags and children. It is not intake or a
 /// sprint change: the row is already filed and stays in its release, so the per-project pause, a
 /// frozen sprint and the twin check do not apply; the agent's ready door does, and to the human
-/// an automated writer's move needs a capability key ([`human_door`], else exit `agent_core::capabilities::NO_KEY_EXIT`). An active queue
+/// an automated writer's move needs a capability key ([`move_door`], else exit `agent_core::capabilities::NO_KEY_EXIT`). An active queue
 /// item on the row is re-pointed to its new owner (`agent-queue rehome --owner`).
 pub fn set_owner(
     p: &Profile,
@@ -213,7 +211,7 @@ pub fn set_owner(
     let brief = [brief_of(&content, &row), details.to_vec()].concat();
     door(p, name, to, &row, &brief, "given to the agent")?;
     if to == Lane::Human {
-        if let Some(refused) = human_door(writer, &row, &brief)? {
+        if let Some(refused) = move_door(writer, &row, &brief)? {
             eprintln!("{refused}");
             return Ok(agent_core::capabilities::NO_KEY_EXIT);
         }
@@ -274,32 +272,21 @@ pub(crate) fn relane_in(
 /// Settle the open children of the row a move to `dest` takes off `src`, which stay on `src`
 /// (see [`move_to_project`]): with no `children`, any open one refuses the move.
 pub(super) fn settle_left_children(
-    p: &Profile,
-    log: &Logger,
-    src: &str,
+    e: RowEdit,
     dest: &str,
-    pick: &Pick,
     children: Option<&Children>,
 ) -> Result<()> {
     let stamp = format!("dropped: its parent moved to {dest}");
     let close = |l: &str| md::add_marker(&closed(l), &stamp);
     let check = |_: &str| Ok(());
-    settle_children(
-        p,
-        log,
-        src,
-        pick,
-        children,
-        ("dropped", &stamp, &close, &check),
-        false,
-    )
+    settle_children(e, children, ("dropped", &stamp, &close, &check), false)
 }
 
 pub(super) const REHOME_BIN: &str = "agent-queue";
 
 /// Run `agent-queue rehome <id> --from <src> --board <dest> --owner <owner> [--profile <org>]` after a move:
 /// the row keeps its id, so an active queue item working it still names the board it left, and
-/// its close, mark and un-start acted there (ar-5938). The move already landed, so a run that
+/// its close, mark and un-start acted there. The move already landed, so a run that
 /// fails only says so, with the command to run by hand.
 pub(super) fn rehome_items(
     bin: &str,
@@ -464,15 +451,14 @@ pub(super) fn lift_into(
 /// `promote` clamps at the open version and exits NON-ZERO there: the cockpit drives these
 /// through fzf `execute-silent`, which discards stdout, so a zero exit would render "there is
 /// nothing sooner" as silence.
-pub fn step(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    dir: i32,
-    lane: Lane,
-    writer: &Writer,
-) -> Result<i32> {
+pub fn step(e: RowEdit, dir: i32, writer: &Writer) -> Result<i32> {
+    let RowEdit {
+        p,
+        log,
+        name,
+        pick,
+        lane,
+    } = e;
     let dir_word = if dir < 0 { "promote" } else { "demote" };
     let proj = projects::project_dir(p, name)?;
     let Some(path) = task_sheet(&proj) else {
@@ -542,18 +528,16 @@ pub fn step(
 /// Either way the stamp stays on the row, which is what turns a pile of ticked boxes into an
 /// evidence trail somebody can audit. A `#security` or `#prod-data` row's `--proof` also names
 /// the release tag that ships it (`tag:<T>`, [`check_release_proof`]).
-#[allow(clippy::too_many_arguments)]
 pub fn done(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     proof: Option<&str>,
     unverified: Option<&str>,
     on: Option<&str>,
-    lane: Lane,
     children: Option<&Children>,
 ) -> Result<i32> {
+    let RowEdit {
+        p, log, name, pick, ..
+    } = e;
     let stamp = proof_stamp(proof, unverified)?;
     let day = close_day(on)?;
     if proof.is_some() {
@@ -569,18 +553,8 @@ pub fn done(
         }),
         None => Ok(()),
     };
-    settle_children(
-        p,
-        log,
-        name,
-        pick,
-        children,
-        ("done", &stamp, &close, &check),
-        true,
-    )?;
-    let (code, matched) = edit(p, log, name, pick, "done", Some(&stamp), lane, |l| {
-        Some(close(l))
-    })?;
+    settle_children(e, children, ("done", &stamp, &close, &check), true)?;
+    let (code, matched) = edit(e, "done", Some(&stamp), |l| Some(close(l)))?;
     close_spent_parents(
         p,
         log,
@@ -594,11 +568,11 @@ pub fn done(
 
 /// The day a close is stamped with: `--on <day>`, else today. A future day is refused: a close
 /// is something that happened, and the pace counts read a later day as not yet closed.
-pub(super) fn close_day(on: Option<&str>) -> Result<chrono::NaiveDate> {
-    let today = chrono::Local::now().date_naive();
+pub(super) fn close_day(on: Option<&str>) -> Result<Day> {
+    let today = day::today();
     let Some(raw) = on else { return Ok(today) };
-    let day = chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
-        .map_err(|_| anyhow::anyhow!("--on takes a day as YYYY-MM-DD, not '{raw}'"))?;
+    let day = day::parse(raw.trim())
+        .ok_or_else(|| anyhow::anyhow!("--on takes a day as YYYY-MM-DD, not '{raw}'"))?;
     if day > today {
         bail!("--on {raw} is in the future");
     }
@@ -607,10 +581,9 @@ pub(super) fn close_day(on: Option<&str>) -> Result<chrono::NaiveDate> {
 
 /// `notes ptask <name> reopen <id> --why "<why>"` - undo a false close: the closed row with that
 /// id goes back to todo (`[ ]`), and what `done` or `drop` stamped on its marker comes off, so a
-/// proof that was never its work stops reading as delivery (2026-11-07: ucp-1207 kept pr:652,
-/// another repo's PR, after agent-land closed it from the wrong session). A row already archived
-/// into its version note moves back onto its sheet. The why goes to the log, and the row's marker
-/// takes a `reopened:<UTC second>` token ([`reopened_token`]). An id names one row on the sheet
+/// proof that was never its work stops reading as delivery. A row already archived into its
+/// version note moves back onto its sheet. The why goes to the log, and the row's marker takes a
+/// `reopened:<UTC second>` token ([`reopened_token`]). An id names one row on the sheet
 /// (`next_id` never reuses one), whoever owns it.
 pub fn reopen(
     p: &Profile,
@@ -682,9 +655,8 @@ pub fn reopen(
 }
 
 /// Take the `#at/` gates off the open row `id`, for a [`reopen`] of a row whose cause is back
-/// (`--drop-hold`). A date set for the last trip says nothing about this one, and dispatch starts no
-/// row before it (ucp-4844: a release with no server sat two days under one). `#after/` and `#ask/`
-/// stay: each clears on its own event.
+/// (`--drop-hold`). A date set for the last trip says nothing about this one, and dispatch starts
+/// no row before it. `#after/` and `#ask/` stay: each clears on its own event.
 pub fn drop_holds(p: &Profile, log: &Logger, name: &str, id: &str, why: &str) -> Result<()> {
     let held =
         |l: &str| md::row_id(l).as_deref() == Some(id) && crate::at_gate::tags(l).next().is_some();
@@ -696,8 +668,7 @@ pub fn drop_holds(p: &Profile, log: &Logger, name: &str, id: &str, why: &str) ->
 /// section: the note, its text without the row, and the row reopened with its detail lines.
 /// Its owner is its `#owner/` tag, else the section's, which an untagged agent row takes as
 /// `#owner/agent`: archived before the boards merged, it carried none, so it reopened as the
-/// human's, where fleet-triage's read of the agent's rows missed it and every pass failed its add
-/// (ar-10266).
+/// human's, where fleet-triage's read of the agent's rows missed it and every pass failed its add.
 /// Err when the board's [`door`] refuses the reopened row.
 fn archived(
     p: &Profile,
@@ -734,10 +705,9 @@ fn archived(
 }
 
 /// A reopened `row` whose `#of/` parent closed while it was closed would sit open under a closed
-/// row, which no step moves (the orphan_request_rows KPI): ar-6522, ucp-3293 reopened under
-/// ucp-196, dropped as split in the meantime. It moves under the nearest open row above that
-/// parent, or loses the tag when none is open. Another project's parent is judged in that
-/// project's tree ([`crate::epics::Parents`]); one no project holds is left as written.
+/// row, which no step moves (the orphan_request_rows KPI). It moves under the nearest open row
+/// above that parent, or loses the tag when none is open. Another project's parent is judged in
+/// that project's tree ([`crate::epics::Parents`]); one no project holds is left as written.
 /// [`settle_parent`] after a reopen already written: a failure only warns, since the reopen held.
 pub(super) fn settle_parent_or_warn(p: &Profile, log: &Logger, name: &str, row: &str) {
     if let Err(e) = settle_parent(p, log, name, row) {
@@ -796,44 +766,34 @@ pub(super) fn unclose(line: &str, stamp: &str) -> String {
 
 /// [`unclose`] stamped with this second.
 fn unclose_now(line: &str) -> String {
-    unclose(line, &reopened_token(chrono::Utc::now()))
+    unclose(line, &reopened_token(agent_core::now()))
 }
 
 /// The marker token a reopen stamps: when, to the UTC second. The row carries it in the shared
 /// store, so a host that did not reopen it can tell a reopen from a close a landing lost: the
-/// `reopened` event is only in the record of the host that wrote it (fleet-bench merged_open_rows,
-/// ar-6521: the workstation reopened ar-4272, and razer-laptop's count read a lost close).
-pub(crate) fn reopened_token(at: chrono::DateTime<chrono::Utc>) -> String {
-    format!("reopened:{}", at.format("%Y-%m-%dT%H:%M:%SZ"))
+/// `reopened` event is only in the record of the host that wrote it (fleet-bench
+/// merged_open_rows).
+pub(crate) fn reopened_token(at: i64) -> String {
+    format!("reopened:{}", fleet_base::clock::utc_z(at))
 }
 
 /// The marker token `done` stamps beside the proof: the day the row closed, what a project's
 /// pace counts (`notes projects --stats --json`). Before the proof, so a prose proof stays last.
-pub(crate) fn done_token(day: chrono::NaiveDate) -> String {
-    format!("done:{}", day.format("%Y-%m-%d"))
+pub(crate) fn done_token(day: Day) -> String {
+    format!("done:{}", day::text(day))
 }
 
 /// The day a closed row closed, from its `done:` marker token.
-pub(crate) fn done_on(line: &str) -> Option<chrono::NaiveDate> {
-    md::marker_token(line, "done:")
-        .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+pub(crate) fn done_on(line: &str) -> Option<Day> {
+    md::marker_token(line, "done:").and_then(day::parse)
 }
 
 /// `notes ptask <name> tag <query> [--add T]... [--remove T]...` - add or take hashtags off the
 /// first matching open task, before its marker. A version tag is refused: `move`, `promote`
 /// and `demote` own a row's release. An added `#of/` naming a closed row goes under the open row
 /// above it, or is not added ([`relink`]).
-#[allow(clippy::too_many_arguments)]
-pub fn tag(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    add: &[String],
-    remove: &[String],
-    lane: Lane,
-    writer: &Writer,
-) -> Result<i32> {
+pub fn tag(e: RowEdit, add: &[String], remove: &[String], writer: &Writer) -> Result<i32> {
+    let RowEdit { p, name, pick, .. } = e;
     let add: Vec<String> = add.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
     let remove: Vec<String> = remove
         .iter()
@@ -876,17 +836,13 @@ pub fn tag(
         .chain(remove.iter().map(|t| format!("-{t}")))
         .collect::<Vec<_>>()
         .join(" ");
-    let rc = edit(p, log, name, pick, "tagged", Some(&change), lane, |l| {
-        Some(row(l))
-    })?
-    .0;
+    let rc = edit(e, "tagged", Some(&change), |l| Some(row(l)))?.0;
     say();
     Ok(rc)
 }
 
 /// Refuse an `#after/` in `add` naming the row `pick` finds: a row gated on itself never starts, and
-/// neither does any row gated on it. Why: ar-12333 got `#after/ar-12333` and held every row behind
-/// it (ar-12444).
+/// neither does any row gated on it.
 fn refuse_self_gate(p: &Profile, name: &str, pick: &Pick, add: &[String]) -> Result<()> {
     let Some(id) = picked_row(p, name, pick)?.and_then(|(_, l)| md::row_id(&l)) else {
         return Ok(());
@@ -901,7 +857,7 @@ fn refuse_self_gate(p: &Profile, name: &str, pick: &Pick, add: &[String]) -> Res
 /// `line` moved under each move's open row, or unlinked when none is open, and off the closed
 /// parent should it carry that link already, unless the open row is `line` itself: a row tagged
 /// under its own closed child would name itself. Why: tagging a row with the closed parent it
-/// already named kept both links (ar-6522).
+/// already named kept both links.
 fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
     moves.iter().fold(line.to_string(), |l, m| match &m.onto {
         Some(q) if md::row_id(&l).as_deref() == Some(q.as_str()) => l,
@@ -948,8 +904,7 @@ pub(crate) fn tag_token(t: &str) -> Result<String> {
 
 /// `line` with `remove` dropped and `add` added. A row has one size and one priority, so
 /// adding a `#size/<s>` or a `#urgent`/`#high`/`#normal`/`#low` replaces the one it had. It has one
-/// created stamp too, its origin day, so an added `#cMMDD` lands only on a row with none:
-/// `--add c1105` on a `#c1104` row gave nc-71 both (nc-83).
+/// created stamp too, its origin day, so an added `#cMMDD` lands only on a row with none.
 pub(crate) fn retag(line: &str, add: &[String], remove: &[String]) -> String {
     let stamped = md::split_created(line).1.is_some();
     let add: Vec<&String> = add
@@ -1016,17 +971,13 @@ pub(crate) fn proof_stamp(proof: Option<&str>, unverified: Option<&str>) -> Resu
 /// marker, so its id is never reused, its detail lines stay under it, and the sweep and roll
 /// treat it as any closed row. There is no delete. A `--why` drop takes `#after/<id>` off each
 /// open row waiting on it ([`free_waiters`]).
-#[allow(clippy::too_many_arguments)]
 pub fn drop(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     why: Option<&str>,
     dup: Option<&str>,
-    lane: Lane,
     children: Option<&Children>,
 ) -> Result<i32> {
+    let RowEdit { p, log, name, .. } = e;
     let stamp = crate::board::id_rows::drop_stamp(p, why, dup)?;
     // A dup's children carry on under the row it duplicates, unless --children says otherwise.
     let onto_id = dup.map(|d| d.trim().to_lowercase());
@@ -1034,18 +985,8 @@ pub fn drop(
     let close = |l: &str| md::add_marker(&closed(l), &stamp);
     let check = |_: &str| Ok(());
     let how = children.or(onto.as_ref());
-    settle_children(
-        p,
-        log,
-        name,
-        pick,
-        how,
-        ("dropped", &stamp, &close, &check),
-        true,
-    )?;
-    let (code, matched) = edit(p, log, name, pick, "dropped", Some(&stamp), lane, |l| {
-        Some(close(l))
-    })?;
+    settle_children(e, how, ("dropped", &stamp, &close, &check), true)?;
+    let (code, matched) = edit(e, "dropped", Some(&stamp), |l| Some(close(l)))?;
     // A dup needs no regate: `agent-queue gate` follows a dup-closed row to its target.
     if let Some(id) = matched
         .as_deref()
@@ -1054,7 +995,7 @@ pub fn drop(
     {
         free_waiters(p, log, name, &id, &[]);
     }
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     close_spent_parents(
         p,
         log,

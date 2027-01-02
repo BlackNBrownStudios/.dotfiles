@@ -108,8 +108,8 @@ fn base_red_owner(q: &str, dir: &str, pr: &str, own: &str) -> Option<String> {
 
 /// An open PR's facts as collect holds them: `g` (1 when the row has a git PR), its state, its
 /// sibling repo (`-` for the clone's own), its clone (`-` for none), its CI, number and head, the
-/// `after:` item its item waits on (empty for none), the row's item slugs (`-` for none) and its
-/// base's health.
+/// `after:` item its item waits on (empty for none), the row's item slugs (`-` for none) and the
+/// files of the workflows red on its base (empty unless the base is RED).
 pub struct OpenPr<'a> {
     pub g: &'a str,
     pub state: &'a str,
@@ -120,13 +120,23 @@ pub struct OpenPr<'a> {
     pub oid: &'a str,
     pub chain: &'a str,
     pub islugs: &'a str,
-    pub health: &'a str,
+    /// The pending ask its protected file waits on (ask/consent.rs waiting), or "-".
+    pub consent: &'a str,
+    pub base_reds: &'a [String],
+}
+
+/// The PR has a red workflow, and each one is red on its base.
+fn red_as_base(key: &str, p: &OpenPr) -> bool {
+    let reds = prs::red_workflows(key, p.pr);
+    !reds.is_empty() && reds.iter().all(|wf| p.base_reds.contains(wf))
 }
 
 /// The wait the bucket reads (empty for none). A green or unknown-CI PR waits on its chain, else
 /// carries its item's validate verdict (ar-5286), else waits on the answered ask its item is held on
-/// (ar-12811), else on GitHub's merge queue (ar-9157). A
-/// red PR on a RED base that another item claims waits on that item (ar-1513). `q` is the queue
+/// (ar-12811), else on the human's yes to its protected file (ar-12226), else on GitHub's merge
+/// queue (ar-9157). A
+/// red PR that another item claims waits on that item (ar-1513) while every workflow red on it is red
+/// on its base too: any other red is the PR's own to fix (ar-13022). `q` is the queue
 /// lines, `key` the PR store.
 pub fn pr_wait(q: &str, p: &OpenPr, key: &str, base: &Base, asks: &Path) -> String {
     if p.g != "1" || p.state != "OPEN" || p.xr != "-" {
@@ -147,11 +157,15 @@ pub fn pr_wait(q: &str, p: &OpenPr, key: &str, base: &Base, asks: &Path) -> Stri
         if w.is_empty() {
             w = proof::ask_hold(q, p.islugs, asks).unwrap_or_default();
         }
+        // After the agents' own holds, which stay theirs to clear: then only the human's yes lands it.
+        if w.is_empty() && p.consent != "-" {
+            w = format!("consent {}", p.consent);
+        }
         if w.is_empty() && p.gd != "-" && prs::merge_queued(key, p.pr) {
             w = "GitHub's merge queue".into();
         }
     }
-    if w.is_empty() && p.ci == "FAIL" && p.health == "RED" && p.gd != "-" {
+    if w.is_empty() && p.ci == "FAIL" && p.gd != "-" && red_as_base(key, p) {
         if let Some(h) = base_red_owner(q, p.gd, p.pr, p.islugs).filter(|h| !h.is_empty()) {
             w = format!("base red, owned by {h}");
         }
@@ -324,6 +338,47 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_protected_file_ask_is_the_wait_once_its_chain_is_clear() {
+        let base = Base {
+            cache: "",
+            main_cache: "",
+            ttl: 0,
+        };
+        let p = OpenPr {
+            g: "1",
+            state: "OPEN",
+            xr: "-",
+            gd: "-",
+            ci: "PASS",
+            pr: "9",
+            oid: "abc",
+            chain: "ar-1",
+            islugs: "-",
+            consent: "-",
+            base_reds: &[],
+        };
+        // never ahead of its chain (ar-12226)
+        let asked = OpenPr {
+            consent: "XIurjr",
+            ..p
+        };
+        assert_eq!(
+            pr_wait("", &asked, "", &base, Path::new("/none")),
+            "after: ar-1"
+        );
+        assert_eq!(
+            pr_wait(
+                "",
+                &OpenPr { chain: "", ..asked },
+                "",
+                &base,
+                Path::new("/none")
+            ),
+            "consent XIurjr"
+        );
+    }
+
+    #[test]
     fn an_open_pr_waits_on_its_chain_and_a_finished_one_needs_a_transcript() {
         let base = Base {
             cache: "",
@@ -340,7 +395,8 @@ mod tests {
             oid: "abc",
             chain: "ar-1",
             islugs: "-",
-            health: "-",
+            consent: "-",
+            base_reds: &[],
         };
         assert_eq!(
             pr_wait("", &p, "", &base, Path::new("/none")),
@@ -396,6 +452,51 @@ mod tests {
         assert!(pr_not_here(r#"{"slug":"a"}"#, "-", "OPEN", "a", &claim).is_none());
     }
 
+    #[test]
+    fn a_base_red_holds_a_pr_only_while_each_workflow_red_on_it_is_red_on_the_base() {
+        let s = fleet_base::test_util::Scratch::new("landing-base-red");
+        let dir = s.0.display().to_string();
+        agent_core::git_fixture::git(&dir, &["init", "-q"]);
+        let url = "https://github.com/o/r.git";
+        agent_core::git_fixture::git(&dir, &["remote", "add", "origin", url]);
+        let key = s.0.join("prs").display().to_string();
+        let base = Base {
+            cache: "",
+            main_cache: "",
+            ttl: 0,
+        };
+        let q = r#"{"slug":"fix-base","state":"running","pr":"o/r#9"}"#;
+        let wait = |pr_reds: &str, base_reds: &[&str]| {
+            std::fs::write(format!("{key}.redwf"), pr_reds).unwrap();
+            let base_reds: Vec<String> = base_reds.iter().map(|w| w.to_string()).collect();
+            let p = OpenPr {
+                g: "1",
+                state: "OPEN",
+                xr: "-",
+                gd: &dir,
+                ci: "FAIL",
+                pr: "9",
+                oid: "abc",
+                chain: "",
+                islugs: "-",
+                consent: "-",
+                base_reds: &base_reds,
+            };
+            pr_wait(q, &p, &key, &base, Path::new("/none"))
+        };
+        let held = "base red, owned by fix-base";
+        assert_eq!(wait("9\ta.yml\n", &["a.yml"]), held);
+        assert_eq!(wait("9\ta.yml\n8\tc.yml\n", &["a.yml", "b.yml"]), held);
+        assert_eq!(wait("9\tc.yml\n", &["a.yml"]), "", "the base has it green");
+        assert_eq!(
+            wait("9\ta.yml\n9\tc.yml\n", &["a.yml"]),
+            "",
+            "one is its own"
+        );
+        assert_eq!(wait("9\ta.yml\n", &[]), "", "a green base");
+        assert_eq!(wait("", &["a.yml"]), "", "no red the store can name");
+    }
+
     /// ar-12811: #7677 sat green, held by answered ask eD0bNA until #6928, and the shepherd nudged it
     /// twice to land. The wait names the answered ask, so the bucket reads WORKING and no nudge goes.
     #[test]
@@ -424,7 +525,8 @@ mod tests {
             oid: "abc",
             chain: "",
             islugs: "it",
-            health: "-",
+            consent: "-",
+            base_reds: &[],
         };
         let held =
             r#"{"slug":"it","state":"running","ask":"eD0bNA","started":"2026-12-31T01:06:52Z"}"#;

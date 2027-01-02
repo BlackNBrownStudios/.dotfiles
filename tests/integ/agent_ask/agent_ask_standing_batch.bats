@@ -160,13 +160,32 @@ batch_ask() {
   f="$("$AGENT_ASK" post --project demo --kind approval 'approve f?')"
   g="$(batch_ask demo fleet 'audit g?' yes)"
   printf 'audit_of: %s\n' "$a" >> "$(ask_file "$g")"
-  local h i
+  local h i id
   h="$(batch_ask demo fleet 'cut h?' yes)"
   printf 'judge_rule: takes-away\n' >> "$(ask_file "$h")"
   i="$(batch_ask demo fleet 'host i?' yes)"
   printf 'judge_rule: fleet-scope\n' >> "$(ask_file "$i")"
+  # a judge's answer that went against an earlier one is listed to reverse, until the human has
+  local j k l now; now="$(date +%Y-%m-%dT%H:%M:%S%z)"
+  j="$(batch_ask demo repo 'move j?' yes)"
+  k="$(batch_ask demo repo 'move k?' yes)"
+  l="$(batch_ask demo repo 'move l?' yes)"
+  for id in "$j" "$k" "$l"; do
+    sed -i -e 's/^status: .*/status: answered/' -e 's/^answered_by:.*/answered_by: judge/' \
+      -e "s/^answered_at:.*/answered_at: $now/" -e 's/^answer:.*/answer: yes/' "$(ask_file "$id")"
+    printf 'judge: take-recommend\njudge_met: against-precedent reversible\n' >> "$(ask_file "$id")"
+  done
+  run "$AGENT_ASK" batch
+  assert_output --partial "$k"
+  assert_output --partial "$l"
+  "$AGENT_ASK" answer --by human "$k" no
+  # words that name no option reverse it too
+  "$AGENT_ASK" answer --by human "$l" 'put it back where it was'
   run "$AGENT_ASK" batch
   assert_success
+  assert_output --partial "$j"$'\tdemo\tyes\tAnswered for you: move j?'
+  refute_output --partial "$k"
+  refute_output --partial "$l"
   assert_output --partial "$i"
   assert_output --partial "$h"
   assert_output --partial "$a"
@@ -216,7 +235,7 @@ batch_ask() {
   refute_output --partial "$late"
 }
 
-@test "batch --take answers each pending pick with its recommendation and skips an ask with none" {
+@test "batch --take answers each pending pick with its recommendation, stamps it batch_taken, and skips an ask with none" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
   local a b
   a="$(batch_ask demo repo 'pick a?' yes)"
@@ -226,6 +245,10 @@ batch_ask() {
   assert_success
   assert_equal "$("$AGENT_ASK" show "$a" | sed -n 's/^status: //p')" answered
   assert_equal "$("$AGENT_ASK" show "$b" | sed -n 's/^status: //p')" pending
+  # the stamp is column 35 of list, what fleet-bench's human_answered_per_day leaves out (ar-13062)
+  assert_equal "$("$AGENT_ASK" list --all | awk -F'\t' -v id="$a" '$1 == id {print ($35 != "")}')" 1
+  # negative control: the ask it skipped carries no stamp
+  assert_equal "$("$AGENT_ASK" show "$b" | sed -n 's/^batch_taken: //p')" ''
 }
 
 @test "batch --take leaves a batched cut pending, judged before or after the cut, and one raised to critical leaves the batch" {

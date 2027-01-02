@@ -48,7 +48,7 @@ const RETURN_USAGE: &str =
     "usage: agent-queue return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop] [--class <class>]";
 
 /// The gate kinds a return names, as the refusal of one that is none lists them.
-const GATE_KINDS: &str = "after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>, outbox/<slug>";
+const GATE_KINDS: &str = "after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>, ci/<owner>/<repo>/<workflow file>/<sha>, outbox/<slug>";
 
 /// return's words: the slug, --why, --ask, each --gate, --drop and --class.
 #[derive(Default)]
@@ -62,7 +62,9 @@ struct ReturnArgs {
 }
 
 pub fn return_(args: &[String]) -> i32 {
-    transition(args, |s| return_in(s, args).unwrap_or_else(|rc| rc))
+    transition(args, |s| {
+        return_in(s, args, !env("AQ_RETURN_QUEUED").is_empty()).unwrap_or_else(|rc| rc)
+    })
 }
 
 fn return_args(args: &[String]) -> Result<ReturnArgs, i32> {
@@ -109,7 +111,7 @@ fn return_args(args: &[String]) -> Result<ReturnArgs, i32> {
     Ok(a)
 }
 
-fn return_in(s: &Setting, args: &[String]) -> Result<i32, i32> {
+pub(super) fn return_in(s: &Setting, args: &[String], queued: bool) -> Result<i32, i32> {
     let a = return_args(args)?;
     if !a.class.is_empty() {
         if let Some(why) = Ends::read(s)?.class_refusal(&a.class) {
@@ -124,7 +126,7 @@ fn return_in(s: &Setting, args: &[String]) -> Result<i32, i32> {
     let f = find(s, slug, false)?.ok_or_else(|| die(format!("nothing active with slug {slug}")))?;
     let fs = f.to_string_lossy().into_owned();
     let shaped = held_check(s, &a, &f, &gates)?;
-    if !env("AQ_RETURN_QUEUED").is_empty() {
+    if queued {
         let st = store::state_of(&s.dir, &fs);
         if st != "queued" {
             return Err(die(format!("{slug} is {st} now, not queued: not returned")));
@@ -282,11 +284,7 @@ fn reclose_in(s: &Setting, args: &[String]) -> Result<i32, i32> {
             _ => return Ok(1),
         },
     };
-    match reopened(
-        row,
-        &store::field(&f, "finished"),
-        &store::field(&f, "profile"),
-    ) {
+    match reopened(row, &store::field(&f, "finished")) {
         0 => return Ok(1),
         1 => {}
         _ => return Ok(2),

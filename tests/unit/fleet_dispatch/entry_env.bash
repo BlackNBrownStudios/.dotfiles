@@ -32,11 +32,11 @@ fd_entry_env() {
   ITEM_SKIPS=$st/item-skips.tsv PASS_HELD=$st/pass-held.tsv HOSTS_SNAP=$st/hosts.json TRAINEE_DRY=$st/trainee-dry
   PROVIDER_ENDS=$st/provider-ends.tsv
   NOTES_INGEST=${DISPATCH_NOTES_INGEST:-$HOME/.local/state/notes/ingest.jsonl}
-  LANE_RUNS=${DISPATCH_LANE_RUNS:-$(store_dir model-lane)/runs.jsonl}
+  LANE_RUNS=${DISPATCH_LANE_RUNS:-$("$REPO_ROOT/.local/bin/agent-core" store dir model-lane)/runs.jsonl}
   HARNESSES=${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}
   CODEX_SESSIONS=${DISPATCH_CODEX_SESSIONS:-$HOME/.codex/sessions}
   MATRIX=${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}
-  PLAN_LEDGER=${PLAN_LEDGER:-$(store_dir plans)/approved.jsonl}
+  PLAN_LEDGER=${PLAN_LEDGER:-$("$REPO_ROOT/.local/bin/agent-core" store dir plans)/approved.jsonl}
 }
 
 # The store door (fleet src/dispatch/cli.rs): one op per call. The conf's tuning goes in its environment (walk_env), as
@@ -67,7 +67,7 @@ end_store() {
     --codex-jq "${DISPATCH_CODEX_ROLLOUT_JQ:-$HOME/.local/lib/codex-rollout.jq}" \
     --oc-db "${DISPATCH_OPENCODE_DB:-$HOME/.local/share/opencode/opencode.db}" \
     --oc-jq "${DISPATCH_OPENCODE_SESSION_JQ:-$HOME/.local/lib/opencode-session.jq}" \
-    --agy-runs "${DISPATCH_AGY_RUNS:-$(store_dir agy)/runs}" --agy-jq "${DISPATCH_AGY_RESULT_JQ:-$HOME/.local/lib/agy-result.jq}" \
+    --agy-runs "${DISPATCH_AGY_RUNS:-$("$REPO_ROOT/.local/bin/agent-core" store dir agy)/runs}" --agy-jq "${DISPATCH_AGY_RESULT_JQ:-$HOME/.local/lib/agy-result.jq}" \
     --me "${FLEET_HOST:-}"
 }
 item_end() { end_store item-end <<<"$1"; }
@@ -102,7 +102,6 @@ units_on() { dispatch_store units-on --host "$1"; }
 workers() { dispatch_store workers --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING" "$@"; }
 item_tier() { dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1"; }
 record_read() { dispatch_store chain-record --scratch "${SCRATCH:-}" --ingest "$NOTES_INGEST"; }
-pass_order() { [ -z "$1" ] || dispatch_store pass-order --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" <<<"$1"; }
 item_state() { if [ $# -ge 2 ]; then jq -r '.state // empty' <<<"$2"; else agent-queue show "$1" --json | jq -r '.state // empty'; fi; }
 note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }
 dispatch_event() { (SPLIT_BIN=$REPO_ROOT/.local/bin; . "$REPO_ROOT/.local/lib/chain-event.sh"; chain_event dispatch "$@" --by fleet-dispatch); }
@@ -153,7 +152,7 @@ promote() {
 # live_held <dispatch|other> -> live.rs's held runs over the active items' sessions, as a pass reads them (kickpace.rs live_held).
 live_held() {
   dispatch_store active-items --scratch "${SCRATCH:-}" </dev/null | dispatch_store item-sessions --me "${FLEET_HOST:-}" 2>/dev/null |
-    dispatch_store live-held --runner "$1" --parked "${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" --profiles ok \
+    dispatch_store live-held --runner "$1" --parked "${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$("$REPO_ROOT/.local/bin/agent-core" store dir parked)}}" --profiles ok \
       --run-types "${DISPATCH_RUN_TYPES:-$REPO_ROOT/.config/fleet-dispatch/run-types.json}" --harnesses "$HARNESSES" --file "$FLEET_STATE_FILE" --since 0 --snap ''
   return 0
 }
@@ -166,11 +165,9 @@ gate() {
 }
 # runnable_held -- the runnable rule's other half: the items it holds, each with why (pass-queue --want held).
 runnable_held() { dispatch_store pass-queue --want held --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"; }
-# lease_why <item json> [host] -- why only the lease holder may run the item, or nothing (lease.rs lease-why).
-lease_why() { route_store lease-why --host "${2:-}" <<<"$1"; }
 # k3s_prom -- the cluster read (shepherd/infra.rs infra_now, through CC_PROM_URL) answers as Prometheus would:
 # k3s nodes at $NOTES_FIXTURE/k3s_nodes (0 green, set by k3s_nodes), and the gateway's /health/readiness
-# answers $NOTES_FIXTURE/gateway (gateway_up), or no answer (curl exit 7) without one, each readiness call
+# answers $NOTES_FIXTURE/gateway, or no answer (curl exit 7) without one, each readiness call
 # logged to calls.log. A test that restubs curl keeps the k3s answer by calling k3s_answer from its case.
 k3s_prom() {
   export CC_PROM_URL=http://prom.test

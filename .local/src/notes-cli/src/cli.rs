@@ -6,6 +6,7 @@ use crate::outbox_cmd::OutboxCmd;
 use crate::{
     agent_sheet, improve, knowledge_read, md, phone, project_tasks, report, steps, triage,
 };
+use agent_core::day::{self, Day};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -181,6 +182,10 @@ pub(crate) enum Cmd {
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["version", "done_days"])]
         ids: Vec<String>,
+        /// With --json: print only the rows closed undelivered (dropped or dup-closed) as
+        /// `{today, rows}`, every project's, rolled ones included. READ-ONLY
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "done_days", "later", "waiting", "ids", "epics"])]
+        dropped: bool,
         /// With --json: print only the epic rows as `{today, rows, done}` in the feed's shape,
         /// order and ranking: `rows` the open ones, `done` each sheet's `### Done` ones. For a
         /// reader of epics alone: the whole feed costs seconds on a slow host. READ-ONLY
@@ -494,7 +499,12 @@ pub(crate) struct ProjectsArgs {
     /// is the rows aimed at a later release, agent the part of open tagged `#owner/agent`)
     #[arg(long)]
     pub(crate) stats: bool,
-    /// With --stats, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (notes-cli docs/projects.md, "The JSON readers"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
+    /// Every profile's indexed projects, or the one NAME, and where each lives (TSV:
+    /// `profile<TAB>name<TAB>dir`; --json: `[{profile, name, dir}]`): what --stats lists,
+    /// without reading a sheet
+    #[arg(long, conflicts_with = "stats")]
+    pub(crate) dirs: bool,
+    /// With --stats, --dirs, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (notes-cli docs/projects.md, "The JSON readers"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
     #[arg(long)]
     pub(crate) json: bool,
     /// Print a project's maturity stage; with --set, declare it (a move up runs project-stage-check first).
@@ -510,8 +520,8 @@ pub(crate) struct ProjectsArgs {
     #[arg(long)]
     pub(crate) stages: bool,
     /// Print the file the project in DIR declares its stage and priority on: its working
-    /// sheet, else, for a game its parent versions, its README, else its summary.md. The
-    /// shell's head-tag readers (lab-feed.sh `lab_front_page`) take the path from here
+    /// sheet, else, for a game its parent versions, its README, else its summary.md.
+    /// `agent-core lab front-page` takes the path from here
     #[arg(long, value_name = "DIR")]
     pub(crate) front_page: Option<std::path::PathBuf>,
     /// Print a project's index group; with --set, declare it. Unset means the
@@ -559,7 +569,7 @@ pub(crate) struct ProjectsArgs {
     /// earlier snapshot with the rows that fit that many hours of the agent lane's shipped
     /// weight, #urgent and in-progress rows first, then the release's blockers (rows under an
     /// epic aimed at the version or earlier), and records the cut (`cut=` in the head).
-    /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its end the project is off focus
+    /// With --prio --set focus: how long the focus lasts (default 4); past its end the project is off focus
     #[arg(long, value_name = "H", requires = "hours_with")]
     pub(crate) hours: Option<f64>,
     /// With --commit --hours: queue a sprint behind the open one while it runs: the patch after
@@ -1129,8 +1139,8 @@ pub(crate) enum KnowledgeCmd {
         #[arg(long)]
         backfill: bool,
         /// The day the run counts from (default: today); the runner passes its own
-        #[arg(long)]
-        today: Option<chrono::NaiveDate>,
+        #[arg(long, value_parser = day_arg)]
+        today: Option<Day>,
     },
     /// List the exported repo docs routed to a core or subject domain that the engine has not read
     /// at their current content, never-read docs first then oldest export first, as absolute paths (the gate's source lines)
@@ -1212,6 +1222,11 @@ pub(crate) enum MeetingCmd {
         #[arg(required = true, num_args = 1..)]
         title: Vec<String>,
     },
+}
+
+/// A day on the command line, in the one text form [`day::parse`] reads.
+fn day_arg(s: &str) -> Result<Day, String> {
+    day::parse(s).ok_or_else(|| format!("'{s}' is not a day (want YYYY-MM-DD)"))
 }
 
 /// `notes tags --kind`: one of [`md::TagKind::WORDS`], read by its `FromStr`.

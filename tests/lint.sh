@@ -363,17 +363,17 @@ rule_argjson() {
 # source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
 # time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s
 # untraced, ar-9947). The planted lines are the controls: three bare sources it must catch (a .local/bin script, two
-# tools' own entries), one library it must pass. A tool with a Rust front (fleet-triage) keeps its bash entry at
-# .local/src/<tool>/<tool>; its .local/bin link is an ELF, so a test sources the entry by that path.
+# tools' own entries), one library it must pass. A split tool's bash entry is
+# .local/src/<tool>/<tool>, which its .local/bin link reaches.
 rule_untraced_source() {
   su_re='^[^#]*(^|[;&|({[:space:]])(source|\.)[[:space:]]+"?\$\{?REPO_ROOT\}?/\.local/(bin/|src/([^/"]+)/\4("|$|[[:space:]]))'
   if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/skill-drift"'; then
     echo "house-rules: FAILED - the bare-source match missed its planted .local/bin line (tests/lint.sh rule 9 is broken)" >&2
     rc=1
-  elif ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/fleet-triage/fleet-triage"'; then
-    echo "house-rules: FAILED - the bare-source match missed its planted fleet-triage entry line (tests/lint.sh rule 9 is broken)" >&2
+  elif ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/claude-recall/claude-recall"'; then
+    echo "house-rules: FAILED - the bare-source match missed its planted claude-recall entry line (tests/lint.sh rule 9 is broken)" >&2
     rc=1
-  elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-bench/fleet-bench" && x)'; then
+  elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/schedules-sync/schedules-sync" && x)'; then
     echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
     rc=1
   elif grep -qE "$su_re" <<<'  source "$REPO_ROOT/.local/src/tmux/servers.sh"'; then
@@ -477,9 +477,10 @@ rule_fork_loop() {
 }
 
 # RULE 15: dead code no compiler reports, this repo's knip (ar-10441). rustc fails a crate on what it sees (dead_code,
-# and the unused_crate_dependencies and dead_code_pub_in_binary each crate root turns on, through
+# the unused_crate_dependencies each crate root turns on and the dead_code_pub_in_binary of the workspace lints, through
 # tests/rust.sh's clippy -D warnings); tests/lint-dead-code.py finds the rest: a .local/lib shell function, a library
-# pub fn, a top-level Python def with no caller outside tests, and a .local/bin tool or .local/src dir nothing names.
+# pub fn, a top-level Python def with no caller outside tests, a .local/bin tool or .local/src dir nothing names, and an
+# agent-core verb or fleet-bench store op no tracked file calls (ar-12369).
 # tests/dead-code.baseline names the ones that stay, each with why, and only shrinks. The planted repo is the control:
 # each kind's dead item must fail and its live one pass, a bin and a dir an inventory names (tests/doc_inventory.py) still dead.
 rule_dead_code() {
@@ -489,15 +490,18 @@ rule_dead_code() {
   printf '%s\n' 'def dead_py():' '    pass' 'def live_py():' '    pass' >"$df_plant/.local/lib/m.py"
   printf '%s\n' 'pub fn dead_rs() {}' 'pub fn live_rs() {}' '#[cfg(test)]' 'mod tests { fn t() { super::dead_rs(); } }' >"$df_plant/.local/src/k/src/lib.rs"
   printf '%s\n' 'fn main() { k::live_rs(); }' >"$df_plant/.local/src/k/src/main.rs"
+  mkdir -p "$df_plant/.local/src/fleet/src/core_cli"
+  printf '%s\n' 'match g {' '    "grp" => grp::run(rest),' '}' >"$df_plant/.local/src/fleet/src/core_cli/mod.rs"
+  printf '%s\n' 'fn run(rest: &[&str]) {' '    match rest {' '        ["dead-verb"] => 0,' '        ["live-verb"] => 0,' '    }' '}' >"$df_plant/.local/src/fleet/src/core_cli/grp.rs"
   printf '%s\n' x >"$df_plant/.local/src/gone/x"
-  printf '%s\n' '# dead_one is named in a comment only' 'live_one' 'live_py' 'cargo run --manifest-path .local/src/k/Cargo.toml' >"$df_plant/.local/bin/y"
+  printf '%s\n' '# dead_one is named in a comment only' 'live_one' 'live_py' 'cargo run --manifest-path .local/src/k/Cargo.toml' 'cargo run --manifest-path .local/src/fleet/Cargo.toml grp live-verb' >"$df_plant/.local/bin/y"
   printf '%s\n' x >"$df_plant/.local/bin/dead-tool"
   printf '%s\n' 'Run y.' '<!-- inventory -->' '| `dead-tool` | `gone` |' >"$df_plant/README.md"
   printf '%s\n' 'dead_one dead_py dead-tool gone' >"$df_plant/tests/t.bats"
   : >"$df_plant/none.baseline"
   git -C "$df_plant" init -q && git -C "$df_plant" add -A
   df_out=$(tests/lint-dead-code.py --root "$df_plant" --baseline "$df_plant/none.baseline" 2>&1 | cut -d: -f1 | tr '\n' ,)
-  if [ "$df_out" != "sh-fn dead_one,rs-pub dead_rs,py-fn dead_py,bin dead-tool,src-dir gone," ]; then
+  if [ "$df_out" != "sh-fn dead_one,rs-pub dead_rs,py-fn dead_py,bin dead-tool,src-dir gone,verb agent-core," ]; then
     echo "house-rules: FAILED - the dead-code lint missed a planted dead item or took a live one (tests/lint-dead-code.py is broken):" >&2
     printf '  %s\n' "$df_out" >&2
     rc=1
@@ -507,7 +511,7 @@ rule_dead_code() {
     echo "  Delete it (and its test-only cases), or the baseline line. See tests/lint.sh rule 15." >&2
     rc=1
   else
-    echo "house-rules: no dead code outside the baseline (sh-fn, rs-pub, py-fn, bin, src-dir)"
+    echo "house-rules: no dead code outside the baseline (sh-fn, rs-pub, py-fn, bin, src-dir, verb)"
   fi
 }
 
@@ -542,9 +546,9 @@ rule_old_names() {
 }
 
 # RULE 18: a fleet tool's Rust module imports no tool in a higher layer of .config/shape-grow/coupling.conf, runs no
-# tool built from the crate as a program and sources no bash lib, and no file of fleet or fleet-base runs sleep, date, uname,
+# tool built from the crate, itself included, as a program and sources no bash lib, and no file of fleet or fleet-base runs sleep, date, uname,
 # hostname or a fixed jq filter, which std and the fleet and fleet-base modules do. The first three hold past the `upward`,
-# `spawn` and `sourced` debt lines there; the max on such a line is read at rule 5's base too, so a PR cannot raise
+# `spawn`, `self` and `sourced` debt lines there; the max on such a line is read at rule 5's base too, so a PR cannot raise
 # its own. Once each tool is its own
 # crate an upward import is a cycle Cargo cannot build, and a spawn or sourced lib is that coupling by another road
 # (epic ar-10964). tests/lint-layers.py holds the rule; its --self-test is the negative control.
@@ -558,7 +562,7 @@ rule_layers() {
     echo "  Import down a layer or move the shared piece down; call the tool's code, not its binary; port the lib's function or run it as a program; call the function a program's line names. See tests/lint.sh rule 18." >&2
     rc=1
   else
-    echo "house-rules: no fleet tool's Rust imports up a layer, spawns a crate tool or a program std replaces, or sources a bash lib"
+    echo "house-rules: no fleet tool's Rust imports up a layer, spawns a crate tool, itself or a program std replaces, or sources a bash lib"
   fi
 }
 
@@ -664,7 +668,7 @@ rule_built_copy() {
 # RULE 22: a tool's Rust builds no git command of its own. agent_core::forge::remote::git_cmd (and git, git_via,
 # git_result over it) is the one git client, and agent_core::git_fixture the one a test's throwaway repo uses; about 80
 # hand-built `Command::new("git")` calls with their own private helpers grew in fleet, hub-core and notes-cli before
-# (P9 and P11 of epic ar-12361). project-map keeps its one test helper, since agent-core depends on it. An argv a
+# (P9 and P11 of epic ar-12361). An argv a
 # fleet runner runs (`["git", "-C", dir, ...]` under timeout or creds) is the runner's words, not a built command. The
 # planted lines are the controls.
 rule_raw_git() {
@@ -679,7 +683,7 @@ rule_raw_git() {
   fi
   [ "$rc" -eq 0 ] || return
   rg_hits=$(git grep -nE "$rg_re" -- '*.rs' ':!.local/src/agent-core/src/forge/remote.rs' \
-    ':!.local/src/agent-core/src/git_fixture.rs' ':!.local/src/project-map/src/lib.rs') || rg_rc=$?
+    ':!.local/src/agent-core/src/git_fixture.rs') || rg_rc=$?
   # git grep exits 1 for no match; above that the scan itself failed, which is no pass.
   if [ "$rg_rc" -gt 1 ]; then
     echo "house-rules: FAILED - the raw-git scan did not run cleanly (git grep status $rg_rc)" >&2
@@ -736,7 +740,8 @@ rule_scratch_copy() {
 }
 
 # RULE 21: the fleet's small helpers have one home each (epic ar-10964, P11): no raw epoch read of the system clock, no
-# second days_from_civil or stdout_of, and no $HOME read that falls back to empty outside the home module of each.
+# second days_from_civil or stdout_of, no $HOME read that falls back to empty, no status(..) read only for success and
+# no second die (a tool's message and its exit code) outside the home module of each.
 # tests/lint-helpers.py holds the rule and its homes; its --self-test plants each copy and is the negative control.
 rule_helpers() {
   local hp_hits
@@ -750,6 +755,61 @@ rule_helpers() {
     rc=1
   else
     echo "house-rules: every small helper (clock read, days_from_civil, stdout_of, empty HOME) is read from its home"
+  fi
+}
+
+# RULE 26: no script asks tmux for one key's bind (`list-keys -T <table> <key>`): tmux 3.7b shows a listing of exactly one
+# bind as a status message and leaves stdout empty, so the caller reads "not bound". Only the nightly sweep runs 3.7b, so
+# a PR's checks cannot see it (#8046, ar-13409). List the table and pick the key: bind_cmd in tests/helpers/tmux_harness.bash,
+# tmux_bind_rows in .local/bin/keys. The planted lines are the controls: two it must catch, five it must pass.
+rule_one_key_bind() {
+  local ok_re='^[^#]*list-keys[^|;#)]*[[:space:]]-T[[:space:]]+[^][:space:]|;)'"'"']+[[:space:]]+(--[[:space:]]|[^][:space:]|;&<>)}#\\0-9-]|[0-9]([^<>]|$))' ok_hits ok_rc=0
+  if [ "$(grep -cE "$ok_re" <<<$'  t list-keys -T prefix "$1" | sed p\n  tmux -S "$s" list-keys -T "$w" -- "$k" 2>/dev/null')" != 2 ]; then
+    echo "house-rules: FAILED - the one-key-bind match missed a planted line (tests/lint.sh rule 26 is broken)" >&2
+    rc=1
+  elif grep -E "$ok_re" <<<$'  t list-keys -T root | bind_cmd "$1"\n  tmux list-keys -N -T "$t" 2>/dev/null |\n  run tmux list-keys -T prefix\n  x="$(tmux list-keys -T root)" y=1\n  list-keys) echo "bind-key -T prefix K x" ;;'; then
+    echo "house-rules: FAILED - the one-key-bind match took a planted good line (tests/lint.sh rule 26 is broken)" >&2
+    rc=1
+  fi
+  [ "$rc" -eq 0 ] || return
+  ok_hits=$(git grep -nE "$ok_re" -- ':!tests/vendor' ':!*.md' ':!tests/lint.sh') || ok_rc=$?
+  if [ "$ok_rc" -gt 1 ]; then
+    echo "house-rules: FAILED - the one-key-bind scan did not run cleanly (git grep status $ok_rc)" >&2
+    rc=1
+  elif [ "$ok_rc" -eq 0 ]; then
+    echo "house-rules: FAILED - a script asks tmux for one key's bind, which tmux 3.7b does not print:" >&2
+    printf '%s\n' "$ok_hits" | sed 's/^/  /' >&2
+    echo "  List the whole table and pick the key (bind_cmd in tests/helpers/tmux_harness.bash). See tests/lint.sh rule 26." >&2
+    rc=1
+  else
+    echo "house-rules: no script asks tmux for one key's bind"
+  fi
+}
+
+# RULE 27: a y/N at the terminal is asked through fleet_base::tty::yes, which drops the keys typed before the prompt
+# shows; a hand-written prompt took a typed-ahead Enter or y as its answer (ar-12945, ar-12948). tty.rs is the helper.
+# phone/setup.rs and kblab's main.rs still ask their own way: the cleanup row filed from ar-12948 moves them and drops
+# their two exclusions here.
+rule_yes_no() {
+  local yn_re='\[(y/N|Y/n)\]' yn_hits yn_rc=0
+  if ! grep -qE "$yn_re" <<<'    eprint!("{q} [y/N] ");' || grep -qE "$yn_re" <<<'    if !tty::yes("archive it?") {'; then
+    echo "house-rules: FAILED - the y/N match misread a planted line (tests/lint.sh rule 27 is broken)" >&2
+    rc=1
+    return
+  fi
+  yn_hits=$(git grep -nE "$yn_re" -- '*.rs' ':!.local/src/fleet-base/src/tty.rs' \
+    ':!.local/src/fleet/src/phone/setup.rs' ':!.local/src/kblab/src/main.rs') || yn_rc=$?
+  # git grep exits 1 for no match; above that the scan itself failed, which is no pass.
+  if [ "$yn_rc" -gt 1 ]; then
+    echo "house-rules: FAILED - the y/N scan did not run cleanly (git grep status $yn_rc)" >&2
+    rc=1
+  elif [ "$yn_rc" -eq 0 ]; then
+    echo "house-rules: FAILED - Rust asks its own y/N, which a key typed before it shows answers:" >&2
+    printf '%s\n' "$yn_hits" | sed 's/^/  /' >&2
+    echo "  Ask it with fleet_base::tty::yes(question), which adds the [y/N]. See tests/lint.sh rule 27." >&2
+    rc=1
+  else
+    echo "house-rules: every Rust y/N asks through fleet_base::tty::yes"
   fi
 }
 
@@ -781,13 +841,31 @@ rule_exec_stub() {
   fi
 }
 
+# RULE 25: no shipped Rust drops a file write's failure, or writes back what a swallowed read left empty, without a
+# `// lossy: <why>` comment (epic ar-12361). tests/lint-lost-io.py holds the match and says what it cannot see; its
+# --self-test plants each fault and each good form and is the negative control.
+rule_lost_io() {
+  local li_hits
+  if ! tests/lint-lost-io.py --self-test; then
+    echo "house-rules: FAILED - the lost-write lint's controls (tests/lint-lost-io.py is broken)" >&2
+    rc=1
+  elif ! li_hits=$(tests/lint-lost-io.py); then
+    echo "house-rules: FAILED - a file's content can be lost and nothing says so:" >&2
+    printf '%s\n' "$li_hits" | sed 's/^/  /' >&2
+    echo "  Report the write (agent_core::files::report_write), stop on the failed read, or say why on // lossy:. See tests/lint.sh rule 25." >&2
+    rc=1
+  else
+    echo "house-rules: every file write's failure and every read written back is handled or says why not (// lossy:)"
+  fi
+}
+
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules untraced-source
 py_rules mktemp-owner
-rules redirect-order fork-loop built-copy linux-ffi scratch-copy raw-git exec-stub
-py_rules dead-code port-ratchet old-names layers doc-paths helpers
+rules redirect-order fork-loop built-copy linux-ffi scratch-copy raw-git one-key-bind exec-stub yes-no
+py_rules dead-code port-ratchet old-names layers doc-paths helpers lost-io
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }

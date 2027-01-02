@@ -12,7 +12,7 @@ use crate::outbound::Item;
 use crate::page::System;
 use crate::project_releases::{AppLine, Version};
 use crate::space::{Doc, Note};
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 use crate::vocab::Level;
 
 /// A project page's lists, each kept under its own view keys (`<prefix>q`, `<prefix>s`, ...): the
@@ -57,6 +57,8 @@ pub fn phone_tables() -> Vec<crate::table::PhoneTable> {
 /// A system: its percent and counts as columns; a project type that lists none leaves the cell blank.
 impl Row for System {
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["system"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("features", Sum::Count), ("open", Sum::Count)];
     const COLUMNS: &'static [&'static str] = &[
         "system", "done", "features", "standard", "open", "criteria", "wave",
     ];
@@ -106,6 +108,7 @@ impl Row for Version {
     const COLUMNS: &'static [&'static str] = &["version", "status", "line", "rows", "cut"];
     const STATES: &'static [&'static str] = &["all", "released", "cut", "unreleased", "legacy"];
     const FACETS: &'static [&'static str] = &["line"];
+    const KEY: &'static [&'static str] = &["version"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "version";
     const GLANCE: &'static [&'static str] = &["status"];
@@ -139,6 +142,7 @@ impl Row for AppLine {
         &["app", "status", "deployed", "released", "line", "flags"];
     const STATES: &'static [&'static str] = &["all", "attention"];
     const FACETS: &'static [&'static str] = &["status"];
+    const KEY: &'static [&'static str] = &["app"];
     const LEAD: &'static str = "app";
     const GLANCE: &'static [&'static str] = &["status"];
     const STATUS: &'static str = "status";
@@ -203,6 +207,7 @@ impl From<&Note> for DocRow {
 
 impl Row for DocRow {
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["file"];
     const COLUMNS: &'static [&'static str] = &["file", "title", "modified", "why"];
     const STATES: &'static [&'static str] = &["all"];
     const LEAD: &'static str = "file";
@@ -235,6 +240,7 @@ impl Row for Item {
         "all", "draft", "review", "approved", "revise", "skipped", "sent",
     ];
     const FACETS: &'static [&'static str] = &["channel", "kind"];
+    const KEY: &'static [&'static str] = &["channel", "kind", "item", "when"];
     const HIDE_EMPTY: bool = true;
     const PIN: &'static str = "id";
     const LEAD: &'static str = "item";
@@ -274,6 +280,7 @@ impl Row for Item {
 /// An item of the Legal checklist: its chip is `ok`, `gap` or `not yet`.
 impl Row for Check {
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["item"];
     const COLUMNS: &'static [&'static str] = &["item", "state", "says", "evidence"];
     const STATES: &'static [&'static str] = &["all", "ok", "gap", "not yet"];
     const HIDE_EMPTY: bool = true;
@@ -306,6 +313,7 @@ impl Row for Pipe {
         &["source", "kind", "for", "last", "verdict", "record"];
     const STATES: &'static [&'static str] = &["all", "ok", "missing", "not cloned"];
     const FACETS: &'static [&'static str] = &["kind", "for"];
+    const KEY: &'static [&'static str] = &["source", "kind", "for"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "source";
     const GLANCE: &'static [&'static str] = &["last", "verdict"];

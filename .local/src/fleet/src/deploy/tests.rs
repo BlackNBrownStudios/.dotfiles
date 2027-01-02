@@ -135,7 +135,7 @@ fn the_public_list_does_not_swallow_a_real_deploy_path() {
     for p in [
         ".local/bin/dotfiles-deploy",
         ".local/bin/dotfiles-drift",
-        ".local/lib/lab-feed.sh",
+        ".local/lib/judge.sh",
         ".config/shared-hooks/lab-roots.sh",
         ".local/src/tmux/editor.sh",
     ] {
@@ -472,34 +472,10 @@ fn the_bootstrap_crate_link_lists_answer_as_stow_rs_does() {
     );
     assert!(on_disk.contains("agent-queue\t") && !on_disk.contains("script"));
     // At a rev: the same links committed, then the checkout's own removed, so only git can answer.
-    let g = |args: &[&str]| {
-        // no host hook or signing key reaches the fixture's commit
-        let mut cmd = agent_core::forge::remote::git_cmd(
-            &c,
-            &[
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "commit.gpgsign=false",
-            ],
-        );
-        cmd.args(args);
-        assert!(
-            fleet_base::output(&mut cmd).unwrap().status.success(),
-            "git {args:?}"
-        );
-    };
+    let g = |args: &[&str]| agent_core::git_fixture::git(&c, args);
     g(&["init", "-q"]);
     g(&["add", ".local"]);
-    g(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "-qm",
-        "x",
-    ]);
+    g(&["commit", "-qm", "x"]);
     std::fs::remove_dir_all(Path::new(&c).join(".local/bin")).unwrap();
     assert!(crate_links(Path::new(&c)).is_empty());
     let at = lines(crate_links_at(Path::new(&c), "HEAD"));
@@ -560,4 +536,15 @@ fn the_bootstrap_stow_link_answers_as_stow_rs_does() {
         );
     }
     std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn the_role_is_the_dotfiles_role_a_machine_env_sets_quoted_or_not() {
+    assert_eq!(
+        super::role("DOTFILES_ROLE=work\nCLAUDE_ORG=\"Work Org\"\n"),
+        "work"
+    );
+    assert_eq!(super::role("# a comment\nDOTFILES_ROLE=\"work\"\n"), "work");
+    assert_eq!(super::role("CLAUDE_ORG=x\n"), "");
+    assert_eq!(super::role("DOTFILES_ROLE=personal\n"), "personal");
 }

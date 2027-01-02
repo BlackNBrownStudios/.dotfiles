@@ -4,8 +4,8 @@
 //! hub-tui `pagedraw.rs` and agent-web `page.js` draw it. Every figure is
 //! the record's as written, or `boards`' count of it.
 
+use agent_core::day;
 use agent_core::forge::OPEN_DAYS;
-use chrono::{Local, NaiveDate, TimeZone};
 use serde_json::Value;
 
 use crate::boards::{self, DayRow, HourGrid};
@@ -30,7 +30,12 @@ pub fn day(rec: Option<&Value>, grid: &HourGrid, now: i64) -> Vec<Section> {
         return vec![Section {
             id: "day",
             head: Some(Head::new("Day", Tone::Warn, None)),
-            parts: vec![Part::line(NO_RECORD, Tone::Warn)],
+            parts: vec![Part::Tiles {
+                tiles: vec![
+                    Tile::figure("Day record", crate::reading::NO_DATA, Tone::Warn)
+                        .noted(NO_RECORD),
+                ],
+            }],
         }];
     };
     let mut out = vec![Section {
@@ -86,8 +91,7 @@ fn day_head(rec: &Value, now: i64) -> Head {
 
 /// A date with its weekday, `Tue 2026-11-03`; a date that does not parse as it is.
 fn weekday(date: &str) -> String {
-    NaiveDate::parse_from_str(date, "%Y-%m-%d")
-        .map_or(date.to_string(), |d| d.format("%a %Y-%m-%d").to_string())
+    day::parse(date).map_or(date.to_string(), |d| day::text_as(d, "%a %Y-%m-%d"))
 }
 
 /// The tiles, the bench's headline, then the fleet's counts and its holds as tiles.
@@ -109,8 +113,7 @@ fn figures(rec: &Value, now: i64) -> Vec<Part> {
 
 /// Whether the record is of the day `now` falls on, in the host's time as `day-log` dates it.
 fn is_today(rec: &Value, now: i64) -> bool {
-    let today = Local.timestamp_opt(now, 0).single();
-    today.is_some_and(|t| rec["date"].as_str() == Some(&t.format("%Y-%m-%d").to_string()))
+    rec["date"].as_str() == Some(&fleet_base::clock::local_day(now))
 }
 
 /// How many of the open PRs were last touched over `OPEN_DAYS` before the record was gathered.
@@ -393,8 +396,7 @@ pub fn days_table(hist: &[DayRow]) -> Table {
 }
 
 fn days_row(d: &DayRow) -> Row {
-    let day = NaiveDate::parse_from_str(&d.date, "%Y-%m-%d")
-        .map_or(d.date.clone(), |x| x.format("%a %m-%d").to_string());
+    let day = day::parse(&d.date).map_or(d.date.clone(), |x| day::text_as(x, "%a %m-%d"));
     let mut areas: Vec<(&String, &usize)> = d.areas.iter().collect();
     areas.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
     let areas: Vec<String> = areas.iter().map(|(a, n)| format!("{a} {n}")).collect();

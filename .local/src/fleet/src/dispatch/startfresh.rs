@@ -12,8 +12,8 @@ use crate::ask::sys::{run, Opt, Ran};
 use crate::dispatch_constants::{
     setting, DISPATCH_START_SSH_S, DISPATCH_START_WAIT, WORKER_PULL_SECS,
 };
+use crate::said::say;
 use crate::store::caller::Caller;
-use fleet_base::call::say;
 use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -212,8 +212,8 @@ impl St {
         Ok(())
     }
 
-    /// What follows a recorded start: the claim, the replay record, the lane log, the started event,
-    /// the item's skip stamp, and a hand start's worker pull.
+    /// What follows a recorded start: the claim, the replay record, the started event, the item's
+    /// skip stamp, the lane log, and a hand start's worker pull.
     fn launched(&mut self) {
         let a = &self.a;
         let (item, host, h, model) = (
@@ -241,8 +241,8 @@ impl St {
             harness: &h,
             model: &model,
             paired,
+            host: &host,
         };
-        super::lanepick::log(&item, &self.it, &run, &self.verdict);
         let headline = crate::queue::store::headline(&self.it);
         self.started(
             &headline,
@@ -251,6 +251,9 @@ impl St {
         super::skips::clear(&item);
         self.marks.mark("events");
         (self.item_lock, self.host_lock) = (None, None);
+        // Past the locks: it asks the worker over ssh, and another hand start there waits on the host's lock.
+        super::lanepick::log(&item, &self.it, &run, &self.verdict);
+        self.marks.mark("lane");
         // A pass's round pulls once a worker after its launches (START_PULL, start_round_run); a hand start
         // pulls here.
         if !host.is_empty() && env("START_PULL").is_empty() {
@@ -310,16 +313,17 @@ impl St {
         Ok(())
     }
 
-    /// The claude launch. A pin is not the lane's pick, so like --model it logs no lane run; either one
+    /// The model a claude start runs. A pin is not the lane's pick, so like --model it logs no lane run; either one
     /// records pin=1, so the model stays a pin when the item is requeued (P240 lost sonnet to opus,
-    /// ar-10913).
-    fn claude_cmd(&mut self) -> Result<(), i32> {
+    /// ar-10913). The worker's model is run as a pin and recorded as none: the next start reads the worker.
+    pub(super) fn claude_model(&mut self) {
         if !self.a.model.is_empty() {
             self.pin = true;
         } else {
             let pinned = super::launch::pin(&self.it);
             if !pinned.is_empty() {
-                (self.a.model, self.verdict, self.pin) = (pinned, Value::Null, true);
+                self.pin = !super::stage_worker::names_model(&self.it);
+                (self.a.model, self.verdict) = (pinned, Value::Null);
             }
         }
         if self.a.model.is_empty() {
@@ -328,6 +332,11 @@ impl St {
         if self.a.model.is_empty() {
             self.a.model = "opus".into();
         }
+    }
+
+    /// The claude launch.
+    fn claude_cmd(&mut self) -> Result<(), i32> {
+        self.claude_model();
         let brief = self.brief("claude")?;
         let (mode, cwd, model) = (
             key_text(&self.it, "mode"),
@@ -614,7 +623,7 @@ fn worker_sync(host: &str) -> Ran {
 
 /// The worker's store pulls, then reads each item running, each miss said: a close there before its
 /// next sync conflicts. A hand start pulls once for its item, a pass's round once a worker for all of
-/// its starts there (queue.sh round_pull).
+/// its starts there (roundtail.rs round_pull).
 pub(super) fn worker_pull(host: &str, items: &[&str]) {
     if !worker_sync(host).ok() {
         let all = items.join(" ");
@@ -633,7 +642,7 @@ pub(super) fn worker_pull(host: &str, items: &[&str]) {
     }
 }
 
-/// A pass's round's two halves of the worker sync (queue.sh round_push, round_pull): one push for all
+/// A pass's round's two halves of the worker sync (roundtail.rs round_push, round_pull): one push for all
 /// its worker starts, then one pull a worker. A push that did not confirm exits 1.
 pub(crate) const OPS: &Ops = &[
     ("store-push", &[], 0, |_| Ok(i32::from(!store_push()))),

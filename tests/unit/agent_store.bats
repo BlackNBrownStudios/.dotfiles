@@ -1,13 +1,12 @@
 #!/usr/bin/env bats
-# The store registry (.config/agent-stores/stores.json), its shell resolver (.local/lib/agent-store.sh,
-# store_dir) and its check (.local/bin/agent-store-check). The check's run over the real tree is in
+# The store registry (.config/agent-stores/stores.json), its Python resolver (.local/lib/agent_store.py) and its
+# check (.local/bin/agent-store-check); `agent-core store` is tested in its crate. The check's run over the real tree is in
 # integ/tree_scans.bats; these are its negative controls, each on a small repo built here.
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
-  LIB="$REPO_ROOT/.local/lib/agent-store.sh"
   CHECK="$REPO_ROOT/.local/bin/agent-store-check"
   R="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$R/.config/agent-stores" "$R/.local/bin" "$R/.local/src/tool/tests"
@@ -30,41 +29,8 @@ stage() { git -C "$R" add -A; }
 # writer <path> -> a script at <path> in the fixture repo that resolves `holds` for writing.
 writer() {
   mkdir -p "$(dirname "$R/$1")"
-  printf '#!/usr/bin/env bash\n. "%s"\nstore_dir holds --write\n' "$LIB" >"$R/$1"
+  printf '#!/usr/bin/env bash\nagent-core store dir holds --write "$0"\n' >"$R/$1"
   chmod +x "$R/$1"
-}
-
-@test "store_dir resolves a registered store under AGENT_STORE_DIR and refuses one the registry lacks" {
-  export AGENT_STORE_DIR="$BATS_TEST_TMPDIR/store"
-  run bash -c ". '$LIB' && store_dir holds"
-  assert_success
-  assert_output "$AGENT_STORE_DIR/holds"
-  run bash -c ". '$LIB' && store_dir no-such-store"
-  assert_failure 2
-  assert_output --partial "no store 'no-such-store'"
-}
-
-@test "store_dir --write answers only the store's declared writer" {
-  export AGENT_STORES_REGISTRY="$R/.config/agent-stores/stores.json" AGENT_STORE_DIR="$BATS_TEST_TMPDIR/store"
-  writer .local/bin/agent-hold
-  run "$R/.local/bin/agent-hold"
-  assert_success
-  assert_output "$AGENT_STORE_DIR/holds"
-  writer .local/bin/other
-  run "$R/.local/bin/other"
-  assert_failure 3
-  assert_output --partial "does not write 'holds'; its writer is .local/bin/agent-hold"
-  # A file whose name only ends like the writer's is not it.
-  writer .local/bin/not-agent-hold
-  run "$R/.local/bin/not-agent-hold"
-  assert_failure 3
-}
-
-@test "the real registry refuses store_dir holds --write from a file that is not agent-hold" {
-  printf '. "%s"\nstore_dir holds --write\n' "$LIB" >"$BATS_TEST_TMPDIR/sneaky.sh"
-  run bash "$BATS_TEST_TMPDIR/sneaky.sh"
-  assert_failure 3
-  assert_output --partial "its writer is .local/src/fleet/src/hold/mod.rs"
 }
 
 @test "agent-store-check passes the fixture: one file spells the home, pinned 1" {
@@ -73,10 +39,10 @@ writer() {
   assert_output --partial "1 files spell a store path (pinned 1)"
 }
 
-@test "--writes passes the declared writer's store_dir holds --write and fails a non-writer's, in shell, Python and Rust" {
+@test "--writes passes the declared writer's store dir holds --write and fails a non-writer's, in shell, Python and Rust" {
   # Negative control: the writer's own write call, a read call and a name that is not a literal pass.
   writer .local/bin/agent-hold
-  printf 'd="$(store_dir holds)"\nstore_dir "$name" --write\nstore_dir holds --write-only\n' >"$R/.local/bin/reader"
+  printf 'd="$(agent-core store dir holds)"\nagent-core store dir "$name" --write "$0"\nagent-core store dir holds --write-only\n' >"$R/.local/bin/reader"
   printf 'from agent_store import store_dir\nd = store_dir("holds")\ne = store_dir(name, write=True)\n' >"$R/.local/src/tool/read.py"
   stage
   run "$CHECK" check --writes --root "$R"
@@ -86,7 +52,7 @@ writer() {
   printf 'd = store_dir(name="holds", write=True,)\n' >"$R/.local/src/tool/kw.py"
   mkdir -p "$R/.local/src/tool/src"
   printf 'let d = agent_core::store_write_dir!(\n    "holds"\n)?;\n' >"$R/.local/src/tool/src/w.rs"
-  printf 'store_dir nosuch --write\n' >"$R/.local/bin/unknown"
+  printf 'agent-core store dir nosuch --write "$0"\n' >"$R/.local/bin/unknown"
   stage
   run "$CHECK" check --writes --root "$R"
   assert_failure 1
@@ -102,7 +68,7 @@ writer() {
 
 @test "--writes is part of the default check, and a writer of many stores passes for each" {
   writer .local/bin/doc-only
-  printf 'store_dir plans --write\n' >>"$R/.local/bin/doc-only"
+  printf 'agent-core store dir plans --write "$0"\n' >>"$R/.local/bin/doc-only"
   stage
   run "$CHECK" check --root "$R" --store "$BATS_TEST_TMPDIR/none"
   assert_failure 1
@@ -115,7 +81,7 @@ writer() {
   stage
   run "$CHECK" check --paths --root "$R"
   assert_failure
-  assert_output --partial "2 files spell a ~/.agent path, pinned 1: resolve the store with store_dir"
+  assert_output --partial '2 files spell a ~/.agent path, pinned 1: resolve the store with `agent-core store dir`'
   assert_output --partial "store_dir (.local/lib/agent_store.py)"
   git -C "$R" rm -q --cached .local/bin/new-reader .local/bin/agent-hold
   run "$CHECK" check --paths --root "$R"
@@ -147,6 +113,127 @@ reg() {
   assert_failure
   assert_output --partial "FAIL 0 writers past a store's first, pinned 1: lower extra_writers_pinned"
   refute_output --partial "no writer"
+}
+
+@test "--bash fails a shell writer of a store that bash_writers does not list, and passes it listed with a why (ar-8114)" {
+  # Negative control: agent-hold is a shell file the registry names as a writer, and it is listed.
+  reg '.bash_writers = {".local/bin/agent-hold": "one file a hold"} | .stores.plans.writers = [".local/bin/agent-hold"]'
+  printf '#!/usr/bin/env bash\nd="$(store_dir holds)"\ncat "$d/x" >/tmp/y 2>&1\ncp "$d/x" /tmp/z\nsed -n 1p "$d/x"\nd=$(mktemp -d)\nrm -rf "$d"\n' >"$R/.local/bin/reader"
+  printf 'from agent_store import store_dir\nd = store_dir("holds", write=True)\n' >"$R/.local/src/tool/w.py"
+  stage
+  run "$CHECK" check --bash --root "$R"
+  assert_success
+  writer .local/bin/other
+  stage
+  run "$CHECK" check --bash --root "$R"
+  assert_failure 1
+  assert_line --partial "FAIL .local/bin/other: a shell file writes the store 'holds'"
+  assert_equal "${#lines[@]}" 1
+  # It is part of the default check.
+  run "$CHECK" check --root "$R" --store "$BATS_TEST_TMPDIR/none"
+  assert_line --partial "FAIL .local/bin/other: a shell file writes the store 'holds'"
+  reg '.bash_writers[".local/bin/other"] = "  "'
+  run "$CHECK" check --bash --root "$R"
+  assert_failure 1
+  assert_output "FAIL .local/bin/other: in bash_writers with no why"
+  reg '.bash_writers[".local/bin/other"] = "glue around git"'
+  run "$CHECK" check --bash --root "$R"
+  assert_success
+}
+
+@test "--bash fails a shell file that resolves a store for reading and writes into it, listed or not (ar-8114)" {
+  reg '.bash_writers = {".local/bin/agent-hold": "one file a hold"} | .stores.plans.writers = [".local/bin/agent-hold"]'
+  local sh='#!/usr/bin/env bash\n'
+  printf "$sh"'echo x >>"$(store_dir holds)/x"\n' >"$R/.local/bin/w-direct"
+  printf "$sh"'d="${H_DIR:-$(store_dir holds)}"\nf="$d/sub"\nmkdir -p "$f"\n' >"$R/.local/bin/w-var"
+  printf "$sh"'s="$(store_root)"\nmv /tmp/x "$s/holds/x"\n' >"$R/.local/bin/w-root"
+  printf "$sh"'d="$(store_dir holds)"\ncp /tmp/x \\\n  "$d/x"\n' >"$R/.local/bin/w-cp"
+  printf 'f() {\n  local d; d="$(agent-core store dir holds)"\n  sed -i s/a/b/ "$d/x"\n}\n' >"$R/.local/src/tool/w-sed.sh"
+  # A redirect's descriptor is no operand, and a loop over a store's files holds paths in it.
+  printf "$sh"'d="$(store_dir holds)"\ncp /tmp/x "$d/x" 2>/dev/null || true\n' >"$R/.local/bin/w-fd"
+  printf "$sh"'d="$(store_dir holds)"\nfor f in "$d"/*; do rm -f "$f"; done\n' >"$R/.local/bin/w-loop"
+  stage
+  run "$CHECK" check --bash --root "$R"
+  assert_failure 1
+  for f in bin/w-direct bin/w-var bin/w-root bin/w-cp bin/w-fd bin/w-loop src/tool/w-sed.sh; do
+    assert_line --partial "FAIL .local/$f: a shell file writes the store 'holds' (\`"
+  done
+  assert_equal "${#lines[@]}" 7
+  # Listing one does not make it a writer: the store still has to name it.
+  git -C "$R" rm -q --cached .local/bin/w-var .local/bin/w-root .local/bin/w-cp .local/bin/w-fd .local/bin/w-loop .local/src/tool/w-sed.sh
+  reg '.bash_writers[".local/bin/w-direct"] = "glue"'
+  run "$CHECK" check --bash --root "$R"
+  assert_failure 1
+  assert_output --partial "FAIL .local/bin/w-direct: writes the store 'holds'"
+  assert_output --partial "which does not name it as a writer"
+}
+
+@test "--readers fails a code file that reads an opted-in store outside its owner, and passes it listed with a why (ar-8468)" {
+  # Negative control: the owner's own directory and a store that lists no readers never fail.
+  mkdir -p "$R/.local/src/owner/src/mod" "$R/.local/src/other/src"
+  printf 'fn w() { let _ = store::path("holds"); }\n' >"$R/.local/src/owner/src/mod/mod.rs"
+  reg '.stores.holds.writers = [".local/bin/agent-hold", ".local/src/owner/src/mod/w.rs"] | del(.stores.holds.writer) | .stores.holds.readers = {} | .extra_writers_pinned = 2'
+  printf 'fn w() {}\n' >"$R/.local/src/owner/src/mod/w.rs"
+  printf 'x=$(store_dir plans)\n' >"$R/.local/bin/plans-reader"
+  stage
+  run "$CHECK" check --readers --root "$R"
+  assert_success
+  local spell
+  for spell in 'x=$HOME/.agent/holds' 'x=$(store_dir holds)' 'x=${AGENT_HOLDS_DIR:-none}'; do
+    printf '#!/usr/bin/env bash\n%s\n' "$spell" >"$R/.local/bin/second"
+    stage
+    run "$CHECK" check --readers --root "$R"
+    assert_failure 1
+    assert_line --partial "FAIL .local/bin/second: reads the store 'holds' outside its owner"
+    assert_equal "${#lines[@]}" 1
+  done
+  printf 'fn r() { let d = agent_core::store::env_dir("AGENT_HOLDS_DIR", "holds"); }\n' >"$R/.local/src/other/src/r.rs"
+  rm "$R/.local/bin/second"
+  stage
+  run "$CHECK" check --readers --root "$R"
+  assert_failure 1
+  assert_line --partial "FAIL .local/src/other/src/r.rs: reads the store 'holds'"
+  reg '.stores.holds.readers = {".local/src/other/src/r.rs": "  "}'
+  run "$CHECK" check --readers --root "$R"
+  assert_line "FAIL .local/src/other/src/r.rs: in stores.holds.readers with no why"
+  reg '.stores.holds.readers = {".local/src/other/src/r.rs": "counts the records"}'
+  run "$CHECK" check --readers --root "$R"
+  assert_success
+  # A listed file that stopped reading the store is stale.
+  printf 'fn r() {}\n' >"$R/.local/src/other/src/r.rs"
+  stage
+  run "$CHECK" check --readers --root "$R"
+  assert_failure 1
+  assert_line --partial "FAIL .local/src/other/src/r.rs: in stores.holds.readers, but no code file there reads the store"
+  # It is part of the default check.
+  run "$CHECK" check --root "$R"
+  assert_failure 1
+  assert_output --partial "stores.holds.readers"
+}
+
+@test "--bash fails a stale bash_writers line, and reads a private writer only where the overlay is (ar-8114)" {
+  export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/private"
+  reg '.bash_writers = {".local/bin/agent-hold": "x", ".local/bin/gone": "x", "private:bin/p": "x", "private:bin/none": "x"}
+    | .stores.plans.writers = ["private:bin/p", "private:bin/py"]'
+  # No overlay: the line stands while a store names the file, and a writer it cannot read is not failed.
+  run "$CHECK" check --bash --root "$R"
+  assert_failure 1
+  assert_line "FAIL .local/bin/gone: in bash_writers, but no shell file there writes a store: delete its line"
+  assert_line --partial "FAIL private:bin/none: in bash_writers, but"
+  assert_equal "${#lines[@]}" 2
+  reg 'del(.bash_writers[".local/bin/gone"], .bash_writers["private:bin/none"], .bash_writers["private:bin/p"])'
+  mkdir -p "$DOTFILES_PRIVATE/bin"
+  git -C "$DOTFILES_PRIVATE" init -q
+  printf '#!/bin/sh\n' >"$DOTFILES_PRIVATE/bin/p"
+  printf '#!/usr/bin/env python3\n' >"$DOTFILES_PRIVATE/bin/py"
+  run "$CHECK" check --bash --root "$R"
+  assert_failure 1
+  assert_line --partial "FAIL private:bin/p: a shell file writes the store 'plans'"
+  assert_equal "${#lines[@]}" 1
+  reg '.bash_writers = ["x"]'
+  run "$CHECK" check --bash --root "$R"
+  assert_failure 1
+  assert_output --partial "bash_writers is not an object"
 }
 
 @test "--registry fails a missing, negative or true pin" {
@@ -332,7 +419,7 @@ sync_commit() {
   assert_output "stores=2 one_writer=1 many_writers=1 extra_writers=1 extra_writers_pinned=1 no_writer=0 no_writer_pinned=0 paths=1 paths_pinned=1"
 }
 
-@test "agent_store.py: store_dir resolves like the shell helper, and write=True answers only the declared writer" {
+@test "agent_store.py: store_dir resolves a registered store, and write=True answers only the declared writer" {
   export AGENT_STORES_REGISTRY="$R/.config/agent-stores/stores.json" AGENT_STORE_DIR="$BATS_TEST_TMPDIR/store"
   py() {
     mkdir -p "$(dirname "$R/$1")"
@@ -374,26 +461,4 @@ for f in (lambda: store_dir("holds"), lambda: store_under("/h", "holds")):
     assert_line --index 0 "StoreError: store 'holds' in $AGENT_STORES_REGISTRY is not an object: give it a writer and a holds line"
     assert_line --index 1 --partial "StoreError: store 'holds' in"
   done
-}
-
-@test "store_dir reads a registry named after the file loaded, and one the primed table lacks (ar-8600)" {
-  run bash -c ". '$LIB' && AGENT_STORES_REGISTRY='$R/.config/agent-stores/stores.json' store_dir holds && AGENT_STORES_REGISTRY='$R/.config/agent-stores/stores.json' store_dir plans"
-  assert_success
-  assert_line --partial "/holds"
-  assert_line --partial "/plans"
-  run bash -c ". '$LIB' && AGENT_STORES_REGISTRY='$R/.config/agent-stores/stores.json' store_dir nope"
-  assert_failure 2
-}
-
-@test "agent-store.sh loads even when _AGENT_STORE_LIB is inherited with no functions behind it (ar-8600)" {
-  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$REPO_ROOT/.local/lib/runners-hold.sh' && declare -F store_dir _as_real"
-  assert_success
-}
-
-@test "_as_real resolves a file at the root and a symlinked file (ar-8600)" {
-  ln -s "$LIB" "$BATS_TEST_TMPDIR/link.sh"
-  run bash -c ". '$LIB' && _as_real /script && echo \"\$_AS_REAL\" && _as_real '$BATS_TEST_TMPDIR/link.sh' && echo \"\$_AS_REAL\""
-  assert_success
-  assert_line --index 0 "/script"
-  assert_line --index 1 "$LIB"
 }

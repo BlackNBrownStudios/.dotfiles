@@ -24,8 +24,8 @@ pub(super) fn values(text: &str) -> Option<Vec<Value>> {
 
 /// The record's lines left for the planner (inbox-triage leave_for_plan), keyed `from<TAB>text`.
 /// The newest `left` wins; a `planned` or `refused` of the same words after it takes the line
-/// off, so a later pass skips it until its words change, and one before it does not count
-/// (ar-10096). The record's order decides, never its stamps. A line a paused board turned away
+/// off, so a later pass skips it until its words change, and one before it does not count.
+/// The record's order decides, never its stamps. A line a paused board turned away
 /// is left out while `paused` lists that board. None when the record does not parse.
 pub(super) fn left_map(record: &str, paused: &[String]) -> Option<BTreeMap<String, Left>> {
     let plan = Ere::new("^plan: lane (agent|human)(; project ([^;]+))?");
@@ -348,5 +348,23 @@ mod tests {
         assert!(seen("bad\n").is_empty());
         assert!(backfill_rows(&board, "other", &HashSet::new()).is_empty());
         assert_eq!(sig(&json!({"details": ["ab", "c"]})), "2/4");
+    }
+
+    #[test]
+    fn a_left_line_keeps_its_pause_details_and_inbox() {
+        // a left for another reason says nothing of the pause
+        let r = rec(&[
+            left("left", LANE, "1"),
+            left("left", "paused: home-config: x", "2"),
+            left("left", "dup of sc-1", "3"),
+        ]);
+        assert!(left_map(&r, &["home-config".into()]).unwrap().is_empty());
+        let m = left_map(&r, &[]).unwrap();
+        let board = json!({"projects": [{"project": "scratch", "inbox": 0}]});
+        assert!(left_projects(&m, &board).is_empty(), "an empty Inbox");
+        let inbox = json!([{"text": "a brand kit", "raw": "- a", "details": ["goal: g"]}]);
+        let w = waiting_of(&m, "scratch", &inbox, "");
+        assert_eq!(w[0]["details"], json!(["goal: g"]));
+        assert!(paused_boards("scratch\tintake\n").is_empty());
     }
 }

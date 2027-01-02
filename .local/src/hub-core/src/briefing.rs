@@ -1,5 +1,5 @@
 //! The briefing, two documents from one read. The overview (`markdown`, `hub briefing --md`) is
-//! the human's: headline, Needs you, the daily Decisions, what landed yesterday (products before
+//! the human's: headline, Needs you, what landed yesterday (products before
 //! fleet tooling), one line per project that moved, builds and releases, overnight, money, and one
 //! line to the second document. The agent briefing
 //! (`agents_markdown`, `--agents-md`) is the long form: Needs you, one
@@ -15,12 +15,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use chrono::{Local, TimeZone};
+use fleet_base::clock::{self, local_clock};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::burn::Account;
-use crate::capacity::clock;
 use crate::costs::Call;
 use crate::display::{Notes, Role, Shown, When};
 use crate::fleet::runner::Watch;
@@ -32,6 +31,7 @@ use crate::releases::Release;
 use crate::text::cap;
 use agent_core::fmt::usd;
 use agent_core::fmt::{age, plural};
+use fleet_tools::ask::list::{past_rulings, PastRuling};
 
 mod details;
 mod shipped;
@@ -40,12 +40,18 @@ use shipped::*;
 /// Needs you holds at most this many items; past it, one less and a "more" line
 /// (`channels.toml [channel.briefing]`).
 pub const NEEDS_SHOWN: usize = 5;
-/// Decisions names at most this many, then a "more" line, then the one-reply line
-/// (`channels.toml [channel.briefing]` caps the section at 8).
-pub const DECISIONS_SHOWN: usize = 6;
+/// The one reply that answers today's batch with its picks. An approval or a cut is left for its
+/// card, and `need_line` says to answer it by name. agent-web draws the Take all
+/// picks button under the section that holds it (`static/focus.js`).
+pub const TAKE_ALL: &str =
+    "Reply once: Take all picks (Briefing, agent-web); approvals and cuts need their own answer.";
 /// How long one line of Landed, Builds, Overnight and Money may be (the same channel's cap). A
 /// Needs you item takes the `next` role's cap instead.
 pub const ITEM_MAX: usize = 160;
+/// How many judge's answers Answered for you names; the rest are one "more" line, and the section
+/// opens with how to reverse one (the channel's limit is these and both lines).
+/// mechanism: the briefing channel's cap on this section, less its two fixed lines.
+const ANSWERED_SHOWN: usize = 4;
 /// How long one Areas line may be.
 pub const AREA_MAX: usize = 200;
 /// Detail lines an area keeps.
@@ -119,9 +125,6 @@ pub struct Briefing {
     pub overview: Shown,
     /// One `next` per line of Needs you.
     pub needs: Vec<Shown>,
-    /// The daily batch: each ask below critical (an approval too) and each plan approval, with its pick, then the
-    /// one-reply line. Empty when none waits. The overview only (`markdown`).
-    pub decisions: Vec<Shown>,
     /// Overview sections, one note per markdown bullet body.
     pub landed: Vec<Shown>,
     /// One line per project that merged, went red or shipped (`by_project`, not `projects`: the
@@ -130,6 +133,9 @@ pub struct Briefing {
     pub builds: Vec<Shown>,
     pub overnight: Vec<Shown>,
     pub money: Vec<Shown>,
+    /// The judge's answers that went against what the human decided before, and how to reverse
+    /// one; empty when there are none, and then the overview has no such section.
+    pub answered_for_you: Vec<Shown>,
     pub areas: Vec<Area>,
     /// Detail facts for the UI, without the agent document's layout.
     pub details: Vec<Shown>,
@@ -177,15 +183,15 @@ pub struct Inputs {
     /// What the trader's paper accounts made yesterday (`money::trader`); None for a caller that
     /// renders no Money section.
     pub trader: Option<Vec<crate::money::Source>>,
+    /// The judge's answers the human can still reverse; empty for a caller that renders no
+    /// Answered for you section.
+    pub past_rulings: Vec<PastRuling>,
     pub errors: Vec<Shown>,
 }
 
 /// The local date `days` before the one holding `t`, `YYYY-MM-DD`.
 pub fn date_before(t: i64, days: i64) -> String {
-    Local
-        .timestamp_opt(t - days * 86_400, 0)
-        .single()
-        .map_or_else(String::new, |d| d.format("%Y-%m-%d").to_string())
+    clock::local_day(t - days * 86_400)
 }
 
 /// Up to `n` names, then "and N more".
@@ -243,15 +249,27 @@ fn need_line(n: &Need, now: i64) -> String {
                     .map(|r| format!("recommend {}", cap(r.full(), 12))),
             );
             meta.push(format!("ask {}", n.id));
+            // One that can wait but that Take all picks skips.
+            let by_name = n.can_wait() && n.ask.as_ref().is_some_and(|a| !a.bulk_takes());
+            let lead = if by_name {
+                "Answer by name"
+            } else {
+                "Answer this ask"
+            };
             next_line(
-                &format!("Answer this ask: {text}"),
+                &format!("{lead}: {text}"),
                 &format!(" ({})", meta.join(", ")),
             )
         }
         Kind::Session => {
+            let lead = if n.need == home::NeedKind::Plan {
+                "Approve the plan"
+            } else {
+                "Unblock"
+            };
             let tail = id_tail(n).trim_end_matches(')').to_string();
             let waited = waited.map_or_else(String::new, |w| format!(", {w}"));
-            next_line(&format!("Unblock: {text}"), &format!("{tail}{waited})"))
+            next_line(&format!("{lead}: {text}"), &format!("{tail}{waited})"))
         }
         Kind::Sheet => next_line(&format!("Do: {text}"), &id_tail(n)),
         _ => next_line(text, ""),
@@ -287,20 +305,17 @@ fn group_line(kind: Kind, rows: &[&Need]) -> String {
     next_line(&format!("{lead}; top: {}", top.text), &id_tail(top))
 }
 
-/// Needs you: Home.s ranking folded by kind, in the order each kind first ranks. Home holds only
-/// what the human owns (`Kind::owner`), so every row folds; the headline count is Home.s
-/// `waiting().count`, not the number of folded lines.
-pub fn needs(rows: &[Need], now: i64) -> Vec<String> {
-    let rows: Vec<&Need> = rows.iter().collect();
+/// Rows folded by kind, in the order each kind first ranks.
+fn folded(rows: &[&Need], now: i64) -> Vec<String> {
     let mut order: Vec<Kind> = vec![];
     let mut by: BTreeMap<Kind, Vec<&Need>> = BTreeMap::new();
-    for r in &rows {
+    for r in rows {
         if !by.contains_key(&r.kind) {
             order.push(r.kind);
         }
         by.entry(r.kind).or_default().push(r);
     }
-    let mut lines: Vec<String> = order
+    order
         .iter()
         .flat_map(|k| {
             let g = &by[k];
@@ -311,71 +326,42 @@ pub fn needs(rows: &[Need], now: i64) -> Vec<String> {
                 vec![group_line(*k, g)]
             }
         })
-        .collect();
-    if lines.len() > NEEDS_SHOWN {
-        let more = lines.len() - (NEEDS_SHOWN - 1);
-        lines.truncate(NEEDS_SHOWN - 1);
+        .collect()
+}
+
+/// Needs you: Home.s rows that cannot wait, folded by kind; then those that can (`Need::can_wait`),
+/// each on its own line while there is room; then the one reply, when Take all picks would answer
+/// one (`Need::takeable`). Home holds only what the human owns (`Kind::owner`), so every row
+/// counts; the headline count is Home.s `waiting().count`, not the number of lines.
+pub fn needs(rows: &[Need], now: i64) -> Vec<String> {
+    let (later, first): (Vec<&Need>, Vec<&Need>) = rows.iter().partition(|n| n.can_wait());
+    let reply = rows.iter().any(Need::takeable);
+    let shown = NEEDS_SHOWN - usize::from(reply);
+    let mut lines = folded(&first, now);
+    let cap = shown - usize::from(!later.is_empty());
+    if lines.len() > cap {
+        let more = lines.len() - (cap - 1);
+        lines.truncate(cap - 1);
         lines.push(format!(
             "{more} more on Home: run hub needs, or open the Home tab."
         ));
     }
-    lines
-}
-
-/// A decision's recommended option as its line states the pick, cut to fit.
-fn pick(n: &Need) -> Option<String> {
-    n.recommend
-        .as_ref()
-        .filter(|r| !r.is_empty())
-        .map(|r| cap(r.full(), 40))
-}
-
-/// One Decisions line: the pick first, then the question and where it is answered. One Take all
-/// picks skips (`Ask::bulk_takes`) says to answer it by name.
-fn decision_line(n: &Need, now: i64) -> String {
-    let text = n.text.full().trim_end_matches('.');
-    if n.kind == Kind::Session {
-        let tail = format!(" (session {})", cap(home::tmux_name(&n.id), 30));
-        return next_line(&format!("Approve the plan: {text}"), &tail);
-    }
-    let mut meta: Vec<String> = vec![];
-    meta.extend((!n.project.is_empty()).then(|| n.project.clone()));
-    meta.extend(n.since.map(|s| age(now - s)));
-    meta.push(format!("ask {}", n.id));
-    let tail = format!(" ({})", meta.join(", "));
-    let by_name = n.ask.as_ref().is_some_and(|a| !a.bulk_takes());
-    match pick(n) {
-        Some(r) if by_name => next_line(&format!("Answer by name ({r} picked): {text}"), &tail),
-        Some(r) => next_line(&format!("Take {r} on: {text}"), &tail),
-        None => next_line(&format!("No pick; choose on: {text}"), &tail),
-    }
-}
-
-/// Decisions: what waits on the human and can wait a day (`Need::is_decision`: an ask the judge
-/// levelled below critical, an approval included, or a plan approval), in Home's rank order, one line each with its pick,
-/// then the line that answers them all. `agent-ask batch` (agentctl-briefing)
-/// parks, once per ask, what the last batch listed and nobody answered; back from that park, an
-/// ask is listed here each day until it is answered or closed.
-pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
-    let rows: Vec<&Need> = rows.iter().filter(|n| n.is_decision()).collect();
-    if rows.is_empty() {
-        return vec![];
-    }
-    let mut lines: Vec<String> = rows
-        .iter()
-        .take(DECISIONS_SHOWN)
-        .map(|n| decision_line(n, now))
-        .collect();
-    if rows.len() > DECISIONS_SHOWN {
+    let room = shown - lines.len();
+    let named = if later.len() > room {
+        room - 1
+    } else {
+        later.len()
+    };
+    lines.extend(later[..named].iter().map(|n| need_line(n, now)));
+    if later.len() > named {
         lines.push(format!(
-            "{} more decisions: hub needs --json lists them under decisions.",
-            rows.len() - DECISIONS_SHOWN
+            "{} more that can wait: run hub needs, or open the Home tab.",
+            later.len() - named
         ));
     }
-    lines.push(
-        "Reply once: Take all picks (Briefing, agent-web); the rest park once, then return daily."
-            .into(),
-    );
+    if reply {
+        lines.push(TAKE_ALL.into());
+    }
     lines
 }
 
@@ -448,7 +434,7 @@ fn watch_lines(i: &Inputs) -> (Level, Vec<String>, Vec<String>) {
         parts.push(format!(
             "{} since {}",
             plural(new.len(), "new trip", "new trips"),
-            clock(i.since)
+            local_clock(i.since)
         ));
         details.extend(new.iter().map(|w| {
             let what = if w.state == "ERROR" {
@@ -458,7 +444,7 @@ fn watch_lines(i: &Inputs) -> (Level, Vec<String>, Vec<String>) {
             };
             let at = w
                 .since
-                .map_or_else(String::new, |s| format!(" at {}", clock(s)));
+                .map_or_else(String::new, |s| format!(" at {}", local_clock(s)));
             format!("{} {what}{at}", w.watch)
         }));
     }
@@ -603,6 +589,11 @@ fn budget_stops(state: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The local clock a run ended at, empty while it has none.
+fn ended_at(j: &Job) -> String {
+    j.finished.map(local_clock).unwrap_or_default()
+}
+
 fn workers(i: &Inputs) -> Area {
     let Some(runs) = &i.runs else {
         return Area {
@@ -624,7 +615,7 @@ fn workers(i: &Inputs) -> Area {
         .collect();
     let not_ok = last.values().filter(|j| j.ok != Some(true)).count();
     let mut line = if last.is_empty() {
-        format!("no runner ran since {}", clock(i.since))
+        format!("no runner ran since {}", local_clock(i.since))
     } else {
         format!("{} of {} ok", last.len() - not_ok, last.len())
     };
@@ -637,7 +628,7 @@ fn workers(i: &Inputs) -> Area {
         level = Level::Bad;
         let named: Vec<String> = failed
             .iter()
-            .map(|j| format!("{} {}", j.job, j.finished.map(clock).unwrap_or_default()))
+            .map(|j| format!("{} {}", j.job, ended_at(j)))
             .collect();
         line += &format!(". Failed: {}", names(&named, 3));
     }
@@ -653,14 +644,11 @@ fn workers(i: &Inputs) -> Area {
         name: "Workers overnight",
         level,
         line: Shown::note(&line),
-        details: notes(failed.iter().map(|j| {
-            format!(
-                "{} ended {} at {}",
-                j.job,
-                j.result,
-                j.finished.map(clock).unwrap_or_default()
-            )
-        })),
+        details: notes(
+            failed
+                .iter()
+                .map(|j| format!("{} ended {} at {}", j.job, j.result, ended_at(j))),
+        ),
         link: if failed.is_empty() {
             "#sessions/runners"
         } else {
@@ -801,7 +789,7 @@ fn delivery(i: &Inputs) -> Area {
             let mut s = format!(
                 "{} done since {}",
                 plural(ok, "queue item", "queue items"),
-                clock(i.since)
+                local_clock(i.since)
             );
             if !failed.is_empty() {
                 level = level.max(Level::Warn);
@@ -849,7 +837,7 @@ fn costs(i: &Inputs) -> Area {
     }
     if let Some(calls) = &i.calls {
         let r: f64 = spent_in(calls);
-        parts.push(format!("runners {} since {}", usd(r), clock(i.since)));
+        parts.push(format!("runners {} since {}", usd(r), local_clock(i.since)));
     }
     // Each dollar-capped source as the Burn rows read it; the windowed ones are the Burn section's.
     match &i.sources {
@@ -895,23 +883,18 @@ fn agents_line(areas: &[Area]) -> String {
 }
 
 /// "As of Tue 06:50: 4 things need you.", the sentence both documents open with and
-/// notes-cli's Morning block reads. It is the one count of Home's rows, and says how many of them
-/// are the day's Decisions (`d`), listed in a section of their own.
-fn as_of(i: &Inputs, n: usize, d: usize) -> String {
+/// notes-cli's Morning block reads. `n` is the one count of Home's rows.
+fn as_of(i: &Inputs, n: usize) -> String {
     let needs = match n {
         0 => "nothing needs you".to_string(),
         1 => "1 thing needs you".to_string(),
         n => format!("{n} things need you"),
     };
-    let decided = match d {
-        0 => String::new(),
-        d => format!(", plus {d} daily decisions"),
-    };
-    format!("As of {}: {needs}{decided}.", When::day_clock(i.now).text())
+    format!("As of {}: {needs}.", When::day_clock(i.now).text())
 }
 
-fn headline(i: &Inputs, n: usize, d: usize) -> String {
-    let mut s = as_of(i, n, d);
+fn headline(i: &Inputs, n: usize) -> String {
+    let mut s = as_of(i, n);
     if let Some((rec, avg)) = yesterday_and_avg(i, spent) {
         let row = crate::boards::day_row("", rec);
         s += &format!(
@@ -930,21 +913,36 @@ fn headline(i: &Inputs, n: usize, d: usize) -> String {
     s
 }
 
+/// Answered for you: how to reverse one, then each answer with its ask's id.
+fn answered_lines(all: &[PastRuling]) -> Vec<String> {
+    if all.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![
+        "These went against an earlier answer of yours. To reverse one, run kblab ask answer ID by=human answer=PICK.".to_string(),
+    ];
+    out.extend(all.iter().take(ANSWERED_SHOWN).map(|p| {
+        let lead = format!(
+            "{} (ask {}): took {}. ",
+            p.project,
+            p.id,
+            cap(&p.answer, 40)
+        );
+        let room = ITEM_MAX.saturating_sub(lead.chars().count() + 2);
+        format!("{lead}{}", cap(&crate::text::headline(&p.question).0, room))
+    }));
+    if all.len() > ANSWERED_SHOWN {
+        out.push(format!(
+            "{} more: run agent-ask batch.",
+            all.len() - ANSWERED_SHOWN
+        ));
+    }
+    out
+}
+
 pub fn build(i: &Inputs) -> Briefing {
-    // Home lists the day's decisions apart from Needs you (`Home.decisions`); the count is what
-    // needs the human now, as Home's, and the decisions are named after it.
-    let rows: Vec<Need> = i
-        .home
-        .needs
-        .iter()
-        .chain(&i.home.decisions)
-        .cloned()
-        .collect();
-    let d = rows.iter().filter(|r| r.is_decision()).count();
-    let waits: Vec<Need> = rows.iter().filter(|r| !r.is_decision()).cloned().collect();
-    let n = waits.len();
-    let needs = needs(&waits, i.now);
-    let decisions = decisions(&rows, i.now);
+    let n = i.home.waiting().count;
+    let needs = needs(&i.home.needs, i.now);
     let areas = vec![
         infra(i),
         sessions(i),
@@ -958,18 +956,18 @@ pub fn build(i: &Inputs) -> Briefing {
     Briefing {
         at: i.now,
         since: i.since,
-        headline: crate::display::Shown::note(&headline(i, n, d)),
+        headline: crate::display::Shown::note(&headline(i, n)),
         overview: Shown::note(&match summary {
-            Some(s) => format!("{} {s}", as_of(i, n, d)),
-            None => as_of(i, n, d),
+            Some(s) => format!("{} {s}", as_of(i, n)),
+            None => as_of(i, n),
         }),
         needs: shown(&needs, Shown::next),
-        decisions: shown(&decisions, Shown::next),
         landed: shown(&landed, Shown::note),
         by_project: shown(&projects(i), Shown::note),
         builds: shown(&builds(i), Shown::note),
         overnight: shown(&overnight(i), Shown::note),
         money: shown(&money_lines(i), Shown::note),
+        answered_for_you: shown(&answered_lines(&i.past_rulings), Shown::note),
         details,
         details_markdown,
         areas,
@@ -991,17 +989,6 @@ impl Briefing {
         s
     }
 
-    fn decisions_md(&self) -> String {
-        let mut s = String::from("\n## Decisions\n\n");
-        if self.decisions.is_empty() {
-            s += "- nothing\n";
-        }
-        for d in &self.decisions {
-            s += &format!("- {}\n", d.full());
-        }
-        s
-    }
-
     fn needs_md(&self) -> String {
         let mut s = String::from("## Needs you\n\n");
         if self.needs.is_empty() {
@@ -1013,20 +1000,24 @@ impl Briefing {
         s
     }
 
-    /// The file `agentctl-briefing` writes as `briefing.md`: headline, Needs you, Decisions, Landed
-    /// yesterday, Projects, Builds and releases, Overnight, Money, then one line to the agent briefing.
+    /// The file `agentctl-briefing` writes as `briefing.md`: headline, Needs you, Landed
+    /// yesterday, Projects, Builds and releases, Overnight, Money, Answered for you when there is
+    /// any, then one line to the agent briefing.
     /// notes-cli's Morning block reads the `As of ` line and the `- ` items under Needs you.
     pub fn markdown(&self) -> String {
         let mut s = self.top("Briefing", self.overview.full(), "the agents briefing");
         s += &self.needs_md();
-        s += &self.decisions_md();
         for (title, lines) in [
             ("Landed yesterday", &self.landed),
             ("Projects", &self.by_project),
             ("Builds and releases", &self.builds),
             ("Overnight", &self.overnight),
             ("Money", &self.money),
+            ("Answered for you", &self.answered_for_you),
         ] {
+            if title == "Answered for you" && lines.is_empty() {
+                continue;
+            }
             s += &format!("\n## {title}\n\n");
             for l in lines {
                 s += &format!("- {}\n", l.full());
@@ -1041,7 +1032,6 @@ impl Briefing {
     pub fn agents_markdown(&self) -> String {
         let mut s = self.top("Agent briefing", self.headline.full(), "Details");
         s += &self.needs_md();
-        s += &self.decisions_md();
         s += "\n## Areas\n\n";
         for a in &self.areas {
             let line = format!("{}: {}, {}", a.name, a.level.word(), a.line.full());
@@ -1113,6 +1103,7 @@ impl crate::table::Row for NightRow {
     const COLUMNS: &'static [&'static str] = &["area", "state", "what", "fix", "details"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["area", "what"];
     const LEAD: &'static str = "area";
     const GLANCE: &'static [&'static str] = &["state", "what", "fix"];
     const STATUS: &'static str = "state";
@@ -1300,6 +1291,7 @@ pub fn gather(since: i64, now: i64) -> Inputs {
         );
         (state, queue, home)
     });
+    i.past_rulings = past_rulings(&agent_core::asks::root(), now);
     match money.join() {
         Ok(m) => {
             i.errors.extend(Shown::notes(m.unread()));
@@ -1376,6 +1368,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         mail_stats: mail_stats(&crate::signals::Paths::from_env().comms),
         sales: None,
         trader: None,
+        past_rulings: vec![],
         errors: Shown::notes(errors),
         home,
     }
@@ -1432,10 +1425,12 @@ fn finished_runs(since: i64, errors: &mut Vec<String>) -> Vec<Job> {
 /// The agentctl calls made since `since`, None and an error line when the log is unread.
 fn read_calls(since: i64, errors: &mut Vec<String>) -> Option<Vec<Call>> {
     let calls_path = crate::fleet::Paths::from_env().calls;
-    std::fs::read_to_string(&calls_path)
-        .map(|t| crate::costs::calls(&t, since))
-        .map_err(|e| errors.push(format!("{}: {e}", calls_path.display())))
-        .ok()
+    let (text, unread) = crate::fleet::calls_since(&calls_path, since);
+    if let Some(why) = unread {
+        errors.push(why);
+        return None;
+    }
+    Some(crate::costs::calls(&text, since))
 }
 
 /// The day-log records of the `AVG_DAYS + 1` days before today, oldest first.

@@ -1,20 +1,30 @@
 name: fleet fronts
 description: >-
-  Put the prebuilt fleet fronts (agent-queue, fleet-bench and the rest) into a checkout of this
-  repo, from the LAN registry where main-fronts.yml puts them after a merge (tests.yml's queue-bin-save on the schedule), keyed on the checkout HEAD's
-  git ids (fleet-bin.sh). For a job that cannot build them: the private repo's gate-guard and ledger
-  on light runners (ar-9054), and fail-before here for the merge base's (ar-11348), each of which must reach the LAN registry (home-config
-  check-runner-seat-routes.py, ar-10617). It never builds; a key the registry lacks, or a registry
-  it cannot reach, fails the step, the error saying which. The checkout
-  must hold .github/actions (this action and cargo-cache) and each named front's bash folder, which
-  --version hashes; a blob:none sparse checkout does.
+  Put the prebuilt fleet fronts (agent-queue, fleet-bench and the rest), or with set: notes the
+  notes CLI, into a checkout of this repo, from the LAN registry where main-fronts.yml puts them after a merge (tests.yml's queue-bin-save on the schedule), keyed on the checkout HEAD's
+  git ids (fleet-bin.sh). For a job that cannot build them: the private repo's jobs
+  on light runners (ar-9054, ar-13176), and fail-before here for the merge base's (ar-11348), each of which must reach the LAN registry (home-config
+  check-runner-seat-routes.py, ar-10617). It never builds. A checkout of main whose HEAD has no
+  fronts yet (main-fronts.yml saves them minutes after a merge) is moved back to the newest
+  first-parent commit that has them, with a warning; a merge base, a commit off main or a walk
+  that found none waits for its own key, bounded. No key in
+  reach, or a registry it cannot reach, fails the step, the error saying which. The checkout
+  must hold .github/actions (this action and cargo-cache); a blob:none sparse checkout does.
 inputs:
   path:
     description: the checkout of this repo to fill, relative to the workspace
     required: true
   fronts:
-    description: the fronts to check after the restore, space separated (fleet-bench, agent-queue, ...)
+    description: the fronts to fetch and check, space separated (fleet-bench, agent-queue, ...); list every one the job runs, no other is there
     required: true
+  whole:
+    description: "true restores every front and checks the named ones, for a job that cannot name what it runs (fail-before's bats tree)"
+    required: false
+    default: "false"
+  set:
+    description: "fronts, or notes: the notes CLI's debug build, left in .local/src/target/debug (its fronts input is notes)"
+    required: false
+    default: fronts
   registry:
     description: host:port of the LAN registry (the caller's vars.CI_REGISTRY)
     required: true
@@ -34,7 +44,9 @@ runs:
         FRONTS: ${{ inputs.fronts }}
         REGISTRY: ${{ inputs.registry }}
         PASSWORD: ${{ inputs.registry-password }}
+        FLEET_BIN_SET: ${{ inputs.set }}
         FLEET_BIN_MERGE_BASE: ${{ inputs.merge-base }}
+        FLEET_BIN_WHOLE: ${{ inputs.whole }}
       run: |
         [ -n "$REGISTRY" ] && [ -n "$PASSWORD" ] || { echo "::error::fleet-bin: registry and registry-password are empty: the caller passes vars.CI_REGISTRY and secrets.CI_REGISTRY_PASSWORD"; exit 1; }
         # shellcheck disable=SC2086  # FRONTS is a list

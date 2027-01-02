@@ -61,11 +61,13 @@ EOF
   # $FJD/<url without https:// as above>: its code is 200 for a file, else 404, or what <file>.code
   # holds; a POST that asks a step's log (a "step" in its body) is served <file>.logs when it exists.
   # An API path with <file>.forbid holding N > 0 is refused N more times as the bouncer refuses (a
-  # plain-text 403 "Forbidden"); <file>.403 is Forgejo's own JSON 403, served every time.
+  # plain-text 403 "Forbidden"); with $FJD/down no call gets an answer, as from a host that is off;
+  # <file>.403 is Forgejo's own JSON 403, served every time.
   cat > "$SANDBOX/bin/curl-stub" <<EOF
 #!/usr/bin/env bash
 url="\${@: -1}"
 echo "argv: \$* | stdin: \$(cat)" >> "$FJD/calls"
+[ -f "$FJD/down" ] && { echo "curl: (28) Connection timed out after 30001 milliseconds" >&2; exit 28; }
 case " \$* " in *" -w "*)
   f="$FJD/\$(echo "\${url#https://}" | tr '/?&=' '____')"
   case "\$*" in *'"step"'*) [ -f "\$f.logs" ] && f="\$f.logs" ;; esac
@@ -200,10 +202,10 @@ fj_page() { local IFS=,; printf '{"total_count":0,"workflow_runs":[%s]}' "$*"; }
 
 fj_serve() { cat > "$FJD/$(echo "repos/o/fj/actions/tasks?limit=50&page=$1" | tr '/?&=' '____')"; }
 
-# fj_run <run> <stopped> [status]: serves o/fj's actions/runs?run_number=<run>
+# fj_run <run> <stopped> [status]: serves o/fj's actions/runs?run_number=<run>&page=1
 fj_run() {
   printf '{"total_count":1,"workflow_runs":[{"index_in_repo":%s,"status":"%s","stopped":"%s"}]}' "$1" "${3:-success}" "$2" \
-    > "$FJD/$(echo "repos/o/fj/actions/runs?run_number=$1" | tr '/?&=' '____')"
+    > "$FJD/$(echo "repos/o/fj/actions/runs?run_number=$1&page=1" | tr '/?&=' '____')"
 }
 
 # feed <cursor> <epoch> <next> <more> <records json> [<run json>...]: one page of the exporter feed,

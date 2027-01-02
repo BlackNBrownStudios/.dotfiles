@@ -38,7 +38,7 @@ The docs every repo carries, as one picture. A line ending `[row: ...]` is check
     README.md          index linking every doc and subdirectory [row: A docs index]
     architecture.md    system shape plus the ## Layout table
                        [row: docs/architecture.md] [row: The tracked tree meets layout.md]
-    standards.md       at most 15 rules, one line each with a why,
+    standards.md       under 15 rules, one line each with a why,
                        or one line linking the shared standards.md [row: A standards file]
     operations/        usage doc for what the human operates, with troubleshooting rows
                        [row: A troubleshooting section]

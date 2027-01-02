@@ -22,6 +22,7 @@ use super::admitops::{self, v};
 use super::cli::{hold_world, only_world, read_shared, take_exclusive, EX_NO};
 use super::hold::World;
 use super::itemevent::{self, Event};
+use super::rowbrief;
 use super::storyfile::{self, Filing};
 use super::storyops::{file_with, row_owner, Unread};
 use super::storyprio::{self, Names};
@@ -59,9 +60,13 @@ pub(super) fn take_held() -> Option<String> {
 /// AQ_EX_FINISHED: the slug's work already finished ok.
 pub(crate) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-queue add's callers read
 
+/// agent-queue add --plan's exit when every phase it names is already queued or filed: nothing was added, and
+/// what it printed is where each one is (whereis.rs).
+pub(crate) const EX_PLACED: i32 = 9; // mechanism: the exit contract agent-queue add's callers read
+
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
-pub(super) const FLAGS: [&str; 41] = [
+pub(super) const FLAGS: [&str; 40] = [
     "--map",
     "--project",
     "--mode",
@@ -102,7 +107,6 @@ pub(super) const FLAGS: [&str; 41] = [
     "--admission-log",
     "--sid",
     "--aq-by",
-    "--wake-lib",
 ];
 
 /// How a step ends the add: with an exit it has said, a failure the caller reports, or the row's returned
@@ -714,7 +718,7 @@ impl Add<'_> {
             };
             owners_shared(self.c, self.dir, &q)?;
         }
-        let s = storyfile::brief_to_row(self.n, &self.sboard, &self.sprof, &self.srow, &self.text);
+        let s = rowbrief::brief_to_row(self.n, &self.sboard, &self.sprof, &self.srow, &self.text);
         s.out.iter().for_each(|l| println!("{l}"));
         s.err.iter().for_each(|l| eprintln!("{l}"));
         // A --running add that named no priority records its row's (ar-4374: a default high made 167 of
@@ -799,6 +803,11 @@ impl Add<'_> {
         } else {
             String::new()
         };
+        let factory = if self.running() {
+            super::factorystamp::hash_or_said(&self.r.project, &self.r.slug)
+        } else {
+            String::new()
+        };
         let f = |k| self.f(k);
         Item {
             slug: &self.r.slug,
@@ -821,6 +830,7 @@ impl Add<'_> {
             agent: f("--agent"),
             now,
             running: f("--running"),
+            factory: &factory,
             session: f("--session"),
             window: f("--window"),
             host: f("--host"),
@@ -845,7 +855,6 @@ impl Add<'_> {
             why: "",
             by: "",
             aq_by: self.f("--aq-by"),
-            wake_lib: self.f("--wake-lib"),
         });
         if self.under_way {
             self.log("under-way")?;

@@ -36,7 +36,7 @@ fn a_search_for_an_item_id_finds_the_action_whose_shown_line_dropped_it() {
     assert_eq!(found, 1, "the search reads the line as written");
 }
 
-use chrono::FixedOffset;
+use jiff::tz::{offset, TimeZone};
 
 const SHEPHERD: &str = "## 2026-10-24 (pass 4)
 - buckets: STALLED 1, WORKING 11
@@ -87,11 +87,11 @@ not json
 "#;
 
 fn utc(s: &str) -> i64 {
-    DateTime::parse_from_rfc3339(s).unwrap().timestamp()
+    crate::fleet::ts(s).unwrap()
 }
 
-fn pst() -> FixedOffset {
-    FixedOffset::west_opt(8 * 3600).unwrap()
+fn pst() -> TimeZone {
+    TimeZone::fixed(offset(-8))
 }
 
 fn verbs(a: &[Action]) -> Vec<&str> {
@@ -515,6 +515,47 @@ not json"#;
 }
 
 #[test]
+fn a_failed_run_rotated_out_of_the_live_ledger_is_still_an_action() {
+    let d = dir("rotated");
+    let p = paths(&d);
+    let run = r#"{"name":"dream","invocation":"x","started":90,"finished":100,"result":"exit-code","exit":"1","outcome":"FAILED","out":[0,0],"err":[0,0]}"#;
+    std::fs::write(&p.runs, "").unwrap();
+    std::fs::write(d.join("runs.jsonl.1"), format!("{run}\n")).unwrap();
+    let w = window(&p, 50, &[]);
+    assert_eq!(verbs(&w.actions), ["failed"], "{:?}", w.errors);
+    assert!(window(&p, 200, &[]).actions.is_empty());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn the_shepherd_log_reads_every_machines_segments_and_the_old_file() {
+    let d = dir("segments");
+    let p = paths(&d);
+    std::fs::write(
+        &p.shepherd_log,
+        "## 2027-01-01 00:10 UTC pass\n- 00:10 UTC 01-01: nudged a\n",
+    )
+    .unwrap();
+    let log = Log::at(&p.shepherd_log).unwrap();
+    // A machine whose segment has no heading yet: its line takes the year from another's.
+    log.append("b", "- 23:50 UTC 12-31: nudged b\n", 1 << 20)
+        .unwrap();
+    log.append("c", "- 00:20 UTC 01-01: nudged c\n", 1 << 20)
+        .unwrap();
+    let g = window(&p, 0, &[]);
+    assert!(g.errors.is_empty());
+    let at: Vec<i64> = g.actions.iter().map(|a| a.at).collect();
+    assert_eq!(
+        at,
+        [
+            utc("2027-01-01T00:20:00Z"),
+            utc("2027-01-01T00:10:00Z"),
+            utc("2026-12-31T23:50:00Z")
+        ]
+    );
+}
+
+#[test]
 fn a_missing_ledger_is_empty_and_an_unreadable_one_is_an_error() {
     let d = dir("missing");
     let p = paths(&d);
@@ -708,7 +749,7 @@ mod the_page {
     use super::super::page::{cols, page};
     use super::super::*;
     use crate::table::{Row, View};
-    use crate::view::Part;
+    use crate::view::{Part, Tone};
 
     fn act(at: i64, verb: &str) -> Action {
         Action::new(at, "shepherd", verb, "agent-3\tstalled", "shepherd")
@@ -778,7 +819,7 @@ mod the_page {
         let (rows, sum) = View::default().summary(&g.actions);
         let s = page(&g, &rows, sum, 24, 1000);
         assert!(
-            matches!(&s.parts[0], Part::Line { runs } if runs[0].text.full() == "unread: dispatch.log: denied")
+            matches!(&s.parts[0], Part::Tiles { tiles } if tiles[0].tone == Tone::Warn && tiles[0].sub[0].text.full() == "dispatch.log: denied")
         );
         let t = table(&g);
         assert_eq!(t.empty.unwrap().full(), "Nothing recorded in the last 24h.");

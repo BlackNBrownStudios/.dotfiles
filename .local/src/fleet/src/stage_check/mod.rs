@@ -16,8 +16,10 @@ mod systems;
 mod tests;
 
 pub use helpers::context_budget;
+pub(crate) use systems::builds as systems_build;
 
 use agent_core::forge::remote::git;
+use agent_core::scratch::RunDir;
 use fleet_base::json::Value;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
@@ -35,7 +37,7 @@ type R<T> = Result<T, i32>;
 
 /// Say `msg` as this tool's error and give exit 2.
 fn die(msg: &str) -> i32 {
-    crate::die("project-stage-check", msg)
+    crate::die("project-stage-check", 2, msg)
 }
 
 fn usage(code: i32) -> i32 {
@@ -143,7 +145,7 @@ fn run(args: &[String]) -> R<i32> {
     let a = parse(args)?;
     let home = fleet_base::var("HOME");
     let stages_doc = crate::var_or("STAGES_DOC", &format!("{home}/.local/src/docs/stages.md"));
-    let systems_doc = crate::var_or("SYSTEMS_DOC", &format!("{home}/.local/src/docs/systems.md"));
+    let systems_doc = systems_doc();
     let doc = if a.systems || a.list {
         &systems_doc
     } else {
@@ -163,7 +165,7 @@ fn run(args: &[String]) -> R<i32> {
     c.check_dir = if !c.mirror && !c.root.is_empty() && Path::new(&c.root).is_dir() {
         c.root.clone()
     } else {
-        scratch.path()
+        scratch.path()?
     };
     if c.a.list {
         return systems::list(&c);
@@ -174,35 +176,32 @@ fn run(args: &[String]) -> R<i32> {
     stage::stage(&mut c)
 }
 
+/// The systems doc: SYSTEMS_DOC, else the deployed one.
+pub(crate) fn systems_doc() -> String {
+    let home = fleet_base::var("HOME");
+    crate::var_or("SYSTEMS_DOC", &format!("{home}/.local/src/docs/systems.md"))
+}
+
 /// The empty dir a predicate runs from when the project has no folder here, made on first use and
 /// removed when the run ends.
-struct Scratch(std::cell::RefCell<Option<PathBuf>>);
+struct Scratch(std::cell::RefCell<Option<RunDir>>);
 
 impl Scratch {
     fn new() -> Self {
         Scratch(std::cell::RefCell::new(None))
     }
 
-    fn path(&self) -> String {
+    fn path(&self) -> R<String> {
         let mut slot = self.0.borrow_mut();
-        let p = slot.get_or_insert_with(|| {
-            let p = std::env::temp_dir().join(format!(
-                "project-stage-check.{}.{}",
-                std::process::id(),
-                fleet_base::clock::now_f64().to_bits()
-            ));
-            let _ = std::fs::create_dir_all(&p);
-            p
-        });
-        p.to_string_lossy().into_owned()
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if let Some(p) = self.0.get_mut() {
-            let _ = std::fs::remove_dir(p);
+        if slot.is_none() {
+            *slot = Some(
+                RunDir::new("project-stage-check")
+                    .map_err(|e| die(&format!("cannot make a scratch dir: {e}")))?,
+            );
         }
+        Ok(slot
+            .as_ref()
+            .map_or_else(String::new, |p| p.to_string_lossy().into_owned()))
     }
 }
 
@@ -283,7 +282,13 @@ fn context(a: Args, stages_doc: String, systems_doc: String) -> R<Ctx> {
         .as_ref()
         .map(|r| r.inherited(&name, "type"))
         .unwrap_or_default();
-    let tags = tags_of(&map, reg.as_ref(), &name, &typ)?;
+    let tags =
+        tags_of(systems::map_json().as_ref(), reg.as_ref(), &name, &typ).ok_or_else(|| {
+            die(&format!(
+                "cannot read the targets of \"{name}\" from {}",
+                map.display()
+            ))
+        })?;
     if lab.is_empty() && typ.is_empty() {
         return Err(die(&format!(
             "no lab dir and no project-map type for \"{name}\""
@@ -329,25 +334,25 @@ fn board_lab(reg: &Registry, roots: &[String], name: &str) -> (String, String) {
 }
 
 /// The Applies tags the project takes: `base`, its type (`none` without one), and `store` when it
-/// ships through a store.
-fn tags_of(map: &Path, reg: Option<&Registry>, name: &str, typ: &str) -> R<Vec<String>> {
+/// ships through a store. None when its targets cannot be read from the map.
+fn tags_of(
+    map: Option<&Value>,
+    reg: Option<&Registry>,
+    name: &str,
+    typ: &str,
+) -> Option<Vec<String>> {
     let mut tags = vec![
         "base".to_string(),
         if typ.is_empty() { "none" } else { typ }.to_string(),
     ];
     let store = typ == "game" || {
         let lab_names = reg.map(|r| r.lab_names(name)).unwrap_or_default();
-        ships_through_store(map, name, &lab_names).ok_or_else(|| {
-            die(&format!(
-                "cannot read the targets of \"{name}\" from {}",
-                map.display()
-            ))
-        })?
+        ships_through_store(map?, name, &lab_names)?
     };
     if store {
         tags.push("store".into());
     }
-    Ok(tags)
+    Some(tags)
 }
 
 /// The project's checkout, `~` expanded, and whether it is the shallow mirror: a repo not cloned
@@ -384,10 +389,9 @@ fn doc_sub_of(sub: &str, docs: &str) -> String {
 
 /// Whether a project with no game type ships through a store: a steam, play or testflight target
 /// (release-state's store probes) in project-map `targets`, its own entry's, else its lab siblings'.
-/// None when the map cannot be read or a target is not the shape jq reads.
-fn ships_through_store(map: &Path, name: &str, lab_names: &[String]) -> Option<bool> {
-    let raw = fleet_base::json::parse(&std::fs::read_to_string(map).ok()?)?;
-    let trackers = raw.get("trackers");
+/// None when a target is not the shape jq reads.
+fn ships_through_store(map: &Value, name: &str, lab_names: &[String]) -> Option<bool> {
+    let trackers = map.get("trackers");
     let st = |n: &str| match trackers.and_then(|t| t.get(n)) {
         Some(t @ Value::Obj(_)) => match t.get("targets") {
             Some(Value::Arr(a)) => Some(a.clone()),
@@ -489,7 +493,7 @@ fn md_files(dir: &str) -> Vec<PathBuf> {
     files
 }
 
-/// The stage ladder: LAB_STAGES, else `notes projects --stages` (lab-feed.sh `lab_stages`).
+/// The stage ladder: LAB_STAGES, else `notes projects --stages`.
 pub(crate) fn ladder_text() -> String {
     crate::env_set("LAB_STAGES").unwrap_or_else(notes_stages)
 }
@@ -511,7 +515,7 @@ fn at_least(ladder: &[&str], stage: &str, floor: &str) -> bool {
     !stage.is_empty() && matches!((at(stage), at(floor)), (Some(s), Some(f)) if s >= f)
 }
 
-/// lab-feed.sh `lab_front_page`: the lab's front page as notes names it; said and exit 2 when none.
+/// The lab's front page as notes names it; said and exit 2 when none.
 pub(crate) fn front_page(lab: &str) -> R<String> {
     let dir = lab.strip_suffix('/').unwrap_or(lab);
     let (rc, out) = fleet_base::code_and_out(
@@ -522,13 +526,13 @@ pub(crate) fn front_page(lab: &str) -> R<String> {
     );
     let page = out.trim_end_matches('\n');
     if rc != 0 || page.is_empty() {
-        eprintln!("lab_front_page: notes projects --front-page printed no path for {lab}");
+        eprintln!("notes projects --front-page printed no path for {lab}");
         return Err(2);
     }
     Ok(page.to_string())
 }
 
-/// lab-feed.sh `lab_head_tag`: the first tag of the ladder in the page's head (above its first `## `).
+/// The first tag of the ladder in the page's head (above its first `## `).
 fn head_tag<'a>(page: &str, ladder: &[&'a str]) -> Option<&'a str> {
     let text = std::fs::read(page).ok()?;
     crate::text::head_tag(&String::from_utf8_lossy(&text), ladder)

@@ -579,7 +579,7 @@ mod tests {
         ("fleet-dispatch", &["../fleet/src/dispatch/usage.txt"]),
         ("fleet-shepherd", &["../fleet/src/shepherd/usage.txt"]),
         ("fleet-triage", &["../fleet/src/triage/usage.txt"]),
-        ("fleet-bench", &["../fleet-bench/fleet-bench"]),
+        ("fleet-bench", &["../fleet/src/bench/usage.txt"]),
         ("agent-usage", &["../fleet/src/usage/usage.txt"]),
         ("claude-acct", &["../fleet/src/acct/usage.txt"]),
         ("agent-land", &["../fleet/src/land/usage.txt"]),
@@ -591,7 +591,7 @@ mod tests {
         ("agent-core", &["../fleet/src/core_cli/mod.rs"]),
         ("machine-mode", &["../fleet/src/machine_mode_cli/usage.txt"]),
         ("lessons", &["../fleet/src/lessons/usage.txt"]),
-        ("mem0", &["../../lib/mem0.sh"]),
+        ("mem0", &["../fleet/src/mem0/usage.txt"]),
         ("claude-recall", &["../claude-recall/claude-recall"]),
         ("day-log", &["../fleet/src/day_log/verbs.rs"]),
         (
@@ -842,7 +842,7 @@ mod tests {
     #[test]
     fn lists_reads_usage_lines_case_arms_and_verb_tables() {
         assert!(lists("  list [--json]", "x", "list"));
-        assert!(lists("#   fleet-bench eta [--json]", "fleet-bench", "eta"));
+        assert!(lists("  fleet-bench eta [--json]", "fleet-bench", "eta"));
         assert!(!lists("  improve [--json] | list [--json]", "x", "list"));
         assert!(lists("    a|move)", "x", "move"));
         assert!(lists("    (\"show\", f),", "x", "show"));

@@ -1,24 +1,24 @@
 //! What a later sweep skips, and the lines that name work already on a board or in agent-queue.
 //!
 //! The seen map: a line the model left before the binary or route.md last changed is asked once
-//! more, so a better router reaches what an older one passed over, and so is a refused one (ar-10096).
+//! more, so a better router reaches what an older one passed over, and so is a refused one.
 //! A line a paused board refused (`paused: <board>:`) waits while that board is paused; an unfiled
 //! line left while its project's dispatch is off (`unfiled: <project>:`) waits while the switch
 //! reads off; one the board refused in other words waits out the day; one left for the planner
 //! (`plan: `) is the planner's until a `planned` record; one put to the human in a vague ask waits
 //! until it is dropped or left.
 //!
-//! A line that ends in `(row <id>)` is a row a session returned to the Inbox for the human (plan
-//! optimized-finding-falcon): it is left with the reopen that takes it back; one that only mentions
-//! a row in its words goes on like any other. `(was <id>)` is a row
-//! `notes ptask unfile` sent back for the planner: never typed-and-filed, it goes to the model, and
-//! one of a project whose dispatch is off is left instead (plan show-me-all-347-keen-karp).
-//! A `check(validate): ...` line whose validate item is already live or done in agent-queue
-//! (decided from its `review_pr`, never the model) is dropped (ar-11176), and so is an epic's
+//! A line that ends in `(row <id>)` is a row a session returned to the Inbox for the human: it is
+//! left with the reopen that takes it back; one that only mentions a row in its words goes on like
+//! any other. `(was <id>)` is a row `notes ptask unfile` sent back for the planner: never
+//! typed-and-filed, it goes to the model, and one of a project whose dispatch is off is left
+//! instead. A `check(validate): ...` line whose validate item is already live or done in
+//! agent-queue (decided from its `review_pr`, never the model) is dropped, and so is an epic's
 //! verify line from a session or runner: its agent-queue item is the verify's only record.
 
 use super::{Line, Out, Pass};
 use crate::ingest::Event;
+use agent_core::day;
 use fleet_base::ere::Ere;
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
@@ -83,7 +83,7 @@ impl Pass {
     pub(super) fn record_seen(&self, since: i64) -> Seen {
         let mut s = Seen::default();
         let events = self.events();
-        let today = chrono::Local::now().format("%F").to_string();
+        let today = day::text(day::today());
         let mut last: HashMap<String, bool> = HashMap::new();
         for e in events {
             let key = format!("{}\t{}", e.from, e.text);
@@ -141,7 +141,7 @@ impl Pass {
         if why.starts_with("the board refused it: ") {
             return e.ts.get(..10) == Some(today);
         }
-        chrono::DateTime::parse_from_rfc3339(&e.ts).map_or(0, |t| t.timestamp()) >= since
+        crate::moment::instant(&e.ts).map_or(0, |t| t.as_second()) >= since
     }
 
     /// Leave each line that ends in `(row <id>)`, and each `(was <id>)` line of a held project, with the reopen
@@ -391,10 +391,8 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
-    /// epic-verify-never-improvement, 2026-12-31: agent-queue sent reapepics' verify story row to
-    /// the outbox, the gate refused it and triage kept it in improvements.md; 5 of 34 came back
-    /// within hours of a cleanup, their verify items done. Dropped before the model, it reaches
-    /// no improvements.md and no board. Dry, so the drop writes nothing.
+    /// An epic's verify story row has its agent-queue item as its record. Dropped before the
+    /// model, it reaches no improvements.md and no board. Dry, so the drop writes nothing.
     #[test]
     fn a_verify_story_row_is_dropped_before_the_model_and_other_lines_go_on() {
         let l = |from: &str, text: &str| Line {
@@ -534,5 +532,107 @@ mod tests {
         let ev = parse_events(&format!("{ok}\n{{\"ts\":\"t\",\"act\n\n{ok}\n"));
         assert_eq!(ev.len(), 2);
         assert_eq!(ev[0].text, "a");
+    }
+
+    /// A pass reading the event log `events` (action, from, to, text, why, near), all at `ts`, and
+    /// its seen map for a router changed at `since`. Board `off` is paused and its dispatch held.
+    fn seen_of(name: &str, ts: &str, since: i64, events: &[[&str; 6]]) -> Seen {
+        let dir = std::env::temp_dir().join(format!("triage-seen-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = dir.join("ingest.jsonl");
+        let text: String = events
+            .iter()
+            .map(|[action, from, to, text, why, near]| {
+                let e = serde_json::json!({"ts": ts, "action": action, "from": from, "to": to, "text": text, "why": why, "near": near});
+                format!("{e}\n")
+            })
+            .collect();
+        std::fs::write(&record, text).unwrap();
+        let mut p = Pass {
+            record,
+            paused: vec!["off".into()],
+            ..Default::default()
+        };
+        p.held.insert("off".into(), "off".into());
+        let s = p.record_seen(since);
+        std::fs::remove_dir_all(&dir).unwrap();
+        s
+    }
+
+    const OLD: &str = "2026-12-01T00:00:00Z";
+    const OLD_S: i64 = 1_796_083_200; // OLD in epoch seconds
+
+    #[test]
+    fn a_line_waits_by_the_reason_it_was_left_for() {
+        let left = |text, why| ["left", "b", "", text, why, ""];
+        let events = [
+            left("paused", "paused: off: x"),
+            left("reopened", "paused: on: x"),
+            left("unfiled", "unfiled: off: x"),
+            left("switched on", "unfiled: on: x"),
+            left("the planner's", "plan: x"),
+            left("refused long ago", "the board refused it: x"),
+            left("left", "no such work"),
+        ];
+        let waits = |s: &Seen| {
+            let t = events.iter().map(|e| e[3]);
+            t.filter(|t| s.has("b", t)).collect::<Vec<_>>()
+        };
+        let reasons = ["paused", "unfiled", "the planner's"];
+        let newer = seen_of("newer", OLD, OLD_S + 1, &events);
+        assert_eq!(waits(&newer), reasons);
+        // no newer router: what it passed over is passed over still
+        let same = seen_of("same", OLD, OLD_S, &events);
+        assert_eq!(waits(&same), [&reasons[..], &["left"]].concat());
+        assert!(!same.has("outbox", "left"));
+    }
+
+    #[test]
+    fn a_line_the_board_refused_waits_out_the_day() {
+        let today = format!("{}T00:00:00Z", day::text(day::today()));
+        let why = "the board refused it: x";
+        let s = seen_of(
+            "today",
+            &today,
+            i64::MAX,
+            &[["refused", "b", "", "t", why, ""]],
+        );
+        assert!(s.has("b", "t"));
+    }
+
+    #[test]
+    fn a_line_waits_on_its_vague_ask_until_it_is_dropped_or_planned() {
+        let events = [
+            ["asked", "b", "vague", "asked", "a-1", ""],
+            ["asked", "b", "", "which project", "a-2", ""],
+            ["asked", "b", "vague", "dropped", "a-1", ""],
+            ["dropped", "b", "", "dropped", "", ""],
+            ["left", "b", "", "planned", "plan: x", ""],
+            ["planned", "b", "", "planned", "", ""],
+        ];
+        let s = seen_of("asked", OLD, i64::MAX, &events);
+        assert_eq!(s.seen, HashSet::from(["b\tasked".to_string()]));
+    }
+
+    #[test]
+    fn only_a_left_outbox_line_remembers_where_its_neighbours_went() {
+        let events = [
+            ["left", "outbox", "", "a", "x", "p,,q"],
+            ["left", "outbox", "", "none", "x", ""],
+            ["refused", "outbox", "", "refused", "x", "p"],
+            ["left", "b", "", "inbox", "x", "p"],
+        ];
+        let s = seen_of("near", OLD, i64::MAX, &events);
+        assert_eq!(s.near, HashMap::from([("a".to_string(), d(&["p", "q"]))]));
+    }
+
+    #[test]
+    fn a_slug_is_lower_case_words_that_end_in_a_letter_or_digit() {
+        for ok in ["validate-a.b_1", "a"] {
+            assert!(slug_ok(ok), "{ok}");
+        }
+        for bad in ["", "-a", "a-", "a/b", "aBc"] {
+            assert!(!slug_ok(bad), "{bad}");
+        }
     }
 }

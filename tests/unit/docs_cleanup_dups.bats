@@ -19,8 +19,6 @@ setup() {
   ln -s ../src/target/release/agentctl-docs-cleanup "$BIN/agentctl-docs-cleanup"
   sandbox_share_built "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BIN/lessons"
   cp "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
-  # The lessons copy resolves its store through the repo's helper (agent-store.sh), linked where it looks.
-  ln -s "$BATS_TEST_DIRNAME/../../.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
   # shape-grow is a stub. --stock: STOCK_OUT is its answer, STOCK_RC its exit, and it records its arguments.
   # --docs: DOCS_OUT_<mirror> (`-` reads `_`) is the list of the mirror it names last, DOCS_RC its exit.
   cat > "$BIN/shape-grow" <<'STUB'
@@ -344,7 +342,7 @@ STUB
   printf 'priv https://forge.example/o/priv.git\nconf https://forge.example/o/conf.git\npub https://github.com/o/pub.git\n' > "$HOME/.config/agentctl/copy-stock-repos"
   DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
-  helper="-c credential.https://forge.example.helper= -c credential.https://forge.example.helper=$BIN/git-credential-forgejo"
+  helper="-c credential.https://forge.example.helper= -c credential.https://forge.example.helper=$BIN/fleet-forge credential"
   run grep -cx 'credential fill' "$HOME/git.args"
   assert_output 1 # asked once a scan, not once a repo
   run grep -cF -- "$helper -C $HOME/.cache/agentctl/copy-stock/" "$HOME/git.args"
@@ -373,49 +371,23 @@ STUB
   assert_output 2
 }
 
-@test "git-credential-forgejo answers get with forgejo-token for an https host fleet-forge lists, and nothing else" {
-  cp "$BATS_TEST_DIRNAME/../../.local/bin/git-credential-forgejo" "$BIN/"
-  printf '#!/usr/bin/env bash\necho tok-123\n' > "$BIN/forgejo-token"
-  printf '#!/usr/bin/env bash\necho forge.example\n' > "$BIN/fleet-forge"
-  chmod +x "$BIN"/*
-  unset SO_FORGEJO_HOSTS # the list comes from fleet-forge here
-  run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge.example\n'
+@test "fleet-forge credential answers get with the Forgejo token for a listed https host, and nothing else" {
+  sandbox_share_built "$BATS_TEST_DIRNAME/../../.local/bin/fleet-forge" "$BIN/fleet-forge"
+  export FORGEJO_TOKEN=tok-123 SO_FORGEJO_HOSTS=$'other.example\tforge.example'
+  run "$BIN/fleet-forge" credential get <<< $'protocol=https\nhost=forge.example\n'
   assert_success
   assert_output $'username=fleet-worker\npassword=tok-123'
-  run "$BIN/git-credential-forgejo" store <<< $'protocol=https\nhost=forge.example\nusername=u\npassword=p\n'
+  run "$BIN/fleet-forge" credential store <<< $'protocol=https\nhost=forge.example\nusername=u\npassword=p\n'
   assert_success
   assert_output ''
-  # A host fleet-forge does not list, or plain http, never gets the token, however wide the helper is set.
-  run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=github.com\n'
+  # A host the list lacks, a part of a listed host, or plain http never gets the token, however wide the helper is set.
+  for ask in $'protocol=https\nhost=github.com\n' $'protocol=https\nhost=forge\n' $'protocol=http\nhost=forge.example\n'; do
+    run "$BIN/fleet-forge" credential get <<< "$ask"
+    assert_success
+    assert_output ''
+  done
+  # Set but empty lists nothing.
+  SO_FORGEJO_HOSTS='' run "$BIN/fleet-forge" credential get <<< $'protocol=https\nhost=forge.example\n'
   assert_success
   assert_output ''
-  run "$BIN/git-credential-forgejo" get <<< $'protocol=http\nhost=forge.example\n'
-  assert_success
-  assert_output ''
-}
-
-@test "git-credential-forgejo answers from SO_FORGEJO_HOSTS where fleet-forge is not built, and fails closed with neither" {
-  bats_require_minimum_version 1.5.0
-  cp "$BATS_TEST_DIRNAME/../../.local/bin/git-credential-forgejo" "$BIN/"
-  printf '#!/usr/bin/env bash\necho tok-123\n' > "$BIN/forgejo-token"
-  chmod +x "$BIN"/*
-  ln -s "$BIN/no-such-build/fleet-forge" "$BIN/fleet-forge" # the mac-mini's dangling link
-  SO_FORGEJO_HOSTS=$'other.example\tforge.example' run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge.example\n'
-  assert_success
-  assert_output $'username=fleet-worker\npassword=tok-123'
-  SO_FORGEJO_HOSTS='forge.example' run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=github.com\n'
-  assert_success
-  assert_output ''
-  # A list entry matches a whole host only, never a part of one.
-  SO_FORGEJO_HOSTS='forge.example' run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge\n'
-  assert_output ''
-  # Set but empty lists nothing, as fleet-forge reads it.
-  SO_FORGEJO_HOSTS='' run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge.example\n'
-  assert_success
-  assert_output ''
-  unset SO_FORGEJO_HOSTS
-  run --separate-stderr "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge.example\n'
-  assert_success
-  assert_output ''
-  [[ "$stderr" == *"SO_FORGEJO_HOSTS is unset"* ]]
 }

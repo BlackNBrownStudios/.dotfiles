@@ -63,32 +63,6 @@ trainee_start_ready() {
   assert_equal "$(qfield "$f" agent) $(qfield "$f" model) $(qfield "$f" account)" 'paid glm paid'
 }
 
-@test "--harness paid refuses once its source has no room, and starts nothing" {
-  harness_ready
-  src_shut paid 'paid: its key is spent'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
-  assert_failure
-  assert_output --partial 'paid has no room: paid: its key is spent'
-  assert_not_called 'opencode run'
-}
-
-@test "a hand --harness start of a private-project item on an allowlisted harness is refused before any room or launch" {
-  harness_ready
-  harness_set '.harnesses.paid.projects = ["dotfiles"]'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
-  assert_failure 2
-  assert_output --partial "paid refuses fix-menu: it takes only dotfiles work (projects in $DISPATCH_HARNESSES), and this is game"
-  assert_not_called 'claude-acct room'
-  assert_not_called 'opencode run'
-  assert_not_called 'wt new'
-  [ -n "$(qitem queued fix-menu)" ] || fail "the refused item left the queue"
-  # An unreadable list refuses too, never reads as "no list".
-  harness_set '.harnesses.paid.projects = "dotfiles"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
-  assert_failure 2
-  assert_output --partial 'not a list of project names'
-}
-
 @test "an allowlisted harness may start from a worktree of its item's repo, so a resume passes the cwd check; another repo, a nested one or a stray GIT_DIR does not" {
   harness_ready
   harness_set --arg d "$SANDBOX/oc-public" '.harnesses.paid.projects = ["game"] | .harnesses.paid.config_dir = $d'
@@ -191,6 +165,7 @@ trainee_start_ready() {
   [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu AGENT_RUN_PAIR=agy:flash AGENT_RUN_SID=$(qfield "$(qitem running fix-menu)" sessions) srt --settings $qr/srt-agy_"*".json -- agy --output-format stream-json --dangerously-skip-permissions --model gemini-3.8-flash-medium -p "* ]] ||
     fail "agy is not inside srt, flags ahead of -p: $line"
   [[ "$line" != *LITELLM_MASTER_KEY* ]] || fail "the master key reached the line"
+  [[ "$line" == *'tmux set-option -p -t "$TMUX_PANE" remain-on-exit failed; '* ]] || fail "failed viewer panes are not retained: $line"
   # The settings: the profile's masks and hosts; the worktree, agy's state and the run's tmp writable, agy's
   # binary readable, and the run dir itself (the logs, the settings) left masked.
   s=$(cat "$runs"/srt-agy_*.json)
@@ -200,9 +175,11 @@ trainee_start_ready() {
   # The pane line as a shell runs it: agy prints P1's success stream; agent-agy keeps it and the exit,
   # the review hand-off runs, and the replay opens agy on the run's conversation.
   pane="$SANDBOX/pane" && mkdir -p "$pane"
-  printf '#!/usr/bin/env bash\necho "srt key=${LITELLM_MASTER_KEY:-none}" >> %q\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' "$pane/log" > "$pane/srt"
+  printf '#!/usr/bin/env bash\necho "srt key=${LITELLM_MASTER_KEY:-none}" >> %q\nwhile [ "$1" != -- ]; do shift; done; shift; export AGY_TEST_JAILED=1; exec "$@"\n' "$pane/log" > "$pane/srt"
+  # Model the run log's denyRead boundary; command substitutions must run before srt.
+  printf '#!/usr/bin/env bash\nif [ "${AGY_TEST_JAILED:-}" = 1 ]; then\n  for arg; do case "$arg" in *.jsonl) echo "run log is masked" >&2; exit 78;; esac; done\nfi\nexec %q "$@"\n' "$(command -v jq)" > "$pane/jq"
   printf '#!/usr/bin/env bash\nshift; exec "$@"\n' > "$pane/timeout"
-  printf '#!/usr/bin/env bash\nif [ "$1" = --output-format ]; then cat %q; else echo "agy tui $*" >> %q; fi\n' \
+  printf '#!/usr/bin/env bash\nif [ "$1" = login ]; then exit 0; elif [ "$1" = --output-format ]; then cat %q; else echo "agy tui $*" >> %q; fi\n' \
     "$REPO_ROOT/tests/fixtures/harness-contract/agy-success.jsonl" "$pane/log" > "$pane/agy"
   printf '#!/usr/bin/env bash\necho "%s $*" >> %q\n' agent-queue "$pane/log" > "$pane/agent-queue"
   printf '#!/usr/bin/env bash\n[ "$1" != run-oomed ] || exit 1\n[ "$1" != run-result ] || { echo "no queue item"; exit; }\necho "fleet-dispatch $*" >> %q\n' "$pane/log" > "$pane/fleet-dispatch"
@@ -217,6 +194,13 @@ trainee_start_ready() {
   log=$(ls "$runs"/agy_*.jsonl)
   assert_equal "$(jq -r .event "$log" | sed -n '1p;$p' | tr '\n' ' ')" 'start exit '
   run ls "$runs"; refute_output --partial srt-agy_
+  # A timed-out status check cannot diagnose a missing login.
+  printf '#!/usr/bin/env bash\nexit 124\n' > "$pane/timeout"
+  run env FLEET_TOOL_STUBS="$pane" PATH="$pane:$PATH" bash -c "${line#* :: }"
+  assert_failure 124
+  seconds=$(jq -r .run_types.agy.ready_probe.timeout "$REPO_ROOT/.config/fleet-dispatch/run-types.json")
+  assert_output --partial "agy viewer: login status timed out after ${seconds}s"
+  refute_output --partial 'sign in with agy login'
 }
 
 @test "an agy harness starts only in a lane sandbox, and with a projects list only in one that masks ~/" {

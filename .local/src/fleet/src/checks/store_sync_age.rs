@@ -8,7 +8,7 @@
 //! line prints `unreadable: ...`, which the Sentinel companion reads as "could not check". A merge
 //! conflict with origin (the `conflict` file beside the log) is stuck, exit 1, whatever the COMPLETE
 //! line says, and so is a losing side store-sync kept in lost/ beside it. --peers also asks each
-//! worker that joined the store (fleet_peers) about its own, so the watch sees a stuck worker; one
+//! worker that joined the store about its own, so the watch sees a stuck worker; one
 //! that does not answer is fleet-liveness's. Every red line under --peers names its host,
 //! `store sync red on <host>: ...`, this one's too: the probe runs on the fleet-lease holder,
 //! which may be a worker (ar-10911). --notes also judges this machine's notes store
@@ -23,13 +23,19 @@
 //! --origin asks only whether this store reaches origin, so a lost side (the sync goes on) is not
 //! red: fleet-dispatch reads it before placing on a worker and before counting a worker miss
 //! (ar-7271).
+//! --peers also counts the agent store's commits over the last day, every host's, in the clone the log
+//! belongs to: over DAY_COMMITS, and still running at that rate in the last hour, is red. They grew from a
+//! coordination sync per write to 18,779 a day on 2026-12-31 with no red (ar-13273). In the same clone it
+//! names each file whose whole versions are what fills the store (`store_churn`).
 //!
 //! A worker runs this by name over ssh (`fleet-host-run <worker> store-sync-age ...`), so its flags,
 //! lines and exit codes are an interface every machine's copy shares.
 
+use super::store_churn;
 use crate::deploy::classify::strip_last;
 use crate::hosts;
-use std::path::Path;
+use agent_core::forge::remote::git_cmd;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const ME: &str = "store-sync-age";
@@ -39,6 +45,11 @@ const MAX_MIN: &str = "30";
 const WHY_BYTES: usize = 200;
 /// mechanism: the bash tool's usage exit, which callers and the bats tests read (not EX_USAGE's 64).
 const USAGE: i32 = 2;
+
+/// The day's store commits above which the syncs' pace is broken: about 5,500 when 2026-12-31 is replayed at one
+/// background sync a minute per host, 8,300 with both hosts never idle.
+/// mechanism: a fault line, not an operator choice; measured: 18,779 in 24 h on 2026-12-31 with them unpaced.
+const DAY_COMMITS: i64 = 10_000;
 
 struct Opts {
     max_min: String,
@@ -84,6 +95,69 @@ fn parse_opts(args: &[String], home: &str) -> Result<Opts, i32> {
         return Err(usage("--max-min wants whole minutes"));
     }
     Ok(o)
+}
+
+/// The clock, which a test fixes.
+fn now() -> i64 {
+    crate::env_set("STORE_SYNC_NOW")
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or_else(fleet_base::clock::now)
+}
+
+/// The clone whose `.sync` holds `log`; a log outside one has no commits to judge.
+fn clone_of(log: &str) -> Option<PathBuf> {
+    let sync = PathBuf::from(dirname(log));
+    let store = sync.parent()?;
+    (sync.file_name()? == ".sync" && store.join(".git").exists()).then(|| store.to_path_buf())
+}
+
+/// Leads the lines with a red for each fault in the commits of the clone `log` belongs to, too many of them or a big
+/// file stored whole by many; whether there was one. What git could not read is said, not red: the age verdict is
+/// this probe's job.
+fn add_commit_faults(log: &str, out: &mut Vec<String>) -> bool {
+    let Some(store) = clone_of(log) else {
+        return false;
+    };
+    let mut reds = Vec::new();
+    for found in [commit_rate(&store), store_churn::red_line(&store, now())] {
+        match found {
+            Ok(red) => reds.extend(red.map(|l| own_host(l, false))),
+            Err(why) => out.push(why),
+        }
+    }
+    if reds.is_empty() {
+        return false;
+    }
+    // The companion reads any `unreadable:` line as could-not-check, which would hide this red.
+    for l in out.iter_mut().filter(|l| l.starts_with("unreadable:")) {
+        *l = format!("agent store: {l}");
+    }
+    out.splice(0..0, reds);
+    true
+}
+
+/// The red line on too many commits in `store`; Err is the line for a git that could not count them.
+fn commit_rate(store: &Path) -> Result<Option<String>, String> {
+    let since = |secs: i64| {
+        let after = format!("--since=@{}", now() - secs);
+        let mut c = git_cmd(store, &["rev-list", "--count", &after, "HEAD"]);
+        c.stdin(Stdio::null()).stderr(Stdio::null());
+        let (code, n) = fleet_base::code_and_out(&mut c);
+        let n = n.trim().parse::<i64>().ok().filter(|_| code == 0);
+        n.ok_or_else(|| "store sync commits: git could not count them".to_string())
+    };
+    let day = since(86_400)?;
+    // The hour is counted only when the day asks for it.
+    if day <= DAY_COMMITS {
+        return Ok(None);
+    }
+    let hour = since(3_600)?;
+    Ok(too_many(day, hour).then(|| format!("store sync commits: {day} in 24 h (limit {DAY_COMMITS}) and {hour} in the last hour; what makes them: agent-queue docs/troubleshooting.md")))
+}
+
+/// Over the day's limit, and the last hour still at that rate: a day already fixed clears within the hour.
+fn too_many(day: i64, hour: i64) -> bool {
+    day > DAY_COMMITS && hour > DAY_COMMITS / 24
 }
 
 /// Appends the notes store's line after the agent store's lines; returns the combined exit code.
@@ -137,7 +211,9 @@ pub fn cli(args: &[String]) -> i32 {
     let (mut out, rc) = if agent_skip {
         (Vec::new(), 0)
     } else {
-        agent_verdict(&o, &home)
+        let (mut out, rc) = agent_verdict(&o, &home);
+        let red = o.peers && add_commit_faults(&o.log, &mut out);
+        (out, if red { 1 } else { rc })
     };
     if !(o.notes && !notes_skip) {
         crate::core_cli::print_lines(out);
@@ -147,8 +223,7 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 fn usage(why: &str) -> i32 {
-    eprintln!("{ME}: {why}");
-    USAGE
+    crate::die(ME, USAGE, why)
 }
 
 /// `dirname`, as coreutils reads a path: `.` for a bare name, `/` for the root.
@@ -253,7 +328,7 @@ fn local_age(o: &Opts, log: &str, what: &str, home: &str) -> (String, bool) {
                 fleet_base::clock::local_minute(d.as_secs() as i64).replacen('T', " ", 1)
             });
         return (
-            format!("{what}store sync stuck: a merge conflict with origin has stopped every sync since {since}; resolve it by hand (QUEUE.md, Troubleshooting)"),
+            format!("{what}store sync stuck: a merge conflict with origin has stopped every sync since {since}; resolve it by hand (agent-queue docs/troubleshooting.md)"),
             false,
         );
     }
@@ -264,7 +339,7 @@ fn local_age(o: &Opts, log: &str, what: &str, home: &str) -> (String, bool) {
         if let Some(first) = lost.first().filter(|f| Path::new(f).exists()) {
             return (
                 format!(
-                    "{what}store sync lost a side: {} item copy(s) the merge could not keep, first {}; diff each against the live item, re-apply what it should keep (agent-queue set), then delete the file (QUEUE.md, Troubleshooting)",
+                    "{what}store sync lost a side: {} item copy(s) the merge could not keep, first {}; diff each against the live item, re-apply what it should keep (agent-queue set), then delete the file (agent-queue docs/troubleshooting.md)",
                     lost.len(),
                     agent_core::paths::tilde_in(Path::new(home), Path::new(first))
                 ),
@@ -287,9 +362,7 @@ fn local_age(o: &Opts, log: &str, what: &str, home: &str) -> (String, bool) {
             false,
         );
     };
-    let now = crate::env_set("STORE_SYNC_NOW")
-        .and_then(|n| n.trim().parse().ok())
-        .unwrap_or_else(fleet_base::clock::now);
+    let now = now();
     let age_min = (now - then) / 60;
     if age_min < 0 {
         return (
@@ -455,6 +528,13 @@ mod tests {
         assert_eq!(stamp, Some("2026-11-17 10:00:00"));
         assert_eq!(why, Some("[2026-11-17 11:00:00] [h] ERROR: d"));
         assert_eq!(newest("nothing here\n"), (None, None));
+    }
+
+    #[test]
+    fn a_days_commits_are_red_only_over_the_limit_and_still_running() {
+        assert!(too_many(18_779, 900));
+        assert!(!too_many(18_779, 300), "fixed: the last hour is quiet");
+        assert!(!too_many(8_300, 900), "one busy hour");
     }
 
     #[test]

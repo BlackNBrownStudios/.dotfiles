@@ -5,6 +5,7 @@
 
 use super::model::clean;
 use super::{field, run_cmd, Out, Pass, EX_NO_PROJECT};
+use agent_core::day;
 use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::process::Command;
@@ -146,7 +147,7 @@ impl Pass {
     /// One `ptask file`, counted, `filed_id` the first row it wrote (or the open row a twin or
     /// `--dup` joined). 0, or GATE_RC (`gate_why` notes' words) and DOOR_RC (`door_why`) for the
     /// caller to leave or keep the line, recording nothing; else 1, the refusal recorded. The row
-    /// is linked and regated on the board it was filed on, `--project`'s else `p`'s (ar-9700).
+    /// is linked and regated on the board it was filed on, `--project`'s else `p`'s.
     pub(super) fn file_line(&mut self, p: &str, raw: &str, text: &str, args: &[String]) -> i32 {
         let on = Some(opt_arg("--project", args))
             .filter(|o| !o.is_empty())
@@ -218,7 +219,7 @@ impl Pass {
 
     /// A row written with the detail `item: <slug>` is agent-queue's story row for an item that
     /// ran with none, so `agent-queue link` marks it. A row for an item that already works another
-    /// row is a second copy of its story, so it is dropped (ar-8254, ar-8401): that other row then
+    /// row is a second copy of its story, so it is dropped: that other row then
     /// stands for it in `filed_id` (empty on another board).
     fn link_item(&mut self, p: &str, out: &str) {
         let item = Ere::new("^ {4,}item: ([a-z0-9][a-z0-9.-]*)$");
@@ -271,7 +272,7 @@ impl Pass {
 
     /// A line filed with `#from/<slug>` is the prerequisite the rows gated `#outbox/<slug>` wait
     /// on, so they now wait `#after/<id>` (`agent-queue outbox-filed`); a `#why/blocks-work` line
-    /// is passed as the blocker (ar-9166). A failed move says so and never fails the filing.
+    /// is passed as the blocker. A failed move says so and never fails the filing.
     fn regate_outbox(&mut self, p: &str, raw: &str, id: &str) {
         let slug = super::route::follow_up_of(raw);
         if slug.is_empty() || id.is_empty() {
@@ -603,7 +604,7 @@ impl Pass {
         if ty != "decide" {
             return true;
         }
-        let proof = format!("ingest:{}", chrono::Local::now().format("%F"));
+        let proof = format!("ingest:{}", day::text(day::today()));
         self.pt(&p, &lane, &["done", id, "--proof", &proof])
     }
 
@@ -753,9 +754,18 @@ fn post_project_ask(first: &str, why: &str, context: &str, projects: &[String], 
     post_ask(first, &opts, first, why, &context, q)
 }
 
-/// `agent-ask post` of an approval the sweep resumes with `--answer`. Not this runner's session or
-/// pane: the ask is the lines', and the runner must not read as blocked on it.
+/// Who the ask is from. Never the runner's own name: a runner with a pending ask under its name reads
+/// as blocked on it (fleet `proof.rs`).
+const ASKER: &str = "inbox-triage-ask";
+
+/// `agent-ask post` of an approval the sweep resumes with `--answer`.
 pub(super) fn post_ask(p: &str, opts: &str, rec: &str, why: &str, context: &str, q: &str) -> Out {
+    run_cmd(&mut ask_cmd(p, opts, rec, why, context, q), None)
+}
+
+/// Not this runner's session or pane: the ask is the lines', and the runner must not read as blocked
+/// on it.
+fn ask_cmd(p: &str, opts: &str, rec: &str, why: &str, context: &str, q: &str) -> Command {
     let mut c = Command::new("agent-ask");
     c.env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("TMUX")
@@ -771,8 +781,9 @@ pub(super) fn post_ask(p: &str, opts: &str, rec: &str, why: &str, context: &str,
         opts,
     ]);
     c.args(["--recommend", rec, "--why", why, "--context", context]);
+    c.args(["--agent", ASKER]);
     c.args(["--resume", "run:notes inbox-triage --answer", "--", q]);
-    run_cmd(&mut c, None)
+    c
 }
 
 /// The answer between INBOX-ANSWER-START and -END, cleaned to printable lines of 300 characters,
@@ -795,6 +806,14 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn an_ask_names_its_poster_and_never_the_runner() {
+        let c = ask_cmd("demo", "a=b", "a", "why", "context", "q?");
+        let args: Vec<_> = c.get_args().collect();
+        assert!(args.windows(2).any(|w| w == ["--agent", ASKER]));
+        assert_ne!(ASKER, super::super::NAME);
     }
 
     #[test]
@@ -825,5 +844,127 @@ mod tests {
         let out = "x\nINBOX-ANSWER-START\na \u{2014} b\nc\nd\nINBOX-ANSWER-END\ny";
         assert_eq!(answer_block(out, 2), "a  -  b\nc");
         assert_eq!(answer_block("none", 2), "");
+    }
+
+    /// A dry pass on a board of project `p` (profile home) and `q` (no profile).
+    fn dry() -> Pass {
+        Pass {
+            dry: true,
+            board_v: serde_json::json!({"projects": [{"project": "p", "profile": "home"}, {"project": "q"}]}),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_improvement_is_a_sessions_and_goes_to_a_project_of_the_board() {
+        let mut p = dry();
+        let mut dest = |from: &str, text: &str, d: &str| p.improvement_dest(from, text, d);
+        let mine = "nicer colors #from/s1";
+        assert_eq!(dest("outbox", mine, "p").as_deref(), Some("p"));
+        // an inbox line with no project named is its own project's
+        assert_eq!(dest("q", mine, "").as_deref(), Some("q"));
+        assert_eq!(dest("q", mine, "p").as_deref(), Some("p"));
+        assert_eq!(dest("outbox", mine, ""), None);
+        assert_eq!(dest("outbox", mine, "gone"), None);
+        assert_eq!(dest("p", "nicer colors", "p"), None); // a person's own words
+        assert_eq!(p.kept, 3);
+    }
+
+    #[test]
+    fn an_idea_is_kept_from_the_outbox_for_a_project_of_the_board() {
+        let mut p = dry();
+        assert!(p.keep_idea("outbox", "- x", "x", "p"));
+        assert_eq!(p.kept, 0);
+        assert!(!p.keep_idea("p", "- x", "x", "p"));
+        assert!(!p.keep_idea("outbox", "- x", "x", "gone"));
+        assert!(!p.keep_idea("outbox", "- x", "x", ""));
+        assert_eq!(p.kept, 3);
+    }
+
+    #[test]
+    fn a_projects_profile_is_named_only_when_it_has_one() {
+        let p = dry();
+        assert_eq!(p.profile_arg("p").as_deref(), Some("profile=home"));
+        assert_eq!(p.profile_arg("q"), None);
+        assert_eq!(p.profile_arg("gone"), None);
+    }
+
+    #[test]
+    fn a_line_that_answers_a_row_joins_it_only_while_the_row_is_open() {
+        let board = serde_json::json!({"rows": [
+            {"id": "ar-1", "project": "p", "owner": "agent", "type": "fix"},
+            {"id": "ar-2", "project": "p", "owner": null, "type": "fix"},
+            {"id": "ar-3", "project": "q", "owner": "human", "type": "decide"}
+        ]});
+        let mut p = dry();
+        for (id, moved, left) in [
+            ("ar-1", 1, 0),
+            ("ar-2", 1, 1),
+            ("ar-9", 1, 2),
+            ("ar-3", 2, 2),
+        ] {
+            assert!(p.answer(id, "- x", "x", &board), "{id}");
+            assert_eq!((p.routed, p.filed, p.kept), (moved, moved, left), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_long_line_is_cut_in_its_which_project_question() {
+        let quoted = |n: usize| {
+            let q = project_question(&"x".repeat(n));
+            q.split('"').nth(1).unwrap().to_string()
+        };
+        assert_eq!(quoted(100), "x".repeat(100));
+        assert_eq!(quoted(101), format!("{}...", "x".repeat(97)));
+    }
+
+    #[test]
+    fn an_investigation_gets_more_turns_and_lines_than_a_quick_look() {
+        let turns = |investigate| {
+            let (cmd, lines) = look_cmd(investigate);
+            (cmd.last().unwrap().clone(), lines)
+        };
+        assert_eq!(turns(true), ("25".to_string(), 30));
+        assert_eq!(turns(false), ("8".to_string(), 12));
+    }
+
+    #[test]
+    fn a_refusals_reason_is_its_last_line_else_the_default() {
+        assert_eq!(last_clean("one\ntwo", "d"), "two");
+        assert_eq!(last_clean("one\n\n", "d"), "d");
+        assert_eq!(last_clean("", "d"), "d");
+        assert_eq!((or("", "d"), or("s", "d")), ("d", "s"));
+    }
+
+    #[test]
+    fn a_look_with_no_question_is_refused_and_one_with_words_is_answered() {
+        let mut p = dry();
+        assert_eq!(p.ask_line("ask", "- x", " \t ", "x", ""), 1);
+        assert_eq!((p.failed, p.answered), (1, 0));
+        for look in ["ask", "investigate"] {
+            assert_eq!(p.ask_line(look, "- x", "why is it red", "x", ""), 0);
+        }
+        assert_eq!((p.failed, p.answered), (1, 2));
+    }
+
+    #[test]
+    fn a_sweep_asks_which_project_up_to_its_cap_and_holds_the_rest_for_the_next() {
+        let mut p = dry();
+        p.ask_project("nobody knows", "", "", &[]);
+        assert_eq!((p.asked, p.kept, p.deferred.len()), (0, 1, 0));
+        for n in 0..=ASK_PROJECT_MAX {
+            p.ask_project(&format!("line {n}"), "", "", &s(&["p", "q"]));
+        }
+        assert_eq!((p.asked, p.kept), (ASK_PROJECT_MAX, 2));
+        assert!(p.deferred.contains(&format!("line {ASK_PROJECT_MAX}")) && p.deferred.len() == 1);
+    }
+
+    #[test]
+    fn every_free_text_value_is_skipped_when_an_option_is_read() {
+        for free in ["--as", "--want", "--why"] {
+            let args = s(&[free, "--dup", "--dup", "ar-1"]);
+            assert_eq!(opt_arg("--dup", &args), "ar-1", "{free}");
+        }
+        assert_eq!(opt_arg("--dup", &s(&["--dup"])), "");
     }
 }

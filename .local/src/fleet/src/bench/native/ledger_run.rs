@@ -76,7 +76,7 @@ fn proof_files(dir: &Path, file: &str) -> Vec<String> {
 }
 
 /// The roster, verdict_words (the distinct first words of the last outcomes) and failed_unexplained: the
-/// FAILED, STALLED and BLOCKED lines of the last 24h that proof_report wrote "why: unrecorded" on.
+/// FAILED, STALLED and BLOCKED lines of the last 24h that `agent-core proof` wrote "why: unrecorded" on.
 fn proof(t: i64) -> String {
     let Some(dir) = proof_dir() else {
         return roster(launches::files().len()) + "verdict_words=0\nfailed_unexplained=?\n";
@@ -283,7 +283,7 @@ fn systems() -> String {
 /// `chain` is the chain section's lines, counted here when none: `kpi --check` hands over the pass's own
 /// chain count, or nothing when it could not count, and that is its answer (ar-7464).
 pub(super) fn counts(t: i64, cache: &Cache, chain: Option<String>) -> String {
-    std::thread::scope(|s| {
+    crate::stream::scope(|s| {
         let sections = [
             s.spawn(move || proof(t)),
             s.spawn(asks),

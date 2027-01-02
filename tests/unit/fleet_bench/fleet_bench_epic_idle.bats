@@ -25,7 +25,8 @@ idle_fixture() {
   kpi_setup
   mkdir -p "$SANDBOX/lab/game" "$FLEET_BENCH_DIR"
   printf 'epic_idle_h_max=24\n' >> "$KPI_THRESHOLDS"
-  export BENCH_PROJECTS_CMD=projects-stub BENCH_ROADMAP_CMD=roadmap-stub BENCH_ALL_ITEMS_CMD=all-items-stub BENCH_BOARD_CMD=board-stub
+  # BENCH_PROJECTS_CMD (every sheet counted) stays false: the epics page asks only where the projects are
+  export BENCH_PROJECT_DIRS_CMD=projects-stub BENCH_ROADMAP_CMD=roadmap-stub BENCH_ALL_ITEMS_CMD=all-items-stub BENCH_BOARD_CMD=board-stub
   jq -cn --arg d "$SANDBOX/lab/game" '[{name: "game", profile: "lab", dir: $d}]' > "$SANDBOX/projects.json"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/projects.json" > "$SANDBOX/bin/projects-stub"
   printf '#!/usr/bin/env bash\n[ "$1 $2" = "game --json" ] && cat "%s"\n' "$SANDBOX/roadmap.json" > "$SANDBOX/bin/roadmap-stub"
@@ -138,13 +139,20 @@ idle_of() { jq -c '[.projects[].epics[] | {key: .id, value: [.idle_h, .idle_coun
   assert_output '["review q1 (o/r#7)","running v1"]'
 }
 
-@test "chain: epic_idle_h trips past its bound with a RED line naming the epic, its head and blocked_by, and clears once the answer lands (negative control)" {
+@test "chain: epic_idle_h trips past its bound with a RED line naming the epic, its head and blocked_by, a sample keeps that ask for the hub, and it clears once the answer lands (negative control)" {
   idle_fixture
   run "$SUBJECT" chain --check --kpi epic_idle_h
   assert_failure 1
   assert_line 'epic_idle_h 144 (max 24)'
   assert_line 'RED epic game/gm-1: head gm-3, blocked by ask pNWnAJ'
   refute_line --partial 'gm-20'
+  # a sample keeps the ask that holds it, for the hub's Needs you
+  rowj 'phases_done: 0' > "$SNAP"
+  run sample_at 0
+  assert_success
+  refute_output --partial 'epic idle:'
+  run jq -c . "$FLEET_BENCH_DIR/epic-idle.json"
+  assert_output "{\"at\":$T0,\"holds\":[{\"ask\":\"pNWnAJ\",\"epic\":\"gm-1\",\"idle_h\":144}]}"
   # 12-16: the human answers qAt5eB an hour before T0, and its answer is the epic's move
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   board_rows '["of/gm-1", "ask/qAt5eB/2"]'
@@ -156,6 +164,12 @@ idle_of() { jq -c '[.projects[].epics[] | {key: .id, value: [.idle_h, .idle_coun
   run "$SUBJECT" chain --json --kpi epic_idle_h
   run jq -c '.epic_idle_h | [.["7d"], .status]' <<<"$output"
   assert_output '[2,"ok"]'
+  # a sample that cannot read them leaves the last file, whose old time the hub reads as stale
+  sed -i '/epic_idle_h_max/d' "$KPI_THRESHOLDS"
+  run sample_at 600
+  assert_output --partial 'the last file stays'
+  run jq .at "$FLEET_BENCH_DIR/epic-idle.json"
+  assert_output "$T0"
 }
 
 @test "chain: epic_idle_h pages a stall within a day: an epic idle 30h trips naming its head and blocked_by, one idle 20h does not (ar-10453)" {

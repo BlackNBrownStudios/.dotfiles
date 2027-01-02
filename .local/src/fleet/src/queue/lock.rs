@@ -7,7 +7,7 @@
 //! flock belongs to the open file description, so the lock outlives this process exactly as it
 //! outlived util-linux `flock -w N 8` before it.
 
-use agent_core::files::{flock_within, Mode};
+use agent_core::files::{flock_within, report_write, Mode};
 use fleet_base::clock;
 use fleet_base::json::quote;
 use std::fs::{self, File, OpenOptions};
@@ -16,9 +16,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The miss log moves to `.1` past this size, so a timeout storm cannot grow it without bound.
-const MISS_LOG_MAX: u64 = 1_048_576; // mechanism: the rotation size, no operator choice
+const MISS_LOG_MAX: u64 = 1_048_576; // limit(size): one log file before it rotates; no work waits on it
 /// A command line in a miss line is cut to this many bytes, as `cut -c1-300` cut it.
-const CMDLINE_MAX: usize = 300; // mechanism: a display width
+const CMDLINE_MAX: usize = 300; // limit(size): one command line in a miss line; no work waits on it
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Stage {
@@ -66,7 +66,10 @@ pub fn take(t: &Taker, lock: File, mode: Mode) -> std::io::Result<Took> {
 
 fn miss(t: &Taker, mode: Mode, stage: Stage) -> std::io::Result<Took> {
     let me = [std::process::id(), std::os::unix::process::parent_id()];
-    let _ = append_miss(&t.miss_log, &miss_line(t, mode, stage, &me));
+    report_write(
+        &t.miss_log,
+        append_miss(&t.miss_log, &miss_line(t, mode, stage, &me)),
+    );
     Ok(Took::Busy)
 }
 

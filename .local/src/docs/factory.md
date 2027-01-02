@@ -2,7 +2,9 @@
 
 One definition says how work moves through the factory: the pipeline of states and arrows, the stages, the worker each runs on, the rules that route between them and the merge gates. It is `~/.config/agentctl/factory/factory.json` in the private overlay, read only by `agent_core::factory` (`.local/src/agent-core/src/factory.rs`).
 
-**What runs from it:** the pipeline and the gates. Every view, gate and count that names a state or arrow reads the `pipeline` part (`agent_core::stages`, and `stage_held` in `.local/lib/stage-hold.sh` for the shell), so an edit to it is live on the next read (P2, ar-11657, which retired `flow.json`). agent-land runs `gates` (ar-11658): it reads the project's definition once the item is known, refuses to land on one that does not load, and runs each gate in `order` whose `when` holds. Its `second-review` gate routes a ready head by the `land` stage's `to` rules (P4, ar-11659), so which landings wait on a second agent's review is the definition's, with no trigger left in agent-land's code. The other parts state what dispatch does today; the plan's later phases (epic ar-11655) switch each of them to read it and delete the code it replaces, and until a part is switched an edit to it changes no behavior. `max_runs` is the one value with no counterpart in today's code, which has no limit.
+The pipeline, gates and stage handoffs run from it. Views and counts read `pipeline`; agent-land runs `gates.order` and routes its ready head through the `land` stage's `to` rules. The stage runner (`dispatch/stage.rs`) files each worker stage selected by a completed stage. Review is its first caller: its existing validate item identity, independent session and commit-status proof are preserved. A review failure follows its configured route; a route back to the author's build stage resumes that item, so there is one owner of the PR. Further workers must finish before land continues. Each stage's role, harness, model and effort come from its worker ("How a worker is applied").
+
+`max_runs` bounds stage attempts on the root item (`stage_runs_<stage>`). Repeating a live handoff repairs its metadata without consuming another run. Handoffs and reservations share a lock. At the limit, the item parks on an approval ask; only the human's unused `continue` answer authorizes one extra attempt. The count remains intact.
 
 ## Commands
 
@@ -11,8 +13,15 @@ One definition says how work moves through the factory: the pipeline of states a
 | `kblab factory show [project] [--json]` | Every value the project runs on and the file that set it; the base with no project |
 | `kblab factory diff <project> [--json]` | What the project changes from the base |
 | `kblab factory check [--json]` | Whether the base and every project file are valid; exit 1 and a line per fault |
+| `fleet-dispatch stage-finish ROOT STAGE OUTPUT [--pr owner/repo#N --head SHA --why TEXT --facts JSON]` | Routes a worker output, files its next worker, resumes the author, or prints the command for inline land. It records and closes the completed child. A review verdict goes through `kblab land merge --verdict` |
 
 To check an edit before it lands: `AGENT_FACTORY_DIR=<worktree>/.config/agentctl/factory kblab factory check`.
+
+## Its hash, the stamp and the views
+
+A definition's hash is the first 12 hex digits of SHA-256 over its merged JSON with every object's keys sorted (`agent_core::factory::hash`), so a reorder of keys keeps it and any changed value moves it. `kblab factory show` prints it first. Each move of a queue item to `running` stamps the hash of its project's definition as `factory:` (agent-queue `docs/contract.md`), and `fleet-bench models --by factory` gives one row per hash with its cost, escaped rework and first-pass CI, so two versions of the definition compare by the work that ran on each. An item started before the stamp, or on a definition that did not load, reads `unstamped`.
+
+agent-web's Flow tab shows each definition on its Factory inner tab (`#flow/factory`, `/api/factory`, `hub_core::factory`): the base, then each project file, each with its hash, what it changes from the base, its stages with their workers and routes, and its gates in order. The hub TUI's Flow tab draws the short form under INBOX, a line per definition with its hash, stages and gate count.
 
 ## The parts
 
@@ -24,7 +33,16 @@ To check an edit before it lands: `AGENT_FACTORY_DIR=<worktree>/.config/agentctl
 | `workers` | `role` (a file in `roles/`), `harness` (a key of `harnesses.json`), `model`, `floor` and `effort`; `auto` lets the system pick, and `floor` is the lowest lane `model-lane` may pick |
 | `gates` | `order`, the gates in the order a landing runs them, and `when`, the rule an optional gate runs under |
 
-A stage with no worker runs in agent-land. `done` is where work ends. The gate `checks` waits for CI: gates before it need no result, gates after it judge the head that merges. `split` runs when the landing owns its item, on a merged PR too, so it leads the order or is left out. A gate's `when` reads only `project`, `tier` and `forge` (`GATE_FACTS`), the facts agent-land knows before its first gate; an item whose tier cannot be read is held as tier 3. Order matters beyond correctness: `overlay` comes before the second `hold` because it may wait long for its turn to build, and a hold set meanwhile must still stop the merge.
+Only `land` runs inline without a worker. The `review` prompt belongs to the `review` stage, whose verdict is a commit status; other worker stages use `item` or `plan`. `done` is where work ends. The gate `checks` waits for CI: gates before it need no result, gates after it judge the head that merges. `split` runs when the landing owns its item, on a merged PR too, so it leads the order or is left out. A gate's `when` reads only `project`, `tier` and `forge` (`GATE_FACTS`), the facts agent-land knows before its first gate; an item whose tier cannot be read is held as tier 3. Order matters beyond correctness: `overlay` comes before the second `hold` because it may wait long for its turn to build, and a hold set meanwhile must still stop the merge.
+
+## How a worker is applied
+
+`fleet-dispatch` (`dispatch/stage_worker.rs`) finds the stage an item runs next: the `factory_stage` it records, its author's stage once that has run, else the first `entry` rule that holds. It lays that stage's worker on the item for the round's pick, the route and the start alike, a hand start included.
+
+- What is named closer to the work wins: `--harness` and `--model` on the command line, then the item's own `agent:`, `model:` and `effort:`, then the worker. A harness or model the worker gave is not recorded as a pin, so a requeued item follows the definition as it is then.
+- `harness: auto` with a `model` means Claude. Any other harness needs a `model`, since `model-lane` picks only Claude ones. `floor` is passed to `model-lane` as it is; no floor means none is passed.
+- A resumed conversation keeps the harness and model it started on and takes the worker's effort and role. The human's own conversation takes nothing.
+- The role's tool denials apply on every start, as Claude's `--disallowedTools`, so a role that denies a tool runs on Claude only. Its MCP set does not apply: a dispatched session keeps its checkout's own servers. A role that sets `ROLE_FAMILY_EXCLUDE` or `SANDBOX_PROFILE` is refused, since a dispatched session cannot be held to either.
 
 ## Rules
 
@@ -45,12 +63,15 @@ A `land` rule reads only what agent-land knows at its review gate: `project`, `t
 
 ## A project's own file
 
-`factory/projects/<project>.json` holds only what the project changes, under its name in the project map. It lays over the base as a JSON Merge Patch (RFC 7396): objects merge by key, any other value replaces the base's, lists included, and null removes a key. The file sits beside the base and not in the project's repo, so a PR cannot loosen the gates that judge it.
+`factory/projects/<project>.json` holds only what the project changes, under the project its work runs as: the name in the project map, or the `owner` its tracker there names. Dotfiles work runs as `agent-runtime`, so its file is `agent-runtime.json`; `check` refuses a `dotfiles.json`, which no item would read, and `show dotfiles` prints agent-runtime's. It lays over the base as a JSON Merge Patch (RFC 7396): objects merge by key, any other value replaces the base's, lists included, and null removes a key. The file sits beside the base and not in the project's repo, so a PR cannot loosen the gates that judge it.
+
+A project that changes one of a stage's `to` rules carries that stage's whole list, so a rule later added to the base does not reach it by itself. `tests/unit/factory_definition.bats` fails when a project's `land` rules lack one of the base's, its `sample` rule aside: copy the new rule in, in the same private PR.
 
 ## What is refused
 
 An invalid definition is an error that names the file and the fault, never a default. The loader refuses:
 
+- a worker on a harness other than `claude` with `model: auto`;
 - an unknown field, stage, worker, prompt, role, harness or gate (inside `pipeline`, a field the loader does not type is kept for the reader that uses it, such as the ledger's);
 - a gate's `when` that names no fact or one outside `project`, `tier` and `forge`, or a `split` that is not first;
 - a `pipeline` in a project file, or one a view cannot draw: no states, a state, arrow, loop or exit with no id, an arrow that feeds no state, or one loop or exit id twice;
@@ -69,3 +90,15 @@ A new kind of gate is a function in agent-land, registered once in `step` (`.loc
 ## Checks
 
 `tests/unit/factory_definition.bats` holds the overlay's file to the loader and to its public fixture, `tests/fixtures/factory/`, which the crate's tests read. The queue-doc workflow runs it on each private PR. A change to the definition is a private PR and the same change to the fixture here.
+
+## Stage handoffs
+
+A worker item records `factory_stage`, `factory_root` and `factory_head`. The root's `factory_next` names its latest worker and `factory_facts` preserves the landing facts for later routes. Generic workers have their own queue record (`auto:stage`) and no board row; review retains `auto:validate`, its `validate` tag and its stack on the author's PR. `stage-finish` checks the source stage and head before changing the queue. Unknown stages, outputs, facts and unsupported inline executors fail before work is filed.
+
+| Symptom | Action |
+| --- | --- |
+| A handoff reports a live item with incomplete metadata | Repeat the handoff for that head; it repairs the child and parent pointers without another run |
+| A stage reached `max_runs` | Inspect its attempts in the root and child items. Answer the approval ask with `continue` only to authorize one further attempt |
+| A worker closed without `factory_output` | Complete it through `stage-finish` with its declared output; land refuses an unrecorded result |
+| `queue item X does not start: ...`, or a round lists it with no route | The role its stage's worker names does not load or cannot be enforced, or on a hand start the definition does not load; the line names the fault. Fix it and run `kblab factory check`; the item stays queued. In a pass, a definition that does not load holds every start first (`held (agent-hold dispatch) by stage-registry`) |
+| A definition puts `prompt: review` on another stage | Give that stage an `item` or `plan` prompt; the review prompt requires the review stage's commit-status proof |

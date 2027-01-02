@@ -8,7 +8,7 @@ use super::due::Out;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
 use super::{
-    check, delay, due, floor, heldwait, judge, options, route, scope, EX_BAD_CALL, EX_MISSING,
+    check, delay, due, floor, heldwait, judge, options, prs, route, scope, EX_BAD_CALL, EX_MISSING,
 };
 use crate::store::set;
 use crate::store::text::oneline;
@@ -19,6 +19,9 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+mod session_form;
+use session_form::{session_approval, session_recommend};
 
 /// The judge step's "go on": the ask is still the human's, so deliver it.
 const GO_ON: i32 = 10; // mechanism: the bash post's continue code
@@ -45,10 +48,15 @@ struct Post {
     session: String,
     agent: String,
     task: String,
+    about_pr: String,
+    /// The asker's repo, which a bare `#<N>` in the question is in.
+    repo: String,
     kind: String,
     options: String,
     option_notes: String,
     recommend: String,
+    /// --no-recommend: why a session's ask with options names no pick, `taste` or `knowledge`.
+    no_recommend: String,
     why: String,
     resume: String,
     context: String,
@@ -121,6 +129,7 @@ fn slot<'a>(p: &'a mut Post, flag: &str) -> Option<&'a mut String> {
         "--kind" => &mut p.kind,
         "--options" => &mut p.options,
         "--recommend" => &mut p.recommend,
+        "--no-recommend" => &mut p.no_recommend,
         "--why" => &mut p.why,
         "--resume" => &mut p.resume,
         "--context" => &mut p.context,
@@ -476,7 +485,7 @@ fn check_recommend(options: &str, recommend: &str, why: &str) -> Res<()> {
     Ok(())
 }
 
-/// A gate that only waits on a machine is refused, with a check or without one (`heldwait`).
+/// An ask that only waits on a machine is refused, with a check or without one (`heldwait`).
 fn machine_wait(p: &Post) -> Res<()> {
     let wait = heldwait::Wait {
         kind: &p.kind,
@@ -486,11 +495,8 @@ fn machine_wait(p: &Post) -> Res<()> {
         blocker: &p.blocker,
         check: &p.check,
     };
-    match wait.belongs() {
-        Some(home) => no(
-            &format!("agent-ask post: this asks the human nothing, it waits on a machine. That wait is {home}. If only the human can end it, ask them for that act."),
-            EX_BAD_CALL,
-        ),
+    match wait.refusal("post") {
+        Some(why) => no(&why, EX_BAD_CALL),
         None => Ok(()),
     }
 }
@@ -846,6 +852,9 @@ fn new_file(env: &Env, project: &str, body: impl Fn(&str) -> String) -> Res<Path
     no("agent-ask: mktemp failed", EX_MISSING)
 }
 
+/// What a resume writes for its own ask's id, which exists only once the file is made: [`body`] fills it in.
+pub(crate) const ASK_ID: &str = "{ask}";
+
 /// The ask file's text, in the order every reader expects.
 fn body(env: &Env, p: &Post, id: &str) -> String {
     let task = if p.task.is_empty() {
@@ -873,13 +882,15 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
         ("answer", String::new()),
         ("answered_at", String::new()),
         ("answered_by", String::new()),
-        ("resume", oneline(&p.resume)),
+        ("resume", oneline(&p.resume).replace(ASK_ID, id)),
         ("resumed_at", String::new()),
     ];
     for (k, v) in [
         ("audit_of", oneline(&p.audit_of)),
         ("previews", oneline(&p.previews)),
         ("blocker", p.blocker.clone()),
+        ("about_pr", p.about_pr.clone()),
+        ("repo", p.repo.clone()),
     ] {
         if !v.is_empty() {
             rows.push((k, v));
@@ -1060,6 +1071,18 @@ fn deliver(env: &Env, file: &Path, wait: bool) -> Out {
     }
 }
 
+/// The ask's kind once the human floor has read its text `all`, a session's approval checked, and
+/// the options a gate or approval has when the post names none.
+fn settle_kind(env: &Env, p: &mut Post, all: &str) -> Res<()> {
+    let asked = p.kind.clone();
+    p.kind = kind_floor(env, &p.kind, all)?;
+    session_approval(env, p, asked != p.kind)?;
+    if p.kind != "question" && p.options.is_empty() {
+        p.options = "approve|hold".into();
+    }
+    Ok(())
+}
+
 /// Every check before the file: the form, the options, the project, the session, the kind.
 fn ready(env: &Env, words: &[String]) -> Res<Post> {
     let mut p = parse(words)?;
@@ -1102,18 +1125,30 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     p.owner = var("CLAUDE_CODE_SESSION_ID");
     p.session = session_name(&p.session);
     one_per_session(env, &p.owner, &p.blocker)?;
-    p.kind = kind_floor(env, &p.kind, &all)?;
-    if p.kind != "question" && p.options.is_empty() {
-        p.options = "approve|hold".into();
-    }
+    settle_kind(env, &mut p, &all)?;
     check_recommend(&p.options, &p.recommend, &p.why)?;
     machine_wait(&p)?;
+    session_recommend(&p)?;
     post_check(env, &mut p)?;
     sets_check(&mut p)?;
     if scope_question(&p) {
         scope::requeue(env, &p.blocker)?;
     }
+    if p.question.contains('#') {
+        p.repo = agent_core::forge::remote::origin_repo(".");
+    }
+    p.about_pr = about_pr(&p).unwrap_or_default();
     Ok(p)
+}
+
+/// The PR a session's question is about, whoever asks: the session on that PR then reads as waiting on the
+/// answer (facts::item_asks, ar-13235). Its own field, not `task:`, which names the item that
+/// asked: dispatch would park the PR's item on the ask, and a resume would be filed on its row.
+fn about_pr(p: &Post) -> Option<String> {
+    if p.owner.is_empty() || p.file_answer || !p.question.contains('#') {
+        return None;
+    }
+    prs::question_pr(&p.question, &p.repo, prs::registered)
 }
 
 /// A post carrying a `--set` that a join onto an ask with this `set` and `options` would drop: a set is

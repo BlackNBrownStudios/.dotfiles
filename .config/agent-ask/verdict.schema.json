@@ -142,7 +142,7 @@
                 "type": "boolean"
               }
             },
-            "description": "A listed past disagreement covers this same decision"
+            "description": "The answer goes against what the human decided before: a listed past disagreement covers this same decision, or the act changes an earlier answer of theirs"
           },
           "fleet-scope": {
             "type": "object",
@@ -160,7 +160,7 @@
                 "type": "boolean"
               }
             },
-            "description": "The answer adds a machine, host or role to the fleet, or breaks a rule the human set"
+            "description": "The answer adds a machine, host or role to the fleet, or breaks a rule or wish of the human's, such as a hold, pause, stop or deny rule"
           },
           "ci-capacity": {
             "type": "object",
@@ -272,7 +272,7 @@
     },
     "answer": {
       "type": "string",
-      "description": "Your answer, only when the recommendation is wrong or missing and the ask is otherwise answerable; else empty"
+      "description": "Your answer, only when the recommendation is wrong or missing, or when against-precedent is met and what the human decided before still fits better; else empty, which takes the recommendation (policy, Answer)"
     },
     "settled_by": {
       "type": "string",

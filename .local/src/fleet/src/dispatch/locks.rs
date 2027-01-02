@@ -17,6 +17,7 @@ use super::op::{lines, Ops};
 use super::sys;
 use crate::queue::order::{starts_before, Age};
 use crate::queue::{add::queue_dir, lists, owners};
+use agent_core::at_gate::{self, At};
 use fleet_base::call::{need, say, Call};
 use fleet_base::clock;
 use fleet_base::ere::{word_char, Ere};
@@ -163,10 +164,10 @@ fn path_in(run: &str) -> Option<&str> {
     Some(&run[..end])
 }
 
-/// The untagged form of a gate, `at/<date>` or `pr/<owner>/<repo>/<N>`: no path.
+/// The untagged form of a gate, `at/<HHMM>`, `at/<date>` with its hour or none, or `pr/<owner>/<repo>/<N>`: no path.
 fn gate_form(p: &str) -> bool {
-    if let Some(day) = p.strip_prefix("at/") {
-        return day.get(..10).is_some_and(clock::day_shape);
+    if let Some(at) = p.strip_prefix("at/") {
+        return At::board(at).is_some() || at_gate::no_hour(at);
     }
     let parts: Vec<&str> = p.split('/').collect();
     matches!(parts[..], ["pr", _, _, n] if fleet_base::ere::digits(n))
@@ -530,10 +531,6 @@ fn startable(it: &Value) -> bool {
 fn file_of(key: &str) -> Option<&str> {
     key.split_once(':').map(|(_, path)| path)
 }
-
-/// What a row or item waiting on a file is said to wait on: the hold `hold_files` gives, a refused
-/// start and a candidate's gate_wait.
-pub(super) const FILE_HOLD: &str = "^file [^ ]+, which [^ ]+ changes$";
 
 fn file_hold(by: &str, path: &str) -> String {
     format!("file {path}, which {by} changes")
@@ -908,7 +905,14 @@ mod tests {
     fn a_gate_is_no_path_tagged_or_not() {
         assert!(named("#at/2026-12-19/0900 #ask/abc/yes/x #pr/o/r/12").is_empty());
         assert!(named("at/2026-12-19/0900 pr/o/r/12").is_empty());
-        // NEGATIVE CONTROL: a real directory of a gate's name is still a path
+        assert!(named("at/2026-12-19 at/0900").is_empty());
+        for p in ["at/0900", "at/2026-12-19", "at/2026-12-19/0900"] {
+            assert!(gate_form(p), "{p}");
+        }
+        // NEGATIVE CONTROL: a real directory of a gate's name is still a path, one named by a date too
+        for p in ["at/2026-12-19/notes.md", "at/x.md"] {
+            assert!(!gate_form(p), "{p}");
+        }
         assert_eq!(
             named("ask/after/x.md #at/2026-12-19/0900 b/c.md"),
             ["ask/after/x.md", "b/c.md"]
@@ -983,11 +987,8 @@ mod tests {
 
     /// git with a test identity, the reflog entries it writes dated `at`.
     fn git(dir: &Path, at: &str, args: &[&str]) {
-        let mut cmd =
-            agent_core::forge::remote::git_cmd(dir, &["-c", "user.name=t", "-c", "user.email=t@t"]);
-        cmd.args(args).env("GIT_COMMITTER_DATE", at);
-        let o = fleet_base::output(&mut cmd).unwrap();
-        assert!(o.status.success(), "git {args:?}");
+        use agent_core::git_fixture::{command, run};
+        run(command(dir, args).env("GIT_COMMITTER_DATE", at));
     }
 
     #[test]
@@ -1088,7 +1089,7 @@ mod tests {
         assert_eq!(holds_of(&active), want);
         assert!(want[..2]
             .iter()
-            .all(|(_, hold)| Ere::new(FILE_HOLD).is_match(hold)));
+            .all(|(_, hold)| Ere::new(crate::queue::heldrows::FILE_HOLD).is_match(hold)));
         // the pass's own split holds the same items on gate files
         let split = split(&locked_queue()[..], &holders, &live, |_| None);
         let files = split.held.iter();

@@ -155,7 +155,7 @@ STUB
 # 2026-12-28 (ar-11648): the 2026-12-23 full pause (agent-hold runners) held the shepherd 4.4 days, and
 # fleet-bottleneck sat TRIP on its stale sampler with no fault. A sampler stale under a runners hold reads
 # held: the probe still exits 2, but its reading says the hold blinds it, which every watch reader takes as
-# a warning (watch_quarantined, as a quarantine is) and triage files no red for.
+# a warning (watch.rs quarantined, as a quarantine is) and triage files no red for.
 @test "bottleneck --check stalled: a sampler stale under a runners hold reads held, not red; with no hold it stays a red (ar-11648)" {
   stalled_fixture
   printf '%s\n' stalled_session_hours_max=2 > "$KPI_THRESHOLDS"
@@ -171,17 +171,12 @@ STUB
   export BENCH_HOLD_CHECK_CMD=hold-stub   # on PATH: the sandbox path has a space
   # the hold began 10 minutes after the newest sample (T0 + 2400), while the sampler was still fresh
   local since; since="$(date -d "@$((T0 + 3000))" +%FT%T%z)"
-  mkdir -p "$SANDBOX/held" "$SANDBOX/wstate" "$SANDBOX/wq"; echo "$since" > "$SANDBOX/held/runners"
+  mkdir -p "$SANDBOX/held"; echo "$since" > "$SANDBOX/held/runners"
   BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
   assert_failure 2
   [[ "$stderr" == *'older than 20 minutes, while a runners hold stops the sampler'* ]]
   [[ "$stderr" == *$'\nsource held: held: runners since '"$since"$' by human: full pause\npage: low'* ]]
   grep -qxF 'runners --no-caller' "$SANDBOX/hold.args"
-  # the reading as watch-companion-loop records it (the TRIP line, then the probe's output): it reads held
-  printf TRIP > "$SANDBOX/wstate/fleet-bottleneck.state"
-  printf 'TRIP exit 2 (want 0)\n%s\n' "$stderr" > "$SANDBOX/wstate/fleet-bottleneck.out"
-  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$BENCH_LIB_DIR" "$SANDBOX/wq" "$SANDBOX/wstate"
-  assert_success
   # NEGATIVE CONTROL: a hold set after the sampler had already gone stale (past the newest sample plus 20
   # minutes) did not stop it, so the dead sampler stays a red
   date -d "@$((T0 + 3700))" +%FT%T%z > "$SANDBOX/held/runners"
@@ -194,9 +189,6 @@ STUB
   assert_failure 2
   [[ "$stderr" == *'older than 20 minutes' ]]
   [[ "$stderr" != *'source held:'* ]]
-  printf 'TRIP exit 2 (want 0)\n%s\n' "$stderr" > "$SANDBOX/wstate/fleet-bottleneck.out"
-  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$BENCH_LIB_DIR" "$SANDBOX/wq" "$SANDBOX/wstate"
-  assert_failure 1
 }
 
 # 2026-12-12 (ar-9452): Sessions waiting on you read 483.7 session-hours over 24h with no bound, check or watch.
@@ -341,6 +333,8 @@ esac"
   run "$SUBJECT" bottleneck --check pools
   assert_failure 1
   assert_output --partial 'unity 30.5h'
+  # the line Sentinel pages a standing trip again on, once it is several times what it last paged (ar-13524)
+  assert_line 'value: unity 30 2'
 }
 
 @test "bottleneck --json: an empty finished-job list has no pool row, not an unreadable one (ar-9658)" {

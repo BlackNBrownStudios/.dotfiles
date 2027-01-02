@@ -6,11 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::process::{Command, Stdio};
 
-use super::{lines_of, Ctx};
+use super::Ctx;
 use crate::text::records;
 
-/// What a merge left to fast-forward to after its twins and requeues (`None`: a requeue it could not keep, so no
-/// merge), and the open copies it dropped, for record_kept_closes.
+/// What a merge left to fast-forward to after its twins and requeues, and the open copies it dropped, for
+/// record_kept_closes; Err names the items whose requeue it could not keep, so no merge.
 ///
 /// The merge commit of HEAD and `rf` the engine made (`merged`, of tree `base`), each with a later requeue kept over
 /// the run it ended (keep_requeues), then less its twins. Twins go from a settled merge too: a close conflict in the
@@ -22,7 +22,7 @@ pub fn settle(
     base: &str,
     merged: &str,
     msg: &str,
-) -> (Option<String>, Vec<String>) {
+) -> Result<(String, Vec<String>), Vec<String>> {
     let (mut base, mut merged, mut msg) = (base.to_string(), merged.to_string(), msg.to_string());
     let mb = ctx
         .text(&["merge-base", "HEAD", rf], None)
@@ -45,7 +45,7 @@ pub fn settle(
             _ => {
                 let all: Vec<String> = runs.iter().map(|(s, n)| format!("{s} {n}")).collect();
                 ctx.log(true, &format!("ERROR: a merge could not keep a requeue over the run it ended ({}); not merged", all.join(" ")));
-                return (None, Vec::new());
+                return Err(runs.into_iter().map(|(_, n)| n).collect());
             }
         }
     }
@@ -58,11 +58,11 @@ pub fn settle(
     twins.extend(moved);
     twins.remove("");
     if twins.is_empty() {
-        return (Some(merged), Vec::new());
+        return Ok((merged, Vec::new()));
     }
     let twins: Vec<String> = twins.into_iter().collect();
     match drop_twins(ctx, rf, &base, &twins, &msg) {
-        Some(dt) => (Some(dt), twins),
+        Some(dt) => Ok((dt, twins)),
         None => {
             ctx.log(
                 true,
@@ -71,7 +71,7 @@ pub fn settle(
                     twins.join(" ")
                 ),
             );
-            (Some(merged), Vec::new())
+            Ok((merged, Vec::new()))
         }
     }
 }
@@ -343,8 +343,9 @@ fn item_slug(ctx: &Ctx, spec: &str) -> String {
 /// The merge commit of HEAD and `rf` with `tree` less the `twins` paths: the close or the kept copy wins, as
 /// settle_closes keeps a close on a conflict.
 fn drop_twins(ctx: &Ctx, rf: &str, tree: &str, twins: &[String], msg: &str) -> Option<String> {
-    let idx = ctx.scratch(false)?;
-    let i = Some(idx.0.as_path());
+    let idx = ctx.scratch()?;
+    let idx_file = idx.join("index");
+    let i = Some(idx_file.as_path());
     ctx.run(&["read-tree", tree], i)?;
     let mut rm = vec!["update-index", "--force-remove", "--"];
     rm.extend(twins.iter().map(String::as_str));
@@ -359,8 +360,8 @@ fn drop_twins(ctx: &Ctx, rf: &str, tree: &str, twins: &[String], msg: &str) -> O
 /// `(side, file name)` for each item `tree` holds in running/ that one side (HEAD or `rf`) requeued after the other
 /// side's run started: its queued copy's `requeued:` is later than that running copy's `started:` (both
 /// agent-queue's fixed-width UTC, so the strings sort by time). The requeue ended that run. A start after a requeue
-/// has the later stamp, so it stays. So does a run resumed since the base held the item in review: a resume keeps
-/// its first `started:`, and the requeue was of the item in review, not of that run.
+/// has the later stamp, so it stays. So does a run resumed or reopened since the base held the item in review/ or
+/// done/: it keeps its first `started:`, and the requeue was of the item there, not of that run (ar-13548).
 fn requeued_runs(ctx: &Ctx, tree: &str, rf: &str, mb: &str) -> Vec<(String, String)> {
     let running = item_names(ctx, tree, "running");
     let mut out = Vec::new();
@@ -372,12 +373,21 @@ fn requeued_runs(ctx: &Ctx, tree: &str, rf: &str, mb: &str) -> Vec<(String, Stri
             if at.is_empty() || st.is_empty() || at <= st {
                 continue;
             }
-            if mb.is_empty() || !ctx.exists(&format!("{mb}:queue/review/{n}")) {
+            if mb.is_empty() || !past_run(ctx, mb, n) {
                 out.push((side.to_string(), n.clone()));
             }
         }
     }
     out
+}
+
+/// `rev` holds the item file `n` in review/ or done/.
+fn past_run(ctx: &Ctx, rev: &str, n: &str) -> bool {
+    ctx.exists(&format!("{rev}:queue/review/{n}"))
+        || ctx
+            .paths(rev, "queue/done")
+            .iter()
+            .any(|p| base_name(p) == n)
 }
 
 /// The queue file names `rev` holds in that open state.
@@ -441,7 +451,7 @@ fn from_body(b: &[u8]) -> Vec<u8> {
 /// the headers a requeue drops. With no copy in the base, the body lines both hold are the base. Bodies that
 /// conflict keep the queued one, and merge-item saves the running copy under lost/.
 fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<String> {
-    let d = ctx.scratch(true)?;
+    let d = ctx.scratch()?;
     let (q, r) = (ctx.cat(q)?, ctx.cat(r)?);
     let mut b = Vec::new();
     for st in ["queued", "running"] {
@@ -449,7 +459,7 @@ fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<Strin
             b = ctx.cat(&format!("{mb}:queue/{st}/{n}")).unwrap_or_default();
         }
     }
-    let f = |name: &str| d.0.join(name);
+    let f = |name: &str| d.join(name);
     let write = |name: &str, data: &[u8]| std::fs::write(f(name), data).ok();
     if b.is_empty() {
         write("qb", &from_body(&q))?;
@@ -488,7 +498,7 @@ fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<Strin
 }
 
 /// `out`'s lines less each header (before the first `---`) a requeue drops that `q`'s header does not hold.
-fn drop_headers(q: &[u8], out: &[u8]) -> Vec<u8> {
+pub(super) fn drop_headers(q: &[u8], out: &[u8]) -> Vec<u8> {
     let key = |l: &[u8]| {
         l.iter()
             .position(|c| *c == b':')
@@ -541,8 +551,9 @@ fn keep_requeues(
     mb: &str,
     runs: &[(String, String)],
 ) -> Option<String> {
-    let idx = ctx.scratch(false)?;
-    let i = Some(idx.0.as_path());
+    let idx = ctx.scratch()?;
+    let idx_file = idx.join("index");
+    let i = Some(idx_file.as_path());
     ctx.run(&["read-tree", tree], i)?;
     for (side, n) in runs {
         let other = if side == "HEAD" { rf } else { "HEAD" };
@@ -580,13 +591,6 @@ fn keep_requeues(
         }
     }
     ctx.text(&["write-tree"], i).filter(|t| !t.is_empty())
-}
-
-/// The answer lines of `settle`: the merge to fast-forward to (empty for none), then each dropped copy.
-pub fn settle_lines(merged: Option<String>, dropped: Vec<String>) -> Vec<u8> {
-    let mut all = vec![merged.unwrap_or_default()];
-    all.extend(dropped);
-    lines_of(&all.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 #[cfg(test)]
@@ -636,11 +640,5 @@ mod tests {
             drop_headers(q, out),
             b"slug: x\nrequeued: 2026-12-22T05:00:00Z\nhost: a\nopen_pr: 4\n---\nsession: in body\n".to_vec()
         );
-    }
-
-    #[test]
-    fn the_answer_is_the_merge_then_the_drops() {
-        assert_eq!(settle_lines(Some("c".into()), vec!["p".into()]), b"c\np\n");
-        assert_eq!(settle_lines(None, vec![]), b"\n");
     }
 }

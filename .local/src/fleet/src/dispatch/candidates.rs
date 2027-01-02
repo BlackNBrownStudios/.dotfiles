@@ -712,12 +712,9 @@ impl<'a> Pass<'a> {
         }
     }
 
-    /// One lane of one project: its rows, each parsed once, then each candidate added to `out`.
+    /// One lane of one project, read: its candidates added to `out`.
     fn board(&self, l: &Loaded, p: &Project, mode: Mode, lane: &str, out: &mut Vec<(Mode, Value)>) {
         let text = lane_rows(p, lane);
-        let rows = open_rows(&text, p.draft);
-        let texts: Vec<&str> = rows.iter().map(|r| r.2).collect();
-        let kinds = row_kinds(&texts);
         let cleanup = var("DISPATCH_CLEANUP_PROJECTS")
             .split_whitespace()
             .any(|c| c == p.b.project);
@@ -728,6 +725,24 @@ impl<'a> Pass<'a> {
             scopes: &self.gates.scopes,
             repo: p.pushed,
         };
+        let found = self.rows(l, p, (mode, lane), &text, (&holds, cleanup));
+        out.extend(found.into_iter().map(|v| (mode, v)));
+    }
+
+    /// The candidates among a lane's `key TAB row` lines (`text`), each row parsed once; `cleanup` is
+    /// whether its project takes cleanup work.
+    fn rows(
+        &self,
+        l: &Loaded,
+        p: &Project,
+        (mode, lane): (Mode, &str),
+        text: &str,
+        (holds, cleanup): (&Holds, bool),
+    ) -> Vec<Value> {
+        let rows = open_rows(text, p.draft);
+        let texts: Vec<&str> = rows.iter().map(|r| r.2).collect();
+        let kinds = row_kinds(&texts);
+        let mut out = Vec::new();
         for (i, &(n, key, text)) in rows.iter().enumerate() {
             let kind = kinds.get(i).map(String::as_str).unwrap_or("");
             let value = if cleanup {
@@ -735,17 +750,18 @@ impl<'a> Pass<'a> {
             } else {
                 String::new()
             };
-            let row = read_row(key, text, kind, &value, &holds);
+            let row = read_row(key, text, kind, &value, holds);
             let object = match mode {
                 Mode::Open => self.open(l, p, lane, &row),
                 Mode::T3 => self.t3(l, p, &row, n),
             };
             match object {
-                Some(Ok(v)) => out.push((mode, v)),
+                Some(Ok(v)) => out.push(v),
                 Some(Err(e)) => eprintln!("fleet-dispatch: board row {key} left out: {e}"),
                 None => {}
             }
         }
+        out
     }
 
     /// Why the row may not dispatch whatever the judge says: its kind is off, it is a
@@ -1118,8 +1134,7 @@ fn covered(held: &HashSet<String>, row: [&str; 3], line: &str, dsig: &str) -> bo
         .any(|(l, d)| held.contains(&format!("{k}\t{l}\t{d}")))
 }
 
-/// latest_verdicts over the caller's VERDICTS file (the bats all_open reads /dev/null), else the
-/// store's.
+/// latest_verdicts over the caller's VERDICTS file, else the store's.
 pub(super) fn latest() -> Result<Vec<Value>, i32> {
     let file = crate::env_set("VERDICTS").map(PathBuf::from);
     Ok(verbs::latest(file)?
@@ -1215,6 +1230,10 @@ fn idle_repos(classes: &str) -> Vec<String> {
         Vec::new()
     })
 }
+
+#[cfg(test)]
+#[path = "candidates_tests.rs"]
+mod walk_tests;
 
 #[cfg(test)]
 mod tests {

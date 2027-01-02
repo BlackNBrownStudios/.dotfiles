@@ -202,3 +202,128 @@ SH
   run grep -vE -- '--max-time 30 |--speed-limit 1000000 --speed-time 30 ' "$STUB/args"
   assert_output ''
 }
+
+@test "a restore whose unpack outlasts its limit is a miss that leaves no tar writing (ar-10108)" {
+  flaky_registry
+  export RESTORE_SECS=1
+  # A tar that never ends by itself on a busy disk: it reads a pipe this test holds open.
+  mkfifo "$STUB/hang"
+  exec 7<>"$STUB/hang"
+  printf '#!/usr/bin/env bash\necho $$ >"$STUB/tar.pid"\nread -r _ <"$STUB/hang"\n' >"$STUB/bin/tar"
+  chmod +x "$STUB/bin/tar"
+  run timeout 20 "$SUBJECT" restore
+  assert_success
+  assert_line --regexp "^::warning::cargo cache: registry miss, unpacking $TAG failed after [0-9]+ s: cut at the restore's limit of 1 s \\(restore-secs\\)\$"
+  assert_equal "$(tail -n 1 "$GITHUB_OUTPUT")" cache-hit=false
+  # The tag list, the manifest and the layer each took no more than the limit.
+  assert_equal "$(grep -c -- '--max-time 1 ' "$STUB/args")" 3
+  run kill -0 "$(cat "$STUB/tar.pid")"
+  assert_failure
+  exec 7>&-
+  # A tar that fails, or that something else kills, inside the limit keeps its own cause.
+  printf '#!/usr/bin/env bash\necho "tar: disk full" >&2\nexit 2\n' >"$STUB/bin/tar"
+  RESTORE_SECS=20 run "$SUBJECT" restore
+  assert_line --partial ' s: tar: disk full'
+  printf '#!/usr/bin/env bash\nkill -9 $$\n' >"$STUB/bin/tar"
+  RESTORE_SECS=20 run "$SUBJECT" restore
+  assert_line --partial "registry miss, unpacking $TAG failed after "
+  refute_output --partial "the restore's limit"
+  # Negative control: the same limit with a tar that ends is a hit.
+  rm "$STUB/bin/tar" "$GITHUB_OUTPUT"
+  RESTORE_SECS=20 run "$SUBJECT" restore
+  assert_success
+  assert_equal "$(cat "$GITHUB_OUTPUT")" cache-hit=true
+  assert_equal "$(cat "$STUB/ws/a/notes")" binary
+}
+
+@test "each layer stored or fetched gives the second try back (ar-13583)" {
+  flaky_registry
+  export FAIL CACHE_PATHS=$'a/notes\na/more'
+  mkdir -p "$STUB/ws/a"
+  echo 1 >"$STUB/ws/a/notes"
+  echo 2 >"$STUB/ws/a/more"
+  # Calls: 1 and 2 the config, 3 the first layer's POST and 4 again, 5 its PUT, 6 the second's POST and 7 again.
+  FAIL='3 6' run "$SUBJECT" save
+  assert_success
+  assert_equal "$(grep -c 'trying once more' <<<"$output")" 2
+  # Negative control: two resets inside one layer, its POST (5, again 6) and its PUT (7), fail the save.
+  rm -f "$STUB/calls"
+  FAIL='5 7' run "$SUBJECT" save
+  assert_failure 1
+  assert_equal "$(grep -c 'trying once more' <<<"$output")" 1
+  assert_equal "$(cat "$STUB/calls")" 7
+  # A restore of two layers: 1 the tags, 2 the manifest, 3 the first layer and 4 again, 5 the second and 6 again.
+  jq -c '.layers += .layers' "$STUB/manifest" >"$STUB/two" && mv "$STUB/two" "$STUB/manifest"
+  rm -f "$STUB/calls" "$GITHUB_OUTPUT"
+  FAIL='3 5' run "$SUBJECT" restore
+  assert_success
+  assert_equal "$(cat "$GITHUB_OUTPUT")" cache-hit=true
+  # Negative control: the second layer reset twice is a miss.
+  rm -f "$STUB/calls" "$GITHUB_OUTPUT"
+  FAIL='4 5' run "$SUBJECT" restore
+  assert_success
+  assert_output --partial 'registry miss, fetching '
+}
+
+# storing_registry: a curl on PATH that is a registry keeping each blob and manifest it is sent. $STUB/got lists the blobs fetched.
+storing_registry() {
+  export STUB="$BATS_TEST_TMPDIR" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" REGISTRY=registry:1 PASSWORD=x KEY=k RESTORE_KEYS=
+  export RUNNER_TEMP="$STUB" CACHE_DIR="$STUB/src" PATH="$STUB/bin:$PATH"
+  mkdir -p "$STUB/bin" "$STUB/blobs" "$STUB/src/rel" "$STUB/ws"
+  cat >"$STUB/bin/curl" <<'SH'
+#!/usr/bin/env bash
+verb=GET
+for a; do
+  case ${prev-} in -o) out=$a ;; -X) verb=$a ;; -T) body=$a ;; --data-binary) body=${a#@} ;; esac
+  case $a in http://*) url=$a ;; esac
+  prev=$a
+done
+case "$verb $url" in
+  "GET "*/tags/list) jq -n --arg t "$(cat "$STUB/tag")" '{tags: [$t]}' >"$out"; printf 200 ;;
+  "GET "*/manifests/*) cat "$STUB/manifest" >"$out" ;;
+  "GET "*/blobs/*) echo "${url##*/}" >>"$STUB/got"; cat "$STUB/blobs/${url##*/}" >"$out" ;;
+  "POST "*) printf 'Location: /v2/up\r\n' ;;
+  "PUT "*/manifests/*) echo "${url##*/}" >"$STUB/tag"; cp "$body" "$STUB/manifest" ;;
+  "PUT "*) cp "$body" "$STUB/blobs/${url##*digest=}" ;;
+esac
+SH
+  chmod +x "$STUB/bin/curl"
+  local f
+  for f in one two three; do echo "$f" >"$STUB/src/rel/$f"; done
+}
+
+@test "a restore of one named path fetches that path's layer alone (ar-13583)" {
+  storing_registry
+  CACHE_PATHS=$'rel/one\nrel/two\nrel/gone\nrel/three' run "$SUBJECT" save
+  assert_success
+  assert_equal "$(jq -c '[.layers[].annotations["org.opencontainers.image.title"]]' "$STUB/manifest")" '["rel/one","rel/two","rel/three"]'
+  CACHE_DIR="$STUB/ws" CACHE_PATHS=rel/two run "$SUBJECT" restore
+  assert_success
+  assert_equal "$(cat "$GITHUB_OUTPUT")" cache-hit=true
+  assert_equal "$(ls "$STUB/ws/rel")" two
+  assert_equal "$(wc -l <"$STUB/got")" 1
+  # All the paths are all the layers.
+  rm -rf "$STUB/ws/rel" "$GITHUB_OUTPUT"
+  CACHE_DIR="$STUB/ws" CACHE_PATHS=$'rel/one\nrel/two\nrel/gone\nrel/three' run "$SUBJECT" restore
+  assert_success
+  assert_equal "$(ls "$STUB/ws/rel" | xargs)" 'one three two'
+  # Negative control: a path the tag does not hold is a miss that names it, never an empty hit.
+  rm -f "$GITHUB_OUTPUT"
+  CACHE_DIR="$STUB/ws" CACHE_PATHS=rel/gone run "$SUBJECT" restore
+  assert_success
+  assert_output --partial 'holds none of rel/gone'
+  assert_equal "$(tail -n 1 "$GITHUB_OUTPUT")" cache-hit=false
+}
+
+@test "the cargo cache stays one untitled layer, which any restore takes (ar-13583)" {
+  storing_registry
+  mkdir -p "$STUB/src/.cargo-ci/git" "$STUB/src/.local/src/a/target"
+  echo a >"$STUB/src/.cargo-ci/git/f"
+  echo b >"$STUB/src/.local/src/a/target/f"
+  run "$SUBJECT" save
+  assert_success
+  assert_equal "$(jq -c '[.layers[] | has("annotations")]' "$STUB/manifest")" '[false]'
+  CACHE_DIR="$STUB/ws" CACHE_PATHS=rel/one run "$SUBJECT" restore
+  assert_success
+  assert_equal "$(cat "$STUB/ws/.cargo-ci/git/f" "$STUB/ws/.local/src/a/target/f" | xargs)" 'a b'
+}

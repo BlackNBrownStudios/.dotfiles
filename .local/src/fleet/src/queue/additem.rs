@@ -229,6 +229,8 @@ pub struct Item<'a> {
     pub now: &'a str,
     /// Non-empty for a --running add: it is started as it is queued.
     pub running: &'a str,
+    /// The factory definition's hash a --running add starts on (factorystamp::hash_or_said).
+    pub factory: &'a str,
     pub session: &'a str,
     pub window: &'a str,
     pub host: &'a str,
@@ -277,6 +279,11 @@ impl Item<'_> {
             ("agent", self.agent, true),
             ("queued", self.now, true),
             ("started", self.now, has(self.running)),
+            (
+                "factory",
+                self.factory,
+                has(self.running) && has(self.factory),
+            ),
             ("session", self.session, has(self.session)),
             ("window", self.window, has(self.window)),
             ("host", self.host, has(self.host)),
@@ -553,6 +560,7 @@ mod tests {
             pr: "o/r#1",
             plan: "/p.md",
             running: "1",
+            factory: "a9f0bfa06a0c",
             session: "hub:s",
             window: "w",
             host: "h",
@@ -573,7 +581,7 @@ mod tests {
             .collect();
         assert_eq!(
             keys.join(" "),
-            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases from agent queued started session window host sessions account model row owner profile takes shape_sig"
+            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases from agent queued started factory session window host sessions account model row owner profile takes shape_sig"
         );
         assert!(
             t.contains("\narea: \n") && t.contains("\nphases: \n"),

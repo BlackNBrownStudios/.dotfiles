@@ -2,6 +2,7 @@
 //! hold, filtered and printed.
 
 use super::*;
+use agent_core::day::{self, Day};
 
 /// What `notes log` shows: every set field narrows it.
 #[derive(Default)]
@@ -91,18 +92,18 @@ pub(crate) fn log_events(
     day: Option<&str>,
     days: Option<i64>,
 ) -> (Vec<Event>, Vec<Reject>) {
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let (mut events, rejects, span) = match day {
         Some(d) => {
             let (e, r) = read_day(p, d);
-            let on = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+            let on = day::parse(d);
             (e, r, on.map(|d| (d, d)))
         }
         None => {
             // `--days 0` or less reads nothing, as it always has.
             let n = days.unwrap_or(1);
             let (e, r) = read_since(p, n);
-            let span = (n >= 1).then(|| (today - chrono::Duration::days(n - 1), today));
+            let span = (n >= 1).then(|| (day::add(today, -(n - 1)), today));
             (e, r, span)
         }
     };
@@ -124,8 +125,8 @@ fn add_elsewhere(
     p: &Profile,
     events: &mut Vec<Event>,
     more: Vec<(String, Event)>,
-    from: chrono::NaiveDate,
-    to: chrono::NaiveDate,
+    from: Day,
+    to: Day,
 ) {
     if more.is_empty() {
         return;
@@ -134,8 +135,7 @@ fn add_elsewhere(
     // is that same line, so a row import already delivered is held and not added again.
     // Only the span's lines are hashed (the record keeps a week), a day wider each side: a line's
     // `ts` is its writer's zone and the ledger picks it by its local day (`intake_ledger::others`).
-    let one = chrono::Duration::days(1);
-    let (lo, hi) = ((from - one).to_string(), (to + one).to_string());
+    let (lo, hi) = (day::text(day::add(from, -1)), day::text(day::add(to, 1)));
     // The bytes `read` took: a line it could not take is in no event, so its ledger copy is added;
     // a record that does not read gave no events, so every ledger line is new to them.
     let bytes = record_bytes(p).unwrap_or_default();
@@ -167,7 +167,7 @@ fn by_time(events: &mut Vec<Event>) {
     let mut keyed: Vec<_> = std::mem::take(events)
         .into_iter()
         .map(|e| {
-            let at = chrono::DateTime::parse_from_rfc3339(&e.ts).ok().or(last);
+            let at = crate::moment::instant(&e.ts).or(last);
             last = at;
             (at, e)
         })
@@ -200,13 +200,12 @@ pub fn log(
 /// rows they were filed as or joined, and of the queue items those rows became, oldest first.
 /// It reads this whole record plus every event the other hosts' ledgers keep
 /// ([`crate::intake_ledger::for_trace`]), so a line triaged on another machine shows its verdict
-/// here: a dropped `epic: new` proposal read `pending` on every machine but the triager's (ar-8474).
+/// here: a dropped `epic: new` proposal read `pending` on every machine but the triager's.
 pub fn trace(p: &Profile, words: &str, json: bool) -> anyhow::Result<i32> {
     let hits = trace_events(p, words);
     if hits.is_empty() {
         // `--json` is the machine read (plan_epic_verdicts): no event is an empty stream, a result
-        // and not a failure, so a caller reads the exit code alone and never this message's words,
-        // which changed once (#5294) and made every `epic: new` plan read unknown.
+        // and not a failure, so a caller reads the exit code alone and never this message's words.
         if json {
             return Ok(0);
         }
@@ -223,8 +222,8 @@ pub fn trace(p: &Profile, words: &str, json: bool) -> anyhow::Result<i32> {
 /// The events `notes log --trace <words>` prints, oldest first.
 pub(crate) fn trace_events(p: &Profile, words: &str) -> Vec<Event> {
     let mut events = all(p);
-    let to = chrono::Local::now().date_naive();
-    let from = to - chrono::Duration::days(crate::intake_ledger::KEEP_DAYS);
+    let to = day::today();
+    let from = day::add(to, -crate::intake_ledger::KEEP_DAYS);
     let more = crate::intake_ledger::for_trace(p, from, to);
     add_elsewhere(p, &mut events, more, from, to);
     traced(&events, words).into_iter().cloned().collect()

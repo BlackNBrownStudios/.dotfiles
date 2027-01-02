@@ -22,6 +22,10 @@ pub struct Pass {
     pub reap_item: HashMap<String, Value>,
     /// REAP_HOST: each host's host-lost answer, read once a reap (host_lost).
     pub reap_host: HashMap<String, String>,
+    /// Why each `<repo> <base>` a landing found red still holds its PRs, None once green, read once a reap (redhold.rs).
+    pub red_base: HashMap<String, Option<String>>,
+    /// The Claude sessions each worker runs, or the exit that could not tell, read once a reap (host_claudes).
+    pub reap_claudes: HashMap<String, Result<Vec<String>, i32>>,
     /// $REAP_BY: AGENT_QUEUE_BY for the moves a reap makes (reap_move).
     pub reap_by: String,
     /// GATE_ST and GATE_WHY: each gate tag's state and why, read once a pass (load_gates).
@@ -41,7 +45,7 @@ pub struct Pass {
     pub parked_dir: PathBuf,
     /// PANES: the pane records, live and lost, restore reads (restoring).
     pub panes: PathBuf,
-    /// _FH_PANEL_SECS: the bound on asking a worker for its Claudes (host_item_gone).
+    /// hosts.rs `PANEL_SECS`: the bound on asking a worker for its Claudes (host_item_gone).
     pub panel_secs: String,
     /// DISPATCH_REAP_GRACE and DISPATCH_REAP_CONFIRM, in seconds; None is the compiled constant.
     pub reap_grace: Option<i64>,
@@ -93,6 +97,8 @@ pub struct Pass {
     /// The round of picks and the machine table place_store hands the ops (P237b, kickround.rs).
     pub round: super::kickcycle::Round,
     pub place: super::kickcycle::Place,
+    /// The round tails still running beside this pass (roundtail.rs).
+    pub tails: super::roundtail::Tails,
     /// PR_SNAP: the reap's prefetched PR line for each ref (reap_prs), dropped once read (pr_snap_line).
     pub pr_snap: HashMap<String, String>,
     /// REAP_SNAP: `agent-queue list --json --state active` as the reap read it, None until read (live_validate, session_reused).

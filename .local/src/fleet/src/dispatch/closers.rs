@@ -14,6 +14,7 @@
 //! A row neither can settle goes to stuck.rs reap_stuck (`tell`), which times it and files the ask about it.
 
 use super::ladder::harness_launcher;
+use super::lostclose::same_work;
 use super::op::{item, lines, text_out, verdict, Ops};
 use super::stuck::reap_stuck;
 use super::sys::{self, TOOL};
@@ -198,6 +199,7 @@ fn first_word(it: &Value, key: &str) -> String {
 /// agent-land closed it, or closed the item before its PR merged (land_orphan). Closed only on the
 /// merge proof of the item's `merged:` commit in the checkout of the repo its PR names; with no
 /// proof the row is left as it is and the reason handed to reap_stuck, so a false close never happens.
+/// So is an unstarted row that reads as other work ([`same_work`]).
 pub(super) fn close_row(slug: &str, it: &Value, open: bool) -> Did {
     if verbs::held("land") {
         return Did::Nothing;
@@ -214,6 +216,13 @@ pub(super) fn close_row(slug: &str, it: &Value, open: bool) -> Did {
         return Did::Nothing;
     }
     let pr = first_word(it, "pr");
+    if !started(&line) && !same_work(it, &line) {
+        let (p, key) = (&row.project, &row.key);
+        return Did::Stuck {
+            reason: format!("queue item {slug}: {p} row {key} left open, it reads as other work than the item"),
+            title: format!("chore(board): {p} row {key} reads as other work than queue item {slug}, which landed {pr}; point the item at its own row (agent-queue rehome), or close the row with that proof"),
+        };
+    }
     let oid = merged_commit(slug, it);
     let proof = match proven(&pr, &sys::pr_dir(&pr, &row.project), &oid) {
         Ok(p) => p,
@@ -431,7 +440,10 @@ pub(super) fn settle_row(slug: &str, it: &Value) -> Did {
         return did;
     }
     let (p, key) = (row.project.as_str(), row.key.as_str());
-    notes(&row, &["unstart", key], &Opt::silent());
+    if !notes(&row, &["unstart", key], &Opt::silent()).ok() {
+        sys::logline(&format!("queue item {slug}: {p} {} row {key} un-start failed, so it is still started; the next reap tries again", row.lane));
+        return Did::Nothing;
+    }
     let end = key_text(it, "end_reason");
     let ended = match end.as_str() {
         "" => format!("ended {status}"),
@@ -473,7 +485,9 @@ pub(super) fn record_failed(row: &BoardRow, reason: &str) {
         ("at", s(&clock::local_is(clock::now()))),
     ]);
     let file = crate::dispatch_conf::verdicts_file();
-    if let Err(e) = agent_core::files::append(&file, format!("{}\n", verdict.to_json())) {
+    if let Err(e) =
+        crate::dispatch_conf::verdicts_append(&file, &format!("{}\n", verdict.to_json()))
+    {
         say(TOOL, &format!("settle-row: {}: {e}", file.display()));
     }
 }
@@ -649,10 +663,15 @@ pub(super) fn pr_line(pr: &str, project: &str, fields: &str, pick: &str) -> Resu
         3 => return Err(3),
         _ => return Err(1),
     }
+    ci_line(&view.out)
+}
+
+/// A PR's JSON, as `gh pr view -q .` prints it, as `agent-core pr-ci line` prints it.
+pub(super) fn ci_line(pr: &str) -> Result<String, i32> {
     let line = run(
         &["agent-core", "pr-ci", "line"],
         &Opt {
-            stdin: Some(&view.out),
+            stdin: Some(pr),
             ..Opt::default()
         },
     );
@@ -714,6 +733,26 @@ mod tests {
 
     fn v(text: &str) -> Value {
         json::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_row_whose_un_start_failed_is_left_for_the_next_reap() {
+        let s = fleet_base::test_util::calls::Script::new();
+        let factory = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/factory/factory"
+        );
+        s.env("AGENT_FACTORY_DIR", factory)
+            .ok("agent-hold check", "")
+            .ok("agent-queue list", "")
+            .ok("list --all", "a\tb\tgo-1\t- [/] fix the crash")
+            .on("unstart go-1", 1, "", "")
+            .ok("logger", "");
+        let it = v(r#"{"slug":"x","state":"done","status":"failed","row":"game:go-1"}"#);
+        // No verdict and no chain event either: an event is a call this script does not answer.
+        assert_eq!(settle_row("x", &it), Did::Nothing);
+        assert_eq!(s.count("unstart go-1"), 1, "{:?}", s.log());
+        assert_eq!(s.count("un-start failed"), 1, "{:?}", s.log());
     }
 
     #[test]

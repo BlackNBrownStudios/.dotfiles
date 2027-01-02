@@ -331,8 +331,14 @@ pub(super) fn taken_mark(closes: &[&str]) -> String {
     }
 }
 
-fn is_mark(l: &str) -> bool {
+pub(super) fn is_mark(l: &str) -> bool {
     l.trim().starts_with(TAKEN_MARK)
+}
+
+/// A row's detail lines as its own words and the phase brief on it: apart after the last mark line, and with
+/// no mark all of them are the brief's.
+pub(super) fn split_taken(lines: &[String]) -> (&[String], &[String]) {
+    lines.split_at(lines.iter().rposition(|l| is_mark(l)).map_or(0, |i| i + 1))
 }
 
 /// The rows (space-separated ids) the last mark line in `task` says its phase closes, empty with none.
@@ -457,15 +463,17 @@ fn details_text(r: &Value) -> String {
     d.replace(['\t', '\n'], " ")
 }
 
-/// Whether a tag holds the row back: after, at, ask, pr, hold, rbw, nightly or outbox.
+/// Whether a tag holds its row back: after, at, ask, pr, hold, rbw, nightly, ci or outbox.
+pub(super) fn is_gate(t: &str) -> bool {
+    [
+        "after", "at", "ask", "pr", "hold", "rbw", "nightly", "ci", "outbox",
+    ]
+    .iter()
+    .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
+}
+
 fn is_gated(tags: &[String]) -> bool {
-    tags.iter().any(|t| {
-        [
-            "after", "at", "ask", "pr", "hold", "rbw", "nightly", "outbox",
-        ]
-        .iter()
-        .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
-    })
+    tags.iter().any(|t| is_gate(t))
 }
 
 /// plan_phase_rows: each open or started board row that stands for phases of `plan`.

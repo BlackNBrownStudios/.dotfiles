@@ -31,6 +31,7 @@ const BARE_SITE: &str = "Agents";
 
 const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
+const HTML: &str = "text/html; charset=utf-8";
 const WOFF2: &str = "font/woff2";
 
 /// `(name, content type, body)`. tokens.css, shell.css, ui.css, components.css, kb-shell.js, kb-ui.js and the fonts are web-kit's
@@ -57,6 +58,12 @@ const FILES: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("../../web-kit/kb-shell.js"),
     ),
+    (
+        "gallery.html",
+        HTML,
+        include_bytes!("../static/gallery.html"),
+    ),
+    ("gallery.js", JS, include_bytes!("../static/gallery.js")),
     ("app.css", CSS, include_bytes!("../static/app.css")),
     ("ui.js", JS, include_bytes!("../static/ui.js")),
     ("query.js", JS, include_bytes!("../static/query.js")),
@@ -76,6 +83,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("log.js", JS, include_bytes!("../static/log.js")),
     ("infra.js", JS, include_bytes!("../static/infra.js")),
     ("table.js", JS, include_bytes!("../static/table.js")),
+    ("select.js", JS, include_bytes!("../static/select.js")),
     ("flow.js", JS, include_bytes!("../static/flow.js")),
     ("jobs.js", JS, include_bytes!("../static/jobs.js")),
     ("ci.js", JS, include_bytes!("../static/ci.js")),
@@ -88,6 +96,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("setrow.js", JS, include_bytes!("../static/setrow.js")),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
     ("dispatch.js", JS, include_bytes!("../static/dispatch.js")),
+    ("factory.js", JS, include_bytes!("../static/factory.js")),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("page.js", JS, include_bytes!("../static/page.js")),
@@ -155,9 +164,9 @@ fn built() -> &'static Built {
         let files = FILES
             .iter()
             .map(|&(name, ctype, body)| {
-                let body = if ctype == CSS {
-                    let css = String::from_utf8_lossy(body).replace(VERSION_MARK, &version);
-                    Bytes::from(css)
+                let body = if ctype == CSS || ctype == HTML {
+                    let text = String::from_utf8_lossy(body).replace(VERSION_MARK, &version);
+                    Bytes::from(text)
                 } else {
                     Bytes::from_static(body)
                 };
@@ -311,7 +320,7 @@ fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String
         );
     }
     if stale {
-        html += "<div class=\"cline warn\">Site list not read: showing the last copy</div>\n";
+        html += "<div class=\"warn err\">Site list not read: showing the last copy</div>\n";
     }
     html
 }
@@ -576,6 +585,19 @@ mod tests {
     }
 
     #[test]
+    fn flow_factory_is_its_own_inner_tab_and_queue_js_wraps_it() {
+        // The factory definitions (`hub_core::factory`) are Flow's third inner tab, after Work and
+        // Stats, and queue.js puts factory.js's part in its group.
+        let tab = hub_core::layout::resolve("flow").expect("flow");
+        let last = tab.inner.last().map(|i| (i.id, i.sections));
+        assert_eq!(last, Some(("factory", &["factory"][..])));
+        assert_eq!(tab.inner.len(), 3);
+        let js = include_str!("../static/queue.js");
+        assert!(js.contains("innerWrap(\"flow\", \"factory\", factoryHtml())"));
+        assert!(js.contains("FACTORY_API = \"/api/factory\""));
+    }
+
+    #[test]
     fn the_flow_page_is_one_table_under_the_rail() {
         // The rail picks a state and one table lists it: Work keeps the rail, that table, the
         // inbox's waiting lines, the candidates, the intake and dispatch link panels and the
@@ -591,7 +613,10 @@ mod tests {
             "controls",
         ];
         let groups: Vec<(&str, &[&str])> = tab.inner.iter().map(|i| (i.id, i.sections)).collect();
-        assert_eq!(groups, [("work", &work[..]), ("stats", &["stats"][..])]);
+        assert_eq!(
+            groups[..2],
+            [("work", &work[..]), ("stats", &["stats"][..])]
+        );
         // Work's panels share one slot under the panel head, and the rail draws on both: queue.js
         // puts the slot in Work's group and the figures in Stats'.
         let js = include_str!("../static/queue.js");
@@ -1161,24 +1186,34 @@ mod tests {
     #[test]
     fn every_page_link_is_served_at_the_current_version() {
         let b = built();
-        assert!(!b.index.contains(VERSION_MARK));
-        for part in b.index.split("/static/").skip(1) {
-            let (name, rest) = part.split_once('?').expect("a versioned link");
-            assert!(
-                rest.starts_with(&format!("v={}\"", b.version)),
-                "{name} is not linked at the current version"
-            );
-            assert!(
-                b.files.iter().any(|(n, _, _)| *n == name),
-                "{name} is linked but not served"
-            );
+        let pages: Vec<&str> = std::iter::once(b.index.as_str())
+            .chain(
+                b.files
+                    .iter()
+                    .filter(|(_, ctype, _)| *ctype == HTML)
+                    .map(|(_, _, body)| std::str::from_utf8(body).expect("an HTML page")),
+            )
+            .collect();
+        for page in &pages {
+            assert!(!page.contains(VERSION_MARK));
+            for part in page.split("/static/").skip(1) {
+                let (name, rest) = part.split_once('?').expect("a versioned link");
+                assert!(
+                    rest.starts_with(&format!("v={}\"", b.version)),
+                    "{name} is not linked at the current version"
+                );
+                assert!(
+                    b.files.iter().any(|(n, _, _)| *n == name),
+                    "{name} is linked but not served"
+                );
+            }
         }
-        // Every script and the stylesheet; a file no page links is dead weight.
+        // Every page, script and stylesheet is linked from a page.
         for (name, ctype, _) in &b.files {
             if *ctype != WOFF2 {
                 let link = format!("/static/{name}?");
                 assert!(
-                    b.index.contains(&link),
+                    pages.iter().any(|page| page.contains(&link)),
                     "{name} is served but no page loads it"
                 );
             }
@@ -1240,6 +1275,34 @@ mod tests {
             );
             assert!(!p.contains("{{card_css}}") && !p.contains(VERSION_MARK));
         }
+    }
+
+    #[test]
+    fn gallery_links_assets_at_the_current_version() {
+        let b = built();
+        let (_, ctype, body) = b
+            .files
+            .iter()
+            .find(|(n, _, _)| *n == "gallery.html")
+            .unwrap();
+        assert_eq!(*ctype, HTML);
+        let html = std::str::from_utf8(body).unwrap();
+        assert!(!html.contains(VERSION_MARK));
+        for name in [
+            "tokens.css",
+            "ui.css",
+            "components.css",
+            "app.css",
+            "kb-ui.js",
+            "ui.js",
+            "table.js",
+            "page.js",
+            "gallery.js",
+        ] {
+            assert!(html.contains(&format!("/static/{name}?v={}", b.version)));
+            assert_eq!(file(name, None).status(), StatusCode::OK);
+        }
+        assert_eq!(file("gallery.html", None).status(), StatusCode::OK);
     }
 
     #[test]

@@ -544,7 +544,8 @@ pub(crate) const OPS: &Ops = &[
         } else {
             fits.to_string()
         };
-        emit(format!("{fits} {}", items.len()));
+        let units: u32 = items.iter().map(item_units).sum();
+        emit(format!("{fits} {} {units}", items.len()));
         Ok(0)
     }),
 ];
@@ -637,6 +638,8 @@ pub(super) mod tests {
         assert_eq!(p.takers(Some("claude")), ["w1"]);
         p.lease = Lease::held_by(None);
         assert_eq!(p.host_agent(), None);
+        // A plan item waits at its plan in a pane on any machine, so a worker may take it.
+        assert_eq!(agent(r#"{"mode":"plan"}"#), Some("claude".into()));
         // The cached verdict routes it.
         let mut p = placer("{}");
         p.cached = cands(&[("codex", "sol", 0.0)]);

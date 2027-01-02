@@ -8,11 +8,12 @@ use super::accounts::{write_new, Ctx};
 use super::token::{acct_token, rbw_get, rbw_unlocked, TOKEN_ENTRY, TOKEN_HEAD};
 use crate::which;
 use agent_core::conf::shell_quote;
+use agent_core::scratch::RunDir;
 use fleet_base::clock;
 use fleet_base::signals;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -24,31 +25,18 @@ const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const TOKEN_DAYS: i64 = 365; // mechanism: the life claude setup-token grants
 
 /// The scratch dir, removed however the run ends.
-struct Tmp(PathBuf);
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+type Tmp = RunDir;
+
+fn tmp() -> std::io::Result<Tmp> {
+    RunDir::new("claude-acct-setup")
 }
-impl Tmp {
-    fn new() -> std::io::Result<Tmp> {
-        for n in 0..100 {
-            let p =
-                std::env::temp_dir().join(format!("claude-acct-setup.{}.{n}", std::process::id()));
-            match fs::DirBuilder::new().mode(0o700).create(&p) {
-                Ok(()) => return Ok(Tmp(p)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
-            }
-        }
-        Err(std::io::ErrorKind::AlreadyExists.into())
-    }
-    /// A child just ended: an interrupt the terminal sent it was ours too, so end the run.
-    fn checkpoint(&self) {
-        if signals::caught().is_some() {
-            let _ = fs::remove_dir_all(&self.0);
-            std::process::exit(130);
-        }
+
+/// A child just ended: an interrupt the terminal sent it was ours too, so end the run (the scratch dir
+/// goes first: `exit` runs no drop).
+fn checkpoint(tmp: &Tmp) {
+    if signals::caught().is_some() {
+        let _ = fs::remove_dir_all(&**tmp);
+        std::process::exit(130);
     }
 }
 
@@ -125,18 +113,18 @@ fn read_hidden() -> String {
 /// `claude setup-token` on a scratch config dir (minting a token must not touch the account's
 /// login state), read off the screen when `script` can record it, else pasted.
 fn mint(tmp: &Tmp) -> String {
-    let cfg = tmp.0.join("cfg");
+    let cfg = tmp.join("cfg");
     let mut tok = None;
     if which("script").is_some() {
         // claude draws at the terminal's own width, so a token it wraps is cut short in the
         // capture: only a whole one is taken, else the hidden paste asks for it.
-        let pty = tmp.0.join("pty.log");
+        let pty = tmp.join("pty.log");
         let inner = format!(
             "env CLAUDE_CONFIG_DIR={} claude setup-token",
             shell_quote(&cfg.to_string_lossy())
         );
         let _ = fleet_base::status(Command::new("script").args(["-qf", "-c", &inner]).arg(&pty));
-        tmp.checkpoint();
+        checkpoint(tmp);
         tok = scrape_token(&fs::read(&pty).unwrap_or_default());
     } else {
         let _ = fleet_base::status(
@@ -144,13 +132,13 @@ fn mint(tmp: &Tmp) -> String {
                 .arg("setup-token")
                 .env("CLAUDE_CONFIG_DIR", &cfg),
         );
-        tmp.checkpoint();
+        checkpoint(tmp);
     }
     match tok {
         Some(t) => t,
         None => {
             let t = read_hidden();
-            tmp.checkpoint();
+            checkpoint(tmp);
             t
         }
     }
@@ -158,12 +146,12 @@ fn mint(tmp: &Tmp) -> String {
 
 /// One tiny call that must bill the subscription, on the new token alone.
 fn probe(tmp: &Tmp, tok: &str) -> bool {
-    let out = tmp.0.join("probe.out");
+    let out = tmp.join("probe.out");
     let Ok(f) = fs::File::create(&out) else {
         return false;
     };
     let Ok(f2) = f.try_clone() else { return false };
-    let ran = fleet_base::status(
+    let ran = fleet_base::succeeds(
         Command::new("claude")
             .args([
                 "-p",
@@ -174,14 +162,13 @@ fn probe(tmp: &Tmp, tok: &str) -> bool {
                 "1",
             ])
             .env_remove("ANTHROPIC_BASE_URL")
-            .env("CLAUDE_CONFIG_DIR", tmp.0.join("cfg"))
+            .env("CLAUDE_CONFIG_DIR", tmp.join("cfg"))
             .env("CLAUDE_CODE_OAUTH_TOKEN", tok)
             .stdin(Stdio::null())
             .stdout(f)
             .stderr(f2),
-    )
-    .is_ok_and(|s| s.success());
-    tmp.checkpoint();
+    );
+    checkpoint(tmp);
     ran && has_word_ok(&fs::read(&out).unwrap_or_default())
 }
 
@@ -238,8 +225,8 @@ fn usage_note(tok: &str) -> String {
 /// `rbw add` or `rbw edit` the entry with the text of `entry`: rbw opens $EDITOR on a temp file, and
 /// ours copies the entry in, so the token is never an argument.
 fn store(tmp: &Tmp, name: &str, entry: &str) -> Result<(), String> {
-    let ent = tmp.0.join("entry");
-    let ed = tmp.0.join("editor");
+    let ent = tmp.join("entry");
+    let ed = tmp.join("editor");
     write_new(&ent, entry.as_bytes(), 0o600).map_err(|e| format!("{}: {e}", ent.display()))?;
     let script = format!(
         "#!/bin/sh\ncat {} > \"$1\"\n",
@@ -253,14 +240,13 @@ fn store(tmp: &Tmp, name: &str, entry: &str) -> Result<(), String> {
     } else {
         "add"
     };
-    let ok = fleet_base::status(
+    let ok = fleet_base::succeeds(
         Command::new("rbw")
             .args([verb, &rbw_name])
             .env("EDITOR", &ed)
             .env("VISUAL", &ed),
-    )
-    .is_ok_and(|s| s.success());
-    tmp.checkpoint();
+    );
+    checkpoint(tmp);
     if ok {
         Ok(())
     } else {
@@ -287,7 +273,7 @@ fn setup_one(c: &Ctx, name: &str, dir: &str, renew: bool) -> bool {
         println!("   {name} already has a token (rbw {TOKEN_ENTRY}{name}); --renew replaces it");
         return true;
     }
-    let tmp = match Tmp::new() {
+    let tmp = match tmp() {
         Ok(t) => t,
         Err(e) => {
             eprintln!("   {name}: cannot make a scratch dir: {e}");
@@ -334,7 +320,7 @@ fn keep(tmp: &Tmp, name: &str, email: &str, tok: &str) -> Result<String, String>
     }
     println!("   verified: one haiku call ran on the token");
     let note = usage_note(tok);
-    tmp.checkpoint();
+    checkpoint(tmp);
     println!("   usage endpoint: {note}");
     let now = clock::now();
     let exp = clock::local_day(now + TOKEN_DAYS * 86_400);

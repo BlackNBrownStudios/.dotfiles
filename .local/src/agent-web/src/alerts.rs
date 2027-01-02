@@ -27,7 +27,7 @@ use hub_core::display::Shown;
 use hub_core::infra::Infra;
 use hub_core::reds::{self, Reds};
 use hub_core::session_actions::System;
-use hub_core::settings_live::{self, QuarantineReq, UnquarantineReq, WatchReq};
+use hub_core::settings_live::{self, QuarantineReq, UnquarantineReq};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -171,7 +171,7 @@ impl Cache {
         );
         let read = move || {
             let fixes = rows.and_then(|r| (*r).clone()).map(reds::split);
-            alerts::read(&answer.0, fixes, chrono::Utc::now().timestamp())
+            alerts::read(&answer.0, fixes, agent_core::now())
         };
         let a = self.joined.get(key, read).await?;
         self.landed(started, &a);
@@ -241,25 +241,16 @@ impl Cache {
     }
 }
 
-/// The tab's list and Watches' pause and quarantine (Settings' until
-/// 2026-12-18), each checked by `settings_live` against every watch now.
+/// The tab's list and Watches' quarantine (Settings' until
+/// 2026-12-18), checked by `settings_live` against every watch now.
 pub fn routes() -> axum::Router<Shared> {
     axum::Router::new()
         .route("/api/alerts", axum::routing::get(list))
-        .route("/api/alerts/watch", axum::routing::post(watch))
         .route("/api/alerts/quarantine", axum::routing::post(quarantine))
         .route(
             "/api/alerts/unquarantine",
             axum::routing::post(unquarantine),
         )
-}
-
-/// Pause or resume one Sentinel watch.
-async fn watch(
-    State(s): State<Shared>,
-    Json(b): Json<WatchReq>,
-) -> crate::ApiResult<axum::http::StatusCode> {
-    watch_act(&s, move |r| settings_live::watch(r, &b)).await
 }
 
 /// Park a red watch under its owner for a span (`watch-companion-loop quarantine`).
@@ -278,8 +269,8 @@ async fn unquarantine(
     watch_act(&s, move |r| settings_live::unquarantine(r, &b)).await
 }
 
-/// A watch control's write; the next read is a new one whether it worked or not, since a pause
-/// renames the manifest and a quarantine writes the store, and no file event covers either.
+/// A quarantine's write; the next read is a new one whether it worked or not, since no file event
+/// covers the store.
 async fn watch_act(
     s: &Shared,
     f: impl FnOnce(&dyn hub_core::session_actions::Runner) -> Result<String, String> + Send + 'static,
@@ -306,7 +297,11 @@ fn render(
     q: &HashMap<String, String>,
 ) -> String {
     let err = pending.err().map(String::as_str);
-    let o = page::Opts::of(q, pending.map(Vec::as_slice).map_err(String::as_str), now());
+    let o = page::Opts::of(
+        q,
+        pending.map(Vec::as_slice).map_err(String::as_str),
+        agent_core::now(),
+    );
     serde_json::to_string(&Body {
         at: a.at,
         level: a.level,
@@ -317,10 +312,6 @@ fn render(
         page: page::page_of(a, &o, hub_core::layout::sections("alerts")),
     })
     .unwrap_or_else(|e| failed(&["rows"], e.to_string()))
-}
-
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
 }
 
 #[cfg(test)]

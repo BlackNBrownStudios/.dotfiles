@@ -4,10 +4,10 @@
 //!
 //! A row with no id is asked too and written by its raw line, unless that line has a twin in its
 //! lane: `ptask --exact` cannot tell twins apart, so the write would fail every night. A started
-//! row is only ever raised (ar-4436: a re-judge that turned a high plan phase #low queued the
+//! row is only ever raised (a re-judge that turned a high plan phase #low queued the
 //! next phase behind every other item). An epic is never asked: `ptask tag` refuses it a tag.
 //! A row aimed at a later release (`later`) or held in `## Waiting` (`waiting`) is asked too, so
-//! it never surfaces untriaged the day its release opens (ar-6525, ar-11096).
+//! it never surfaces untriaged the day its release opens.
 //! `--reasons` adds every open or started row with no `#why/` and keeps the priority it has.
 
 use super::model::{answered, jstr, numbered};
@@ -16,8 +16,8 @@ use crate::reasons;
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// The reason of `target` priority closest in kind to `why` (ask 90S7AX: a row keeps its level
-/// and takes the closest reason there), else the first listed reason of that priority.
+/// The reason of `target` priority closest in kind to `why` (a row keeps its level and takes
+/// the closest reason there), else the first listed reason of that priority.
 pub(super) fn closest_reason(why: &str, target: &str, list: &[reasons::Reason]) -> Option<String> {
     let why = why.replace('_', "-");
     let kind = match why.as_str() {
@@ -440,5 +440,105 @@ mod tests {
             settled(&mut p, &human, ("low", "upkeep"), "human", false),
             Settled::Skip
         ));
+    }
+
+    #[test]
+    fn closest_reason_crosses_kinds_only_where_a_level_has_none_of_its_own() {
+        let l = list();
+        for (why, target, want) in [
+            ("outage", "normal", "fault"),
+            ("live-exposure", "high", "access-hole"),
+            ("live-exposure", "normal", "fault"),
+            ("live-exposure", "low", "minor-fault"),
+            ("fault", "urgent", "outage"),
+            ("feature", "urgent", "outage"),
+            ("upkeep", "normal", "feature"),
+        ] {
+            let got = closest_reason(why, target, &l);
+            assert_eq!(got.as_deref(), Some(want), "{why} at {target}");
+        }
+        assert_eq!(closest_reason("fault", "someday", &l), None);
+        // a list without the closest reason gives the first of that level
+        let without: Vec<_> = list().into_iter().filter(|r| r.slug != "fault").collect();
+        let first = without.iter().find(|r| r.priority == "normal").unwrap();
+        let got = closest_reason("outage", "normal", &without);
+        assert_eq!(got.as_ref(), Some(&first.slug));
+    }
+
+    #[test]
+    fn a_row_is_asked_by_its_id_else_by_its_line() {
+        let a = Asked::of(
+            &json!({"id": "s-1", "raw": "- [ ] x", "state": "open", "priority": "high", "prio_why": "requested"}),
+        );
+        assert_eq!((a.id.as_str(), a.raw.as_str()), ("s-1", ""));
+        assert_eq!((a.cur.as_str(), a.cur_why.as_str()), ("high", "requested"));
+        assert!(a.open);
+        // the board gives an untriaged row a default priority: it is none the row was given
+        let b = Asked::of(
+            &json!({"id": null, "line": 7, "text": "y".repeat(50), "raw": "- [ ] y",
+                                  "state": "doing", "priority": "normal", "untriaged": true}),
+        );
+        assert_eq!(b.id, format!("line 7 ({})", "y".repeat(40)));
+        assert_eq!((b.raw.as_str(), b.cur.as_str()), ("- [ ] y", ""));
+        assert!(!b.open);
+    }
+
+    #[test]
+    fn the_listing_says_what_a_row_keeps() {
+        let batch = [
+            json!({"id": "s-1", "text": "a", "state": "open", "priority": "urgent"}),
+            json!({"id": "s-2", "text": "b", "state": "doing"}),
+            json!({"text": "c", "state": "open"}),
+        ];
+        let rows: Vec<Asked> = batch.iter().map(Asked::of).collect();
+        let l = list();
+        let shown = |p: &Pass| p.listing(&batch, &rows, &l);
+        let bare = "1. [s-1] a\n2. [s-2] (started, never below #normal) b\n3. [-] c";
+        assert_eq!(shown(&pass(false, "")), bare);
+        let urgent: Vec<&str> = l
+            .iter()
+            .filter(|r| r.priority == "urgent")
+            .map(|r| r.slug.as_str())
+            .collect();
+        let keeps = format!("1. [s-1] (keeps #urgent: {}) a", urgent.join(", "));
+        assert_eq!(shown(&pass(true, "")).lines().next(), Some(keeps.as_str()));
+        // the level being re-judged is not kept
+        assert_eq!(shown(&pass(true, "urgent")), bare);
+    }
+
+    #[test]
+    fn a_row_moves_up_and_an_open_agent_row_moves_down() {
+        let mut p = pass(true, "high");
+        let mut wrote = |a: &Asked, ans: (&str, &str), lane: &str| matches!(settled(&mut p, a, ans, lane, false), Settled::Write(w) if w == ans.1);
+        let open = asked("s-5", "high", true);
+        assert!(wrote(&open, ("urgent", "outage"), "human"));
+        assert!(wrote(&open, ("high", "requested"), "human")); // its level kept, a reason added
+        assert!(wrote(&open, ("low", "upkeep"), "agent"));
+        let started = asked("s-6", "high", false);
+        assert!(!wrote(&started, ("low", "upkeep"), "agent"));
+        assert!(wrote(&started, ("urgent", "outage"), "agent"));
+        // an untagged started row counts as normal
+        let untagged = asked("s-7", "", false);
+        assert!(wrote(&untagged, ("normal", "feature"), "agent"));
+    }
+
+    #[test]
+    fn settle_writes_nothing_a_row_already_says() {
+        let mut p = pass(false, "high");
+        let mut a = asked("s-8", "high", true);
+        a.cur_why = "requested".into();
+        let mut got = |ans| settled(&mut p, &a, ans, "agent", false);
+        assert!(matches!(got(("high", "requested")), Settled::Skip));
+        assert!(matches!(got(("high", "red-main")), Settled::Write(w) if w == "red-main"));
+    }
+
+    #[test]
+    fn a_reason_off_the_list_twice_becomes_the_closest_at_the_rows_level() {
+        let mut p = pass(true, "");
+        let keeps = asked("s-9", "high", true);
+        let first = settled(&mut p, &keeps, ("high", "because"), "agent", false);
+        assert!(matches!(first, Settled::Ask));
+        let again = settled(&mut p, &keeps, ("high", "because"), "agent", true);
+        assert!(matches!(again, Settled::Write(w) if w == "blocks-work"));
     }
 }

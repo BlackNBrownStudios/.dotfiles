@@ -1,19 +1,21 @@
 [package]
 name = "fleet"
 version = "0.1.0"
-edition = "2021"
-description = "The fleet tools in Rust, one [[bin]] per tool under its old name; each bash tool is ported verb by verb behind its front"
+edition.workspace = true
+description = "The fleet tools in Rust, one [[bin]] per tool under its old name"
 build = "build.rs"
 
 [lib]
 path = "src/lib.rs"
 
-# `front`: the bins and what they embed (FLEET_SRC_HASH, one FLEET_BASH_HASH_<TOOL> per bash tool).
-# hub-core takes the lib without it, so a bash edit rebuilds only these fronts, never hub-core,
-# hub-tui and agent-web (ar-10215: on a 4-core host that chain outran autopull's build budget).
+# `front`: the bins and what they embed (FLEET_SRC_HASH, the sources `--version` names).
+# hub-core takes the lib without it: no hub prints a fleet version.
 [features]
 default = ["front"]
 front = []
+
+[lints]
+workspace = true
 
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
@@ -21,8 +23,8 @@ agent-core = { path = "../agent-core", features = ["md"] }
 # JSON, EREs, clock, hashes, running a program: everything here that holds no fleet fact.
 fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
-# The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads; no default features, no encoding detection.
-yaml-rust2 = { version = "0.13", default-features = false }
+# The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads.
+yaml-rust2.workspace = true
 
 [dev-dependencies]
 # The throwaway git repo a test builds (agent_core::git_fixture).
@@ -57,6 +59,16 @@ required-features = ["front"]
 [[bin]]
 name = "termux-lease"
 path = "src/bin/termux-lease.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "phone-bins"
+path = "src/bin/phone-bins.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "phone-setup"
+path = "src/bin/phone-setup.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -160,6 +172,11 @@ path = "src/bin/projects-finder.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "mem0"
+path = "src/bin/mem0.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "day-log"
 path = "src/bin/day-log.rs"
 required-features = ["front"]
@@ -227,6 +244,11 @@ required-features = ["front"]
 [[bin]]
 name = "hub-figure"
 path = "src/bin/hub-figure.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-web-record"
+path = "src/bin/agent-web-record.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -350,6 +372,11 @@ path = "src/bin/agent-agy.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "store-sync"
+path = "src/bin/store-sync.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-request"
 path = "src/bin/agent-request.rs"
 required-features = ["front"]
@@ -398,6 +425,11 @@ path = "src/bin/machine-mode.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "fleet-host-run"
+path = "src/bin/fleet-host-run.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-lease"
 path = "src/bin/fleet-lease.rs"
 required-features = ["front"]
@@ -440,4 +472,19 @@ required-features = ["front"]
 [[bin]]
 name = "tmux-close"
 path = "src/bin/tmux-close.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "forgejo-token"
+path = "src/bin/forgejo-token.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "rgs"
+path = "src/bin/rgs.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "rbw-put"
+path = "src/bin/rbw-put.rs"
 required-features = ["front"]

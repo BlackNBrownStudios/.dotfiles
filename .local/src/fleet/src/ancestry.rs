@@ -11,18 +11,17 @@ pub const NO_LAZY_FETCH: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
 /// `git_ok` with `env` set: `GIT_NO_LAZY_FETCH=1` reads a commit a blob:none clone lacks as
 /// absent instead of lazy-fetching a pack (ar-8487).
 pub fn git_ok_env(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
-    fleet_base::status(
+    fleet_base::succeeds(
         remote::git_cmd(dir, args)
             .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
     )
-    .is_ok_and(|s| s.success())
 }
 
 /// GIT_NO_LAZY_FETCH=1: in a blob:none clone a missing commit reads absent instead of
-/// lazy-fetching a pack (facts.sh has_commit, ar-8487).
+/// lazy-fetching a pack (ar-8487).
 pub fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
     git_ok_env(
         dir,
@@ -111,30 +110,13 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn git(d: &std::path::Path, args: &[&str]) -> String {
-        let out = fleet_base::output(
-            remote::git_cmd(d, &["-c", "user.email=t@t", "-c", "user.name=t"]).args(args),
-        )
-        .unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    }
+    use agent_core::git_fixture::git;
 
     /// A merge of main that stops on its conflict (git exits 1 there, which is the point).
     fn merge_conflicting(d: &std::path::Path) {
-        let out = fleet_base::output(
-            remote::git_cmd(d, &["-c", "user.email=t@t", "-c", "user.name=t"]).args([
-                "merge",
-                "-q",
-                "--no-commit",
-                "main",
-            ]),
-        )
-        .unwrap();
+        let mut merge =
+            agent_core::git_fixture::command(d, &["merge", "-q", "--no-commit", "main"]);
+        let out = fleet_base::output(&mut merge).unwrap();
         assert_eq!(
             out.status.code(),
             Some(1),

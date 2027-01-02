@@ -1,18 +1,22 @@
 //! The model a start's item runs on (plan P233): model-lane's pick, and the lane record of the run.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! lane-pick --floor F [--harness H] [--ahead N] SLUG [< items]   model-lane's verdict for a queued Claude item with no pinned model, or nothing (startrun.rs lock_item, queue.sh); in a round of picks, the first N items' verdicts too, asked beside it and kept (`kept`)
+//! lane-pick [--harness H] [--ahead N] SLUG [< items]   model-lane's verdict for a queued Claude item with no pinned model, at its worker's floor, or nothing (startrun.rs lock_item, queue.sh); in a round of picks, the first N items' verdicts too, asked beside it and kept (`kept`)
 //! log-lane --harness H --model M [--pair P] [--verdict V] SLUG < item   the started item's record in model-lane's log, its run id on the item (startfresh.rs)
 //! item-size < item   the size its lane is picked for and its start records, or nothing (core.sh item_size)
 
+use super::hostlive::on_host;
 use super::op::{item, json_of, line, text_out, Ops};
 use super::startrows::{lane_route, LaneRoute};
-use super::sys::{self, logline};
+use super::sys::{self, logline, TOOL};
 use super::trainee_gate::kind_or;
 use super::walkload::RowHead;
-use super::{key_text, launch};
+use super::{key_text, launch, stage_worker};
+use crate::ask::sys::Opt;
+use crate::dispatch_constants::WORKER_PULL_SECS;
 use crate::queue::store::headline;
 use crate::row_tags;
+use crate::said::say;
 use fleet_base::call::need;
 use fleet_base::json::{self, Value};
 
@@ -20,10 +24,9 @@ const NO_KEY: i32 = 3; // mechanism: model-lane classify's exit for a missing ga
 
 pub(crate) const OPS: &Ops = &[
     ("item-size", &[], 0, |c| Ok(text_out(size_of(&item(c)?)))),
-    ("lane-pick", &["--floor", "--harness", "--ahead"], 1, |c| {
+    ("lane-pick", &["--harness", "--ahead"], 1, |c| {
         let slug = c.word(0, "the item's slug")?;
         let harness = c.flag("--harness").unwrap_or("");
-        let floor = need(c, "--floor")?;
         let ahead = c.flag("--ahead").unwrap_or("0").parse().unwrap_or(0);
         let dir = round_dir();
         let others = match (&dir, ahead) {
@@ -35,8 +38,8 @@ pub(crate) const OPS: &Ops = &[
         // stdio while it does (kept.rs), so only the model-lane calls, child processes, run side by side.
         let asks: Vec<(&str, Option<Vec<String>>)> = std::iter::once(slug)
             .chain(others.iter().map(String::as_str))
-            .filter(|s| kept(dir, s, harness, floor).is_none())
-            .map(|s| (s, words(s, harness, floor)))
+            .filter(|s| kept(dir, s, harness).is_none())
+            .map(|s| (s, words(s, harness)))
             .collect();
         let got: Vec<(&str, Option<Value>)> = std::thread::scope(|sc| {
             let runs: Vec<_> = (asks.iter())
@@ -52,11 +55,11 @@ pub(crate) const OPS: &Ops = &[
                 .collect()
         });
         for (s, v) in &got {
-            keep(dir, s, harness, floor, v);
+            keep(dir, s, harness, v);
         }
         let v = match got.into_iter().find(|(s, _)| *s == slug) {
             Some((_, v)) => v,
-            None => kept(dir, slug, harness, floor).flatten(),
+            None => kept(dir, slug, harness).flatten(),
         };
         Ok(line(v.map(|v| v.to_json())))
     }),
@@ -74,6 +77,7 @@ pub(crate) const OPS: &Ops = &[
                 harness: need(c, "--harness")?,
                 model: need(c, "--model")?,
                 paired: !c.flag("--pair").unwrap_or("").is_empty(),
+                host: "",
             };
             log(slug, &item(c)?, &run, &verdict);
             Ok(0)
@@ -81,8 +85,8 @@ pub(crate) const OPS: &Ops = &[
     ),
 ];
 
-/// model-lane's verdict for a queued Claude item started with no --model, at the floor; None when it is
-/// not queued, runs another harness, names a pinned model (the human's pick, as --model
+/// model-lane's verdict for a queued Claude item started with no --model, at the floor its stage's worker sets (stage_worker.rs); None when it is
+/// not queued, its worker cannot be read (the start that follows refuses it and says why), runs another harness, names a pinned model (the human's pick, as --model
 /// is), or model-lane fails. It classifies the item's headline, its size (`size_of`) and its kind,
 /// which make the task class a candidate is promoted for (model-lane score), never the whole task: the
 /// body carries the same dispatch boilerplate on every item, and its words would pick the lane. Not the
@@ -90,8 +94,8 @@ pub(crate) const OPS: &Ops = &[
 /// size. The headline's area goes along as the role, as `log` records it: a pair score holds off that
 /// role takes none of it. Every start of an item comes through the start (startrun.rs) (a pass, a hand start, a plan
 /// phase, an after: chain), so this is the one place an item's model is picked.
-fn words(slug: &str, harness: &str, floor: &str) -> Option<Vec<String>> {
-    let it = sys::show_sized(slug)?;
+fn words(slug: &str, harness: &str) -> Option<Vec<String>> {
+    let it = stage_worker::lay(&sys::show_sized(slug)?, harness).ok()?;
     let agent = key_text(&it, "agent");
     let on = [harness, &agent, "claude"]
         .into_iter()
@@ -103,14 +107,14 @@ fn words(slug: &str, harness: &str, floor: &str) -> Option<Vec<String>> {
     let size = size_of(&it).to_string();
     let kind = kind_or(&it, |text| RowHead::of(text).kind);
     let area = RowHead::of(&head).area;
-    let mut words = vec![
-        "model-lane".into(),
-        "classify".into(),
-        head,
-        "--floor".into(),
-        floor.into(),
-    ];
-    for (flag, v) in [("--size", size), ("--kind", kind), ("--role", area)] {
+    let mut words = vec!["model-lane".into(), "classify".into(), head];
+    let floor = stage_worker::floor(&it);
+    for (flag, v) in [
+        ("--floor", floor),
+        ("--size", size),
+        ("--kind", kind),
+        ("--role", area),
+    ] {
         if !v.is_empty() {
             words.extend([flag.into(), v]);
         }
@@ -120,13 +124,13 @@ fn words(slug: &str, harness: &str, floor: &str) -> Option<Vec<String>> {
 
 /// The start's pick for one item (startrun.rs lock_item): a verdict its round already kept, else
 /// model-lane's, kept for the round's later picks.
-pub(super) fn pick(slug: &str, harness: &str, floor: &str) -> Option<Value> {
+pub(super) fn pick(slug: &str, harness: &str) -> Option<Value> {
     let dir = round_dir();
-    if let Some(v) = kept(dir.as_deref(), slug, harness, floor) {
+    if let Some(v) = kept(dir.as_deref(), slug, harness) {
         return v;
     }
-    let v = words(slug, harness, floor).and_then(|w| classify(slug, &w));
-    keep(dir.as_deref(), slug, harness, floor, &v);
+    let v = words(slug, harness).and_then(|w| classify(slug, &w));
+    keep(dir.as_deref(), slug, harness, &v);
     v
 }
 
@@ -160,22 +164,22 @@ fn slugs(items: &str, n: usize) -> Vec<String> {
 /// and the items ahead of it at once and keeps each answer (`keep`, an empty file for none) in the
 /// round's dir, and a later pick's lane-pick replays its own. Why: each classify is a gateway call, 2.6 and 3.0 s a lane-pick on razer (2026-12-29),
 /// which a round paid once a pick in turn, so its pick phase grew 4 to 5 s a start (ar-10365).
-fn kept(dir: Option<&str>, slug: &str, harness: &str, floor: &str) -> Option<Option<Value>> {
-    let text = std::fs::read_to_string(kept_file(dir?, slug, harness, floor)).ok()?;
+fn kept(dir: Option<&str>, slug: &str, harness: &str) -> Option<Option<Value>> {
+    let text = std::fs::read_to_string(kept_file(dir?, slug, harness)).ok()?;
     Some(json::parse(&text))
 }
 
 /// Keep `v` for the round's later picks (`kept`); nothing with no round open.
-fn keep(dir: Option<&str>, slug: &str, harness: &str, floor: &str, v: &Option<Value>) {
+fn keep(dir: Option<&str>, slug: &str, harness: &str, v: &Option<Value>) {
     if let Some(dir) = dir {
         let text = v.as_ref().map(Value::to_json).unwrap_or_default();
         // lossy: a round's kept answer; a later pick without it classifies again
-        let _ = std::fs::write(kept_file(dir, slug, harness, floor), text);
+        let _ = std::fs::write(kept_file(dir, slug, harness), text);
     }
 }
 
-fn kept_file(dir: &str, slug: &str, harness: &str, floor: &str) -> std::path::PathBuf {
-    std::path::Path::new(dir).join(format!("lane {harness} {floor} {slug}"))
+fn kept_file(dir: &str, slug: &str, harness: &str) -> std::path::PathBuf {
+    std::path::Path::new(dir).join(format!("lane {harness} {slug}"))
 }
 
 /// s, m or l: the item's size, which its lane is picked for and its start records. The board row it
@@ -203,6 +207,8 @@ pub(super) struct Run<'a> {
     pub model: &'a str,
     /// A trainee or direct run: its harness:model pair is what the log scores.
     pub paired: bool,
+    /// The fleet worker it runs on, empty for this machine.
+    pub host: &'a str,
 }
 
 /// The lane record of a run, None when it logs none. A trainee or direct run logs under lane trainee
@@ -231,7 +237,8 @@ fn route(run: &Run, verdict: &Value) -> Option<LaneRoute> {
 /// Log the started item's pick with model-lane, with the verdict's task class and the headline's area
 /// as its role (fleet-bench models --by role reads it for an item no outcome row names a system for),
 /// and put the run id on the item as `lane_run`, so the item's close reports the outcome (agent-queue
-/// move) and the lane, or a candidate promoted for the class, can demote on evidence.
+/// move) and the lane, or a candidate promoted for the class, can demote on evidence. The worker that
+/// runs the item gets the run in its own log last: a slow worker never holds up the stamp.
 pub(super) fn log(slug: &str, it: &Value, run: &Run, verdict: &Value) {
     let Some(r) = route(run, verdict).filter(|r| !r.lane.is_empty()) else {
         return;
@@ -256,34 +263,52 @@ pub(super) fn log(slug: &str, it: &Value, run: &Run, verdict: &Value) {
     }
     let id = sys::read(&words, None);
     if !id.ok() || id.out.is_empty() {
-        let why = "it runs unrated";
-        return logline(&format!(
-            "model-lane log failed for queue item {slug}; {why}"
+        return loud(&format!(
+            "model-lane log failed for queue item {slug}; it runs unrated"
         ));
     }
-    let stamps = stamps(&r.lane, &id.out);
-    let mut set = vec!["set", slug];
-    set.extend(stamps.iter().map(String::as_str));
-    if sys::queue_quiet(sys::queue(&set)) != 0 {
-        let stamps = stamps.join(" ");
-        logline(&format!("could not stamp {stamps} on queue item {slug}"));
+    let stamp = format!("lane_run={}", id.out);
+    if sys::queue_quiet(sys::queue(&["set", slug, &stamp])) != 0 {
+        logline(&format!("could not stamp {stamp} on queue item {slug}"));
+    }
+    if !run.host.is_empty() {
+        log_on_worker(slug, run.host, &words, &id.out);
     }
 }
 
-/// The run id's headers on the item: `lane_run`, which the next start replaces, and for a run logged
-/// under lane trainee `trainee_run` too, which stays: an approved diff is landed by a later Claude
-/// start, and the close rates the trainee's run by it (agent-queue move, trainee_outcome; ar-11913).
-fn stamps(lane: &str, id: &str) -> Vec<String> {
-    let mut s = vec![format!("lane_run={id}")];
-    if lane == "trainee" {
-        s.push(format!("trainee_run={id}"));
+/// The same run, under its id, in the worker's own log. Why: the log reaches a
+/// peer only on the store's 15-minute bulk pass (agent.attributes), and a close on the worker before that
+/// pass had no run to rate (ar-13252). The union merge brings the two rows together and every reader
+/// folds them by id (crate::lane_runs). Carrying the whole log in each start's push instead is the blob
+/// growth ar-12658 removed.
+fn log_on_worker(slug: &str, host: &str, words: &[&str], id: &str) {
+    let secs = WORKER_PULL_SECS.to_string();
+    let mut argv = vec!["timeout", &secs];
+    argv.extend(words);
+    argv.extend(["--id", id]);
+    let o = Opt {
+        capture_err: true,
+        ..Opt::default()
+    };
+    let r = on_host(host, &argv, &o);
+    if !r.ok() {
+        let why = r.err.trim().lines().last().unwrap_or("no reason given");
+        loud(&format!(
+            "model-lane log of run {id} failed on {host} ({why}); a close of queue item {slug} there before the next bulk store sync goes unrated"
+        ));
     }
-    s
+}
+
+/// A lost lane record, said in the journal and to whoever started the item.
+fn loud(msg: &str) {
+    logline(msg);
+    say(TOOL, msg);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     fn lane(
         harness: &str,
@@ -294,6 +319,7 @@ mod tests {
             harness,
             model: "ran",
             paired,
+            host: "",
         };
         let v = json::parse(verdict).unwrap_or(Value::Null);
         route(&run, &v).map(|r| (r.lane, r.by, r.picked, r.class))
@@ -343,28 +369,96 @@ mod tests {
         assert_eq!(lane("nim", true, ""), rec("trainee", "rule", "ran", ""));
     }
 
+    /// `log` for a sonnet start of item it-1 on HOST.
+    fn logged(host: &str) {
+        let run = Run {
+            harness: "claude",
+            model: "s5",
+            paired: false,
+            host,
+        };
+        let it = json::parse(r#"{"task":"fix(menu): sides"}"#).unwrap();
+        log("it-1", &it, &run, &json::parse(V).unwrap());
+    }
+
+    // ar-13252: ar-13203 closed on its worker 39 s after its start, and its run came there 7 minutes later,
+    // with the store's bulk pass. So the start writes it to the worker's own log, after the item's stamp.
     #[test]
-    fn a_trainee_run_keeps_its_id_past_the_next_start() {
-        assert_eq!(stamps("sonnet", "r1"), ["lane_run=r1"]);
-        assert_eq!(stamps("trainee", "t1"), ["lane_run=t1", "trainee_run=t1"]);
+    fn a_worker_start_logs_the_run_on_the_worker_too() {
+        let s = Script::new();
+        s.ok("fleet-host-run", "r1")
+            .ok("model-lane log", "r1\n")
+            .ok("agent-queue set", "");
+        logged("razer");
+        let log = s.log();
+        assert_eq!(log.len(), 3, "{log:?}");
+        assert!(log[0].starts_with("model-lane log --item it-1 "));
+        assert_eq!(log[1], "agent-queue set it-1 lane_run=r1");
+        let there = log[2].strip_prefix("fleet-host-run razer timeout 60 ");
+        assert_eq!(there, Some(format!("{} --id r1", log[0]).as_str()));
     }
 
     #[test]
-    fn a_round_keeps_each_verdict_none_too_by_harness_and_floor() {
+    fn a_start_on_this_machine_logs_its_run_once() {
+        let s = Script::new();
+        s.ok("model-lane log", "r1\n").ok("agent-queue set", "");
+        logged("");
+        assert_eq!(s.log().len(), 2, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_worker_that_cannot_log_the_run_is_said_and_the_item_still_names_it() {
+        let s = Script::new();
+        s.on("fleet-host-run", 1, "", "model-lane: disk full\n")
+            .ok("logger", "")
+            .ok("model-lane log", "r1\n")
+            .ok("agent-queue set", "");
+        logged("razer");
+        assert_eq!(s.count("failed on razer (model-lane: disk full)"), 1);
+        assert_eq!(s.count("agent-queue set it-1 lane_run=r1"), 1);
+    }
+
+    #[test]
+    fn a_round_keeps_each_verdict_none_too_by_harness() {
         let dir = std::env::temp_dir().join(format!("lanepick-kept-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let d = dir.to_str();
         let v = json::parse(V);
-        assert_eq!(kept(d, "a", "claude", "sonnet"), None); // not asked yet
-        keep(d, "a", "claude", "sonnet", &v);
-        keep(d, "b", "claude", "sonnet", &None);
-        assert_eq!(kept(d, "a", "claude", "sonnet"), Some(v.clone()));
-        assert_eq!(kept(d, "b", "claude", "sonnet"), Some(None)); // asked, no verdict: not asked again
-        assert_eq!(kept(d, "a", "codex", "sonnet"), None); // another harness is its own ask
-        assert_eq!(kept(d, "a", "claude", "haiku"), None); // and another floor
-        keep(None, "c", "claude", "sonnet", &v); // no round: nothing kept
-        assert_eq!(kept(None, "a", "claude", "sonnet"), None);
+        assert_eq!(kept(d, "a", "claude"), None); // not asked yet
+        keep(d, "a", "claude", &v);
+        keep(d, "b", "claude", &None);
+        assert_eq!(kept(d, "a", "claude"), Some(v.clone()));
+        assert_eq!(kept(d, "b", "claude"), Some(None)); // asked, no verdict: not asked again
+        assert_eq!(kept(d, "a", "codex"), None); // another harness is its own ask
+        keep(None, "c", "claude", &v); // no round: nothing kept
+        assert_eq!(kept(None, "a", "claude"), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn model_lane_is_asked_at_the_floor_the_items_worker_sets() {
+        use super::super::stage_worker::tests::{tree, BUILD};
+        let asked = |edits: &[(&str, &str, &str)]| {
+            let (_dir, script) = tree(edits, BUILD);
+            script.ok(
+                "agent-queue show",
+                r#"{"slug":"x","state":"queued","task":"fix(menu): sides overlap"}"#,
+            );
+            words("x", "")
+        };
+        let floor = |edits: &[(&str, &str, &str)]| {
+            let w = asked(edits).unwrap();
+            let at = w.iter().position(|a| a == "--floor");
+            at.map(|i| w[i + 1].clone())
+        };
+        assert_eq!(floor(&[]).as_deref(), Some("sonnet"));
+        let opus = [("builder", "floor", "opus")];
+        assert_eq!(floor(&opus).as_deref(), Some("opus"));
+        assert_eq!(floor(&[("builder", "floor", "-")]), None);
+        // a worker that names its model, or cannot be read, leaves model-lane nothing to pick
+        let named = [("builder", "floor", "-"), ("builder", "model", "haiku")];
+        assert_eq!(asked(&named), None);
+        assert_eq!(asked(&[("builder", "harness", "nope")]), None);
     }
 
     #[test]

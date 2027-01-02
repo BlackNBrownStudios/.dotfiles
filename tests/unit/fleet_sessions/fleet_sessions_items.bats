@@ -128,7 +128,7 @@ load 'common'
   assert_success
   [ "$(jq -c .unreadable "$doc")" = '["agent-queue"]' ]
   cmp "$SANDBOX/state.ok" "$FLEET_SHEPHERD_DIR/watch.state"
-  [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
+  [ -z "$(watch_log)" ]
   # and the session asking to close itself is told to wait, where an item-less CHAT would close now
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
   assert_failure 1
@@ -141,7 +141,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
   [ "$(jq -c .unreadable "$doc")" = '[]' ]
-  run cat "$FLEET_SHEPHERD_DIR/watch.log"
+  run watch_log
   assert_line --regexp '^[0-9-]+ [0-9:]+  s1:1  stage STALLED -> CHAT'
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
   assert_success
@@ -303,6 +303,30 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .own_asks <<<"$output")" = 0 ]
   [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+  # ar-13235: filed for this item by a session that never ran it, it holds it with no tag. #8053 sat green on
+  # such an ask (XQIhlH), and its session read STALLED and was nudged to land it.
+  sed -i '/^tags: /d' "$f"
+  printf 'id: For1\nstatus: pending\nsession: s0\nclaude_session: sid-out\ntask: other-item\n' > "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+  sed -i 's/^task: .*/task: fix-wave-save/' "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+  [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask For1' ]
+  # about its PR, with no task: as #8053's was; about another PR, it holds nothing
+  sed -i "/^---\$/i open_pr: o/r#8053" "$f"
+  sed -i 's/^task: .*/task: \nabout_pr: o\/r#7/' "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+  sed -i 's/^about_pr: .*/about_pr: o\/r#8053/' "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+  [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask For1' ]
+  # another session's ask, so the shepherd sends no nudge about it; the session's own beside it still counts
+  [ "$(jq -c '[.asks, .outside_asks]' <<<"$output")" = '[1,1]' ]
+  sed -i "s/^claude_session: .*/claude_session: $(jq -r .session_id <<<"$output")/" "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -c '[.asks, .outside_asks]' <<<"$output")" = '[1,0]' ]
 }
 
 @test "end to end: a session whose own ask the human parked waits on the human's later step: NEEDS, never STALLED, and its window reopens on the answer (ar-7872)" {
@@ -429,7 +453,7 @@ load 'common'
   }
   queue_item running lab:s1
   ledger main "[$(r Tests failure "$tip" 1)]"
-  open_pr FAIL
+  open_pr FAIL - Tests.yml
   owner running "${repo^^}#9 $repo#12"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
@@ -437,7 +461,17 @@ load 'common'
   [ "$(jq -r .bucket <<<"$session")" = WORKING ]
   [ "$(jq -r .reason <<<"$session")" = 'PR #9 waiting on base red, owned by fix-base' ]
 
-  # negative controls, each STALLED CI red: the base is green, the owner is done, the only claim is the
+  # negative controls, each STALLED CI red: the PR is red on a workflow the base has green, alone or beside
+  # the base's own (ar-13022)
+  local reds
+  for reds in Lint.yml Tests.yml,Lint.yml; do
+    open_pr FAIL - "$reds"
+    run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+    [ "$(jq -r 'select(.bucket != "NIGHTLY") | .reason' <<<"$output")" = 'PR #9 CI red' ]
+  done
+  open_pr FAIL - Tests.yml
+
+  # and: the base is green, the owner is done, the only claim is the
   # session's own item, no item claims the PR
   ledger main "[$(r Tests success "$tip" 1)]"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json

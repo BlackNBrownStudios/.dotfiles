@@ -1,4 +1,36 @@
+//! The gate, run and record of an `--outage` land, and who may ask for one. `run/args.rs` holds that the refusal comes
+//! before any of them.
+
+use agent_core::git_fixture::git as sh;
+
 use super::*;
+
+/// Only a session the human opened may ask: an item dispatch, an ask or a resume started is refused even where the
+/// caller reads human, and so is any other caller.
+#[test]
+fn only_a_session_the_human_opened_may_land_past_the_gate() {
+    let refusal = |kind: &str, origin: &str| {
+        let caller = crate::store::caller::Caller::parse(&format!(r#"{{"kind":"{kind}"}}"#));
+        crate::land::run::not_human(true, "it", origin, &caller)
+    };
+    for origin in ["", "hand"] {
+        assert_eq!(refusal("human", origin), None, "{origin}");
+    }
+    for (kind, origin) in [
+        ("human", "dispatch"),
+        ("human", "ask"),
+        ("human", "resume"),
+        ("agent", ""),
+        ("agent", "hand"),
+    ] {
+        let why = refusal(kind, origin).unwrap_or_default();
+        assert!(
+            why.starts_with("--outage is the human's"),
+            "{kind} {origin}: {why}"
+        );
+        assert!(why.contains("so nothing merged"), "{why}");
+    }
+}
 
 #[test]
 fn only_an_actions_or_webhooks_incident_is_an_outage() {
@@ -133,21 +165,6 @@ fn a_repo_file_line_is_a_verb_its_env_and_words_and_anything_else_refuses() {
     }
 }
 
-/// git in `dir`, which must succeed: its stdout, trimmed.
-fn sh(dir: &Path, args: &[&str]) -> String {
-    let o = fleet_base::output(
-        agent_core::forge::remote::git_cmd(dir, &["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args),
-    )
-    .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
-
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
@@ -195,7 +212,7 @@ fn worker_repos(root: &Path) -> (String, String) {
     sh(&src, &["add", "x"]);
     sh(&src, &["commit", "-qm", "pr"]);
     let head = sh(&src, &["rev-parse", "HEAD"]);
-    sh(&src, &["push", "-q", &url, "HEAD:refs/pull/42/head"]);
+    sh(&*src, &["push", "-q", &url, "HEAD:refs/pull/42/head"]);
     sh(root, &["clone", "-q", &url, "w1"]);
     (base, head)
 }

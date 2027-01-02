@@ -13,7 +13,7 @@ The top-level keys, in the order `state_doc` writes them (pinned by `state_doc_w
 | `schema` | 2; bumped when a field changes meaning or is removed |
 | `generated_epoch` | when the pass that wrote it started (epoch seconds) |
 | `generated_at` | the same, ISO 8601 UTC |
-| `host` | the machine that wrote it (`FLEET_HOST`, `.local/lib/fleet-hosts.sh`), where a session whose `host` is null runs; null when unset |
+| `host` | the machine that wrote it (`FLEET_HOST`, `this_host` in `fleet/src/hosts.rs`), where a session whose `host` is null runs; null when unset |
 | `vocab` | `{buckets[], finished[], in_progress[], idle_min}`: the one bucket order (what needs the human first), the buckets whose work is done, the ones at work, and the idle line (`FLEET_IDLE_MIN`) a reader compares a session's `idle_min` to, so no reader keeps its own list |
 | `unreadable[]` | sources this pass could not read (agent-panel, a PR store, agent-ask, a run ledger, fleet-bench eta, the overdue rule); facts from them are missing, not false |
 | `silent[]` | `{host, why}`: a worker this pass could not read, whose sessions are missing |
@@ -34,7 +34,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | --- | --- |
 | `bucket`, `reason` | the stage and why (fleet-states.md) <!-- derived: buckets --> |
 | `target`, `pane`, `session_id`, `cwd`, `branch` | where the session runs |
-| `close_sent` | the shepherd has claimed its window close |
+| `close_sent` | the shepherd has claimed its window close; not a nudge, so it never sets `nudged` |
 | `blind` | a source its row reads failed this pass (see below) |
 | `takeover_paged` | the shepherd paged the human after a failed takeover at its current fact; false once the fact moves on |
 | `pr`, `pr_state`, `ci`, `behind`, `conflicts`, `dirty`, `ahead` | its git and PR facts |
@@ -43,7 +43,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | `plan_file`, `phases_done`, `phases_total`, `next_phase`, `phases`, `finished`, `blockers[]` | its plan; `blockers[]` is every reason `finished` is false, empty when it is true |
 | `nudged`, `escalated`, `owners[]`, `dispatch`, `labels[]`, `activity` | what the shepherd and dispatch did, its labels, its activity word |
 | `fact` | the key the shepherd nudges once per (see below) |
-| `asks`, `parked_asks`, `own_asks` | its pending asks, how many of those the human parked, and every unanswered ask it or an earlier session of its item filed |
+| `asks`, `parked_asks`, `outside_asks`, `own_asks` | its pending asks, how many of those the human parked, how many of the rest a session outside its item filed (the shepherd does not nudge it about those, and Home lists the ask's row alone), and every unanswered ask it or an earlier session of its item filed, or anyone filed for its item (the ask's `task:`) or about its PR (`about_pr:`) |
 | `prs[]` | `{repo, number, state, merged_at}` for each PR its own `gh pr create` or `gh pr merge` printed; `state` null when the repo's list did not reach it |
 | `time`, `active_min` | where its minutes went (see below) |
 | `compactions`, `topic`, `doing`, `said`, `account` | agent-panel's summary (`topic`), its last tool call (`<Tool>: <description>`, never a Bash command), its last text, clipped |
@@ -54,7 +54,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | `host` | null on this machine, else the worker it runs on |
 | `activity_line` | the ACTIVITY column on Fleet and Sessions: `activity` in `sessions/health.rs` names its words and their order |
 | `in_plan_mode`, `in_manual_mode`, `attached` | agent-panel's flags: plan mode, Claude's `default` (investigate-only) permission mode, its window is the one a client is looking at |
-| `open_job` | what its open background shell waits on, such as `gate`, `queue` (a gate waiting for its landing turn), `test`, `build`, `hung` (`sessions/waits.rs`) |
+| `open_job` | what its open background shell waits on, such as `gate`, `queue` (a gate waiting for its landing turn), `test`, `build`, `wait` (an event, such as `journalctl -f`), `hung` (`sessions/waits.rs`) |
 | `wait_min`, `wait_repo`, `wait_pr`, `wait_project` | a landing wait: minutes its gate has waited, and the repo, PR and project it lands when not the session's own |
 | `phase_runner`, `phase_queued` | the session running the queue item that holds its next phase; whether that item is still queued |
 | `wake` | the soonest thing that will wake it by itself, in words ("a one-shot cron <id> at Fri 04:33", "+N more"), else null |
@@ -80,7 +80,7 @@ Every run fact (`main[]`, `activity_line`) comes from the run ledger `~/.local/s
 
 ### Worker rows
 
-A worker's row has the target `<host>@<server>/<session>:<window>`, so no local session matches it. Its git facts and its wait facts (`wp_wait`) are read on the worker in the same ssh call as its agent-panel rows (`.local/lib/fleet-worker-panel.sh`), so a gate it runs reads WORKING by the same rules as a local one. Its PR comes from this machine's PR store through the clone here. `behind`, `conflicts` and its plan phases are not read on a worker. A row whose worker sent no git facts, or whose repo has no clone here, is in `unreadable`; a worker that does not answer drops its rows and is named in `silent`, never read as gone.
+A worker's row has the target `<host>@<server>/<session>:<window>`, so no local session matches it. Its git facts and its wait facts are read on the worker in the same ssh call as its agent-panel rows (`agent-core hosts worker-panel`, `fleet/src/sessions/worker_panel.rs`), so a gate it runs reads WORKING by the same rules as a local one. Its PR comes from this machine's PR store through the clone here, matched by `owner/repo` in any case (a Forgejo clone serves its GitHub mirror's checkout). `behind`, `conflicts` and its plan phases are not read on a worker. A row whose worker sent no git facts, or whose repo has no clone here, is in `unreadable`; a worker that does not answer drops its rows and is named in `silent`, never read as gone.
 
 The same read is published beside the document as `worker-panel.json` (`{at, ttl, rows, silent}`, `panel_doc` in `fleet/src/hosts.rs`, each row without `wait`), the one read of the workers' sessions each minute; agent-web looks a worker's session up there and uses ssh only to act on one. A snapshot past its ttl reads as stale, never as an empty answer.
 
@@ -94,7 +94,7 @@ The same read is published beside the document as `worker-panel.json` (`{at, ttl
 | `claude-acct` (`src/acct/lives.rs:others`, other machines' sessions on an account) | `generated_epoch` and `silent` (stale, or a silent machine: no working cost is published), and per session with a `host`: `account`, `harness`, `activity`, `idle_min`, `model` |
 | `fleet-bench sample` (agent-core `fleet_state.rs:fresh`) | `generated_epoch` (stale makes the sample BLOCKED), and per session its progress fields |
 | `sessions preflight` (`fleet/src/session_registry/preflight/`) | `vocab`, and per session `session_id`, `cwd`, `project`, `host`, `bucket` |
-| hub and agent-web Sessions tab | the whole document, plus `~/.agent/shepherd/watch.log` for the change feed |
+| hub and agent-web Sessions tab | the whole document, plus the segments of `~/.agent/shepherd/watch.log` (`watch.d/`) for the change feed |
 | agent-panel `rows --sort`, the phone widget | `vocab` |
 | the shepherd (`kblab shepherd list`), In flight, agent-web `etaText` | `overdue` and `eta` per session; `unreadable` |
 | hub-core `capacity`, hub Sessions BY column | `by` per session |
@@ -107,19 +107,19 @@ Runner and watch state are not in the document: each has its own contract file (
 
 ## Labels and stages on screen
 
-Labels live in `~/.agent/shepherd/labels/<session id>`, one per line, and nowhere else. The window options are a copy for display: nothing reads them back as fact. Each tick's sweep (`prune_ledger` in `shepherd/marks.rs`) removes a label file unseen `FLEET_LABEL_GRACE_H` (24) hours, so a reboot that reads no rows for a while keeps a `manual` hold, and a nudge entry or close claim unseen `FLEET_LEDGER_KEEP_D` (14) days. `kblab session label-clear <full id> label=<name>` removes a gone session's label at once.
+Labels live in `~/.agent/shepherd/labels/<session id>`, one per line, and nowhere else. The window options are a display copy, never read back as fact. Each tick's sweep (`prune_ledger` in `shepherd/marks.rs`) removes a label file unseen `FLEET_LABEL_GRACE_H` (24) hours, so a reboot that briefly reads no rows keeps a `manual` hold, and a nudge entry or close claim unseen `FLEET_LEDGER_KEEP_D` (14) days. `kblab session label-clear <full id> label=<name>` removes a gone session's label at once.
 
 | To | Do |
 | --- | --- |
 | Tag a session | `kblab session label-add <who> label=<name>`; `kblab session label-clear` clears it. `<who>` is a target, a tmux session or `self` (the live row in this pane, or `$CLAUDE_CODE_SESSION_ID` outside tmux) |
-| See a session's stage and labels in the status bar | Nothing: each tick sets `@fleet_stage` and `@fleet_labels` on its window and `.tmux.conf`'s `@fleet_fmt` draws them. STALLED red, LANDED and DONE green, PARKED dim, CHAT uncoloured, labels in orange brackets; WORKING and NEEDS print nothing |
+| See a session's stage and labels in the status bar and the Prefix+w tree | Nothing: each tick sets `@fleet_stage` and `@fleet_labels` on its window and `.tmux.conf`'s `@fleet_fmt` draws them. STALLED red, LANDED and DONE green, PARKED dim, CHAT uncoloured, labels in orange brackets; WORKING and NEEDS print nothing |
 | See how many sessions sit in each stage | `hub sessions` (the Sessions tab). The bar's running chip (`.config/waybar/chain.sh`) counts only sessions on running queue items, one hover line per machine (`machine_line` in hub-core `chain.rs`) |
 | See the fleet on the phone | The Home Assistant widget shows `hub phone --json`, published as `summary/overview` by `agent-mqtt-publish` |
 | See a label change at once | `label` sets the window option itself; a session too new to be in the document gets it at the next tick |
 
 | Problem | Fix |
 | --- | --- |
-| A window keeps a stage after its session ended | The next tick clears any window carrying `@fleet_stage` that no session claims; check `fleet-state.timer` is running |
+| The agent panel shows no stage or labels, or an ended session's | Run `fleet-sessions store windows` there and read its error; if `~/.local/state/fleet/state.json` is old, check `fleet-state.timer` on the lease holder |
 | The phone widget says `<chip>: the chip printed nothing` | Run that chip by hand (`.config/waybar/<chip>.sh`): it crashed or printed no JSON |
 | The Sessions card lists Missing machines, its count `-` when no session was read | The lease holder could not read that machine. From the holder (`kblab lease show`), `ssh <host> true`: on `Permission denied`, authorize the holder's key with home-config `authorized_keys_extra`; on a timeout the machine is down or asleep |
 | A chain chip reads `?`, its hover `the newest summary/bar is <N>m old` | The lease holder stopped sending the bar: check `agent-mqtt-bar.timer` (`agent-mqtt-publish --bar`, every minute) there |

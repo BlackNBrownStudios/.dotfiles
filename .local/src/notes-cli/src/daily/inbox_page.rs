@@ -3,6 +3,7 @@
 //! `notes ingest page` and a report filed or read.
 
 use super::*;
+use agent_core::day::{self, Day};
 
 /// The inbox page, its score read only when the page will be published ([`inbox_present`]).
 fn inbox_page(p: &Profile) -> status::Page {
@@ -18,6 +19,7 @@ fn inbox_page_scored(p: &Profile, fresh: bool) -> status::Page {
         (false, _) => None,
         (true, true) => {
             let s = triage_score(p, JUDGE_EVAL_BIN, JUDGE_EVAL_TIMEOUT);
+            // lossy: a cache; the next page asks for the score again.
             let _ = fs::write(&cache, s.as_deref().unwrap_or_default());
             s
         }
@@ -265,8 +267,8 @@ fn inbox_captures(p: &Profile, today: &str) -> Vec<String> {
 /// Every read the inbox page needs for today: the record, the outbox, the captures, the
 /// sheets, the reports and the open decisions. Each project is found in `dirs` (name, dir).
 fn collect_inbox(p: &Profile, dirs: &[(String, PathBuf)]) -> InboxDay {
-    let today_date = Local::now().date_naive();
-    let today = today_date.format("%Y-%m-%d").to_string();
+    let today_date = day::today();
+    let today = day::text(today_date);
     // The queue, dispatch and land steps share the record but are not intake.
     // Other hosts' admissions too (razer-laptop runs inbox-triage), as `notes log` shows them.
     let mut events = crate::ingest::fleet_day(p, &today);
@@ -355,7 +357,7 @@ fn outbox_rows(day: &InboxDay) -> Vec<status::Row> {
 fn dropped_today(
     p: &Profile,
     sheets: &std::collections::HashMap<String, PathBuf>,
-    today: NaiveDate,
+    today: Day,
 ) -> Result<usize> {
     let count = |text: &str| {
         crate::line_store::dropped(text)
@@ -474,9 +476,9 @@ const DECISIONS_SHOWN: usize = 10;
 /// read where `notes board` reads them; the page is the one place that lists them all.
 fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str) -> String) -> Vec<String> {
     use crate::agent_sheet::{owner, Lane};
-    let today = Local::now().date_naive();
+    let today = day::today();
     // (priority rank, since, id, project, line)
-    let mut found: Vec<(usize, NaiveDate, String, &str, String)> = Vec::new();
+    let mut found: Vec<(usize, Day, String, &str, String)> = Vec::new();
     for (n, d) in dirs {
         let Some(open) = crate::project_tasks::current_rows_for_dir(d) else {
             continue;
@@ -513,7 +515,7 @@ fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str) -> String) -> Vec<S
                 name(n),
                 words.join(" "),
                 md::PRIORITIES[rank].0,
-                (today - since).num_days()
+                day::between(since, today)
             );
             found.push((rank, since, id, n.as_str(), line));
         }

@@ -6,9 +6,11 @@
 pub mod agent_web_exit;
 pub mod alertmanager_fleet;
 pub mod boot_cause;
+pub mod human_backlog;
 pub mod pool_failures;
 pub mod provider_status;
 pub mod runner_dark;
+mod store_churn;
 pub mod store_sync_age;
 pub mod tailnet_key_expiry;
 pub mod token_expiry;
@@ -27,6 +29,7 @@ pub const CHECKS: &[(&str, crate::front::Verb)] = &[
     ("agent-web-exit", agent_web_exit::cli),
     ("alertmanager-fleet", alertmanager_fleet::cli),
     ("boot-cause", boot_cause::cli),
+    ("human-backlog", human_backlog::cli),
     ("pool-test-failures", pool_failures::cli),
     ("provider-status", provider_status::cli),
     ("runner-host-dark", runner_dark::cli),

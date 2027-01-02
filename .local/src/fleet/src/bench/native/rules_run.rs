@@ -1,5 +1,6 @@
 //! `fleet-bench rules`: the register's rows measured against this machine, and what is wrong with them.
-//! `--new` and `--changed` are gate_rows.rs and rules_changed.rs, `--gates` is rules_gates.rs.
+//! `--new` and `--changed` are gate_rows.rs and rules_changed.rs, `--gates` is rules_gates.rs,
+//! `--dropped` is rules_dropped.rs.
 //! The verb's plain and `--json` reads are kept answers (kept_run.rs).
 //!
 //! The rule register: one JSON row per rule, its kind, the number it rests on, a confidence and a
@@ -24,20 +25,24 @@
 //! the HEAD of its one remote), as of its last fetch (nothing here fetches), never its working tree: a main checkout sits weeks behind (the bnb
 //! platform one was detached 57 commits back, so the anchors #1644 dropped read as present, ar-6241);
 //! rules_source.rs says what is read for it. `state` is the one verdict, first of stale, absent
-//! (source not here, or limited), dead, restates, moved, layer, else ok: --check fails all but absent and ok, and Stack shows it as is. A row's optional `scenario` is the hard
+//! (source not here, or limited, and its enforcer holds), dead, restates, moved, layer, enforcer, else ok: --check fails all but absent and ok, and Stack shows it as is. A row's optional `scenario` is the hard
 //! situation the rule decides: the must-keep list a context trim is checked against (context-trim skill).
 //! `form` says whether a row is a rule (text a session reads, a .md source) or a mechanism (a hook,
 //! script or config that enforces one); the source decides it, and a row's own `form` overrides that.
 //! `enforced_by` names what holds a rule row to its text: `test:<path>` (a bats or Rust test file, optionally
 //! `test:<path>::<test name>`, an `@test` name or a `.rs` fn name; an absolute or ~ path), `hook:<path>`, `ci:<path>`, or `review` (nothing but a reader, the prose-only
 //! row). A mechanism row is its own enforcer and needs none. `enforcer` is the verdict: ok, review, missing (a
-//! rule row names none), bad (not that grammar) or dead (the path, or the test name in it, is not there; a
-//! source on another machine is absent first, as for every row). --check fails a missing, bad or dead one, and
+//! rule row names none), bad (not that grammar) or dead (the path, or the test name in it, is not there), and
+//! it is judged wherever the row's source is: a gate that skipped the rows it had no source for passed 13 dead ones (ar-13464). --check fails a missing, bad or dead one, and
 //! fails when the `review` rows outnumber RULES_PROSE_BASELINE (`review=N`), which may only shrink: a new
-//! rule row names a check, or it is one more prose-only row and the count has to be argued for.
+//! rule row names a check, or it is one more prose-only row and the count has to be argued for. It fails too on a
+//! clause that left the register with no settled verdict (rules_dropped.rs), and on a rule line of a source
+//! the register reads that has no row and no verdict, which counts with the `review` rows
+//! (rules_unregistered.rs).
 
-use super::{conf, gate_rows, io, rules_changed, rules_gates};
-use crate::bench::{board, rules, rules_source};
+use super::{conf, gate_rows, io, rules_changed, rules_dropped, rules_gates, rules_unregistered};
+use crate::bench::rules_source::Sources;
+use crate::bench::{board, rules};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
@@ -203,10 +208,10 @@ fn unanswered(err: &str) -> bool {
 /// from what this gathers off the disk). A source not on this machine is absent whatever its measure would
 /// print, so the measure is not run: a count over the missing checkout prints 0, which moved the row on
 /// every machine without it (ar-10318).
-fn states(register: &[Value]) -> Result<Vec<Value>, String> {
+fn states(register: &[Value], sources: &mut Sources) -> Result<Vec<Value>, String> {
     let home = conf::home();
     let field = |r: &Value, k: &str| rules::text_or_empty(r, k).map(|t| t.replace('\n', " "));
-    let anchors = rules_source::anchored(register, &home)?;
+    let anchors = sources.anchored(register, &home)?;
     let cmds = register
         .iter()
         .map(|r| field(r, "measure"))
@@ -286,7 +291,12 @@ fn unheld(row: &str, home: &str) -> Option<String> {
 
 /// Every line `--check` fails on: a row's own state, the prose rows against their baseline count (more
 /// means a rule landed with no check, fewer that the baseline is slack), and the unheld lessons.
-fn problems(states: &[Value], lessons: Vec<String>) -> Result<Vec<String>, String> {
+/// `unregistered` is how many rules have no row, which count as prose rows.
+fn problems(
+    states: &[Value],
+    unregistered: usize,
+    lessons: Vec<String>,
+) -> Result<Vec<String>, String> {
     let (mut lines, err) = rules::problems(
         states,
         &clock::utc_z(clock::epoch_of("now").unwrap_or(0))[..10],
@@ -297,7 +307,12 @@ fn problems(states: &[Value], lessons: Vec<String>) -> Result<Vec<String>, Strin
     let file = conf::get("RULES_PROSE_BASELINE");
     // a missing baseline is no baseline, not a read error
     let base = crate::outcomes::read(Path::new(&file)).ok();
-    lines.extend(rules::prose_problems(states, base.as_deref(), &file)?);
+    lines.extend(rules::prose_problems(
+        states,
+        unregistered,
+        base.as_deref(),
+        &file,
+    )?);
     lines.extend(lessons);
     lines.retain(|l| !l.is_empty());
     Ok(lines)
@@ -305,6 +320,24 @@ fn problems(states: &[Value], lessons: Vec<String>) -> Result<Vec<String>, Strin
 
 fn print(lines: &[String]) {
     io::out(&lines.iter().map(|l| l.clone() + "\n").collect::<String>());
+}
+
+/// How many rules have no row, and a line for each; with `check` a line too for each dropped clause.
+fn unsettled(
+    register: &[Value],
+    check: bool,
+    sources: &mut Sources,
+) -> Result<(usize, Vec<String>), String> {
+    let Some(rec) = rules_dropped::record(register)? else {
+        return Ok((0, Vec::new()));
+    };
+    let globals = conf::get("RULES_GLOBAL_SOURCES");
+    let found = rules_unregistered::found(register, &rec, &globals, sources)?;
+    let mut lines = rules_unregistered::problems(&found, &rec);
+    if check {
+        lines.extend(rules_dropped::problems(register, &rec, sources)?);
+    }
+    Ok((found.len(), lines))
 }
 
 /// The register's states, problems, or both. A register it could not read fails (2), never an empty pass.
@@ -319,44 +352,48 @@ pub(super) fn read(mode: &str) -> i32 {
         true => board::values(Path::new(&file)),
         false => Ok(Vec::new()),
     };
-    let states = match register.and_then(|r| states(&r)) {
-        Ok(s) => s,
+    let mut sources = Sources::default();
+    let states = register.and_then(|r| states(&r, &mut sources).map(|s| (r, s)));
+    let (register, states) = match states {
+        Ok(read) => read,
         Err(e) => return said(&e, "sources"),
     };
-    // only the summary and --check print the problems, so only they run the lessons read
-    let lessons = match mode {
-        "--json" | "--scenarios" => Vec::new(),
-        _ => lesson_problems(),
-    };
-    let problems = match problems(&states, lessons) {
-        Ok(p) => p,
-        Err(e) => return said(&e, "problems"),
-    };
     match mode {
-        "--json" => io::out(&(Value::Arr(states).to_pretty() + "\n")),
-        "--check" => {
-            print(&problems);
-            return i32::from(!problems.is_empty());
+        "--json" => {
+            io::out(&(Value::Arr(states).to_pretty() + "\n"));
+            return 0;
         }
         "--scenarios" => {
             let (lines, ok) = rules::scenarios(&states);
             print(&lines);
             return i32::from(!ok);
         }
-        _ => {
-            print(&rules::summary(&states));
-            print(&problems);
-        }
+        _ => {}
     }
-    0
+    let check = mode == "--check";
+    let (unregistered, settle) = match unsettled(&register, check, &mut sources) {
+        Ok(u) => u,
+        Err(e) => return said(&e, "rules with no row"),
+    };
+    let mut problems = match problems(&states, unregistered, lesson_problems()) {
+        Ok(p) => p,
+        Err(e) => return said(&e, "problems"),
+    };
+    problems.extend(settle);
+    if !check {
+        print(&rules::summary(&states, unregistered));
+    }
+    print(&problems);
+    i32::from(check && !problems.is_empty())
 }
 
-/// `fleet-bench rules`. The plain and `--json` reads are kept answers, which the bash entry holds.
+/// `fleet-bench rules`. The plain and `--json` reads are kept answers (kept_run.rs).
 pub(super) fn verb(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         None | Some("--json" | "--live") => super::kept_run::kept("rules", args),
         Some(m @ ("--check" | "--scenarios")) => read(m),
         Some("--new") => gate_rows::new_rows(&args[1..]),
+        Some("--dropped") => rules_dropped::verb(),
         Some("--gates") => rules_gates::verb(args.get(1).map_or("", String::as_str)),
         Some("--changed") => match args.get(1).filter(|s| !s.is_empty()) {
             Some(since) => rules_changed::verb(since),

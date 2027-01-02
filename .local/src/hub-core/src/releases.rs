@@ -8,11 +8,11 @@
 
 use std::collections::HashMap;
 
+use fleet_base::clock::local_md_hm;
 use serde::{Deserialize, Serialize};
 
 use crate::builds::{self, Run};
 use crate::display::{Notes, Shown};
-use crate::pipeline::{dated, stamp};
 
 use crate::layout;
 use crate::links::{Kind, Link};
@@ -209,7 +209,7 @@ impl Deploys {
     fn last_text(&self, now: i64, none: &str) -> String {
         match (&self.error, &self.last) {
             (Some(_), _) => NOT_READ.into(),
-            (None, Some(d)) => format!("{} {}", stamp(d.at, now), d.state),
+            (None, Some(d)) => format!("{} {}", crate::view::clock(d.at, now), d.state),
             (None, None) => none.into(),
         }
     }
@@ -620,9 +620,9 @@ fn app_build(r: &Run, tag: &str) -> AppBuild {
         level: r.level,
         live,
         started: r.started,
-        started_text: Shown::note(&dated(r.started)),
+        started_text: Shown::note(&local_md_hm(r.started)),
         ended,
-        ended_text: Shown::note(&ended.map_or("-".into(), dated)),
+        ended_text: Shown::note(&ended.map_or("-".into(), local_md_hm)),
         url: r.url.clone(),
     }
 }
@@ -661,6 +661,7 @@ impl Row for App {
     ];
     const STATES: &'static [&'static str] = &["all", "attention", "ok"];
     const FACETS: &'static [&'static str] = &["project", "stage", "status"];
+    const KEY: &'static [&'static str] = &["project", "channel", "id"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage", "live", "status"];
     const STATUS: &'static str = "status";
@@ -960,7 +961,7 @@ fn staged(f: Option<&StageFacts>) -> (String, String, Level) {
 
 /// The rows this reader was handed, joined and ordered: exceptions first, the worst on top.
 fn settle(mut rows: Vec<Release>) -> Vec<Release> {
-    let now = chrono::Local::now().timestamp();
+    let now = agent_core::now();
     let deps: Vec<String> = rows
         .iter()
         .map(|r| release_graph::deps_text(&r.deps, &rows))

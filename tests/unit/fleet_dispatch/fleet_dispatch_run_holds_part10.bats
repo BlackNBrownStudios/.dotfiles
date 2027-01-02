@@ -95,7 +95,7 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   [ -s "$f" ] || fail "no room record"
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .free, .wake, (.ts | test("^20[0-9]{2}-"))]')" '[1,0,0,null,true]'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .units, .room, .free, .wake, (.ts | test("^20[0-9]{2}-"))]')" '[1,1,0,0,null,true]'
   local n; n=$(wc -l < "$f")
   # NEGATIVE CONTROL: a dry run reads the room but writes no record
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run

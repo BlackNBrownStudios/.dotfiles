@@ -16,18 +16,6 @@ load 'common'
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-x.md)" end_reason)" ]
 }
 
-@test "an end reason is one of the known ones, in move and in set" {
-  "$AQ" add --project game --running --slug e "e" >/dev/null
-  run "$AQ" move e done --status failed --end tired
-  assert_failure
-  assert_output --partial 'end_reason is one of'
-  run "$AQ" set e end_reason=tired
-  assert_failure
-  run "$AQ" set e end_reason=limit
-  assert_success
-  [ "$(field "$(item running e)" end_reason)" = limit ]
-}
-
 # ar-11809: fix-red hand-overs ran set tags="<read> cause:<hash>" at once, and each write dropped another's cause.
 # tag reads the tags under the queue lock, so every concurrent add lands.
 @test "concurrent tag adds of different causes on one item all land, and tag takes one off" {
@@ -119,6 +107,9 @@ load 'common'
   assert_success
   [ "$(field "$f" title)" = "P2: every machine is a peer clone" ]
   [ "$(sed -n '/^---$/,$p' "$f" | sed 1d)" = s ]
+  # The known end reasons are Rust tests (backs.rs, moveverbs.rs); this is set asking them.
+  run "$AQ" set s end_reason=tired
+  assert_failure; assert_output --partial 'end_reason is one of'
 }
 
 @test "edit replaces a queued item's task from args or stdin and keeps its header; refuses an empty task or a started or done item" {
@@ -242,8 +233,10 @@ load 'common'
   assert_success
   [ "$(field "$(item queued ep-p1)" project)" = arena ]
   printf '%s\n' 'epic: el-4' '## Phases' '- [ ] P1 one' > "$SANDBOX/far.md"
-  "$AQ" add --plan "$SANDBOX/far.md" --project game --slug far
-  [ "$(field "$(item queued far-p1)" project)" = game ]
+  # A --project naming another checkout than the epic's is refused: the phases file on the epic's board.
+  run "$AQ" add --plan "$SANDBOX/far.md" --project game --slug far
+  assert_failure; assert_output --partial "is not where epic el-4 lives (elsewhere)"
+  [ -z "$(item queued far-p1)" ]
   printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/none.md"
   "$AQ" add --plan "$SANDBOX/none.md" --project game --slug none
   [ "$(field "$(item queued none-p1)" project)" = game ]

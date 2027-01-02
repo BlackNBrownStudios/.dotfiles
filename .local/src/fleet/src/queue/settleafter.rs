@@ -361,7 +361,6 @@ impl Settle<'_> {
                 ok = false;
             }
             item_set(
-                self.s,
                 p,
                 &format!(
                     "after={new}: {slug} {}, {taker} took over its PR",
@@ -438,7 +437,10 @@ impl Settle<'_> {
         let note = store::field(&c.sf, "note");
         let list = names(&c.items);
         let n = c.items.len();
-        let (opts, rec) = self.chain_options(slug, why, row, rowless, &c.sf, &list);
+        let Some((opts, rec)) = self.chain_options(slug, why, row, rowless, &c.sf, &list) else {
+            eprintln!("agent-queue: the tries left on {slug}'s row {} could not be read, so no ask is filed for the {n} items after it and they stay as they are for the next settle-after", row_key(row));
+            return Ok(1);
+        };
         let mut ctx = format!("A queue item is one task an agent session works; a board row is that task's line on the board, which dispatch turns into an item. {slug} ({}) closed {}", cut(&title, 120), c.st);
         if !end.is_empty() {
             ctx += &format!(" (end {end})");
@@ -470,7 +472,8 @@ impl Settle<'_> {
 
     /// The chain ask's options and the one recommended: return while every item after `slug` has a row, else
     /// retry (once, while its row has tries left, and only for a failed close: a returned one runs again from its
-    /// row, so a retry would queue it twice) or drop.
+    /// row, so a retry would queue it twice) or drop. None when a retry turns on tries that do not read (said):
+    /// either answer could be the wrong one.
     fn chain_options(
         &self,
         slug: &str,
@@ -479,7 +482,7 @@ impl Settle<'_> {
         rowless: bool,
         sf: &Path,
         list: &str,
-    ) -> (String, &'static str) {
+    ) -> Option<(String, &'static str)> {
         let (mut opts, rec);
         if !rowless {
             let mut wait = if row.is_empty() {
@@ -498,16 +501,11 @@ impl Settle<'_> {
             if !again.is_empty() {
                 opts += &format!(" (it failed again after the retry ask {again} answered)");
             }
-            let spent = !row.is_empty() && self.tries(sf) == Some(0);
-            let failed = store::field(sf, "status") == "failed";
-            rec = if failed && again.is_empty() && !spent {
-                "retry"
-            } else {
-                "drop"
-            };
+            let first = store::field(sf, "status") == "failed" && again.is_empty();
+            rec = retry_or_drop(first, !row.is_empty(), || self.tries(sf))?;
         }
         opts += &format!("|drop=drop {list} from the queue and close their board rows undelivered");
-        (opts, rec)
+        Some((opts, rec))
     }
 
     /// settle_post: the id of the gate ask a settle files about the chain of `slug`, in `file`'s project and profile,
@@ -533,7 +531,7 @@ impl Settle<'_> {
             context: ctx,
             resume: &format!("run: agent-queue settle-after {slug}"),
             question: q,
-            ..asktool::Post::to(&self.w.asks, &self.s.map)
+            ..asktool::Post::to(&self.w.asks, &self.s.map, "queue-settle-after")
         })
     }
 
@@ -547,7 +545,7 @@ impl Settle<'_> {
         for (_, f) in &c.items {
             let p = Path::new(f);
             if store::field(p, "dead_ask") != aid && set_header(p, &[("dead_ask", aid)]).is_ok() {
-                item_set(self.s, p, &format!("dead_ask={aid}: {slug} {}", how(&c.st)));
+                item_set(p, &format!("dead_ask={aid}: {slug} {}", how(&c.st)));
             }
         }
         Ok(())
@@ -793,11 +791,7 @@ impl Settle<'_> {
                 if let Some(now) = self.dead_chain(slug)? {
                     let f = Path::new(&now.items[0].1);
                     if set_header(f, &[("hold_ask", &aid)]).is_ok() {
-                        item_set(
-                            self.s,
-                            f,
-                            &format!("hold_ask={aid}: {} never releases", now.da),
-                        );
+                        item_set(f, &format!("hold_ask={aid}: {} never releases", now.da));
                     }
                 }
                 drop(lock);
@@ -835,7 +829,6 @@ impl Settle<'_> {
                 // The stamp goes with the tag: left, it would read as answered release for the next dead ask: tag too.
                 set_header(f, &[(key, &left), ("hold_ask", "")])?;
                 item_set(
-                    self.s,
                     f,
                     &format!("{key} without {hold}, hold_ask cleared: ask {aid} answered release"),
                 );
@@ -1088,6 +1081,17 @@ fn stamp_epoch_or_zero(s: &str) -> i64 {
         .unwrap_or(0)
 }
 
+/// What a rowless chain's ask recommends: retry while it is the `first` one and the failed item's row, if it
+/// has one, has tries left, else drop. None when `tries`, read only when a retry turns on them, do not read.
+fn retry_or_drop(
+    first: bool,
+    has_row: bool,
+    tries: impl FnOnce() -> Option<i64>,
+) -> Option<&'static str> {
+    let retry = first && (!has_row || tries()? > 0);
+    Some(if retry { "retry" } else { "drop" })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1120,6 +1124,16 @@ mod tests {
         assert!(!dead_close("ok", ""));
         assert!(!dead_close(ROW_DROPPED, ""));
         assert!(!dead_close("", ""));
+    }
+
+    #[test]
+    fn tries_that_do_not_read_recommend_neither_retry_nor_drop() {
+        assert_eq!(retry_or_drop(true, true, || None), None);
+        assert_eq!(retry_or_drop(true, true, || Some(1)), Some("retry"));
+        assert_eq!(retry_or_drop(true, true, || Some(0)), Some("drop"));
+        // NEGATIVE CONTROL: no row, or a retry already spent, turns on no tries
+        assert_eq!(retry_or_drop(true, false, || None), Some("retry"));
+        assert_eq!(retry_or_drop(false, true, || None), Some("drop"));
     }
 
     #[test]

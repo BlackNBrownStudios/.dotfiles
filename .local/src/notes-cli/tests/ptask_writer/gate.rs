@@ -124,8 +124,8 @@ fn fill_the_day(h: &Home) {
     }
 }
 
-/// There is no daily quota (the human, 2026-12-08: "remove all caps on inbox ingesting"): a gated
-/// board takes the intake runner's eleventh new row of a day and a session's evidenced fault (ar-8272).
+/// There is no daily quota: a gated board takes the intake runner's eleventh new row of a day and
+/// a session's evidenced fault.
 #[test]
 fn a_gated_board_takes_an_eleventh_agent_row_a_day() {
     let h = Home::new("gate-no-cap");
@@ -319,7 +319,7 @@ fn with_triage_off_a_verify_pass_files_its_own_gap_under_its_epic_and_the_gate_h
         as_writer(&mut c, &[("AGENT_QUEUE_ITEM", item), TRIAGE_OFF]);
         fleet_base::output(&mut c).unwrap()
     };
-    // The verify pass's gap under its epic passes the gate, as it does when triage files it (ar-6520).
+    // The verify pass's gap under its epic passes the gate, as it does when triage files it.
     let gap = "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1";
     ok(&add("verify-dm-1-1", gap));
     assert!(h.sheet().contains("drops its focus ring"), "{}", h.sheet());
@@ -358,7 +358,7 @@ fn with_triage_off_fleet_dispatch_files_a_landed_epics_verify_row_and_the_gate_h
     ]));
     let verify = "check(epics): verify dm-1 the pause menu feels instant #high #of/dm-1";
     let dispatch = [("AGENTCTL_NAME", "fleet-dispatch"), TRIAGE_OFF];
-    // reconcile_epics' story row passes the gate (ar-7586): refused, no gated epic got a verify.
+    // reconcile_epics' story row passes the gate: refused, no gated epic got a verify.
     ok(&add_as(&h, &dispatch, &[], verify));
     assert!(h.sheet().contains("verify dm-1"), "{}", h.sheet());
     // NEGATIVE CONTROLS: the same row from a session and from another runner, and dispatch's
@@ -391,9 +391,9 @@ fn with_triage_off_fleet_dispatch_files_a_landed_epics_verify_row_and_the_gate_h
     );
 }
 
-/// The human, 2026-12-31: CI, test, build, deploy and marketing work reaches a board only as the
-/// person's ask. No reason a session gives lifts it; the one row an agent files on its own is
-/// shepherd's for a test red on 3 or more branches at once (fleet-states.md SHARED).
+/// CI, test, build, deploy and marketing work reaches a board only as the person's ask. No
+/// reason a session gives lifts it; the one row an agent files on its own is shepherd's for a
+/// test red on 3 or more branches at once (fleet-states.md SHARED).
 #[test]
 fn a_gated_board_refuses_an_agents_ci_test_build_deploy_and_marketing_rows_and_passes_the_persons_and_shepherds(
 ) {
@@ -486,6 +486,108 @@ fn a_gated_board_takes_the_persons_ci_row_and_shepherds_shared_red_row() {
     assert!(
         board.contains("docs the person asked for") && board.contains("parser.quoted red"),
         "{board}"
+    );
+}
+
+/// release-cut's row for its release PR, as `prepare_row` (fleet release_cut/cut.rs) words it.
+const PREPARE: &str = "run(release): prepare game v1.2.0: open and land its release PR from develop to main, up to the owner's ship command; main is at 1.1.0 #size/s";
+
+/// release-cut's one row per version passes on the direct door from release-cut alone, and under
+/// no other release title.
+#[test]
+fn a_gated_board_takes_release_cuts_release_pr_row_from_release_cut_alone() {
+    let h = Home::new("gate-release-pr");
+    h.gate();
+    let runner = |name| vec![("AGENTCTL_NAME", name), TRIAGE_OFF];
+    let add = |env: &[(&str, &str)], row: &str| {
+        add_as(
+            &h,
+            env,
+            &[
+                "--why",
+                "release-needs",
+                "--detail",
+                GOAL,
+                "--detail",
+                CHECK,
+            ],
+            row,
+        )
+    };
+    for (env, row) in [
+        // A session's title is held to 80 chars first, so its copy is a short one.
+        (
+            vec![HAND, TRIAGE_OFF],
+            "run(release): prepare game v1.2.0: open and land its release PR #size/s",
+        ),
+        (runner("release-window"), PREPARE),
+        (runner("shepherd"), PREPARE),
+        (
+            runner("release-cut"),
+            "run(release): ship game v1.2.0 to the default branch #size/s",
+        ),
+        (
+            runner("release-cut"),
+            "fix(release): prepare game v1.2.0 by hand #size/s",
+        ),
+    ] {
+        let o = add(&env, row);
+        assert_eq!(
+            o.status.code(),
+            Some(6),
+            "{env:?} {row}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    ok(&add(&runner("release-cut"), PREPARE));
+    let board = h.sheet();
+    assert_eq!(ids(&board).len(), 1, "{board}");
+    assert!(board.contains("prepare game v1.2.0"), "{board}");
+}
+
+/// Inbox-triage files the same row, as written, from a `#from/release-cut` line alone.
+#[test]
+fn a_gated_board_files_release_cuts_release_pr_line_and_no_other_writers() {
+    let h = Home::new("gate-release-pr-file");
+    h.gate();
+    // Each line as the outbox keeps it, its goal and check under it.
+    let line = |from: &str, row: &str| {
+        format!("- #agent #from/{from} {row} #why/release-needs #high\n  {GOAL}\n  {CHECK}\n")
+    };
+    let inbox = [
+        line("abcdef01", PREPARE),
+        line("fleet-bench", PREPARE),
+        line("release-cut", "run(release): ship game v1.2.0 #size/s"),
+        line("release-cut", PREPARE),
+    ]
+    .concat();
+    fs::write(
+        h.0.join("notes/projects/current/demo/README.md"),
+        format!("# demo\nVersion: v0.1.0\n\n## Inbox\n{inbox}\n## Tasks\n"),
+    )
+    .unwrap();
+    let file = |pick: &str| h.run(&["ptask", "demo", "file", pick, "--owner", "agent"]);
+    for pick in [
+        "abcdef01 run(release)",
+        "fleet-bench run(release)",
+        "release-cut run(release): ship",
+    ] {
+        let o = file(pick);
+        assert_eq!(
+            o.status.code(),
+            Some(6),
+            "{pick}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    ok(&file("release-cut run(release): prepare"));
+    let board = h.sheet();
+    assert_eq!(ids(&board).len(), 1, "{board}");
+    let inbox = board.split("## Tasks").next().unwrap();
+    assert!(
+        !inbox.contains("#from/release-cut run(release): prepare")
+            && inbox.contains("#from/abcdef01"),
+        "only release-cut's line left the inbox: {board}"
     );
 }
 

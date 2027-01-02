@@ -1,5 +1,7 @@
 //! Navigation and the per-tab key handlers.
 
+use std::sync::OnceLock;
+
 use super::*;
 
 impl App {
@@ -582,7 +584,7 @@ impl App {
             return true;
         }
         // The next day with a note may be today's, which is the live view.
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let today = fleet_base::clock::today();
         self.focus_day = day.filter(|d| *d != today);
         self.scroll = 0;
         self.read_focus();
@@ -626,7 +628,7 @@ impl App {
     pub(super) fn name_inner(&mut self, q: &str) {
         self.scroll = 0;
         if self.tab == Tab::Reports {
-            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+            let today = fleet_base::clock::today();
             self.on.reports = reportstab::inner_of(q, &today);
             self.boards_catch_up();
         } else if let Some(id) = innertabs::named(innertabs::of("settings"), q) {
@@ -790,9 +792,12 @@ impl App {
         let runner = self.runner.as_ref();
         let (items, gather) = (self.queue_items(), self.seams.gather);
         let now = jobs::now();
-        // One `fleet-bench reds` for Schedules and Alerts: whichever asks second waits for it.
-        let reds = std::sync::OnceLock::new();
+        // One `fleet-bench reds` for Schedules and Alerts: the one the App holds (`--once` with no
+        // tab has read Alerts already), else whichever asks second waits for it.
+        let reds = self.reds.clone().map_or_else(OnceLock::new, OnceLock::from);
         let reds = &reds;
+        // The board Home read is the one Schedules joins its rows to; it is not read twice.
+        let board = self.tasks.as_ref();
         std::thread::scope(|s| {
             let sessions = s.spawn(|| {
                 use hub_core::session_table as table;
@@ -801,15 +806,12 @@ impl App {
             let costs =
                 s.spawn(|| hub_core::costs::read_card(&hub_core::costs::Paths::from_env(), now));
             let read_reds = move || reds.get_or_init(|| hub_core::reds::read(runner)).clone();
-            let schedules = s.spawn(move || {
-                let paths = hub_core::fleet::Paths::from_env();
-                hub_core::schedules::read_with(&paths, runner, || read_reds().map(|r| r.open))
-            });
+            let schedules =
+                s.spawn(move || schedules_now(runner, || read_reds().map(|r| r.open), board));
             let releases = s.spawn(|| hub_core::releases::read(runner, &items));
             let trader = s.spawn(move || hub_core::money::trader_today_from_prom(now));
             let daylog = &self.files.daylog;
             let projects = s.spawn(move || projtab::load(runner, daylog));
-            // `--once` with no tab has read Alerts already; it is not read twice.
             let alerts = self
                 .infra
                 .as_ref()
@@ -1190,16 +1192,16 @@ impl App {
         };
         let (title, key, url) = (bv::log_title(r), r.key(), r.url.clone());
         self.log_gen += 1;
-        let gen = self.log_gen;
+        let generation = self.log_gen;
         let v = &mut self.ci;
         v.log = Some(LogPane {
             title,
             text: None,
             back: 0,
-            gen,
+            generation,
         });
         v.detail = Some(bv::DetailPane {
-            gen,
+            generation,
             read: None,
             top: 0,
         });
@@ -1209,7 +1211,7 @@ impl App {
             let d = joined
                 .ok_or_else(|| "the runs table has not been read yet".to_string())
                 .and_then(|b| builds::open_detail(&b, &paths, &cache, &dkey, jobs::now()));
-            let _ = tx.send(Msg::BuildDetail(gen, Box::new(d)));
+            let _ = tx.send(Msg::BuildDetail(generation, Box::new(d)));
         });
         let (tx, paths, jobs_paths) = (
             self.tx.clone(),
@@ -1224,7 +1226,7 @@ impl App {
                     format!("{e}; o opens the run in the browser")
                 }
             });
-            let _ = tx.send(Msg::Log(gen, text));
+            let _ = tx.send(Msg::Log(generation, text));
         });
     }
 
@@ -1371,10 +1373,22 @@ impl App {
                 }))
             },
             back: 0,
-            gen: self.log_gen,
+            generation: self.log_gen,
         });
         if let Some(r) = r {
             self.read_log(r);
         }
     }
+}
+
+/// Schedules for a printed page, with the page's open reds and the board Home read, when it read one.
+fn schedules_now(
+    runner: &(dyn Runner + Sync),
+    reds: impl FnOnce() -> Result<Vec<hub_core::reds::Red>, String> + Send,
+    board: Option<&Result<Feed, String>>,
+) -> hub_core::schedules::Schedules {
+    let read = || hub_core::tasks::feed(runner);
+    hub_core::schedules::read_with(&hub_core::fleet::Paths::from_env(), runner, reds, || {
+        board.cloned().unwrap_or_else(read)
+    })
 }

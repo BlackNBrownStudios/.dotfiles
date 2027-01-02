@@ -1,5 +1,6 @@
 use super::*;
 use agent_core::board_feed::missing_row_keys;
+use agent_core::day;
 
 fn origin<'a>(sheet: &'a std::path::Path, project: Option<&'static str>) -> Origin<'a> {
     Origin {
@@ -14,11 +15,11 @@ fn origin<'a>(sheet: &'a std::path::Path, project: Option<&'static str>) -> Orig
 }
 
 // The writer sends every key agent-core's `board_feed::Row` reads, so hub-core reading the feed
-// through it never defaults a field the CLI renamed or dropped (board-feed-row plan, P1).
+// through it never defaults a field the CLI renamed or dropped.
 #[test]
 fn a_feed_row_carries_every_key_the_wire_row_reads() {
     let sheet = std::path::Path::new("README.md");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+    let today = day::new(2026, 12, 31).unwrap();
     for (project, line) in [
         (
             Some("demo"),

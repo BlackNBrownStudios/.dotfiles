@@ -100,8 +100,49 @@ struct Route<'a> {
 }
 
 impl Route<'_> {
+    /// `lines` on `board`, none of them answered yet.
+    fn new(lines: &[Line], board: Value) -> Route<'_> {
+        Route {
+            lines,
+            epics: epics_open(&board),
+            board,
+            done: vec![false; lines.len()],
+            n: 0,
+            line_id: HashMap::new(),
+            line_dest: HashMap::new(),
+            line_left: HashMap::new(),
+            left_why: BTreeMap::new(),
+            filed_board: None,
+        }
+    }
+
     fn line(&self) -> &Line {
         &self.lines[self.n - 1]
+    }
+
+    /// The projects the nearest outbox lines filed above and below line `n` went to, `a,b`; a line
+    /// asked again keeps what its first sweep named.
+    fn near(&self, n: usize) -> String {
+        let named = &self.lines[n - 1].near;
+        if !named.is_empty() {
+            return named.join(",");
+        }
+        let dest = |m: usize| {
+            (self.lines[m - 1].from == "outbox")
+                .then(|| self.line_dest.get(&m))
+                .flatten()
+                .filter(|d| !d.is_empty())
+        };
+        let up = (1..n).rev().find_map(dest);
+        let down = (n + 1..=self.lines.len())
+            .find_map(dest)
+            .filter(|d| Some(*d) != up);
+        let both: Vec<&str> = [up, down]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        both.join(",")
     }
 }
 
@@ -151,7 +192,7 @@ pub(super) fn from_item(text: &str) -> String {
 }
 
 /// from_item, or empty when the line also waits on that item (`#outbox/<item>`): a plan phase a
-/// session added `--after outbox/<its own item>` is the row waiting on the follow-up (ar-10402).
+/// session added `--after outbox/<its own item>` is the row waiting on the follow-up.
 pub(super) fn follow_up_of(text: &str) -> String {
     let slug = from_item(text);
     if slug.is_empty() || has_word(text, &format!("#outbox/{slug}")) {
@@ -186,7 +227,7 @@ pub(super) fn want_channel(from: &str) -> &'static str {
 
 /// (project, id) of the open row a session returned gated on the line's item (`agent-queue return
 /// <item> --gate outbox/<item>`). An unmarked line is its blocker only while no line of the item
-/// marked `#why/blocks-work` waits in the board's inbox: a nice-to-have is never filed as it (ar-9166).
+/// marked `#why/blocks-work` waits in the board's inbox: a nice-to-have is never filed as it.
 pub(super) fn blocker_of(text: &str, board: &Value) -> Option<(String, String)> {
     let slug = follow_up_of(text);
     if slug.is_empty() {
@@ -294,19 +335,7 @@ impl Pass {
                 Err(rc) => return rc,
             },
         };
-        let board = self.board_v.clone();
-        let mut r = Route {
-            lines,
-            epics: epics_open(&board),
-            board,
-            done: vec![false; lines.len()],
-            n: 0,
-            line_id: HashMap::new(),
-            line_dest: HashMap::new(),
-            line_left: HashMap::new(),
-            left_why: BTreeMap::new(),
-            filed_board: None,
-        };
+        let mut r = Route::new(lines, self.board_v.clone());
         let mut answers: Vec<Answer> = out.iter().filter_map(|l| Answer::parse(l)).collect();
         // A repeat of a line above sorts after every other answer, so the row it joins is filed first.
         answers.sort_by_key(|a| a.of.unwrap_or(0));
@@ -320,36 +349,8 @@ impl Pass {
                 self.route_one(&mut r, a);
             }
         }
-        // A left outbox line names the projects of the nearest outbox lines filed above and below
-        // it; one asked again keeps what its first sweep named.
-        let near_of = |n: usize, up: bool| {
-            let mut ms: Box<dyn Iterator<Item = usize>> = if up {
-                Box::new((1..n).rev())
-            } else {
-                Box::new(n + 1..=lines.len())
-            };
-            ms.find_map(|m| {
-                (lines[m - 1].from == "outbox")
-                    .then(|| r.line_dest.get(&m).cloned())
-                    .flatten()
-                    .filter(|d| !d.is_empty())
-            })
-            .unwrap_or_default()
-        };
         for (&n, why) in &r.left_why {
-            let mut near = lines[n - 1].near.join(",");
-            if near.is_empty() {
-                let (up, down) = (near_of(n, true), near_of(n, false));
-                near = up.clone();
-                if !down.is_empty() && down != up {
-                    near = if near.is_empty() {
-                        down
-                    } else {
-                        format!("{near},{down}")
-                    };
-                }
-            }
-            self.left_near("outbox", &lines[n - 1].text, why, &near);
+            self.left_near("outbox", &lines[n - 1].text, why, &r.near(n));
         }
         // A line with no answer is not recorded: the next sweep asks again.
         self.kept += r.done.iter().filter(|d| !**d).count() as u32;
@@ -366,7 +367,7 @@ impl Pass {
         }
     }
 
-    fn route_one(&mut self, r: &mut Route, a: Answer) {
+    fn route_one(&mut self, r: &mut Route, mut a: Answer) {
         let line = r.line().clone();
         let (from, text, n) = (line.from.as_str(), line.text.as_str(), r.n);
         let why = clean(&a.why, 100);
@@ -377,23 +378,17 @@ impl Pass {
             }
             return;
         }
-        let (mut action, mut lane, mut rows, mut id, mut of) = (
-            a.action.clone(),
-            a.lane.clone(),
-            a.rows.clone(),
-            a.id.clone(),
-            a.of,
-        );
-        if let Some((d, l, rw, h)) = self.file_instead(r, &a, &dest, &how) {
-            (dest, lane, rows, how, action, id, of) =
-                (d, l, rw, h, "file".into(), String::new(), None);
+        if let Some((d, lane, rows, h)) = self.file_instead(r, &a, &dest, &how) {
+            (dest, how) = (d, h);
+            (a.action, a.lane, a.rows) = ("file".into(), lane, rows);
         }
-        match action.as_str() {
+        match a.action.as_str() {
             "file" | "dup" => {
-                self.file_or_dup(r, &a, &action, &mut dest, &lane, &rows, &id, of, &how)
+                a.dest = dest;
+                self.file_or_dup(r, a, &how);
             }
             "improvement" | "idea" => {
-                let kept = if action == "idea" {
+                let kept = if a.action == "idea" {
                     self.keep_idea(from, &line.raw, text, &dest)
                 } else {
                     self.improvement_dest(from, text, &dest)
@@ -426,25 +421,26 @@ impl Pass {
         (own, how)
     }
 
-    /// An ask verdict: an outbox line of no session asks the human which project, among at most
-    /// three on the board in the model's order.
+    /// The projects an ask offers: at most three on the board, in the model's order.
+    fn ask_projects(&self, a: &Answer) -> Vec<String> {
+        let mut cv: Vec<String> = Vec::new();
+        let named = a.projects.iter().flat_map(|p| p.split(','));
+        for p in named.map(|p| clean(p, 60)) {
+            if cv.len() < 3 && !p.is_empty() && !cv.contains(&p) && self.on_board(&p) {
+                cv.push(p);
+            }
+        }
+        cv
+    }
+
+    /// An ask verdict: an outbox line of no session asks the human which project it is for.
     fn ask_verdict(&mut self, r: &Route, a: &Answer, why: &str) {
         let (from, text) = (r.line().from.clone(), r.line().text.clone());
         if from != "outbox" || is_session(&text) {
             self.left(&from, &text, or(why, "skipped"));
             return;
         }
-        let mut cv: Vec<String> = Vec::new();
-        for p in a
-            .projects
-            .iter()
-            .flat_map(|p| p.split(','))
-            .map(|p| clean(p, 60))
-        {
-            if cv.len() < 3 && !p.is_empty() && !cv.contains(&p) && self.on_board(&p) {
-                cv.push(p);
-            }
-        }
+        let cv = self.ask_projects(a);
         let ctx = clean(&ask_context(r.lines, r.n, &text), 600);
         self.ask_project(&text, why, &ctx, &cv);
     }
@@ -461,56 +457,39 @@ impl Pass {
                 p.left(from, text, w);
             }
         };
-        self.route_skip(from, &line.raw, text, how, &a.class, why, &mut leave);
+        self.route_skip(&line, how, &a.class, why, &mut leave);
     }
 
     /// A file or dup verdict: the rows checked and filed (on the line's project, or the outbox
-    /// line moved to its project first), or the line joined to the open row it repeats.
-    #[allow(clippy::too_many_arguments)]
-    fn file_or_dup(
-        &mut self,
-        r: &mut Route,
-        a: &Answer,
-        action: &str,
-        dest: &mut String,
-        lane: &str,
-        rows: &[String],
-        id: &str,
-        of: Option<usize>,
-        how: &str,
-    ) {
-        let (args, asv) = if action == "dup" {
-            let Some(args) = self.dup_args(r, of, id, dest) else {
+    /// line moved to its project first), or the line joined to the open row it repeats. `a` is the
+    /// answer as the checks left it, its `dest` where it files.
+    fn file_or_dup(&mut self, r: &mut Route, mut a: Answer, how: &str) {
+        let (args, asv) = if a.action == "dup" {
+            let Some(args) = self.dup_args(r, &mut a) else {
                 return;
             };
             (args, Vec::new())
         } else {
-            let Some(got) = self.file_args(r, a, dest, lane, rows, how) else {
+            let Some(got) = self.file_args(r, &a, how) else {
                 return;
             };
             got
         };
-        self.land_verdict(r, a, action, dest, args, asv, how);
+        self.land_verdict(r, &a, args, asv, how);
     }
 
-    /// A dup verdict's `file_line` args, `dest` set to the open row's project; None when the line
-    /// was left. A repeat of a line above (`of`) joins the row that line filed; every filing is done
+    /// A dup verdict's `file_line` args, `a.dest` set to the open row's project; None when the
+    /// line was left. A repeat of a line above (`of`) joins the row that line filed; every filing is done
     /// by now, so one board read after them holds the row, its project and lane.
-    fn dup_args(
-        &mut self,
-        r: &mut Route,
-        of: Option<usize>,
-        id: &str,
-        dest: &mut String,
-    ) -> Option<Vec<String>> {
-        let Some(of) = of else {
-            let id = clean(id, 40);
+    fn dup_args(&mut self, r: &mut Route, a: &mut Answer) -> Option<Vec<String>> {
+        let Some(of) = a.of else {
+            let id = clean(&a.id, 40);
             if id.is_empty() {
                 self.leave(r, "dup of no row");
                 return None;
             }
             // A dup's project and lane are the open row's, never the model's word for them.
-            *dest = row_field(&r.board, &id, "project").unwrap_or_default();
+            a.dest = row_field(&r.board, &id, "project").unwrap_or_default();
             let owner = row_field(&r.board, &id, "owner").unwrap_or_else(|| "human".into());
             return Some(vec!["--dup".into(), id, "--owner".into(), owner]);
         };
@@ -524,7 +503,7 @@ impl Pass {
             return None;
         };
         if self.dry {
-            *dest = r.line_dest.get(&of).cloned().unwrap_or_default();
+            a.dest = r.line_dest.get(&of).cloned().unwrap_or_default();
             return Some(vec!["--dup".into(), id]);
         }
         if r.filed_board.is_none() {
@@ -532,7 +511,7 @@ impl Pass {
             r.filed_board = Some(b.unwrap_or_else(|_| json!({"rows": []})));
         }
         let b = r.filed_board.as_ref().expect("read above");
-        *dest = row_field(b, &id, "project").unwrap_or_default();
+        a.dest = row_field(b, &id, "project").unwrap_or_default();
         let owner = row_field(b, &id, "owner").unwrap_or_else(|| "human".into());
         Some(vec!["--dup".into(), id, "--owner".into(), owner])
     }
@@ -544,11 +523,9 @@ impl Pass {
         &mut self,
         r: &mut Route,
         a: &Answer,
-        dest: &str,
-        lane: &str,
-        rows: &[String],
         how: &str,
     ) -> Option<(Vec<String>, Vec<String>)> {
+        let (dest, lane, rows) = (a.dest.as_str(), a.lane.as_str(), &a.rows);
         let line = r.line().clone();
         let (from, text, n) = (line.from.as_str(), line.text.as_str(), r.n);
         if a.plan || has_plan_word(text) || has_plan_word(&rows.join(" ")) {
@@ -588,41 +565,42 @@ impl Pass {
         Some((args, asv))
     }
 
-    /// Files a file or dup verdict's line by its args (an outbox line moved to `dest` first) and
-    /// records the row it wrote and the project it went to.
-    #[allow(clippy::too_many_arguments)]
+    /// Files a file or dup verdict's line by its args (an outbox line moved to `a.dest` first)
+    /// and records the row it wrote and the project it went to.
     fn land_verdict(
         &mut self,
         r: &mut Route,
         a: &Answer,
-        action: &str,
-        dest: &str,
         mut args: Vec<String>,
         asv: Vec<String>,
         how: &str,
     ) {
         let line = r.line().clone();
-        let (from, text, n) = (line.from.as_str(), line.text.as_str(), r.n);
-        let (mut src, mut raw) = (from.to_string(), line.raw.clone());
+        let (from, dest, n) = (line.from.as_str(), a.dest.as_str(), r.n);
+        // The line as it waits now: a move out of the outbox changes its sheet and its raw words.
+        let mut at = line.clone();
         if from == "outbox" {
             if dest.is_empty() {
                 return self.leave(r, "no project");
             }
-            if self.move_out(dest, &raw, text, how, false).is_err() {
+            if self
+                .move_out(dest, &line.raw, &line.text, how, false)
+                .is_err()
+            {
                 return;
             }
-            (raw, src) = (self.moved_raw.clone(), dest.to_string());
+            (at.raw, at.from) = (self.moved_raw.clone(), dest.to_string());
         } else if !dest.is_empty() && dest != from {
             args.extend(["--project".into(), dest.to_string()]);
         }
-        let epic = if action == "file" {
+        let epic = if a.action == "file" {
             a.epic.as_str()
         } else {
             ""
         };
         args.extend(["--why".into(), how.into()]);
         let p = or(dest, from).to_string();
-        match self.file_routed(&src, &raw, text, &p, epic, asv, args) {
+        match self.file_routed(&at, &p, epic, asv, args) {
             0 => {}
             2 => {
                 r.line_dest.insert(n, p);
@@ -638,7 +616,7 @@ impl Pass {
             }
             _ => return,
         }
-        if action == "file" {
+        if a.action == "file" {
             let id = if self.dry {
                 format!("<the row of line {n}>")
             } else {
@@ -649,18 +627,15 @@ impl Pass {
         r.line_dest.insert(n, p);
     }
 
-    /// file_line for one routed line, its rows (`--as`) under `epic` when it names one. A new epic
-    /// goes on its sheet before its rows and is dropped again when the board refuses them. Exit 6 is
+    /// file_line for one routed line, as it waits now, its rows (`--as`) under `epic` when it
+    /// names one. A new epic goes on its sheet before its rows and is dropped again when the board refuses them. Exit 6 is
     /// the evidence gate or the board's own refusal (a pause), told apart by notes' words: a line the
     /// gate refuses is kept as an improvement, and one the board refuses waits in its inbox,
     /// `left_why` set (`paused: <board>:`, asked again once it reopens; `the board refused it:`).
     /// 0 filed; 2 left or kept as an improvement; 3 left in the Inbox by the door; 1 not filed.
-    #[allow(clippy::too_many_arguments)]
     fn file_routed(
         &mut self,
-        src: &str,
-        raw: &str,
-        text: &str,
+        line: &Line,
         p: &str,
         epic: &str,
         rows: Vec<String>,
@@ -676,7 +651,7 @@ impl Pass {
             };
             args.extend(["--as".into(), r]);
         }
-        let rc = self.file_line(src, raw, text, &args);
+        let rc = self.file_line(&line.from, &line.raw, &line.text, &args);
         if rc != GATE_RC && rc != DOOR_RC {
             return i32::from(rc != 0);
         }
@@ -686,7 +661,7 @@ impl Pass {
         if rc != GATE_RC {
             return 3;
         }
-        self.gate_refused(src, raw, text, p)
+        self.gate_refused(&line.from, &line.raw, &line.text, p)
     }
 
     /// The epic a routed line's rows go under, `(id, made)`: made is the id when this filed it new.
@@ -737,8 +712,7 @@ impl Pass {
     /// drops a session's line no one will ask about again (1), or fails (1); the board's own
     /// refusal (a pause) leaves it in its inbox (2).
     pub(super) fn gate_refused(&mut self, src: &str, raw: &str, text: &str, p: &str) -> i32 {
-        // Any other exit 6 is the board's own (a pause) and holds an admitted line in its inbox
-        // (ar-6777).
+        // Any other exit 6 is the board's own (a pause) and holds an admitted line in its inbox.
         if !self.no_evidence() {
             let last = or(&self.gate_why, "exit 6").lines().last().unwrap_or("");
             let words = clean(last, 160);
@@ -753,7 +727,7 @@ impl Pass {
             return 2;
         }
         // A line both the gate and `notes improve` refuse has no home: a session's is dropped,
-        // since no later sweep asks about it again (ar-10738), unless a shaping session takes it.
+        // since no later sweep asks about it again, unless a shaping session takes it.
         if is_session(text) && !shaped(text) && self.board_work_line(p, text) {
             let why =
                 "refused: the intake gate takes no row for it, and notes improve refuses it too";
@@ -841,10 +815,10 @@ impl Pass {
     }
 
     /// (dest, lane, rows) when the model called the line a dup of an open row its own words link
-    /// to: its `#of/` parent (ar-5549), filed under it; a row its `#after/` waits on (ar-11238), or
-    /// the row its `#from/` session works, which would close with the follow-up inside (hc-2366),
-    /// filed as its own row. A child takes its parent's lane, and so does a session's line; a
-    /// person's line that waits on a row is theirs unless it says `#agent`.
+    /// to: its `#of/` parent, filed under it; a row its `#after/` waits on, or
+    /// the row its `#from/` session works, which would close with the follow-up inside, filed as
+    /// its own row. A child takes its parent's lane, and so does a session's line; a person's
+    /// line that waits on a row is theirs unless it says `#agent`.
     fn own_link_dup(
         &mut self,
         n: usize,
@@ -902,8 +876,8 @@ impl Pass {
 
     /// The project to file on (may be empty) when the model called the line a dup of a sibling:
     /// the batch line `of`, or the open row whose `was:` lines came from the same `#from/` item in
-    /// other words. One session wrote both as separate lines, so the line files as its own row
-    /// (ar-5824); a `was:` in the same words is the line sent again, and the dup stands.
+    /// other words. One session wrote both as separate lines, so the line files as its own row;
+    /// a `was:` in the same words is the line sent again, and the dup stands.
     fn sibling_dup(&self, r: &Route, a: &Answer, text: &str) -> Option<String> {
         let item = from_item(text);
         if a.action != "dup" || item.is_empty() {
@@ -957,7 +931,7 @@ impl Pass {
 
     /// The dest, lane, rows and how of a verdict filed as written instead: a dup of the line's own
     /// parent, gate or origin row, or of a sibling of its item; an improvement or skip of a blocker (blocker_of),
-    /// whose gated row would otherwise re-dispatch with the blocker unowned (ar-8824); an
+    /// whose gated row would otherwise re-dispatch with the blocker unowned; an
     /// improvement verdict on board work, which `notes improve` refuses and every later sweep skips.
     fn file_instead(
         &mut self,
@@ -1025,7 +999,7 @@ impl Pass {
                     return None;
                 }
                 // An improvement `notes improve` refuses as board work is filed as the epic, as
-                // file_instead does for a row (2026-12-16).
+                // file_instead does for a row.
                 if act == "improvement" && self.board_work_line(or(dest, from), text) {
                     how = format!("board work, not an improvement; {how}");
                 } else {
@@ -1332,151 +1306,4 @@ fn ask_context(lines: &[Line], n: usize, text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn line(from: &str, text: &str) -> Line {
-        Line {
-            from: from.into(),
-            raw: format!("- {text}"),
-            text: text.into(),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn an_answer_reads_its_fields_and_only_a_human_by() {
-        let a = Answer::parse(r#"{"n": 2.5, "action": "dup", "line": 1, "plan": true, "by": "human", "rows": ["a", 3, "b\tc"], "why": "x\ny"}"#).unwrap();
-        assert_eq!(
-            (a.n, a.of, a.plan, a.by.as_str(), a.why.as_str()),
-            (2, Some(1), true, "human", "x y")
-        );
-        assert_eq!(a.rows, vec!["a", "b c"]);
-        let b = Answer::parse(r#"{"n": 1, "line": "1", "by": "me", "plan": "yes"}"#).unwrap();
-        assert_eq!((b.of, b.plan, b.by.as_str()), (None, false, "model"));
-    }
-
-    #[test]
-    fn a_lines_leading_tags_do_not_hide_its_row_type() {
-        let row = |t: &str| typed_row(t, "fix feat");
-        let tagged = "#agent #p:p #rbw/Key #from/sc-3 #high fix(x): y #size/s";
-        let moved = "fix(x): y #size/s #rbw/Key #high";
-        assert_eq!(row(tagged).as_deref(), Some(moved));
-        // A tag the board refuses would fail the whole filing.
-        let refused = "#medium #low fix(x): y #high";
-        assert_eq!(row(refused).as_deref(), Some("fix(x): y #high"));
-        let full = format!("fix(x): {}", "y".repeat(ROW_CHARS - 8));
-        let named = format!("#agent #from/a-long-plan-name-p1 {full}");
-        assert_eq!(row(&named), Some(full), "the line's own tags take no room");
-        assert_eq!(row("fix(x): y").as_deref(), Some("fix(x): y"));
-        assert_eq!(row("#agent #size/xl feat(x): y"), None, "to be split first");
-        let caused = "#high fix(x): y <!-- cause:runner:gc -->";
-        let kept = "fix(x): y #high <!-- cause:runner:gc -->";
-        assert_eq!(row(caused).as_deref(), Some(kept));
-        assert_eq!(row("#agent look at x"), None, "no type: the planner's");
-        assert_eq!(row(&format!("fix(x): {}", "y".repeat(ROW_CHARS))), None);
-    }
-
-    /// hc-2366 and ar-12174 each closed with a follow-up of their own session folded in.
-    #[test]
-    fn a_dup_of_the_row_its_own_session_works_files_as_its_own_row() {
-        let record =
-            std::env::temp_dir().join(format!("triage-own-row-{}.jsonl", std::process::id()));
-        let mut added = crate::ingest::Event::new("item-added", "p", "running", "x (P2)");
-        (added.id, added.item) = (Some("sc-7".into()), Some("my-plan-p2".into()));
-        std::fs::write(
-            &record,
-            format!("{}\n", serde_json::to_string(&added).unwrap()),
-        )
-        .unwrap();
-        let mut p = Pass {
-            record: record.clone(),
-            ..Default::default()
-        };
-        let board = json!({"rows": [
-            {"id": "sc-3", "state": "open", "project": "p", "owner": "agent"},
-            {"id": "sc-7", "state": "open", "project": "p", "owner": "agent"},
-        ]});
-        let mut own = |id: &str, from: &str| {
-            let a = Answer::parse(
-                &json!({"n": 1, "action": "dup", "id": id, "rows": ["fix(x): y"]}).to_string(),
-            );
-            let text = format!("#agent #from/{from} fix(x): y");
-            p.own_link_dup(1, &a.unwrap(), &text, &board, "").is_some()
-        };
-        assert!(own("sc-3", "sc-3"), "the session is named by its row");
-        assert!(
-            own("sc-7", "my-plan-p2"),
-            "by its item, which the record ties to the row"
-        );
-        assert!(
-            !own("sc-3", "sc-5"),
-            "another row's session: the dup stands"
-        );
-        assert!(
-            !own("sc-3", "my-plan-p2"),
-            "another row's item: the dup stands"
-        );
-        std::fs::remove_file(record).unwrap();
-    }
-
-    #[test]
-    fn the_item_of_a_line_is_its_from_word_unless_it_waits_on_it() {
-        assert_eq!(from_item("fix(a): b #from/Ar-12.x"), "ar-12");
-        assert_eq!(from_item("x #from/agent-ask-deliver.service"), "");
-        assert_eq!(follow_up_of("x #from/ar-1"), "ar-1");
-        assert_eq!(follow_up_of("x #from/ar-1 #outbox/ar-1"), "");
-        assert!(blocker_line("x #WHY/blocks-work"));
-        assert!(has_plan_word("a #plan b") && !has_plan_word("a #plan/slug"));
-    }
-
-    #[test]
-    fn a_blocker_files_at_high_with_its_reason_unless_its_own_is_high() {
-        let board = json!({"rows": [{"id": "ar-9", "project": "p", "state": "open", "tags": ["outbox/s1"]}], "inbox": {"lines": []}});
-        let text = "fix(a): b #from/s1";
-        assert_eq!(blocker_of(text, &board), Some(("p".into(), "ar-9".into())));
-        assert_eq!(
-            blocker_row("fix(a): b #why/tidy #normal", text, &board, None),
-            "fix(a): b #high #why/blocks-work"
-        );
-        assert_eq!(
-            blocker_row("fix(a): b #URGENT", text, &board, None),
-            "fix(a): b #urgent #why/blocks-work"
-        );
-        let list = vec![Reason {
-            slug: "red-main".into(),
-            priority: "high".into(),
-            only: false,
-        }];
-        assert_eq!(
-            blocker_row("fix(a): b #why/red-main", text, &board, Some(&list)),
-            "fix(a): b #why/red-main"
-        );
-        // a marked blocker of the same item waiting in the inbox takes the place of an unmarked one
-        let waits = json!({"rows": board["rows"], "inbox": {"lines": [{"raw": "- fix(a): c #from/s1 #why/blocks-work"}]}});
-        assert_eq!(blocker_of(text, &waits), None);
-        assert!(blocker_of("fix(a): c #from/s1 #why/blocks-work", &waits).is_some());
-    }
-
-    #[test]
-    fn the_context_names_the_outbox_lines_written_beside_it() {
-        let lines = [line("outbox", "a"), line("outbox", "b"), line("p", "c")];
-        assert_eq!(
-            ask_context(&lines, 2, "b"),
-            "Your outbox line: b. Written before it: a"
-        );
-        assert_eq!(
-            ask_context(&lines, 1, "a"),
-            "Your outbox line: a. Written after it: b"
-        );
-    }
-
-    #[test]
-    fn routed_args_need_both_halves_of_the_brief() {
-        assert_eq!(routed_args("agent", "g", ""), vec!["--owner", "agent"]);
-        assert_eq!(
-            routed_args("", "g", "c"),
-            vec!["--detail", "goal: g", "--detail", "check: c"]
-        );
-    }
-}
+mod tests;

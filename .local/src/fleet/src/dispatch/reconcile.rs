@@ -7,10 +7,12 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), one a reap step each, so the reap's
 //! pass_mark times each on its own:
 //! shaped-away       each queued shaping item whose row closed, cancelled as moot, a line each (cancel_shaped_away)
+//! sheets            each pending decision sheet tidied: no open row -> cancelled, finished lines off, one a board (sheettidy.rs tidy_sheets)
 //! failed-rows       each open agent row its failures hold, on its board's decision sheet, a line each (ask_failed_rows)
-//! answered-gates    each open agent row on a dead #ask/ gate, settled by its ask (settle_answered_gates)
+//! answered-gates    each open agent row on a dead #ask/ gate, settled by its ask, and each human row they answered drop (settle_answered_gates)
 //! moved-gates       each open row gated #after/ on a dead row, moved to the rows its work went to (follow_moved_gates)
 
+use super::askverdict::{answered_why, names_drop, other_verdict, Other, SETTLE_SKIP};
 use super::candidates::judged_keys;
 use super::closers::{self, BoardRow};
 use super::op::Ops;
@@ -30,9 +32,11 @@ use fleet_base::clock;
 use fleet_base::ere::{re_quote, Ere};
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
     ("shaped-away", &[], 0, |_| Ok(cancel_shaped_away())),
+    ("sheets", &[], 0, |_| Ok(super::sheettidy::tidy_sheets())),
     ("failed-rows", &[], 0, |_| Ok(ask_failed_rows())),
     ("answered-gates", &[], 0, |_| {
         settle_answered_gates(&mut Pass::default())
@@ -41,13 +45,6 @@ pub(super) const OPS: &Ops = &[
         follow_moved_gates(&mut Pass::default())
     }),
 ];
-
-/// An answer or cancel that says to skip the work; the human's alone drops a row.
-const SETTLE_SKIP: &str =
-    r"\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b";
-
-/// The option slugs a pick of which defers the work: the answer decided it, so the row is held, never asked again.
-const HELD_PICKS: [&str; 3] = ["hold", "later", "keep"];
 
 /// What a cancelled ask posed again opens its context with, so it is posed once: posed again, it is cancelled for
 /// good and its row goes on the decision sheet. A cancel is nobody deciding (lesson 2026-09-16).
@@ -58,14 +55,14 @@ const SHEET_WORD: &str =
     "([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|drop)([^a-z0-9_-]|$)";
 
 /// `sed -n '/^<f>: */{s///p;q;}'`: the ask's first `<f>:` line, the spaces after its colon cut.
-fn field<'a>(ask: &'a str, f: &str) -> &'a str {
+pub(super) fn field<'a>(ask: &'a str, f: &str) -> &'a str {
     ask.lines()
         .find_map(|l| l.strip_prefix(f)?.strip_prefix(':'))
         .map_or("", |v| v.trim_start_matches(' '))
 }
 
 /// A why for a drop or a sheet line: plain ASCII, no # (a tag) or <> (a marker end), at most `n` long.
-fn plain(s: &str, n: usize) -> String {
+pub(super) fn plain(s: &str, n: usize) -> String {
     s.chars()
         .filter(|c| (' '..='~').contains(c) && !"#<>".contains(*c))
         .take(n)
@@ -81,6 +78,14 @@ fn given(rsn: &str) -> &str {
     }
 }
 
+/// The human's board of project `p`.
+fn human_row(prof: &str, p: &str) -> BoardRow {
+    BoardRow {
+        lane: String::new(),
+        ..agent_row(prof, p)
+    }
+}
+
 /// `notes [--profile P] ptask <p> --owner agent <words>`; whether notes took it.
 fn ptask(prof: &str, p: &str, words: &[&str]) -> bool {
     closers::notes(&agent_row(prof, p), words, &Opt::silent()).ok()
@@ -89,11 +94,16 @@ fn ptask(prof: &str, p: &str, words: &[&str]) -> bool {
 /// The open agent rows of the board with an id, those in `## Waiting` too when the read lists them: profile, project,
 /// id and the row.
 fn open_agent_rows(board: &Value) -> Vec<(String, String, String, &Value)> {
+    open_rows(board, "agent")
+}
+
+/// open_agent_rows for the rows of `owner`.
+fn open_rows<'a>(board: &'a Value, owner: &str) -> Vec<(String, String, String, &'a Value)> {
     ["rows", "waiting"]
         .iter()
         .flat_map(|k| board.at(k).items())
         .filter(|r| {
-            r.str_at("state") == "open" && r.str_at("owner") == "agent" && !r.at("id").is_null()
+            r.str_at("state") == "open" && r.str_at("owner") == owner && !r.at("id").is_null()
         })
         .map(|r| {
             (
@@ -236,14 +246,22 @@ pub(super) fn ask_failed_rows() -> i32 {
             continue;
         }
         let text = row_text(row);
-        let (n, hold, why) = failures(&p, &key);
+        let (n, hold, why) = match failures(&crate::dispatch_conf::verdicts_file(), &p, &key) {
+            Ok(f) => f,
+            Err(e) => {
+                sys::logline(&format!(
+                    "ask_failed_rows: {p} agent row {key} keeps its hold: {e}"
+                ));
+                continue;
+            }
+        };
         let rec = if hold { "sheet" } else { "start" };
         let line = format!("its last {n} runs failed: {why}; {text}");
         let at = Page {
             profile: &prof,
             project: &p,
         };
-        if !sheets.join(at, &key, rec, &line, &board, "") {
+        if !sheets.join(at, &key, rec, &line, "") {
             sys::logline(&format!(
                 "ask_failed_rows: {p} agent row {key} did not join its board's decision sheet"
             ));
@@ -290,13 +308,13 @@ fn record_cleared(p: &str, key: &str, aid: &str) -> bool {
         ("at", s(&clock::local_is(clock::now()))),
     ]);
     let file = crate::dispatch_conf::verdicts_file();
-    agent_core::files::append(&file, format!("{}\n", cleared.to_json())).is_ok()
+    crate::dispatch_conf::verdicts_append(&file, &format!("{}\n", cleared.to_json())).is_ok()
 }
 
 /// The agent row's failed records since its last `cleared`: their count, whether one holds at once, and their
-/// reasons, plain ASCII and at most 600 long.
-fn failures(p: &str, key: &str) -> (usize, bool, String) {
-    let text = std::fs::read_to_string(crate::dispatch_conf::verdicts_file()).unwrap_or_default();
+/// reasons, plain ASCII and at most 600 long. Err when the verdicts log at `file` does not read.
+fn failures(file: &Path, p: &str, key: &str) -> Result<(usize, bool, String), String> {
+    let text = crate::dispatch_conf::verdicts_read(file)?;
     let mine: Vec<Value> = text
         .lines()
         .filter_map(json::parse)
@@ -319,7 +337,7 @@ fn failures(p: &str, key: &str) -> (usize, bool, String) {
         .filter(|c| (' '..='~').contains(c))
         .take(600)
         .collect();
-    (since.len(), hold, why)
+    Ok((since.len(), hold, why))
 }
 
 /// sheet_pick: what the answer on a decision sheet does to one row's line: start, sheet or drop, else "" (the
@@ -373,6 +391,8 @@ struct Line<'a> {
     aid: &'a str,
     ask: &'a str,
     tags: &'a [String],
+    /// A row of the human's lane, which only their own pick of the drop its gate names settles.
+    human: bool,
 }
 
 impl Line<'_> {
@@ -402,7 +422,12 @@ impl Line<'_> {
     }
 
     fn drop(&self, why: &str) {
-        if ptask(self.prof, self.p, &["drop", self.id, "--why", why]) {
+        let row = if self.human {
+            human_row(self.prof, self.p)
+        } else {
+            agent_row(self.prof, self.p)
+        };
+        if closers::notes(&row, &["drop", self.id, "--why", why], &Opt::silent()).ok() {
             sys::logline(&format!("dropped {} row {}: {why}", self.p, self.id));
         } else {
             say(
@@ -416,18 +441,18 @@ impl Line<'_> {
     }
 }
 
-/// What one settle reads and keeps across rows: the pass's gates, the board, the sheet each board joined this run,
-/// and the done items.
+/// What one settle reads and keeps across rows: the pass's gates, the sheet each board joined this run, and the
+/// done items.
 struct Gates<'a> {
     pass: &'a mut Pass,
-    board: Value,
     sheets: Sheets,
     done: Done,
 }
 
 /// settle_answered_gates: each open agent row on a dead #ask/ gate, settled by what its ask says (settle_one).
 /// Open rows only: a started row's item already passed its gates. Those in `## Waiting` too: a sheet holds them, and
-/// route puts one whose answer was not applied here on a new sheet each pass (ar-12357).
+/// route puts one whose answer was not applied here on a new sheet each pass (ar-12357). An open human row only on the
+/// gate its ask was answered drop on, which take_approved_rows no longer hands to an agent (ar-13568).
 pub fn settle_answered_gates(pass: &mut Pass) -> Result<i32, String> {
     load_gates(pass)?;
     if !pass.gates_failed.is_empty() {
@@ -436,25 +461,26 @@ pub fn settle_answered_gates(pass: &mut Pass) -> Result<i32, String> {
     let Some(board) = feed::read_feed().and_then(|t| json::parse(&t)) else {
         return Ok(0);
     };
-    let rows: Vec<(String, String, String, Vec<String>)> = open_agent_rows(&board)
-        .into_iter()
-        .map(|(prof, p, id, r)| {
+    let agent = open_agent_rows(&board).into_iter().map(|r| (r, false));
+    let human = open_rows(&board, "human").into_iter().map(|r| (r, true));
+    let rows: Vec<(String, String, String, Vec<String>, bool)> = agent
+        .chain(human)
+        .map(|((prof, p, id, r), human)| {
             let tags = r
                 .or("tags_cased", r.at("tags"))
                 .items()
                 .iter()
                 .map(Value::text)
                 .collect();
-            (prof, p, id, tags)
+            (prof, p, id, tags, human)
         })
         .collect();
     let mut gs = Gates {
         pass,
-        board,
         sheets: Sheets::default(),
         done: Done::default(),
     };
-    for (prof, p, id, tags) in &rows {
+    for (prof, p, id, tags, human) in &rows {
         for g in tags {
             if !(g.len() > 4 && g.starts_with("ask/"))
                 || gs.pass.gate_st.get(g).map(String::as_str) != Some("dead")
@@ -473,6 +499,7 @@ pub fn settle_answered_gates(pass: &mut Pass) -> Result<i32, String> {
                 aid,
                 ask: &ask,
                 tags,
+                human: *human,
             };
             match gs.settle_one(&line) {
                 Settled::Next => continue,
@@ -499,6 +526,9 @@ impl Gates<'_> {
     /// answer (ar-11937; an unread ask is no verdict); an answered one by its answer (any answerer's).
     fn settle_one(&mut self, l: &Line) -> Settled {
         let sheet = field(l.ask, "question").starts_with(SHEET_Q);
+        if l.human {
+            return self.human_drop(l, sheet);
+        }
         match field(l.ask, "status") {
             "cancelled" => self.cancelled(l, sheet),
             "pending" => {
@@ -526,6 +556,21 @@ impl Gates<'_> {
             }
             _ => Settled::Next,
         }
+    }
+
+    /// A row of the human's own: dropped when they answered its ask with the drop its gate names. Any other answer, and
+    /// any the judge or an agent gave, leaves it on their sheet.
+    fn human_drop(&mut self, l: &Line, sheet: bool) -> Settled {
+        if sheet || field(l.ask, "status") != "answered" {
+            return Settled::Next;
+        }
+        let pick = ask_read(self.pass, &["answer-names", l.aid]).unwrap_or_default();
+        let (verdict, who, ans) = other_verdict(l.ask, &pick);
+        if !(names_drop(l.g, &pick) && matches!(verdict, Other::Drop)) {
+            return Settled::Next;
+        }
+        l.drop(&answered_why(l.g, l.aid, &pick, &who, &ans));
+        Settled::Row
     }
 
     /// A cancelled ask: join_ask moved the asker to an older ask, or expire cancelled it as a duplicate of the answer
@@ -802,11 +847,13 @@ impl Gates<'_> {
             self.rejoin(l, &w, key);
             return false;
         }
-        let human = BoardRow {
-            lane: String::new(),
-            ..agent_row(l.prof, p)
-        };
-        if !closers::notes(&human, &["tag", "--remove", g, id], &Opt::silent()).ok() {
+        if !closers::notes(
+            &human_row(l.prof, p),
+            &["tag", "--remove", g, id],
+            &Opt::silent(),
+        )
+        .ok()
+        {
             say(TOOL, &format!("settle_answered_gates: {p} row {id} moved to the human lane, but #{g} stayed on it"));
         }
         true
@@ -834,7 +881,7 @@ impl Gates<'_> {
         } else {
             why.to_string()
         };
-        if self.sheets.join(l.at(), id, &rec, &text, &self.board, l.g) {
+        if self.sheets.join(l.at(), id, &rec, &text, l.g) {
             sys::logline(&format!(
                 "decision sheet {}: {} row {} -> the next sheet ({why})",
                 l.aid, l.p, l.id
@@ -849,13 +896,11 @@ impl Gates<'_> {
     fn other_answer(&mut self, l: &Line) {
         let pick = ask_read(self.pass, &["answer-names", l.aid]).unwrap_or_default();
         let (verdict, who, ans) = other_verdict(l.ask, &pick);
-        let why = format!(
-            "{who} answered \"{ans}\" to ask {}, and #{} waited on another answer",
-            l.aid, l.g
-        );
+        let why = answered_why(l.g, l.aid, &pick, &who, &ans);
         match verdict {
             Other::Drop => l.drop(&why),
-            Other::Held => held(l, &why),
+            Other::Held => held(l, &who, &ans),
+            Other::Start => start(l, &who, &ans),
             Other::Sheet => self.sheet_dead(l, &why),
         }
     }
@@ -864,10 +909,7 @@ impl Gates<'_> {
     /// sheet, the gate off in the same write: never a start or a drop, and never hidden for good on a gate that cannot
     /// clear (ar-8874). A sheet that will not take it leaves the gate for the next pass.
     fn sheet_dead(&mut self, l: &Line, why: &str) {
-        if self
-            .sheets
-            .join(l.at(), l.id, "sheet", why, &self.board, l.g)
-        {
+        if self.sheets.join(l.at(), l.id, "sheet", why, l.g) {
             let aid = self.sheets.of(l.at());
             sys::logline(&format!(
                 "put {} row {} on decision sheet {aid}: {why}",
@@ -879,64 +921,38 @@ impl Gates<'_> {
     }
 }
 
-/// What an answer on a dead gate's ask that is no decision sheet does to its row.
-#[derive(Debug)]
-enum Other {
-    /// The human's skip: the row drops.
-    Drop,
-    /// A hold, later or keep pick: the row stays with agents, dated, and nothing asks again (held).
-    Held,
-    /// Any other answer: the row goes on the decision sheet (sheet_dead).
-    Sheet,
+/// The answer as a detail line on its row, so the agent that takes the row acts on it and does not ask again. The row
+/// may be the work of the option not picked, and the words here are cut and plain, so it sends the agent to the ask,
+/// which has them whole and what the human typed beside the pick (`answer_note`).
+fn noted(l: &Line, who: &str, ans: &str) -> bool {
+    let line = format!(
+        "answered: {who} said \"{ans}\" to ask {0}, and this row waited on another answer ({1}). First read the answer and its note whole with `agent-ask show {0}`, then do only what it says: work it turned down is dropped, work it defers is dated again, and nobody is asked again",
+        l.aid, l.g
+    );
+    ptask(l.prof, l.p, &["edit", l.id, "--detail", &line])
 }
 
-/// other_verdict: the human's skip drops the row (their words, or the meaning of the option they picked when it opens
-/// with a skip, so "run it, do not cancel the deploy" is none); a pick of a hold, later or keep option, by anyone, is
-/// already a decision, so the row is held; any other answer, or a skip from the judge or an agent, puts it on the
-/// sheet (P15, ar-7844). Before ar-13135 a hold went on the sheet too, and came back as a new question within minutes.
-/// `pick` is agent-ask answer-names' slug. Also who answered and the answer as a why quotes it, a bare slug with
-/// its meaning.
-fn other_verdict(ask: &str, pick: &str) -> (Other, String, String) {
-    let mut ans = field(ask, "answer").to_string();
-    let mut skip = Ere::icase(SETTLE_SKIP).is_match(&ans);
-    let pick = pick.to_lowercase();
-    if !pick.is_empty() && !pick.contains('\n') {
-        let notes: Vec<&str> = field(ask, "option_notes").split('|').collect();
-        let options = field(ask, "options").split('|');
-        let lead = Ere::icase(&format!("^[[:space:]]*{SETTLE_SKIP}"));
-        if let Some(note) = options
-            .zip(notes.iter().chain(std::iter::repeat(&"")))
-            .find(|(o, n)| o.to_lowercase() == pick && !n.is_empty())
-            .map(|(_, n)| *n)
-        {
-            if ans.to_lowercase() == pick {
-                ans = format!("{ans}: {note}");
-            }
-            skip |= lead.is_match(note);
-        }
+/// start: a row whose ask the human answered with another option than the one it waited on waits on the ask alone,
+/// which its answer clears, the answer on it: still committed work, so no judge reads it and puts it on a sheet. A
+/// write that fails leaves the gate for the next pass, said, and asks nothing.
+fn start(l: &Line, who: &str, ans: &str) {
+    let (p, id, g, aid) = (l.p, l.id, l.g, l.aid);
+    if noted(l, who, ans) && l.retag(&format!("ask/{aid}")) {
+        sys::logline(&format!(
+            "freed {p} row {id} from #{g}: {who} answered \"{ans}\" to ask {aid}"
+        ));
+    } else {
+        say(
+            TOOL,
+            &format!("settle_answered_gates: could not free {p} row {id} from #{g} ({who} answered \"{ans}\")"),
+        );
     }
-    // Unset is the human, as the judge reads it (ask/judge.rs).
-    let by = field(ask, "answered_by");
-    let human = by.is_empty() || by == "human";
-    let who = if human {
-        "the human".to_string()
-    } else {
-        format!("the {by}")
-    };
-    let verdict = if skip && human {
-        Other::Drop
-    } else if HELD_PICKS.contains(&pick.as_str()) {
-        Other::Held
-    } else {
-        Other::Sheet
-    };
-    (verdict, who, plain(&ans, 160))
 }
 
-/// held: a row whose ask was answered with a hold, later or keep option stays with agents, its dead gate swapped
-/// for `at/<today + DISPATCH_HELD_DAYS>/0900` in one write, so it waits and asks nothing. A conf that will not read
-/// or a retag that fails leaves the gate for the next pass, said.
-fn held(l: &Line, why: &str) {
+/// held: a row whose ask was answered with a hold or a no stays with agents, the answer on it and its dead gate
+/// swapped for `at/<today + DISPATCH_HELD_DAYS>/0900`, so it waits and asks nothing. A conf that will not read or a
+/// write that fails leaves the gate for the next pass, said.
+fn held(l: &Line, who: &str, ans: &str) {
     let (p, id, g) = (l.p, l.id, l.g);
     let days = match Conf::load().and_then(|c| c.whole("DISPATCH_HELD_DAYS")) {
         Ok(d) => d,
@@ -949,7 +965,8 @@ fn held(l: &Line, why: &str) {
         }
     };
     let gate = held_gate(clock::today_num(), days);
-    if l.retag(&gate) {
+    let why = format!("{who} answered \"{ans}\" to ask {}", l.aid);
+    if noted(l, who, ans) && l.retag(&gate) {
         sys::logline(&format!("held {p} row {id} on #{gate}: {why}"));
     } else {
         say(
@@ -979,7 +996,13 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
         );
         return None;
     }
-    let kind = repost_kind(l);
+    let kind = match repost_kind(l, &crate::dispatch_conf::verdicts_file()) {
+        Ok(k) => k,
+        Err(e) => {
+            say(TOOL, &format!("settle_answered_gates: cancelled ask {} waits for the next pass to be posed again for {} row {}: {e}", l.aid, l.p, l.id));
+            return None;
+        }
+    };
     let project = match field(l.ask, "project") {
         "" | "_unscoped" => l.p,
         ap => ap,
@@ -995,6 +1018,10 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
     if !ctx.is_empty() {
         context = format!("{context} {ctx}");
     }
+    let asker = match field(l.ask, "agent") {
+        "" => "dispatch-repose",
+        by => by,
+    };
     let post = Post {
         kind,
         project,
@@ -1004,7 +1031,7 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
         why: field(l.ask, "recommend_why"),
         context: &context,
         question: q,
-        ..posting()
+        ..posting(asker)
     };
     match ask_post(&post) {
         Ok(id) => Some(id),
@@ -1017,12 +1044,13 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
 
 /// The kind a cancelled ask is posed again as: its own (question when unset), except a retry-or-drop approval
 /// ask_failed_rows posted (a `cleared` verdict names it), which goes back as the gate it is now, so the judge answers it.
-fn repost_kind<'a>(l: &Line<'a>) -> &'a str {
-    match field(l.ask, "kind") {
+/// Err when the verdicts log at `file`, read for an approval only, does not read.
+fn repost_kind<'a>(l: &Line<'a>, file: &Path) -> Result<&'a str, String> {
+    Ok(match field(l.ask, "kind") {
         "" => "question",
-        "approval" if cleared_ask(l.aid) => "gate",
+        "approval" if cleared_ask(file, l.aid)? => "gate",
         k => k,
-    }
+    })
 }
 
 /// The ask's options as post takes them, slug=meaning pipe-joined: `options:` holds the slugs and `option_notes:`
@@ -1049,12 +1077,11 @@ fn post_options(ask: &str) -> String {
 }
 
 /// Whether ask_failed_rows posted the ask: a `cleared` verdict names it. One posted before 2026-11-23 was an approval.
-fn cleared_ask(aid: &str) -> bool {
-    std::fs::read_to_string(crate::dispatch_conf::verdicts_file())
-        .unwrap_or_default()
+fn cleared_ask(file: &Path, aid: &str) -> Result<bool, String> {
+    Ok(crate::dispatch_conf::verdicts_read_raw(file)?
         .lines()
         .filter_map(json::parse)
-        .any(|v| v.str_at("verdict") == "cleared" && v.str_at("ask") == aid)
+        .any(|v| v.str_at("verdict") == "cleared" && v.str_at("ask") == aid))
 }
 
 /// cancelled_by_human: the cancel gives the human's words, "human <date>: <words>" (fleet-asks, "Stuck asks"): the
@@ -1122,6 +1149,41 @@ pub fn follow_moved_gates(pass: &mut Pass) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_verdicts_log_that_does_not_read_counts_no_failures_and_poses_no_approval() {
+        let d = fleet_base::test_util::Scratch::new("reconcile-fault");
+        let file = d.join("verdicts.jsonl");
+        let line = |ask: &'static str| Line {
+            prof: "",
+            p: "p",
+            id: "a-1",
+            g: "ask/a1",
+            aid: "a1",
+            ask,
+            tags: &[],
+            human: false,
+        };
+        let approval = line("kind: approval\n");
+        assert_eq!(failures(&file, "p", "a-1"), Ok((0, false, String::new())));
+        assert_eq!(repost_kind(&approval, &file), Ok("approval"));
+        let row = r#""project":"p","owner":"agent","key":"a-1""#;
+        let log = format!(
+            "{{{row},\"verdict\":\"cleared\",\"ask\":\"a1\"}}\n{{{row},\"verdict\":\"failed\",\"reason\":\"red\"}}\n"
+        );
+        std::fs::write(&file, log).unwrap();
+        assert_eq!(failures(&file, "p", "a-1"), Ok((1, false, "red".into())));
+        assert_eq!(repost_kind(&approval, &file), Ok("gate"));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(failures(&file, "p", "a-1").is_err());
+        assert!(repost_kind(&approval, &file).is_err());
+        // NEGATIVE CONTROL: a question's kind needs no verdict
+        assert_eq!(
+            repost_kind(&line("kind: question\n"), &file),
+            Ok("question")
+        );
+    }
 
     #[test]
     fn a_field_is_its_first_line_with_the_spaces_after_the_colon_cut() {
@@ -1192,6 +1254,11 @@ mod tests {
         .unwrap();
         let ids: Vec<String> = open_agent_rows(&board).into_iter().map(|r| r.2).collect();
         assert_eq!(ids, ["a-1", "a-3"]);
+        let human: Vec<String> = open_rows(&board, "human")
+            .into_iter()
+            .map(|r| r.2)
+            .collect();
+        assert_eq!(human, ["a-2"]);
     }
 
     #[test]
@@ -1240,43 +1307,10 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_later_or_keep_pick_holds_the_row_a_skip_pick_drops_it_and_no_other_answer_is_spared_the_sheet(
-    ) {
-        // answered_by; answer; options; option_notes; pick; verdict; the answer as the why quotes it. The first three
-        // are the 2026-12-31 answers to EcznV6, yXUaBv and 3vmb0q, each put on a new sheet before ar-13135.
-        let cases = [
-            "human;hold;approve|hold;merges|nothing merges;hold;Held;hold: nothing merges",
-            "human;hold;go|hold|later;flip|keep it GitHub-first|park;HOLD;Held;hold: keep it GitHub-first",
-            "human;later;done|later;you set it up|keep Play off;later;Held;later: keep Play off",
-            "human;keep;go|keep;flip it|skip the flip;keep;Drop;keep: skip the flip",
-            "judge;later;go|later;go now|wait;later;Held;later: wait",
-            "judge;b;a|b;go|skip it;b;Sheet;b: skip it",
-            "human;a;a|b;keep it held until I say now|go;a;Sheet;a: keep it held until I say now",
-            "human;later;done|later;you set it up|keep Play off;;Sheet;later",
-        ];
-        for c in cases {
-            let f: Vec<&str> = c.split(';').collect();
-            let ask = format!(
-                "status: answered\nanswered_by: {}\nanswer: {}\noptions: {}\noption_notes: {}\n",
-                f[0], f[1], f[2], f[3]
-            );
-            let (v, who, why) = other_verdict(&ask, f[4]);
-            assert_eq!(
-                (format!("{v:?}"), who, why),
-                (f[5].to_string(), format!("the {}", f[0]), f[6].to_string()),
-                "{c}"
-            );
-        }
-    }
-
-    #[test]
     fn a_held_row_waits_on_the_day_its_days_reach_at_nine_across_a_year_end() {
         let today = clock::day_num("2026-12-31").unwrap();
         assert_eq!(held_gate(today, 7), "at/2027-01-07/0900");
         assert_eq!(held_gate(today, 0), "at/2026-12-31/0900");
-        assert!(HELD_PICKS
-            .iter()
-            .all(|p| !Ere::icase(SETTLE_SKIP).is_match(p)));
     }
 
     #[test]

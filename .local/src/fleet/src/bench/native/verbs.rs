@@ -1,7 +1,7 @@
 //! fleet-bench's native verbs: queue, requests, sources, sizes, churn and inflow (the others
 //! `VERBS` lists live in the module it names). Each parses
-//! its arguments as the bash `cmd_*` did (the same usage line, exit 2), gathers its inputs here (reads.rs)
-//! and has a store op shape them. `fleet-bench --help`-style text stays in the bash entry's header.
+//! its arguments (a wrong one prints the usage line, exit 2), gathers its inputs here (reads.rs)
+//! and has a store op shape them. The `--help` text is ../usage.txt.
 
 use super::io::{self, Cache, Temp};
 use super::{conf, reads};
@@ -11,7 +11,7 @@ use crate::queue::requests::last_rundown;
 use fleet_base::clock;
 use std::path::PathBuf;
 
-/// The verbs the front runs itself: every other verb is the bash entry's.
+/// The verbs and the function that runs each.
 pub const VERBS: &[(&str, Verb)] = &[
     ("queue", queue),
     ("requests", requests),
@@ -80,9 +80,10 @@ fn queue(args: &[String]) -> i32 {
         io::out(&(stats + "\n"));
         return 0;
     }
-    let (rc, text) = io::store(
+    let (rc, text) = crate::bench::cli::answer(
         &["queue-line".into(), "--days".into(), io::s(days)],
         format!("{stats}\n").as_bytes(),
+        false,
     );
     io::out(&text);
     rc
@@ -143,9 +144,10 @@ fn requests_run(json: bool, since: Option<i64>) -> i32 {
         return 1;
     }
     // Done items go back to the oldest live chain as well as to T: an earlier phase holds its report.
-    let (rc, first) = io::store(
+    let (rc, first) = crate::bench::cli::answer(
         &["requests-first".into(), "--since".into(), io::s(since)],
         items.as_bytes(),
+        false,
     );
     if rc != 0 {
         return 1;
@@ -196,7 +198,7 @@ fn requests_print(since: i64, json: bool, items: &str) -> i32 {
     if json {
         call.push("--json".into());
     }
-    let (rc, text) = io::store(&call, b"");
+    let (rc, text) = crate::bench::cli::answer(&call, b"", false);
     io::out(&text);
     rc
 }
@@ -288,7 +290,7 @@ fn churn_args(args: &[String]) -> Result<(String, bool, &'static str), i32> {
             "--days" => match it.next() {
                 Some(n) => days = n.clone(),
                 None => {
-                    eprintln!("fleet-bench: --days needs a number");
+                    crate::stream::err_line("fleet-bench: --days needs a number");
                     return Err(1);
                 }
             },
@@ -361,7 +363,7 @@ fn churn_run(days: String, check: bool, mode: &str) -> i32 {
         "--merges".into(),
         merges_file.arg(),
     ]);
-    let (rc, text) = io::store(&call, b"");
+    let (rc, text) = crate::bench::cli::answer(&call, b"", false);
     io::out(&text);
     rc
 }
@@ -387,7 +389,7 @@ fn inflow_args(args: &[String]) -> Result<(String, String, bool), i32> {
         match a.as_str() {
             "--project" | "--days" => {
                 let Some(v) = it.next() else {
-                    eprintln!("fleet-bench: {a} needs a value");
+                    crate::stream::err_line(&format!("fleet-bench: {a} needs a value"));
                     return Err(1);
                 };
                 if a == "--project" {
@@ -443,7 +445,7 @@ fn inflow_run(project: String, days: String, json: bool) -> i32 {
     if json {
         call.push("--json".into());
     }
-    let (rc, text) = io::store(&call, b"");
+    let (rc, text) = crate::bench::cli::answer(&call, b"", false);
     io::out(&text);
     rc
 }
