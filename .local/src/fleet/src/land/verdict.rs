@@ -106,4 +106,14 @@ mod tests {
         );
         assert_eq!(hold_by(&desc, "one", By::Ours), Hold::HoldsBody);
     }
+
+    #[test]
+    fn a_mark_counts_only_at_the_start_of_the_note() {
+        assert!(marked(&format!(
+            "validate-a-01234567: {} x",
+            body_mark("b")
+        )));
+        assert!(!marked("validate-a-01234567: the [body x] of this note"));
+        assert!(!marked("[body x]"));
+    }
 }

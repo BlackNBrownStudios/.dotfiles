@@ -514,6 +514,7 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
     use fleet_base::test_util::{write, Scratch};
 
     #[test]
@@ -596,5 +597,62 @@ mod tests {
         assert_eq!(lock(&wt, "42"), None);
         let list = git(&["-C", &main, "worktree", "list", "--porcelain"]).unwrap();
         assert!(list.contains("locked another tool reuses it"), "{list}");
+    }
+
+    #[test]
+    fn a_landings_clone_goes_with_it_and_a_landing_with_none_moves_nowhere() {
+        let t = Scratch::new("clone-reap");
+        let clone = t.0.join("clone");
+        write(&clone.join("a"), "a");
+        let s = Script::new();
+        s.env("HOME", &t.0.display().to_string());
+        let mut l = super::super::tests::landing();
+        l.clone_reap();
+        assert!(s.log().is_empty(), "{:?}", s.log());
+        l.clone_dir = clone.display().to_string();
+        l.clone_reap();
+        assert!(!clone.exists() && t.0.exists());
+    }
+
+    #[test]
+    fn only_a_folder_past_its_keep_is_swept_and_never_the_one_in_use() {
+        let t = Scratch::new("clone-sweep");
+        let aged = SystemTime::now() - CLONE_KEEP - Duration::from_secs(60);
+        for name in ["old", "used", "fresh"] {
+            std::fs::create_dir_all(t.0.join(name)).unwrap();
+        }
+        write(&t.0.join("file"), "a");
+        for name in ["old", "used", "file"] {
+            let f = std::fs::File::open(t.0.join(name)).unwrap();
+            f.set_modified(aged).unwrap();
+        }
+        sweep(
+            &t.0.display().to_string(),
+            &t.0.join("used").display().to_string(),
+        );
+        let left = ["old", "used", "fresh", "file"].map(|name| t.0.join(name).exists());
+        assert_eq!(left, [false, true, true, true]);
+    }
+
+    #[test]
+    fn a_fresh_run_after_the_merge_drops_the_words_that_only_merge_and_pins_item_and_repo() {
+        let mut l = super::super::tests::landing();
+        let words = "42 --verdict pass --note fine --admin --outage --ran-checks --merge-commit --body-only --partial";
+        l.argv = words.split(' ').map(String::from).collect();
+        l.c.item = "ship".into();
+        l.c.repo = "o/r".into();
+        assert_eq!(
+            l.record_args(true).join(" "),
+            "42 --partial --item ship --repo o/r"
+        );
+        assert_eq!(
+            l.record_args(false).join(" "),
+            format!("{words} --item ship --repo o/r")
+        );
+        l.c.fj = "forgejo.example/o/r".into();
+        assert_eq!(l.record_args(true).join(" "), "42 --partial --item ship");
+        l.c.fj = String::new();
+        l.c.repo = String::new();
+        assert_eq!(l.record_args(true).join(" "), "42 --partial --item ship");
     }
 }

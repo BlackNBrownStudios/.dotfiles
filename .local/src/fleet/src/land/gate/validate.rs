@@ -476,6 +476,7 @@ fn by(desc: &str, vslug: &str, review_pr: &str, ours: &str, exact: bool) -> By {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn a_fail_is_another_prs_when_it_names_another_item_or_pr() {
@@ -527,5 +528,99 @@ mod tests {
         assert!(!lands_unproven(&to(DONE), &on(Some(true), Some(true))));
         assert!(!lands_unproven(&to(DONE), &on(Some(false), Some(false))));
         assert!(!lands_unproven(&to(DONE), &on(None, Some(false))));
+    }
+
+    /// The land rules TO, over the public fixture's other stages.
+    fn rules(to: Vec<Route>) -> Factory {
+        let mut def = agent_core::factory::load(&agent_core::stages::fixture_dir(), None)
+            .unwrap()
+            .factory;
+        def.stages.get_mut(LAND).unwrap().to = to;
+        def
+    }
+
+    /// The stage DEF sends PR 42 of item ship to, or the cause it stopped on.
+    fn routed(def: &Factory, facts: &mut Facts) -> String {
+        let c = Ctx {
+            pr: "42".into(),
+            item: "ship".into(),
+            land_bin: "/bin".into(),
+            ..Ctx::default()
+        };
+        match route(&c, def, facts, &mut Seen::default()) {
+            Ok(r) => r.stage.clone(),
+            Err(Stop::Fail("validate", why)) => why,
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_human_only_label_is_read_only_when_a_rule_names_it() {
+        let mut label = to(REVIEW);
+        label.when.gate_label = Some(true);
+        let def = rules(vec![label, to(DONE)]);
+        for (labels, stage) in [("bug human-only", REVIEW), ("bug", DONE)] {
+            let s = Script::new();
+            s.ok("pr-view", labels)
+                .ok("gate-guard label", "human-only\n");
+            assert_eq!(routed(&def, &mut Facts::default()), stage);
+        }
+        // labels it cannot read are no "no label"
+        let s = Script::new();
+        s.on("pr-view", 1, "", "down\n");
+        let why = routed(&def, &mut Facts::default());
+        assert!(why.starts_with("could not read #42's labels (down), so whether #42 waits on a second agent is unknown"), "{why}");
+        drop(s);
+        let s = Script::new();
+        assert_eq!(routed(&rules(vec![to(DONE)]), &mut Facts::default()), DONE);
+        assert!(s.log().is_empty());
+    }
+
+    #[test]
+    fn a_sampled_rule_takes_the_items_whose_draw_is_a_multiple() {
+        let mut one_in = to(REVIEW);
+        one_in.when.sample = std::num::NonZeroU32::new(4);
+        let def = rules(vec![one_in, to(DONE)]);
+        for (draw, stage) in [("8 12\n", REVIEW), ("9 12\n", DONE)] {
+            let s = Script::new();
+            s.ok("cksum", draw);
+            assert_eq!(routed(&def, &mut Facts::default()), stage);
+            assert_eq!(s.count("cksum"), 1);
+        }
+    }
+
+    #[test]
+    fn a_pr_no_rule_takes_and_an_unproven_run_to_done_stop() {
+        let _s = Script::new();
+        let why = routed(&rules(vec![]), &mut Facts::default());
+        assert_eq!(why, "no land rule in the factory definition takes #42");
+        let mut unproven = Facts {
+            unproven: Some(true),
+            ..Facts::default()
+        };
+        let why = routed(&rules(vec![to(DONE)]), &mut unproven);
+        assert!(
+            why.starts_with("#42 is the run of a free model model-lane has not promoted"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_passed_review_goes_on_only_when_the_rules_send_a_reviewed_head_to_done() {
+        let _s = Script::new();
+        let c = Ctx {
+            pr: "42".into(),
+            ..Ctx::default()
+        };
+        let mut reviewed = to(DONE);
+        reviewed.when.reviewed = Some(true);
+        let def = rules(vec![reviewed, to(REVIEW)]);
+        assert_eq!(passed(&c, &def, &mut Facts::default()), Ok(()));
+        let Err(Stop::Fail("validate", why)) =
+            passed(&c, &rules(vec![to(REVIEW)]), &mut Facts::default())
+        else {
+            panic!("a reviewed head sent to review again went on");
+        };
+        assert!(why.starts_with("#42's review passed, but"), "{why}");
     }
 }
