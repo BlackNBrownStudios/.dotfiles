@@ -63,6 +63,8 @@ docker run --privileged plain-name
 docker run --privileged entry-init
 docker run --privileged entry-init --unit=multi-user.target
 docker run --privileged entry-script
+docker run --privileged --entrypoint= hc2604-systemd
+docker run --privileged --entrypoint '' hc2604-systemd
 podman run --privileged plain-name
 CMDS
 }
@@ -94,6 +96,8 @@ docker container run --privileged hc2604-systemd
 docker create --privileged=true hc2604-systemd
 docker run -dit --privileged hc2604-systemd
 docker run -itv /a:/b --privileged hc2604-systemd
+docker run --privileged -h box hc2604-systemd
+docker run --privileged -h box debian /sbin/init
 docker run -p8080:80 -e A=b --privileged -- hc2604-systemd
 docker --log-level debug run --privileged hc2604-systemd
 docker -H unix:///var/run/docker.sock run --privileged hc2604-systemd
@@ -115,6 +119,7 @@ docker run --name --privileged hc2604-systemd
 docker run --privileged hc2604-systemd bash -c 'systemctl --version'
 docker run --privileged --entrypoint bash hc2604-systemd -c true
 docker run --privileged --entrypoint bash entry-init
+docker run --privileged --entrypoint '' entry-init bash
 docker run --privileged debian
 docker run --privileged --init debian
 docker run --privileged -v /run/systemd:/run/systemd --name systemd debian

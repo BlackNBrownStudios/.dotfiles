@@ -30,7 +30,7 @@ FLAGS = {
     "--quiet", "--read-only", "--read-only-tmpfs", "--replace", "--rm", "--rmi", "--sig-proxy", "--tls-verify", "--tty",
     "--unsetenv-all", "--use-api-socket",
 }
-SHORT_FLAGS = set("ditPqh")
+SHORT_FLAGS = set("ditPq")  # -h is --hostname, which takes a value
 ENGINE_FLAGS = {"-D", "--debug", "--tls", "--tlsverify", "-r", "--remote", "--help", "-v", "--version"}
 REMOTE_OPTS = {"-H", "--host", "-c", "--context", "--connection", "--url"}
 MSG = (
@@ -99,13 +99,14 @@ def started_init(engine, opts, image, command):
     given = next((a for a in ([entry or ""], command) if is_init(a)), None)
     if given:
         return given[0]
-    if entry is not None:
+    if entry:
         return None  # --entrypoint drops the image's own Entrypoint and Cmd
     config = image_config(engine, image)
     if config is None:
         return "systemd, by the image's name" if not command and "systemd" in image.lower() else None
-    # A command replaces the image's Cmd, never its Entrypoint.
-    found = next((a for a in (config[0], [] if command else config[1]) if is_init(a)), None)
+    # A command replaces the image's Cmd, never its Entrypoint; an empty --entrypoint clears only the Entrypoint.
+    own = ([] if entry == "" else config[0], [] if command else config[1])
+    found = next((a for a in own if is_init(a)), None)
     return "%s, from the image" % found[0] if found else None
 
 
