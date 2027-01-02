@@ -1269,7 +1269,7 @@ fn work_days() -> Costs {
 fn the_day_rows_count_landed_items_and_the_fleet_share_of_the_day() {
     let mut c = work_days();
     c.history = crate::spend_history::build(&c.spend_days, "2027-01-14");
-    day_work(&mut c);
+    day_work(&mut c, true);
     crate::assert_reads_back(&c.history);
     let row = |when: &str| {
         let r = c.history.rows.iter().find(|r| r.when == when).unwrap();
@@ -1280,6 +1280,49 @@ fn the_day_rows_count_landed_items_and_the_fleet_share_of_the_day() {
     assert_eq!(row("01-12"), ("0", "-", "0%"));
     assert_eq!(row("11-01"), ("-", "-", "-"), "a day the queue read missed");
     assert_eq!(row("2027-01"), ("-", "-", "-"), "a month row");
+}
+
+/// A failed queue read, the memo's or the older one, leaves each day's landed and $ per PR unknown
+/// and is named in `errors`; the fleet share still shows.
+#[test]
+fn a_failed_queue_read_leaves_the_day_rows_landed_unknown() {
+    use std::cell::RefCell;
+    /// Answers each run with the next of its replies.
+    struct Replies(RefCell<std::vec::IntoIter<Result<String, String>>>);
+    impl Runner for Replies {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            let next = self.0.borrow_mut().next();
+            next.unwrap_or_else(|| panic!("one run too many: {argv:?}"))
+        }
+    }
+    let ok = || Ok(String::new());
+    let err = || Err("not here".to_string());
+    // (the runs' replies, whether the items are already held so no older list runs, landed on 01-13)
+    for (replies, held, want) in [
+        // NEGATIVE CONTROL: a read that worked still counts.
+        (vec![ok()], true, "2"),
+        (vec![err()], true, "-"),
+        (vec![ok(), err()], false, "-"),
+    ] {
+        let case = format!("{replies:?}");
+        let mut c = work_days();
+        c.history = crate::spend_history::build(&c.spend_days, "2027-01-14");
+        if !held {
+            c.items.clear();
+        }
+        let queue_read = read_work(&mut c, &Replies(RefCell::new(replies.into_iter())));
+        day_work(&mut c, queue_read);
+        let row = |when: &str| c.history.rows.iter().find(|r| r.when == when).unwrap();
+        assert_eq!(row("01-13").landed.text(), want, "{case}");
+        assert_eq!(row("01-13").per_pr.text() == "-", want == "-", "{case}");
+        assert_ne!(row("01-13").fleet.text(), "-", "{case}");
+        assert_eq!(row("01-12").landed.text() == "-", want == "-", "{case}");
+        let errors: &[&str] = match want {
+            "-" => &["agent-queue list: not here"],
+            _ => &[],
+        };
+        assert_eq!(c.errors, errors, "{case}");
+    }
 }
 
 /// The older list is kept for the day, so it never overwrites the memo's fresher read of an item
