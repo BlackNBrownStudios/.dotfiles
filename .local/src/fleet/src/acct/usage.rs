@@ -1170,6 +1170,7 @@ mod tests {
     #[test]
     fn a_time_zone_offset_reads_as_seconds_either_side_of_utc() {
         assert_eq!(offset_in("+05:30"), 19_800);
+        assert_eq!(offset_in("+12:45"), 45_900);
         assert_eq!(offset_in("-05:30"), -19_800);
     }
 

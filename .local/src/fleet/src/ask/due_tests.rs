@@ -519,6 +519,32 @@ fn an_idle_ask_with_a_check_or_an_item_held_on_it_is_not_parked() {
     assert!(out.starts_with("demo\tI1\tpark\tidle "), "{out}");
 }
 
+#[test]
+fn only_a_parked_ask_an_open_row_is_gated_on_is_unparked() {
+    let s = Scratch::new("expire-gated");
+    write(&s.0.join("park.conf"), "IDLE_DAYS=3\n");
+    let env = board_env(&s);
+    let idle = "created: 2020-01-02T10:00:00Z\nquestion: go on?\nparked_by: idle\n";
+    let parked =
+        format!("{idle}parked_at: 2026-12-30T00:00:00Z\nparked_until: 2999-01-01T00:00:00Z\n");
+    pend(&s, "G1", idle);
+    pend(&s, "G2", &parked);
+    pend(&s, "P3", &parked);
+    let sh = Script::new();
+    sh.ok("aq ask-holds", "").ok(
+        "nts board --json --later",
+        r#"{"rows":[{"id":"ar-1","state":"open","tags":["ask/g1","ask/g2"]}]}"#,
+    );
+    let (out, rc) = expire(&env, true);
+    assert_eq!(rc, 0);
+    let unparked: Vec<&str> = out
+        .lines()
+        .filter(|l| l.split('\t').nth(2) == Some("unpark"))
+        .filter_map(|l| l.split('\t').nth(1))
+        .collect();
+    assert_eq!(unparked, ["G2"], "{out}");
+}
+
 /// An env in which the judge answers `t@repo` asks with no wait, and 3 reviews can demote a cell.
 fn live_env(s: &Scratch, never: &str) -> Env {
     let demoted = s.0.join("state/demoted");

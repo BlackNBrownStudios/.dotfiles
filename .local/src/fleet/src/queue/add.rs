@@ -1225,6 +1225,25 @@ mod tests {
     }
 
     #[test]
+    fn an_add_names_its_epic_by_row_id() {
+        let go = |epic: &str| {
+            let mut a = Args {
+                task: vec!["do it".into()],
+                priority: "normal".into(),
+                mode: "oneshot".into(),
+                agent: "claude".into(),
+                from: "human".into(),
+                epic: epic.into(),
+                ..Args::default()
+            };
+            check(&mut a, &Caller::parse(HUMAN), None, &[])
+        };
+        assert_eq!(go("").as_deref(), Ok("do it"));
+        assert_eq!(go("ar-1").as_deref(), Ok("do it"));
+        assert!(go("the tests epic").is_err());
+    }
+
+    #[test]
     fn an_add_nobody_at_hand_made_pulls_nothing_forward() {
         let nobody = Caller::parse("");
         assert_eq!(

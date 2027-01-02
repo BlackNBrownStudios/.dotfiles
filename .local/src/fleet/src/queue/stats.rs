@@ -1456,12 +1456,13 @@ mod tests {
         let it = items(&format!(
             r#"[{{"slug":"a","status":"ok","outcome":"landed","finished":"{t}"}},
             {{"slug":"b","status":"ok","finished":"{t}"}},
+            {{"slug":"b2","status":"ok","finished":"{t}"}},
             {{"slug":"c","status":"failed","finished":"{t}"}}]"#,
             t = at(1)
         ));
         let all: Vec<&Value> = it.iter().collect();
         let out = recent(&all, &all, NOW).unwrap();
         assert_eq!(out.at("shipped_today").to_json(), "1");
-        assert_eq!(out.at("checks_today").to_json(), "1");
+        assert_eq!(out.at("checks_today").to_json(), "2");
     }
 }

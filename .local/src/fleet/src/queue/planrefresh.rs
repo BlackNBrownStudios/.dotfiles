@@ -406,8 +406,8 @@ mod tests {
             refresh(&n, &board, &planf, &items, &skip, false),
             Done::default()
         );
-        // The row was filed as P1, and the plan's line with its mark now reads P2.
-        let (planf, board) = world(&s, LONG, LONG, "open");
+        // The row was filed as P1, and the plan's line with its mark now reads P2, its words changed too.
+        let (planf, board) = world(&s, LONG, "the 12 functions", "open");
         let text = std::fs::read_to_string(&planf).unwrap();
         std::fs::write(&planf, text.replace("P1 ", "P2 ")).unwrap();
         assert_eq!(pass(&n, &planf, &board, false), Done::default());

@@ -1310,6 +1310,24 @@ mod tests {
     }
 
     #[test]
+    fn a_phase_an_earlier_add_filed_counts_and_keeps_its_row() {
+        let s = fleet_base::test_util::Scratch::new("planrun-rowof");
+        with_run(&s, |r| {
+            r.rowof.insert("pl-p1".into(), "ar-7".into());
+            let row = Row {
+                slug: "pl-p1".into(),
+                phases: "1".into(),
+                ..Row::default()
+            };
+            let mut t = Tally::default();
+            assert_eq!(r.queue_row(&row, &mut t, "", None), Ok(()));
+            assert_eq!((t.n, t.skipped), (1, 0));
+            assert_eq!(r.key.get("pl-p1").map(String::as_str), Some("ar-7"));
+            assert!(r.added.is_empty() && r.filed.is_empty());
+        });
+    }
+
+    #[test]
     fn a_plan_that_added_nothing_starts_nothing() {
         let _no_program_runs = fleet_base::test_util::calls::Script::new();
         let s = fleet_base::test_util::Scratch::new("planrun-start-none");
