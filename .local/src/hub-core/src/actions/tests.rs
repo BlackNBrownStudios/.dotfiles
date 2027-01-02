@@ -835,3 +835,39 @@ mod the_page {
         assert_eq!(t.empty.as_ref().unwrap().full(), "No action matches.");
     }
 }
+
+/// Answers `agent-queue list` by its `--since`, as the CLI does: without one, only today's.
+struct Queued;
+impl Runner for Queued {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        let args = argv.join(" ");
+        assert!(
+            args.contains(" list ") && args.contains("--state all"),
+            "{args}"
+        );
+        let day = args.split_once("--since ").map_or("2026-11-05", |(_, d)| d);
+        let item = |slug: &str, at: &str| {
+            format!(
+                r#"{{"slug":"{slug}","project":"p","state":"done","status":"ok","finished":"{at}"}}"#
+            )
+        };
+        let items = [
+            ("eve", "2026-11-04T12:00:00Z"),
+            ("new", "2026-11-05T12:00:00Z"),
+        ];
+        let kept = items.iter().filter(|(_, at)| &at[..10] >= day);
+        Ok(kept.map(|(s, at)| item(s, at) + "\n").collect())
+    }
+}
+
+#[test]
+fn a_window_that_crosses_midnight_keeps_the_evenings_finished_items() {
+    let at = |t: &str| crate::fleet::ts(t).unwrap();
+    let slugs = |since: &str| {
+        let items = items_since(&Queued, at(since)).unwrap();
+        items.into_iter().map(|i| i.slug).collect::<Vec<_>>()
+    };
+    assert_eq!(slugs("2026-11-04T12:00:00Z"), ["eve", "new"]);
+    // NEGATIVE CONTROL: a window that starts today reads no earlier day.
+    assert_eq!(slugs("2026-11-05T12:00:00Z"), ["new"]);
+}
