@@ -112,3 +112,22 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::queue::add;
+
+    #[test]
+    fn the_gate_verb_takes_tags_or_all_and_refuses_neither() {
+        let s = fleet_base::test_util::Scratch::new("gateops-usage");
+        let set = add::Setting::with_tools(s.0.join("q"), s.0.join("bin"));
+        let gate = |words: &[&str]| {
+            let words = words.iter().map(|w| w.to_string()).collect();
+            let c = add::call("gate", &add::world_args(&set), words).unwrap();
+            op_gate(&c)
+        };
+        assert!(gate(&[]).is_err());
+        assert!(gate(&["at/2000-01-01/0900"]).is_ok());
+    }
+}

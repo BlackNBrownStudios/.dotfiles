@@ -1173,4 +1173,103 @@ mod tests {
             assert!(!c.hand("", false) && !c.hand("human", true), "{j}");
         }
     }
+
+    fn put(a: &mut Args, f: &str, vals: &[&str], who: &str) -> Result<(), i32> {
+        set(
+            a,
+            f,
+            &mut words(vals).iter(),
+            &Caller::parse(who),
+            Path::new("/q"),
+        )
+    }
+
+    const HUMAN: &str = r#"{"kind":"human"}"#;
+
+    #[test]
+    fn an_add_flag_sets_its_field_and_a_repeated_after_adds_to_it() {
+        let mut a = Args::default();
+        assert_eq!(put(&mut a, "--project", &["game"], HUMAN), Ok(()));
+        assert_eq!(a.project, "game");
+        assert_eq!(put(&mut a, "--after", &["a"], HUMAN), Ok(()));
+        assert_eq!(put(&mut a, "--after", &["b"], HUMAN), Ok(()));
+        assert_eq!(a.after.split_whitespace().collect::<Vec<_>>(), ["a", "b"]);
+        assert!(!a.priority_given);
+        assert_eq!(put(&mut a, "--priority", &["high"], HUMAN), Ok(()));
+        assert!(a.priority == "high" && a.priority_given);
+    }
+
+    #[test]
+    fn an_add_flag_with_no_value_a_wrong_one_or_no_name_is_refused() {
+        let no = |f: &str, v: &[&str]| put(&mut Args::default(), f, v, HUMAN).is_err();
+        assert!(no("--project", &[]) && no("--project", &[""]));
+        assert!(no("--keep", &["x"]) && !no("--keep", &["2"]));
+        assert!(no("--bogus", &["x"]));
+        // A headless run has no human at hand, so its add names no human's channel.
+        let headless = r#"{"kind":"session","claude":true,"headless":true}"#;
+        assert!(put(&mut Args::default(), "--want", &["c"], headless).is_err());
+        assert!(!no("--want", &["c"]));
+    }
+
+    #[test]
+    fn an_exit_its_caller_acts_on_is_kept_and_any_other_reads_as_no() {
+        for rc in [
+            EX_FINISHED,
+            admit::EX_HELD,
+            admit::EX_GATED,
+            addcheck::EX_OWNED,
+            EX_TEMPFAIL,
+        ] {
+            assert_eq!(kept_exit(rc), rc);
+        }
+        assert_eq!(kept_exit(99), EX_NO);
+    }
+
+    #[test]
+    fn an_add_names_its_epic_by_row_id() {
+        let go = |epic: &str| {
+            let mut a = Args {
+                task: vec!["do it".into()],
+                priority: "normal".into(),
+                mode: "oneshot".into(),
+                agent: "claude".into(),
+                from: "human".into(),
+                epic: epic.into(),
+                ..Args::default()
+            };
+            check(&mut a, &Caller::parse(HUMAN), None, &[])
+        };
+        assert_eq!(go("").as_deref(), Ok("do it"));
+        assert_eq!(go("ar-1").as_deref(), Ok("do it"));
+        assert!(go("the tests epic").is_err());
+    }
+
+    #[test]
+    fn an_add_nobody_at_hand_made_pulls_nothing_forward() {
+        let nobody = Caller::parse("");
+        assert_eq!(
+            pulls(&Args::default(), &nobody, &Phase::default()),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn a_sessions_pane_is_its_own_live_one_on_this_machine() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.ok(
+            "agent-panel list --json",
+            concat!(
+                r#"{"session_id":"c1","status":"waiting","pane":"%1"}"#,
+                "\n",
+                r#"{"session_id":"c1","status":"busy","host":"razer","pane":"%2"}"#,
+                "\n",
+                r#"{"session_id":"c1","status":"busy","pane":""}"#,
+                "\n",
+                r#"{"session_id":"c1","status":"busy","host":"","pane":"%4"}"#,
+                "\n"
+            ),
+        );
+        assert_eq!(pane_of("c1").as_deref(), Some("%4"));
+        assert_eq!(pane_of("c2"), None);
+    }
 }

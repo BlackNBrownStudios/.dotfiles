@@ -886,4 +886,18 @@ mod tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn a_reopened_item_is_refused_while_another_holds_its_phase() {
+        let s = fleet_base::test_util::Scratch::new("reopen-owners");
+        let f = s.0.join("x.md");
+        fleet_base::test_util::write(&f, "slug: x\nplan: /p/a.md\nphases: 2\n---\nbrief\n");
+        let live = |phases: &str| {
+            let head = format!("slug: y\nplan: /p/a.md\nphases: {phases}\n---\nbrief");
+            [Item::parse("running", &head).unwrap()]
+        };
+        assert!(owners_free(&live("2"), "x", &f).is_err());
+        assert_eq!(owners_free(&live("3"), "x", &f), Ok(()));
+        assert_eq!(owners_free(&[], "x", &f), Ok(()));
+    }
 }

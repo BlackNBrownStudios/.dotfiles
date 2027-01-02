@@ -847,4 +847,16 @@ mod tests {
         let run = detach_words(Some("x".into()), false, "Ab1", "run: x", "s", "", "aq");
         assert!(!run.iter().any(|w| w == CLOSE_VERB || w == "aq"));
     }
+
+    #[test]
+    fn a_resume_ends_with_its_commands_exit_or_its_signal() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::ExitStatus;
+        assert_eq!(exit_of(Ok(ExitStatus::from_raw(3 << 8))), 3);
+        assert_eq!(exit_of(Ok(ExitStatus::from_raw(9))), 137);
+        assert_eq!(
+            exit_of(Err(std::io::Error::other("no such program"))),
+            crate::child::EX_NO_RUN
+        );
+    }
 }

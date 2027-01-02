@@ -619,4 +619,28 @@ mod tests {
         add_word(&mut out, "at/1");
         assert_eq!(out, "ask/x at/1");
     }
+
+    #[test]
+    fn a_close_out_phase_waits_on_its_rows_gates_and_not_on_its_plans_order() {
+        let s = fleet_base::test_util::Scratch::new("returnchain-after");
+        let plan = s.0.join("plan.md");
+        fleet_base::test_util::write(
+            &plan,
+            "# a\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 close out ar-9: the rest (takes ar-9) <!-- row:ar-9 -->\n",
+        );
+        let after = |slug: &str, row: &str, more: &str| {
+            let f = s.0.join("x.md");
+            let head = format!(
+                "slug: {slug}\nrow: {row}\nplan: {}\nafter: g-p1 g-p2 other\n{more}---\nbrief\n",
+                plan.display()
+            );
+            fleet_base::test_util::write(&f, &head);
+            real_after(&f, slug)
+        };
+        let all = "g-p1 g-p2 other";
+        assert_eq!(after("g-p3", "ar:ar-9", ""), "other");
+        assert_eq!(after("g-p3", "ar:ar-9", "after_by_hand: yes\n"), all);
+        assert_eq!(after("g-p3", "ar:ar-8", ""), all, "no close-out phase");
+        assert_eq!(after("loose", "ar:ar-9", ""), all, "no phase slug");
+    }
 }

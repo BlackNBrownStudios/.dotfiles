@@ -653,6 +653,18 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_with_no_series_counts_no_requests() {
+        for out in [
+            r#"{"data":{"result":[]}}"#,
+            r#"{"data":{"result":null}}"#,
+            r#"{"data":{}}"#,
+        ] {
+            assert_eq!(rpd_count(out), Some(0), "{out}");
+        }
+        assert_eq!(rpd_count(r#"{"data":{"result":"no"}}"#), None);
+    }
+
+    #[test]
     fn source_host_names_the_first_other_host_a_row_names() {
         let conf = "# go codex ref host=far\n\
                     short codex\n\
@@ -835,6 +847,21 @@ mod tests {
     }
 
     #[test]
+    fn a_gateway_sources_room_closes_only_on_a_route_that_refuses() {
+        let s = Scratch::new("route-room");
+        let p = probe(&s);
+        for (refusal, ok) in [("", true), ("the gateway refuses m1: spent", false)] {
+            fleet_base::test_util::write(&p.cache.join("route-m1.txt"), refusal);
+            let mut row = json::parse(r#"{"room":{"ok":true,"reasons":[]}}"#).unwrap();
+            crate::acct::report::room_source(&mut row, &p, "go", "litellm-key", "/k", "m1");
+            let room = row.at("room");
+            assert_eq!(room.at("ok").truthy(), ok, "{refusal:?}");
+            let reason = (!ok).then_some("route");
+            assert_eq!(room.at("reason").as_str(), reason, "{refusal:?}");
+        }
+    }
+
+    #[test]
     fn a_route_verdict_is_read_from_its_cache_while_fresh_or_held() {
         let s = Scratch::new("route-cache");
         let p = probe(&s);
@@ -898,5 +925,29 @@ mod tests {
         assert_eq!(p.gateway_get("/k/key", "/key/info"), None);
         assert_eq!(p.route_rpd("a\"b", "100"), "");
         assert_eq!(p.route_paced("/k/key", "go", "go", "1"), None);
+    }
+
+    #[test]
+    fn a_window_budget_carries_its_dollars_over_the_cost_of_a_run() {
+        let s = Scratch::new("route-paced");
+        let mut p = probe(&s);
+        p.now = clock::from_utc_iso("2026-11-19T12:00:00Z").unwrap();
+        p.harnesses = s.0.join("harnesses.json");
+        fleet_base::test_util::write(
+            &p.harnesses,
+            r#"{"harnesses":{"go":{"source":"go","models":{"opus":"glm"}}}}"#,
+        );
+        fleet_base::test_util::write(
+            &p.cache.join("route-entry-glm.json"),
+            r#"{"params":{"max_budget":10,"budget_duration":"5h"}}"#,
+        );
+        let run = "{\"agent\":\"go\",\"model\":\"opus\",\"started\":\"2026-11-19T11:00:00Z\"}\n";
+        let script = fleet_base::test_util::calls::Script::new();
+        script.ok("agent-queue list", run);
+        script.ok("agent-queue list", &run.repeat(2));
+        // $10 at $5 a run is two runs: one started leaves room, two fill the window.
+        assert_eq!(p.route_paced("/k", "glm", "go", "5"), None);
+        let why = p.route_paced("/k", "glm", "go", "5").unwrap();
+        assert!(why.starts_with("2 runs started on glm"), "{why}");
     }
 }

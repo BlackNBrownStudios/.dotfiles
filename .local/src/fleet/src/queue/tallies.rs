@@ -556,4 +556,12 @@ mod tests {
         assert_eq!(none.at("classes").items()[0].at("pct"), &Value::Null);
         assert_eq!(mix_lines(&none).last().unwrap(), "starved: none");
     }
+
+    #[test]
+    fn a_row_is_asked_for_by_its_board_and_id() {
+        assert!(owner_asks(&args("--row ar:ar-9")).is_ok());
+        for bad in ["--row ar:", "--row :ar-9", "--row arx"] {
+            assert!(owner_asks(&args(bad)).is_err(), "{bad}");
+        }
+    }
 }

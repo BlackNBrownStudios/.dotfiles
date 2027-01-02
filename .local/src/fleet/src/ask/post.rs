@@ -1381,4 +1381,58 @@ mod tests {
         assert_eq!(term_of("`fleet go`"), "fleet go");
         assert_eq!(term_of("a.b"), "a.b");
     }
+
+    #[test]
+    fn a_post_reads_its_options_and_that_its_answer_is_filed() {
+        let w: Vec<String> = ["--options", "a|b", "--file-answer", "Which one?"]
+            .map(String::from)
+            .to_vec();
+        let p = parse(&w).ok().unwrap();
+        assert_eq!((p.options.as_str(), p.file_answer), ("a|b", true));
+        assert_eq!(p.question, "Which one?");
+    }
+
+    #[test]
+    fn a_term_the_context_never_names_is_undefined() {
+        let q = "Keep `zz-gate` or `yy-gate`?".to_string();
+        let got = undefined_terms("yy-gate is the second check.", &[&q]);
+        assert_eq!(got, ["zz-gate"]);
+    }
+
+    #[test]
+    fn an_approval_of_a_login_never_gets_the_login_check() {
+        use fleet_base::test_util::Scratch;
+        let s = Scratch::new("post-check");
+        let env = Env::for_test(s.0.join("asks"), &[("GH_CHECK", "false")]);
+        let mut p = Post {
+            kind: "approval".into(),
+            question: "Ship it?".into(),
+            blocker: "here/gh:auth".into(),
+            ..Post::default()
+        };
+        assert_eq!(post_check(&env, &mut p), Ok(()));
+        assert_eq!(p.check, "");
+    }
+
+    #[test]
+    fn a_post_joins_the_ask_on_its_blocker_unless_that_one_starts_its_own_work() {
+        use fleet_base::test_util::{write, Scratch};
+        let s = Scratch::new("blocker-ask");
+        let env = Env::for_test(s.0.join("asks"), &[("REOPEN_RESUME", "run: again")]);
+        let f = s.0.join("asks/demo/A1.md");
+        let p = Post {
+            blocker: "here/key".into(),
+            ..Post::default()
+        };
+        let found = |resume: &str| {
+            write(
+                &f,
+                &format!("id: A1\nproject: demo\nstatus: pending\ncreated: 2026-12-01T10:00:00Z\nblocker: here/key\n{resume}"),
+            );
+            blocker_ask(&env, &p)
+        };
+        assert_eq!(found(""), Some(f.clone()));
+        assert_eq!(found("resume: run: again\n"), Some(f.clone()));
+        assert_eq!(found("resume: run: deploy it\n"), None);
+    }
 }
