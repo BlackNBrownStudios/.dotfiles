@@ -16,9 +16,9 @@ use crate::land::pr::Pr;
 use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
 
-/// The PR's queue state, its removals, and when HEAD reached the forge.
+/// The PR's queue state, its removals and entries, and when HEAD reached the forge.
 const QUERY: &str = "query($o: String!, $r: String!, $n: Int!, $h: GitObjectID!) { repository(owner: $o, name: $r) {
-        pullRequest(number: $n) { state baseRefName autoMergeRequest { enabledAt } isInMergeQueue timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt actor { login } } } } }
+        pullRequest(number: $n) { state baseRefName autoMergeRequest { enabledAt } isInMergeQueue timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt actor { login } } } } added: timelineItems(last: 50, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT]) { nodes { ... on AddedToMergeQueueEvent { createdAt } } } }
         object(oid: $h) { ... on Commit { committedDate checkSuites(first: 50) { nodes { createdAt } } } } } }";
 
 /// GitHub's reason for a removal on a red merge_group run (lowercase from gh, upper from the schema).
@@ -116,7 +116,7 @@ enum Judged {
 
 fn judge(pr: &Pr, base: &str, head: &str, ans: &Value) -> Judged {
     let n = &pr.n;
-    let Some((pushed, reds)) = reds_since_push(ans) else {
+    let Some((from, reds)) = reds_since_push(ans) else {
         return Judged::Clear;
     };
     let Some(last) = reds.last() else {
@@ -127,7 +127,15 @@ fn judge(pr: &Pr, base: &str, head: &str, ans: &Value) -> Judged {
         format!("#{n} left {base}'s merge queue on failed checks at this head ({short}, {what}): enqueued again it tests the same code and fails the same way, restarting the entries behind it, so it is not enqueued; fix the red on the PR (fix-ci), or merge {base} in when it clashes with a PR that landed since, push, then re-run")
     };
     let removed = removed(reds.len(), last);
-    let runs = match merge_group_runs(pr).and_then(|runs| entry_runs(&runs, base, n, &pushed)) {
+    let list = merge_group_runs(pr, &from, last);
+    // A list as long as the limit may leave out a red run. It stays that long, so it refuses, and a push clears it.
+    let full = |l: &String| json::parse(l).is_some_and(|l| l.items().len() >= RUN_LIMIT);
+    if list.as_ref().is_ok_and(full) {
+        return Judged::Red(line(format!(
+            "{removed}, its merge_group runs among {RUN_LIMIT} or more since it was queued, past what one list returns"
+        )));
+    }
+    let runs = match list.and_then(|runs| entry_runs(&runs, base, n, &from)) {
         Ok(runs) if runs.is_empty() => {
             return Judged::Red(line(format!("{removed}, its merge_group runs not found")));
         }
@@ -258,15 +266,22 @@ fn run_verdict(jobs: &str, concl: &str) -> Result<Run, String> {
     })
 }
 
-/// The repo's merge_group run list, newest first.
-fn merge_group_runs(pr: &Pr) -> Result<String, String> {
+/// The most runs one read of the list takes: GitHub returns no more than 1000 for a filtered list.
+const RUN_LIMIT: usize = 1000; // limit(fact): the most GitHub returns for a filtered run list
+
+/// The repo's merge_group runs created FROM the head's first red entry to its LAST removal, newest first. The list holds
+/// every PR's runs (200 covered 5.5 hours on 2027-01-02), so the newest ones say nothing of a head judged later
+/// (#7747: refused as "not found" 4 hours after its removal).
+fn merge_group_runs(pr: &Pr, from: &str, last: &str) -> Result<String, String> {
     let mut a = strs(&["run", "list"]);
     a.extend(pr.r());
     a.extend(strs(&[
         "--event",
         "merge_group",
+        "--created",
+        &format!("{from}..{last}"),
         "--limit",
-        "200",
+        &RUN_LIMIT.to_string(),
         "--json",
         "databaseId,headBranch,conclusion,createdAt",
     ]));
@@ -379,14 +394,14 @@ fn removals(ans: &Value) -> &[Value] {
     pull(ans).at("timelineItems").at("nodes").items()
 }
 
-/// When the head reached the forge and the failed-checks removals at or after it, oldest first; None for a PR
+/// When the head's first red entry was queued (red_entry) and its failed-checks removals, oldest first; None for a PR
 /// in the queue (a re-run waits on its entry) or an answer that names no head time.
 fn reds_since_push(ans: &Value) -> Option<(String, Vec<String>)> {
     if pull(ans).at("isInMergeQueue").truthy() {
         return None;
     }
     let pushed = pushed_at(ans)?;
-    let reds = removals(ans)
+    let reds: Vec<String> = removals(ans)
         .iter()
         .filter(|e| {
             e.at("reason")
@@ -397,7 +412,18 @@ fn reds_since_push(ans: &Value) -> Option<(String, Vec<String>)> {
         .filter(|t| *t >= pushed)
         .map(str::to_string)
         .collect();
-    Some((pushed.to_string(), reds))
+    let from = reds.first().and_then(|r| red_entry(ans, pushed, r));
+    Some((from.unwrap_or(pushed).to_string(), reds))
+}
+
+/// When the entry that the removal at RED ended was queued, its last one since the push: a head can wait days
+/// between its push and the queue, longer than one list of runs covers. None when no entry is named.
+fn red_entry<'a>(ans: &'a Value, pushed: &str, red: &str) -> Option<&'a str> {
+    let added = pull(ans).at("added").at("nodes").items().iter();
+    added
+        .filter_map(|e| e.at("createdAt").as_str())
+        .filter(|t| *t >= pushed && *t <= red)
+        .max()
 }
 
 #[cfg(test)]

@@ -105,7 +105,7 @@ fn out(words: &[&str]) -> String {
 
 /// state_since -> the oldest generated_epoch a state document a pass reads may carry (`agent-core state stale-secs`).
 pub fn state_since() -> i64 {
-    let stale = crate::core_cli::state::stale_secs();
+    let stale = crate::state_doc::stale_secs();
     fleet_base::clock::now() - agent_core::fleet_state::stale_or_all(stale)
 }
 

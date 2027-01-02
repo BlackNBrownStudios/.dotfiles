@@ -480,7 +480,7 @@ fn live_read(pass: &mut Pass) -> Result<bool, String> {
     said(super::kickpace::live_total(pass));
     mark(pass, "live");
     if pass.pace.total_live.is_empty() {
-        let stale = crate::core_cli::state::stale_secs().map_or_else(|e| e, |s| s.to_string());
+        let stale = crate::state_doc::stale_secs().map_or_else(|e| e, |s| s.to_string());
         let why = format!(
             "live sessions unreadable: the fleet state document ({}) is missing or older than {stale} s, or {} fails its check, so the live runs cannot be counted",
             pass.pace.state_file, pass.pace.run_types

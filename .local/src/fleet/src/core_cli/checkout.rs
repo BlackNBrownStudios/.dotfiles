@@ -8,8 +8,9 @@
 //! - `dirty <dir> <edited files> [<foreign>] [<base>]`: the session's dirty paths, one a line, less
 //!   the untracked ones `<base>` ignores
 
-use super::{print_lines, usage};
+use super::usage;
 use crate::checkout_work as work;
+use crate::print_lines;
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();

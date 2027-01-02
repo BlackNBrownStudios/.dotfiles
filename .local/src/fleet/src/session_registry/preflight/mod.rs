@@ -102,7 +102,7 @@ impl Ctx {
 
     /// The context of a session in `dir`, the stores at their homes.
     pub fn new(dir: String, reg: Option<project_map::Registry>, payload: Value) -> Ctx {
-        let project = crate::core_cli::project::for_path(reg.as_ref(), &dir);
+        let project = crate::project::for_path(reg.as_ref(), &dir);
         let t = reg.as_ref().and_then(|r| r.tracker(&project));
         let s = |k: &str| {
             t.and_then(|t| t.get(k))
@@ -171,7 +171,7 @@ fn fleet_state(_local: &Path) -> Option<(PathBuf, i64)> {
     if !file.is_file() {
         return None;
     }
-    match crate::core_cli::state::stale_secs() {
+    match crate::state_doc::stale_secs() {
         Ok(age) if age >= 0 => Some((file, age)),
         Ok(_) => None,
         Err(e) => {

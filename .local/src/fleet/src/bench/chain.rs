@@ -96,7 +96,8 @@ pub(crate) fn ownerless(item: &Value) -> bool {
 
 /// The active items whose landing never closed them: in review or running, every PR they name merged, the last over
 /// LAND_CLOSE_S ago and not before the watermark, each with its row (`-` for none). Not one: a split item (`partial:`,
-/// an `open_pr:` not merged), one a live validate item holds (`validate_live`), and a running one started after
+/// an `open_pr:` not merged), one a live validate item holds (`validate_live`), a red fix its own watch
+/// holds until it reads OK (`watch_held`; counted, this KPI's own fix would keep its watch tripped, ar-13375), and a running one started after
 /// that merge, which is new work on the item. Only counted:
 /// the reap closes none of them ([`lost_closes`] reads done items alone), since agent-land files its After deploy: steps
 /// first. Why: #8265 merged at 08:03 on 2027-01-01, its item closed at 19:17, and the count of done items read 0.
@@ -120,6 +121,7 @@ fn landing_stuck<'a>(l: &Links, items: &'a Value, merged: &Value) -> Vec<(String
                 && m < l.t - LAND_CLOSE_S
                 && !it.at("partial").truthy()
                 && it.at("validate_live") != &Value::Bool(true)
+                && it.at("watch_held") != &Value::Bool(true)
                 && (state == "review" || state == "running" && stamp(it, "started") <= Some(m))
         })
     };
@@ -579,6 +581,7 @@ mod tests {
         for other in [
             r#"{"state":"review","pr":"o/r#7","partial":"o/r#7"}"#.to_string(),
             r#"{"state":"review","pr":"o/r#7","validate_live":true}"#.into(),
+            r#"{"state":"review","pr":"o/r#7","watch_held":true}"#.into(),
             r#"{"state":"review","pr":"o/r#7 o/r#8"}"#.into(),
             r#"{"state":"review","pr":"o/r#7","open_pr":"o/r#8"}"#.into(),
             r#"{"state":"queued","pr":"o/r#7"}"#.into(),

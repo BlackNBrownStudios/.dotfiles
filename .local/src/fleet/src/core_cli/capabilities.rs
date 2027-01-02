@@ -7,7 +7,8 @@
 //!
 //! Nothing, and exit 0, when DOC cannot be read.
 
-use super::{print_lines, usage};
+use super::usage;
+use crate::print_lines;
 use agent_core::capabilities;
 use std::path::Path;
 

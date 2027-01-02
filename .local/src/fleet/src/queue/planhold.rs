@@ -19,6 +19,7 @@ use super::story::{self, Notes};
 use super::whereis;
 use super::writers;
 use crate::plans;
+use crate::queue_item::Item;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
 use std::collections::HashSet;
@@ -81,7 +82,7 @@ pub(super) fn named_phases(body: &str, b: &str) -> Vec<String> {
 /// when the line carries no row or no such item works it.
 fn marked_holder(
     list: &[plan::Phase],
-    items: &[owners::Item],
+    items: &[Item],
     planf: &str,
     phases: &str,
     n: &str,
@@ -781,17 +782,17 @@ mod tests {
         }
     }
 
-    fn item(slug: &str, row: &str, plan: &str, phases: &str) -> owners::Item {
-        owners::Item {
+    fn item(slug: &str, row: &str, plan: &str, phases: &str) -> Item {
+        Item {
             slug: slug.into(),
             row: format!("agent-runtime:{row}"),
             plan: plan.into(),
             phases: phases.into(),
-            ..owners::Item::default()
+            ..Item::default()
         }
     }
 
-    fn held(list: &[plan::Phase], items: &[owners::Item], group: &str, n: &str) -> Option<String> {
+    fn held(list: &[plan::Phase], items: &[Item], group: &str, n: &str) -> Option<String> {
         marked_holder(list, items, "/p/plan.md", group, n)
     }
 
@@ -808,7 +809,7 @@ mod tests {
             "no line has that label"
         );
         assert_eq!(held(&list, &[], "9", "9"), None, "no item works the row");
-        let resume = owners::Item {
+        let resume = Item {
             from: "ask:ar-11840".into(),
             ..item("resume", "ar-11840", "", "")
         };

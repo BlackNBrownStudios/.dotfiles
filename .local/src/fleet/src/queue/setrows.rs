@@ -11,9 +11,10 @@
 
 use super::admitops::v;
 use super::cli::{read_shared, EX_NO};
-use super::owners::{self, Item};
+use super::owners;
 use super::story::{self, Notes};
 use super::{store, takes};
+use crate::queue_item::Item;
 use fleet_base::call::Call;
 use fleet_base::json::{self, Value};
 use std::path::Path;

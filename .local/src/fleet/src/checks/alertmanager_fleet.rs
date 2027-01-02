@@ -147,7 +147,7 @@ fn run(am: &Am) -> Result<i32, String> {
         "fleet=fix firing: {}",
         lines.join(";").replace(';', "; ")
     ));
-    crate::core_cli::print_lines(out);
+    crate::print_lines(out);
     Ok(1)
 }
 
