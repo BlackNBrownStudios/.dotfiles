@@ -1212,6 +1212,7 @@ jobs:
         with:
           path: base
           fronts: agent-queue
+          whole: true   # the base's bats cases run any front
           merge-base: true
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}

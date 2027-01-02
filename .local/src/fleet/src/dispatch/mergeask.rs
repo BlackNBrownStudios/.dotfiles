@@ -195,7 +195,7 @@ fn post(slug: &str, it: &Value, pr: &str, h: &str) -> Option<String> {
         why: "its checks are green; approve once its text reads right to you",
         context: &context,
         question: &format!("Merge PR {pr}?"),
-        ..posting()
+        ..posting("dispatch-merge")
     });
     posted
         .map_err(|why| logline(&format!("queue item {slug}: PR {pr} green at {h} waits on the human, and no merge ask took it ({why}); the next pass asks again")))
