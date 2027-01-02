@@ -1,9 +1,36 @@
-//! The gate, run and record of an `--outage` land. Who may ask for one is refused before any of them, in
-//! `run/args.rs`: `a_dispatched_outage_land_is_refused_before_any_call`.
+//! The gate, run and record of an `--outage` land, and who may ask for one. `run/args.rs` holds that the refusal comes
+//! before any of them.
 
 use agent_core::git_fixture::git as sh;
 
 use super::*;
+
+/// Only a session the human opened may ask: an item dispatch, an ask or a resume started is refused even where the
+/// caller reads human, and so is any other caller.
+#[test]
+fn only_a_session_the_human_opened_may_land_past_the_gate() {
+    let refusal = |kind: &str, origin: &str| {
+        let caller = crate::store::caller::Caller::parse(&format!(r#"{{"kind":"{kind}"}}"#));
+        crate::land::run::not_human(true, "it", origin, &caller)
+    };
+    for origin in ["", "hand"] {
+        assert_eq!(refusal("human", origin), None, "{origin}");
+    }
+    for (kind, origin) in [
+        ("human", "dispatch"),
+        ("human", "ask"),
+        ("human", "resume"),
+        ("agent", ""),
+        ("agent", "hand"),
+    ] {
+        let why = refusal(kind, origin).unwrap_or_default();
+        assert!(
+            why.starts_with("--outage is the human's"),
+            "{kind} {origin}: {why}"
+        );
+        assert!(why.contains("so nothing merged"), "{why}");
+    }
+}
 
 #[test]
 fn only_an_actions_or_webhooks_incident_is_an_outage() {

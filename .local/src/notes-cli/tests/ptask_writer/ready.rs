@@ -31,11 +31,11 @@ impl Home {
     }
 
     /// `agent-queue` on this HOME's PATH: `overlaps` prints `holds` (`<row id>\t<slug>` lines).
-    fn queue(&self, holds: &str) {
+    pub(super) fn queue(&self, holds: &str) {
         self.stub("agent-queue", &format!("#!/bin/sh\nprintf '{holds}'\n"));
     }
 
-    fn write_sheet(&self, rows: &str) {
+    pub(super) fn write_sheet(&self, rows: &str) {
         fs::write(
             self.sheet_path(),
             format!("# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n{rows}"),

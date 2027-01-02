@@ -452,7 +452,7 @@ load 'main'
 
 @test "tier3 gate: a #needs/human-merge row, every row of an off project, and an untagged gated row stay out; a row naming keys, a migration or payments, and a tagged gated row, are taken" {
   export DISPATCH_OFF_PROJECTS=finance
-  mkdir -p "$SANDBOX/repos/pg" "$SANDBOX/repos/fin"
+  mkdir -p "$SANDBOX/repos/pg" "$SANDBOX/repos/fin" "$SANDBOX/repos/proto" "$SANDBOX/repos/young"
   project unity-core-playground beta "$SANDBOX/repos/pg"
   project finance beta "$SANDBOX/repos/fin"
   # Stage dev is the first the gate takes; a draft project's row stays out.

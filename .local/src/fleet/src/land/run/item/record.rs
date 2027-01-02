@@ -125,7 +125,7 @@ fn a_merge_commit_not_on_origin_base_is_refused_the_item_stays_open_and_no_row_c
     let mut l = merged(&s, "fix", r#"{"row":"game:fix it"}"#);
     assert_eq!(l.finish(), Ok(()));
     let proof = format!("--proof pr:o/r#42 commit:{}", &MERGE[..12]);
-    let closed = format!("notes ptask game done fix it {proof}");
+    let closed = format!("notes ptask game --owner agent done fix it {proof}");
     assert_eq!(s.count(&closed), 1, "{:?}", s.log());
 }
 

@@ -147,7 +147,7 @@ seen_claude() {
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/notify.log"\n' "$SANDBOX" > "$SANDBOX/bin/agent-notify"
   chmod +x "$SANDBOX/bin/agent-notify"
   unset AGENT_QUEUE_ITEM
-  CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_PROJECT_DIR="$SANDBOX" run "$REPO_ROOT/.local/bin/fleet-sessions" stop \
+  CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_PROJECT_DIR="$SANDBOX" run "$REPO_ROOT/.local/bin/sessions" stop \
     <<< "{\"session_id\":\"sid-x\",\"cwd\":\"$SANDBOX\"}"
   assert_success
   refute_output --partial '"decision"'
