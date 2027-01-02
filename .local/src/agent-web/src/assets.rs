@@ -96,6 +96,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("setrow.js", JS, include_bytes!("../static/setrow.js")),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
     ("dispatch.js", JS, include_bytes!("../static/dispatch.js")),
+    ("factory.js", JS, include_bytes!("../static/factory.js")),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("page.js", JS, include_bytes!("../static/page.js")),
@@ -584,6 +585,19 @@ mod tests {
     }
 
     #[test]
+    fn flow_factory_is_its_own_inner_tab_and_queue_js_wraps_it() {
+        // The factory definitions (`hub_core::factory`) are Flow's third inner tab, after Work and
+        // Stats, and queue.js puts factory.js's part in its group.
+        let tab = hub_core::layout::resolve("flow").expect("flow");
+        let last = tab.inner.last().map(|i| (i.id, i.sections));
+        assert_eq!(last, Some(("factory", &["factory"][..])));
+        assert_eq!(tab.inner.len(), 3);
+        let js = include_str!("../static/queue.js");
+        assert!(js.contains("innerWrap(\"flow\", \"factory\", factoryHtml())"));
+        assert!(js.contains("FACTORY_API = \"/api/factory\""));
+    }
+
+    #[test]
     fn the_flow_page_is_one_table_under_the_rail() {
         // The rail picks a state and one table lists it: Work keeps the rail, that table, the
         // inbox's waiting lines, the candidates, the intake and dispatch link panels and the
@@ -599,7 +613,10 @@ mod tests {
             "controls",
         ];
         let groups: Vec<(&str, &[&str])> = tab.inner.iter().map(|i| (i.id, i.sections)).collect();
-        assert_eq!(groups, [("work", &work[..]), ("stats", &["stats"][..])]);
+        assert_eq!(
+            groups[..2],
+            [("work", &work[..]), ("stats", &["stats"][..])]
+        );
         // Work's panels share one slot under the panel head, and the rail draws on both: queue.js
         // puts the slot in Work's group and the figures in Stats'.
         let js = include_str!("../static/queue.js");

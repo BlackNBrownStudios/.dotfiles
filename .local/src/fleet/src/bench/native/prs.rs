@@ -401,17 +401,17 @@ fn approval_asks(items: &mut [Value]) {
         .map(|(f, a)| Pending {
             id: a.id_or(f).to_string(),
             task: a.get("task").to_string(),
-            question: a.get("question").to_string(),
+            pr: crate::ask::consent::pr_of(&a).map(bare_ref),
         })
         .collect();
     mark_approval_asks(items, &pending);
 }
 
-/// One pending approval ask: its id, the item it was posted for, its question.
+/// One pending approval ask: its id, the item it was posted for, the PR a protected-file ask is for.
 struct Pending {
     id: String,
     task: String,
-    question: String,
+    pr: Option<String>,
 }
 
 /// A PR ref's repo and number, lowercased, with no forge host: a protected-file ask names a Forgejo PR
@@ -427,7 +427,7 @@ fn bare_ref(r: &str) -> String {
     }
 }
 
-/// `approval_ask` on each review or running item whose PR an ask's question names (consent::pr_of): the
+/// `approval_ask` on each review or running item whose PR an ask is for (consent::pr_of): the
 /// ask is the change's, so a PR a second item took over (ar-12918 took .dotfiles#7521 from the
 /// cancelled ar-12226, whose ask N0xMTG still waits) waits on it too. A review item also takes an
 /// approval ask posted for it by task, as before (ar-11823); a running item does not, since an
@@ -443,8 +443,7 @@ fn mark_approval_asks(items: &mut [Value], asks: &[Pending]) {
         let prs: Vec<String> = prs::item_refs(i).iter().map(|r| bare_ref(r)).collect();
         let hit = asks.iter().find(|a| {
             (review && !slug.is_empty() && a.task == slug)
-                || crate::ask::consent::pr_of(&a.question)
-                    .is_some_and(|q| prs.contains(&bare_ref(q)))
+                || a.pr.as_ref().is_some_and(|p| prs.contains(p))
         });
         if let Some(a) = hit {
             i.put("approval_ask", Value::Str(a.id.clone()));
@@ -588,7 +587,7 @@ mod tests {
         let ask = |id: &str, task: &str, pr: &str| Pending {
             id: id.into(),
             task: task.into(),
-            question: crate::ask::consent::question(pr, "consent.rs"),
+            pr: Some(bare_ref(pr)),
         };
         let asks = [
             ask("HGfflO", "ar-12886", "o/p#884"),
@@ -610,7 +609,7 @@ mod tests {
         .collect();
         mark_approval_asks(&mut items, &asks);
         let got: Vec<&Value> = items.iter().map(|i| i.at("approval_ask")).collect();
-        // by task; by the PR its question names, a host or case apart (ar-12281)
+        // by task; by the PR it is for, a host or case apart (ar-12281)
         assert_eq!(got[0], &Value::Str("HGfflO".into()));
         assert_eq!(got[1], &Value::Str("N0xMTG".into()));
         // NEGATIVE CONTROLS: a queued item is no lander yet, and #75 is not #7521
