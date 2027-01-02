@@ -351,8 +351,8 @@ def check_script(argv, cwd):
             args = argv[j + 1 :]
             if "--dry-run" in args or ("--prepare" in args and "ship" not in args):
                 return None
-            return deny(" ".join(argv[j:]), "push the release tags, the human's one approval: run `deploy.sh <component> "
-                        "<bump> --prepare`, which stops before any tag, and hand them `deploy.sh ship <component>`")
+            return deny(" ".join(argv[j:]), "push the release tags: run `deploy.sh all <bump> --prepare`, which stops "
+                        "before any tag, and the `release-cut` lane dispatches the workflow that pushes them")
     return None
 
 

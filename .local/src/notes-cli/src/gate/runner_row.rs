@@ -78,7 +78,7 @@ mod tests {
     use super::*;
 
     const RED: &str = "- [ ] fix(test): a.b red on several branches at once #high #size/s";
-    const PREPARE: &str = "- [ ] run(release): prepare game v1.2.0: open and land its release PR from develop to main, up to the owner's ship command; main is at 1.1.0 #size/s";
+    const PREPARE: &str = "- [ ] run(release): prepare game v1.2.0: open and land its release PR from develop to main; main is at 1.1.0 #size/s";
 
     #[test]
     fn a_runner_files_only_its_own_row() {

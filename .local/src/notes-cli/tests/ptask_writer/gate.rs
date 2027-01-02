@@ -490,7 +490,7 @@ fn a_gated_board_takes_the_persons_ci_row_and_shepherds_shared_red_row() {
 }
 
 /// release-cut's row for its release PR, as `prepare_row` (fleet release_cut/cut.rs) words it.
-const PREPARE: &str = "run(release): prepare game v1.2.0: open and land its release PR from develop to main, up to the owner's ship command; main is at 1.1.0 #size/s";
+const PREPARE: &str = "run(release): prepare game v1.2.0: open and land its release PR from develop to main; main is at 1.1.0 #size/s";
 
 /// release-cut's one row per version passes on the direct door from release-cut alone, and under
 /// no other release title.
