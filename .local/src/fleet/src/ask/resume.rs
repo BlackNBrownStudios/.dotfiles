@@ -856,7 +856,7 @@ mod tests {
         assert_eq!(exit_of(Ok(ExitStatus::from_raw(9))), 137);
         assert_eq!(
             exit_of(Err(std::io::Error::other("no such program"))),
-            crate::ask::sys::EX_NO_RUN
+            crate::child::EX_NO_RUN
         );
     }
 }
