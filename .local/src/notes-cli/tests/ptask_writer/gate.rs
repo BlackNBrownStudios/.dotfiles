@@ -515,7 +515,11 @@ fn a_gated_board_takes_release_cuts_release_pr_row_from_release_cut_alone() {
         )
     };
     for (env, row) in [
-        (vec![HAND, TRIAGE_OFF], PREPARE),
+        // A session's title is held to 80 chars first, so its copy is a short one.
+        (
+            vec![HAND, TRIAGE_OFF],
+            "run(release): prepare game v1.2.0: open and land its release PR #size/s",
+        ),
         (runner("release-window"), PREPARE),
         (runner("shepherd"), PREPARE),
         (
