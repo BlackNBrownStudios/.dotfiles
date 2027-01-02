@@ -15,6 +15,7 @@ use std::fs;
 use std::io::Read;
 
 /// How long a task sits in the backlog before `notes today` returns it to Focus.
+// limit(order): the longest a row waits behind Focus; then it returns there
 pub const MAX_DAYS: i64 = 90;
 
 /// The description line a new backlog file is created with.

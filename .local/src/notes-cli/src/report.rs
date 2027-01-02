@@ -42,6 +42,7 @@ pub const ARCHIVE: &str = "archive";
 /// A refs day folder stays live this many days, then [`archive_past`] moves it.
 pub const REFS_LIVE_DAYS: i64 = 7;
 /// A summary is at most this many lines: it is what the inbox page and the Reports tab show.
+// limit(size): one summary on the inbox page; no work waits on it
 const MAX_SUMMARY_LINES: usize = 5;
 /// An unread report stays in the stream this many days, then drops to the archive.
 pub const STREAM_DAYS: i64 = 7;
