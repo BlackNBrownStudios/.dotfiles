@@ -259,6 +259,8 @@ pub struct Paths {
     pub paged: PathBuf,
     /// The fleet state document the fingerprint reads (`FLEET_STATE_FILE`).
     pub state: PathBuf,
+    /// agent-ask's store, one file per ask (`agent_core::asks::root`).
+    pub asks: PathBuf,
     /// `<epoch> <fingerprint>` of the last pass that ran to its end, in the `pager` store
     /// beside `paged`: it moves with the lease for the same reason.
     pub stamp: PathBuf,
@@ -287,24 +289,55 @@ impl Paths {
             paged: dir.join(PAGED),
             stamp: dir.join(STAMP),
             state: crate::boards::fleet_state(),
+            asks: agent_core::asks::root(),
         })
     }
 }
 
-/// What of the fleet state document decides the NEEDS list cheaply: every open ask and every
-/// session in the NEEDS bucket. The document is rewritten each pass with a new clock, so the
-/// whole of it never matches; these two parts match until someone asks or waits.
-pub fn fingerprint(state: &serde_json::Value) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    state["asks"].to_string().hash(&mut h);
-    let waiting = (state["sessions"].as_array().into_iter().flatten())
+/// One line per ask file under `root` (`<project>/<id>.md`): its path, modified time and size,
+/// so a filed, answered, parked or dropped ask moves it. The fleet state file carries no asks
+/// (`boards::state` joins them in memory), so they are read where they live.
+pub fn asks_signature(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let dirs = std::fs::read_dir(root).into_iter().flatten().flatten();
+    for d in dirs {
+        let files = std::fs::read_dir(d.path()).into_iter().flatten().flatten();
+        for f in files.filter(|f| f.path().extension().is_some_and(|e| e == "md")) {
+            if let Ok(m) = f.metadata() {
+                let at = m.modified().ok().and_then(|t| {
+                    t.duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .map(|d| d.as_nanos())
+                });
+                out.push(format!("{}|{:?}|{}", f.path().display(), at, m.len()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// What decides the NEEDS list cheaply: the ask files (`asks_signature`) and every session in
+/// the state document's NEEDS bucket. The document is rewritten each pass with a new clock, so
+/// the whole of it never matches. FNV-1a, because the value is stored and a std hasher may change
+/// between toolchains.
+pub fn fingerprint(state: &serde_json::Value, asks: &[String]) -> String {
+    let mut waiting: Vec<String> = (state["sessions"].as_array().into_iter().flatten())
         .filter(|s| s["bucket"] == "NEEDS")
-        .map(|s| format!("{}|{}", s["target"], s["reason"]));
-    let mut waiting: Vec<String> = waiting.collect();
+        .map(|s| format!("{}|{}", s["target"], s["reason"]))
+        .collect();
     waiting.sort();
-    waiting.hash(&mut h);
-    format!("{:016x}", h.finish())
+    let mut h: u64 = 0xcbf29ce484222325;
+    for line in asks
+        .iter()
+        .chain(std::iter::once(&"--".to_string()))
+        .chain(&waiting)
+    {
+        for b in line.bytes().chain(std::iter::once(b'\n')) {
+            h = (h ^ u64::from(b)).wrapping_mul(0x100000001b3);
+        }
+    }
+    format!("{h:016x}")
 }
 
 /// Whether a pass is due: the stamp is missing or unreadable, the fingerprint moved, or the
@@ -344,13 +377,16 @@ pub fn is_due(p: &Paths, now: i64) -> bool {
 /// Record that a pass over the document fingerprinted `fp` ran to its end. Taken before the
 /// pass reads, so a change during it is due again.
 pub fn stamp(p: &Paths, fp: &str, now: i64) -> std::io::Result<()> {
+    if let Some(dir) = p.stamp.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     std::fs::write(&p.stamp, format!("{now} {fp}\n"))
 }
 
 /// The fingerprint of the document now, for `stamp`; None when it cannot be read.
 pub fn current_fingerprint(p: &Paths) -> Option<String> {
     let state = serde_json::from_str(&std::fs::read_to_string(&p.state).ok()?).ok()?;
-    Some(fingerprint(&state))
+    Some(fingerprint(&state, &asks_signature(&p.asks)))
 }
 
 /// Decide and send. A missing paged file or ledger is empty; one that cannot be read is an
@@ -763,6 +799,7 @@ mod tests {
             ledger: dir.join("log"),
             paged: dir.join("state/needs-paged"),
             state: dir.join("state.json"),
+            asks: dir.join("asks"),
             stamp: dir.join("state/needs-stamp"),
         }
     }
@@ -908,21 +945,25 @@ mod tests {
 
     #[test]
     fn a_pass_is_due_only_when_the_asks_or_waiting_sessions_moved_or_the_stamp_is_old() {
-        let doc = |asks: &str, bucket: &str, clock: i64| {
+        let doc = |bucket: &str, clock: i64| {
             serde_json::json!({
                 "generated_epoch": clock,
-                "asks": [{"id": asks}],
                 "sessions": [{"target": "s:1", "reason": "r", "bucket": bucket}],
             })
         };
-        let fp = fingerprint(&doc("a1", "NEEDS", 1));
+        let none: Vec<String> = Vec::new();
+        let fp = fingerprint(&doc("NEEDS", 1), &none);
         assert_eq!(
             fp,
-            fingerprint(&doc("a1", "NEEDS", 2)),
+            fingerprint(&doc("NEEDS", 2), &none),
             "a new clock alone moves nothing"
         );
-        assert_ne!(fp, fingerprint(&doc("a2", "NEEDS", 1)));
-        assert_ne!(fp, fingerprint(&doc("a1", "WORKING", 1)));
+        assert_ne!(fp, fingerprint(&doc("WORKING", 1), &none));
+        assert_ne!(
+            fp,
+            fingerprint(&doc("NEEDS", 1), &["a|1|2".to_string()]),
+            "an ask moves it"
+        );
         let c = cfg();
         let stamp = format!("1000 {fp}");
         assert!(
@@ -939,17 +980,17 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_state_document_is_due_and_a_stamp_skips_the_next_pass() {
+    fn a_filed_ask_file_makes_the_next_pass_due_and_a_stamp_skips_a_quiet_one() {
         let p = paths("due");
         assert!(is_due(&p, 0), "no document: read it");
-        let doc = serde_json::json!({"asks": [], "sessions": []});
-        std::fs::write(&p.state, doc.to_string()).unwrap();
+        // The document on disk carries sessions only, as the fleet-state writer leaves it.
+        std::fs::write(&p.state, r#"{"sessions":[]}"#).unwrap();
         assert!(is_due(&p, 0), "no stamp yet");
         let fp = current_fingerprint(&p).unwrap();
-        std::fs::create_dir_all(p.stamp.parent().unwrap()).unwrap();
         stamp(&p, &fp, 0).unwrap();
-        assert!(!is_due(&p, 60));
-        std::fs::write(&p.state, r#"{"asks":[{"id":"x"}],"sessions":[]}"#).unwrap();
-        assert!(is_due(&p, 60), "a new ask is due");
+        assert!(!is_due(&p, 60), "nothing moved");
+        std::fs::create_dir_all(p.asks.join("dotfiles")).unwrap();
+        std::fs::write(p.asks.join("dotfiles/a1.md"), "question").unwrap();
+        assert!(is_due(&p, 60), "a filed ask is due on the next pass");
     }
 }
