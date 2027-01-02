@@ -16,7 +16,7 @@ The full usage is `.local/src/fleet/src/settings_cli/usage.txt`. The common call
 settings [--group pace] [--json]                          # every key: value in force, source, default, range (--json adds schedule and why)
 kblab setting show pace.WAKE_SETTLE_MIN                   # the value in force; exit 1 when it cannot be read
 kblab setting set pace.PACE_SLACK_PCT 20 --for 4h         # a window from now (<n>m, <n>h, <n>d; or --from/--until T)
-kblab setting set pace.PACE_SLACK_PCT 15                  # a standing override, in place of the last one
+kblab setting set pace.PACE_SLACK_PCT 15                  # a standing override
 kblab setting end pace.PACE_SLACK_PCT [@<from>]           # end the standing override, or the window starting then
 settings history [KEY]                                    # every set and end, with who made it
 settings stale                                            # stale standing overrides and overrides of dropped keys; exit 1 when one exists
@@ -24,7 +24,7 @@ settings why dispatch.MAX_LOAD                            # the comment block ab
 settings promote KEY [--dry-run]                          # make the standing override the default, by PR
 ```
 
-A `raise_needs_end` key takes a value above its default only with `--for` or `--until`. Times are what the fleet's one time reader takes (`epoch_of`, `.local/src/fleet-base/src/clock.rs`). A window lasts at most the registry's `window_max_days` (7), and two windows of one key may not overlap. Ending a window in force ends it now; ending one that has not started removes it.
+A `raise_needs_end` key takes a value above its default only with `--for` or `--until`. A window lasts at most the registry's `window_max_days` (7), and two windows of one key may not overlap.
 
 ## The registry
 
@@ -41,21 +41,27 @@ Each row of `settings.json` names a key and how to check a value for it:
 | `who`, `rule` | `human` or `any` (see "Who may set a key"); the `rules.jsonl` row that says why |
 | `reason`, `file` | a `locked` row only, which has no `conf`, `default`, `who` or bounds |
 
-A new setting is a registry row by PR to the private repo, plus its conf line where it has one. The public CI reads a byte-identical copy, `tests/fixtures/settings/settings.json`, so a registry change is two PRs, the public fixture's first, since the private CI compares against public main (through Forgejo's pull mirror; dotfiles-land covers a lagging one). With two pairs in flight, the second private PR merges the first's branch. `tests/unit/settings_registry.bats` checks each row and default, and (with `SETTINGS_PRIVATE_REPO`) that the two copies match.
+A new setting is a registry row by PR to the private repo, plus its conf line where it has one. The public CI reads a byte-identical copy, `tests/fixtures/settings/settings.json`, so a registry change is two PRs, the public fixture's first, since the private CI compares against public main (a lagging mirror: dotfiles-land). With two pairs in flight, the second private PR merges the first's branch. `tests/unit/settings_registry.bats` checks each row and default, and (with `SETTINGS_PRIVATE_REPO`) that the two copies match.
 
 ## Who may set a key
 
-Only the human sets or ends a `who: human` key, on agent-web's Settings page; an agent asks with `kblab ask add`. Such a key bounds the fleet itself (pace, the load cap, runner budgets, the judge's bars); the rest are `who: any`. The `rules.jsonl` rows `settings-who-human` and `settings-who-any` carry the rule.
+Only the human sets a `who: human` key, on agent-web's Settings page; an agent asks with `kblab ask add`. Such a key bounds the fleet itself (pace, the load cap, runner budgets, the judge's bars); the rest are `who: any`. The `rules.jsonl` rows `settings-who-human` and `settings-who-any` carry the rule.
 
 An ask names the set per option, `kblab ask add --options 'on=...|off=...' --set 'KEY=VALUE|'`, and the human's answer applies the picked option (`setting` in `.local/src/fleet/src/ask/answer.rs`), its `by` reading `agent-web (ask <id>)`; a refused set leaves the ask pending. Post refuses a `--check` on a `who: human` key with no `--set` for it. Only the human's own answer on a pending ask applies a set: the judge, an agent, a standing order, a relayed answer or a pick in chat applies nothing, so the session gives the human the `kblab setting set` command.
 
-`set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) refuse a caller with an `AGENT_ENV` variable set (a shell that inherited one too) or an agent CLI above it in the process tree (`agent_core::caller::current`), and one that tree does not show (a sandbox, a Mac), and log op `refused`. agent-web has neither, so its clicks pass, unless an agent session started it. An unattended run with no agent above it (a unit, a dispatched deploy step) may `end` such a key, as a promote's `After deploy: settings end` does, but not `set` or `promote` one; agent-land's `deploy-cmd` gate refuses a PR whose `After deploy:` line would. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
+`Settings::refusal` (`.local/src/agent-core/src/settings/ops.rs`) checks the caller of a `set`, `end` or `promote` on a `who: human` key, and logs op `refused`:
+
+- refused all three: an agent session (an `AGENT_ENV` variable set, or an agent CLI above it by `agent_core::caller::current`), and a caller the process tree does not show (a sandbox, a Mac);
+- may only `end`: an unattended run (a unit, a deploy step). agent-land's `deploy-cmd` gate refuses an `After deploy:` line that sets or promotes one;
+- may do all three: a terminal and agent-web, unless an agent session started it.
+
+Any caller may end a malformed row, but not a well-formed window beside it.
 
 A locked key is refused to everyone: `kblab setting show` prints nothing for it, an override row of it is ignored, and changing one is a PR to its `file`.
 
 ## Coverage
 
-A switch needs no registry row: a runner's budget and tunables are lines of its conf, the KPI bars and the buzz budget lines of `kpi-thresholds`, hooks and source caps their own files, each changed by a PR (ar-11759); a runner's on/off is the implicit switch in Runners below. `tests/unit/settings_registry.bats` fails on a `runner.`, `notify.` or `kpi.` row. The `pending` list is empty and goes with the rest of the override layer (ar-11762).
+A switch needs no registry row: a runner's budget and tunables are lines of its conf, the KPI bars and the buzz budget lines of `kpi-thresholds`, hooks and source caps their own files, each changed by a PR (ar-11759); a runner's on/off is the implicit switch in Runners below. `tests/unit/settings_registry.bats` fails on a `runner.`, `notify.` or `kpi.` row.
 
 ## Hard-coded policy lint
 
@@ -67,7 +73,7 @@ Hooks, guards and stop scripts have no rows: each always runs, and a change is a
 
 ## Readers
 
-One reader, `agent_core::settings`: the fleet tools, both hubs and `notes inbox-triage` read it in process, and shell calls the `agent-core settings` verbs (`.local/src/fleet/src/core_cli/settings.rs`), so shell and Rust cannot read a key two ways. Nothing is cached, and without `agent-core` on PATH the call exits 127. The conf paths a script sets (`_SETTINGS_ENVS` of `agent-core settings shell`) are exported so the verb sees them.
+One reader, `agent_core::settings`: the fleet tools, both hubs and `notes inbox-triage` read it in process, and shell calls the `agent-core settings` verbs (`.local/src/fleet/src/core_cli/settings.rs`). Nothing is cached, and without `agent-core` on PATH the call exits 127. The conf paths a script sets (`_SETTINGS_ENVS` of `agent-core settings shell`) are exported so the verb sees them.
 
 ## Runners
 
@@ -148,7 +154,7 @@ The feature flags of the apps we run are not registry keys: their home is `apps/
 | --- | --- | --- |
 | A reader exits 1 naming a row "in ~/.agent/settings/overrides is not key\|value\|from\|until\|by" | a hand edit left a malformed row, which stops its readers (fleet-dispatch exits 78) | `kblab setting end KEY` |
 | `kblab setting set` says "the process tree does not show who runs this" | a sandbox or a Mac | agent-web's Settings page, or a terminal on a Linux fleet machine |
-| `kblab setting set` says "this is an unattended run", or agent-land "changes KEY, a who: human key" | a unit or an `After deploy:` line sets a human key | `kblab ask add --set`; a step may only end one |
+| `kblab setting set` says "this is an unattended run", or agent-land "changes KEY, a who: human key" | a unit or an `After deploy:` line sets a human key | `kblab ask add --set` |
 | `kblab setting set` says "KEY is who: human, and this is an agent session" | an agent session tried a human key | `kblab ask add`; a key agents keep needing may become `who: any` by PR |
 | `kblab setting set` says "KEY above its default of N needs an end" | the row has `raise_needs_end` | add `--for` or `--until`; a lasting change is a PR to the default |
 | A reader exits 1 with "cannot read the settings registry ..." | the private repo is not stowed | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |
