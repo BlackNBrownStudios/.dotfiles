@@ -61,19 +61,23 @@ fn shown(g: &Gathered, q: &Q, now: i64) -> Value {
     json!({ "page": page, "counts": g.counts, "table": table })
 }
 
-/// `actions::window` over the kept queue list (`queue::Cache::items`), so only the ledgers are
+/// `actions::window` over the kept list of every item (`queue::Cache::ever`), so only the ledgers are
 /// read, each Sentinel trip triaged against `reds` (the Alerts tab's cached read). The whole
 /// window, not `gather`'s first `MAX_ACTIONS`: `shown` pages it, so the pager reaches its end.
 fn read(
     span: i64,
-    (items, err): (Vec<hub_core::queue::Item>, Option<String>),
+    items: &Result<Vec<hub_core::queue::Item>, String>,
     reds: Result<Vec<Red>, String>,
 ) -> Gathered {
     let now = agent_core::now();
-    let mut g = actions::window(&actions::Paths::from_env(), now - span, &items);
+    let (items, err) = match items {
+        Ok(items) => (items.as_slice(), None),
+        Err(e) => (&[][..], Some(format!("agent-queue list: {e}"))),
+    };
+    let mut g = actions::window(&actions::Paths::from_env(), now - span, items);
     g.errors
         .extend(err.map(|e| hub_core::display::Shown::note(&e)));
-    actions::triaged(&mut g, Some(reds), &items);
+    actions::triaged(&mut g, Some(reds), items);
     g
 }
 
@@ -102,12 +106,13 @@ impl Cache {
     }
 }
 
-/// `hours` of actions (a day when None) over the kept queue list; `warm::rest` fills the day at start.
+/// `hours` of actions (a day when None) over the kept list of every item, since a window crosses
+/// midnight and the day's list holds only today's finished ones; `warm::rest` fills the day at start.
 pub async fn kept(s: &Shared, hours: Option<i64>) -> Arc<Gathered> {
-    let items = s.queue.items().await;
+    let items = s.queue.ever().await;
     let reds = actions::all_reds(s.alerts.reds().await);
     s.actions
-        .gathered(window(hours), move |span| read(span, items, reds))
+        .gathered(window(hours), move |span| read(span, &items, reds))
         .await
 }
 

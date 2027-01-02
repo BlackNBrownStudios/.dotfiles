@@ -32,6 +32,7 @@ use crate::jobs::read_or_empty;
 use crate::links::{Kind, Link};
 use crate::queue::Item;
 use crate::reds::{Red, Reds, Route};
+use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 
 /// Actions sent to a caller, newest first. `Gathered::counts` still counts the whole window.
@@ -241,13 +242,23 @@ pub fn queue_items() -> (Vec<Item>, Option<String>) {
     }
 }
 
+/// The queue items a window from `since` joins to: every active one and each finished on the local
+/// day of `since` or later. `queue_items` holds only today's finished ones, so a day's window read
+/// after midnight lost the evening's.
+pub fn items_since(runner: &dyn Runner, since: i64) -> Result<Vec<Item>, String> {
+    let day = fleet_base::clock::local_day(since);
+    crate::queue::list_since(runner, "all", &day).map_err(|e| format!("agent-queue list: {e}"))
+}
+
 /// `gather` over this host's ledgers and live queue, each Sentinel trip triaged: what Log's
 /// Actions section shows on both surfaces. `reds` is `fleet-bench reds` (open and settled) when
 /// the surface already holds it fresh for its Alerts tab, so it runs once for both; `None` reads it.
 pub fn read(since: i64, reds: Option<Result<Vec<Red>, String>>) -> Gathered {
-    let (items, err) = queue_items();
+    let got = items_since(&crate::session_actions::System, since);
+    let err = got.as_ref().err().map(|e| Shown::note(e));
+    let items = got.unwrap_or_default();
     let mut g = gather(&Paths::from_env(), since, &items);
-    g.errors.extend(err.map(|e| Shown::note(&e)));
+    g.errors.extend(err);
     triaged(&mut g, reds, &items);
     g
 }

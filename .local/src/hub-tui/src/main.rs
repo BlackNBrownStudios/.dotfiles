@@ -370,15 +370,20 @@ fn actions(args: Vec<String>) -> i32 {
         }
     }
     let since = since.unwrap_or_else(|| die(USAGE));
-    let (items, err) = hub_core::actions::queue_items();
+    let sys = hub_core::session_actions::System;
+    let got = hub_core::actions::items_since(&sys, since);
+    let err = got
+        .as_ref()
+        .err()
+        .map(|e| hub_core::display::Shown::note(e));
+    let items = got.unwrap_or_default();
     let paths = hub_core::actions::Paths::from_env();
     let mut g = if records {
         hub_core::actions::window(&paths, since, &items)
     } else {
         hub_core::actions::gather(&paths, since, &items)
     };
-    g.errors
-        .extend(err.map(|e| hub_core::display::Shown::note(&e)));
+    g.errors.extend(err);
     if records {
         // Each action as its ledger wrote it (`Action::record`): comms-lint's fleet-log channel
         // grades the writer's own words, not the page's cleaned line.
