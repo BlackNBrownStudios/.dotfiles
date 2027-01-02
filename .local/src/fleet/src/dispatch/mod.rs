@@ -45,6 +45,7 @@ pub mod kick;
 pub mod ladder;
 pub mod landed;
 pub mod lanepick;
+mod lateconflict;
 pub mod launch;
 pub mod ledgers;
 pub mod live;

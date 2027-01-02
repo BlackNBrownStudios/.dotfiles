@@ -30,6 +30,7 @@ use super::board::{item_ask, item_cause};
 use super::closers::pr_line;
 use super::headless::{headless_land, Held, Land};
 use super::key_text;
+use super::lateconflict;
 use super::marks::set;
 use super::mergeask::{approved_at, human_merges_pr, merge_ask, pr_open_at_filing, short};
 use super::op::{item, line, Ops};
@@ -123,7 +124,8 @@ pub(super) struct Pr<'a> {
 
 /// The owner a parked PR gets: who (fix or land), the verb its note says, its color, the tries stamp's
 /// tail, and the requeue's cause on the run's outcome (a green PR's lander merges the run's diff
-/// unchanged, so that run is filed unrated, land; a red or conflicting one rates as redo).
+/// unchanged, so that run is filed unrated, land; a red one rates as redo, and a conflicting one by when it
+/// conflicted, lateconflict.rs, asked as the item is requeued).
 struct Owner {
     owner: &'static str,
     verb: &'static str,
@@ -352,7 +354,7 @@ fn give(
         }
     }
     let n = tries + 1;
-    requeue(slug, it, o, (n, fix), head, clear)?;
+    requeue(p, it, o, (n, fix), clear)?;
     logline(&format!(
         "reaped {}: queue item {slug} requeued for {}, PR {pr} {} at {h} (try {n} of {fix})",
         r.session, o.verb, o.color
@@ -440,14 +442,19 @@ pub(super) fn fix_tries(who: &str) -> Option<i64> {
 /// oneshot, then moved to queued/ (--if review). A tier-3 lander runs on claude: agent-land's Review line
 /// comes from /code-review high, which a headless harness cannot run.
 fn requeue(
-    slug: &str,
+    p: &Pr,
     it: &Value,
     o: &Owner,
     (n, fix): (i64, i64),
-    head: &str,
     mut clear: Vec<String>,
 ) -> Option<()> {
+    let (slug, head) = (p.slug, p.head);
     let pr = key_text(it, "pr");
+    // Before the item is written: it may wait on a fetch.
+    let cause = match o.cause {
+        "conflict" => lateconflict::cause(slug, it, head, p.ci),
+        c => c,
+    };
     let cleanup = fleet_base::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
     if o.owner == "land" && super::reads::item_tier(it, &cleanup) == 3 {
         clear.push("agent=claude".into());
@@ -472,7 +479,7 @@ fn requeue(
         return None;
     }
     sys::call_ran(sys::queue(&[
-        "move", slug, "queued", "--cause", o.cause, "--if", "review",
+        "move", slug, "queued", "--cause", cause, "--if", "review",
     ]))
     .ok()
     .then_some(())
