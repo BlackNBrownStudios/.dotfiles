@@ -32,12 +32,12 @@ fn keyed(text: &str) -> bool {
 fn sheet_stamps<'a>(dirs: impl Iterator<Item = &'a str>) -> String {
     dirs.map(|d| {
         std::fs::metadata(std::path::Path::new(d).join("README.md"))
-            .and_then(|m| m.modified())
             .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |t| t.as_nanos())
+            .and_then(|m| Some((m.modified().ok()?, m.len())))
+            .and_then(|(t, len)| Some((t.duration_since(std::time::UNIX_EPOCH).ok()?, len)))
+            .map_or((0, 0), |(t, len)| (t.as_nanos(), len))
     })
-    .map(|n| format!("{n:x}"))
+    .map(|(n, len)| format!("{n:x}.{len:x}"))
     .collect::<Vec<_>>()
     .join(",")
 }
@@ -107,7 +107,7 @@ impl Pass {
             .into_iter()
             .flatten()
             .map(|p| field(p, "dir"));
-        format!("{flag}{}", sheet_stamps(dirs))
+        format!("{flag}\n{}", sheet_stamps(dirs))
     }
 
     /// The projects whose inbox is switched off; None (said) when the switches did not read.
@@ -564,6 +564,12 @@ impl Pass {
     /// Up to PASSES passes, until one changes no switch and leaves nothing over its batch.
     fn passes(&mut self) -> bool {
         let mut ok = true;
+        // The settle check stamps the board's sheets, so the first pass needs the board its last one has.
+        if self.board_v.is_null() {
+            if let Some(b) = self.board(&[]) {
+                self.board_v = b;
+            }
+        }
         for _ in 0..super::env_or("INBOX_TRIAGE_PASSES", PASSES) {
             let before = self.flag_state();
             self.over = false;
@@ -755,7 +761,7 @@ mod tests {
             .unwrap();
         assert_ne!(before, sheet_stamps([dir].into_iter()));
         // NEGATIVE CONTROL: a project with no sheet reads as 0, never an error
-        assert_eq!(sheet_stamps(["/nonexistent-dir"].into_iter()), "0");
+        assert_eq!(sheet_stamps(["/nonexistent-dir"].into_iter()), "0.0");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
