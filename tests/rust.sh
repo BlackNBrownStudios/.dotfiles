@@ -20,7 +20,7 @@
 # one cargo test and one cargo clippy (cargo_runs); fmt takes each member alone.
 CLIPPY="${CLIPPY:-1}"
 # CLIPPY_PER_CRATE=1 runs clippy on each member alone, with only the features it declares. tests.yml sets it on every run but a pull request's.
-CLIPPY_PER_CRATE="${CLIPPY_PER_CRATE:-0}"
+CLIPPY_PER_CRATE=1
 # RUST_TESTS=0 skips cargo test: .githooks/pre-push and the rust job's lint part run only the lint steps.
 RUST_TESTS="${RUST_TESTS:-1}"
 # MAC_CHECK=1 also type-checks the crates for macOS, where the mac-mini builds them: a Linux-only module used with no
