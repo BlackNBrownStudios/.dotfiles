@@ -1158,6 +1158,7 @@ mod tests {
             aid: "a1",
             ask,
             tags: &[],
+            human: false,
         };
         let approval = line("kind: approval\n");
         assert_eq!(failures(&file, "p", "a-1"), Ok((0, false, String::new())));
