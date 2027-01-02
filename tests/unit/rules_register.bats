@@ -21,9 +21,10 @@ setup() {
   printf -- '- Keep it under ten.\n- Never force push.\n' > "$SANDBOX/rules.md"
   # What a rule row's enforced_by points at: a file that exists, so a fixture row has an enforcer.
   export ENF="test:$SANDBOX/rules.md"
-  # --check reads the ledger of dropped clauses beside the register: one settled line.
+  # Both reads take the ledger of dropped clauses beside the register: each fixture rule is settled there, so none is unregistered.
   export RULES_DROPPED="$SANDBOX/dropped.jsonl"
   dropped_row "$SANDBOX/rules.md" 'under ten' judgment 'a reader decides'
+  dropped_row "$SANDBOX/rules.md" 'Never force push' judgment 'a reader decides'
 }
 
 # dropped_row <source> <anchor> <verdict> <reason>: one line of the ledger of dropped clauses.
@@ -787,6 +788,8 @@ ci_repo_base() {
 
 @test "rules --check: a review row removed since the base with its text still loaded needs a ledger line (ar-13473)" {
   export RULES_PROSE_BASELINE="$SANDBOX/prose-baseline" RULES_BASE_REGISTER="$SANDBOX/base.jsonl"
+  rm "$RULES_DROPPED"
+  dropped_row "$SANDBOX/rules.md" 'under ten' judgment 'a reader decides'
   enf_row '"review"'
   row 'under ten' high 'echo 3' 10
   mv "$RULES_REGISTER" "$RULES_BASE_REGISTER"
@@ -816,6 +819,8 @@ ci_repo_base() {
 @test "rules --check: a review row re-anchored on the same rule text was not dropped (ar-13473)" {
   export RULES_PROSE_BASELINE="$SANDBOX/prose-baseline" RULES_BASE_REGISTER="$SANDBOX/base.jsonl"
   echo 'review=1' > "$RULES_PROSE_BASELINE"
+  rm "$RULES_DROPPED"
+  dropped_row "$SANDBOX/rules.md" 'under ten' judgment 'a reader decides'
   enf_row '"review"'
   jq -c '.rule = "never force push"' "$RULES_REGISTER" > "$RULES_BASE_REGISTER"
   jq -c '.anchor = "force push."' "$RULES_BASE_REGISTER" > "$RULES_REGISTER"
@@ -840,11 +845,11 @@ ci_repo_base() {
   enf_row '"review"'
   run "$SUBJECT" rules --check
   assert_failure 1
-  assert_output --partial "prose-only: 2 rule rows name no check but review, and $RULES_PROSE_BASELINE has no review=N line"
+  assert_output --partial "prose-only: 2 rules name no check but review, and $RULES_PROSE_BASELINE has no review=N line"
   printf '# comment\nreview=1\n' > "$RULES_PROSE_BASELINE"
   run "$SUBJECT" rules --check
   assert_failure 1
-  assert_output --partial 'prose-only: 2 rule rows name no check but review, over the baseline 1'
+  assert_output --partial 'prose-only: 2 rules name no check but review, over the baseline 1'
   printf 'review=2\n' > "$RULES_PROSE_BASELINE"
   run "$SUBJECT" rules --check
   assert_success
@@ -854,6 +859,63 @@ ci_repo_base() {
   assert_output --partial "under the baseline 3; lower review= in $RULES_PROSE_BASELINE to 2"
   run "$SUBJECT" rules
   assert_line 'prose_only=2'
+}
+
+@test "rules: an unregistered rule, one with no row and no ledger line, is named and counted until it has either (ar-13502)" {
+  export RULES_PROSE_BASELINE="$SANDBOX/prose-baseline" RULES_GLOBAL_SOURCES="$SANDBOX/global.md"
+  echo 'review=0' > "$RULES_PROSE_BASELINE"
+  printf '# Head\n\nKeep one home per fact.\n\n- Write plain ASCII.\n' > "$SANDBOX/global.md"
+  grow "$SANDBOX/global.md" 'plain ASCII' '{"applies":"all"}'
+  dropped_row "$SANDBOX/global.md" 'one home per fact' judgment 'a reader decides'
+  # NEGATIVE CONTROL: every rule settled reads clean.
+  run "$SUBJECT" rules --check
+  assert_success
+  assert_output ''
+  # A list item in any source, a paragraph in a global file only; a fenced line in neither.
+  printf -- '\nAsk before a new service.\n\n```\n- not a rule\n```\n' >> "$SANDBOX/global.md"
+  printf -- 'Only prose here.\n- Name the cluster first.\n' >> "$SANDBOX/rules.md"
+  local global="unregistered: $SANDBOX/global.md: Ask before a new service.: no register row and no verdict"
+  local item="unregistered: $SANDBOX/rules.md: Name the cluster first.: no register row and no verdict"
+  run "$SUBJECT" rules
+  assert_success
+  assert_line 'prose_only=2'
+  assert_line 'unregistered=2'
+  assert_line --partial "$global"
+  assert_line --partial "$item"
+  refute_output --partial 'not a rule'
+  refute_output --partial 'Only prose here'
+  run "$SUBJECT" rules --check
+  assert_failure 1
+  assert_line --partial 'prose-only: 2 rules name no check but review, over the baseline 0'
+  assert_line --partial "$global"
+  assert_line --partial "$item"
+  # A verdict line settles one, a row that names its check the other.
+  dropped_row "$SANDBOX/rules.md" 'Name the cluster first' judgment 'a reader decides'
+  grow "$SANDBOX/global.md" 'Ask before a new service' '{"applies":"all"}'
+  run "$SUBJECT" rules --check
+  assert_success
+  assert_output ''
+}
+
+@test "gate-guard's Rules register step fails a PR that adds an unregistered rule to its own repo, never one the other repo merged (ar-13502)" {
+  local ci="$SANDBOX/ci" reg src
+  reg="$ci/repo/.config/agentctl/rules.jsonl"
+  mkdir -p "$ci/guard/.local/bin" "${reg%/*}"
+  ln -s "$SUBJECT" "$ci/guard/.local/bin/fleet-bench"
+  git init -q "$ci/guard"
+  echo 'review=2' > "$ci/repo/.config/agentctl/rules-prose-baseline"
+  printf -- '- Never force push\n' | tee "$ci/guard/x.md" > "$ci/repo/x.md"
+  for src in '~/.dotfiles/x.md' '~/.dotfiles-private/x.md'; do enf_row '"review"' "$src"; done
+  cp "$RULES_REGISTER" "$reg"
+  ci_repo_base
+  echo '- Merged by the other repo.' >> "$ci/guard/x.md"
+  ci_register_step
+  assert_success
+  echo '- Added by this PR.' >> "$ci/repo/x.md"
+  ci_register_step
+  assert_failure 1
+  assert_line --partial 'unregistered: ~/.dotfiles-private/x.md: Added by this PR.'
+  refute_output --partial 'Merged by the other repo'
 }
 
 @test "rules --check: a mechanism row that says review is not a prose-only rule row" {
@@ -881,7 +943,8 @@ grow() {
 
 @test "rules --check: a global row names where it applies, and one repo is a layer fault (negative control)" {
   export RULES_GLOBAL_SOURCES="$SANDBOX/global.md"
-  printf -- '- Every session writes plain ASCII only.\n- The ticket CLI is for one repo only.\n- Another global rule for two repos.\n- And one more for everyone.\n' > "$SANDBOX/global.md"
+  printf -- '- Every session writes plain ASCII only.\n- The ticket CLI is for one repo only.\n- Another global rule for two repos.\n' > "$SANDBOX/global.md"
+  dropped_row "$SANDBOX/global.md" 'one repo only' judgment 'a reader decides'
   grow "$SANDBOX/global.md" 'plain ASCII only' '{"applies":"all"}'
   grow "$SANDBOX/global.md" 'Another global rule' '{"applies":["dotfiles","home-config"]}'
   run "$SUBJECT" rules --check
@@ -974,17 +1037,6 @@ real_register() { [ -s "$REAL" ] || skip "no register at $REAL"; }
       or ((.form // (if (.source | test("\\.md$")) then "rule" else "mechanism" end)) == "rule" and (.enforced_by // "") == "")
       or ((.enforced_by // "review") | test("^(review|(test|hook|ci):.+)$") | not)) | .anchor' "$REAL"
   assert_output ''
-}
-
-@test "register: every bullet of policy.md and standards.md has a row" {
-  real_register
-  local f miss=""
-  for f in "$REPO_ROOT/.config/fleet-dispatch/policy.md" "$REPO_ROOT/.local/src/docs/standards.md"; do
-    local anchors="$SANDBOX/anchors"
-    jq -r --arg b "/$(basename "$f")" 'select(.source | endswith($b)) | .anchor' "$REAL" > "$anchors"
-    miss+=$(grep -E '^- ' "$f" | grep -vFf "$anchors" | cut -c1-80)
-  done
-  assert_equal "$miss" ''
 }
 
 @test "register: the text of every rule here is still in its source, and every bounded measure prints a number" {
