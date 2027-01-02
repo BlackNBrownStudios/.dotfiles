@@ -1022,7 +1022,11 @@ fn read_sep(text: &str, n: usize, sep: char) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::fills::tests::pass;
+    use super::super::tests::cfg;
     use super::*;
+    use agent_core::git_fixture::git;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_whitespace_read_trims_collapses_and_gives_the_last_name_the_rest() {
@@ -1123,5 +1127,290 @@ mod tests {
         assert!(in_checkout("/h/.dotfiles", &off));
         assert!(in_checkout("/h/.dotfiles/x", &off));
         assert!(!in_checkout("/h/.dotfiles-private", &off));
+    }
+
+    /// What a test's pass reads beside the row's own cells.
+    #[derive(Default)]
+    struct World<'w> {
+        panel: &'w [Value],
+        off: &'w [String],
+        close_self: &'w str,
+    }
+
+    const NOW: i64 = 100_000;
+
+    /// `f` over a local session's row in `w`, its caches in `s`.
+    fn on_row<T>(s: &Scratch, w: &World, f: impl FnOnce(&mut Row) -> T) -> T {
+        let dir = s.0.to_string_lossy().into_owned();
+        let cfg = Cfg {
+            close_self: w.close_self,
+            ..cfg(pass(&dir, ""), &s.0)
+        };
+        let queue = QueueIndex::index(&[]);
+        let ctx = Ctx {
+            cfg: &cfg,
+            queue: &queue,
+            items: "",
+            panel: w.panel,
+            off: w.off,
+            asks: AskPass::read(&s.0),
+            consent: HashMap::new(),
+            qblind: false,
+            now: NOW,
+            home: "",
+            host: "-".into(),
+        };
+        let mut r = Row::new(&ctx, &cfg.pass, "{}");
+        r.set("host", "-");
+        f(&mut r)
+    }
+
+    fn put(r: &mut Row, cells: &[(&'static str, &str)]) {
+        for &(k, v) in cells {
+            r.set(k, v);
+        }
+    }
+
+    fn got(r: &Row, names: &[&str]) -> String {
+        names.iter().map(|n| r.v(n)).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn only_the_local_session_that_asks_reads_its_finished_gate_as_none() {
+        let s = Scratch::new("row-waits");
+        let w = World {
+            close_self: "s1",
+            ..World::default()
+        };
+        let job = |host: &str, sid: &str| {
+            on_row(&s, &w, |r| {
+                put(
+                    r,
+                    &[
+                        ("host", host),
+                        ("sid", sid),
+                        ("status", "busy"),
+                        ("ojob", "gate"),
+                    ],
+                );
+                r.waits();
+                r.v("ojob").to_string()
+            })
+        };
+        assert_eq!(job("-", "s1"), "none", "no gate of its own runs");
+        assert_eq!(job("-", "s2"), "gate", "another session's job stands");
+        assert_eq!(job("razer", "s1"), "gate", "a worker's row is not this one");
+    }
+
+    #[test]
+    fn a_rows_minutes_count_from_its_last_event_and_its_start_and_it_is_named_by_its_tmux_session()
+    {
+        let s = Scratch::new("row-minutes");
+        on_row(&s, &World::default(), |r| {
+            put(
+                r,
+                &[
+                    ("status", "busy"),
+                    ("since", "99400"),
+                    ("started", "96400"),
+                    ("target", "hub/dotfiles:3"),
+                ],
+            );
+            r.waits();
+            assert_eq!(
+                got(r, &["idle", "age", "tsess", "me"]),
+                "10 60 dotfiles hub:dotfiles"
+            );
+        });
+        assert_eq!(age_min("100", 700), "10");
+        assert_eq!(age_min("", 700), "-");
+        assert_eq!(age_min("10x", 700), "-");
+        assert_eq!(tmux_session("h@hub/dotfiles:3"), "dotfiles");
+    }
+
+    #[test]
+    fn a_deployed_checkout_off_its_branch_holds_no_work_of_a_local_session_there() {
+        const WORK: [&str; 8] = ["ahead", "pr", "state", "ci", "oid", "inpr", "draft", "held"];
+        let s = Scratch::new("row-off");
+        let off = ["/srv/dots".to_string()];
+        let w = World {
+            off: &off,
+            ..World::default()
+        };
+        let left = |cells: &[(&'static str, &str)]| {
+            on_row(&s, &w, |r| {
+                put(
+                    r,
+                    &[
+                        ("g", "1"),
+                        ("cwd", "/srv/dots/sub"),
+                        ("ahead", "9"),
+                        ("pr", "7"),
+                        ("state", "OPEN"),
+                        ("ci", "FAIL"),
+                        ("oid", "abc"),
+                        ("inpr", "0"),
+                        ("draft", "1"),
+                        ("held", "feat"),
+                    ],
+                );
+                put(r, cells);
+                r.drop_not_here();
+                got(r, &WORK)
+            })
+        };
+        let all = "9 7 OPEN FAIL abc 0 1 feat";
+        assert_eq!(left(&[]), "0 - - - - 1 0 -");
+        assert_eq!(left(&[("cwd", "/srv/dots2")]), all);
+        assert_eq!(
+            left(&[("host", "razer")]),
+            all,
+            "a worker's path is its own"
+        );
+        assert_eq!(left(&[("g", "0")]), all);
+    }
+
+    #[test]
+    fn a_failed_validate_drops_its_open_pr_and_a_running_review_drops_only_the_conflict() {
+        let s = Scratch::new("row-validate");
+        let left = |qrow: &str, inpr: &str| {
+            on_row(&s, &World::default(), |r| {
+                put(
+                    r,
+                    &[
+                        ("g", "1"),
+                        ("cwd", "/w/a"),
+                        ("islugs", "v"),
+                        ("ahead", "2"),
+                        ("pr", "9"),
+                        ("state", "OPEN"),
+                        ("ci", "PASS"),
+                        ("oid", "abc"),
+                        ("inpr", inpr),
+                        ("draft", "1"),
+                        ("held", "feat"),
+                        ("conflicts", "yes"),
+                    ],
+                );
+                r.qrow = qrow.into();
+                r.drop_not_here();
+                got(
+                    r,
+                    &[
+                        "ahead",
+                        "pr",
+                        "state",
+                        "ci",
+                        "oid",
+                        "draft",
+                        "held",
+                        "conflicts",
+                    ],
+                )
+            })
+        };
+        let failed = r#"{"slug":"v","tags":"validate","verdict":"fail","review_pr":"o/r#9"}"#;
+        assert_eq!(left(failed, "1"), "0 - - - - 0 - yes");
+        assert_eq!(
+            left(failed, "0"),
+            "2 - - - - 0 - yes",
+            "commits the PR lacks are this session's"
+        );
+        let reviews = r#"{"slug":"v","tags":"validate","review_pr":"o/r#9"}"#;
+        assert_eq!(left(reviews, "1"), "2 9 OPEN PASS abc 1 feat -");
+        let other = r#"{"slug":"v","tags":"validate","review_pr":"o/r#8"}"#;
+        assert_eq!(left(other, "1"), "2 9 OPEN PASS abc 1 feat yes");
+    }
+
+    #[test]
+    fn work_left_with_a_moved_item_is_handed_on_only_when_it_is_clean_ahead_and_in_no_pr() {
+        let s = Scratch::new("row-handed");
+        let repo = s.0.join("repo");
+        git(&s.0, &["init", "-q", "-b", "main", "repo"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        let sha = git(&repo, &["rev-parse", "HEAD"]);
+        let cwd = repo.to_string_lossy().into_owned();
+        let qrow = format!(r#"{{"slug":"a","salvage":"b@{}"}}"#, sha.trim());
+        let handed = |cells: &[(&'static str, &str)]| {
+            on_row(&s, &World::default(), |r| {
+                put(
+                    r,
+                    &[
+                        ("irel", "moved"),
+                        ("islug", "a"),
+                        ("cwd", cwd.as_str()),
+                        ("dirty", "0"),
+                        ("ahead", "1"),
+                        ("pr", "-"),
+                    ],
+                );
+                put(r, cells);
+                r.qrow.clone_from(&qrow);
+                r.handed_on()
+            })
+        };
+        assert!(handed(&[]));
+        for (k, v) in [
+            ("irel", "own"),
+            ("dirty", "2"),
+            ("ahead", "0"),
+            ("ahead", "-"),
+            ("pr", "7"),
+        ] {
+            assert!(!handed(&[(k, v)]), "{k} {v}");
+        }
+    }
+
+    #[test]
+    fn branch_ci_is_read_only_in_a_checkout_on_a_branch_off_the_default_one() {
+        let s = Scratch::new("row-activity");
+        git(&s.0, &["init", "-q", "repo"]);
+        let gd = s.0.join("repo").to_string_lossy().into_owned();
+        let read = |g: &str, branch: &str, gd: &str| {
+            on_row(&s, &World::default(), |r| {
+                put(
+                    r,
+                    &[
+                        ("status", "parked"),
+                        ("g", g),
+                        ("branch", branch),
+                        ("gd", gd),
+                    ],
+                );
+                r.activity();
+                assert_eq!(r.v("act"), "parked");
+                r.v("act_dir").to_string()
+            })
+        };
+        assert_eq!(read("1", "topic", &gd), gd);
+        assert_eq!(read("1", "main", &gd), "-", "the default branch");
+        assert_eq!(read("1", "-", &gd), "-", "no branch");
+        assert_eq!(read("1", "topic", "-"), "-", "no checkout");
+        assert_eq!(read("0", "topic", &gd), "-", "not git");
+    }
+
+    #[test]
+    fn a_plan_is_another_sessions_when_a_different_local_session_in_the_same_cwd_has_it() {
+        let panel: Vec<Value> = [
+            r#"{"cwd":"/w","session_id":"b","host":"-","plan_file":"b.md"}"#,
+            r#"{"cwd":"/w","session_id":"c","plan_file":"c.md"}"#,
+            r#"{"cwd":"/w","session_id":"a","plan_file":"mine.md"}"#,
+            r#"{"cwd":"/x","session_id":"d","plan_file":"elsewhere.md"}"#,
+            r#"{"cwd":"/w","session_id":"e","host":"razer","plan_file":"worker.md"}"#,
+            r#"{"cwd":"/w","session_id":"f","plan_file":null}"#,
+        ]
+        .iter()
+        .filter_map(|l| json::parse(l))
+        .collect();
+        assert_eq!(panel.len(), 6);
+        assert_eq!(other_plans(&panel, "/w", "a"), "b.md\nc.md");
+    }
+
+    #[test]
+    fn the_edited_files_are_one_a_line_and_none_is_empty() {
+        let of = |t: &str| edited_of(&json::parse(t).unwrap());
+        assert_eq!(of(r#"{"edited_files":["/a","/b c"]}"#), "/a\n/b c");
+        assert_eq!(of(r#"{"edited_files":null}"#), "");
+        assert_eq!(of("{}"), "");
     }
 }

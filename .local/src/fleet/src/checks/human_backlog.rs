@@ -11,7 +11,7 @@
 //! answered is not counted again. Exit 0 within both bounds, 1 over one, 2 with `unreadable: ...` when a
 //! count cannot be read.
 
-use crate::bench::native::conf::fix_since;
+use crate::fix_since;
 use agent_core::asks::{self, Ask, Scope};
 use fleet_base::clock;
 use fleet_base::json;

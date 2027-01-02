@@ -4,7 +4,8 @@
 //! asked for off the queue (`agent-queue human-work`). An ask that carries `set:` is the human's
 //! too, since only their answer applies it.
 
-use super::sys::{self, Env, Opt};
+use super::sys::{self, Env};
+use crate::child::{self, Opt};
 use agent_core::asks::Ask;
 use std::path::Path;
 
@@ -44,7 +45,7 @@ fn cancel_by(queue_cmd: &str, root: &Path, file: &Path, answer: Option<&str>) ->
         more.extend(["--answer", a]);
     }
     let root = root.to_string_lossy();
-    let r = sys::run(
+    let r = child::run(
         &sys::with(queue_cmd, &more),
         &Opt {
             quiet: true,

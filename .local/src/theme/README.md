@@ -127,9 +127,7 @@ systemctl --user disable --now theme-day.timer theme-night.timer
 ```
 .local/src/theme/
 ├── theme-switch          # the switcher (symlinked into ~/.local/bin/)
-├── palettes/             # <name>.sh - sourceable color variables
-│   ├── jackie-brown.sh
-│   └── tokyonight.sh
+├── palettes/             # <name>.sh - sourceable color variables, one per theme
 ├── templates/            # full-file replacements per tool
 │   ├── kitty/<name>.conf
 │   └── waybar/<name>.css

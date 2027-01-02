@@ -3,11 +3,12 @@
 //! (the human's, from agent-web). Each op
 //! returns what it printed on stdout and its exit; what the bash printed on stderr goes to stderr.
 
-use super::sys::{self, fm_drop, fm_set, Env, Opt};
+use super::sys::{self, fm_drop, fm_set, Env};
 use super::{
     answer, board, check, consent, delay, err, floor, judge, learn, list, prs, relay, route,
     session, Say,
 };
+use crate::child::{self, Opt};
 use crate::store::set;
 use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
@@ -72,7 +73,7 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
             let exe = fleet_base::checkout::own_exe()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| "agent-ask".into());
-            sys::run(
+            child::run(
                 &[&exe, "store", "judge", "--", &id],
                 &Opt {
                     quiet: true,
@@ -182,7 +183,7 @@ pub fn rejudge_missed(env: &Env) {
         rejudge(env, &f, Some(&reason));
         // Still no verdict (a budget stop, a judge that wrote none): the back of the line next pass.
         if env.ask(&f).get("judge").is_empty() {
-            sys::run(&["touch", "--", &f.to_string_lossy()], &Opt::quiet());
+            child::run(&["touch", "--", &f.to_string_lossy()], &Opt::quiet());
         }
         return;
     }
@@ -407,7 +408,7 @@ fn demote(env: &Env, rule: &str, level: &str, id: &str, why: &str) {
         mute: true,
         ..Opt::default()
     };
-    sys::run(
+    child::run(
         &[
             "agent-notify",
             "-p",
@@ -418,7 +419,7 @@ fn demote(env: &Env, rule: &str, level: &str, id: &str, why: &str) {
         ],
         &quiet,
     );
-    sys::run(
+    child::run(
         &[
             "notes",
             "ptask",
@@ -664,7 +665,7 @@ fn row_answers(env: &Env, codes: &[String]) -> HashMap<String, (i64, String, Str
 
 /// The queue item `slug` as `agent-queue show --json` prints it; None when the queue shows none.
 pub(super) fn queue_item(env: &Env, slug: &str) -> Option<json::Value> {
-    let r = sys::run(
+    let r = child::run(
         &sys::with(env.ctx.s("AGENT_ASK_QUEUE_CMD"), &["show", slug, "--json"]),
         &Opt::quiet(),
     );

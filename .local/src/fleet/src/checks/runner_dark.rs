@@ -216,7 +216,7 @@ fn key(v: &Value) -> String {
 
 /// The result series of a query answer.
 fn series(answer: &Value) -> Option<Vec<&Value>> {
-    crate::sessions::prs_store::each(idx(idx(answer, "data")?, "result")?).ok()
+    fleet_base::json::each_strict(idx(idx(answer, "data")?, "result")?).ok()
 }
 
 /// Runners registered per host from the instant answer.
@@ -234,7 +234,7 @@ fn last_online(up_series: &[&Value]) -> Option<BTreeMap<String, Value>> {
     let mut online: BTreeMap<String, Value> = BTreeMap::new();
     for s in up_series {
         let mut lit = Value::Null;
-        for v in crate::sessions::prs_store::each(idx(s, "values")?).ok()? {
+        for v in fleet_base::json::each_strict(idx(s, "values")?).ok()? {
             if tonumber(nth(v, 1)?)? > 0.0 {
                 lit = v.clone();
             }
@@ -292,7 +292,7 @@ fn judge(up: &Value, reg: &Value, start: i64, end: i64, win: &str) -> Option<Vec
     let up_series = series(up)?;
     let mut ts = Vec::new();
     for s in &up_series {
-        for v in crate::sessions::prs_store::each(idx(s, "values")?).ok()? {
+        for v in fleet_base::json::each_strict(idx(s, "values")?).ok()? {
             ts.push(nth(v, 0)?.clone());
         }
     }

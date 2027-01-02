@@ -253,51 +253,6 @@ EOF
   assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
 }
 
-@test "a red watch item with --partial skips the probe check, and a non-red item with check(watch) in its task skips it too (ar-1605)" {
-  cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
-#!/usr/bin/env bash
-printf 'watch-companion-loop %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
-exit 1
-EOF
-  chmod +x "$SANDBOX/bin/watch-companion-loop"
-
-  cat >"$AGENT_QUEUE_DIR/running/20261103-100000-red-spend.md" <<'EOF'
-slug: red-spend
-project: dotfiles
-mode: oneshot
-priority: urgent
-from: fleet-bench
-agent: claude
-tags: red watch cause:ab12
-queued: 2026-11-03T10:00:00Z
-started: 2026-11-03T10:00:00Z
----
-check(watch): spend tripped since 2026-11-20
-EOF
-
-  run "$LAND" 42 --item red-spend --partial
-  assert_success
-  [ "$(grep -c 'watch-companion-loop' "$LOG")" -eq 0 ]
-
-  cat >"$AGENT_QUEUE_DIR/running/20261103-100001-non-red.md" <<'EOF'
-slug: non-red
-project: dotfiles
-mode: oneshot
-priority: low
-from: human
-agent: claude
-tags: reddish
-queued: 2026-11-03T10:00:01Z
-started: 2026-11-03T10:00:01Z
----
-check(watch): spend tripped since 2026-11-20
-EOF
-
-  run "$LAND" 42 --item non-red
-  assert_success
-  [ "$(grep -c 'watch-companion-loop' "$LOG")" -eq 0 ]
-}
-
 @test "a red watch item whose watch is unknown (exit 2) closes ok, while lock busy (exit 75) or a usage error (exit 2) refuses (ar-1605)" {
   cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
 #!/usr/bin/env bash

@@ -4,7 +4,7 @@
 //! prints them (`<project>\t<field>\t<value>`; DISPATCH_SWITCHES_CMD, one command, for a test). A
 //! read that fails is an error, never an empty list: every off project would then dispatch.
 
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 
 /// Why no worker covers a project the list names.
 pub fn off_why(project: &str) -> String {

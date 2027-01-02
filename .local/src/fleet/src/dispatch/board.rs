@@ -72,11 +72,6 @@ fn closed(row: &str) -> bool {
     row.starts_with("- [x]") || row.starts_with("- [X]")
 }
 
-/// The title project-stage-check files `target`'s rollup row under, the one `rollup` knows it by.
-pub(crate) fn rollup_title(target: &str) -> String {
-    format!("chore(stage): meet the {target} stage standard")
-}
-
 /// `chore(<anything but ")">): meet the <a-z word> stage standard` at the head of `t`.
 fn rollup(t: &str) -> bool {
     let Some(rest) = t.strip_prefix("chore(") else {
@@ -194,6 +189,7 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stage_check::rollup_title;
     use fleet_base::json;
 
     #[test]

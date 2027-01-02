@@ -3,8 +3,10 @@
 //! and posting reads the asker from the environment: the child's has no session, item or window.
 
 use super::relay::human_words;
-use crate::queue::asks::is_id;
+use crate::dispatch_constants::map_path;
+use crate::queue::asks::{self, is_id};
 use crate::queue::asktool::{AskTool, Post};
+use crate::queue::story::project_board;
 use crate::store::caller::Caller;
 use crate::store::text::oneline;
 use fleet_base::clock;
@@ -124,6 +126,37 @@ fn standing(stderr: &str) -> Option<&str> {
             .next()?;
         (is_id(id) && word.eq_ignore_ascii_case("ask")).then_some(id)
     })
+}
+
+/// The project an item's asks go to: its board's (`agent-core project board`), else its own, else agent-runtime.
+pub(crate) fn board_of(project: &str) -> String {
+    let board = project_map::Registry::from_path(&map_path())
+        .map(|reg| project_board(&reg, project).0)
+        .unwrap_or_default();
+    [board.as_str(), project, "agent-runtime"]
+        .into_iter()
+        .find(|p| !p.is_empty())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A post by `agent`, its root and map set, every other field empty: each caller fills in its own.
+pub(crate) fn posting(agent: &str) -> Post<'_> {
+    use std::sync::OnceLock;
+    static PATHS: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
+    let (root, map) = PATHS.get_or_init(|| (agent_core::asks::root(), map_path()));
+    Post::to(root, map, agent)
+}
+
+/// ask_post: the id of the ask one headless `agent-ask post` took (an action included: the
+/// ask that stands for it). No session owns a dispatch ask, so it runs with no session's identity. A fresh
+/// id must read back. Err "exit <code>: <why>" when no ask took it.
+pub(crate) fn ask_post(p: &Post) -> Result<String, String> {
+    let id = post(p)?;
+    match asks::read(p.root, &id) {
+        Some(_) => Ok(id),
+        None => Err(format!("exit 0: ask {id} does not read back")),
+    }
 }
 
 #[cfg(test)]

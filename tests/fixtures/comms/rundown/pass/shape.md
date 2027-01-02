@@ -8,7 +8,7 @@
 
 ## Next
 
-- Dispatch starts the queued row.
+- Dispatch starts the next queue item.
 
 ## Needs you
 

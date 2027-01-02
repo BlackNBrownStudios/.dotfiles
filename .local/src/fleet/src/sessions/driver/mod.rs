@@ -12,7 +12,7 @@ mod write;
 use super::board::{self, Joins};
 use super::collect::{cpu_ms, note_or_say, text_of, Cpu, Prof};
 use super::{browsers, close, health, tick, views};
-use crate::ask::sys::{self, Opt};
+use crate::child::Opt;
 use crate::hosts::{self, lease_held};
 use crate::shepherd::marks::Ledger;
 pub(super) use child::Scratch;
@@ -218,7 +218,7 @@ struct Eta {
 }
 
 fn eta(cfg: &Cfg, scratch: &Path) -> Eta {
-    let ran = sys::run(&[cfg.bench, "eta", "--json"], &Opt::quiet());
+    let ran = crate::child::run(&[cfg.bench, "eta", "--json"], &Opt::quiet());
     if !ran.ok() {
         unreadable(scratch, "fleet-bench eta");
     }

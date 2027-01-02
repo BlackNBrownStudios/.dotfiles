@@ -447,7 +447,7 @@ fn read_new_runs(
 /// Drop ledger rows older than KEEP_DAYS, the ledger replaced whole.
 fn trim_ledger(ledger: &Path) {
     if let Ok(b) = fs::read(ledger) {
-        let cut = fleet_base::clock::now() - KEEP_DAYS * crate::outcome_rows::DAY;
+        let cut = fleet_base::clock::now() - KEEP_DAYS * fleet_base::clock::DAY;
         let rows = kept(&String::from_utf8_lossy(&b), cut);
         report_write(ledger, agent_core::files::replace(ledger, rows));
     }

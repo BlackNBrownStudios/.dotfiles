@@ -194,10 +194,10 @@ fn hold_naming(list: &str, name: &str) -> Option<String> {
 
 /// Err while a hold names NAME: a session enabled inbox-triage over the human's `inbox` hold,
 /// which it started before (ar-12550), so enable reads the holds itself. A list that cannot be read
-/// stops no enable, as a broken agent-hold stops no start ([`unit::runners_held`]).
+/// stops no enable, as a broken agent-hold stops no start ([`crate::runners_hold::runners_held`]).
 fn enable_free(name: &str) -> Result<(), String> {
     let (rc, out) = fleet_base::code_and_out(
-        Command::new(unit::hold_bin())
+        Command::new(crate::runners_hold::hold_bin())
             .arg("list")
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),

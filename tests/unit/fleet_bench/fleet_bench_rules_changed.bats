@@ -198,7 +198,7 @@ DIFF
 @test "a Forgejo repo with no merge in the window needs no token" {
   ss_answer prs.git.example.test_o_.dotfiles-private.out '[]'
   unset FORGEJO_TOKEN
-  export SO_FORGEJO_ENTRY=no-such-entry PATH="$SANDBOX/bin:/usr/bin:/bin"
+  export PATH="$SANDBOX/bin:/usr/bin:/bin"
   run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
   assert_success
   refute_output --partial "dotfiles-private"

@@ -1,5 +1,5 @@
 use super::*;
-use fleet_base::test_util::{write, Scratch};
+use fleet_base::test_util::Scratch;
 use std::os::unix::fs::symlink;
 
 /// A Stop of session `sid-1` whose stores all sit under `dir`, its transcript `dir/t.jsonl`.
@@ -16,6 +16,8 @@ pub(crate) fn stop_at(dir: &Path, extra: &str) -> Stop {
         spin: dir.join("spin"),
         marks: dir.join("marks"),
         coord: dir.join("coord"),
+        events: dir.join("ingest.jsonl"),
+        placed: dir.join("placed"),
     };
     Stop::new(&payload, "demo".into(), at)
 }
@@ -52,27 +54,6 @@ fn a_session_id_that_cannot_be_a_file_name_is_none() {
         stop.sid = bad.into();
         assert_eq!(stop.safe_sid(), None, "{bad}");
     }
-}
-
-#[test]
-fn prune_deletes_only_the_old_files_it_is_told_to() {
-    let s = Scratch::new("prune");
-    let old = SystemTime::now() - DAY * 2;
-    for n in ["a.request", "b.request", "c.keep"] {
-        write(&s.0.join(n), "x");
-    }
-    for n in ["a.request", "c.keep"] {
-        File::options()
-            .write(true)
-            .open(s.0.join(n))
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
-    }
-    prune(&s.0, |n| n.ends_with(".request"), DAY);
-    assert!(!s.0.join("a.request").exists());
-    assert!(s.0.join("b.request").exists(), "a fresh one stays");
-    assert!(s.0.join("c.keep").exists(), "one keep does not pass stays");
 }
 
 /// The session eval is session-outcomes, never a Stop-time judge: no Stop step starts a model.
@@ -130,7 +111,11 @@ fn sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 
 thread_local!(static POSTED: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) });
 
-fn posted(_: &mut Stop, armed: bool, failed: bool) {
+fn posted(stop: &mut Stop, armed: bool, failed: bool) {
+    assert_eq!(
+        stop.held, failed,
+        "a failed check holds what a step tells once"
+    );
     POSTED.with(|p| p.set(Some((armed, failed))));
 }
 

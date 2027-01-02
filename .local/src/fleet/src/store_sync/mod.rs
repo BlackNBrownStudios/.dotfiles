@@ -29,7 +29,6 @@ mod sync;
 mod turn;
 pub mod twins;
 
-use crate::hold::text::field_of as field;
 use agent_core::forge::remote::git_cmd;
 use agent_core::scratch::RunDir;
 pub use cli::run;

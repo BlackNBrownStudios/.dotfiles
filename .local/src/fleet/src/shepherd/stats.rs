@@ -100,16 +100,7 @@ impl Reader {
     /// holds it, `unknown` when the registry cannot be read (readers take it for a pass still working
     /// until PASS_MAX_MIN, and `replace_pass` leaves its live pane alone), empty when its registry file reads as no object.
     pub fn status(&self, id: &str) -> String {
-        match self.entry(id) {
-            Err(_) => "unknown".into(),
-            Ok(None) => "gone".into(),
-            Ok(Some(Value::Null)) => String::new(),
-            Ok(Some(e)) => match e.at("status") {
-                Value::Null | Value::Bool(false) => "idle".into(),
-                Value::Str(s) => s.to_string(),
-                v => v.to_json(),
-            },
-        }
+        status_of(self.entry(id))
     }
 
     /// `<session>:<window index>` of the pass's pane on `server` ([`Reader::place_row`]).
@@ -127,30 +118,13 @@ impl Reader {
     pub fn place_row(&self, server: &str, id: &str, pane: &str) -> Option<Vec<String>> {
         let fmt = "#{pane_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{pane_dead}";
         let panes = sys::run(cmd(&["tmux", "-L", server, "list-panes", "-a", "-F", fmt])).out;
-        let rows: Vec<Vec<&str>> = panes
-            .lines()
-            .map(|l| l.split('\t').collect::<Vec<_>>())
-            .filter(|r| r.len() == 5)
-            .collect();
         let at = self
             .entry(id)
             .ok()
             .flatten()
             .and_then(|e| e.at("tmux").as_str().map(str::to_string))
             .unwrap_or_default();
-        let found = if at.is_empty() {
-            None
-        } else {
-            let p = format!("%{}", at.rsplit('%').next().unwrap_or(&at));
-            let s = at.split(':').next().unwrap_or(&at);
-            rows.iter().find(|r| r[0] == p && r.get(1) == Some(&s))
-        };
-        let row = found.or_else(|| {
-            (!pane.is_empty())
-                .then(|| rows.iter().find(|r| r[0] == pane))
-                .flatten()
-        })?;
-        Some(row.iter().map(|c| c.to_string()).collect())
+        pane_row(&panes, &at, pane)
     }
 
     /// One JSON object of the shepherd's numbers, read from the ledgers as they are. A 24h count
@@ -346,6 +320,43 @@ impl Reader {
         }
         out
     }
+}
+
+/// The word [`Reader::status`] gives for what the registry holds.
+fn status_of(entry: std::io::Result<Option<Value>>) -> String {
+    match entry {
+        Err(_) => "unknown".into(),
+        Ok(None) => "gone".into(),
+        Ok(Some(Value::Null)) => String::new(),
+        Ok(Some(e)) => match e.at("status") {
+            Value::Null | Value::Bool(false) => "idle".into(),
+            Value::Str(s) => s.to_string(),
+            v => v.to_json(),
+        },
+    }
+}
+
+/// The row of `list-panes` output that [`Reader::place_row`] picks: the pane and session the registry's
+/// `tmux` field `at` names, else the recorded `pane`.
+fn pane_row(panes: &str, at: &str, pane: &str) -> Option<Vec<String>> {
+    let rows: Vec<Vec<&str>> = panes
+        .lines()
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .filter(|r| r.len() == 5)
+        .collect();
+    let found = if at.is_empty() {
+        None
+    } else {
+        let p = format!("%{}", at.rsplit('%').next().unwrap_or(at));
+        let s = at.split(':').next().unwrap_or(at);
+        rows.iter().find(|r| r[0] == p && r[1] == s)
+    };
+    let row = found.or_else(|| {
+        (!pane.is_empty())
+            .then(|| rows.iter().find(|r| r[0] == pane))
+            .flatten()
+    })?;
+    Some(row.iter().map(ToString::to_string).collect())
 }
 
 /// A value as jq's string interpolation writes it: a string bare, anything else as JSON.
@@ -562,6 +573,7 @@ pub fn budget_verb(words: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn awk_reads_a_leading_number() {
@@ -635,5 +647,204 @@ mod tests {
         assert!(re.is_match("unhandled: watch: x tripped (high)"));
         assert!(re.is_match("nightly red: y"));
         assert!(!re.is_match("held: z"));
+    }
+
+    /// A Reader on an empty ledger; the Scratch keeps its directory for the test.
+    fn on_ledger(name: &str) -> (Scratch, Reader) {
+        let d = Scratch::new(name);
+        let r = Reader::new(d.0.clone());
+        (d, r)
+    }
+
+    #[test]
+    fn a_pass_pane_is_the_registrys_in_its_session_else_the_recorded_one() {
+        let panes = "%1\thub\t1\tshepherd\t0\n%2\tlab\t2\tx\t0\n%3\thub\t3\tresumed\t1\nshort\trow";
+        let row = |at: &str, pane: &str| pane_row(panes, at, pane).map(|r| r.join(" "));
+        assert_eq!(
+            row("hub:@9.%3", "%1").as_deref(),
+            Some("%3 hub 3 resumed 1")
+        );
+        assert_eq!(
+            row("hub:@9.%2", "%1").as_deref(),
+            Some("%1 hub 1 shepherd 0"),
+            "pane 2 is another session's"
+        );
+        assert_eq!(row("", "%2").as_deref(), Some("%2 lab 2 x 0"));
+        assert_eq!(row("", ""), None);
+        assert_eq!(row("hub:@9.%7", "%8"), None);
+    }
+
+    #[test]
+    fn a_pass_the_registry_cannot_show_is_unknown_not_gone() {
+        let entry = |t: &str| Ok(Some(fleet_base::json::parse(t).unwrap()));
+        assert_eq!(status_of(Err(std::io::Error::other("x"))), "unknown");
+        assert_eq!(status_of(Ok(None)), "gone");
+        assert_eq!(status_of(Ok(Some(Value::Null))), "");
+        assert_eq!(status_of(entry("{}")), "idle");
+        assert_eq!(status_of(entry(r#"{"status":"busy"}"#)), "busy");
+    }
+
+    #[test]
+    fn the_pass_file_is_four_words_and_its_start_a_number() {
+        let (d, r) = on_ledger("stats-pass");
+        assert_eq!(r.pass_start(&r.pass()), Ok(None));
+        std::fs::write(d.0.join(".pass"), "sid 1700000000 3 %5\nmore\n").unwrap();
+        let p = r.pass();
+        assert_eq!(
+            [&p.id, &p.start, &p.due, &p.pane],
+            ["sid", "1700000000", "3", "%5"]
+        );
+        assert_eq!(r.pass_start(&p), Ok(Some(1_700_000_000.0)));
+        for bad in ["soon", "inf"] {
+            std::fs::write(d.0.join(".pass"), format!("sid {bad}")).unwrap();
+            assert!(r.pass_start(&r.pass()).unwrap_err().contains(bad));
+        }
+    }
+
+    #[test]
+    fn stuck_is_a_due_line_an_hour_old_or_left_twice() {
+        let (_d, r) = on_ledger("stats-why");
+        let now = 100_000.0;
+        let rows = [(0.0, "nightly red: a")];
+        let why = |due, start, streak| r.stuck_why(due, &rows, now, start, streak).unwrap();
+        assert_eq!(why(0, None, 0.0), None);
+        assert_eq!(
+            why(2, None, 0.0).as_deref(),
+            Some("2 due and no pass started in the ledger")
+        );
+        assert_eq!(
+            why(1, Some(now - 3600.0), 0.0),
+            None,
+            "the hour itself is in time"
+        );
+        assert_eq!(
+            why(1, Some(now - 3660.0), 0.0).as_deref(),
+            Some("1 due and no pass started in 61m")
+        );
+        assert_eq!(why(0, None, 1.0), None);
+        assert_eq!(
+            why(0, None, 2.0).as_deref(),
+            Some("an unhandled due line at 2 checks in a row")
+        );
+    }
+
+    #[test]
+    fn stats_count_the_ledger_and_its_last_day() {
+        let (d, r) = on_ledger("stats-all");
+        let now = sys::now();
+        let put = |name: &str, text: &str| std::fs::write(d.0.join(name), text).unwrap();
+        let (old, new) = (f_hm(now - 90_000), f_hm(now - 1_200));
+        put(
+            "passes.tsv",
+            &format!("{old}\tp1\tok\n{new}\tp2\tpartial\n"),
+        );
+        put(
+            ".due",
+            &format!("k1\tr\t{now}\tnightly red: a\nk2\tr\t{now}\tunhandled: limit: b\n"),
+        );
+        put(".unhandled", "k1\t1\nk2\t1\n");
+        put(".skipped", "a\nb\nc\n");
+        put(".paged", "a\n");
+        let s = r.stats().unwrap();
+        let num = |k: &str| s.at(k).as_f64();
+        assert_eq!(num("due"), Some(2.0));
+        assert_eq!(num("unhandled"), Some(1.0));
+        assert_eq!(num("unhandled_checks"), Some(1.0));
+        assert_eq!(num("skipped"), Some(3.0));
+        assert_eq!(num("paged"), Some(1.0));
+        assert_eq!(num("passes_24h"), Some(1.0));
+        assert_eq!(s.at("last_pass_id").as_str(), Some("p2"));
+        assert_eq!(s.at("last_verdict").as_str(), Some("partial"));
+        assert_eq!(s.at("pass_running"), &Value::Bool(false));
+        assert_eq!(s.at("pass_age_s"), &Value::Null);
+        let age = num("last_pass_age_s").unwrap();
+        assert!((1_200.0..1_300.0).contains(&age), "{age}");
+        assert_eq!(s.at("stuck"), &Value::Bool(false));
+        let (rc, text) = r.stuck().unwrap();
+        assert_eq!(
+            (rc, text.starts_with("passing: 2 due, last pass 2")),
+            (0, true),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn stuck_exits_1_and_names_why_and_the_first_five_lines() {
+        let (d, r) = on_ledger("stats-stuck");
+        let due: String = (1..=6)
+            .map(|i| format!("k{i}\tr\t5\tnightly red: {i}\n"))
+            .collect();
+        std::fs::write(d.0.join(".due"), due).unwrap();
+        assert_eq!(
+            r.stuck().unwrap(),
+            (
+                1,
+                "stuck: 6 due and no pass started in the ledger\nlast pass: none \nnightly red: 1\nnightly red: 2\nnightly red: 3\nnightly red: 4\nnightly red: 5\n"
+                    .to_string()
+            )
+        );
+        std::fs::write(d.0.join(".due"), "").unwrap();
+        assert_eq!(
+            r.stuck().unwrap(),
+            (0, "passing: 0 due, last pass none on record\n".to_string())
+        );
+    }
+
+    #[test]
+    fn passes_lists_the_newest_first() {
+        let (d, r) = on_ledger("stats-passes");
+        assert!(r.passes(5).starts_with("no passes yet"));
+        std::fs::write(d.0.join("passes.tsv"), "a\nb\nc\n").unwrap();
+        assert_eq!(r.passes(2), "c\nb\n");
+        assert_eq!(r.passes(0), "");
+    }
+
+    #[test]
+    fn a_number_ends_where_awk_ends_it() {
+        for (text, n) in [
+            ("+7", 7.0),
+            (".5", 0.5),
+            ("3.", 3.0),
+            ("2e", 2.0),
+            ("2e+1x", 20.0),
+            ("2e-1", 0.2),
+            ("1.5.5", 1.5),
+            ("-", 0.0),
+            ("", 0.0),
+        ] {
+            assert_eq!(awk_num(text), n, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_receipt_counts_only_with_its_whole_stamp() {
+        let now = fleet_base::clock::from_utc_iso("2026-06-15T12:00:00Z").unwrap();
+        for bad in [
+            "* 11:00 UTC 06-15: nudged a",
+            "- x1:00 UTC 06-15: nudged a",
+            "- 1x:00 UTC 06-15: nudged a",
+            "- 11.00 UTC 06-15: nudged a",
+            "- 11:x0 UTC 06-15: nudged a",
+            "- 11:0x UTC 06-15: nudged a",
+            "- 11:00 GMT 06-15: nudged a",
+            "- 11:00 UTC x6-15: nudged a",
+            "- 11:00 UTC 0x-15: nudged a",
+            "- 11:00 UTC 06/15: nudged a",
+            "- 11:00 UTC 06-x5: nudged a",
+            "- 11:00 UTC 06-1x: nudged a",
+            "- 11:00 UTC 06-15. nudged a",
+            "- 11:00 UTC 06-15: ",
+            "- 12:01 UTC 06-15: nudged later",
+            "- 11:59 UTC 06-14: nudged older",
+        ] {
+            assert!(log_verbs(bad, now).is_empty(), "{bad}");
+        }
+        assert_eq!(
+            log_verbs(
+                "- 12:00 UTC 06-14: nudged a\n- 12:00 UTC 06-15: skipped b",
+                now
+            ),
+            ["nudged", "skipped"]
+        );
     }
 }

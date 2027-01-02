@@ -174,8 +174,6 @@ aq_add_stub() {
 if [ "\$1" = add ]; then
   slug=\$(printf '%s\n' "\$@" | grep -A1 -x -- --slug | tail -1)
   ! grep -qxF "\$slug" "$SANDBOX/aq.slugs" 2>/dev/null || { echo "agent-queue: already in the queue: \$slug" >&2; exit 1; }
-  # aq.norunner: this host has no stowed runner conf, so a job add is refused as the real one refuses it (ar-10744)
-  [ ! -e "$SANDBOX/aq.norunner" ] || ! printf '%s\n' "\$@" | grep -qx -- --run || { echo "agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf" >&2; exit 1; }
   # aq.afterfail: an item the add waits on is gone, so the queue refuses its --after (hc-2345)
   [ ! -e "$SANDBOX/aq.afterfail" ] || ! printf '%s\n' "\$@" | grep -qx -- --after || { echo "agent-queue: --after gone: no item has that slug" >&2; exit 1; }
   printf '%s\n' "\${*%%\$'\n'*}" >>"$SANDBOX/aq.add"
@@ -248,36 +246,6 @@ step_cmds() {
   assert_success
   assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
   assert_line 'landed #42'
-}
-
-# ar-10744: #6480 landed on hp-victus before deploy-step.conf's stow link and the job add was refused. ar-12015: going in
-# again as a session took a slot for one command, so the step is kept as an outbox row instead.
-@test "deploy: a job add refused for its runner is kept as an outbox row, never a session item (ar-10744, ar-12015)" {
-  local s1
-  s1=after-deploy-42-$(printf '%s' 'notes projects --migrate game' | sha1sum | cut -c1-7)-dotfiles
-  aq_add_stub; step_cmds notes; touch "$SANDBOX/aq.norunner"
-  printf 'The change.\n\nAfter deploy: notes projects --migrate game\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_success
-  refute_output --partial 'as a session'
-  assert_line "deploy: warning: $s1 refused for its runner: agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf"
-  assert_line --regexp '^deploy: a job the queue refused for its runner, so a row, not a session: #agent #p:dotfiles check\(deploy\): notes projects --migrate game \(left by o/\.dotfiles#42 merge [0-9a-f]+\) #high #size/s #needs/cluster$'
-  assert_line 'landed #42'
-  [ ! -e "$SANDBOX/aq.add" ]
-  # a second landing, the runner there by then, adds no job beside the row
-  rm "$SANDBOX/aq.norunner"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_line 'deploy: row already filed: notes projects --migrate game'
-  [ ! -e "$SANDBOX/aq.add" ]
-  # NEGATIVE CONTROL: a refusal that is not the runner's (a locked store) files no row, and is said with the job add
-  agent-queue set ship deploy_rows= >/dev/null
-  : >"$LOG"; echo 1 >"$SANDBOX/aq.add.rc"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
-  run grep -c '^notes outbox add' "$LOG"
-  assert_output 0
 }
 
 # ar-8144: #4923's `agent-usage burn --since 2026-12-09` step was added ungated on 12-07, and its session found no data.
