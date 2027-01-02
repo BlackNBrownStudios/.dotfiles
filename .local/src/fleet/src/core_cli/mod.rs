@@ -42,6 +42,7 @@ mod wake;
 mod wt;
 
 use fleet_base::EX_USAGE;
+use std::io::Write;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(

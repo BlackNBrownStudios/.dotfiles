@@ -3,10 +3,9 @@
 //! `(after)`; the line's words stay as written, since they name it (plans::marked).
 
 use crate::planrules as rules;
+use crate::queue_item::Label;
 
-use super::plan::{
-    after_at, after_marker, first, indep_at, n_label, urgent_at, with_at, Label, Phase,
-};
+use super::plan::{after_at, after_marker, first, indep_at, n_label, urgent_at, with_at, Phase};
 
 /// Whether the plan's `## Approach` carries `Phases run: sequential` (planning.md, "Chain"), so a
 /// line with no marker is a chain link, not a parallel phase. `Phases run: parallel` or no label keeps the
