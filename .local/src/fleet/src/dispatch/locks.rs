@@ -532,10 +532,6 @@ fn file_of(key: &str) -> Option<&str> {
     key.split_once(':').map(|(_, path)| path)
 }
 
-/// What a row or item waiting on a file is said to wait on: the hold `hold_files` gives, a refused
-/// start and a candidate's gate_wait.
-pub(super) const FILE_HOLD: &str = "^file [^ ]+, which [^ ]+ changes$";
-
 fn file_hold(by: &str, path: &str) -> String {
     format!("file {path}, which {by} changes")
 }
@@ -1093,7 +1089,7 @@ mod tests {
         assert_eq!(holds_of(&active), want);
         assert!(want[..2]
             .iter()
-            .all(|(_, hold)| Ere::new(FILE_HOLD).is_match(hold)));
+            .all(|(_, hold)| Ere::new(fleet_store::queue::heldrows::FILE_HOLD).is_match(hold)));
         // the pass's own split holds the same items on gate files
         let split = split(&locked_queue()[..], &holders, &live, |_| None);
         let files = split.held.iter();

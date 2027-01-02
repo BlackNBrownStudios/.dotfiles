@@ -18,6 +18,8 @@ pub(super) struct Args {
     pub plan: String,
     pub phase: String,
     pub item: String,
+    /// `--head`: the commit the human approved, the only head this landing merges (ar-12395).
+    pub head: String,
     pub partial: bool,
     pub merge_commit: bool,
     pub admin: bool,
@@ -55,6 +57,7 @@ impl Args {
                 "--supersedes" => Some((&mut a.sup, "a value")),
                 "--verdict" => Some((&mut a.verdict, "pass or fail")),
                 "--note" => Some((&mut a.note, "a value")),
+                "--head" => Some((&mut a.head, "a commit")),
                 _ => None,
             };
             if let Some((slot, needs)) = into {
@@ -128,6 +131,10 @@ impl Args {
                 "--verdict takes pass or fail, with --note \"<what you checked, or the findings>\"".into(),
             ),
             (self.note.is_empty() || !self.verdict.is_empty(), "--note goes with --verdict".into()),
+            (
+                self.head.is_empty() || self.head.len() >= 7 && self.head.bytes().all(|b| b.is_ascii_hexdigit()),
+                format!("--head takes a commit's hex, 7 digits or more, not {}", self.head),
+            ),
             (!self.body_only || self.failing(), "--body-only goes with --verdict fail".into()),
             (
                 !self.outage || self.verdict.is_empty(),
@@ -339,6 +346,7 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
         })
         .into(),
         partial: a.partial,
+        approved_head: a.head.to_lowercase(),
         dry: a.dry,
         outage: a.outage,
         checks_only: a.checks_only,
@@ -414,6 +422,7 @@ mod tests {
         );
         assert_eq!(argv[2], "/b.md");
         assert!(read(&["42", "--outage"]).is_ok_and(|a| a.admin && a.outage));
+        assert!(read(&["42", "--head", "0123ABC"]).is_ok_and(|a| a.head == "0123ABC"));
     }
 
     #[test]
@@ -450,6 +459,14 @@ mod tests {
             (
                 &["1", "--body-only"],
                 "--body-only goes with --verdict fail",
+            ),
+            (
+                &["1", "--head", "xyz1234"],
+                "--head takes a commit's hex, 7 digits or more, not xyz1234",
+            ),
+            (
+                &["1", "--head", "abc"],
+                "--head takes a commit's hex, 7 digits or more, not abc",
             ),
         ] {
             assert_eq!(stop_of(words), why);

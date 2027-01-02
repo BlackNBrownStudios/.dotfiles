@@ -425,12 +425,7 @@ pub fn last_line(r: &Ran) -> String {
 /// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
 /// else `$PROJECT_MAP_FILE` (`agent-core project map-file`), else the stowed one.
 pub fn map_path() -> PathBuf {
-    let set = |k: &str| fleet_base::env_set(k).map(PathBuf::from);
-    set("DISPATCH_PROJECT_MAP")
-        .or_else(|| set("PROJECT_MAP_FILE"))
-        .unwrap_or_else(|| {
-            agent_core::session::home().join(".config/shared-hooks/project-map.json")
-        })
+    fleet_store::queue::heldrows::map_path()
 }
 
 /// The project map (project-map.json), null when unreadable.
