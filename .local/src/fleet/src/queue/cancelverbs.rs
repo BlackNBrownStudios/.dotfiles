@@ -760,8 +760,9 @@ fn answer_word(answer: &str) -> String {
 }
 
 /// The --ask check of guard: an ask id that exists, offers cancel or drop, is answered cancel or drop (or a
-/// worded answer agent-ask reads as exactly one cancelling option) by the judge or the human, and names the item.
-fn ask_guard(w: &World, slug: &str, ask: &str) -> Result<(), i32> {
+/// worded answer agent-ask reads as exactly one cancelling option) by the judge or the human, and is about the item:
+/// its text names the item, or a gate among the item's own `tags` names it (ar-13568).
+fn ask_guard(w: &World, slug: &str, tags: &str, ask: &str) -> Result<(), i32> {
     if !super::asks::is_id(ask) {
         return Err(die(format!("--ask takes an ask id, not {ask}")));
     }
@@ -799,16 +800,19 @@ fn ask_guard(w: &World, slug: &str, ask: &str) -> Result<(), i32> {
         return Err(die(format!("{slug}: ask {ask} is answered by {by}: --ask names an ask the judge or the human answered")));
     }
     // gate: aq-cancel-guard
-    if !names(&text, slug) {
+    let gated = tags
+        .split_whitespace()
+        .any(|t| super::gatetag::ask_id(t).as_deref() == Some(ask));
+    if !gated && !names(&text, slug) {
         return Err(die(format!(
-            "{slug}: ask {ask} does not name {slug}: --ask names the answer about this item"
+            "{slug}: ask {ask} does not name {slug}, and no gate tag of {slug} names it: --ask names the answer about this item"
         )));
     }
     Ok(())
 }
 
 /// Refuse when a session or script cancels work the human asked for (human_work) without an answered ask that
-/// names the item: an answer about other work is not one about this. Any --ask is checked so, since the item
+/// names the item, or that the item's own gate names: an answer about other work is not one about this. Any --ask is checked so, since the item
 /// records it as the decision. The judge never gives such an ask a cancel or drop: agent-ask reads `human-work
 /// --answer` and holds that answer for the human (ar-5962). A judge answer stays accepted (ar-4765), since an ask
 /// answered before that is a ruling already given; a session's or shepherd's own answer is no ruling, so only the
@@ -819,7 +823,7 @@ pub(super) fn guard(w: &World, f: &Path, ask: &str, quote: &str) -> Result<(), i
     pr_guard(w, f)?;
     let slug = store::field(f, "slug");
     if !ask.is_empty() {
-        return ask_guard(w, &slug, ask);
+        return ask_guard(w, &slug, &store::field(f, "tags"), ask);
     }
     // gate: aq-cancel-guard
     if !guarded() || !hold::human_work(&store::field(f, "from"), &store::field(f, "tags")) {
@@ -999,6 +1003,27 @@ mod tests {
         // Another live item lists it: it was handed over.
         item(&w, "queued", "taker", "open_pr: O/r#5\n");
         assert!(!held("pr: o/r#5\nmerged: deadbeef\n"));
+    }
+
+    /// ar-12999: its ask named only its plan, so the human's drop was refused and a second session started.
+    #[test]
+    fn an_ask_the_items_own_gate_tag_names_drops_it_and_one_nothing_names_does_not() {
+        let s = Scratch::new("cancel-ask-gate");
+        let w = world(&s);
+        for (id, answer) in [("Dr1", "drop"), ("Mv1", "move")] {
+            fleet_base::test_util::write(
+                &w.asks.join(format!("game/{id}.md")),
+                &format!("id: {id}\nstatus: answered\nanswered_by: human\noptions: drop|move\nanswer: {answer}\nquestion: the plan?\n"),
+            );
+        }
+        let ok = |tags: &str, ask: &str| ask_guard(&w, "ar-1", tags, ask).is_ok();
+        assert!(ok("size/m ask/Dr1", "Dr1"));
+        assert!(ok("ask/Dr1/drop/move", "Dr1"));
+        assert!(ok("ask:Dr1=drop+move", "Dr1"));
+        // NEGATIVE CONTROLS: no gate on it, a gate on another ask, and a gate on an ask answered otherwise.
+        assert!(!ok("size/m", "Dr1"));
+        assert!(!ok("ask/Dr12", "Dr1"));
+        assert!(!ok("ask/Mv1", "Mv1"));
     }
 
     /// ar-12873: dispatch reuses session names, and returning an item in review whose run had long ended killed
