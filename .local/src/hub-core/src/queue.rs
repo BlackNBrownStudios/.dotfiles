@@ -46,7 +46,7 @@ pub use write::*;
 mod candidates;
 pub use candidates::*;
 
-pub use sessions::{sessions, Health};
+pub use sessions::{sessions, worked, Health};
 
 /// agent-queue's store, as agent-queue finds it: `AGENT_QUEUE_DIR`, else the `queue` store.
 pub fn store_dir() -> PathBuf {

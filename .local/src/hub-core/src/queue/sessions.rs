@@ -31,6 +31,20 @@ impl Health {
     }
 }
 
+/// The slugs of the items fleet-sessions says session row `s` works or holds in review: its first,
+/// then each `also`. An item that moved on is not the session's. The row's tmux name is no
+/// fallback: a later session reuses it, and the windows of one tmux session share it.
+pub fn worked(s: &Value) -> impl Iterator<Item = &str> {
+    let item = &s["item"];
+    let here = matches!(item["is"].as_str(), Some("own" | "review"));
+    let also = item["also"].as_array().into_iter().flatten();
+    std::iter::once(&item["slug"])
+        .chain(also)
+        .filter(move |_| here)
+        .filter_map(Value::as_str)
+        .filter(|slug| !slug.is_empty())
+}
+
 /// Each item slug's own session (`item.is` is `own`, its `slug` and every `also` slug) in the
 /// fleet state document at `path`. None when the document is missing, unreadable, older than
 /// `FLEET_STATE_STALE_SECS` at `now` (epoch seconds), names a silent worker, or holds no own
@@ -48,8 +62,6 @@ pub fn sessions(path: &std::path::Path, now: i64) -> Option<HashMap<String, Heal
         if s["item"]["is"].as_str() != Some("own") {
             continue;
         }
-        let also = s["item"]["also"].as_array().into_iter().flatten();
-        let slugs = std::iter::once(&s["item"]["slug"]).chain(also);
         let h = Health {
             bucket: s["bucket"].as_str().unwrap_or_default().to_string(),
             idle_min: s["idle_min"].as_i64(),
@@ -60,7 +72,7 @@ pub fn sessions(path: &std::path::Path, now: i64) -> Option<HashMap<String, Heal
                 .filter(|c| !c.is_empty())
                 .map(str::to_string),
         };
-        for slug in slugs.filter_map(Value::as_str).filter(|s| !s.is_empty()) {
+        for slug in worked(s) {
             match out.get(slug) {
                 Some(old) if old.bucket != "STALLED" || h.bucket == "STALLED" => {}
                 _ => {

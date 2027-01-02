@@ -70,11 +70,13 @@ fn state() -> Value {
         "generated_epoch": NOW,
         "counts": {"WORKING": 2, "NEEDS": 2, "STALLED": 0},
         "sessions": [
-            {"target": "lab/repo-agent-1:1", "session_id": "sid-1", "bucket": "NEEDS", "asks": 1, "idle_min": 5, "cwd": "/w/repo", "project": "repo"},
+            {"target": "lab/repo-agent-1:1", "session_id": "sid-1", "bucket": "NEEDS", "asks": 1, "idle_min": 5, "cwd": "/w/repo", "project": "repo",
+             "item": {"slug": "asked", "is": "own"}},
             {"target": "hub/dotfiles:2", "bucket": "NEEDS", "asks": 0, "idle_min": 3,
-             "cwd": "/home/k/.dotfiles", "project": "dotfiles", "reason": "waiting on a prompt or permission"},
+             "cwd": "/home/k/.dotfiles", "project": "dotfiles", "reason": "waiting on a prompt or permission",
+             "item": {"slug": "dialog", "is": "own"}},
             {"target": "lab/repo-agent-2:1", "bucket": "WORKING", "phases_done": 2,
-             "phases_total": 4, "next_phase": "three"},
+             "phases_total": 4, "next_phase": "three", "item": {"slug": "busy", "is": "own"}},
         ],
         "asks": [
             {"id": "a1", "project": "repo", "question": {"role": "note", "text": "Which one?"}, "session": "repo-agent-1",
