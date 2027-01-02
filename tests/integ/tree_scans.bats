@@ -409,16 +409,18 @@ rust_inputs_missing() {
 # set to the repo root (X=$(cd "$BATS_TEST_DIRNAME/../.." && pwd), X=$REPO_ROOT) counts as
 # $REPO_ROOT: the rust-inputs check scanned through root=$(cd ... && pwd -P), this guard missed it,
 # and it sat in unit/pick_part3.bats until #6029 merged red (ar-10271).
+# A root in single quotes (git -C '$ROOT', inside a bash -c string) counts too: unit/row_grammar_pin.bats scanned through
+# one, no PR ran it, and #8234 failed the merge queue on it three times (ar-13002).
 @test "a test that scans the tree names its directory as the picker reads it, or lives here" {
   local alias='s/^[[:space:]]*(local[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=("?\$\(cd "?\$\{?BATS_TEST_DIRNAME\}?\/\.\.\/\.\."? && pwd|"?\$\{?REPO_ROOT\}?"?([[:space:];]|$)).*/\2/p'
   local broad f roots scan seen hits bad=
   broad=$(sed -n 's#^\([a-z]*/[^[:space:]#]*\.bats\).*#\1#p' "$REPO_ROOT/tests/broad.txt")
   cd "$REPO_ROOT/tests"
-  for f in unit/*.bats integ/*.bats ui/*.bats; do
+  for f in {unit,integ,ui}/*.bats {unit,integ}/*/*.bats; do
     grep -qxF "$f" <<<"$broad" && continue
     roots=$(sed -nE "$alias" "$f" | grep -vx REPO_ROOT | sort -u | paste -sd'|')
     roots=REPO_ROOT${roots:+|$roots}
-    scan='git -C "?\$\{?('"$roots"')\}?"? (grep|ls-files)|(grep -[A-Za-z]*[rR][A-Za-z]*|(^|[^A-Za-z_-])find|(^|[^A-Za-z_-])rg) [^|]*\$\{?('"$roots"')'
+    scan='git -C ["'\'']?\$\{?('"$roots"')\}?["'\'']? (grep|ls-files)|(grep -[A-Za-z]*[rR][A-Za-z]*|(^|[^A-Za-z_-])find|(^|[^A-Za-z_-])rg) [^|]*\$\{?('"$roots"')'
     seen='\$\{?('"$roots"')\}?"?/[^"'"'"' ]+/["'"'"' *);]'
     hits=$(grep -nE -- "$scan" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vF -- '--error-unmatch' |
       grep -vE -- "$seen" | cut -d: -f1 | paste -sd,)

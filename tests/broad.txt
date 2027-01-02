@@ -9,3 +9,5 @@ unit/fleet_states_doc.bats # the Owners gate (fact-owners check) reads the whole
 unit/flow_doc.bats         # agent-web/docs/flow.md cites symbols across hub-core, agent-web and fleet-dispatch; a PR that renames or deletes one must see it
 unit/ci_bin_keys.bats      # reads every crate source for the files it embeds; no source names it, so #6703 merged one the notes key misses
 unit/sandbox_isolation.bats # the sandbox clears every name the launchers export: a new one in any of their sources breaks it (5 merge queue runs on 2026-12-30)
+unit/pins.bats             # tests/pins.txt against the tree: a PR that deletes a pinned test or names a pinned path never touches the pins (#8161, #8154, #8226)
+unit/row_grammar_pin.bats  # greps every tracked file for a copy of the row grammar (#8234)
