@@ -300,7 +300,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
     let d = decide(env, &f, &ask, &verdict, &said_in);
     let more: Vec<(&str, &str)> = d.kv.iter().map(|(k, v)| (*k, v.as_str())).collect();
     record(env, &f, &d.call, &d.rule, &d.reason, &cid, &more);
-    if human_approval(ask).is_none()
+    if human_approval(&ask).is_none()
         && said_in.is_empty()
         && d.call == "human"
         && d.kind == "human_fact"
