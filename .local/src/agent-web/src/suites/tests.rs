@@ -704,7 +704,7 @@ type Counter = Arc<std::sync::atomic::AtomicUsize>;
 type Draw = std::pin::Pin<Box<dyn std::future::Future<Output = Drawn> + Send>>;
 
 /// A draw that counts itself when it runs (not when `shown` builds it), settled or not as asked.
-fn counted(n: &Counter, settled: bool) -> impl FnOnce(Sources, Query) -> Draw {
+fn counted(n: &Counter, settled: bool) -> impl FnOnce(Sources, Query) -> Draw + use<> {
     let n = n.clone();
     move |_, _| {
         Box::pin(async move {

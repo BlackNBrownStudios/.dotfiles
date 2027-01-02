@@ -2,9 +2,7 @@
 
 set -euo pipefail
 
-# shellcheck source=../../lib/agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/agent-store.sh"   # notes_root
-vault="$(notes_root)"
+vault="${NOTES_DIR:-$HOME/.notes}"
 # The names store-sync pushes to.
 PRIMARY_REMOTE=origin
 BACKUP_REMOTE=backup

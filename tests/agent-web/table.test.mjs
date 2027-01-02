@@ -641,6 +641,7 @@ const KINDS = new Set(["detail", "legend", "breakdown"]);
 const entryKinds = (a) => a.kind.split("+").filter((k) => k !== "list");
 const LISTS_PENDING = 0;
 const OFF_TABLE_ALLOW = {
+  "factory.js": { n: 3, kind: "detail", why: "one factory definition's changes, stages and gates, detail of its card: a few rows its file words, with nothing to filter" },
   "outbox.js": { n: 1, kind: "legend", why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },
   "setrow.js": { n: 1, kind: "detail", why: "setTable: Flow's intake and dispatch keys are controls with a form in each, a fixed set with no view to change; Settings' Fleet and Holds are shared tables" },
   "watch.js": { n: 2, kind: "detail", why: "one session's PRs and blockers, detail of its card on Sessions" },

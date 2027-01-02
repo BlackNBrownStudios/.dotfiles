@@ -465,15 +465,8 @@ fn ui_text(args: Vec<String>) -> i32 {
     if args != ["--json"] {
         die(USAGE);
     }
-    let (state, queue, board, infra) = hub_core::home::gather(false);
-    let now = chrono::Utc::now().timestamp();
-    let home = hub_core::home::build(
-        Some(&state),
-        Some(&queue),
-        Some(&board),
-        infra.as_ref(),
-        hub_core::jobs::now(),
-    );
+    let (home, board) = home_now(false);
+    let now = agent_core::now();
     let since = now - hub_core::briefing::DEFAULT_WINDOW_SECS;
     let briefing = hub_core::briefing::build(&hub_core::briefing::gather(since, now));
     let pages = [
@@ -488,7 +481,7 @@ fn ui_text(args: Vec<String>) -> i32 {
             serde_json::to_value(&briefing).unwrap_or_default(),
         ),
     ];
-    let ts = chrono::Local::now().to_rfc3339();
+    let ts = fleet_base::clock::local_is(agent_core::now());
     for r in hub_core::display::records(&pages, &ts) {
         println!("{r}");
     }
@@ -503,8 +496,8 @@ fn ui_text(args: Vec<String>) -> i32 {
     i32::from(!failed.is_empty())
 }
 
-/// `hub needs --json`: NEEDS YOU as Home ranks it. `--page`: the pager over it, with no
-/// Prometheus read (red-now rows never page). Exits 1 when the page could not be decided or sent.
+/// `hub needs --json`: NEEDS YOU as Home ranks it. `--page`: the pager over it, read from
+/// the state document, the queue's items and the board alone (`home::for_pager`). Exits 1 when the page could not be decided or sent.
 fn needs(args: Vec<String>) -> i32 {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--json"] => {}
@@ -512,7 +505,7 @@ fn needs(args: Vec<String>) -> i32 {
         ["--due"] => return needs_due(),
         _ => die(USAGE),
     }
-    let home = home_now(true);
+    let (home, _) = home_now(true);
     // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
     // same). They are counted over what was read, so a failed read leaves them in
     // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
@@ -531,16 +524,17 @@ fn needs(args: Vec<String>) -> i32 {
     0
 }
 
-/// Home as it reads now; `with_infra` adds the slow Prometheus read the pager never needs.
-fn home_now(with_infra: bool) -> hub_core::home::Home {
+/// Home as it reads now, and the board feed it read; `with_infra` adds the slow Prometheus read.
+fn home_now(with_infra: bool) -> (hub_core::home::Home, Result<hub_core::tasks::Feed, String>) {
     let (state, queue, board, infra) = hub_core::home::gather(with_infra);
-    hub_core::home::build(
+    let home = hub_core::home::build(
         Some(&state),
         Some(&queue),
         Some(&board),
         infra.as_ref(),
         hub_core::jobs::now(),
-    )
+    );
+    (home, board)
 }
 
 /// `hub needs --page`: decide, send, and stamp a complete pass.
@@ -552,17 +546,13 @@ fn needs_page() -> i32 {
             return 1;
         }
     };
-    let now = chrono::Utc::now().timestamp();
+    let now = agent_core::now();
     // Fingerprint before the read: a change during the build is due again on the next pass.
     let fp = hub_core::pager::current_fingerprint(&paths);
-    let home = home_now(false);
-    let out = hub_core::pager::run(
-        &home.needs,
-        home.errors.is_empty(),
-        now,
-        &paths,
-        &hub_core::session_actions::System,
-    );
+    let system = hub_core::session_actions::System;
+    let state = hub_core::boards::state(&hub_core::boards::fleet_state(), &system);
+    let home = hub_core::home::for_pager(&state, &system, hub_core::jobs::now());
+    let out = hub_core::pager::run(&home.needs, home.errors.is_empty(), now, &paths, &system);
     match out {
         Ok(page) => {
             // A pass over a partial read is not a pass: the next one reads again.
@@ -590,15 +580,12 @@ fn needs_due() -> i32 {
     let Ok(paths) = hub_core::pager::Paths::from_env() else {
         return 0;
     };
-    i32::from(!hub_core::pager::is_due(
-        &paths,
-        chrono::Utc::now().timestamp(),
-    ))
+    i32::from(!hub_core::pager::is_due(&paths, agent_core::now()))
 }
 
 /// `hub ci pass`: the pass rate of the ledger's runs over a window, by repo and workflow.
 fn ci_pass(args: &[String]) -> i32 {
-    let now = chrono::Utc::now().timestamp();
+    let now = agent_core::now();
     let (mut since, mut until, mut branch) = (now - 86400, now, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -626,7 +613,7 @@ fn ci_pass(args: &[String]) -> i32 {
 
 /// `hub ci hosts`: the pass rate of each runner group's last jobs, from the job archive.
 fn ci_hosts(args: &[String]) -> i32 {
-    let (mut since, mut until, mut last) = (None, chrono::Utc::now().timestamp(), 50);
+    let (mut since, mut until, mut last) = (None, agent_core::now(), 50);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let v = it.next().unwrap_or_else(|| die(USAGE));
@@ -725,7 +712,7 @@ fn briefing(args: Vec<String>) -> i32 {
         }
     }
     let md = md.unwrap_or_else(|| die(USAGE));
-    let now = chrono::Utc::now().timestamp();
+    let now = agent_core::now();
     let since = since.unwrap_or(now - hub_core::briefing::DEFAULT_WINDOW_SECS);
     let b = hub_core::briefing::build(&hub_core::briefing::gather(since, now));
     if let Some(path) = agents {
@@ -802,7 +789,7 @@ fn phone(args: Vec<String>) -> i32 {
         hub_core::jobs::now(),
     );
     let projects = hub_core::projects::gather();
-    let now = chrono::Utc::now().timestamp();
+    let now = agent_core::now();
     let chain = hub_core::chain::Chain::live(&queue, board.as_ref().ok(), now);
     let phone = hub_core::phone::build(
         &home,
@@ -842,7 +829,7 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
             }
         },
     };
-    let soon = hub_core::quarantine::ending(&lanes, chrono::Local::now().date_naive());
+    let soon = hub_core::quarantine::ending(&lanes, agent_core::day::today());
     for r in &soon.rows {
         println!(
             "{}\t{}\t{}\t{}\t{}",
@@ -923,7 +910,7 @@ fn scorecard(args: Vec<String>) -> i32 {
     let c = hub_core::scorecard::read();
     let page = hub_core::scorecard::page(&c);
     if md {
-        let day = chrono::Local::now().format("%Y-%m-%d");
+        let day = fleet_base::clock::today();
         print!(
             "# Scorecard, {day}\n\n{}",
             hub_core::view::markdown::markdown(&page)
@@ -951,11 +938,7 @@ fn read_runs(
 
 /// Epoch seconds, or an RFC 3339 time.
 fn parse_since(s: &str) -> Option<i64> {
-    s.parse().ok().or_else(|| {
-        chrono::DateTime::parse_from_rfc3339(s)
-            .ok()
-            .map(|t| t.timestamp())
-    })
+    s.parse().ok().or_else(|| hub_core::fleet::ts(s))
 }
 
 fn die(msg: &str) -> ! {
@@ -1062,7 +1045,7 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
         a.ladder = Some(hub_core::stages::read(
             &sys,
             &hub_core::stages::Paths::from_env(),
-            chrono::Local::now(),
+            agent_core::now(),
         ));
     }
     // `--tab 'projects coverage'` and a product's department tab read Coverage here too.
@@ -1237,7 +1220,7 @@ impl Routes {
 /// A job starting or ending writes one of the job files, the nightly run a token snapshot,
 /// fleet-sessions and day-log the board files, and agent-queue its item files: each re-reads
 /// only its own part. Kept alive until hub exits; dropping it ends the watch.
-fn watch_files(app: &mut App, files: mpsc::Sender<Msg>) -> Option<impl Watcher> {
+fn watch_files(app: &mut App, files: mpsc::Sender<Msg>) -> Option<impl Watcher + use<>> {
     // agent-propose makes its store on the first write, and a watch needs it to exist now.
     std::fs::create_dir_all(hub_core::boards::proposals_dir()).ok();
     std::fs::create_dir_all(&app.files.tokens).ok();

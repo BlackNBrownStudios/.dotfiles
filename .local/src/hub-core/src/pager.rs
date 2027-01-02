@@ -22,9 +22,9 @@ const FACT: &str = "needs-you";
 /// The sender `actions::parse_notify` reads from `TITLE`.
 const SENDER: &str = "needs";
 /// What a phone page may hold (`[channel.page] max_chars`).
-const PAGE_MAX: usize = 300;
-const FIRST_MAX: usize = 110;
-const THEN_MAX: usize = 60;
+const PAGE_MAX: usize = 300; // limit(size): bounds one phone page
+const FIRST_MAX: usize = 110; // limit(size): bounds the first line of a page
+const THEN_MAX: usize = 60; // limit(size): bounds each later line of a page
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Config {
@@ -758,9 +758,7 @@ mod tests {
     fn the_cap_counts_this_senders_buzzes_in_the_last_day() {
         let now = 1_793_898_000;
         let line = |at: i64, prio: &str, title: &str| {
-            let t = chrono::DateTime::from_timestamp(at, 0)
-                .unwrap()
-                .to_rfc3339();
+            let t = fleet_base::clock::utc_iso(at);
             format!("{t}\t{prio}\t{title}\tmsg\task:x\n")
         };
         let ledger = [

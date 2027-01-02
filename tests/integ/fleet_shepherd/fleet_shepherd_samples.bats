@@ -757,6 +757,12 @@ brow() { jq -n --arg b "$1" '{target:"lab/w-agent-1:1", bucket:$b, nudged:false,
 parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
 
 @test "budget <task text> prints the size and budget of its #size/ tag, and no text fails" {
+  run "$SH" budget 'do it #size/s'
+  assert_success
+  assert_output "s 12"
+  run "$SH" budget 'do it #size/m'
+  assert_success
+  assert_output "m 25"
   run "$SH" budget 'do it #size/l'
   assert_success
   assert_output "l 50"

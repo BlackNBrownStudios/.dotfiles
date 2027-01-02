@@ -37,12 +37,11 @@ pub fn since_ms(spec: &str, now: i64) -> Option<i64> {
 pub fn first_code(text: &str) -> Option<String> {
     let blanked = Ere::new(PHONE).substitute(text, "\\1 \\4", true);
     let reads: [(&str, &str); 3] = [(KEYED, text), (SIX, &blanked), (RUN, &blanked)];
-    let code = reads.into_iter().find_map(|(re, t)| {
+    reads.into_iter().find_map(|(re, t)| {
         let g = Ere::icase(re).captures(t)?;
         let (a, b) = g.first().copied().flatten()?;
         Some(t.get(a..b)?.chars().filter(char::is_ascii_digit).collect())
-    });
-    code
+    })
 }
 
 #[cfg(test)]

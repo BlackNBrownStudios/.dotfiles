@@ -40,7 +40,7 @@ const LC_ALL: c_int = 0; // mechanism: <locale.h>
 const LC_ALL: c_int = 6; // mechanism: <locale.h>
 const GROUPS: usize = 10; // mechanism: \0 to \9, more than any caller reads
 
-extern "C" {
+unsafe extern "C" {
     fn regcomp(re: *mut RegexT, pat: *const c_char, flags: c_int) -> c_int;
     fn regexec(
         re: *const RegexT,

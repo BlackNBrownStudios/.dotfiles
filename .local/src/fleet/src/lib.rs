@@ -65,6 +65,7 @@ pub mod judge_eval;
 pub mod kept;
 pub mod kinds;
 pub mod kubeconfig;
+pub(crate) mod lab_feed;
 pub mod land;
 pub mod lane_runs;
 pub mod layout_check;
@@ -76,6 +77,8 @@ pub mod lost_closes;
 pub mod lost_runner;
 pub mod machine;
 pub mod machine_mode_cli;
+pub(crate) mod md_splice;
+pub mod mem0;
 pub mod moved;
 pub mod mqtt;
 pub mod node;
@@ -291,7 +294,7 @@ pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
         .find(|p| agent_core::paths::executable(p))
 }
 
-extern "C" {
+unsafe extern "C" {
     fn getuid() -> u32;
 }
 

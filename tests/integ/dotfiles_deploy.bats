@@ -414,7 +414,8 @@ world_wt_private() {
       | tar -xf - -C "$src" ) || fail 'copying the tracked tree failed'
   run stow --no-folding -n -v -d "$src" -t "$dst" .
   assert_success
-  refute_output --partial 'conflict'
+  # stow's own line: the output also names every path, and one may hold the word.
+  refute_output --partial 'would cause conflicts'
   local p
   while IFS= read -r p; do
     assert_output --partial "LINK: $p "
