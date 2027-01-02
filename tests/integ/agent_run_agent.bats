@@ -92,6 +92,14 @@ fake_claude() {
   run cat "$SANDBOX/claude.env"
   assert_line 'ENDPOINT=http://hp-victus.lan:4318'
   assert_line --regexp '^OTEL=service.name=claude-agentctl,host.name=[^,]+,agentctl.runner=judge,(project=[^,]+,)?queue.item=ask-resume-x$'
+  # A caller that turned the export off stays dark at home.
+  for off in OTEL_EXPORTER_OTLP_ENDPOINT= CLAUDE_CODE_ENABLE_TELEMETRY=0; do
+    run env "$off" "$RUN" --agent judge -p x
+    assert_success
+    run cat "$SANDBOX/claude.env"
+    assert_line 'ENDPOINT='
+    assert_line 'OTEL='
+  done
   printf '#!/bin/sh\nexit 2\n' > "$SANDBOX/bin/getent"
   run "$RUN" --agent judge -p x
   assert_success

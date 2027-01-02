@@ -232,6 +232,7 @@ fn launch(attrs: &str, item: &str, project: &str) -> String {
 /// What a headless call in `dir` (agentctl-run) adds to the environment `get` reads: nothing when its caller
 /// already exports, else the launch environment, labelled for the call. A call started outside the agentctl
 /// unit and a shell inherits none: an answered ask's resume ran 2.5 hours dark that way (ar-13605).
+/// A caller that turned the export off ([`opted_out`]) gets the launch defaults alone, with no lookup.
 pub(crate) fn headless(
     get: &dyn Fn(&str) -> Option<String>,
     home: &Path,
@@ -240,7 +241,19 @@ pub(crate) fn headless(
     if get("OTEL_EXPORTER_OTLP_ENDPOINT").is_some_and(|v| !v.is_empty()) {
         return Vec::new();
     }
-    headless_exports(get, home_answers(home), &|| project_of(dir))
+    let lan = !opted_out(get) && home_answers(home);
+    headless_exports(get, lan, &|| project_of(dir))
+}
+
+/// Whether a caller with no endpoint chose that: an empty endpoint, or its own CLAUDE_CODE_ENABLE_TELEMETRY.
+/// Its prompts must not be exported over its choice.
+fn opted_out(get: &dyn Fn(&str) -> Option<String>) -> bool {
+    [
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "CLAUDE_CODE_ENABLE_TELEMETRY",
+    ]
+    .iter()
+    .any(|k| get(k).is_some())
 }
 
 /// [`headless`] for a caller that exports nothing, `lan` the guard's answer. The runner label stays the
