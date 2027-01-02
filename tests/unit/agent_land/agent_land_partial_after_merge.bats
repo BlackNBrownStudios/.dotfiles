@@ -252,11 +252,11 @@ step_cmds() {
 
 # ar-10744: #6480 landed on hp-victus before deploy-step.conf's stow link and the job add was refused. ar-12015: going in
 # again as a session took a slot for one command, so the step is kept as an outbox row instead.
-@test "deploy: a job add refused for its runner is kept as an outbox row, never a session item (ar-10744, ar-12015)" {
+@test "deploy: a job add refused for its runner is kept as an outbox row, its hold the row's #at/ gate, never a session item (ar-10744, ar-12015, ar-12177)" {
   local s1
   s1=after-deploy-42-$(printf '%s' 'notes projects --migrate game' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds notes; touch "$SANDBOX/aq.norunner"
-  printf 'The change.\n\nAfter deploy: notes projects --migrate game\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nAfter deploy: notes projects --migrate game\nAfter deploy: at:2027-01-21T09:30 notes sync\nAfter deploy: at:18:30 notes doctor\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'as a session'
@@ -264,11 +264,16 @@ step_cmds() {
   assert_line --regexp '^deploy: a job the queue refused for its runner, so a row, not a session: #agent #p:dotfiles check\(deploy\): notes projects --migrate game \(left by o/\.dotfiles#42 merge [0-9a-f]+\) #high #size/s #needs/cluster$'
   assert_line 'landed #42'
   [ ! -e "$SANDBOX/aq.add" ]
+  # ar-12177: the row's hold was read back from the item's at/ tag, which the row writer finds no gate in, so the row could start at once
+  assert_line --regexp 'so a row, not a session: .*check\(deploy\): notes sync .*#needs/cluster #at/2027-01-21/0930$'
+  assert_line --regexp 'so a row, not a session: .*check\(deploy\): notes doctor .*#needs/cluster #at/1830$'
   # a second landing, the runner there by then, adds no job beside the row
   rm "$SANDBOX/aq.norunner"
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'deploy: row already filed: notes projects --migrate game'
+  assert_line 'deploy: row already filed: notes sync'
+  assert_line 'deploy: row already filed: notes doctor'
   [ ! -e "$SANDBOX/aq.add" ]
   # NEGATIVE CONTROL: a refusal that is not the runner's (a locked store) files no row, and is said with the job add
   agent-queue set ship deploy_rows= >/dev/null

@@ -36,6 +36,8 @@ struct Step {
     job: bool,
     /// The item slugs a job waits on (`--after`), dropped when it goes in as a session.
     after: String,
+    /// The hold as the PR body writes it (body::at_hold), "" for none: a row in the job's place is gated and recorded by it.
+    at: String,
 }
 
 /// How a step goes into the queue: a job with its runner and the items it waits on, or a session.
@@ -116,6 +118,12 @@ fn add_args<'a>(project: &'a str, from: &'a str, slug: &'a str, tags: &'a str) -
 /// of day `at:<HH:MM>`, None for no hold. The item's tag and the row's hashtag both.
 fn at_gate(at: &str) -> Option<String> {
     crate::queue::tags::time_gate(at.strip_prefix("at:")?)
+}
+
+/// The tags of a deploy step's job held until AT, its gate when it has one.
+fn job_tags(at: &str) -> String {
+    let gate = at_gate(at).map(|g| format!(" {g}")).unwrap_or_default();
+    format!("needs:cluster{gate}")
 }
 
 /// What the steps below a step that already ran wait on, from the add's refusal OUT (exit 4): the -fix session of one
@@ -443,21 +451,18 @@ impl Land {
                 eprintln!("deploy: warning: {step}: {warn}");
                 body += &format!("\n{warn}");
             }
-            let tags = format!(
-                "needs:cluster{}",
-                at_gate(&at).map(|g| format!(" {g}")).unwrap_or_default()
-            );
             let wait = self.add_step(
                 &project,
                 Step {
                     label: "deploy",
                     slug: deploy_slug(pr, &key, self.c.nwo().unwrap_or("")),
-                    tags,
+                    tags: job_tags(&at),
                     title: String::new(),
                     step,
                     body,
                     job: true,
                     after: waits.join(" "),
+                    at: at.clone(),
                 },
             );
             // a held step is no wait: the steps below it would sit until its hold
@@ -555,6 +560,7 @@ impl Land {
                 body,
                 job: false,
                 after: String::new(),
+                at: String::new(),
             },
         );
     }
@@ -704,6 +710,7 @@ impl Land {
                 body,
                 job,
                 after: String::new(),
+                at: String::new(),
             },
         );
         queued.map(|_| slug)
@@ -727,6 +734,7 @@ impl Land {
             body,
             job,
             after,
+            at,
         } = s;
         if title.is_empty() {
             title = format!("check(deploy): {step} (left by {})", self.c.pr_ref);
@@ -761,7 +769,7 @@ impl Land {
                 println!("{label}: {slug} already queued: {step}");
                 return Some(slug);
             }
-            _ if label == "deploy" && self.runner_row(project, &tags, &step, &slug, &last(&r)) => {}
+            _ if label == "deploy" && self.runner_row(project, &at, &step, &slug, &last(&r)) => {}
             _ => eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{} '{title}'", last(&r), mode.shown()),
         }
         (r.rc == 0).then_some(slug)
@@ -769,20 +777,12 @@ impl Land {
 
     /// A deploy step's job the queue refused for its runner, L its last line, kept as an outbox row: ar-10744, a host
     /// whose stowed confs lag a runner conf that just merged. False for any other refusal.
-    fn runner_row(&self, project: &str, tags: &str, step: &str, slug: &str, l: &str) -> bool {
+    fn runner_row(&self, project: &str, at: &str, step: &str, slug: &str, l: &str) -> bool {
         if !l.starts_with("agent-queue: --run ") {
             return false;
         }
         eprintln!("deploy: warning: {slug} refused for its runner: {l}");
-        let at = tags
-            .split_whitespace()
-            .find(|w| crate::queue::gatetag::is_time(w));
-        self.deploy_row(
-            project,
-            at.unwrap_or(""),
-            step,
-            "a job the queue refused for its runner",
-        );
+        self.deploy_row(project, at, step, "a job the queue refused for its runner");
         true
     }
 
