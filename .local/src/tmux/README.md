@@ -157,7 +157,7 @@ containing a space cannot be expressed there (such a line is skipped).
 
 | Server | Sessions | Lands on |
 |---|---|---|
-| `hub` - personal | **hub** (+ window `board`: hub, and window `shepherd`, the fleet lead's pass, which `fleet-shepherd run` owns and replaces in place), dotfiles, home-config, platform and unity-core-playground (on demand): main checkouts only | today's daily note |
+| `hub` - personal | **hub** (+ window `board`: hub, on demand, and window `shepherd`, the fleet lead's pass, which `fleet-shepherd run` owns and replaces in place), and dotfiles, home-config, platform and unity-core-playground, all on demand: main checkouts only | today's daily note |
 | `lab` - agents | every worktree session, `<repo>-agent-N`, started by hand or by `fleet-dispatch` | no landing page: root resumes the last worktree session |
 | `work` - client work | declared in the private overlay | that client's project index |
 
@@ -191,7 +191,7 @@ path from vanishing silently.
 
 #### Which world a directory belongs to
 
-The manifests are also the **routing table**, and `tmux-world` (`fleet/src/tmx/worlds.rs`) is the one reader every opener calls. Which world gets what, how to add a repo, and the list of openers: [`.config/tmux-servers/README.md`](../../.config/tmux-servers/README.md). Pick a directory and you land in its world, hopping servers if that is where it lives:
+The manifests are also the **routing table**, and `tmux-world` (`fleet/src/tmx/worlds.rs`) is the one reader every opener calls. Which world gets what, how to add a repo, and the list of openers: [`.config/tmux-servers/README.md`](../../../.config/tmux-servers/README.md). Pick a directory and you land in its world, hopping servers if that is where it lives:
 
 | Picked | Goes to | Because |
 |---|---|---|

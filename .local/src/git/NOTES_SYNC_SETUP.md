@@ -84,7 +84,7 @@ $env:NOTES_PRIMARY_REMOTE_URL = 'https://git.example.internal/kblack0610/.notes.
 ~\.dotfiles\.local\src\installation_scripts\windows\setup_notes_sync.ps1
 ```
 
-Registers three Scheduled Tasks:
+Registers three Scheduled Tasks, and a fourth, `notes-ntfy` (at logon, restart on failure), when `NOTES_NTFY_URL` is set:
 
 - `notes-sync-fallback` — every 5 minutes
 - `notes-watch` — at logon, restart on failure (FileSystemWatcher with 3s debounce)

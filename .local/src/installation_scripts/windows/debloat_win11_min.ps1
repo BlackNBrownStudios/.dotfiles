@@ -1,4 +1,4 @@
-# debloat.ps1 — optional Win11 cosmetic/telemetry tweaks for the VDI.
+# debloat_win11_min.ps1 — optional Win11 cosmetic/telemetry tweaks for the VDI.
 #
 # Wraps Raphi's Win11Debloat with a VDI-safe preset:
 #   - User-scope, reversible registry tweaks only.
@@ -9,7 +9,7 @@
 # Re-run after the weekly re-image if you want the tweaks back.
 #
 # Usage:
-#   & "$env:USERPROFILE\.dotfiles\.local\src\installation_scripts\windows\debloat.ps1"
+#   & "$env:USERPROFILE\.dotfiles\.local\src\installation_scripts\windows\debloat_win11_min.ps1"
 #
 # If the VDI blocks raw.githubusercontent.com, drop Win11Debloat.ps1 into
 # OneDrive and run it directly with the same flags listed in $Args below.

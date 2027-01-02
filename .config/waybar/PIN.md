@@ -31,7 +31,7 @@ It fires while RustDesk grabs the keyboard, like the Ctrl+Alt+Shift escape keys.
 The agents leaves act in the terminal you typed in last, never a new window: a popup on it (`tmx popup`), or a hop of it (`o` and `h` land through `tmx goto`). With no tmux client attached anywhere, one floating kitty opens instead.
 
 ```
-Super+A                L1 pinbar          space control menu | a agents> | i inputs> | m machine mode> | k keys> | t timebox> | p toggle the pin | u utils> | s settings> | d desk parts> | esc/q exit
+Super+A                L1 pinbar          space control menu | a agents> | i inputs> | m machine mode> | k keys> | t timebox> | p toggle the pin | u utils> | s settings> | d desk parts> | g guitar> | l kblab panel> | b bar panels> | esc/q exit
   a agents             L2 pinbar-agents   a agent panel | w all sessions | c scratch claude | n pick a page | o open newest page | h triage newest page | esc back
   k keys               L2 pinbar-keys     a all | h hyprland | t tmux | n nvim | esc back
   t timebox            L2 pinbar-timebox  t queue panel | a add task | d done | l load preset | s start | w switch | m sound | b flash | p pause | r resume | x stop | o status | esc back
@@ -42,6 +42,9 @@ Super+A                L1 pinbar          space control menu | a agents> | i inp
     g git              L3 pinbar-git      p pull dot+notes | s git status | esc back | q exit
   s settings           L2 pinbar-settings a sessions | f fleet | t timebox | m machines | l list> | s size | esc back
   d desk parts         L2 pinbar-desk     c bar classic | m bar modern | n noctalia | d dunst | s swaync | esc back
+  g guitar             L2 pinbar-guitar   k katana | a amp sim | esc back (empty with no guitar-mode link)
+  l kblab panel        L2 pinbar-kblab    k overview | w work | a agents | o ops | s side | e wide | f full | esc back
+  b bar panels         L2 pinbar-panels   one key per chip, shown on the chip while open (`PANELS` in leader.lua) | esc back
 ```
 
 Views: **min** = the main bar's status cluster: the fleet switch (ON, PARTLY or PAUSED), the heart and the work chain (In | Board | Q | sessions | CI | Done), then the fleet dots; **big** = +

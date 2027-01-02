@@ -39,7 +39,7 @@ Every command takes `--profile <p>`. `--verbose` echoes the structured log, whic
 | `notes link-refs` | Rebuild `refs/<date>/_index.md` and link it from the note's `## Refs` |
 | `notes summarize [--date D] [--force]` | Append a day's closed tasks and written sections to the monthly log (dedup-safe, warns on gaps), then run `notes report archive` |
 | `notes archive [--month M] [--dry-run] [--backfill]` | Roll a month into its summary and move the dailies to the archive tree; an archived date is never overwritten (a different twin is kept as `<date>.stray.md`) |
-| `notes backlog [backlog\|scheduled\|recurring]` | Open a standing list and print its path; `backlog` and `scheduled` are swept, `recurring` only ensured |
+| `notes backlog [--add [--task <text>]]` | Tidy the backlog and print its path; `--add` files the task lines on stdin, or the one `--task` names. The other standing lists: `notes path scheduled`, `notes path recurring` |
 | `notes backlog --add [--task "<text>"]` | File task lines from stdin (or one `--task`) into the backlog stamped `#bYYMMDD`; refuses prose. `notes today` returns a task stamped 90 or more days ago to Focus at `#low` |
 | `notes focus [list\|add\|done\|ingest]` | Today's open `## Focus` items; `add "<text>"` adds one in the lane its tag names; `done <word>` checks off the first match; `ingest <words>` sends a row to the outbox ([intake](docs/intake.md)) |
 | `notes focus start\|mv\|ingest --exact -- "<line>"` | Name the row by its whole line, so a row changed since it was read matches nothing |

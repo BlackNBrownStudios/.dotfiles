@@ -174,11 +174,11 @@ install_all()           # Calls all functions in order; starts with install_core
 ### macOS
 - Uses Brewfile at `~/.dotfiles/.config/brewfile/Brewfile`
 - Installs Homebrew if needed
-- Manages with `brewfile-utils.sh`
+- `brew-audit` reports installed packages the Brewfile does not track
 
 ### Linux (Debian/Arch)
 - Package manager specific implementations
-- Desktop environment support (i3, rofi)
+- Desktop environment support (Hyprland, waybar, wofi)
 - AUR support on Arch
 
 ### Android/Termux
@@ -267,7 +267,7 @@ The profile system controls how your machine boots - auto-login behavior, Hyprla
 | Profile   | Auto-login | Hyprland | Sunshine | Use Case                         |
 |-----------|------------|----------|----------|----------------------------------|
 | desktop   | yes        | yes      | yes      | Full workstation + game streaming|
-| laptop    | yes        | yes      | no       | Portable, battery-friendly       |
+| laptop    | no         | yes      | no       | Portable, battery-friendly       |
 | terminal  | yes        | no       | no       | TTY-only, for server work        |
 | secure    | no         | prompt   | no       | Manual login required            |
 | headless  | yes        | no       | no       | SSH-only server                  |
