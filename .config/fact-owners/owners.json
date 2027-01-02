@@ -156,9 +156,9 @@
     },
     {
       "fact": "`buckets`: Which buckets are finished (work done, ready to wind down) or in progress",
-      "writer": "`.local/src/fleet/src/sessions/tick.rs:state_doc` (the document `.local/src/fleet/src/sessions/driver/write.rs:replace` renames into place, from conf.rs BUCKET_FINISHED and BUCKET_IN_PROGRESS; Rust reads it through agent-core Vocab)",
+      "writer": "`.local/src/fleet/src/sessions/tick.rs:state_doc` (the document `.local/src/fleet/src/sessions/driver/write.rs:replace` renames into place, from conf.rs BUCKET_FINISHED and BUCKET_IN_PROGRESS; Rust reads it through agent-core Vocab); one session's bucket is computed in `.local/src/fleet/src/sessions/tail/mod.rs:bucket_step` from `.local/src/fleet/src/sessions/bucket.rs:bucket_facts`",
       "home": "state.json `vocab` (`finished`, `in_progress`)",
-      "copy": "`bucket == \"(DONE|LANDED)\"|\"STALLED\" . \"DONE\"|IN\\(\"DONE\",\"LANDED\"` (a second finished set: the one hub-core carried that left LANDED out, in either spelling, or the shepherd's own `IN(...)` lists, which now read `vocab.finished`)",
+      "copy": "`bucket == \"(DONE|LANDED)\"|\"STALLED\" . \"DONE\"|IN\\(\"DONE\",\"LANDED\"|bucket_(facts|step)\\(` (a second finished set: the one hub-core carried that left LANDED out, in either spelling, or the shepherd's own `IN(...)` lists, which now read `vocab.finished`; or a view that computes a session's bucket again in place of reading the document)",
       "lock": "-",
       "pinned": "`the_finished_set_comes_from_the_document`, `a_live_landed_row_is_done_today_not_running`, `a_live_landed_session_counts_as_done_not_working`",
       "debt": "-"

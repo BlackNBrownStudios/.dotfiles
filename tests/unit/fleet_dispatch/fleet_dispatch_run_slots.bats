@@ -88,7 +88,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   refute_output --partial 'could not start'
-  assert_output --partial 'queue item held waits on a merged PR'
+  assert_output --partial 'queue item held waits on a PR that lands or closes with no session'
   [ "$(outcome)" != FAILED ] || fail "the kick ended FAILED"
   [ -n "$(qitem queued held)" ] || fail "the merged-PR item left the queue"
 }

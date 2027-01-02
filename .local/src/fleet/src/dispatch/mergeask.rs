@@ -42,7 +42,10 @@ const MERGE_OPTS: &str = "approve=a lander merges the PR while the lines it chan
 /// human answered approve on its merge ask (`approved`, stand), which own_parked_pr
 /// files (merge_ask) instead of leaving it parked with nobody asked (platform#1896 sat 28h green). A red
 /// one still gets fix-ci, which merges nothing. Any other item: a green PR the human merges
-/// (agent_core::human_wait). The case table is tests/fixtures/human-merges-pr.tsv.
+/// (agent_core::human_wait; a fix-ci restamp of pr_owner leaves held_prs), until the human answers approve
+/// on the merge ask the protected-file gate recorded at this head (consent.rs record): it then lands
+/// headless at that head, agent-land's gate still the judge (ar-12395).
+/// The case table is tests/fixtures/human-merges-pr.tsv.
 pub(super) fn human_merges_pr(
     it: &Value,
     owner: &str,
@@ -53,7 +56,9 @@ pub(super) fn human_merges_pr(
     if human_approves(&tags) {
         return owner == "land" && !(color == "green" && approved());
     }
-    color == "green" && human_merges(&tags, &key_text(it, "pr_owner"), &key_text(it, "held_prs"))
+    color == "green"
+        && human_merges(&tags, &key_text(it, "pr_owner"), &key_text(it, "held_prs"))
+        && !approved()
 }
 
 /// Where the human stands on a human_approves item's PR at one head.
@@ -191,7 +196,7 @@ fn post(slug: &str, it: &Value, pr: &str, h: &str) -> Option<String> {
         why: "its checks are green; approve once its text reads right to you",
         context: &context,
         question: &format!("Merge PR {pr}?"),
-        ..posting()
+        ..posting("dispatch-merge")
     });
     posted
         .map_err(|why| logline(&format!("queue item {slug}: PR {pr} green at {h} waits on the human, and no merge ask took it ({why}); the next pass asks again")))

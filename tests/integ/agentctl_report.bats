@@ -321,6 +321,16 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   run "$AGENTCTL_BIN" report --name probe --lifecycle stop
   assert_success
   assert_equal "$(cat "$AGENTCTL_STATE_DIR/probe/last-outcome")" 'STALLED'
+  # A pass that reports one of the five words ends with it; any other word is recorded as FAILED.
+  local w d
+  . "$REPO_ROOT/.local/lib/agent-proof.sh"
+  for w in WORKED NOOP BLOCKED FAILED STALLED DONE; do
+    d="w-${w,,}"
+    "$AGENTCTL_BIN" report --name "$d" --lifecycle start
+    proof_report "$d" "$w" 'said'
+    "$AGENTCTL_BIN" report --name "$d" --lifecycle stop
+    assert_equal "$(cat "$AGENTCTL_STATE_DIR/$d/last-outcome")" "${w/DONE/FAILED}"
+  done
 }
 
 @test "the STALLED promotion logs its why, so a triage row has detail (ar-6922)" {
