@@ -141,6 +141,46 @@ fn a_side_fix_named_by_its_own_item_takes_the_pr_and_its_placeholder_item_line_i
     assert_eq!(s.count("pr-edit-body"), 1);
 }
 
+/// The body of open PR o/r#42 after ITEM, filed by FROM, stamps one whose first line names `pair-work`, which the queue
+/// shows as SHOW (exit, JSON); and the step's answer.
+fn stamped(from: &str, show: (i32, &str)) -> (Result<(), Stop>, String) {
+    let s = quiet();
+    s.on("agent-queue show pair-work --json", show.0, show.1, "")
+        .ok("pr-edit-body", "");
+    let it = format!(r#"{{"state":"running","from":"{from}","pr":"o/r#42"}}"#);
+    let mut l = on(&s, "pr-o-r-42", &it);
+    l.state = "OPEN".into();
+    l.c.body = "The private half.\n\nItem: pair-work\nTask: ar-1".into();
+    let got = l.stamp_item();
+    let edits = usize::from(l.c.body.contains("Item: pr-o-r-42"));
+    assert_eq!(s.count("pr-edit-body"), edits, "{}", l.c.body);
+    (got, l.c.body)
+}
+
+/// ar-13624: the sweep's item took private #939's line from ar-13086, so its public pair's overlay gate found no PR.
+#[test]
+fn a_sweep_items_landing_keeps_the_line_of_another_open_item() {
+    let kept = |(got, body): (Result<(), Stop>, String)| {
+        assert_eq!(got, Ok(()));
+        body.contains("Item: pair-work")
+    };
+    for state in crate::queue::store::ACTIVE {
+        let it = format!(r#"{{"state":"{state}"}}"#);
+        assert!(kept(stamped("auto:adopt", (0, &it))), "{state}");
+    }
+    // NEGATIVE CONTROLS: a done item, a slug the queue does not know, and a landing that is not the sweep's
+    assert!(!kept(stamped("auto:adopt", (0, r#"{"state":"done"}"#))));
+    assert!(!kept(stamped("auto:adopt", (1, ""))));
+    assert!(!kept(stamped("run", (0, r#"{"state":"running"}"#))));
+}
+
+#[test]
+fn a_sweep_items_landing_stops_while_the_named_item_cannot_be_read() {
+    let (got, body) = stamped("auto:adopt", (fleet_base::EX_TEMPFAIL, ""));
+    assert!(matches!(got, Err(Stop::Fail("item-line", _))), "{got:?}");
+    assert!(body.contains("Item: pair-work"), "{body}");
+}
+
 /// ar-3047: the PR the item records as open is its own, so no Item: line is needed and no body is read.
 #[test]
 fn a_re_run_on_the_pr_the_item_records_as_open_needs_no_item_line() {

@@ -190,7 +190,7 @@ EOF
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   printf 'The change.\nItem: old-slug\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
-  assert_output --partial 'item-line: merged body names another item (old-slug), left as is'
+  assert_output --partial 'item-line: the body names another item (old-slug), left as is'
   run grep -c 'pr edit' "$LOG"
   assert_output 0
   run cat "$NOTES_FIXTURE/body"

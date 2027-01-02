@@ -364,9 +364,7 @@ impl Land {
     }
 
     /// The PR body names its work item on one "Item: <slug>" line. Before the checks, so a CI job that reads the body
-    /// runs on the stamped one. On a MERGED PR an "Item:" line naming another queue item is that item's link (landing a
-    /// duplicate item on the PR that did its work must not cut it), so it stays; a placeholder or an unknown slug is
-    /// rewritten as on an open PR (ar-4252).
+    /// runs on the stamped one. A first line that is another queue item's link stays (others_link).
     // gate: none
     pub(super) fn stamp_item(&mut self) -> Gate {
         if self.c.body.is_empty() {
@@ -377,12 +375,9 @@ impl Land {
             println!("item-line: present");
             return Ok(());
         };
-        if self.state == "MERGED" {
-            let named = named_item(&self.c.body);
-            if !named.is_empty() && self.c.aq(&["show", &named]).rc == 0 {
-                println!("item-line: merged body names another item ({named}), left as is");
-                return Ok(());
-            }
+        if let Some(named) = self.others_link()? {
+            println!("item-line: the body names another item ({named}), left as is");
+            return Ok(());
         }
         let new = new.trim_end_matches('\n').to_string();
         let r = self.c.edit_body(&format!("{new}\n"));
@@ -393,6 +388,32 @@ impl Land {
         self.c.body = new;
         println!("item-line: added \"Item: {item}\" to the body");
         Ok(())
+    }
+
+    /// The other queue item the body's first "Item:" line links, when this landing must not cut that link; None for a
+    /// placeholder or an unknown slug. On a MERGED PR, any item: a duplicate item lands on the PR that did its work
+    /// (ar-4252). On an open PR, an item not done yet, and only for the stranded-PR sweep's item, which records its PR
+    /// itself: the split and overlay gates find an item's other PRs by that line. Why: landing private #939 on its sweep
+    /// item took the line from ar-13086, and the overlay gate of its public pair #8205 then found no private PR (ar-13624).
+    // gate: none
+    fn others_link(&self) -> Gate<Option<String>> {
+        let merged = self.state == "MERGED";
+        let named = named_item(&self.c.body);
+        if named.is_empty() || !merged && self.c.of("from") != "auto:adopt" {
+            return Ok(None);
+        }
+        let show = self.c.aq(&["show", &named, "--json"]);
+        if show.rc == fleet_base::EX_TEMPFAIL {
+            // gate: none
+            return fail(
+                "item-line",
+                format!("the queue is locked by another writer, so {named} cannot be read: re-run"),
+            );
+        }
+        let it = json::parse(show.out.trim()).filter(|_| show.rc == 0);
+        Ok(it
+            .filter(|it| merged || crate::queue::store::ACTIVE.contains(&it.str_at("state")))
+            .map(|_| named))
     }
 
     /// What this PR is to an item that already records PRs: `rerun` of the one that closed it, `again` one it carries,
