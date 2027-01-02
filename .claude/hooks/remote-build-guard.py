@@ -34,7 +34,8 @@ import subprocess
 
 import hooklib
 
-BUILDS = {"build", "b", "test", "t", "check", "c", "clippy", "run", "r", "bench", "install", "nextest", "rustc", "doc", "d"}
+BUILDS = {"build", "b", "test", "t", "check", "c", "clippy", "run", "r", "bench", "install", "nextest", "rustc", "rustdoc", "doc", "d",
+          "fix", "package", "publish"}  # these three run a check or a verify build
 CARGO_OPT_ARG = {"-C", "-Z", "--color", "--config"}  # cargo's options before the verb that take the next word
 RUSTC_READS = ("-V", "-vV", "--version", "-h", "--help", "--print", "--explain")
 # Commands that run the command after their own options. forge-guard's walker drops env, sudo and nohup itself.
