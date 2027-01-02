@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Sourced, never executed (SC2148).
 #
-# git-locks.sh - the one rule for a lock file a killed git left in .git, for store-sync (its stores)
-# and dotfiles-autopull (the stowed checkouts).
+# git-locks.sh - the rule for a lock file a killed git left in .git, for dotfiles-autopull (the stowed
+# checkouts). store-sync's stores use its Rust form, the fleet crate's store_sync/git_lock.rs; a change to one is a change to both.
 # A git killed mid-write leaves its lock, and every later write of that ref or index fails: razer-laptop's
 # ~/.dotfiles stood 8 commits back behind a dead HEAD.lock on 2026-12-28 (ar-11758).
 

@@ -23,6 +23,7 @@ pub const HOLD_HOURS: [u32; 4] = [1, 4, 12, 24];
 /// The `hours` of a hold the human keeps until they release it (`agent-hold set --until released`).
 pub const UNTIL_RELEASED: &str = "released";
 /// The longest a reason runs, in characters.
+// limit(size): one line on a card, and the maxlength of the page's reason inputs
 const REASON_MAX: usize = 200;
 /// Who the page signs a reason as when none is typed.
 const DEFAULT_REASON: &str = "set from agent-web Settings";

@@ -1,4 +1,4 @@
-//! fleet-bench's review and sections verbs (once lib/review.sh): review counts the CI reds of each
+//! fleet-bench's review and sections verbs: review counts the CI reds of each
 //! merged PR into pr-ci.jsonl, sections reports what each repo section cost. The counting is
 //! `bench::review`'s; this gathers what it reads: the PR store, the run ledger, each PR's view (gh
 //! through `agent-core forge view`, a Forgejo PR through its API in this process) and its merge commit's paths.
@@ -67,12 +67,9 @@ fn first_value(text: &str, what: &str) -> Result<Value, String> {
         .unwrap_or(Value::Null))
 }
 
-/// The proof record of the pass.
+/// The proof record of the pass: its runner's, else fleet-bench's own.
 pub(crate) fn outcome(verdict: &str, words: &str) {
-    let name = std::env::var("AGENTCTL_NAME")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "fleet-bench".into());
+    let name = crate::proof::runner_name().unwrap_or_else(|| "fleet-bench".into());
     crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
 }
 

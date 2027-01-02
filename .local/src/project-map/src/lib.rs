@@ -7,6 +7,13 @@
 //! "Project identity".
 // The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
+)]
 
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -21,7 +28,7 @@ pub struct Registry {
     raw: Value,
     index: HashMap<String, String>,
     /// The `trackers` keys in the file's order, which serde_json's sorted Map loses: first-match
-    /// reads (`board`, `of-code`) go by file order.
+    /// reads (`board`, [`Registry::of_code`]) go by file order.
     order: Vec<String>,
     /// Every `(spelling, key, source)` the index was built from, in its order, the shadowed ones
     /// too: source is `key`, `names`, `slug` or `path` (the shell's `project_spellings`).
@@ -256,11 +263,9 @@ fn suffixes(name: &str) -> Vec<String> {
     let mut out = Vec::new();
     for i in 0..segs.len() {
         let s = segs[i..].join("/");
-        let bare = s.strip_prefix('.').unwrap_or(&s).to_string();
+        let bare = s.strip_prefix('.').map(str::to_string);
         out.push(s);
-        if bare != *out.last().unwrap() && !bare.is_empty() {
-            out.push(bare);
-        }
+        out.extend(bare.filter(|b| !b.is_empty()));
     }
     out
 }
@@ -303,7 +308,7 @@ impl Registry {
         }
     }
 
-    /// Every `(spelling, key)` of the name index, in no order (`agent-core project index-json`).
+    /// Every `(spelling, key)` of the name index, in no order.
     pub fn spellings(&self) -> impl Iterator<Item = (&str, &str)> {
         self.index.iter().map(|(s, k)| (s.as_str(), k.as_str()))
     }
@@ -634,7 +639,7 @@ impl Registry {
     }
 
     /// The project whose row ids carry `code` (`ar` -> agent-runtime): the first tracker in the
-    /// file whose `code` is it. `agent-core project of-code`.
+    /// file whose `code` is it.
     pub fn of_code(&self, code: &str) -> Option<&str> {
         self.trackers_in_file_order()
             .find(|(_, t)| t.get("code").and_then(Value::as_str) == Some(code))

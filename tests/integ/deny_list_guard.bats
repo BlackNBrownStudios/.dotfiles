@@ -58,6 +58,49 @@ allowed() { run on "$1"; assert_success; assert_output ''; }
   denied 'rm -rf /' 'rm -rf /'
 }
 
+@test "the real deny lists refuse a force push wherever the flag sits, and a +refspec (ar-13486)" {
+  # Both files: the work-safe core and the fleet file. Claude reads each entry with the same glob meaning.
+  local home c
+  for home in "$ROOT/.claude" "$ROOT/.claude/fleet"; do
+    export CLAUDE_HOME="$home"
+    denied 'git push --force' 'git push --force*'
+    denied 'git push -f origin x' 'git push -f*'
+    denied 'git push origin --force' 'git push * --force*'
+    denied 'git push origin x --force-with-lease' 'git push * --force*'
+    denied 'git push -u origin x --force-if-includes' 'git push * --force*'
+    denied 'git push origin -f' 'git push * -f*'
+    denied 'cd /x && git push origin x -f' 'git push * -f*'
+    for c in u v q n; do # Claude's globs have no character class, so each pair is its own entry
+      denied "git push -${c}f origin x" "git push* -${c}f*"
+      denied "git push origin x -${c}f" "git push* -${c}f*"
+      denied "git -C /x push -${c}f origin x" "git -* push* -${c}f*"
+    done
+    denied 'git push origin +x' 'git push *+*'
+    denied 'git push origin "+HEAD:refs/heads/x"' 'git push *+*'
+    denied 'git -C /x push --force' 'git -* push* --force*'
+    denied 'git -C /x push origin x --force-with-lease' 'git -* push* --force*'
+    denied 'git -C /x push origin x -f' 'git -* push* -f*'
+    denied 'git -c a.b=c push origin +x' 'git -* push *+*'
+  done
+}
+
+@test "the real deny lists let a plain push through, and a flag of another command on the line (ar-13486)" {
+  local home
+  for home in "$ROOT/.claude" "$ROOT/.claude/fleet"; do
+    export CLAUDE_HOME="$home"
+    allowed 'git push'
+    allowed 'git push -u origin my-fix'
+    allowed 'git push --follow-tags origin x'
+    allowed 'git push origin HEAD:refs/heads/fix-force-push'
+    allowed 'git push origin --delete x'
+    allowed 'git -C /x push -u origin fix-f'
+    allowed 'git push -u origin x && rm -f /tmp/y && date +%s'
+    allowed 'git push origin x 2>&1 | tail -f'
+    allowed 'git fetch origin +refs/pull/1/head:refs/tmp/1'
+    allowed 'git worktree remove --force /x'
+  done
+}
+
 @test "no settings, bad JSON or a non-Bash tool: the guard allows (fail-open)" {
   run bash -c "jq -nc '{tool_name:\"Read\", tool_input:{file_path:\"x\"}}' | python3 '$GUARD'"
   assert_output ''

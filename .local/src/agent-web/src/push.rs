@@ -32,9 +32,9 @@ pub const REGISTER: &str = "/widget/push-register";
 /// At most one push per this long: the distributor and the phone's battery see a burst as one.
 const GAP: Duration = Duration::from_secs(30);
 /// The most endpoints kept; a new one past it replaces the oldest. A phone holds one per widget.
-const MAX_ENDPOINTS: usize = 16;
-const ENDPOINT_MAX: usize = 2048;
-const CLIENT_MAX: usize = 40;
+const MAX_ENDPOINTS: usize = 16; // limit(size): the endpoints one push goes to; no work waits on it
+const ENDPOINT_MAX: usize = 2048; // limit(size): one URL kept in the endpoints file
+const CLIENT_MAX: usize = 40; // limit(size): a client's name is cut to it, never refused
 /// Per endpoint: a distributor that does not answer in this long misses this push, and the
 /// app's 15 min backstop covers it.
 const SEND_TIMEOUT_S: &str = "10";

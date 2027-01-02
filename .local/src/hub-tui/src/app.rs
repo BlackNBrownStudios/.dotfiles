@@ -399,7 +399,7 @@ impl Boards {
             .as_ref()
             .or(rec.as_ref())
             .filter(|r| r["date"].as_str() == Some(today.as_str()))
-            .map(|r| hub_core::boards::merges_by_hour(r, &chrono::Local));
+            .map(|r| hub_core::boards::merges_by_hour(r, &jiff::tz::TimeZone::system()));
         Boards {
             watch: boards::watch(&f.state, &f.watch_log(), &actions::System),
             days: boards::days(&f.daylog),
@@ -550,6 +550,8 @@ pub enum Msg {
     Inbox(Box<hub_core::intake_review::Review>),
     /// A Flow link panel's read (`flowgates::read`) and the link it was read for.
     Gates(&'static str, Box<crate::flowgates::Gates>),
+    /// The factory definitions for Flow's FACTORY lines (`hub_core::factory::definitions`).
+    Factory(Box<hub_core::factory::Factories>),
     /// fleet-dispatch's Candidates snapshot (hub_core::queue::candidates), or why it failed.
     Candidates(Result<Candidates, String>),
     /// `notes board --json`, or why it failed.
@@ -1233,7 +1235,7 @@ fn edit_in_tmux(sheet: &str, line: usize) -> Result<String, String> {
         .ok()
         .filter(|e| !e.trim().is_empty() && !e.contains(char::is_whitespace))
         .unwrap_or_else(|| "nvim".into());
-    let ok = fleet_base::status(
+    let ok = fleet_base::succeeds(
         std::process::Command::new("tmux")
             .args(["new-window", "-n", "sheet", "--", &editor])
             .arg(format!("+{}", line.max(1)))
@@ -1241,8 +1243,7 @@ fn edit_in_tmux(sheet: &str, line: usize) -> Result<String, String> {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),
-    )
-    .is_ok_and(|s| s.success());
+    );
     if ok {
         Ok(format!("opened {sheet}:{line}"))
     } else {

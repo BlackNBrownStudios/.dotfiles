@@ -51,7 +51,7 @@ fn event_gate(tag: &str) -> bool {
 }
 
 /// The passes.jsonl gate of a pass the weekly pace held: claude-acct's verdict, cut by dispatch/pass_lines.rs
-/// (fleet-dispatch lib/pass.sh) to its first clause.
+/// to its first clause.
 const PACE_GATE: &str = "no account has room";
 
 /// The holds that stop every start: `runners` keeps fleet-dispatch's unit from running at all
@@ -61,7 +61,7 @@ const STOP_HOLDS: [&str; 2] = ["dispatch", "runners"];
 /// The longest a pass's record speaks for: past it no pass ran, so the gap is a quiet dispatcher's,
 /// not the pace's, and stays the chain's for chain-lag to see. measured: p99 1397 s of the 3312 gaps
 /// between passes in passes.jsonl, 2026-12-02 to 12-21 (p50 144 s, p90 932 s).
-const PACE_SPAN_MAX_S: i64 = 1400; // mechanism: the dispatch cadence measured, never a tuning
+const PACE_SPAN_MAX_S: i64 = 1400; // limit(size): the span one pass record speaks for in a report; no work waits on it
 
 /// The options of `agent-queue stats`: --json, --flow, the day --since names, the --fix-since epoch.
 struct Opts {

@@ -37,7 +37,10 @@ fn git_config(pairs: &[(&str, &str)]) {
             clippy::disallowed_methods,
             reason = "gits other programs start read it too; a landing has one thread"
         )]
-        std::env::set_var(key, value);
+        // SAFETY: a landing has one thread, so nothing else reads the environment.
+        unsafe {
+            std::env::set_var(key, value)
+        };
     }
 }
 
@@ -149,6 +152,9 @@ impl Land {
     fn run(&mut self, a: &Args) -> Gate {
         self.setup(a)?;
         self.read_pr()?;
+        if self.c.checks_only {
+            return self.only_checks();
+        }
         self.own()?;
         self.merge_or_record()?;
         self.finish()
@@ -174,15 +180,41 @@ impl Land {
     // gate: none
     fn before_merge(&mut self) -> Gate {
         item::record_open(&self.c, &self.sup_ref);
-        let tool = format!("{}/fleet-dispatch", self.c.land_bin);
-        let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
-        self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
+        self.read_tier();
         self.ordered_gates()?;
         if self.c.outage {
             self.outage_note()?;
         }
         self.c.method = tree::merge_method(&self.c)?;
         Ok(())
+    }
+
+    fn read_tier(&mut self) {
+        let tool = format!("{}/fleet-dispatch", self.c.land_bin);
+        let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
+        self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
+    }
+
+    /// `--checks-only`: the landing's wait for the PR's checks on the head it pushed, for a run that stops at its open
+    /// PR. It writes nothing: no base merged up for a stale workflow, no hand-off of the item.
+    // gate: none
+    fn only_checks(&mut self) -> Gate {
+        let pr = self.c.pr.clone();
+        match self.state.as_str() {
+            "MERGED" => {
+                println!("checks: #{pr} is MERGED already, nothing to wait for");
+                return Ok(());
+            }
+            // gate: none
+            "CLOSED" => return die(format!("#{pr} is CLOSED, so it has no checks to wait for")),
+            _ => {}
+        }
+        self.own_repo()?;
+        self.own_head()?;
+        self.read_tier();
+        self.stale_done = true;
+        self.k.handoff_after = 0;
+        self.wait_checks()
     }
 
     /// Everything read before the PR: the item, the checkout, the forge and the plan. A dry run ends here.
@@ -197,7 +229,7 @@ impl Land {
         if !a.dry {
             self.checkout()?;
         }
-        if returned {
+        if returned && !a.checks_only {
             self.reopen_returned()?;
         }
         self.c.project = self.c.of("project");
@@ -262,7 +294,10 @@ impl Land {
                 clippy::disallowed_methods,
                 reason = "gits other programs start read it too; a landing has one thread"
             )]
-            std::env::set_var("GIT_TERMINAL_PROMPT", "0");
+            // SAFETY: a landing has one thread, so nothing else reads the environment.
+            unsafe {
+                std::env::set_var("GIT_TERMINAL_PROMPT", "0")
+            };
         }
         git_config(&forge_config(&self.c.fj));
         Ok(())
@@ -615,6 +650,36 @@ mod tests {
     #[test]
     fn a_signal_ends_the_run_with_its_number() {
         assert_eq!(by_signal(Box::new(signals::SIGTERM)), 143);
+    }
+
+    /// The wait reads and never writes: not the queue, not the forge, not the branch.
+    #[test]
+    fn a_checks_only_run_waits_for_green_and_writes_nothing() {
+        let s = fleet_base::test_util::calls::Script::new();
+        super::super::tests::green(&s);
+        s.ok("item-tier", "1");
+        let mut l = super::super::tests::scripted(&s, "");
+        l.state = "OPEN".into();
+        l.c.checks_only = true;
+        l.c.head = super::super::tests::HEAD.into();
+        l.k.handoff_after = 1;
+        assert_eq!(l.only_checks(), Ok(()));
+        assert!(l.stale_done && !l.armed && l.k.handoff_after == 0);
+        assert!(s.count("pr-checks-watch") >= 1, "{:?}", s.log());
+        for write in ["agent-queue", "pr-merge", "git push", "git merge"] {
+            assert_eq!(s.count(write), 0, "{write}: {:?}", s.log());
+        }
+    }
+
+    #[test]
+    fn a_checks_only_run_waits_for_no_closed_or_merged_pr() {
+        let s = fleet_base::test_util::calls::Script::new();
+        let mut l = super::super::tests::scripted(&s, "");
+        l.state = "CLOSED".into();
+        assert!(super::super::tests::refused(l.only_checks()).contains("CLOSED"));
+        l.state = "MERGED".into();
+        assert_eq!(l.only_checks(), Ok(()));
+        assert!(s.log().is_empty(), "{:?}", s.log());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! A tree's tmux state across every server, the processes in it, and the reasons it still holds work,
-//! is occupied or may be reaped: ported from `.local/src/tmux/lib/worktree-state.sh` (P7b, ar-12270).
+//! is occupied or may be reaped.
 //! The queue and PR claims are [`super::claim`]'s.
 //!
 //! EVERY SERVER, not just this one. Agents run in `lab` while you sit in `hub` (tmx), so asking only
@@ -85,7 +85,7 @@ fn has_session(run: &Run, server: Option<&str>, name: &str) -> bool {
     let mut c = tmux(run, server);
     c.args(["has-session", "-t", &format!("={name}")])
         .stdout(Stdio::null());
-    fleet_base::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut c)
 }
 
 /// The server a live session named `name` is on, None when there is none.

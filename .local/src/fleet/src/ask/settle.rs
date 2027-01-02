@@ -9,7 +9,8 @@ use super::sys::Env;
 use super::{judge, state, unroute, EX_BAD_CALL, EX_MISSING};
 use crate::store::set::{self, locked, pair};
 use crate::store::text::oneline;
-use agent_core::asks::{files, named_options, Ask, Scope};
+use agent_core::asks::{files, named_options, pipe_fields, Ask, Scope};
+use fleet_base::clock;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -29,7 +30,9 @@ fn has_line(file: &Path, line: &str) -> bool {
 /// recommend; any other message cancels it, recording no answer, and prints one line per ask
 /// cancelled (settle-hook returns it to the session, settlehook.rs) telling the session to answer the human in
 /// chat and post again only when a later step changes the question (ar-7267). An ask a queue item
-/// waits on, or one whose options set a setting only the human applies, is not cancelled (ar-8743).
+/// or an open board row waits on, or one whose options set a setting only the human applies, is not
+/// cancelled (ar-8743, ar-13070); a waited-on one prints the line telling the session to record the
+/// human's answer in their words.
 /// A prompt the fleet typed (fleet_typed: a board's "Answer to ask <id>: ...", the shepherd's
 /// /wind-down, a restore, a dispatch brief, a park or wake resume) or a notice the harness submits
 /// (harness_text: a task notification, a peer's message, an idle notice) is not the human typing,
@@ -63,9 +66,17 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
     // A yes answers only the one question on screen: the session's only pending ask. agrees reads
     // the raw text, whose lines are clauses.
     let yes = agrees(&raw) && mine.iter().filter(|f| judge::open(&env.ask(f))).count() == 1;
+    let turn = super::session::transcript(owner)
+        .and_then(|t| agent_core::transcript::running_turn_start_at(&t));
+    let reply = Reply {
+        raw: &raw,
+        text: &text,
+        yes,
+        turn,
+    };
     let mut out = String::new();
     for f in &mine {
-        if let Some(l) = settle_one(env, f, owner, &raw, &text, yes) {
+        if let Some(l) = settle_one(env, f, owner, &reply) {
             out.push_str(&l);
             out.push('\n');
         }
@@ -73,15 +84,20 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
     (out, 0)
 }
 
-/// What the message does to one pending ask the session owns, and the line it tells the session.
-fn settle_one(
-    env: &Env,
-    f: &Path,
-    owner: &str,
-    raw: &str,
-    text: &str,
+/// The message the human typed into the session.
+struct Reply<'a> {
+    raw: &'a str,
+    /// Its first 200 characters on one line, for the notes.
+    text: &'a str,
+    /// It agrees, and the session has one pending ask for it to agree to.
     yes: bool,
-) -> Option<String> {
+    /// When the session's running turn started; None when it has handed the turn back.
+    turn: Option<u64>,
+}
+
+/// What the message does to one pending ask the session owns, and the line it tells the session.
+fn settle_one(env: &Env, f: &Path, owner: &str, reply: &Reply) -> Option<String> {
+    let Reply { raw, text, .. } = *reply;
     review(env, f, text, "in session");
     let ask = env.ask(f);
     if ask.get("status") != "pending" {
@@ -104,7 +120,13 @@ fn settle_one(
     if ask.parked(env.now() as u64) {
         return None;
     }
-    if yes
+    // Posted by the turn still running: the session has not come back with it, so the message is
+    // about something else until it picks an option (2026-12-31, ask E2Sm4c, cancelled 2 seconds
+    // after it was posted by a message about a widget).
+    if reply.turn.is_some_and(|start| posted_since(&ask, start)) {
+        return Some(unread(&ask));
+    }
+    if reply.yes
         && !opts.is_empty()
         && !rec.is_empty()
         && sessions == 1
@@ -130,9 +152,23 @@ fn settle_one(
         return None;
     }
     if env.queue().waits(ask.get("id")) {
-        return None;
+        return Some(stays(&ask, "a queue item waits on its answer"));
     }
     unsettled(env, f, &ask, owner, &full, text, sessions)
+}
+
+/// The ask was posted at or after `start` (epoch seconds).
+fn posted_since(ask: &Ask, start: u64) -> bool {
+    clock::epoch_of(ask.get("created")).is_some_and(|born| born >= start as i64)
+}
+
+/// The line for an ask the running turn posted, which a message sent meanwhile leaves pending.
+fn unread(ask: &Ask) -> String {
+    let (id, q) = (
+        ask.get("id"),
+        crate::store::text::cut(ask.get("question"), 120),
+    );
+    format!("agent-ask: ask {id} (\"{q}\") stays pending: the message just sent came while the turn that posted it was still running, so the human may not have seen it. If their words do answer it, relay them with: agent-ask answer --by human --quote '<their words>' {id} <answer>")
 }
 
 /// A reply that settles nothing in this pending ask: a shared ask lets only this session go, one
@@ -170,6 +206,19 @@ fn unsettled(
     if let Some(l) = pending_set(ask) {
         return Some(l);
     }
+    // A board row gated `#ask/<id>` waits on the answer: cancelled, fleet-dispatch posts it again,
+    // and the human is asked twice (IpH0t7 re-posed as GV6R61 for hc-2489, 2026-12-31, ar-13070).
+    // A board that cannot be read keeps it too, the side that loses no ask.
+    match env.gated(id) {
+        Some(true) => return Some(stays(ask, "an open board row is gated on its answer")),
+        None => {
+            return Some(stays(
+                ask,
+                "the board could not be read to tell whether a row waits on it",
+            ))
+        }
+        Some(false) => {}
+    }
     // What this prints is what settle-hook hands the session: without it the session keeps saying
     // "this is still ask X" and waits on the human (2026-11-17, ask qAlEej, hub %75).
     let reason = format!(
@@ -183,6 +232,20 @@ fn unsettled(
         "names none of its options"
     };
     Some(format!("agent-ask: ask {id} (\"{q}\") was cancelled: the message just sent {why}, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again. If your reply ends on a question for the human, file that question (the Stop hook's ask-filed step), not this one."))
+}
+
+/// The line for an ask a reply leaves pending because something waits on its answer (`why`): the
+/// session answers the human in chat and records their answer in their own words, so it is never
+/// posted again.
+fn stays(ask: &Ask, why: &str) -> String {
+    let (id, opts) = (ask.get("id"), ask.get("options"));
+    let q = crate::store::text::cut(ask.get("question"), 120);
+    let answer = if opts.is_empty() {
+        "<their answer>".to_string()
+    } else {
+        format!("<one of: {}>", pipe_fields(opts).join(", "))
+    };
+    format!("agent-ask: ask {id} (\"{q}\") stays pending: {why}, so a reply in chat does not cancel it. Answer the human in chat; when they answer this question, record it in their own words: agent-ask answer --by human --quote '<their words>' {id} {answer}")
 }
 
 /// The human's pick in the session answers the ask, unless the option sets a `who: human` key the
@@ -377,6 +440,78 @@ pub fn drop(env: &Env, args: &[String]) -> state::Said {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `msg`, typed between turns, does to the ask in `f`: the line it prints and the status left.
+    fn settle_msg(root: &Path, queue: &str, notes: &str, f: &Path, msg: &str) -> (String, String) {
+        let vars = [
+            ("AGENT_ASK_QUEUE_CMD", queue),
+            ("AGENT_ASK_NOTES_CMD", notes),
+        ];
+        let env = Env::for_test(root.join("asks"), &vars);
+        let reply = Reply {
+            raw: msg,
+            text: msg,
+            yes: false,
+            turn: None,
+        };
+        let line = settle_one(&env, f, "sid-1", &reply).unwrap_or_default();
+        (line, env.ask(f).get("status").to_string())
+    }
+
+    /// ar-13070: the human's reply cancelled IpH0t7 while board row hc-2489 was gated on it, so
+    /// fleet-dispatch posted it again as GV6R61 and the human was asked twice.
+    #[test]
+    fn a_reply_leaves_an_ask_a_board_row_waits_on_pending_and_says_to_record_the_answer() {
+        use fleet_base::test_util::{logging_stub, write, Scratch};
+        let s = Scratch::new("settle-gated");
+        let queue = logging_stub(&s.0.join("q"), 0, "");
+        let ask = |id: &str| {
+            let f = s.0.join(format!("asks/demo/{id}.md"));
+            write(&f, &format!("id: {id}\nproject: demo\nstatus: pending\nclaude_session: sid-1\nquestion: may an agent make the cluster refuse pods with no request?\noptions: start|leave\nrecommend: start\nanswer:\n"));
+            f
+        };
+        let msg = "yes turn on stquear yes.. 7446 worei sme ? are thsoe helfpul or shodul we dorp it? will go ovef yoru rec?";
+        let settle = |notes: &str, f: &Path| settle_msg(&s.0, &queue, notes, f, msg);
+        let feed = r#"{"rows":[{"id":"hc-2489","state":"open","tags":["ask/iph0t7"]},{"id":"hc-1","state":"done","tags":["ask/d1"]}]}"#;
+        let board = logging_stub(&s.0.join("n"), 0, feed);
+        let (line, status) = settle(&board, &ask("IpH0t7"));
+        assert_eq!(status, "pending");
+        assert!(
+            line.contains("stays pending: an open board row is gated on its answer"),
+            "{line}"
+        );
+        assert!(
+            line.contains(
+                "agent-ask answer --by human --quote '<their words>' IpH0t7 <one of: start, leave>"
+            ),
+            "{line}"
+        );
+        // A board that cannot be read keeps it too, the side that loses no ask.
+        let (line, status) = settle(&logging_stub(&s.0.join("bad"), 1, ""), &ask("U1"));
+        assert_eq!(status, "pending");
+        assert!(
+            line.contains("stays pending: the board could not be read"),
+            "{line}"
+        );
+        // A free-text ask given a question, which records no answer, stays as well.
+        let f = s.0.join("asks/demo/Q1.md");
+        write(&f, "id: Q1\nproject: demo\nstatus: pending\nclaude_session: sid-1\nquestion: which pool?\nanswer:\n");
+        let board_q = logging_stub(
+            &s.0.join("nq"),
+            0,
+            r#"{"rows":[{"id":"hc-3","state":"open","tags":["ask/q1"]}]}"#,
+        );
+        let (line, status) = settle(&board_q, &f);
+        assert_eq!(status, "pending");
+        assert!(line.contains("Q1 <their answer>"), "{line}");
+        // NEGATIVE CONTROL: no open row waits on it (a done row's leftover tag gates nothing), so the
+        // reply cancels as before.
+        for id in ["F2", "D1"] {
+            let (line, status) = settle(&board, &ask(id));
+            assert_eq!(status, "cancelled", "{id}");
+            assert!(line.contains("was cancelled"), "{line}");
+        }
+    }
 
     #[test]
     fn an_ask_returns_only_while_its_agent_answer_is_not_being_delivered() {

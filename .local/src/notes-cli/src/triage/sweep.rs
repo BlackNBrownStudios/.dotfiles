@@ -444,7 +444,7 @@ impl Pass {
     /// The runners hold that stops this sweep, if one is set: `runners` or `runners.<host>`, by
     /// `agent-hold check`. Only its exit 1 is a hold; a check that could not run is said.
     fn runners_held(&self) -> Option<String> {
-        let host = format!("runners.{}", crate::config::system_hostname());
+        let host = format!("runners.{}", agent_core::host::short_name());
         for r in ["runners".to_string(), host] {
             let o = run_cmd(
                 Command::new("agent-hold").args(["check", &r, "--no-caller"]),
@@ -467,9 +467,7 @@ impl Pass {
             .or_else(|| agent_core::store::dir("holds").ok())?;
         let text = std::fs::read_to_string(dir.join(res)).ok()?;
         let until = text.lines().find_map(|l| l.strip_prefix("until: "))?.trim();
-        let t = chrono::DateTime::parse_from_rfc3339(until)
-            .or_else(|_| chrono::DateTime::parse_from_str(until, "%Y-%m-%dT%H:%M:%S%z"));
-        t.ok().map(|t| t.timestamp())
+        crate::moment::instant(until).map(|t| t.as_second())
     }
 
     /// One sweep; its exit is 0, 1 (a step failed) or 75 (stopped at its budget).

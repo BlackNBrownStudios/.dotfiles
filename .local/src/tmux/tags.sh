@@ -54,7 +54,7 @@ export PATH="$PATH:/usr/local/bin:$HOME/.local/bin:$HOME/bin"
 # carry a payload and are written as `<tag>:<value>` (e.g. group:work).
 FLAG_TAGS=(important pinned agent)
 VALUED_TAGS=(group)
-# Tags that protect a window from automated kills (cleanup.sh, wind-down).
+# Tags that protect a window from automated kills (wind-down).
 PROTECT_TAGS=(pinned important)
 
 # Absolute, because fzf --bind re-invokes this script from inside the picker and
@@ -340,7 +340,7 @@ cmd_targets() {
     tmux list-windows -a -f "$filter" -F '#{window_id}' 2>/dev/null
 }
 
-# Exit 0 if the window carries a protect tag. Used by cleanup.sh / wind-down
+# Exit 0 if the window carries a protect tag. Used by wind-down
 # so the guard is defined in exactly one place.
 cmd_protected() {
     split_target "$@"
@@ -554,7 +554,7 @@ usage() {
 # Sourced (by the test suite) rather than run: every function is defined, no subcommand
 # runs. The vocabulary helpers below the line are pure - they map tags to tmux options and
 # filters without touching a server - so they are unit-testable in isolation, which matters
-# because that mapping is the contract cleanup.sh and wind-down trust before killing.
+# because that mapping is the contract wind-down trusts before killing.
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
 # ── dispatch ─────────────────────────────────────────────────────────────────

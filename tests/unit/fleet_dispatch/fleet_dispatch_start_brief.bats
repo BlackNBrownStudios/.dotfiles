@@ -61,7 +61,7 @@ load 'common'
   assert_success
   assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended cancelled)'
   grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not un-started"
-  assert_equal "$(tail -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -r .verdict)" failed
+  assert_equal "$(tail -1 <(verdicts_log) | jq -r .verdict)" failed
   run cmd_reap
   refute_output --partial 'un-started'
 }
@@ -82,7 +82,7 @@ load 'common'
   grep -qF -- "- [x] fix crash on load" "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   grep -qF -- "dropped: no fable (the human: 'CANCLE IT NOW')" "$NOTES_FIXTURE/rows.game.agent" || fail "drop lost the why"
   ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
-  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort -u | paste -sd' ')" 'dispatch'
+  assert_equal "$(jq -r .verdict <(verdicts_log) | sort -u | paste -sd' ')" 'dispatch'
   run cmd_reap
   refute_output --partial 'dropped'
 }
@@ -109,7 +109,7 @@ load 'common'
   assert_output --partial 'dropped game: gm-1 (queue item gm-1 cancelled: moot: the crash went with the loader rewrite)'
   grep -qF -- 'dropped: moot: the crash went with the loader rewrite' "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
-  ! grep -qs '"verdict":"failed"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a moot cancel was recorded failed"
+  ! grep -qs '"verdict":"failed"' <(verdicts_log) || fail "a moot cancel was recorded failed"
   # Not promotable: the row stays closed and the next fill queues nothing for it.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   ! grep -qE -- '- \[[ /]\] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "the dropped row is open again: $(cat "$NOTES_FIXTURE/rows.game.agent")"
@@ -153,7 +153,7 @@ load 'common'
   assert_success
   assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended failed, limit)'
   grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not un-started"
-  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort -u | paste -sd' ')" 'dispatch'
+  assert_equal "$(jq -r .verdict <(verdicts_log) | sort -u | paste -sd' ')" 'dispatch'
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*"')" ''
   # the started row now carries its id, so it goes back to the judge as a candidate
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
@@ -222,7 +222,7 @@ load 'common'
   grep -q '^context: .* - gm-1 (start): its last 2 runs failed: queue item gm-1 ended failed, timeout; started 72h with no queue item; ' "$HOME/.agent/asks/game/sheet1.md" ||
     fail "line: $(cat "$HOME/.agent/asks/game/sheet1.md")"
   grep -q '#ask/sheet1/line <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "row not gated on its line"
-  assert_equal "$(tail -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -r '"\(.key) \(.verdict) \(.ask)"')" 'gm-1 cleared sheet1'
+  assert_equal "$(tail -1 <(verdicts_log) | jq -r '"\(.key) \(.verdict) \(.ask)"')" 'gm-1 cleared sheet1'
   # the gate holds it now, not the failures, and a second pass asks nothing
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-3'
   : > "$NOTES_FIXTURE/calls.log"
@@ -252,7 +252,7 @@ load 'common'
   assert_success
   grep -q '^status: cancelled' "$HOME/.agent/asks/game/sheet1.md" || fail "sheet not cancelled: $(cat "$HOME/.agent/asks/game/sheet1.md")"
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
-  run jq -r 'select(.verdict == "cleared") | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run jq -r 'select(.verdict == "cleared") | .key' <(verdicts_log)
   assert_output ''
   # an open sheet on the board: the gate goes on before the line, so a refused tag leaves no line on it
   row game agent gm-7 "- [ ] fix(game): on the sheet $T #ask/sheet9/line <!-- id:gm-7 -->"

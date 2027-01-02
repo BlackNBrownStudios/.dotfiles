@@ -159,7 +159,7 @@ pub(super) fn rewrite_bytes<T>(
 }
 
 /// plan_epic_propose: files the plan's `epic: new` proposal `title` on `board` through notes' one
-/// intake path (agent-queue plan-approved at an approval, plan-epic-answer when the human approves an ask) and
+/// intake path (agent-queue plan-approved at an approval, agent-queue plan-epic-answer when the human approves an ask) and
 /// says in one sentence what happened: filed (the plan's line now reads `epic: <id>`) or sent to the
 /// outbox (add --plan holds the phases until inbox-triage's verdict), both exit 0; else why it was not
 /// filed, exit 1, so a caller never queues a plan whose epic is not there.

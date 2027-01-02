@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::log::run;
-use super::{read_or_empty, Got, Job, LogRef, Paths, Source, State};
+use super::{Got, Job, LogRef, Paths, Source, State};
 use crate::display::Shown;
 
 /// Journald message ids for a unit's job starting, its job finishing, and the unit failing.
@@ -224,6 +224,7 @@ pub(super) fn parse_ledger(text: &str, since: i64) -> (Vec<Job>, usize) {
             name: r.runner.clone(),
             out: (r.out.0, Some(r.out.1)),
             err: (r.err.0, Some(r.err.1)),
+            ran: Some((r.started.unwrap_or(0), r.finished)),
         });
         if !r.invocation.is_empty() {
             j.detail = Shown::note(&format!(
@@ -247,13 +248,9 @@ fn run_offsets(paths: &Paths, name: &str) -> (u64, u64) {
 pub(super) fn agentctl(paths: &Paths, since: i64, at: i64) -> Got {
     let mut errors = vec![];
     let ledger = paths.agentctl.join("runs.jsonl");
-    let (mut jobs, bad) = match read_or_empty(&ledger) {
-        Ok(t) => parse_ledger(&t, since),
-        Err(e) => {
-            errors.push(e);
-            (vec![], 0)
-        }
-    };
+    let (text, unread) = fleet_tools::rotated::runs(&ledger, since as f64);
+    errors.extend(unread);
+    let (mut jobs, bad) = parse_ledger(&text, since);
     if bad > 0 {
         errors.push(format!(
             "{bad} unreadable line(s) in {} skipped",
@@ -274,6 +271,7 @@ pub(super) fn agentctl(paths: &Paths, since: i64, at: i64) -> Got {
                     name: name.to_string(),
                     out: (o, None),
                     err: (e, None),
+                    ran: None,
                 });
                 if !l.invocation.is_empty() {
                     j.detail = Shown::note(&format!(
@@ -909,7 +907,8 @@ not json at all
             Some(LogRef::Runner {
                 name: "dream".into(),
                 out: (50, Some(80)),
-                err: (0, Some(9))
+                err: (0, Some(9)),
+                ran: Some((1000, 1060)),
             })
         );
     }

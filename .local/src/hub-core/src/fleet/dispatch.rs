@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{tail, ts, Paths, WEEK};
+use super::{ts, Paths, WEEK};
 use crate::costs::DAY;
 use crate::display::{read, Shown};
 use crate::table::{Row, Summary, Val, View};
@@ -15,7 +15,7 @@ use crate::table::{Row, Summary, Val, View};
 /// Verdicts listed, newest first.
 const RECENT_VERDICTS: usize = 30;
 
-/// How much of the end of each append-only log is read. verdicts.jsonl grows about 400 bytes a
+/// How much of the end of each append-only log is read. the verdicts log grows about 400 bytes a
 /// verdict, so 1 MiB is several weeks; a tail that still starts inside the week says so.
 const VERDICT_TAIL: u64 = 1 << 20;
 
@@ -50,6 +50,7 @@ impl Row for Verdict {
     ];
     const STATES: &'static [&'static str] = &["all", "dispatch", "skip", "failed", "error"];
     const FACETS: &'static [&'static str] = &["project", "owner", "verdict"];
+    const KEY: &'static [&'static str] = &["when", "project", "row"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "row";
     const GLANCE: &'static [&'static str] = &["when", "verdict", "reason"];
@@ -117,8 +118,12 @@ impl Dispatch {
 
 /// fleet-dispatch's verdicts and its day on the chain record, for the runner page.
 pub(crate) fn read_dispatch(paths: &Paths, at: i64, errors: &mut Vec<String>) -> Dispatch {
-    let mut dispatch = match tail(&paths.dispatch.join("verdicts.jsonl"), VERDICT_TAIL) {
-        Ok((text, cut)) => verdicts(&text, cut, at),
+    let log = paths.dispatch.join("verdicts.jsonl");
+    let read = agent_core::seglog::Log::at(&log)
+        .and_then(|l| l.tail_writers(VERDICT_TAIL))
+        .map_err(|e| format!("{}: {e}", log.display()));
+    let mut dispatch = match read {
+        Ok(writers) => verdicts(&writers, at),
         Err(e) => {
             errors.push(format!("dispatch: {e}"));
             Dispatch::default()
@@ -132,20 +137,25 @@ pub(crate) fn read_dispatch(paths: &Paths, at: i64, errors: &mut Vec<String>) ->
 }
 
 /// The verdicts tail: the newest first, and counts by verdict for the day and the week before
-/// `at`. `cut` says the tail is not the whole file.
-pub fn verdicts(text: &str, cut: bool, at: i64) -> Dispatch {
+/// `at`. Each of `writers` is one machine's kept lines and whether its walk left older ones out.
+pub fn verdicts(writers: &[(String, bool)], at: i64) -> Dispatch {
     let mut d = Dispatch::default();
-    let mut oldest = i64::MAX;
-    let mut all: Vec<Verdict> = text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Verdict>(l).ok())
-        .filter_map(|mut v| {
-            v.ts = ts(&v.at)?;
-            Some(v)
-        })
-        .collect();
+    let mut all: Vec<Verdict> = Vec::new();
+    for (text, cut) in writers {
+        let mine: Vec<Verdict> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Verdict>(l).ok())
+            .filter_map(|mut v| {
+                v.ts = ts(&v.at)?;
+                Some(v)
+            })
+            .collect();
+        // Counts are a floor when a cut machine's kept lines begin inside the week.
+        let oldest = mine.iter().map(|v| v.ts).min().unwrap_or(i64::MAX);
+        d.partial |= *cut && oldest >= at - WEEK;
+        all.extend(mine);
+    }
     for v in &all {
-        oldest = oldest.min(v.ts);
         if v.ts >= at - WEEK {
             *d.counts_7d.entry(v.verdict.clone()).or_default() += 1;
         }
@@ -153,7 +163,6 @@ pub fn verdicts(text: &str, cut: bool, at: i64) -> Dispatch {
             *d.counts_24h.entry(v.verdict.clone()).or_default() += 1;
         }
     }
-    d.partial = cut && oldest >= at - WEEK;
     // The file is in write order; a stable sort keeps one pass's verdicts in that order.
     all.sort_by_key(|v| std::cmp::Reverse(v.ts));
     all.truncate(RECENT_VERDICTS);

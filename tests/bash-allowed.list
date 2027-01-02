@@ -1,0 +1,56 @@
+# The agent-system bash allowed to exist, one path a line, no counts (docs/architecture.md "Rust or bash"). Epic
+# ar-8003's phases port or delete each one (plan harmonic-moth), and its P16 replaces this list with a test that allows
+# only fleet-bootstrap and work-deploy. tests/integ/tree_scans.bats fails an agent-system bash file of any size that is
+# not here, and tests/lint-port-ratchet.py rule 6 fails a path added here, or a listed file with more code lines than
+# it has at the base (counts come from git, so a merge on main never moves a queued PR's bar, ar-12511). A port that
+# deletes a file may leave its line: rule 6 fails a new file at a listed path the base has no file for.
+.local/bin/dotfiles-autopull
+.local/bin/fleet-host-run
+.local/bin/termux-bins
+.local/bin/termux-fleet-onboard
+.local/bin/work-deploy
+.local/lib/agent-proof.sh
+.local/lib/agent-store.sh
+.local/lib/agent-units.sh
+.local/lib/audit.sh
+.local/lib/board-keys.sh
+.local/lib/caller.sh
+.local/lib/capabilities.sh
+.local/lib/chain-event.sh
+.local/lib/cpu-temp.sh
+.local/lib/crate-links.sh
+.local/lib/dotfiles-repos.sh
+.local/lib/end-reasons.sh
+.local/lib/exit-codes.sh
+.local/lib/fmt.sh
+.local/lib/frontmatter.sh
+.local/lib/gh-budget.sh
+.local/lib/git-locks.sh
+.local/lib/human-ask.sh
+.local/lib/judge.sh
+.local/lib/lab-feed.sh
+.local/lib/machine-role.sh
+.local/lib/md-splice.sh
+.local/lib/mem0.sh
+.local/lib/origin-repo.sh
+.local/lib/priority.sh
+.local/lib/prom-textfile.sh
+.local/lib/prom.sh
+.local/lib/row-tags.sh
+.local/lib/runners-hold.sh
+.local/lib/say.sh
+.local/lib/scratch.sh
+.local/lib/sentinel-watch.sh
+.local/lib/stow-link.sh
+.local/lib/tmux-pane.sh
+.local/lib/tmux-servers.sh
+.local/src/dotfiles-autopull/lib/after-round.sh
+.local/src/dotfiles-autopull/lib/build-named.sh
+.local/src/dotfiles-autopull/lib/build-turn.sh
+.local/src/dotfiles-autopull/lib/ci-bins.sh
+.local/src/dotfiles-autopull/lib/served.sh
+.local/src/dotfiles-autopull/lib/stuck.sh
+.local/src/tmux/_skeleton.sh
+.local/src/tmux/panel-layout.sh
+.local/src/tmux/panel-lib.sh
+.local/src/tmux/panel-palette.sh

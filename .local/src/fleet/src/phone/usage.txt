@@ -1,0 +1,4 @@
+usage: phone-bins [<bin>...]
+
+Builds each bin in the clone's .config/phone-bins/bins (default: all) for the phone and writes them as a tar on stdout.
+The phone's fetch lines, which try each binary before replacing the old one: docs/phone.md, Rust binaries on the phone.

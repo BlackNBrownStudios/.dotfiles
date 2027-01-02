@@ -101,10 +101,7 @@ fn why(c: &Ctx, def: &Factory) -> Gate<(Option<String>, Facts)> {
         // gate: al-validate-gate
         fail("validate", format!("could not read #{pr}'s changed files ({e}), so whether its work is critical is unknown; re-run"))
     })?;
-    let policy = judge::conf(
-        "PROMPT",
-        &format!("{}/../../.config/agent-ask/policy.md", c.land_bin),
-    );
+    let policy = judge::policy(&c.land_bin);
     let asks = agent_core::asks::root();
     let Some((level, evidence)) = judge::work_level(&policy, &asks, &c.it.to_json(), &files) else {
         // gate: al-validate-gate
@@ -224,15 +221,15 @@ pub fn protected(c: &Ctx) -> Gate {
     let list = protected_list(c);
     let project = c.of("project");
     let ask = Ask {
-        pr: &c.pr,
-        pr_ref: &c.pr_ref,
+        of: c.own(),
+        token: &c.token,
         base: &c.base,
         remote: &c.remote,
         item: &c.item,
         project: &project,
         list: &list,
     };
-    let r = c.protected_gate(c.own(), &ask, &[]);
+    let r = c.protected_gate(&ask, &[]);
     // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
     eprint!("{}", r.err);
     let said = r.out.trim_end_matches('\n');

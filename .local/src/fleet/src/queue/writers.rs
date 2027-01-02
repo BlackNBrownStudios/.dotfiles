@@ -71,7 +71,7 @@ fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, Stri
     for s in p.after.split_whitespace() {
         let st = e.after_status(s);
         if matches!(st.as_str(), "" | "ok") && !p.chain.contains(&format!(" {s} ")) {
-            // One closed unmerged goes too: the board settles that gate (fleet-dispatch status.sh).
+            // One closed unmerged goes too: the board settles that gate (fleet-dispatch status).
             let open = e.unmerged_review(s, &own);
             if let Some(g) = open.and_then(|(r, _)| tags::board_tag(&format!("pr:{r}"), None)) {
                 out.push(g);
@@ -490,12 +490,11 @@ pub(super) fn ptask(prof: &str, project: &str, agent: bool, args: &[String]) -> 
         c.args(["--owner", "agent"]);
     }
     c.args(args);
-    fleet_base::status(
+    fleet_base::succeeds(
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
     )
-    .is_ok_and(|s| s.success())
 }
 
 /// [`ptask`] as the command to run by hand.

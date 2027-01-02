@@ -17,6 +17,7 @@ use agent_core::fmt::counted;
 /// The archive days listed before the rest fold into "+N older days": the layout's fold.
 pub const ARCHIVE_DAYS: usize = crate::layout::FOLD_ROWS;
 /// The longest id `notes report read` is handed: a date, a dash and a slug.
+// limit(size): one id, the only bound on it before it is an argument
 const MAX_ID: usize = 200;
 
 /// One line of `notes report list --json`.
@@ -109,6 +110,7 @@ impl table::Row for Row {
     const STATES: &'static [&'static str] =
         &["all", "needs you", "unread", "read", "digest", "capture"];
     const FACETS: &'static [&'static str] = &["from"];
+    const KEY: &'static [&'static str] = &["id"];
     const HIDE_EMPTY: bool = true;
     const PIN: &'static str = "id";
     const LEAD: &'static str = "report";

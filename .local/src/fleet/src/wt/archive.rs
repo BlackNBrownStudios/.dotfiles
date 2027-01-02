@@ -1,11 +1,10 @@
 //! `wt archive`, `wt bundle-state` and `wt revive <file.bundle>`: a held tree's work saved to a
-//! verified bundle, uncommitted work included, then the tree removed; and put back from it. Ported
-//! from worktree-archive.sh (P8, ar-11692).
+//! verified bundle, uncommitted work included, then the tree removed; and put back from it.
 //!
 //! The snapshot commit rides under `refs/wt-archive/` of the main checkout only while a bundle is
 //! written or read, under the repo's archive lock, and is cleared after.
 
-use super::new::{creds, hold, ok, to_stderr, Held};
+use super::new::{creds, hold, to_stderr, Held};
 use super::reap::{add_tree, name_of, realpath, repo_lock, repo_of_name, work_reason_fetched};
 use super::recycle::warn;
 use super::run::Run;
@@ -531,7 +530,7 @@ fn put_back(run: &Run, path: &str, snap: &str) {
         "--",
         ".",
     ];
-    if !ok(to_stderr(&mut creds(&args))) {
+    if !fleet_base::succeeds(to_stderr(&mut creds(&args))) {
         warn(
             run,
             &format!("could not put back the uncommitted work; it is commit {snap}"),

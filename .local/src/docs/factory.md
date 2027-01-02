@@ -17,6 +17,12 @@ The pipeline, gates and stage handoffs run from it. Views and counts read `pipel
 
 To check an edit before it lands: `AGENT_FACTORY_DIR=<worktree>/.config/agentctl/factory kblab factory check`.
 
+## Its hash, the stamp and the views
+
+A definition's hash is the first 12 hex digits of SHA-256 over its merged JSON with every object's keys sorted (`agent_core::factory::hash`), so a reorder of keys keeps it and any changed value moves it. `kblab factory show` prints it first. Each move of a queue item to `running` stamps the hash of its project's definition as `factory:` (agent-queue `docs/contract.md`), and `fleet-bench models --by factory` gives one row per hash with its cost, escaped rework and first-pass CI, so two versions of the definition compare by the work that ran on each. An item started before the stamp, or on a definition that did not load, reads `unstamped`.
+
+agent-web's Flow tab shows each definition on its Factory inner tab (`#flow/factory`, `/api/factory`, `hub_core::factory`): the base, then each project file, each with its hash, what it changes from the base, its stages with their workers and routes, and its gates in order. The hub TUI's Flow tab draws the short form under INBOX, a line per definition with its hash, stages and gate count.
+
 ## The parts
 
 | Part | Holds |
@@ -57,7 +63,9 @@ A `land` rule reads only what agent-land knows at its review gate: `project`, `t
 
 ## A project's own file
 
-`factory/projects/<project>.json` holds only what the project changes, under its name in the project map. It lays over the base as a JSON Merge Patch (RFC 7396): objects merge by key, any other value replaces the base's, lists included, and null removes a key. The file sits beside the base and not in the project's repo, so a PR cannot loosen the gates that judge it.
+`factory/projects/<project>.json` holds only what the project changes, under the project its work runs as: the name in the project map, or the `owner` its tracker there names. Dotfiles work runs as `agent-runtime`, so its file is `agent-runtime.json`; `check` refuses a `dotfiles.json`, which no item would read, and `show dotfiles` prints agent-runtime's. It lays over the base as a JSON Merge Patch (RFC 7396): objects merge by key, any other value replaces the base's, lists included, and null removes a key. The file sits beside the base and not in the project's repo, so a PR cannot loosen the gates that judge it.
+
+A project that changes one of a stage's `to` rules carries that stage's whole list, so a rule later added to the base does not reach it by itself. `tests/unit/factory_definition.bats` fails when a project's `land` rules lack one of the base's, its `sample` rule aside: copy the new rule in, in the same private PR.
 
 ## What is refused
 

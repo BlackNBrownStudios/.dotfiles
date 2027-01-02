@@ -777,11 +777,11 @@ pub(super) fn open_next_window(
         // kept: a roll after its planned start moves the start and cut to now
         // ([`crate::window::open_queued`]). Any other existing snapshot was already recorded.
         Ok(None) => {
-            let now = chrono::Local::now().naive_local();
+            let now = jiff::ZonedDateTime::now().datetime();
             match crate::window::open_queued(dir, next, now) {
                 Ok(Some(cut)) => println!(
                     "window {next_s}: the queued sprint opens, cut {}",
-                    cut.format("%Y-%m-%d %H:%M")
+                    cut.strftime("%Y-%m-%d %H:%M")
                 ),
                 Ok(None) => println!("window {next_s}: already recorded"),
                 Err(e) => eprintln!("warning: window {next_s}: queued sprint not reopened: {e:#}"),
@@ -858,14 +858,8 @@ fn lock_window(
     queue: Option<&str>,
     writer: &crate::project_tasks::Writer,
 ) -> Result<crate::window::Locked> {
-    let max = f64::from(crate::window::MAX_SPRINT_MINUTES);
-    let minutes = (h * 60.0).round();
-    anyhow::ensure!(
-        minutes >= 1.0 && minutes <= max,
-        "--hours runs from 1 minute to {} hours",
-        max / 60.0
-    );
-    let now = chrono::Local::now().naive_local();
+    let minutes = whole_minutes(h)?;
+    let now = jiff::ZonedDateTime::now().datetime();
     let target = match queue {
         None | Some("") => None,
         Some(v) => Some(
@@ -877,11 +871,11 @@ fn lock_window(
         if let Some(t) = target {
             crate::window::refuse_relock(dir, t, writer)?;
         }
-        return crate::window::queue_sprint(dir, name, cur, target, now, minutes as u32);
+        return crate::window::queue_sprint(dir, name, cur, target, now, minutes);
     }
     crate::window::refuse_relock(dir, cur, writer)?;
     let ix = crate::epics::Index::of(dir, Some(cur));
-    let l = crate::window::lock_sprint(dir, name, cur, now, minutes as u32, &ix)?;
+    let l = crate::window::lock_sprint(dir, name, cur, now, minutes, &ix)?;
     for w in crate::window::follow_cut(dir, cur, l.cut)? {
         println!(
             "{name} {}: queued sprint moved to start at the new cut",
@@ -893,9 +887,9 @@ fn lock_window(
 
 /// Logs and prints the sprint a lock committed.
 fn report_lock(log: &Logger, name: &str, l: &crate::window::Locked, queued: bool) {
-    let (v, cut) = (fmt_version(l.version), l.cut.format("%Y-%m-%d %H:%M"));
+    let (v, cut) = (fmt_version(l.version), l.cut.strftime("%Y-%m-%d %H:%M"));
     let queued = if queued {
-        format!(", queued from {}", l.start.format("%Y-%m-%d %H:%M"))
+        format!(", queued from {}", l.start.strftime("%Y-%m-%d %H:%M"))
     } else {
         String::new()
     };

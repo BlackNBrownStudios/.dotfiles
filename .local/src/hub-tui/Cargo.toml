@@ -1,24 +1,27 @@
 [package]
 name = "hub-tui"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "The hub boards as terminal tabs: `hub` (tmux Prefix i, o, O)"
 
 [[bin]]
 name = "hub"
 path = "src/main.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
-agent-core = { path = "../agent-core" }
+agent-core = { path = "../agent-core", features = ["day"] }
 hub-core = { path = "../hub-core" }
 # Running a program: fleet_base::status and spawn retry ETXTBSY (the workspace clippy.toml bans the raw call).
 fleet-base = { path = "../fleet-base" }
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-# Default features: on macOS notify compiles its fsevent backend, whose crates only the macos_fsevent feature pulls in.
-notify = "8"
-ratatui = "0.30"
-serde_json = "1"
-unicode-width = "0.2"
+chrono.workspace = true
+jiff.workspace = true
+notify.workspace = true
+ratatui.workspace = true
+serde_json.workspace = true
+unicode-width.workspace = true
 
 [dev-dependencies]
 # The site list fixture (hub_core::sites::TEST_LIST).
