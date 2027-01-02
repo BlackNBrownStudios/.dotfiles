@@ -151,7 +151,7 @@ cm() {
 
 @test "no token: it says where it looked and writes nothing" {
   unset FORGEJO_TOKEN
-  export FORGEJO_TOKEN_FILE="$S/none" FORGEJO_TOKEN_RBW=false
+  export FORGEJO_TOKEN_FILE="$S/none"
   run "$APP" set a X_ENABLED false
   assert_failure; assert_output --partial 'no token'
   [ ! -e "$S/put.json" ]

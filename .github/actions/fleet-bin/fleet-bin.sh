@@ -11,8 +11,9 @@
 #   fleet-bin.sh base-key <rev>      the key rev's own fleet-bin.sh gives rev, the one queue-bin-save saved
 #                                    rev's fronts under even when this checkout edits the inputs
 #   fleet-bin.sh fetch <checkout> <front>...
-#                                    env REGISTRY, PASSWORD: restore the checkout HEAD's fronts from
-#                                    the registry and check each named front's --version against it; a
+#                                    env REGISTRY, PASSWORD: restore the named fronts of the checkout's HEAD,
+#                                    and no other, from the registry and check each one's --version
+#                                    (FLEET_BIN_WHOLE=true restores every front and checks the named ones); a
 #                                    main checkout whose HEAD has none yet moves to the newest commit that has them
 #
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
@@ -117,12 +118,12 @@ base_key() {
   return "$rc"
 }
 
-# restore <dir> <key> <out>: 0 the key's fronts are unpacked in dir, 1 the registry holds no such key, 2 the registry
+# restore <dir> <key> <out>: 0 the key's copies of the WANT paths are unpacked in dir, 1 the registry holds no such key, 2 the registry
 # failed (cache-miss=<why> in out).
 restore() {
   : >"$3"
   local rc=0
-  CACHE_NAME=$NAME CACHE_DIR=$1 KEY=$2 RESTORE_KEYS='' GITHUB_OUTPUT=$3 "$here/../cargo-cache/cargo-cache.sh" restore || rc=$?
+  CACHE_NAME=$NAME CACHE_PATHS=$WANT CACHE_DIR=$1 KEY=$2 RESTORE_KEYS='' GITHUB_OUTPUT=$3 "$here/../cargo-cache/cargo-cache.sh" restore || rc=$?
   [ "$rc" -eq 0 ] || { echo "cache-miss=cargo-cache.sh restore exited $rc" >>"$3"; return 2; }
   ! grep -qx cache-hit=true "$3" || return 0
   ! grep -q '^cache-miss=' "$3" || return 2
@@ -163,6 +164,7 @@ fetch_fronts() {
   shift
   [ $# -gt 0 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }
   : "${REGISTRY:?}" "${PASSWORD:?}"
+  if [ "${FLEET_BIN_WHOLE:-}" = true ]; then WANT=$(front_paths); else WANT=$(printf "$REL/%s\n" "$@"); fi
   k=$(cd "$dir" && fronts_key HEAD)
   short=$(git -C "$dir" rev-parse --short HEAD)
   out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")

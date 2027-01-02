@@ -224,7 +224,7 @@ fn row_id(pairs: &[(&str, &str)], show: impl Fn(&str) -> String) -> Option<Strin
         return None;
     }
     let (_, slug) = pairs.iter().find(|(k, _)| *k == "--item")?;
-    let key = super::adopt::row_key(&fleet_base::json::parse(&show(slug))?);
+    let key = crate::queue::items::row_key(&fleet_base::json::parse(&show(slug))?);
     Some(key).filter(|k| !k.is_empty())
 }
 

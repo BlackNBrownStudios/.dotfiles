@@ -1012,8 +1012,6 @@ mod tests {
         let none = Sources {
             env: String::new(),
             file: "/nonexistent/token".into(),
-            rbw: "false".into(),
-            entry: "e".into(),
         };
         let f = auth("other.test/o/r", &hosts, "tok", &none).unwrap_err();
         assert_eq!(
@@ -1027,7 +1025,8 @@ mod tests {
         let f = auth(REPO, &hosts, "", &none).unwrap_err();
         assert_eq!(f.rc, 1);
         assert!(
-            f.err.ends_with(&format!("rbw e unread, {REPO} unread")),
+            f.err
+                .ends_with(&format!("token missing or empty, {REPO} unread")),
             "{}",
             f.err
         );

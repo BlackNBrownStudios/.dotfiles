@@ -83,13 +83,12 @@ load 'common'
   export FLEET_HOST=state   # the inventory's workstation, whatever this machine is called
   kline() { printf '[%s] outcome=WORKED kick: started queue item %s [wake %s item-added %s]\n' \
     "$(date -d "@$(( now - $1 ))" --iso-8601=seconds)" "$2" "$(( now - $1 - 10 ))" "$2"; }
-  mkdir -p "$d" "$wh/.local/lib" "$wh/.local/state/agentctl/fleet-dispatch-kick"
+  mkdir -p "$d" "$wh/.local/state/agentctl/fleet-dispatch-kick"
   # this machine holds the lease now: one start in its live log, one older than the day in its rotated one
   kline 100 here > "$d/activity.log"
   kline 200000 here-old | gzip > "$d/activity.log.1.gz"
   # razer held it earlier in the day: a start in its live log and one in each of two rotated generations
   worker '1.0 16 1 50'
-  ln -s "$REPO_ROOT/.local/lib/agent-proof.sh" "$wh/.local/lib/agent-proof.sh"
   kline 3000 peer > "$wh/.local/state/agentctl/fleet-dispatch-kick/activity.log"
   kline 6000 peer-rot1 | gzip > "$wh/.local/state/agentctl/fleet-dispatch-kick/activity.log.1.gz"
   kline 9000 peer-rot2 | gzip > "$wh/.local/state/agentctl/fleet-dispatch-kick/activity.log.2.gz"

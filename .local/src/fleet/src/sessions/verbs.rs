@@ -5,7 +5,7 @@
 use super::driver::{self, Mode};
 use super::views::{self, Shown};
 use super::{cli, close as chain, conf::Conf, gone_coordinators, held};
-use crate::shepherd::marks::{Live, Refused};
+use crate::shepherd::marks::{Ledger, Live, Refused};
 use agent_core::seglog;
 use fleet_base::clock::now;
 use std::io::Write;
@@ -149,12 +149,17 @@ fn close(conf: &Conf, words: &[String]) -> i32 {
 /// the rows before it.
 fn judge(conf: &Conf, sid: &str) -> Result<i32, String> {
     let text = std::io::read_to_string(std::io::stdin()).map_err(|e| format!("stdin: {e}"))?;
-    let (rows, failed) = chain::add_all(&text, &conf.verdict(sid)?);
+    Ok(judged(&text, &conf.verdict(sid)?))
+}
+
+/// `judge` over the rows in `text`, its exit code.
+fn judged(text: &str, cfg: &chain::Cfg) -> i32 {
+    let (rows, failed) = chain::add_all(text, cfg);
     rows.iter().for_each(fleet_base::call::emit);
-    Ok(failed.map_or(0, |why| {
+    failed.map_or(0, |why| {
         eprintln!("fleet-sessions: close --judge: {why}");
         1
-    }))
+    })
 }
 
 /// watch.log, every machine's lines in time order, replayed over a window by fleet-stages.py.
@@ -244,9 +249,10 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
         eprintln!("usage: fleet-sessions {usage}");
         return EX_USAGE;
     }
+    if let Some(on) = recorded(&l, op, sid, fact) {
+        return i32::from(!on);
+    }
     let done = match op {
-        "nudged" => return i32::from(!l.nudged(sid, fact)),
-        "escalated" => return i32::from(!l.escalated(sid, fact)),
         "mark-close" => l.mark_close(sid, now()),
         "mark-release" => l.mark_release(sid, now()),
         "mark" => l.mark(sid, fact, now()),
@@ -262,6 +268,15 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
         },
     };
     done.map_or_else(refused, |()| 0)
+}
+
+/// Whether the ledger holds `fact` for `sid`, for the two verbs that only ask; None for one that writes.
+fn recorded(l: &Ledger, op: &str, sid: &str, fact: &str) -> Option<bool> {
+    match op {
+        "nudged" => Some(l.nudged(sid, fact)),
+        "escalated" => Some(l.escalated(sid, fact)),
+        _ => None,
+    }
 }
 
 /// True when `cap` is a non-zero timeout(1) duration (30m, 6h, 1d, 1.5h): timeout reads a zero one as no
@@ -314,6 +329,7 @@ fn refused(Refused(code, why): Refused) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::json::Value;
 
     #[test]
     fn a_verbs_help_is_the_usage_and_an_unknown_verb_is_refused() {
@@ -343,6 +359,43 @@ mod tests {
         assert_eq!(run(&["gate-run"]), EX_USAGE);
         for v in VERBS.split('|') {
             assert!(SYNOPSIS.contains(&format!("fleet-sessions {v}")), "{v}");
+        }
+    }
+
+    /// fleet-close-diff compares two versions over the same rows, so a stream cut short must fail.
+    #[test]
+    fn a_judged_stream_that_stops_being_json_exits_one() {
+        let cfg = chain::Cfg {
+            idle_close: Value::Num(60.0),
+            chat_close_h: Value::Num(24.0),
+            asker: String::new(),
+        };
+        let row = r#"{"bucket":"NIGHTLY"}"#;
+        assert_eq!(judged(&format!("{row}\n{row}\n"), &cfg), 0);
+        assert_eq!(judged(&format!("{row}\nnope\n"), &cfg), 1);
+    }
+
+    #[test]
+    fn a_verb_that_asks_the_ledger_answers_from_its_own_key_and_a_write_is_no_question() {
+        let s = fleet_base::test_util::Scratch::new("verbs-recorded");
+        let at = |name: &str| s.0.join(name);
+        let (closed, nudges, labels, state) =
+            (at(".closed"), at("nudges.jsonl"), at("labels"), at("state"));
+        let l = Ledger {
+            dir: &s.0,
+            closed: &closed,
+            nudges: &nudges,
+            labels: &labels,
+            state: &state,
+        };
+        std::fs::write(at("s1"), "fact: STALLED a\nescalated: STALLED b\n").unwrap();
+        let ask = |op: &str, fact: &str| recorded(&l, op, "s1", fact);
+        assert_eq!(ask("nudged", "STALLED a"), Some(true));
+        assert_eq!(ask("nudged", "STALLED b"), Some(false));
+        assert_eq!(ask("escalated", "STALLED b"), Some(true));
+        assert_eq!(ask("escalated", "STALLED a"), Some(false));
+        for op in ["mark", "mark-close", "mark-release", "escalate"] {
+            assert_eq!(ask(op, "STALLED a"), None, "{op}");
         }
     }
 }

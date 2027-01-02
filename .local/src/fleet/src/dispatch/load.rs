@@ -8,7 +8,7 @@
 
 use super::op::{text_out, Ops};
 use super::pace::{cpu_jiffies, num, over_pace, started_epochs};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use fleet_base::call::{need, Call};
 use fleet_base::clock;
 use fleet_base::json;

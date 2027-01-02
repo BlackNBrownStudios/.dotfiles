@@ -905,11 +905,10 @@ EOF
   mkdir -p "$REPO/.forgejo/workflows"; : > "$REPO/.forgejo/workflows/mirror-to-github.yaml"
   git -C "$REPO" remote add forgejo https://git.example.test/o/game.git
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; exit 1"
-  printf '#!/usr/bin/env bash\necho sekret\n' > "$SANDBOX/bin/rbw-fj"
   printf '#!/usr/bin/env bash\nurl=${*: -1}; echo "$url" >> "%s/fj.urls"\ncase "$url" in */pulls/5) cat "%s/fj.pr" ;; */status) echo "{\\"statuses\\": []}" ;; *) exit 22 ;; esac\n' \
     "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/curl-fj"
-  chmod +x "$SANDBOX/bin/rbw-fj" "$SANDBOX/bin/curl-fj"
-  export SO_CURL=curl-fj SO_RBW=rbw-fj SO_FORGEJO_HOSTS=git.example.test
+  chmod +x "$SANDBOX/bin/curl-fj"
+  export SO_CURL=curl-fj FORGEJO_TOKEN=sekret SO_FORGEJO_HOSTS=git.example.test
   echo '{"number": 5, "state": "open", "merged": false, "head": {"sha": "h1"}}' > "$SANDBOX/fj.pr"
   legacy blocked "tags: pr:kblack0610/game#5" --project game "a"
   run bash -c "'$AQ' list --json | jq -r '.hold'"
@@ -930,11 +929,10 @@ EOF
   mkdir -p "$REPO/.forgejo/workflows"; : > "$REPO/.forgejo/workflows/mirror-to-github.yaml"
   git -C "$REPO" remote add forgejo https://git.example.test/o/game.git
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; exit 1"
-  printf '#!/usr/bin/env bash\necho sekret\n' > "$SANDBOX/bin/rbw-fj"
   printf '#!/usr/bin/env bash\nurl=${*: -1}; echo "$url" >> "%s/fj.urls"\ncase "$url" in */pulls/5) cat "%s/fj.pr" ;; */status) echo "{\\"statuses\\": []}" ;; *) exit 22 ;; esac\n' \
     "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/curl-fj"
-  chmod +x "$SANDBOX/bin/rbw-fj" "$SANDBOX/bin/curl-fj"
-  export SO_CURL=curl-fj SO_RBW=rbw-fj SO_FORGEJO_HOSTS=git.example.test
+  chmod +x "$SANDBOX/bin/curl-fj"
+  export SO_CURL=curl-fj FORGEJO_TOKEN=sekret SO_FORGEJO_HOSTS=git.example.test
   echo '{"number": 5, "state": "closed", "merged": true, "merge_commit_sha": "m1", "head": {"sha": "h1"}}' > "$SANDBOX/fj.pr"
   mkdir -p "$SANDBOX/pr-cache"; echo OPEN > "$SANDBOX/pr-cache/kblack0610_game_5"
   legacy held "tags: pr:kblack0610/game#5" --project game "a"

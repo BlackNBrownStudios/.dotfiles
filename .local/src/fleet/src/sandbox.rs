@@ -2,7 +2,7 @@
 //! through `agent-core sandbox <verb>`, fleet-dispatch links it. The profile
 //! (~/.config/agentctl/sandbox/<name>.json) is content: the paths to hide and to keep writable, the
 //! hosts to allow. This is the mechanism and the switches no profile may turn off.
-//! agent-run/docs/contract.md "Lane sandbox" has the table.
+//! agent-run/docs/sandbox.md has the table.
 
 use std::io::Write;
 use std::os::fd::AsRawFd;
@@ -16,6 +16,9 @@ use agent_core::paths::state_dir;
 use crate::env_set;
 use fleet_base::json::{self, Value};
 use fleet_base::var;
+
+mod claude;
+pub use claude::CLAUDE_SOURCES;
 
 /// The environment an srt-held run keeps from its pane; every other variable (the gateway master
 /// key, tokens, the tmux and D-Bus sockets) is dropped. srt adds its own proxy variables. Each
@@ -317,10 +320,17 @@ pub fn claude_refusal() -> Option<String> {
 /// allowWrite are refused (blockWritesOutsideWorkingDirectories plus additionalDirectories), each
 /// denyWrite path is an Edit() deny, each denyRead path a Read() and Edit() deny. Rule paths: ~/
 /// passes through; an absolute path takes the // prefix rules need.
-pub fn claude_settings(profile: &Value, cwd: &Path) -> Value {
-    let (writes, denies) = git_paths(cwd);
+/// What a denyRead path that holds a kept path becomes: [`claude::Reads`].
+pub fn claude_settings(profile: &Value, cwd: &Path) -> Result<Value, String> {
+    let git = Git::at(cwd);
+    let (writes, denies) = git
+        .as_ref()
+        .map_or_else(Default::default, |g| (g.writes(), g.denies()));
     let home = home_dir();
-    let mut s = profile.clone();
+    let (mut s, user_deny) = claude::user_settings();
+    for (key, v) in profile.entries() {
+        s.put(key, v.clone());
+    }
     let sandbox = child(&mut s, "sandbox");
     sandbox.put("enabled", Value::Bool(true));
     sandbox.put("failIfUnavailable", Value::Bool(true));
@@ -328,30 +338,24 @@ pub fn claude_settings(profile: &Value, cwd: &Path) -> Value {
     child(sandbox, "network").put("strictAllowlist", Value::Bool(true));
     let fs = child(sandbox, "filesystem");
     let allow_write = [str_list(fs.at("allowWrite")), writes].concat();
-    let deny_write = [str_list(fs.at("denyWrite")), denies].concat();
-    let deny_read = str_list(fs.at("denyRead"));
+    let mut deny_write = [str_list(fs.at("denyWrite")), denies].concat();
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let linked = git.is_some_and(|g| g.linked.is_some());
+    let reads = claude::Reads::of(fs, &cwd, &allow_write, linked)?;
+    let dirs = allow_write.iter().map(|p| expand(p, &home));
+    let dirs = dirs.chain(reads.dirs.clone()).collect();
+    if let Some(allow) = reads.allow.clone() {
+        fs.put("allowRead", arr(allow));
+    }
+    deny_write.extend(reads.dirs.clone());
     fs.put("allowWrite", arr(allow_write.clone()));
     fs.put("denyWrite", arr(deny_write.clone()));
 
-    let rule = |p: &str| match p.starts_with('/') {
-        true => format!("/{p}"),
-        false => p.to_string(),
-    };
-    let permissions = child(&mut s, "permissions");
-    permissions.put("blockWritesOutsideWorkingDirectories", Value::Bool(true));
-    let dirs = allow_write.iter().map(|p| expand(p, &home)).collect();
-    permissions.put("additionalDirectories", arr(dirs));
-    let mut deny = str_list(permissions.at("deny"));
-    for p in deny_read.iter().map(|p| rule(p)) {
-        for tool in ["Read", "Edit"] {
-            deny.extend([format!("{tool}({p})"), format!("{tool}({p}/**)")]);
-        }
+    claude::bound_tools(&mut s, &reads, dirs, &deny_write, user_deny);
+    if reads.no_tmp {
+        claude::own_tmp(&mut s, &cwd)?;
     }
-    for p in deny_write.iter().map(|p| rule(p)) {
-        deny.extend([format!("Edit({p})"), format!("Edit({p}/**)")]);
-    }
-    permissions.put("deny", arr(deny));
-    s
+    Ok(s)
 }
 
 /// Why codex cannot hold `profile`: codex confines writes only, so a profile that also hides paths

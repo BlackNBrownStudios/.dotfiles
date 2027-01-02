@@ -112,3 +112,37 @@ impl Reads for Real<'_> {
         facts::quiet_before(&text_of(&self.p.file("restored")), host, pane, since)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::cfg;
+    use super::*;
+    use crate::sessions::fills::tests::pass;
+    use fleet_base::test_util::{write, Scratch};
+
+    #[test]
+    fn a_fact_is_nudged_or_escalated_only_when_the_ledger_holds_that_fact_for_the_session() {
+        let s = Scratch::new("reads-ledger");
+        let dir = s.0.to_string_lossy().into_owned();
+        write(
+            &s.0.join("s1"),
+            "fact: PR 7 is red\nescalated: PR 8 is red\n",
+        );
+        let c = cfg(pass(&dir, ""), &s.0);
+        let real = Real {
+            p: &c.pass,
+            rules: &c.rules,
+            rule: &c.rule,
+            ledger: &c.ledger,
+            conf: "",
+            tops: "",
+            reg: None,
+            sentinel: PathBuf::new(),
+        };
+        assert!(real.nudged("s1", "PR 7 is red"));
+        assert!(!real.nudged("s1", "PR 8 is red"));
+        assert!(!real.nudged("s2", "PR 7 is red"));
+        assert!(real.escalated("s1", "PR 8 is red"));
+        assert!(!real.escalated("s1", "PR 7 is red"));
+    }
+}

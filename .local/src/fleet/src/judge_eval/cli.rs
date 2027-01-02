@@ -74,7 +74,7 @@ fn params(src: Vec<(String, String)>, nverdicts: usize) -> Result<Params, String
         now,
         wm,
         hard: words("HARD_STOPS"),
-        unrated: crate::dispatch::sys::end_lists()?.unrated().to_vec(),
+        unrated: crate::queue::moveverbs::Ends::local()?.unrated().to_vec(),
         levels: words("LEVELS"),
         bar,
         nmiss: MISSES,

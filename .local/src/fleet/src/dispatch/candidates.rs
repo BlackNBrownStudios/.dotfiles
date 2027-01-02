@@ -418,7 +418,7 @@ pub(super) fn notes(profile: &str, words: &[&str]) -> String {
 }
 
 /// [`notes`] with its exit kept, for a reader that must tell a failed read from an empty one.
-pub(super) fn notes_ran(profile: &str, words: &[&str]) -> crate::ask::sys::Ran {
+pub(super) fn notes_ran(profile: &str, words: &[&str]) -> crate::child::Ran {
     let mut w = vec!["notes"];
     if !profile.is_empty() {
         w.extend(["--profile", profile]);

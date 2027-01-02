@@ -1,7 +1,7 @@
 //! Stage handoffs at the queue-call seam; the queue's own tests enforce allowed metadata fields.
 
 use super::*;
-use crate::dispatch::{stage_finish, stage_route};
+use crate::land::{stage_finish, stage_route};
 use agent_core::factory::{Facts, Route, When, LAND};
 use fleet_base::json::{self, Value};
 use fleet_base::test_util::calls::Script;

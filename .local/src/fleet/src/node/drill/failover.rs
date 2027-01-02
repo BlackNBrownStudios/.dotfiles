@@ -13,7 +13,7 @@
 //! pasted-content-id-6936-still-missing-golden-lecun, P1; runbook docs/operations/fleet-failover.md.
 
 use super::sleep_s;
-use crate::ask::sys::{run as sh, Opt, Ran};
+use crate::child::{run as sh, Opt, Ran};
 use crate::core_cli::settings::UNKNOWN_CALLER;
 use crate::node::Ctx;
 use agent_core::settings::NotHuman;

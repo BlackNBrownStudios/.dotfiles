@@ -645,6 +645,7 @@ pub const FIELD_ROLES: &[(&str, Role)] = &[
     ("builds", Role::Note),
     ("overnight", Role::Note),
     ("money", Role::Note),
+    ("answered_for_you", Role::Note),
     ("details", Role::Note),
     ("errors", Role::Note),
 ];

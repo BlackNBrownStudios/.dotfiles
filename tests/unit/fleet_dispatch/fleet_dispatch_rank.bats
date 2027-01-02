@@ -64,7 +64,7 @@ load 'main'
   git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
   project game beta "$SANDBOX/repos/game"
   export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
-  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  export FORGEJO_TOKEN=sekret-token
   stub curl-fj 'cat >/dev/null
 case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\":\"roles/new.yml\",\"previous_filename\":\"roles/old.yml\"}]" ;; *) exit 22 ;; esac'
   gh_script 'case "$*" in "api repos/O/game/pulls/13/files "*) echo src/gh.rs ;; *) echo "{\"message\":\"Not Found\"}"; exit 1 ;; esac'
@@ -286,6 +286,14 @@ not json'
   assert_success
   assert_output --partial 'has no open_of'
   refute_output --partial '"key":'
+  # The judge's policy names every kind the shipped registry turns off, and no kind it leaves on.
+  local kinds="$REPO_ROOT/.config/fleet-dispatch/kinds.json" line off
+  line=$(grep -F 'never reach you: today that is' "$REPO_ROOT/.config/fleet-dispatch/policy.md")
+  off=${line#*never reach you: today that is }; off=${off%%, which*}
+  assert_equal "$(grep -o '`[a-z]*`' <<<"$off" | tr -d '`' | sort | paste -sd,)" \
+    "$(jq -r 'to_entries[] | select(.value.enabled | not) | .key' "$kinds" | sort | paste -sd,)"
+  jq -e '.research.enabled' "$kinds" >/dev/null || fail 'research is off in kinds.json'
+  [[ "$line" == *'`research` is enabled on that rung, so its rows do reach you.'* ]] || fail "$line"
 }
 
 @test "size_back: the judge's size goes onto an unsized row, and the verdict holds for the tagged text" {

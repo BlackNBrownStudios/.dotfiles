@@ -4,8 +4,8 @@ use agent_core::factory::{Factory, LAND, REVIEW};
 
 use super::ctx::{text, Ctx};
 use super::{fail, Gate, Stop};
-use crate::dispatch::stage::Ask;
-use crate::dispatch::stage_finish::{self, Next};
+use crate::land::stage::Ask;
+use crate::land::stage_finish::{self, Next};
 use fleet_base::json::Value;
 
 /// Route a completed stage with the item's facts and this landing's known forge and tier.
@@ -14,7 +14,7 @@ pub fn advance(c: &Ctx, def: &Factory, source: &str, verdict: &str) -> Gate<Next
         .show(&c.item)
         .ok_or_else(|| Stop::Fail("stage", format!("could not read factory root {}", c.item)))?;
     let mut facts =
-        crate::dispatch::stage::facts_for(&root, &c.head).map_err(|e| Stop::Fail("stage", e))?;
+        crate::land::stage::facts_for(&root, &c.head).map_err(|e| Stop::Fail("stage", e))?;
     let gate = c.gate_facts();
     facts.project = gate.project.or(facts.project);
     facts.tier = gate.tier.or(facts.tier);
@@ -49,7 +49,7 @@ pub fn continue_workers(c: &Ctx, def: &Factory) -> Gate<bool> {
     let root = c
         .show(&c.item)
         .ok_or_else(|| Stop::Fail("stage", format!("could not read factory root {}", c.item)))?;
-    let latest = crate::dispatch::stage::next_worker(&root, &c.head);
+    let latest = crate::land::stage::next_worker(&root, &c.head);
     if latest.is_empty() {
         return Ok(false);
     }

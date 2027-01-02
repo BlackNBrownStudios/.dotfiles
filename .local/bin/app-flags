@@ -14,7 +14,7 @@
 #                                       the config lists under "confirm" (auth, compliance) needs --confirm
 #
 # Only a true/false flag is flipped; a flag with another value is listed and left to a PR. The token is
-# forgejo-token's (env, a worker's file, rbw), sent only to the host in the private config (~/.config/app-flags/app-flags.json). Every flip
+# forgejo-token's (env, then the bot's file), sent only to the host in the private config (~/.config/app-flags/app-flags.json). Every flip
 # is a commit named "flags(APP): NAME old -> new (by agent-web|hand)" and, from agent-web, an audit-log
 # line. Usage and troubleshooting: .local/src/docs/settings.md "Apps".
 set -euo pipefail

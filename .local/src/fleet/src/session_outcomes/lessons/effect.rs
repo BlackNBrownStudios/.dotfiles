@@ -11,7 +11,7 @@
 
 use super::super::{percent, whole_days};
 use super::{sigs, Lesson, PART};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::env_set;
 use crate::outcome_rows::{DAY, NAME};
 use crate::session_outcomes::env::Env;

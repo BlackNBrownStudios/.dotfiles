@@ -273,12 +273,12 @@ fn oldest_requested(t: i64, cache: &Cache) -> String {
 /// The chain counts for `keys`. Each chain KPI has its own watch probing one key, and the full count
 /// takes minutes, so the first probe of a pass or recheck counts and the rest read it from
 /// chain.0.counts (ar-3966). The caller grades the counts, so a thresholds edit holds at once. The
-/// CHAIN_FIX_KEYS keys honor a watch's fix watermark ([`conf::fix_since`]) and are the only ones that
+/// CHAIN_FIX_KEYS keys honor a watch's fix watermark ([`crate::fix_since`]) and are the only ones that
 /// differ by it, so a probe with a watermark reads those from chain.<since>.counts, counted alone, and
 /// any other key from the one full count: a full count per resolved watch held the Sentinel pass lock
 /// an hour (ar-7458, ar-8221).
 pub(super) fn snapshot(t: i64, cache: &Cache, keys: &[&str]) -> Option<String> {
-    let since = conf::fix_since();
+    let since = crate::fix_since();
     let (fix, rest): (Vec<&str>, Vec<&str>) = keys
         .iter()
         .partition(|k| kpi::split(conf::CHAIN_FIX_KEYS).any(|f| f == **k));
@@ -407,7 +407,7 @@ enum Unread {
 
 /// `pipeline --check <kind>`: one line and exit 1 when the queue's flow is off: while the mix is on,
 /// a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item a
-/// reap step would return to its board row (dispatch/heldrows.rs, the one selection the reap and
+/// reap step would return to its board row (queue/heldrows.rs, the one selection the reap and
 /// starved read, so the watch never counts a hold no reap step moves), or an urgent or high chain
 /// whose handoff p90 over 24h is past an hour (counting only handoffs whose successor started after
 /// the watch's fix watermark, so a merged fix clears it at once; ar-9864), or an active item no
@@ -518,7 +518,7 @@ fn lag_lines() -> Option<Vec<String>> {
         "--since".into(),
         clock::local_day(io::now() - 86400),
         "--fix-since".into(),
-        conf::fix_since().to_string(),
+        crate::fix_since().to_string(),
     ]);
     let (rc, stats) = sources_read::run(&argv);
     (rc == 0).then(|| {

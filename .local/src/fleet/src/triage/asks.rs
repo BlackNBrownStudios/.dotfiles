@@ -341,6 +341,8 @@ fn post(s: &Set, a: &Spent) -> String {
                 recommend,
                 "--why",
                 &why,
+                "--agent",
+                "triage",
                 &question,
             ])
             .env_remove("CLAUDE_CODE_SESSION_ID")

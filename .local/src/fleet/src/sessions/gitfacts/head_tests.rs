@@ -209,3 +209,39 @@ fn worker_clone_matches_a_forgejo_clone_to_its_mirror_in_any_case() {
         Some(dir.clone())
     );
 }
+
+/// A commit made after the PR's head went out is work the PR lacks.
+#[test]
+fn a_head_past_its_pr_is_not_in_it_and_one_at_behind_or_in_the_base_is() {
+    let (_s, dir) = repo("gf-head-in-pr");
+    let first = git(&dir, &["rev-parse", "HEAD"]);
+    git(&dir, &["checkout", "-qb", "topic"]);
+    commit(&dir, "b");
+    let sent = git(&dir, &["rev-parse", "HEAD"]);
+    let held = |oid: &str, base: &str| {
+        let pr = Pr {
+            oid: oid.into(),
+            ..Pr::of(None)
+        };
+        head_in_pr(&dir, &pr, base)
+    };
+    assert!(held(&sent, "main"), "at the PR's head");
+    commit(&dir, "c");
+    assert!(!held(&sent, "main"), "a commit past it");
+    assert!(held(&sent, "topic"), "in the base");
+    assert!(held("", "main"), "no head known");
+    assert!(held(&"0".repeat(40), "main"), "a head this clone lacks");
+    git(&dir, &["checkout", "-q", &first]);
+    assert!(held(&sent, "main"), "behind it");
+}
+
+#[test]
+fn a_branchs_upstream_is_named_less_its_remote_and_one_with_none_is_empty() {
+    let (_s, dir) = repo("gf-upstream");
+    let head = git(&dir, &["rev-parse", "HEAD"]);
+    assert_eq!(upstream(&dir), "");
+    git(&dir, &["remote", "add", "origin", &dir]);
+    git(&dir, &["update-ref", "refs/remotes/origin/feat/x", &head]);
+    git(&dir, &["branch", "-q", "-u", "origin/feat/x"]);
+    assert_eq!(upstream(&dir), "feat/x");
+}
