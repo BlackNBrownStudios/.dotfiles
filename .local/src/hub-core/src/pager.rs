@@ -368,7 +368,7 @@ pub fn is_due(p: &Paths, now: i64) -> bool {
     };
     due(
         &read(&p.stamp).unwrap_or_default(),
-        &fingerprint(&state),
+        &fingerprint(&state, &asks_signature(&p.asks)),
         now,
         &cfg,
     )
