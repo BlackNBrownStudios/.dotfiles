@@ -328,6 +328,11 @@ pub(super) fn tag_verb(
     vocab: &[&str],
     value: Option<&str>,
 ) -> Result<()> {
+    // Here and not around the whole verb: the stage gate's `--file` adds rows of its own, and
+    // would wait on a lock this process held.
+    let _lock = value
+        .map(|_| p.lock(crate::project_tasks::LOCK))
+        .transpose()?;
     let dir = project_dir(p, name)?;
     let page = front_page(&dir);
     let content =
@@ -340,7 +345,7 @@ pub(super) fn tag_verb(
 
     let updated = set_head_tag(&content, vocab, value)?;
     if updated != content {
-        fs::write(&page, &updated)?;
+        md::write_atomic(&page, &updated)?;
         log.info("projects", &format!("{name}: #{value}"));
     }
     println!("{} #{value}", page.display());

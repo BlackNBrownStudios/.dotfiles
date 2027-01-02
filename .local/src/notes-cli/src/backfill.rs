@@ -829,6 +829,20 @@ pub fn backfill(
     repos: &[PathBuf],
     dry_run: bool,
 ) -> Result<bool> {
+    let _lock = (!dry_run)
+        .then(|| p.lock(crate::project_tasks::LOCK))
+        .transpose()?;
+    split_weeks(p, log, name, repos, dry_run)
+}
+
+/// [`backfill`] under the sheet lock, which a dry run does not take.
+fn split_weeks(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    repos: &[PathBuf],
+    dry_run: bool,
+) -> Result<bool> {
     let Some(src) = load_source(p, name)? else {
         return Ok(false);
     };

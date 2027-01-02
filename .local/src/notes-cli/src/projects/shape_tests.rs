@@ -1010,6 +1010,38 @@ fn a_move_up_the_gate_passes_is_written_then_files_its_work() {
     assert_eq!(calls(&s), "demo --stage alpha\ndemo --file\n");
 }
 
+/// A head tag set while a row verb writes the same sheet keeps every row the verb wrote.
+#[test]
+fn a_tag_set_while_rows_are_added_keeps_every_row() {
+    const ROWS: usize = 200;
+    let (s, sheet, _gate) = gated("tag-lock", 0);
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|t| {
+        t.spawn(|| {
+            start.wait();
+            for n in 0..ROWS {
+                let _lock = s.p.lock(project_tasks::LOCK).unwrap();
+                let text = fs::read_to_string(&sheet).unwrap();
+                md::write_atomic(&sheet, &format!("{text}- [ ] row {n};\n")).unwrap();
+            }
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let log = Logger::new(s.root.join("log"), false);
+        start.wait();
+        while !done.load(std::sync::atomic::Ordering::SeqCst) {
+            for stage in ["alpha", "draft"] {
+                tag_verb(&s.p, &log, "demo", &STAGES, Some(stage)).unwrap();
+            }
+        }
+    });
+    let text = fs::read_to_string(&sheet).unwrap();
+    let lost: Vec<usize> = (0..ROWS)
+        .filter(|n| !text.contains(&format!("- [ ] row {n};")))
+        .collect();
+    assert!(lost.is_empty(), "lost rows {lost:?}");
+}
+
 #[test]
 fn a_move_down_never_runs_the_gate() {
     let (s, sheet, gate) = gated("gate-down", 1);

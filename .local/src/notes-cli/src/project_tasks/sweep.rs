@@ -178,7 +178,8 @@ pub fn sweep_all(log: &Logger, dry_run: bool) -> Result<i32> {
                 continue;
             };
             if let Some(sheet) = task_sheet(dir) {
-                match sweep_one(&sheet, dry_run) {
+                let held = (!dry_run).then(|| p.lock(LOCK)).transpose();
+                match held.and_then(|_lock| sweep_one(&sheet, dry_run)) {
                     Ok(None) => {}
                     Ok(Some(t)) => {
                         println!("{}", sheet.display());
