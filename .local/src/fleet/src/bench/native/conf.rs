@@ -25,6 +25,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "BENCH_DONE_ITEMS_CMD",
         concat!("queue_view ", crate::queue::requests::done_cut!()),
     ),
+    // given --since <UTC time>: the PR store's merged PRs in one array, at most 10 minutes behind (merged_open_rows)
+    (
+        "BENCH_MERGED_PRS_CMD",
+        "schedules-sync prs all --state merged",
+    ),
     // one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
     (
         "BENCH_CHURN_MERGES_CMD",

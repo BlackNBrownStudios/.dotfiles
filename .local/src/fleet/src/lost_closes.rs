@@ -1,5 +1,5 @@
 //! The lost closes: done items whose PR merged while their board row stayed open. Shared by bench,
-//! which counts and names them (merged_open_rows), and dispatch, whose reap closes them (lostclose.rs).
+//! which counts and names them (merged_open_rows, beside the landings that never closed their item), and dispatch, whose reap closes them (lostclose.rs).
 
 use fleet_base::clock;
 use fleet_base::json::{self, Value};

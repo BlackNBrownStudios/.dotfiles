@@ -37,7 +37,8 @@ const OWNED_ORIGINS: [(&str, &str); 6] = [
 ];
 
 /// The longest cause id taken: a hash, a unit or a watch name fits well inside it.
-const MAX_LEN: usize = 128; // mechanism: a marker-format bound, no operator choice
+// limit(size): one word in a row's marker; no work waits on it
+const MAX_LEN: usize = 128;
 
 /// A row's cause and the writer that keyed it.
 #[derive(Clone, Debug, PartialEq)]

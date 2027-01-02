@@ -21,6 +21,41 @@ members = [
     "timebox-core",
 ]
 
+# The one home of every outside crate's version, and of the features all its users share; a member adds its own.
+# A member names it `<crate>.workspace = true` or `{ workspace = true, ... }`. Crates here stay `path` dependencies in the
+# member: they have no version, and fleet-bin.sh and the crate tests read those lines.
+# tests/unit/workspace_manifest.bats fails a version in a member.
+[workspace.dependencies]
+anyhow = "1"
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+clap = { version = "4", features = ["derive"] }
+jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+libc = "0.2"
+# Default features: on macOS notify compiles its fsevent backend, whose crates only the macos_fsevent feature pulls in.
+notify = "8"
+qrcodegen = "1.8"
+ratatui = "0.30"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = "1"
+tokio-stream = "0.1"
+toml = "0.8"
+tower = "0.5"
+tower-http = { version = "0.6", default-features = false }
+unicode-width = "0.2"
+# No default features: no encoding detection.
+yaml-rust2 = { version = "0.13", default-features = false }
+
+# Lint levels for the crates that are only a binary, which take them with `[lints] workspace = true`; tests/rust.sh's
+# clippy -D warnings makes each an error. A bin exports nothing, so a pub item only tests call is dead. A library does
+# not inherit: its test build is an executable too, where every pub item its tests skip would be reported.
+# unused_crate_dependencies stays an attribute on each crate root: Cargo sets a level for every target of a package, and
+# a package's other bins and tests each use only some of its dependencies.
+[workspace.lints.rust]
+dead_code_pub_in_binary = "warn"
+
 # Cargo reads profiles only here, so each member's release settings are a table below. The small single
 # binaries keep size first. lto is workspace-wide only, and "off", not false: false still runs thin LTO
 # across one crate's codegen units, and with incremental on, rustc keeps units whose cross-unit symbols

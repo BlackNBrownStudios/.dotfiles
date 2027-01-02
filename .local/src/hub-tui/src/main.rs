@@ -1,9 +1,8 @@
 //! `hub`: the hub boards as terminal tabs, in one tmux window (hub:board, hub.conf). tmux
 //! Prefix i lands on Home through `hub tab`. Usage, keys and
 //! troubleshooting: README.md.
-// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
-// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
-#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
+// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 mod actmenu;
 mod alertstab;
@@ -64,7 +63,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub cards --json
        hub vitals [--json]
        hub scorecard --md | --json
-       hub needs --json | --page
+       hub needs --json | --page | --due
        hub ui-text --json
        hub conversation ID [--before N | --after N] --limit N
        hub bar --json
@@ -121,6 +120,8 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           bar in channels.toml [pager.needs], and once more for an ask still open in its
           repage window (hub-needs-page.service runs it after every fleet-state pass); an ask below
           critical or a plan approval is listed and never pages
+          --due exits 0 when a --page pass is worth running: the asks or waiting sessions in the fleet
+          state changed since the last pass, or it is `rebuild_max_min` old (the unit's ExecCondition)
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
   conversation
@@ -505,37 +506,45 @@ fn ui_text(args: Vec<String>) -> i32 {
 /// `hub needs --json`: NEEDS YOU as Home ranks it. `--page`: the pager over it, with no
 /// Prometheus read (red-now rows never page). Exits 1 when the page could not be decided or sent.
 fn needs(args: Vec<String>) -> i32 {
-    let page = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["--json"] => false,
-        ["--page"] => true,
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--json"] => {}
+        ["--page"] => return needs_page(),
+        ["--due"] => return needs_due(),
         _ => die(USAGE),
-    };
-    let (state, queue, board, infra) = hub_core::home::gather(!page);
-    let home = hub_core::home::build(
+    }
+    let home = home_now(true);
+    // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
+    // same). They are counted over what was read, so a failed read leaves them in
+    // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
+    let mut card = hub_core::cards::needs(&home);
+    card.error = None;
+    let figures = hub_core::widget_doc::figures(&[card]);
+    // `parked` is the rows behind the Parked figure: with `needs`,
+    // every open ask is listed once.
+    let out = serde_json::json!({
+        "needs": home.needs,
+        "parked": home.parked,
+        "errors": home.errors,
+        "figures": figures,
+    });
+    println!("{out}");
+    0
+}
+
+/// Home as it reads now; `with_infra` adds the slow Prometheus read the pager never needs.
+fn home_now(with_infra: bool) -> hub_core::home::Home {
+    let (state, queue, board, infra) = hub_core::home::gather(with_infra);
+    hub_core::home::build(
         Some(&state),
         Some(&queue),
         Some(&board),
         infra.as_ref(),
         hub_core::jobs::now(),
-    );
-    if !page {
-        // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
-        // same). They are counted over what was read, so a failed read leaves them in
-        // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
-        let mut card = hub_core::cards::needs(&home);
-        card.error = None;
-        let figures = hub_core::widget_doc::figures(&[card]);
-        // `parked` is the rows behind the Parked figure: with `needs`,
-        // every open ask is listed once.
-        let out = serde_json::json!({
-            "needs": home.needs,
-            "parked": home.parked,
-            "errors": home.errors,
-            "figures": figures,
-        });
-        println!("{out}");
-        return 0;
-    }
+    )
+}
+
+/// `hub needs --page`: decide, send, and stamp a complete pass.
+fn needs_page() -> i32 {
     let paths = match hub_core::pager::Paths::from_env() {
         Ok(p) => p,
         Err(e) => {
@@ -544,23 +553,47 @@ fn needs(args: Vec<String>) -> i32 {
         }
     };
     let now = chrono::Utc::now().timestamp();
-    match hub_core::pager::run(
+    // Fingerprint before the read: a change during the build is due again on the next pass.
+    let fp = hub_core::pager::current_fingerprint(&paths);
+    let home = home_now(false);
+    let out = hub_core::pager::run(
         &home.needs,
         home.errors.is_empty(),
         now,
         &paths,
         &hub_core::session_actions::System,
-    ) {
-        Ok(Some(p)) => {
-            println!("paged ({}): {}", p.priority, p.text.full());
+    );
+    match out {
+        Ok(page) => {
+            // A pass over a partial read is not a pass: the next one reads again.
+            if let (true, Some(fp)) = (home.errors.is_empty(), fp) {
+                if let Err(e) = hub_core::pager::stamp(&paths, &fp, now) {
+                    eprintln!("hub needs --page: {}: {e}", paths.stamp.display());
+                }
+            }
+            if let Some(p) = page {
+                println!("paged ({}): {}", p.priority, p.text.full());
+            }
             0
         }
-        Ok(None) => 0,
         Err(e) => {
             eprintln!("hub needs --page: {e}");
             1
         }
     }
+}
+
+/// `hub needs --due`: exit 0 when a `--page` pass is worth its read (hub-needs-page.service's
+/// ExecCondition), 1 when the asks and waiting sessions are as the last pass left them. A fault
+/// says due: the pager is never silenced by one.
+fn needs_due() -> i32 {
+    let Ok(paths) = hub_core::pager::Paths::from_env() else {
+        return 0;
+    };
+    i32::from(!hub_core::pager::is_due(
+        &paths,
+        chrono::Utc::now().timestamp(),
+    ))
 }
 
 /// `hub ci pass`: the pass rate of the ledger's runs over a window, by repo and workflow.
