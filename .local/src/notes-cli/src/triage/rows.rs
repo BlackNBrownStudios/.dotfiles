@@ -41,12 +41,15 @@ pub(super) fn why_checked(row: &str, list: Option<&[Reason]>) -> String {
     out.join(" ")
 }
 
-/// Whether `w` is an `#at/`, `#pr/`, `#hold/` or `#needs/` tag in the whole form its reader takes,
+/// Whether `w` is an `#at/`, `#pr/`, `#ask/`, `#hold/` or `#needs/` tag in the whole form its reader takes,
 /// so prose naming one (`#at/2026-12-26`, `#pr/12`) is not copied to a row the writer refuses.
 fn line_gate(w: &str) -> bool {
     use fleet_base::ere::Ere;
     if let Some(at) = w.strip_prefix("#at/") {
         return crate::at_gate::At::board(at).is_some();
+    }
+    if w.starts_with("#ask/") {
+        return crate::gate::is_ask_gate(w);
     }
     [
         "^#pr/[^/]+/[^/]+/[0-9]+$",
@@ -57,8 +60,8 @@ fn line_gate(w: &str) -> bool {
     .any(|re| Ere::new(re).is_match(w))
 }
 
-/// `row` with the line's `#after/`, `#at/`, `#pr/`, `#hold/` and `#needs/` gates (a row filed
-/// without its #at/ starts at once; without its #needs/, on a machine that cannot run it) and its
+/// `row` with the line's `#after/`, `#at/`, `#pr/`, `#ask/`, `#hold/` and `#needs/` gates (a row filed
+/// without its #at/ or #ask/ starts at once; without its #needs/, on a machine that cannot run it) and its
 /// `#why/` when the row names none (with its priority, with_reason). A tag in a code span is
 /// quoted, not set, and one that ends a clause loses its punctuation.
 pub(super) fn line_words(row: &str, line: &str, list: Option<&[Reason]>) -> String {
@@ -71,7 +74,7 @@ pub(super) fn line_words(row: &str, line: &str, list: Option<&[Reason]>) -> Stri
         } else {
             t
         };
-        let gate = ["#at/", "#pr/", "#hold/", "#needs/"]
+        let gate = ["#at/", "#pr/", "#ask/", "#hold/", "#needs/"]
             .iter()
             .any(|g| t.starts_with(g));
         if gate && !line_gate(t) {
@@ -227,11 +230,11 @@ mod tests {
     fn line_words_copies_whole_gates_and_the_reason() {
         let l = list();
         let line =
-            "fix(a): b #after/ar-1, #at/0930 #pr/12 #needs/gpu `#hold/x` #pts/3 #why/red-main";
+            "fix(a): b #after/ar-1, #at/0930 #pr/12 #needs/gpu #ask/AbC12x/a/b. #ask/<id> `#hold/x` #pts/3 #why/red-main";
         let r = line_words("fix(a): b #normal #size/s", line, Some(&l));
         assert_eq!(
             r,
-            "fix(a): b #size/s #after/ar-1 #at/0930 #needs/gpu #why/red-main #high"
+            "fix(a): b #size/s #after/ar-1 #at/0930 #needs/gpu #ask/AbC12x/a/b #why/red-main #high"
         );
     }
 

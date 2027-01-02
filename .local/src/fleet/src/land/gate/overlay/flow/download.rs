@@ -55,6 +55,34 @@ fn a_build_an_earlier_gate_kept_on_this_host_is_neither_asked_about_nor_download
 }
 
 #[test]
+fn a_build_whose_agent_core_does_not_run_is_never_kept_for_the_next_landing() {
+    // ar-13078 review: gh can exit 0 on a short download (ar-12659); kept, it would refuse every landing of its run.
+    let mut f = Fx::new("ov-ci-short");
+    core_head(&f);
+    let s = script();
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    s.ok("actions/artifacts?name=agent-core", &format!("{head} 11"));
+    s.ok("actions/workflows/tests.yml/runs", "");
+    s.effect("run download 11 ", |args| {
+        let d = args.last().unwrap();
+        exe(&format!("{d}/agent-core"), "#!/bin/sh\nexit 1\n");
+        put(
+            &format!("{d}/fleet-bin.ids"),
+            &format!("{}\n", std::env::consts::ARCH),
+        );
+    });
+    let why = f.refused();
+    assert!(
+        why.contains("run 11: its agent-core --version failed: "),
+        "{why}"
+    );
+    assert!(!f.root().join(fleet_bin::DIR).join("11").exists());
+    let before = s.count("run download 11 ");
+    f.refused();
+    assert!(s.count("run download 11 ") > before);
+}
+
+#[test]
 fn different_runs_hold_one_host_lock_through_their_downloads() {
     use std::sync::{Arc, Barrier};
 

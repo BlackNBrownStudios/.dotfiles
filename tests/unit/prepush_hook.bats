@@ -582,7 +582,7 @@ PY
   if command -v flock >/dev/null; then [ -e "$RUSTUP_HOME/dotfiles-install.lock" ]; fi
 }
 
-@test "tests/rust.sh refuses a clippy sort_by hit, and a raw program start, fs::rename or environment write under the inherited workspace clippy.toml, naming the crate; passes a marked move or write, and agent-core's file bans the rename and the writes alone" {
+@test "tests/rust.sh refuses a clippy sort_by hit, and a raw program start, fs::rename, environment write, bare unwrap or uncommented unsafe under the inherited workspace clippy.toml, naming the crate; passes a marked move or write, and agent-core's file bans the rename and the writes alone" {
   have_toolchain || skip "the pinned rust toolchain is not installed here; the rust job runs tests/rust.sh itself"
   realrepo
   gate() { run --separate-stderr bash -c "cd '$W' && RUST_TESTS=0 tests/rust.sh .local/src/neg"; }
@@ -618,9 +618,27 @@ PY
     done
   }
   env_writes
+  # The workspace's own clippy levels (ar-13095), in the crate's [lints]: a bare unwrap and an unsafe block with no
+  # SAFETY comment each fail by name; a test's unwrap, an expect and a commented block pass.
+  { printf '\n[lints.clippy]\n'; sed -n '/^\[workspace\.lints\.clippy\]/,/^$/p' "$REPO/.local/src/Cargo.toml" | sed 1d; } >>"$W/.local/src/neg/Cargo.toml"
+  panics() {
+    printf 'fn main() {\n    println!("{}", "1".parse::<u8>().unwrap());\n}\n' >"$W/.local/src/neg/src/main.rs"
+    gate
+    assert_failure
+    [[ "$output$stderr" == *"used \`unwrap()\` on a \`Result\` value"* ]] || fail "$output$stderr"
+    printf 'fn main() {\n    let p = &1u8 as *const u8;\n    let v = unsafe { *p };\n    println!("{v}");\n}\n' >"$W/.local/src/neg/src/main.rs"
+    gate
+    assert_failure
+    [[ "$output$stderr" == *"unsafe block missing a safety comment"* ]] || fail "$output$stderr"
+    printf 'fn main() {\n    let p = &1u8 as *const u8;\n    // SAFETY: p points at a static.\n    let v = unsafe { *p };\n    println!("{v}");\n    println!("{}", "1".parse::<u8>().expect("a digit"));\n}\n\n#[cfg(test)]\nmod tests {\n    fn one() -> u8 {\n        "1".parse().unwrap()\n    }\n    #[test]\n    fn reads() {\n        assert_eq!(one(), 1);\n    }\n}\n' >"$W/.local/src/neg/src/main.rs"
+    gate
+    assert_success
+  }
+  panics
   # agent-core's file, which the crates under fleet-base link to: the rename and the writes still fail, a program start passes.
   cp "$REPO/.local/src/agent-core/clippy.toml" "$W/.local/src/neg/clippy.toml"
   env_writes
+  panics
   printf 'fn main() {\n    let _ = std::fs::rename("a.tmp", "a");\n}\n' >"$W/.local/src/neg/src/main.rs"
   gate
   assert_failure

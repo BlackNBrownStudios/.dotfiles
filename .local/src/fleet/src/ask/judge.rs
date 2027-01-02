@@ -62,7 +62,7 @@ pub fn joinable(env: &Env, a: &Ask) -> bool {
 /// The pending asks posted before this one that another can join, `- <id> (<project>): <question>`,
 /// newest first, at most 30.
 pub fn older_asks(env: &Env, ask: &Ask) -> Vec<String> {
-    const CAP: usize = 30; // mechanism: the prompt carries a few dozen lines, not a queue
+    const CAP: usize = 30; // limit(size): the prompt carries a few dozen asks to join, not a queue
     let mut rows: Vec<String> = learn::all(env)
         .iter()
         .filter(|g| {
@@ -179,7 +179,6 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     let mem0 = env.ctx.s("AGENT_ASK_MEM0_CMD");
     let hits = if mem0.is_empty() {
         sys::mem0(
-            None,
             &["search", "-n", "3", "--", &q],
             &Opt {
                 env: &[("MEM0_TRIES", "1"), ("MEM0_TIMEOUT", "5")],

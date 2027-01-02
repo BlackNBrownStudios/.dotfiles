@@ -41,7 +41,7 @@ Every outbox write shares `.outbox.lock`. A session's follow-up (`#p:` and `#fro
 - **Agent board:** a row must be `type(area): title`, or nothing is added. It must also pass the ready door (typed, a brief, size S or M, no `#plan`) or the verb exits 4 and the line goes to the Inbox.
 - **Twins:** an open row with the same words, or the same `type(area)` and 80% of its title words with the same names (a series ordinal like `pass 9` is a name), exits 3 and names it. So does a row the human dropped, unless the human files it again. `--key <prefix>` narrows twins to the same prefix.
 - `--owner <human|agent>` writes `#owner/`. `--want <channel>` (outbox, focus, voice, request, ask, meeting, human) marks a human's want: `#requested` on an agent row, and the channel on the ingest event.
-- A `decide(area): title` row from an automated writer is posted with `kblab ask add` instead (detail lines `options:`, `recommend:`, `why:`, `context:`); a refused post fails the add.
+- A `decide(area): title` row from an automated writer is posted with `kblab ask add` instead (detail lines `options:`, `recommend:` or `no-recommend: taste|knowledge`, `why:`, `context:`); a refused post fails the add.
 - An `epic(<system>):` from a self-filing writer must name a system id from `project-stage-check <p> --list`.
 
 ### Who writes at once
@@ -58,7 +58,7 @@ The writer is read from the environment, never a flag.
 
 ### The gate and the pause
 
-- **The intake gate** (QUEUE.md "Admission") holds a self-filed row on a gated project (`intake_gated` in config, `["agent-runtime"]` when absent). The add needs a `--want`, an urgent or high `#why/` other than `requested`, or health work as `notes improve --check` judges it; else it exits 6 with the doors on stderr. Each skip is a row of `admission.json` (`$AGENT_ADMISSION_FILE`, else `~/.config/agentctl/admission.json`), named in `src/admission.rs`; with no readable file nothing is exempt.
+- **The intake gate** (QUEUE.md "Admission") holds a self-filed row on a gated project (`intake_gated` in config, `["agent-runtime"]` when absent). The add needs a `--want`, an urgent or high `#why/` other than `requested`, or health work as `notes improve --check` judges it; else it exits 6 with the doors on stderr. Each skip is a row of `admission.json` (`$AGENT_ADMISSION_FILE`, else `~/.config/agentctl/admission.json`), named in `src/admission.rs`; with no readable file nothing is exempt. A row held on an ask (`#ask/<id>`, pending, or answered with an option the gate names) passes this gate and the kind check by `notes-gate-ask` (`src/gate/ask_gate.rs`), never the pause.
 - A session's follow-up (`#from/`) is held to the same test, except a phase's session splitting its phase into passes (`gate::split_admits`) and a verify pass's gap under its epic (`gate::verify_gap`).
 - **A paused board** (`#intake/paused`) refuses every writer of new work with exit 6. What passes is in `admission.json` (`notes-pause-*`, `notes-continue`): a human channel, a person, a follow-up from a live queue item, a story row, a plan's phase row, a split, and an urgent fault. inbox-triage leaves such a line until the board reopens.
 - **Overlap:** a session's or runner's row that shares 25% and 3 title words with an open row a live item works is printed `overlaps <slug>` and recorded; the row files either way.

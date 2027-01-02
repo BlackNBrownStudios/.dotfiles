@@ -28,6 +28,8 @@ A session asks the human only for what it can neither do nor decide itself. This
 
 - An action (run, click, sign in, label, merge, re-run): `~/.local/src/docs/capabilities.md` decides. Do every action outside its human-only table yourself. An ask for one inside it carries a `capability: <key>` line in `--context`.
 - A decision (taste, a private fact, an approval, anything external): post it. The judge's policy (`policy.md`, "The answer judge" below) decides which ones it answers and which wait for the human.
+- A session's ask with options (a gate's default `approve|hold` included) names its pick, `--recommend <option>` with `--why`, so the judge, the daily batch's `--take` and a reply of "go with your rec" can settle it. Only a choice of the human's taste or a fact only they hold goes without one, said with `--no-recommend taste|knowledge`; `post` refuses any other (`session_recommend` in `.local/src/fleet/src/ask/post/session_form.rs`). Why: 33 asks relayed in sessions to 2026-12-31 had no pick, so `batch --take` could not clear them (ar-13076).
+- A session posts `--kind approval` only for an act that is the human's alone, named in `--context` as `capability: <key>`: a key of the human-only table of `capabilities.md`, or a go hard gate (`HARD_GATES` in `.local/src/fleet/src/ask/defaults.conf`: destructive, release, money, secrets, external-send, plan-approval for a plan item's plan). Anything else is `--kind gate`, which the judge settles or sends on; `post` refuses an unkeyed approval (`session_approval`). The consent gate's own ask, an audit and an approval the human floor raised keep theirs, and a post from no session (dispatch, the sheets) is not checked. Why: 182 of 559 asks in the 7 days to 2026-12-31 were approvals, and the judge sends every approval to the human (ar-13076).
 - A wait on a machine (a hold, PR or CI run) is no question: `post` refuses it, naming where it goes.
 - A plan phase another PR already landed is not a cancel and needs no ask: tick its box with that PR and stop, and the queue closes the item (`landed_by_other`). Cancelling work the human asked for does need one: an ask with a `cancel` or `drop` option, answered so (`agent-queue` `cancel_guard`, contract.md).
 - To ask, ask in the conversation and run `agent-ask post` in the same turn, then end the turn on the card it prints ("One record" above). The flags and the rules `post` checks: "A question is one line" below and the `fleet-asks` skill.
@@ -41,7 +43,7 @@ When the human types into a session, the UserPromptSubmit hook `agent-ask settle
 - An ask with no options takes the reply as its answer, unless it is a question or slash command.
 - Any other reply cancels the ask as `replied in session` and prints one `agent-ask: ask <id> ... was cancelled` line, which `settle-hook` hands the session; it answers in chat and posts again only when a later step changes the question.
 - A message sent while the turn that posted the ask still runs only answers it by picking an option: the human may not have seen it. Any other leaves it pending and says so.
-- Some asks stay as they are. A prompt the fleet typed (`.config/agent-panel/typed-prefixes.conf`: `/wind-down`, a restore, a dispatch brief, a resume, a board's `Answer to ask <id>:`) or one the harness submitted (`.config/agent-panel/harness-prefixes.conf`: a task notification, a peer's message, an idle or delivery notice) settles nothing. A parked ask settles only on a picked option. A reply that would cancel (the case above) leaves an ask a queue item waits on pending, and only takes this session off a shared blocker ask.
+- Some asks stay as they are. A prompt the fleet typed (`.config/agent-panel/typed-prefixes.conf`) or the harness submitted (`.config/agent-panel/harness-prefixes.conf`) settles nothing. A parked ask settles only on a picked option. A reply that would cancel leaves pending an ask that a queue item or an open `#ask/<id>` board row waits on (an unreadable board counts), and tells the session to record the human's answer in their words; cancelled, it was posted again (ar-13070). It only takes this session off a shared blocker ask.
 - It also reviews a judge answer ("The answer judge" below).
 
 ## Design: async is primary
@@ -98,10 +100,11 @@ agent-ask post [opts] "question"          create a pending ask; print its id
   --session S     link to a sessions.jsonl session id
   --agent A       who asked (kb-coordinator, shepherd, ...)
   --task T        link to a Focus task key, tracker ticket or queue item (default: $AGENT_QUEUE_ITEM; ask-resume gives the resume item that item's board row)
-  --kind K        question | gate | approval  (gate/approval default options: approve|hold; a gate is judged, an approval is the human's)
+  --kind K        question | gate | approval  (gate/approval default options: approve|hold; a gate is judged, an approval is the human's and, from a session, names its capability: key, Ask or act)
   --options a=..|b=..  pipe-separated choices, each with its meaning (required; post refuses a bare a|b)
   --context TEXT  why it is asked and what it blocks (the card's why: line)
   --recommend O   the option you would pick; must be one of --options
+  --no-recommend R  taste | knowledge: why a session's question or gate with options names no pick (Ask or act)
   --why TEXT      why you recommend it, one sentence (the card's because: line); needs --recommend
   --check CMD     a command that exits 0 once what the ask waits on is done; refused while it passes, answered with --recommend once it does (An ask with a check)
   --blocker R:C   <owner/repo>:<cause> outside the session; a pending ask on it takes this session instead; with --file-answer, exit 2 while the same question's answered row is open (One ask per blocker)
@@ -140,60 +143,7 @@ agent-ask settle-session <sid> answered [text]  settle the pending asks a Claude
 
 ## Ask file schema
 
-```
-id: 4r8tR1
-project: bnb-platform
-profile: work
-session: <session_id>
-agent: kb-coordinator
-task: <task-key|ticket>
-kind: question            # question | gate | approval
-created: 2026-07-24T13:47:04-0700
-status: pending           # pending | answered | cancelled (stale in files from before 2026-11-05)
-question: which auth provider should ledger use?
-options: oauth|magic
-option_notes: hosted, SSO later|email links, nothing to run   # optional, aligned with options
-context: the login screen is blocked on this                   # optional, the card's why: line
-recommend: oauth          # optional, one of options
-recommend_why: SSO is on the roadmap and oauth gets it free     # optional, the card's because: line
-answer:                   # filled by `answer`
-answered_at:
-answered_by:              # human | judge | shepherd | agent | hold (a routed action's sheet row or the board row it waits on closed, `agent-ask released`; on a record written before 2026-11-24, the hold that settled it)
-answer_note:              # how it was answered: the session's words, or the row whose close answered it
-routed_row:               # set when routed to the human's sheet: the ask id its open row carries (its own, or the one it joined); the row's close answers it
-waits_row:                # set at post when one option's note names one open board row: that row's close answers waits_option
-waits_option:             # the option the close of waits_row answers
-routed_cancelled:         # a routed ask was cancelled: the close of its row answers nothing
-judge:                    # the answer judge: human | take-recommend | answer:<text> | error
-judge_rule:               # what decided it: the criterion that sent it to the human, else its type
-judge_type:               # the kind of question, from the policy's list, on every model verdict
-judge_met:                # the criteria that held, space separated
-judge_reason:
-judge_evidence:           # the quote behind judge_rule; for an answerable verdict, what grounded it
-judge_call:               # the call's line in calls.jsonl
-judge_level:              # how far a wrong answer reaches: self | repo | fleet
-judge_level_evidence:     # the quote behind it, or the floor name the ask carries
-judge_level_raised:       # true when judge_level is above what the judge rated
-judge_human_only:         # true when external or takes-away is met or reversible is not (a human-stop rule, never a level), else absent
-judge_human_only_evidence: # the quote behind it
-judge_settled_by:         # ask:<id> when the judge says an older ask asks the same
-judge_human_said:         # <n> lines of what the human already said, from the last pass with any (human_fact)
-judged_at:
-judge_live_retried:       # set by `assume-due` when it re-judged a live wait-0 verdict left pending: its one retry
-judge_override:           # on a live answer: kept (the human named the judge's option), the other option named, or none (silence)
-judge_override_note:      # that message
-judge_override_at:
-human_answer:             # the human's latest answer over the judge's or a hold's, empty when they kept it; it outlives the delivery, and `decision --brief` reads it
-resume: /bug-bash resume
-parked_until:             # set by agent-web's Park button (or `expire`'s idle park): UTC, the ask is off the boards until then
-parked_at:
-parked_by:                # idle when `expire` parked it (its next idle return cancels it), batch on an ask the retired batch park took; a hand park drops it
-about_pr:                 # the one PR the question names: the session on it reads NEEDS until answered
-repo:                     # the repo it was posted from, when the question has a `#`
-blocker:                  # set by post --blocker: <owner/repo>:<cause>, shared by every session it stops
-claude_session:           # one line per waiting session, the asker first (a shared blocker adds the rest)
-reopen:                   # one line per session reopen-on-answer restarts
-```
+The fields of an ask file: `schema.md` in this folder.
 
 ## The answer judge
 
@@ -220,7 +170,7 @@ Once the judge has named the type at post, four kinds of knowledge ask are route
 - `credential_or_account`: when the question (not its context) names a service in the first table of home-config `docs/credentials.md` (`AGENT_ASK_CREDENTIALS_DOC`, under `HOME_CONFIG`; the Service cell's first word, whole-word; an unreadable doc is warned on stderr) or a specific rbw item name (one with a `-`, `.`, `/`, `_` or digit, asked only when `rbw unlocked`), `post` cancels the ask, prints the mint path or `rbw get <name>` on stderr and exits 2 (a plain question only: a gate, an approval or an audit stays an ask, and a blocker ask or one with its own `--resume` is never refused, only routed as an action below). An account at a service we do not run is routed as an action, below.
 - `human_physical_action`, and a `credential_or_account` no check above refused (the human-only key `outside-credential` and a service we do not run): an action, not a decision. `post` adds a `run(<project>): <question> (agent-ask <id>; close this row when done) #high` row to the human sheet `agent-core project board` names for the project (dotfiles -> agent-runtime), else the sheet of the project's own name (`notes ptask <board> add`, on the ask's profile, plain ASCII), the type and priority that Needs you counts under To do (a `chore(` row with no priority was never counted), cancels the ask with `routed_row: <id>`, exits 2 like a refusal, saying "ask <id> stands for it" on stderr (stdout stays empty: it is an ask id for every other post). No hold is set: the ask stands for the act while its row is open (an unticked row of a lab sheet or the outbox carrying `(agent-ask <id>;`), and a hold would stop work the human is not in the way of. Nothing waits on it: the notice says so and the work goes on. The human closing the row answers the ask `done` once (`agent-ask released <id>`, run by `assume-due`'s next pass, `answered_by: hold`), delivered as any answer: typed into each live session on it, and its resume run (`reopen` restarts a session that closed over it). Cancelling a routed ask marks it `routed_cancelled:`, so the close of its row answers nothing; the row stays for the human. A queue item held `ask:<id>` on a routed ask reads `routed to the human's sheet, waiting on its row <row id>`: the board id of the open row that carries `(agent-ask <id>;` on its own line or on the `was:` line inbox-triage keeps when it retitles a row (agent-core `sheet_rows::ask_row_id`), so the hold names the row the human sees (ar-10523). A gate, an approval or an audit stays an ask, and so does one whose sheet row cannot be filed or whose ask cannot be closed. A blocker ask or one with its own `--resume` routes too, but is never refused: one with no capability key, a held credential or one no check could see (an unreadable doc, a locked vault) stays an ask. A later post on the same blocker while the row is open joins that ask and exits 2, so one act is one row. A later post of the same question for the same project's sheet joins the ask of the open row that carries it (the row text `run(<project>): <question> (agent-ask `): the ask is cancelled with that ask's id in `routed_row:`, no row is filed, and post exits 2 saying "ask <that id> stands for it". The match is the question and the project only, and an ask with a resume or a blocker joins too: the close of the one row answers each. No ask reads or releases a hold: `agent-hold release` answers no ask (ar-8575), and the ten asks that still stood on a `human-<id>` hold were moved onto `routed_row: <id>` before those holds were released. Why: reposts of one keyboard test left 40 holds and 20 rows (2026-12-08). `sweep` (and `rejudge`) routes a pending ask the same way when post left it with the human, closing it `routed at sweep` and printing `routed`; it refuses nothing there, so an ask with no capability key, a held credential or one no check could see (an unreadable doc, a locked vault), a queue item waiting on it, an unreadable queue or a live asking session stays pending. A credential ask is routed only when both checks above could look (the credentials doc readable, rbw unlocked and `rbw list` answering): an unseen credential is neither held nor free, so it stays an ask. Test: `tests/integ/agent_ask/agent_ask_post.bats`.
 - A question of any other type the judge sent to the human under `knowledge` only because its recommended option is a person's act (`person_action` in `.local/src/fleet/src/ask/route.rs`: the option's meaning opens with "you", "I ran" or "the human", or says "by hand", "manually" or "yourself", `person_led` in `judge.rs`; and the ask carries no `set:`): an action too, so it is refused at post when its context names no human-only capability key, the refusal naming `capabilities.md` and `--set` as where to look, and routed to a `run(` row as above when it names one, such as `queue-unjam` for a force-merge. Why: knowledge asks still reached the human (ar-12408), among them force-merge and raise-a-cap asks typed `ship_deploy` and `ci_capacity_ops` that the route by type let through.
-- `human_fact`: a verdict that sends it to the human is judged once more with a `## What the human already said` section, the mem0 search hits (`.local/lib/mem0.sh search`) scoring at least `AGENT_ASK_MEM0_FLOOR` and the `lessons pick --matched` hits of the project's lessons file for its question and context. No hit, no second call; a second call that fails or times out leaves the first verdict. An ask judged that way (`judge_human_said`) searches again on every later pass, in one call; a pass with no hit keeps the count. The mem0 search makes one 5s try there. `human_fact` stays a hard stop (`JUDGE_HARD_STOPS`): the second verdict is shadow, scored by judge-eval; only the human makes the type live.
+- `human_fact`: a verdict that sends it to the human is judged once more with a `## What the human already said` section, the `kblab memory search` hits scoring at least `AGENT_ASK_MEM0_FLOOR` and the `lessons pick --matched` hits of the project's lessons file for its question and context. No hit, no second call; a second call that fails or times out leaves the first verdict. An ask judged that way (`judge_human_said`) searches again on every later pass, in one call; a pass with no hit keeps the count. The mem0 search makes one 5s try there. `human_fact` stays a hard stop (`JUDGE_HARD_STOPS`): the second verdict is shadow, scored by judge-eval; only the human makes the type live.
 
 ### Live types
 

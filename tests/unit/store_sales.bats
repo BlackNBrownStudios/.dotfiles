@@ -423,7 +423,7 @@ MAP
   PROM_TEXTFILE_DIR="$SANDBOX/none" AGENTCTL_NAME=store-sales AGENTCTL_STATE_DIR="$SANDBOX/astate" run "$SS" publish 2026-11-09
   assert_failure
   assert_equal "$(cat "$SANDBOX/astate/store-sales/last-outcome")" FAILED
-  run grep -F "no textfile directory $SANDBOX/none" "$SANDBOX/astate/store-sales/activity.log"
+  run grep -F "no textfile directory on this machine" "$SANDBOX/astate/store-sales/activity.log"
   assert_success
   # every store down: the file is written (store_sales_up 0 for each), the pass is not
   rm "$SANDBOX/rbw/store_sales_asc" "$SANDBOX/rbw/store_sales_play" "$SANDBOX/rbw/store_sales_steam"

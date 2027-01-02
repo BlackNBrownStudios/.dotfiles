@@ -709,8 +709,8 @@ fn mega(v: &Value) -> String {
         .map(|v| format!("{}M", grouped(v / 1e6, 1)))
         .unwrap_or_else(|| "-".into())
 }
-fn table(out: &mut String, title: &str, rows: &Value, cols: &[&str]) {
-    writeln!(out, "{title}\n  name\t{}", cols.join("\t")).unwrap();
+fn table(out: &mut String, title: &str, rows: &Value, cols: &[&str]) -> std::fmt::Result {
+    writeln!(out, "{title}\n  name\t{}", cols.join("\t"))?;
     for (name, r) in members(rows) {
         let cells: Vec<_> = cols
             .iter()
@@ -720,11 +720,12 @@ fn table(out: &mut String, title: &str, rows: &Value, cols: &[&str]) {
                 None => "0".into(),
             })
             .collect();
-        writeln!(out, "  {name}\t{}", cells.join("\t")).unwrap();
+        writeln!(out, "  {name}\t{}", cells.join("\t"))?;
     }
     out.push('\n');
+    Ok(())
 }
-fn render_head(out: &mut String, r: &Value) {
+fn render_head(out: &mut String, r: &Value) -> std::fmt::Result {
     let w = r.at("window");
     let c = r.at("cost");
     writeln!(
@@ -733,9 +734,8 @@ fn render_head(out: &mut String, r: &Value) {
         text(w.at("start")),
         text(w.at("end")),
         w.at("transcripts").text()
-    )
-    .unwrap();
-    writeln!(out, "{}\n", super::burn_peers::line(r.at("peers"))).unwrap();
+    )?;
+    writeln!(out, "{}\n", super::burn_peers::line(r.at("peers")))?;
     if c != &Value::Null {
         writeln!(
             out,
@@ -744,28 +744,27 @@ fn render_head(out: &mut String, r: &Value) {
             grouped(c.at("measured").f(), 0),
             grouped(c.at("estimated").f(), 0),
             c.at("estimated_token_share").f() * 100.0
-        )
-        .unwrap();
+        )?;
     } else {
-        writeln!(out, "cost: unknown ({})", text(r.at("cost_error"))).unwrap();
+        writeln!(out, "cost: unknown ({})", text(r.at("cost_error")))?;
     }
     writeln!(
         out,
         "registry (billed sessions only): {} sessions, ${}",
         r.at("registry").at("sessions").text(),
         grouped(r.at("registry").at("cost_usd").f(), 0)
-    )
-    .unwrap();
+    )?;
     let usd = r
         .at("per_merged_pr")
         .at("cost_usd")
         .as_f64()
         .map(|v| format!("${}", grouped(v, 2)))
         .unwrap_or_else(|| "$?".into());
-    writeln!(out, "context read {}; {} merged PRs, {} context and {} per merged PR; sessions that merged nothing hold {} of session context\n", mega(r.at("context_tokens")), r.at("merged_prs").text(), mega(r.at("per_merged_pr").at("context")), usd, py(r.at("zero_merge_context_share"))).unwrap();
+    writeln!(out, "context read {}; {} merged PRs, {} context and {} per merged PR; sessions that merged nothing hold {} of session context\n", mega(r.at("context_tokens")), r.at("merged_prs").text(), mega(r.at("per_merged_pr").at("context")), usd, py(r.at("zero_merge_context_share")))?;
+    Ok(())
 }
 /// A titled table of the first rows (all are in --json) over cols; a null cell reads `-`.
-fn rows(out: &mut String, title: &str, rows: &[Value], cols: &[&str]) {
+fn rows(out: &mut String, title: &str, rows: &[Value], cols: &[&str]) -> std::fmt::Result {
     const TOP: usize = 12; // mechanism: the text report's fixed shape, as the Python one printed it
     writeln!(
         out,
@@ -773,8 +772,7 @@ fn rows(out: &mut String, title: &str, rows: &[Value], cols: &[&str]) {
         TOP.min(rows.len()),
         rows.len(),
         cols.join("\t")
-    )
-    .unwrap();
+    )?;
     for r in rows.iter().take(TOP) {
         let cells: Vec<_> = cols
             .iter()
@@ -783,11 +781,12 @@ fn rows(out: &mut String, title: &str, rows: &[Value], cols: &[&str]) {
                 v => v.text(),
             })
             .collect();
-        writeln!(out, "  {}", cells.join("\t")).unwrap();
+        writeln!(out, "  {}", cells.join("\t"))?;
     }
     out.push('\n');
+    Ok(())
 }
-fn render_tables(out: &mut String, r: &Value) {
+fn render_tables(out: &mut String, r: &Value) -> std::fmt::Result {
     for (title, key, cols) in [
         (
             "by account (fleet cost; billed_usd is the registry)",
@@ -817,18 +816,19 @@ fn render_tables(out: &mut String, r: &Value) {
             vec!["turns", "input", "output", "cache_write", "cache_read"],
         ),
     ] {
-        table(out, title, r.at(key), &cols);
+        table(out, title, r.at(key), &cols)?;
     }
-    render_cost_rows(out, r);
+    render_cost_rows(out, r)?;
     table(
         out,
         "by origin (fleet cost; subagent row is its threads' tokens, their cost is in the parent's row)",
         r.at("by_origin"),
         &["sessions", "cost_usd", "turns", "context", "zero_merge_context", "opus_turns"],
-    );
+    )?;
+    Ok(())
 }
 /// The cost breakdown tables: lanes, landed tasks and kinds of work (burn_lanes).
-fn render_cost_rows(out: &mut String, r: &Value) {
+fn render_cost_rows(out: &mut String, r: &Value) -> std::fmt::Result {
     for (title, key, cols) in [
         (
             "by model, Claude Code version and thread (priced from tokens)",
@@ -862,10 +862,11 @@ fn render_cost_rows(out: &mut String, r: &Value) {
             vec!["project", "work", "sessions", "items", "usd"],
         ),
     ] {
-        rows(out, title, r.at(key).items(), &cols);
+        rows(out, title, r.at(key).items(), &cols)?;
     }
+    Ok(())
 }
-fn render_first(out: &mut String, r: &Value) {
+fn render_first(out: &mut String, r: &Value) -> std::fmt::Result {
     let f = r.at("first_turn_context");
     let origins = members(f.at("by_origin"))
         .iter()
@@ -878,7 +879,7 @@ fn render_first(out: &mut String, r: &Value) {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    writeln!(out, "first-turn context (main threads): median {}, p10 {}, p90 {} over {} sessions; by origin: {origins}", py(f.at("median")), py(f.at("p10")), py(f.at("p90")), f.at("sessions").text()).unwrap();
+    writeln!(out, "first-turn context (main threads): median {}, p10 {}, p90 {} over {} sessions; by origin: {origins}", py(f.at("median")), py(f.at("p10")), py(f.at("p90")), f.at("sessions").text())?;
     let f = r.at("first_request_parts");
     if f.at("requests").f() > 0.0 {
         let parts = members(f.at("parts"))
@@ -898,8 +899,7 @@ fn render_first(out: &mut String, r: &Value) {
             "first request by part ({} sessions, {} chars a token): {parts}",
             f.at("requests").text(),
             py(f.at("chars_per_token"))
-        )
-        .unwrap();
+        )?;
         let tools = members(f.at("tools_mean_chars"))
             .iter()
             .map(|(k, v)| format!("{k} {}", grouped(v.f(), 0)))
@@ -908,11 +908,11 @@ fn render_first(out: &mut String, r: &Value) {
         writeln!(
             out,
             "  largest tools (mean chars over the requests that carry them): {tools}"
-        )
-        .unwrap();
+        )?;
     }
+    Ok(())
 }
-fn render_every(out: &mut String, r: &Value) {
+fn render_every(out: &mut String, r: &Value) -> std::fmt::Result {
     let f = r.at("every_request_parts");
     if f.at("requests").f() > 0.0 {
         let kinds = members(f.at("by_kind"))
@@ -926,7 +926,7 @@ fn render_every(out: &mut String, r: &Value) {
             .map(|(k, v)| format!("{k} {:.1}%", v.at("context_share").f() * 100.0))
             .collect::<Vec<_>>()
             .join(", ");
-        writeln!(out, "every request by part ({} recorded: {kinds}; {} unrecorded), share of their context: {parts}", grouped(f.at("requests").f(), 0), grouped(f.at("unrecorded").f(), 0)).unwrap();
+        writeln!(out, "every request by part ({} recorded: {kinds}; {} unrecorded), share of their context: {parts}", grouped(f.at("requests").f(), 0), grouped(f.at("unrecorded").f(), 0))?;
     }
     let waits = r.at("waits");
     writeln!(
@@ -935,8 +935,7 @@ fn render_every(out: &mut String, r: &Value) {
         grouped(waits.at("calls").f(), 0),
         mega(waits.at("context")),
         py(waits.at("share"))
-    )
-    .unwrap();
+    )?;
     let mix = members(r.at("turn_mix"))
         .iter()
         .map(|(k, v)| {
@@ -948,7 +947,7 @@ fn render_every(out: &mut String, r: &Value) {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    writeln!(out, "turn mix: {mix}").unwrap();
+    writeln!(out, "turn mix: {mix}")?;
     let h = r.at("hand_to_compact");
     let med = if h.at("compacted").f() > 0.0 {
         format!(
@@ -959,10 +958,11 @@ fn render_every(out: &mut String, r: &Value) {
     } else {
         String::new()
     };
-    writeln!(out, "compactions: {}\nhand sessions to first compaction: {med}{} of {} compacted ({} continuations left out)\n", r.at("compactions").text(), h.at("compacted").text(), h.at("sessions").text(), h.at("continued").text()).unwrap();
+    writeln!(out, "compactions: {}\nhand sessions to first compaction: {med}{} of {} compacted ({} continuations left out)\n", r.at("compactions").text(), h.at("compacted").text(), h.at("sessions").text(), h.at("continued").text())?;
+    Ok(())
 }
-fn render_sessions(out: &mut String, r: &Value, top: usize, sort: &str) {
-    writeln!(out, "by session (top {top} of {} by {sort}; cost is the session's in the window, billed or priced from its tokens)\n  session\tproject\torigin\tmodel\tcost_usd\tturns\tcontext\tinv/wait/write/reply\twait_share\tcompactions\tfirst_turn\tmerged_prs\tper_pr", members(r.at("by_session")).len()).unwrap();
+fn render_sessions(out: &mut String, r: &Value, top: usize, sort: &str) -> std::fmt::Result {
+    writeln!(out, "by session (top {top} of {} by {sort}; cost is the session's in the window, billed or priced from its tokens)\n  session\tproject\torigin\tmodel\tcost_usd\tturns\tcontext\tinv/wait/write/reply\twait_share\tcompactions\tfirst_turn\tmerged_prs\tper_pr", members(r.at("by_session")).len())?;
     for (sid, v) in members(r.at("by_session")).iter().take(top) {
         let money = |key| {
             v.at(key)
@@ -997,31 +997,35 @@ fn render_sessions(out: &mut String, r: &Value, top: usize, sort: &str) {
             v.at("compactions").text(),
             v.at("merged_prs").items().len(),
             money("cost_per_merged_pr")
-        )
-        .unwrap();
+        )?;
     }
     out.push('\n');
+    Ok(())
 }
 /// Human table output for the same report used by JSON callers.
 pub fn render(r: &Value, top: usize, sort: &str) -> String {
     let mut out = String::new();
-    render_head(&mut out, r);
-    render_tables(&mut out, r);
-    render_first(&mut out, r);
-    render_every(&mut out, r);
-    render_sessions(&mut out, r, top, sort);
+    write_report(&mut out, r, top, sort).expect("a String takes every write");
+    out
+}
+fn write_report(out: &mut String, r: &Value, top: usize, sort: &str) -> std::fmt::Result {
+    render_head(out, r)?;
+    render_tables(out, r)?;
+    render_first(out, r)?;
+    render_every(out, r)?;
+    render_sessions(out, r, top, sort)?;
     table(
-        &mut out,
+        out,
         "wakes after an idle gap over 1h, by trigger",
         r.at("idle_wakes_by_trigger"),
         &["wakes", "cache_write"],
-    );
+    )?;
     table(
-        &mut out,
+        out,
         "turns by trigger",
         r.at("turns_by_trigger"),
         &["turns", "context"],
-    );
+    )?;
     let nights = members(r.at("dream_runs_by_night"))
         .iter()
         .map(|(k, v)| format!("{k} {}", v.text()))
@@ -1032,8 +1036,6 @@ pub fn render(r: &Value, top: usize, sort: &str) -> String {
         "dream runs by night: {}",
         if nights.is_empty() { "none" } else { &nights }
     )
-    .unwrap();
-    out
 }
 #[cfg(test)]
 mod tests {

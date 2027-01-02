@@ -120,6 +120,8 @@ pub struct OpenPr<'a> {
     pub oid: &'a str,
     pub chain: &'a str,
     pub islugs: &'a str,
+    /// The pending ask its protected file waits on (ask/consent.rs waiting), or "-".
+    pub consent: &'a str,
     pub base_reds: &'a [String],
 }
 
@@ -131,7 +133,8 @@ fn red_as_base(key: &str, p: &OpenPr) -> bool {
 
 /// The wait the bucket reads (empty for none). A green or unknown-CI PR waits on its chain, else
 /// carries its item's validate verdict (ar-5286), else waits on the answered ask its item is held on
-/// (ar-12811), else on GitHub's merge queue (ar-9157). A
+/// (ar-12811), else on the human's yes to its protected file (ar-12226), else on GitHub's merge
+/// queue (ar-9157). A
 /// red PR that another item claims waits on that item (ar-1513) while every workflow red on it is red
 /// on its base too: any other red is the PR's own to fix (ar-13022). `q` is the queue
 /// lines, `key` the PR store.
@@ -153,6 +156,10 @@ pub fn pr_wait(q: &str, p: &OpenPr, key: &str, base: &Base, asks: &Path) -> Stri
         }
         if w.is_empty() {
             w = proof::ask_hold(q, p.islugs, asks).unwrap_or_default();
+        }
+        // After the agents' own holds, which stay theirs to clear: then only the human's yes lands it.
+        if w.is_empty() && p.consent != "-" {
+            w = format!("consent {}", p.consent);
         }
         if w.is_empty() && p.gd != "-" && prs::merge_queued(key, p.pr) {
             w = "GitHub's merge queue".into();
@@ -331,6 +338,47 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_protected_file_ask_is_the_wait_once_its_chain_is_clear() {
+        let base = Base {
+            cache: "",
+            main_cache: "",
+            ttl: 0,
+        };
+        let p = OpenPr {
+            g: "1",
+            state: "OPEN",
+            xr: "-",
+            gd: "-",
+            ci: "PASS",
+            pr: "9",
+            oid: "abc",
+            chain: "ar-1",
+            islugs: "-",
+            consent: "-",
+            base_reds: &[],
+        };
+        // never ahead of its chain (ar-12226)
+        let asked = OpenPr {
+            consent: "XIurjr",
+            ..p
+        };
+        assert_eq!(
+            pr_wait("", &asked, "", &base, Path::new("/none")),
+            "after: ar-1"
+        );
+        assert_eq!(
+            pr_wait(
+                "",
+                &OpenPr { chain: "", ..asked },
+                "",
+                &base,
+                Path::new("/none")
+            ),
+            "consent XIurjr"
+        );
+    }
+
+    #[test]
     fn an_open_pr_waits_on_its_chain_and_a_finished_one_needs_a_transcript() {
         let base = Base {
             cache: "",
@@ -347,6 +395,7 @@ mod tests {
             oid: "abc",
             chain: "ar-1",
             islugs: "-",
+            consent: "-",
             base_reds: &[],
         };
         assert_eq!(
@@ -430,6 +479,7 @@ mod tests {
                 oid: "abc",
                 chain: "",
                 islugs: "-",
+                consent: "-",
                 base_reds: &base_reds,
             };
             pr_wait(q, &p, &key, &base, Path::new("/none"))
@@ -475,6 +525,7 @@ mod tests {
             oid: "abc",
             chain: "",
             islugs: "it",
+            consent: "-",
             base_reds: &[],
         };
         let held =

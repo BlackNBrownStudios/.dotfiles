@@ -4,10 +4,7 @@ use crate::job_archive::Held;
 const NOW: i64 = 1_794_000_000;
 
 fn iso(t: i64) -> String {
-    chrono::DateTime::from_timestamp(t, 0)
-        .unwrap()
-        .format("%Y-%m-%dT%H:%M:%SZ")
-        .to_string()
+    fleet_base::clock::utc_z(t)
 }
 
 fn line(id: u64, status: &str, conclusion: Option<&str>, age: i64, branch: &str) -> String {

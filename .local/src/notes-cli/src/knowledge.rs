@@ -52,6 +52,7 @@ const LOG_DIR: &str = "_log";
 /// The log section with one outcome per gated source, which `trace` reads.
 const DISPOSITIONS: &str = "Dispositions";
 /// A batch bigger than this is a model that lost the plot, not a busy night.
+// limit(size): one batch, the number the engine's prompt gives the model
 const MAX_OPS: usize = 20;
 /// Frontmatter keys every article must carry.
 pub(crate) const REQUIRED: [&str; 4] = ["title", "summary", "tags", "updated"];
@@ -63,6 +64,7 @@ const REPO_COPY_LINES: usize = 5;
 /// Only a line this long counts toward [`REPO_COPY_LINES`]; a short line is a coincidence.
 const REPO_COPY_MIN: usize = 40;
 /// Excerpt length kept per source in the log.
+// limit(size): one source in the log; no work waits on it
 const EXCERPT_MAX: usize = 1500;
 
 #[derive(Deserialize)]
@@ -774,7 +776,7 @@ pub fn apply(
     if dry_run {
         print!("{s}");
     } else {
-        fs::create_dir_all(log_file.parent().unwrap())?;
+        fs::create_dir_all(log_file.parent().expect("a log is in the log dir"))?;
         md::write_atomic(&log_file, &s)?;
         after_log(p, log, retired, &items, &compiled);
         log.info("knowledge", &format!("{}: {}", batch.date, counts(&out)));
@@ -1153,7 +1155,7 @@ fn snapshot_original(p: &Profile, file: &Path) -> Result<()> {
     if copy.exists() {
         return Ok(());
     }
-    fs::create_dir_all(copy.parent().unwrap())?;
+    fs::create_dir_all(copy.parent().expect("a copy is under originals/"))?;
     fs::write(&copy, old)?;
     Ok(())
 }

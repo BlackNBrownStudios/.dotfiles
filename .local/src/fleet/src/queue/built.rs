@@ -13,7 +13,8 @@ pub(super) const KEY: &str = "built_run";
 /// What `built_run:` reads after a requeue of class `class`, `was` its value now; empty drops it. A land requeue
 /// names the run and its PR, and a later land of the same PR keeps the first: the run between was its lander. A
 /// requeue rated against its run (fix-ci, conflict, reject) means the PR needed a redo, so it lands for no earlier
-/// run; an unrated one (a lander's lost host, a limit) says nothing about the diff and keeps it.
+/// run; an unrated one (a lander's lost host, a limit) says nothing about the diff and keeps it. A late-conflict
+/// one names no builder: a PR in conflict runs no checks, so nothing showed its diff green.
 fn after_requeue(ends: &Ends, was: &str, run: &str, pr: &str, class: &str, end: &str) -> String {
     if !ends.unrated_end(end) && !ends.unrated_cause(class) {
         return String::new();
@@ -80,7 +81,7 @@ mod tests {
         for redo in ["fix-ci", "conflict", "reject", "hand", "unclassed"] {
             assert_eq!(of("r1 o/r#1", redo, ""), "", "{redo}");
         }
-        for unrated in ["lost", "deferred", "blocked"] {
+        for unrated in ["lost", "deferred", "blocked", "late-conflict"] {
             assert_eq!(of("r1 o/r#1", unrated, ""), "r1 o/r#1", "{unrated}");
             assert_eq!(of("", unrated, ""), "", "{unrated}");
         }

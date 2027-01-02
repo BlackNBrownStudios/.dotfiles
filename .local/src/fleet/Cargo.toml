@@ -1,7 +1,7 @@
 [package]
 name = "fleet"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "The fleet tools in Rust, one [[bin]] per tool under its old name"
 build = "build.rs"
 
@@ -14,14 +14,17 @@ path = "src/lib.rs"
 default = ["front"]
 front = []
 
+[lints]
+workspace = true
+
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
 agent-core = { path = "../agent-core", features = ["md"] }
 # JSON, EREs, clock, hashes, running a program: everything here that holds no fleet fact.
 fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
-# The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads; no default features, no encoding detection.
-yaml-rust2 = { version = "0.13", default-features = false }
+# The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads.
+yaml-rust2.workspace = true
 
 [dev-dependencies]
 # The throwaway git repo a test builds (agent_core::git_fixture).
@@ -166,6 +169,11 @@ required-features = ["front"]
 [[bin]]
 name = "projects-finder"
 path = "src/bin/projects-finder.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "mem0"
+path = "src/bin/mem0.rs"
 required-features = ["front"]
 
 [[bin]]

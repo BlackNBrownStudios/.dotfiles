@@ -925,11 +925,11 @@ fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
     // Enter opens the runs table, a second Enter its selected run's log.
     press(&mut a, KeyCode::Enter);
     press(&mut a, KeyCode::Enter);
-    let gen = a.ci.log.as_ref().unwrap().gen;
-    a.handle(Msg::Log(gen, Ok("step 3 failed\nexit 1\n".into())));
+    let generation = a.ci.log.as_ref().unwrap().generation;
+    a.handle(Msg::Log(generation, Ok("step 3 failed\nexit 1\n".into())));
     let sc = screen(&mut a, 110, 40);
     assert!(sc.contains("step 3 failed"), "{sc}");
-    a.handle(Msg::Log(gen + 9, Ok("stale".into())));
+    a.handle(Msg::Log(generation + 9, Ok("stale".into())));
     assert!(!screen(&mut a, 110, 40).contains("stale"));
     let key = a.ci.selected(a.builds.as_ref().unwrap()).unwrap().key();
     let opened = |title: &str| hub_core::run_detail::RunDetail {
@@ -939,9 +939,12 @@ fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
         coverage_state: "complete".into(),
         ..Default::default()
     };
-    a.handle(Msg::BuildDetail(gen + 9, Box::new(Ok(opened("#9 stale")))));
     a.handle(Msg::BuildDetail(
-        gen,
+        generation + 9,
+        Box::new(Ok(opened("#9 stale"))),
+    ));
+    a.handle(Msg::BuildDetail(
+        generation,
         Box::new(Ok(opened("#3 Tests  red  2m  $0.20"))),
     ));
     let s = screen(&mut a, 80, 40);
@@ -1400,7 +1403,7 @@ fn a_day_log_record_carrying_points_puts_growing_on_the_home_projects_card() {
     let dir = std::env::temp_dir().join(format!("hub-tui-growing-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
-    let today = chrono::Local::now().date_naive();
+    let today = agent_core::day::today();
     std::fs::write(
         dir.join(format!("{today}.json")),
         serde_json::json!({"work": {"board": {
@@ -1428,11 +1431,11 @@ fn flows_merges_by_hour_are_todays_whatever_day_log_shows() {
     let dir = std::env::temp_dir().join(format!("hub-tui-today-grid-{}", std::process::id()));
     let daylog = dir.join("daylog");
     std::fs::create_dir_all(&daylog).unwrap();
-    let now = chrono::Local::now();
-    let today = now.date_naive().to_string();
+    let now = agent_core::now();
+    let today = fleet_base::clock::local_day(now);
     let rec = |date: &str, n: usize| {
         let merged: Vec<_> = (0..n)
-            .map(|_| serde_json::json!({"repo": ".dotfiles", "project": "dotfiles", "merged_at": now.to_rfc3339()}))
+            .map(|_| serde_json::json!({"repo": ".dotfiles", "project": "dotfiles", "merged_at": fleet_base::clock::local_is(now)}))
             .collect();
         serde_json::json!({"date": date, "merged": merged}).to_string()
     };

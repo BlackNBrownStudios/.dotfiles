@@ -25,6 +25,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "BENCH_DONE_ITEMS_CMD",
         concat!("queue_view ", crate::queue::requests::done_cut!()),
     ),
+    // given --since <UTC time>: the PR store's merged PRs in one array, at most 10 minutes behind (merged_open_rows)
+    (
+        "BENCH_MERGED_PRS_CMD",
+        "schedules-sync prs all --state merged",
+    ),
     // one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
     (
         "BENCH_CHURN_MERGES_CMD",
@@ -448,7 +453,7 @@ pub const BOARD_SHIP_DAYS: &str = "7";
 /// The fields the models report reads of the done items (`agent-queue list --keys`). A month of done items is
 /// 14k records of 50 keys, 126M with the body cut and 52M with these. A key a reader comes to read goes in its
 /// list, or it reads the item without it.
-pub const DONE_KEYS_MODELS: &str = "agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type";
+pub const DONE_KEYS_MODELS: &str = "agent,ask,branch,by,canary,cost_usd,effort,end_reason,factory,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type";
 
 /// The fields the sizes and lead reads keep of the done items: one list, so the two share one read.
 pub const DONE_KEYS_SIZES: &str =

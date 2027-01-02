@@ -43,6 +43,9 @@ the prediction once it does. Model-free; the shepherd only reads it.
                                row restates a global one (`layer`), or a lesson found twice names no enforced_by check,
                                or a clause that left the register is still in its source and unsettled: open in the RULES_DROPPED ledger, or a
                                review row of RULES_BASE_REGISTER (a PR's base; empty for none) gone with no ledger line; a source not here is named on stderr and skipped;
+                               or a source has an unregistered rule: a list item (in a RULES_GLOBAL_SOURCES file a paragraph too) that no row
+                               and no ledger line anchors. The plain read names each too, and they count in prose_only and against the baseline;
+                               with RULES_BASE_REGISTER only the sources in the ledger's own repo are held;
                                --scenarios lists the hard scenarios a context trim must keep, 1 when any is stale;
                                --gates lists the gate markers (# gate: <id>) with no register row, a hook that denies with none, and a refusal
                                a diff against BASE (default origin/main) added with none: 1 when any; --check fails a gate row with no valid
@@ -110,7 +113,8 @@ the prediction once it does. Model-free; the shepherd only reads it.
                                sampler or no bound (stalled too); a run older than the window reads whole;
                                --check pools (the pool-wait watch) exits 1 when any pool's jobs of completed runs
                                created in the last 24h waited a mean past pool_wait_mean_minutes_max minutes a job, naming each pool
-                               with its jobs and the workflow that waited most, 2 on no bound or a failed Prometheus query (an empty list is no wait);
+                               with its jobs and the workflow that waited most, then a "value: <pool> <mean> <bound>"
+                               line each, which pages a standing trip again once it grows several times over, 2 on no bound or a failed Prometheus query (an empty list is no wait);
                                --check stalled exits 1 when a session STALLED in the newest sample has
                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and
                                paged stalls not counted), naming each, 2 on a stale sampler or no bound
@@ -198,13 +202,13 @@ the prediction once it does. Model-free; the shepherd only reads it.
                                plans, rows, items, PRs and step; no ETA
   fleet-bench queue [--json]   the agent queue over BENCH_QUEUE_DAYS: done by outcome, PRs, per
                                day, wait and time to PR, from `agent-queue stats`
-  fleet-bench models [--by class,role,lane,harness,account] [--json] landed rate (real work only; canaries in their own column), redo rate, first-attempt approval, escaped per landed (escape days, 30), cost, CI reds, first-pass
+  fleet-bench models [--by class,role,lane,harness,account,factory] [--json] landed rate (real work only; canaries in their own column), redo rate, first-attempt approval, escaped per landed (escape days, 30), cost, CI reds, first-pass
                                share and window points per PR by model over BENCH_QUEUE_DAYS: queue
                                model= joined to outcomes, model-lane runs, pr-ci.jsonl and sources;
                                --by class splits each pairing by the task class on its outcome rows,
                                --by role by the system of the item's board row (fix(ci) is ci; _unscoped when none),
                                each subagent run by its agent type and each runner's calls under its conf name,
-                               --by lane by the model-lane lane its run logged under, or any of them together
+                               --by lane by its run's model-lane lane, --by factory by its factory hash, or any together
   fleet-bench skills [--days N] [--json]
                                per skill, the queue items finished in the last N days (BENCH_QUEUE_DAYS)
                                whose sessions ran it, and how they turned out: landed rate, held

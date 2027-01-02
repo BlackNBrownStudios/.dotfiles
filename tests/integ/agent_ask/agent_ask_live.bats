@@ -205,7 +205,7 @@ load 'common'
   fake_judge "$(SCORE_LEVEL=repo score ship_deploy)"
   rm -f "$BATS_TEST_TMPDIR/judge.calls"
   local approval=(--project demo --kind approval --options 'approve=merge the PR|hold=leave it open' --recommend approve
-    --context 'the PR is the change under test')
+    --context 'the PR is the change under test. capability: protected-file')
   id="$(CLAUDE_CODE_SESSION_ID=sid-g4 "$AGENT_ASK" post "${approval[@]}" 'merge #8?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"; assert_line 'kind: approval'; assert_line 'status: pending'; assert_line 'judge_rule: gate'
   assert_line 'judge: human'; assert_line 'judge_level: repo'

@@ -1,8 +1,15 @@
 //! What the fleet's Rust tools share that holds no fleet fact: the jq value model, bash's EREs, the
-//! `date` strings, sha1 and sha256, the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, and the one way
+//! `date` strings, sha1 and sha256 (agent-core's, re-exported), the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, and the one way
 //! to run a program. A module that names a queue, an ask, an account or a lane belongs above this
 //! crate; it depends on agent-core alone.
 #![warn(unused_crate_dependencies)]
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
+)]
 
 pub mod call;
 pub mod checkout;
@@ -14,10 +21,11 @@ pub mod json;
 pub mod jsonl;
 pub mod promtext;
 pub mod sha1;
-pub mod sha256;
 pub mod signals;
 pub mod systemd;
 pub mod tty;
+
+pub use agent_core::sha256;
 
 /// The usage error (sysexits EX_USAGE), every front's.
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
@@ -133,6 +141,10 @@ pub fn field(row: &str, i: usize) -> &str {
 }
 
 /// What the tests of this crate and of its dependents share.
+#[allow(
+    clippy::unwrap_used,
+    reason = "test code behind a feature, which clippy's test exemption does not reach"
+)]
 #[cfg(any(test, feature = "fixtures"))]
 pub mod test_util {
     pub mod calls;

@@ -183,11 +183,11 @@
     },
     {
       "fact": "What a `key: value` header says, and how a key is written: the first value up to the `---` line, and one atomic rewrite under flock that replaces a key in place or appends it",
-      "writer": "`.local/lib/frontmatter.sh:fm_set` (agent-queue items, agent-ask asks and agent-hold holds call them)",
+      "writer": "`.local/src/fleet/src/store/set.rs:set_fields` (agent-queue items, agent-ask asks and agent-hold holds write through its file)",
       "home": "the item, ask or hold file's header",
       "copy": "`^(header_set|set_field|write_fields)\\(\\)` (a second header rewrite)",
-      "lock": "`fm_set`",
-      "pinned": "`fm_set waits for the file's lock, and fails with the file unchanged when it is held past FM_LOCK_WAIT`, `NEGATIVE CONTROL: the same lock check fails against a fm_set with its flock removed`",
+      "lock": "`locked`",
+      "pinned": "`writers_of_different_keys_all_land_under_the_lock`, `the_first_line_is_replaced_repeats_dropped_and_a_new_key_appended`",
       "debt": "-"
     },
     {
@@ -362,7 +362,7 @@
       "debt": "-"
     },
     {
-      "fact": "`pr-state`: Whether a PR is open, merged or closed: `agent-core forge view` honors an adopted `host/owner/repo#N` ref, else resolves the bare ref through checkout remotes or the project map. Landing checks an adopted host against `fleet-forge` canonical before reading it. Lists come from the PR store (`schedules-sync prs`, `pr_store`). Live `gh pr list` readers: `agent-core forge branch-prs` (sees new PRs), `agent-core forge open` (the reap's snap: mergeable and the check rollup, absent from the store), agent-land `dead_required` (check names absent from the store), and `pr-viewer` (`fleet/src/pr_viewer`, live review/check picker)",
+      "fact": "`pr-state`: Whether a PR is open, merged or closed: `agent-core forge view` honors an adopted `host/owner/repo#N` ref, else resolves the bare ref through checkout remotes or the project map. Landing checks an adopted host against `fleet-forge` canonical before reading it. Lists come from the PR store (`schedules-sync prs`, `pr_store`); a queue item's bare Forgejo ref is read under its `host/` key (`map_store_key`). Live `gh pr list` readers: `agent-core forge branch-prs` (sees new PRs), `agent-core forge open` (the reap's snap: mergeable and the check rollup, absent from the store), agent-land `dead_required` (check names absent from the store), and `pr-viewer` (`fleet/src/pr_viewer`, live review/check picker)",
       "writer": "`.local/src/fleet/src/forge_pr/view.rs:view`",
       "home": "the forge named by `project-map forges`",
       "copy": "`^[[:space:]]*([^#e[:space:]]|e[^c]|ec[^h])[^#]*gh pr (view|list)[^;|]*(--json [^ ]*(state|merged|mergeCommit)|--state (merged|closed|all))` (a PR's state read from gh alone)",
