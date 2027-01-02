@@ -25,7 +25,7 @@ use std::path::Path;
 const SETTLE_MIN: i64 = 40; // mechanism: the run plus its two feeds' lag
 /// A red workflow names its PRs as suspects only up to this many; past it (a nightly suite after a
 /// busy day) nobody can be told it was theirs.
-const SUSPECTS_MAX: usize = 3; // mechanism: past it the range names nobody
+const SUSPECTS_MAX: usize = 3; // limit(size): the PRs one red names; past it the range names nobody
 /// Distinct branches whose newest PR run of a PR-only workflow must all have failed to start before
 /// the repo's NIGHTLY row names it (pr_stuck): main_state reads the default branch alone, so a
 /// PR-only workflow that starts no job on any PR was seen by nobody (ar-9630: dotfiles gate guard,
