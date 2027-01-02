@@ -390,7 +390,12 @@ pub(super) fn park_on_ask(slug: &str, why: &str, states: &[&str]) -> Option<Stri
 /// answer to release: ar-8863 sat in review and was asked "retry or close?" every pass, each answered
 /// retry within seconds and none delivered (ar-9893). None, moving nothing, on an ask still pending,
 /// unread, or already delivered, or when the move was refused (its tag then comes off again).
-fn ask_answered_requeue(asked: &Path, slug: &str, it: &Value, state: &str) -> Option<String> {
+fn ask_answered_requeue(
+    asked: &std::path::Path,
+    slug: &str,
+    it: &Value,
+    state: &str,
+) -> Option<String> {
     let id = key_text(it, "ask");
     let ask = asks::read(asked, &id)?;
     if ask.get("status") != "answered" {
