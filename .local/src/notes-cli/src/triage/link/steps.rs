@@ -22,12 +22,12 @@ fn programs() -> String {
 
 fn row(id: &str, project: &str, owner: &str, text: &str) -> Value {
     json!({"id": id, "project": project, "owner": owner, "state": "open", "type": "fix",
-        "text": text, "raw": format!("- {text}")})
+        "text": text, "raw": format!("- [ ] {text}")})
 }
 
 fn epic(id: &str, text: &str) -> Value {
     json!({"id": id, "project": "nc", "owner": "human", "state": "open", "type": "epic",
-        "text": text, "raw": format!("- {text}")})
+        "text": text, "raw": format!("- [ ] {text}")})
 }
 
 fn board(s: &Stubs, rows: Value) {
@@ -57,9 +57,9 @@ fn each_row_goes_under_its_projects_epic_or_its_standing_one() {
     assert_eq!(p.link_pass(), 0);
     // the project with the most rows first, a person's rows before an agent's; nc-e is not ar's
     let want = [
-        "nc --exact edit --text fix(menu): a #of/nc-e -- - fix(a): a",
-        "nc --owner agent --exact edit --text fix(menu): b #of/nc-e -- - fix(a): b",
-        "ar --exact edit --link --text fix(menu): c -- - fix(a): c",
+        "nc --exact edit --text fix(menu): a #of/nc-e -- - [ ] fix(a): a",
+        "nc --owner agent --exact edit --text fix(menu): b #of/nc-e -- - [ ] fix(a): b",
+        "ar --exact edit --link --text fix(menu): c -- - [ ] fix(a): c",
     ];
     assert_eq!(edits(&s), want);
     assert_eq!((p.linked, p.standing, p.kept, p.failed), (2, 1, 0, 0));
@@ -120,7 +120,7 @@ fn an_apply_writes_only_what_its_dry_run_kept() {
     );
     p.dry = false;
     assert_eq!(p.link_pass(), 0);
-    let want = ["nc --exact edit --text fix(menu): a #of/nc-e -- - fix(a): a"];
+    let want = ["nc --exact edit --text fix(menu): a #of/nc-e -- - [ ] fix(a): a"];
     assert_eq!(edits(&s), want);
     assert_eq!(s.after("agentctl-run").len(), calls);
     assert!(!cache.exists(), "written, so the next pass asks afresh");
@@ -146,7 +146,7 @@ fn a_proposed_epic_is_filed_once_and_takes_its_row() {
     board(&s, json!([row("nc-1", "nc", "human", "fix(a): a")]));
     assert_eq!(p.link_pass(), 0);
     assert_eq!((p.new_epics, p.linked), (1, 1));
-    let want = ["nc --exact edit --text fix(menu): a #of/nc-9 -- - fix(a): a"];
+    let want = ["nc --exact edit --text fix(menu): a #of/nc-9 -- - [ ] fix(a): a"];
     assert_eq!(edits(&s), want);
 }
 
