@@ -188,14 +188,14 @@ impl Run {
             return Ok(1);
         }
         if self.mode == "now" && self.clean() && self.at_head("origin") {
-            return Ok(0);
+            return Ok(self.at_origin());
         }
         self.prepare()?;
         let base = self.rev("HEAD");
         let rc = self.rounds();
         let sig = signals::caught();
         signals::ending();
-        self.finish(&base);
+        self.finish(&base, sig.is_some());
         sig.map_or(rc, |n| Ok(128 + n))
     }
 
@@ -223,9 +223,17 @@ impl Run {
         Ok(())
     }
 
-    /// What a pull brought in, read after every sync that got this far, however it ended.
-    fn finish(&mut self, base: &str) {
+    /// Nothing to sync: origin's merge is not refused any more, whoever made it.
+    fn at_origin(&mut self) -> i32 {
+        self.merges.insert("origin".into(), None);
+        self.track_refused(false);
+        0
+    }
+
+    /// What a pull brought in, read after every sync that got this far, however it ended; `cut`: by a signal.
+    fn finish(&mut self, base: &str, cut: bool) {
         self.write_unlock();
+        self.track_refused(cut);
         self.wake_on_pull(base);
         super::feed::pulled(&self.ctx, base);
         super::renumber::follow_since(&self.ctx);
@@ -370,12 +378,9 @@ impl Run {
             let m = self.commit_and_merge(r, &rf);
             self.write_unlock();
             match m {
-                Err(_) | Ok(Some(Merged::Refused)) => return 3,
-                Ok(None) => {
-                    self.conflict_files.clear();
-                    return 2;
-                }
-                Ok(Some(Merged::Conflict)) => {
+                Some(Merged::Refused) => return 3,
+                None => return 2,
+                Some(Merged::Conflict) => {
                     // Page on entering the stuck state only: a notes conflict once sat unseen for two days.
                     if !conflict.is_file() {
                         let f = if self.conflict_files.is_empty() {
@@ -390,10 +395,11 @@ impl Run {
                     record_conflict(&conflict, &format!("{} {rf}", self.rev("HEAD")));
                     return 2;
                 }
-                Ok(Some(Merged::Done)) => {}
+                Some(Merged::Done) => {}
             }
         }
         let _ = std::fs::remove_file(&conflict);
+        self.merges.insert(r.to_string(), None);
         if self.ref_of(r) == self.rev("HEAD") {
             return 0;
         }

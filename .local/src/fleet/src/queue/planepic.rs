@@ -146,7 +146,7 @@ fn plan_epic_ask(g: &Gate, plan: &str, state: &str) -> String {
         context: &context,
         resume: &resume,
         question: &question,
-        ..asktool::Post::to(g.asks, g.map)
+        ..asktool::Post::to(g.asks, g.map, "queue-plan-epic")
     })
     .unwrap_or_else(|why| {
         eprintln!("agent-queue: no ask was filed for the epic of {plan}: {why}");

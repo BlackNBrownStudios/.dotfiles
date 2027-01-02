@@ -18,12 +18,12 @@ load 'common'
   assert_line 'question: Merge o/r#42 (fix(ci): cut the slots), which changes the protected file repo-scale-sets.yaml?'
   assert_line 'kind: approval'
   assert_output --partial '-slots: 46 ; +slots: 19'
-
-  run "$LAND" 42 --item cap
+  assert_equal "$(agent-queue show cap --json | jq -r .merge_ask)" "$(basename "$ask" .md) 0123456789abcdef" # dispatch lands its yes (ar-12395)
+  agent-queue set cap merge_ask="$(basename "$ask" .md) 0ld" && run "$LAND" 42 --item cap
   assert_failure 1
   assert_output --partial "ask $(basename "$ask" .md) is waiting on them"
-  assert_equal "$(ask_count)" 1
-  assert_equal "$(merges)" 0
+  assert_equal "$(ask_count) $(merges)" '1 0'
+  assert_equal "$(agent-queue show cap --json | jq -r .merge_ask)" "$(basename "$ask" .md) 0123456789abcdef" # a push kept the open ask
 
   # The yes is to the change, so a title edited after it asks nothing again.
   ask_answer "$ask" approve human

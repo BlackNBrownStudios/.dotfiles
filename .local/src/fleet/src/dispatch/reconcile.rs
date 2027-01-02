@@ -1089,6 +1089,10 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
     if !ctx.is_empty() {
         context = format!("{context} {ctx}");
     }
+    let asker = match field(l.ask, "agent") {
+        "" => "dispatch-repose",
+        by => by,
+    };
     let post = Post {
         kind,
         project,
@@ -1099,7 +1103,7 @@ fn post_again(l: &Line, rsn: &str, ctx: &str) -> Option<String> {
         context: &context,
         question: q,
         human_yes: kind == "approval" && field(l.ask, "human_yes") == "yes",
-        ..posting()
+        ..posting(asker)
     };
     match ask_post(&post) {
         Ok(id) => Some(id),

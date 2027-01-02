@@ -131,6 +131,8 @@ fn post(prof: &str, p: &str, line: &str) -> Option<String> {
         "each line's recommendation follows the rule that put its row here",
         "--context",
         &ctx,
+        "--agent",
+        "dispatch-sheet",
         "--",
         &q,
     ]);

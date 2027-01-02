@@ -33,9 +33,10 @@ pub struct Post<'a> {
 }
 
 impl<'a> Post<'a> {
-    /// A post to this ask root and project map, every other field empty: each caller fills in its own
-    /// with `..Post::to(root, map)`, so no caller spells out the fields it leaves unset.
-    pub fn to(root: &'a Path, map: &'a Path) -> Self {
+    /// A post by `agent` to this ask root and project map, every other field empty: each caller fills in
+    /// its own with `..Post::to(root, map, agent)`, so no caller spells out the fields it leaves unset.
+    /// `agent` names the code that asks, no session's: checks/human_backlog.rs counts asks by it.
+    pub fn to(root: &'a Path, map: &'a Path, agent: &'a str) -> Self {
         Post {
             root,
             map,
@@ -50,7 +51,7 @@ impl<'a> Post<'a> {
             resume: "",
             task: "",
             blocker: "",
-            agent: "",
+            agent,
             question: "",
         }
     }

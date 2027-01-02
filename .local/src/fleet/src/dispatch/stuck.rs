@@ -81,7 +81,7 @@ pub(crate) const OPS: &Ops = &[
                 task: f("--task"),
                 blocker: f("--blocker"),
                 question: c.word(0, "the question")?,
-                ..posting()
+                ..posting(TOOL)
             })))
         },
     ),
@@ -267,7 +267,7 @@ pub(super) fn ask_stuck(slug: &str, it: &Value, ask: &Stuck) -> Result<String, S
         task: slug,
         blocker: &blocker,
         question: ask.question,
-        ..posting()
+        ..posting("dispatch-stuck")
     });
     let id = posted.map_err(|why| {
         say(
@@ -303,12 +303,12 @@ pub(super) fn board_of(project: &str) -> String {
         .to_string()
 }
 
-/// A post's root and map, every other field empty: each caller fills in its own.
-pub(super) fn posting() -> Post<'static> {
+/// A post by `agent`, its root and map set, every other field empty: each caller fills in its own.
+pub(super) fn posting(agent: &str) -> Post<'_> {
     use std::sync::OnceLock;
     static PATHS: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
     let (root, map) = PATHS.get_or_init(|| (root(), sys::map_path()));
-    Post::to(root, map)
+    Post::to(root, map, agent)
 }
 
 /// ask_post: the id of the ask one headless `agent-ask post` took (ask/forqueue.rs, an action included: the
