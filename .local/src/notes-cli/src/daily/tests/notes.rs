@@ -662,3 +662,13 @@ fn a_bad_byte_in_the_schedule_or_backlog_stops_the_note_and_leaves_the_file() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_previous_note_is_never_one_dated_ahead() {
+    let dir = agent_core::scratch::Scratch::new("daily-prev");
+    for day in ["2026-06-28", "2026-06-29", "2026-06-30", "2026-07-04"] {
+        fs::write(dir.join(format!("{day}.md")), "").unwrap();
+    }
+    let prev = latest_prev(&dir, "2026-06-30").unwrap();
+    assert_eq!(prev, Some(dir.join("2026-06-29.md")));
+}
