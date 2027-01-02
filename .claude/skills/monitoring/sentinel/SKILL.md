@@ -46,7 +46,7 @@ manifest CRUD; the running service does the watching.
   `~/.local/state/watch-companion/<name>.state`.
 - Runbook (schema, probe types, cost model): `~/.config/agentctl/SENTINEL.md`.
 - Templates: copy the nearest live manifest of the same probe kind in `~/.agent/watches/`.
-- `needs-backlog` trips above 30 waiting on the human and names the biggest kind.
+- `needs-backlog`: trips above 30 waiting on the human.
 - One signal per failure: a failed `agentctl@<runner>.service` is reported by `fleet-liveness` once the runner's FAILED or STALLED outcome holds for two passes in a row (one bad pass pages nothing, since its verdict stands until the next pass even after a fix lands; every other liveness line, the lease line included, also pages only on a second pass in a row, `fleet-runners`), so `systemd-user-failed` skips `agentctl@*` (and desktop `app-*` units and every transient systemd-run unit: fleet-triage triage resets a failed transient service, auto-named or `--unit` named, and files a failed scope as a `fix(unit)` row) and watches every other user unit (`user-units-failed --exclude ... --exclude-transient`).
 
 ## Hard constraints (read first, non-negotiable)
@@ -60,7 +60,7 @@ manifest CRUD; the running service does the watching.
    watch pings once on the edge, then stays silent until it changes (the loop's `.state` dedupe).
    One bad pass pages nothing: a change needs 2 agreeing probes in a row, so leave `confirm:` out.
    Raise it for a noisy sample. Set `confirm: 1` only when a second probe would not read the same fault
-   (a counter that grew since the last pass, a window shorter than two intervals) or the probe already
+   (a counter that grew, a window under two intervals) or the probe already
    repeats the check, and say which in `confirm_why:`; `--strict` refuses it without one, and refuses it on
    a probe that names a store synced between machines (`~/.agent`, `~/.notes`, or a CLI that reads one, such as
    `agent-queue` or `fleet-bench`), where a late sync reads red once: give such a probe a window over two intervals.
