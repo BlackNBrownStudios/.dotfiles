@@ -960,4 +960,44 @@ mod tests {
         assert_eq!(first_line("HTTP/2 429\r\nx: y"), "HTTP/2 429");
         assert_eq!(first_line(""), "no answer");
     }
+
+    #[test]
+    fn a_setting_that_is_not_a_number_is_named_not_read_as_zero() {
+        assert_eq!(number("reserve", " 1.5 "), Ok(1.5));
+        assert_eq!(
+            number("reserve", "x"),
+            Err("reserve is not a number: x".into())
+        );
+    }
+
+    #[test]
+    fn a_name_no_account_has_gives_no_row() {
+        let s = Scratch::new("rows-of");
+        let (probe, _) = rate_reader(&s);
+        assert!(reader(&probe).rows_of(false, "no-such-account").is_empty());
+    }
+
+    #[test]
+    fn a_sources_live_count_is_its_running_harnesses() {
+        let s = Scratch::new("live-of");
+        let (probe, _) = rate_reader(&s);
+        let pass = Pass {
+            slack: 5.0,
+            reserve: 10.0,
+            default_reserve: 10.0,
+            own: Vec::new(),
+            spend: Value::Null,
+            lives: Vec::new(),
+            count_gap: String::new(),
+            srclive: json::parse(r#"{"codex":2}"#).unwrap(),
+        };
+        let row = |name: &str| Source {
+            name: name.into(),
+            kind: "codex".into(),
+            ..Source::default()
+        };
+        let live = |name| reader(&probe).live_of(&row(name), &pass);
+        assert_eq!(live("codex"), (2.0, 2.0, 2.0));
+        assert_eq!(live("go"), (0.0, 0.0, 0.0));
+    }
 }

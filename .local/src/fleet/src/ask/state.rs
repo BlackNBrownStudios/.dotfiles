@@ -716,4 +716,13 @@ mod tests {
         assert!(marker(&s.0, ".changed") && marker(&s.0, ".deliver"));
         queue_changed(&s.0.join("missing"));
     }
+
+    #[test]
+    fn a_failed_write_says_which_ask_and_why() {
+        let e = io::Error::other("disk full");
+        assert_eq!(
+            failed("A1", &e),
+            (exit_of(&e), "agent-ask: A1: disk full".to_string())
+        );
+    }
 }

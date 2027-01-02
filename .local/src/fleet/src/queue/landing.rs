@@ -404,4 +404,12 @@ mod tests {
         assert_eq!(Item::of(&open).unwrap().finished, None);
         assert_eq!(Item::of(&json::parse(r#"{"project":"p"}"#).unwrap()), None);
     }
+
+    #[test]
+    fn an_item_cancelled_at_this_very_moment_is_not_scored() {
+        let mut items = steady();
+        let before = score(&items, NOW)[0].n;
+        items.push(item(NOW - 5 * H, Some(5 * H), false));
+        assert_eq!(score(&items, NOW)[0].n, before);
+    }
 }

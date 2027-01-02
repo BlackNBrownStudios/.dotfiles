@@ -1192,4 +1192,61 @@ mod tests {
             assert_eq!(call(own, "true", "approve"), "human", "{own}");
         }
     }
+
+    #[test]
+    fn a_list_key_with_no_value_holds_nothing() {
+        let env = Env::for_test("asks".into(), &[("EMPTY", ""), ("TWO", " a  b ")]);
+        assert!(list(&env, "EMPTY").is_empty());
+        assert_eq!(list(&env, "TWO"), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_plain_ask_has_no_hold_and_a_triage_wait_with_no_output_has() {
+        let plain = Ask::parse("options: wait|fix\n");
+        assert_eq!(guard_hold(&plain, "wait", "grounded", "why"), None);
+        let red = Ask::parse("options: wait|fix\nblocker: fleet-bench/triage:ci\n");
+        assert_eq!(guard_hold(&red, "fix", "grounded", "why"), None);
+        let (rule, _) = guard_hold(&red, "wait", "grounded", "why").unwrap();
+        assert_eq!(rule, "grounded");
+    }
+
+    #[test]
+    fn a_failed_judge_call_is_an_error_verdict_and_a_budget_stop_is_none() {
+        use fleet_base::test_util::{calls::Script, write, Scratch};
+        let s = Scratch::new("call-model");
+        let f = s.0.join("asks/demo/M1.md");
+        write(&f, "id: M1\nproject: demo\nstatus: pending\njudge: human\n");
+        let env = Env::for_test(
+            s.0.join("asks"),
+            &[("AGENT_ASK_JUDGE_CMD", "model"), ("EX_BUDGET", "75")],
+        );
+        let sh = Script::new();
+        sh.ok("model -p first", "{}\n")
+            .on("model -p second", 3, "", "no route")
+            .on("model -p third", 75, "", "");
+        let call = |prompt: &str| call_model(&env, &f, "M1", prompt, "c9");
+        let field = |k: &str| env.ask(&f).get(k).to_string();
+        assert_eq!(call("first"), Ok("{}".into()));
+        assert_eq!(field("judge"), "human");
+        assert_eq!(call("second"), Err(1));
+        assert_eq!(field("judge"), "error");
+        assert_eq!(field("judge_reason"), "call failed (exit 3): no route");
+        assert_eq!(field("judge_call"), "c9");
+        // An error names no rule and a budget stop leaves no verdict, so the next pass asks again.
+        assert_eq!(field("judge_rule"), "");
+        assert_eq!(call("third"), Err(75));
+        assert_eq!(field("judge"), "");
+    }
+
+    #[test]
+    fn a_verdict_keeps_its_rule() {
+        use fleet_base::test_util::{write, Scratch};
+        let s = Scratch::new("record-rule");
+        let f = s.0.join("asks/demo/M2.md");
+        write(&f, "id: M2\nproject: demo\nstatus: pending\n");
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        record(&env, &f, "human", "gate", "money", "", &[]);
+        assert_eq!(env.ask(&f).get("judge_rule"), "gate");
+        assert!(env.ask(&f).all("judge_call").is_empty());
+    }
 }

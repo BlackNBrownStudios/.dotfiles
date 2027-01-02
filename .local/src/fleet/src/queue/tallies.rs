@@ -12,7 +12,7 @@
 //! - `admission [--json | --exemptions]`: the queued items that can start now (no hold), the adds sent to the board
 //!   in the last `admit::HELD_DAYS` days, each counted once however often its filer retried, and the land steps let
 //!   in as work under way (admit.rs counts); --exemptions prints the exemption table (admission.json, the only list
-//!   of what skips a check, QUEUE.md "Admission").
+//!   of what skips a check, agent-queue/docs/admission.md "Exemptions are data").
 //! - `overlaps [--self <slug>]... <row id>...`: owners.rs overlaps, what `notes ptask add` asks of the rows a new
 //!   row is like (notes project_tasks/overlap.rs, ar-7421). Never an overlap: a --self item or AQ_OVERLAP_SELF (the
 //!   item filing), and any item of their plan or of AQ_OVERLAP_PLAN (the plan of an add --plan phase filing): one
@@ -35,6 +35,7 @@ use super::lists::{self, How, Sel};
 use super::order::{self, Counts};
 use super::reads::{locked, print, setting};
 use super::{admit, items, owners};
+use crate::queue_item::Item;
 use agent_core::admission::Table;
 use fleet_base::clock;
 use fleet_base::json::Value;
@@ -371,8 +372,8 @@ pub fn owner_check(args: &[String]) -> i32 {
 
 /// owner-check's lines for `items`: the first owner of the first owned ask, or with --all each
 /// owner of any ask once, PR owners ranked together (owners.rs `rank_key`), as the module says.
-fn owned(items: &[owners::Item], q: &OwnerAsks) -> Result<Vec<String>, String> {
-    let mut all: Vec<(&str, &owners::Item)> = Vec::new();
+fn owned(items: &[Item], q: &OwnerAsks) -> Result<Vec<String>, String> {
+    let mut all: Vec<(&str, &Item)> = Vec::new();
     for (kind, value) in &q.asks {
         let ask = owners::Ask {
             kind,
@@ -431,8 +432,7 @@ mod tests {
 
     #[test]
     fn owner_check_all_lists_each_owner_once_ranked_with_a_step_marked() {
-        let it =
-            |st: &str, head: &str| owners::Item::parse(st, &format!("{head}\n---\nt")).unwrap();
+        let it = |st: &str, head: &str| Item::parse(st, &format!("{head}\n---\nt")).unwrap();
         let items = [
             it(
                 "review",
@@ -555,5 +555,13 @@ mod tests {
         );
         assert_eq!(none.at("classes").items()[0].at("pct"), &Value::Null);
         assert_eq!(mix_lines(&none).last().unwrap(), "starved: none");
+    }
+
+    #[test]
+    fn a_row_is_asked_for_by_its_board_and_id() {
+        assert!(owner_asks(&args("--row ar:ar-9")).is_ok());
+        for bad in ["--row ar:", "--row :ar-9", "--row arx"] {
+            assert!(owner_asks(&args(bad)).is_err(), "{bad}");
+        }
     }
 }

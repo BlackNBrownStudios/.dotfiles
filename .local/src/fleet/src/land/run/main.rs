@@ -145,6 +145,7 @@ impl Land {
             canon_seen: HashMap::new(),
             row: None,
             part_row: None,
+            siblings: Vec::new(),
             def: None,
         }
     }

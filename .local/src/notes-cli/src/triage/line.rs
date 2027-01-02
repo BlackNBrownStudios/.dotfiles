@@ -9,15 +9,15 @@ use super::{field, run_cmd, Out, Pass, EX_NO_PROJECT};
 use agent_core::day;
 use fleet_base::ere::Ere;
 use serde_json::Value;
-use std::process::Command;
+use std::path::Path;
 
 /// A session's own follow-up: a `#from/<by>` word.
 pub(super) const SESSION_RE: &str = "(^|[[:space:]])#from/[^[:space:]]";
 /// An outbox line answering a row by id: `<id>: <words>`.
 pub(super) const ID_LINE_RE: &str = "^([a-z][a-z0-9]*-[0-9]+):[[:space:]]";
-/// `notes ptask file`: the intake gate refused the row (QUEUE.md "Admission").
+/// `notes ptask file`: the intake gate refused the row (agent-queue/docs/admission.md "The intake gate").
 pub(super) const GATE_RC: i32 = fleet::board_keys::NOTES_ADD_GATED; // mechanism: the exit notes documents
-/// `notes ptask file`: the board's door refused a row not ready (QUEUE.md "Board contract").
+/// `notes ptask file`: the board's door refused a row not ready (agent-queue/docs/board.md "Board contract").
 pub(super) const DOOR_RC: i32 = fleet::board_keys::NOTES_ADD_OUTBOX; // mechanism: the exit notes documents
 /// The most "which project?" asks one sweep posts (`INBOX_ASK_PROJECT_MAX` sets another); provisional, revisit when a paste leaves lines over it.
 const ASK_PROJECT_MAX: u32 = 5; // limit(order): the human answers a few asks a sweep; the rest wait their turn unrecorded
@@ -235,7 +235,7 @@ impl Pass {
             return;
         }
         let show = run_cmd(
-            Command::new("agent-queue").args(["show", &slug, "--json"]),
+            self.tool("agent-queue").args(["show", &slug, "--json"]),
             None,
         );
         let had = serde_json::from_str::<Value>(&show.out)
@@ -259,7 +259,7 @@ impl Pass {
         let prof = self.profile_arg(p);
         let mut a = vec!["link".to_string(), slug.clone(), here.clone()];
         a.extend(prof.clone());
-        let o = run_cmd(Command::new("agent-queue").args(&a), None);
+        let o = run_cmd(self.tool("agent-queue").args(&a), None);
         if o.ok() {
             self.say(&format!("{p}: {id} is the row of item {slug}"));
         } else {
@@ -288,7 +288,7 @@ impl Pass {
         if super::route::blocker_line(raw) {
             a.push("blocker=yes".into());
         }
-        let o = run_cmd(Command::new("agent-queue").args(&a), None);
+        let o = run_cmd(self.tool("agent-queue").args(&a), None);
         if !o.ok() {
             self.say(&format!(
                 "{p}: rows gated #outbox/{slug} not moved to #after/{id} ({}): agent-queue {}",
@@ -558,14 +558,14 @@ impl Pass {
             return;
         }
         let why = or(why, "the likeliest of the projects it could be");
-        let o = post_project_ask(first, why, context, projects, &q);
+        let o = self.post_project_ask(first, why, context, projects, &q);
         let id = o.out.lines().last().unwrap_or("").to_string();
         if o.ok() && !id.is_empty() {
             self.note("asked", "outbox", &id, text, "");
             self.asked += 1;
-            if !ask_answer(&id).is_empty() {
+            if !self.ask_answer(&id).is_empty() {
                 // Marked first, so ask-resume does not run the same move beside this one.
-                run_cmd(Command::new("agent-ask").args(["mark-resumed", &id]), None);
+                run_cmd(self.tool("agent-ask").args(["mark-resumed", &id]), None);
                 self.answer_ask(&id);
             }
             return;
@@ -679,7 +679,7 @@ pub(super) fn shared_repos() -> String {
 
 /// The project of the asks a line names by id (six letters and digits, found in the store),
 /// when all of them are on that one project; None when it names none, or asks on two projects.
-pub(super) fn ask_project_of(text: &str) -> Option<String> {
+pub(super) fn ask_project_of(root: &Path, text: &str) -> Option<String> {
     let words: String = text
         .chars()
         .map(|c| {
@@ -690,13 +690,12 @@ pub(super) fn ask_project_of(text: &str) -> Option<String> {
             }
         })
         .collect();
-    let root = agent_core::asks::root();
     let mut p: Option<String> = None;
     for w in words
         .split_whitespace()
         .filter(|w| w.len() == 6 && w.chars().all(|c| c.is_ascii_alphanumeric()))
     {
-        let Some(f) = agent_core::asks::find(&root, w) else {
+        let Some(f) = agent_core::asks::find(root, w) else {
             continue;
         };
         let dir = f
@@ -745,62 +744,74 @@ fn project_question(text: &str) -> String {
     format!("Which project is this outbox line for: \"{t}\"?")
 }
 
-/// Posts the which-project ask, recommending the first project; resumed by `--answer`.
-fn post_project_ask(first: &str, why: &str, context: &str, projects: &[String], q: &str) -> Out {
-    let mut opts: String = projects
-        .iter()
-        .map(|p| format!("{p}=file it on {p}|"))
-        .collect();
-    opts += "drop=take the line out of the outbox, it needs no row";
-    // Names every option's project, so a name like zmk_config is not refused as an undefined term.
-    let sep = if context.is_empty() { "" } else { ". " };
-    let context = format!(
-        "{context}{sep}The projects it could go to: {}",
-        projects.join(" ")
-    );
-    post_ask(first, &opts, first, why, &context, q)
-}
-
 /// Who the ask is from. Never the runner's own name: a runner with a pending ask under its name reads
 /// as blocked on it (fleet `proof.rs`).
 const ASKER: &str = "inbox-triage-ask";
 
-/// The first word of ask `id`'s answer, empty while it waits.
-pub(super) fn ask_answer(id: &str) -> String {
-    let show = run_cmd(Command::new("agent-ask").args(["show", id]), None);
-    first_word(agent_core::line_value(&show.out, "answer"))
-}
-
-/// `agent-ask post` of an approval the sweep resumes with `--answer`. One that recommends dropping
-/// lines waits for the human's own yes: only they know what their words meant.
-pub(super) fn post_ask(p: &str, opts: &str, rec: &str, why: &str, context: &str, q: &str) -> Out {
-    run_cmd(&mut ask_cmd(p, opts, rec, why, context, q), None)
-}
-
-/// Not this runner's session or pane: the ask is the lines', and the runner must not read as blocked
-/// on it.
-fn ask_cmd(p: &str, opts: &str, rec: &str, why: &str, context: &str, q: &str) -> Command {
-    let mut c = Command::new("agent-ask");
-    c.env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("TMUX")
-        .env_remove("TMUX_PANE")
-        .env_remove("AGENTCTL_NAME");
-    c.args([
-        "post",
-        "--kind",
-        "approval",
-        "--project",
-        p,
-        "--options",
-        opts,
-    ]);
-    c.args(["--recommend", rec, "--why", why, "--context", context]);
-    if rec == "drop" {
-        c.arg("--human-yes");
+impl Pass {
+    /// Posts the which-project ask, recommending the first project; resumed by `--answer`.
+    fn post_project_ask(
+        &self,
+        first: &str,
+        why: &str,
+        context: &str,
+        projects: &[String],
+        q: &str,
+    ) -> Out {
+        let mut opts: String = projects
+            .iter()
+            .map(|p| format!("{p}=file it on {p}|"))
+            .collect();
+        opts += "drop=take the line out of the outbox, it needs no row";
+        // Names every option's project, so a name like zmk_config is not refused as an undefined term.
+        let sep = if context.is_empty() { "" } else { ". " };
+        let context = format!(
+            "{context}{sep}The projects it could go to: {}",
+            projects.join(" ")
+        );
+        self.post_ask(first, &opts, first, why, &context, q)
     }
-    c.args(["--agent", ASKER]);
-    c.args(["--resume", "run:notes inbox-triage --answer", "--", q]);
-    c
+
+    /// The first word of ask `id`'s answer, empty while it waits.
+    pub(super) fn ask_answer(&self, id: &str) -> String {
+        let show = run_cmd(self.tool("agent-ask").args(["show", id]), None);
+        first_word(agent_core::line_value(&show.out, "answer"))
+    }
+
+    /// `agent-ask post` of an approval the sweep resumes with `--answer`. One that recommends dropping
+    /// lines waits for the human's own yes: only they know what their words meant. Not this runner's
+    /// session or pane: the ask is the lines', and the runner must not read as blocked on it.
+    pub(super) fn post_ask(
+        &self,
+        p: &str,
+        opts: &str,
+        rec: &str,
+        why: &str,
+        context: &str,
+        q: &str,
+    ) -> Out {
+        let mut c = self.tool("agent-ask");
+        c.env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env_remove("AGENTCTL_NAME");
+        c.args([
+            "post",
+            "--kind",
+            "approval",
+            "--project",
+            p,
+            "--options",
+            opts,
+        ]);
+        c.args(["--recommend", rec, "--why", why, "--context", context]);
+        if rec == "drop" {
+            c.arg("--human-yes");
+        }
+        c.args(["--agent", ASKER]);
+        c.args(["--resume", "run:notes inbox-triage --answer", "--", q]);
+        run_cmd(&mut c, None)
+    }
 }
 
 /// The answer between INBOX-ANSWER-START and -END, cleaned to printable lines of 300 characters,
@@ -818,19 +829,13 @@ fn answer_block(out: &str, lines: usize) -> String {
 }
 
 #[cfg(test)]
+mod steps;
+#[cfg(test)]
 mod tests {
     use super::*;
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
-    }
-
-    #[test]
-    fn an_ask_names_its_poster_and_never_the_runner() {
-        let c = ask_cmd("demo", "a=b", "a", "why", "context", "q?");
-        let args: Vec<_> = c.get_args().collect();
-        assert!(args.windows(2).any(|w| w == ["--agent", ASKER]));
-        assert_ne!(ASKER, super::super::NAME);
     }
 
     #[test]

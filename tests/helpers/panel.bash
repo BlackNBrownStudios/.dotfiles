@@ -135,29 +135,6 @@ panel_conf_geometry() {
   printf '%s %s\n' "$w" "$h"
 }
 
-# panel_argv <command-string> -- everything after the executable. "-" when there is none.
-panel_argv() {
-  local rest="${1#* }"
-  [ "$rest" = "$1" ] && { echo -; return 0; }
-  printf '%s\n' "$rest"
-}
-
-# panel_resolve <command-string> -- the bound executable as a repo-relative path.
-#
-# Rewrites $HOME/ to the repo root, because the binds address the STOWED location
-# ($HOME/.local/...) while the tests must read the tracked file. Prints the command name
-# unchanged when it is a bare PATH name (tmx, tmux-tags) -- resolving those is the
-# manifest's job via the `path` column, not a guess made here.
-panel_resolve() {
-  local cmd="${1%% *}"
-  case "$cmd" in
-  "\$HOME/"*) printf '%s\n' "${cmd#\$HOME/}" ;;
-  "$HOME/"*) printf '%s\n' "${cmd#"$HOME"/}" ;;
-  /*) printf '%s\n' "$cmd" ;;
-  *) printf '%s\n' "$cmd" ;;
-  esac
-}
-
 # ---------------------------------------------------------------------------
 # Source-convention assertions. Each takes a repo-relative path and returns
 # rc0 = conforms, rc1 = does not. They are deliberately rc-only and quiet: the

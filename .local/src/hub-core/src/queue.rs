@@ -1,6 +1,6 @@
 //! The agent queue as `agent-queue` lists it, for agent-web's Queue tab, the hub TUI's and the
 //! session actions. agent-queue is the store's only reader and writer (design:
-//! `~/.config/agentctl/QUEUE.md`): this module runs `agent-queue list --json` and
+//! `~/.local/src/agent-queue/docs/item.md`): this module runs `agent-queue list --json` and
 //! `agent-queue stats --json` through a `Runner` and types what they print. The real runner runs
 //! them in this process through fleet's queue module (`session_actions::native`'s reader table), a fake runner serves canned
 //! output; either way hub-core opens no item file itself.
@@ -564,7 +564,7 @@ impl Item {
         }
     }
 
-    fn extra_str(&self, key: &str) -> Option<&str> {
+    pub(crate) fn extra_str(&self, key: &str) -> Option<&str> {
         self.extra
             .get(key)
             .and_then(Value::as_str)

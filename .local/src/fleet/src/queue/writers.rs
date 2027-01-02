@@ -51,7 +51,7 @@ pub(crate) fn row_id(row: &str) -> &str {
 /// row (gate.rs item_line reads the item, ar-12084), and each hold tag holding it now. An
 /// `ask:` tag goes back answered or not, so the human's answer still reaches the work when the row is
 /// promoted again. An `after:` slug that closed ok is met, and one that closed otherwise is the dead
-/// cause the return settles, so neither goes, but the failed item a settle-after return keeps goes as
+/// cause the return settles, so neither goes, but each failed item a settle-after return keeps goes as
 /// `after/<its row's id>`, since that row runs again. A validate item goes as `pr/<the PR it reviews>` until
 /// that PR merges: it has no row, and its close is no merge (ar-11105). Nor does an `after:` item with no row that is in
 /// the chain: it closes here undelivered. Refuses a hold with no board form.
@@ -952,5 +952,19 @@ mod tests {
         assert!(
             at_date("at:2026-12-08T12:00") && !at_date("at:2026-12-08") && !at_date("at:12:00")
         );
+    }
+
+    #[test]
+    fn an_add_with_dispatch_running_is_held_by_nothing() {
+        let sc = fleet_base::test_util::calls::Script::new();
+        let factory = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/factory/factory"
+        );
+        sc.env("AGENT_FACTORY_DIR", factory)
+            .ok("agent-hold", "")
+            .ok("systemctl", "");
+        let s = Scratch::new("dispatch-held-none");
+        assert_eq!(dispatch_held(&world(&s), "a", false), None);
     }
 }

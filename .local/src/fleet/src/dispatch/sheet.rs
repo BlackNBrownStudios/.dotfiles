@@ -319,4 +319,53 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// A row's join to the sheet `s1` the run already joined: whether it did, the sheet then known, the calls.
+    fn joined(gate: i32, line: i32, posted: &str) -> (bool, String, Vec<String>) {
+        let at = || Page {
+            profile: "bnb",
+            project: "sheet-join",
+        };
+        let mut sheets = Sheets::default();
+        sheets.of.insert("bnb/sheet-join".into(), "s1".into());
+        let s = fleet_base::test_util::calls::Script::new();
+        s.on("tag --add", gate, "", "")
+            .on("agent-ask line s1", line, "", "")
+            .ok("agent-ask post", posted);
+        let did = sheets.join(at(), "a-1", "start", "fix it", "after/a-0");
+        (did, sheets.of(at()), s.log())
+    }
+
+    #[test]
+    fn a_row_is_gated_on_the_open_sheet_before_its_line_is_written() {
+        let (did, sheet, log) = joined(0, 0, "");
+        assert!(did && sheet == "s1");
+        assert!(
+            log[0].contains("--add ask/s1/line --remove after/a-0"),
+            "{log:?}"
+        );
+        assert_eq!(log[1], "agent-ask line s1 a-1 (start): fix it");
+        assert_eq!(log.len(), 2);
+        // A row that did not take the gate gets no line: its answer would release nothing.
+        let (did, _, log) = joined(1, 0, "");
+        assert!(!did);
+        assert_eq!(log.len(), 1, "{log:?}");
+    }
+
+    #[test]
+    fn a_closed_sheet_is_followed_by_a_new_one_and_a_failed_write_is_not() {
+        let (did, sheet, log) = joined(0, 1, "asked\ns2\n");
+        assert!(did && sheet == "s2", "{log:?}");
+        assert!(
+            log.iter()
+                .any(|l| l.contains("--add ask/s2/line --remove ask/s1/line")),
+            "{log:?}"
+        );
+        // The sheet is open and the write failed: a second sheet would ask the human twice.
+        let (did, sheet, log) = joined(0, 3, "s2");
+        assert!(!did && sheet == "s1");
+        assert!(!log.iter().any(|l| l.contains("agent-ask post")), "{log:?}");
+        // NEGATIVE CONTROL: a post that gave no id joined nothing
+        assert!(!joined(0, 1, "no id here").0);
+    }
 }

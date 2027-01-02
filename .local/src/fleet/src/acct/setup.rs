@@ -454,4 +454,11 @@ mod tests {
         assert!(!has_word_ok(b"okay"));
         assert!(!has_word_ok(b""));
     }
+
+    #[test]
+    fn a_token_with_nothing_after_its_dash_is_not_one() {
+        let digits = "1".repeat(TOKEN_LEN - TOKEN_HEAD.len() - 1);
+        let screen = format!("{TOKEN_HEAD}{digits}- ");
+        assert_eq!(scrape_token(screen.as_bytes()), None);
+    }
 }

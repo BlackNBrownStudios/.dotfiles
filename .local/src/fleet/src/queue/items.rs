@@ -53,6 +53,7 @@
 //! Exit: 0 done; 64 a call.
 
 use super::cli::QueueCall;
+use crate::queue_item::Item;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
@@ -614,14 +615,14 @@ fn weight_for(reg: Option<&Registry>, r: &Read1) -> String {
 /// JSON drops them from what it owns as `owner-check` does.
 fn awaits_of(r: &Read1, dir: &str, after: &str) -> String {
     let f = |k: &str| r.first(k).to_string();
-    let it = owners::Item {
+    let it = Item {
         state: "queued".into(),
         after: after.into(),
         title: f("title"),
         pr: f("pr"),
         open_pr: f("open_pr"),
         task: r.task.clone(),
-        ..owners::Item::default()
+        ..Item::default()
     };
     owners::awaits(Path::new(dir), &it).join(" ")
 }
@@ -1154,6 +1155,38 @@ mod tests {
         assert!(o
             .to_json()
             .starts_with(r#"{"a":"3","b":"2","weight":null,"state":"done""#));
+    }
+
+    #[test]
+    fn a_done_files_slug_and_finish_are_the_first_of_its_header() {
+        let s = fleet_base::test_util::Scratch::new("items-slug-fin");
+        let f = s.0.join("a.md");
+        let read = |text: &str| {
+            fs::write(&f, text).unwrap();
+            slug_fin(&f)
+        };
+        let want = ("a".to_string(), "F1".to_string());
+        assert_eq!(read("slug: a\nfinished: F1\nslug: b\n---\n"), want);
+        assert_eq!(
+            read("---\nslug: a\nfinished: F1\n"),
+            Default::default(),
+            "a task's own words are no header"
+        );
+    }
+
+    #[test]
+    fn an_active_file_with_no_slug_is_no_item_and_a_done_one_still_is() {
+        let one = |state: &str, slugged: bool| Read1 {
+            slugged,
+            ..rec(state, &[], "")
+        };
+        let kept = items_of(vec![
+            one("queued", true),
+            one("queued", false),
+            one("done", false),
+        ]);
+        let states: Vec<&str> = kept.iter().map(|r| r.state.as_str()).collect();
+        assert_eq!(states, ["queued", "done"]);
     }
 
     #[test]

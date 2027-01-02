@@ -14,7 +14,7 @@ use super::addops::{self, die};
 use super::cancelverbs::{stranded, unlanded};
 use super::moveverbs::{fatal, stamp_outcome, world, Ends};
 use super::openpr::{open_pr_list, open_pr_named};
-use super::owners::{self, Ask, Item};
+use super::owners::{self, Ask};
 use super::setmarks;
 use super::setverbs::{env, exclusive, find, item_set, synced, who};
 use super::{
@@ -22,6 +22,8 @@ use super::{
     tagverb, takes, writers,
 };
 use crate::machine::Machine;
+use crate::queue_item::refs::pr_list;
+use crate::queue_item::Item;
 use crate::store::set::{pair, write_header};
 use crate::store::text::oneline;
 use project_map::Registry;
@@ -479,7 +481,7 @@ fn writes(
                 }
                 takes::word_list(v).join(" ")
             }
-            "pr" => admit::pr_list(v).join(" "),
+            "pr" => pr_list(v).join(" "),
             "open_pr" => open_pr_list(v, open_pr).join(" "),
             "phases" => takes::word_list(v).join(" "),
             "title" => oneline(v),
@@ -507,7 +509,7 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
     let mut own_set = Vec::new();
     for kv in &c.kvs {
         match key(kv) {
-            "pr" => own_set.extend(admit::pr_list(val(kv))),
+            "pr" => own_set.extend(pr_list(val(kv))),
             "open_pr" => own_set.extend(open_pr_named(val(kv)).map_err(die)?),
             _ => {}
         }
@@ -544,7 +546,7 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
             return Err(die(why));
         }
         match k {
-            "pr" => pr_checks(s, &c.slug, &me, &admit::pr_list(v))?,
+            "pr" => pr_checks(s, &c.slug, &me, &pr_list(v))?,
             "open_pr" => pr_checks(s, &c.slug, &me, &open_pr_named(v).map_err(die)?)?,
             "project" => project_check(s, v)?,
             "session" => p.sessions.push(qualified(s, v)?),
@@ -732,10 +734,10 @@ fn drops_shaping(old_tags: &str, shape_sig: &str, kvs: &[String]) -> Option<Stri
 /// the refs a merged= it writes says landed (pr: after it, which may name none), None when it writes no merged=.
 fn pr_moves(pr: &str, open_pr: &str, kvs: &[String]) -> (String, Option<String>) {
     let last = |k: &str| kvs.iter().rev().find(|kv| key(kv) == k).map(|kv| val(kv));
-    let new_pr = admit::pr_list(last("pr").unwrap_or(pr)).join(" ");
+    let new_pr = pr_list(last("pr").unwrap_or(pr)).join(" ");
     // An open_pr= edit (+<ref> -<ref>) is judged on the list it leaves, not on its words (ar-11430).
     let new_open = last("open_pr")
-        .map_or_else(|| admit::pr_list(open_pr), |v| open_pr_list(v, open_pr))
+        .map_or_else(|| pr_list(open_pr), |v| open_pr_list(v, open_pr))
         .join(" ");
     let kept = format!("{new_pr} {new_open}");
     let gone: Vec<&str> = pr
@@ -832,7 +834,7 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
     );
     let set_merged = c.kvs.iter().any(|kv| key(kv) == "merged");
     if let Some(kv) = c.kvs.iter().rev().find(|kv| key(kv) == "pr") {
-        let new_pr = admit::pr_list(val(kv)).join(" ");
+        let new_pr = pr_list(val(kv)).join(" ");
         let done_ok = done(&fs) && hold::head(&fs, "status") == "ok";
         let (old_pr, old_merged) = (hold::head(&fs, "pr"), hold::head(&fs, "merged"));
         if let Some(m) = (!done(&fs))
@@ -1091,13 +1093,15 @@ pub fn link(args: &[String]) -> i32 {
 }
 
 #[cfg(test)]
+mod claim_tests;
+#[cfg(test)]
 mod tests {
     use super::super::hold::tests::{item as item_file, pr_glue, world as hold_world};
     use super::super::moveverbs::owned;
     use super::*;
     use fleet_base::test_util::Scratch;
 
-    fn words(s: &str) -> Vec<String> {
+    pub(super) fn words(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
     }
 

@@ -787,4 +787,27 @@ mod tests {
         // NEGATIVE CONTROL: a fleet-wide one names the harness
         assert!(at("fix(runs): fleet runs end on stopped").starts_with("the harness or source"));
     }
+
+    #[test]
+    fn a_pass_worked_only_when_a_cause_was_filed_and_says_what_the_cap_held() {
+        let said = |acted, held| {
+            let tally = Tally {
+                acted,
+                held,
+                failed: false,
+            };
+            let (verdict, words) = tally.said(5);
+            format!("{verdict}: {words}")
+        };
+        assert_eq!(said(2, 0), "WORKED: 2 cause(s) filed or joined");
+        assert_eq!(
+            said(1, 3),
+            "WORKED: 1 cause(s) filed or joined, 3 held by the board's daily cap"
+        );
+        assert_eq!(
+            said(0, 3),
+            "NOOP: 3 cause(s) held by the board's daily cap, filed again next night"
+        );
+        assert_eq!(said(0, 0), "NOOP: no cause reached 5 events");
+    }
 }

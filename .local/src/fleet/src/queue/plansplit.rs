@@ -6,9 +6,9 @@
 //! released when it closed on P239a and ran before P239f landed (ar-12634). A split row keeps its old brief
 //! until each of its waiters is gated, so a later add still sees the split ([`Run::write_narrows`]).
 
-use super::plan::Label;
 use super::planhold::word_in;
 use super::planrun::Run;
+use crate::queue_item::Label;
 use fleet_base::json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -297,5 +297,18 @@ mod tests {
             (got[0].id.as_str(), got[0].add.clone()),
             ("lv-30", vec!["after/lv-10".to_string()])
         );
+    }
+
+    #[test]
+    fn a_row_with_no_id_is_no_waiter() {
+        let board =
+            json::parse(r#"{"rows":[{"id":"","state":"open","tags":["after/lv-9"]}]}"#).unwrap();
+        let got = waiters(
+            &map(&[("lv-9", "2 3")]),
+            &map(&[("lv-9", "2"), ("lv-10", "3")]),
+            &[part("2", Some("lv-9")), part("3", Some("lv-10"))],
+            &board,
+        );
+        assert_eq!(got, vec![]);
     }
 }

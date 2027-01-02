@@ -7,8 +7,8 @@ use super::sys;
 use super::walkload::Kinds;
 use crate::links_rules::gated_rows;
 use crate::planlinks::{self, BOARD_GATED_RE};
-use crate::queue::owners::Item;
 use crate::queue::{admit, epicplans, story};
+use crate::queue_item::Item;
 use agent_core::caller::base;
 use fleet_base::call::say;
 use fleet_base::json::{self, field, Value};
@@ -272,6 +272,7 @@ fn leaves_on(r: &Row, rules: &Rules, leaves: &[&Value], repeat: bool) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     fn v(t: &str) -> Value {
         json::parse(t).unwrap()
@@ -334,5 +335,22 @@ mod tests {
         let leaves: Vec<&Value> = rows.iter().collect();
         let kinds = Kinds::parse(r#"{"content":{"enabled":false}}"#).unwrap();
         assert_eq!(by_size(&leaves, &kinds), (vec!["big"], vec!["s-1", "s-2"]));
+    }
+
+    #[test]
+    fn a_chain_the_queue_took_or_holds_is_taken_and_a_refused_one_is_not() {
+        let took = |rc: i32| {
+            let s = Script::new();
+            s.on("agent-queue add", rc, "", "").ok("logger", "");
+            let took = queue_chain("game", "e-1", "/plans/p.md");
+            let asked = s.count(
+                "agent-queue add --plan /plans/p.md --project game --priority low --from auto:epics",
+            );
+            (took, asked)
+        };
+        assert_eq!(took(0), (true, 1));
+        // Held: its phases are filed on gated rows, so a second take would file them twice.
+        assert_eq!(took(admit::EX_HELD), (true, 1));
+        assert_eq!(took(1), (false, 1));
     }
 }

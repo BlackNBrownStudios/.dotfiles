@@ -28,6 +28,7 @@
 
 use crate::config::{self, Profile};
 use crate::md;
+use crate::sheet::indent_of;
 use crate::status;
 use crate::sweep;
 use agent_core::cli::Logger;
@@ -146,16 +147,12 @@ fn create_note(p: &Profile, log: &Logger, today: Day, note: &Path) -> Result<()>
     let sched_before = agent_core::files::read_or_empty(&p.schedule)
         .with_context(|| format!("reading the schedule {}", p.schedule.display()))?;
     let (promoted, sched_pruned) = promote_schedule(&sched_before, today);
-    let n_promoted = promoted.iter().filter(|l| !is_note(l)).count();
+    let n_promoted = promoted.iter().filter(|l| !is_child(l)).count();
 
-    let mut focus_keys: std::collections::HashSet<String> = focus_keep
-        .iter()
-        .filter(|l| md::is_task(l))
-        .map(|l| md::task_key(l))
-        .collect();
+    let mut focus_keys = row_keys(focus_keep.iter().map(String::as_str));
     // Dedup against what already carried forward: a habit whose surfaced copy is still
     // open from yesterday must not land twice.
-    focus_keep.extend(unseen(promoted, &mut focus_keys));
+    focus_keep.extend(unseen(&promoted, &mut focus_keys));
 
     // The BACKLOG returns what sat there `MAX_DAYS`, at #low, so a someday list cannot bury a task.
     let _backlog_lock = p.lock(crate::backlog::LOCK)?;
@@ -163,7 +160,7 @@ fn create_note(p: &Profile, log: &Logger, today: Day, note: &Path) -> Result<()>
         .with_context(|| format!("reading the backlog {}", p.backlog.display()))?;
     let (returned, backlog_after) = crate::backlog::stale(&backlog_before, today);
     let n_returned = returned.iter().filter(|l| md::is_task(l)).count();
-    focus_keep.extend(unseen(returned, &mut focus_keys));
+    focus_keep.extend(unseen(&returned, &mut focus_keys));
 
     let s = render_note(&today_s, &phone_block, &focus_keep);
     md::write_atomic(note, &s).with_context(|| format!("writing {}", note.display()))?;
@@ -244,13 +241,9 @@ fn save_schedule(
     sched_pruned: String,
     defers: Vec<String>,
 ) -> Result<()> {
-    let mut seen: std::collections::HashSet<String> = sched_pruned
-        .lines()
-        .filter(|l| md::is_task(l))
-        .map(md::task_key)
-        .collect();
-    let fresh = unseen(defers, &mut seen);
-    let n_deferred = fresh.iter().filter(|l| !is_note(l)).count();
+    let mut seen = row_keys(sched_pruned.lines());
+    let fresh = unseen(&defers, &mut seen);
+    let n_deferred = fresh.iter().filter(|l| !is_child(l)).count();
     let sched_after = if fresh.is_empty() {
         sched_pruned
     } else {
@@ -353,32 +346,42 @@ fn follow_up(line: &str, today: Day, prev_date: Day) -> String {
     }
 }
 
-/// A line indented under a task that is no task itself: a note, which goes where its task goes.
-fn is_note(line: &str) -> bool {
-    line.starts_with(char::is_whitespace) && !line.trim().is_empty() && !md::is_task(line)
+/// A line indented under a row, a subtask or a note: it goes where its row goes.
+fn is_child(line: &str) -> bool {
+    line.starts_with(char::is_whitespace) && !line.trim().is_empty()
 }
 
-/// `lines` less the tasks `seen` already holds, each note going the way of its task.
-fn unseen(lines: Vec<String>, seen: &mut std::collections::HashSet<String>) -> Vec<String> {
-    let mut keep = true;
+/// The keys of the top-level tasks in `lines`. A subtask's words are its parent's business: it
+/// neither counts as held nor makes a row of the same words a duplicate.
+fn row_keys<'a>(lines: impl Iterator<Item = &'a str>) -> std::collections::HashSet<String> {
     lines
-        .into_iter()
-        .filter(|l| {
-            if !is_note(l) {
-                keep = seen.insert(md::task_key(l));
-            }
-            keep
-        })
+        .filter(|l| md::is_task(l) && !is_child(l))
+        .map(md::task_key)
         .collect()
+}
+
+/// `lines` less the rows `seen` already holds, each child going the way of its row. A held row
+/// with a subtask stays: the copy already there may not have it.
+fn unseen(lines: &[String], seen: &mut std::collections::HashSet<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for block in lines.chunk_by(|_, next| is_child(next)) {
+        let fresh = seen.insert(md::task_key(&block[0]));
+        if fresh || block[1..].iter().any(|l| md::is_task(l)) {
+            out.extend_from_slice(block);
+        }
+    }
+    out
 }
 
 /// A swept `## Focus` as it carries: each open task day-stamped, with the notes under it, and
 /// one blank (or the human's own `---`) before a task where they left a group break between
 /// rows of one lane. A lane heading or the sweep's rule above `### Done` ends a break, so the
-/// sweep's own spacing never carries.
+/// sweep's own spacing never carries. An open subtask of a row that stays behind (a finished one)
+/// carries as a row of its own, so it never lands under the row above it.
 fn carry_focus(lines: &[String], today: Day, prev_date: Day) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut under_open = false;
+    let mut row_indent: Option<usize> = None; // of the carried row, None once one stays behind
     let mut gap: Option<&'static str> = None;
     for (n, l) in lines.iter().enumerate() {
         let rule = sweep::is_group_rule(lines, n);
@@ -389,6 +392,12 @@ fn carry_focus(lines: &[String], today: Day, prev_date: Day) -> Vec<String> {
                 sweep::mark_break(&mut gap, if rule { sweep::RULE } else { "" });
             }
         } else if md::is_open_task(l) {
+            let l = if row_indent.is_some_and(|r| indent_of(l) > r) {
+                l.as_str()
+            } else {
+                row_indent = Some(indent_of(l));
+                l.trim_start()
+            };
             if let Some(b) = gap.take() {
                 out.push(b.to_string());
             }
@@ -398,10 +407,13 @@ fn carry_focus(lines: &[String], today: Day, prev_date: Day) -> Vec<String> {
                 prev_date,
             ));
             under_open = true;
-        } else if under_open && is_note(l) {
+        } else if under_open && is_child(l) && !md::is_task(l) {
             gap = None;
             out.push(l.clone());
         } else {
+            if row_indent.is_some_and(|r| indent_of(l) <= r) {
+                row_indent = None;
+            }
             under_open = false;
             gap = None;
         }
@@ -430,14 +442,14 @@ fn route_by_due(lines: &[String], today: Day) -> (Vec<String>, Vec<String>) {
             }
             continue;
         }
-        if !is_note(l) {
+        if !is_child(l) {
             deferring =
                 !md::is_parked(l) && md::find_due(l, today).is_some_and(|due| due > horizon);
         }
         if deferring {
             defer.push(l.clone());
         } else {
-            if !is_note(l) {
+            if !is_child(l) {
                 if let Some(b) = gap.take() {
                     keep.push(b.to_string());
                 }
@@ -467,13 +479,13 @@ fn promote_schedule(content: &str, today: Day) -> (Vec<String>, String) {
     let mut promoted = Vec::new();
     let mut out: Vec<String> = Vec::new();
     let mut in_active = false;
-    let mut consumed = false; // the line above left the schedule, so its notes go too
+    let mut consumed: Option<usize> = None; // indent of a row that left, so its children go too
     for line in content.lines() {
-        if consumed && is_note(line) {
+        if is_child(line) && consumed.is_some_and(|c| indent_of(line) > c) {
             promoted.push(line.to_string());
             continue;
         }
-        consumed = false;
+        consumed = None;
         if let Some(rest) = line.strip_prefix("## ") {
             in_active = rest.trim().eq_ignore_ascii_case("Active");
             out.push(line.to_string());
@@ -483,8 +495,8 @@ fn promote_schedule(content: &str, today: Day) -> (Vec<String>, String) {
             // A `[date]` fires ONCE: emit it and drop the master line.
             if let Some(due) = md::find_due(line, today) {
                 if due <= horizon {
-                    promoted.push(md::stamp_line(line, today, today));
-                    consumed = true;
+                    promoted.push(md::stamp_line(line.trim_start(), today, today));
+                    consumed = Some(indent_of(line));
                     continue;
                 }
             }
@@ -493,7 +505,11 @@ fn promote_schedule(content: &str, today: Day) -> (Vec<String>, String) {
             // in exactly one branch — the date wins, because a dated one-off that also
             // repeats is a contradiction and the date is the more specific instruction.
             if md::recurs_on(line, today) {
-                promoted.push(md::stamp_line(&md::strip_every(line), today, today));
+                promoted.push(md::stamp_line(
+                    &md::strip_every(line.trim_start()),
+                    today,
+                    today,
+                ));
                 // no `continue`: the master line is kept below
             }
         }

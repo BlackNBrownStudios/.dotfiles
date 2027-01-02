@@ -12,16 +12,8 @@ use super::sys::TOOL;
 use crate::sandbox::on_path;
 const EX_CONFIG: i32 = 78; // mechanism: sysexits EX_CONFIG, the code a verb refuses with when it cannot find its checkout
 
-/// The environment setting `k`, or what `fallback` builds when it is unset or empty.
-pub(super) fn setting(k: &str, fallback: impl FnOnce() -> String) -> String {
-    match std::env::var(k) {
-        Ok(v) if !v.is_empty() => v,
-        _ => fallback(),
-    }
-}
-
 pub(super) fn state_dir() -> String {
-    setting("FLEET_DISPATCH_STATE", || {
+    crate::env_set("FLEET_DISPATCH_STATE").unwrap_or_else(|| {
         let home = agent_core::paths::home_or_empty_string();
         format!("{home}/.local/state/agentctl/dispatch")
     })
@@ -37,13 +29,11 @@ pub(super) fn state_dir() -> String {
 /// a spent budget) keeps the last one, or none, and is tried again after
 /// DISPATCH_WORKFLOW_SCOPE_RETRY_S. Deleting the file re-reads it on the next call.
 pub fn workflow_scope_held() -> bool {
-    let num = |k: &str, d: i64| setting(k, String::new).parse().unwrap_or(d);
-    let ttl = num("DISPATCH_WORKFLOW_SCOPE_TTL_S", 21600); // mechanism: how long a host's read of its gh token's workflow scope holds: one gh call each, on the human's REST budget
-    let retry = num("DISPATCH_WORKFLOW_SCOPE_RETRY_S", 600); // mechanism: how soon after a failed gh call it asks again
-    let gh_s = num("DISPATCH_WORKFLOW_SCOPE_GH_S", 20); // mechanism: how long it waits on its gh call before it counts as failed (a kit probe and a pass wait on it)
-    let file = setting("WORKFLOW_SCOPE_FILE", || {
-        format!("{}/gh-workflow-scope", state_dir())
-    });
+    let ttl = crate::env_i64("DISPATCH_WORKFLOW_SCOPE_TTL_S", 21600); // mechanism: how long a host's read of its gh token's workflow scope holds: one gh call each, on the human's REST budget
+    let retry = crate::env_i64("DISPATCH_WORKFLOW_SCOPE_RETRY_S", 600); // mechanism: how soon after a failed gh call it asks again
+    let gh_s = crate::env_i64("DISPATCH_WORKFLOW_SCOPE_GH_S", 20); // mechanism: how long it waits on its gh call before it counts as failed (a kit probe and a pass wait on it)
+    let file = crate::env_set("WORKFLOW_SCOPE_FILE")
+        .unwrap_or_else(|| format!("{}/gh-workflow-scope", state_dir()));
     // unreadable and unmovable: asked afresh and never written, so a failed gh call cannot write "no" over it
     let read = crate::store::read_or_set_aside(Path::new(&file));
     let kept = read.as_deref().unwrap_or_default();
@@ -119,7 +109,7 @@ pub fn kit(_: &[String]) -> i32 {
             kit.push(t);
         }
     }
-    let lazer_key = setting("CLAUDE_LAZER_KEY", || {
+    let lazer_key = crate::env_set("CLAUDE_LAZER_KEY").unwrap_or_else(|| {
         let home = agent_core::paths::home_or_empty_string();
         format!("{home}/.local/state/claude-lazer/key")
     });
@@ -139,6 +129,8 @@ pub fn kit(_: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn the_workflow_scope_is_the_first_scopes_header_listing_it() {
@@ -147,5 +139,50 @@ mod tests {
         // NEGATIVE CONTROL: a scope that only contains the word, and a token with no list, hold none
         assert!(!scopes_hold_workflow(&head("repo, workflows")));
         assert!(!scopes_hold_workflow("HTTP/2.0 200 OK\r\n\r\n{}"));
+    }
+
+    /// workflow_scope_held over the answer WAS kept AGE seconds ago, with gh exiting RC on OUT: the answer, the
+    /// gh calls made, and the word and age kept after. An answer holds 100000 s, a failed call is retried in 1000.
+    fn held(age: i64, was: &str, rc: i32, out: &str) -> (bool, usize, String, i64) {
+        let d = Scratch::new("worker-scope");
+        let file = d.join("scope");
+        write(&file, &format!("{} {was}\n", clock::now() - age));
+        let s = Script::new();
+        s.env("WORKFLOW_SCOPE_FILE", file.to_str().unwrap())
+            .env("DISPATCH_WORKFLOW_SCOPE_TTL_S", "100000")
+            .env("DISPATCH_WORKFLOW_SCOPE_RETRY_S", "1000")
+            .on("gh api -i user", rc, out, "");
+        let held = workflow_scope_held();
+        let kept = std::fs::read_to_string(&file).unwrap();
+        let (at, word) = kept.trim_end().split_once(' ').unwrap();
+        let age = clock::now() - at.parse::<i64>().unwrap();
+        (held, s.count("gh api"), word.into(), age)
+    }
+
+    const SCOPED: &str = "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, workflow\r\n\r\n{}";
+
+    #[test]
+    fn a_kept_scope_answer_is_served_until_it_is_too_old_and_gh_is_asked_then() {
+        let (now, asked, ..) = held(50_000, "yes", 0, "");
+        assert_eq!((now, asked), (true, 0));
+        let (now, asked, ..) = held(50_000, "no", 0, SCOPED);
+        assert_eq!((now, asked), (false, 0));
+        // At its bound it is asked again, and the fresh answer is kept as of now.
+        let (now, asked, word, age) = held(100_000, "no", 0, SCOPED);
+        assert_eq!((now, asked, word.as_str()), (true, 1, "yes"));
+        assert!(age < 50_000, "{age}");
+        // NEGATIVE CONTROL: a token that lists no scope holds none
+        let (now, asked, word, _) = held(200_000, "yes", 0, "HTTP/2.0 200 OK\r\n\r\n{}");
+        assert_eq!((now, asked, word.as_str()), (false, 1, "no"));
+    }
+
+    #[test]
+    fn a_failed_gh_call_keeps_the_last_answer_and_asks_again_after_the_retry() {
+        for was in ["yes", "no"] {
+            let (now, asked, word, age) = held(200_000, was, 1, "");
+            assert_eq!((now, asked, word.as_str()), (was == "yes", 1, was));
+            // Too old in 1000 s, so not asked at once and not held for the whole term.
+            assert!((99_000..100_000).contains(&age), "{age}");
+        }
     }
 }

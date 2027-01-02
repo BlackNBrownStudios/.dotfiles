@@ -319,6 +319,7 @@ pub(super) fn reject_unbuildable(slug: &str, file: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn an_empty_run_names_what_ended_it() {
@@ -389,5 +390,64 @@ mod tests {
         run(&["add", "-A"]);
         assert_eq!(unbuildable(repo, "HEAD").as_deref(), Some("web/build.sh"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reject_with_no_slug_or_no_reason_moves_nothing() {
+        // Any queue call is one this script does not answer.
+        let _s = Script::new();
+        let rc = |a: &[&str]| reject_verb(&a.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!((rc(&[]), rc(&[""])), (1, 1));
+        for bad in [
+            &["s"][..],
+            &["s", "--why"],
+            &["s", "--why", ""],
+            &["s", "--cause", "x"],
+            &["s", "--because", "x"],
+            &["s", "--cause", "x", "--end", "y", "--because", "z"],
+        ] {
+            assert_eq!(rc(bad), 2, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_rejected_run_goes_back_to_queued_on_claude_with_its_cause_and_end() {
+        let s = Script::new();
+        s.ok("agent-queue", "");
+        assert!(requeue("s", "why", "reject", "stopped"));
+        let log = s.log();
+        assert_eq!(
+            log,
+            [
+                "agent-queue set s agent=claude model= pin= routed= review_fix= note=why",
+                "agent-queue move s queued --cause reject --end stopped"
+            ]
+        );
+        drop(s);
+        // A provider's refusal is stamped, so the ladder skips that source; an empty cause or end is no flag.
+        let s = Script::new();
+        s.ok("agent-queue", "");
+        assert!(requeue("s", "why", "", PROVIDER_END));
+        assert_eq!(s.count("ladder_provider_end="), 1, "{:?}", s.log());
+        assert_eq!(s.count("--cause"), 0);
+        drop(s);
+        let s = Script::new();
+        s.ok("agent-queue", "");
+        assert!(requeue("s", "why", "", ""));
+        assert_eq!(s.log()[1], "agent-queue move s queued");
+    }
+
+    #[test]
+    fn a_requeue_the_queue_refuses_is_no_requeue() {
+        let s = Script::new();
+        s.on("agent-queue set", 1, "", "locked");
+        // The move is not asked for: the item would start again on the harness that failed it.
+        assert!(!requeue("s", "why", "reject", ""));
+        assert_eq!(s.count("agent-queue move"), 0);
+        drop(s);
+        let s = Script::new();
+        s.ok("agent-queue set", "")
+            .on("agent-queue move", 1, "", "no");
+        assert!(!requeue("s", "why", "reject", ""));
     }
 }

@@ -3,7 +3,8 @@
 //! environment. Prints the value and exits 0; a conf or line that is not there is said on stderr and
 //! exits 1, so no caller reads a value it made up.
 
-use super::{print_lines, usage};
+use super::usage;
+use crate::print_lines;
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();

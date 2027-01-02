@@ -364,8 +364,7 @@ pub fn main_checkout(dir: &str) -> Option<PathBuf> {
 /// Whether `dir` is inside a LINKED worktree. In a main checkout (a submodule's too) `--git-dir`
 /// and `--git-common-dir` are the same path; in a linked one `--git-dir` is `<common>/worktrees/<name>`.
 /// The guard that stops `reap` ever pointing at a main checkout. False for a directory outside any
-/// repo. origin-repo.sh's `is_linked_checkout` stays for its bash users (sessionizer.sh), and
-/// the cases below are origin_repo.bats's, so the two agree.
+/// repo.
 pub fn is_linked_checkout(dir: &str) -> bool {
     let Some(out) = git(
         dir,
@@ -410,8 +409,7 @@ pub fn canonical(dir: &str, state: &Path) -> bool {
 }
 
 /// The PR store's key of a repo (`schedules-sync repos`): `owner/repo` on GitHub
-/// ([`host_is_github`]), `host/owner/repo` (host lower-cased) anywhere else. origin-repo.sh
-/// store_name is the bash twin its loops read.
+/// ([`host_is_github`]), `host/owner/repo` (host lower-cased) anywhere else.
 pub fn store_name(host: &str, repo: &str) -> String {
     if host_is_github(host) {
         repo.to_string()

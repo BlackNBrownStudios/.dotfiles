@@ -5,7 +5,7 @@
 //! `## Inbox`, files the typed and the kept-answer lines, and routes one batch through the model.
 //! `--answer` applies the human's answer to a which-project ask a sweep posted.
 
-use super::line::{ask_answer, ask_project_of, is_session, ID_LINE_RE, SESSION_RE};
+use super::line::{ask_project_of, is_session, ID_LINE_RE, SESSION_RE};
 use super::model::jstr;
 use super::seen::Seen;
 use super::{
@@ -16,7 +16,7 @@ use fleet::board_keys::BOARD_KEY_ERE;
 use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The most passes one sweep makes while saves keep coming or lines are over the batch, unless
 /// `INBOX_TRIAGE_PASSES` sets another.
@@ -64,6 +64,13 @@ fn mark_lines(all: &mut [Line]) {
             && !crate::gate::runner_row::admits_line(&l.text, &l.text);
         l.plan = plan.is_match(&l.text);
     }
+}
+
+/// The epoch the hold written in `file` ends at; None when it names none.
+fn until_in(file: &std::path::Path) -> Option<i64> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let until = text.lines().find_map(|l| l.strip_prefix("until: "))?.trim();
+    crate::moment::instant(until).map(|t| t.as_second())
 }
 
 impl Pass {
@@ -264,7 +271,7 @@ impl Pass {
             })
             .collect();
         for (raw, text) in cands {
-            let Some(ap) = ask_project_of(&text) else {
+            let Some(ap) = ask_project_of(&self.env.ask_root, &text) else {
                 continue;
             };
             if !self.only.is_empty() && ap != self.only {
@@ -456,7 +463,7 @@ impl Pass {
         let host = format!("runners.{}", agent_core::host::short_name());
         for r in ["runners".to_string(), host] {
             let o = run_cmd(
-                Command::new("agent-hold").args(["check", &r, "--no-caller"]),
+                self.tool("agent-hold").args(["check", &r, "--no-caller"]),
                 None,
             );
             match o.code {
@@ -474,9 +481,7 @@ impl Pass {
     fn hold_until(&self, res: &str) -> Option<i64> {
         let dir = agent_core::paths::env_path("AGENT_HOLD_DIR")
             .or_else(|| agent_core::store::dir("holds").ok())?;
-        let text = std::fs::read_to_string(dir.join(res)).ok()?;
-        let until = text.lines().find_map(|l| l.strip_prefix("until: "))?.trim();
-        crate::moment::instant(until).map(|t| t.as_second())
+        until_in(&dir.join(res))
     }
 
     /// One sweep; its exit is 0, 1 (a step failed) or 75 (stopped at its budget).
@@ -508,6 +513,7 @@ impl Pass {
     fn reset(&mut self) {
         let old = std::mem::take(self);
         *self = Pass {
+            bin: old.bin,
             env: old.env,
             cmd: old.cmd,
             exe: old.exe,
@@ -571,7 +577,7 @@ impl Pass {
         }
         // A row waits for its plan: the planner runs as its own unit, so intake never waits on it.
         let _ = fleet_base::status(
-            Command::new(NOTES)
+            self.tool(NOTES)
                 .args(["inbox-plan", "--kick"])
                 .stdout(Stdio::null()),
         );
@@ -616,7 +622,7 @@ impl Pass {
     /// `agentctl report --name inbox-triage <fields>`, a best effort.
     pub(super) fn agentctl_report(&self, fields: &[&str]) {
         let _ = fleet_base::status(
-            Command::new("agentctl")
+            self.tool("agentctl")
                 .args(["report", "--name", NAME])
                 .args(fields)
                 .stdout(Stdio::null())
@@ -632,7 +638,7 @@ impl Pass {
         if !self.vague_records(Some(id)).is_empty() {
             return self.vague_answer(id);
         }
-        let ans = ask_answer(id);
+        let ans = self.ask_answer(id);
         if ans.is_empty() {
             self.say(&format!("ask {id}: no answer yet"));
             return 1;
@@ -709,6 +715,8 @@ impl Pass {
     }
 }
 
+#[cfg(test)]
+mod steps;
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -847,6 +847,8 @@ fn an_owner_tag_is_human_or_agent_and_a_new_one_replaces_the_old() {
     );
     // The word doctor names as no owner can still be taken off.
     let bob = untag_token("owner/bob").unwrap();
+    // A letter of two bytes where `owner/` would end is a tag like any other.
+    assert!(untag_token("owner\u{e9}").is_ok());
     assert_eq!(
         retag("- [ ] fix(a): b #owner/bob <!-- id:dm-1 -->", &[], &[bob]),
         "- [ ] fix(a): b <!-- id:dm-1 -->"

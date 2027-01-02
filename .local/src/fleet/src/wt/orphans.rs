@@ -299,13 +299,13 @@ fn what(pids: &[String]) -> String {
 /// again each round for what forked between the read and the kill. What is left at the end.
 fn kill_hard(cg: &str, mut left: Vec<String>) -> Vec<String> {
     if !scope_keeps(cg) && write_kill(cg) {
-        state::await_exit(&left);
+        crate::procs::await_exit(&left);
         left = scope_leftovers(cg);
     }
     let mut round = 0;
     while !left.is_empty() && round < KILL_ROUNDS {
         signal("-KILL", &left);
-        state::await_exit(&left);
+        crate::procs::await_exit(&left);
         left = scope_leftovers(cg);
         round += 1;
     }
@@ -338,7 +338,7 @@ fn sweep_scopes(dry: bool) -> (bool, usize) {
             continue;
         }
         signal("-TERM", &pids);
-        state::await_exit(&pids);
+        crate::procs::await_exit(&pids);
         let mut left = scope_leftovers(&cg);
         if left.is_empty() {
             println!("ended {list}  {unit} ({what})");

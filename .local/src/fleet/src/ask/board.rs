@@ -124,4 +124,19 @@ mod tests {
         assert!(gates_of("").is_none());
         assert!(gates_of(r#"{"today":"x"}"#).is_none());
     }
+
+    #[test]
+    fn a_drops_words_follow_its_mark_wherever_the_mark_stands() {
+        use super::drop_words;
+        assert_eq!(
+            drop_words("dropped: no longer wanted"),
+            Some("no longer wanted".into())
+        );
+        assert_eq!(
+            drop_words("2026-12-30 dropped: stale"),
+            Some("stale".into())
+        );
+        assert_eq!(drop_words("undropped: x"), None);
+        assert_eq!(drop_words("done: x"), None);
+    }
 }

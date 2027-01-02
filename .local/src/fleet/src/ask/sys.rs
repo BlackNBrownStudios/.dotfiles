@@ -447,4 +447,13 @@ mod tests {
             ["agent-queue", "--x", "show"]
         );
     }
+
+    #[test]
+    fn a_time_reads_in_utc_and_words_read_as_none() {
+        assert_eq!(
+            utc_of("2026-12-01T10:00:00+02:00").as_deref(),
+            Some("2026-12-01T08:00:00Z")
+        );
+        assert_eq!(utc_of("not a time"), None);
+    }
 }

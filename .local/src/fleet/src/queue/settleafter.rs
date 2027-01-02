@@ -871,15 +871,17 @@ impl Settle<'_> {
     }
 }
 
+/// Whether `tag` is an ask gate that can never release (asks::dead).
+pub(super) fn ask_tag_dead(ev: &Eval, tag: &str) -> bool {
+    super::gatetag::ask_spec(tag).is_some_and(|spec| super::asks::dead(&ev.ask_pending(&spec)))
+}
+
 /// The item's first own hold that can never release, and the PR of a dead review: an ask: tag whose ask is closed
 /// (asks.rs dead), else `after/<id>` for a board row in its after: that was dropped, else `after/<slug>` for a
 /// review in its after: whose PR closed unmerged (ar-11105), with that PR. Empty when it has none.
 fn own_dead(ev: &mut Eval, f: &Path) -> (String, String) {
     let tags = store::field(f, "tags");
-    let ask = tags.split_whitespace().find(|t| {
-        crate::queue::gatetag::ask_spec(t).is_some_and(|spec| asks::dead(&ev.ask_pending(&spec)))
-    });
-    if let Some(t) = ask {
+    if let Some(t) = tags.split_whitespace().find(|t| ask_tag_dead(ev, t)) {
         return (t.to_string(), String::new());
     }
     let row = store::field(f, "after")
@@ -961,7 +963,7 @@ fn cause(slug: &str, st: &str, end: &str) -> String {
 /// failed, or cancelled by a return (`returned`), whose row runs again, so their rows can wait on it, and which
 /// reopen can queue again (its retry). A drop or another cancel closed its row for good: an `after/<row>` on it
 /// would never clear and reopen refuses it, so its chain stays for the cleanup loop (a drop cancels it, cause kept).
-fn dead_close(st: &str, end: &str) -> bool {
+pub(super) fn dead_close(st: &str, end: &str) -> bool {
     st == "failed" || (st == "cancelled" && end == "returned")
 }
 
@@ -1181,5 +1183,90 @@ mod tests {
         assert_eq!(first_word("Return. now"), "Return");
         assert_eq!(first_word("drop!!"), "drop!");
         assert_eq!(first_word(""), "");
+    }
+
+    /// `f` over a [`Settle`] of the empty queue and the asks dir in `s`.
+    fn with_settle<T>(s: &fleet_base::test_util::Scratch, f: impl FnOnce(&Settle) -> T) -> T {
+        let set = Setting::with_tools(s.0.join("q"), s.0.join("bin"));
+        let mut w = hold::tests::world(s);
+        w.glue = hold::tests::pr_glue(s);
+        f(&Settle {
+            s: &set,
+            w,
+            wait: 0,
+            ends: Ends::default(),
+        })
+    }
+
+    #[test]
+    fn an_answer_picks_the_option_its_first_word_names() {
+        let s = fleet_base::test_util::Scratch::new("settle-pick");
+        fleet_base::test_util::write(
+            &s.0.join("asks/answered/KxL6vp.md"),
+            "id: KxL6vp\nstatus: answered\nanswer: Return. now\n",
+        );
+        with_settle(&s, |st| {
+            let (pick, _) = st.pick("KxL6vp", &["return", "drop"]);
+            assert_eq!(pick, "return");
+        });
+    }
+
+    #[test]
+    fn a_dead_hold_says_what_it_waited_on_and_whether_asking_again_can_help() {
+        let s = fleet_base::test_util::Scratch::new("settle-dead-words");
+        let dead = |da: &str, pr: &str| Dead {
+            da: da.into(),
+            pr: pr.into(),
+            items: Vec::new(),
+        };
+        with_settle(&s, |st| {
+            let (kind, waits, asked) = st.dead_words(&dead("after/v1", "o/r#2"));
+            assert_eq!((kind, asked), ("PR", true));
+            assert!(waits.contains("o/r#2") && waits.contains("v1"), "{waits}");
+            let (kind, waits, asked) = st.dead_words(&dead("after/ar-1", ""));
+            assert_eq!((kind, asked), ("board row", false));
+            assert!(waits.contains("after/ar-1"), "{waits}");
+        });
+    }
+
+    #[test]
+    fn an_item_is_dead_of_the_review_whose_pr_closed_unmerged() {
+        let s = fleet_base::test_util::Scratch::new("settle-own-dead");
+        with_settle(&s, |st| {
+            fleet_base::test_util::write(
+                &st.w.dir.join("done/2026-12-01/1-1-v.md"),
+                "slug: v\nstatus: ok\ntags: validate\nreview_pr: o/r#2\nfinished: 2026-12-01T00:00:00Z\n---\n",
+            );
+            let dead = |head: &str| {
+                let f = hold::tests::item(&st.w, "queued", "x", head);
+                own_dead(&mut Eval::new(&st.w), Path::new(&f))
+            };
+            let none = (String::new(), String::new());
+            assert_eq!(dead(""), none);
+            assert_eq!(
+                dead("after: v\n"),
+                ("after/v".to_string(), "o/r#2".to_string())
+            );
+        });
+    }
+
+    #[test]
+    fn a_first_failure_is_offered_again_and_a_returned_or_twice_failed_one_is_not() {
+        let s = fleet_base::test_util::Scratch::new("settle-options");
+        let f = s.0.join("sf.md");
+        let rec = |head: &str, rowless: bool| {
+            fleet_base::test_util::write(&f, &format!("slug: sf\n{head}---\nbrief\n"));
+            with_settle(&s, |st| {
+                st.chain_options("sf", "", "", rowless, &f, "a b")
+                    .map(|(_, rec)| rec)
+            })
+        };
+        assert_eq!(rec("status: failed\n", false), Some("return"));
+        assert_eq!(rec("status: failed\n", true), Some("retry"));
+        assert_eq!(rec("status: cancelled\n", true), Some("drop"));
+        assert_eq!(
+            rec("status: failed\nsettle_retry: KxL6vp\n", true),
+            Some("drop")
+        );
     }
 }

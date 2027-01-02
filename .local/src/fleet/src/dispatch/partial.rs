@@ -338,4 +338,37 @@ mod tests {
         assert!(!unknown("OPEN - abc PASS MERGEABLE"));
         assert!(!unknown("MERGED abc - - UNKNOWN"));
     }
+
+    #[test]
+    fn the_rest_of_a_partial_is_void_only_when_each_pr_closed_with_no_diff() {
+        let void = |it: &str, rc: i32, view: &str| {
+            let s = Script::new();
+            s.ok("agent-core forge dir", "")
+                .on("agent-core forge view", rc, view, "");
+            rest_void(&v(it))
+        };
+        let it = r#"{"project":"p","pr":"o/r#1 o/r#2 o/r#3","landed_by":"s=o/r#1"}"#;
+        assert_eq!(
+            void(it, 0, "CLOSED 0 0 0\n").as_deref(),
+            Some("o/r#2 o/r#3")
+        );
+        // NEGATIVE CONTROL: a diff, a PR still open, one not read, a ref that names no repo and no rest at all
+        assert_eq!(void(it, 0, "CLOSED 2 5 0\n"), None);
+        assert_eq!(void(it, 0, "OPEN 0 0 0\n"), None);
+        assert_eq!(void(it, 1, "CLOSED 0 0 0\n"), None);
+        let bare = r#"{"project":"p","pr":"o/r#1 #2","landed_by":"s=o/r#1"}"#;
+        assert_eq!(void(bare, 0, "CLOSED 0 0 0\n"), None);
+        let whole = r#"{"project":"p","pr":"o/r#1","landed_by":"s=o/r#1"}"#;
+        assert_eq!(void(whole, 0, "CLOSED 0 0 0\n"), None);
+    }
+
+    #[test]
+    fn one_pr_of_the_rest_with_a_diff_keeps_the_whole_partial() {
+        let s = Script::new();
+        s.ok("agent-core forge dir", "")
+            .ok("agent-core forge view o/r#2", "CLOSED 0 0 0\n")
+            .ok("agent-core forge view o/r#3", "CLOSED 1 9 0\n");
+        let it = v(r#"{"project":"p","pr":"o/r#1 o/r#2 o/r#3","landed_by":"s=o/r#1"}"#);
+        assert_eq!(rest_void(&it), None);
+    }
 }

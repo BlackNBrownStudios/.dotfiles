@@ -1,4 +1,4 @@
-//! The one ready check at the door of an agent board. The QUEUE.md "Board contract" says what may
+//! The one ready check at the door of an agent board. The agent-queue/docs/board.md "Board contract" says what may
 //! sit on an agent board; a row waiting there for dispatch is ready: typed, with a brief (notes-cli
 //! docs/board.md, "The brief"), sized S or M when sized, and no `#plan`. Every writer that puts a
 //! row on an agent board asks [`unready`] first: `ptask add` and an outbox line filed while triage
@@ -136,7 +136,7 @@ pub(super) fn door(
     let why = why.join("; ");
     record_refusal(p, name, row, &why);
     bail!(
-        "{}: not ready for the agent board ({why}), so it was not {verb}; {} (QUEUE.md \"Board contract\")",
+        "{}: not ready for the agent board ({why}), so it was not {verb}; {} (agent-queue/docs/board.md \"Board contract\")",
         md::row_id(row).unwrap_or_else(|| row.trim().to_string()),
         remedy(name, row),
     )

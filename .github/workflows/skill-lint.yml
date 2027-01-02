@@ -53,7 +53,8 @@ jobs:
     runs-on: ${{ fromJSON((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) }}
     # build adds a cold dev build of skill-drift. measured: 73 s at 4 jobs plus a 4 s crate fetch on hp-victus
     # (2026-12-30, at 167651ff); a hosted 4-vCPU runner is slower and pulls the rust image first, so 10.
-    timeout-minutes: ${{ inputs.fronts == 'build' && 10 || 5 }}
+    # artifact adds two tries at the pull: 12 minutes of step limits with both checkouts, and the lint. ci_gate.bats adds them up.
+    timeout-minutes: ${{ inputs.fronts == 'artifact' && 14 || inputs.fronts == 'build' && 10 || 5 }}
     steps:
       # Before the sparse checkout: on a Unity slot it sets the warm tree's untracked state aside and the
       # job hook puts it back. GitHub-hosted runners start empty and have no such script.
@@ -66,7 +67,7 @@ jobs:
       # retries its `git fetch` but not that: one GitHub 503 there failed a merge_group run with no code
       # fault (run 50833315753, ar-11027). So a failed attempt gets one more, as tests.yml's fast job
       # does (its comment has why the retry starts clean). 16 attempts in 8 runs took 1 to 6 s, so each is
-      # capped at 2 minutes (both: 4 of the job's 5; the lint is under 20 s). The two `with:` blocks are
+      # capped at 2 minutes (both: 4 of the job's 5 or more; the lint is under 20 s). The two `with:` blocks are
       # written out, not a YAML anchor: the private overlay calls this from Forgejo, whose anchor support is
       # unverified; tests/unit/skill_lint_workflow.bats keeps them equal. The public-repo checkout
       # below takes no filter, so it has no lazy fetch and the action's own retry covers it.
@@ -120,8 +121,18 @@ jobs:
       # these put the binary. On a self-hosted runner it comes prebuilt: from this run's queue-bin (the
       # caller's root checkout is this repo, so its .github/actions has queue-bin), or from the LAN registry
       # keyed on the public checkout's HEAD (fleet-bin.sh, ar-9054). A hosted runner builds it (build).
+      # Two steps with a limit each, as in tests.yml's fast job (its comment has why and the times).
       - name: skill-drift (this run's queue-bin build)
+        id: drift
         if: inputs.fronts == 'artifact'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        continue-on-error: true
+        uses: ./.github/actions/queue-bin
+        with:
+          path: .skill-lint/.local/src/target/release
+      - name: skill-drift (this run's queue-bin build, again after a stalled pull)
+        if: inputs.fronts == 'artifact' && steps.drift.outcome != 'success'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
         uses: ./.github/actions/queue-bin
         with:
           path: .skill-lint/.local/src/target/release

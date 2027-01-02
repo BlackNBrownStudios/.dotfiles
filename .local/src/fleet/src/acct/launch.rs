@@ -5,7 +5,7 @@
 
 use super::accounts::Ctx;
 use super::{cli, link, park, setup, token};
-use crate::core_cli::telemetry;
+use crate::telemetry;
 use crate::{env_set, which};
 use agent_core::cmd::unit_part;
 use fleet_base::json::{self, Value};

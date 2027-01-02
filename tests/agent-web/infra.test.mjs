@@ -59,7 +59,7 @@ const qcount = (queue) => {
 };
 const waitingPart = (queue) => ptable("w", "Waiting for a runner", QCOLS, queue.map(qrow), { empty: sh("Nothing waiting."), head: { name: sh("Waiting for a runner"), count: qcount(queue), tone: "plain" } });
 const line = (...runs) => ({ kind: "line", runs });
-// A machine page's Running list (infra.js RUN_COLS): the runners' columns but its host.
+// A machine page's Running list (hub_core's columns): the runners' columns but its host.
 const RUN_KEYS = ["slot", "state", "pool", "ran", "usual", "job", "ref"];
 // A figure tile as hub_core::view::Tile::figure serializes it: a tone only when judged.
 const fig = (label, value, tone, sub, href) => ({ label: sh(label), value: sh(value), hue: "c-other", ...(tone ? { tone } : {}), sub: sub ? [{ text: sh(sub), tone: "dim" }] : [], ...(href ? { href } : {}) });

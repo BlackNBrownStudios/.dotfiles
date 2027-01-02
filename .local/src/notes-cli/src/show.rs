@@ -53,7 +53,7 @@ fn links(md: &str) -> Vec<(String, String)> {
 }
 
 /// The roots a note may live under: the profile root, then the vault, each canonical.
-fn roots(p: &Profile) -> Vec<PathBuf> {
+pub(crate) fn roots(p: &Profile) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for r in [&p.root, &p.vault] {
         if let Ok(c) = fs::canonicalize(r) {
@@ -73,7 +73,7 @@ fn confined(path: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
 
 /// The file a wikilink target names, or None. A target that climbs (`..`) or is absolute is
 /// refused before any lookup, so the containment check is a second guard, not the only one.
-fn resolve_link(p: &Profile, roots: &[PathBuf], target: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_link(p: &Profile, roots: &[PathBuf], target: &str) -> Option<PathBuf> {
     let t = Path::new(target);
     if t.is_absolute()
         || t.components()
