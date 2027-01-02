@@ -411,6 +411,11 @@ fn an_answer_whose_line_left_the_outbox_is_done_and_one_about_no_line_fails() {
         answered("nc", &arm("notes outbox list", "echo '[]'")),
         (0, vec![])
     );
+    // an outbox that does not read says nothing about the line, so the answer is tried again
+    assert_eq!(
+        answered("nc", &arm("notes outbox list", "exit 1")),
+        (1, vec![])
+    );
     let (mut p, s) = stubbed(&arm("agent-ask show", "echo 'answer: nc'"));
     assert_eq!((p.answer_ask("abc123"), s.calls().len()), (1, 1));
     // a vague ask's answer settles its own lines
