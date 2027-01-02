@@ -169,7 +169,8 @@ masked_profile() {
   # The caller's own config dir is another account's: not read.
   printf '{"hooks": {"Other": []}}\n' > "$SANDBOX/claude-home/settings.json"
   export CLAUDE_CONFIG_DIR="$SANDBOX/claude-home"
-  cd "$HOME"   # no repo, so no git paths beside the profile's
+  mkdir -p "$HOME/inbox"
+  cd "$HOME/inbox"   # no repo, so no git paths beside the profile's
   SANDBOX_PROFILE=lane lane -p x
   assert_success
   run awk 'f { print; exit } $0 == "--setting-sources" { f = 1 }' "$SANDBOX/claude-argv.txt"
