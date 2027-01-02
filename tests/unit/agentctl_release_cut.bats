@@ -1032,9 +1032,8 @@ case "$url" in
   *) echo '{"message":"not found"}'; exit 22 ;;
 esac
 SH
-  printf '#!/usr/bin/env bash\necho sekret\n' > "$SANDBOX/bin/rbw-fj"
-  chmod +x "$SANDBOX/bin/curl-fj" "$SANDBOX/bin/rbw-fj"
-  export SO_CURL=curl-fj SO_RBW=rbw-fj SO_FORGEJO_HOSTS=git.example.test
+  chmod +x "$SANDBOX/bin/curl-fj"
+  export SO_CURL=curl-fj FORGEJO_TOKEN=sekret SO_FORGEJO_HOSTS=git.example.test
   board - g-1:done
   # A failed run is sent again at the same commit once main changes .forgejo/workflows/cut.yml.
   echo 1 > "$F/runend"

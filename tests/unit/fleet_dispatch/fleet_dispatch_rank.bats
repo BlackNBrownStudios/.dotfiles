@@ -64,7 +64,7 @@ load 'main'
   git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
   project game beta "$SANDBOX/repos/game"
   export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
-  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  export FORGEJO_TOKEN=sekret-token
   stub curl-fj 'cat >/dev/null
 case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\":\"roles/new.yml\",\"previous_filename\":\"roles/old.yml\"}]" ;; *) exit 22 ;; esac'
   gh_script 'case "$*" in "api repos/O/game/pulls/13/files "*) echo src/gh.rs ;; *) echo "{\"message\":\"Not Found\"}"; exit 1 ;; esac'

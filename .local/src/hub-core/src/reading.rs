@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn a_failure_reads_without_paths_remotes_or_secret_names() {
         // real failure words, each as the tool prints it
-        let flags = "app-flags: no token: FORGEJO_TOKEN unset, /home/u/.config/forgejo/token missing or empty, rbw forgejo_repo_admin unread";
+        let flags = "app-flags: no token: FORGEJO_TOKEN unset, /home/u/.config/forgejo/token missing or empty";
         assert_eq!(failure(flags), format!("app-flags: {NO_CREDENTIAL}"));
         assert_eq!(
             failure("agent-usage langfuse --since: exit 1, langfuse: rbw: FileNotFoundError"),

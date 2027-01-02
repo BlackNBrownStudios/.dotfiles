@@ -44,7 +44,7 @@ fj_branch_item() {
   mkdir -p "$SANDBOX/repos/game/.forgejo/workflows"; : > "$SANDBOX/repos/game/.forgejo/workflows/mirror-to-github.yaml"
   git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
   export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
-  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  export FORGEJO_TOKEN=sekret-token
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
 case "$url" in */pulls\?state=all*) cat "$NOTES_FIXTURE/fj.list" ;; *) exit 22 ;; esac'
   : > "$NOTES_FIXTURE/calls.log"

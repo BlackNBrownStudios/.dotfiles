@@ -1,11 +1,10 @@
 //! The Forgejo API token this machine uses, read in the one order every caller shares: FORGEJO_TOKEN
-//! when set (a caller or a unit passes it in), else the first line of the bot token file (a fleet
-//! worker's, written by home-config role fleet-worker from SOPS, since a worker has no rbw), else
-//! `rbw get <entry>`. The `forgejo-token` bin prints it; fleet-forge's API verbs and its `credential`
+//! when set (a caller or a unit passes it in), else the first line of the bot token file, written on
+//! every fleet machine by home-config role fleet-worker from SOPS. rbw is no source: its Forgejo entry
+//! is the human's site admin, which no agent acts as (hc-2681). The `forgejo-token` bin prints it; fleet-forge's API verbs and its `credential`
 //! verb read it in process.
 
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 /// Where the token may come from, first to last. Each field is its env seam's value.
 #[derive(Debug, Clone, PartialEq)]
@@ -14,10 +13,6 @@ pub struct Sources {
     pub env: String,
     /// FORGEJO_TOKEN_FILE, default `~/.config/forgejo/token`.
     pub file: PathBuf,
-    /// FORGEJO_TOKEN_RBW, the rbw binary (a seam: `false` turns rbw off), default `rbw`.
-    pub rbw: String,
-    /// FORGEJO_TOKEN_ENTRY, default `forgejo_repo_admin`.
-    pub entry: String,
 }
 
 impl Sources {
@@ -30,8 +25,6 @@ impl Sources {
                 || crate::paths::home_or_empty().join(".config/forgejo/token"),
                 PathBuf::from,
             ),
-            rbw: var("FORGEJO_TOKEN_RBW").unwrap_or_else(|| "rbw".into()),
-            entry: var("FORGEJO_TOKEN_ENTRY").unwrap_or_else(|| "forgejo_repo_admin".into()),
         }
     }
 
@@ -52,24 +45,9 @@ impl Sources {
         if !from_file.is_empty() {
             return Ok(from_file);
         }
-        let out = Command::new(&self.rbw)
-            .args(["get", &self.entry])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output();
-        let from_rbw = match out {
-            Ok(o) if o.status.success() => {
-                String::from_utf8_lossy(crate::trim_newlines(&o.stdout)).into_owned()
-            }
-            _ => String::new(),
-        };
-        if !from_rbw.is_empty() {
-            return Ok(from_rbw);
-        }
         Err(format!(
-            "no token: FORGEJO_TOKEN unset, {} missing or empty, rbw {} unread",
-            self.file.display(),
-            self.entry
+            "no token: FORGEJO_TOKEN unset, {} missing or empty",
+            self.file.display()
         ))
     }
 }
@@ -82,8 +60,6 @@ mod tests {
         Sources {
             env: String::new(),
             file: dir.join("token"),
-            rbw: "false".into(),
-            entry: "e".into(),
         }
     }
 
@@ -94,7 +70,7 @@ mod tests {
         let mut s = sources(&dir);
         let why = s.read().unwrap_err();
         assert!(
-            why.contains("FORGEJO_TOKEN unset") && why.contains("rbw e unread"),
+            why.contains("FORGEJO_TOKEN unset") && why.contains("token missing or empty"),
             "{why}"
         );
         std::fs::write(dir.join("token"), " t0k \r\nsecond\n").unwrap();
@@ -102,12 +78,5 @@ mod tests {
         s.env = "from-env".into();
         assert_eq!(s.read().unwrap(), "from-env");
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn rbw_answers_when_the_env_and_file_do_not() {
-        let mut s = sources(std::path::Path::new("/nonexistent"));
-        s.rbw = "echo".into();
-        assert_eq!(s.read().unwrap(), "get e");
     }
 }

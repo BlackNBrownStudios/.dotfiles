@@ -14,7 +14,7 @@ setup() {
   FJD="$SANDBOX/fj"; mkdir -p "$FJD"
   unset FORGEJO_TOKEN
   export PROJECT_MAP="$SANDBOX/project-map.json" SCHEDULES_NOW=1762430400  # 2025-11-06T12:00Z
-  export SCHEDULES_CURL=curl-stub SCHEDULES_RBW=rbw-stub SCHEDULES_KUBECTL=kube-stub
+  export SCHEDULES_CURL=curl-stub SCHEDULES_KUBECTL=kube-stub
   export SCHEDULES_RUN_CLASSES="$REPO_ROOT/.config/ci/run-classes.toml"  # the worktree's rules, not the stowed ones
   KD="$SANDBOX/kube"; mkdir -p "$KD"
   JOBS="$XDG_STATE_HOME/ci/jobs.jsonl"
@@ -84,12 +84,7 @@ fi
 [ -f "\$f" ] && exec cat "\$f"
 echo "curl: (22) The requested URL returned error: 404" >&2; exit 22
 EOF
-  # rbw-stub get <entry>: a fake token, or nothing when $FJD/locked exists (rbw locked)
-  cat > "$SANDBOX/bin/rbw-stub" <<EOF
-#!/usr/bin/env bash
-[ -e "$FJD/locked" ] && exit 1
-[ "\$2" = forgejo_repo_admin ] && echo fjtok
-EOF
+  mkdir -p "$HOME/.config/forgejo"; echo fjtok > "$HOME/.config/forgejo/token"
   # kube-stub get --raw <path>: the exporter feed. Serves $KD/feed-<cursor>, else a feed that stays
   # at cursor 0, collects $KD/repos (GitHub) and $KD/forgejo_repos and serves the job records in
   # $KD/records-* and the runs in $KD/runs-*;
@@ -104,7 +99,7 @@ printf '{"epoch":"e0","next":0,"more":false,"repos":%s,"forgejo_repos":%s,"windo
   "\$(cat "$KD/repos")" "\$(cat "$KD/forgejo_repos")" "\$(cat "$KD"/records-* 2>/dev/null | jq -sc 'add // []')" \
   "\$(cat "$KD"/runs-* 2>/dev/null | jq -sc 'add // []')"
 EOF
-  chmod +x "$SANDBOX/bin/curl-stub" "$SANDBOX/bin/rbw-stub" "$SANDBOX/bin/kube-stub"
+  chmod +x "$SANDBOX/bin/curl-stub" "$SANDBOX/bin/kube-stub"
   # The repo list: the feed names the CI repos, the project map their base, host, clone and prs-only.
   echo '["o/game","o/empty"]' > "$KD/repos"; echo '[]' > "$KD/forgejo_repos"
   cat > "$PROJECT_MAP" <<'EOF'
