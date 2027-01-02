@@ -21,8 +21,9 @@ setup() {
   # A worktree cut off origin/main tracks it, as `git worktree add -b x <wt> origin/main` leaves one.
   g -C "$T/repo" worktree add --track -b feat/x "$T/wt" origin/main
   # A repo outside scratch, for the hooks rules, which pass in a scratch repo: the checkout itself, read only.
+  # Scratch is where its git dir is, as the guard reads it: fail-before.sh's worktree in /tmp is not.
   R=$(cd "$ROOT" && pwd -P)
-  case "$R" in /tmp/* | /var/tmp/* | "${TMPDIR:-/tmp}"/*) SCRATCH_ROOT=1 ;; esac
+  case "$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)/" in /tmp/* | /var/tmp/* | "${TMPDIR:-/tmp}"/*) SCRATCH_ROOT=1 ;; esac
   g init -b main "$T/plain"
   g -C "$T/plain" commit --allow-empty -m init
   g -C "$T/plain" remote add backup "$T/origin.git"
