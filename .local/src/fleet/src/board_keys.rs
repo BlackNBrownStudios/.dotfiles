@@ -153,7 +153,7 @@ mod tests {
 
     /// Group 1 of BOARD_KEY_ERE in `row`, the key the upsert and the retire pass find a row by.
     fn key_of(row: &str) -> Option<String> {
-        let ere = Ere::new(BOARD_KEY_ERE).unwrap();
+        let ere = Ere::new(BOARD_KEY_ERE);
         let g = ere.captures(row)?;
         g.get(1)
             .copied()
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn key_watch_names_the_watch_in_either_shape() {
-        let ere = Ere::new(WATCH_KEY_ERE).unwrap();
+        let ere = Ere::new(WATCH_KEY_ERE);
         let watch = |k: &str| key_watch(&ere, k);
         assert_eq!(
             watch("check(watch): spend tripped since 2026-11-01, expected: -").as_deref(),
