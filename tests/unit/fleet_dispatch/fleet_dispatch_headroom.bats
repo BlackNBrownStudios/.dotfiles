@@ -405,6 +405,26 @@ load 'main'
   refute_output --partial -- '--pr-only'
   assert_not_called 'wt new'
   assert_not_called 'judge called'
+  # Any hour: the same row is queued and told to merge at each of five clocks spread over the day, and so is a red.
+  local tz n=0 red
+  agent-queue add --project agent-runtime --slug r1 --tags 'red cause:a' "fix r1" >/dev/null
+  red=$(agent-queue show r1 --json)
+  for tz in UTC+11 UTC+5 UTC0 UTC-6 UTC-11; do
+    n=$((n + 1))
+    row agent-runtime agent "hr-$n" "- [ ] hour $n #tier/3 <!-- id:hr-$n -->"
+    pr_lane_verdict "hr-$n" "hour$n"
+    TZ=$tz fill
+    assert_success
+    assert_output --partial "queued agent-runtime: hr-$n"
+    TZ=$tz run item_brief "$(agent-queue show "hr-$n" --json)"
+    assert_output --partial 'it merges only behind the red-fix gate'
+    assert_output --partial 'Merge with agent-land <N>'
+    refute_output --partial -- '--pr-only'
+    TZ=$tz run item_brief "$red"
+    assert_output --partial 'This is a red: read ~/.claude/skills/fix-red/SKILL.md first and work to it.'
+    assert_output --partial 'Merge with agent-land <N>'
+    refute_output --partial -- '--pr-only'
+  done
 }
 
 @test "tier3 gate: a playground fix(ci) row is queued as a merging tier3 item; a release cut and a credential row tagged #needs/human-merge stay with the human" {
@@ -432,9 +452,13 @@ load 'main'
 
 @test "tier3 gate: a #needs/human-merge row, every row of an off project, and an untagged gated row stay out; a row naming keys, a migration or payments, and a tagged gated row, are taken" {
   export DISPATCH_OFF_PROJECTS=finance
-  mkdir -p "$SANDBOX/repos/pg" "$SANDBOX/repos/fin"
+  mkdir -p "$SANDBOX/repos/pg" "$SANDBOX/repos/fin" "$SANDBOX/repos/proto" "$SANDBOX/repos/young"
   project unity-core-playground beta "$SANDBOX/repos/pg"
   project finance beta "$SANDBOX/repos/fin"
+  # Stage dev is the first the gate takes; a draft project's row stays out.
+  project proto draft "$SANDBOX/repos/proto"; project young dev "$SANDBOX/repos/young"
+  row proto agent 'sketch' '- [ ] fix(ci): the draft probe #tier/3'
+  row young agent 'first' '- [ ] fix(ci): the dev probe #tier/3'
   row unity-core-playground agent 'authn' '- [ ] fix(build): rotate the authentication keys on the runners #tier/3 #needs/human-merge'
   row unity-core-playground agent 'schema' '- [ ] chore(ci): add a schema migration step #tier/3'
   row unity-core-playground agent 'pay' '- [ ] fix(ci): stub the payments test server #tier/3'
@@ -445,7 +469,7 @@ load 'main'
   notes ptask unity-core-playground --owner agent done pg-1
 
   run walk_store t3 ''
-  assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pay null,pg-3 true,schema null'
+  assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'first null,pay null,pg-3 true,schema null'
 }
 
 @test "tier3 gate: a tier-3 row is never a day pick, even with a dispatch verdict: the tier-3 gate queues it" {
