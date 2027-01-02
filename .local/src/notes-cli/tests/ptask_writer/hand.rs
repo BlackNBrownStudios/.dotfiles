@@ -293,7 +293,7 @@ fn a_new_game_row_from_a_session_waits_for_the_next_window_of_a_focus_parent() {
 }
 
 /// A focus is a short push: `--set focus` records its end on a `Focus until:` head line
-/// (`--hours`, default 4, at most 24), `--set normal` drops the tag and the line, and a focus
+/// (`--hours`, default 4), `--set normal` drops the tag and the line, and a focus
 /// whose end has passed, or that has none, is not listed by `--prios`. The retired ladder words
 /// are refused.
 #[test]
@@ -344,10 +344,18 @@ fn a_focus_ends_on_its_hours_and_then_reads_as_none() {
         !sheet.contains("Focus until:") && !sheet.contains("#prio/"),
         "{sheet}"
     );
-    assert!(!h
-        .run(&["projects", "--prio", "demo", "--set", "focus", "--hours", "30"])
-        .status
-        .success());
+    // No cap on the hours; an end past the calendar is an error, not a panic.
+    ok(&h.run(&[
+        "projects", "--prio", "demo", "--set", "focus", "--hours", "30",
+    ]));
+    let o = h.run(&[
+        "projects", "--prio", "demo", "--set", "focus", "--hours", "1e12",
+    ]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        !o.status.success() && err.contains("past the calendar"),
+        "{err}"
+    );
     assert!(!h
         .run(&["projects", "--prio", "demo", "--set", "normal", "--hours", "2"])
         .status
