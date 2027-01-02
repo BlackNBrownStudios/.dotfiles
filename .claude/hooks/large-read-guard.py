@@ -63,26 +63,11 @@ def long_text(path):
     return False
 
 
-def strip_heredocs(cmd):
-    """The command without heredoc bodies, which are data, not commands."""
-    out, end = [], None
-    for line in cmd.split("\n"):
-        if end is not None:
-            if line.strip() == end:
-                end = None
-            continue
-        m = hooklib.HEREDOC.search(line)
-        if m:
-            end = m.group(2)
-        out.append(line)
-    return "\n".join(out)
-
-
 def cat_targets(cmd, cwd):
     """(shown, path) for each file a `cat` prints into the context: not piped on, its stdout not
     sent to a file, not inside `$(...)`. A plain `cd <dir>` earlier in the command moves cwd."""
     # A newline ends a command and a comment: it becomes the `;;` token, which nothing else here uses.
-    text = strip_heredocs(cmd).replace("\\\n", " ").replace("\n", " ;; ")
+    text = hooklib.load("block-poll").strip_heredocs(cmd).replace("\\\n", " ").replace("\n", " ;; ")
     lex = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>")
     lex.whitespace_split = True
     lex.commenters = ""

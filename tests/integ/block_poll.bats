@@ -227,6 +227,24 @@ rd() { jq -nc --arg f "$1" '{tool_name:"Read", tool_input:{file_path:$f}}' | pyt
   allowed
 }
 
+# Each body holds an apostrophe or a loop: read as code, the one hid every command after it from the
+# Bash guards, and the other was refused as a wait.
+@test "a heredoc ends where bash ends it, whatever its word looks like" {
+  local doc word="don't" loop='until x; do sleep 5; done'
+  for doc in $'cat <<\\EOF\nBODY\nEOF' $'cat <<\'END-DOC\'\nBODY\nEND-DOC' $'cat <<\'END DOC\' >f\nBODY\nEND DOC' $'cat <<E.F\nBODY\nE.F' \
+    $'cat <<EOF\n EOF\nBODY\nEOF' $'cat <<-EOF\nBODY\n\t\tEOF' $'cat <<A <<B\nx\nA\nBODY\nB'; do
+    run fg "${doc/BODY/"$word"}"$'\n'"$loop"
+    denied || { echo "hides the loop after it: $doc" >&2; return 1; }
+    run fg "${doc/BODY/"$loop"}"
+    allowed || { echo "reads its body as code: $doc" >&2; return 1; }
+  done
+}
+
+@test "a << that no line ends opens no heredoc" {
+  run fg $'echo $((1<<N))\nuntil gh pr view 1; do sleep 5; done'
+  denied
+}
+
 # ar-5878: a pgrep -f wait matches its own shell and other sessions' processes, so it never ends.
 @test "a pgrep -f wait loop is denied in the background too, in any wrapper" {
   run bg 'while pgrep -f suite.sh >/dev/null; do sleep 30; done'

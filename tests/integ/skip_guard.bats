@@ -181,3 +181,9 @@ each() {
     'git config --global core.hooksPath /dev/null' "git --git-dir=$R/.git commit --no-verify -m x" \
     "GIT_DIR=$R/.git git commit --no-verify -m x" "git init -q $T/new && git -C $T/new commit -qm x --no-verify"
 }
+
+@test "a heredoc with a backslash word and an apostrophe in its body hides no command after it" {
+  real
+  each denied "$R" $'cat <<\\EOF\ndon\'t\nEOF\ngit commit --no-verify -m x'
+  each allowed "$R" $'cat <<\\EOF\ngit commit --no-verify -m x\nEOF'
+}
