@@ -396,8 +396,10 @@ login_push() {
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
   # NEGATIVE CONTROL: that yes is for those lines alone, and so is one to a plan that named the PR (ar-13614); an edit
   # after them is asked about again, with no lander
-  named() { printf '{"epoch":1767312000,"plan":"/p/terms.md","merges":["o/game#12@%s"]}\n' "$PR_HEAD" >>"$HOME/.agent/plans/approved.jsonl"; }
-  mkdir -p "$HOME/.agent/plans"; named
+  named() { printf '{"epoch":1767312000,"plan":"/p/terms.md","session":"s1","call":"c1","merges":["o/game#12@%s:main"]}\n' "$PR_HEAD" >>"$HOME/.agent/plans/approved.jsonl"; }
+  mkdir -p "$HOME/.agent/plans" "$HOME/.claude/projects/p"; named
+  printf '%s\n' '{"message":{"content":[{"type":"tool_use","id":"c1","name":"ExitPlanMode"}]}}' \
+    '{"message":{"content":[{"type":"tool_result","tool_use_id":"c1"}]},"toolUseResult":{"plan":"merges: o/game#12"}}' >"$HOME/.claude/projects/p/s1.jsonl"
   login_push edit SEVEN
   fix_ended "$PR_HEAD" PASS
   run cmd_reap

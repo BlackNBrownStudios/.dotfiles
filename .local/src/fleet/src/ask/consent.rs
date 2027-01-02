@@ -33,6 +33,8 @@ pub struct Change<'a> {
     pub diff: &'a str,
     /// The PR's head the gate reads it at, which a posted ask records on the item.
     pub head: &'a str,
+    /// The branch the PR merges into.
+    pub base: &'a str,
     /// What git prints for the PR's protected change at an earlier head of it, None when that does not read.
     pub at: &'a dyn Fn(&str) -> Option<String>,
 }
@@ -421,7 +423,7 @@ fn stand_in(asks: &[Ask], asks_it: impl Fn(&str) -> bool, context: &str) -> Stan
 }
 
 /// Every ask on file.
-pub(crate) fn all() -> Vec<Ask> {
+fn all() -> Vec<Ask> {
     let files = asks::files(&asks::root(), Scope::All);
     files.iter().filter_map(|f| Ask::read(f)).collect()
 }
@@ -450,10 +452,11 @@ impl From<String> for Refused {
     }
 }
 
-/// The yes the human gave to merging C's PR before this gate asked, when it covers C: the PR's protected change is the
-/// same now as at the head they were asked at. One that named the PR while it changed no protected file covers none.
-fn covered(asks: &[Ask], c: &Change) -> Option<String> {
-    let yes = earlier::yes(asks, c.of)?;
+/// The yes the human gave to merging C's PR before this gate asked, when it covers C: the PR merges into the same base,
+/// and its protected change is the same now as at the head they were asked at. One that named the PR while it changed no
+/// protected file covers none.
+fn covered(c: &Change) -> Option<String> {
+    let yes = earlier::yes(c.of).filter(|y| y.base == c.base)?;
     let then = (c.at)(&yes.head)?;
     (token(&then, c.of) == token(c.diff, c.of)).then_some(yes.by)
 }
@@ -467,7 +470,7 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
     let stand = stand_in(&held, |q| worded(q, c.of, c.name), &context(c));
     let earlier = match stand {
         Stand::Yes(_) => None,
-        _ => covered(&held, c),
+        _ => covered(c),
     };
     match (stand, earlier) {
         (Stand::Yes(id), _) => {

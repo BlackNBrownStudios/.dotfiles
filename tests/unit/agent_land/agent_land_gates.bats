@@ -172,20 +172,27 @@ load 'common'
   # The real git, before the sandbox's stub.
   mkdir "$BATS_TEST_TMPDIR/git"; ln -s "$(PATH="${PATH#"$SANDBOX/bin:"}" command -v git)" "$BATS_TEST_TMPDIR/git/git"
   PATH="$BATS_TEST_TMPDIR/git:$PATH"
-  export PLAN_LEDGER="$BATS_TEST_TMPDIR/approved.jsonl"
+  export AGENT_STORE_DIR="$BATS_TEST_TMPDIR/store"; mkdir -p "$AGENT_STORE_DIR/plans"
   g() { git -C "$r" -c user.name=t -c user.email=t@t "$@"; }
-  gate() { (cd "$r" && "$LAND" store protected-gate --pr "$1" --repo o/r --pr-ref "o/r#$1" --remote origin --base main --item cap --project dotfiles --list "$list"); }
+  gate() { (cd "$r" && "$LAND" store protected-gate --pr "$1" --repo o/r --pr-ref "o/r#$1" --remote origin --base "${2:-main}" --item cap --project dotfiles --list "$list"); }
   # said <id> <answer> <second>: the human's answer to "Merge o/r#8?", asked at $head
   said() {
     mkdir -p "$AGENT_ASK_ROOT/dotfiles"
-    printf '%s\n' "id: $1" 'kind: question' 'status: answered' 'question: Merge o/r#8?' "merges: o/r#8@$head" "answer: $2" 'answered_by: human' "answered_at: 2027-01-02T00:00:0$3Z" >"$AGENT_ASK_ROOT/dotfiles/$1.md"
+    printf '%s\n' "id: $1" 'kind: question' 'status: answered' 'question: Merge o/r#8?' "merges: o/r#8@$head:main" "answer: $2" 'answered_by: human' "answered_at: 2027-01-02T00:00:0$3Z" >"$AGENT_ASK_ROOT/dotfiles/$1.md"
   }
   git init -q -b main "$r"; mkdir -p "$r/${f%/*}"
   printf '%s\n' 'slots: 46' a b c d e f 'pool: 1' >"$r/$f"; g add .; g commit -qm base; g update-ref refs/remotes/origin/main HEAD
   g checkout -q --detach; sed -i 's/46/19/' "$r/$f"; g commit -qam change; head=$(g rev-parse HEAD)
 
-  printf '{"epoch":1767312000,"plan":"/p/cut.md","merges":["o/r#7@%s"]}\n' "$head" >"$PLAN_LEDGER"
+  printf '{"epoch":1767312000,"plan":"/p/cut.md","session":"s1","call":"c1","merges":["o/r#7@%s:main"]}\n' "$head" >"$AGENT_STORE_DIR/plans/approved.jsonl"
   said yes8 land 1
+  # That line is a yes only once the session's own record has the human approving the plan.
+  mkdir -p "$HOME/.claude/projects/p"
+  printf '%s\n' '{"message":{"content":[{"type":"tool_use","id":"c1","name":"ExitPlanMode"}]}}' >"$HOME/.claude/projects/p/s1.jsonl"
+  run gate 7
+  assert_failure 3
+  rm -r "$AGENT_ASK_ROOT"; said yes8 land 1
+  printf '%s\n' '{"message":{"content":[{"type":"tool_result","tool_use_id":"c1"}]},"toolUseResult":{"plan":"merges: o/r#7"}}' >>"$HOME/.claude/projects/p/s1.jsonl"
   run gate 7
   assert_success
   assert_output "protected: #7 changes $f, and the human approved it (plan cut.md)"
@@ -193,6 +200,15 @@ load 'common'
   assert_success
   assert_output "protected: #8 changes $f, and the human approved it (ask yes8)"
   assert_equal "$(ask_count)" 1
+
+  # Moved to another base, the PR merges other lines: their yes was not to those.
+  g update-ref refs/remotes/origin/rel origin/main
+  for n in 7 8; do
+    run gate "$n" rel
+    assert_failure 3
+    assert_output --partial 'which only the human may approve: posted ask '
+  done
+  rm -r "$AGENT_ASK_ROOT"; said yes8 land 1
 
   # The base moves the same file's other lines and is merged in, and the PR gains a file nothing protects: both hold.
   g checkout -q main; sed -i 's/pool: 1/pool: 2/' "$r/$f"; g commit -qam pool; g update-ref refs/remotes/origin/main HEAD

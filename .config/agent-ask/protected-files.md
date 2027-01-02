@@ -16,6 +16,8 @@ Left off the list because they change too often to ask each time, each held by a
 - `fleet/src/land/protected.rs`
 - `fleet/src/ask/consent.rs`
 - `fleet/src/ask/earlier.rs`
+- `fleet/src/plans/merges.rs`
+- `fleet/src/forge_pr/heads.rs`
 - `.claude/hooks/release-guard.py`
 - `agentctl/factory/`
 - `actions-runner-controller/repo-scale-sets.yaml`

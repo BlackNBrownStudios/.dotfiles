@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 mod merges;
-pub use merges::{ledger, merges, Merges};
+pub use merges::{ledger, merges, show, shown, Merges};
 
 /// One phase of the checklist: `done`, `deferred` or `open`, its name (tabs as spaces, the row mark
 /// taken out) and the board row its line names.

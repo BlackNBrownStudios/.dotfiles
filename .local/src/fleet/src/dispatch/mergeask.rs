@@ -15,8 +15,8 @@ use super::op::{item, Ops};
 use super::parked::Read;
 use super::prtree::{NoTree, Tree};
 use super::sys::logline;
+use crate::ask::earlier;
 use crate::ask::forqueue::{ask_post, board_of, posting};
-use crate::ask::{consent, earlier};
 use crate::queue::asks;
 use crate::queue::asktool::Post;
 use crate::row_tags::human_approves;
@@ -91,9 +91,12 @@ pub(super) fn named_yes(it: &Value, head: &str) -> Option<String> {
     if head.is_empty() || !agent_core::md::is_pr_ref(&pr) {
         return None;
     }
-    let yes = earlier::yes(&consent::all(), &pr)?;
+    let yes = earlier::yes(&pr)?;
+    let tree = Tree::of(it).ok()?;
+    if tree.base() != yes.base {
+        return None;
+    }
     if yes.head != head {
-        let tree = Tree::of(it).ok()?;
         tree.fetch(head).ok()?;
         if !tree.same_lines(&yes.head, head) {
             return None;

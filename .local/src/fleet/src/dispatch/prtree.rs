@@ -67,6 +67,11 @@ impl Tree {
         })
     }
 
+    /// The branch the PR merges into, as its forge reads it now.
+    pub(super) fn base(&self) -> &str {
+        &self.base
+    }
+
     /// The ref its base is fetched to.
     pub(super) fn base_ref(&self) -> String {
         format!("refs/remotes/{}/{}", self.remote, self.base)

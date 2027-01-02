@@ -12,7 +12,6 @@ use super::planstandard::{hook_out, plan_project, run};
 use super::reads;
 use super::story::{Notes, Real};
 use super::whereis;
-use crate::forge_pr::heads::at_heads;
 use crate::plans;
 use crate::store::caller::Caller;
 use fleet_base::json::{self, Value};
@@ -89,8 +88,10 @@ pub fn main(_args: &[String]) -> i32 {
         add: &run_add,
         place: &place_of,
     };
-    let merges = at_heads(&plans::merges(&text).unwrap_or_default().prs, &a.project);
-    a.line("plan", &[("cwd", Value::Str(cwd)), named(&merges)]);
+    // Only a session with the human at it gives their merge yes, as with an answer it relays (ask/relay.rs).
+    let hook = if caller.human() { &v } else { &Value::Null };
+    let [merges, call] = plans::shown(hook);
+    a.line("plan", &[("cwd", Value::Str(cwd)), merges, call]);
     let said = approve(&a);
     if !said.is_empty() {
         println!(
@@ -105,13 +106,6 @@ pub fn main(_args: &[String]) -> i32 {
         );
     }
     0
-}
-
-/// The ledger's `merges`: each PR the plan's `merges:` line names at its head now, so this approval is the merge yes
-/// for it (ask/earlier.rs). Written when there is none too: a plan approved again without a PR names it no more.
-fn named(merges: &[String]) -> (&'static str, Value) {
-    let prs = merges.iter().map(|m| Value::Str(m.clone())).collect();
-    ("merges", Value::Arr(prs))
 }
 
 /// The approved plan's file: the real path the hook's response names, none for a subagent's plan or a

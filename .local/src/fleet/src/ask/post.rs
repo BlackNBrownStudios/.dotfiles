@@ -8,8 +8,8 @@ use super::due::Out;
 use super::sys::{self, Env};
 use super::view::{render_ask, Facts, Look};
 use super::{
-    check, consent, delay, due, floor, heldwait, judge, options, prs, route, scope, EX_BAD_CALL,
-    EX_MISSING,
+    check, consent, delay, due, earlier, floor, heldwait, judge, options, prs, route, scope,
+    EX_BAD_CALL, EX_MISSING,
 };
 use crate::child::{run, Opt};
 use crate::store::set;
@@ -1147,16 +1147,16 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     Ok(p)
 }
 
-/// The PR the question asks to merge and the head it is at, so the human's yes is the merge yes for it (earlier.rs).
+/// The PR the question asks to merge and where it is now, so the human's yes is the merge yes for it (earlier.rs).
 /// Empty for any other question, and for the merge gate's own ask, which names its change itself.
 fn merges(p: &Post) -> String {
     if !p.question.contains('#') || consent::token_pr(&p.context).is_some() {
         return String::new();
     }
-    let Some(pr) = prs::merge_pr(&p.question, &p.repo, prs::registered, prs::repo_named) else {
+    let Some(pr) = earlier::merge_asked(&p.question) else {
         return String::new();
     };
-    let at = crate::forge_pr::heads::at_heads(std::slice::from_ref(&pr), &p.project).remove(0);
+    let at = crate::forge_pr::heads::at_heads(&[pr.to_string()], &p.project).remove(0);
     if at == pr {
         eprintln!("agent-ask post: the head of {pr} did not read, so a yes to this ask is not recorded as the merge yes for it: its merge gate may ask again");
     }

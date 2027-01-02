@@ -43,7 +43,8 @@ pub fn main(_args: &[String]) -> i32 {
         done: agent_core::store::path("queue").join("done"),
         run: &run,
     };
-    match decide(&json::parse(&input).unwrap_or(Value::Null), &w) {
+    let hook = json::parse(&input).unwrap_or(Value::Null);
+    match decide(&hook, &w) {
         Some(Said::Deny(r)) => {
             // gate: hook-plan-standard
             println!(
@@ -59,6 +60,10 @@ pub fn main(_args: &[String]) -> i32 {
             record(&w.home, &r, &input);
         }
         Some(Said::Context(ev, c)) => println!("{}", hook_out(ev, &[("additionalContext", &c)])),
+        None if hook.at("tool_name").as_str() == Some("ExitPlanMode") => {
+            let cwd = hook.at("cwd").as_str().unwrap_or("");
+            plans::show(&hook, &project_map::project_for_path(cwd));
+        }
         None => {}
     }
     0

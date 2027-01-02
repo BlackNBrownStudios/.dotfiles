@@ -68,6 +68,7 @@ fn gate(a: &Ask) -> Result<String, Refused> {
         project: a.project,
         diff: &diff,
         head: head.trim(),
+        base: a.base,
         at: &at,
     })
     .map(|by| format!("protected: {what}, and the human approved it ({by})"))
